@@ -2,6 +2,7 @@
 // one request. MODEL.md §2: at most 3 Durable Object calls, made in parallel: the caller's
 // Account DO (verify the credential), the Repo DO (its access table), and the owner's Account
 // DO (org membership and base role, or a Bot's owner). The Registry is never involved.
+import { clientKey } from "./client";
 import { homeOf } from "../events/tenant-reads";
 import type { AccountInfo, OwnerView, Verified } from "../accounts/account";
 import type { RepoPolicyPart } from "../repo/access";
@@ -174,10 +175,10 @@ function start(env: Env, req: Request): Pending {
   return { cred, claimed, verified, job, meter, anon, ip };
 }
 
-/** The IP's anonymous limit (the ANON_LIMITER binding, one call): true if within it, or without the binding. */
+/** The IP's anonymous limit (the ANON_LIMITER binding, one call): true if within it, or without the binding. An IPv6 client is its /64 (auth/client.ts). */
 function limitIp(env: Env, ip: string): Promise<boolean> {
   return env.ANON_LIMITER
-    ? env.ANON_LIMITER.limit({ key: `ip:${ip}` }).then(
+    ? env.ANON_LIMITER.limit({ key: `ip:${clientKey(ip)}` }).then(
         (r) => r.success,
         () => true,
       )

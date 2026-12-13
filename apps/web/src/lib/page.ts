@@ -1,7 +1,11 @@
 import type { AstroGlobal } from "astro";
 import { ApiError } from "./api";
 
-/** Run API loads; a 404 (or "not visible to you") renders the not-found page. */
+/**
+ * Run API loads; a 404 (or "not visible to you") renders the not-found page. Signed out, a 401 is
+ * a repository that is private or doesn't exist (the gateway answers both alike): not found too,
+ * as on GitHub, never a hint that it's there.
+ */
 export async function load<T>(
   Astro: AstroGlobal,
   fn: () => Promise<T>,
@@ -11,7 +15,9 @@ export async function load<T>(
   } catch (e) {
     if (e instanceof ApiError && e.status === 404) return Astro.rewrite("/404");
     if (e instanceof ApiError && e.status === 401)
-      return Astro.redirect("/signin", 303);
+      return Astro.locals.me === null
+        ? Astro.rewrite("/404")
+        : Astro.redirect("/signin", 303);
     throw e;
   }
 }
