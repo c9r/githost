@@ -2,7 +2,7 @@
 // every source, as GET /api/v3/repos/:o/:r/collaborators?affiliation=all answers (docs/API.md), in
 // three groups by the access the role gives: Admin, Write (maintain, write), Read (triage, read).
 // One row a principal, people and agents mixed; the row says where its highest role comes from.
-import type { Api } from "./api";
+import { ApiError, type Api } from "./api";
 
 export type ExactRole = "admin" | "maintain" | "write" | "triage" | "read";
 export type SourceKind = "owner" | "org" | "team" | "direct";
@@ -38,6 +38,9 @@ export interface PeoplePage {
   next: string | null;
   /** The viewer isn't a member of the owning org (nor a writer): its members and teams aren't listed. */
   trimmed: boolean;
+  /** The viewer reads only because the repository is public: the API refuses the list (403), and
+   *  the page shows the owner alone. */
+  hidden: boolean;
 }
 
 const ROLES: readonly ExactRole[] = [
@@ -118,13 +121,35 @@ export function groupPeople(people: readonly Person[]): PeopleGroup[] {
   })).filter((g) => g.people.length > 0);
 }
 
-/** A page of the repository's people (one API call). */
+/** A page of the repository's people (one API call). Someone reading only because the repository
+ *  is public is refused the list (403, as GitHub does without push access): they see its owner. */
 export async function loadPeople(
   api: Api,
   repo: string,
+  owner: string,
   after: string | null,
 ): Promise<PeoplePage> {
-  const r = await api.people(repo, after ? { after } : {});
+  let r: Awaited<ReturnType<Api["people"]>>;
+  try {
+    r = await api.people(repo, after ? { after } : {});
+  } catch (e) {
+    if (!(e instanceof ApiError) || e.status !== 403) throw e;
+    const own: Person = {
+      login: owner,
+      type: "User",
+      owner: null,
+      role: "admin",
+      sources: [{ kind: "owner" }],
+      refs: null,
+    };
+    return {
+      groups: groupPeople(after ? [] : [own]),
+      shown: after ? 0 : 1,
+      next: null,
+      trimmed: false,
+      hidden: true,
+    };
+  }
   const people = (r.items as Json[])
     .map(personOf)
     .filter((p): p is Person => p !== null);
@@ -133,5 +158,6 @@ export async function loadPeople(
     shown: people.length,
     next: r.next,
     trimmed: r.trimmed,
+    hidden: false,
   };
 }
