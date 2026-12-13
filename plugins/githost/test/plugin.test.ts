@@ -237,7 +237,7 @@ void describe("the message", () => {
           },
           {
             thread: "10",
-            reason: "goal_closed",
+            reason: "goal_reached",
             subject: {
               type: "goal",
               repo: "a/b",
@@ -258,7 +258,7 @@ void describe("the message", () => {
     );
     assert.equal(
       lines[2],
-      '- a/b goal "Ship it": goal closed. Read: https://g.example/a/b',
+      '- a/b goal "Ship it": goal reached. Read: https://g.example/a/b',
     );
   });
 
