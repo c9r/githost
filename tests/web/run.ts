@@ -3680,6 +3680,46 @@ try {
         missing.status === 404,
         `a path that isn't a project: ${missing.status}`,
       );
+      // Since you last looked: the first view remembers the newest change (a cookie); a change
+      // pushed after it comes back above "Earlier".
+      const seenCookie = /githost_record_seen=[^;]*/.exec(
+        r.setCookie ?? "",
+      )?.[0];
+      expect(
+        !!seenCookie,
+        `the Record home remembers the visit: ${r.setCookie}`,
+      );
+      await new Promise((ok) => setTimeout(ok, 1500));
+      await git(rw, "checkout", "-q", "main");
+      writeFileSync(
+        join(rw, "STATUS.md"),
+        "# Status\n\nThe maps project is live; tiles warm.\n",
+      );
+      await git(rw, "commit", "-qam", "status: tiles warm");
+      await git(rw, "push", "-q", rremote, "main");
+      for (let i = 0; i < 80; i++) {
+        const s = await api<{
+          pending: boolean;
+          activity: { subject: string }[];
+        }>("GET", "/api/repos/rec/record").catch(() => null);
+        if (
+          s &&
+          !s.pending &&
+          s.activity.some((x) => x.subject === "status: tiles warm")
+        )
+          break;
+        await new Promise((ok) => setTimeout(ok, 250));
+      }
+      const again = await fetch(BASE + "/acceptance/rec/record", {
+        headers: { cookie: `${b.cookie}; ${seenCookie}` },
+      }).then((x) => x.text());
+      const since = again.indexOf("Since you last looked");
+      expect(
+        since > 0 &&
+          again.indexOf("status: tiles warm") > since &&
+          again.indexOf("Earlier") > again.indexOf("status: tiles warm"),
+        "the change since the last visit, above the earlier ones",
+      );
       const plain = await b.get("/acceptance/wide/record");
       expect(
         plain.status === 302 && plain.location === "/acceptance/wide",
