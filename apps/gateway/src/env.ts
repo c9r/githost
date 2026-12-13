@@ -85,8 +85,10 @@ export interface Env {
    * Unset: no plans, no limits, no metering; githost as self-hosters know it.
    */
   PLANS?: string;
-  /** The engine container's idle time in ms before it sleeps (src/container.ts; default 600000). */
+  /** The engine container's idle time in ms before it sleeps (src/container.ts; default 120000, 2 minutes). */
   ENGINE_IDLE_MS?: string;
+  /** The engine classes' object limits, "<basic>,<standard-1>" (engine-size.ts); tests make them tiny. */
+  ENGINE_CLASS_OBJECTS?: string;
   /** The CI runner's idle tail in ms (default 300000). */
   RUNNER_IDLE_MS?: string;
   /** Tests only (tests/api/limits.ts, through GITHOST_RATE_LIMITS): JSON overrides of the rate limits. Never set in production. */

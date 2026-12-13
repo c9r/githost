@@ -227,6 +227,8 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
             protect: Vec::new(),
             skip_parsed: 0,
             paths: Vec::new(),
+            objects: header(&req, "x-githost-objects").and_then(|v| v.parse().ok()).unwrap_or(0),
+            max_objects: header(&req, "x-githost-max-objects").and_then(|v| v.parse().ok()),
         };
         // x-githost-head: "<default branch ref> <tip>" (the Repo DO's, read with the live packs):
         // what new branches' paths are compared against (overlap.rs).
@@ -272,6 +274,16 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
             Ok(mut r) => {
                 r.commands = commands;
                 respond_json(req, 200, &r)
+            }
+            Err(e) if e.downcast_ref::<PushTooLarge>().is_some() => {
+                // As TooManyCommands: a 400 with the client's capabilities, which the gateway
+                // turns into git's report-status `unpack <reason>`; and the count it needs.
+                let needs = e.downcast_ref::<PushTooLarge>().map_or(0, |t| t.needs);
+                let caps = commands.map(|c| c.capabilities);
+                let body = serde_json::to_vec(&serde_json::json!({"error": e.to_string(), "capabilities": caps})).unwrap_or_default();
+                let h = tiny_http::Header::from_bytes("content-type", "application/json").unwrap();
+                let n = tiny_http::Header::from_bytes("x-githost-needs-objects", needs.to_string()).unwrap();
+                req.respond(tiny_http::Response::from_data(body).with_status_code(400).with_header(h).with_header(n)).ok();
             }
             Err(e) => respond_json(req, 200, &ReceiveRes { error: Some(chain(&*e)), commands, ..Default::default() }),
         }
@@ -594,6 +606,10 @@ struct ReceiveReq {
     protect: Vec<(String, String, String)>,
     /// Refs whose changed paths are wanted (overlap.rs), with what each is compared against.
     paths: Vec<overlap::Want>,
+    /// The repository's object count before this push, and the most this engine's class holds
+    /// (`x-githost-objects`, `x-githost-max-objects`; gateway engine-size.ts). None: no limit.
+    objects: u64,
+    max_objects: Option<u64>,
 }
 
 #[derive(Serialize, Default)]
@@ -676,6 +692,27 @@ impl std::fmt::Display for TooManyCommands {
 }
 
 impl std::error::Error for TooManyCommands {}
+
+/// A push that would take the repository past the objects this engine's class holds (gateway
+/// engine-size.ts): refused before it's indexed, in git's terms, with the count it needs, so the
+/// Engine DO starts a class that holds it for the client's next push.
+#[derive(Debug)]
+struct PushTooLarge {
+    needs: u64,
+    max: u64,
+}
+
+impl std::fmt::Display for PushTooLarge {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "this push would bring the repository to {} objects, more than its engine was started for ({}); githost is starting a larger one: push again",
+            self.needs, self.max
+        )
+    }
+}
+
+impl std::error::Error for PushTooLarge {}
 
 /// The capabilities after the NUL of the first pkt-line (`<old> <new> <ref>\0<caps>`).
 fn first_capabilities(buf: &[u8]) -> Vec<String> {
@@ -874,6 +911,14 @@ fn receive(cfg: &Cfg, repo: &str, r: ReceiveReq, body: &mut dyn Read) -> Res<Rec
     } else if !header.is_empty() {
         if !valid_key(&r.key, repo) {
             return Err("invalid pack key".into());
+        }
+        // The pack's object count is in its header: past this engine's class, refuse it before
+        // any indexing (a push's memory is about 100 MiB + 200 B an object it indexes).
+        if let (Some(max), Ok(n)) = (r.max_objects, header.get(8..12).unwrap_or_default().try_into().map(u32::from_be_bytes)) {
+            let needs = r.objects.saturating_add(u64::from(n));
+            if needs > max {
+                return Err(Box::new(PushTooLarge { needs, max }));
+            }
         }
         // Indexed straight from the request: indexing keeps up with the upload, so the pack is
         // written once and hashed once, while it arrives.
@@ -1570,7 +1615,7 @@ fn import(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Value> {
             }
         }
     }
-    let res = receive(cfg, repo, ReceiveReq { body_len: None, skip_parsed: 0, key: r.key, skip: 0, packs: r.packs, tips, protect: Vec::new(), paths: Vec::new() }, &mut reader)?;
+    let res = receive(cfg, repo, ReceiveReq { body_len: None, skip_parsed: 0, key: r.key, skip: 0, packs: r.packs, tips, protect: Vec::new(), paths: Vec::new(), objects: 0, max_objects: None }, &mut reader)?;
     let mut v = serde_json::to_value(&res)?;
     v["refs"] = serde_json::Value::Array(refs);
     Ok(v)

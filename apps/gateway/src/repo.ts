@@ -30,6 +30,7 @@ import * as cg from "./commitwasm";
 import * as tm from "./treemirror";
 import { deletePacks, packKey, repackMax, repackPlan } from "./packstore";
 import { engineFetch } from "./budget";
+import { BYTES, OBJECTS } from "./engine-size";
 import { pruneCiEvents } from "./ci/events";
 import {
   ARCHIVE_AFTER_MS,
@@ -2370,6 +2371,9 @@ export class Repo extends CountedDurableObject<Env> {
         headers: {
           "x-githost-secret": this.env.INTERNAL_SECRET ?? "",
           "content-type": "application/json",
+          // The repository's objects and bytes, which size its engine (engine-size.ts).
+          [OBJECTS]: String(packs.reduce((a, p) => a + p.objects, 0)),
+          [BYTES]: String(packs.reduce((a, p) => a + p.bytes, 0)),
         },
         body: JSON.stringify({ packs: packs.map((p) => p.key), merge, key }),
       },

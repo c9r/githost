@@ -15,6 +15,16 @@ import {
   CountedEntrypoint,
 } from "./counted";
 import { loopbackFetcher } from "./loopback";
+import {
+  classFor,
+  countOf,
+  engineClasses,
+  type EngineClass,
+  type EngineSize,
+  grown,
+  NEEDS_OBJECTS,
+  withLimit,
+} from "./engine-size";
 import type { Env } from "./env";
 import { internal } from "./internal";
 import { engineIdleMs } from "./plans/plans-config";
@@ -23,8 +33,6 @@ import { engineIdleMs } from "./plans/plans-config";
 const PORT = 8080;
 /** The host the engine calls for R2 (its --gateway). */
 export const EGRESS_HOST = "gateway.internal";
-/** 1 vCPU, 6 GiB memory, 12 GB disk. */
-const INSTANCE = "standard-2";
 // Idle time before the container sleeps (ENGINE_IDLE_MS; default 2 minutes); its disk cache
 // refills from R2 on the next start. Prewarming (prewarm.ts) starts it before a person waits.
 
@@ -35,6 +43,18 @@ export class Engine extends CountedDurableObject<Env> {
   }
 
   private starting: Promise<void> | null = null;
+
+  /** The largest size this repository has been said to have (engine-size.ts). */
+  private size(): EngineSize {
+    return this.ctx.storage.kv.get<EngineSize>("size") ?? {};
+  }
+
+  /** The class the running container was started as: kept, since the container outlives this object. */
+  private running(): EngineClass {
+    const started = this.ctx.storage.kv.get<string>("instance");
+    const classes = engineClasses(this.env);
+    return classes.find((c) => c.instance === started) ?? classFor({}, classes);
+  }
 
   private container(): Container {
     const c = this.ctx.container;
@@ -55,9 +75,12 @@ export class Engine extends CountedDurableObject<Env> {
       );
       await c.interceptOutboundHttp(EGRESS_HOST, egress);
       const image = c.images.engine;
+      // Sized by the repository's objects and bytes (engine-size.ts); the largest when unknown.
+      const cls = classFor(this.size(), engineClasses(this.env));
+      this.ctx.storage.kv.put("instance", cls.instance);
       c.start({
         ...(image !== undefined ? { image } : {}),
-        instance: INSTANCE,
+        instance: cls.instance,
         enableInternet: false,
         env: { GITHOST_INTERNAL_SECRET: this.env.INTERNAL_SECRET ?? "" },
       });
@@ -77,13 +100,34 @@ export class Engine extends CountedDurableObject<Env> {
   }
 
   override async fetch(req: Request): Promise<Response> {
+    const known = this.size();
+    const size = grown(known, req.headers);
+    if (size.objects !== known.objects || size.bytes !== known.bytes)
+      this.ctx.storage.kv.put("size", size);
     if (!this.container().running) this.starting = null;
     this.starting ??= this.start().catch((e) => {
       this.starting = null;
       throw e;
     });
     await this.starting;
-    return this.container().getTcpPort(PORT).fetch(req);
+    const res = await this.container()
+      .getTcpPort(PORT)
+      .fetch(
+        new Request(req, { headers: withLimit(req.headers, this.running()) }),
+      );
+    const needs = countOf(res.headers.get(NEEDS_OBJECTS));
+    if (needs === undefined) return res;
+    // A push past this class's limit, refused before it was indexed: keep the count it needs and
+    // stop the container, so the client's next push starts the class that holds it.
+    const body = await res.arrayBuffer();
+    const now = this.size();
+    this.ctx.storage.kv.put("size", {
+      ...now,
+      objects: Math.max(needs, now.objects ?? 0),
+    });
+    this.starting = null;
+    await this.container().destroy();
+    return new Response(body, res);
   }
 }
 
