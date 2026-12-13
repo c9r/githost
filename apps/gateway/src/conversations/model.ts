@@ -76,6 +76,9 @@ export type Event = {
   at: string;
   label?: string | undefined;
   assignee?: string | undefined;
+  /** A file's `moved` and `reordered` (state or rank, before and after), and `reopened`'s state. */
+  from?: string | null | undefined;
+  to?: string | null | undefined;
 };
 
 /** The issue a file subject names as its parent. */
@@ -129,8 +132,17 @@ export type Conversation = {
    * rebuilt); for a database issue, the actor of its latest `assigned` event.
    */
   assigned_by: { assignee: string; by: string | null }[];
-  /** Derived events on this page's span: database issues' timeline; [] for files until the index keeps file history. */
+  /**
+   * Derived events: a database issue's timeline on this page's span; an issue file's history
+   * (record.ts subjectHistory, its last 50 commits) on the first page, newest first.
+   */
   events: Event[];
+  /**
+   * An issue file's events are cut: "dropped" (past its last 50 commits) or "not_indexed" (from
+   * before the history index); the rest is in `git log --follow -- <path>`. Null when they reach
+   * back to the file's creation, and for database issues.
+   */
+  events_earlier: "dropped" | "not_indexed" | null;
   /** All the comments, past this page too. */
   count: number;
   /** The cursor for the next page, opaque; null on the last. */

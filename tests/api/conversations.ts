@@ -48,6 +48,14 @@ interface Conversation {
 }
 interface Family {
   assigned_by: { assignee: string; by: string | null }[];
+  events: {
+    kind: string;
+    who: { login: string | null } | null;
+    assignee?: string;
+    from?: string | null;
+    to?: string | null;
+  }[];
+  events_earlier: string | null;
   parent: {
     path: string;
     found: boolean;
@@ -864,6 +872,23 @@ export async function run(t: Helpers) {
           { assignee: other.name, by: other.name },
         ],
         "assigned by: the pusher of the adding commit, then the caller",
+      );
+      // Its history as timeline events, once the record pass has read the API's commit: the
+      // assignment, by its caller; and nothing cut, as the history reaches back to the file's creation.
+      const told = (
+        await until(
+          () => family("issues/owned.md"),
+          (x) => x.json.events.length > 0,
+          "the timeline",
+        )
+      ).json;
+      eq(
+        [
+          told.events.map((e) => [e.kind, e.who?.login, e.assignee]),
+          told.events_earlier,
+        ],
+        [[["assigned", other.name, other.name]], null],
+        "the assignment as an event; the history complete",
       );
       // The API's commit is on main now: the steps below push from it.
       await git(work, "fetch", "-q", remote(R, writer), "main");
