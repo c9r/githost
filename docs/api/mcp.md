@@ -100,8 +100,10 @@ in your account, and you can end it under Settings → Connections.
 - **The client is its metadata document.** `client_id` is the https URL of a JSON document with
   that same `client_id`, its `redirect_uris` and, optionally, `client_name`. githost fetches it
   once (no redirects followed, at most 16 KiB, 5 s) and reuses it for a few minutes. The
-  `redirect_uri` must be one it lists exactly; a loopback one may differ in port. Only public
-  clients (`token_endpoint_auth_method: none`).
+  `redirect_uri` must be one it lists exactly; a loopback one may differ in port. githost sends a
+  browser only to an https redirect, or an http one on a loopback host, with no fragment: the
+  document's other `redirect_uris` (`javascript:`, `data:`, an app's own scheme) are left out, and
+  a document with none left is refused. Only public clients (`token_endpoint_auth_method: none`).
 - **Authorize.** `GET /oauth/authorize` with `response_type=code`, `client_id`, `redirect_uri`,
   `code_challenge` and `code_challenge_method=S256`, `state`, `scope` (`mcp`, `offline_access`)
   and `resource` (`<origin>/mcp`; nothing else is granted). A client or redirect githost can't
@@ -119,12 +121,36 @@ in your account, and you can end it under Settings → Connections.
     Any other reuse ends the connection.
   - A connection ends after 30 days unused, or a year after you made it, however it's used.
 - **What the token reaches.** An access token (`ghu_…`) works at `/mcp` only, as you, and for
-  exactly `<origin>/mcp`. The API and git refuse it, and so does everything outside `/mcp`. For now
-  it sees the read tools. The connector's own tools, whose acts are labeled with how they came,
-  come next. Each call asks your account whether the connection still stands, so ending one stops
-  its tokens on their next request.
+  exactly `<origin>/mcp`. The API and git refuse it, and so does everything outside `/mcp`. It sees
+  the connector's tools (below), not an agent's. Each call asks your account whether the connection
+  still stands, so ending one stops its tokens on their next request.
 - **Rate limits.** `/oauth/authorize` and `/oauth/token` are limited per address, because both
   make githost fetch a URL the client names.
 - **Connections** (a session only): `GET /api/user/connections` lists yours
   (`id`, `client_id`, `client_name`, `redirect_uri`, `resource`, `scope`, `created_at`,
   `last_used_at`, `ends_at`, in milliseconds), and `DELETE /api/user/connections/<id>` ends one.
+
+### The connector's tools
+
+A connection acts as you. Its tools are these, with the same names and arguments as the program's
+bootstrap connector. Each names its repository as `repo: "owner/name"`, and each answer links to
+its page on githost.
+
+| Tool | What it does |
+|---|---|
+| `repos` | The repositories you can reach, as for an agent. |
+| `program_status(repo, brief?)` | Where a program's repository stands: the same answer as an agent's `record`. |
+| `record(repo, read, …)` | Reads the repository: `read` is `file` (`path`, `ref`), `tree` (`path`, `ref`, `recursive`, `limit`), `history` (`ref`, `path`, `limit`, `after` or `cursor`) or `diff` (`base`, `head`, `page`, `per_page`). Each answers as the agent tool of the same kind (`read_file`, `list_tree`, `log`, `compare`). |
+| `project`, `board`, `decision`, `search` | As for an agent. |
+| `decide(repo, item, choice)` | Decides the decision file `item` for you, as an agent's `decide` does: refused unless it asks you, and committed against the file as read. |
+
+**What you do through a connection is yours, and says how it came.** The commit `decide` makes is
+yours: you're its pusher in the log and in provenance. githost writes its message, `Decided:
+<choice>`, and ends it with two trailers that only githost sets: `Via: claude-chat` and
+`Via-Client: <the app's name>`, from the app's own metadata document. You can't pass a message of
+your own here, so nothing a chat writes can change the label.
+
+The server describes itself in `serverInfo`: `title`, `description`, `websiteUrl` (githost's
+origin) and `icons` served from that origin. Its `instructions` are written for the person
+connecting, not for an agent.
+

@@ -10,7 +10,10 @@
 // - a code is single use, PKCE-bound, and a replay revokes its grant;
 // - refresh tokens rotate; the replaced one may be retried once within 60 s (that retry ends the pair
 //   the first use made), and any other reuse revokes the grant;
-// - a connector token works at /mcp only, as the owner, with the read tools; the API and git refuse it;
+// - a connector token works at /mcp only, as the owner, with the connector's tools; the API and git
+//   refuse it; its `decide` is the owner's commit, labeled `Via: claude-chat` with the app's name;
+// - every tool, the agents' and the connector's, meets the Connectors Directory's criteria, and the
+//   server says what it is (title, description, website, icons);
 // - Settings → Connections lists it, and ending it stops its tokens at once.
 // The time rules (code and token lifetimes, the grace window, the idle and one-year limits) are unit
 // tests over the same functions (apps/gateway/test/connector.test.ts).
@@ -37,7 +40,53 @@ type ServerMeta = {
   client_id_metadata_document_supported: boolean;
 };
 type Conn = { id: string; client_name: string; client_id: string };
-type ToolList = { result?: { tools: { name: string }[] } };
+type ToolList = { result?: { tools: ListedTool[] } };
+type ListedTool = {
+  name: string;
+  description: string;
+  annotations?: Record<string, unknown>;
+};
+type ToolOut = {
+  result?: {
+    isError?: boolean;
+    content: { text: string }[];
+    structuredContent: Record<string, unknown>;
+  };
+  error?: { code: number; message: string };
+};
+
+/** The note's tool names, in tools/list's order (mcp/tools.ts CONNECTOR_TOOLS). */
+const CONNECTOR_TOOLS = [
+  "repos",
+  "program_status",
+  "record",
+  "project",
+  "board",
+  "decision",
+  "search",
+  "decide",
+];
+
+/**
+ * The Connectors Directory's criteria for one listed tool, as failures: a title and readOnlyHint,
+ * destructiveHint on a write, and a description that says what the tool does, never orders the
+ * model to call something.
+ */
+function directoryFailures(t: ListedTool): string[] {
+  const a = t.annotations ?? {};
+  const out: string[] = [];
+  if (typeof a.title !== "string" || a.title === "") out.push("no title");
+  if (typeof a.readOnlyHint !== "boolean") out.push("no readOnlyHint");
+  if (a.readOnlyHint === false && typeof a.destructiveHint !== "boolean")
+    out.push("a write without destructiveHint");
+  if (
+    /\b(you must|always|never forget to|make sure to) (call|use|run)\b|^(call|use|run) /i.test(
+      t.description,
+    )
+  )
+    out.push("an imperative description");
+  return out.map((f) => `${t.name}: ${f}`);
+}
 
 const b64url = (b: Buffer) =>
   b
@@ -56,7 +105,7 @@ function pkce(): { verifier: string; challenge: string } {
 }
 
 export async function run(t: Helpers): Promise<void> {
-  const { check, eq, call, ok, mk, bearer, BASE, sh, tmp } = t;
+  const { check, eq, call, ok, mk, bearer, BASE, sh, tmp, until } = t;
   const expect: Helpers["expect"] = t.expect;
   const owner = await mk("conn-owner", "human");
   const agent = await mk("conn-agent");
@@ -96,6 +145,23 @@ export async function run(t: Helpers): Promise<void> {
     client_name: "Test chat",
     redirect_uris: [redirect],
     token_endpoint_auth_method: "none",
+  });
+  // Redirects githost must never send a browser to: listed alone, the document is refused; beside a
+  // usable one, they're left out.
+  const unsafe = [
+    "javascript:alert(1)",
+    "data:text/html,<p>x</p>",
+    "chatapp://callback",
+    "http://chat.example/callback",
+    `${cbase}/callback#frag`,
+  ];
+  docs.set("/unsafe.json", {
+    client_id: `${cbase}/unsafe.json`,
+    redirect_uris: unsafe,
+  });
+  docs.set("/mixed.json", {
+    client_id: `${cbase}/mixed.json`,
+    redirect_uris: [...unsafe, redirect],
   });
   docs.set("/other.json", {
     client_id: `${cbase}/someone-else.json`,
@@ -193,11 +259,32 @@ export async function run(t: Helpers): Promise<void> {
           "a redirect the document doesn't list",
           { ...base, redirect_uri: `${cbase}/elsewhere` },
         ],
+        [
+          "a document whose redirects are all unsafe",
+          { ...base, client_id: `${cbase}/unsafe.json` },
+        ],
+        ...unsafe.map(
+          (u) =>
+            [
+              `a listed redirect githost won't send a browser to: ${u}`,
+              { ...base, client_id: `${cbase}/mixed.json`, redirect_uri: u },
+            ] as const,
+        ),
       ] as const) {
         const r = await raw(authorizeUrl(q));
         await r.body?.cancel();
         eq([r.status, r.headers.get("location")], [400, null], what);
       }
+      // Beside the unsafe ones, the document's usable redirect still works.
+      const mixed = await raw(
+        authorizeUrl({ ...base, client_id: `${cbase}/mixed.json` }),
+      );
+      await mixed.body?.cancel();
+      expect(
+        mixed.status === 303 &&
+          (mixed.headers.get("location") ?? "").includes("/oauth/consent?req="),
+        `the mixed document's usable redirect: ${mixed.status} ${mixed.headers.get("location")}`,
+      );
       // Trusted client and redirect: errors go back to it, with the state and the issuer.
       for (const [what, q, error] of [
         ["no PKCE", { ...base, code_challenge: "" }, "invalid_request"],
@@ -316,6 +403,29 @@ export async function run(t: Helpers): Promise<void> {
       raw: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
     });
 
+  /** One tools/call, as whoever holds `auth`. */
+  const toolCall = async (
+    auth: string,
+    name: string,
+    args: Record<string, unknown>,
+  ) => {
+    const r = await call<ToolOut>("POST", "/mcp", {
+      auth,
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+      },
+      raw: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 3,
+        method: "tools/call",
+        params: { name, arguments: args },
+      }),
+    });
+    eq(r.status, 200, `tools/call ${name}: ${r.text.slice(0, 200)}`);
+    return r.json;
+  };
+
   await check(
     "oauth: the consent page names the client, unverified, and lets its form reach only that client",
     async () => {
@@ -422,7 +532,7 @@ export async function run(t: Helpers): Promise<void> {
 
   let live: Tokens | undefined;
   await check(
-    "oauth: a connector token is the owner at /mcp, with the read tools, and nothing anywhere else",
+    "oauth: a connector token is the owner at /mcp, with the connector's tools, and nothing anywhere else",
     async () => {
       const c = await connect();
       const t1 = await exchange(c.code, c.verifier);
@@ -430,14 +540,7 @@ export async function run(t: Helpers): Promise<void> {
       live = t1.json;
       const list = await tools(live.access_token);
       const names = (list.json.result?.tools ?? []).map((x) => x.name);
-      expect(
-        names.includes("record") && names.includes("read_file"),
-        `read tools: ${names.join(", ")}`,
-      );
-      expect(
-        !names.includes("commit_files") && !names.includes("decide"),
-        "no write tools yet",
-      );
+      eq(names, CONNECTOR_TOOLS, "the connector's own tools, and no agent's");
       const me = await call<{
         result?: { structuredContent?: { repositories?: unknown } };
       }>("POST", "/mcp", {
@@ -476,6 +579,189 @@ export async function run(t: Helpers): Promise<void> {
         401,
         "a refresh token is no credential",
       );
+    },
+  );
+
+  await check(
+    "oauth: the connector acts as the owner: program_status, record, and decide as the owner's commit labeled via claude-chat",
+    async () => {
+      expect(live !== undefined, "a live pair");
+      const as = `Bearer ${live.access_token}`;
+      const name = `surface-${owner.name}`;
+      const repo = `acceptance/${name}`;
+      await ok("POST", "/api/repos", {
+        body: { name, writers: [owner.name, agent.name], readers: [] },
+      });
+      // An agent sets up the record and asks the owner.
+      const seeded = await toolCall(bearer(agent), "commit_files", {
+        repo,
+        branch: "main",
+        expect: null,
+        message: "seed",
+        edits: [
+          {
+            path: ".githost/config",
+            content: "status: STATUS.md\ndecisions: decisions/\n",
+          },
+          { path: "STATUS.md", content: "# Status\n\nAll well.\n" },
+        ],
+      });
+      expect(seeded?.result?.isError !== true, "the agent seeds the record");
+      const asked = await toolCall(bearer(agent), "ask_decision", {
+        repo,
+        path: "decisions/pick.md",
+        title: "Pick one",
+        question: "Which?",
+        options: ["a", "b"],
+        for: [owner.name],
+      });
+      expect(asked?.result?.isError !== true, "the agent asks the owner");
+      // The record's index catches up with the push.
+      await until(
+        () =>
+          call(
+            "GET",
+            `/api/repos/${encodeURIComponent(repo)}/decisions/decisions/pick.md`,
+            { auth: bearer(agent) },
+          ),
+        (r) => r.status === 200,
+        "the record holds the decision",
+      );
+
+      const status = await toolCall(as, "program_status", { repo });
+      expect(
+        status?.result?.isError !== true &&
+          typeof status?.result?.structuredContent.page === "string",
+        `program_status: ${status?.result?.content[0]?.text}`,
+      );
+      const file = await toolCall(as, "record", {
+        repo,
+        read: "file",
+        path: "STATUS.md",
+      });
+      expect(
+        String(file?.result?.structuredContent.content).includes("All well."),
+        `record file: ${file?.result?.content[0]?.text}`,
+      );
+      const history = await toolCall(as, "record", { repo, read: "history" });
+      expect(history?.result?.isError !== true, "record history");
+      const bad = await toolCall(as, "record", { repo, read: "constructor" });
+      eq(bad?.result?.isError, true, "record with an unknown read");
+      const write = await toolCall(as, "commit_files", {
+        repo,
+        branch: "main",
+        message: "x",
+        edits: [],
+      });
+      eq(
+        write?.error?.code,
+        -32602,
+        "an agent's tool is unknown to the connector",
+      );
+
+      const decided = await toolCall(as, "decide", {
+        repo,
+        item: "decisions/pick.md",
+        choice: "a",
+      });
+      expect(
+        decided?.result?.isError !== true,
+        `decide: ${decided?.result?.content[0]?.text}`,
+      );
+      const sha = String(decided?.result?.structuredContent.commit);
+      const log = await ok<{ agent: string; new: string }[]>(
+        "GET",
+        `/api/repos/${encodeURIComponent(repo)}/log?limit=1`,
+      );
+      eq(
+        [log[0]?.agent, log[0]?.new],
+        [owner.name, sha],
+        "the commit is the owner's",
+      );
+      const commit = await ok<{ commit: { message: string } }>(
+        "GET",
+        `/api/v3/repos/${repo}/commits/${sha}`,
+      );
+      eq(
+        commit.commit.message,
+        "Decided: a\n\nVia: claude-chat\nVia-Client: Test chat",
+        "labeled as made through the app",
+      );
+      await until(
+        () =>
+          call<{ decided?: unknown }>(
+            "GET",
+            `/api/repos/${encodeURIComponent(repo)}/decisions/decisions/pick.md`,
+            { auth: bearer(agent) },
+          ),
+        (r) => r.json.decided === "a",
+        "the record says it's decided",
+      );
+    },
+  );
+
+  await check(
+    "oauth: every tool meets the Connectors Directory's criteria, and the server says what it is",
+    async () => {
+      expect(live !== undefined, "a live pair");
+      const failures: string[] = [];
+      for (const auth of [`Bearer ${live.access_token}`, bearer(agent)]) {
+        const list = await call<ToolList>("POST", "/mcp", {
+          auth,
+          headers: {
+            "content-type": "application/json",
+            accept: "application/json, text/event-stream",
+          },
+          raw: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+        });
+        for (const t of list.json.result?.tools ?? [])
+          failures.push(...directoryFailures(t));
+      }
+      eq(failures, [], "the criteria");
+      const init = await call<{
+        result?: {
+          serverInfo: {
+            title?: string;
+            description?: string;
+            websiteUrl?: string;
+            icons?: { src: string; mimeType: string }[];
+          };
+        };
+      }>("POST", "/mcp", {
+        auth: `Bearer ${live.access_token}`,
+        headers: {
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+        },
+        raw: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "initialize",
+          params: {
+            protocolVersion: "2025-11-25",
+            capabilities: {},
+            clientInfo: { name: "tests", version: "1" },
+          },
+        }),
+      });
+      const info = init.json.result?.serverInfo;
+      expect(
+        info !== undefined &&
+          (info.title ?? "") !== "" &&
+          (info.description ?? "") !== "" &&
+          (info.websiteUrl ?? "").startsWith("http") &&
+          (info.icons ?? []).length > 0,
+        `serverInfo: ${JSON.stringify(info)}`,
+      );
+      for (const icon of info?.icons ?? []) {
+        const r = await raw(icon.src);
+        await r.body?.cancel();
+        eq(
+          [r.status, (r.headers.get("content-type") ?? "").split(";")[0]],
+          [200, icon.mimeType],
+          `the icon ${icon.src}`,
+        );
+      }
     },
   );
 

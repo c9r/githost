@@ -201,7 +201,10 @@ export const CEILINGS: Record<string, number> = {
   "MCP tools/call (unknown tool)": 0,
   "MCP tools/list": 2,
   "MCP tools/call repos": 2, // GET /api/repos
-  "MCP tools/call record": 4, // GET /api/repos/{r}/record
+  // The agents' record (GET /api/repos/{r}/record, 4), and the connector's record, one of the read
+  // routes below by its `read` (history, GET …/commits, is the most: 5).
+  "MCP tools/call record": 5,
+  "MCP tools/call program_status": 4, // the connector's: GET /api/repos/{r}/record
   "MCP tools/call read_file": 4, // GET /api/repos/{r}/blob
   "MCP tools/call list_tree": 4, // GET /api/repos/{r}/tree
   "MCP tools/call log": 5, // GET /api/repos/{r}/commits
