@@ -4,6 +4,7 @@
 // light and dark side by side (components/Specimen.astro). Documented in docs/contributing/ui.md; shot by the
 // UI gate (tests/ui id "ui") and ui-shots. It grows as components are factored out of pages
 // (program repo, projects/design/system/INVENTORY.md).
+import { nested } from "../../lib/nest";
 import Blankslate from "../../components/Blankslate.astro";
 import Box from "../../components/Box.astro";
 import Breadcrumbs from "../../components/Breadcrumbs.astro";
@@ -429,7 +430,7 @@ const iconNames = Object.keys(ICONS) as IconName[];
         <div class="clone-demo"><CloneUrl id="ui-clone" url="http://127.0.0.1:8787/r/migration-planner-for-legacy-billing-v2.git" label="HTTPS" /></div>
       </Specimen>
       <Specimen title="Markdown" note=".markdown around engine-rendered HTML: every element the engine emits; code and tables scroll in their frame" wide>
-        <article class="markdown box box-body" aria-label="Sample README" set:html={markdownSample} />
+        <article class="markdown box box-body" aria-label="Sample README" set:html={nested(markdownSample)} />
       </Specimen>
       <Specimen title="Diff" note="with highlighting tokens on context, added and removed lines; line numbers and markers outside them" wide>
         <Diff files={diffSample} idPrefix="ui-diff" />

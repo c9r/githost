@@ -1,4 +1,5 @@
 ---
+import { nested } from "../../../lib/nest";
 import LatestCommit from "../../../components/LatestCommit.astro";
 /**
  * A repository's front page (Code → Files): the tree at a ref (the default branch unless
@@ -108,7 +109,7 @@ const authorDiffers = latest && (!latest.pushedBy || latest.pushedBy.agent !== l
           {readme && (
             <Box title={readme.name} id="readme" flush>
               <Fragment slot="actions"><a class="small" href={blobPath(name, ref, readme.path)}>View file</a></Fragment>
-              <article class="markdown readme-body" set:html={readme.html} />
+              <article class="markdown readme-body" set:html={nested(readme.html)} />
               {readme.truncated && <p class="small muted readme-cut">This README is longer than the part shown. <a href={blobPath(name, ref, readme.path)}>Read the whole file</a>.</p>}
             </Box>
           )}

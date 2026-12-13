@@ -395,6 +395,13 @@ descent), and a fixed height over a short line rides the words to the top. The g
 font's own metrics, and flags one more than 1.5px off. Layout is in CSS pixels, so what it reads at
 1x holds at 2x and 3x.
 
+**One h1.** A page has one h1, its subject: the pull request, the issue, the file, the decision, or
+the repository itself on its front page. The repository header is a heading only there (RepoHeader's
+`primary`); elsewhere its name is a link. Markdown shown inside a page with its own subject (a
+README, a status, release notes) goes through `nested()` (lib/nest.ts): its headings keep their
+look and read one level deeper. The gate's `h1Rule` counts the level-1 headings assistive
+technology reads on every page.
+
 **Spacing.** Every padding, margin and gap is one of the levels in `tokens.css`: `--space-pair` (an
 icon and its own word), `--space-inline` (between things in a line), `--pad-row` (inside a row, which
 centers its content), `--pad-sheet` (a sheet's head, body and foot), `--gap-rows` (between items in a
