@@ -5,6 +5,7 @@
 // names repositories by storage key (`r<id>`), which renames don't change. Creating a fork is a
 // fixed number of subrequests: authorize (3), the owner check (≤1), the parent snapshot, the
 // Registry claim and the new Repo DO (createRepo, 2), the ledger, and the fork's init: ≤10.
+import { parseJson, isJsonObject, type JsonObject } from "../json";
 import { type Env, accountStub, json, publicOrigin, repoStub } from "../env";
 import { ghError, type Route, type V3Ctx } from "../v3mount";
 import { authorize } from "../auth/authorize";
@@ -68,7 +69,12 @@ function repoOut(
 const invalid = (field: string, code = "invalid", message?: string) =>
   ghError(422, "Validation Failed", {
     errors: [
-      { resource: "Repository", field, code, ...(message ? { message } : {}) },
+      {
+        resource: "Repository",
+        field,
+        code,
+        ...(message !== undefined ? { message } : {}),
+      },
     ],
   });
 
@@ -78,12 +84,11 @@ const invalid = (field: string, code = "invalid", message?: string) =>
  * administrators fork anywhere, people into their own namespace, org owners into their org.
  */
 async function createFork(c: V3Ctx): Promise<Response> {
-  let v: Record<string, unknown> = {};
-  if (c.req.headers.get("content-length") !== "0" && c.req.body) {
+  let v: JsonObject = {};
+  if (c.req.headers.get("content-length") !== "0" && c.req.body !== null) {
     try {
-      const x = await c.req.json();
-      if (x && typeof x === "object" && !Array.isArray(x))
-        v = x as Record<string, unknown>;
+      const x = parseJson(await c.req.text());
+      if (isJsonObject(x)) v = x;
     } catch {
       // GitHub accepts an empty body
     }
@@ -91,19 +96,18 @@ async function createFork(c: V3Ctx): Promise<Response> {
   const s = c.auth.subject;
   // Reading the parent is can()'s (the route's action); creating the fork is a repository
   // creation, under the rule for fine-grained tokens that POST /user/repos follows.
-  const refused = s.token
-    ? fineGrainedWrite(s.token, "create-repository")
-    : null;
-  if (refused) return ghError(403, refused);
-  const login = s.type === "Anonymous" || s.id === 0 ? null : s.login; // the built-in admin has no namespace
+  const refused =
+    s.token !== null ? fineGrainedWrite(s.token, "create-repository") : null;
+  if (refused !== null) return ghError(403, refused);
+  const login = s.type === "Anonymous" || s.id === 0 ? undefined : s.login; // the built-in admin has no namespace
   const owner =
-    typeof v.organization === "string" && v.organization
+    typeof v.organization === "string" && v.organization !== ""
       ? v.organization
       : (login ?? c.repo.owner);
   if (!(validLogin(owner) || validAcceptanceLogin(owner)))
     return invalid("organization");
   if (!s.siteAdmin && owner.toLowerCase() !== login?.toLowerCase()) {
-    const view = await accountStub(c.env, owner).ownerView(login);
+    const view = await accountStub(c.env, owner).ownerView(login ?? null);
     if (view?.membership?.role !== "owner")
       return ghError(
         403,
@@ -112,7 +116,7 @@ async function createFork(c: V3Ctx): Promise<Response> {
   }
   const sameOwner = owner.toLowerCase() === c.repo.owner.toLowerCase();
   const name =
-    typeof v.name === "string" && v.name
+    typeof v.name === "string" && v.name !== ""
       ? v.name
       : sameOwner
         ? `${c.repo.name}-${c.auth.actor.name}`.slice(0, 100)
@@ -122,7 +126,7 @@ async function createFork(c: V3Ctx): Promise<Response> {
   // Claim the name first (Registry, then the new Repo DO), so a taken name records nothing.
   // The forker administers a fork made into an org; in their own namespace they own it already.
   const grants: NewGrant[] =
-    login && owner.toLowerCase() !== login.toLowerCase()
+    login !== undefined && owner.toLowerCase() !== login.toLowerCase()
       ? [{ login, role: "admin", refs: null }]
       : [];
   const visibility =
@@ -185,12 +189,18 @@ async function createFork(c: V3Ctx): Promise<Response> {
   );
 }
 
+/** A query parameter as a number; absent, 0 and non-numbers give the default. */
+function numberOr(raw: string | null, dflt: number): number {
+  const n = Number(raw ?? dflt);
+  return Number.isNaN(n) || n === 0 ? dflt : n;
+}
+
 async function listForks(c: V3Ctx): Promise<Response> {
   const per = Math.min(
-    Math.max(Number(c.url.searchParams.get("per_page") ?? 30) || 30, 1),
+    Math.max(numberOr(c.url.searchParams.get("per_page"), 30), 1),
     100,
   );
-  const page = Math.max(Number(c.url.searchParams.get("page") ?? 1) || 1, 1);
+  const page = Math.max(numberOr(c.url.searchParams.get("page"), 1), 1);
   const rows = await c.stub.listForks(per + 1, (page - 1) * per);
   const res = json(
     rows.slice(0, per).map((f) =>
@@ -217,13 +227,14 @@ async function listForks(c: V3Ctx): Promise<Response> {
  * both states, engine, update.
  */
 async function mergeUpstream(c: V3Ctx): Promise<Response> {
-  let v: Record<string, unknown> = {};
+  let v: JsonObject;
   try {
-    v = (await c.req.json()) as Record<string, unknown>;
+    const x = parseJson(await c.req.text());
+    v = isJsonObject(x) ? x : {};
   } catch {
     return ghError(400, "Problems parsing JSON");
   }
-  if (typeof v.branch !== "string" || !v.branch)
+  if (typeof v.branch !== "string" || v.branch === "")
     return ghError(422, "Validation Failed", {
       errors: [
         { resource: "Repository", field: "branch", code: "missing_field" },
@@ -234,24 +245,33 @@ async function mergeUpstream(c: V3Ctx): Promise<Response> {
     : `refs/heads/${v.branch}`;
   const branch = ref.slice("refs/heads/".length);
   const d = c.auth.can("contents:write", ref);
-  if (!d.ok) return ghError(d.status, d.reason, d.hint ? { hint: d.hint } : {});
+  if (!d.ok)
+    return ghError(
+      d.status,
+      d.reason,
+      d.hint !== undefined ? { hint: d.hint } : {},
+    );
   const { parent, parentId } = await c.stub.forkInfo();
-  if (!parent) return ghError(422, "this repository is not a fork");
+  if (parent === null) return ghError(422, "this repository is not a fork");
   const prn = parseRepo(parent);
-  const pa = prn ? await authorize(c.env, c.req, prn) : null;
-  if (!prn || !pa?.policy || !pa.can("contents:read").ok)
+  if (prn === null)
+    return ghError(404, "the parent repository is not visible to you");
+  const pa = await authorize(c.env, c.req, prn);
+  const policy = pa.policy;
+  if (policy === null || !pa.can("contents:read").ok)
     return ghError(404, "the parent repository is not visible to you");
   // A deleted parent's name may be taken again: that repository is not this fork's parent.
-  if (parentId !== null && pa.policy.id !== parentId)
+  if (parentId !== null && policy.id !== parentId)
     return ghError(404, "the parent repository no longer exists");
   const [ps, fs] = await Promise.all([
     repoStub(c.env, prn.full).state(),
     c.stub.state(),
   ]);
   const up = ps.refs.find((r) => r.name === ref)?.oid;
-  if (!up) return ghError(422, `the parent has no branch ${branch}`);
-  const cur = fs.refs.find((r) => r.name === ref)?.oid ?? null;
-  const out = { base_branch: `${pa.policy.owner}:${branch}` };
+  if (up === undefined)
+    return ghError(422, `the parent has no branch ${branch}`);
+  const cur = fs.refs.find((r) => r.name === ref)?.oid;
+  const out = { base_branch: `${policy.owner}:${branch}` };
   if (cur === up)
     return json({
       message: "This branch is not behind the upstream",
@@ -261,13 +281,13 @@ async function mergeUpstream(c: V3Ctx): Promise<Response> {
   const a = await adopt(c.env, {
     target: c.repo.key,
     targetPacks: fs.packs,
-    source: storageKey(pa.policy.id),
+    source: storageKey(policy.id),
     sourcePacks: ps.packs,
     head: up,
     have: fs.refs
       .filter((r) => !r.name.startsWith("refs/reviews/"))
       .map((r) => r.oid),
-    ...(cur !== null ? { ancestor: cur } : {}),
+    ...(cur !== undefined ? { ancestor: cur } : {}),
     agent: c.auth.actor.name,
   });
   if (!a.fastForward)
@@ -281,10 +301,10 @@ async function mergeUpstream(c: V3Ctx): Promise<Response> {
     true,
     a.pack ?? undefined,
   );
-  if (!r) throw new Error("update answers each ref it is given");
-  if (r.error) {
+  if (r === undefined) throw new Error("update answers each ref it is given");
+  if (r.error !== null) {
     // Keep the engine's cache and the pack list in step (forks/adopt.ts).
-    if (a.pack)
+    if (a.pack !== null)
       await c.stub.addPack(
         a.pack.key,
         a.pack.objects,
@@ -297,7 +317,7 @@ async function mergeUpstream(c: V3Ctx): Promise<Response> {
     return ghError(409, `${branch} moved meanwhile; retry`);
   }
   return json({
-    message: `Successfully fetched and fast-forwarded from upstream ${pa.policy.owner}/${pa.policy.name}:${branch}`,
+    message: `Successfully fetched and fast-forwarded from upstream ${policy.owner}/${policy.name}:${branch}`,
     merge_type: "fast-forward",
     ...out,
   });
@@ -311,12 +331,13 @@ async function mergeUpstream(c: V3Ctx): Promise<Response> {
 async function network(c: V3Ctx): Promise<Response> {
   if (!c.principal.admin) return ghError(404, "Not Found");
   const n = await c.stub.networkInfo();
-  const holders = n.network
-    ? await repoStub(c.env, ledgerName(n.network)).packHolders([
-        ...n.packs,
-        ...n.garbage,
-      ])
-    : {};
+  const holders =
+    n.network !== null
+      ? await repoStub(c.env, ledgerName(n.network)).packHolders([
+          ...n.packs,
+          ...n.garbage,
+        ])
+      : {};
   return json({ ...n, holders });
 }
 
