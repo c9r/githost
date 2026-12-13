@@ -275,7 +275,7 @@ describe("Web Push from the Inbox alarm", () => {
     for (const sub of subs) {
       const m = await messages(sub);
       expect(m).toHaveLength(1);
-      expect(m[0]?.payload.title).toBe("20 more updates");
+      expect(m[0]?.payload.title).toBe("20 updates");
       expect(m[0]?.payload.body).toBe(
         "atlas #20 Subject 20 · atlas #19 Subject 19",
       );

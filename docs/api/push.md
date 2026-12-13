@@ -72,7 +72,7 @@ one per subject. Its push service keeps it for a day (`TTL: 86400`). The service
 ```
 
 When one Inbox turn has more than three subjects for a device, that device gets one summary
-instead ("7 more updates", linking to `/notifications`).
+instead ("7 updates", with the newest two subjects, linking to `/notifications`).
 
 ## Limits
 
