@@ -1,12 +1,12 @@
 ---
 title: "Running your own githost"
-description: "From a fresh clone to a running instance on your Cloudflare account, with one command."
+description: "From a fresh clone to a running instance on your Cloudflare account: what you need, installing, and running pnpm selfhost."
 order: 1
 ---
 
 # Running your own githost
 
-githost runs entirely on Cloudflare: two Workers, Durable Objects, D1, R2, Queues, and two Containers. To run your own instance, you need a Cloudflare account and a domain on it. One command, `pnpm selfhost`, creates everything, deploys it, and prints the link that makes you its first administrator. Running it again after `git pull` upgrades the instance.
+githost runs entirely on Cloudflare: two Workers, Durable Objects, D1, R2, Queues, and two Containers. To run your own instance, you need a Cloudflare account and a domain on it. `pnpm selfhost` creates the resources, deploys githost, and prints the link that makes you its first administrator. Running it again after `git pull` upgrades the instance.
 
 This page is for whoever runs an instance. It goes from a fresh clone to a running instance: what you need, installing, and running `pnpm selfhost`. The pages after it follow an instance through its life:
 
