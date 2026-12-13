@@ -224,6 +224,10 @@ export function issueEventJson(
               : null,
         }
       : {}),
+    // Retiring an agent (pulls/store.ts handBack): the work it held, handed back to its creator.
+    ...(typeof d.handed_from === "string"
+      ? { handed_from: user(c, d.handed_from, null) }
+      : {}),
     ...(e.event === "review_requested" && typeof d.delegated_by === "string"
       ? {
           delegated_by: user(

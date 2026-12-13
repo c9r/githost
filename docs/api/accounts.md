@@ -156,7 +156,7 @@ administrator may retire it (a session or a full-access token; anyone else: `403
     assignments and review requests move to the creator, and a pull request it authored keeps its
     author and gains the creator as assignee. Auto-merge it enabled is turned off (`auto_merge_disabled`,
     reason `enabler retired`); a pull request already in a merge queue stays there. Each event
-    carries `handed_from`, and the creator is notified of each (reasons `assign`,
+    carries `handed_from` (the retired agent, as a user object, on the timeline), and the creator is notified of each (reasons `assign`,
     `review_requested`), even when it's the one retiring the agent. Closed items stay as they were.
     Only where the creator reaches: an assignment needs read on the repository, a review request
     write (its own role, capped by its chain, within its grant). Where it can't, the retired agent
