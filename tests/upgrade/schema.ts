@@ -8,17 +8,21 @@ import { readdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
+interface Master { type: string; name: string; tbl_name: string }
+interface Col { name: string; type: string; nn: number; d: string | null; pk: number }
+interface Obj { file: string; schema: string[] }
+
 /** One object's schema: "table(col type notnull default pk, …)" and "index on table(cols)" lines, sorted. */
-function schemaOf(db) {
-  const out = [];
-  const objects = db.prepare("SELECT type, name, tbl_name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' AND name NOT LIKE '\\_%' ESCAPE '\\'").all();
+function schemaOf(db: DatabaseSync): string[] {
+  const out: string[] = [];
+  const objects = db.prepare("SELECT type, name, tbl_name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' AND name NOT LIKE '\\_%' ESCAPE '\\'").all() as unknown as Master[];
   for (const o of objects) {
     if (o.type === "table") {
       // Column order isn't compared: an ADD COLUMN appends, a CREATE lists in place.
-      const cols = db.prepare(`SELECT name, type, "notnull" AS nn, dflt_value AS d, pk FROM pragma_table_info(?)`).all(o.name);
+      const cols = db.prepare(`SELECT name, type, "notnull" AS nn, dflt_value AS d, pk FROM pragma_table_info(?)`).all(o.name) as unknown as Col[];
       out.push(`table ${o.name}(${cols.map((c) => `${c.name} ${c.type}${c.nn ? " not null" : ""}${c.d !== null ? ` default ${c.d}` : ""}${c.pk ? ` pk${c.pk}` : ""}`).sort().join(", ")})`);
     } else if (o.type === "index") {
-      const cols = db.prepare("SELECT name FROM pragma_index_info(?)").all(o.name).map((c) => c.name ?? "<expr>");
+      const cols = db.prepare("SELECT name FROM pragma_index_info(?)").all(o.name).map((c) => (c as { name: string | null }).name ?? "<expr>");
       out.push(`index ${o.name} on ${o.tbl_name}(${cols.join(", ")})`);
     } else out.push(`${o.type} ${o.name}`);
   }
@@ -26,28 +30,28 @@ function schemaOf(db) {
 }
 
 /** The migrations an object has applied, as a sorted key ("" when it has no record). */
-function appliedOf(db) {
+function appliedOf(db: DatabaseSync): string {
   try {
-    return db.prepare("SELECT aspect || '/' || version AS k FROM _migrations ORDER BY k").all().map((r) => r.k).join(" ");
+    return db.prepare("SELECT aspect || '/' || version AS k FROM _migrations ORDER BY k").all().map((r) => (r as { k: string }).k).join(" ");
   } catch {
     return "";
   }
 }
 
 /** Differences, as readable lines; [] when every class is consistent. `wrangler` is serve's persist dir. */
-export function schemaDrift(wrangler) {
+export function schemaDrift(wrangler: string): string[] {
   const doDir = join(wrangler, "v3", "do");
   if (!existsSync(doDir)) return [`no Durable Object state under ${doDir}`];
-  const diffs = [];
+  const diffs: string[] = [];
   for (const cls of readdirSync(doDir)) {
-    const groups = new Map(); // applied → [{file, schema}]
+    const groups = new Map<string, Obj[]>(); // applied → [{file, schema}]
     for (const f of readdirSync(join(doDir, cls)).filter((f) => f.endsWith(".sqlite"))) {
       const db = new DatabaseSync(join(doDir, cls, f), { readOnly: true });
       try {
         const applied = appliedOf(db);
         if (!applied) continue; // never woken by code with migrations: it upgrades when it is
         if (!groups.has(applied)) groups.set(applied, []);
-        groups.get(applied).push({ file: f, schema: schemaOf(db) });
+        groups.get(applied)!.push({ file: f, schema: schemaOf(db) });
       } finally {
         db.close();
       }
@@ -56,7 +60,7 @@ export function schemaDrift(wrangler) {
       const [first, ...rest] = objs;
       for (const o of rest) {
         const a = new Set(first.schema), b = new Set(o.schema);
-        const only = (x, y) => [...x].filter((l) => !y.has(l));
+        const only = (x: Set<string>, y: Set<string>) => [...x].filter((l) => !y.has(l));
         const missing = only(a, b), extra = only(b, a);
         if (missing.length || extra.length)
           diffs.push(`${cls}: ${o.file} differs from ${first.file}: ${[...missing.map((l) => `only in the first: ${l}`), ...extra.map((l) => `only in the second: ${l}`)].join("; ")}`);

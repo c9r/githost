@@ -13,56 +13,90 @@
 // Node built-ins only.
 import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { createServer } from "node:http";
+import type { ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
 
-const b64u = (b) => Buffer.from(b).toString("base64url");
-const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+type Area = "google" | "oidc" | "github";
 
-/**
- * @param {{ users: Record<string, {sub?: string, githubId?: number, login?: string, email?: string,
- *   emailVerified?: boolean, extraEmails?: {email: string, verified: boolean}[], name?: string,
- *   hd?: string, nonce?: "wrong", expired?: boolean, badSig?: boolean}>,
- *   clients: Record<"google"|"oidc"|"github", {id: string, secret: string, redirect: string}> }} config
- */
-export async function startMockIdp(config) {
+/** A test user at the provider; the faults and extras are described above. */
+export interface MockUser {
+  sub?: string;
+  githubId?: number;
+  login?: string;
+  email?: string;
+  emailVerified?: boolean;
+  extraEmails?: { email: string; verified: boolean }[];
+  name?: string;
+  hd?: string;
+  nonce?: "wrong";
+  expired?: boolean;
+  badSig?: boolean;
+}
+export interface MockClient {
+  id: string;
+  secret: string;
+  redirect: string;
+}
+export interface MockConfig {
+  users: Record<string, MockUser>;
+  clients: Record<Area, MockClient>;
+}
+
+/** An authorization code's grant; used once. */
+interface Grant {
+  area: Area;
+  user: string;
+  clientId: string;
+  redirect: string | null;
+  challenge: string | null;
+  nonce: string | null;
+  at: number;
+  used?: boolean;
+}
+
+const b64u = (b: string | Buffer) => Buffer.from(b).toString("base64url");
+const esc = (s: string | null) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+export async function startMockIdp(config: MockConfig) {
   const key = generateKeyPairSync("rsa", { modulusLength: 2048 });
   const rogue = generateKeyPairSync("rsa", { modulusLength: 2048 });
   const kid = b64u(randomBytes(8));
   const jwk = { ...key.publicKey.export({ format: "jwk" }), kid, use: "sig", alg: "RS256" };
   /** code → grant; a grant is used once. */
-  const codes = new Map();
+  const codes = new Map<string, Grant>();
   /** GitHub access token → user id. */
-  const tokens = new Map();
+  const tokens = new Map<string, string>();
   /** What the tests can inspect: every token request, in order. */
-  const log = [];
+  const log: { area: Area; code: string | null; used: boolean | null }[] = [];
 
   let base = "";
-  const issuers = { google: () => `${base}/google`, oidc: () => `${base}/oidc` };
+  const issuers: Record<"google" | "oidc", () => string> = { google: () => `${base}/google`, oidc: () => `${base}/oidc` };
 
-  const signJwt = (claims, k = key.privateKey, keyId = kid) => {
+  const signJwt = (claims: object, k = key.privateKey, keyId = kid) => {
     const h = b64u(JSON.stringify({ alg: "RS256", typ: "JWT", kid: keyId }));
     const p = b64u(JSON.stringify(claims));
     return `${h}.${p}.${b64u(sign("sha256", Buffer.from(`${h}.${p}`), k))}`;
   };
 
-  const send = (res, status, body, headers = {}) => {
+  const send = (res: ServerResponse, status: number, body: string | object, headers: Record<string, string> = {}) => {
     const isJson = typeof body !== "string";
     res.writeHead(status, { "content-type": isJson ? "application/json" : "text/html; charset=utf-8", "cache-control": "no-store", ...headers });
     res.end(isJson ? JSON.stringify(body) : body);
   };
-  const readForm = (req) =>
-    new Promise((resolve) => {
+  const readForm = (req: AsyncIterable<unknown> & NodeJS.EventEmitter) =>
+    new Promise<URLSearchParams>((resolve) => {
       let s = "";
-      req.on("data", (d) => (s += d));
+      req.on("data", (d: string) => (s += d));
       req.on("end", () => resolve(new URLSearchParams(s)));
     });
 
-  function authorize(res, area, q, user) {
+  function authorize(res: ServerResponse, area: Area, q: URLSearchParams, user: string | null) {
     const client = config.clients[area];
     if (q.get("client_id") !== client.id) return send(res, 400, `<p>unknown client_id</p>`);
     // A provider never redirects to an unregistered URI: it shows an error instead.
     if (q.get("redirect_uri") !== client.redirect) return send(res, 400, `<p>redirect_uri isn't registered: ${esc(q.get("redirect_uri"))}</p>`);
     const back = new URL(client.redirect);
-    if (q.get("state")) back.searchParams.set("state", q.get("state"));
+    if (q.get("state")) back.searchParams.set("state", q.get("state")!);
     if (area !== "github" && q.get("response_type") !== "code") return send(res, 400, "<p>response_type must be code</p>");
     if (q.get("code_challenge_method") !== "S256" || !q.get("code_challenge")) return send(res, 400, "<p>PKCE S256 is required</p>");
     if (user === "deny") {
@@ -87,15 +121,15 @@ export async function startMockIdp(config) {
     return send(res, 302, "", { location: back.toString() });
   }
 
-  function token(res, area, f, auth) {
+  function token(res: ServerResponse, area: Area, f: URLSearchParams, auth?: string) {
     const client = config.clients[area];
     let id = f.get("client_id");
     let secret = f.get("client_secret");
     if (auth?.startsWith("Basic ")) [id, secret] = Buffer.from(auth.slice(6), "base64").toString().split(":");
     const code = f.get("code");
-    const g = codes.get(code);
+    const g = codes.get(code!);
     log.push({ area, code, used: g?.used ?? null });
-    const bad = (error, status = 400) => send(res, area === "github" ? 200 : status, { error });
+    const bad = (error: string, status = 400) => send(res, area === "github" ? 200 : status, { error });
     if (id !== client.id || secret !== client.secret) return bad("invalid_client", 401);
     if (!g || g.area !== area) return bad(area === "github" ? "bad_verification_code" : "invalid_grant");
     if (g.used) return bad(area === "github" ? "bad_verification_code" : "invalid_grant");
@@ -127,7 +161,7 @@ export async function startMockIdp(config) {
     return send(res, 200, { access_token: b64u(randomBytes(18)), token_type: "Bearer", expires_in: 3600, id_token: idToken });
   }
 
-  function githubApi(res, path, auth) {
+  function githubApi(res: ServerResponse, path: string, auth?: string) {
     const t = /^Bearer (.+)$/.exec(auth ?? "")?.[1];
     const user = t && tokens.get(t);
     if (!user) return send(res, 401, { message: "Bad credentials" });
@@ -141,12 +175,13 @@ export async function startMockIdp(config) {
   }
 
   const server = createServer(async (req, res) => {
-    const url = new URL(req.url, base);
+    const url = new URL(req.url!, base);
     const p = url.pathname;
     const m = /^\/(google|oidc)(\/.*)$/.exec(p);
     try {
       if (m) {
-        const [, area, rest] = m;
+        const area = m[1] as "google" | "oidc";
+        const rest = m[2];
         const iss = issuers[area]();
         if (rest === "/.well-known/openid-configuration" && req.method === "GET")
           return send(res, 200, {
@@ -179,8 +214,8 @@ export async function startMockIdp(config) {
       send(res, 500, { error: String(e) });
     }
   });
-  await new Promise((r) => server.listen(0, "127.0.0.1", r));
-  base = `http://127.0.0.1:${server.address().port}`;
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   return {
     base,
     log,
@@ -198,6 +233,6 @@ export async function startMockIdp(config) {
       AUTH_OIDC_CLIENT_SECRET: clients.oidc.secret,
       AUTH_OIDC_NAME: "Acme SSO",
     }),
-    close: () => new Promise((r) => server.close(r)),
+    close: () => new Promise<unknown>((r) => server.close(r)),
   };
 }

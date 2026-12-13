@@ -3,7 +3,7 @@
 // what comes before the first step is the job's setup. Steps that never ran (skipped) write
 // nothing, so sections go to the steps that ran, in order. Pure: the job page renders with it
 // on the server and the live island with it in the browser.
-import type { CiStep } from "./api";
+import type { CiStep } from "./ci";
 
 /** A run of text in one style: `c` is space-separated classes (a-red, a-b, …), or absent for plain. */
 export interface Span {

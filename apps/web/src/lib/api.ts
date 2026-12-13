@@ -375,8 +375,10 @@ export interface CodeSearch {
 
 // ---- CI: GitHub's actions / checks / statuses shapes (docs/API.md, "CI"), the fields the UI reads ----
 
-export type CiStatus = "queued" | "in_progress" | "waiting" | "pending" | "requested" | "completed";
-export type CiConclusion = "success" | "failure" | "cancelled" | "skipped" | "neutral" | "timed_out" | "action_required" | "stale" | null;
+// The step and its states live in ci.ts, which imports nothing: joblog.ts needs them, and its
+// tests run under Node without this module's Workers graph.
+import type { CiConclusion, CiStatus, CiStep } from "./ci";
+export type { CiConclusion, CiStatus, CiStep } from "./ci";
 export interface CiUser { login: string; type: "Bot" | "User" | string }
 export interface CiWorkflow { id: number; name: string; path: string }
 export interface CiRun {
@@ -406,7 +408,6 @@ export interface CiRun {
   /** Ours: no runner has taken this run yet; githost keeps trying. */
   waiting_for_runner?: { tries: number; next_try_at: string | null; last_error: string | null } | null;
 }
-export interface CiStep { number: number; name: string; status: CiStatus; conclusion: CiConclusion; started_at: string | null; completed_at: string | null }
 export interface CiJob {
   id: number;
   run_id: number;

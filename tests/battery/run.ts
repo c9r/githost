@@ -13,6 +13,7 @@
 // Exit status is 0 only if every check passes.
 
 import { execFile, execFileSync, spawn } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
 import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import http from 'node:http';
@@ -59,32 +60,89 @@ const LONG = 1_800_000; // git timeout for large transfers, ms
 const RUN = Date.now().toString(36) + Math.floor(Math.random() * 36 ** 3).toString(36);
 const Z = 'ZERO'; // marker for the all-zero object id in log entries
 
+interface Agent {
+  name: string;
+  token: string;
+}
+interface Repo {
+  name: string;
+  url: string;
+}
+interface GitResult {
+  code: number;
+  stdout: string;
+  stderr: string;
+}
+interface GitOpts {
+  cwd?: string;
+  timeout?: number;
+  env?: Record<string, string>;
+}
+interface LogEntry {
+  agent: string;
+  ref: string;
+  old: string;
+  new: string;
+}
+interface Gen {
+  commits: number;
+  objects: number;
+  bytes: number;
+  mb: number;
+  head: string;
+}
+interface Shas {
+  main1: string;
+  feature1: string;
+  main2: string;
+}
+interface State {
+  agents: { writer?: Agent; reader?: Agent; outsider?: Agent };
+  conc: Agent[];
+  repos: { main?: Repo; conc?: Repo; large?: Repo; dups?: Repo; many?: Repo };
+  mainShas: Shas | null;
+  large?: { src: string; gen: Gen };
+}
+interface EarlyResult {
+  beforeReady: boolean;
+  status: number | undefined;
+  body: string;
+}
+interface ErrLike {
+  message?: string;
+  cause?: { code?: string; message?: string };
+}
+interface ExecError extends Error {
+  stderr?: string;
+}
+
 // ---------------------------------------------------------------- reporting
 
 let passed = 0;
 let failed = 0;
-let SERVER = null;
+let SERVER: ChildProcess | null = null;
 let STOPPING = false; // set when we stop serve ourselves, so its exit is not a failure
 
-const oneLine = (s, max = 400) => {
+const oneLine = (s: unknown, max = 400): string => {
   const t = String(s).replace(/\s+/g, ' ').trim();
   return t.length > max ? `${t.slice(0, max)}...` : t;
 };
-const errMsg = (e) => {
+const errMsg = (e: unknown): string => {
   if (!e) return 'unknown error';
-  const base = e.message ?? String(e);
-  return e.cause ? `${base} (${e.cause.code ?? e.cause.message ?? e.cause})` : base;
+  const x = e as ErrLike;
+  const base = x.message ?? String(e);
+  return x.cause ? `${base} (${x.cause.code ?? x.cause.message ?? x.cause})` : base;
 };
-const info = (msg) => console.log(`INFO ${msg}`);
+const info = (msg: string) => console.log(`INFO ${msg}`);
 
-function report(ok, name, ms, detail) {
+function report(ok: boolean, name: string, ms: number, detail?: string) {
   if (ok) passed++;
   else failed++;
   const tail = detail ? ` -- ${oneLine(detail)}` : '';
   console.log(`${ok ? 'PASS' : 'FAIL'} ${name} [${ms.toFixed(0)} ms]${tail}`);
 }
 
-async function check(name, fn) {
+async function check<T>(name: string, fn: () => T | Promise<T>): Promise<T | undefined> {
   const t0 = performance.now();
   try {
     const value = await fn();
@@ -97,7 +155,7 @@ async function check(name, fn) {
 }
 
 // A phase that cannot run at all (its inputs are missing) is one failure.
-async function phase(name, fn) {
+async function phase(name: string, fn: () => Promise<void> | void) {
   try {
     await fn();
   } catch (e) {
@@ -105,28 +163,28 @@ async function phase(name, fn) {
   }
 }
 
-function expect(cond, msg) {
+function expect(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error(msg);
 }
-function expectEq(actual, expected, what) {
+function expectEq(actual: unknown, expected: unknown, what: string) {
   if (actual !== expected) throw new Error(`${what}: expected ${expected}, got ${actual}`);
 }
-function expectJson(actual, expected, what) {
+function expectJson(actual: unknown, expected: unknown, what: string) {
   const a = JSON.stringify(actual);
   const e = JSON.stringify(expected);
   if (a !== e) throw new Error(`${what}: expected ${oneLine(e, 600)} got ${oneLine(a, 600)}`);
 }
-function need(v, what) {
+function need<T>(v: T | undefined | null, what: string): T {
   if (v === undefined || v === null) throw new Error(`no ${what}: an earlier step failed`);
   return v;
 }
 
 // ---------------------------------------------------------------- git
 
-let GIT_ENV = {};
+let GIT_ENV: Record<string, string> = {};
 
-function git(args, { cwd, timeout = 180_000, env: extraEnv } = {}) {
-  return new Promise((resolve) => {
+function git(args: string[], { cwd, timeout = 180_000, env: extraEnv }: GitOpts = {}): Promise<GitResult> {
+  return new Promise<GitResult>((resolve) => {
     execFile(
       'git',
       ['-c', 'credential.helper=', '-c', 'commit.gpgsign=false', ...args],
@@ -141,27 +199,27 @@ function git(args, { cwd, timeout = 180_000, env: extraEnv } = {}) {
   });
 }
 
-async function gitOk(args, opts) {
+async function gitOk(args: string[], opts?: GitOpts): Promise<string> {
   const r = await git(args, opts);
   if (r.code !== 0) throw new Error(`git ${args[0]} exited ${r.code}: ${oneLine(r.stderr)}`);
   return r.stdout.trim();
 }
 
-const rev = (dir, ref) => gitOk(['rev-parse', ref], { cwd: dir });
+const rev = (dir: string, ref: string) => gitOk(['rev-parse', ref], { cwd: dir });
 
 // Credentials go in the URL; the base is the host we were given.
-function authUrl(url, name, token) {
+function authUrl(url: string, name?: string, token?: string) {
   const u = new URL(url, BASE);
   if (name !== undefined) {
     u.username = name;
-    u.password = token;
+    u.password = token!;
   }
   return u.toString();
 }
 
-async function lsRemote(url) {
+async function lsRemote(url: string): Promise<Record<string, string>> {
   const out = await gitOk(['ls-remote', url]);
-  const refs = {};
+  const refs: Record<string, string> = {};
   for (const line of out.split('\n')) {
     const m = /^([0-9a-f]{40,64})\t(refs\/\S+)$/.exec(line.trim());
     if (m) refs[m[2]] = m[1];
@@ -170,7 +228,7 @@ async function lsRemote(url) {
 }
 
 // Write one file and commit it in dir. Returns the new commit id.
-async function commitFile(dir, rel, content, message) {
+async function commitFile(dir: string, rel: string, content: string, message: string) {
   const abs = path.join(dir, rel);
   mkdirSync(path.dirname(abs), { recursive: true });
   writeFileSync(abs, content);
@@ -181,14 +239,14 @@ async function commitFile(dir, rel, content, message) {
 
 // ---------------------------------------------------------------- admin API
 
-async function admin(method, p, body, token = TOKEN) {
+async function admin(method: string, p: string, body?: unknown, token = TOKEN) {
   const res = await fetch(BASE + p, {
     method,
     headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const text = await res.text();
-  let json;
+  let json: unknown;
   try {
     json = JSON.parse(text);
   } catch {
@@ -197,36 +255,36 @@ async function admin(method, p, body, token = TOKEN) {
   return { status: res.status, json, text };
 }
 
-async function adminOk(method, p, body) {
+async function adminOk(method: string, p: string, body?: unknown): Promise<unknown> {
   const r = await admin(method, p, body);
   expect(r.status >= 200 && r.status < 300, `${method} ${p} -> HTTP ${r.status}: ${oneLine(r.text, 200)}`);
   return r.json;
 }
 
-async function createAgent(name) {
-  const a = await adminOk('POST', '/acceptance/agents', { name });
+async function createAgent(name: string): Promise<Agent> {
+  const a = (await adminOk('POST', '/acceptance/agents', { name })) as { name?: string; token?: string } | undefined;
   expect(a && typeof a === 'object' && a.name === name, `agent ${name}: unexpected response ${oneLine(JSON.stringify(a))}`);
   expect(typeof a.token === 'string' && a.token.length >= 16, `agent ${name}: no usable token`);
   return { name, token: a.token };
 }
 
-async function createRepo(kind, grants) {
+async function createRepo(kind: string, grants: { writers: string[]; readers: string[] }): Promise<Repo> {
   const name = `${kind}-${RUN}`;
-  const r = await adminOk('POST', '/acceptance/repos', { name, ...grants });
+  const r = (await adminOk('POST', '/acceptance/repos', { name, ...grants })) as { url?: string } | undefined;
   expect(r && typeof r.url === 'string' && r.url.length > 0, `repo ${name}: unexpected response ${oneLine(JSON.stringify(r))}`);
   return { name, url: new URL(r.url, BASE).toString() };
 }
 
-const getLog = (repo) => adminOk('GET', `/acceptance/repos/${repo}/log`);
+const getLog = async (repo: string) => (await adminOk('GET', `/acceptance/repos/${repo}/log`)) as LogEntry[];
 
 // Log normalisation: zero ids become Z so create/delete compare by meaning.
-const zn = (s) => (/^0+$/.test(s) ? Z : s);
-const normLog = (entries) => entries.map((e) => [e.agent, e.ref, zn(e.old), zn(e.new)]);
+const zn = (s: string) => (/^0+$/.test(s) ? Z : s);
+const normLog = (entries: LogEntry[]) => entries.map((e) => [e.agent, e.ref, zn(e.old), zn(e.new)]);
 
 // Every entry must start from the state the previous entry left, and the final
 // state must equal what the remote advertises.
-function checkChain(entries, finalRefs) {
-  const state = {};
+function checkChain(entries: LogEntry[], finalRefs: Record<string, string>) {
+  const state: Record<string, string> = {};
   for (const e of entries) {
     const cur = state[e.ref] ?? Z;
     expect(zn(e.old) === cur, `log chain broken at ${e.ref} (${e.agent}): old ${e.old} but ref was ${cur}`);
@@ -244,9 +302,9 @@ function checkChain(entries, finalRefs) {
  * Wait until PORT accepts a connection (polling), then POST /acceptance/agents right away. Plain
  * node:http, no timeout: the host may still be building, for minutes.
  */
-async function earlyRequest(isReady) {
+async function earlyRequest(isReady: () => boolean): Promise<EarlyResult> {
   const open = () =>
-    new Promise((resolve) => {
+    new Promise<boolean>((resolve) => {
       const s = net.connect(Number(PORT), '127.0.0.1', () => (s.destroy(), resolve(true)));
       s.on('error', () => resolve(false));
     });
@@ -256,7 +314,7 @@ async function earlyRequest(isReady) {
   }
   const beforeReady = !isReady();
   const body = JSON.stringify({ name: `early-${process.pid}` });
-  return new Promise((resolve) => {
+  return new Promise<EarlyResult>((resolve) => {
     const req = http.request(
       { host: '127.0.0.1', port: Number(PORT), method: 'POST', path: '/acceptance/agents', headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) } },
       (res) => {
@@ -270,8 +328,8 @@ async function earlyRequest(isReady) {
   });
 }
 
-function startServer(logPath) {
-  return new Promise((resolve, reject) => {
+function startServer(logPath: string): Promise<ChildProcess> {
+  return new Promise<ChildProcess>((resolve, reject) => {
     const child = spawn('pnpm', ['acceptance:serve'], {
       cwd: REPO_ROOT,
       env: { ...process.env, PORT: String(PORT), ACCEPTANCE_TOKEN: TOKEN },
@@ -279,7 +337,7 @@ function startServer(logPath) {
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let settled = false;
-    const finish = (err) => {
+    const finish = (err?: Error) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
@@ -290,7 +348,7 @@ function startServer(logPath) {
       () => finish(new Error(`no "ready" line within ${SERVE_TIMEOUT_MS} ms (log: ${logPath})`)),
       SERVE_TIMEOUT_MS,
     );
-    const onLine = (line) => {
+    const onLine = (line: string) => {
       appendFileSync(logPath, `${line}\n`);
       if (line.includes('ready')) finish();
     };
@@ -304,13 +362,13 @@ function startServer(logPath) {
   });
 }
 
-function stopServer(child) {
+function stopServer(child: ChildProcess): Promise<void> {
   STOPPING = true;
-  return new Promise((resolve) => {
+  return new Promise<void>((resolve) => {
     if (child.exitCode !== null || child.signalCode !== null) return resolve();
-    const killGroup = (sig) => {
+    const killGroup = (sig: NodeJS.Signals) => {
       try {
-        process.kill(-child.pid, sig);
+        process.kill(-child.pid!, sig);
       } catch {
         try {
           child.kill(sig);
@@ -333,7 +391,7 @@ function stopServer(child) {
 
 // ---------------------------------------------------------------- setup
 
-async function setup(S) {
+async function setup(S: State) {
   await check('admin: a wrong admin token is refused', async () => {
     const r = await admin('POST', '/acceptance/agents', { name: `intruder-${RUN}` }, `${TOKEN}x`);
     expect(r.status === 401 || r.status === 403, `expected 401 or 403, got ${r.status}`);
@@ -366,13 +424,13 @@ async function setup(S) {
 
 // ---------------------------------------------------------------- writer
 
-async function writerPhase(S, tmp) {
+async function writerPhase(S: State, tmp: string) {
   const w = need(S.agents.writer, 'writer agent');
   const url = need(S.repos.main, 'main repo').url;
   const wUrl = authUrl(url, w.name, w.token);
   const A = path.join(tmp, 'writer-a');
   const B = path.join(tmp, 'writer-b');
-  const sh = {};
+  const sh = {} as Shas;
   S.mainShas = sh;
 
   await check('writer: clone empty repo', () => gitOk(['clone', '-q', wUrl, A]));
@@ -436,7 +494,7 @@ async function writerPhase(S, tmp) {
 // ---------------------------------------------------------------- protocol v2, shallow, filter
 
 // These check what the server does, not just whether the client exits 0.
-async function cheapClonePhase(S, tmp) {
+async function cheapClonePhase(S: State, tmp: string) {
   const w = need(S.agents.writer, 'writer agent');
   const repo = need(S.repos.main, 'main repo');
   const wUrl = authUrl(repo.url, w.name, w.token);
@@ -468,7 +526,7 @@ async function cheapClonePhase(S, tmp) {
 
 // ---------------------------------------------------------------- reader, outsiders
 
-async function readerPhase(S, tmp) {
+async function readerPhase(S: State, tmp: string) {
   const r = need(S.agents.reader, 'reader agent');
   const rUrl = authUrl(need(S.repos.main, 'main repo').url, r.name, r.token);
   const R = path.join(tmp, 'reader');
@@ -483,11 +541,11 @@ async function readerPhase(S, tmp) {
   });
 }
 
-async function refusalPhase(S, tmp) {
+async function refusalPhase(S: State, tmp: string) {
   const url = need(S.repos.main, 'main repo').url;
   const outsider = need(S.agents.outsider, 'outsider agent');
   const writer = need(S.agents.writer, 'writer agent');
-  const attempts = [
+  const attempts: [string, string][] = [
     ['outsider: clone refused', authUrl(url, outsider.name, outsider.token)],
     ['no credentials: clone refused', authUrl(url)],
     ['wrong token: clone refused', authUrl(url, writer.name, `${writer.token}x`)],
@@ -502,7 +560,7 @@ async function refusalPhase(S, tmp) {
   }
 }
 
-async function logPhase(S) {
+async function logPhase(S: State) {
   const repo = need(S.repos.main, 'main repo');
   const w = need(S.agents.writer, 'writer agent');
   const sh = need(S.mainShas, 'writer shas');
@@ -524,17 +582,17 @@ async function logPhase(S) {
 
 // ---------------------------------------------------------------- concurrency
 
-async function concurrencyPhase(S, tmp) {
+async function concurrencyPhase(S: State, tmp: string) {
   expect(S.conc.length === CONC, `have ${S.conc.length} of ${CONC} concurrency agents`);
   const agents = S.conc;
   const n = agents.length;
   const repo = need(S.repos.conc, 'conc repo');
-  const urlOf = (i) => authUrl(repo.url, agents[i].name, agents[i].token);
+  const urlOf = (i: number) => authUrl(repo.url, agents[i].name, agents[i].token);
   const dirs = agents.map((_, i) => path.join(tmp, 'conc', `a${i}`));
   mkdirSync(path.join(tmp, 'conc'), { recursive: true });
-  const expectedRace = [];
-  const lanes = [];
-  let baseSha;
+  const expectedRace: string[][] = [];
+  const lanes: string[][] = [];
+  let baseSha: string | undefined;
 
   await check(`concurrency: ${n} writers, first agent seeds main`, async () => {
     await gitOk(['clone', '-q', urlOf(0), dirs[0]]);
@@ -566,8 +624,8 @@ async function concurrencyPhase(S, tmp) {
       );
 
       const results = await Promise.all(dirs.map((d) => git(['push', 'origin', 'HEAD:refs/heads/race'], { cwd: d })));
-      const won = [];
-      const lost = [];
+      const won: number[] = [];
+      const lost: number[] = [];
       results.forEach((res, i) => (res.code === 0 ? won : lost).push(i));
       expect(
         won.length === 1,
@@ -616,9 +674,9 @@ async function concurrencyPhase(S, tmp) {
 // The same objects arriving in more than one push must never reach a client twice
 // ("The same object ... appears twice in the pack"), and a push whose updates are all
 // refused must leave nothing behind.
-async function duplicatesPhase(S, tmp) {
+async function duplicatesPhase(S: State, tmp: string) {
   const w = need(S.agents.writer, 'writer agent');
-  let url;
+  let url: string | undefined;
   await check('duplicates: create repo', async () => {
     const repo = await createRepo('dups', { writers: [w.name], readers: [] });
     S.repos.dups = repo;
@@ -637,7 +695,7 @@ async function duplicatesPhase(S, tmp) {
     // refuses refs/heads/a too.
     const r = await git(['push', '--atomic', 'origin', 'HEAD:refs/heads/a', 'tg:refs/heads/bad'], { cwd: src });
     expect(r.code !== 0, 'push of a tag to refs/heads/bad was accepted');
-    const refs = await lsRemote(url);
+    const refs = await lsRemote(url!);
     expect(!refs['refs/heads/a'] && !refs['refs/heads/bad'], `refused refs exist: ${Object.keys(refs).join(' ')}`);
   });
 
@@ -660,7 +718,7 @@ async function duplicatesPhase(S, tmp) {
   for (const v of ['2', '0']) {
     await check(`duplicates: protocol v${v} clone has every object once and passes fsck --strict`, async () => {
       const d = path.join(tmp, `dups-clone-v${v}`);
-      await gitOk(['-c', `protocol.version=${v}`, '-c', 'fetch.fsckObjects=true', 'clone', '-q', url, d]);
+      await gitOk(['-c', `protocol.version=${v}`, '-c', 'fetch.fsckObjects=true', 'clone', '-q', url!, d]);
       await gitOk(['fsck', '--full', '--strict'], { cwd: d });
       const branches = (await gitOk(['for-each-ref', '--format=%(refname)', 'refs/remotes/origin/'], { cwd: d }))
         .split('\n')
@@ -680,9 +738,9 @@ async function duplicatesPhase(S, tmp) {
 // Many small pushes: each adds a pack. Clones and fetches must keep working (and, with the
 // server's subrequest budget enforced, stay within it) however many packs a repo has.
 const MANY_PUSHES = 220;
-async function manyPushesPhase(S, tmp) {
+async function manyPushesPhase(S: State, tmp: string) {
   const w = need(S.agents.writer, 'writer agent');
-  let url;
+  let url: string | undefined;
   await check('many pushes: create repo', async () => {
     const repo = await createRepo('many', { writers: [w.name], readers: [] });
     S.repos.many = repo;
@@ -697,7 +755,7 @@ async function manyPushesPhase(S, tmp) {
     for (let i = 0; i < MANY_PUSHES; i++) {
       await commitFile(src, `f${i % 17}.txt`, `push ${i}\n`, `push ${i}`);
       await gitOk(['push', '-q', 'origin', 'main'], { cwd: src });
-      if (i === 9) await gitOk(['clone', '-q', url, early]);
+      if (i === 9) await gitOk(['clone', '-q', url!, early]);
     }
     info(`${MANY_PUSHES} pushes: ${((performance.now() - t0) / MANY_PUSHES).toFixed(0)} ms each`);
   });
@@ -706,7 +764,7 @@ async function manyPushesPhase(S, tmp) {
     await check(`many pushes: protocol v${v} clone is complete and passes fsck --strict (timed)`, async () => {
       const d = path.join(tmp, `many-clone-v${v}`);
       const t0 = performance.now();
-      await gitOk(['-c', `protocol.version=${v}`, '-c', 'fetch.fsckObjects=true', 'clone', '-q', url, d]);
+      await gitOk(['-c', `protocol.version=${v}`, '-c', 'fetch.fsckObjects=true', 'clone', '-q', url!, d]);
       info(`clone after ${MANY_PUSHES} pushes (v${v}): ${(performance.now() - t0).toFixed(0)} ms`);
       await gitOk(['fsck', '--full', '--strict'], { cwd: d });
       const got = (await gitOk(['rev-parse', 'origin/main'], { cwd: d })).trim();
@@ -724,7 +782,7 @@ async function manyPushesPhase(S, tmp) {
   });
 }
 
-function xorshift(seed) {
+function xorshift(seed: number) {
   let s = seed >>> 0 || 1;
   return () => {
     s ^= s << 13;
@@ -742,11 +800,11 @@ function xorshift(seed) {
 // `git gc --aggressive`: one ~275 MiB pack of ~59,000 objects with deep delta chains.
 // Deterministic. Generated once into CACHE/<version>, then reused.
 const GEN_VERSION = 'owner-v1';
-async function largeRepo(tmp) {
+async function largeRepo(tmp: string): Promise<{ dir: string; gen: Gen }> {
   const dir = path.join(CACHE, `${GEN_VERSION}.git`);
   const meta = path.join(CACHE, `${GEN_VERSION}.json`);
   try {
-    const gen = JSON.parse(readFileSync(meta, 'utf8'));
+    const gen = JSON.parse(readFileSync(meta, 'utf8')) as Gen;
     info(`large repo: cached at ${dir}`);
     return { dir, gen };
   } catch {}
@@ -765,7 +823,7 @@ async function largeRepo(tmp) {
   return { dir, gen };
 }
 
-async function generateLarge(dir) {
+async function generateLarge(dir: string): Promise<Gen> {
   const t0 = performance.now();
   const COMMITS = 3000, TEXTS = 2000, BINS = 40, BIN_SIZE = 256 * 1024, BIN_EVERY = 3, EDITS = 8;
   const rnd = xorshift(0x2545f491);
@@ -775,7 +833,7 @@ async function generateLarge(dir) {
     return w;
   });
   const line = () => Array.from({ length: 5 + (rnd() % 10) }, () => vocab[rnd() % vocab.length]).join(' ');
-  const randomBuf = (n) => {
+  const randomBuf = (n: number) => {
     const b = Buffer.alloc(n);
     for (let o = 0; o + 4 <= n; o += 4) b.writeUInt32LE(rnd(), o);
     return b;
@@ -785,14 +843,14 @@ async function generateLarge(dir) {
   const fi = spawn('git', ['fast-import', '--quiet', '--done'], { cwd: dir, env: GIT_ENV, stdio: ['pipe', 'ignore', 'pipe'] });
   let err = '';
   fi.stderr.on('data', (d) => (err += d));
-  const exited = new Promise((resolve) => fi.on('exit', resolve));
-  const write = (b) => (fi.stdin.write(b) ? undefined : new Promise((r) => fi.stdin.once('drain', r)));
+  const exited = new Promise<number | null>((resolve) => fi.on('exit', resolve));
+  const write = (b: string | Buffer) => (fi.stdin.write(b) ? undefined : new Promise<void>((r) => fi.stdin.once('drain', r)));
   const texts = Array.from({ length: TEXTS }, () => Array.from({ length: 40 + (rnd() % 120) }, line));
-  const tpath = (i) => `src/m${String(i % 50).padStart(2, '0')}/f${String(i).padStart(4, '0')}.txt`;
-  const bpath = (i) => `assets/b${String(i).padStart(2, '0')}.bin`;
+  const tpath = (i: number) => `src/m${String(i % 50).padStart(2, '0')}/f${String(i).padStart(4, '0')}.txt`;
+  const bpath = (i: number) => `assets/b${String(i).padStart(2, '0')}.bin`;
   let when = 1_700_000_000;
   for (let c = 0; c < COMMITS; c++) {
-    const files = [];
+    const files: [string, Buffer][] = [];
     if (c === 0) {
       for (let i = 0; i < TEXTS; i++) files.push([tpath(i), Buffer.from(`${texts[i].join('\n')}\n`)]);
       for (let i = 0; i < BINS; i++) files.push([bpath(i), randomBuf(BIN_SIZE)]);
@@ -831,7 +889,7 @@ async function generateLarge(dir) {
 
 // Imports (docs/AGENTS.md, "Large pushes"): the large repository as a bundle, uploaded in
 // parts of at most partSize through the API, then completed; clone and fsck the result.
-async function importPhase(S, tmp) {
+async function importPhase(S: State, tmp: string) {
   if (SKIP_LARGE) {
     info('import skipped (BATTERY_SKIP_LARGE=1)');
     return;
@@ -839,7 +897,7 @@ async function importPhase(S, tmp) {
   const { src, gen } = need(S.large, 'generated large repo');
   const w = need(S.agents.writer, 'writer agent');
   const auth = { authorization: `Bearer ${w.token}` };
-  let repo;
+  let repo: Repo | undefined;
   await check('import: create repo', async () => {
     repo = await createRepo('imported', { writers: [w.name], readers: [] });
   });
@@ -853,8 +911,8 @@ async function importPhase(S, tmp) {
     const api = `${BASE}/api/repos/${need(repo, 'repo').name}/imports`;
     const start = await fetch(api, { method: 'POST', headers: auth });
     if (start.status !== 201) throw new Error(`start: HTTP ${start.status} ${oneLine(await start.text())}`);
-    const { id, partSize } = await start.json();
-    const parts = [];
+    const { id, partSize } = (await start.json()) as { id: string; partSize: number };
+    const parts: unknown[] = [];
     for (let n = 1, at = 0; at < data.length; n++, at += partSize) {
       const r = await fetch(`${api}/${id}/parts/${n}`, { method: 'PUT', headers: auth, body: data.subarray(at, at + partSize) });
       if (!r.ok) throw new Error(`part ${n}: HTTP ${r.status} ${oneLine(await r.text())}`);
@@ -875,13 +933,13 @@ async function importPhase(S, tmp) {
   });
   const clone = path.join(tmp, 'imported-clone');
   await check('import: clone the imported repo and fsck it', async () => {
-    await gitOk(['clone', '-q', authUrl(repo.url, w.name, w.token), clone], { timeout: LONG });
+    await gitOk(['clone', '-q', authUrl(repo!.url, w.name, w.token), clone], { timeout: LONG });
     await gitOk(['fsck', '--full'], { cwd: clone, timeout: LONG });
     expectEq(await rev(clone, 'origin/main'), gen.head, 'commit');
   });
 }
 
-async function largePhase(S, tmp) {
+async function largePhase(S: State, tmp: string) {
   if (SKIP_LARGE) {
     info('large repo skipped (BATTERY_SKIP_LARGE=1)');
     return;
@@ -891,8 +949,10 @@ async function largePhase(S, tmp) {
   const wUrl = authUrl(repo.url, w.name, w.token);
   const src = path.join(tmp, 'large', 'src');
   const clone = path.join(tmp, 'large', 'clone');
-  const made = await check('large: the owner-shaped repo (3,000 commits, deep deltas), generated once and cached', () => largeRepo(tmp));
-  need(made, 'generated repo');
+  const made = need(
+    await check('large: the owner-shaped repo (3,000 commits, deep deltas), generated once and cached', () => largeRepo(tmp)),
+    'generated repo',
+  );
   const { gen } = made;
   // As the owner's battery does: a bare clone of the cached repo, made before the clock starts.
   await gitOk(['clone', '-q', '--bare', made.dir, src], { timeout: LONG });
@@ -934,7 +994,7 @@ async function largePhase(S, tmp) {
 // This run's temp dir, removed on every exit path (success, failure, SIGINT, SIGTERM, SIGHUP,
 // a crash) unless BATTERY_KEEP=1. Its path is printed first, so a leftover can be removed by
 // its recorded path, never by a glob that could catch another run's live dir.
-let TMP = null;
+let TMP: string | null = null;
 function removeTmp() {
   if (!TMP || KEEP) return;
   const t = TMP;
@@ -942,7 +1002,7 @@ function removeTmp() {
   try {
     rmSync(t, { recursive: true, force: true, maxRetries: 3 });
   } catch (e) {
-    console.error(`could not remove ${t}: ${e.message}`);
+    console.error(`could not remove ${t}: ${(e as Error).message}`);
   }
 }
 process.on('exit', removeTmp);
@@ -955,12 +1015,12 @@ process.on('exit', removeTmp);
 // stale holder's commit. Release deletes the ref only if it is still ours, on every exit path
 // (the finally around the phases, signals, and process exit).
 
-let LOCK = null; // { remote, sha } while held
-const when = (ms) => (Number.isFinite(ms) ? new Date(ms).toISOString() : 'unknown');
-const lockGit = (args) =>
+let LOCK: { remote: string; sha: string } | null = null; // { remote, sha } while held
+const when = (ms: number) => (Number.isFinite(ms) ? new Date(ms).toISOString() : 'unknown');
+const lockGit = (args: string[]) =>
   execFileSync('git', args, { cwd: REPO_ROOT, env: process.env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 
-function lockRemote() {
+function lockRemote(): string | null {
   if (process.env.BATTERY_LOCK === '0') return null;
   try {
     return process.env.BATTERY_LOCK_REMOTE || lockGit(['remote', 'get-url', 'origin']);
@@ -1024,7 +1084,7 @@ function releaseLargeLock() {
     lockGit(['push', '-q', `--force-with-lease=${LOCK_REF}:${sha}`, remote, `:${LOCK_REF}`]);
     info('large-phase lock: released');
   } catch (e) {
-    console.error(`large-phase lock: could not release (${oneLine(e.stderr ?? e.message)}); it goes stale in 30 min`);
+    console.error(`large-phase lock: could not release (${oneLine((e as ExecError).stderr ?? (e as Error).message)}); it goes stale in 30 min`);
   }
 }
 process.on('exit', releaseLargeLock);
@@ -1054,7 +1114,7 @@ async function main() {
     ...(process.env.TMPDIR ? { TMPDIR: process.env.TMPDIR } : {}),
   };
 
-  const S = { agents: {}, conc: [], repos: {}, mainShas: null };
+  const S: State = { agents: {}, conc: [], repos: {}, mainShas: null };
   try {
     if (SERVE) {
       const logPath = path.join(tmp, 'serve.log');
@@ -1114,7 +1174,8 @@ async function main() {
   process.exitCode = failed === 0 && passed > 0 ? 0 : 1;
 }
 
-for (const [sig, code] of [['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129]]) {
+const sigs: [NodeJS.Signals, number][] = [['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129]];
+for (const [sig, code] of sigs) {
   process.once(sig, async () => {
     if (SERVER) await stopServer(SERVER).catch(() => {});
     removeTmp();

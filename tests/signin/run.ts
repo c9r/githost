@@ -10,12 +10,14 @@
 //     tokens (agents', and people's fallback) still work.
 //   node tests/signin/run.ts --serve      (starts the host on PORT or a free port)
 import { spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { createWriteStream, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
+import type { Page } from "playwright-core";
 import { servePort } from "../port.ts";
 import { startMockIdp } from "./mock-idp.ts";
 
@@ -27,25 +29,25 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const tmp = mkdtempSync(join(tmpdir(), "githost-signin-"));
 console.log(`INFO temp dir ${tmp}`);
 process.on("exit", () => rmSync(tmp, { recursive: true, force: true, maxRetries: 3 }));
-for (const [sig, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]]) process.once(sig, () => process.exit(code));
+for (const [sig, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]] as const) process.once(sig, () => process.exit(code));
 const require = createRequire(join(root, "apps/web/package.json"));
 let failures = 0;
 
-async function check(name, fn) {
+async function check(name: string, fn: () => unknown) {
   const t = Date.now();
   try {
     await fn();
     console.log(`PASS ${name} (${Date.now() - t} ms)`);
   } catch (e) {
     failures++;
-    console.log(`FAIL ${name}: ${e.stack ?? e.message}`);
+    console.log(`FAIL ${name}: ${(e as Error).stack ?? (e as Error).message}`);
   }
 }
-const expect = (c, msg) => {
+const expect: (c: unknown, msg: string) => asserts c = (c, msg) => {
   if (!c) throw new Error(msg);
 };
 
-const cb = (p) => `${BASE}/signin/${p}/callback`;
+const cb = (p: string) => `${BASE}/signin/${p}/callback`;
 const idp = await startMockIdp({
   clients: {
     github: { id: "gh-client", secret: "gh-secret", redirect: cb("github") },
@@ -67,7 +69,7 @@ const idp = await startMockIdp({
   },
 });
 
-async function serve() {
+async function serve(): Promise<ChildProcess> {
   const log = createWriteStream(join(tmp, "serve.log"));
   const child = spawn("pnpm", ["acceptance:serve"], {
     cwd: root,
@@ -75,10 +77,10 @@ async function serve() {
     stdio: ["ignore", "pipe", "pipe"],
     detached: true,
   });
-  child.stderr.pipe(log);
-  await new Promise((resolve, reject) => {
+  child.stderr!.pipe(log);
+  await new Promise<void>((resolve, reject) => {
     const t = setTimeout(() => reject(new Error("no ready line")), 600_000);
-    createInterface({ input: child.stdout }).on("line", (l) => {
+    createInterface({ input: child.stdout! }).on("line", (l) => {
       log.write(l + "\n");
       if (l.includes("ready")) (clearTimeout(t), resolve());
     });
@@ -89,8 +91,8 @@ async function serve() {
 
 // ---- HTTP helpers: a cookie jar, and one sign-in flow step by step.
 class Jar {
-  m = new Map();
-  take(res) {
+  m = new Map<string, string>();
+  take(res: Response) {
     for (const c of res.headers.getSetCookie()) {
       const [kv, ...attrs] = c.split(";");
       const i = kv.indexOf("=");
@@ -104,11 +106,18 @@ class Jar {
     return [...this.m].map(([k, v]) => `${k}=${v}`).join("; ");
   }
 }
-async function req(method, url, { jar, form, json, auth, origin = BASE } = {}) {
-  const headers = {};
+interface ReqOpts {
+  jar?: Jar;
+  form?: Record<string, string>;
+  json?: unknown;
+  auth?: string;
+  origin?: string;
+}
+async function req(method: string, url: string, { jar, form, json, auth, origin = BASE }: ReqOpts = {}) {
+  const headers: Record<string, string> = {};
   if (jar?.m.size) headers.cookie = jar.header();
   if (auth) headers.authorization = auth;
-  let body;
+  let body: string | undefined;
   if (form) (headers["content-type"] = "application/x-www-form-urlencoded"), (body = new URLSearchParams(form).toString());
   if (json) (headers["content-type"] = "application/json"), (body = JSON.stringify(json));
   if (method !== "GET" && origin) headers.origin = origin;
@@ -117,20 +126,38 @@ async function req(method, url, { jar, form, json, auth, origin = BASE } = {}) {
   return res;
 }
 /** A refusal for `reason`, naming the provider and (when given) the address refused. */
-const refused = (to, reason, provider, as) => {
+const refused = (to: string, reason: string, provider: string, as?: string) => {
   const u = new URL(to, BASE);
   expect(u.pathname === "/signin/refused" && u.searchParams.get("reason") === reason && u.searchParams.get("provider") === provider, `expected refused ${reason}/${provider}: ${to}`);
   if (as) expect(u.searchParams.get("as") === as, `refused as ${u.searchParams.get("as")}, expected ${as}`);
 };
-const loc = (res) => res.headers.get("location") ?? "";
-const api = async (method, path, body, auth = `Bearer ${TOKEN}`) => {
+const loc = (res: Response) => res.headers.get("location") ?? "";
+/** The fields of a JSON body these checks read, of /api/instance, /api/admin/signin and the principal routes. */
+interface ApiBody {
+  name?: string;
+  join?: string;
+  domains?: string[];
+  providers?: unknown;
+  claim?: boolean;
+  token?: string;
+  email?: string;
+  invites?: { email: string; usedBy?: string }[];
+  verifiedEmail?: boolean;
+}
+const api = async (method: string, path: string, body?: unknown, auth: string | undefined = `Bearer ${TOKEN}`): Promise<{ status: number; body: ApiBody }> => {
   const res = await req(method, path, { json: body, auth });
   const text = await res.text();
   return { status: res.status, body: text ? JSON.parse(text) : null };
 };
 
 /** Start a flow, consent as `user` at the mock IdP; returns the callback URL and the jar. */
-async function toCallback(provider, user, { jar = new Jar(), intent, code, next } = {}) {
+interface FlowOpts {
+  jar?: Jar;
+  intent?: string;
+  code?: string;
+  next?: string;
+}
+async function toCallback(provider: string, user: string, { jar = new Jar(), intent, code, next }: FlowOpts = {}) {
   const r = await req("POST", `/signin/${provider}`, { jar, form: { ...(intent ? { intent } : {}), ...(code ? { code } : {}), ...(next ? { next } : {}) } });
   expect(r.status === 303, `start: ${r.status}`);
   const to = loc(r);
@@ -140,31 +167,41 @@ async function toCallback(provider, user, { jar = new Jar(), intent, code, next 
   expect(back.startsWith(cb(provider)), `IdP sent back to ${back} (${a.status} ${await a.text()})`);
   return { jar, callback: back, flowCookie: jar.m.get("githost_signin") };
 }
-async function signIn(provider, user, o = {}) {
+async function signIn(provider: string, user: string, o: FlowOpts = {}) {
   const f = await toCallback(provider, user, o);
   const r = await req("GET", f.callback, { jar: f.jar });
   expect(r.status === 303, `callback: ${r.status}`);
   return { ...f, to: loc(r) };
 }
-async function joinAs(jar, login) {
+async function joinAs(jar: Jar, login: string) {
   const r = await req("POST", "/signin/join", { jar, form: { login } });
   expect(r.status === 303, `join: ${r.status}`);
   return loc(r);
 }
-const me = async (jar) => {
+/** The fields of /api/me these checks read. */
+/** An identity of /api/me/identities. */
+interface Identity {
+  provider: string;
+  subject: string;
+}
+interface Me {
+  name: string;
+  admin: boolean;
+}
+const me = async (jar: Jar): Promise<Me | null> => {
   const r = await req("GET", "/api/me", { jar });
-  return r.status === 200 ? r.json() : null;
+  return r.status === 200 ? (r.json() as Promise<Me>) : null;
 };
 
-const child = process.argv.includes("--serve") ? await serve() : null;
+const child: ChildProcess | null = process.argv.includes("--serve") ? await serve() : null;
 // Every exit path (a signal from bounded.sh included) stops the serve's whole process group, so
 // no wrangler or workerd outlives this run.
 process.on("exit", () => {
-  if (child) try { process.kill(-child.pid, "SIGTERM"); } catch {}
+  if (child) try { process.kill(-child.pid!, "SIGTERM"); } catch {}
 });
 const stop = () => {
   idp.close();
-  if (child) try { process.kill(-child.pid, "SIGTERM"); } catch {}
+  if (child) try { process.kill(-child.pid!, "SIGTERM"); } catch {}
 };
 
 try {
@@ -228,7 +265,7 @@ try {
     const r = await api("PUT", "/api/admin/signin", { join: "open" }, `Bearer ${bobby.body.token}`);
     expect(r.status === 403, `non-admin: ${r.status}`);
     const s = await api("PUT", "/api/admin/signin", { join: "domains", domains: ["acme.test", "@Partner.TEST"] });
-    expect(s.status === 200 && s.body.join === "domains" && s.body.domains.join() === "acme.test,partner.test", JSON.stringify(s.body));
+    expect(s.status === 200 && s.body.join === "domains" && s.body.domains!.join() === "acme.test,partner.test", JSON.stringify(s.body));
     const n = await api("PUT", "/api/admin/instance", { name: "  Acme   Git " });
     expect(n.status === 200 && n.body.name === "Acme Git", `name: ${JSON.stringify(n.body)}`);
     expect((await api("GET", "/api/instance", undefined, undefined)).body.name === "Acme Git", "public name");
@@ -278,7 +315,7 @@ try {
   await check("link: bob links Google; then signs in with either", async () => {
     const f = await signIn("google", "bob", { jar: bobJar, intent: "link" });
     expect(f.to === "/settings/sign-in?linked=google", f.to);
-    const ids = await req("GET", "/api/me/identities", { jar: bobJar }).then((r) => r.json());
+    const ids = await req("GET", "/api/me/identities", { jar: bobJar }).then((r) => r.json() as Promise<Identity[]>);
     expect(ids.map((i) => i.provider).sort().join() === "github,google", JSON.stringify(ids));
     const g = await signIn("google", "bob");
     expect(g.to === "/" && (await me(g.jar))?.name === "bob", g.to);
@@ -295,12 +332,12 @@ try {
   });
 
   await check("unlink: one of two, then never the last", async () => {
-    const ids = await req("GET", "/api/me/identities", { jar: bobJar }).then((r) => r.json());
+    const ids = await req("GET", "/api/me/identities", { jar: bobJar }).then((r) => r.json() as Promise<Identity[]>);
     const g = ids.find((i) => i.provider === "google");
-    const r1 = await req("DELETE", `/api/me/identities/google/${encodeURIComponent(g.subject)}`, { jar: bobJar, json: {} });
+    const r1 = await req("DELETE", `/api/me/identities/google/${encodeURIComponent(g!.subject)}`, { jar: bobJar, json: {} });
     expect(r1.status === 204, `unlink: ${r1.status}`);
     const gh = ids.find((i) => i.provider === "github");
-    const r2 = await req("DELETE", `/api/me/identities/github/${encodeURIComponent(gh.subject)}`, { jar: bobJar, json: {} });
+    const r2 = await req("DELETE", `/api/me/identities/github/${encodeURIComponent(gh!.subject)}`, { jar: bobJar, json: {} });
     expect(r2.status === 409, `last: ${r2.status}`);
   });
 
@@ -316,13 +353,13 @@ try {
     expect(f.to.startsWith("/signin/username?provider=github&login=carol"), f.to);
     expect((await joinAs(f.jar, "carol")) === "/", "joined");
     const s = await api("GET", "/api/admin/signin");
-    expect(s.body.invites.find((i) => i.email === "carol@partner.test")?.usedBy === "carol", JSON.stringify(s.body.invites));
+    expect(s.body.invites!.find((i) => i.email === "carol@partner.test")?.usedBy === "carol", JSON.stringify(s.body.invites));
   });
 
   await check("state: tampered, missing, or from another browser is refused", async () => {
     const f = await toCallback("google", "bob");
     const u = new URL(f.callback);
-    u.searchParams.set("state", "x" + u.searchParams.get("state").slice(1));
+    u.searchParams.set("state", "x" + u.searchParams.get("state")!.slice(1));
     let r = await req("GET", u.toString(), { jar: f.jar });
     expect(loc(r) === "/signin?error=state", `tampered: ${loc(r)}`);
     const g = await toCallback("google", "bob");
@@ -339,7 +376,7 @@ try {
     let r = await req("GET", f.callback, { jar: f.jar });
     expect(loc(r) !== "" && !loc(r).includes("error"), `first: ${loc(r)}`);
     const replay = new Jar();
-    replay.m.set("githost_signin", cookie);
+    replay.m.set("githost_signin", cookie!);
     r = await req("GET", f.callback, { jar: replay });
     expect(loc(r) === "/signin?error=code", `replay: ${loc(r)}`);
     expect(!(await me(replay)), "replay signed in");
@@ -363,7 +400,7 @@ try {
     const jar = new Jar();
     jar.take(r0);
     const a = await fetch(`${loc(r0)}&mock_user=deny`, { redirect: "manual" });
-    const r = await req("GET", a.headers.get("location"), { jar });
+    const r = await req("GET", a.headers.get("location")!, { jar });
     expect(loc(r) === "/signin?error=denied", loc(r));
   });
 
@@ -422,7 +459,7 @@ try {
     const f = await signIn("github", "zed");
     await api("PUT", "/api/admin/signin", { join: "invite", domains: [] });
     expect(f.to.startsWith("/signin/username"), `not a new person: ${f.to}`);
-    let r;
+    let r!: Response;
     // The limiter's windows are aligned to the wall clock (60 a minute: miniflare, like Cloudflare,
     // counts per fixed minute), so a burst that straddles a minute starts counting again: 70
     // attempts never reached 61 in one window then (a gate run in a CI job, 2026-12-11). Two
@@ -443,31 +480,34 @@ console.log(failures ? `${failures} FAILED` : "all passed");
 process.exit(failures ? 1 : 0);
 
 // ---- The real browser: claim, choose a username, set the policy; then a person joins and links.
-var adaJar;
-var bobJar;
+var adaJar: Jar | undefined;
+var bobJar: Jar | undefined;
+// What page.evaluate() callbacks run against: the page's own globals (this tsconfig has no DOM lib).
+declare const window: { axe: { run(context: unknown, options: object): Promise<{ violations: { id: string; help: string }[] }> } };
+declare const document: unknown;
 async function browserFlows() {
-  const { chromium } = createRequire(join(root, "package.json"))("playwright-core");
+  const { chromium } = createRequire(join(root, "package.json"))("playwright-core") as typeof import("playwright-core");
   const axeSource = readFileSync(require.resolve("axe-core/axe.min.js"), "utf8");
-  const browser = await chromium.connectOverCDP(process.env.PROGRAM_BROWSER);
+  const browser = await chromium.connectOverCDP(process.env.PROGRAM_BROWSER!);
   // On a failed wait, say where the page is and what it shows.
-  const where = async (page) => `at ${page.url()}: ${(await page.locator("main, body").first().innerText().catch(() => "")).slice(0, 400).replace(/\s+/g, " ")}`;
-  const waitUrl = (page, re) => page.waitForURL(re, { timeout: 15_000, waitUntil: "commit" }).catch(async (e) => { throw new Error(`${e.message.split("\n")[0]} ${await where(page)}`); });
+  const where = async (page: Page) => `at ${page.url()}: ${(await page.locator("main, body").first().innerText().catch(() => "")).slice(0, 400).replace(/\s+/g, " ")}`;
+  const waitUrl = (page: Page, re: RegExp) => page.waitForURL(re, { timeout: 15_000, waitUntil: "commit" }).catch(async (e: Error) => { throw new Error(`${e.message.split("\n")[0]} ${await where(page)}`); });
   // SIGNIN_SHOTS=<dir>: frames of each page for design review, light and dark at 1440 and 390
   // wide, taken as screencast frames (they don't hold the display awake as screenshots do).
   const shots = process.env.SIGNIN_SHOTS;
-  const frame = async (page, name) => {
+  const frame = async (page: Page, name: string) => {
     if (!shots) return;
     const { mkdirSync, writeFileSync } = await import("node:fs");
     mkdirSync(shots, { recursive: true });
     const size = page.viewportSize();
-    for (const scheme of ["light", "dark"])
+    for (const scheme of ["light", "dark"] as const)
       for (const width of [1440, 390]) {
         await page.emulateMedia({ colorScheme: scheme });
         await page.setViewportSize({ width, height: 900 });
         await page.waitForTimeout(150);
         // One screencast frame per shot (a fresh session per size, so the first frame is this size).
         const shot = await page.context().newCDPSession(page);
-        const data = await new Promise((resolve) => {
+        const data = await new Promise<string | null>((resolve) => {
           const t = setTimeout(() => resolve(null), 5000);
           shot.once("Page.screencastFrame", (f) => {
             clearTimeout(t);
@@ -488,7 +528,7 @@ async function browserFlows() {
     if (size) await page.setViewportSize(size);
     await page.emulateMedia({ colorScheme: null });
   };
-  const axe = async (page, what) => {
+  const axe = async (page: Page, what: string) => {
     await page.addScriptTag({ content: axeSource });
     const v = await page.evaluate(async () => {
       const r = await window.axe.run(document, { runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"] } });

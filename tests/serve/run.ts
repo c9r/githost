@@ -25,30 +25,30 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const PORT = await servePort();
 const TOKEN = `serve-test-${process.pid}`;
 const tmp = mkdtempSync(join(tmpdir(), "githost-serve-test-"));
-let serverPid = null;
+let serverPid: number | null = null;
 const stop = () => {
   if (serverPid) try { process.kill(-serverPid, "SIGTERM"); } catch {}
   serverPid = null;
 };
 process.on("exit", () => (stop(), rmSync(tmp, { recursive: true, force: true })));
-for (const s of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(s, () => process.exit(143));
+for (const s of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(s, () => process.exit(143));
 
 let failed = 0;
-async function check(name, f) {
+async function check(name: string, f: () => void | Promise<void>) {
   try {
     await f();
     console.log(`PASS ${name}`);
   } catch (e) {
     failed++;
-    console.log(`FAIL ${name}\n  ${String(e.stack ?? e).split("\n").slice(0, 6).join("\n  ")}`);
+    console.log(`FAIL ${name}\n  ${String((e as Error).stack ?? e).split("\n").slice(0, 6).join("\n  ")}`);
   }
 }
-const expect = (ok, what) => {
+function expect(ok: unknown, what: string): asserts ok {
   if (!ok) throw new Error(what);
-};
+}
 
 const BASE = `http://127.0.0.1:${PORT}`;
-async function admin(method, path, body) {
+async function admin<T = unknown>(method: string, path: string, body?: unknown): Promise<T> {
   const r = await fetch(BASE + path, {
     method,
     headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
@@ -56,9 +56,9 @@ async function admin(method, path, body) {
   });
   const text = await r.text();
   if (!r.ok) throw new Error(`${method} ${path} → ${r.status} ${text}`);
-  return JSON.parse(text);
+  return JSON.parse(text) as T;
 }
-const git = (args, cwd) =>
+const git = (args: string[], cwd?: string) =>
   execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "init.defaultBranch=main", ...args], {
     cwd,
     encoding: "utf8",
@@ -77,9 +77,9 @@ const child = spawn(process.execPath, [join(root, "scripts/serve.ts")], {
   stdio: ["ignore", "pipe", "pipe"],
   detached: true,
 });
-serverPid = child.pid;
+serverPid = child.pid!;
 child.stderr.pipe(log);
-await new Promise((resolve, reject) => {
+await new Promise<void>((resolve, reject) => {
   const t = setTimeout(() => reject(new Error("no ready line in 10 min")), 600_000);
   createInterface({ input: child.stdout }).on("line", (l) => {
     log.write(l + "\n");
@@ -89,10 +89,15 @@ await new Promise((resolve, reject) => {
 });
 
 // Nothing between "ready" and the first engine-bound request: that's the moment under test.
-let cold = null;
+/** An agent made through POST /acceptance/agents. */
+interface Agent {
+  name: string;
+  token: string;
+}
+let cold: Agent | null = null;
 await check("cold engine: a push and a clone work as soon as ready is printed", async () => {
-  const a = (cold = await admin("POST", "/acceptance/agents", { name: "cold" }));
-  const { url } = await admin("POST", "/acceptance/repos", { name: "cold", writers: ["cold"], readers: [] });
+  const a = (cold = await admin<Agent>("POST", "/acceptance/agents", { name: "cold" }));
+  const { url } = await admin<{ url: string }>("POST", "/acceptance/repos", { name: "cold", writers: ["cold"], readers: [] });
   const remote = url.replace("://", `://${a.name}:${encodeURIComponent(a.token)}@`);
   const src = join(tmp, "src");
   git(["init", "-q", src]);
@@ -113,8 +118,13 @@ await check("a client blocked for 6 s between requests reuses its connection wit
 });
 
 // 3. As gh sends with HTTP_PROXY=<front> and GH_HOST=github.localhost: absolute-form targets.
-const raw = (method, path, headers = {}) =>
-  new Promise((resolve, reject) => {
+/** A response seen by `raw`: its status (or a connection error's code) and body. */
+interface Raw {
+  status: number | string | undefined;
+  body: string;
+}
+const raw = (method: string, path: string, headers: Record<string, string> = {}) =>
+  new Promise<Raw>((resolve, reject) => {
     const req = http.request({ host: "127.0.0.1", port: PORT, method, path, headers, agent: false }, (res) => {
       let body = "";
       res.setEncoding("utf8");
@@ -141,7 +151,7 @@ await check("front: absolute-form api.github.localhost is /api/v3; other hosts a
     const r = await raw("GET", target, { ...auth, host: new URL(target).host });
     expect(r.status === 403, `${target}: ${r.status}, want 403`);
   }
-  const connect = await raw("CONNECT", "example.com:443", { host: "example.com:443" }).catch((e) => ({ status: e.code }));
+  const connect = await raw("CONNECT", "example.com:443", { host: "example.com:443" }).catch((e) => ({ status: (e as NodeJS.ErrnoException).code }));
   expect(connect.status === 403, `CONNECT: ${connect.status}, want 403`);
 });
 
@@ -162,16 +172,16 @@ await check("an engine built from other sources is refused: serve exits and says
     stdio: ["ignore", "pipe", "pipe"],
     detached: true,
   });
-  serverPid = c.pid;
+  serverPid = c.pid!;
   let out = "";
   c.stdout.on("data", (d) => (out += d));
   c.stderr.on("data", (d) => (out += d));
-  const code = await new Promise((resolve) => {
+  const code = await new Promise<number | string | null>((resolve) => {
     const t = setTimeout(() => resolve("timeout"), 60_000);
     c.on("exit", (code) => (clearTimeout(t), resolve(code)));
   });
   serverPid = null;
-  if (code === "timeout") try { process.kill(-c.pid, "SIGTERM"); } catch {}
+  if (code === "timeout") try { process.kill(-c.pid!, "SIGTERM"); } catch {}
   expect(code !== 0 && code !== "timeout", `serve exit: ${code}\n${out.slice(-2000)}`);
   expect(!/githost ready on/.test(out), `serve printed ready:\n${out.slice(-2000)}`);
   expect(/githost-engine built from other sources \(.* is src-0{24}, this checkout is src-[0-9a-f]{24}\): rebuild \(pnpm build\)/.test(out), `no rebuild message:\n${out.slice(-2000)}`);

@@ -1,12 +1,13 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { collab } from "./collab.ts";
+import type { Review } from "./collab.ts";
 
 // Mock of docs/API.md with fixed fixtures. Accepts the session "s-ada" (admin human) and
 // signs in name "ada" with token "secret". Write endpoints record into memory.
 const H = 3600_000;
 const now = Date.UTC(2026, 11, 9, 12, 0, 0);
-const oid = (n) => n.toString(16).padStart(2, "0").repeat(20);
-const sig = (name, at) => ({ name, email: `${name.toLowerCase().replace(/\s+/g, ".")}@example.com`, at });
+const oid = (n: number) => n.toString(16).padStart(2, "0").repeat(20);
+const sig = (name: string, at: number) => ({ name, email: `${name.toLowerCase().replace(/\s+/g, ".")}@example.com`, at });
 
 const patch = `@@ -1,6 +1,8 @@
  export function parse(input: string) {
@@ -68,7 +69,7 @@ const principals = [
   { name: "old-bot", kind: "agent", createdAt: now - 99 * H, repos: [{ name: "atlas", role: "writer" }], revoked: true },
 ];
 
-const detail = (r) => ({
+const detail = (r: Review) => ({
   ...r,
   commits: commits.slice(0, 1),
   files,
@@ -84,17 +85,22 @@ const detail = (r) => ({
     : r.state === "approved" ? [{ by: "ada", byKind: "human", verdict: "approve", body: null, revision: 1, at: now - 6 * H }] : [],
 });
 
-const json = (v, status = 200) => new Response(JSON.stringify(v), { status, headers: { "content-type": "application/json" } });
+const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { "content-type": "application/json" } });
 const me = { name: "ada", kind: "human", admin: true };
 
+/** What the handler needs of the worker's bindings: the UI worker it passes non-API requests to. */
+interface Env {
+  WEB: { fetch(req: Request): Promise<Response> };
+}
+
 const handler = {
-  async fetch(req, env) {
+  async fetch(req: Request, env: Env) {
     const url = new URL(req.url);
     if (!url.pathname.startsWith("/api/")) return env.WEB.fetch(req);
     const p = url.pathname.replace(/^\/api/, "");
     const q = url.searchParams;
     if (p === "/session" && req.method === "POST") {
-      const b = await req.json();
+      const b = (await req.json()) as { name?: string; token?: string };
       if (b.name === "ada" && b.token === "secret") return json({ session: "s-ada", expiresAt: now + 7 * 24 * H, me }, 201);
       return json({ error: "bad credentials" }, 401);
     }
@@ -106,7 +112,7 @@ const handler = {
     if (p === "/repos") return json(repos);
     if (p === "/agents") return json(principals);
     if (p === "/pulls") {
-      const states = q.get("state") && q.get("state") !== "all" ? q.get("state").split(",") : null;
+      const states = q.get("state") && q.get("state") !== "all" ? q.get("state")!.split(",") : null;
       const list = reviews
         .filter((r) => !states || states.includes(r.state))
         .map((r) => {
@@ -117,17 +123,18 @@ const handler = {
         .sort((a, b) => (q.get("order") === "waiting" ? a.updatedAt - b.updatedAt : b.updatedAt - a.updatedAt));
       return json({ pulls: list, cursor: null });
     }
-    let t;
+    let t: RegExpExecArray | null;
     if ((t = /^\/principals\/([^/]+)\/token$/.exec(p))) {
       if (req.method === "POST") return json({ name: decodeURIComponent(t[1]), token: "ghat_rotated_token" }, 201);
       if (req.method === "DELETE") return new Response(null, { status: 204 });
     }
-    let m;
+    let m: RegExpExecArray | null;
     if ((m = /^\/agents\/([^/]+)$/.exec(p))) {
-      const a = principals.find((x) => x.name === decodeURIComponent(m[1]));
+      const who = decodeURIComponent(m[1]);
+      const a = principals.find((x) => x.name === who);
       return a ? json(a) : json({ error: "not found" }, 404);
     }
-    const page = (list) => {
+    const page = (list: typeof events) => {
       const after = q.get("after");
       const start = after ? list.findIndex((e) => e.cursor === after) + 1 : 0;
       const last = Number(q.get("last")) || 0;
@@ -135,12 +142,16 @@ const handler = {
       return json({ events: out, cursor: (out.at(-1) ?? list.at(-1))?.cursor ?? "" });
     };
     if (p === "/events") {
-      if (q.get("wait") && q.get("after") === events.at(-1).cursor) await new Promise((r) => setTimeout(r, 1000));
+      if (q.get("wait") && q.get("after") === events.at(-1)!.cursor) await new Promise((r) => setTimeout(r, 1000));
       return page(events);
     }
-    if ((m = /^\/agents\/([^/]+)\/activity$/.exec(p))) return page(events.filter((e) => e.agent === decodeURIComponent(m[1])));
+    if ((m = /^\/agents\/([^/]+)\/activity$/.exec(p))) {
+      const who = decodeURIComponent(m[1]);
+      return page(events.filter((e) => e.agent === who));
+    }
     if (!(m = /^\/repos\/([^/]+)(\/.*)?$/.exec(p))) return json({ error: "not found" }, 404);
-    const repo = repos.find((r) => r.name === decodeURIComponent(m[1]));
+    const name = decodeURIComponent(m[1]);
+    const repo = repos.find((r) => r.name === name);
     if (!repo) return json({ error: "not found" }, 404);
     const rest = m[2] ?? "";
     const empty = repo.defaultBranch === null;
@@ -154,7 +165,8 @@ const handler = {
     if (rest === "/log") return json(empty ? [] : log);
     if (rest === "/commits") return json(empty ? [] : commits);
     if ((m = /^\/commits\/([0-9a-f]{40})$/.exec(rest))) {
-      const c = commits.find((x) => x.oid === m[1]);
+      const sha = m[1];
+      const c = commits.find((x) => x.oid === sha);
       return c ? json({ ...c, files }) : json({ error: "not found" }, 404);
     }
     if (rest === "/tree") {
@@ -183,8 +195,8 @@ const handler = {
 export default handler;
 
 /** The gateway's UiApi entrypoint (the UI's service binding names it; apps/gateway/src/index.ts): the same API here. */
-export class UiApi extends WorkerEntrypoint {
-  fetch(req) {
+export class UiApi extends WorkerEntrypoint<Env> {
+  fetch(req: Request) {
     return handler.fetch(req, this.env);
   }
 }
