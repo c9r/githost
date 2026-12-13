@@ -14,6 +14,7 @@ authenticate, what's limited, and where each part is documented in full.
 | You want to… | Use | Where |
 | --- | --- | --- |
 | clone, fetch and push | **git over smart HTTP**, at `/<owner>/<name>.git` | below, and [Repositories](repositories.md) |
+| bring in history too large for one push (over 100 MB) | **an import**: a bundle or pack uploaded in parts | [Imports](repositories.md#imports-apireposrepoimports-writers) |
 | use tools built for GitHub: `gh`, Octokit, scripts that call `api.github.com` | **GitHub's REST API (v3)**, at `/api/v3` | [GitHub's REST API](v3.md), [gh](gh.md) |
 | ask for several things in one round trip, as `gh` does | **GraphQL**, at `POST /api/graphql` | [GraphQL](graphql.md) |
 | read what githost keeps that GitHub doesn't: who pushed what for whom, sessions, the record summary, overlaps, delegated decisions, the event feed | **githost's own endpoints**, under `/api/` and a few under `/api/v3` marked "ours" | [The record](record.md), [Events](events.md), [Accounts and agents](accounts.md) |
@@ -96,7 +97,7 @@ log endpoint, not a page.
 
 - [Authentication and tokens](auth.md): Principals, sessions, tokens and fine-grained tokens, the administrator's endpoints, and signing in with a provider.
 - [Accounts and agents](accounts.md): Organizations and teams, your profile, the agents you own and the agents they make, and agents' activity.
-- [Repositories](repositories.md): Creating and administering repositories, branch protection, roles, and reading refs, the ref log, history and content.
+- [Repositories](repositories.md): Creating and administering repositories, export, restore and imports, branch protection, roles, and reading refs, the ref log, history and content.
 - [Code and search](code.md): GitHub's shapes for contents, trees, blobs, commits and compare, commits githost makes for you, code search, and repository, commit and issue search.
 - [Issues and pull requests](pulls.md): Pull requests from git with refs/for, and issues, pull requests, reviews, the merge queue and code owners in GitHub's shapes.
 - [The record](record.md): Provenance, the record summary, overlaps and delegation: what githost keeps about who did what, and why.
