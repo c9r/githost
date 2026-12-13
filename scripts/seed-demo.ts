@@ -1229,7 +1229,7 @@ const byTopic = Object.fromEntries(
   ).map((p) => [p.topic, p.number]),
 );
 await clock(null);
-// A pull request that waits on a reviewer's view (the Overview's "Your view is wanted"): docs-writer's
+// A pull request that waits on a reviewer's view (the Overview's "Open questions"): docs-writer's
 // note on folded lookups, opened last.
 await clock(1);
 git(A, "remote", "set-url", "origin", url("atlas", docs));
