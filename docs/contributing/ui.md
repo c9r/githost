@@ -244,9 +244,8 @@ sample (repo, pull, issue, commit, run, job, workflow).
 
 Every color, size and depth comes from a token; component and page CSS don't write raw values.
 Colors are `light-dark()` pairs, so one declaration covers both themes and dark is never a second
-stylesheet that drifts. The system below was composed on the pull request page (milestone 1, the
-program repo's `projects/design/milestone-1/README.md` and `pr-type/NOTES.md` have the frames and
-the rounds that led to it); other pages inherit it and are composed page by page.
+stylesheet that drifts. The system below was composed on the pull request page; other pages inherit it and are composed
+page by page.
 
 **Ground and planes.** The page is not white. It is a neutral warm sand (`--bg-page`), and what you
 read and act on sits on lighter sheets above it (`--bg-canvas`, a warm hairline `--border-default`
@@ -314,8 +313,7 @@ muted hues (`identityHue` in `lib/format.ts`). `--mark-agent|human|org` remain f
 
 **Type.** Red Hat Text for the UI and JetBrains Mono for code, hashes, refs and paths, self-hosted
 as static cuts only (Red Hat Text 400/500/600, JetBrains 400/500, latin woff2, imported in
-`Layout.astro`). Red Hat Text was chosen over fourteen others set on the PR page (program repo,
-`projects/design/type-trial/NOTES.md`): the lightest and evenest Regular on a whole page, with the
+`Layout.astro`). Red Hat Text was chosen over fourteen others set on the PR page: the lightest and evenest Regular on a whole page, with the
 least bloom in dark. `font-synthesis: none` means a weight we don't ship falls back rather than
 being faked, so `--fw-*` are 400/500/600. Ligatures are off in code. The scale is by role:
 `--text-title` 30 (a PR's or issue's title, `--tracking-title`) · `--text-2xl` 32 (blankslate, sign-in)
@@ -333,7 +331,7 @@ A serif title was tried and dropped: most titles here are written by agents, and
 "written by a person, to be read".
 
 **Curvature.** A radius marks an object, and square marks the ground, carried
-into the interface (program `projects/design/PLAN.md`, "Curvature"). Things you touch take
+into the interface. Things you touch take
 `--radius-control` (8px): buttons, inputs, selects, refs, code spans, kbd,
 nav items; labels, state, counters and the agent tag are full pills. Things that hold take
 `--radius-container` (12px): sheets and cards, boxes, the merge box,
@@ -547,8 +545,7 @@ actions are `outline-danger` until confirmed.
 People steer agents; they don't work for them. Copy states the fact about the work (its state,
 what's missing, what happened) and never says who is waiting on whom or who owes what. Names
 say who did something, not whose turn it is. Buttons name their effect. Empty states say what
-is absent and what would appear. The reasoning is in the program repository,
-`projects/design/notebooks/identity.md` (the stance) and `copy-audit.md` (every string).
+is absent and what would appear.
 
 The owner: "Plain language is a virtue. Cargo culting is self-defeating. That doesn't mean dumb
 it down. It means don't obfuscate. Be clear and direct." Say the thing in the words people
@@ -762,8 +759,7 @@ pixel that moves without its baseline moving with it is a regression), and catch
 would call broken whatever the design is: a page you can't use with a keyboard or screen reader,
 text too faint to read, a phone page that scrolls sideways, a name or icon that has dropped off its
 line. How state is shown, which shapes, colors and weights a page uses: none of that is checked,
-and a check that encodes a preference about it doesn't belong in the gate (the audit that removed
-the old "state rule" is in the program repository, `projects/design/gate-audit/NOTES.md`).
+and a check that encodes a preference about it doesn't belong in the gate.
 
 What is checked, and where:
 
