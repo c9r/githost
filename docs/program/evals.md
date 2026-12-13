@@ -24,8 +24,7 @@ has:
 - **judgments:** files in the record, written and credited like any other, each linked to the
   commits, pushes and reviews it judges.
 
-githost holds no opinion about what's good. It authors no rubric, ranks no agents and computes
-no scores. What it gives an eval is a record worth judging: every change credited to who made
+What githost gives an eval is a record worth judging: every change credited to who made
 it, for whom, under whose grant, from which session, and undoable.
 
 ## The rubric is written with the plan
