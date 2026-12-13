@@ -370,7 +370,7 @@ type Card = { path: string; project: string; title: string;
               last_comment: Asker | null;  // the newest comment's author and time; null without one, or unknown
               activity: string;            // the later of `updated` and the newest comment's time
               parent: { path: string; title: string | null } | null;   // its parent: (Parents and children); title null when no issue is there
-              children: { total: number; closed: number } | null };    // direct children; closed: the page schema's closed state. Null without any
+              children: { total: number; closed: number } | null };    // direct children; closed: by the page's schema (one schema per page), even for a child in a subproject with its own. Null without any
 type Description = { path: string; markdown: string; truncated: boolean; branch: string | null };
 type Board = {
   project: string;
