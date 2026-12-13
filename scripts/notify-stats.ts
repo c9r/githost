@@ -173,9 +173,11 @@ async function main(): Promise<void> {
           ),
         ]
       : []),
-    report.median_deliveries_per_hour < TARGET
-      ? "Under the target."
-      : "Over the target.",
+    report.notified === 0
+      ? "Nobody was notified: nothing to judge against the target."
+      : report.median_deliveries_per_hour < TARGET
+        ? "Under the target."
+        : "Over the target.",
   ];
   process.stdout.write(`${lines.join("\n")}\n`);
 }
