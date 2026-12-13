@@ -115,16 +115,18 @@ export function scan(): Flag[] {
                 /^\s*(?:\/\*[\s\S]*?\*\/\s*)*([\w-]+)\s*:\s*([\s\S]*?)\s*$/.exec(
                   blank,
                 );
-              if (m && PROP.test(m[1])) {
-                const value = m[2].replace(/\/\*[\s\S]*?\*\//g, "").trim();
-                const abs = offset + pos + blank.indexOf(m[1]);
+              const prop = m?.[1],
+                raw = m?.[2];
+              if (prop !== undefined && raw !== undefined && PROP.test(prop)) {
+                const value = raw.replace(/\/\*[\s\S]*?\*\//g, "").trim();
+                const abs = offset + pos + blank.indexOf(prop);
                 const line = lineOf(text, abs);
-                const lineText = text.split("\n")[line - 1];
+                const lineText = text.split("\n")[line - 1] ?? "";
                 const exempt =
                   ruleExempt ||
                   /spacing:/.test(lineText) ||
                   /spacing:/.test(decl);
-                if (!exempt && !ok(value, m[1])) {
+                if (!exempt && !ok(value, prop)) {
                   const sel = prelude
                     .replace(/\/\*[\s\S]*?\*\//g, "")
                     .trim()
@@ -134,7 +136,7 @@ export function scan(): Flag[] {
                     file: relative(ROOT, path),
                     line,
                     sel,
-                    prop: m[1],
+                    prop,
                     value,
                   });
                 }
