@@ -1,4 +1,4 @@
-import type { Json } from "./json";
+import { isJsonObject, type Json, parseJson } from "./json";
 import * as prov from "./provenance/store";
 import { pitrPrepare, type PitrResult, type PitrTarget } from "./pitr";
 import type { OwnerView } from "./accounts/account";
@@ -16,6 +16,7 @@ import { plansOn } from "./plans/plans-config";
 import * as PlansCi from "./plans/plans-ci";
 import * as dec from "./repo/decisions";
 import type {
+  ChainLink,
   Decider,
   DecisionAct,
   DecisionKind,
@@ -285,7 +286,7 @@ export interface Actor {
   /** Provenance: the push's validated `-o session=` URL, recorded on its ref_log rows. */
   session?: string | null;
   /** V2: an agent's chain (creator first, ending at a person), recorded beside its owner. */
-  chain?: import("./auth/can").ChainLink[];
+  chain?: ChainLink[] | undefined;
 }
 
 export type Reason =
@@ -348,6 +349,55 @@ export type Check = {
   /** The head whose paths were measured against the base (overlap/store.ts measure), once they were. */
   measured?: string;
 };
+
+/** A plan warning as meta `plans_warnings` holds it (setPlanWarnings), for the repository's GET. */
+type PlanWarningRow = {
+  code: string;
+  level: number;
+  plan: string;
+  included: number;
+  refused_at: number;
+  message: string;
+};
+
+/** Meta `plans_warnings` (setPlanWarnings' JSON): the warnings it holds; any that isn't one is left out. */
+function planWarningsOf(text: string): PlanWarningRow[] {
+  const v = parseJson(text);
+  if (!Array.isArray(v)) return [];
+  return v.flatMap((w) => {
+    if (!isJsonObject(w)) return [];
+    const { code, level, plan, included, refused_at, message } = w;
+    return typeof code === "string" &&
+      typeof level === "number" &&
+      typeof plan === "string" &&
+      typeof included === "number" &&
+      typeof refused_at === "number" &&
+      typeof message === "string"
+      ? [{ code, level, plan, included, refused_at, message }]
+      : [];
+  });
+}
+
+/** What the Registry last heard of a repository's facts (meta `registry_sent`, JSON). */
+type SentMark = { d: string | null; b: string | null; p: number | null };
+
+/** Meta `registry_sent`: undefined when there's none, or it isn't a mark ("null": the facts go whole). */
+function sentMark(text: string | undefined): SentMark | undefined {
+  if (text === undefined) return undefined;
+  let v: Json;
+  try {
+    v = parseJson(text);
+  } catch {
+    return undefined;
+  }
+  if (!isJsonObject(v)) return undefined;
+  const { d, b, p } = v;
+  return (d === null || typeof d === "string") &&
+    (b === null || typeof b === "string") &&
+    (p === null || typeof p === "number")
+    ? { d, b, p }
+    : undefined;
+}
 
 /** A review's stored check (reviews.checked), or undefined before the first. */
 const checkOf = (raw: string | null): Check | undefined =>
@@ -717,14 +767,7 @@ export class Repo extends DurableObject<Env> {
    */
   async accessInfoWith(warnings: boolean): Promise<{
     info: AccessInfo | null;
-    planWarnings: {
-      code: string;
-      level: number;
-      plan: string;
-      included: number;
-      refused_at: number;
-      message: string;
-    }[];
+    planWarnings: PlanWarningRow[];
     record: boolean;
   }> {
     const v =
@@ -740,7 +783,7 @@ export class Repo extends DurableObject<Env> {
     return {
       info: accessInfo(this.sql),
       // setPlanWarnings stores none as "".
-      planWarnings: v === undefined || v === "" ? [] : JSON.parse(v),
+      planWarnings: v === undefined || v === "" ? [] : planWarningsOf(v),
       record: record.hasRecord(this.sql),
     };
   }
@@ -1191,24 +1234,36 @@ export class Repo extends DurableObject<Env> {
       });
     // The issue and pull request stores put GitHub's `action` and our `notify` in the data;
     // the envelope carries both (MODEL.md §5). Our own dotted types keep theirs in data.
-    let { action, notify, ...rest } = payload as Record<string, unknown> & {
+    // Their subject has no url (issues/store.ts): it's the issue's or pull request's, made here.
+    let {
+      action,
+      notify: told,
+      ...rest
+    } = payload as Record<string, unknown> & {
       action?: unknown;
-      notify?: NotifySpec | undefined;
+      notify?:
+        | (Omit<NotifySpec, "subject"> & {
+            subject: Omit<NotifySpec["subject"], "url"> & {
+              url?: string | undefined;
+            };
+          })
+        | undefined;
     };
     if (type.includes(".") || typeof action !== "string") {
       rest = typeof action === "undefined" ? rest : { ...rest, action };
       action = undefined;
     }
-    if (notify !== undefined) {
+    let notify: NotifySpec | undefined;
+    if (told !== undefined) {
       const repo = this.meta("name") ?? a.repo;
-      const kind = notify.subject.type === "PullRequest" ? "pulls" : "issues";
+      const kind = told.subject.type === "PullRequest" ? "pulls" : "issues";
       notify = {
-        ...notify,
+        ...told,
         subject: {
-          ...notify.subject,
+          ...told.subject,
           url:
-            notify.subject.url ??
-            `/api/v3/repos/${repo}/${kind}/${notify.subject.number}`,
+            told.subject.url ??
+            `/api/v3/repos/${repo}/${kind}/${told.subject.number}`,
         },
       };
     }
@@ -1397,17 +1452,18 @@ export class Repo extends DurableObject<Env> {
     const branch = s.head?.replace(/^refs\/heads\//, "") ?? null;
     const pushed = s.lastPush?.at ?? null;
     // The mark as stored: JSON, "null" once a change asks for the facts whole (setVisibility).
-    let prev: { d: string | null; b: string | null; p: number | null } | null =
-      null;
-    try {
-      prev = JSON.parse(this.meta("registry_sent") ?? "null");
-    } catch {}
+    const prev = sentMark(this.meta("registry_sent"));
     const moved =
       pushed !== null &&
-      (prev === null ||
+      (prev === undefined ||
         prev.p === null ||
         pushed >= prev.p + PUSHED_AT_STEP_MS);
-    if (prev !== null && prev.d === description && prev.b === branch && !moved)
+    if (
+      prev !== undefined &&
+      prev.d === description &&
+      prev.b === branch &&
+      !moved
+    )
       return undefined;
     const p = moved ? pushed : (prev?.p ?? null);
     return {
@@ -1499,13 +1555,13 @@ export class Repo extends DurableObject<Env> {
       )
       .one().checked;
     const prev = checkOf(old);
-    const same = prev?.head === c.head && prev?.tip === c.tip;
+    const same = prev?.head === c.head && prev.tip === c.tip;
     // An owners-only note keeps the mergeability already known for this (head, tip), and the other way round.
     const ownersOnly = c.methods === undefined && same;
     const next: Check = ownersOnly ? { ...prev } : { ...c };
     const owners = ownersOnly
       ? c.owners
-      : (c.owners ?? (same ? prev?.owners : undefined));
+      : (c.owners ?? (same ? prev.owners : undefined));
     if (owners !== undefined) next.owners = owners;
     else delete next.owners;
     // The pull request's own paths, merge-base(base, head)..head, replace its branch's overlap rows.
@@ -2052,7 +2108,7 @@ export class Repo extends DurableObject<Env> {
     );
     if (!res.ok)
       throw new Error(`repack: engine ${res.status}: ${await res.text()}`);
-    const out = (await res.json()) as { objects: number; bytes: number };
+    const out = await res.json<{ objects: number; bytes: number }>();
     const now = Date.now();
     const swapped = this.ctx.storage.transactionSync(() => {
       const live = new Set(this.packList().map((p) => p.key));
@@ -2137,8 +2193,7 @@ export class Repo extends DurableObject<Env> {
    */
   async search(a: Asker, req: rs.RepoSearchReq): Promise<rs.RepoSearchRes> {
     // V2: an agent's chain caps its role here too (its ancestors' rows, and their memberships with its own).
-    const chain =
-      a.job !== null ? [] : (a.subject.chain ?? []).map((c) => c.login);
+    const chain = a.job !== null ? [] : a.subject.chain.map((c) => c.login);
     const part = this.policy(
       a.job !== null
         ? JOB_ACTOR
@@ -2778,8 +2833,7 @@ export class Repo extends DurableObject<Env> {
         ? { repo: this.meta("name") ?? "", name: actor, kind: "agent" }
         : actor;
     const overlaps: ov.PushOverlap[] = [];
-    let recorded = false;
-    const out = this.ctx.storage.transactionSync(() => {
+    const done = this.ctx.storage.transactionSync(() => {
       const checked = updates.map((u) => {
         const cur = this.cur(u.ref);
         if (cur !== u.old) {
@@ -2803,10 +2857,13 @@ export class Repo extends DurableObject<Env> {
         .map((c) => c.u);
       const allOk = results.every((r) => r.error === null);
       if (atomic && !allOk) {
-        return results.map((r) => ({
-          ref: r.ref,
-          error: r.error ?? "atomic push failed",
-        }));
+        return {
+          results: results.map((r) => ({
+            ref: r.ref,
+            error: r.error ?? "atomic push failed",
+          })),
+          recorded: false,
+        };
       }
       const now = Date.now();
       // The pushed pack becomes visible with the first ref that needs it, in the same
@@ -2849,10 +2906,12 @@ export class Repo extends DurableObject<Env> {
       // Overlap: the pushed paths, looked up for the pusher's `remote:` lines and left for the
       // alarm's index step (one row per ref; the engine answers ≤ 21 refs per push).
       const head = this.headRef() ?? null;
-      applied.forEach((u) => {
-        if (u.paths === undefined) return;
+      // Whether the alarm has overlap or watch work from this push.
+      let recorded = false;
+      for (const u of applied) {
+        if (u.paths === undefined) continue;
         const kind = ov.wantsPaths(u.ref, head, u.new);
-        if (kind === undefined) return;
+        if (kind === undefined) continue;
         ov.record(
           this.sql,
           a,
@@ -2869,7 +2928,7 @@ export class Repo extends DurableObject<Env> {
             ? ov.lookup(this.sql, u.ref, u.paths.paths, a.name)
             : undefined;
         if (o !== undefined) overlaps.push(o);
-      });
+      }
       // Watches (watches/store.ts): what each update changed against its old tip (the engine's
       // paths and the ones it set back to the default branch's, or a server-side commit's edits),
       // left for the alarm's watch step when anyone watches the ref.
@@ -2882,13 +2941,13 @@ export class Repo extends DurableObject<Env> {
         if (wt.pend(this.sql, a, u.ref, head, u.old, u.new, changed, now))
           recorded = true;
       }
-      return results;
+      return { results, recorded };
     });
-    if (recorded) await retainBy(this.ctx.storage, "overlap", Date.now());
+    if (done.recorded) await retainBy(this.ctx.storage, "overlap", Date.now());
     await this.mirrorDue();
     await this.flush();
     if (pack !== undefined) await this.scheduleRepack();
-    return { results: out, overlaps };
+    return { results: done.results, overlaps };
   }
 
   // ---- server-side commits (program projects/platform/notebooks/conversations.md, "W as a product") ----
@@ -3007,10 +3066,10 @@ export class Repo extends DurableObject<Env> {
             }),
           },
         );
-        const j = (await res.json()) as {
+        const j = await res.json<{
           dirs?: Record<string, cg.Row[] | null> | undefined;
           error?: string | undefined;
-        };
+        }>();
         if (!res.ok || j.dirs === undefined)
           return req.from !== undefined && tip === ZERO_ID
             ? {
@@ -3158,11 +3217,11 @@ export class Repo extends DurableObject<Env> {
         }),
       },
     );
-    const j = (await res.json()) as {
+    const j = await res.json<{
       dirs?: [string, cg.Row[] | null][] | undefined;
       next?: string | null | undefined;
       error?: string | undefined;
-    };
+    }>();
     const dirs = j.dirs;
     if (!res.ok || dirs === undefined)
       throw new Error(`tree-delta: ${j.error ?? res.status}`);
@@ -4160,10 +4219,10 @@ export class Repo extends DurableObject<Env> {
     r: queue.BuildResult,
     pack: { key: string; objects: number; bytes: number } | null,
   ): Promise<Result<ReturnType<typeof queue.built>>> {
-    let packed = false;
     const out = await this.tx((db, now) => {
       const j = r.ok ? queue.buildJob(this.sql, n, gen) : undefined;
-      if (pack !== null && pack.objects > 0 && j !== undefined) {
+      const packed = pack !== null && pack.objects > 0 && j !== undefined;
+      if (packed)
         this.insertPack(
           pack.key,
           pack.objects,
@@ -4172,13 +4231,11 @@ export class Repo extends DurableObject<Env> {
           j.enqueuer.name,
           undefined,
         );
-        packed = true;
-      }
-      return queue.built(db, n, gen, r, now);
+      return { built: queue.built(db, n, gen, r, now), packed };
     });
-    if (packed) await this.scheduleRepack();
+    if ("ok" in out && out.ok.packed) await this.scheduleRepack();
     await this.armQueueAlarm();
-    return out;
+    return "ok" in out ? { ok: out.ok.built } : out;
   }
 
   /** Step `land`, first half: whose authorization to check, or undefined when the step is stale. */
@@ -4286,7 +4343,7 @@ export class Repo extends DurableObject<Env> {
     from: { login: string; kind: Kind },
     to: Subject,
   ): Promise<Result<pulls.HandedBack>> {
-    const chain = (to.chain ?? []).map((c) => c.login);
+    const chain = to.chain.map((c) => c.login);
     const part = this.policy(to.login, undefined, undefined, chain);
     const { subject, policy } = await subjectHere(
       (o, l) => this.ownerFacts(o, l, false, chain),

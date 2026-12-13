@@ -28,7 +28,7 @@ export class Engine extends DurableObject<Env> {
 
   private container(): Container {
     const c = this.ctx.container;
-    if (!c)
+    if (c === undefined)
       throw new Error(
         "Engine: no container (this class only runs with a containers config)",
       );

@@ -14,6 +14,15 @@ import {
 const validSegmentKey = (key: string) =>
   /^[^/]+\/[A-Za-z0-9-]+\.seg$/.test(key);
 
+/** An R2 object as a response, its body re-sliced. R2 bodies are bytes; the binding's types say ReadableStream<any>. */
+const objectResponse = (obj: R2ObjectBody): Response =>
+  new Response(sliced(obj.body as ReadableStream<Uint8Array>), {
+    headers: {
+      "content-length": String(obj.size),
+      "content-type": "application/octet-stream",
+    },
+  });
+
 /**
  * The engine's door to R2. Each request makes one R2 call (charter: bounded subrequests) and
  * carries at most PART bytes (bounded bodies); the engine drives multipart loops.
@@ -44,7 +53,9 @@ export async function internal(
       ? ciInternal(req, env, url, scope)
       : new Response("forbidden\n", { status: 403 });
   }
-  if (!env.INTERNAL_SECRET || !timingSafeEqual(cred, env.INTERNAL_SECRET))
+  // Unset or empty, the secret opens nothing.
+  const secret = env.INTERNAL_SECRET ?? "";
+  if (secret === "" || !timingSafeEqual(cred, secret))
     return new Response("forbidden\n", { status: 403 });
   if (url.pathname.startsWith("/internal/ci/"))
     return ciInternal(req, env, url, undefined);
@@ -57,19 +68,14 @@ export async function internal(
     if (!validImportObject(imp))
       return new Response("not found\n", { status: 404 });
     const obj = await env.PACKS.get(importKey(imp));
-    if (!obj) return new Response("not found\n", { status: 404 });
-    return new Response(sliced(obj.body), {
-      headers: {
-        "content-length": String(obj.size),
-        "content-type": "application/octet-stream",
-      },
-    });
+    if (obj === null) return new Response("not found\n", { status: 404 });
+    return objectResponse(obj);
   }
   const m =
     /^\/internal\/(packs|search)\/([^/]+\/[^/]+)(?:\/uploads(?:\/([^/]+)(?:\/(\d+|complete))?)?)?$/.exec(
       url.pathname,
     );
-  if (!m) return new Response("not found\n", { status: 404 });
+  if (m === null) return new Response("not found\n", { status: 404 });
   const [, kind, key, uploadId, part] = m;
   if (key === undefined) return new Response("not found\n", { status: 404 });
   if (kind === "packs" ? !validPackKey(key) : !validSegmentKey(key))
@@ -79,7 +85,7 @@ export async function internal(
   const isUpload = url.pathname.includes("/uploads");
   const sized = (): number | Response => {
     const len = Number(req.headers.get("content-length"));
-    return req.body && len > 0 && len <= PART
+    return req.body !== null && len > 0 && len <= PART
       ? len
       : new Response(`body of 1..${PART} bytes with a length required\n`, {
           status: 411,
@@ -87,13 +93,8 @@ export async function internal(
   };
   if (!isUpload && req.method === "GET") {
     const obj = await env.PACKS.get(packKey(key));
-    if (!obj) return new Response("not found\n", { status: 404 });
-    return new Response(sliced(obj.body), {
-      headers: {
-        "content-length": String(obj.size),
-        "content-type": "application/octet-stream",
-      },
-    });
+    if (obj === null) return new Response("not found\n", { status: 404 });
+    return objectResponse(obj);
   }
   if (!isUpload && req.method === "PUT") {
     const len = sized();
@@ -105,24 +106,24 @@ export async function internal(
     await env.PACKS.delete(packKey(key));
     return new Response(null, { status: 204 });
   }
-  if (isUpload && !uploadId && req.method === "POST") {
+  if (isUpload && uploadId === undefined && req.method === "POST") {
     const up = await env.PACKS.createMultipartUpload(packKey(key));
     return json({ uploadId: up.uploadId }, 201);
   }
-  if (uploadId) {
+  if (uploadId !== undefined) {
     const up = env.PACKS.resumeMultipartUpload(packKey(key), uploadId);
-    if (part && part !== "complete" && req.method === "PUT") {
+    if (part !== undefined && part !== "complete" && req.method === "PUT") {
       const len = sized();
       if (len instanceof Response) return len;
       const p = await up.uploadPart(Number(part), req.body!);
       return json({ partNumber: p.partNumber, etag: p.etag });
     }
     if (part === "complete" && req.method === "POST") {
-      const parts = (await req.json()) as R2UploadedPart[];
+      const parts = await req.json<R2UploadedPart[]>();
       await up.complete(parts);
       return new Response(null, { status: 201 });
     }
-    if (!part && req.method === "DELETE") {
+    if (part === undefined && req.method === "DELETE") {
       await up.abort();
       return new Response(null, { status: 204 });
     }

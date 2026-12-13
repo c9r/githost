@@ -88,17 +88,17 @@ export function prunePrefix(
     table: string;
     key: string;
     time: string;
-    where?: string;
-    args?: unknown[];
-    keepAbove?: number;
+    where?: string | undefined;
+    args?: unknown[] | undefined;
+    keepAbove?: number | undefined;
     cutoff: number;
     keepMs: number;
     page: number;
     now: number;
-    before?: (through: number) => void;
+    before?: ((through: number) => void) | undefined;
   },
 ): { through: number; next: number | null } {
-  const where = o.where ? ` WHERE ${o.where}` : "";
+  const where = o.where !== undefined ? ` WHERE ${o.where}` : "";
   const args = o.args ?? [];
   const rows = sql
     .exec<{ k: number; t: number }>(
@@ -121,19 +121,20 @@ export function prunePrefix(
   }
   // `before` writes what the deletes imply (a mirrored "gone through" mark) ahead of them, so a
   // copy that receives writes in order is never behind its own deletes.
-  if (through) o.before?.(through);
-  if (through)
+  if (n > 0) {
+    o.before?.(through);
     sql.exec(
-      `DELETE FROM ${o.table} WHERE ${o.key} <= ?${o.where ? ` AND ${o.where}` : ""}`,
+      `DELETE FROM ${o.table} WHERE ${o.key} <= ?${o.where !== undefined ? ` AND ${o.where}` : ""}`,
       through,
       ...args,
     );
+  }
   if (n === o.page) return { through, next: o.now };
   const rest = rows[n];
   return {
     through,
     next:
-      rest && (o.keepAbove === undefined || rest.k < o.keepAbove)
+      rest !== undefined && (o.keepAbove === undefined || rest.k < o.keepAbove)
         ? rest.t + o.keepMs
         : null,
   };
@@ -150,14 +151,14 @@ export function pruneByTime(
   o: {
     table: string;
     time: string;
-    where?: string;
+    where?: string | undefined;
     cutoff: number;
     keepMs: number;
     page: number;
     now: number;
   },
 ): number | null {
-  const and = o.where ? ` AND ${o.where}` : "";
+  const and = o.where !== undefined ? ` AND ${o.where}` : "";
   const gone = sql
     .exec(
       `DELETE FROM ${o.table} WHERE rowid IN (SELECT rowid FROM ${o.table} WHERE ${o.time} < ?${and} ORDER BY ${o.time} LIMIT ?) RETURNING 1`,

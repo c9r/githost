@@ -1,6 +1,7 @@
 import { answerStranger } from "./auth/strangers";
 import { CLIENT_IP_HEADER, clientKey } from "./auth/client";
 import { accountStub, type Env, json, publicOrigin, repoStub } from "./env";
+import { isJsonObject, type JsonObject, parseJson } from "./json";
 import { prewarm } from "./prewarm";
 import {
   ACCEPTANCE_ORG,
@@ -72,12 +73,13 @@ import { isOAuthPath, oauth } from "./oauth/oauth";
 export { Engine, EngineEgress } from "./container";
 export { Runner, RunnerEgress } from "./ci/runner";
 
-async function readJson(req: Request): Promise<Record<string, unknown> | null> {
+/** The request's body as a JSON object; undefined when it isn't one. */
+async function readJson(req: Request): Promise<JsonObject | undefined> {
   try {
-    const v = await req.json();
-    return v && typeof v === "object" ? (v as Record<string, unknown>) : null;
+    const v = parseJson(await req.text());
+    return isJsonObject(v) ? v : undefined;
   } catch {
-    return null;
+    return undefined;
   }
 }
 
@@ -105,7 +107,8 @@ export const isAcceptanceApi = (method: string, path: string): boolean =>
 async function acceptance(req: Request, env: Env, url: URL): Promise<Response> {
   // An instance that didn't ask for the acceptance interface doesn't have it (`pnpm selfhost`
   // sets ACCEPTANCE_TOKEN only with --acceptance): no door to knock on, not a locked one.
-  if (!env.ACCEPTANCE_TOKEN) return json({ error: "not found" }, 404);
+  if ((env.ACCEPTANCE_TOKEN ?? "") === "")
+    return json({ error: "not found" }, 404);
   if (!isAdminRequest(req, env)) return json({ error: "unauthorized" }, 401);
   const path = url.pathname;
   if (req.method === "POST" && path === "/acceptance/agents") {
@@ -156,11 +159,11 @@ async function acceptance(req: Request, env: Env, url: URL): Promise<Response> {
     return json({ url: `${publicOrigin(env, url)}/${name}.git` }, 201);
   }
   const m = ACCEPTANCE_LOG.exec(path);
-  if (req.method === "GET" && m) {
+  if (req.method === "GET" && m !== null) {
     const [, name] = m;
     const r = name === undefined ? null : parseRepo(decodeURIComponent(name));
-    const log = r ? await repoStub(env, r.full).logIfExists() : null;
-    return log ? json(log) : json({ error: "not found" }, 404);
+    const log = r !== null ? await repoStub(env, r.full).logIfExists() : null;
+    return log !== null ? json(log) : json({ error: "not found" }, 404);
   }
   return json({ error: "not found" }, 404);
 }
@@ -204,7 +207,7 @@ async function git(
         : undefined;
   const auth = await authorize(env, req, repo, {
     action: write ? "contents:write" : "contents:read",
-    ...(also ? { also } : {}),
+    ...(also !== undefined ? { also } : {}),
   });
   const refuse = (res: Response) => (
     void auth.also?.advertisement?.cancel().catch(() => {}),
@@ -227,7 +230,7 @@ async function git(
             ? d.reason
             : `forbidden: ${d.reason}`;
     return refuse(
-      new Response(`${msg}${d.hint ? ` (${d.hint})` : ""}\n`, {
+      new Response(`${msg}${d.hint !== undefined ? ` (${d.hint})` : ""}\n`, {
         status: d.status,
       }),
     );
@@ -277,7 +280,7 @@ function limited(
   fn: () => Promise<Response>,
 ): Promise<Response> {
   // Inside a meter already (the UI's page view, index.ts UiApi): that one charges this request.
-  if (currentMeter()) return fn();
+  if (currentMeter() !== undefined) return fn();
   return metered(coreMeter(write), async (m) => {
     m.deferAnon = text;
     let res: Response;
@@ -302,7 +305,7 @@ function limited(
       );
     }
     const rh = rateHeaders(m);
-    if (!Object.keys(rh).length) return res;
+    if (Object.keys(rh).length === 0) return res;
     const h = new Headers(res.headers);
     for (const [k, v] of Object.entries(rh)) h.set(k, v);
     return new Response(res.body, {
@@ -320,7 +323,7 @@ async function route(req: Request, env: Env): Promise<Response> {
   // Release assets' browser_download_url (before /acceptance/: acceptance repos' owner is `acceptance`).
   if (path.includes("/releases/download/")) {
     const dl = await browserDownload(req, env, url);
-    if (dl) return dl;
+    if (dl !== null) return dl;
   }
   // The acceptance interface's three endpoints only: every other /acceptance/… path is the
   // acceptance org's repositories (/acceptance/<name> pages, /acceptance/<name>.git), below.
@@ -358,7 +361,7 @@ async function route(req: Request, env: Env): Promise<Response> {
   // The engine's and runner's door, on the public route only where they are native processes on
   // loopback (wrangler.jsonc, serve). With the ENGINE Container binding (wrangler.production.jsonc)
   // it doesn't exist here at all: containers reach it through EngineEgress and RunnerEgress.
-  if (path.startsWith("/internal/") && !env.ENGINE)
+  if (path.startsWith("/internal/") && env.ENGINE === undefined)
     return internal(req, env, url);
   // Signing in with GitHub, Google or OIDC: the redirects, callbacks and joining (signin/flow.ts).
   if (isSignInFlow(req.method, path, url.searchParams))
@@ -371,10 +374,11 @@ async function route(req: Request, env: Env): Promise<Response> {
   // Git is charged as the API is (H4 2): anonymous callers per IP, accounts to their own core
   // limit. Pushes aren't writes toward the secondary limit: a push is how an agent works, and
   // 80 a minute would refuse ordinary bursts (the acceptance battery pushes 220 in a row).
-  if (repo && rest !== undefined)
+  if (repo !== null && rest !== undefined)
     return limited(false, true, () => git(req, env, url, repo, rest));
   // Everything else is the web UI (apps/web), reached through a service binding.
-  if (env.WEB && !path.startsWith("/api/")) return env.WEB.fetch(req);
+  if (env.WEB !== undefined && !path.startsWith("/api/"))
+    return env.WEB.fetch(req);
   return new Response("not found\n", { status: 404 });
 }
 
@@ -468,13 +472,17 @@ export const CONSUMERS: Record<string, Consumer> = {
 /** The job kinds in a queue batch, for the audit line: `type.action` per envelope, distinct, joined by `+`. */
 function auditKinds(messages: readonly Message<unknown>[]): string {
   const kinds = new Set<string>();
-  for (const m of messages) {
-    const b = m.body as { type?: string; action?: string } | null;
-    kinds.add(
-      b?.type ? `${b.type}${b.action ? `.${b.action}` : ""}` : "unknown",
-    );
-  }
-  return [...kinds].sort().join("+") || "empty";
+  for (const m of messages) kinds.add(auditKind(m.body));
+  return kinds.size > 0 ? [...kinds].sort().join("+") : "empty";
+}
+
+/** A message body's `type.action` (or `type`); "unknown" without a type. Bodies are anyone's JSON. */
+function auditKind(b: unknown): string {
+  if (typeof b !== "object" || b === null) return "unknown";
+  const type = "type" in b && typeof b.type === "string" ? b.type : "";
+  const action = "action" in b && typeof b.action === "string" ? b.action : "";
+  if (type === "") return "unknown";
+  return action !== "" ? `${type}.${action}` : type;
 }
 
 const handler = {
@@ -499,13 +507,12 @@ const handler = {
     let bm: string | null = null;
     try {
       // D1 reads go through this request's sessions (src/d1.ts); the response says how far they read.
-      res = await withReads(req, async () => {
+      ({ res, bm } = await withReads(req, async () => {
         const r = await runWith(budget, () =>
           withCtx(ctx, () => route(req, env)),
         );
-        bm = bookmark();
-        return r;
-      });
+        return { res: r, bm: bookmark() };
+      }));
     } catch (e) {
       if (e instanceof BodyTooLarge)
         return new Response(`${e.message}\n`, { status: 502 });
@@ -517,12 +524,12 @@ const handler = {
     }
     // Subrequests made while a streamed body is read are counted (and enforced) but come
     // after this header.
-    if (res.status === 101 || res.webSocket) return res;
+    if (res.status === 101 || res.webSocket !== null) return res;
     // A stranger's JSON leaves out what's about people (auth/strangers.ts). No I/O.
     res = await answerStranger(req, env, res);
     const out = new Response(res.body, res);
     out.headers.set("x-githost-subrequests", String(budget.used));
-    if (bm) out.headers.set(BOOKMARK_HEADER, bm);
+    if (bm !== null) out.headers.set(BOOKMARK_HEADER, bm);
     return out;
   },
 
@@ -530,7 +537,7 @@ const handler = {
   // by construction (bounded batches), so a design that would grow fails here first.
   async queue(batch, rawEnv): Promise<void> {
     const handler = CONSUMERS[batch.queue.replace(/-preview$/, "")];
-    if (!handler) {
+    if (handler === undefined) {
       console.error(`queue ${batch.queue}: no consumer`);
       batch.retryAll({ delaySeconds: 60 });
       return;
@@ -619,7 +626,7 @@ export class UiApi extends WorkerEntrypoint<Env> {
       metered(PAGE_VIEW, async (m) => {
         const res = await run();
         const r = m.rate;
-        if (!r?.refused) return res;
+        if (r?.refused === undefined) return res;
         await res.body?.cancel();
         return new Response(
           JSON.stringify({

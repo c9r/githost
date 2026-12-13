@@ -463,7 +463,7 @@ async function repoRoutes(
     const orgView =
       pol.ownerType !== "Organization" ||
       s.siteAdmin ||
-      Object.keys(s.orgs ?? {}).some(
+      Object.keys(s.orgs).some(
         (o) => o.toLowerCase() === pol.owner.toLowerCase(),
       ) ||
       c.auth.can("contents:write").ok;
@@ -1157,7 +1157,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
         : (got ??
           fail(422, "grant: required (an agent's grant can't be removed)"));
     const parent =
-      a!.creator !== null && a!.chain?.[0]?.type === "Bot"
+      a!.creator !== null && a!.chain[0]?.type === "Bot"
         ? ((await accountStub(env, a!.creator.login).profile())?.grant ?? null)
         : null;
     const excess = exceeds(

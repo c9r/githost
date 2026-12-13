@@ -4,6 +4,8 @@ import type { Account } from "./accounts/account";
 import type { Inbox } from "./events/inbox";
 import type { Tenant } from "./tenant";
 import type { QueueBody } from "./events/emit";
+import type { Engine } from "./container";
+import type { Runner } from "./ci/runner";
 
 export interface Env {
   REGISTRY: DurableObjectNamespace<Registry>;
@@ -42,7 +44,7 @@ export interface Env {
   /** Where the engine listens locally (a native process). Unused when ENGINE is bound. */
   ENGINE_URL: string;
   /** Production: the engine as a Container, one instance per repository (src/container.ts). */
-  ENGINE?: DurableObjectNamespace<import("./container").Engine>;
+  ENGINE?: DurableObjectNamespace<Engine>;
   /** Identifies this serve run, so its readiness probe can't be answered by another process. */
   RUN_ID?: string;
   /** Origin clients reach the host at (repo URLs are built from it); default: the request's. */
@@ -60,7 +62,7 @@ export interface Env {
   /** CI: where the runner listens locally (a native process, scripts/serve.ts). Unused when RUNNER is bound. */
   RUNNER_URL?: string;
   /** CI, production: the runner as a Container, one instance per dispatch (src/ci/runner.ts). */
-  RUNNER?: DurableObjectNamespace<import("./ci/runner").Runner>;
+  RUNNER?: DurableObjectNamespace<Runner>;
   /** Secret: keys that sign jobs' GITHUB_TOKENs, JSON [{kid, key (base64, ≥ 32 bytes)}]; the first signs (src/auth/jobtoken.ts). */
   JOB_TOKEN_KEYS?: string;
   /** The web UI Worker (apps/web). Optional so the gateway runs without it. */

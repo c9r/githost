@@ -60,7 +60,7 @@ export async function warnIfLarge(
   const tables = largestTables(storage.sql)
     .map((t) => `${t.table} ≈${t.rows.toLocaleString("en-US")}`)
     .join(", ");
-  const msg = `storage: ${who} holds ${(size / 1024 ** 3).toFixed(2)} GB of SQLite (warning at 2 GB; the cap is 10 GB; see docs/selfhost/retention.md). Largest tables by row count: ${tables || "none counted"}.`;
+  const msg = `storage: ${who} holds ${(size / 1024 ** 3).toFixed(2)} GB of SQLite (warning at 2 GB; the cap is 10 GB; see docs/selfhost/retention.md). Largest tables by row count: ${tables !== "" ? tables : "none counted"}.`;
   console.warn(msg);
   return msg;
 }
