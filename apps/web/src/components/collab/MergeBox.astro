@@ -246,7 +246,7 @@ const hd = q ?? { tone, headline, sub };
               <input type="hidden" name="queued" value={entry ? "1" : "0"} />
               <button type="submit" class="btn">{entry ? "Remove from queue" : "Cancel"}</button>
             </form>
-          ) : <p class="mb-why-inline"><Icon name="info" /> {qa.dequeue.why}</p>}
+          ) : Astro.locals.me !== null && <p class="mb-why-inline"><Icon name="info" /> {qa.dequeue.why}</p>}
           <a href={queuePath(repo, base)}>View the {base} queue</a>
         </div>
       ) : qa.enqueue.ok ? (
@@ -256,7 +256,7 @@ const hd = q ?? { tone, headline, sub };
           <button type="submit" class="btn btn-merge"><Icon name="clock" />Merge when ready</button>
           <p class="hint">{ready ? `It joins the ${base} merge queue now.` : `It joins the ${base} merge queue once it's ready.`} The merge is attributed to you.</p>
         </form>
-      ) : <p class="mb-why"><Icon name="info" /> {qa.enqueue.why}</p>
+      ) : Astro.locals.me !== null && <p class="mb-why"><Icon name="info" /> {qa.enqueue.why}</p>
     ) : can.ok ? (
       <form method="post" class="stack mb-form">
         <input type="hidden" name="action" value="merge" />
@@ -286,7 +286,7 @@ const hd = q ?? { tone, headline, sub };
           <button type="submit" class="btn" title={rebaseNote}>Ask {pull.user.login} to rebase</button>
         </form>
       )
-    ) : !repeats && <p class="mb-why"><Icon name="info" /> {can.why}</p>}
+    ) : !repeats && Astro.locals.me !== null && <p class="mb-why"><Icon name="info" /> {can.why}</p>}
   </section>
 )}
 <style>

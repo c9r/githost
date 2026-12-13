@@ -98,5 +98,5 @@ const people = [...assignees, ...issue.assignees.filter((a) => !assignees.some((
       </details>
     )}
   </Sec>
-  {!can.ok && <p class="hint facts-sec">{can.why}</p>}
+  {!can.ok && Astro.locals.me !== null && <p class="hint facts-sec">{can.why}</p>}
 </Tag>

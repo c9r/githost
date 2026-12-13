@@ -2,12 +2,14 @@
 /**
  * The box at the end of a conversation: write a comment, and close or reopen (with the comment,
  * if one is written). Shown only to whoever may comment; the close / reopen buttons only to
- * whoever may close. When something is withheld, a line says why.
+ * whoever may close. When something is withheld, a line says why. Signed out, one line: sign in
+ * to comment.
  *
  * @example <Composer noun="issue" state={issue.state} can={can} />
  */
 import type { Abilities } from "../../lib/collab";
 import Button from "../Button.astro";
+import SignInTo from "../SignInTo.astro";
 interface Props {
   noun: "issue" | "pull request";
   state: "open" | "closed";
@@ -20,6 +22,11 @@ interface Props {
 const { noun, state, merged = false, can, quiet = false } = Astro.props;
 const issue = noun === "issue";
 ---
+{Astro.locals.me === null ? (
+  <section class="composer signed-out" aria-label="Comment">
+    <SignInTo what="comment" />
+  </section>
+) : (
 <section class="composer" aria-labelledby="composer-h">
   <h2 id="composer-h" class="composer-h">Add a comment</h2>
   {can.can_comment.ok ? (
@@ -47,6 +54,7 @@ const issue = noun === "issue";
   ) : <p class="hint">{can.can_comment.why}</p>}
   {can.can_comment.ok && !can.can_close.ok && !merged && <p class="hint">{can.can_close.why}</p>}
 </section>
+)}
 <style>
   .composer { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-4) var(--card-pad) var(--card-pad); border: 1px solid var(--border-surface); border-radius: var(--radius-container); background: var(--bg-canvas); box-shadow: var(--shadow-card); }
   .composer-h { font-size: var(--text-md); font-weight: var(--fw-semibold); margin: 0; }

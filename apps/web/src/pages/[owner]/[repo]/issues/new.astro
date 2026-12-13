@@ -14,6 +14,8 @@ import { load } from "../../../../lib/page";
 
 const name = repoParam(Astro.params);
 const { api, me } = Astro.locals;
+// Writing takes an account: signed out, sign in and come back here.
+if (me === null) return Astro.redirect(`/signin?next=${encodeURIComponent(Astro.url.pathname + Astro.url.search)}`, 303);
 let error: string | null = null;
 let values = { title: "", body: "" };
 

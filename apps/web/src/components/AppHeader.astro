@@ -19,6 +19,8 @@ import Icon from "./Icon.astro";
 import lockupPaper from "../assets/brand/lockup.svg?raw";
 import lockupInk from "../assets/brand/lockup-on-dark.svg?raw";
 import IdentityMark from "./IdentityMark.astro";
+// Signed out, both ways in come back to this page.
+const back = encodeURIComponent(Astro.url.pathname + Astro.url.search);
 import Menu from "./Menu.astro";
 interface Props {
   /** The current section, marked aria-current in the navigation. */
@@ -68,10 +70,10 @@ const q = Astro.url.pathname === "/search" ? (Astro.url.searchParams.get("q") ??
         </ul>
       </nav>
     )}
-    {!me && (
+    {me === null && (
       <div class="app-header-tools signed-out">
-        <a class="signin-link" href={`/signin?next=${encodeURIComponent(Astro.url.pathname + Astro.url.search)}`}>Sign in</a>
-        <Button variant="primary" size="sm" href="/signin?join=1">Get started</Button>
+        <a class="signin-link" href={`/signin?next=${back}`}>Sign in</a>
+        <Button variant="primary" size="sm" href={`/signin?join=1&next=${back}`}>Get started</Button>
       </div>
     )}
     {me && (

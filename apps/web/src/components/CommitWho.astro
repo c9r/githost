@@ -32,7 +32,7 @@ const author = c.author.name;
 const by = pusher && pusher !== author ? pusher : null;
 const at = c.pushedBy?.at ?? c.author.at;
 // Profiles need an account: signed out, names are text.
-const linked = !!Astro.locals.me;
+const linked = Astro.locals.me !== null;
 ---
 <span class:list={["cw", cls]}>
   <span class="cw-who" title={by || !pusher ? `${c.author.email}: the author the commit names` : `pushed ${absolute(at)}: recorded by the host`}>

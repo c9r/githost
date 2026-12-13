@@ -1,0 +1,19 @@
+---
+/**
+ * Signed out, in place of an action: "Sign in to comment.", where Sign in comes back to this page.
+ * Never a dead button; the action itself appears once there's someone to take it.
+ *
+ * @example {Astro.locals.me === null && <SignInTo what="comment" />}
+ */
+interface Props {
+  /** What signing in lets the reader do, after "to": "comment", "review". */
+  what: string;
+  class?: string;
+}
+const { what, class: cls } = Astro.props;
+const next = encodeURIComponent(Astro.url.pathname + Astro.url.search);
+---
+<p class:list={["sign-in-to", cls]}><a href={`/signin?next=${next}`}>Sign in</a> to {what}.</p>
+<style>
+  .sign-in-to { margin: 0; color: var(--fg-muted); }
+</style>

@@ -78,7 +78,7 @@ const replyId = `reply-${t.id}`;
             <button type="submit" class="btn btn-sm">Apply suggestion</button>
             <span class="hint">Commits the change to the pull request's branch, as you.</span>
           </form>
-        ) : <p class="hint">{t.outdated ? "The suggestion is on an earlier head; it can't be applied." : canApply.why}</p>)}
+        ) : Astro.locals.me !== null && <p class="hint">{t.outdated ? "The suggestion is on an earlier head; it can't be applied." : canApply.why}</p>)}
         <Reactions reactions={c.reactions} target={`review-comment:${c.id}`} can={canReply.ok} anchor={`discussion_r${c.id}`} />
       </li>
     ))}
@@ -94,7 +94,7 @@ const replyId = `reply-${t.id}`;
         <div class="btn-group"><button type="submit" class="btn btn-sm">Reply</button></div>
       </form>
     </details>
-  ) : <p class="hint">{canReply.why}</p>}
+  ) : Astro.locals.me !== null && <p class="hint">{canReply.why}</p>}
 </div>
 <style>
   .thread { border: 1px solid var(--border-surface); border-radius: var(--radius-container); font-size: var(--text-sm); background: var(--bg-canvas); overflow: hidden; min-width: 0; }

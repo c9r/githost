@@ -792,6 +792,7 @@ export function abilities(
   item: Issue | Pull,
   reviews: PullReview[] = [],
 ): Abilities {
+  if (me === null) return SIGNED_OUT;
   const rules = roleRules(me, repo, item, reviews);
   const v = item.viewer;
   if (!v) return rules;
@@ -812,6 +813,17 @@ export function abilities(
   }
   return out;
 }
+
+/** Signed out (a public repository's page): reading only, and every action says sign in first. */
+const SIGNED_OUT: Abilities = {
+  can_comment: no("Sign in to comment."),
+  can_edit: no("Sign in to edit."),
+  can_close: no("Sign in to close or reopen."),
+  can_label: no("Sign in to set labels, assignees and the milestone."),
+  can_review: no("Sign in to review."),
+  can_merge: no("Sign in to merge."),
+  can_apply_suggestion: no("Sign in to apply suggestions."),
+};
 
 function roleRules(
   me: Me | null,
