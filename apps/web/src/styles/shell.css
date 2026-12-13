@@ -566,7 +566,7 @@ summary::-webkit-details-marker {
   color: var(--fg-attention);
 }
 /* Rows of text beside labels and counts sit on one baseline (the owner's rule, checked by
-   tests/ui/rule.mjs); controls center on the row. */
+   tests/ui/rule.ts); controls center on the row. */
 .repo-title-row > .repo-actions {
   align-self: center;
 }

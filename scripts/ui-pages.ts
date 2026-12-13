@@ -1,4 +1,4 @@
-// The pages of the web UI that scripts/ui-shots.ts shoots and tests/ui/run.mjs checks, from the
+// The pages of the web UI that scripts/ui-shots.ts shoots and tests/ui/run.ts checks, from the
 // seed's ids (scripts/seed-demo.ts, seed-ci.ts). One list, so a page added here is shot for
 // review and checked by the UI gate (it loads and fits its width).
 /** The ids a seed leaves for the shot list (scripts/seed-demo.ts, seed-ci.ts, findCommits below). */
