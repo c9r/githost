@@ -78,14 +78,6 @@ export const CONNECTOR_INSTRUCTIONS = [
 ].join(" ");
 
 type Id = string | number;
-type Msg = {
-  jsonrpc?: unknown;
-  id?: unknown;
-  method?: unknown;
-  params?: unknown;
-  result?: unknown;
-  error?: unknown;
-};
 type Deps = {
   /** The gateway's router, in-process. */
   route(req: Request): Promise<Response>;
@@ -145,9 +137,12 @@ function refusedOrigin(req: Request, env: Env, url: URL): string | null {
   const origin = req.headers.get("origin");
   if (origin !== null && origin !== publicOrigin(env, url))
     return "this origin may not call githost's MCP server";
-  const pub = env.PUBLIC_ORIGIN ? new URL(env.PUBLIC_ORIGIN) : null;
+  const pub =
+    env.PUBLIC_ORIGIN !== undefined && env.PUBLIC_ORIGIN !== ""
+      ? new URL(env.PUBLIC_ORIGIN)
+      : null;
   if (
-    pub
+    pub !== null
       ? url.host !== pub.host
       : !LOOPBACK.test(url.hostname) &&
         url.hostname !== new URL(publicOrigin(env, url)).hostname
@@ -284,11 +279,11 @@ async function handle(
       },
     );
   const refused = refusedOrigin(req, env, url);
-  if (refused) return rpcError(403, null, -32600, refused);
+  if (refused !== null) return rpcError(403, null, -32600, refused);
   // Credentials come only in Authorization: a session cookie never reaches a tool (no cross-site
   // writes through a signed-in browser).
   const auth = req.headers.get("authorization");
-  if (!auth)
+  if (auth === null)
     return unauthorized(
       null,
       "authentication required: send your githost token as Authorization: Bearer <token>",
@@ -302,7 +297,8 @@ async function handle(
   const text = await req.text();
   if (text.length > MAX_BODY)
     return rpcError(413, null, -32600, `request body over ${MAX_BODY} bytes`);
-  let msg: Msg;
+  // What arrived, as is: isObj below says what it is.
+  let msg: unknown;
   try {
     msg = JSON.parse(text);
   } catch {
@@ -368,7 +364,7 @@ async function handle(
               headerValue(req.headers.get("mcp-name")) !== bodyName
             ? "Mcp-Name doesn't match the body's name"
             : null;
-    if (mismatch) return rpcError(400, id, -32020, mismatch);
+    if (mismatch !== null) return rpcError(400, id, -32020, mismatch);
   }
   const ok = (result: Record<string, unknown>) =>
     json(200, {
@@ -434,7 +430,8 @@ async function handle(
       return deps.limited(false, false, async () => {
         // One call: a token that doesn't verify is a 401 before any tool shows.
         const a = await authenticate(env, req);
-        if (!a.principal) return unauthorized(id, "bad credentials", metadata);
+        if (a.principal === null)
+          return unauthorized(id, "bad credentials", metadata);
         return ok({
           tools: toolsFor(
             connector,
@@ -449,8 +446,13 @@ async function handle(
         connector,
         connector && (await drawsViews(env, req, meta)),
       ).find((t) => t.name === name);
-      if (!tool)
-        return rpcError(200, id, -32602, `unknown tool: ${name || "(none)"}`);
+      if (tool === undefined)
+        return rpcError(
+          200,
+          id,
+          -32602,
+          `unknown tool: ${name !== "" ? name : "(none)"}`,
+        );
       const args = isObj(params.arguments) ? params.arguments : {};
       const ctx: ToolCtx = {
         origin: url.origin,
@@ -480,7 +482,7 @@ async function handle(
         const body = await res.text();
         let data: unknown = null;
         try {
-          data = body ? JSON.parse(body) : null;
+          data = body !== "" ? JSON.parse(body) : null;
         } catch {
           data = { message: body.slice(0, 2000) };
         }
@@ -491,7 +493,7 @@ async function handle(
         if (typeof plan === "string")
           return ok(toolResult(true, { error: plan }, plan));
         let r = await call(plan);
-        if (!r) return unauthorized(id, "bad credentials", metadata);
+        if (r === null) return unauthorized(id, "bad credentials", metadata);
         for (const step of tool.then ?? []) {
           const next = await step(r.status, r.data, args, ctx);
           if (!("method" in next)) return ok(next);

@@ -88,7 +88,7 @@ export function toolResult(
       isError: true,
     };
   }
-  if (lead) text = `${lead}\n${text}`;
+  if (lead !== undefined && lead !== "") text = `${lead}\n${text}`;
   return {
     content: [{ type: "text", text }],
     structuredContent: data,
@@ -119,7 +119,7 @@ function repoOf(
   | { owner: string; name: string; full: string; api: string; page: string }
   | string {
   const r = str(a, "repo");
-  const [, owner, name] = (r ? REPO.exec(r) : null) ?? [];
+  const [, owner, name] = (r !== undefined ? REPO.exec(r) : null) ?? [];
   if (r === undefined || owner === undefined || name === undefined)
     return `repo must be "owner/name"`;
   return {
@@ -135,11 +135,14 @@ const qs = (o: Record<string, string | number | boolean | undefined>) => {
   for (const [k, v] of Object.entries(o))
     if (v !== undefined && v !== false) p.set(k, String(v === true ? 1 : v));
   const s = p.toString();
-  return s ? `?${s}` : "";
+  return s !== "" ? `?${s}` : "";
 };
 /** A repository path as given: relative, no `.` or `..` segments (the route refuses the rest too). */
 const cleanPath = (p: string | undefined) =>
   (p ?? "").replace(/^\/+|\/+$/g, "");
+/** A cleaned path as an optional value: absent for the root. */
+const orUndefined = (p: string): string | undefined =>
+  p === "" ? undefined : p;
 
 // ---- schemas ----
 
@@ -162,20 +165,28 @@ const S = {
 
 /** A record page's top (`brief`): trimmed here from the route's one answer, at no cost. */
 function briefOf(d: Record<string, unknown>): Record<string, unknown> {
-  const status = d.status as { path?: string; branch?: string } | null;
-  const proj = d.project as Record<string, unknown> | null;
-  const slim = (p: Record<string, unknown>) => ({
-    path: p.path,
-    name: p.name,
-    status_line: p.status_line,
-    last: (p.last as { date?: string } | null)?.date ?? null,
-    branch: p.branch
-      ? (({ name, ahead, behind }) => ({ name, ahead, behind }))(
-          p.branch as { name: unknown; ahead: unknown; behind: unknown },
-        )
-      : null,
-    below: p.below,
-  });
+  const status = d.status as
+    | { path?: string; branch?: string }
+    | null
+    | undefined;
+  const proj = d.project as Record<string, unknown> | null | undefined;
+  const slim = (p: Record<string, unknown>) => {
+    const branch = p.branch as
+      | { name: unknown; ahead: unknown; behind: unknown }
+      | null
+      | undefined;
+    return {
+      path: p.path,
+      name: p.name,
+      status_line: p.status_line,
+      last: (p.last as { date?: string } | null)?.date ?? null,
+      branch:
+        branch !== null && branch !== undefined
+          ? (({ name, ahead, behind }) => ({ name, ahead, behind }))(branch)
+          : null,
+      below: p.below,
+    };
+  };
   return {
     brief: true,
     config: d.config,
@@ -183,8 +194,11 @@ function briefOf(d: Record<string, unknown>): Record<string, unknown> {
     pending: d.pending,
     computed_at: d.computed_at,
     built_from: d.built_from,
-    project: proj ? slim(proj) : null,
-    status: status ? { path: status.path, branch: status.branch } : null,
+    project: proj !== null && proj !== undefined ? slim(proj) : null,
+    status:
+      status !== null && status !== undefined
+        ? { path: status.path, branch: status.branch }
+        : null,
     plan: d.plan,
     projects: Array.isArray(d.projects)
       ? (d.projects as Record<string, unknown>[]).map(slim)
@@ -205,7 +219,7 @@ const READ = { readOnlyHint: true, openWorldHint: false };
 
 /** An error from the route, as a tool error the model can act on. */
 function failed(status: number, data: unknown, what: string): Result {
-  const d = (data && typeof data === "object" ? data : {}) as Record<
+  const d = (data !== null && typeof data === "object" ? data : {}) as Record<
     string,
     unknown
   >;
@@ -297,13 +311,11 @@ const record: Tool = {
       : { method: "GET", path: `/api/repos/${r.api}/record` };
   },
   shape(status, data, a, ctx) {
-    if (status !== 200 || !data || typeof data !== "object")
+    if (status !== 200 || data === null || typeof data !== "object")
       return failed(status, data, "record");
     const r = repoOf(a) as Exclude<ReturnType<typeof repoOf>, string>;
     return toolResult(false, {
-      ...(a.brief === true
-        ? briefOf(data as Record<string, unknown>)
-        : (data as object)),
+      ...(a.brief === true ? briefOf(data as Record<string, unknown>) : data),
       page: `${ctx.links}${r.page}/record`,
     });
   },
@@ -324,28 +336,35 @@ const readFile: Tool = {
     const r = repoOf(a);
     if (typeof r === "string") return r;
     const path = cleanPath(str(a, "path"));
-    if (!path) return "path is required";
+    if (path === "") return "path is required";
     return {
       method: "GET",
       path: `/api/repos/${r.api}/blob${qs({ ref: str(a, "ref"), path })}`,
     };
   },
   shape(status, data, a, ctx) {
-    if (status !== 200 || !data || typeof data !== "object")
+    if (status !== 200 || data === null || typeof data !== "object")
       return failed(status, data, "read_file");
     const r = repoOf(a) as Exclude<ReturnType<typeof repoOf>, string>;
     const d = data as Record<string, unknown>;
     const page = `${ctx.links}${r.page}/blob${qs({ ref: str(a, "ref"), path: cleanPath(str(a, "path")) })}`;
     // Binary content isn't for a model: its size and id say what it is.
-    const out = d.binary
-      ? { path: d.path, sha: d.oid, size: d.size, binary: true, content: null }
-      : {
-          path: d.path,
-          sha: d.oid,
-          size: d.size,
-          binary: false,
-          content: d.content,
-        };
+    const out =
+      d.binary === true
+        ? {
+            path: d.path,
+            sha: d.oid,
+            size: d.size,
+            binary: true,
+            content: null,
+          }
+        : {
+            path: d.path,
+            sha: d.oid,
+            size: d.size,
+            binary: false,
+            content: d.content,
+          };
     let text = typeof out.content === "string" ? out.content : "";
     let truncated = false;
     if (text.length > MAX_TEXT - 2000) {
@@ -390,16 +409,16 @@ const listTree: Tool = {
     if (typeof limit === "string") return limit;
     return {
       method: "GET",
-      path: `/api/repos/${r.api}/tree${qs({ ref: str(a, "ref"), path: cleanPath(str(a, "path")) || undefined, recursive: a.recursive === true, limit: limit ?? 500 })}`,
+      path: `/api/repos/${r.api}/tree${qs({ ref: str(a, "ref"), path: orUndefined(cleanPath(str(a, "path"))), recursive: a.recursive === true, limit: limit ?? 500 })}`,
     };
   },
   shape(status, data, a, ctx) {
-    if (status !== 200 || !data || typeof data !== "object")
+    if (status !== 200 || data === null || typeof data !== "object")
       return failed(status, data, "list_tree");
     const r = repoOf(a) as Exclude<ReturnType<typeof repoOf>, string>;
     return toolResult(false, {
       ...data,
-      page: `${ctx.links}${r.page}/tree${qs({ ref: str(a, "ref"), path: cleanPath(str(a, "path")) || undefined })}`,
+      page: `${ctx.links}${r.page}/tree${qs({ ref: str(a, "ref"), path: orUndefined(cleanPath(str(a, "path"))) })}`,
     });
   },
 };
@@ -432,10 +451,10 @@ const log: Tool = {
     if (typeof r === "string") return r;
     const limit = int(a, "limit", 1, 100);
     if (typeof limit === "string") return limit;
-    const path = cleanPath(str(a, "path")) || undefined;
+    const path = orUndefined(cleanPath(str(a, "path")));
     return {
       method: "GET",
-      path: `/api/repos/${r.api}/commits${qs({ ref: str(a, "ref"), path, limit: limit ?? 30, after: path ? undefined : str(a, "after"), cursor: path ? str(a, "cursor") : undefined })}`,
+      path: `/api/repos/${r.api}/commits${qs({ ref: str(a, "ref"), path, limit: limit ?? 30, after: path !== undefined ? undefined : str(a, "after"), cursor: path !== undefined ? str(a, "cursor") : undefined })}`,
     };
   },
   shape(status, data, a, ctx, headers) {
@@ -443,13 +462,14 @@ const log: Tool = {
       return failed(status, data, "log");
     const r = repoOf(a) as Exclude<ReturnType<typeof repoOf>, string>;
     const next = nextLink(headers);
-    const cursor = next
-      ? new URL(next, ctx.origin).searchParams.get("cursor")
-      : null;
+    const cursor =
+      next !== null
+        ? new URL(next, ctx.origin).searchParams.get("cursor")
+        : null;
     return toolResult(false, {
       commits: data,
-      ...(cursor ? { cursor } : {}),
-      page: `${ctx.links}${r.page}/commits${qs({ ref: str(a, "ref"), path: cleanPath(str(a, "path")) || undefined })}`,
+      ...(cursor !== null && cursor !== "" ? { cursor } : {}),
+      page: `${ctx.links}${r.page}/commits${qs({ ref: str(a, "ref"), path: orUndefined(cleanPath(str(a, "path"))) })}`,
     });
   },
 };
@@ -481,7 +501,8 @@ const compare: Tool = {
     if (typeof r === "string") return r;
     const base = str(a, "base");
     const head = str(a, "head");
-    if (!base || !head) return "base and head are required";
+    if (base === undefined || head === undefined)
+      return "base and head are required";
     const page = int(a, "page", 1, 1000);
     if (typeof page === "string") return page;
     const per = int(a, "per_page", 1, 100);
@@ -492,7 +513,7 @@ const compare: Tool = {
     };
   },
   shape(status, data, a, ctx) {
-    if (status !== 200 || !data || typeof data !== "object")
+    if (status !== 200 || data === null || typeof data !== "object")
       return failed(status, data, "compare");
     const r = repoOf(a) as Exclude<ReturnType<typeof repoOf>, string>;
     const d = data as Record<string, unknown>;
@@ -527,7 +548,7 @@ const pullRequest: Tool = {
     return { method: "GET", path: `/api/repos/${r.api}/pulls/${n}` };
   },
   shape(status, data, a, ctx) {
-    if (status !== 200 || !data || typeof data !== "object")
+    if (status !== 200 || data === null || typeof data !== "object")
       return failed(status, data, "pull_request");
     const r = repoOf(a) as Exclude<ReturnType<typeof repoOf>, string>;
     return toolResult(false, {
@@ -601,8 +622,9 @@ const overlaps: Tool = {
     const r = repoOf(a);
     if (typeof r === "string") return r;
     const ref = str(a, "ref");
-    const path = cleanPath(str(a, "path")) || undefined;
-    if (!ref && !path) return "give ref, path, or both";
+    const path = orUndefined(cleanPath(str(a, "path")));
+    if (ref === undefined && path === undefined)
+      return "give ref, path, or both";
     return {
       method: "GET",
       path: `/api/v3/repos/${r.owner}/${r.name}/overlaps${qs({ ref, path, per_page: 50 })}`,
@@ -622,7 +644,7 @@ const MAX_FRAGMENT = 300;
 type TextMatch = {
   fragment: string;
   line?: number;
-  matches?: { text: string; indices: [number, number] }[];
+  matches?: ({ text: string; indices: [number, number] } | null)[];
 };
 /** A file's text_matches, as GitHub shapes them, capped: the lines and where each matched. */
 function textMatches(v: unknown, budget: { left: number }): TextMatch[] {
@@ -664,7 +686,7 @@ const search: Tool = {
     const r = repoOf(a);
     if (typeof r === "string") return r;
     const q = str(a, "query");
-    if (!q) return "query is required";
+    if (q === undefined) return "query is required";
     if (/(^|\s)repo:/.test(q))
       return "name the repository in repo, not in the query";
     const page = int(a, "page", 1, 100);
@@ -680,7 +702,7 @@ const search: Tool = {
     };
   },
   shape(status, data, a, ctx) {
-    if (status !== 200 || !data || typeof data !== "object")
+    if (status !== 200 || data === null || typeof data !== "object")
       return failed(status, data, "search");
     const r = repoOf(a) as Exclude<ReturnType<typeof repoOf>, string>;
     const d = data as Record<string, unknown>;
@@ -765,34 +787,36 @@ const commitFiles: Tool = {
     if (typeof r === "string") return r;
     const based =
       Array.isArray(a.edits) &&
-      a.edits.every((e) => e && typeof e === "object" && "base" in e);
+      (a.edits as unknown[]).every(
+        (e) => e !== null && typeof e === "object" && "base" in e,
+      );
     const from = str(a, "from");
-    if (from && !str(a, "branch"))
+    if (from !== undefined && str(a, "branch") === undefined)
       return "from needs branch: the new branch's name";
     if (
       !("expect" in a)
-        ? !based && !from
+        ? !based && from === undefined
         : a.expect !== null && typeof a.expect !== "string"
     )
       return "expect is required (the branch tip you read, or null for an empty repository) unless every edit gives its base";
     const message = str(a, "message");
-    if (!message) return "message is required";
+    if (message === undefined) return "message is required";
     if (!Array.isArray(a.edits) || a.edits.length === 0)
       return "edits is required: at least one";
     return {
       method: "POST",
       path: `/api/v3/repos/${r.owner}/${r.name}/files`,
       body: {
-        ...(str(a, "branch") ? { branch: str(a, "branch") } : {}),
+        ...(str(a, "branch") !== undefined ? { branch: str(a, "branch") } : {}),
         ...("expect" in a ? { expect: a.expect } : {}),
-        ...(from ? { from } : {}),
+        ...(from !== undefined ? { from } : {}),
         message,
         edits: a.edits,
       },
     };
   },
   shape(status, data, a, ctx) {
-    if (status !== 201 || !data || typeof data !== "object")
+    if (status !== 201 || data === null || typeof data !== "object")
       return failed(status, data, "commit_files");
     const r = repoOf(a) as Exclude<ReturnType<typeof repoOf>, string>;
     const d = data as { commit?: { sha?: string } };
@@ -812,7 +836,7 @@ const commitFiles: Tool = {
 /** A repository path as URL path segments, each encoded. */
 const segments = (p: string) => p.split("/").map(encodeURIComponent).join("/");
 const under = (base: string, p: string) =>
-  p ? `${base}/${segments(p)}` : base;
+  p !== "" ? `${base}/${segments(p)}` : base;
 const PROJECT = {
   type: "string",
   description: 'The project\'s directory, e.g. "projects/web"; "" is the root.',
@@ -837,17 +861,15 @@ const project: Tool = {
     const path = cleanPath(a.path);
     return {
       method: "GET",
-      path: `/api/repos/${r.api}/record${qs({ project: path || undefined })}`,
+      path: `/api/repos/${r.api}/record${qs({ project: orUndefined(path) })}`,
     };
   },
   shape(status, data, a, ctx) {
-    if (status !== 200 || !data || typeof data !== "object")
+    if (status !== 200 || data === null || typeof data !== "object")
       return failed(status, data, "project");
     const r = repoOf(a) as Exclude<ReturnType<typeof repoOf>, string>;
     return toolResult(false, {
-      ...(a.brief === true
-        ? briefOf(data as Record<string, unknown>)
-        : (data as object)),
+      ...(a.brief === true ? briefOf(data as Record<string, unknown>) : data),
       page: `${ctx.links}${under(`${r.page}/record`, cleanPath(str(a, "path")))}`,
     });
   },
@@ -877,15 +899,15 @@ const board: Tool = {
     const path = cleanPath(str(a, "path"));
     return {
       method: "GET",
-      path: `/api/repos/${r.api}/record/board${qs({ project: path || undefined })}`,
+      path: `/api/repos/${r.api}/record/board${qs({ project: orUndefined(path) })}`,
     };
   },
   shape(status, data, a, ctx) {
-    if (status !== 200 || !data || typeof data !== "object")
+    if (status !== 200 || data === null || typeof data !== "object")
       return failed(status, data, "board");
     const r = repoOf(a) as Exclude<ReturnType<typeof repoOf>, string>;
     return toolResult(false, {
-      ...(data as object),
+      ...data,
       // There's no board page yet: the project's record page is the nearest. A board page moves this link.
       page: `${ctx.links}${under(`${r.page}/record`, cleanPath(str(a, "path")))}`,
     });
@@ -917,18 +939,18 @@ const decision: Tool = {
     const r = repoOf(a);
     if (typeof r === "string") return r;
     const path = cleanPath(str(a, "path"));
-    if (!path) return "path is required";
+    if (path === "") return "path is required";
     return {
       method: "GET",
       path: `/api/repos/${r.api}/decisions/${segments(path)}`,
     };
   },
   shape(status, data, a, ctx) {
-    if (status !== 200 || !data || typeof data !== "object")
+    if (status !== 200 || data === null || typeof data !== "object")
       return failed(status, data, "decision");
     const r = repoOf(a) as Exclude<ReturnType<typeof repoOf>, string>;
     return toolResult(false, {
-      ...(data as object),
+      ...data,
       page: decisionPage(ctx, r, cleanPath(str(a, "path"))),
     });
   },
@@ -937,7 +959,7 @@ const decision: Tool = {
 const LOGIN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 /** An option, a recommendation or an answer: one line, as front matter keeps it. */
 function choiceError(v: unknown, what: string): string | null {
-  if (typeof v !== "string" || !v.trim())
+  if (typeof v !== "string" || v.trim() === "")
     return `${what} must be a non-empty string`;
   if (/[\r\n]/.test(v)) return `${what} must be one line`;
   if (v.length > 200) return `${what} must be at most 200 characters`;
@@ -1015,11 +1037,12 @@ const askDecision: Tool = {
     if (typeof r === "string") return r;
     const path = cleanPath(str(a, "path"));
     const bad = decisionPathError(path);
-    if (bad) return bad;
+    if (bad !== null) return bad;
     const title = str(a, "title");
-    if (!title || /[\r\n]/.test(title)) return "title is required, on one line";
+    if (title === undefined || /[\r\n]/.test(title))
+      return "title is required, on one line";
     const question = typeof a.question === "string" ? a.question.trim() : "";
-    if (!question) return "question is required";
+    if (question === "") return "question is required";
     if (
       !Array.isArray(a.options) ||
       a.options.length < 2 ||
@@ -1028,14 +1051,14 @@ const askDecision: Tool = {
       return "options must list 2 to 20 answers";
     for (const o of a.options) {
       const e = choiceError(o, "each option");
-      if (e) return e;
+      if (e !== null) return e;
     }
     const options = (a.options as string[]).map((o) => o.trim());
     if (new Set(options).size !== options.length) return "options must differ";
     let recommend: string | undefined;
     if (a.recommend !== undefined) {
       const e = choiceError(a.recommend, "recommend");
-      if (e) return e;
+      if (e !== null) return e;
       recommend = (a.recommend as string).trim();
       if (!options.includes(recommend))
         return `recommend must be one of the options: ${options.join(", ")}`;
@@ -1047,7 +1070,7 @@ const askDecision: Tool = {
     )
       return "for must be a list of logins";
     const means = a.means === undefined ? {} : a.means;
-    if (!means || typeof means !== "object" || Array.isArray(means))
+    if (means === null || typeof means !== "object" || Array.isArray(means))
       return "means must be an object: {option: text}";
     // A Map, not the object: an option named `constructor` or `toString` that `means` leaves out
     // must find nothing, not Object.prototype's function.
@@ -1065,14 +1088,14 @@ const askDecision: Tool = {
       ...(recommend !== undefined
         ? [`recommend: ${yamlValue(recommend)}`]
         : []),
-      ...(asks.length
+      ...(asks.length > 0
         ? ["for:", ...(asks as string[]).map((l) => `  - ${l}`)]
         : []),
       "---",
     ];
     const sections = options.flatMap((o) => {
       const text = said.get(o)?.trim();
-      return text ? [`## ${o}`, "", text, ""] : [];
+      return text !== undefined && text !== "" ? [`## ${o}`, "", text, ""] : [];
     });
     const content = `${[...front, `# ${title.trim()}`, "", question, "", ...sections].join("\n").replace(/\n+$/, "")}\n`;
     const message = str(a, "message") ?? `Ask: ${title.trim()}`;
@@ -1087,7 +1110,7 @@ const askDecision: Tool = {
     const path = cleanPath(str(a, "path"));
     if (
       status === 409 &&
-      data &&
+      data !== null &&
       typeof data === "object" &&
       Array.isArray((data as { conflicts?: unknown }).conflicts)
     ) {
@@ -1098,7 +1121,7 @@ const askDecision: Tool = {
         `ask_decision: ${msg}`,
       );
     }
-    if (status !== 201 || !data || typeof data !== "object")
+    if (status !== 201 || data === null || typeof data !== "object")
       return failed(status, data, "ask_decision");
     const d = data as { commit?: { sha?: string } };
     const page = decisionPage(ctx, r, path);
