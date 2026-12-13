@@ -43,7 +43,7 @@ export async function listRevoked(
 ): Promise<void> {
   await Promise.all([
     registryWrite(env, (r) => r.setRevoked(a.login, true)),
-    a.owner && a.owner.toLowerCase() !== ACCEPTANCE_ORG
+    a.owner !== null && a.owner.toLowerCase() !== ACCEPTANCE_ORG
       ? env.ACCOUNT.get(
           env.ACCOUNT.idFromName(a.owner.toLowerCase()),
         ).markAgent(a.login, true)

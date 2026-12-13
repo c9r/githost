@@ -391,11 +391,11 @@ async function createAgent(c: V3Ctx): Promise<Response> {
     type: "Bot",
     owner: owner.login,
     name,
-    creator: tree.creator,
-    grant: tree.grant,
+    creator: tree.creator ?? undefined,
+    grant: tree.grant ?? undefined,
     chain: tree.chain,
   });
-  if (id === null) {
+  if (id === undefined) {
     await list.dropAgent(login);
     ghFail(422, "login taken");
   }

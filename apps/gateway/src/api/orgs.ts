@@ -75,7 +75,7 @@ export async function orgRoutes(
       bio: optStr(v.bio, "bio", 160) ?? "",
       baseRole: role,
     });
-    if (id === null) fail(409, "name taken");
+    if (id === undefined) fail(409, "name taken");
     const org = accountStub(env, login);
     if (v.baseRole !== undefined) await org.setBaseRole(role, by);
     // Only the creator joins at once; anyone else a site admin names is invited to own it.

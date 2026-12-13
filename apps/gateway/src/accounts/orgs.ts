@@ -17,12 +17,13 @@ export async function setMembership(
   restore = false,
 ): Promise<boolean> {
   const o = accountStub(env, org);
-  const was = role
-    ? (await o.setMember(login, role, by, restore), true)
-    : await o.removeMember(login, by);
+  const was =
+    role !== null
+      ? (await o.setMember(login, role, by, restore), true)
+      : await o.removeMember(login, by);
   await Promise.all([
     accountStub(env, login).recordMembership(org, role),
-    was && !role ? hideRemoved(env, login, org, 0) : null,
+    was && role === null ? hideRemoved(env, login, org, 0) : null,
   ]);
   return was;
 }

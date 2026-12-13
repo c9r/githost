@@ -151,7 +151,7 @@ function start(env: Env, req: Request): Pending {
   const meter = takeMeter();
   const verified = claimed
     ? sha256Hex(claimed.token).then((h) =>
-        accountStub(env, claimed.login).verify(h, meter?.meter ?? null),
+        accountStub(env, claimed.login).verify(h, meter?.meter),
       )
     : null;
   const job =

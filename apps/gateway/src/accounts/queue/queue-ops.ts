@@ -31,7 +31,7 @@ async function drainQueue(
 ): Promise<void> {
   for (let i = 0; i < DRAIN_BATCH; i++) {
     const row = QueueSql.claim(access.sql, Date.now());
-    if (!row) break;
+    if (row === undefined) break;
     let receipt: Queue.Receipt;
     try {
       receipt = await receive(JSON.parse(row.payload) as Queue.Message, row);
