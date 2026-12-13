@@ -42,8 +42,9 @@
 }
 /* The identity's lockup: the curl-G and the wordmark, its ascender 20px high (brand-lead), 18px on phones
    (in the drawer); the dark drawing in dark. The drawing's height is 1.817 × the ascender (133 of 73.2 units).
-   The curl-G overshoots as the word's round letters do (the o and s: 1.2 of the lockup's units below the
-   baseline and above the x-height): its ink runs from 1.2 below the baseline to 1.2 above the ascender. Its viewBox keeps the g's descender, so a centered box puts the word's baseline below the
+   The curl-G overshoots the baseline and the ascender by 3 of the lockup's units each way: the word's o and s
+   overshoot by 1.2, but a heavy round bowl as tall as the ascender needs more to sit on the line (chosen by
+   eye from 1.2, 3, 4.5 and 6 at header size; program projects/design/marks/curl-g/overshoot-steps.png). Its viewBox keeps the g's descender, so a centered box puts the word's baseline below the
    nav's: it is lifted onto that baseline (measured with Red Hat Text beside it: 4.5px at 20px, 3.5px at
    18px). No settle: the brand's motion waits for an arrival to tie it to. */
 .brand-lockup { display: block; line-height: 0; }
