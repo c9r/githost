@@ -71,6 +71,8 @@ export type NotifySpec = {
   }[];
   /** The subject's state for everyone told (events/slots.ts): a comment count, the issue's fields' digest. */
   state?: FacetChange | undefined;
+  /** The actor's own facets, when it changed its own part (unassigned itself): carried by its look. */
+  look?: FacetChange | undefined;
 };
 
 /** Facets of a subject's state (events/slots.ts) after an event, and before it where the emitter knows. */

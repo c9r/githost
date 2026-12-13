@@ -475,6 +475,16 @@ function pullPayload(sql: SqlStorage, n: number) {
   };
 }
 
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** GitHub's `changes.<field>.from` on an edit, when it's a string. */
+function changedFrom(changes: unknown, field: string): string | undefined {
+  if (!isRecord(changes)) return undefined;
+  const c = changes[field];
+  return isRecord(c) && typeof c.from === "string" ? c.from : undefined;
+}
+
 /** FNV-1a, 32 bits, as hex: a short, stable stand-in for a long value in a facet. */
 function digest(text: string): string {
   let h = 0x811c9dc5;
@@ -500,6 +510,8 @@ function subjectState(
   extra: Record<string, unknown>,
 ): FacetChange | undefined {
   const n = issue.number;
+  // One count for conversation and review-thread comments alike, deliberately: a comment is a
+  // comment to the recipient, and two facets would stop a post and its deletion netting out.
   if (type === "issue_comment" || type === "pull_request_review_comment") {
     if (action !== "created" && action !== "deleted")
       return { now: {}, was: {} };
@@ -538,25 +550,23 @@ function subjectState(
     case "review_request_removed":
       return { now: {}, was: {} };
     case "edited": {
-      const changes = (extra.changes ?? {}) as {
-        title?: { from?: unknown } | undefined;
-        body?: { from?: unknown } | undefined;
-      };
       const now: Record<string, string> = {};
       const was: Record<string, string> = {};
-      if (typeof changes.title?.from === "string") {
+      const title = changedFrom(extra.changes, "title");
+      if (title !== undefined) {
         now.title = digest(row.title);
-        was.title = digest(changes.title.from);
+        was.title = digest(title);
       }
-      if (typeof changes.body?.from === "string") {
+      const body = changedFrom(extra.changes, "body");
+      if (body !== undefined) {
         now.body = digest(row.body);
-        was.body = digest(changes.body.from);
+        was.body = digest(body);
       }
       return { now, was };
     }
     case "labeled":
     case "unlabeled": {
-      const name = (extra.label as { name?: unknown } | undefined)?.name;
+      const name = isRecord(extra.label) ? extra.label.name : undefined;
       const ls = labels();
       const before =
         typeof name !== "string"
@@ -639,6 +649,10 @@ export function record(
   for (const t of teamMentions(opts.text))
     if (!participants.has(t)) participants.set(t, "team_mention");
   const state = subjectState(db.sql, issue, type, action, extra);
+  const own =
+    selfReason === undefined
+      ? opts.mine?.find(([l]) => l === a.name)?.[1]
+      : undefined;
   // Every attributed change to an issue or pull request moves its updated_at (search indexes by it).
   db.sql.exec(
     "UPDATE issues SET updated_at = MAX(updated_at, ?) WHERE number = ?",
@@ -675,6 +689,8 @@ export function record(
           };
         }),
         ...(state !== undefined ? { state } : {}),
+        // The actor's own facets (unassigning itself), for its look (events/slots.ts).
+        ...(own !== undefined ? { look: own } : {}),
       },
     },
     now,
