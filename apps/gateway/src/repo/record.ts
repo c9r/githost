@@ -81,6 +81,9 @@ export type Places = {
   include: string[];
   exclude: string[];
   branch: string | null;
+  /** The issues and decisions folders (`issues:`, `decisions:`, the first of each), or null. */
+  issues: string | null;
+  decisions: string | null;
 };
 export type RecordSummary = {
   places: Places;
@@ -129,7 +132,12 @@ export type RecordSummary = {
   for_you: ForYou[];
   /** Decision files (`decisions:` in .githost/config; docs/API.md "Decisions"), in the page's project and below; null without `decisions:`. */
   decisions: Decisions | null;
+  /** The issue index's part for this viewer (`issues:` in .githost/config); null without `issues:`. */
+  issues: Issues | null;
 };
+
+/** Open issues assigned to the viewer, in the page's project and below, newest first, at most ASSIGNED. */
+export type Issues = { for_you: Card[] };
 
 /** Who decided: the commit that set `decided:` and, where githost witnessed it, who pushed that commit. */
 export type DecidedBy = {
@@ -410,6 +418,23 @@ function storedConfig(json: string | null): Parsed {
     : (JSON.parse(json) as Parsed);
 }
 
+/** An index folder as record.rs reads it: the first non-empty name, slashes trimmed; null without the key. */
+function folderOf(p: Parsed, key: "issues" | "decisions"): string | null {
+  return (
+    listOf(p, key)
+      .map((f) => f.replace(/^\/+|\/+$/g, ""))
+      .find((f) => f !== "") ?? null
+  );
+}
+
+/** `board:` in .githost/config, as given (empty without one). */
+function boardOf(p: Parsed): Record<string, unknown> {
+  const board = "error" in p ? undefined : p.keys["board"];
+  return typeof board === "object" && board !== null && !Array.isArray(board)
+    ? (board as Record<string, unknown>)
+    : {};
+}
+
 /** The summary as stored: the root page's parts. Projects and their activity are rows of their own. */
 type Stored = Omit<
   RecordSummary,
@@ -419,7 +444,9 @@ type Stored = Omit<
   | "projects"
   | "projects_total"
   | "decisions"
->;
+  | "issues"
+  | "places"
+> & { places: Omit<Places, "issues" | "decisions"> };
 type Shaped = {
   body: Stored;
   projects: (Omit<Project, "below"> & {
@@ -839,7 +866,15 @@ export function readRecord(
   if (row === undefined) {
     if (page !== "") return "no-project";
     return {
-      places: { status: [], plan: [], include: [], exclude: [], branch: null },
+      places: {
+        status: [],
+        plan: [],
+        include: [],
+        exclude: [],
+        branch: null,
+        issues: null,
+        decisions: null,
+      },
       config_error: null,
       config_warnings: [],
       ref: null,
@@ -859,6 +894,7 @@ export function readRecord(
       activity: [],
       for_you: [],
       decisions: null,
+      issues: null,
     };
   }
   const body = JSON.parse(row.body) as Stored;
@@ -907,19 +943,25 @@ export function readRecord(
   const forYou = viewer.owner
     ? body.for_you.filter((f) => within(page, f.project))
     : [];
-  const decided =
-    listOf(storedConfig(row.config), "decisions").length > 0
-      ? readDecisions(sql, viewer, page)
-      : null;
+  const config = storedConfig(row.config);
+  const issues = folderOf(config, "issues");
+  const decisions = folderOf(config, "decisions");
   const common = {
     ...body,
+    // The index's folders are read from the stored config, so a summary computed before they
+    // were listed names them too.
+    places: { ...body.places, issues, decisions },
+    issues:
+      issues === null
+        ? null
+        : { for_you: readAssigned(sql, viewer, page, config) },
+    decisions: decisions === null ? null : readDecisions(sql, viewer, page),
     computed_at: row.computed_at,
     pending: false,
     project,
     projects: children,
     projects_total: total,
     for_you: forYou,
-    decisions: decided,
   };
   if (page === "") return common;
   // A project page: its own and its sub-projects' work on any branch, newest first, each once.
@@ -1010,11 +1052,7 @@ export function readBoard(
   )
     return "no-project";
   const parsed = storedConfig(row.config);
-  const board = "error" in parsed ? undefined : parsed.keys["board"];
-  const b =
-    typeof board === "object" && board !== null && !Array.isArray(board)
-      ? (board as Record<string, unknown>)
-      : {};
+  const b = boardOf(parsed);
   const column = typeof b["column"] === "string" ? b["column"] : "";
   const order = typeof b["order"] === "string" ? b["order"] : "";
   if (
@@ -1102,6 +1140,66 @@ export function readBoard(
     built_from: metaGet(sql, "issues_from") ?? null,
     columns,
   };
+}
+
+/** Issues a page lists as assigned to the viewer, at most. */
+export const ASSIGNED = 20;
+
+/**
+ * The viewer's open issues: `assignees` names them (case aside, an "@" allowed, as `for:` is read),
+ * and the board's column key (`state` without a board) isn't "done". In the page's project and
+ * below, newest first. An anonymous viewer has none. One query on the index.
+ */
+function readAssigned(
+  sql: SqlStorage,
+  viewer: Viewer,
+  page: string,
+  config: Parsed,
+): Card[] {
+  if (viewer.login === undefined) return [];
+  const b = boardOf(config);
+  // Keys go into the JSON paths below, so only KEY's are used.
+  const key = (v: unknown) =>
+    typeof v === "string" && KEY.test(v) ? v : undefined;
+  const column = key(b["column"]) ?? "state";
+  const order = key(b["order"]);
+  const range = below(page, "project");
+  const first = (front: string, k: string) =>
+    `COALESCE(json_extract(${front}, '$."${k}"[0]'), json_extract(${front}, '$."${k}"'))`;
+  return sql
+    .exec<{
+      path: string;
+      project: string;
+      title: string;
+      front: string;
+      at: number;
+    }>(
+      `SELECT path, project, title, front, at FROM record_issues
+       WHERE kind = 'issue' AND (project = ? OR (${range.where}))
+         AND COALESCE(${first("front", column)}, '') != 'done'
+         AND EXISTS (SELECT 1 FROM json_each(front, '$.assignees') a WHERE lower(ltrim(a.value, '@')) = ?)
+       ORDER BY at DESC, path LIMIT ?`,
+      page,
+      ...range.args,
+      viewer.login.toLowerCase(),
+      ASSIGNED,
+    )
+    .toArray()
+    .map((r) => {
+      const front = JSON.parse(r.front) as Record<string, unknown>;
+      const one = (k: string | undefined) =>
+        k === undefined ? null : (strings(front[k])[0] ?? null);
+      return {
+        path: r.path,
+        project: r.project,
+        title: r.title,
+        column: one(column),
+        rank: one(order),
+        assignees: strings(front["assignees"]),
+        labels: strings(front["labels"]),
+        updated: new Date(r.at).toISOString(),
+      };
+    });
 }
 
 // ---- decisions (docs/API.md "Decisions"; migrations/record/0004-decisions.sql) ----
