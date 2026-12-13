@@ -126,7 +126,7 @@ export interface RepoTabContext {
   openPulls?: number | null;
   openIssues?: number | null;
   /** The repository has `.githost/config`, so a record (RepoDetail.record, from the record summary). */
-  record?: boolean;
+  record?: boolean | undefined;
 }
 
 export type RepoTabKey =
@@ -158,7 +158,7 @@ export const REPO_TABS: readonly RepoTab[] = [
     label: "Record",
     icon: "book",
     href: (r) => `${repoPath(r)}/record`,
-    enabled: (c) => !!c.record,
+    enabled: (c) => c.record === true,
   },
   { key: "code", label: "Code", icon: "code", href: repoPath, enabled: true },
   {
@@ -201,9 +201,9 @@ export function repoTabs(
   ).map((t) => ({
     ...t,
     // In a record repository the code tab browses notes as much as code (brand home-copy): Files.
-    label: t.key === "code" && ctx.record ? "Files" : t.label,
+    label: t.key === "code" && ctx.record === true ? "Files" : t.label,
     icon:
-      t.key === "code" && ctx.record
+      t.key === "code" && ctx.record === true
         ? ("file-directory-fill" as const)
         : t.icon,
     url: t.href(ctx.name),
@@ -377,7 +377,11 @@ export interface SettingsLink {
 }
 /** The viewer's settings; `admin`: also the instance's (administrators only); `plans`: the host has plans (Me.plans), so "Plan" is listed. */
 export function userSettingsNav(
-  viewer: { admin?: boolean; human?: boolean; plans?: boolean } = {},
+  viewer: {
+    admin?: boolean | undefined;
+    human?: boolean | undefined;
+    plans?: boolean | undefined;
+  } = {},
 ): SettingsLink[] {
   const all: SettingsLink[] = [
     {
@@ -427,7 +431,7 @@ export function userSettingsNav(
       label: "Plan",
       icon: "pulse",
       href: settingsPath("plan"),
-      enabled: !!viewer.plans,
+      enabled: viewer.plans === true,
     },
     // The instance (administrators): who may join, invites, providers.
     {
@@ -435,7 +439,7 @@ export function userSettingsNav(
       label: "Instance sign-in",
       icon: "shield-check",
       href: "/settings/instance/sign-in",
-      enabled: !!viewer.admin,
+      enabled: viewer.admin === true,
       group: "Instance",
     },
   ];
