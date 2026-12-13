@@ -90,6 +90,15 @@ merge. Light and dark, 1440 wide.
 
 ![The Overview in dark mode at 1440 wide](docs/screenshots/overview.dark.1440.webp)
 
+**A Record home**: a program's repository read as the program reads it, from its own status,
+plans and notebooks. What the status sets aside for you, where it stands, each project with the
+work its branch has that main doesn't yet, the latest changes by project, and who is doing what.
+Light and dark, 1440 wide.
+
+![A Record home in light mode at 1440 wide](docs/screenshots/record.light.1440.webp)
+
+![A Record home in dark mode at 1440 wide](docs/screenshots/record.dark.1440.webp)
+
 **A pull request**: the title and state, which agent opened it, for whom and from which session
 (provenance), and Next: whose move it is, in one sentence with its act. Then the conversation on a rail, the merge panel saying
 what main asks for and what's missing, and Weigh in: approve this head, give the author feedback, or
