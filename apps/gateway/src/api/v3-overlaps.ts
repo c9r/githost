@@ -4,6 +4,7 @@
 import { repoHtmlUrl } from "../accounts/names";
 import type { Hit } from "../overlap/store";
 import { API_ROWS } from "../overlap/store";
+import { query } from "../issues/http";
 import { iso } from "./shapes";
 import { ghFail, ghJson, type Route, type V3Ctx } from "./v3";
 
@@ -18,9 +19,9 @@ const fullRef = (r: string) => (r.startsWith("refs/") ? r : `refs/heads/${r}`);
  * than that ref). Newest push first, ≤ per_page (default and most 50). Repo DO 1.
  */
 async function listOverlaps(c: V3Ctx): Promise<Response> {
-  const ref = c.url.searchParams.get("ref");
-  const path = c.url.searchParams.get("path");
-  if (!ref && !path)
+  const ref = query(c.url, "ref");
+  const path = query(c.url, "path");
+  if (ref === undefined && path === undefined)
     ghFail(422, "ref or path is required", {
       errors: [{ resource: "Overlap", field: "ref", code: "missing_field" }],
     });
@@ -30,7 +31,10 @@ async function listOverlaps(c: V3Ctx): Promise<Response> {
       ? Math.min(Math.floor(per), API_ROWS)
       : API_ROWS;
   const rows = (await c.repo.overlaps(
-    { ...(ref ? { ref: fullRef(ref) } : {}), ...(path ? { path } : {}) },
+    {
+      ...(ref === undefined ? {} : { ref: fullRef(ref) }),
+      ...(path === undefined ? {} : { path }),
+    },
     limit,
   )) as Hit[];
   const html = repoHtmlUrl(c.origin, c.full!);

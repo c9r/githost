@@ -21,6 +21,7 @@ import {
   provisionalId,
   repoShape,
   simpleUser,
+  textOrNull,
 } from "./shapes";
 import {
   ghFail,
@@ -48,7 +49,7 @@ const userOf = (a: AccountInfo) => ({
   login: a.login,
   type: a.type,
   siteAdmin: a.siteAdmin,
-  name: a.name || null,
+  name: textOrNull(a.name),
   createdAt: a.createdAt,
   owner: a.owner,
   ownerType: a.ownerType,
@@ -74,7 +75,7 @@ export function orgShape(
     public_members_url: `${api}/public_members{/member}`,
     avatar_url: `${origin}/avatars/${encodeURIComponent(a.login)}`,
     description: null,
-    name: a.name || null,
+    name: textOrNull(a.name),
     company: null,
     blog: "",
     location: null,
@@ -179,9 +180,9 @@ async function repoList(
   view: Reach = { all: false, floor: null },
 ): Promise<Response> {
   const pg = paging(c.url);
-  if (!p && !owner) return pageResponse(c, pg, [], false);
+  if (p === null && owner === undefined) return pageResponse(c, pg, [], false);
   const after = c.url.searchParams.get("after") ?? "";
-  const skip = after ? 0 : (pg.page - 1) * pg.perPage;
+  const skip = after === "" ? (pg.page - 1) * pg.perPage : 0;
   if (skip > 1000) ghFail(422, "follow the Link header's next to page further");
   // A fine-grained token's repository list narrows it (the Tenant DO filters, in the same query).
   const reader = {
@@ -192,39 +193,41 @@ async function repoList(
     home: homeOf(c.subject),
   };
   // The owner's tenant (its repositories), or the caller's home (theirs, and what's fed to it).
-  const t = owner
-    ? await tenantOfAccount(c.env, owner)
-    : await homeTenant(c.env, reader);
+  const t =
+    owner === undefined
+      ? await homeTenant(c.env, reader)
+      : await tenantOfAccount(c.env, owner);
   const rows: Row[] =
     t === null
       ? []
-      : owner
-        ? await tenantStub(c.env, t).ownerRepoPage(
+      : owner === undefined
+        ? await tenantStub(c.env, t).repoPage(
             reader,
-            owner.login,
-            view.all,
             after,
             skip + pg.perPage + 1,
           )
-        : await tenantStub(c.env, t).repoPage(
+        : await tenantStub(c.env, t).ownerRepoPage(
             reader,
+            owner.login,
+            view.all,
             after,
             skip + pg.perPage + 1,
           );
   const page = rows.slice(skip, skip + pg.perPage);
   const more = rows.length > skip + pg.perPage;
   // Owners' ids: the account in hand, else one Registry call for the page's owners.
-  const owners = owner
-    ? null
-    : await ownerIds(
-        c,
-        page.map((r) => parseRepo(r.name)!.owner),
-      );
+  const owners =
+    owner === undefined
+      ? await ownerIds(
+          c,
+          page.map((r) => parseRepo(r.name)!.owner),
+        )
+      : null;
   const items = page.map((r) => repoItem(c, r, owner, view.floor, owners));
   const res = pageResponse(c, pg, items, more);
   const link = res.headers.get("link");
   const last = page.at(-1);
-  if (more && link && last)
+  if (more && link !== null && last !== undefined)
     res.headers.set(
       "link",
       link.replace(/<([^>]*)>; rel="next"/, (_m, u: string) => {
@@ -242,7 +245,7 @@ export async function ownerIds(
   logins: string[],
 ): Promise<Map<string, AccountRef>> {
   const uniq = [...new Set(logins.map((l) => l.toLowerCase()))];
-  if (!uniq.length) return new Map();
+  if (uniq.length === 0) return new Map();
   return new Map(
     (await lookupAccounts(c.env, uniq)).map((a) => [a.login.toLowerCase(), a]),
   );
@@ -258,29 +261,32 @@ function repoItem(
   const rn = parseRepo(r.name)!;
   const pub = r.visibility === "public";
   const base: Role | null = floor ?? (pub ? "read" : null);
-  const direct = r.role ? (ROLE[r.role] ?? null) : null;
-  const role = !direct
-    ? base
-    : !base
-      ? direct
-      : rank(direct) >= rank(base)
+  const direct = r.role === null ? null : (ROLE[r.role] ?? null);
+  const role =
+    direct === null
+      ? base
+      : base === null
         ? direct
-        : base;
+        : rank(direct) >= rank(base)
+          ? direct
+          : base;
   const o = owners?.get(rn.owner.toLowerCase());
-  const ownerType = owner
-    ? owner.type
-    : rn.owner.toLowerCase() === ACCEPTANCE_ORG
-      ? "Organization"
-      : "User";
+  const ownerType =
+    owner !== undefined
+      ? owner.type
+      : rn.owner.toLowerCase() === ACCEPTANCE_ORG
+        ? "Organization"
+        : "User";
   return repoShape(c.origin, {
     id: r.id ?? undefined,
-    owner: owner
-      ? { id: owner.id, login: owner.login, type: owner.type }
-      : {
-          id: o?.id,
-          login: o?.login ?? rn.owner,
-          type: o?.type ?? ownerType,
-        },
+    owner:
+      owner !== undefined
+        ? { id: owner.id, login: owner.login, type: owner.type }
+        : {
+            id: o?.id,
+            login: o?.login ?? rn.owner,
+            type: o?.type ?? ownerType,
+          },
     name: rn.name,
     // `/user/repos` rows don't carry visibility; those are repositories granted to the caller.
     visibility: pub ? "public" : "private",
@@ -365,10 +371,11 @@ async function agentTree(
     type: l.type,
   }));
   // V2-3: a retired agent says so. A cascade (V2-3's move up, or V2-2's revoke) shows how far it has got while it runs.
-  const retired = a.retiredAt ? { retired_at: iso(a.retiredAt) } : {};
+  const retired = a.retiredAt === null ? {} : { retired_at: iso(a.retiredAt) };
   // V2-2: an org's agent whose creator left the org says so, until it's adopted.
   const out = {
-    creator: a.creator ? { login: a.creator.login, id: a.creator.id } : null,
+    creator:
+      a.creator === null ? null : { login: a.creator.login, id: a.creator.id },
     chain,
     ...retired,
     cascade: a.cascade ?? null,
@@ -382,7 +389,7 @@ async function agentTree(
       chain.some((l) => l.id === s.id));
   if (!near) return out;
   const names =
-    a.grant && a.grant.repositories !== "all"
+    a.grant !== null && a.grant.repositories !== "all"
       ? await repoNames(c.env, a.grant.repositories)
       : new Map<number, string>();
   return {
@@ -424,7 +431,7 @@ async function listMembers(c: V3Ctx): Promise<Response> {
   );
   const slice = rows.slice((p.page - 1) * p.perPage, end);
   const ids = new Map(
-    (slice.length
+    (slice.length > 0
       ? await lookupAccounts(
           c.env,
           slice.map((m) => m.login),
@@ -470,7 +477,7 @@ async function listTeams(c: V3Ctx): Promise<Response> {
 async function listUserOrgs(c: V3Ctx): Promise<Response> {
   const p = paging(c.url);
   const login = c.auth?.account?.login;
-  if (!login) return pageResponse(c, p, [], false);
+  if (login === undefined) return pageResponse(c, p, [], false);
   const all = await accountStub(c.env, login).memberships();
   const from = (p.page - 1) * p.perPage;
   const slice = all.slice(from, from + p.perPage);
