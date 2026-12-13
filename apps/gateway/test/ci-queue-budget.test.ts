@@ -26,6 +26,9 @@ const push = (i: number) => ({
 });
 
 describe("ci queue consumer: worst-case subrequests per invocation", () => {
+  // 30 s, not vitest's default 5: it drives 100 messages through the consumer against real Repo
+  // Durable Objects, invocation after invocation until the retries drain: 5 s or more on a
+  // loaded machine (measured 5.1 and 6.7 s), which is a timeout, not a finding.
   it(`100 messages across ${REPOS} repositories: ≤ ${MAX_REPOS} Repo DO calls per invocation, and every retried message drains`, async () => {
     expect(MAX_REPOS).toBeLessThanOrEqual(BUDGET);
     let left = Array.from({ length: N }, (_, i) => push(i));
@@ -60,5 +63,5 @@ describe("ci queue consumer: worst-case subrequests per invocation", () => {
     // 20 repositories, 8 a run: three invocations.
     expect(per).toEqual([MAX_REPOS, MAX_REPOS, REPOS - 2 * MAX_REPOS]);
     console.log(`ci consumer: subrequests per invocation ${per.join(", ")} (ceiling ${MAX_REPOS}: one Repo DO triggerDispatches per repository)`);
-  });
+  }, 30_000);
 });
