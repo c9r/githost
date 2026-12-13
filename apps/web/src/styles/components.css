@@ -659,7 +659,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2) var(--space-3);
-  padding: var(--space-3) var(--space-4);
+  padding: var(--space-3) var(--sheet-inset);
   background: var(--bg-subtle);
   border-bottom: 1px solid var(--border-default);
   border-radius: calc(var(--radius-container) - 1px) calc(var(--radius-container) - 1px) 0 0;
@@ -681,7 +681,7 @@
   display: flex;
   align-items: baseline;
   gap: var(--space-3);
-  padding: var(--space-3) var(--space-4);
+  padding: var(--space-3) var(--sheet-inset);
   border-top: 1px solid var(--border-muted);
 }
 /* A two-line row's leading icon (a title, then a meta line) belongs to the title line: the icon and
@@ -1366,6 +1366,10 @@ dl.facts dd {
   align-items: center;
   gap: var(--space-3);
   min-width: 0;
+}
+/* A choice's box starts at the sheet's inset, as text does (no UA start margin). */
+.set-sheet input:is([type="radio"], [type="checkbox"]) {
+  margin-inline-start: 0;
 }
 .set-icon {
   display: inline-flex;

@@ -187,8 +187,8 @@ const authorDiffers = latest && (!latest.pushedBy || latest.pushedBy.agent !== l
   .latest .end a > :global(.octicon) { vertical-align: calc((1cap - 16px) / 2); }
   .files .box-row { align-items: baseline; padding-block: var(--space-2); }
   .files :global(.dir-icon) { color: var(--fg-muted); }
-  .readme-body { padding: var(--space-4) var(--space-5); overflow-wrap: anywhere; }
-  .readme-cut { padding: 0 var(--space-5) var(--space-4); }
+  .readme-body { padding: var(--space-4) var(--sheet-inset); overflow-wrap: anywhere; }
+  .readme-cut { padding: 0 var(--sheet-inset) var(--space-4); }
   @media (max-width: 40rem) {
     .latest { flex-wrap: wrap; }
     .latest .subject { flex-basis: 100%; order: 2; }
