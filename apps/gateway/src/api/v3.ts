@@ -129,7 +129,8 @@ export interface Route {
   action: Requirement;
   /**
    * "user"/"any" writes: fine-grained tokens are refused (fineGrainedWrite) unless the route opts
-   * in here. The one opt-in is "create-repository" (GitHub's rule); a new route is refused by default.
+   * in here: "create-repository" (GitHub's rule), or "own-inbox" (the caller's own notifications'
+   * read state); a new route is refused by default.
    */
   fineGrained?: FineGrainedOptIn;
   /** The answer reports the caller's role, so authorize() asks the owner fresh (Want.fresh). */

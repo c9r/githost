@@ -82,7 +82,8 @@ a hash of the lines' threads and states, so the same content offered again carri
 The reasons are GitHub's, and githost's own `watch`, `decision`, `next` (your card reached the
 top of your column) and `goal_closed` (a goal you set was closed, for you to confirm). A subject
 comes back only when it rings again; opening it with `issue` or `pull_request`, or
-`read_notification`, reads it.
+`read_notification`, reads it. A fine-grained token may take, acknowledge and read, which change
+only your own read state; one narrowed to some repositories sees and changes only theirs.
 
 **`brief`** on `record` and `project` keeps the page's top: `config`, the project and its
 sub-projects (path, name, status line, last change's date, branch ahead and behind), the status

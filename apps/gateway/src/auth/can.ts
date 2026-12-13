@@ -306,8 +306,13 @@ function tokenCoversRepo(t: TokenLimits, r: RepoPolicy): boolean {
   return t.repositories.some((x) => lc(x) === full);
 }
 
-/** The one account- or org-level write a fine-grained token may make, when the route opts in. */
-export type FineGrainedOptIn = "create-repository";
+/**
+ * The account-level writes a fine-grained token may make, when the route opts in: creating a
+ * repository (GitHub's rule), and "own-inbox": acknowledging or reading what the caller's own
+ * Inbox showed it (events/notifications.ts). Those change no account or organization setting,
+ * only the caller's read state, so a token narrowed to one repository may still make them.
+ */
+export type FineGrainedOptIn = "create-repository" | "own-inbox";
 
 /**
  * A fine-grained token on an account- or org-level write: the refusal's message, or null if
@@ -319,6 +324,7 @@ export function fineGrainedWrite(
   t: TokenLimits,
   optIn?: FineGrainedOptIn,
 ): string | null {
+  if (optIn === "own-inbox") return null;
   if (optIn !== "create-repository")
     return "fine-grained tokens can't change accounts or organizations; use a session or a full-access token";
   if (t.repositories === "all" && t.permissions.administration === "write")
