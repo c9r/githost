@@ -158,7 +158,7 @@ const crumbs = [
       </section>
     )}
 
-    <section class="dc-options" aria-labelledby="options-h">
+    <section class:list={["dc-options", { "dc-choices-on": d.viewer.can_decide && d.options.length > 0 }]} aria-labelledby="options-h">
       <h2 id="options-h" class="dc-h">{open ? "Options" : "The options"}</h2>
       {(d.recommend !== null || text.intro !== undefined) && (
         <div class="dc-why">
@@ -234,6 +234,8 @@ const crumbs = [
   .dc-title { margin: 0; font-size: var(--text-2xl); line-height: 1.2; text-wrap: balance; }
   .dc-h { font-size: var(--text-md); font-weight: var(--fw-semibold); margin: 0 0 var(--space-2); }
   .dc-why { margin: 0 0 var(--space-3); }
+  /* Over the choices' sheets, the head and the recommendation stand on their inset (tests/ui/rule.ts). */
+  .dc-choices-on > .dc-h, .dc-choices-on > .dc-why { padding-inline: var(--head-inset); }
   .dc-rec { margin: 0; }
   .dc-reason { margin: var(--space-1) 0 0; color: var(--fg-muted); }
   .dc-list-d { display: block; }
