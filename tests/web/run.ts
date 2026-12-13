@@ -4063,6 +4063,10 @@ try {
         "the question, its context under the title, the recommendation, a button per option saying what it means",
       );
       expect(
+        r.html.split("Ship on Friday?</h1>").length === 2,
+        "the file's own title heading isn't repeated under the page's title",
+      );
+      expect(
         r.html.split("Ship before the weekend.").length === 2 &&
           /More about friday<\/summary>[\s\S]{0,200}The rollback takes four minutes\./.test(
             r.html,
@@ -4084,6 +4088,16 @@ try {
             'href="/acceptance/dec/decisions/decisions/ship.md"',
           ),
         "For you lists the open decision asking ada",
+      );
+      const bare = await fetch(BASE + page, {
+        method: "POST",
+        body: "action=decide",
+        headers: { origin: BASE, cookie: b.cookie },
+        redirect: "manual",
+      });
+      expect(
+        bare.status === 400,
+        `a post that isn't a form is the client's mistake: ${bare.status}`,
       );
       const tap = await b.post(page, {
         action: "decide",

@@ -101,7 +101,7 @@ export function consequence(
 /**
  * A decision's rendered HTML (the engine's, front matter off) split at its top-level `<h2>`s, so a
  * page can lay it out without saying anything twice: `intro` is what comes before the first
- * section (the title and the question's context); `more` holds, for each option with a section,
+ * section, the question's context, without the file's title heading (the page's own title is it); `more` holds, for each option with a section,
  * what that section says past the first paragraph its button already carries (only where there
  * is more); `rest` is every section that isn't an option's, headings and all, in order.
  */
@@ -132,7 +132,9 @@ export function decisionHtml(
   html: string,
   options: readonly string[],
 ): DecisionHtml {
-  const [intro = "", ...sections] = html.split(/(?=<h2[\s>])/);
+  const [head = "", ...sections] = html.split(/(?=<h2[\s>])/);
+  // The first h1, wherever it sits (the renderer may put the front matter before it).
+  const intro = head.replace(/<h1[\s>][\s\S]*?<\/h1>\s*/, "");
   const more = new Map<string, string>();
   let rest = "";
   for (const section of sections) {

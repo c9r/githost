@@ -44,7 +44,9 @@ const ACTS: readonly string[] = ["decide", "undo", "feedback", "hand"];
 const CHANGED = "Someone changed this decision since the page loaded. Reload to see it.";
 let error: string | undefined;
 if (Astro.request.method === "POST") {
-  const form = await Astro.request.formData();
+  // A form, or nothing: a body that isn't one (no Content-Type, say) is the client's mistake.
+  const form = await Astro.request.formData().catch(() => null);
+  if (form === null) return new Response("Send the page's form: application/x-www-form-urlencoded or multipart/form-data.\n", { status: 400, headers: { "content-type": "text/plain; charset=utf-8" } });
   const raw = String(form.get("action") ?? "");
   const answer = String(form.get("answer") ?? "").trim();
   const note = String(form.get("note") ?? "").trim();
@@ -260,7 +262,6 @@ const crumbs = [
   .dc-title { margin: 0; font-size: var(--text-2xl); line-height: 1.2; text-wrap: balance; }
   .dc-h { font-size: var(--text-md); font-weight: var(--fw-semibold); margin: 0 0 var(--space-2); }
   .dc-why { margin: 0 0 var(--space-3); }
-  .dc-context :global(> h1:first-child) { display: none; }
   .dc-context :global(> :last-child) { margin-bottom: 0; }
   .dc-about > summary { cursor: pointer; color: var(--fg-muted); padding: var(--space-2) var(--head-inset) 0; }
   /* What's past the button's paragraph reads at the button's size, as more of the same. */
