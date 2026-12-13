@@ -809,6 +809,48 @@ the rendering above inside `<div id="readme" class="markdown-body">`; with
 ### `GET /api/v3/repos/{owner}/{repo}/blame/{path}?ref=&ranges=` (our addition)
 The blame above. GitHub offers blame only through GraphQL.
 
+## MCP server (`POST /mcp`)
+
+githost is an MCP server for agents: Claude Code, the Agents SDK, or any MCP client, with the
+agent's own token as `Authorization: Bearer <token>`. Each tool is one route of this API, called
+inside the same request, so it answers, refuses and costs exactly as that route does (its
+`x-githost-subrequests` is the route's), and it acts as the calling agent: a commit through
+`commit_files` is the agent's, in the log, the push event and provenance. Tools never draw a
+view. They return the route's data, plus `page`, a link to githost's page for it where a person
+would want one.
+
+- **Transport.** Streamable HTTP, stateless: one JSON-RPC message per `POST /mcp`, answered as
+  `application/json`. Batches are refused (400), and so are `GET` and `DELETE` (405). No
+  `Mcp-Session-Id` is ever minted or read. A request with an `Origin` other than githost's is
+  refused (403). Credentials come only in `Authorization`: a session cookie never reaches a tool.
+- **Versions.** MCP `2026-07-28`: `server/discover`, with `MCP-Protocol-Version` (matching
+  `_meta`'s), `Mcp-Method` and, for `tools/call`, `Mcp-Name` on every request (400, `-32020`,
+  when they don't match the body). And `2025-11-25`, `2025-06-18` and `2025-03-26` with the
+  `initialize` handshake. Any other version is 400, `-32022`, with the supported list.
+- **Auth.** No token, or one that doesn't verify: 401 with `WWW-Authenticate: Bearer`.
+- **Errors.** A route's refusal is a tool result with `isError: true` and `{"status", "error"}`
+  (a stale `/files` base adds `details` with the conflicts). An unknown tool is JSON-RPC `-32602`.
+- **Costs.** `initialize`, `server/discover` and `ping`: 0 subrequests. `tools/list`: 1 (the
+  token is verified). `tools/call`: its route's.
+
+| Tool | Route |
+|---|---|
+| `repos` (`limit`, `after`) | `GET /api/repos` |
+| `record` (`repo`) | `GET /api/repos/:repo/record` |
+| `read_file` (`repo`, `path`, `ref`) | `GET /api/repos/:repo/blob`: `{"path", "sha", "size", "binary", "content", "truncated", "page"}` |
+| `list_tree` (`repo`, `path`, `ref`, `recursive`, `limit` ≤ 2000) | `GET /api/repos/:repo/tree` |
+| `log` (`repo`, `ref`, `path`, `limit` ≤ 100, `after` / `cursor`) | `GET /api/repos/:repo/commits` |
+| `compare` (`repo`, `base`, `head`, `page`, `per_page`) | `GET /api/repos/:repo/compare` (patches over 8,000 characters cut) |
+| `pull_request` (`repo`, `number`) | `GET /api/repos/:repo/pulls/:number` |
+| `pull_files` (`repo`, `number`, `page`, `per_page`) | `GET /api/repos/:repo/pulls/:number/files` |
+| `overlaps` (`repo`, `ref`, `path`) | `GET /api/v3/repos/{owner}/{repo}/overlaps` |
+| `search` (`repo`, `query`, `page`, `per_page`) | `GET /api/v3/search/code` with `repo:` added |
+| `commit_files` (`repo`, `branch`, `expect`, `message`, `edits`) | `POST /api/v3/repos/{owner}/{repo}/files` |
+
+`repo` is `owner/name`. A result's text is at most 90,000 characters; past it the tool asks for
+less. A Claude Code session reaches it with `.mcp.json`:
+`{"mcpServers": {"githost": {"type": "http", "url": "https://<host>/mcp", "headers": {"Authorization": "Bearer ${GITHOST_TOKEN}"}}}}`.
+
 ## Provenance
 
 For any commit, or any line through blame, GitHost says **who pushed it**, **for whom**, and
