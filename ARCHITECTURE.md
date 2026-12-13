@@ -199,6 +199,7 @@ Before it starts, the gate waits while the machine's 1-minute load average is ab
 | Suite | Command |
 |---|---|
 | `tsc` | `pnpm typecheck`: the root `tsconfig.json` (scripts/ and tests/, as Node runs them: erasable syntax only, `.ts` imports), then each app's |
+| `fmt` | `pnpm fmt:check`: the TypeScript as oxfmt formats it (`.oxfmtrc.json`; `pnpm fmt` fixes it). A branch from before the reformat is carried over it by `node scripts/fmt-rebase.ts`, which reformats its commits instead of merging them |
 | `unit` | `pnpm -r test` (gateway vitest in the Workers pool, web `node --test`) |
 | `cargo` | `cargo test --workspace --offline` |
 | `api/1`, `api/2` | `node tests/api/run.ts --serve --shard accounts,search` and `--skip accounts,search`: test:api in two shards, each on its own host (below) |

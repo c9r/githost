@@ -108,6 +108,8 @@ const SUITES: Suite[] = [
     build: false,
   },
   { name: "tsc", cmd: ["pnpm", "typecheck"] },
+  // The format (oxfmt, .oxfmtrc.json): `pnpm fmt` fixes it, scripts/fmt-rebase.ts carries a branch over the reformat.
+  { name: "fmt", cmd: ["pnpm", "fmt:check"], build: false },
   // apps/web's in-browser checks (apps/web/test/ui.test.ts: axe and keyboard) run, in the platform
   // browser, only when the change touches pages (PAGE_PATHS); a page-free change starts no Chrome.
   {
