@@ -583,13 +583,14 @@ try {
     expect(r.status === 200, `got ${r.status} ${r.location ?? ""}`);
     expect(
       /<h1 id="hero-title"[ >]/.test(r.html) &&
-        /Git, for the history of the program itself\./.test(r.html) &&
-        /What happens, exactly/.test(r.html),
+        /id="how-title"/.test(r.html) &&
+        /id="look-title"/.test(r.html),
       "no hero or its sections",
     );
+    // The README's six screenshots, each linking its full size.
     expect(
-      /Room to try\.<br[^>]*>A record to trust\./.test(r.html),
-      "no sign-off",
+      (r.html.match(/<figure[^>]*>\s*<a href="[^"]+\.webp"[^>]*>\s*<img src="[^"]+\.webp"/g) ?? []).length === 6,
+      "not the README's six screenshots",
     );
     expect(/href="\/signin"/.test(r.html), "no sign-in link");
     // The test host enables no sign-in provider, so nobody can join: no "Get started".
@@ -597,11 +598,7 @@ try {
       !/Get started/.test(r.html) && /by invitation/.test(r.html),
       "offered joining without a provider",
     );
-    expect(
-      /Plain git, nothing locked in\./.test(r.html) &&
-        /A hosted version is coming\./.test(r.html),
-      "no answers beneath",
-    );
+    expect(!/hosted version/i.test(r.html), "promised plans on the product page");
     // No PLANS configured: no pricing.
     expect(!/id="plans-title"/.test(r.html), "showed plans without PLANS");
     const v = await audit("/", r.html);
