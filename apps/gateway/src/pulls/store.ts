@@ -103,7 +103,9 @@ export type PullData = {
   provenance?: PullProvenance | undefined;
   /** Does its base merge through a queue, and its entry there (pulls/queue.ts). */
   queueRequired: boolean;
-  queue: (Entry & { position: number; checks?: ListedEntry["checks"] }) | null;
+  queue:
+    | (Entry & { position: number; checks?: ListedEntry["checks"] })
+    | undefined;
 };
 
 /** Rows as SQL returns them: `waitingOn` is JSON text. */
@@ -511,6 +513,7 @@ export function swapReviewer(
 const mustPull = (sql: SqlStorage, n: number) =>
   pullRow(sql, n) ?? refuse(404, "pull request not found");
 
+/** Each pull row with its issue's data; a row whose issue isn't among `issues` is left out. */
 export function pullData(
   sql: SqlStorage,
   rows: PullRow[],
@@ -520,7 +523,7 @@ export function pullData(
   type Queue = ReturnType<typeof queueOf>;
   const queues = new Map<string, Queue>();
   const queueAt = (base: string): Queue => {
-    if (queues.has(base)) return queues.get(base) ?? null;
+    if (queues.has(base)) return queues.get(base);
     const q = queueOf(sql, base);
     queues.set(base, q);
     return q;
@@ -529,31 +532,35 @@ export function pullData(
   // without asking CI again.
   const entry = (p: PullRow, q: NonNullable<Queue>) => {
     const e = entryWithPosition(sql, p.id);
-    return e === null
-      ? null
+    return e === undefined
+      ? undefined
       : { ...e, checks: groupChecks(sql, e, q.contexts, q.runner) };
   };
-  return rows.map((p) => {
+  return rows.flatMap((p) => {
+    const issue = issues.find((i) => i.number === p.id);
+    if (issue === undefined) return [];
     const q = queueAt(p.target);
-    return {
-      pull: p,
-      issue: issues.find((i) => i.number === p.id)!,
-      reviewComments: sql
-        .exec<{ n: number }>(
-          "SELECT COUNT(*) AS n FROM comments WHERE review = ? AND path IS NOT NULL",
-          p.id,
-        )
-        .one().n,
-      commits: 0,
-      checked: sql
-        .exec<{ checked: string | null }>(
-          "SELECT checked FROM reviews WHERE id = ?",
-          p.id,
-        )
-        .one().checked,
-      queueRequired: q !== null,
-      queue: q === null ? null : entry(p, q),
-    };
+    return [
+      {
+        pull: p,
+        issue,
+        reviewComments: sql
+          .exec<{ n: number }>(
+            "SELECT COUNT(*) AS n FROM comments WHERE review = ? AND path IS NOT NULL",
+            p.id,
+          )
+          .one().n,
+        commits: 0,
+        checked: sql
+          .exec<{ checked: string | null }>(
+            "SELECT checked FROM reviews WHERE id = ?",
+            p.id,
+          )
+          .one().checked,
+        queueRequired: q !== undefined,
+        queue: q === undefined ? undefined : entry(p, q),
+      },
+    ];
   });
 }
 
@@ -1359,8 +1366,10 @@ export function lineComment(
     const root = parent.inReplyTo ?? parent.id;
     const top =
       root === parent.id ? parent : (commentById(db.sql, root) ?? parent);
+    // The root of a review thread is a review comment: it has a path.
+    if (top.path === null) return refuse(404, "comment to reply to not found");
     ({ path, line, startLine } = {
-      path: top.path!,
+      path: top.path,
       line: top.line,
       startLine: top.startLine,
     });
@@ -1550,8 +1559,8 @@ export function mergePull(
     requireApproval: boolean;
     who?: Who | undefined;
     methods?: Methods | null | undefined;
-    // Every caller passes it; pulls/queue.ts types its merge step with it optional.
-    intoDefault?: boolean | undefined;
+    /** The base is the default branch: watched paths and "Fixes #n" act on the merge. */
+    intoDefault: boolean;
   },
   now: number,
 ): {
@@ -1576,7 +1585,7 @@ export function mergePull(
       m.old === ZERO_ID ? null : m.old,
       m.methods ?? null,
     );
-    if (g !== null && g.pattern !== null && g.blockers.length > 0)
+    if (g !== undefined && g.pattern !== null && g.blockers.length > 0)
       return { error: "blocked", review: r, blockers: g.blockers };
     // An auto-merge a merge decision turned on merges only while that approval holds for this
     // head on the current base (a retarget since it was queued re-decides; canDecide).
@@ -1629,7 +1638,7 @@ export function mergePull(
   );
   // Merged: a watched path it changed reaches every agent with open work, when it lands on the
   // default branch; then it is no longer active work, and its overlap rows go (overlap/store.ts).
-  if (m.merged !== m.old && m.intoDefault === true)
+  if (m.merged !== m.old && m.intoDefault)
     watchMerge(db.sql, a, n, r.target, m.old, m.merged, now);
   // And to the watches on its base (watches/store.ts), from the same rows.
   if (m.merged !== m.old)
@@ -1667,8 +1676,7 @@ export function mergePull(
     },
   );
   // "Fixes #n" in its description closes those issues when it lands on the default branch.
-  if (m.intoDefault === true)
-    closeFromPull(db, a, mustIssue(db.sql, n), m.merged, now);
+  if (m.intoDefault) closeFromPull(db, a, mustIssue(db.sql, n), m.merged, now);
   return { error: null, review: review(db.sql, n) };
 }
 
@@ -1770,7 +1778,7 @@ export function handBack(
   if (
     am !== undefined &&
     lc(am.by) === lc(from.login) &&
-    entryOf(db.sql, n) === null
+    entryOf(db.sql, n) === undefined
   )
     out.autoMerge = disableAutoMerge(db, a, n, "enabler retired", now, {
       handed_from: from.login,
