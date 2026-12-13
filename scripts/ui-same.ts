@@ -47,7 +47,7 @@ rmSync(harness, { recursive: true, force: true });
 mkdirSync(harness, { recursive: true });
 // The harness: run.mjs and what it imports, at this tree's version. Under the checkout, so its
 // packages (playwright-core, pngjs, pixelmatch) resolve from the checkout's node_modules.
-for (const f of ["tests/ui", "tests/api/fake-runner.mjs", "tests/port.ts", "scripts/ui-pages.ts", "scripts/seed-ci.ts"])
+for (const f of ["tests/ui", "tests/api/fake-runner.ts", "tests/port.ts", "scripts/ui-pages.ts", "scripts/seed-ci.ts"])
   cpSync(join(root, f), join(harness, f), { recursive: true });
 
 const onlyIds = opt("--only");

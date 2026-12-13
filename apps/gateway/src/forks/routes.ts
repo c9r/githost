@@ -14,12 +14,17 @@ import { ACCEPTANCE_ORG, parseRepo, type RepoRef, storageKey, validAcceptanceLog
 import { adopt } from "./adopt";
 import { ghRefusal } from "../plans/plans-refusal";
 import { ledgerName } from "./store";
+import { nodeId } from "../api/graphql/ids";
 
-function repoOut(env: Env, url: URL, full: string, extra: Record<string, unknown> = {}) {
+/**
+ * A repository in GitHub's shape. `id`, when known, gives its node_id (GraphQL's, api/graphql/ids.ts);
+ * the forks list has no ids (the forks table keeps names), so its rows carry neither, as before.
+ */
+function repoOut(env: Env, url: URL, full: string, id: number | null, extra: Record<string, unknown> = {}) {
   const origin = publicOrigin(env, url);
   const [owner, name] = full.split("/");
   return {
-    node_id: btoa(`R_${full}`),
+    ...(id !== null ? { id, node_id: nodeId("Repository", { id, owner, name }) } : {}),
     name,
     full_name: full,
     owner: { login: owner },
@@ -78,8 +83,8 @@ async function createFork(c: V3Ctx): Promise<Response> {
     return ghError(403, g.message, g.extra);
   }
   const fork = made as RepoRef;
-  const parent = { ...repoOut(c.env, c.url, c.repo.full), id: c.repo.id };
-  const forkee = repoOut(c.env, c.url, fork.full, { id: fork.id, fork: true, parent, source: parent });
+  const parent = repoOut(c.env, c.url, c.repo.full, c.repo.id);
+  const forkee = repoOut(c.env, c.url, fork.full, fork.id, { fork: true, parent, source: parent });
   // The parent records the fork and emits GitHub's `fork` event (payload `forkee`) at once.
   const byParent = { repo: c.repo.handle, name: c.auth.actor.name, kind: c.auth.actor.kind, id: c.auth.actor.id };
   const snap = await c.stub.forkSnapshot(byParent, forkee, v.default_branch_only === true);
@@ -100,7 +105,7 @@ async function listForks(c: V3Ctx): Promise<Response> {
   const page = Math.max(Number(c.url.searchParams.get("page") ?? 1) || 1, 1);
   const rows = await c.stub.listForks(per + 1, (page - 1) * per);
   const res = json(
-    rows.slice(0, per).map((f) => repoOut(c.env, c.url, f.name, { fork: true, created_at: new Date(f.at).toISOString(), forked_by: f.by })),
+    rows.slice(0, per).map((f) => repoOut(c.env, c.url, f.name, null, { fork: true, created_at: new Date(f.at).toISOString(), forked_by: f.by })),
   );
   if (rows.length > per) {
     const u = new URL(c.url);

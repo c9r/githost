@@ -3,7 +3,7 @@
 // what comes before the first step is the job's setup. Steps that never ran (skipped) write
 // nothing, so sections go to the steps that ran, in order. Pure: the job page renders with it
 // on the server and the live island with it in the browser.
-import type { CiStep } from "./api";
+import type { CiStep } from "./ci";
 
 /** A run of text in one style: `c` is space-separated classes (a-red, a-b, …), or absent for plain. */
 export interface Span {
@@ -36,7 +36,7 @@ const STAMP = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z ?/;
 
 // ---- ANSI ----
 // Tools write color under FORCE_COLOR (vitest, cargo, pnpm). SGR colors map to the theme's
-// text tokens (held at 4.5:1 or more in both themes by test/contrast.test.mjs), not xterm's
+// text tokens (held at 4.5:1 or more in both themes by test/contrast.test.ts), not xterm's
 // palette: red → danger, green → success, yellow → attention, blue and cyan → accent,
 // magenta → done, black and dim → muted, white → default. Backgrounds and 256/true colors
 // other than the basic 16 are dropped; every other escape sequence and control byte is removed.
