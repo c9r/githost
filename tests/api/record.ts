@@ -986,7 +986,7 @@ export async function run(t: Helpers) {
       const counts = (p?: string) =>
         call<Counts>(
           "GET",
-          `${path}/schema${p === undefined ? "" : `?project=${encodeURIComponent(p)}`}`,
+          `${path}/counts${p === undefined ? "" : `?project=${encodeURIComponent(p)}`}`,
         );
       const root = (await counts()).json;
       const key = (x: Counts, k: string) => x.keys.find((y) => y.key === k);
