@@ -1,3 +1,4 @@
+import { answerStranger } from "./auth/strangers";
 import { CLIENT_IP_HEADER, clientKey } from "./auth/client";
 import { accountStub, type Env, json, publicOrigin, repoStub } from "./env";
 import { prewarm } from "./prewarm";
@@ -514,6 +515,8 @@ const handler = {
     // Subrequests made while a streamed body is read are counted (and enforced) but come
     // after this header.
     if (res.status === 101 || res.webSocket) return res;
+    // A stranger's JSON leaves out what's about people (auth/strangers.ts). No I/O.
+    res = await answerStranger(req, env, res);
     const out = new Response(res.body, res);
     out.headers.set("x-githost-subrequests", String(budget.used));
     if (bm) out.headers.set(BOOKMARK_HEADER, bm);
