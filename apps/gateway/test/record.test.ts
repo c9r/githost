@@ -118,7 +118,7 @@ describe("a comment's place in its conversation (commentSort)", () => {
 });
 
 describe("front matter as the engine reads it (frontMatter, issues.rs front_matter)", () => {
-  it("reads strings and lists, skips nested, inline maps and block scalars, drops empty keys", () => {
+  it("reads strings and lists, skips nested, inline maps and block scalars, keeps empty lists", () => {
     // issues.rs's own case, reads_front_matter_leniently: the two readers must agree.
     const t =
       "---\ntitle: \"Fix: the board\"\nstate: doing\nrank: a0V\nassignees: [ana, 'bo']\nlabels:\n  - ui\n  - a11y\nmeta:\n  nested: skipped\nowner: {name: ana}\nnotes: |\n  block\nempty:\n---\n# Heading\n\nBody.\n";
@@ -129,7 +129,11 @@ describe("front matter as the engine reads it (frontMatter, issues.rs front_matt
       rank: "a0V",
       assignees: ["ana", "bo"],
       labels: ["ui", "a11y"],
+      empty: [],
     });
+    expect(
+      frontMatter("---\nassignees: []\nlabels: [ ]\nstate: todo\n---\n").front,
+    ).toEqual({ assignees: [], labels: [], state: "todo" });
     expect(body).toBe("# Heading\n\nBody.\n");
     expect(frontMatter("# No front matter\n").front).toEqual({});
     expect(frontMatter("---\nstate: x\n").front).toEqual({});

@@ -2421,7 +2421,8 @@ const unquoted = (s: string): string =>
 /**
  * A file's front matter and the rest, read exactly as issues.rs `front_matter` reads it: top-level
  * strings, `[a, b]` and `- item` lists; nested maps, inline maps and block scalars skipped; at most
- * FRONT_KEYS keys of VALUE_CHARS characters; a key with no value and no items left out.
+ * FRONT_KEYS keys of VALUE_CHARS characters; a bare key with no items an empty list, unless
+ * indented lines under it make it a map (skipped).
  */
 export function frontMatter(text: string): { front: Front; body: string } {
   const out: Record<string, string | string[]> = {};
@@ -2449,8 +2450,15 @@ export function frontMatter(text: string): { front: Front; body: string } {
         list.push(truncateChars(unquoted(start.slice(2).trim()), VALUE_CHARS));
       continue;
     }
+    if (l.startsWith(" ") || l.startsWith("\t")) {
+      // Nested: not ours, and a bare key above it opened a map, not an empty list.
+      const open = listKey === undefined ? undefined : out[listKey];
+      if (listKey !== undefined && Array.isArray(open) && open.length === 0)
+        delete out[listKey];
+      listKey = undefined;
+      continue;
+    }
     listKey = undefined;
-    if (l.startsWith(" ") || l.startsWith("\t")) continue;
     const at = l.indexOf(":");
     if (at < 0) continue;
     const k = l.slice(0, at).trim();
@@ -2470,8 +2478,7 @@ export function frontMatter(text: string): { front: Front; body: string } {
       out[k] = truncateChars(unquoted(v), VALUE_CHARS);
     }
   }
-  for (const [k, v] of Object.entries(out))
-    if (Array.isArray(v) && v.length === 0) delete out[k];
+  // A key with no value and no items under it is kept as an empty list (issues.rs).
   return { front: out, body: rest.slice(Math.min(bodyAt, rest.length)) };
 }
 
@@ -2546,12 +2553,14 @@ export function noteCommitted(sql: SqlStorage, n: Noted): void {
     const title = titleOf(front, head.body, f.path);
     const dir = f.path.slice(0, f.path.lastIndexOf("/"));
     const parent = sql
-      .exec<{ project: string }>(
-        "SELECT project FROM record_issues WHERE path = ? AND kind = 'issue'",
+      .exec<{ project: string; branch: string | null }>(
+        "SELECT project, branch FROM record_issues WHERE path = ? AND kind = 'issue'",
         `${dir}.md`,
       )
       .toArray()[0];
     if (parent !== undefined) {
+      // Only where the index reads its issue from: else this would overwrite another branch's row.
+      if (parent.branch !== n.branch) continue;
       putIssueFile(
         sql,
         "record_issues",
@@ -2574,8 +2583,8 @@ export function noteCommitted(sql: SqlStorage, n: Noted): void {
       continue;
     }
     const was = sql
-      .exec<{ project: string; front: string }>(
-        "SELECT project, front FROM record_issues WHERE path = ? AND kind = 'issue'",
+      .exec<{ project: string; front: string; branch: string | null }>(
+        "SELECT project, front, branch FROM record_issues WHERE path = ? AND kind = 'issue'",
         f.path,
       )
       .toArray()[0];
@@ -2598,6 +2607,9 @@ export function noteCommitted(sql: SqlStorage, n: Noted): void {
     const readme =
       f.path.slice(f.path.lastIndexOf("/") + 1).toLowerCase() === "readme.md";
     if (project === undefined || readme) continue;
+    // Noted only where the index reads this project's issues from (its branch, or the default).
+    if ((was !== undefined ? was.branch : readFrom(sql, project)) !== n.branch)
+      continue;
     if (was !== undefined)
       countsAdjust(sql, was.project, JSON.parse(was.front) as Front, -1);
     putIssueFile(
@@ -2629,4 +2641,31 @@ function text16(text: string): string {
   return bytes.length <= FRONT_BYTES
     ? text
     : new TextDecoder().decode(bytes.slice(0, FRONT_BYTES));
+}
+
+/**
+ * The branch the index reads `project`'s issues from: an indexed issue's, else its project branch
+ * when the index read that branch (meta issues_sources), else null (the default branch).
+ */
+function readFrom(sql: SqlStorage, project: string): string | null {
+  const row = sql
+    .exec<{ branch: string | null }>(
+      "SELECT branch FROM record_issues WHERE project = ? AND kind = 'issue' LIMIT 1",
+      project,
+    )
+    .toArray()[0];
+  if (row !== undefined) return row.branch;
+  const named = sql
+    .exec<{ branch: string | null }>(
+      "SELECT json_extract(body, '$.branch.name') AS branch FROM record_projects WHERE path = ?",
+      project,
+    )
+    .toArray()[0]?.branch;
+  const read = JSON.parse(metaGet(sql, "issues_sources") ?? "{}") as Record<
+    string,
+    string
+  >;
+  return named !== null && named !== undefined && Object.hasOwn(read, named)
+    ? named
+    : null;
 }
