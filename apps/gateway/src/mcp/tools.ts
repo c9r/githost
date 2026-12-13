@@ -1804,7 +1804,7 @@ const viewDecide: Tool = {
   name: "view_decide",
   title: "Decide (from the view)",
   description:
-    "The decision view's button: commits `decided: <option>` to the decision the view showed, as you, labeled as made in the view. Only for the view that drew it; refused if the decision changed since.",
+    "The decision view's button: commits `decided: <option>` to the decision the view showed, as you, labeled as made in the view. Only for the view that drew it; refused if the decision changed since. Answers with a new binding for the file as it now is, so the view can change the answer.",
   inputSchema: object(
     {
       binding: { type: "string", description: "The view's binding." },
@@ -1899,13 +1899,33 @@ const viewDecide: Tool = {
       string
     >;
     const page = decisionPage(ctx, r, b.p);
-    const commit = (data as { commit?: { sha?: unknown } }).commit?.sha;
+    const d = data as {
+      commit?: { sha?: unknown };
+      files?: Record<string, unknown>;
+    };
+    const commit = d.commit?.sha;
+    // The file as it is now: a binding over its new blob, the same options, so the view can offer
+    // to change the answer without being refused as stale for the tap it just made.
+    const blob =
+      d.files !== undefined && Object.hasOwn(d.files, b.p)
+        ? d.files[b.p]
+        : undefined;
+    const binding =
+      typeof blob === "string" && ctx.secret !== undefined
+        ? await seal(
+            ctx.secret,
+            BINDING_USE,
+            { g: b.g, r: b.r, p: b.p, o: blob, opts: b.opts },
+            BINDING_MS,
+          )
+        : "";
     return toolResult(
       false,
       {
         decided: str(a, "option") ?? "",
         commit: typeof commit === "string" ? commit : null,
         page,
+        binding,
       },
       `decided: ${page}`,
     );

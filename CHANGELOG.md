@@ -11,6 +11,7 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
+- **API — MCP:** `view_decide` answers a new `binding` for the decision as it now is, so a view can change the answer it just gave; the old binding stays refused as stale. No action needed.
 - **Fix — API:** a collaborator's or a team's `permission` of `constructor` (or any name every object has) was accepted, and made an invitation or grant that gave nothing; it's now refused with 422 like any unknown permission. No action needed.
 
 ## v0.7.5 (2026-12-13, c15f1591)
