@@ -159,12 +159,16 @@ export type Decision = {
   /** Null while open, or when the engine's walks didn't reach the commit that decided (`known` false). */
   decided_by: DecidedBy | null;
   known: boolean;
+  /** Who asked: the pusher of the push that first brought the file into the record; null when githost didn't see it. */
+  asked_by: { login: string; at: string } | null;
+  /** Feedback from someone other than the asker, added under "## Feedback" since the asker last changed the file; null when there's none, or once decided. */
+  feedback: { by: string; at: string } | null;
 };
 export type Decisions = {
   /** Open decisions, newest first, at most DECISIONS_OPEN. */
   open: Decision[];
   open_total: number;
-  /** Open decisions this viewer is asked for: `for` names them, or names nobody and they administer the repository. */
+  /** Open decisions waiting on this viewer: they're asked to decide (`for` names them, or names nobody and they administer the repository), or they asked it and it has feedback. */
   for_you: Decision[];
   /** Decided, most recently first, at most DECISIONS_DECIDED. */
   decided: Decision[];
@@ -289,6 +293,8 @@ type RawIssueFile =
       body_truncated: boolean;
       decided_by: RawCommit | null;
       known: boolean;
+      /** A diff's changed decision: this change added text under "## Feedback". */
+      feedback_added?: boolean | undefined;
     };
 /** A diff from the index's tip, or a page of a rebuild (`next`: the cursor, null on the last). */
 type RawIssues = {
@@ -726,6 +732,47 @@ function issuesAsk(
   return from !== undefined && sig !== undefined ? { from, sig } : {};
 }
 
+/** Who pushed a commit, as githost saw it (commit_pushes); undefined when it didn't. */
+function pusherOf(sql: SqlStorage, oid: string): string | undefined {
+  return sql
+    .exec<{ agent: string }>(
+      "SELECT agent FROM commit_pushes WHERE oid = ?",
+      oid,
+    )
+    .toArray()[0]?.agent;
+}
+
+/**
+ * A decision's asker and feedback, as this pass leaves them: the index's row carries both over. A
+ * diff that first brings the file in makes this pass's tip its ask. Feedback is this pass's tip when
+ * someone other than the asker added text under "## Feedback"; the asker changing the file clears it.
+ */
+function asksOf(
+  sql: SqlStorage,
+  i: RawIssues,
+  d: Extract<RawIssueFile, { kind: "decision"; front: Front }>,
+  pusher: string | undefined,
+): { asked: string | null; feedback: string | null } {
+  const prev = sql
+    .exec<{ asked_sha: string | null; feedback_sha: string | null }>(
+      "SELECT asked_sha, feedback_sha FROM record_issues WHERE path = ?",
+      d.path,
+    )
+    .toArray()[0];
+  if (prev === undefined)
+    return { asked: i.mode === "diff" ? i.built_from : null, feedback: null };
+  if (i.mode === "page" || pusher === undefined)
+    return { asked: prev.asked_sha, feedback: prev.feedback_sha };
+  const asker =
+    prev.asked_sha === null ? undefined : pusherOf(sql, prev.asked_sha);
+  if (asker !== undefined && asker.toLowerCase() === pusher.toLowerCase())
+    return { asked: prev.asked_sha, feedback: null };
+  return {
+    asked: prev.asked_sha,
+    feedback: d.feedback_added === true ? i.built_from : prev.feedback_sha,
+  };
+}
+
 /** Folds the engine's answer into the index (inside the compute's transaction). */
 function applyIssues(
   sql: SqlStorage,
@@ -737,12 +784,15 @@ function applyIssues(
     clearIssues(sql);
     return;
   }
+  // Who pushed this pass's tip: the asker of a decision it first brings in, or whoever left feedback.
+  const pusher = pusherOf(sql, i.built_from);
   const put = (table: string, f: Exclude<RawIssueFile, { deleted: true }>) => {
     const d = f.kind === "decision" ? f : undefined;
     const by = d?.decided_by ?? undefined;
+    const asks = d === undefined ? undefined : asksOf(sql, i, d, pusher);
     sql.exec(
-      `INSERT OR REPLACE INTO ${table} (path, project, title, front, at, sha, changed_keys, kind, blob_oid, body, decided_sha, decided_at, decided_author, known)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT OR REPLACE INTO ${table} (path, project, title, front, at, sha, changed_keys, kind, blob_oid, body, decided_sha, decided_at, decided_author, known, asked_sha, feedback_sha)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       f.path,
       f.project,
       f.title,
@@ -758,6 +808,8 @@ function applyIssues(
       by?.at ?? null,
       by === undefined ? null : JSON.stringify(who(by.author)),
       d?.known === false ? 0 : 1,
+      asks?.asked ?? null,
+      asks?.feedback ?? null,
     );
   };
   if (i.mode === "diff") {
@@ -1236,12 +1288,17 @@ type DecisionRow = {
   p_agent: string | null;
   p_kind: string | null;
   p_at: number | null;
+  a_agent: string | null;
+  a_at: number | null;
+  f_agent: string | null;
+  f_at: number | null;
 };
 
-/** The columns a decision is read with: its row, and who pushed the commit that decided (commit_pushes). */
+/** The columns a decision is read with: its row, and who pushed the commits that decided, asked and left feedback (commit_pushes). */
 const DECISION_COLUMNS = `d.path, d.project, d.title, d.front, d.at, d.blob_oid, d.body, d.decided_sha, d.decided_at, d.decided_author, d.known,
-  cp.agent AS p_agent, cp.kind AS p_kind, cp.at AS p_at
-  FROM record_issues d LEFT JOIN commit_pushes cp ON cp.oid = d.decided_sha`;
+  cp.agent AS p_agent, cp.kind AS p_kind, cp.at AS p_at, ap.agent AS a_agent, ap.at AS a_at, fp.agent AS f_agent, fp.at AS f_at
+  FROM record_issues d LEFT JOIN commit_pushes cp ON cp.oid = d.decided_sha
+  LEFT JOIN commit_pushes ap ON ap.oid = d.asked_sha LEFT JOIN commit_pushes fp ON fp.oid = d.feedback_sha`;
 
 function asDecision(r: DecisionRow): Decision {
   const front = JSON.parse(r.front) as Record<string, unknown>;
@@ -1289,6 +1346,15 @@ function asDecision(r: DecisionRow): Decision {
           }
         : null,
     known: decided === null || r.known === 1,
+    asked_by:
+      r.a_agent === null
+        ? null
+        : { login: r.a_agent, at: new Date(r.a_at ?? 0).toISOString() },
+    // Feedback waits on the asker while the decision is open.
+    feedback:
+      r.f_agent === null || decided !== null
+        ? null
+        : { by: r.f_agent, at: new Date(r.f_at ?? 0).toISOString() },
   };
 }
 
@@ -1299,6 +1365,16 @@ function askedOf(d: Decision, viewer: Viewer): boolean {
   return (
     me !== undefined &&
     d.for.some((f) => f.replace(/^@/, "").toLowerCase() === me)
+  );
+}
+
+/** Whether a decision's feedback waits on this viewer: they asked it. */
+function feedbackFor(d: Decision, viewer: Viewer): boolean {
+  return (
+    d.feedback !== null &&
+    d.asked_by !== null &&
+    viewer.login !== undefined &&
+    d.asked_by.login.toLowerCase() === viewer.login.toLowerCase()
   );
 }
 
@@ -1332,7 +1408,9 @@ function readDecisions(
   return {
     open: openRows,
     open_total: total,
-    for_you: openRows.filter((d) => askedOf(d, viewer)),
+    for_you: openRows.filter(
+      (d) => askedOf(d, viewer) || feedbackFor(d, viewer),
+    ),
     decided: rows(
       `NOT ${open}`,
       "d.decided_at IS NULL, d.decided_at DESC, d.path",

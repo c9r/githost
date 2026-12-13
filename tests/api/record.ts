@@ -78,6 +78,8 @@ interface Decision {
     author: Author;
     pusher: { login: string } | null;
   } | null;
+  asked_by: { login: string; at: string } | null;
+  feedback: { by: string; at: string } | null;
 }
 interface Decisions {
   open: Decision[];
@@ -929,6 +931,75 @@ export async function run(t: Helpers) {
         [r2.decisions!.open_total, r2.decisions!.for_you.length],
         [1, 1],
         "one still open",
+      );
+      // Feedback: sync asks (a push after the index is built, so it's a diff that brings the file
+      // in); someone else adds text under "## Feedback"; it waits on sync until they change the file.
+      const owner = "projects/beta/decisions/budget.md";
+      const mine = async () =>
+        (await rec(bearer(sync))).decisions!.for_you.map((d) => d.path);
+      const files = async (
+        auth: string | undefined,
+        expect: string,
+        content: string,
+      ) => {
+        const w = await call<{ commit: { sha: string } }>(
+          "POST",
+          `/api/v3/repos/acceptance/${R}/files`,
+          {
+            ...(auth === undefined ? {} : { auth }),
+            body: {
+              expect,
+              message: "Feedback",
+              edits: [{ path: owner, content }],
+            },
+          },
+        );
+        eq(w.status, 201, `a /files commit (${w.text})`);
+        return w.json!.commit.sha;
+      };
+      const asked = await files(
+        bearer(sync),
+        after,
+        "---\noptions: [yes, no]\n---\n# Spend it?\n",
+      );
+      await poll(
+        () => one(owner, bearer(sync)),
+        (x) => x.status === 200,
+        "asked",
+      );
+      eq(await mine(), [], "nothing waits on the asker yet");
+      const fb = await files(
+        undefined,
+        asked,
+        "---\noptions: [yes, no]\n---\n# Spend it?\n\n## Feedback\nWhat would no cost?\n",
+      );
+      const withFeedback = (
+        await poll(
+          () => one(owner, bearer(sync)),
+          (x) => x.json?.feedback !== null && x.json?.feedback !== undefined,
+          "feedback",
+        )
+      ).json!;
+      eq(
+        [withFeedback.asked_by?.login, withFeedback.feedback?.by === sync.name],
+        [sync.name, false],
+        "asked by sync; the feedback is someone else's",
+      );
+      eq(await mine(), [owner], "it waits on the asker");
+      await files(
+        bearer(sync),
+        fb,
+        "---\noptions: [yes, no, later]\n---\n# Spend it?\n\n## Feedback\nWhat would no cost?\n\n## later\nAfter the launch.\n",
+      );
+      await poll(
+        () => one(owner, bearer(sync)),
+        (x) => x.json?.options.length === 3,
+        "revised",
+      );
+      eq(
+        [(await one(owner, bearer(sync))).json!.feedback, await mine()],
+        [null, []],
+        "the asker's revision answers it",
       );
     },
   );
