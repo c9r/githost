@@ -26,7 +26,7 @@ A directory lists at most 1,000 entries, as GitHub's does. Past that the body is
 `Link: <…/git/trees/{tree sha}>; rel="tree"` points at the full listing.
 
 ### `POST /api/v3/repos/{owner}/{repo}/files` (writers): a commit githost makes for you
-`{"branch"?, "expect", "message"?, "edits": [{"path", "content" | "content_base64" | "delete": true,
+`{"branch"?, "expect", "from"?, "message"?, "edits": [{"path", "content" | "content_base64" | "delete": true,
 "mode"?: "100644"|"100755", "base"?}]}` → `201 {"commit": {"sha", "tree", "author", …}, "old",
 "files": {path: blob sha}}`. One commit of up to 100 files and 1 MiB of content on `branch` (the
 default branch if absent), whose author, committer and pusher is you; the log and the `push`
@@ -38,7 +38,13 @@ otherwise `409 {"tip", "conflicts": [{"path", "sha"}]}` says what is there now, 
 written. Without `base`, the branch must still be at `expect`. Refused with 422: paths that
 aren't normalized or have a `.git` segment, a file where a directory is (or the reverse), a
 delete of a missing file, other modes; 413 past 1 MiB. Permission and branch protection are a
-push's. Larger changes, new branches and merges are git's.
+push's (a new branch's, with `from`). Larger changes and merges are git's.
+
+**A new branch: `from`.** With `from` (a branch name, plain or `refs/heads/…`, or a commit id) and
+`branch` naming a branch that doesn't exist, the commit starts `branch` at `from`: its parent is
+`from`, each edit's `base` is read there, and the ref update is a creation (`old` all zeros).
+`expect` is left out or null. 422 when `branch` exists or `from` is no commit here; 404 when
+`from` names no branch.
 
 ### `PUT` and `DELETE /api/v3/repos/{owner}/{repo}/contents/{path}` (writers)
 GitHub's "create or update file contents" (`{"message", "content": base64, "sha"?, "branch"?}` →
