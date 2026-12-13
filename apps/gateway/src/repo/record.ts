@@ -1171,6 +1171,9 @@ export function applyIssues(
     let p = pushers.get(branch);
     if (p === undefined) {
       const to = branch === null ? i.built_from : i.sources[branch];
+      // The default branch: the ref last moved to the index's tip. If another branch was pushed to
+      // the same commit since, that ref is taken, the old tip isn't found on it, and the pusher is
+      // null: unknown, never another branch's pusher.
       const ref =
         branch === null
           ? sql
