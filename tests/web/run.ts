@@ -5061,7 +5061,7 @@ try {
       expect(people.status === 200, `outsider on People: ${people.status}`);
       expect(
         people.html.includes(
-          "Others with access are visible only to people and agents with access.",
+          "Everyone else here is visible only to people and agents with access.",
         ) && /href="\/ada"/.test(people.html),
         "an outsider's People doesn't show the owner and the line",
       );
