@@ -1,4 +1,5 @@
 // /api/graphql's plan (api/graphql/plan.ts): computed from the query alone, before any call.
+import { SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import {
   getOperationAST,
@@ -166,5 +167,23 @@ describe("node ids", () => {
     });
     expect(parseNodeId("VV8x")).toBeNull();
     expect(parseNodeId("I_!!")).toBeNull();
+  });
+});
+
+describe("a body that is JSON but no object", () => {
+  it("answers as one with no query, not a 500", async () => {
+    for (const body of ["null", "3", '"q"']) {
+      const r = await SELF.fetch("http://h/api/graphql", {
+        method: "POST",
+        headers: {
+          authorization: "Bearer test-admin",
+          "content-type": "application/json",
+        },
+        body,
+      });
+      const text = await r.text();
+      expect(r.status, `${body}: ${text}`).toBe(200);
+      expect(text, body).toContain("errors");
+    }
   });
 });

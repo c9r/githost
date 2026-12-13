@@ -26,8 +26,9 @@ const PREFIX = {
 } as const;
 
 export type NodeType = keyof typeof PREFIX;
-const TYPE_OF = Object.fromEntries(
-  Object.entries(PREFIX).map(([t, p]) => [p, t as NodeType]),
+// A Map, so a prefix from a client's id finds only our own types, never Object's prototype.
+const TYPE_OF = new Map(
+  Object.entries(PREFIX).map(([t, p]) => [p as string, t as NodeType]),
 );
 
 export interface NodeRef {
@@ -66,7 +67,7 @@ export function nodeId(
 /** The node an id names, or null for anything that isn't one of ours. */
 export function parseNodeId(id: string): NodeRef | null {
   const [, prefix, payload] = /^([A-Z]+)_([A-Za-z0-9_-]+)$/.exec(id) ?? [];
-  const type = prefix === undefined ? undefined : TYPE_OF[prefix];
+  const type = prefix === undefined ? undefined : TYPE_OF.get(prefix);
   if (type === undefined || payload === undefined) return null;
   const s = unb64u(payload);
   const [, repoId, owner, name, key] =

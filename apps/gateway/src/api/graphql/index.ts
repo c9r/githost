@@ -49,7 +49,7 @@ const json = (
 export function ghErrorJson(e: GraphQLError): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   const type =
-    e.extensions?.type ??
+    e.extensions.type ??
     (e.originalError as { type?: string } | undefined)?.type;
   // Every type set here (plan.ts's extensions, GqlFail's) is a non-empty string.
   if (type !== undefined) out.type = type;
@@ -123,16 +123,22 @@ async function graphqlRun(
       { message: "Query is too large", documentation_url: DOCS },
       413,
     );
-  let body: { query?: unknown; variables?: unknown; operationName?: unknown };
+  // Any JSON at all: `null` and `3` parse too, and answer as a body with no query.
+  let parsed: unknown;
   try {
-    body = JSON.parse(text);
+    parsed = JSON.parse(text);
   } catch {
     return json(
       { message: "Problems parsing JSON", documentation_url: DOCS },
       400,
     );
   }
-  if (typeof body?.query !== "string")
+  const body: {
+    query?: unknown;
+    variables?: unknown;
+    operationName?: unknown;
+  } = typeof parsed === "object" && parsed !== null ? parsed : {};
+  if (typeof body.query !== "string")
     return json({
       errors: [
         {
