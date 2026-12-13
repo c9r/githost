@@ -39,7 +39,9 @@ describe("entry-point budgets", () => {
     if (name in EXEMPT) continue;
     it(`${name}: a ceiling, and every method an entry point under it`, () => {
       expect(isBudgetedClass(cls)).toBe(true);
-      const proto: object = cls.prototype;
+      const proto: unknown = Reflect.get(cls, "prototype");
+      if (typeof proto !== "object" || proto === null)
+        throw new Error(`${name} has no prototype`);
       const open = Object.getOwnPropertyNames(proto).filter((k) => {
         if (k === "constructor") return false;
         const f: unknown = Object.getOwnPropertyDescriptor(proto, k)?.value;
