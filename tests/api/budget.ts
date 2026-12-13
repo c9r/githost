@@ -234,7 +234,6 @@ export const CEILINGS: Record<string, number> = {
   "MCP tools/call log": 5, // GET /api/repos/{r}/commits
   "MCP tools/call compare": 4, // GET /api/repos/{r}/compare
   "MCP tools/call pull_request": 9, // POST /api/v3/notifications/read (2), then GET /api/repos/{r}/pulls/{n}
-  "MCP tools/call issue": 6, // POST /api/v3/notifications/read (2), then GET /api/v3/repos/{o}/{r}/issues/{n}
   "MCP tools/call take_delivery": 2, // GET /api/v3/notifications?wait=
   "MCP tools/call ack_delivery": 2, // POST /api/v3/notifications/deliveries/{id}/ack
   "MCP tools/call pull_files": 5, // GET /api/repos/{r}/pulls/{n}/files
@@ -244,7 +243,7 @@ export const CEILINGS: Record<string, number> = {
   "MCP tools/call project": 4, // GET /api/repos/{r}/record?project=
   "MCP tools/call board": 4, // GET /api/repos/{r}/record/board
   "MCP tools/call issues": 4, // GET /api/repos/{r}/conversations
-  "MCP tools/call issue": 4, // GET /api/repos/{r}/conversations/{subject}
+  "MCP tools/call issue": 6, // POST /api/v3/notifications/read (2), then GET /api/repos/{r}/conversations/{subject}
   "MCP tools/call open_issue": 7, // POST …/conversations: the target, then ≤ 3 commits (a taken name the next)
   "MCP tools/call comment": 7, // POST …/conversations/{subject}/entries: the same
   "MCP tools/call promote": 8, // POST …/conversations/{subject}/promote: as PATCH

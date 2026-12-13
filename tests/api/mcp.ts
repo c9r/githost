@@ -53,7 +53,6 @@ const TOOLS = [
   "list_tree",
   "log",
   "compare",
-  "issue",
   "pull_request",
   "pull_files",
   "overlaps",
@@ -1553,15 +1552,15 @@ export async function run(t: Helpers): Promise<void> {
       const acked = await tool(rd, "ack_delivery", { id: d.id });
       expect(acked.out.isError !== true, `ack: ${acked.out.content[0]?.text}`);
       // Opening the issue reads its thread.
-      const opened = await tool<{ number: number; title: string }>(
-        rd,
-        "issue",
-        {
-          repo,
-          number: issue.number,
-        },
+      const opened = await tool<{ subject: { title: string } }>(rd, "issue", {
+        repo,
+        subject: `issue:${issue.number}`,
+      });
+      eq(
+        opened.out.structuredContent.subject.title,
+        "Tabs or spaces",
+        "the issue",
       );
-      eq(opened.out.structuredContent.title, "Tabs or spaces", "the issue");
       const unread = await ok<{ id: string; subject: { title: string } }[]>(
         "GET",
         `/api/v3/repos/${repo}/notifications`,
