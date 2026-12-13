@@ -37,6 +37,9 @@ reader precisely what a value can be, and a check appears only where a value can
   bug wherever someone handles only one.
 - **No `any`, and no casts that lie.** `as unknown as T` and `any` switch the checker off exactly
   where it's needed. Type the boundary (a parsed row, a wasm export, a message) once, honestly.
+- **No switching a check off.** No `eslint-disable` or `oxlint-disable` comment, and no
+  `@ts-ignore`, `@ts-expect-error` or `@ts-nocheck`. Fix what the check names, or take the rule up
+  with the program. The gate refuses these and `as unknown as` (scripts/sources.ts), with no list.
 
 ### Conditions say what they test
 

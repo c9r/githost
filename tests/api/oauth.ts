@@ -1510,19 +1510,9 @@ export async function run(t: Helpers): Promise<void> {
           expect(bb !== null, `${name}: Connect is laid out`);
           const [x, y] = [bb.x + bb.width / 2, bb.y + bb.height / 2];
           // Nothing covers the button, by the page's own hit test, where the pointer goes.
-          const top = await page.evaluate(
-            ([px, py]) =>
-              (
-                globalThis as unknown as {
-                  document: {
-                    elementFromPoint(
-                      a: number,
-                      b: number,
-                    ): { textContent: string | null } | null;
-                  };
-                }
-              ).document.elementFromPoint(px, py)?.textContent ?? "",
-            [x, y] as const,
+          // An expression the page evaluates: this suite's types have no DOM, and the page has it.
+          const top = await page.evaluate<string>(
+            `document.elementFromPoint(${x}, ${y})?.textContent ?? ""`,
           );
           eq(
             top.trim(),
