@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import { storedGrant, type StoredGrant } from "./grant";
 import { pitrPrepare, type PitrResult, type PitrTarget } from "../pitr";
 import { applyAspectMigrations, baseline, type Migration } from "../migrate";
 import type { Role } from "../auth/actions";
@@ -244,7 +245,7 @@ export interface Verified {
   /** The token row's id (sessions too): where a later charge goes. */
   tokenId: string;
   /** With a meter (api/v3, api/graphql): the rate-limit state after charging, or the refusal. */
-  rate?: RateState;
+  rate?: RateState | undefined;
 }
 
 /** What the repository owner's Account DO says about a caller (auth/authorize.ts). */
@@ -596,7 +597,9 @@ export class Account extends DurableObject<Env> {
           ? { id: r.creator_id, login: r.creator_login ?? "" }
           : null,
       grant:
-        r.grant_json !== null ? (JSON.parse(r.grant_json) as AgentGrant) : null,
+        r.grant_json !== null
+          ? storedGrant(JSON.parse(r.grant_json) as StoredGrant)
+          : null,
       chain: r.chain !== null ? (JSON.parse(r.chain) as ChainLink[]) : [],
       siteAdmin: r.site_admin !== 0,
       createdAt: r.created_at,
@@ -709,7 +712,7 @@ export class Account extends DurableObject<Env> {
       Array.isArray(g.repositories) &&
       g.repositories.length === 0 &&
       g.expiresAt === null &&
-      (g.refs?.length ?? 0) === 0;
+      g.refs === undefined;
     if (!empty) return "set already";
     this.sql.exec("UPDATE account SET grant_json = ?", JSON.stringify(grant));
     return "set";
@@ -1109,7 +1112,7 @@ export class Account extends DurableObject<Env> {
         permissions: JSON.parse(t.permissions) as TokenRow["permissions"],
         repositories: JSON.parse(t.repositories) as TokenRow["repositories"],
         expiresAt: t.expires_at,
-        refs: t.refs !== null ? (JSON.parse(t.refs) as string[]) : null,
+        refs: t.refs !== null ? (JSON.parse(t.refs) as string[]) : undefined,
       },
     };
   }

@@ -55,16 +55,18 @@ describe("job tokens", () => {
           r: "r8",
         }),
       ).replace(/=+$/, "");
-    expect(await verifyJobToken(e, `${forged}.${mac}`)).toBeNull();
-    expect(await verifyJobToken(e, `${body}.${mac.slice(0, -2)}AA`)).toBeNull();
+    expect(await verifyJobToken(e, `${forged}.${mac}`)).toBeUndefined();
+    expect(
+      await verifyJobToken(e, `${body}.${mac.slice(0, -2)}AA`),
+    ).toBeUndefined();
     expect(
       await verifyJobToken(env([{ kid: "k1", key: key(2) }]), t),
-    ).toBeNull();
-    expect(await verifyJobToken(e, t, claims.exp + 1)).toBeNull();
-    expect(await verifyJobToken(env([]), t)).toBeNull();
-    expect(await mintJobToken(env([]), claims)).toBeNull();
-    expect(await verifyJobToken(e, "ghp_x")).toBeNull();
-    expect(await verifyJobToken(e, "ghs_..")).toBeNull();
+    ).toBeUndefined();
+    expect(await verifyJobToken(e, t, claims.exp + 1)).toBeUndefined();
+    expect(await verifyJobToken(env([]), t)).toBeUndefined();
+    expect(await mintJobToken(env([]), claims)).toBeUndefined();
+    expect(await verifyJobToken(e, "ghp_x")).toBeUndefined();
+    expect(await verifyJobToken(e, "ghs_..")).toBeUndefined();
   });
 
   it("rotates: the first key signs, every key verifies; expiry is capped at 24 h", async () => {
@@ -75,7 +77,7 @@ describe("job tokens", () => {
     ]);
     expect(
       await verifyJobToken(both, (await mintJobToken(old, claims))!),
-    ).not.toBeNull();
+    ).not.toBeUndefined();
     const t = (await mintJobToken(both, {
       ...claims,
       exp: Date.now() + 7 * 24 * 3600_000,
@@ -83,6 +85,6 @@ describe("job tokens", () => {
     const c = (await verifyJobToken(both, t))!;
     expect(c.kid).toBe("k2");
     expect(c.exp).toBeLessThanOrEqual(Date.now() + 24 * 3600_000);
-    expect(await verifyJobToken(old, t)).toBeNull();
+    expect(await verifyJobToken(old, t)).toBeUndefined();
   });
 });

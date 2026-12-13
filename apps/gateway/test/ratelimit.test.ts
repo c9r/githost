@@ -104,15 +104,15 @@ describe("charge()", () => {
             meter: core(1, true),
             now,
           });
-        expect(w(t0).refused).toBeNull();
-        expect(w(t0 + 10_000).refused).toBeNull();
+        expect(w(t0).refused).toBeUndefined();
+        expect(w(t0 + 10_000).refused).toBeUndefined();
         const r = w(t0 + 20_000);
         expect([r.refused, r.retryAfter, r.core.used]).toEqual([
           "secondary",
           40,
           2,
         ]);
-        expect(w(t0 + 60_001).refused).toBeNull();
+        expect(w(t0 + 60_001).refused).toBeUndefined();
         // 3 in the hour: the hour's window refuses until the first write is an hour old.
         expect(w(t0 + 130_000)).toMatchObject({
           refused: "secondary",
@@ -127,7 +127,7 @@ describe("charge()", () => {
             meter: core(),
             now: t0 + 130_000,
           }).refused,
-        ).toBeNull();
+        ).toBeUndefined();
       },
     );
   });

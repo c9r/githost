@@ -22,17 +22,17 @@ export type Charged =
 export interface MeterCtx {
   meter: Meter;
   taken: boolean;
-  rate: RateState | null;
-  who: Charged | null;
+  rate: RateState | undefined;
+  who: Charged | undefined;
   /** The account's id, for GitHub's "API rate limit exceeded for user ID …". */
-  userId: number | null;
+  userId: number | undefined;
   /**
    * Git: a request with no credential is charged to its IP only once it's served (a public
    * read), never for the 401 that asks git for credentials, which every authenticated git
    * command sends first. `anonIp`: the IP still to charge (authorize.ts chargeDeferred()).
    */
-  deferAnon?: boolean;
-  anonIp?: string | null;
+  deferAnon?: boolean | undefined;
+  anonIp?: string | undefined;
 }
 
 const als = new AsyncLocalStorage<MeterCtx>();
@@ -49,22 +49,22 @@ export function metered<T>(meter: Meter, fn: (m: MeterCtx) => T): T {
   const m: MeterCtx = {
     meter,
     taken: ui.getStore() === true && meter.resource !== "web" && !meter.write,
-    rate: null,
-    who: null,
-    userId: null,
+    rate: undefined,
+    who: undefined,
+    userId: undefined,
   };
   return als.run(m, () => fn(m));
 }
 
 /** The request's meter (GET /rate_limit reads what the charge said). */
-export function currentMeter(): MeterCtx | null {
-  return als.getStore() ?? null;
+export function currentMeter(): MeterCtx | undefined {
+  return als.getStore();
 }
 
 /** The request's meter, once: the first credential check charges, later ones don't. */
-export function takeMeter(): MeterCtx | null {
+export function takeMeter(): MeterCtx | undefined {
   const m = als.getStore();
-  if (!m || m.taken) return null;
+  if (m === undefined || m.taken) return undefined;
   m.taken = true;
   return m;
 }
@@ -96,19 +96,20 @@ export class RateLimited extends Error {
 }
 
 /** Throw if the meter's charge was refused. */
-export function enforce(m: MeterCtx | null): void {
+export function enforce(m: MeterCtx | undefined): void {
   // A page view's refusal is UiApi's to answer (as the page's 429), not the route's.
-  if (m?.rate?.refused && m.meter.resource !== "web") throw new RateLimited(m);
+  if (m?.rate?.refused !== undefined && m.meter.resource !== "web")
+    throw new RateLimited(m);
 }
 
 /** GitHub's X-RateLimit-* headers (and Retry-After on a refusal) from the meter's state. */
 export function rateHeaders(m: MeterCtx): Record<string, string> {
   const r = m.rate;
-  if (!r) return {};
+  if (r === undefined) return {};
   const b = r[r.resource];
   const out: Record<string, string> = { "x-ratelimit-limit": String(b.limit) };
   // Anonymous callers: the binding says only yes or no, so Remaining and Used are sent on a refusal only.
-  if (!r.anonymous || r.refused) {
+  if (r.anonymous !== true || r.refused !== undefined) {
     out["x-ratelimit-remaining"] = String(
       r.refused === "primary" ? 0 : b.remaining,
     );
@@ -116,7 +117,7 @@ export function rateHeaders(m: MeterCtx): Record<string, string> {
   }
   out["x-ratelimit-reset"] = String(b.reset);
   out["x-ratelimit-resource"] = r.resource;
-  if (r.refused) out["retry-after"] = String(r.retryAfter);
+  if (r.refused !== undefined) out["retry-after"] = String(r.retryAfter);
   return out;
 }
 

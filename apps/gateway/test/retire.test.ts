@@ -90,6 +90,7 @@ const reaches = {
   siteAdmin: true,
   owner: null,
   orgs: {},
+  chain: [],
   token: null,
 };
 const outside = { ...reaches, siteAdmin: false };

@@ -59,7 +59,8 @@ export function subjectOf(a: AccountInfo): Subject {
     ownerType: a.ownerType,
     orgs: {},
     token: null,
-    ...(a.type === "Bot" ? { grant: a.grant, chain: a.chain } : {}),
+    ...(a.type === "Bot" ? { grant: a.grant ?? undefined } : {}),
+    chain: a.type === "Bot" ? a.chain : [],
   };
 }
 

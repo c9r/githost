@@ -98,6 +98,7 @@ describe("patterns and push policy", () => {
       siteAdmin,
       owner: null,
       orgs: {},
+      chain: [],
       token: null,
     });
     const acc = {

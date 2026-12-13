@@ -548,13 +548,13 @@ async function roleOfLogin(
     owner: a.owner,
     orgs: view?.membership ? { [owner]: view.membership } : {},
     token: null,
-    ...(chain.length ? { chain } : {}),
+    chain,
   };
   const policy: RepoPolicy = {
     ...part,
     baseRole:
       part.ownerType === "Organization" ? (view?.baseRole ?? null) : null,
-    botOwner: view?.botOwner ?? null,
+    botOwner: view?.botOwner ?? undefined,
     ...(chain.length ? { chainOrgs: view?.chain ?? {} } : {}),
   };
   // The role can() acts on: capped by the chain, and by whom (null: nothing taken away).

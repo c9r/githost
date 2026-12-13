@@ -90,7 +90,7 @@ const isNameList = (v: unknown): v is string[] =>
  */
 function isAdminRequest(req: Request, env: Env): boolean {
   const c = credential(req, env);
-  return c !== null && c !== "invalid" && c.kind === "admin";
+  return c !== undefined && c !== "invalid" && c.kind === "admin";
 }
 
 const ACCEPTANCE_LOG = /^\/acceptance\/repos\/([^/]+)\/log$/;
