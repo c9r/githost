@@ -571,7 +571,7 @@ const CHANGELOG_SHOTS: {
     // What it opened with, then the timeline to its first review (a suggestion and its reply).
     el: "#issue-body, .conv-list > li:nth-child(-n+3)",
     to: "pull",
-    pad: 24,
+    pad: 12,
   },
 ];
 // --views light.1440,dark.390: only those theme and width pairs (all four when absent).
