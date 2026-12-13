@@ -54,8 +54,9 @@ const body = bodyOf(c.message);
   .ch-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-4) var(--space-6); padding: var(--space-4) var(--card-pad); border: 1px solid var(--border-default); border-radius: var(--radius-container); background: var(--bg-canvas); box-shadow: var(--shadow-card); }
   .ch-who { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
   .ch-who :global(.cw) { font-size: var(--text-sm); }
-  .ch-k { margin: 0; font-size: var(--text-meta); font-weight: var(--fw-medium); color: var(--fg-muted); display: flex; align-items: center; gap: var(--space-2); }
-  .ch-verified { display: inline-flex; align-items: center; gap: 2px; color: var(--fg-success); font-weight: var(--fw-normal); }
+  .ch-k { margin: 0; font-size: var(--text-meta); font-weight: var(--fw-medium); color: var(--fg-muted); display: flex; align-items: baseline; gap: var(--space-2); }
+  .ch-verified { display: inline-flex; align-items: baseline; gap: 2px; color: var(--fg-success); font-weight: var(--fw-normal); }
+  .ch-verified > :global(svg) { align-self: baseline; position: relative; top: calc((16px - 1cap) / 2); margin-block-start: calc(1cap - 16px); flex-shrink: 0; } /* an icon among words: on their baseline, dropped so its middle is their cap height's; its margin keeps it from making the line taller */
   .ch-claim { margin: var(--space-1) 0 0; font-size: var(--text-meta); color: var(--fg-muted); }
   .ch-note { color: var(--fg-subtle); }
   .ch-card dd :global(a) { color: var(--fg-default); text-decoration: none; }

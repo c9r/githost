@@ -299,7 +299,7 @@ const iconNames = Object.keys(ICONS) as IconName[];
                 <span><IdentityMark name={rhea.login} kind="human" size={32} /></span>
                 <div class="item-main">
                   <a class="item-title" href="#lists">roomy: Tighten the README</a>
-                  <p class="meta-line"><span>2 comments in <a href="#lists">atlas</a></span></p>
+                  <p class="meta-line"><span>2 comments in <a href="#lists">atlas</a></span><span aria-hidden="true">·</span><span>also read, as a member of acme</span></p>
                 </div>
                 <span class="small muted"><Time at={now - 26 * H} /></span>
               </li>
@@ -494,7 +494,8 @@ const iconNames = Object.keys(ICONS) as IconName[];
   .radius.card { background: var(--bg-canvas); border-color: var(--border-default); box-shadow: var(--shadow-card); }
   .radius.overlay { box-shadow: var(--shadow-overlay); background: var(--bg-overlay); border-color: var(--border-default); }
   .icons { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); gap: var(--space-2) var(--space-4); }
-  .icons li { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+  .icons li { display: flex; align-items: baseline; gap: var(--space-2); min-width: 0; }
+  .icons li > :global(svg) { align-self: baseline; position: relative; top: calc((16px - 1cap) / 2); margin-block-start: calc(1cap - 16px); flex-shrink: 0; } /* an icon among words: on their baseline, dropped so its middle is their cap height's; its margin keeps it from making the line taller */
   .icons code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ui-matrix li { display: flex; flex-direction: column; gap: var(--space-2); }
   .state-kind { color: var(--fg-muted); }
