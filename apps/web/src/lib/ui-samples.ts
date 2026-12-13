@@ -326,7 +326,7 @@ const member = (
   owner: string | undefined,
   role: Person["role"],
   sources: Person["sources"],
-  refs: string[] | undefined = undefined,
+  refs?: string[],
 ): Person => ({ login, type, owner, role, sources, refs });
 export const peopleGroups = groupPeople([
   member("ines", "User", undefined, "admin", [{ kind: "org", role: "admin" }]),
