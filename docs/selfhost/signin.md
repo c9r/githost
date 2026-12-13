@@ -122,6 +122,6 @@ Any provider that publishes `/.well-known/openid-configuration`, issues authoriz
 
 `tests/signin/run.ts` runs every flow on this page end to end against a local identity provider (`tests/signin/mock-idp.ts`). The mock speaks real OIDC (discovery, JWKS, RS256-signed ID tokens) and GitHub's OAuth endpoints, and enforces exact redirect URIs, PKCE and single-use codes. It covers the claim, joining under each policy, linking and unlinking, and refusing a bad or missing state, a replayed code, a wrong nonce, an expired or forged ID token, an unverified email, a disallowed domain, a cross-site start and someone else's identity.
 
-Only a real deploy can prove the round trips with the real providers: their consent screens, Google's and Entra's issuer quirks, and GitHub's PKCE support on github.com.
+The mock can't stand in for the real providers' consent screens, Google's and Entra's issuer quirks, or GitHub's PKCE support on github.com, so sign in once with each provider you configure.
 
 **Next:** [Upgrading](upgrading.md): moving the instance to a new release.
