@@ -40,7 +40,7 @@ export function headChecks(
     names = []; // no CI tables yet
   }
   const all = [...new Set([...required, ...names])];
-  if (!all.length) return null;
+  if (all.length === 0) return null;
   const s = requiredChecksState(sql, head, all, runnerContexts(rc));
   const req = new Set(required);
   const full = repoIdentity(sql)?.full_name ?? null;
@@ -50,9 +50,13 @@ export function headChecks(
       required: req.has(name),
       url: urlOf(sql, head, name, full),
     }))
-    .sort(
-      (a, b) =>
-        Number(b.required) - Number(a.required) || a.name.localeCompare(b.name),
+    // Required first, then by name.
+    .sort((a, b) =>
+      a.required === b.required
+        ? a.name.localeCompare(b.name)
+        : a.required
+          ? -1
+          : 1,
     );
   return {
     state:
@@ -67,7 +71,7 @@ export function headChecks(
 
 /** True when a check the base's rule requires is failing at the head. */
 export const requiredFailing = (c: HeadChecks): boolean =>
-  !!c?.failing.some((f) => f.required);
+  c !== null && c.failing.some((f) => f.required);
 
 function urlOf(
   sql: SqlStorage,
@@ -83,7 +87,7 @@ function urlOf(
       name,
     )
     .toArray()[0];
-  if (c && full)
+  if (c !== undefined && full !== null)
     return c.kind === "job"
       ? `/${full}/actions/runs/${c.run_id}/job/${c.id}`
       : `/${full}/runs/${c.id}`;

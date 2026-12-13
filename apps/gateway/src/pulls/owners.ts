@@ -36,13 +36,18 @@ export interface CodeOwnerReview {
   truncated: boolean;
 }
 
-type Checked = { head?: string; tip?: string; owners?: Owners | null };
+/** reviews.checked as JSON, the keys read here (pulls/routes.ts live() writes owners only when known). */
+type Checked = {
+  head?: string | undefined;
+  tip?: string | undefined;
+  owners?: Owners | undefined;
+};
 
-/** The owners stored for pull request `n`'s current head and its base's current tip, or null. */
+/** The owners stored for pull request `n`'s current head and its base's current tip, or undefined. */
 export function storedOwners(
   sql: SqlStorage,
   n: number,
-): { owners: Owners; author: string } | null {
+): { owners: Owners; author: string } | undefined {
   const r = sql
     .exec<{
       head: string;
@@ -51,14 +56,18 @@ export function storedOwners(
       checked: string | null;
     }>("SELECT head, target, author, checked FROM reviews WHERE id = ?", n)
     .toArray()[0];
-  if (!r?.checked) return null;
+  if (r === undefined || r.checked === null) return undefined;
   const tip =
     sql
       .exec<{ oid: string }>("SELECT oid FROM refs WHERE name = ?", r.target)
       .toArray()[0]?.oid ?? null;
   const c = JSON.parse(r.checked) as Checked;
-  if (!c.owners || c.head !== r.head || c.tip !== (tip ?? "0".repeat(40)))
-    return null;
+  if (
+    c.owners === undefined ||
+    c.head !== r.head ||
+    c.tip !== (tip ?? "0".repeat(40))
+  )
+    return undefined;
   return { owners: c.owners, author: r.author };
 }
 
@@ -74,12 +83,12 @@ export function codeOwnerReview(
   approvers: string[],
 ): CodeOwnerReview {
   const s = storedOwners(sql, n);
-  if (!s) return { needed: [], known: false, truncated: false };
+  if (s === undefined) return { needed: [], known: false, truncated: false };
   const author = s.author.toLowerCase();
   const who = approvers.map((a) => a.toLowerCase()).filter((a) => a !== author);
   const teams = new Set<string>();
   if (
-    who.length &&
+    who.length > 0 &&
     s.owners.sets.some((x) => x.owners.some((o) => o.includes("/")))
   ) {
     // Each approver's teams, as their latest approval recorded them.
@@ -129,5 +138,7 @@ export function teamsOf(
   const org = Object.entries(subject.orgs).find(
     ([o]) => o.toLowerCase() === owner.toLowerCase(),
   )?.[1];
-  return org ? (org.slugs ?? []).map((t) => `${owner}/${t}`.toLowerCase()) : [];
+  return org === undefined
+    ? []
+    : (org.slugs ?? []).map((t) => `${owner}/${t}`.toLowerCase());
 }
