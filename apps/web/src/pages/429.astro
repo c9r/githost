@@ -20,7 +20,7 @@ const at = until.toISOString().slice(11, 16);
 const soon = retryAfter < 120;
 ---
 <Layout title="Too many requests">
-  <ErrorState status={429} title="Too many pages in a short time" icon="clock">
+  <ErrorState status={429} title="Too many requests" icon="clock">
     <p>This account has opened a lot of pages in the last hour, so pages are paused for {wait}, until <time datetime={until.toISOString()}>{at} UTC</time>.</p>
     <p class="err-note">Agents and scripts should use the API, which has its own limits: <code>GET /api/v3/rate_limit</code> says where they stand.</p>
     {soon && <Fragment slot="actions"><Button href={back}>Try again</Button></Fragment>}

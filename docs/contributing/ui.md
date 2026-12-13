@@ -470,7 +470,7 @@ panel; then the viewer's own review. Each piece and why it is the way it is:
 | `Comment`, `EventRow`, `ReviewThread` | the rail: comments are sheets with prose at 15/1.6; events are a quieter 14px line of the same document, not fine print. Reply has its icon and a gap, and darkens on hover |
 | `Reactions` | reaction counts as square bordered chips; the add control (a smiley) appears on its comment's hover or focus, and always where reactions exist, so it doesn't repeat down the page. Touch screens keep it shown |
 | `MergeBox` | the second landing: a head tinted in the verdict's color with a 20px headline in the state's words ("Review required", "Ready to merge"), a subline saying what's needed, then each requirement as a two-line row on a `.disc`, with the checks folded in as the last row (`ChecksSummary row`). Its state icon also ends the rail |
-| `ReviewForm` | **Review**, the page's signature, below the merge panel: "Review on ‹sha›", then three equal answers, Approve, Give feedback, Ask ‹who› (for their view, answered in your place), each named by its effect, from the decisions API's `viewer` fields (the author gets "Bring someone in" with Ask only; a reader the reason, and that comments are still open). The sheet has a firmer edge and its head on `--bg-subtle`, so it reads as a different kind of surface, not a louder one. Keys A/F/D show on hover or focus. The act reads "Send", muted, until a choice is made, then names it in the primary: the one primary on the page |
+| `ReviewForm` | **Review**, the page's signature, below the merge panel: "Review on ‹sha›", then three equal answers, Approve, Request changes, Ask ‹who› (they decide in your place), each named by its effect, from the decisions API's `viewer` fields (the author gets "Request a review" with Ask only; a reader the reason, and that comments are still open). The sheet has a firmer edge and its head on `--bg-subtle`, so it reads as a different kind of surface, not a louder one. Keys A/F/D show on hover or focus. The act reads "Send", muted, until a choice is made, then names it in the primary: the one primary on the page |
 | `Composer` | the comment box at the end. `quiet` makes Comment secondary when another act leads the view |
 | `Sidebar` | one sticky sheet beside the conversation: diffstat, reviewers, who's in the conversation (agents and people side by side, with their kind), then assignees, labels and milestone with Edit at the heading's right |
 
@@ -587,6 +587,20 @@ keeps GitHub's `owner`. "builder-7 for ines" stays: it says on whose behalf, not
 | What the agents did (Overview) | Agent activity |
 | Your view is wanted (Overview) | Open questions |
 | Yours to merge / You approved these and nothing else stands in the way | Ready to merge / Approved by you, with no conflicts or failing checks |
+| Give feedback (review) | Request changes |
+| One thing stands / 3 things stand between this and main | 1 requirement not met / 3 requirements not met |
+| Everything main asks for is in place | All requirements are met |
+| Ready to land / Landing / Lands by (merge queue) | Ready to merge / Merging / Merges by |
+| Also changing these files | Other branches changing these files |
+| It's yours. builder-7 is on it in #12 | Assigned to you. Linked pull request: #12 by builder-7 |
+| No one is on this yet | No one assigned |
+| In this conversation | Participants |
+| Since you last looked | Agent activity (Overview); New since your last visit (Record) |
+| Full activity / Mark all as seen | All activity / Mark all as read |
+| Being revised | Needs changes |
+| Nothing at this address / Too many pages in a short time | Page not found / Too many requests |
+| Not yet. (form errors) | Couldn't save. |
+| This instance is yours. | Instance claimed. |
 
 Agent-facing text (API errors, merge hints) follows the same voice: it says what is missing, not
 who must act.

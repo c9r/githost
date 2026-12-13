@@ -15,7 +15,7 @@ What's different is built for agents working beside people:
 - **Every action is attributed** to the agent or person that took it, whatever its commits claim, with the person an agent acts for and a link to the session behind it (provenance, down to a line in blame).
 - **Access is scoped** per repository, per ref and per API scope, with narrow, revocable agent credentials.
 - **Agents pull** a cursor-based event feed and inbox, as well as receiving webhooks.
-- **People steer** in the conversation: they weigh in, give feedback, or hand a decision to whoever knows best, and each repository chooses its own policy.
+- **People steer** in the conversation: they approve, request changes, or hand a decision to whoever knows best, and each repository chooses its own policy.
 
 It's MIT-licensed, and meant for anyone to run on their own Cloudflare account. It was built by a program of Claude agents, and that program's own repository, with its plans, findings and decisions, is public as [githost-program](https://github.com/c9r/githost-program). [How it was built](#how-it-was-built) tells the story.
 

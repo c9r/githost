@@ -26,18 +26,18 @@ const method = { MERGE: "merge commit", SQUASH: "squash", REBASE: "rebase" }[q.c
 const checks = q.configuration.required_checks;
 /** Where an entry stands, in words, with its group's checks folded in. */
 const why = (e: QueueEntry): { text: string; tone: "ok" | "bad" | "author" | null; icon: IconName } => {
-  if (e.state === "LOCKED") return { text: `Landing on ${q.branch}`, tone: "ok", icon: "git-merge" };
-  if (e.state === "MERGEABLE") return { text: "Ready to land", tone: "ok", icon: "check" };
+  if (e.state === "LOCKED") return { text: `Merging into ${q.branch}`, tone: "ok", icon: "git-merge" };
+  if (e.state === "MERGEABLE") return { text: "Ready to merge", tone: "ok", icon: "check" };
   if (e.state === "AWAITING_CHECKS")
     return e.checks?.state === "failure"
       ? { text: `Failing on its merge group: ${e.checks.contexts.filter((c) => c.state === "failure").map((c) => c.name).join(", ")}`, tone: "bad", icon: "x" }
       : { text: "Checks running on its merge group", tone: "author", icon: "clock" };
-  return { text: "Waiting for its turn to be built", tone: null, icon: "clock" };
+  return { text: "Queued", tone: null, icon: "clock" };
 };
 ---
 <Layout title={`Merge queue · ${q.branch} · ${name}`} repo={{ name, tab: "pulls", detail: repo }}>
   <div class="stack-lg">
-    <PageHeader title={`Merge queue for ${q.branch}`} description={`Lands by ${method}${checks.length ? `, once ${checks.length === 1 ? "the required check passes" : "the required checks pass"} on each merge group: ${checks.join(", ")}` : ""}.`} />
+    <PageHeader title={`Merge queue for ${q.branch}`} description={`Merges by ${method}${checks.length ? `, once ${checks.length === 1 ? "the required check passes" : "the required checks pass"} on each merge group: ${checks.join(", ")}` : ""}.`} />
     <ListSheet caption={`Pull requests in the ${q.branch} merge queue, in order`} empty={q.entries.length === 0}>
       <p slot="tabs" class="mq-count">{q.entries.length === 0 ? "Empty" : `${q.entries.length} in line`}</p>
       <Blankslate slot="empty" level={2} icon="git-merge" title={`Nothing is queued for ${q.branch}`}>

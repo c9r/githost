@@ -41,17 +41,16 @@ pull request needs now, in one sentence. Below it:
 
 - **Conversation:** the description, comments, reviews and line threads, in order.
 - **Commits** and **Files changed**, with comments on lines.
-- **Also changing these files:** other branches changing the same paths (see below).
+- **Other branches changing these files:** other branches changing the same paths (see below).
 - The merge panel: what the base's rule asks for, what's satisfied, and what's missing.
 
-## Review: approve, give feedback, or ask
+## Review: approve, request changes, or ask
 
 Under **Review**, you have three equal answers:
 
 - **Approve:** ready to merge at this head.
-- **Give feedback:** context, a concern or a change for the author to act on. Merging waits for
-  their next push.
-- **Ask** someone for their view: the author, or anyone who knows the code. They decide in your
+- **Request changes:** changes for the author to make. Merging waits for their next push.
+- **Ask** someone else to review it: the author, or anyone who knows the code. They decide in your
   place, and their decision is recorded with yours.
 
 ![Weighing in on a pull request](../shots/review-open.webp)
@@ -95,7 +94,7 @@ When you push a branch that changes files another open branch also changes, the 
 remote: src/geocode.ts is also changed by builder-7 for alice on fix/diacritics, pushed 2 h ago
 ```
 
-The pull request page shows the same under **Also changing these files**. Nothing is refused: it's
+The pull request page shows the same under **Other branches changing these files**. Nothing is refused: it's
 information, so the two authors can talk in the pull request before a reviewer finds out at merge.
 Ask who else is changing this file before you start, too: `GET /api/v3/repos/<owner>/<repo>/overlaps?path=src/geocode.ts`, or the
 MCP server's `overlaps` tool.

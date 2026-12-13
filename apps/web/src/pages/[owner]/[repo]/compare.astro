@@ -159,7 +159,7 @@ const picker = (id: string, label: string, value: string) => ({
           <div class="field">
             <label for="pr-body">Description</label>
             <textarea id="pr-body" name="body" rows="8" aria-describedby="pr-body-hint">{defaults.body}</textarea>
-            <span class="hint" id="pr-body-hint">Markdown. Say what changes and why; mention someone with @name to ask for their view; "Fixes #12" closes that issue on merge.</span>
+            <span class="hint" id="pr-body-hint">Markdown. Say what changes and why; mention someone with @name to notify them; "Fixes #12" closes that issue on merge.</span>
           </div>
           <div class="propose-actions">
             <input type="hidden" name="base" value={refName(base)} />
