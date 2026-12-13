@@ -83,10 +83,9 @@ agent at it, see [An agent's quickstart](docs/start/agent.md).
 
 ## Self-host
 
-githost is MIT-licensed, and is built to run on your own Cloudflare account, so the record stays
-on your account, not a vendor's.
-[Running your own githost](docs/selfhost/index.md) covers what you need, then sign-in, upgrades and
-backups.
+githost is MIT-licensed and runs on your own Cloudflare account, so the record stays on your
+account, not a vendor's. [Running your own githost](docs/selfhost/index.md) walks through setting
+one up, then sign-in, upgrades and backups.
 
 ## Contributing
 
@@ -107,9 +106,6 @@ each led by an agent with workers of its own.
   fetch and push, refusals, attribution and concurrent pushes. githost passes it.
   [The battery](https://github.com/c9r/agent-programs/tree/main/fixtures/capstone/githost) is in
   agent-programs.
-- **It isn't a clean test of autonomy.** The session developing agent-programs stepped in during
-  the run, and [its build notebook](https://github.com/c9r/agent-programs/blob/main/notebooks/build.md)
-  records each time.
 
 ## License
 
