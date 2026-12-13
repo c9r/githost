@@ -15,21 +15,26 @@ export interface PublicPlan {
 
 export function publicPlans(env: object): PublicPlan[] | null {
   const p = plansOf(env);
-  if (!p) return null;
+  if (p === undefined) return null;
   return Object.entries(p.plans).map(([id, v]) => {
     const limits: Partial<Record<(typeof LIMIT_KEYS)[number], number>> = {};
     for (const k of LIMIT_KEYS)
       if (typeof v.limits[k] === "number") limits[k] = v.limits[k];
-    const price = v.price?.trim()
-      ? v.price.trim()
-      : v.stripePrice
-        ? null
-        : "Free";
+    const written = v.price?.trim();
+    const price =
+      written !== undefined && written !== ""
+        ? written
+        : v.stripePrice !== undefined && v.stripePrice !== ""
+          ? null
+          : "Free";
     return {
       id,
       label: v.label,
       price,
-      description: v.description || null,
+      description:
+        v.description !== undefined && v.description !== ""
+          ? v.description
+          : null,
       limits,
     };
   });

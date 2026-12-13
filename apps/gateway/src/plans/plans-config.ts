@@ -19,23 +19,30 @@
 
 export interface Limits {
   /** CI minutes a month: the sum of each job's run time, rounded up to a minute per job. */
-  ciMinutes?: number;
+  ciMinutes?: number | undefined;
   /** Bytes of live packs across the account's repositories. */
-  storage?: number;
+  storage?: number | undefined;
   /** Repositories the account owns. */
-  repositories?: number;
+  repositories?: number | undefined;
   /** Agents the account owns. */
-  agents?: number;
+  agents?: number | undefined;
 }
 
 export interface Plan {
   label: string;
-  description?: string;
+  description?: string | undefined;
   /** What it costs, for people (free text, e.g. "$10 a month"); absent: no price is shown. */
-  price?: string;
+  price?: string | undefined;
   /** The Stripe price that buys this plan (billing's Checkout). */
-  stripePrice?: string;
+  stripePrice?: string | undefined;
   limits: Limits;
+}
+
+/** PLANS as written: a plan may leave out its limits, and the whole may leave out `grace`. */
+interface RawPlans {
+  default: string;
+  grace?: number | undefined;
+  plans: Record<string, Omit<Plan, "limits"> & { limits?: Limits | undefined }>;
 }
 
 export interface Plans {
@@ -53,21 +60,23 @@ export const LIMIT_KEYS = [
   "agents",
 ] as const;
 
-/** Why a PLANS value is unusable, or null when it is fine. Pure; for setup and tests. */
-export function plansError(raw: string): string | null {
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** Why a PLANS value is unusable, or undefined when it is fine. Pure; for setup and tests. */
+export function plansError(raw: string): string | undefined {
   let v: unknown;
   try {
-    v = JSON.parse(raw);
+    v = JSON.parse(raw) as unknown;
   } catch {
     return "PLANS is not JSON";
   }
-  if (!v || typeof v !== "object" || Array.isArray(v))
-    return "PLANS must be an object";
-  const p = v as Record<string, unknown>;
-  if (!p.plans || typeof p.plans !== "object" || Array.isArray(p.plans))
+  if (!isRecord(v)) return "PLANS must be an object";
+  const p = v;
+  if (!isRecord(p.plans))
     return "PLANS.plans must be an object of plans by name";
   const names = Object.keys(p.plans);
-  if (!names.length) return "PLANS.plans names no plan";
+  if (names.length === 0) return "PLANS.plans names no plan";
   if (typeof p.default !== "string" || !names.includes(p.default))
     return `PLANS.default must name one of the plans (${names.join(", ")})`;
   if (
@@ -75,15 +84,12 @@ export function plansError(raw: string): string | null {
     (typeof p.grace !== "number" || !(p.grace >= 1 && p.grace <= 10))
   )
     return "PLANS.grace must be a number from 1 (no grace) to 10";
-  for (const [name, plan] of Object.entries(
-    p.plans as Record<string, unknown>,
-  )) {
+  for (const [name, plan] of Object.entries(p.plans)) {
     if (!/^[a-z0-9][a-z0-9_-]{0,39}$/.test(name))
       return `plan name ${JSON.stringify(name)}: lowercase letters, digits, - and _`;
-    if (!plan || typeof plan !== "object")
-      return `plan ${name} must be an object`;
-    const q = plan as Record<string, unknown>;
-    if (typeof q.label !== "string" || !q.label)
+    if (!isRecord(plan)) return `plan ${name} must be an object`;
+    const q = plan;
+    if (typeof q.label !== "string" || q.label === "")
       return `plan ${name}: label is required`;
     if (q.description !== undefined && typeof q.description !== "string")
       return `plan ${name}: description must be a string`;
@@ -92,16 +98,15 @@ export function plansError(raw: string): string | null {
     if (q.stripePrice !== undefined && typeof q.stripePrice !== "string")
       return `plan ${name}: stripePrice must be a string`;
     const l = q.limits ?? {};
-    if (typeof l !== "object" || Array.isArray(l))
-      return `plan ${name}: limits must be an object`;
-    for (const [k, n] of Object.entries(l as Record<string, unknown>)) {
+    if (!isRecord(l)) return `plan ${name}: limits must be an object`;
+    for (const [k, n] of Object.entries(l)) {
       if (!(LIMIT_KEYS as readonly string[]).includes(k))
         return `plan ${name}: unknown limit ${k} (limits: ${LIMIT_KEYS.join(", ")})`;
       if (typeof n !== "number" || !Number.isSafeInteger(n) || n < 0)
         return `plan ${name}: limit ${k} must be a whole number ≥ 0`;
     }
   }
-  return null;
+  return undefined;
 }
 
 export const DEFAULT_GRACE = 1.1;
@@ -110,19 +115,20 @@ export const DEFAULT_GRACE = 1.1;
 export const refusedAt = (limit: number, grace: number): number =>
   Math.floor(limit * grace);
 
-let cached: { raw: string; plans: Plans | null } | null = null;
+let cached: { raw: string; plans: Plans | undefined } | undefined;
 
 /**
- * The configured plans, or null when plans are off (PLANS unset or empty). A malformed
+ * The configured plans, or undefined when plans are off (PLANS unset or empty). A malformed
  * PLANS throws on every request: an operator who meant to set limits must not get none silently.
  */
-export function plansOf(env: object): Plans | null {
+export function plansOf(env: object): Plans | undefined {
   const raw = (env as { PLANS?: string }).PLANS?.trim() ?? "";
-  if (!raw) return null;
+  if (raw === "") return undefined;
   if (cached?.raw === raw) return cached.plans;
   const e = plansError(raw);
-  if (e) throw new Error(`PLANS: ${e}`);
-  const p = JSON.parse(raw) as Plans;
+  if (e !== undefined) throw new Error(`PLANS: ${e}`);
+  // plansError checked the shape; what it allows to be missing is RawPlans'.
+  const p = JSON.parse(raw) as RawPlans;
   const plans: Plans = {
     default: p.default,
     grace: p.grace ?? DEFAULT_GRACE,
@@ -138,27 +144,29 @@ export function plansOf(env: object): Plans | null {
 }
 
 /** Are plans on? */
-export const plansOn = (env: object): boolean => plansOf(env) !== null;
+export const plansOn = (env: object): boolean => plansOf(env) !== undefined;
 
-/** The plan accounts have until they choose another; null when plans are off. */
-export function defaultPlan(env: object): string | null {
-  return plansOf(env)?.default ?? null;
+/** The plan accounts have until they choose another; undefined when plans are off. */
+export function defaultPlan(env: object): string | undefined {
+  return plansOf(env)?.default;
 }
 
-/** The plan a Stripe price buys, or null. */
-export function planByPrice(env: object, priceId: string): string | null {
+/** The plan a Stripe price buys, or undefined. */
+export function planByPrice(env: object, priceId: string): string | undefined {
   const p = plansOf(env);
-  if (!p) return null;
-  return (
-    Object.entries(p.plans).find(([, v]) => v.stripePrice === priceId)?.[0] ??
-    null
-  );
+  if (p === undefined) return undefined;
+  return Object.entries(p.plans).find(
+    ([, v]) => v.stripePrice === priceId,
+  )?.[0];
 }
 
 /** Does any configured plan limit `k`? (When none does, nothing checks it: no call is made.) */
 export function anyLimits(env: object, k: keyof Limits): boolean {
   const p = plansOf(env);
-  return !!p && Object.values(p.plans).some((v) => v.limits[k] !== undefined);
+  return (
+    p !== undefined &&
+    Object.values(p.plans).some((v) => v.limits[k] !== undefined)
+  );
 }
 
 /** The git engine's idle time in ms before its container sleeps (ENGINE_IDLE_MS; default 30 minutes, which prewarming relies on). */

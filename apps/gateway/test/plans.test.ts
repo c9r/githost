@@ -22,8 +22,8 @@ const MIN = 60_000;
 
 describe("plans config", () => {
   it("is off without PLANS, refuses a malformed one loudly, and defaults the grace to 1.1", () => {
-    expect(plansOf({})).toBeNull();
-    expect(plansOf({ PLANS: "  " })).toBeNull();
+    expect(plansOf({})).toBeUndefined();
+    expect(plansOf({ PLANS: "  " })).toBeUndefined();
     expect(plansOf(E)).toMatchObject({ default: "free", grace: 1.1 });
     expect(plansError("{")).toBe("PLANS is not JSON");
     expect(
