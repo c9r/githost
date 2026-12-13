@@ -752,7 +752,11 @@ and the files with highlighting); the rest is the shell's and the page's fixed c
 ## Checking your page
 
 `node scripts/ui-shots.ts --shoot --only <ids>` shoots light and dark at 1440 and 390 through
-the platform browser; add your page to its list. `--shoot --rows` crops dense text rows (Lately, a
+the platform browser, each full page in one frame with a caption band saying what it is (page,
+commit, day or night, width); add your page to its list. Once the host is served and seeded, a page
+takes a second or two. `--readme` retakes just the README's seven images, with no band (they are the product
+shown to the world), and the commit the README names; run it when a landing changes how those
+pages look. `--states` crops each interaction state at 2x. `--rows` crops dense text rows (Lately, a
 review timeline, a table) at 2x (`--scales 1,2` adds 1x), to check names, refs and labels sitting on
 the text's baseline up close.
 
@@ -839,12 +843,13 @@ when the change touches `apps/web`, `tests/web` or `tests/ui`; otherwise no Chro
 (`UI_TEST_BROWSER=0`). Run unit's yourself with `UI_TEST_BROWSER=1 pnpm --filter web test`
 (opt-in, so a bare test run starts no Chrome; the platform browser when `$PROGRAM_BROWSER` is set).
 
-`scripts/ui-shots.ts` takes its images the same way, and so should any batch of your own:
-`import { capture, fullShot, captures } from "<githost>/tests/ui/shoot.ts"`. `capture(page)` is the
-viewport, and `capture(page, { clip })` a crop (CSS px relative to the viewport, as `boundingBox()`
-gives), both at the page's devicePixelRatio. `fullShot(page)` is the whole page, in strips. Each returns
-a PNG Buffer, or throws when no usable frame comes (never a screenshot); `captures.n` counts them. Close the browser on every exit
-path. No `screenshot()` anywhere in tests/web, apps/web/test or scripts:
+`scripts/ui-shots.ts` takes its images from screencast frames too, one per view, and so should any
+batch of your own: `import { capture, captures } from "<githost>/tests/ui/capture.ts"`.
+`capture(page)` is the viewport, `capture(page, { full: true })` the whole page (the window made as
+tall as the page, one frame), and `capture(page, { clip })` a crop (CSS px relative to the viewport,
+as `boundingBox()` gives), all at the page's devicePixelRatio. Each returns a PNG Buffer, or throws
+when no usable frame comes (never a screenshot); `captures.n` counts them. Close the browser on every
+exit path. No `screenshot()` anywhere in tests/web, apps/web/test or scripts:
 `apps/web/test/no-capture.test.ts`.
 
 **When your change should move no pixels** (a component factored out of page styles, a
