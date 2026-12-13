@@ -14,12 +14,12 @@ export type Provenance = {
   /** V2: the pushing agent's creators, nearest first, ending at a person; [] for a person or a root agent. */
   chain: { login: string; id: number; type: string }[];
   sessions: { url: string; via: Via }[];
-  origin?: string;
+  origin?: string | undefined;
 };
 
-/** `row`: the stored record (or null: not pushed through githost's records); `trailers`: the engine's `sessions`. */
+/** `row`: the stored record (or undefined: not pushed through githost's records); `trailers`: the engine's `sessions`. */
 export function provenanceJson(
-  row: ProvRow | null | undefined,
+  row: ProvRow | undefined,
   trailers: string[] | undefined,
 ): Provenance {
   // A squash commit's trailers are the sessions githost carried into it (merge.rs).
@@ -28,20 +28,29 @@ export function provenanceJson(
     url,
     via: tv,
   }));
-  if (row?.session && !sessions.some((s) => s.url === row.session))
+  if (
+    row?.session !== undefined &&
+    row.session !== null &&
+    !sessions.some((s) => s.url === row.session)
+  )
     sessions.push({ url: row.session, via: row.session_via ?? "push" });
+  const origin = row?.origin ?? undefined;
   return {
-    pushed_by: row
-      ? {
-          login: row.agent,
-          id: row.agent_id,
-          type: row.kind === "agent" ? "Bot" : "User",
-          kind: row.kind,
-        }
-      : null,
-    on_behalf_of: row?.owner ? { login: row.owner, id: row.owner_id } : null,
-    chain: chainJson(parseChain(row?.chain)),
+    pushed_by:
+      row !== undefined
+        ? {
+            login: row.agent,
+            id: row.agent_id,
+            type: row.kind === "agent" ? "Bot" : "User",
+            kind: row.kind,
+          }
+        : null,
+    on_behalf_of:
+      row !== undefined && row.owner !== null
+        ? { login: row.owner, id: row.owner_id }
+        : null,
+    chain: chainJson(parseChain(row?.chain ?? null)),
     sessions,
-    ...(row?.origin ? { origin: row.origin } : {}),
+    ...(origin !== undefined ? { origin } : {}),
   };
 }

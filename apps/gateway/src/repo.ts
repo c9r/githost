@@ -3322,9 +3322,7 @@ export class Repo extends DurableObject<Env> {
       state,
       resolved: r,
       row:
-        r === null
-          ? null
-          : (prov.provenanceRows(this.sql, [r.oid])[r.oid] ?? null),
+        r === null ? undefined : prov.provenanceRows(this.sql, [r.oid])[r.oid],
     };
   }
 
