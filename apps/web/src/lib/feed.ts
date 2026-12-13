@@ -46,7 +46,9 @@ export function said(e: Conversation): Said | null {
         return {
           verb: "merged",
           ...pr,
-          into: e.pull_request?.base?.ref,
+          ...(e.pull_request?.base?.ref !== undefined
+            ? { into: e.pull_request.base.ref }
+            : {}),
           ...(e.merge_commit_sha
             ? {
                 detail: {

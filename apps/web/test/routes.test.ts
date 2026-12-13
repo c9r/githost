@@ -14,20 +14,27 @@ const names = readFileSync(
 );
 const nav = readFileSync(join(web, "src/lib/nav.ts"), "utf8");
 
+/** The text of `s` between `start` and the next `end` (the test fails if either is missing). */
+function between(s: string, start: string, end: string): string {
+  const i = s.indexOf(start);
+  assert.ok(i >= 0, `no "${start}"`);
+  const rest = s.slice(i + start.length);
+  const j = rest.indexOf(end);
+  assert.ok(j >= 0, `no "${end}" after "${start}"`);
+  return rest.slice(0, j);
+}
 const reserved = new Set(
-  names
-    .split("export const RESERVED")[1]
-    .split(");")[0]
+  between(names, "export const RESERVED", ");")
     .match(/"[^"]*"/g)!
     .flatMap((q) => q.slice(1, -1).split(" "))
     .filter(Boolean),
 );
 // The array literal as JSON: a formatter may leave a trailing comma, which JSON refuses.
 const topLevel = JSON.parse(
-  nav
-    .split("export const TOP_LEVEL = ")[1]
-    .split(" as const")[0]
-    .replace(/,\s*\]$/, "]"),
+  between(nav, "export const TOP_LEVEL = ", " as const").replace(
+    /,\s*\]$/,
+    "]",
+  ),
 );
 /** pages/<x>: directories and files, minus dynamic routes; `foo.astro` and `foo.ts` are `foo`. */
 const segments = readdirSync(pages)

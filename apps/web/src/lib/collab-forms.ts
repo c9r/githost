@@ -76,7 +76,7 @@ export async function issueAction(
       const anchor = String(form.get("anchor") ?? "");
       return {
         done: "Reaction added.",
-        anchor: /^[\w-]+$/.test(anchor) ? anchor : undefined,
+        ...(/^[\w-]+$/.test(anchor) ? { anchor } : {}),
       };
     }
     case "labels": {

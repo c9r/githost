@@ -74,7 +74,10 @@ export function feedRows(events: GitEvent[]): FeedRow[] {
     ) {
       if ("run" in last!) last.run.push(e);
       else out[out.length - 1] = { run: [head, e] };
-    } else out.push({ one: e, at: headOf.get(e) });
+    } else {
+      const at = headOf.get(e);
+      out.push(at === undefined ? { one: e } : { one: e, at });
+    }
   }
   return out;
 }
