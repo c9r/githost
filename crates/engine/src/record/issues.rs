@@ -31,7 +31,7 @@
 //!
 //! Every tree read counts against the record's budgets (`Rec::entries`).
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use gix::ObjectId;
 use gix::bstr::ByteSlice;
@@ -55,6 +55,10 @@ const SETTER_RANGE: usize = 500;
 const SETTER_HISTORY: usize = 2000;
 const SETTER_TREES: usize = 20_000;
 const SETTER_ENTRIES: usize = 400_000;
+/// A subject's history: the front-matter keys whose changes it records, and the entries one pass
+/// reports for one subject at most (the gateway keeps the last 50 across passes).
+const HISTORY_KEYS: [&str; 4] = ["state", "assignees", "labels", "rank"];
+const HISTORY_PER_SUBJECT: usize = 50;
 
 /// What an index folder holds.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -224,7 +228,8 @@ impl Rec<'_> {
                 }
             }
             self.setters(head, Some(old), &mut out, &Seek { added, grew, changed })?;
-            return Ok(json!({"mode": "diff", "sig": now_sig, "built_from": head.to_string(), "sources": read, "at": at, "files": out}));
+            let history = self.history(head, old, sources, prev_sources, &out)?;
+            return Ok(json!({"mode": "diff", "sig": now_sig, "built_from": head.to_string(), "sources": read, "at": at, "files": out, "history": history}));
         }
         // A page of a rebuild: every issue file at its source's tip (the default branch, or its
         // project's branch), in path order.
@@ -577,6 +582,141 @@ impl Rec<'_> {
         Ok(())
     }
 
+    /// Each changed issue's history in this push: the commits in the push's range that changed its
+    /// file or its comments, newest first, each `{subject, sha, author, at, changed, body,
+    /// comments}`. `changed` holds HISTORY_KEYS whose values differ from the first parent's, as
+    /// `{key: {old, new}}` (null where absent); `body` is true when the text after the front matter
+    /// changed; `comments`, the comment files the commit added or changed. A commit is listed for
+    /// a file it changed against every parent (a merge that took one side's file unchanged is
+    /// not). `created`: the commit added the issue file. Each source's range is walked: the
+    /// default branch's, and a project branch's for the issues read there. Within SETTER_RANGE
+    /// commits and the setters' budgets, and HISTORY_PER_SUBJECT entries a subject: `cut` lists
+    /// the subjects whose oldest entries in this push may be missing, so the record can say so.
+    fn history(&mut self, head: ObjectId, old: ObjectId, sources: &Sources, prev_sources: &HashMap<String, ObjectId>, out: &[Value]) -> Res<Value> {
+        // Per range (the branch's new tip, its old one): path -> (subject, is a comment).
+        let mut ranges: BTreeMap<(String, String), HashMap<String, (String, bool)>> = BTreeMap::new();
+        for f in out {
+            if f.get("deleted").is_some() {
+                continue;
+            }
+            let (Some(path), kind) = (f["path"].as_str(), f["kind"].as_str()) else { continue };
+            let (subject, comment) = match kind {
+                Some("issue") => (path.to_string(), false),
+                Some("comment") => match f["issue"].as_str() {
+                    Some(i) => (i.to_string(), true),
+                    None => continue,
+                },
+                _ => continue,
+            };
+            let range = match f["branch"].as_str() {
+                Some(b) => {
+                    let new = sources.values().find(|(sb, _)| sb == b).map(|(_, t)| *t);
+                    match (new, prev_sources.get(b)) {
+                        (Some(n), Some(o)) => (n.to_string(), o.to_string()),
+                        _ => continue,
+                    }
+                }
+                None => (head.to_string(), old.to_string()),
+            };
+            ranges.entry(range).or_default().insert(path.to_string(), (subject, comment));
+        }
+        let mut entries: Vec<Value> = Vec::new();
+        let mut per_subject: HashMap<String, usize> = HashMap::new();
+        let mut cut: BTreeSet<String> = BTreeSet::new();
+        for ((new, old), want) in ranges {
+            let (new, old) = (ObjectId::from_hex(new.as_bytes())?, ObjectId::from_hex(old.as_bytes())?);
+            self.limits(SETTER_TREES, SETTER_ENTRIES);
+            let dirs: HashSet<String> = want.keys().map(|p| p.rsplit_once('/').map_or(String::new(), |(d, _)| d.to_string())).collect();
+            let mut walk = self.g.rev_walk([new]).with_hidden([old]).all()?;
+            let mut walked = 0;
+            let complete = loop {
+                let Some(info) = walk.next() else { break true };
+                if walked == SETTER_RANGE || self.budget == 0 || self.entry_budget == 0 {
+                    break false;
+                }
+                walked += 1;
+                let info = info?;
+                let tree = Some(self.tree_of(info.id)?);
+                let parents: Vec<Option<ObjectId>> = info.parent_ids.iter().map(|p| self.tree_of(*p).map(Some)).collect::<Res<_>>()?;
+                // This commit's entry for each subject, in the order first seen.
+                let mut here: Vec<Step> = Vec::new();
+                for dir in &dirs {
+                    let at = self.id_at(tree, dir)?;
+                    let mut same = false;
+                    for pt in &parents {
+                        if self.id_at(*pt, dir)? == at {
+                            same = true;
+                        }
+                    }
+                    if at.is_none() || same {
+                        continue;
+                    }
+                    let mut paths: Vec<&String> = want.keys().filter(|p| p.rsplit_once('/').map_or("", |(d, _)| d) == dir.as_str()).collect();
+                    paths.sort();
+                    for path in paths {
+                        let Some(id) = self.id_at(tree, path)? else { continue };
+                        let mut before: Vec<ObjectId> = Vec::new();
+                        for pt in &parents {
+                            if let Some(pid) = self.id_at(*pt, path)? {
+                                before.push(pid);
+                            }
+                        }
+                        if before.contains(&id) {
+                            continue;
+                        }
+                        let Some((subject, comment)) = want.get(path) else { continue };
+                        if per_subject.get(subject).copied().unwrap_or(0) >= HISTORY_PER_SUBJECT {
+                            cut.insert(subject.clone());
+                            continue;
+                        }
+                        let i = match here.iter().position(|e| &e.subject == subject) {
+                            Some(i) => i,
+                            None => {
+                                here.push(Step { subject: subject.clone(), ..Step::default() });
+                                here.len() - 1
+                            }
+                        };
+                        let Some(e) = here.get_mut(i) else { continue };
+                        if *comment {
+                            e.comments.push(path.clone());
+                            continue;
+                        }
+                        // Against the first parent's file: what this commit changed on its line.
+                        let was = before.first().copied();
+                        let (_, now) = self.front(id)?;
+                        let then = match was {
+                            Some(w) => self.front(w)?.1,
+                            None => Map::new(),
+                        };
+                        for k in HISTORY_KEYS {
+                            let (n, o) = (now.get(k).cloned().unwrap_or(Value::Null), then.get(k).cloned().unwrap_or(Value::Null));
+                            if n != o {
+                                e.changed.insert(k.to_string(), json!({"old": o, "new": n}));
+                            }
+                        }
+                        e.body = match was {
+                            Some(w) => self.body_differs(id, w)?,
+                            None => true,
+                        };
+                        e.created = was.is_none();
+                    }
+                }
+                if here.is_empty() {
+                    continue;
+                }
+                let c = self.commit(info.id)?;
+                for Step { subject, changed, body, comments, created } in here {
+                    *per_subject.entry(subject.clone()).or_default() += 1;
+                    entries.push(json!({"subject": subject, "sha": c["sha"], "author": c["author"], "at": c["at"], "changed": changed, "body": body, "comments": comments, "created": created}));
+                }
+            };
+            if !complete {
+                cut.extend(want.values().map(|(s, _)| s.clone()));
+            }
+        }
+        Ok(json!({"entries": entries, "cut": cut}))
+    }
+
     /// The length of a decision blob's "## Feedback" text (0 without one, or unreadable).
     fn feedback_len(&self, id: ObjectId) -> Res<usize> {
         Ok(self.blob(id)?.map(|b| feedback(front_matter(&String::from_utf8_lossy(&b)).1).len()).unwrap_or(0))
@@ -615,6 +755,16 @@ impl Rec<'_> {
 /// Whether an index file is its folder's README (`README.md`, any case).
 fn is_readme(path: &str) -> bool {
     path.rsplit('/').next().is_some_and(|n| n.eq_ignore_ascii_case("readme.md"))
+}
+
+/// One commit's entry in an issue's history, as `history` builds it.
+#[derive(Default)]
+struct Step {
+    subject: String,
+    changed: Map<String, Value>,
+    body: bool,
+    comments: Vec<String>,
+    created: bool,
 }
 
 /// The paths whose commits `setters` looks for, besides who decided.
