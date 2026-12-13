@@ -165,6 +165,10 @@ export async function searchHome(
   return tenantStub(env, t).searchRepos(reader, s);
 }
 
+/** Named repositories and their tenants, by the lowercased-handle index (test/d1-plans.test.ts): (json list of handles). */
+export const NAMED_REPOS =
+  "SELECT r.handle, t.tenant FROM repos r JOIN repo_tenants t ON t.id = r.id WHERE lower(r.handle) IN (SELECT lower(value) FROM json_each(?))";
+
 /** The named repositories (≤ 5 handles), each searched in its own tenant, as a site administrator reads them. */
 async function searchNamed(
   env: Env,
@@ -173,9 +177,7 @@ async function searchNamed(
   named: string[],
 ): Promise<{ total: number; rows: (MetaRepoRow & { score: number })[] }> {
   const names = named.slice(0, 5);
-  const { results } = await env.DB_ACCOUNTS.prepare(
-    "SELECT r.handle, t.tenant FROM repos r JOIN repo_tenants t ON t.id = r.id WHERE lower(r.handle) IN (SELECT lower(value) FROM json_each(?))",
-  )
+  const { results } = await env.DB_ACCOUNTS.prepare(NAMED_REPOS)
     .bind(JSON.stringify(names))
     .all<{ handle: string; tenant: number }>();
   const by = new Map<number, string[]>();

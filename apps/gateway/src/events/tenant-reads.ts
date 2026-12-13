@@ -135,6 +135,20 @@ type PrincipalRow = {
   revoked: number;
 };
 const PRINCIPAL_COLS = "a.name, a.kind, a.created_at, a.admin, a.revoked";
+
+// Principals by index: name_lc is accounts.login_lc, unique; site administrators have their own
+// index (migrations/d1-accounts/0009-lookups.sql). test/d1-plans.test.ts holds each to its plan.
+/** A site administrator's page of every principal: (cursor, limit). */
+export const PRINCIPALS_ALL = `SELECT ${PRINCIPAL_COLS} FROM agents a WHERE a.name_lc > ? ORDER BY a.name_lc LIMIT ?`;
+/** One principal, with its tenant: (login lowercased). */
+export const PRINCIPAL_ONE = `SELECT ${PRINCIPAL_COLS}, t.tenant FROM agents a JOIN accounts ac ON ac.login_lc = a.name_lc LEFT JOIN account_tenants t ON t.id = ac.id WHERE a.name_lc = ?`;
+/**
+ * A tenant's page of principals: those named (json list), and the site administrators past the
+ * cursor, through `only` or the page's last name (`bound`) or to the end.
+ */
+export const principalsShown = (bound: "only" | "through" | "open") =>
+  `SELECT ${PRINCIPAL_COLS} FROM agents a WHERE a.name_lc IN (SELECT value FROM json_each(?))
+   UNION SELECT ${PRINCIPAL_COLS} FROM agents a WHERE a.admin = 1 AND a.name_lc > ?${bound === "only" ? " AND a.name_lc = ?" : bound === "through" ? " AND a.name_lc <= ?" : ""}`;
 const principalItem = (
   a: PrincipalRow,
   repos?: { name: string; role: string }[],
@@ -172,7 +186,7 @@ export async function principalsPage(
   if (p.admin && org === null && only === null) {
     const lim = Math.max(1, Math.min(limit, 500));
     const rows = await query<PrincipalRow>(env, "accounts", {
-      sql: `SELECT ${PRINCIPAL_COLS} FROM agents a WHERE lower(a.name) > ? ORDER BY lower(a.name) LIMIT ?`,
+      sql: PRINCIPALS_ALL,
       params: [cursor, lim],
     });
     // How many repositories each reaches, as its home last counted (a second query, so a D1
@@ -204,7 +218,7 @@ export async function principalsPage(
       env,
       "accounts",
       {
-        sql: `SELECT ${PRINCIPAL_COLS}, t.tenant FROM agents a JOIN accounts ac ON ac.login = a.name LEFT JOIN account_tenants t ON t.id = ac.id WHERE lower(a.name) = ?`,
+        sql: PRINCIPAL_ONE,
         params: [only.toLowerCase()],
       },
     );
@@ -241,8 +255,9 @@ export async function principalsPage(
   const byLogin = new Map(res.items.map((x) => [x.login, x.repos]));
   // Site administrators act everywhere, so everyone sees them: those in this page's range.
   const rows = await query<PrincipalRow>(env, "accounts", {
-    sql: `SELECT ${PRINCIPAL_COLS} FROM agents a WHERE lower(a.name) IN (SELECT value FROM json_each(?))
-            OR (a.admin = 1 AND lower(a.name) > ?${only !== null ? " AND lower(a.name) = ?" : res.next !== null ? " AND lower(a.name) <= ?" : ""})`,
+    sql: principalsShown(
+      only !== null ? "only" : res.next !== null ? "through" : "open",
+    ),
     params: [
       JSON.stringify([...byLogin.keys()]),
       cursor,
