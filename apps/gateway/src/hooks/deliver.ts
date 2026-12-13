@@ -106,7 +106,8 @@ export interface PreparedDelivery {
   secret: string | null;
   body: string;
   hookId: number;
-  repoId: number;
+  /** Absent for a repository whose DO predates stored ids: the target-id header is left out. */
+  repoId: number | undefined;
 }
 
 /** Deliver one message: build, sign, send, record. Returns whether to retry. */
@@ -129,7 +130,9 @@ export async function deliverOne(
     "x-github-delivery": m.guid,
     "x-github-hook-id": String(p.hookId),
     "x-github-hook-installation-target-type": "repository",
-    "x-github-hook-installation-target-id": String(p.repoId),
+    ...(p.repoId !== undefined
+      ? { "x-github-hook-installation-target-id": String(p.repoId) }
+      : {}),
   };
   const sent =
     p.contentType === "form" ? `payload=${encodeURIComponent(p.body)}` : p.body;

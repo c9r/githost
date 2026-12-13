@@ -409,8 +409,9 @@ export function deliveryBody(
   };
 }
 
+/** GitHub's repository object; `id` is null for a repository whose DO predates stored ids. */
 export function repositoryObject(
-  id: number,
+  id: number | undefined,
   owner: string,
   name: string,
   visibility: string,
@@ -419,7 +420,7 @@ export function repositoryObject(
   const full =
     owner === "acceptance" && !name.includes("/") ? name : `${owner}/${name}`;
   return {
-    id,
+    id: id ?? null,
     name,
     full_name: `${owner}/${name}`,
     private: visibility !== "public",

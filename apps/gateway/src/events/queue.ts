@@ -339,11 +339,12 @@ export function factChanges(bodies: readonly QueueBody[]): RepoFactsChange[] {
   for (const b of bodies) {
     if (b.type !== "githost.state") continue;
     const m = b as StateMessage;
-    // A repository id of 0 is a DO from before ids: the directory can't key it.
-    if (m.registry === undefined || m.repo.id === 0) continue;
-    const old = by.get(m.repo.id);
+    // A DO from before ids has none: the directory can't key it.
+    const id = m.repo.id;
+    if (m.registry === undefined || id === undefined) continue;
+    const old = by.get(id);
     if (old === undefined || old.v < m.v)
-      by.set(m.repo.id, { id: m.repo.id, v: m.v, ...m.registry });
+      by.set(id, { id, v: m.v, ...m.registry });
   }
   return [...by.values()];
 }
@@ -358,7 +359,7 @@ export function visibilityChanges(
       isRepoEvent(b) &&
       b.type === "repository" &&
       (b.action === "publicized" || b.action === "privatized") &&
-      b.repo.id !== 0
+      b.repo.id !== undefined
     )
       out.push({
         id: b.repo.id,

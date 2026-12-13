@@ -50,7 +50,7 @@ export function involveMessages(
 ): InvolveMessage[] {
   return items.map((it) => ({
     type: INVOLVE,
-    id: `${repo.id || repo.full_name}:involve:${it.number}:${it.updated_at}`,
+    id: `${repo.id ?? repo.full_name}:involve:${it.number}:${it.updated_at}`,
     repo,
     at: new Date(now).toISOString(),
     subject: {
@@ -222,7 +222,9 @@ export function keepInvolved(
     )
     .toArray()[0];
   // A repository made again under the name is another one: its rows replace the old one's as they come.
-  if (old && old.repo_id === repo.id && old.updated_at > item.updated_at)
+  // involved.repo_id is NOT NULL (inbox migration 3): a repository without a stored id is 0 there.
+  const repoId = repo.id ?? 0;
+  if (old && old.repo_id === repoId && old.updated_at > item.updated_at)
     return false;
   const j = JSON.stringify;
   if (old) sql.exec("DELETE FROM involved_fts WHERE rowid = ?", old.id);
@@ -237,7 +239,7 @@ export function keepInvolved(
          comments = excluded.comments, created_at = excluded.created_at, updated_at = excluded.updated_at, closed_at = excluded.closed_at, merged_at = excluded.merged_at
        RETURNING id`,
       repo.handle,
-      repo.id,
+      repoId,
       j({
         id: repo.id,
         full_name: repo.full_name,
