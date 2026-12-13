@@ -12,7 +12,6 @@ export const REFUSED = /\.(?:js|mjs|cjs|jsx|mts|cts)$/;
 
 /** Files still being converted: path → the step that converts it. */
 export const ALLOWED: ReadonlyMap<string, string> = new Map([
-  ["apps/web/astro.config.mjs", "converting in step 3"],
   ["apps/web/test/bookmark.test.mjs", "converting in step 3"],
   ["apps/web/test/contrast.test.mjs", "converting in step 3"],
   ["apps/web/test/feed.test.mjs", "converting in step 3"],
