@@ -15,7 +15,7 @@ export interface RepoMeta {
   /** The owner's account id (Registry), kept here so reads needn't ask the Registry; null on rows from before. */
   ownerId?: number | null;
   /** The repository's tenant (the directory's repo_tenants), stamped on its events. */
-  tenant?: number;
+  tenant?: number | undefined;
 }
 
 export interface Collaborator {
@@ -35,9 +35,9 @@ export interface AccessInfo extends RepoMeta {
 /** Policy without the owner's part (base role, Bot owner), which authorize() adds. */
 export type RepoPolicyPart = Omit<RepoPolicy, "baseRole" | "botOwner"> & {
   /** Asked with a job (a job token): whether that job is still running here. */
-  jobLive?: boolean;
+  jobLive?: boolean | undefined;
   /** A job token's rate-limit state, when policy() charged it (accounts/ratelimit.ts). */
-  rate?: import("../accounts/ratelimit").RateState;
+  rate?: import("../accounts/ratelimit").RateState | undefined;
 };
 
 // Frozen: version 1 of the Repo DO's "access" migrations (repo/schema.ts), with migrateAccess.
@@ -79,20 +79,20 @@ export function migrateAccess(sql: SqlStorage): void {
   }
   // access_meta.owner_id: the owner's account id; rows from before get it on first read (setOwnerId).
   if (
-    !sql
+    sql
       .exec(
         "SELECT 1 FROM pragma_table_info('access_meta') WHERE name = 'owner_id'",
       )
-      .toArray().length
+      .toArray().length === 0
   )
     sql.exec("ALTER TABLE access_meta ADD COLUMN owner_id INTEGER");
   // collaborators.account_id: the account's id (delegation's stable principal); rows from before have none.
   if (
-    !sql
+    sql
       .exec(
         "SELECT 1 FROM pragma_table_info('collaborators') WHERE name = 'account_id'",
       )
-      .toArray().length
+      .toArray().length === 0
   )
     sql.exec("ALTER TABLE collaborators ADD COLUMN account_id INTEGER");
 }
@@ -102,20 +102,50 @@ export function setOwnerId(sql: SqlStorage, id: number): void {
   sql.exec("UPDATE access_meta SET owner_id = ? WHERE owner_id IS NULL", id);
 }
 
-type Row = Record<string, SqlStorageValue>;
+// The tables' rows as SQL gives them (migrateAccess has added every column): absence is null.
+type MetaRow = {
+  id: number;
+  owner: string;
+  owner_type: RepoMeta["ownerType"];
+  name: string;
+  visibility: RepoMeta["visibility"];
+  protected: string;
+  created_at: number;
+  owner_id: number | null;
+};
+type InvitationRow = {
+  id: number;
+  login: string;
+  type: string;
+  account_id: number;
+  owner: string | null;
+  role: Role;
+  refs: string | null;
+  inviter: string;
+  inviter_id: number | null;
+  created_at: number;
+  expires_at: number;
+};
 
-export function readMeta(sql: SqlStorage): RepoMeta | null {
-  const r = sql.exec<Row>("SELECT * FROM access_meta LIMIT 1").toArray()[0];
-  if (!r) return null;
+/** A row's ref patterns (null: every ref), as setCollaborator and invite store them. */
+const refsOf = (json: string | null): string[] | null =>
+  json === null ? null : (JSON.parse(json) as string[]);
+const refsJson = (refs: string[] | null): string | null =>
+  refs === null ? null : JSON.stringify(refs);
+
+/** The repository's meta row; undefined before initAccess. */
+export function readMeta(sql: SqlStorage): RepoMeta | undefined {
+  const r = sql.exec<MetaRow>("SELECT * FROM access_meta LIMIT 1").toArray()[0];
+  if (r === undefined) return undefined;
   return {
-    id: r.id as number,
-    owner: r.owner as string,
-    ownerType: r.owner_type as RepoMeta["ownerType"],
-    name: r.name as string,
-    visibility: r.visibility as RepoMeta["visibility"],
-    protected: JSON.parse(r.protected as string),
-    createdAt: r.created_at as number,
-    ownerId: (r.owner_id as number | null | undefined) ?? null,
+    id: r.id,
+    owner: r.owner,
+    ownerType: r.owner_type,
+    name: r.name,
+    visibility: r.visibility,
+    protected: JSON.parse(r.protected) as string[],
+    createdAt: r.created_at,
+    ownerId: r.owner_id,
   };
 }
 
@@ -124,7 +154,7 @@ export function initAccess(
   m: RepoMeta,
   collaborators: Collaborator[],
 ): boolean {
-  if (readMeta(sql)) return false;
+  if (readMeta(sql) !== undefined) return false;
   sql.exec(
     "INSERT INTO access_meta (id, owner, owner_type, name, visibility, protected, created_at, owner_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     m.id,
@@ -150,20 +180,23 @@ export function policyFor(
   chain: string[] = [],
 ): RepoPolicyPart | null {
   const m = readMeta(sql);
-  if (!m) return null;
+  if (m === undefined) return null;
   const collaborators: RepoPolicy["collaborators"] = {};
-  const logins = login
-    ? [login, ...chain.slice(0, 8)].map((l) => l.toLowerCase())
-    : [];
-  if (logins.length)
-    for (const c of sql.exec<Row>(
+  // Anonymous callers come as null, or as the anonymous subject's login, "".
+  const logins =
+    login === null || login === ""
+      ? []
+      : [login, ...chain.slice(0, 8)].map((l) => l.toLowerCase());
+  if (logins.length > 0)
+    for (const c of sql.exec<{
+      login_lc: string;
+      role: Role;
+      refs: string | null;
+    }>(
       "SELECT login_lc, role, refs FROM collaborators WHERE login_lc IN (SELECT value FROM json_each(?))",
       JSON.stringify(logins),
     ))
-      collaborators[c.login_lc as string] = {
-        role: c.role as Role,
-        refs: c.refs ? JSON.parse(c.refs as string) : null,
-      };
+      collaborators[c.login_lc] = { role: c.role, refs: refsOf(c.refs) };
   const teams: Record<string, Role> = {};
   for (const t of sql.exec<{ team_id: number; role: Role }>(
     "SELECT team_id, role FROM team_grants WHERE team_id IS NOT NULL LIMIT 500",
@@ -184,17 +217,17 @@ export function policyFor(
 
 export function accessInfo(sql: SqlStorage): AccessInfo | null {
   const m = readMeta(sql);
-  if (!m) return null;
+  if (m === undefined) return null;
   const collaborators = sql
-    .exec<Row>(
+    .exec<{ login: string; type: string; role: Role; refs: string | null }>(
       "SELECT login, type, role, refs FROM collaborators ORDER BY login_lc LIMIT 500",
     )
     .toArray()
     .map((c) => ({
-      login: c.login as string,
-      type: c.type as string,
-      role: c.role as Role,
-      refs: c.refs ? (JSON.parse(c.refs as string) as string[]) : null,
+      login: c.login,
+      type: c.type,
+      role: c.role,
+      refs: refsOf(c.refs),
     }));
   const teams = sql
     .exec<{ slug: string; role: Role }>(
@@ -215,7 +248,9 @@ export function collaboratorId(
       login.toLowerCase(),
     )
     .toArray()[0];
-  return r ? { id: r.account_id ?? null, login: r.login, type: r.type } : null;
+  return r === undefined
+    ? null
+    : { id: r.account_id, login: r.login, type: r.type };
 }
 
 /** Add or change a collaborator; returns the previous role, or null if new. */
@@ -234,7 +269,7 @@ export function setCollaborator(sql: SqlStorage, c: Collaborator): Role | null {
     c.login,
     c.type,
     c.role,
-    c.refs ? JSON.stringify(c.refs) : null,
+    refsJson(c.refs),
     c.id ?? null,
   );
   return prev;
@@ -262,7 +297,7 @@ export function setTeamGrant(
   role: Role | null,
   teamId: number | null = null,
 ): void {
-  if (role)
+  if (role !== null)
     sql.exec(
       "INSERT OR REPLACE INTO team_grants (slug, role, team_id) VALUES (?, ?, ?)",
       slug,
@@ -302,18 +337,18 @@ export interface Invitation {
   expiresAt: number;
 }
 
-const toInvitation = (r: Row): Invitation => ({
-  id: r.id as number,
-  login: r.login as string,
-  type: r.type as string,
-  accountId: r.account_id as number,
-  owner: (r.owner as string | null) ?? null,
-  role: r.role as Role,
-  refs: r.refs ? (JSON.parse(r.refs as string) as string[]) : null,
-  inviter: r.inviter as string,
-  inviterId: (r.inviter_id as number | null) ?? null,
-  createdAt: r.created_at as number,
-  expiresAt: r.expires_at as number,
+const toInvitation = (r: InvitationRow): Invitation => ({
+  id: r.id,
+  login: r.login,
+  type: r.type,
+  accountId: r.account_id,
+  owner: r.owner,
+  role: r.role,
+  refs: refsOf(r.refs),
+  inviter: r.inviter,
+  inviterId: r.inviter_id,
+  createdAt: r.created_at,
+  expiresAt: r.expires_at,
 });
 
 /** What inviting did: added them (they already held the role or more), invited them, or refused (the day's cap). */
@@ -344,19 +379,22 @@ export function invite(
         lc,
       )
       .toArray()[0]?.role ?? null;
-  if (held && rank(held) >= rank(c.role))
+  if (held !== null && rank(held) >= rank(c.role))
     return { added: setCollaborator(sql, c) };
   const prev = sql
-    .exec<Row>("SELECT * FROM repo_invitations WHERE login_lc = ?", lc)
+    .exec<InvitationRow>(
+      "SELECT * FROM repo_invitations WHERE login_lc = ?",
+      lc,
+    )
     .toArray()[0];
   if (
-    !prev &&
+    prev === undefined &&
     sql
       .exec<{ n: number }>("SELECT count(*) AS n FROM repo_invitations_made")
       .one().n >= INVITATIONS_PER_DAY
   )
     return { limited: true };
-  const id = prev ? (prev.id as number) : newId();
+  const id = prev === undefined ? newId() : prev.id;
   sql.exec(
     "INSERT OR REPLACE INTO repo_invitations (id, login_lc, login, type, account_id, owner, role, refs, inviter, inviter_id, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     id,
@@ -366,25 +404,28 @@ export function invite(
     c.id,
     c.owner ?? null,
     c.role,
-    c.refs ? JSON.stringify(c.refs) : null,
+    refsJson(c.refs),
     by.login,
     by.id,
     now,
     now + INVITATION_TTL_MS,
   );
-  if (!prev) sql.exec("INSERT INTO repo_invitations_made (at) VALUES (?)", now);
+  if (prev === undefined)
+    sql.exec("INSERT INTO repo_invitations_made (at) VALUES (?)", now);
   return {
     invitation: toInvitation(
-      sql.exec<Row>("SELECT * FROM repo_invitations WHERE id = ?", id).one(),
+      sql
+        .exec<InvitationRow>("SELECT * FROM repo_invitations WHERE id = ?", id)
+        .one(),
     ),
-    renewed: !!prev,
+    renewed: prev !== undefined,
   };
 }
 
 /** Pending invitations, oldest first (≤ 50 a day for 7 days: ≤ 350). */
 export function invitations(sql: SqlStorage, now: number): Invitation[] {
   return sql
-    .exec<Row>(
+    .exec<InvitationRow>(
       "SELECT * FROM repo_invitations WHERE expires_at > ? ORDER BY created_at, id LIMIT 500",
       now,
     )
@@ -399,9 +440,12 @@ export function dropInvitation(
   accountId?: number,
 ): Invitation | null {
   const r = sql
-    .exec<Row>("SELECT * FROM repo_invitations WHERE id = ?", id)
+    .exec<InvitationRow>("SELECT * FROM repo_invitations WHERE id = ?", id)
     .toArray()[0];
-  if (!r || (accountId !== undefined && r.account_id !== accountId))
+  if (
+    r === undefined ||
+    (accountId !== undefined && r.account_id !== accountId)
+  )
     return null;
   sql.exec("DELETE FROM repo_invitations WHERE id = ?", id);
   return toInvitation(r);
