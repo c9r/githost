@@ -85,7 +85,6 @@ function stage(j: CiJob, seen = new Set<number>()): number {
 const stages: CiJob[][] = [];
 for (const j of jobs) (stages[stage(j)] ??= []).push(j);
 const started = ms(run.run_started_at);
-const fullName = ciApiPath(name).slice("/api/v3/repos/".length);
 const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
 ---
 <Layout title={`${run.name} #${run.run_number} · Actions · ${name}`} repo={{ name, tab: "actions" }}>
@@ -126,7 +125,7 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
           {started && <div><dt>Started</dt><dd><Time at={started} /></dd></div>}
           <div><dt>{live ? "Running for" : "Took"}</dt><dd class="num">{runTook || "not started"}</dd></div>
         </>}
-        <div><dt>Branch</dt><dd><Ref name={run.head_branch} href={actionsPath(name, { branch: run.head_branch })} max={0} /></dd></div>
+        <div class="sum-wide"><dt>Branch</dt><dd><Ref name={run.head_branch} href={actionsPath(name, { branch: run.head_branch })} max={0} /></dd></div>
         <div><dt>Commit</dt><dd><Oid oid={run.head_sha} href={commitPath(name, run.head_sha)} /></dd></div>
         {run.approved_by && <div><dt>Approved by</dt><dd><Who name={run.approved_by.login} kind="User" />{ms(run.approved_at) && <span class="muted"><Time at={ms(run.approved_at)!} /></span>}</dd></div>}
         <div><dt>Attempt</dt><dd>{attempt ?? run.run_attempt}{Array.from({ length: run.run_attempt }, (_, i) => i + 1).filter((n) => n !== (attempt ?? run.run_attempt)).map((n) => <span class="muted"> · <a href={n === run.run_attempt ? here : runPath(name, id, n)}>{n === run.run_attempt ? "latest" : `attempt ${n}`}</a></span>)}</dd></div>
@@ -144,7 +143,7 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
         <ol class="stages">
           {stages.map((group, i) => (
             <li class="stage">
-              <h3 class="stage-title small muted">{i === 0 ? "Start" : `Then (stage ${i + 1})`}</h3>
+              <h3 class="stage-title small muted">Stage {i + 1}</h3>
               <ul class="stage-jobs">
                 {group.map((j) => {
                   const js = ciState(j.status, j.conclusion);
@@ -173,7 +172,7 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
       <div class="stack-sm agent-ids" data-copy-scope>
         <span class="input-group"><label for="run-id" class="small muted id-label">Run ID</label><input id="run-id" class="input mono" type="text" readonly value={String(run.id)} size={String(run.id).length + 2} /><button type="button" class="btn btn-sm" data-copy="run-id" hidden><Icon name="copy" /><span class="sr-only">Copy the run ID</span></button></span>
         <span class="input-group"><label for="run-api" class="small muted id-label">API</label><input id="run-api" class="input mono run-api" type="text" readonly value={apiUrl} /><button type="button" class="btn btn-sm" data-copy="run-api" hidden><Icon name="copy" /><span class="sr-only">Copy the run's API URL</span></button></span>
-        <span class="small muted">As <code>gh run view {run.id} -R {fullName}</code> takes it, or GET the URL with a token.{!live && <> <a href={`${ciApiPath(name)}/actions/runs/${run.id}/logs`} download>Download all logs (ZIP)</a>.</>}</span>
+        <span class="small muted">{!live && <><a href={`${ciApiPath(name)}/actions/runs/${run.id}/logs`} download>Download all logs (ZIP)</a>.</>}</span>
         <span class="sr-only" role="status"><span class="copy-status"></span></span>
       </div>
     </section>
@@ -182,7 +181,10 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
 <style>
   .run-actions form { display: inline; }
   /* The run at a glance: one row of facts, small labels over values, as GitHub's run summary. */
-  .sum { display: flex; flex-wrap: wrap; gap: var(--space-3) var(--space-7, 3rem); margin: 0; padding: var(--space-4) var(--card-pad); }
+  /* A grid, so each row's facts line up under the row above (two columns on a phone); the branch takes two. */
+  .sum { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 9.5rem), 1fr)); gap: var(--space-3) var(--space-5); margin: 0; padding: var(--space-4) var(--card-pad); }
+  .sum > .sum-wide { grid-column: span 2; }
+  .sum dd { overflow-wrap: anywhere; }
   /* After a banner (an earlier attempt, a run waiting for approval), the stack's room, which margin 0 took. */
   :global(.flash) + .sum { margin-top: var(--space-4); }
   .sum > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
@@ -218,7 +220,7 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
     top: calc(var(--space-2) + 1.25rem + 1.3rem);
     left: calc(-1 * var(--space-6) + var(--space-1));
     width: calc(var(--space-6) - var(--space-2));
-    border-top: 1px solid var(--border-default);
+    border-top: 1px solid var(--border-emphasis);
   }
   .stage + .stage::after {
     content: "";
@@ -226,12 +228,12 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
     top: calc(var(--space-2) + 1.25rem + 1.3rem - 3.5px);
     left: calc(-1 * var(--space-1) - 4px);
     border: 4px solid transparent;
-    border-left: 6px solid var(--border-default);
+    border-left: 6px solid var(--border-emphasis);
   }
   @media (max-width: 47.99rem) {
     .stages { grid-auto-flow: row; grid-auto-columns: auto; gap: var(--space-5); }
-    .stage + .stage::before { top: calc(-1 * var(--space-5) + var(--space-1)); left: var(--space-4); width: 0; height: calc(var(--space-5) - var(--space-2)); border-top: 0; border-left: 1px solid var(--border-default); }
-    .stage + .stage::after { top: calc(-1 * var(--space-1) - 4px); left: calc(var(--space-4) - 3.5px); border: 4px solid transparent; border-top: 6px solid var(--border-default); }
+    .stage + .stage::before { top: calc(-1 * var(--space-5) + var(--space-1)); left: var(--space-4); width: 0; height: calc(var(--space-5) - var(--space-2)); border-top: 0; border-left: 1px solid var(--border-emphasis); }
+    .stage + .stage::after { top: calc(-1 * var(--space-1) - 4px); left: calc(var(--space-4) - 3.5px); border: 4px solid transparent; border-top: 6px solid var(--border-emphasis); }
   }
   .agent-ids .input-group { display: flex; align-items: center; gap: var(--space-2); max-width: 40rem; }
   .id-label { min-width: 3.5rem; }

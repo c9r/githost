@@ -830,6 +830,17 @@ main:focus {
 .pagehead .sub {
   flex-basis: auto;
 }
+/* A phone: the title, its line of context, then the actions (wrapped under the title, they sat
+   between the two). */
+@media (max-width: 47.99rem) {
+  .page-header-desc {
+    order: 1;
+  }
+  .page-header-actions {
+    order: 2;
+    margin-left: 0;
+  }
+}
 
 .section-head {
   display: flex;

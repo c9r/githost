@@ -560,7 +560,8 @@
 /* Focused after a post (data-focus-on-load) so a screen reader reads the outcome, a flash is a
    status, not a control: its own border is all it draws, never a second ring outside it. */
 .flash[tabindex="-1"]:focus,
-.notice[tabindex="-1"]:focus {
+.notice[tabindex="-1"]:focus,
+.confirm[tabindex="-1"]:focus {
   outline: none;
   box-shadow: none;
 }
@@ -1420,6 +1421,15 @@ dl.facts dd {
   font-size: var(--text-meta);
   color: var(--fg-muted);
 }
+/* A phone: the note takes its own line above the buttons, not a narrow column beside them. */
+@media (max-width: 39.99rem) {
+  .set-foot {
+    flex-wrap: wrap;
+  }
+  .set-foot .set-foot-note {
+    flex: 1 1 100%;
+  }
+}
 /* A row's identity: a 32px mark (IdentityMark, or .set-icon for a team, token or rule) beside its
    name (.set-name, ink, underlined on hover) and kind (.set-kind); the head's count (.set-count);
    a sheet with nothing in it yet (.set-empty). */
@@ -1506,6 +1516,10 @@ a.set-name:hover {
 .set-rows > li > .confirm {
   border-width: 1px 0 0;
   box-shadow: none;
+}
+/* In a list, the confirm speaks at the list's size. */
+.set-rows > li > .confirm .confirm-text {
+  font-size: var(--text-sm);
 }
 @media (max-width: 33.99rem) {
   .set-row {

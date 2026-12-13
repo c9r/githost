@@ -1227,7 +1227,7 @@ try {
         "after build",
         "Download all logs",
         `/actions/runs/${ci.done.runId}"`,
-        `gh run view ${ci.done.runId} -R `,
+        "Stage 2",
       ],
     ],
     [

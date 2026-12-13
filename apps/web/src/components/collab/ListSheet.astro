@@ -25,6 +25,12 @@ const { caption, id = "list-h", empty = false } = Astro.props;
   /* The tabs' padding hangs outside the inset, so the first tab's icon (or word) starts at it. */
   .lsheet-tabs :global(.subnav) { margin-inline-start: calc(-1 * var(--space-2)); }
   .lsheet-tabs { min-width: 0; max-width: 100%; }
+  /* A phone: a long set of tabs (Actions' six statuses) stays one row and scrolls in it, as a tab
+     strip does, rather than wrapping a pair onto a line of their own. */
+  @media (max-width: 39.99rem) {
+    .lsheet-tabs { overflow-x: auto; scrollbar-width: none; }
+    .lsheet-tabs :global(.subnav ul) { flex-wrap: nowrap; }
+  }
   .lsheet-filters { display: flex; flex-wrap: wrap; gap: var(--space-2); }
   .lsheet-rows { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: calc(2rem + var(--card-pad)) minmax(0, 1fr) minmax(0, max-content) max-content; }
   @media (max-width: 47.99rem) { .lsheet-rows { grid-template-columns: 1fr; } }
