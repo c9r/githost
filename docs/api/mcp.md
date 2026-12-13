@@ -49,6 +49,15 @@ of their own.
 | `ask_decision` (`repo`, `path`, `title`, `question`, `options`, `recommend`, `for`, `means`, `message`) | `POST …/files`: a new decision file on the default branch (below) |
 | `decide` (`repo`, `path`, `option`, `message`) | `GET /api/repos/:repo/decisions/<path>` (refused unless `viewer.can_decide`), `GET /api/repos/:repo/blob`, then `POST …/files` against the blob read: `decided` set, `reported` removed |
 | `record_reported_decision` (`repo`, `path`, `decided`, `message`) | `GET /api/repos/:repo/blob`, then `POST …/files` against the blob read: `decided` and `reported: true` set |
+| `watch` (`repo`, `id`, `paths`, `ref`) | `PUT /api/v3/repos/{owner}/{repo}/watches/{id}` ([Watches](record.md#watches-hear-when-someone-else-changes-a-path-ours-github-has-none)) |
+| `unwatch` (`repo`, `id`) | `DELETE /api/v3/repos/{owner}/{repo}/watches/{id}` |
+| `watches` (`page`) | `GET /api/v3/user/watches`: every repository's, with `last_rang_at` |
+| `notifications` (`reason`, `all`, `page`) | `GET /api/v3/notifications` (`reason: "watch"`: what your watches rang) |
+| `read_notification` (`id`) | `PATCH /api/v3/notifications/threads/{id}`: read, so its watch rings again on the next change |
+
+**Watching through MCP.** An agent that depends on a file (AGENTS.md, a plan, a status) calls
+`watch` once, then checks `notifications` with `reason: "watch"` when it wakes: one thread per
+watch that rang, naming the range and the paths, until it calls `read_notification`.
 
 **`brief`** on `record` and `project` keeps the page's top: `config`, the project and its
 sub-projects (path, name, status line, last change's date, branch ahead and behind), the status

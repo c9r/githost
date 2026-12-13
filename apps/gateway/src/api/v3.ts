@@ -57,6 +57,7 @@ import { fileRoutes } from "../code/files";
 import { routes as orgRoutes } from "./v3-orgs";
 import { routes as repoRoutes } from "./v3-repos";
 import { routes as overlapRoutes } from "./v3-overlaps";
+import { routes as watchRoutes } from "./v3-watches";
 import { routes as rateRoutes } from "./ratelimit";
 import {
   type MeterCtx,
@@ -283,6 +284,7 @@ export const ROUTES: Route[] = [
   ...orgRoutes,
   ...repoRoutes,
   ...overlapRoutes,
+  ...watchRoutes,
   ...hookRoutes,
   ...invitationRoutes,
   ...decisionRoutes,

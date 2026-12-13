@@ -32,7 +32,7 @@ export function routeOf(method: string, path: string): string | null {
   } else if (/^\/api\/pulls\/?$/.test(p)) return `${method} /api/pulls`;
   else return null;
   if (
-    !/^\/(issues|pulls|labels|milestones|assignees|branches\/.+\/protection|rules\/branches|protected|merge-queue|overlaps|commits\/[^/]+\/pulls$)(\/|$)/.test(
+    !/^\/(issues|pulls|labels|milestones|assignees|branches\/.+\/protection|rules\/branches|protected|merge-queue|overlaps|commits\/[^/]+\/pulls$|watches)(\/|$)/.test(
       p,
     )
   )
@@ -44,6 +44,7 @@ export function routeOf(method: string, path: string): string | null {
     .replace(/\/labels\/[^/]+$/, "/labels/{name}")
     .replace(/^\/assignees\/[^/]+$/, "/assignees/{login}")
     .replace(/\/reactions\/[^/]+$/, "/reactions/{id}")
+    .replace(/^\/watches\/[^/]+$/, "/watches/{id}")
     .replace(/\/\d+(?=\/|$)/g, "/{n}");
   return `${method} ${base === "v3" ? "{v3}" : "{repo}"}${p}`;
 }
@@ -124,6 +125,12 @@ export const CEILINGS: Record<string, number> = {
   "PUT {v3}/pulls/{n}/queue": 5,
   "DELETE {v3}/pulls/{n}/queue": 5,
   "GET {v3}/merge-queue": 4,
+  // Watches (api/v3-watches.ts): authorize 3, the Repo DO 1 (the index), and for PUT and DELETE
+  // the caller's Inbox DO 1 (their list). The ring costs a push nothing (the alarm's local SQL).
+  "PUT {v3}/watches/{id}": 5,
+  "DELETE {v3}/watches/{id}": 5,
+  "GET {v3}/watches": 4,
+  "GET {v3}/watches/{id}": 4,
   // Overlap (V3; api/v3-overlaps.ts): authorize ≤ 3 + one Repo DO read (≤ 50 rows). The pull page
   // bundle's "Other branches changing these files" comes with its pullView read: +0.
   "GET {v3}/overlaps": 4,

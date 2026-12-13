@@ -123,6 +123,8 @@ export interface RepoDetail {
   /** `owner/name`, and the owning account (`acceptance` for acceptance repositories). */
   full_name?: string;
   owner?: string;
+  /** The repository's stored id: what a read marker names it by, so a rename keeps it. */
+  id?: number;
   url: string;
   role: Role;
   defaultBranch: string | null;
@@ -1264,6 +1266,20 @@ export function api(
           { last_read_at: new Date().toISOString() },
         ),
     },
+
+    /**
+     * A read marker (PUT /api/v3/user/marks/{thing}): moves the signed-in person's marker for
+     * `thing` to `at` (never back) and answers where it stood before, null if never set.
+     */
+    mark: async (thing: string, at: number) =>
+      (
+        await call<{ previous: string | null }>(
+          "PUT",
+          `/v3/user/marks/${thing.split("/").map(seg).join("/")}`,
+          undefined,
+          { at },
+        )
+      ).previous,
 
     repos: () => call<RepoSummary[]>("GET", "/repos"),
     /** Code search (`GET /api/v3/search/code`), with text matches. */

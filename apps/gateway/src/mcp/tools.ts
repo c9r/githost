@@ -18,7 +18,7 @@ export type ToolCtx = {
   links: string;
 };
 export type Plan = {
-  method: "GET" | "POST";
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   path: string;
   body?: unknown;
   /** The Accept header, when the route shapes its answer by it. Default: application/json. */
@@ -1295,6 +1295,212 @@ const recordReportedDecision = decidingTool({
   done: "recorded",
 });
 
+// ---- watches and notifications (api/v3-watches.ts, events/notifications.ts; docs/api/record.md "Watches") ----
+
+const WATCH_ID = {
+  type: "string",
+  description:
+    'The watch\'s name, yours to choose: 1 to 64 letters, digits, ".", "_" or "-" (e.g. "agents-md"). Setting it again replaces it.',
+};
+
+const watch: Tool = {
+  name: "watch",
+  title: "Watch paths",
+  description:
+    'Hear when someone else changes these paths, without polling. When another principal\'s push or commit changes a matching path on the ref, you get one notification (reason "watch", one thread per watch), and nothing more from this watch until you read that thread (read_notification); later changes widen the thread instead. Your own commits never ring. Globs are rooted at the repository\'s top: `*` stays within a directory, `**` spans any ("**/AGENTS.md" is every AGENTS.md), and a trailing "/" means everything under it.',
+  inputSchema: object(
+    {
+      repo: S.repo,
+      id: WATCH_ID,
+      paths: {
+        type: "array",
+        items: { type: "string" },
+        minItems: 1,
+        maxItems: 10,
+        description: 'Path globs, e.g. ["AGENTS.md", "projects/web/"].',
+      },
+      ref: {
+        type: "string",
+        description: "A branch (or a full ref). Default: the default branch.",
+      },
+    },
+    ["repo", "id", "paths"],
+  ),
+  annotations: {
+    title: "Watch paths",
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false,
+  },
+  write: true,
+  plan(a) {
+    const r = repoOf(a);
+    if (typeof r === "string") return r;
+    const id = str(a, "id");
+    if (id === undefined) return "id is required: the watch's name";
+    if (!Array.isArray(a.paths) || a.paths.length === 0)
+      return "paths is required: at least one path glob";
+    return {
+      method: "PUT",
+      path: `/api/v3/repos/${r.owner}/${r.name}/watches/${encodeURIComponent(id)}`,
+      body: {
+        paths: a.paths,
+        ...(str(a, "ref") !== undefined ? { ref: str(a, "ref") } : {}),
+      },
+    };
+  },
+  shape(status, data) {
+    if (
+      (status !== 200 && status !== 201) ||
+      typeof data !== "object" ||
+      data === null
+    )
+      return failed(status, data, "watch");
+    const d = data as { id?: string; paths?: string[]; branch?: string | null };
+    return toolResult(
+      false,
+      data as Record<string, unknown>,
+      `watching ${(d.paths ?? []).join(", ")} on ${d.branch ?? "the default branch"} as "${d.id ?? ""}"`,
+    );
+  },
+};
+
+const unwatch: Tool = {
+  name: "unwatch",
+  title: "Stop watching",
+  description:
+    "Remove one of your watches. Its notification thread, if it rang, stays in your notifications.",
+  inputSchema: object({ repo: S.repo, id: WATCH_ID }, ["repo", "id"]),
+  annotations: {
+    title: "Stop watching",
+    readOnlyHint: false,
+    destructiveHint: true,
+    idempotentHint: true,
+    openWorldHint: false,
+  },
+  write: true,
+  plan(a) {
+    const r = repoOf(a);
+    if (typeof r === "string") return r;
+    const id = str(a, "id");
+    if (id === undefined) return "id is required: the watch's name";
+    return {
+      method: "DELETE",
+      path: `/api/v3/repos/${r.owner}/${r.name}/watches/${encodeURIComponent(id)}`,
+    };
+  },
+  shape(status, data, a) {
+    if (status !== 204) return failed(status, data, "unwatch");
+    return toolResult(false, { removed: str(a, "id") ?? "" }, "removed");
+  },
+};
+
+const watches: Tool = {
+  name: "watches",
+  title: "Your watches",
+  description:
+    "Your watches in every repository: each one's paths, ref, and when it last rang (null: never).",
+  inputSchema: object(
+    {
+      page: {
+        type: "integer",
+        minimum: 1,
+        description: "Default 1; 100 a page.",
+      },
+    },
+    [],
+  ),
+  annotations: { title: "Your watches", ...READ },
+  write: false,
+  plan(a) {
+    const page = int(a, "page", 1, 10_000);
+    if (typeof page === "string") return page;
+    return {
+      method: "GET",
+      path: `/api/v3/user/watches${qs({ per_page: 100, page })}`,
+    };
+  },
+  shape(status, data, _a, _ctx, headers) {
+    if (status !== 200 || !Array.isArray(data))
+      return failed(status, data, "watches");
+    return toolResult(false, {
+      watches: data,
+      next: nextLink(headers) !== null,
+    });
+  },
+};
+
+const notifications: Tool = {
+  name: "notifications",
+  title: "Notifications",
+  description:
+    "Your unread notifications, newest first (GitHub's threads). `reason: \"watch\"` lists what your watches rang: each thread's `watch` names the watch, the range (before...after) and the paths, and subject.url compares the range. Read one with read_notification, and its watch rings again on the next change.",
+  inputSchema: object(
+    {
+      reason: {
+        type: "string",
+        description: 'Only threads with this reason, e.g. "watch".',
+      },
+      all: { type: "boolean", description: "Read ones too." },
+      page: {
+        type: "integer",
+        minimum: 1,
+        description: "Default 1; 50 a page.",
+      },
+    },
+    [],
+  ),
+  annotations: { title: "Notifications", ...READ },
+  write: false,
+  plan(a) {
+    const page = int(a, "page", 1, 10_000);
+    if (typeof page === "string") return page;
+    return {
+      method: "GET",
+      path: `/api/v3/notifications${qs({ reason: str(a, "reason"), all: a.all === true ? "true" : undefined, per_page: 50, page })}`,
+    };
+  },
+  shape(status, data, _a, _ctx, headers) {
+    if (status !== 200 || !Array.isArray(data))
+      return failed(status, data, "notifications");
+    return toolResult(false, {
+      threads: data,
+      next: nextLink(headers) !== null,
+    });
+  },
+};
+
+const readNotification: Tool = {
+  name: "read_notification",
+  title: "Mark a notification read",
+  description:
+    "Mark one notification thread read (its `id` from notifications). For a watch's thread, this re-arms the watch: the next change rings it again.",
+  inputSchema: object(
+    { id: { type: "string", description: "The thread's id." } },
+    ["id"],
+  ),
+  annotations: {
+    title: "Mark a notification read",
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false,
+  },
+  write: true,
+  plan(a) {
+    const id =
+      str(a, "id") ?? (typeof a.id === "number" ? String(a.id) : undefined);
+    if (id === undefined || !/^\d+$/.test(id))
+      return "id is required: the thread's id";
+    return { method: "PATCH", path: `/api/v3/notifications/threads/${id}` };
+  },
+  shape(status, data, a) {
+    if (status !== 205) return failed(status, data, "read_notification");
+    return toolResult(false, { read: String(a.id) }, "marked read");
+  },
+};
+
 /** What an agent's token sees, in this order (tools/list is deterministic). */
 export const AGENT_TOOLS: Tool[] = [
   repos,
@@ -1314,4 +1520,9 @@ export const AGENT_TOOLS: Tool[] = [
   askDecision,
   decide,
   recordReportedDecision,
+  watch,
+  unwatch,
+  watches,
+  notifications,
+  readNotification,
 ];
