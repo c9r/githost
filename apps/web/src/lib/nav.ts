@@ -151,7 +151,7 @@ export const FEATURES = {
 /**
  * The UI's top-level path segments (pages/<segment>). `/<login>` and `/<owner>/<repo>` share the
  * root with them and static routes win, so none of these may be a login: each must be in the
- * gateway's RESERVED (apps/gateway/src/accounts/names.ts), and test/routes.test.mjs checks both
+ * gateway's RESERVED (apps/gateway/src/accounts/names.ts), and test/routes.test.ts checks both
  * ways. Adding a top-level page? Add it here, and tell plat-accounts to reserve it. (`-`, for
  * /-/ui, can't be a login anyway: logins start with a letter or digit.)
  */

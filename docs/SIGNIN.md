@@ -99,6 +99,6 @@ Any provider that publishes `/.well-known/openid-configuration`, issues authoriz
 
 ## What's proven where
 
-`tests/signin/run.mjs` runs every flow on this page end to end against a local identity provider (`tests/signin/mock-idp.mjs`). The mock speaks real OIDC (discovery, JWKS, RS256-signed ID tokens) and GitHub's OAuth endpoints, and enforces exact redirect URIs, PKCE and single-use codes. It covers the claim, joining under each policy, linking and unlinking, and refusing a bad or missing state, a replayed code, a wrong nonce, an expired or forged ID token, an unverified email, a disallowed domain, a cross-site start and someone else's identity.
+`tests/signin/run.ts` runs every flow on this page end to end against a local identity provider (`tests/signin/mock-idp.ts`). The mock speaks real OIDC (discovery, JWKS, RS256-signed ID tokens) and GitHub's OAuth endpoints, and enforces exact redirect URIs, PKCE and single-use codes. It covers the claim, joining under each policy, linking and unlinking, and refusing a bad or missing state, a replayed code, a wrong nonce, an expired or forged ID token, an unverified email, a disallowed domain, a cross-site start and someone else's identity.
 
 Only a real deploy can prove the round trips with the real providers: their consent screens, Google's and Entra's issuer quirks, and GitHub's PKCE support on github.com.

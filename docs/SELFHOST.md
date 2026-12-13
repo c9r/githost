@@ -241,7 +241,7 @@ Cloudflare's [Deploy to Cloudflare button](https://developers.cloudflare.com/wor
 pnpm selfhost --dry-run --host git.example.com
 ```
 
-`--dry-run` runs every step against a stand-in for wrangler's account commands that records what it would create, and a local stand-in registry for the image copy. It runs `wrangler deploy --dry-run` on the configs it generates, so wrangler builds both Workers and checks the configuration. Nothing is created or uploaded. The pretend account persists in `.wrangler/selfhost-dry-run.json`, so a second dry run shows what a rerun does: nothing new. GitHost's gate runs this on every change (`tests/selfhost/run.mjs`).
+`--dry-run` runs every step against a stand-in for wrangler's account commands that records what it would create, and a local stand-in registry for the image copy. It runs `wrangler deploy --dry-run` on the configs it generates, so wrangler builds both Workers and checks the configuration. Nothing is created or uploaded. The pretend account persists in `.wrangler/selfhost-dry-run.json`, so a second dry run shows what a rerun does: nothing new. GitHost's gate runs this on every change (`tests/selfhost/run.ts`).
 
 ## Troubleshooting
 
@@ -331,7 +331,7 @@ export HOST=https://staging.githost.ai ACCEPTANCE_TOKEN=<the token it printed>
 - **The battery:** GitHost's stand-in for the acceptance battery, run from the repository against the deployed URL. `BATTERY_STRICT=1` honors the 100 MB request cap of a Free or Pro zone (its one over-cap push is skipped, and the large repository arrives through the import API instead). `BATTERY_LOCK=0` skips a lock that only GitHost's own test machines use. It ends with every check passing.
 
   ```sh
-  BATTERY_URL=$HOST BATTERY_STRICT=1 BATTERY_LOCK=0 node tests/battery/run.mjs
+  BATTERY_URL=$HOST BATTERY_STRICT=1 BATTERY_LOCK=0 node tests/battery/run.ts
   ```
 
   The owner's own battery takes the same URL and token.

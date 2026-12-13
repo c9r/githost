@@ -247,7 +247,7 @@ describe("server rendering", () => {
   });
 });
 
-describe("axe in jsdom (structure, names, ARIA; no layout, so contrast is checked in contrast.test.mjs)", () => {
+describe("axe in jsdom (structure, names, ARIA; no layout, so contrast is checked in contrast.test.ts)", () => {
   const axeSource = readFileSync(require.resolve("axe-core/axe.min.js"), "utf8");
   test("every page is axe-clean", async () => {
     const { JSDOM, VirtualConsole } = require("jsdom");

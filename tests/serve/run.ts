@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// `node tests/serve/run.mjs`: the owner's contract for `pnpm acceptance:serve`, under conditions
+// `node tests/serve/run.ts`: the owner's contract for `pnpm acceptance:serve`, under conditions
 // the other suites don't reach. "ready" means it accepts requests, all of them:
 //   1. Cold: with the engine binary gone (cargo must build it again), git operations that need
 //      the engine work at the moment "ready" is printed: a push, then a clone.

@@ -1,6 +1,6 @@
 // The web Worker's subrequest audit (charter: a small, fixed number per invocation, whatever the
 // data). Every UI response carries the middleware's count, `x-githost-web-subrequests`: the
-// shell's own calls (who's signed in, the unread dot) plus the page's. tests/web/run.mjs records
+// shell's own calls (who's signed in, the unread dot) plus the page's. tests/web/run.ts records
 // it for every request it makes; at the end it fails if
 //   - a response lacks the header,
 //   - a page under apps/web/src/pages has no ceiling here (an unaudited page),
@@ -122,7 +122,7 @@ export function pageRoutes(pagesDir) {
   return { files, match: (path) => routes.find((r) => r.re.test(decodeURI(path.split("?")[0])))?.file ?? null };
 }
 
-/** The recorder run.mjs feeds every UI response to. */
+/** The recorder run.ts feeds every UI response to. */
 export function budgetRecorder(pagesDir) {
   const { files, match } = pageRoutes(pagesDir);
   const missing = []; // responses without the header
@@ -163,11 +163,11 @@ export function budgetRecorder(pagesDir) {
     report() {
       const problems = [];
       for (const m of missing) problems.push(`no ${HEADER} header: ${m}`);
-      for (const f of files) if (CEILINGS[f] === undefined) problems.push(`unaudited page: ${f} (add it to CEILINGS in tests/web/budget.mjs)`);
+      for (const f of files) if (CEILINGS[f] === undefined) problems.push(`unaudited page: ${f} (add it to CEILINGS in tests/web/budget.ts)`);
       for (const f of Object.keys(CEILINGS)) if (!files.includes(f)) problems.push(`a ceiling for a page that doesn't exist: ${f}`);
       // 404.astro, 429.astro and 500.astro render inside another page's invocation (a rewrite, a
       // throw), so they're counted there; their ceilings bind only a direct request.
-      for (const f of files) if (!max.has(f) && f !== "404.astro" && f !== "429.astro" && f !== "500.astro") problems.push(`never requested: ${f} (request it at its worst case in tests/web/run.mjs)`);
+      for (const f of files) if (!max.has(f) && f !== "404.astro" && f !== "429.astro" && f !== "500.astro") problems.push(`never requested: ${f} (request it at its worst case in tests/web/run.ts)`);
       problems.push(...over, ...grew);
       for (const u of unknown) problems.push(`no page matches ${u}`);
       const table = files.map((f) => `${String(max.get(f) ?? "-").padStart(3)} / ${String(CEILINGS[f] ?? "-").padStart(2)}  ${f}`).join("\n");

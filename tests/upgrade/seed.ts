@@ -1,11 +1,11 @@
-// The upgrade test's seed (tests/upgrade/run.mjs): write a little of everything githost stores into a
+// The upgrade test's seed (tests/upgrade/run.ts): write a little of everything githost stores into a
 // fresh host, through the API and git only, using endpoints that exist at the pinned old commit
-// (tests/upgrade/baseline.json). Returns a JSON-serializable manifest of what it made, for snapshot.mjs.
+// (tests/upgrade/baseline.json). Returns a JSON-serializable manifest of what it made, for snapshot.ts.
 //
 //   seed({ base, admin, work }) → manifest
 //     base:  "http://127.0.0.1:PORT"; admin: the ACCEPTANCE_TOKEN; work: a scratch dir for clones.
 //
-// CLI (debugging): node tests/upgrade/seed.mjs <base> <admin> <work>  → the manifest on stdout.
+// CLI (debugging): node tests/upgrade/seed.ts <base> <admin> <work>  → the manifest on stdout.
 //
 // Deterministic where it can be: fixed names, fixed commit/tag dates and authors (so the pushed
 // shas repeat run to run). Server-made things (squash commit, ids, times) are whatever the host gives.
@@ -16,7 +16,7 @@ import { join } from "node:path";
 
 export const WORKFLOW = "name: CI\non: workflow_dispatch\njobs:\n  hello:\n    runs-on: ubuntu-latest\n    steps:\n      - name: Say ok\n        run: echo ok\n";
 // Long enough for a loaded machine: the wait ends as soon as the run completes. A seed whose run
-// hasn't completed is marked `incomplete` and never cached (run.mjs): its run would still move.
+// hasn't completed is marked `incomplete` and never cached (run.ts): its run would still move.
 const CI_WAIT_MS = 600_000;
 
 export async function seed({ base, admin, work, log = (s) => process.stderr.write(`[seed] ${s}\n`) }) {
@@ -236,7 +236,7 @@ export async function seed({ base, admin, work, log = (s) => process.stderr.writ
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const [base, admin, work] = process.argv.slice(2);
-  if (!base || !admin || !work) { console.error("usage: node tests/upgrade/seed.mjs <base> <admin token> <work dir>"); process.exit(2); }
+  if (!base || !admin || !work) { console.error("usage: node tests/upgrade/seed.ts <base> <admin token> <work dir>"); process.exit(2); }
   const m = await seed({ base, admin, work });
   process.stdout.write(JSON.stringify(m, null, 2) + "\n");
 }

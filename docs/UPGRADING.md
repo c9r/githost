@@ -84,12 +84,12 @@ To add a stop: the expand reads and writes nothing from the old home, its sync m
 
 ## How upgrades are proven
 
-The gate's `upgrade` suite (`tests/upgrade/run.mjs`) checks the whole path, not only the schema:
+The gate's `upgrade` suite (`tests/upgrade/run.ts`) checks the whole path, not only the schema:
 
-1. An older GitHost, the commit pinned in `tests/upgrade/baseline.json`, is built and served with a fresh state. It's seeded through its own API and git: people, agents (one with a rotated token, one revoked), a fine-grained token, an org and team, repositories with branches and tags, issues with labels, a milestone, assignees, comments and reactions, a merged and an open pull request with reviews and line comments, branch protection, releases with an asset, statuses, a check run with an annotation, a real workflow run, and a webhook. Everything it serves is recorded (`snapshot.mjs`).
+1. An older GitHost, the commit pinned in `tests/upgrade/baseline.json`, is built and served with a fresh state. It's seeded through its own API and git: people, agents (one with a rotated token, one revoked), a fine-grained token, an org and team, repositories with branches and tags, issues with labels, a milestone, assignees, comments and reactions, a merged and an open pull request with reviews and line comments, branch protection, releases with an asset, statuses, a check run with an annotation, a real workflow run, and a webhook. Everything it serves is recorded (`snapshot.ts`).
 2. This code serves a copy of that state. Everything recorded must still be there and unchanged (newer code may add fields).
 3. The baseline serves the state this code migrated, and everything must match again. This proves a rollback works. (Past a class deletion, it proves the data stays readable to the older code, but Cloudflare won't roll back across the deletion: see "Durable Object classes".) A contract release whose pin can't go back at all (it drops tables the baseline writes) may skip this step: `back.skip` in `tests/upgrade/baseline.json` gives the reason, and `back.for` names the pinned commit, so a later re-pin that forgets to remove it fails.
-4. This code serves the state once more and takes writes: a push, a comment, a new pull request numbered after the seeded ones, and a new agent and repository. Then `schema.mjs` compares, class by class, the SQLite of objects made fresh with the ones upgraded. A difference means a shipped migration was edited.
+4. This code serves the state once more and takes writes: a push, a comment, a new pull request numbered after the seeded ones, and a new agent and repository. Then `schema.ts` compares, class by class, the SQLite of objects made fresh with the ones upgraded. A difference means a shipped migration was edited.
 
 The first run in a checkout builds and seeds the baseline, which takes minutes. The result is cached under `target/upgrade/`, or under `GITHOST_UPGRADE_CACHE`. After that, the suite takes about 20 seconds. **When a release is tagged, re-pin:** put the tag's commit in `baseline.json`. The seed may only use what the baseline serves.
 
