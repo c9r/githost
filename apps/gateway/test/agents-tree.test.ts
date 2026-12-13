@@ -478,6 +478,9 @@ describe("the team case", () => {
 });
 
 describe("a person's agent from before V2", () => {
+  // Real work at scale (an agent tree from before V2, migrated and walked): about 3 s alone, so the gate's
+  // parallel load can pass the 5 s default; its own timeout instead
+  // (program projects/platform/issues/ci-test-times-out-under-load.md).
   it("gets its person as chain, walks what that narrowed, and its person hears once", async () => {
     const pat = await user("tw-pat");
     const zed = await user("tw-zed");
@@ -540,7 +543,7 @@ describe("a person's agent from before V2", () => {
           .one().n,
     );
     expect(state).toBe("done");
-  });
+  }, 30_000);
 });
 
 describe("a restore fails closed (accounts format 2, scripts/backup.ts)", () => {

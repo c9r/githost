@@ -373,6 +373,9 @@ describe("GET /repos/:o/:r/collaborators", () => {
     expect(pages).toEqual([["pp-qz1", "pp-qz2"], ["pp-qz3"]]);
   });
 
+  // Real work at scale (a repository, its grants, and a read as each kind of caller): about 3 s alone, so the gate's
+  // parallel load can pass the 5 s default; its own timeout instead
+  // (program projects/platform/issues/ci-test-times-out-under-load.md).
   it("a person's public repository: its owner and direct collaborators, listed to anyone in it; not to an outsider", async () => {
     const eve = await user("pp-eve");
     const fay = await user("pp-fay");
@@ -421,5 +424,5 @@ describe("GET /repos/:o/:r/collaborators", () => {
     expect(brief(outside.json)).toEqual([
       ["pp-fay", "triage", "direct=triage"],
     ]);
-  });
+  }, 30_000);
 });
