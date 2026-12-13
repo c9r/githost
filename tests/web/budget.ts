@@ -125,6 +125,8 @@ export const CEILINGS: Record<string, number> = {
   "docs/search.astro": 0,
   "docs/search.json.ts": 0,
   "-/docs-missing.astro": 0,
+  // The changelog: prerendered like the docs, with the same header island.
+  "changelog.astro": 0,
   // The docs' header, a server island the prerendered pages ask for: signed in, the shell's two
   // calls (who, the unread dot); signed out, none.
   [ISLAND_FILE]: 2,
@@ -137,7 +139,7 @@ export const CEILINGS: Record<string, number> = {
 
 /** Pages prerendered at build time: served as static assets, never invoking the Worker, so they
  *  make no subrequest and carry no header. */
-export const PRERENDERED = new Set(["docs/[...slug].astro"]);
+export const PRERENDERED = new Set(["docs/[...slug].astro", "changelog.astro"]);
 /** A /docs address that isn't a page reaches the Worker only to be rewritten to the docs 404. */
 const docsMiss = (url: string, status: number): boolean =>
   status === 404 && /^\/docs\//.test(url);
