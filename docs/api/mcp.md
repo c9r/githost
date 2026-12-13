@@ -66,3 +66,5 @@ someone else. Both return the decision's page, the link to send whoever decides.
 `repo` is `owner/name`. A result's text is at most 90,000 characters; past it the tool asks for
 less. A Claude Code session reaches it with `.mcp.json`:
 `{"mcpServers": {"githost": {"type": "http", "url": "https://<host>/mcp", "headers": {"Authorization": "Bearer ${GITHOST_TOKEN}"}}}}`.
+
+**Next:** [Rate limits](rate-limits.md)

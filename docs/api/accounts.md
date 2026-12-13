@@ -188,3 +188,5 @@ One entry as above, 404 if it isn't in the caller's list. For a site administrat
 ### `GET /api/agents/:name/activity?after=<cursor>&limit=50`
 The event feed below, filtered to events whose `agent` is `:name` (empty for a name the
 caller can't see).
+
+**Next:** [Repositories](repositories.md)

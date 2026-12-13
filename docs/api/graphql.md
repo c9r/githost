@@ -6,7 +6,7 @@ order: 12
 
 # GraphQL (`POST /api/graphql`)
 
-GitHub's GraphQL API, the subset `gh` sends (pinned gh 2.107.0: repo view/clone/create, issue create/list/view/comment/close, pr create/list/view/checks/diff/review/merge, `--auto` included, and run view/watch's pull-request lookup). Types and fields use GitHub's names and shapes. The schema is `apps/gateway/src/api/graphql/schema.ts`, and introspection (`__type`, `__schema`) answers from it. It costs no Durable Object call.
+GitHub's GraphQL API, the subset `gh` sends (pinned gh 2.107.0: repo view/clone/create, issue create/list/view/comment/close, pr create/list/view/checks/diff/review/merge, `--auto` included, and run view/watch's pull-request lookup). Types and fields use GitHub's names and shapes. Introspection (`__type`, `__schema`) answers from the schema githost serves. It costs no Durable Object call.
 
 - **Request:** `POST /api/graphql` with `{"query", "variables"?, "operationName"?}`. Without `operationName`, the query's only operation runs, as gh sends it. A credential is required, in any form the REST API takes (`Authorization: token …`, `Bearer`, Basic, the session cookie). Without one the answer is 401 `This endpoint requires you to be authenticated.`, and a bad one gets 401 `Bad credentials`. Queries are at most 64 KiB.
 - **Answers:** HTTP 200 with `{"data", "errors"}` as GitHub writes them. Each error is `{type?, path, locations, message}`:
@@ -14,9 +14,9 @@ GitHub's GraphQL API, the subset `gh` sends (pinned gh 2.107.0: repo view/clone/
   - `FORBIDDEN` when a role or token doesn't allow the operation.
   - `UNPROCESSABLE` when the REST route refuses the change (not mergeable, a validation failure).
   Partial data comes with the errors, as on GitHub.
-- **Access:** before anything runs, every repository the query names is authorized once. A repository is named by `repository(owner, name)`, by a node id in the arguments, or by `repo:`. Every field is then answered by the same `/api/v3` route a REST client would call (`api/graphql/dispatch.ts`), with that route's `can()` check. GraphQL adds no permissions of its own: an operation is allowed exactly when its REST route is.
+- **Access:** before anything runs, every repository the query names is authorized once. A repository is named by `repository(owner, name)`, by a node id in the arguments, or by `repo:`. Every field is then answered by the same `/api/v3` route a REST client would call, with that route's `can()` check. GraphQL adds no permissions of its own: an operation is allowed exactly when its REST route is.
 
-**Limits, checked from the query alone before any call** (`api/graphql/plan.ts`). An over-limit query gets only `errors` and makes no subrequest:
+**Limits, checked from the query alone before any call.** An over-limit query gets only `errors` and makes no subrequest:
 
 | Limit | Value | Error `type` |
 |---|---|---|
@@ -24,10 +24,10 @@ GitHub's GraphQL API, the subset `gh` sends (pinned gh 2.107.0: repo view/clone/
 | Nodes: each connection's `first`/`last` times its parents' | ≤ 100,000 | `MAX_NODE_LIMIT_EXCEEDED` |
 | Depth (introspection exempt) | ≤ 12 | `MAX_DEPTH_EXCEEDED` |
 | Repositories per request | ≤ 3 | `RESOURCE_LIMITS_EXCEEDED` |
-| Worst-case subrequests: authorize (1 + 2 per repository) plus each route the query can reach, at that route's audited ceiling (`api/graphql/sources.ts`) | ≤ 10 (the program holds every route to 10 of the 16-subrequest budget) | `RESOURCE_LIMITS_EXCEEDED` |
+| Worst-case subrequests: authorize (1 + 2 per repository) plus each route the query can reach, at that route's audited ceiling | ≤ 10 (the program holds every route to 10 of the 16-subrequest budget) | `RESOURCE_LIMITS_EXCEEDED` |
 | A field that needs its own route call (comments, reviews, a pull request's merge state, status checks) under a list of more than one object | refused | `RESOURCE_LIMITS_EXCEEDED` |
 
-So a request's subrequests can't grow with the data. A list is one REST page, whatever the page holds. Per-item detail is asked about one object at a time, as gh does (`pr view`, `issue view`). Every answer carries `x-githost-graphql-plan`, the plan's worst case, beside `x-githost-subrequests`, the measured count. tests/api/graphql.ts holds measured ≤ plan ≤ each operation's ceiling for every operation gh sends. gh's heaviest operations, `pr view` and `pr checks`, plan 10: authorize 3 and the pull request's view 7 (below), which carries its comments, its head commit's checks and its base's required contexts. They measure 8.
+So a request's subrequests can't grow with the data. A list is one REST page, whatever the page holds. Per-item detail is asked about one object at a time, as gh does (`pr view`, `issue view`). Every answer carries `x-githost-graphql-plan`, the plan's worst case, beside `x-githost-subrequests`, the measured count. githost's tests hold measured ≤ plan ≤ each operation's ceiling for every operation gh sends. gh's heaviest operations, `pr view` and `pr checks`, plan 10: authorize 3 and the pull request's view 7 (below), which carries its comments, its head commit's checks and its base's required contexts. They measure 8.
 
 A pull request asked for by number or id is read through `GET /api/v3/repos/{owner}/{repo}/pulls/{n}/view`: a githost extension, not a GitHub route (also `/api/repos/:repo/…`), one Repo Durable Object read, with GET pull's calls exactly (at most 10 with authorize; 304 when unchanged, as GET pull). It answers `{pull, reviews, review_comments, comments, comments_last, check_runs, status, required_checks}`:
 - `pull`, `reviews`, `review_comments`, `comments`: each `{status, body, link}` as its own GET would answer it (GET pull with `viewer`; the first 100 reviews, review comments and conversation comments);
@@ -57,3 +57,5 @@ So `comments(first: N)` and `comments(last: N)` (N ≤ 100) and the head commit'
 GitHub's REST API covers `gh run …`.
 
 **Totals:** collab's list routes now also send `x-total-count` (githost's addition, the list's size), which GraphQL uses for `totalCount`.
+
+**Next:** [gh, the GitHub CLI](gh.md)

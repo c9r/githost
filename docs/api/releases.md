@@ -117,6 +117,8 @@ Queues feed after a write returns (Repo DO outbox → `events` → router → `i
 of another org that you hold a role on reaches your own Tenant one step later. Losing a role
 hides that repository from you in the same request. They are eventually consistent: a
 write shows up there typically within tens of milliseconds locally (median 26 ms, max 50 ms
-in `tests/api`), never before the write itself returned. A client that must see its own
+in githost's tests), never before the write itself returned. A client that must see its own
 write polls, or long-polls the feed with `wait`. Per-repository reads (`refs`, `log`,
 `reviews`, `commits`, …) read the repository itself and are immediate.
+
+**Next:** [Actions, checks and statuses](ci.md)

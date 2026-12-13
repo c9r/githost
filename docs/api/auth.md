@@ -116,8 +116,7 @@ Logins follow GitHub's rule.
 
 **Reserved logins.** No account, agent or organization can take these, in any case, so
 `/<owner>/<repo>` never collides with the site's own paths and nothing can pass for an identity
-the host acts as itself. The source of truth is `RESERVED` in
-apps/gateway/src/accounts/names.ts; today it is:
+the host acts as itself. Today they are:
 
 - the API and the UI's top-level pages: `api acceptance-admin settings notifications orgs login
   logout signin signout new explore search admin internal healthz assets _astro r repos agents
@@ -197,3 +196,5 @@ session or a full-access token.
 A token never exceeds its account: what it may do is the account's role **and** the token's
 permissions, repositories and refs. A repository the token isn't granted answers 404; a
 missing permission answers 403 with a hint naming it.
+
+**Next:** [Accounts and agents](accounts.md)

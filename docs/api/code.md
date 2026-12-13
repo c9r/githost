@@ -245,3 +245,5 @@ past 500 readable repositories, `incomplete_results: true`.
 Queues up to 50 repositories (by name, after `after`) for indexing: code, then commits (issue
 and pull request text needs none: each repository indexes it as it's written). `202 {queued: [names], next}`; call again with `after=<next>` until `next` is null.
 For repositories that existed before search did.
+
+**Next:** [Issues and pull requests](pulls.md)
