@@ -248,6 +248,7 @@ describe("handBack (the Repo DO's side of retiring)", () => {
       login: "plead",
       reason: "assign",
       self: true,
+      state: { now: { assigned: "1" }, was: { assigned: "0" } },
     });
     expect(evs[1]).toMatchObject({
       reason: "enabler retired",
@@ -292,6 +293,7 @@ describe("handBack (the Repo DO's side of retiring)", () => {
       login: "plead",
       reason: "review_requested",
       self: true,
+      state: { now: { review: "1" }, was: { review: "0" } },
     });
     expect(
       ((await stub.handBack(plead(repo), 3, from, reaches)) as { ok: J }).ok,
