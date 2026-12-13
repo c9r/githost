@@ -45,9 +45,6 @@ jobs:
       GITHOST_SKIP_PREBUILD: "1"
       # What the change touches (gate.ts decides ui and the browser passes from it).
       GATE_BASE: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
-      # The queue already runs one gate at a time; the machine's load is the job's to wait out
-      # only up to its timeout, so the gate's own load wait (tests/load.ts) would just burn it.
-      GATE_NO_WAIT: "1"
     steps:
       - uses: actions/checkout@v4
         with:
