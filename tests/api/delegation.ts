@@ -8,6 +8,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { receiver } from "./hookserver.ts";
 import type { Delivery } from "./hookserver.ts";
+import { must } from "./types.ts";
 import type { Helpers, Principal, Resp } from "./types.ts";
 
 interface Login {
@@ -274,13 +275,9 @@ export async function run(t: Helpers) {
         note: "you know this code",
       });
       eq(r.status, 200, `delegate: ${r.text}`);
+      const link = must(r.json.chain[0], "chain[0]");
       eq(
-        [
-          r.json.holder.login,
-          r.json.chain.length,
-          r.json.chain[0].from.login,
-          r.json.chain[0].note,
-        ],
+        [r.json.holder.login, r.json.chain.length, link.from.login, link.note],
         [bot1.name, 1, lee.name, "you know this code"],
         "chain",
       );
@@ -413,11 +410,12 @@ export async function run(t: Helpers) {
         403,
         "the author agent on agents/*",
       );
-      for (const [m, path] of [
+      const probes: [string, string][] = [
         ["GET", "settings"],
         ["GET", "rules"],
         ["POST", "rules"],
-      ])
+      ];
+      for (const [m, path] of probes)
         eq(
           (
             await call(m, `${V}/decisions/${path}`, {

@@ -245,15 +245,21 @@ export async function cachedBuild(
     const done = lookup(o);
     if (done) return { paths: done, built: false };
     const built = await build();
-    const wrong = o.names
-      .map((n) => o.verify?.(n, built[n]))
+    const each = o.names.map((n): [string, string] => {
+      const p = built[n];
+      if (p === undefined)
+        throw new Error(`bin cache: the build returned no path for ${n}`);
+      return [n, p];
+    });
+    const wrong = each
+      .map(([n, p]) => o.verify?.(n, p))
       .find((w) => w !== undefined && w !== null);
     if (wrong !== undefined && wrong !== null) {
       o.log(`bin cache: not publishing: ${wrong}`);
       return { paths: built, built: true };
     }
     const paths: Record<string, string> = {};
-    for (const n of o.names) paths[n] = publish(o, n, built[n]);
+    for (const [n, p] of each) paths[n] = publish(o, n, p);
     evict(o.dir, o.names);
     return { paths, built: true };
   } finally {

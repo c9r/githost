@@ -69,6 +69,12 @@ export async function snapshot({
   work: string;
 }): Promise<Snapshot> {
   const P = m.principals;
+  /** The seeded principal `name`: one the manifest must hold. */
+  const principal = (name: string) => {
+    const p = P[name];
+    if (p === undefined) throw new Error(`manifest: no principal ${name}`);
+    return p;
+  };
   async function get(
     path: string,
     token = admin,
@@ -139,22 +145,28 @@ export async function snapshot({
   for (const name of Object.keys(P))
     agent[name] = await body(`/api/agents/${encodeURIComponent(name)}`);
   // Refusals: the revoked principal's token, and the rotated one's old token (401 both, and stays so).
-  s.refused.revoked = await status("/api/v3/user", P.gone.token);
-  s.refused.rotatedOld = await status("/api/v3/user", P.rot.oldToken);
+  s.refused.revoked = await status("/api/v3/user", principal("gone").token);
+  s.refused.rotatedOld = await status(
+    "/api/v3/user",
+    principal("rot").oldToken,
+  );
   s.refused.revokedGit = gitStatus(
     base,
     "upa",
-    { name: "gone", token: P.gone.token },
+    { name: "gone", token: principal("gone").token },
     work,
   );
   // Tokens: bot-b's, listed by its owner.
-  s.tokens["bot-b"] = await body("/api/v3/users/bot-b/tokens", P.hal.token);
-  s.tokens.hal = await body("/api/v3/user/tokens", P.hal.token);
+  s.tokens["bot-b"] = await body(
+    "/api/v3/users/bot-b/tokens",
+    principal("hal").token,
+  );
+  s.tokens.hal = await body("/api/v3/user/tokens", principal("hal").token);
 
   // ---- The organization ----
   if (m.org) {
     const o = m.org.login,
-      hal = P.hal.token;
+      hal = principal("hal").token;
     const org: OrgSnap = {
       api: await body(`/api/orgs/${o}`, hal),
       members: await body(`/api/orgs/${o}/members?limit=500`, hal),
@@ -172,11 +184,14 @@ export async function snapshot({
       org.teamRepos[t] = await body(`/api/orgs/${o}/teams/${t}/repos`, hal);
     }
     for (const who of m.org.members)
-      org.memberOrgs[who] = await body("/api/me/orgs", P[who].token);
+      org.memberOrgs[who] = await body("/api/me/orgs", principal(who).token);
   }
 
   // ---- Repositories ----
-  const reader = { name: "bot-b", token: P["bot-b"].fineGrained!.token }; // git and reads with a stored fine-grained token
+  const reader = {
+    name: "bot-b",
+    token: principal("bot-b").fineGrained!.token,
+  }; // git and reads with a stored fine-grained token
   for (const [key, repo] of Object.entries(m.repos)) {
     const R = `/api/repos/${repo.api}`,
       V = repo.v3;
@@ -613,12 +628,14 @@ export function compare(
         ? t.slice(0, 117) + "..."
         : t;
   };
-  function walk(a: unknown, b: unknown, path: string): number | undefined {
+  function walk(a: unknown, b: unknown, path: string): void {
     const r = rule(path);
     if (r?.kind === "ignore") return;
     if (Array.isArray(a)) {
-      if (!Array.isArray(b))
-        return out.push(`${path}: was an array of ${a.length}, now ${show(b)}`);
+      if (!Array.isArray(b)) {
+        out.push(`${path}: was an array of ${a.length}, now ${show(b)}`);
+        return;
+      }
       const k = idKey(a as Rec[]);
       if (k && (b.length === 0 || idKey(b as Rec[]) === k)) {
         const byId = new Map((b as Rec[]).map((x) => [String(x[k]), x]));
@@ -637,8 +654,10 @@ export function compare(
       return;
     }
     if (a && typeof a === "object") {
-      if (!b || typeof b !== "object" || Array.isArray(b))
-        return out.push(`${path}: was an object, now ${show(b)}`);
+      if (!b || typeof b !== "object" || Array.isArray(b)) {
+        out.push(`${path}: was an object, now ${show(b)}`);
+        return;
+      }
       for (const [key, x] of Object.entries(a)) {
         const p = path ? `${path}.${key}` : key;
         if (!(key in b)) {
@@ -686,9 +705,16 @@ export function compare(
 if (import.meta.url === `file://${process.argv[1]}`) {
   const args = process.argv.slice(2);
   if (args[0] === "--compare") {
+    const [, beforePath, afterPath] = args;
+    if (!beforePath || !afterPath) {
+      console.error(
+        "usage: node tests/upgrade/snapshot.ts --compare <a.json> <b.json>",
+      );
+      process.exit(2);
+    }
     const d = compare(
-      JSON.parse(readFileSync(args[1], "utf8")),
-      JSON.parse(readFileSync(args[2], "utf8")),
+      JSON.parse(readFileSync(beforePath, "utf8")),
+      JSON.parse(readFileSync(afterPath, "utf8")),
     );
     for (const x of d) console.log(x);
     console.error(`${d.length} difference(s)`);

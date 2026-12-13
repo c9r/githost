@@ -19,7 +19,8 @@ const missing: string[] = []; // collab responses without the header
 
 /** `METHOD {repo}/…` for a collab API path, or null if it isn't one. */
 export function routeOf(method: string, path: string): string | null {
-  let p = path.split("?")[0];
+  const q = path.indexOf("?");
+  let p = q < 0 ? path : path.slice(0, q);
   let base: string;
   let m: RegExpExecArray | null;
   if ((m = /^\/api\/v3\/repos\/[^/]+\/[^/]+(\/.*)?$/.exec(p)))
@@ -79,10 +80,13 @@ export function record(
 /** The collab queue's invocations, from serve's log: kind -> most subrequests. */
 export function queueCosts(log: string) {
   const q = new Map<string, number>();
-  for (const m of log.matchAll(
+  for (const [line, kind, n] of log.matchAll(
     /audit queue githost-collab(?:-preview)? (\S+) (\d+)/g,
-  ))
-    q.set(m[1], Math.max(q.get(m[1]) ?? 0, Number(m[2])));
+  )) {
+    if (kind === undefined || n === undefined)
+      throw new Error(`queueCosts: unparsed ${line}`);
+    q.set(kind, Math.max(q.get(kind) ?? 0, Number(n)));
+  }
   return q;
 }
 

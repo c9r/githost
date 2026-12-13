@@ -38,7 +38,15 @@ import { mergeQueue } from "./queue.ts";
 import { overlap } from "./overlap.ts";
 import { auditCheck, budgetChecks, installRecorder } from "./budget.ts";
 import { unthrottle } from "./unthrottle.ts";
-import type { Call, CallOpts, Helpers, Ok, Principal, Resp } from "./types.ts";
+import {
+  must,
+  type Call,
+  type CallOpts,
+  type Helpers,
+  type Ok,
+  type Principal,
+  type Resp,
+} from "./types.ts";
 import type { AddressInfo } from "node:net";
 import type { IncomingHttpHeaders } from "node:http";
 
@@ -450,7 +458,7 @@ const call: Call = async <T>(
         ? raw
         : body !== undefined
           ? JSON.stringify(body)
-          : undefined,
+          : null,
   });
   const text = await res.text();
   let json: unknown = null;
@@ -612,14 +620,10 @@ async function main() {
           auth: bearer(rita),
         });
         eq(pulls.length, 1, "pulls");
-        rid = pulls[0].number;
+        const pull = must(pulls[0], "the pull request");
+        rid = pull.number;
         eq(
-          [
-            pulls[0].title,
-            pulls[0].review_state,
-            pulls[0].head.sha,
-            pulls[0].user.login,
-          ],
+          [pull.title, pull.review_state, pull.head.sha, pull.user.login],
           ["Add a", "open", c1, alice.name],
           "pull request",
         );
@@ -643,9 +647,14 @@ async function main() {
           `ls-remote: ${ls}`,
         );
         // The ref log as the API shows it: the pull request's head under its client name.
-        const [l] = await ok<LogRow[]>("GET", `/api/repos/${R}/log?limit=1`, {
-          auth: bearer(rita),
-        });
+        const l = must(
+          (
+            await ok<LogRow[]>("GET", `/api/repos/${R}/log?limit=1`, {
+              auth: bearer(rita),
+            })
+          )[0],
+          "log row",
+        );
         eq(
           [l.ref, l.reason, l.pull_request],
           [`refs/pull/${rid}/head`, "pull_request", rid],
@@ -675,8 +684,9 @@ async function main() {
             }),
           (p) => p.pulls?.length === 1,
         );
+        const listed = must(page.pulls[0], "pulls page row");
         eq(
-          [page.pulls[0].id, page.pulls[0].source, "reviews" in page],
+          [listed.id, listed.source, "reviews" in page],
           [rid, `refs/pull/${rid}/head`, false],
           "pulls page",
         );
@@ -712,7 +722,7 @@ async function main() {
                 authorization: bearer(who),
                 ...(body ? { "content-type": "application/json" } : {}),
               },
-              body: body ? JSON.stringify(body) : undefined,
+              body: body ? JSON.stringify(body) : null,
             });
             const text = await r.text();
             expect(
@@ -936,7 +946,7 @@ async function main() {
           "merged pull request",
         );
         const log = await ok<LogRow[]>("GET", `/acceptance/repos/${R}/log`);
-        const last = log[log.length - 1];
+        const last = must(log.at(-1), "the log's last row");
         eq(
           [last.agent, last.ref, last.new],
           [hana.name, "refs/heads/main", c1],
@@ -1065,16 +1075,18 @@ async function main() {
         `/api/repos/${R}/commits?ref=main`,
         { auth: bearer(rita) },
       );
+      const c0 = must(cs[0], "the commit");
       eq(
-        [cs.length, cs[0].oid, cs[0].pushedBy?.agent],
+        [cs.length, c0.oid, c0.pushedBy?.agent],
         [1, c1, alice.name],
         "commits",
       );
       const c = await ok<{
         files: { path: string; status: string; additions: number }[];
       }>("GET", `/api/repos/${R}/commits/${c1}`, { auth: bearer(rita) });
+      const f0 = must(c.files[0], "the commit's file");
       eq(
-        [c.files[0].path, c.files[0].status, c.files[0].additions],
+        [f0.path, f0.status, f0.additions],
         ["a.txt", "added", 3],
         "commit diff",
       );
@@ -1188,7 +1200,7 @@ async function main() {
       const open = await ok<Pull[]>("GET", `/api/repos/${R}/pulls?state=open`, {
         auth: bearer(alice),
       });
-      const id = open[0].number;
+      const id = must(open[0], "the open pull request").number;
       const detail = await ok<Pull>("GET", `/api/repos/${R}/pulls/${id}`, {
         auth: bearer(alice),
       });
@@ -1233,14 +1245,15 @@ async function main() {
       const open = await ok<Pull[]>("GET", `/api/repos/${R}/pulls?state=open`, {
         auth: bearer(alice),
       });
+      const o0 = must(open[0], "the open pull request");
       eq(
-        [open.length, open[0].revision, open[0].review_state],
+        [open.length, o0.revision, o0.review_state],
         [1, 2, "open"],
         "updated pull request",
       );
       const rs = await ok<Review[]>(
         "GET",
-        `/api/repos/${R}/pulls/${open[0].number}/reviews`,
+        `/api/repos/${R}/pulls/${o0.number}/reviews`,
         { auth: bearer(alice) },
       );
       eq(
@@ -1298,7 +1311,11 @@ async function main() {
         `/api/repos/${R}/events?limit=2&after=${page.cursor}`,
         { auth: bearer(rita) },
       );
-      eq(next.events[0].id, all.events[2].id, "page 2");
+      eq(
+        must(next.events[0], "page 2's first event").id,
+        must(all.events[2], "the third event").id,
+        "page 2",
+      );
       const t0 = Date.now();
       const waiting = ok<Feed>(
         "GET",
@@ -1314,7 +1331,7 @@ async function main() {
       const w = await waiting;
       expect(
         w.events.length >= 1 &&
-          w.events[0].body === "ping" &&
+          w.events[0]?.body === "ping" &&
           Date.now() - t0 < 9000,
         `long-poll ${JSON.stringify(w)}`,
       );
@@ -1379,8 +1396,13 @@ async function main() {
               (xs) => xs.length > 0,
               what,
             );
-          const [ping] = await waitFor(
-            (g) => g.headers["x-github-event"] === "ping",
+          const ping = must(
+            (
+              await waitFor(
+                (g) => g.headers["x-github-event"] === "ping",
+                "ping delivery",
+              )
+            )[0],
             "ping delivery",
           );
           eq(
@@ -1405,7 +1427,8 @@ async function main() {
             (xs) => xs.length >= 2,
             "push retried",
           );
-          const [first, second] = pushes;
+          const first = must(pushes[0], "first push delivery");
+          const second = must(pushes[1], "second push delivery");
           const p = JSON.parse(second.body);
           eq(
             [
@@ -1460,9 +1483,12 @@ async function main() {
             ],
             "delivery log",
           );
-          await ok("POST", `${H}/${hook.id}/deliveries/${log[0].id}/attempts`, {
-            auth: bearer(alice),
-          });
+          const delivered = must(log[0], "the latest delivery");
+          await ok(
+            "POST",
+            `${H}/${hook.id}/deliveries/${delivered.id}/attempts`,
+            { auth: bearer(alice) },
+          );
           await until(
             async () =>
               got.filter((g) => g.headers["x-github-event"] === "push"),
@@ -1474,12 +1500,13 @@ async function main() {
               ok<Delivery[]>("GET", `${H}/${hook.id}/deliveries`, {
                 auth: bearer(alice),
               }),
-            (l) => l[0].redelivery === true,
+            (l) => must(l[0], "the latest delivery").redelivery === true,
             "redelivery logged",
           );
+          const redelivered = must(again[0], "the redelivery");
           eq(
-            [again[0].guid, again[0].status_code],
-            [log[0].guid, 200],
+            [redelivered.guid, redelivered.status_code],
+            [delivered.guid, 200],
             "redelivered",
           );
         } finally {
@@ -1545,8 +1572,9 @@ async function main() {
           ),
         (rs) => rs[0]?.defaultBranch === "refs/heads/main",
       );
+      const r0 = must(rs[0], "the repo");
       eq(
-        [rs[0].name, rs[0].role, rs[0].defaultBranch],
+        [r0.name, r0.role, r0.defaultBranch],
         [R, "writer", "refs/heads/main"],
         "repos",
       );
@@ -1588,11 +1616,14 @@ async function main() {
     await check(
       "squash merge: one commit on the target, authored by the review's author, committed by the merger",
       async () => {
-        const id = (
-          await ok<Pull[]>("GET", `/api/repos/${R}/pulls?state=open`, {
-            auth: bearer(alice),
-          })
-        )[0].number;
+        const id = must(
+          (
+            await ok<Pull[]>("GET", `/api/repos/${R}/pulls?state=open`, {
+              auth: bearer(alice),
+            })
+          )[0],
+          "the open pull request",
+        ).number;
         const bad = await call("PUT", `/api/repos/${R}/pulls/${id}/merge`, {
           body: { merge_method: "octopus" },
         });
@@ -1660,11 +1691,14 @@ async function main() {
           remote(R, alice),
           "HEAD:refs/for/main",
         );
-        const t4 = (
-          await ok<Pull[]>("GET", `/api/repos/${R}/pulls?state=open`, {
-            auth: bearer(alice),
-          })
-        )[0].number;
+        const t4 = must(
+          (
+            await ok<Pull[]>("GET", `/api/repos/${R}/pulls?state=open`, {
+              auth: bearer(alice),
+            })
+          )[0],
+          "the open pull request",
+        ).number;
         // Main moves first (another review, merged as a fast-forward).
         await git(other, "reset", "-q", "--hard", "FETCH_HEAD");
         writeFileSync(join(other, "e.txt"), "e\n");
@@ -1862,11 +1896,8 @@ async function main() {
         const log = await ok<LogRow[]>("GET", `/api/repos/${enc}/log`, {
           auth: bearer(uma),
         });
-        eq(
-          [log[0].agent, log[0].ref],
-          [mo.name, "refs/heads/main"],
-          "attributed",
-        );
+        const row = must(log[0], "the log row");
+        eq([row.agent, row.ref], [mo.name, "refs/heads/main"], "attributed");
         const clone = join(tmp, "svc");
         await git(
           tmp,
@@ -2238,10 +2269,11 @@ async function main() {
         await git(w, "commit", "-qam", "change");
         for (let i = 0; i < N; i++) {
           const name = `scale-${R}-${String(i).padStart(2, "0")}`;
+          const other = must(others[i % 20], `agent ${i % 20}`);
           await ok("POST", "/api/repos", {
             body: {
               name,
-              writers: [alice.name, others[i % 20].name],
+              writers: [alice.name, other.name],
               readers: [rita.name],
             },
           });
@@ -2258,7 +2290,7 @@ async function main() {
             "-q",
             "-o",
             `title=Scale ${i}`,
-            remote(name, others[i % 20]),
+            remote(name, other),
             "HEAD:refs/for/main",
           );
         }
@@ -2285,9 +2317,10 @@ async function main() {
         // Every view costs the same with 60 repositories as with one.
         for (const [path, who] of views(rita)) {
           const n = await cost(path, bearer(who));
+          const was = must(before[path], `${path}: its cost with 1 repo`);
           expect(
-            n <= before[path],
-            `${path}: ${before[path]} subrequests with 1 repo, ${n} with ${N}`,
+            n <= was,
+            `${path}: ${was} subrequests with 1 repo, ${n} with ${N}`,
           );
         }
         for (const [path] of views(hana)) await cost(path, bearer(hana));
@@ -2558,7 +2591,10 @@ async function main() {
           )
         ).json;
         eq(
-          [rl.resources.core.limit, rl.resources.graphql.limit],
+          [
+            must(rl.resources.core, "rate_limit core").limit,
+            must(rl.resources.graphql, "rate_limit graphql").limit,
+          ],
           [5000, 5000],
           "GET /rate_limit",
         );
@@ -2744,14 +2780,14 @@ async function main() {
           "subrequests with repo: (verify, Repo DO, engine)",
         );
         eq(r.json.total_count, 1, "total_count");
-        const it = r.json.items[0];
+        const it = must(r.json.items[0], "the item");
         eq(
           [it.name, it.path, it.repository.full_name],
           ["lib.rs", "lib.rs", `acceptance/${S}`],
           "item",
         );
-        const tm = it.text_matches[0];
-        const [a, b] = tm.matches[0].indices;
+        const tm = must(it.text_matches[0], "the item's text match");
+        const [a, b] = must(tm.matches[0], "the text match's match").indices;
         eq(tm.fragment.slice(a, b), "zebra_unicorn", "match indices");
         const plain = await sq(`zebra_unicorn repo:${S}`, alice);
         expect(
@@ -2773,10 +2809,11 @@ async function main() {
         );
         // Code is searched per repository: a query without repo: is GitHub's Validation Failed, with the hint.
         const none = await sq("zebra_unicorn", rita);
+        const e0 = none.json.errors?.[0];
         expect(
           none.status === 422 &&
-            none.json.errors?.[0]?.code === "missing" &&
-            /repo:/.test(none.json.errors[0].message),
+            e0?.code === "missing" &&
+            /repo:/.test(e0.message),
           `no repo: ${none.text}`,
         );
         expect(
@@ -2791,7 +2828,8 @@ async function main() {
         );
         expect(
           p2.json.items.length === 1 &&
-            p2.json.items[0].path !== r.json.items[0].path,
+            must(p2.json.items[0], "page 2's item").path !==
+              must(r.json.items[0], "page 1's item").path,
           "page 2 is the other file",
         );
         expect(/rel="prev"/.test(p2.headers.get("link") ?? ""), "prev link");
@@ -2962,12 +3000,9 @@ async function main() {
         );
         const r = await msearch("issues", `${word} involves:@me`, rita);
         eq(Number(r.headers.get("x-githost-subrequests")), 3, "subrequests");
+        const item = must(r.json.items[0], "the item");
         eq(
-          [
-            r.json.items[0].title,
-            r.json.items[0].repository.full_name,
-            r.json.items[0].body,
-          ],
+          [item.title, item.repository.full_name, item.body],
           [`Ask ${word} about tabs`, `acceptance/${M}`, null],
           "item",
         );
@@ -3020,7 +3055,7 @@ async function main() {
         eq(Number(r.headers.get("x-githost-subrequests")), 3, "subrequests");
         eq(r.json.total_count, 2, "Ann's commits");
         eq(
-          r.json.items[0].commit.message.trim(),
+          must(r.json.items[0], "the oldest commit").commit.message.trim(),
           `Add the ${word} parser`,
           "oldest first",
         );
@@ -3241,7 +3276,10 @@ async function main() {
           "subrequests, issues and pull requests",
         );
         eq(
-          [both.json.total_count, both.json.items[0].number],
+          [
+            both.json.total_count,
+            must(both.json.items[0], "the first item").number,
+          ],
           [3, i1.number],
           "sort=comments",
         );
@@ -3386,7 +3424,7 @@ async function main() {
           [200, 1],
           `code: ${code.text}`,
         );
-        const rep = code.json.items[0].repository;
+        const rep = must(code.json.items[0], "the code result").repository;
         eq(
           [rep.full_name, rep.name, rep.owner.login],
           [full, "lib", una.name],
@@ -3700,10 +3738,12 @@ async function main() {
         const ri = await call("POST", "/api/v3/search/reindex", {});
         eq(ri.status, 202, `reindex ${ri.text}`);
         cost("POST /search/reindex", ri);
-        for (const [route, path] of [
-          ["GET /search (web, code)", `/search?q=zebra_unicorn&type=code`],
-          ["GET /search (web, issues)", `/search?q=${iw}&type=issues`],
-        ]) {
+        const webSearches: readonly (readonly [route: string, path: string])[] =
+          [
+            ["GET /search (web, code)", `/search?q=zebra_unicorn&type=code`],
+            ["GET /search (web, issues)", `/search?q=${iw}&type=issues`],
+          ];
+        for (const [route, path] of webSearches) {
           const r = await ui(path);
           expect(r.status === 200, `${path}: ${r.status}`);
           cost(route, r);
@@ -3926,9 +3966,10 @@ async function codeReads({
       expect(r.status === 200, `blame ${r.status} ${r.text}`);
       const b = r.json;
       const lines: string[] = [];
-      for (const h of b.ranges)
-        for (let i = 0; i < h.lines; i++)
-          lines.push(b.commits[h.commit].message.trim());
+      for (const h of b.ranges) {
+        const commit = must(b.commits[h.commit], `blame commit ${h.commit}`);
+        for (let i = 0; i < h.lines; i++) lines.push(commit.message.trim());
+      }
       const want = (
         await git(w, "blame", "--line-porcelain", "main", "--", "a.txt")
       )
@@ -4274,7 +4315,11 @@ async function codeReads({
         await subjects("main", "--", "a.txt"),
         "by path",
       );
-      eq(byPath[0].pushed_by?.agent, alice.name, "pushed_by");
+      eq(
+        must(byPath[0], "the latest commit on a.txt").pushed_by?.agent,
+        alice.name,
+        "pushed_by",
+      );
       const c5 = await ok<V3Commit>(
         "GET",
         `${V}/commits/${await git(w, "rev-parse", "main^1")}`,
@@ -4346,7 +4391,11 @@ async function codeReads({
       );
       x.hl.forEach((t, i) => {
         if (t === null) return;
-        eq(t.map((p) => p[1]).join(""), lines[i].slice(1), `line ${i} spelled`);
+        eq(
+          t.map((p) => p[1]).join(""),
+          must(lines[i], `patch line ${i}`).slice(1),
+          `line ${i} spelled`,
+        );
         for (const [cls] of t)
           expect(cls === "" || /^t-[a-z]$/.test(cls), `class ${cls}`);
       });
@@ -4585,15 +4634,12 @@ async function codeReads({
         ["refs/heads/main", heads, heads],
         "default and total",
       );
-      eq(
-        [r.json.branches[0].name, r.json.branches[0].default],
-        ["refs/heads/main", true],
-        "default first",
-      );
+      const b0 = must(r.json.branches[0], "the first branch");
+      eq([b0.name, b0.default], ["refs/heads/main", true], "default first");
       const by = Object.fromEntries(
         r.json.branches.map((b) => [b.name.slice(11), b]),
       );
-      const t = by.topic;
+      const t = must(by.topic, "branch topic");
       eq(
         [
           t.ahead,
@@ -4608,16 +4654,13 @@ async function codeReads({
       );
       const count = async (range: string) =>
         Number(await git(w, "rev-list", "--count", range));
+      const feat = must(by.feat, "branch feat");
       eq(
-        [by.feat.ahead, by.feat.behind],
+        [feat.ahead, feat.behind],
         [await count("main..feat"), await count("feat..main")],
         "feat against main",
       );
-      eq(
-        [by.feat.pull, by.feat.account],
-        [null, null],
-        "feat: no pull, no account",
-      );
+      eq([feat.pull, feat.account], [null, null], "feat: no pull, no account");
       // The refs listing marks a branch whose tip is a pull request's head ("Compare & pull request" skips it).
       const listed = Object.fromEntries(
         (

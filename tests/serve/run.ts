@@ -81,7 +81,7 @@ async function admin<T = unknown>(
       authorization: `Bearer ${TOKEN}`,
       "content-type": "application/json",
     },
-    body: body ? JSON.stringify(body) : undefined,
+    body: body ? JSON.stringify(body) : null,
   });
   const text = await r.text();
   if (!r.ok) throw new Error(`${method} ${path} → ${r.status} ${text}`);

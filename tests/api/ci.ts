@@ -10,6 +10,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { AddressInfo } from "node:net";
 import { staleBinary } from "../../scripts/build.ts";
+import { must } from "./types.ts";
 import type { Helpers, Principal, Resp } from "./types.ts";
 
 // The API shapes this part reads (only the fields it checks), named where the JSON edge is crossed.
@@ -277,6 +278,9 @@ interface Registration {
   concurrency?: string;
   serverUrl?: string;
 }
+/** The id `reg` gave the job `key`: a job the test registered, so a missing one fails it. */
+const jobOf = (reg: Registration, key: string): number =>
+  must(reg.jobIds[key], `job id ${key}`);
 interface JobUpdate {
   cancel: boolean;
   token?: string;
@@ -353,7 +357,6 @@ export async function ciChecks(t: Helpers) {
     git,
     sh,
     remote,
-    basic,
     bearer,
     tmp,
     mk,
@@ -390,7 +393,7 @@ export async function ciChecks(t: Helpers) {
   const costs = new Map<string, number>();
   const routeOf = (method: string, path: string) =>
     `${method} ${path
-      .split("?")[0]
+      .replace(/\?.*/s, "")
       .replace(V3, "{repo}")
       .replace(`acceptance/${R}`, "{repo}")
       .replace(/\/commits\/[^/]+/, "/commits/{ref}")
@@ -519,7 +522,7 @@ export async function ciChecks(t: Helpers) {
       body,
     });
     seen.push(r.text);
-    const n = cost(method, V3 + path, r);
+    cost(method, V3 + path, r);
     if (status !== undefined)
       expect(
         r.status === status,
@@ -539,7 +542,7 @@ export async function ciChecks(t: Helpers) {
         "x-githost-secret": runner.secret ?? "",
         ...(raw === undefined ? { "content-type": "application/json" } : {}),
       },
-      body: raw ?? (body === undefined ? undefined : JSON.stringify(body)),
+      body: raw ?? (body === undefined ? null : JSON.stringify(body)),
     });
     const text = await res.text();
     if (status !== undefined)
@@ -681,7 +684,7 @@ export async function ciChecks(t: Helpers) {
     );
     eq(l.json.total_count, 2, "secrets");
     eq(
-      Object.keys(l.json.secrets[0]).sort(),
+      Object.keys(must(l.json.secrets[0], "secrets[0]")).sort(),
       ["created_at", "name", "updated_at"],
       "secret fields",
     );
@@ -977,7 +980,7 @@ export async function ciChecks(t: Helpers) {
         200,
       );
       eq(runs.json.total_count, 1, "one run");
-      const run = runs.json.workflow_runs[0];
+      const run = must(runs.json.workflow_runs[0], "workflow_runs[0]");
       eq(
         [
           run.id,
@@ -1084,7 +1087,7 @@ export async function ciChecks(t: Helpers) {
         (
           await api<Workflow>(
             "GET",
-            `/actions/workflows/${wf.json.workflows[0].id}`,
+            `/actions/workflows/${must(wf.json.workflows[0], "workflows[0]").id}`,
             rita,
             undefined,
             200,
@@ -1155,7 +1158,7 @@ export async function ciChecks(t: Helpers) {
             "x-githost-secret": t,
             "content-type": "application/json",
           },
-          body: body === undefined ? undefined : JSON.stringify(body),
+          body: body === undefined ? null : JSON.stringify(body),
         });
         return { status: res.status, text: await res.text() };
       };
@@ -1370,7 +1373,7 @@ export async function ciChecks(t: Helpers) {
   await check(
     "ci: job updates move the run; live log parts read back while it runs",
     async () => {
-      const b = reg.jobIds.build;
+      const b = jobOf(reg, "build");
       eq(
         (
           await internal<JobUpdate>(
@@ -1458,8 +1461,8 @@ export async function ciChecks(t: Helpers) {
           job.status,
           job.run_id,
           job.run_attempt,
-          job.steps[0].name,
-          job.steps[0].status,
+          job.steps[0]?.name,
+          job.steps[0]?.status,
           job.workflow_name,
         ],
         ["build", "in_progress", reg.runId, 1, "echo", "in_progress", "CI"],
@@ -1485,7 +1488,7 @@ export async function ciChecks(t: Helpers) {
   await check(
     "ci: whole log, completion, conclusions; jobs are check runs",
     async () => {
-      const b = reg.jobIds.build;
+      const b = jobOf(reg, "build");
       const log = "line one\nline two\ndone\n";
       eq(
         await internal("PUT", L(b), undefined, { raw: log, status: 201 }),
@@ -1531,7 +1534,7 @@ export async function ciChecks(t: Helpers) {
         "in_progress",
         "test still queued",
       );
-      const t = reg.jobIds.test;
+      const t = jobOf(reg, "test");
       await internal(
         "POST",
         J(t),
@@ -1762,7 +1765,7 @@ export async function ciChecks(t: Helpers) {
       )
     ).json.states;
     eq(
-      [Object.keys(st), st[c1].state, st[c1].total, st[c1].failing],
+      [Object.keys(st), st[c1]?.state, st[c1]?.total, st[c1]?.failing],
       [[c1], "failure", 4, 2],
       "commit states",
     );
@@ -1997,19 +2000,20 @@ export async function ciChecks(t: Helpers) {
         (p1.headers.get("link") ?? "").includes('rel="next"'),
         `no next link: ${p1.headers.get("link")}`,
       );
-      const first = p1.json[0];
+      const first = must(p1.json[0], "annotation 0");
       eq(
         [first.path, first.start_line, first.annotation_level],
         ["b.txt", 2, "warning"],
         "first made first",
       );
+      const second = must(p1.json[1], "annotation 1");
       eq(
         [
-          p1.json[1].title,
-          p1.json[1].start_column,
-          p1.json[1].end_column,
-          p1.json[1].raw_details,
-          p1.json[1].blob_href.endsWith(`/blob/${c1}/a.txt`),
+          second.title,
+          second.start_column,
+          second.end_column,
+          second.raw_details,
+          second.blob_href.endsWith(`/blob/${c1}/a.txt`),
         ],
         ["T", 3, 7, "d", true],
         "fields",
@@ -2047,7 +2051,7 @@ export async function ciChecks(t: Helpers) {
         [102, 0, ["a.txt:9", "b.txt:2", "c.txt:1"]],
         "by path and line",
       );
-      eq(all.annotations[0].check_run.name, "annotator", "with its check run");
+      eq(all.annotations[0]?.check_run.name, "annotator", "with its check run");
       eq(
         (
           await api<CommitAnnotations>(
@@ -2208,7 +2212,7 @@ export async function ciChecks(t: Helpers) {
         "carried log",
       );
       eq(
-        await internal("POST", J(reg.jobIds.test), {
+        await internal("POST", J(jobOf(reg, "test")), {
           status: "in_progress",
           steps: [],
         }),
@@ -2248,7 +2252,7 @@ export async function ciChecks(t: Helpers) {
         202,
       );
       eq(runner.cancels.at(-1), { runId: reg.runId }, "runner /cancel");
-      const t = reg2.jobIds.test;
+      const t = jobOf(reg2, "test");
       eq(
         await internal("POST", J(t), { status: "in_progress", steps: [] }),
         { cancel: true },
@@ -2376,7 +2380,7 @@ export async function ciChecks(t: Helpers) {
         200,
       );
       eq(
-        [p1.json.total_count, p1.json.workflow_runs[0].run_number],
+        [p1.json.total_count, p1.json.workflow_runs[0]?.run_number],
         [2, 2],
         "newest first",
       );
@@ -2391,7 +2395,7 @@ export async function ciChecks(t: Helpers) {
         undefined,
         200,
       );
-      eq(p2.json.workflow_runs[0].run_number, 1, "page 2");
+      eq(p2.json.workflow_runs[0]?.run_number, 1, "page 2");
       eq(
         (
           await api<Runs>(
@@ -2579,7 +2583,7 @@ export async function ciChecks(t: Helpers) {
         )
       ).json;
       eq(l.total_count, 1, "one artifact listed");
-      const a = l.artifacts[0];
+      const a = must(l.artifacts[0], "artifacts[0]");
       eq(
         [
           a.id,
@@ -2901,9 +2905,10 @@ export async function ciChecks(t: Helpers) {
         [["Approval required", "completed", "action_required"]],
         "the PR's check",
       );
+      const approvalCheck = must(checks[0], "the PR's check");
       expect(
-        /can't write to this repository/.test(checks[0].output.summary!),
-        `why: ${checks[0].output.summary}`,
+        /can't write to this repository/.test(approvalCheck.output.summary!),
+        `why: ${approvalCheck.output.summary}`,
       );
       // Re-registering (a runner retry) starts nothing; a re-run doesn't get around approval.
       eq(
@@ -2951,7 +2956,7 @@ export async function ciChecks(t: Helpers) {
         [["run_approval", "open", rita.name, held.runId]],
         "a run_approval decision",
       );
-      const dec = decs[0];
+      const dec = must(decs[0], "the run_approval decision");
       eq(dec.holder.login, alice.name, "asked of the first writer");
       await api(
         "POST",
@@ -3067,13 +3072,13 @@ export async function ciChecks(t: Helpers) {
       );
       await internal(
         "POST",
-        J(reg.jobIds.build),
+        J(jobOf(reg, "build")),
         { status: "in_progress", steps: [] },
         { status: 200 },
       );
       await internal(
         "POST",
-        J(reg.jobIds.build),
+        J(jobOf(reg, "build")),
         { status: "completed", conclusion: "success", steps: [] },
         { status: 200 },
       );
@@ -3229,7 +3234,7 @@ export async function ciChecks(t: Helpers) {
     async () => {
       const C = `/internal/ci/caches/acceptance/${R}`;
       const V = "ab".repeat(32);
-      const main = reg3.jobIds.build; // a run on main
+      const main = jobOf(reg3, "build"); // a run on main
       const part = async (
         jobId: number,
         r: CacheReservation,
@@ -3358,7 +3363,7 @@ export async function ciChecks(t: Helpers) {
         },
         { status: 201 },
       );
-      const prJob = prReg.jobIds.build;
+      const prJob = jobOf(prReg, "build");
       const p = await save(prJob, "deps-pr", Buffer.from("pr-bytes"));
       eq(
         p.scope,
@@ -3479,16 +3484,17 @@ export async function ciChecks(t: Helpers) {
         ["deps-pr", "big"],
         "the least recently used were evicted",
       );
+      const bigEntry = left.actions_caches[1];
       eq(
-        left.actions_caches[1],
+        bigEntry,
         {
           id: big.cacheId,
           ref: "refs/heads/main",
           key: "big",
           version: V,
           size_in_bytes: 20,
-          created_at: left.actions_caches[1].created_at,
-          last_accessed_at: left.actions_caches[1].last_accessed_at,
+          created_at: bigEntry?.created_at,
+          last_accessed_at: bigEntry?.last_accessed_at,
         },
         "GitHub's shape",
       );
@@ -3708,21 +3714,22 @@ export async function ciChecks(t: Helpers) {
         annotation_level: "failure",
         message: "m".repeat(4096),
       }));
+      const id2 = must(ids[2], "job 2");
       await internal(
         "POST",
-        J(ids[2]),
+        J(id2),
         { status: "in_progress", steps: [], annotations: ann },
         { status: 200 },
       );
       await internal(
         "POST",
-        J(ids[2]),
+        J(id2),
         { status: "in_progress", steps: [], annotations: [...ann, ann[0]] },
         { status: 400 },
       );
       await api<Annotation[]>(
         "GET",
-        `/check-runs/${ids[2]}/annotations?per_page=100&page=2`,
+        `/check-runs/${id2}/annotations?per_page=100&page=2`,
         rita,
         undefined,
         200,
@@ -3735,20 +3742,21 @@ export async function ciChecks(t: Helpers) {
         200,
       );
       // A max-size live part (1 MiB), read back whole and as the live tail.
-      await internal("POST", `${L(ids[0])}/0`, undefined, {
+      const id0 = must(ids[0], "job 0");
+      await internal("POST", `${L(id0)}/0`, undefined, {
         raw: `${"x".repeat((1 << 20) - 1)}\n`,
         status: 200,
       });
       await api<LiveLog>(
         "GET",
-        `/actions/jobs/${ids[0]}/logs/live`,
+        `/actions/jobs/${id0}/logs/live`,
         rita,
         undefined,
         200,
       );
       await api<LiveLog>(
         "GET",
-        `/actions/jobs/${ids[0]}/logs/live?after=0`,
+        `/actions/jobs/${id0}/logs/live?after=0`,
         rita,
         undefined,
         200,
@@ -3873,7 +3881,7 @@ export async function ciChecks(t: Helpers) {
       for (const page of [
         `/acceptance/${R}/actions`,
         `/acceptance/${R}/actions/runs/${big.runId}`,
-        `/acceptance/${R}/actions/jobs/${ids[0]}`,
+        `/acceptance/${R}/actions/jobs/${id0}`,
       ]) {
         const r = await call("GET", page, {
           auth: null,
@@ -4116,7 +4124,7 @@ export async function ciChecks(t: Helpers) {
       );
 
       // A finishes; C's next ask promotes it.
-      await finish(a.jobIds.a);
+      await finish(jobOf(a, "a"));
       eq(
         await ask("runs", c.runId),
         { state: "running" },
@@ -4137,7 +4145,7 @@ export async function ciChecks(t: Helpers) {
         "runner /cancel for the run in progress",
       );
       eq(
-        await internal("POST", JC(c.jobIds.a), {
+        await internal("POST", JC(jobOf(c, "a")), {
           status: "in_progress",
           steps: [],
         }),
@@ -4147,7 +4155,7 @@ export async function ciChecks(t: Helpers) {
       eq(await ask("runs", d.runId), { state: "pending" }, "until it stops");
       await internal(
         "POST",
-        JC(c.jobIds.a),
+        JC(jobOf(c, "a")),
         { status: "completed", conclusion: "cancelled", steps: [] },
         { status: 200 },
       );
@@ -4161,19 +4169,19 @@ export async function ciChecks(t: Helpers) {
         { state: "running" },
         "then the newcomer runs",
       );
-      await finish(d.jobIds.a);
+      await finish(jobOf(d, "a"));
       eq(await runState(d.runId), ["completed", "success"], "d ran");
 
       // Job-level groups: y with cancel-in-progress cancels x (a job) through x's callbacks.
       const e = await register(undefined, ["x", "y"]);
       eq(e.concurrency, undefined, "no group, no answer");
       eq(
-        await ask("jobs", e.jobIds.x, { group: "Job-G" }),
+        await ask("jobs", jobOf(e, "x"), { group: "Job-G" }),
         { state: "running" },
         "x runs",
       );
       eq(
-        await ask("jobs", e.jobIds.y, {
+        await ask("jobs", jobOf(e, "y"), {
           group: "job-g",
           cancelInProgress: true,
         }),
@@ -4181,7 +4189,7 @@ export async function ciChecks(t: Helpers) {
         "y waits",
       );
       eq(
-        await internal("POST", JC(e.jobIds.x), {
+        await internal("POST", JC(jobOf(e, "x")), {
           status: "in_progress",
           steps: [],
         }),
@@ -4199,18 +4207,18 @@ export async function ciChecks(t: Helpers) {
         "x's log part says cancel",
       );
       eq(
-        await ask("jobs", e.jobIds.y),
+        await ask("jobs", jobOf(e, "y")),
         { state: "pending" },
         "y waits while x runs",
       );
       await internal(
         "POST",
-        JC(e.jobIds.x),
+        JC(jobOf(e, "x")),
         { status: "completed", conclusion: "cancelled", steps: [] },
         { status: 200 },
       );
-      eq(await ask("jobs", e.jobIds.y), { state: "running" }, "then y runs");
-      await finish(e.jobIds.y);
+      eq(await ask("jobs", jobOf(e, "y")), { state: "running" }, "then y runs");
+      await finish(jobOf(e, "y"));
       eq(
         await runState(e.runId),
         ["completed", "cancelled"],
@@ -4221,7 +4229,7 @@ export async function ciChecks(t: Helpers) {
       const f = await register({ group: "same" }, ["z", "w"]);
       eq(f.concurrency, "running", "f runs");
       eq(
-        await ask("jobs", f.jobIds.z, { group: "SAME" }),
+        await ask("jobs", jobOf(f, "z"), { group: "SAME" }),
         { state: "cancelled" },
         "deadlock",
       );
@@ -4235,7 +4243,7 @@ export async function ciChecks(t: Helpers) {
         /deadlock/.test(z.output?.summary ?? ""),
         `deadlock says why: ${JSON.stringify(z.output)}`,
       );
-      await finish(f.jobIds.w);
+      await finish(jobOf(f, "w"));
       eq(await runState(f.runId), ["completed", "cancelled"], "f ends");
 
       // A user cancel while waiting ends the run without it ever starting.
@@ -4261,12 +4269,12 @@ export async function ciChecks(t: Helpers) {
         "cancelled while waiting",
       );
       eq(await runState(h.runId), ["completed", "cancelled"], "h ended");
-      await finish(g.jobIds.a);
+      await finish(jobOf(g, "a"));
       eq(await runState(g.runId), ["completed", "success"], "g ran");
 
       await ask("runs", 999999, {}, 404);
       await ask("jobs", 999999, { group: "x" }, 404);
-      await ask("jobs", e.jobIds.y, { group: "" }, 400);
+      await ask("jobs", jobOf(e, "y"), { group: "" }, 400);
     },
   );
 
@@ -4337,7 +4345,7 @@ export async function ciChecks(t: Helpers) {
         );
       const a = await internal<JobUpdate>(
         "POST",
-        JT(r.jobIds.a),
+        JT(jobOf(r, "a")),
         { status: "in_progress", steps: [] },
         { status: 200 },
       );
@@ -4366,7 +4374,7 @@ export async function ciChecks(t: Helpers) {
       );
       const b = await internal<JobUpdate>(
         "POST",
-        JT(r.jobIds.b),
+        JT(jobOf(r, "b")),
         { status: "in_progress", steps: [] },
         { status: 200 },
       );
@@ -4378,7 +4386,7 @@ export async function ciChecks(t: Helpers) {
       eq(
         await internal(
           "POST",
-          JT(r.jobIds.a),
+          JT(jobOf(r, "a")),
           { status: "completed", conclusion: "success", steps: [] },
           { status: 200 },
         ),
@@ -4393,7 +4401,7 @@ export async function ciChecks(t: Helpers) {
       eq(
         await internal(
           "POST",
-          JT(r.jobIds.b),
+          JT(jobOf(r, "b")),
           { status: "in_progress", steps: [] },
           { status: 200 },
         ),
@@ -4476,7 +4484,7 @@ export async function ciChecks(t: Helpers) {
       const tw = (
         await internal<JobUpdate>(
           "POST",
-          JT(r.jobIds.w),
+          JT(jobOf(r, "w")),
           { status: "in_progress", steps: [] },
           { status: 200 },
         )
@@ -4484,7 +4492,7 @@ export async function ciChecks(t: Helpers) {
       const tr = (
         await internal<JobUpdate>(
           "POST",
-          JT(r.jobIds.r),
+          JT(jobOf(r, "r")),
           { status: "in_progress", steps: [] },
           { status: 200 },
         )
@@ -4579,7 +4587,7 @@ export async function ciChecks(t: Helpers) {
       // Once the job completes: refused (401); the other job's still works until it does.
       await internal(
         "POST",
-        JT(r.jobIds.w),
+        JT(jobOf(r, "w")),
         { status: "completed", conclusion: "success", steps: [] },
         { status: 200 },
       );
@@ -4601,7 +4609,7 @@ export async function ciChecks(t: Helpers) {
       );
       await internal(
         "POST",
-        JT(r.jobIds.r),
+        JT(jobOf(r, "r")),
         { status: "completed", conclusion: "success", steps: [] },
         { status: 200 },
       );
@@ -4690,8 +4698,8 @@ export async function ciChecks(t: Helpers) {
   try {
     const addr = await new Promise<string>((resolve, reject) => {
       createInterface({ input: real.stdout }).once("line", (l) => {
-        const m = /listening on (\S+)/.exec(l);
-        m ? resolve(m[1]) : reject(new Error(`runner: ${l}`));
+        const at = /listening on (\S+)/.exec(l)?.[1];
+        at !== undefined ? resolve(at) : reject(new Error(`runner: ${l}`));
       });
       real.once("exit", (c) => reject(new Error(`runner exited ${c}`)));
     });
@@ -4749,9 +4757,10 @@ export async function ciChecks(t: Helpers) {
         );
         const k = "GET /internal/ci/workflows/{repo}/{sha}";
         const n = Number(res.headers.get("x-githost-subrequests"));
+        const ceiling = CEILINGS[k];
         expect(
-          n > 0 && n <= CEILINGS[k],
-          `${k}: ${n} subrequests, ceiling ${CEILINGS[k]}`,
+          ceiling !== undefined && n > 0 && n <= ceiling,
+          `${k}: ${n} subrequests, ceiling ${ceiling}`,
         );
       },
     );
@@ -4875,12 +4884,13 @@ export async function ciChecks(t: Helpers) {
           [["out", false]],
           "artifacts",
         );
+        const art = must(arts[0], "artifact");
         expect(
-          /^sha256:[0-9a-f]{64}$/.test(arts[0].digest),
-          `digest ${arts[0].digest}`,
+          /^sha256:[0-9a-f]{64}$/.test(art.digest),
+          `digest ${art.digest}`,
         );
         const zres = await fetch(
-          `${BASE}${A}/actions/artifacts/${arts[0].id}/zip`,
+          `${BASE}${A}/actions/artifacts/${art.id}/zip`,
           { headers: { authorization: bearer(rita) } },
         );
         const zf = join(tmp, "e2e-artifact.zip");
@@ -4929,7 +4939,7 @@ export async function ciChecks(t: Helpers) {
             await ok<CheckSuites>("GET", `${A}/commits/main/check-suites`, {
               auth: bearer(rita),
             })
-          ).check_suites[0].conclusion,
+          ).check_suites[0]?.conclusion,
           "failure",
           "suite",
         );
@@ -5019,11 +5029,14 @@ export async function ciChecks(t: Helpers) {
           run?.status === "completed",
           `run did not complete: ${JSON.stringify(run)}`,
         );
-        const job = (
-          await ok<Jobs>("GET", `${A}/actions/runs/${run.id}/jobs`, {
-            auth: bearer(rita),
-          })
-        ).jobs[0];
+        const job = must(
+          (
+            await ok<Jobs>("GET", `${A}/actions/runs/${run.id}/jobs`, {
+              auth: bearer(rita),
+            })
+          ).jobs[0],
+          "the run's job",
+        );
         const log = (
           await call("GET", `${A}/actions/jobs/${job.id}/logs`, {
             auth: bearer(rita),
@@ -5045,7 +5058,9 @@ export async function ciChecks(t: Helpers) {
           "INTERNAL_SECRET appears nowhere a job can reach",
         );
         expect(
-          !probes("envnames")[0].includes("GITHOST_INTERNAL_SECRET"),
+          !must(probes("envnames")[0], "probe:envnames").includes(
+            "GITHOST_INTERNAL_SECRET",
+          ),
           `the runner holds no INTERNAL_SECRET: ${probes("envnames")}`,
         );
         // What the same listing shows from a fresh shell on this machine (stdio, and ls's own
@@ -5056,7 +5071,9 @@ export async function ciChecks(t: Helpers) {
         })
           .split(",")
           .filter(Boolean);
-        const fds = probes("fds")[0].split(",").filter(Boolean);
+        const fds = must(probes("fds")[0], "probe:fds")
+          .split(",")
+          .filter(Boolean);
         expect(
           fds.every((f) => base.includes(f) || f === "255"),
           `no file descriptors past a fresh shell's (${base}): ${fds}`,
@@ -5093,9 +5110,11 @@ export async function ciChecks(t: Helpers) {
           { auth: bearer(alice), body: { ref: "main" } },
         );
         eq(d.status, 204, `dispatch while down ${d.text}`);
-        let run = (
-          await ok<Runs>("GET", `${A}/actions/runs`, { auth: bearer(rita) })
-        ).workflow_runs[0];
+        let run = must(
+          (await ok<Runs>("GET", `${A}/actions/runs`, { auth: bearer(rita) }))
+            .workflow_runs[0],
+          "the queued run",
+        );
         eq(
           [run.status, run.path, run.waiting_for_runner?.tries],
           ["queued", ".github/workflows/e2e.yml", 1],
@@ -5273,11 +5292,14 @@ export async function ciChecks(t: Helpers) {
           ["On PR", "pull_request", sha, "success"],
           "PR run",
         );
-        const job = (
-          await ok<Jobs>("GET", `${A}/actions/runs/${run.id}/jobs`, {
-            auth: bearer(rita),
-          })
-        ).jobs[0];
+        const job = must(
+          (
+            await ok<Jobs>("GET", `${A}/actions/runs/${run.id}/jobs`, {
+              auth: bearer(rita),
+            })
+          ).jobs[0],
+          "the run's job",
+        );
         const log = await call("GET", `${A}/actions/jobs/${job.id}/logs`, {
           auth: bearer(rita),
         });
@@ -5345,7 +5367,10 @@ export async function ciChecks(t: Helpers) {
           }
           throw new Error(`no notification ${re} for ${who.name}`);
         };
-        const [mine] = await inbox(alice, /^Fail #\d+ failed on main$/);
+        const mine = must(
+          (await inbox(alice, /^Fail #\d+ failed on main$/))[0],
+          "alice's notification",
+        );
         eq(
           [mine.reason, mine.subject.type],
           ["ci_activity", "CheckSuite"],
@@ -5368,20 +5393,23 @@ export async function ciChecks(t: Helpers) {
         await git(w, "push", "-q", remote(NT, bob), "topic");
         const sha = await git(w, "rev-parse", "HEAD");
         const title = new RegExp(`^Fail #\\d+ failed on #${pr.number}$`);
-        const [b] = await inbox(bob, title);
-        const [a] = await inbox(alice, title);
+        const b = must((await inbox(bob, title))[0], "bob's notification");
+        const a = must((await inbox(alice, title))[0], "alice's notification");
         eq(
           [b.reason, a.reason],
           ["ci_activity", "ci_activity"],
           "both, as ci_activity",
         );
-        const run = (
-          await ok<Runs>(
-            "GET",
-            `${A}/actions/runs?event=pull_request&head_sha=${sha}`,
-            { auth: bearer(rita) },
-          )
-        ).workflow_runs[0];
+        const run = must(
+          (
+            await ok<Runs>(
+              "GET",
+              `${A}/actions/runs?event=pull_request&head_sha=${sha}`,
+              { auth: bearer(rita) },
+            )
+          ).workflow_runs[0],
+          "bob's PR run",
+        );
         eq(
           [run.conclusion, run.triggering_actor.login],
           ["failure", bob.name],
@@ -5658,7 +5686,7 @@ export async function ciChecks(t: Helpers) {
           204,
           "dispatch",
         );
-        let run!: WorkflowRun;
+        let run: WorkflowRun | undefined;
         for (
           const t0 = Date.now();
           Date.now() - t0 < 120_000;
@@ -5671,11 +5699,15 @@ export async function ciChecks(t: Helpers) {
           ).workflow_runs[0];
           if (run?.status === "completed") break;
         }
-        const job = (
-          await ok<Jobs>("GET", `${A}/actions/runs/${run.id}/jobs`, {
-            auth: bearer(rita),
-          })
-        ).jobs[0];
+        expect(run, "no tok.yml run");
+        const job = must(
+          (
+            await ok<Jobs>("GET", `${A}/actions/runs/${run.id}/jobs`, {
+              auth: bearer(rita),
+            })
+          ).jobs[0],
+          "the run's job",
+        );
         const log = (
           await call("GET", `${A}/actions/jobs/${job.id}/logs`, {
             auth: bearer(rita),
@@ -5765,11 +5797,14 @@ export async function ciChecks(t: Helpers) {
           run?.status === "completed",
           `fork PR run did not complete: ${JSON.stringify(run)}`,
         );
-        const job = (
-          await ok<Jobs>("GET", `${A}/actions/runs/${run.id}/jobs`, {
-            auth: bearer(rita),
-          })
-        ).jobs[0];
+        const job = must(
+          (
+            await ok<Jobs>("GET", `${A}/actions/runs/${run.id}/jobs`, {
+              auth: bearer(rita),
+            })
+          ).jobs[0],
+          "the run's job",
+        );
         const log = (
           await call("GET", `${A}/actions/jobs/${job.id}/logs`, {
             auth: bearer(rita),
@@ -5852,7 +5887,7 @@ export async function ciChecks(t: Helpers) {
           204,
           "dispatch",
         );
-        let run!: WorkflowRun;
+        let run: WorkflowRun | undefined;
         for (
           const t0 = Date.now();
           Date.now() - t0 < 120_000;
@@ -5865,6 +5900,7 @@ export async function ciChecks(t: Helpers) {
           ).workflow_runs[0];
           if (run?.status === "completed") break;
         }
+        expect(run, "no vars.yml run");
         const jobs = (
           await ok<Jobs>("GET", `${A}/actions/runs/${run.id}/jobs`, {
             auth: bearer(rita),
@@ -5948,7 +5984,7 @@ export async function ciChecks(t: Helpers) {
             204,
             "dispatch",
           );
-          let run!: WorkflowRun;
+          let run: WorkflowRun | undefined;
           for (
             const t0 = Date.now();
             Date.now() - t0 < 120_000;
@@ -5963,11 +5999,15 @@ export async function ciChecks(t: Helpers) {
             ).workflow_runs[0];
             if (run?.status === "completed") break;
           }
-          const job = (
-            await ok<Jobs>("GET", `${A}/actions/runs/${run.id}/jobs`, {
-              auth: bearer(rita),
-            })
-          ).jobs[0];
+          expect(run, "no cache.yml run");
+          const job = must(
+            (
+              await ok<Jobs>("GET", `${A}/actions/runs/${run.id}/jobs`, {
+                auth: bearer(rita),
+              })
+            ).jobs[0],
+            "the run's job",
+          );
           const log = (
             await call("GET", `${A}/actions/jobs/${job.id}/logs`, {
               auth: bearer(rita),
@@ -6064,13 +6104,16 @@ export async function ciChecks(t: Helpers) {
           run?.status === "completed" && run.conclusion === "failure",
           `run: ${JSON.stringify(run)}`,
         );
-        const check = (
-          await ok<CheckRuns>(
-            "GET",
-            `${A}/commits/${sha}/check-runs?check_name=lint`,
-            { auth: bearer(rita) },
-          )
-        ).check_runs[0];
+        const check = must(
+          (
+            await ok<CheckRuns>(
+              "GET",
+              `${A}/commits/${sha}/check-runs?check_name=lint`,
+              { auth: bearer(rita) },
+            )
+          ).check_runs[0],
+          "the lint check run",
+        );
         eq(
           check.output.annotations_count,
           2,
@@ -6134,7 +6177,7 @@ export async function ciChecks(t: Helpers) {
         // The heading's text, not its markup: the header sets the directory and the name apart.
         const f = [
           ...r.text.matchAll(/id="f(\d+)-h"[^>]*>([\s\S]*?)<\/h3>/g),
-        ].find((m) => m[2].replace(/<[^>]+>/g, "") === "src/calc.txt");
+        ].find((m) => m[2]?.replace(/<[^>]+>/g, "") === "src/calc.txt");
         expect(f, `no src/calc.txt on the Files tab`);
         const row = r.text.indexOf(`id="f${f[1]}-RIGHT3"`);
         const next = r.text.indexOf(`id="f${f[1]}-RIGHT4"`);

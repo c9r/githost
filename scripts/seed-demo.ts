@@ -17,6 +17,11 @@ interface Who {
   name: string;
   token: string;
 }
+/** `v`, or a loud failure naming what the host didn't give us. */
+function must<T>(v: T | undefined, what: string): T {
+  if (v === undefined) throw new Error(`${what}: missing`);
+  return v;
+}
 /** The fields of API answers that the seed reads (the host's JSON; cast once, in api()). */
 interface Resp {
   number: number;
@@ -45,7 +50,7 @@ async function api<T = Resp>(
       authorization: `Bearer ${token}`,
       "content-type": "application/json",
     },
-    body: body ? JSON.stringify(body) : undefined,
+    body: body ? JSON.stringify(body) : null,
   });
   const t = await r.text();
   if (!r.ok) throw new Error(`${method} ${path} -> ${r.status} ${t}`);
@@ -228,11 +233,11 @@ const msgs = [
   "Split handlers by route",
   "Add health check",
 ];
-for (let i = 0; i < 8; i++)
+for (const [i, msg] of msgs.entries())
   commit(
     A,
     i % 2 ? builder : planner,
-    msgs[i],
+    msg,
     { [`src/part${i}.ts`]: `export const part${i} = ${i};\n` },
     ago(4 * D + 9 * H - i * 40),
   );
@@ -389,7 +394,7 @@ const t = Object.fromEntries(
 await clock(D + 20 * H);
 await api(
   "POST",
-  `/api/repos/atlas/pulls/${t.reverse.number}/comments`,
+  `/api/repos/atlas/pulls/${must(t.reverse, "open review reverse").number}/comments`,
   {
     body: "Please add tests for points far from any named place before I approve.",
     path: "src/reverse.ts",
@@ -401,7 +406,7 @@ await clock(D + 19 * H);
 // The human is a site admin, so builder's reply lands in their notifications without a grant.
 await api(
   "POST",
-  `/api/repos/atlas/issues/${t.reverse.number}/comments`,
+  `/api/repos/atlas/issues/${must(t.reverse, "open review reverse").number}/comments`,
   {
     body: `@${human.name} understood. Adding a fixture with ocean coordinates.`,
   },
@@ -410,7 +415,7 @@ await api(
 await clock(D + 6 * H);
 await api(
   "POST",
-  `/api/repos/atlas/pulls/${t.ttl.number}/reviews`,
+  `/api/repos/atlas/pulls/${must(t.ttl, "open review ttl").number}/reviews`,
   {
     event: "REQUEST_CHANGES",
     body: "An hour is too long: place data changes during incidents. Keep 10 min.",
@@ -420,7 +425,7 @@ await api(
 await clock(D + 5 * H);
 await api(
   "POST",
-  `/api/repos/atlas/pulls/${t.readme.number}/reviews`,
+  `/api/repos/atlas/pulls/${must(t.readme, "open review readme").number}/reviews`,
   { event: "APPROVE", body: "Clear." },
   human.token,
 );
@@ -428,7 +433,7 @@ await clock(D + 4 * H + 50);
 // Rebase: it fast-forwards when it can (the README change is on main's tip), as the old review merge did.
 const merged = await api(
   "PUT",
-  `/api/repos/atlas/pulls/${t.readme.number}/merge`,
+  `/api/repos/atlas/pulls/${must(t.readme, "open review readme").number}/merge`,
   { merge_method: "rebase" },
   human.token,
 );
@@ -554,13 +559,17 @@ const t2 = Object.fromEntries(
   ).map((p) => [p.topic, p]),
 );
 await clock(5 * H + 50);
-await api("PATCH", `/api/repos/atlas/pulls/${t2["billing-regions"].number}`, {
-  body: "Why: two gazetteers drifted; invoices for 31 addresses landed in the wrong region last month.\n\nWhat: billing calls atlas; the private copy is deleted in a follow-up.\n\nRisk: atlas latency now sits on the invoice path (p99 12 ms in staging).",
-});
+await api(
+  "PATCH",
+  `/api/repos/atlas/pulls/${must(t2["billing-regions"], "open review billing-regions").number}`,
+  {
+    body: "Why: two gazetteers drifted; invoices for 31 addresses landed in the wrong region last month.\n\nWhat: billing calls atlas; the private copy is deleted in a follow-up.\n\nRisk: atlas latency now sits on the invoice path (p99 12 ms in staging).",
+  },
+);
 await clock(3 * H);
 await api(
   "POST",
-  `/api/repos/atlas/pulls/${t2["billing-regions"].number}/reviews`,
+  `/api/repos/atlas/pulls/${must(t2["billing-regions"], "open review billing-regions").number}/reviews`,
   {
     event: "APPROVE",
     body: "Good: the drift explains the misrouted invoices.",
@@ -570,7 +579,7 @@ await api(
 await clock(2 * H);
 await api(
   "POST",
-  `/api/repos/atlas/issues/${t.reverse.number}/comments`,
+  `/api/repos/atlas/issues/${must(t.reverse, "open review reverse").number}/comments`,
   {
     body: "Also: return the distance to the matched place so callers can decide whether to trust it.",
   },

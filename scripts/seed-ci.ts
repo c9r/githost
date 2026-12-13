@@ -109,9 +109,6 @@ export async function seedCi({
     : Date.now();
   const at = (m: number) => T0 - m * 60_000;
   const bearer = (t: string) => ({ authorization: `Bearer ${t}` });
-  const basic = (who: Who) => ({
-    authorization: `Basic ${Buffer.from(`${who.name}:${who.token}`).toString("base64")}`,
-  });
   async function req<T = Run>(
     method: string,
     path: string,
@@ -119,7 +116,11 @@ export async function seedCi({
       headers = {},
       body,
       raw,
-    }: { headers?: Record<string, string>; body?: unknown; raw?: string } = {},
+    }: {
+      headers?: Record<string, string>;
+      body?: unknown;
+      raw?: string | undefined;
+    } = {},
   ): Promise<T> {
     const r = await fetch(base + path, {
       method,
@@ -127,7 +128,7 @@ export async function seedCi({
         ...headers,
         ...(body !== undefined ? { "content-type": "application/json" } : {}),
       },
-      body: raw ?? (body === undefined ? undefined : JSON.stringify(body)),
+      body: raw ?? (body === undefined ? null : JSON.stringify(body)),
     });
     const t = await r.text();
     if (!r.ok)
@@ -236,6 +237,13 @@ export async function seedCi({
       actor: d.actor,
       jobs,
     });
+  }
+
+  /** The id of the job `key` in a registered run (the registration answers one for each job sent). */
+  function jobId(r: Run, key: string): number {
+    const id = r.jobIds[key];
+    if (id === undefined) throw new Error(`run ${r.runId} has no job ${key}`);
+    return id;
   }
 
   // A job's life: steps with times, a log with GitHub's markers, the whole log stored, then done.
@@ -376,7 +384,7 @@ export async function seedCi({
   const ok = await step("CI #1 (success)", async () => {
     const r = await run("ci.yml", "CI", "main", CI_JOBS, 26 * 60);
     await finish(
-      r.jobIds.lint,
+      jobId(r, "lint"),
       story(
         "lint",
         [
@@ -394,7 +402,7 @@ export async function seedCi({
       "success",
     );
     await finish(
-      r.jobIds.build,
+      jobId(r, "build"),
       story(
         "build",
         [
@@ -415,7 +423,7 @@ export async function seedCi({
       "success",
     );
     await finish(
-      r.jobIds.test,
+      jobId(r, "test"),
       story(
         "test",
         [
@@ -428,7 +436,7 @@ export async function seedCi({
       "success",
     );
     await finish(
-      r.jobIds.package,
+      jobId(r, "package"),
       story(
         "package",
         [
@@ -450,7 +458,7 @@ export async function seedCi({
   // CI #2 on the reverse-geocoding branch: test fails, package is skipped; re-run failed, fails again.
   const failRun = async (reg: Run, m: number) => {
     await finish(
-      reg.jobIds.lint,
+      jobId(reg, "lint"),
       story(
         "lint",
         [
@@ -468,7 +476,7 @@ export async function seedCi({
       "success",
     );
     await finish(
-      reg.jobIds.build,
+      jobId(reg, "build"),
       story(
         "build",
         [
@@ -486,7 +494,7 @@ export async function seedCi({
       "success",
     );
     await finish(
-      reg.jobIds.test,
+      jobId(reg, "test"),
       story(
         "test",
         [
@@ -509,7 +517,7 @@ export async function seedCi({
       ),
       "failure",
     );
-    await internal("POST", J(reg.jobIds.package), {
+    await internal("POST", J(jobId(reg, "package")), {
       status: "completed",
       conclusion: "skipped",
       completedAt: iso(at(m - 2)),
@@ -571,7 +579,7 @@ export async function seedCi({
         jobs: CI_JOBS,
       });
       await finish(
-        r.jobIds.test,
+        jobId(r, "test"),
         story(
           "test",
           [
@@ -594,7 +602,7 @@ export async function seedCi({
         ),
         "failure",
       );
-      await internal("POST", J(r.jobIds.package), {
+      await internal("POST", J(jobId(r, "package")), {
         status: "completed",
         conclusion: "skipped",
         completedAt: iso(at(2 * 60 - 2)),
@@ -615,7 +623,7 @@ export async function seedCi({
       "pull_request",
     );
     await finish(
-      r.jobIds.gate,
+      jobId(r, "gate"),
       story(
         "gate",
         [
@@ -639,7 +647,7 @@ export async function seedCi({
       [{ key: "site", name: "Build the docs site", needs: [] }],
       70,
     );
-    await internal("POST", J(r.jobIds.site), {
+    await internal("POST", J(jobId(r, "site")), {
       status: "in_progress",
       startedAt: iso(at(70)),
       steps: [
@@ -677,12 +685,12 @@ export async function seedCi({
     await clock(stop);
     await internal(
       "PUT",
-      L(r.jobIds.site),
+      L(jobId(r, "site")),
       undefined,
       `${site.text}${iso(site.end)} ##[error]The run was cancelled.\n`,
     );
     await clock(stop);
-    await internal("POST", J(r.jobIds.site), {
+    await internal("POST", J(jobId(r, "site")), {
       status: "completed",
       conclusion: "cancelled",
       completedAt: iso(site.end),
@@ -738,7 +746,7 @@ export async function seedCi({
   const live = await step("CI #3 (in progress)", async () => {
     const r = await run("ci.yml", "CI", "main", CI_JOBS, 4);
     await finish(
-      r.jobIds.lint,
+      jobId(r, "lint"),
       story(
         "lint",
         [
@@ -756,7 +764,7 @@ export async function seedCi({
       "success",
     );
     await finish(
-      r.jobIds.build,
+      jobId(r, "build"),
       story(
         "build",
         [
@@ -787,7 +795,7 @@ export async function seedCi({
       ],
       2,
     );
-    await internal("POST", J(r.jobIds.test), {
+    await internal("POST", J(jobId(r, "test")), {
       status: "in_progress",
       startedAt: iso(t.start),
       steps: t.steps,
@@ -795,13 +803,13 @@ export async function seedCi({
     const half = t.text.split("\n");
     await internal(
       "POST",
-      L(r.jobIds.test, 0),
+      L(jobId(r, "test"), 0),
       undefined,
       `${half.slice(0, 9).join("\n")}\n`,
     );
     await internal(
       "POST",
-      L(r.jobIds.test, 1),
+      L(jobId(r, "test"), 1),
       undefined,
       `${half.slice(9, -1).join("\n")}\n`,
     );

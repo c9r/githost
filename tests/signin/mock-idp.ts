@@ -179,8 +179,13 @@ export async function startMockIdp(config: MockConfig) {
     const client = config.clients[area];
     let id = f.get("client_id");
     let secret = f.get("client_secret");
-    if (auth?.startsWith("Basic "))
-      [id, secret] = Buffer.from(auth.slice(6), "base64").toString().split(":");
+    if (auth?.startsWith("Basic ")) {
+      const [basicId, basicSecret] = Buffer.from(auth.slice(6), "base64")
+        .toString()
+        .split(":");
+      id = basicId ?? null;
+      secret = basicSecret ?? null;
+    }
     const code = f.get("code");
     const g = codes.get(code!);
     log.push({ area, code, used: g?.used ?? null });
@@ -208,6 +213,7 @@ export async function startMockIdp(config: MockConfig) {
         scope: "read:user,user:email",
       });
     }
+    if (!u) throw new Error(`mock idp: no user ${g.user}`);
     const now = Math.floor(Date.now() / 1000);
     const claims = {
       iss: issuers[area](),
@@ -239,6 +245,7 @@ export async function startMockIdp(config: MockConfig) {
     const user = t && tokens.get(t);
     if (!user) return send(res, 401, { message: "Bad credentials" });
     const u = config.users[user];
+    if (!u) throw new Error(`mock idp: no user ${user}`);
     if (path === "/user")
       return send(res, 200, {
         id: u.githubId ?? 1000 + Object.keys(config.users).indexOf(user),

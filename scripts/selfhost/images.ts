@@ -53,7 +53,9 @@ export function dockerfileInputs(dockerfile: string, context = root): string[] {
   for (const line of text.split("\n")) {
     const m = /^\s*(COPY|ADD)\s+(.*)$/i.exec(line);
     if (!m) continue;
-    let args = m[2].trim();
+    const [, , rest] = m;
+    if (rest === undefined) throw new Error(`${dockerfile}: unparsed ${line}`);
+    let args = rest.trim();
     if (args.startsWith("[")) args = JSON.parse(args).join(" ");
     const words = args.split(/\s+/).filter(Boolean);
     if (words.some((w) => /^--from=/i.test(w))) continue;
@@ -196,9 +198,10 @@ export function registry(
     if (res.status === 401 && !auth?.basic && !bearer) {
       const ch = res.headers.get("www-authenticate") ?? "";
       const m = /^Bearer\s+(.*)$/i.exec(ch);
-      if (!m) return res;
+      const challenge = m?.[1];
+      if (challenge === undefined) return res;
       const params = Object.fromEntries(
-        [...m[1].matchAll(/(\w+)="([^"]*)"/g)].map((x) => [x[1], x[2]]),
+        [...challenge.matchAll(/(\w+)="([^"]*)"/g)].map((x) => [x[1], x[2]]),
       );
       const t = new URL(params.realm);
       if (params.service) t.searchParams.set("service", params.service);

@@ -74,7 +74,7 @@ const hook = (d: Delivery) => d.payload as CommentHook | null;
 
 export async function run(t: Helpers) {
   const expect: Helpers["expect"] = t.expect;
-  const { check, eq, ok, call, git, tmp, bearer, R } = t;
+  const { check, eq, ok, git, tmp, bearer, R } = t;
   const as = (u: { token: string }) => ({ auth: bearer(u) });
   const poll = async <T>(
     f: () => Promise<T>,

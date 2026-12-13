@@ -3,7 +3,7 @@
 // (sticky: git and the API answer 401, minting answers 409), restore. Run from run.ts.
 import { join } from "node:path";
 import { unthrottle } from "./unthrottle.ts";
-import type { Helpers } from "./types.ts";
+import { must, type Helpers } from "./types.ts";
 
 interface Account {
   name: string;
@@ -163,8 +163,9 @@ export async function agentsChecks(h: Helpers) {
         [bot],
         "listed",
       );
+      const first = must(listed[0], "listed agent");
       eq(
-        [listed[0].repos_count, listed[0].pushed_at, listed[0].last_active_at],
+        [first.repos_count, first.pushed_at, first.last_active_at],
         [0, null, null],
         "no grants, never pushed, never active",
       );
@@ -204,22 +205,27 @@ export async function agentsChecks(h: Helpers) {
       );
       await git(w, "push", "-q", url(agent), "HEAD:refs/heads/main");
       // repos_count and pushed_at come from the index: one call per page (MODEL.md §5; lag is reported).
-      const reach = await until(
-        () => ok<Agent[]>("GET", v3("/user/agents"), { auth: bearer(ana) }),
-        (l: Agent[]) => l[0]?.pushed_at,
-        "index: agent's last push",
+      const reach = must(
+        (
+          await until(
+            () => ok<Agent[]>("GET", v3("/user/agents"), { auth: bearer(ana) }),
+            (l: Agent[]) => l[0]?.pushed_at,
+            "index: agent's last push",
+          )
+        )[0],
+        "listed agent",
       );
-      eq(reach[0].repos_count, 1, "repos_count: the one direct grant");
+      eq(reach.repos_count, 1, "repos_count: the one direct grant");
       // last_active_at (V2-2): its latest event of any kind, so no earlier than its last push.
       expect(
-        typeof reach[0].last_active_at === "string" &&
-          Date.parse(reach[0].last_active_at) >= Date.parse(reach[0].pushed_at),
-        `last_active_at: ${reach[0].last_active_at}`,
+        typeof reach.last_active_at === "string" &&
+          Date.parse(reach.last_active_at) >= Date.parse(reach.pushed_at),
+        `last_active_at: ${reach.last_active_at}`,
       );
       expect(
-        /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(reach[0].pushed_at) &&
-          Date.now() - Date.parse(reach[0].pushed_at) < 600_000,
-        `pushed_at: ${reach[0].pushed_at}`,
+        /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(reach.pushed_at) &&
+          Date.now() - Date.parse(reach.pushed_at) < 600_000,
+        `pushed_at: ${reach.pushed_at}`,
       );
       const repoApi = v3(`/repos/${ana.name}/x`);
       eq(
@@ -251,8 +257,12 @@ export async function agentsChecks(h: Helpers) {
         "mint on a revoked agent",
       );
       eq(
-        (await ok<Agent[]>("GET", v3("/user/agents"), { auth: bearer(ana) }))[0]
-          .revoked,
+        must(
+          (
+            await ok<Agent[]>("GET", v3("/user/agents"), { auth: bearer(ana) })
+          )[0],
+          "listed agent",
+        ).revoked,
         true,
         "listed revoked",
       );
@@ -320,8 +330,12 @@ export async function agentsChecks(h: Helpers) {
         "still works after someone else's revoke",
       );
       eq(
-        (await ok<Agent[]>("GET", v3("/user/agents"), { auth: bearer(ana) }))[0]
-          .revoked,
+        must(
+          (
+            await ok<Agent[]>("GET", v3("/user/agents"), { auth: bearer(ana) })
+          )[0],
+          "listed agent",
+        ).revoked,
         false,
         "still listed live",
       );
@@ -356,7 +370,9 @@ export async function agentsChecks(h: Helpers) {
         p1.headers.get("link") ?? "",
       )?.[1];
       expect(
-        next && new URL(next).searchParams.get("after") === p1.json[59].login,
+        next &&
+          new URL(next).searchParams.get("after") ===
+            must(p1.json[59], "page 1's 60th agent").login,
         `next: ${p1.headers.get("link")}`,
       );
       const p2 = await call<Agent[]>(

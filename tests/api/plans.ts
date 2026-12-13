@@ -28,7 +28,13 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { servePort } from "../port.ts";
 import { auditCheck, installRecorder } from "./budget.ts";
-import type { CallOpts, Helpers, Resp, ShResult } from "./types.ts";
+import {
+  must,
+  type CallOpts,
+  type Helpers,
+  type Resp,
+  type ShResult,
+} from "./types.ts";
 
 /** A principal made through POST /api/users: its name and token. */
 interface Account {
@@ -201,7 +207,7 @@ async function call<T = unknown>(
       ...(body !== undefined ? { "content-type": "application/json" } : {}),
       ...headers,
     },
-    body: body !== undefined ? JSON.stringify(body) : undefined,
+    body: body !== undefined ? JSON.stringify(body) : null,
   });
   const text = await res.text();
   let json: unknown = null;
@@ -654,9 +660,10 @@ async function main() {
         [["AccountNotice", null]],
         "one notice in the inbox",
       );
+      const notice = must(n[0], "the notice");
       expect(
-        /storage .* \(8\d%\) on the Free plan/.test(n[0].subject.title),
-        `notice: ${n[0].subject.title}`,
+        /storage .* \(8\d%\) on the Free plan/.test(notice.subject.title),
+        `notice: ${notice.subject.title}`,
       );
       const gh = await ok<{ repository: unknown }[]>(
         "GET",
@@ -706,7 +713,7 @@ async function main() {
       for (const r of names) eq((await newRepo(a, r)).status, 201, r);
       const firsts = await Promise.all(names.map(() => work(30_000)));
       const pushed = await Promise.all(
-        firsts.map((w, i) => push(w, remote(a, names[i]))),
+        firsts.map((w, i) => push(w, remote(a, must(names[i], `repo ${i}`)))),
       );
       eq(
         pushed.map((p) => p.code),

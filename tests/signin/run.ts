@@ -157,6 +157,7 @@ class Jar {
   take(res: Response) {
     for (const c of res.headers.getSetCookie()) {
       const [kv, ...attrs] = c.split(";");
+      if (kv === undefined) throw new Error(`set-cookie: ${c}`);
       const i = kv.indexOf("=");
       const k = kv.slice(0, i).trim();
       const v = kv.slice(i + 1).trim();
@@ -170,7 +171,8 @@ class Jar {
   }
 }
 interface ReqOpts {
-  jar?: Jar;
+  /** The session's cookies; none (absent or undefined) sends none. */
+  jar?: Jar | undefined;
   form?: Record<string, string>;
   json?: unknown;
   auth?: string;
@@ -184,7 +186,7 @@ async function req(
   const headers: Record<string, string> = {};
   if (jar?.m.size) headers.cookie = jar.header();
   if (auth) headers.authorization = auth;
-  let body: string | undefined;
+  let body: string | null = null;
   if (form)
     ((headers["content-type"] = "application/x-www-form-urlencoded"),
       (body = new URLSearchParams(form).toString()));
@@ -242,7 +244,8 @@ const api = async (
 
 /** Start a flow, consent as `user` at the mock IdP; returns the callback URL and the jar. */
 interface FlowOpts {
-  jar?: Jar;
+  /** A fresh jar when absent or undefined. */
+  jar?: Jar | undefined;
   intent?: string;
   code?: string;
   next?: string;
@@ -675,11 +678,12 @@ try {
   await check(
     "ID tokens: a wrong nonce, an expired token and a forged signature are refused",
     async () => {
-      for (const [user, code] of [
+      const cases: readonly (readonly [user: string, code: string])[] = [
         ["nonce", "nonce"],
         ["stale", "expired"],
         ["forged", "token"],
-      ]) {
+      ];
+      for (const [user, code] of cases) {
         const f = await signIn("oidc", user);
         expect(f.to === `/signin?error=${code}`, `${user}: ${f.to}`);
         expect(!(await me(f.jar)), `${user} signed in`);

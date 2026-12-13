@@ -60,12 +60,13 @@ export function checkPaths(root: string, base = "origin/main"): string[] {
     if ((e as { status?: number }).status !== 1) throw e;
   }
   for (const l of grep.split("\n").filter(Boolean)) {
-    const m = /^([^:]+):(\d+):(.*)$/.exec(l);
-    if (!m) continue;
-    const hits = pathHits(m[3]);
+    const [, file, line, text] = /^([^:]+):(\d+):(.*)$/.exec(l) ?? [];
+    if (file === undefined || line === undefined || text === undefined)
+      continue;
+    const hits = pathHits(text);
     if (hits.length)
       out.push(
-        `${m[1]}:${m[2]}: ${hits.join(", ")}: ${m[3].trim().slice(0, 160)}`,
+        `${file}:${line}: ${hits.join(", ")}: ${text.trim().slice(0, 160)}`,
       );
   }
   let log = "";
@@ -75,7 +76,7 @@ export function checkPaths(root: string, base = "origin/main"): string[] {
     // No base here (a fresh clone without origin/main): the tree is still checked.
   }
   for (const c of log.split("\0").filter(Boolean)) {
-    const [sha, ...body] = c.split("\n");
+    const [sha = "", ...body] = c.split("\n");
     for (const line of body) {
       const hits = pathHits(line);
       if (hits.length)
