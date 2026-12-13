@@ -40,14 +40,17 @@ export class GqlFail extends Error {
 }
 
 export function failOf(status: number, message: string): GqlFail {
+  // An empty message takes the status's default.
+  const or = (fallback: string): string =>
+    message === "" ? fallback : message;
   if (status === 404 || status === 401)
-    return new GqlFail("NOT_FOUND", message || "Not Found");
-  if (status === 403) return new GqlFail("FORBIDDEN", message || "Forbidden");
+    return new GqlFail("NOT_FOUND", or("Not Found"));
+  if (status === 403) return new GqlFail("FORBIDDEN", or("Forbidden"));
   if (status === 405 || (status >= 400 && status < 500))
-    return new GqlFail("UNPROCESSABLE", message || "Unprocessable");
+    return new GqlFail("UNPROCESSABLE", or("Unprocessable"));
   return new GqlFail(
     "INTERNAL",
-    message || "Something went wrong while executing your query.",
+    or("Something went wrong while executing your query."),
   );
 }
 
@@ -82,7 +85,7 @@ export class Dispatcher {
     if (method !== "GET") return this.run(scope, method, sub, body);
     const key = `${scope.rn.full.toLowerCase()} ${sub}`;
     let p = this.memo.get(key);
-    if (!p) {
+    if (p === undefined) {
       p = this.run(scope, method, sub, body);
       this.memo.set(key, p);
     }
@@ -108,22 +111,23 @@ export class Dispatcher {
     path: string,
     body: unknown,
   ): Promise<unknown> {
-    const r = await this.run(null, method, path, body, a);
+    const r = await this.run(undefined, method, path, body, a);
     if (r.status >= 400) throw failOf(r.status, errorMessage(r.body));
     return r.body;
   }
 
   private async run(
-    scope: RepoScope | null,
+    scope: RepoScope | undefined,
     method: string,
     sub: string,
     body?: unknown,
     user?: Authenticated,
   ): Promise<Answer> {
     const enc = encodeURIComponent;
-    const base = scope
-      ? `/repos/${enc(scope.rn.owner)}/${enc(scope.rn.name)}`
-      : "";
+    const base =
+      scope !== undefined
+        ? `/repos/${enc(scope.rn.owner)}/${enc(scope.rn.name)}`
+        : "";
     const q = sub.indexOf("?");
     const path = base + (q < 0 ? sub : sub.slice(0, q));
     const url = new URL(
@@ -131,9 +135,9 @@ export class Dispatcher {
       this.origin,
     );
     const m = matchRoute(ROUTES, method, path);
-    if (!m || !("route" in m))
+    if (m === null || !("route" in m))
       throw new Error(`graphql: no v3 route for ${method} ${path}`);
-    if (scope) {
+    if (scope !== undefined) {
       const d = scope.auth.can(m.route.action as never);
       if (!d.ok)
         return {
@@ -146,10 +150,10 @@ export class Dispatcher {
         throw new Error(`graphql: ${method} ${path} is not a user route`);
       // The v3 router's rule for fine-grained tokens on account-level writes (api/v3.ts).
       const refused =
-        method !== "GET" && user!.subject.token
+        method !== "GET" && user!.subject.token !== null
           ? fineGrainedWrite(user!.subject.token, m.route.fineGrained)
           : null;
-      if (refused)
+      if (refused !== null)
         return {
           status: 403,
           body: { message: refused },
@@ -160,7 +164,8 @@ export class Dispatcher {
     const headers = new Headers();
     for (const k of ["authorization", "cookie", "user-agent"]) {
       const v = this.req.headers.get(k);
-      if (v) headers.set(k, v);
+      // An empty header stays unset, as before.
+      if (v !== null && v !== "") headers.set(k, v);
     }
     if (body !== undefined) headers.set("content-type", "application/json");
     const req = new Request(url, {
@@ -179,7 +184,7 @@ export class Dispatcher {
         params: m.params,
       };
       res = await m.route.handler(
-        scope
+        scope !== undefined
           ? repoContext(base, scope.auth, scope.rn)
           : userContext(base, user!),
       );
@@ -194,7 +199,7 @@ export class Dispatcher {
     }
     const text = res.status === 204 ? "" : await res.text();
     let parsed: unknown = null;
-    if (text)
+    if (text !== "")
       try {
         parsed = JSON.parse(text);
       } catch {

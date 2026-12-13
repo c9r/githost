@@ -97,7 +97,16 @@ interface Input<T> {
 }
 
 const enc = encodeURIComponent;
-const up = (s: string | null | undefined) => (s ? s.toUpperCase() : null);
+/**
+ * A client's string argument, decided once where a resolver reads it: graphql-js leaves an
+ * omitted one absent and passes an explicit one as null, and a client can send "" (String, ID, and
+ * the unparsed scalars DateTime and GitObjectID all take it). All three mean "not given", as they
+ * always have here. An enum argument can't be "", so it needs only `!= null`.
+ */
+const given = (s: string | null | undefined): string | undefined =>
+  s === undefined || s === null || s === "" ? undefined : s;
+/** A REST enum value (state, conclusion, merge method: never "") in GraphQL's case. */
+const up = (s: string | null) => (s !== null ? s.toUpperCase() : null);
 
 // ---- repositories ----
 
@@ -110,9 +119,9 @@ const notFoundRepo = (full: string) =>
 /** The authorized repository `owner/name`, or NOT_FOUND (as for an outsider: no existence leak). */
 function scopeOf(ctx: GqlCtx, owner: string, name: string): RepoScope {
   const rn = parseRepo(`${owner}/${name}`);
-  const s = rn ? ctx.scopes.get(rn.full.toLowerCase()) : undefined;
-  if (!s) throw notFoundRepo(`${owner}/${name}`);
-  if (!s.auth.policy || !s.auth.can("metadata:read").ok)
+  const s = rn !== null ? ctx.scopes.get(rn.full.toLowerCase()) : undefined;
+  if (s === undefined) throw notFoundRepo(`${owner}/${name}`);
+  if (s.auth.policy === null || !s.auth.can("metadata:read").ok)
     throw notFoundRepo(`${owner}/${name}`);
   return s;
 }
@@ -128,7 +137,8 @@ function scopeOfNode(
     "NOT_FOUND",
     `Could not resolve to a node with the global id of '${id}'`,
   );
-  if (!n || (want && !want.includes(n.type))) throw missing;
+  if (n === null || (want !== undefined && !want.includes(n.type)))
+    throw missing;
   let scope: RepoScope;
   try {
     scope = scopeOf(ctx, n.owner, n.name);
@@ -157,18 +167,18 @@ export class RepositoryNode {
   readonly __typename = "Repository";
   constructor(
     private ctx: GqlCtx,
-    readonly scope: RepoScope | null,
+    readonly scope: RepoScope | undefined,
     /** The REST repository object, when the caller has it (required without `scope`). */
-    private restData: RepoJson | null = null,
+    private restData?: RepoJson | undefined,
   ) {}
   private rest(): Promise<RepoJson> {
-    if (this.restData) return Promise.resolve(this.restData);
+    if (this.restData !== undefined) return Promise.resolve(this.restData);
     return this.ctx.dispatch
       .ok(this.scope!, "GET", "")
       .then((r) => (this.restData = repoJson(r)));
   }
   private get p() {
-    if (this.scope) {
+    if (this.scope !== undefined) {
       const p = this.scope.auth.policy!;
       return {
         id: p.id,
@@ -178,7 +188,7 @@ export class RepositoryNode {
       };
     }
     const r = this.restData;
-    if (!r)
+    if (r === undefined)
       throw new Error("graphql: a repository with neither scope nor data");
     const [o = "", n = ""] = (r.full_name ?? "/").split("/");
     return {
@@ -240,7 +250,8 @@ export class RepositoryNode {
     return true;
   }
   viewerPermission() {
-    if (this.scope) return PERMISSION[this.scope.auth.role() ?? ""] ?? null;
+    if (this.scope !== undefined)
+      return PERMISSION[this.scope.auth.role() ?? ""] ?? null;
     return PERMISSION[this.restData?.role_name ?? ""] ?? null;
   }
   parent() {
@@ -251,7 +262,7 @@ export class RepositoryNode {
   }
   async defaultBranchRef() {
     const b = (await this.rest()).default_branch;
-    return b
+    return b !== null
       ? {
           id: nodeId("Ref", this.p, `refs/heads/${b}`),
           name: b,
@@ -270,7 +281,8 @@ export class RepositoryNode {
   }
   async owner() {
     const o = (await this.rest()).owner;
-    if (o?.login) return actor(this.ctx, o);
+    // userJson gives an owner only with a login.
+    if (o !== null) return actor(this.ctx, o);
     // A pull's minimal repository object: the owner by name (its type from the access table).
     return actor(this.ctx, {
       login: this.p.owner,
@@ -289,7 +301,7 @@ export class RepositoryNode {
           ),
         ),
     );
-    if (j.pull_request)
+    if (j.pull_request !== null)
       throw new GqlFail(
         "NOT_FOUND",
         `Could not resolve to an Issue with the number of ${a.number}.`,
@@ -306,17 +318,13 @@ export class RepositoryNode {
           ),
         ),
     );
-    return j.pull_request
+    return j.pull_request !== null
       ? new PullRequestNode(this.ctx, this.scope!, a.number, { issue: j })
       : new IssueNode(this.ctx, this.scope!, a.number, j);
   }
   /** A branch's merge queue (the default branch's without `branch`): no call until a field needs its data. */
   mergeQueue(a: { branch?: string | null }) {
-    return new MergeQueueNode(
-      this.ctx,
-      this.scope!,
-      typeof a.branch === "string" ? a.branch : null,
-    );
+    return new MergeQueueNode(this.ctx, this.scope!, given(a.branch));
   }
   async pullRequest(a: { number: number }) {
     const pr = new PullRequestNode(this.ctx, this.scope!, a.number, {});
@@ -334,17 +342,24 @@ export class RepositoryNode {
     const q = new URLSearchParams({
       pulls: "false",
       state:
-        state !== undefined && !others.length ? state.toLowerCase() : "all",
+        state !== undefined && others.length === 0
+          ? state.toLowerCase()
+          : "all",
     });
-    order(q, a.orderBy);
+    order(q, a.orderBy ?? undefined);
     const f: IssueFilters = a.filterBy ?? {};
-    if (f.assignee) q.set("assignee", f.assignee);
-    if (f.createdBy) q.set("creator", f.createdBy);
-    if (f.mentioned) q.set("mentioned", f.mentioned);
-    if (f.milestone) q.set("milestone", f.milestone);
-    if (f.since) q.set("since", f.since);
-    const labels = a.labels ?? f.labels;
-    if (labels?.length) q.set("labels", labels.join(","));
+    for (const [param, v] of [
+      ["assignee", f.assignee],
+      ["creator", f.createdBy],
+      ["mentioned", f.mentioned],
+      ["milestone", f.milestone],
+      ["since", f.since],
+    ] as const) {
+      const s = given(v);
+      if (s !== undefined) q.set(param, s);
+    }
+    const labels = a.labels ?? f.labels ?? [];
+    if (labels.length > 0) q.set("labels", labels.join(","));
     return listConnection(
       this.ctx,
       this.scope!,
@@ -369,18 +384,20 @@ export class RepositoryNode {
               ? "closed"
               : "all",
     });
-    order(q, a.orderBy);
-    if (a.headRefName) q.set("head", a.headRefName);
-    if (a.baseRefName) q.set("base", a.baseRefName);
+    order(q, a.orderBy ?? undefined);
+    const head = given(a.headRefName);
+    const base = given(a.baseRefName);
+    if (head !== undefined) q.set("head", head);
+    if (base !== undefined) q.set("base", base);
     const keep = (j: PullJson) =>
       mergedOnly
-        ? !!j.merged_at
+        ? j.merged_at !== null
         : states.length === 2 && closedOnly
           ? true
           : states.includes("OPEN") &&
               states.includes("MERGED") &&
               states.length === 2
-            ? j.state === "open" || !!j.merged_at
+            ? j.state === "open" || j.merged_at !== null
             : true;
     return listConnection(
       this.ctx,
@@ -395,8 +412,8 @@ export class RepositoryNode {
   }
 }
 
-function order(q: URLSearchParams, o: IssueOrder | null | undefined) {
-  if (!o) return;
+function order(q: URLSearchParams, o: IssueOrder | undefined) {
+  if (o === undefined) return;
   q.set(
     "sort",
     o.field === "UPDATED_AT"
@@ -419,10 +436,10 @@ const notFound = (message: string) => (e: unknown) => {
 /** A cursor names an item by its offset in the list (opaque to clients). */
 const cursor = (i: number) => btoa(`cursor:${i}`);
 function offsetAfter(after: unknown): number {
-  if (typeof after !== "string" || !after) return 0;
+  if (typeof after !== "string" || after === "") return 0;
   try {
     const m = /^cursor:(\d+)$/.exec(atob(after));
-    if (m) return Number(m[1]) + 1;
+    if (m !== null) return Number(m[1]) + 1;
   } catch {
     /* fall through */
   }
@@ -454,7 +471,7 @@ function totalOf(
   const link = headers.get("link") ?? "";
   if (!/rel="next"/.test(link)) return offset + got;
   const last = /[?&]page=(\d+)[^>]*>;\s*rel="last"/.exec(link);
-  return last ? Number(last[1]) * perPage : offset + got + 1;
+  return last !== null ? Number(last[1]) * perPage : offset + got + 1;
 }
 
 export interface Connection<T> {
@@ -481,8 +498,8 @@ export function connection<T>(
     pageInfo: {
       hasNextPage: offset + items.length < total,
       hasPreviousPage: offset > 0,
-      startCursor: items.length ? cursor(offset) : null,
-      endCursor: items.length ? cursor(offset + items.length - 1) : null,
+      startCursor: items.length > 0 ? cursor(offset) : null,
+      endCursor: items.length > 0 ? cursor(offset + items.length - 1) : null,
     },
   };
 }
@@ -540,7 +557,7 @@ async function listConnection<J, T>(
 
 /** An Actor (User, Bot or Organization) from a REST user object; null stays null. */
 export function actor(ctx: GqlCtx, u: UserJson | null) {
-  if (!u || !u.login) return null;
+  if (u === null || u.login === "") return null;
   return new ActorNode(ctx, u);
 }
 
@@ -558,7 +575,7 @@ export class ActorNode {
           : "User";
   }
   id() {
-    return this.u.node_id || btoa(`U_${this.u.id ?? 0}`).replace(/=+$/, "");
+    return this.u.node_id ?? btoa(`U_${this.u.id ?? 0}`).replace(/=+$/, "");
   }
   databaseId() {
     return this.u.id ?? null;
@@ -585,9 +602,10 @@ export class ActorNode {
 /** The caller, from the credential authorize() verified: no further call. */
 export function viewerOf(ctx: GqlCtx) {
   const a = ctx.auth.account;
-  if (!a)
+  if (a === null)
     return new ActorNode(ctx, {
-      login: ctx.auth.subject.login || "admin",
+      // ANONYMOUS's login is "" (auth/authorize.ts).
+      login: ctx.auth.subject.login !== "" ? ctx.auth.subject.login : "admin",
       id: ctx.auth.subject.id,
       type: "User",
     });
@@ -598,7 +616,8 @@ export function viewerOf(ctx: GqlCtx) {
     id: a.id,
     node_id: btoa(`${prefix}_${a.id}`).replace(/=+$/, ""),
     type: a.type === "Bot" ? "Bot" : "User",
-    name: a.name || null,
+    // An account without a display name keeps "" (accounts/account.ts); GitHub answers null.
+    name: a.name !== "" ? a.name : null,
   });
 }
 
@@ -633,7 +652,7 @@ function label(scope: RepoScope, l: LabelJson) {
   };
 }
 function milestone(scope: RepoScope, m: MilestoneJson | null) {
-  if (!m) return null;
+  if (m === null) return null;
   return {
     id: nodeId("Milestone", repoKey(scope), m.number ?? ""),
     number: m.number,
@@ -799,12 +818,12 @@ export class IssueNode extends Conversation {
     ctx: GqlCtx,
     scope: RepoScope,
     number: number,
-    private j: ConversationJson | null = null,
+    private j?: ConversationJson | undefined,
   ) {
     super(ctx, scope, number);
   }
   protected async shared() {
-    if (!this.j)
+    if (this.j === undefined)
       this.j = conversationJson(
         await this.ctx.dispatch.ok(this.scope, "GET", `/issues/${this.number}`),
       );
@@ -859,21 +878,21 @@ const REVIEW_STATE: Record<string, string> = {
 export class PullRequestNode extends Conversation {
   readonly __typename = "PullRequest";
   protected kind: NodeType = "PullRequest";
-  private page: PullView | null = null;
+  private page: PullView | undefined = undefined;
   /** The issue JSON it was reached by. */
-  private issue: ConversationJson | null;
+  private issue: ConversationJson | undefined;
   /** Its REST pull object, once known. */
-  private base: PullJson | null;
+  private base: PullJson | undefined;
   constructor(
     ctx: GqlCtx,
     scope: RepoScope,
     number: number,
-    d: { issue?: ConversationJson; base?: PullJson },
+    d: { issue?: ConversationJson | undefined; base?: PullJson | undefined },
   ) {
     super(ctx, scope, number);
-    this.issue = d.issue ?? null;
-    this.base = d.base ?? null;
-    this.byNumber = !d.issue && !d.base;
+    this.issue = d.issue;
+    this.base = d.base;
+    this.byNumber = d.issue === undefined && d.base === undefined;
   }
   /** Asked for by number or id (its view will be read): comments come from the view, as the plan has it. */
   private byNumber: boolean;
@@ -882,7 +901,7 @@ export class PullRequestNode extends Conversation {
    * the last 100), its head's checks and its base's required contexts (one Repo DO read).
    */
   async loadPage() {
-    if (this.page) return this.page;
+    if (this.page !== undefined) return this.page;
     const b = await this.ctx.dispatch.ok(
       this.scope,
       "GET",
@@ -892,7 +911,7 @@ export class PullRequestNode extends Conversation {
     // The pull part: `{status, body}`, as GET pull answers.
     const part = obj(v.pull);
     const status = num(part?.status);
-    if (!part || (status !== null && status >= 400))
+    if (part === null || (status !== null && status >= 400))
       throw new GqlFail(
         status === 404 ? "NOT_FOUND" : "UNPROCESSABLE",
         str(messageOf(part?.body)) ?? "pull request not found",
@@ -909,12 +928,17 @@ export class PullRequestNode extends Conversation {
   }
   async state() {
     const s = await this.shared();
-    if (s.merged || s.merged_at || s.pull_request?.merged_at) return "MERGED";
+    if (
+      s.merged ||
+      s.merged_at !== null ||
+      (s.pull_request !== null && s.pull_request.merged_at !== null)
+    )
+      return "MERGED";
     return s.state === "closed" ? "CLOSED" : "OPEN";
   }
   async merged() {
     const p = await this.pull();
-    return !!(p.merged || p.merged_at);
+    return p.merged || p.merged_at !== null;
   }
   async mergedAt() {
     return (await this.pull()).merged_at ?? null;
@@ -940,14 +964,14 @@ export class PullRequestNode extends Conversation {
   async isCrossRepository() {
     const p = await this.pull();
     return (
-      !!p.head.repo &&
+      p.head.repo !== null &&
       p.head.repo.full_name?.toLowerCase() !==
         p.base.repo?.full_name?.toLowerCase()
     );
   }
   async headRepository() {
     const p = await this.pull();
-    if (!p.head.repo) return null;
+    if (p.head.repo === null) return null;
     // A pull request opened by a refs/for push has no head branch, only refs/pull/<n>/head: null,
     // as GitHub answers for a head with no branch to fetch, so `gh pr checkout` fetches
     // refs/pull/<n>/head instead of looking for a branch named pull/<n>/head.
@@ -955,7 +979,11 @@ export class PullRequestNode extends Conversation {
     const own =
       p.head.repo.full_name?.toLowerCase() ===
       p.base.repo?.full_name?.toLowerCase();
-    return new RepositoryNode(this.ctx, own ? this.scope : null, p.head.repo);
+    return new RepositoryNode(
+      this.ctx,
+      own ? this.scope : undefined,
+      p.head.repo,
+    );
   }
   async headRepositoryOwner() {
     const p = await this.pull();
@@ -963,7 +991,7 @@ export class PullRequestNode extends Conversation {
   }
   async autoMergeRequest() {
     const am = (await this.pull()).auto_merge;
-    if (!am) return null;
+    if (am === null) return null;
     return {
       authorEmail: null,
       commitBody: am.commit_message ?? null,
@@ -985,7 +1013,7 @@ export class PullRequestNode extends Conversation {
   }
   // The merge queue (pulls/queue.ts): REST's merge_queue_required and merge_queue_entry.
   async isInMergeQueue() {
-    return !!(await this.pull()).merge_queue_entry;
+    return (await this.pull()).merge_queue_entry !== null;
   }
   async isMergeQueueEnabled() {
     return !!(await this.pull()).merge_queue_required;
@@ -998,7 +1026,9 @@ export class PullRequestNode extends Conversation {
   }
   async mergeQueueEntry() {
     const e = (await this.pull()).merge_queue_entry;
-    return e ? new MergeQueueEntryNode(this.ctx, this.scope, e, this) : null;
+    return e !== null
+      ? new MergeQueueEntryNode(this.ctx, this.scope, e, this)
+      : null;
   }
   async additions() {
     return (await this.loadPage()).pull.additions ?? 0;
@@ -1036,7 +1066,7 @@ export class PullRequestNode extends Conversation {
           ? total <= a.first
           : true;
     return connection(
-      wantsHead && !a.after ? [head] : [],
+      wantsHead && given(a.after) === undefined ? [head] : [],
       Math.max(0, total - 1),
       total,
     );
@@ -1104,7 +1134,8 @@ export class PullRequestNode extends Conversation {
     const items = (await this.loadPage()).reviews;
     const latest = new Map<string, ReviewJson>();
     for (const r of items)
-      if (r.user?.login && r.state !== "COMMENTED")
+      // userJson gives a user only with a login.
+      if (r.user !== null && r.state !== "COMMENTED")
         latest.set(r.user.login.toLowerCase(), r);
     return sliceConnection(
       [...latest.values()].map((j) => new ReviewNode(this.ctx, this.scope, j)),
@@ -1123,11 +1154,12 @@ export class PullRequestNode extends Conversation {
     const total = page.pull.comments ?? head?.length ?? 0;
     const make = (j: CommentJson): CommentNode =>
       new CommentNode(this.ctx, this.scope, j);
-    if (head && !a.after && !a.before) {
+    const paged = given(a.after) !== undefined || given(a.before) !== undefined;
+    if (head !== null && !paged) {
       if (
         typeof a.last === "number" &&
         a.first == null &&
-        tail &&
+        tail !== null &&
         a.last <= tail.body.length
       ) {
         const items = tail.body.slice(tail.body.length - a.last);
@@ -1161,13 +1193,16 @@ export class PullRequestNode extends Conversation {
   async requiredChecks(): Promise<Set<string>> {
     return new Set((await this.loadPage()).requiredChecks);
   }
-  /** The head commit's latest check runs and combined status (the view's), or null without checks:read. */
-  async headChecks(): Promise<{
-    check_runs: CheckRunJson[];
-    statuses: StatusJson[];
-  } | null> {
+  /** The head commit's latest check runs and combined status (the view's), or none without checks:read. */
+  async headChecks(): Promise<
+    | {
+        check_runs: CheckRunJson[];
+        statuses: StatusJson[];
+      }
+    | undefined
+  > {
     const page = await this.loadPage();
-    if (!page.checkRuns && !page.statuses) return null;
+    if (page.checkRuns === null && page.statuses === null) return undefined;
     return {
       check_runs: page.checkRuns ?? [],
       statuses: page.statuses ?? [],
@@ -1207,8 +1242,8 @@ class ReviewNode {
     return this.j.submitted_at ?? this.j.created_at ?? null;
   }
   commit() {
-    return this.j.commit_id
-      ? new CommitNode(this.ctx, this.scope, this.j.commit_id, null)
+    return this.j.commit_id !== null
+      ? new CommitNode(this.ctx, this.scope, this.j.commit_id, undefined)
       : null;
   }
   includesCreatedEdit() {
@@ -1227,21 +1262,21 @@ class ReviewNode {
 /** A branch's merge queue: GET …/merge-queue?branch= once a field needs it (sources.ts mergeQueue). */
 export class MergeQueueNode {
   readonly __typename = "MergeQueue";
-  private data: Promise<MergeQueueJson | null> | null = null;
+  private data: Promise<MergeQueueJson | undefined> | undefined = undefined;
   constructor(
     private ctx: GqlCtx,
     private scope: RepoScope,
-    /** The branch (short name), or null for the default branch. */
-    private branch: string | null,
+    /** The branch (short name), or none for the default branch. */
+    private branch: string | undefined,
   ) {}
   private load() {
     return (this.data ??= this.ctx.dispatch
       .ok(
         this.scope,
         "GET",
-        `/merge-queue${this.branch ? `?branch=${encodeURIComponent(this.branch)}` : ""}`,
+        `/merge-queue${this.branch !== undefined ? `?branch=${encodeURIComponent(this.branch)}` : ""}`,
       )
-      .then(mergeQueueJson, () => null));
+      .then(mergeQueueJson, () => undefined));
   }
   id() {
     return nodeId("MergeQueue", repoKey(this.scope), this.branch ?? "");
@@ -1259,8 +1294,8 @@ export class MergeQueueNode {
     return null;
   }
   async configuration() {
-    const c = (await this.load())?.configuration;
-    if (!c) return null;
+    const c = (await this.load())?.configuration ?? null;
+    if (c === null) return null;
     return {
       checkResponseTimeout: c.check_response_timeout_minutes,
       maximumEntriesToBuild: c.max_entries_to_build,
@@ -1274,7 +1309,7 @@ export class MergeQueueNode {
   async entries(a: PageArgs) {
     const q = await this.load();
     const all = (q?.entries ?? []).map(
-      (e) => new MergeQueueEntryNode(this.ctx, this.scope, e, null),
+      (e) => new MergeQueueEntryNode(this.ctx, this.scope, e, undefined),
     );
     return sliceConnection(all, a);
   }
@@ -1287,7 +1322,7 @@ export class MergeQueueEntryNode {
     private ctx: GqlCtx,
     private scope: RepoScope,
     private e: QueueEntryJson,
-    private pr: PullRequestNode | null,
+    private pr: PullRequestNode | undefined,
   ) {}
   id() {
     return nodeId("MergeQueueEntry", repoKey(this.scope), this.e.pull_number);
@@ -1315,13 +1350,15 @@ export class MergeQueueEntryNode {
   }
   /** The group's commit, once built (what will land). */
   headCommit() {
-    return this.e.merge_group?.head_sha
-      ? new CommitNode(this.ctx, this.scope, this.e.merge_group.head_sha, null)
+    const sha = this.e.merge_group?.head_sha ?? null;
+    return sha !== null
+      ? new CommitNode(this.ctx, this.scope, sha, undefined)
       : null;
   }
   baseCommit() {
-    return this.e.merge_group?.base_sha
-      ? new CommitNode(this.ctx, this.scope, this.e.merge_group.base_sha, null)
+    const sha = this.e.merge_group?.base_sha ?? null;
+    return sha !== null
+      ? new CommitNode(this.ctx, this.scope, sha, undefined)
       : null;
   }
   pullRequest() {
@@ -1331,7 +1368,11 @@ export class MergeQueueEntryNode {
     );
   }
   mergeQueue() {
-    return new MergeQueueNode(this.ctx, this.scope, this.e.base_ref ?? null);
+    return new MergeQueueNode(
+      this.ctx,
+      this.scope,
+      this.e.base_ref ?? undefined,
+    );
   }
 }
 
@@ -1342,7 +1383,7 @@ export class CommitNode {
     private scope: RepoScope,
     readonly sha: string,
     /** The pull request this commit was reached from (for isRequired). */
-    readonly pr: PullRequestNode | null,
+    readonly pr: PullRequestNode | undefined,
   ) {}
   id() {
     return nodeId("Commit", repoKey(this.scope), this.sha);
@@ -1359,10 +1400,11 @@ export class CommitNode {
   /** GET …/commits/:sha/check-runs and …/statuses (100 each, the latest status per context). */
   async statusCheckRollup() {
     // A pull request's head commit (the only one PullRequest.commits gives): from its view.
-    const fromView = this.pr ? await this.pr.headChecks() : null;
-    if (this.pr && !fromView)
+    const fromView =
+      this.pr !== undefined ? await this.pr.headChecks() : undefined;
+    if (this.pr !== undefined && fromView === undefined)
       throw new GqlFail("FORBIDDEN", "Resource not accessible by integration");
-    if (fromView) {
+    if (fromView !== undefined) {
       const latest = fromView.statuses;
       const contexts = [
         ...fromView.check_runs.map(
@@ -1482,11 +1524,11 @@ class RollupNode {
 
 /** isRequired(pullRequestId): only for the pull request the commit was reached from (its base's rules, one call). */
 async function isRequired(
-  pr: PullRequestNode | null,
+  pr: PullRequestNode | undefined,
   name: string | null,
   a: IsRequiredArgs,
 ): Promise<boolean> {
-  if (!pr) return false;
+  if (pr === undefined) return false;
   if (a.pullRequestId != null && a.pullRequestId !== pr.id())
     throw new GqlFail(
       "UNPROCESSABLE",
@@ -1506,7 +1548,7 @@ class CheckRunNode {
     private ctx: GqlCtx,
     private scope: RepoScope,
     private j: CheckRunJson,
-    private pr: PullRequestNode | null,
+    private pr: PullRequestNode | undefined,
   ) {}
   id() {
     return nodeId("CheckRun", repoKey(this.scope), this.j.id ?? "");
@@ -1540,23 +1582,24 @@ class CheckRunNode {
         repoKey(this.scope),
         this.j.check_suite?.id ?? 0,
       ),
-      workflowRun: run
-        ? {
-            id: nodeId("WorkflowRun", repoKey(this.scope), run),
-            databaseId: run,
-            event: this.j.event ?? "",
-            runNumber: 0,
-            url: `${repoHtmlUrl(this.ctx.origin, this.scope.auth.policy!)}/actions/runs/${run}`,
-            workflow: {
-              id: nodeId(
-                "Workflow",
-                repoKey(this.scope),
-                this.j.workflow_name ?? "",
-              ),
-              name: this.j.workflow_name ?? "",
-            },
-          }
-        : null,
+      workflowRun:
+        run !== null && run !== 0
+          ? {
+              id: nodeId("WorkflowRun", repoKey(this.scope), run),
+              databaseId: run,
+              event: this.j.event ?? "",
+              runNumber: 0,
+              url: `${repoHtmlUrl(this.ctx.origin, this.scope.auth.policy!)}/actions/runs/${run}`,
+              workflow: {
+                id: nodeId(
+                  "Workflow",
+                  repoKey(this.scope),
+                  this.j.workflow_name ?? "",
+                ),
+                name: this.j.workflow_name ?? "",
+              },
+            }
+          : null,
     };
   }
   isRequired(a: IsRequiredArgs) {
@@ -1569,7 +1612,7 @@ class StatusContextNode {
   constructor(
     private scope: RepoScope,
     private j: StatusJson,
-    private pr: PullRequestNode | null,
+    private pr: PullRequestNode | undefined,
   ) {}
   id() {
     return nodeId("StatusContext", repoKey(this.scope), this.j.id ?? "");
@@ -1613,7 +1656,7 @@ function conversationOf(ctx: GqlCtx, id: string, want: NodeType[]) {
 const mutationFail = (op: string) => (e: unknown) => {
   if (e instanceof GqlFail && e.type === "NOT_FOUND") throw e;
   if (e instanceof GqlFail)
-    throw new GqlFail(e.type, e.message || `could not ${op}`);
+    throw new GqlFail(e.type, e.message !== "" ? e.message : `could not ${op}`);
   throw e;
 };
 
@@ -1651,12 +1694,13 @@ export const rootValue = {
     }>,
     ctx: GqlCtx,
   ) {
-    if (i.ownerId && i.ownerId !== viewerOf(ctx).id())
+    const ownerId = given(i.ownerId);
+    if (ownerId !== undefined && ownerId !== viewerOf(ctx).id())
       throw new GqlFail(
         "UNPROCESSABLE",
         "createRepository creates repositories for the viewer; for an organization use POST /orgs/{org}/repos",
       );
-    if (i.template)
+    if (i.template === true)
       throw new GqlFail(
         "UNPROCESSABLE",
         "template repositories are not supported",
@@ -1670,7 +1714,7 @@ export const rootValue = {
     });
     return {
       clientMutationId: i.clientMutationId ?? null,
-      repository: new RepositoryNode(ctx, null, repoJson(r)),
+      repository: new RepositoryNode(ctx, undefined, repoJson(r)),
     };
   },
   async createIssue(
@@ -1688,7 +1732,7 @@ export const rootValue = {
     ctx: GqlCtx,
   ) {
     const { scope } = scopeOfNode(ctx, i.repositoryId, ["Repository"]);
-    if (i.assigneeIds?.length || i.projectIds?.length)
+    if ((i.assigneeIds?.length ?? 0) > 0 || (i.projectIds?.length ?? 0) > 0)
       throw new GqlFail(
         "UNPROCESSABLE",
         "assigneeIds and projectIds are not supported here; set assignees with POST /repos/{owner}/{repo}/issues/{n}/assignees",
@@ -1696,16 +1740,23 @@ export const rootValue = {
     const labels = (i.labelIds ?? []).map(
       (id) => scopeOfNode(ctx, id, ["Label"]).key,
     );
-    const milestone = i.milestoneId
-      ? Number(scopeOfNode(ctx, i.milestoneId, ["Milestone"]).key)
-      : undefined;
+    const milestoneId = given(i.milestoneId);
+    const milestone =
+      milestoneId !== undefined
+        ? Number(scopeOfNode(ctx, milestoneId, ["Milestone"]).key)
+        : undefined;
     const j = conversationJson(
       await ctx.dispatch
         .ok(scope, "POST", "/issues", {
           title: i.title,
           body: i.body ?? "",
-          ...(labels.length ? { labels } : {}),
-          ...(milestone ? { milestone } : {}),
+          ...(labels.length > 0 ? { labels } : {}),
+          // A key that is 0 or not a number names no milestone (as before).
+          ...(milestone !== undefined &&
+          milestone !== 0 &&
+          !Number.isNaN(milestone)
+            ? { milestone }
+            : {}),
         })
         .catch(mutationFail("create the issue")),
     );
@@ -1739,7 +1790,7 @@ export const rootValue = {
     const j = await ctx.dispatch
       .ok(s.scope, "PATCH", `/issues/${s.number}`, {
         state: "closed",
-        ...(i.stateReason
+        ...(i.stateReason != null
           ? { state_reason: String(i.stateReason).toLowerCase() }
           : {}),
       })
@@ -1795,7 +1846,7 @@ export const rootValue = {
     let fork: { head: string; head_repo?: string } | null = null;
     if (i.headRepositoryId != null && i.headRepositoryId !== i.repositoryId) {
       const h = parseNodeId(String(i.headRepositoryId));
-      if (!h || h.type !== "Repository")
+      if (h === null || h.type !== "Repository")
         throw new GqlFail(
           "NOT_FOUND",
           `Could not resolve to a node with the global id of '${i.headRepositoryId}'`,
@@ -1816,7 +1867,7 @@ export const rootValue = {
           head: branch,
           ...fork,
           base: i.baseRefName,
-          draft: !!i.draft,
+          draft: i.draft === true,
         })
         .catch(mutationFail("create the pull request")),
     );
@@ -1847,27 +1898,31 @@ export const rootValue = {
     ctx: GqlCtx,
   ) {
     const s = conversationOf(ctx, i.pullRequestId, ["PullRequest"]);
-    if (i.comments?.length)
+    if ((i.comments?.length ?? 0) > 0)
       throw new GqlFail(
         "UNPROCESSABLE",
         "comments (by diff position) are not supported; use threads",
       );
     const comments = (i.threads ?? []).map((t) => {
-      if (!t) throw new GqlFail("UNPROCESSABLE", "a review thread is null");
+      if (t === null)
+        throw new GqlFail("UNPROCESSABLE", "a review thread is null");
+      const side = given(t.side);
       return {
         path: t.path,
         line: t.line,
-        ...(t.side ? { side: t.side } : {}),
-        ...(t.startLine ? { start_line: t.startLine } : {}),
+        ...(side !== undefined ? { side } : {}),
+        // A startLine of 0 is none (as before).
+        ...((t.startLine ?? 0) !== 0 ? { start_line: t.startLine } : {}),
         body: t.body,
       };
     });
+    const commitOID = given(i.commitOID);
     const j = await ctx.dispatch
       .ok(s.scope, "POST", `/pulls/${s.number}/reviews`, {
         body: i.body ?? "",
-        ...(i.event ? { event: i.event } : {}),
-        ...(i.commitOID ? { commit_id: i.commitOID } : {}),
-        ...(comments.length ? { comments } : {}),
+        ...(i.event != null ? { event: i.event } : {}),
+        ...(commitOID !== undefined ? { commit_id: commitOID } : {}),
+        ...(comments.length > 0 ? { comments } : {}),
       })
       .catch(mutationFail("add the review"));
     return {
@@ -1888,12 +1943,13 @@ export const rootValue = {
     ctx: GqlCtx,
   ) {
     const s = conversationOf(ctx, i.pullRequestId, ["PullRequest"]);
+    const expectedHeadOid = given(i.expectedHeadOid);
     await ctx.dispatch
       .ok(s.scope, "PUT", `/pulls/${s.number}/merge`, {
         merge_method: MERGE_METHOD(i.mergeMethod),
         ...(i.commitHeadline != null ? { commit_title: i.commitHeadline } : {}),
         ...(i.commitBody != null ? { commit_message: i.commitBody } : {}),
-        ...(i.expectedHeadOid ? { sha: i.expectedHeadOid } : {}),
+        ...(expectedHeadOid !== undefined ? { sha: expectedHeadOid } : {}),
       })
       .catch(mutationFail("merge the pull request"));
     return { clientMutationId: i.clientMutationId ?? null, pullRequest: s };
@@ -1937,10 +1993,13 @@ export const rootValue = {
     const s = conversationOf(ctx, i.pullRequestId, [
       "PullRequest",
     ]) as PullRequestNode;
+    const expectedHeadOid = given(i.expectedHeadOid);
     const j = await ctx.dispatch
       .ok(s.scope, "PUT", `/pulls/${s.number}/queue`, {
-        ...(i.expectedHeadOid ? { expected_head_sha: i.expectedHeadOid } : {}),
-        ...(i.jump ? { jump: true } : {}),
+        ...(expectedHeadOid !== undefined
+          ? { expected_head_sha: expectedHeadOid }
+          : {}),
+        ...(i.jump === true ? { jump: true } : {}),
       })
       .catch(mutationFail("add the pull request to the merge queue"));
     return {

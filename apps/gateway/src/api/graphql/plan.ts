@@ -57,7 +57,7 @@ export const MAX_REPOS = 3;
 /** A source CALLS and CALLS_AFTER name: sources.ts defines every one, so a missing one is a table bug. */
 const sourceOf = (name: string): Source => {
   const src = SOURCE[name];
-  if (!src) throw new Error(`sources.ts has no source ${name}`);
+  if (src === undefined) throw new Error(`sources.ts has no source ${name}`);
   return src;
 };
 
@@ -99,12 +99,12 @@ export const authorizeCost = (n: number) => (n === 0 ? 1 : 1 + 2 * n);
 function err(
   type: string,
   message: string,
-  node: FieldNode | null,
+  node: FieldNode,
   path: (string | number)[],
 ): GraphQLError {
   return new GraphQLError(message, {
-    nodes: node ? [node] : undefined,
-    path: path.length ? path : undefined,
+    nodes: [node],
+    path: path.length > 0 ? path : undefined,
     extensions: { type },
   });
 }
@@ -133,7 +133,7 @@ export function planOf(
   let routeCost = 0;
 
   const addRepo = (rn: RepoName | null) => {
-    if (rn) repoKeys.set(rn.full.toLowerCase(), rn);
+    if (rn !== null) repoKeys.set(rn.full.toLowerCase(), rn);
   };
   const value = (
     v: FieldNode["arguments"] extends readonly (infer A)[] | undefined
@@ -150,10 +150,10 @@ export function planOf(
     if (depth > 6) return;
     if (typeof v === "string") {
       const n = parseNodeId(v);
-      if (n) addRepo(parseRepo(`${n.owner}/${n.name}`));
+      if (n !== null) addRepo(parseRepo(`${n.owner}/${n.name}`));
     } else if (Array.isArray(v))
       v.slice(0, 50).forEach((x) => scanIds(x, depth + 1));
-    else if (v && typeof v === "object")
+    else if (typeof v === "object" && v !== null)
       Object.values(v).forEach((x) => scanIds(x, depth + 1));
   };
 
@@ -170,15 +170,16 @@ export function planOf(
     plan.depth = Math.max(plan.depth, depth);
     for (const sel of set.selections) {
       if (sel.kind === Kind.INLINE_FRAGMENT) {
-        const t = sel.typeCondition
-          ? (schema.getType(sel.typeCondition.name.value) ?? type)
-          : type;
+        const t =
+          sel.typeCondition !== undefined
+            ? (schema.getType(sel.typeCondition.name.value) ?? type)
+            : type;
         walk(sel.selectionSet, t, mult, depth, path, scope, onList, have);
         continue;
       }
       if (sel.kind === Kind.FRAGMENT_SPREAD) {
         const fr = fragments.get(sel.name.value);
-        if (fr)
+        if (fr !== undefined)
           walk(
             fr.selectionSet,
             schema.getType(fr.typeCondition.name.value) ?? type,
@@ -199,11 +200,17 @@ export function planOf(
         ? [...schema.getPossibleTypes(type)]
         : [type];
       const owner = owners.find(
-        (t) => (isObjectType(t) || isInterfaceType(t)) && t.getFields()[name],
+        (t) =>
+          (isObjectType(t) || isInterfaceType(t)) &&
+          t.getFields()[name] !== undefined,
       );
-      if (!owner || !(isObjectType(owner) || isInterfaceType(owner))) continue; // validation reports it
+      if (
+        owner === undefined ||
+        !(isObjectType(owner) || isInterfaceType(owner))
+      )
+        continue; // validation reports it
       const def = owner.getFields()[name];
-      if (!def) continue; // found by this field above
+      if (def === undefined) continue; // found by this field above
       const a = args(f);
       // A fork's head (createPullRequest's headRepositoryId) is the REST route's to authorize, not ours.
       const fork =
@@ -255,21 +262,29 @@ export function planOf(
         plan.sources.push(src.name);
       };
       const call = CALLS[key];
-      const free = !!FREE_WITH[key] && have.has(FREE_WITH[key]);
-      if (call && !free)
+      const freeWith = FREE_WITH[key];
+      const free = freeWith !== undefined && have.has(freeWith);
+      if (call !== undefined && !free)
         charge(
           sourceOf(fork ? "createForkPullRequest" : call),
           `/${f.alias?.value ?? name}${JSON.stringify(a)}`,
         );
-      if (CALLS_AFTER[key] && (!call || free) && (a.after || a.before))
+      // A cursor is a String: an empty one is no cursor, as the resolvers read it.
+      const cursor = (v: unknown) => typeof v === "string" && v !== "";
+      const after = CALLS_AFTER[key];
+      if (
+        after !== undefined &&
+        (call === undefined || free) &&
+        (cursor(a.after) || cursor(a.before))
+      )
         charge(
-          sourceOf(CALLS_AFTER[key]),
+          sourceOf(after),
           `/${f.alias?.value ?? name}${JSON.stringify(a)}`,
         );
       const need = NEEDS[key];
-      if (need && !have.has(need)) {
+      if (need !== undefined && !have.has(need)) {
         const src = levelSource(owner.name, need);
-        if (src) {
+        if (src !== undefined) {
           charge(src, "");
           for (const l of LEVEL_IMPLIES[need] ?? [need]) have.add(l);
         }
@@ -280,15 +295,17 @@ export function planOf(
         (type.name.endsWith("Connection") &&
           (name === "nodes" || name === "edges")) ||
         (type.name.endsWith("Edge") && name === "node");
-      const childHave = PROVIDES[key]
-        ? new Set(PROVIDES[key])
-        : through
-          ? have
-          : new Set<string>();
+      const provides = PROVIDES[key];
+      const childHave =
+        provides !== undefined
+          ? new Set(provides)
+          : through
+            ? have
+            : new Set<string>();
       for (const l of STICKY) if (have.has(l)) childHave.add(l);
 
       const named = getNamedType(def.type);
-      if (!f.selectionSet) continue;
+      if (f.selectionSet === undefined) continue;
       let childMult = mult;
       let childList = onList;
       const paged = (f.selectionSet.selections ?? []).some(
@@ -330,9 +347,11 @@ export function planOf(
               ),
             );
         requests += mult;
-        childMult = mult * Math.max(1, Math.min(MAX_PAGE, Number(n) || 1));
+        const count = Number(n); // NaN or ≤ 0 (already refused above) plans as 1
+        childMult =
+          mult * Math.max(1, Math.min(MAX_PAGE, count > 0 ? count : 1));
         plan.nodes += childMult;
-        childList = childList || Number(n) > 1;
+        childList = childList || count > 1;
         childScope += "[]";
       } else if (
         def.type.toString().includes("[") &&
@@ -358,13 +377,14 @@ export function planOf(
     }
   };
 
+  // graphql-js answers null for a schema without the root type.
   const root =
-    op.operation === "mutation"
+    (op.operation === "mutation"
       ? schema.getMutationType()
       : op.operation === "query"
         ? schema.getQueryType()
-        : null;
-  if (!root) {
+        : undefined) ?? undefined;
+  if (root === undefined) {
     plan.errors.push(
       new GraphQLError(`${op.operation} operations are not supported`, {
         extensions: { type: "UNSUPPORTED" },

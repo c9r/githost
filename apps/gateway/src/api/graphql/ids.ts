@@ -44,14 +44,14 @@ const b64u = (s: string) =>
     .replace(/\+/g, "-")
     .replace(/\//g, "_")
     .replace(/=+$/, "");
-function unb64u(s: string): string | null {
+function unb64u(s: string): string | undefined {
   try {
     const bin = atob(s.replace(/-/g, "+").replace(/_/g, "/"));
     return new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(
       Uint8Array.from(bin, (ch) => ch.charCodeAt(0)),
     );
   } catch {
-    return null;
+    return undefined;
   }
 }
 
@@ -70,7 +70,9 @@ export function parseNodeId(id: string): NodeRef | null {
   if (type === undefined || payload === undefined) return null;
   const s = unb64u(payload);
   const [, repoId, owner, name, key] =
-    (s && /^(\d+):([^/:]+)\/([^/:]+)(?::(.+))?$/.exec(s)) || [];
+    (s === undefined
+      ? undefined
+      : /^(\d+):([^/:]+)\/([^/:]+)(?::(.+))?$/.exec(s)) ?? [];
   if (repoId === undefined || owner === undefined || name === undefined)
     return null;
   return { type, repoId: Number(repoId), owner, name, key: key ?? "" };
