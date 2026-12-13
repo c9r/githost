@@ -109,9 +109,9 @@
   /* ---- Identity marks: square for agents, round for people (shared decision 1). */
   --mark-agent: light-dark(#5a5048, #6a5f55);
   /* A critter's ground, tinted by kind and barely distinct from the page (the owner: no strong ground
-     behind a critter): about 3.5% by day; by night the kit's own step, as faint against the charcoal. */
-  --critter-ground-person: light-dark(rgb(255 154 20 / 0.035), rgb(255 214 160 / 0.09));
-  --critter-ground-agent: light-dark(rgb(20 174 230 / 0.035), rgb(170 225 255 / 0.08));
+     behind a critter): about 4% by day, night-faint (the kit README); by night the kit's own step, as faint against the charcoal. */
+  --critter-ground-person: light-dark(rgb(255 154 20 / 0.04), rgb(255 214 160 / 0.09));
+  --critter-ground-agent: light-dark(rgb(20 174 230 / 0.04), rgb(170 225 255 / 0.08));
   /* The Lean's two stones (the front page's hero and sign-off): ink, and clay, the only clay. */
   --mark-a: light-dark(#1d1a17, #ece8e1);
   --mark-b: light-dark(#c2492f, #d0573c);
