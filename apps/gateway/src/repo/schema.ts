@@ -52,6 +52,7 @@ import record0011 from "../../migrations/record/0011-record-feed.sql";
 import record0012 from "../../migrations/record/0012-parent.sql";
 import record0013 from "../../migrations/record/0013-assigned-by.sql";
 import record0014 from "../../migrations/record/0014-history.sql";
+import record0015 from "../../migrations/record/0015-diverged.sql";
 import { ACCESS_SCHEMA, migrateAccess } from "./access";
 import { migrateDecisions } from "./decisions";
 
@@ -242,4 +243,5 @@ export const REPO_MIGRATIONS: readonly Migration[] = [
     sql: pushhooks0001,
   },
   { aspect: "record", version: 14, name: "history", sql: record0014 },
+  { aspect: "record", version: 15, name: "diverged", sql: record0015 },
 ];

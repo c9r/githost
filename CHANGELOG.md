@@ -11,6 +11,8 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
+- **Fix — record:** a project with a branch shows the issues filed on the default branch too. Its issue folder is the union of the branch's and the default branch's, file by file, against where they last met: a file changed on one side is read from that side, and a file deleted on one side since then is gone. A file changed on both sides is read from the branch and marked: cards and conversations carry `diverged: true`. Each issue's time is now the commit that made the version shown, on whichever side, so an issue moved on a project's branch no longer shows the time of the default branch's older copy. **Migrations:** record migration 15 adds the `diverged` column. The issue index rebuilds once on the next push. No action needed.
+
 ## v0.7.12 (2026-12-13, aa0d3b23)
 
 - **Performance — code reads:** a code read by someone not signed in, about a fixed commit (a tree, file, README, blame, history, comparison, archive or v3 contents), is kept in Cloudflare's cache after the first, so the next stranger's same read wakes no engine container. A crawler of public repositories now wakes each repository's engine once per Cloudflare location instead of on every visit. A repository made private is refused on the next request, as before; signed-in reads are unchanged ([ARCHITECTURE.md](ARCHITECTURE.md) "Engine sizing and the awake set"). No action needed.

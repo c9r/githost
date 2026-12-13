@@ -308,6 +308,8 @@ export type RawIssueFile =
       added_by?: RawCommit | null | undefined;
       /** The newest commit that changed the file (its time is the file's); null when the walk didn't reach it. */
       changed_by?: RawCommit | null | undefined;
+      /** A branched project's file both sides changed since they met, read from the branch (record/issues.rs `union`). */
+      diverged?: boolean | undefined;
     }
   | {
       path: string;
@@ -1050,8 +1052,8 @@ function putIssueFile(
         : // Not looked for, or not found: the adding commit it was indexed with.
           keptAdder(sql, f.path);
   sql.exec(
-    `INSERT OR REPLACE INTO ${table} (path, project, title, front, at, sha, changed_keys, kind, blob_oid, body, decided_sha, decided_at, decided_author, known, asked_sha, asked_at, asked_author, feedback_sha, feedback_at, feedback_author, branch, issue, sort, parent, assigned_by)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT OR REPLACE INTO ${table} (path, project, title, front, at, sha, changed_keys, kind, blob_oid, body, decided_sha, decided_at, decided_author, known, asked_sha, asked_at, asked_author, feedback_sha, feedback_at, feedback_author, branch, issue, sort, parent, assigned_by, diverged)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     f.path,
     f.project,
     f.title,
@@ -1091,6 +1093,7 @@ function putIssueFile(
           ),
         )
       : null,
+    f.kind === "issue" && f.diverged === true ? 1 : 0,
   );
 }
 
@@ -2027,6 +2030,8 @@ export type Card = {
   updated: string | null;
   /** The branch the card is read from: its project's branch (`project/{name}`) when it has one; null for the default branch. */
   branch: string | null;
+  /** Both its project's branch and the default branch changed it since they last met; it's read from the branch (docs/api/record.md "Issues on a project's branch"). */
+  diverged: boolean;
   /** Its comments (shape C: the files in `<slug>/` beside it). */
   comments: number;
   /** The newest comment's author and time (by the commit that added it); null without comments, or when that commit wasn't found. */
@@ -2115,7 +2120,7 @@ export function readBoard(
   const range = below(page, "project");
   // The issues with their state (`raw`), column (the state when listed) and numeric rank.
   const cards = `WITH b AS (
-       SELECT path, project, title, front, at, branch, parent,
+       SELECT path, project, title, front, at, branch, parent, diverged,
          CAST(COALESCE(json_extract(front, ? || '[0]'), json_extract(front, ?)) AS TEXT) AS raw,
          CAST(COALESCE(json_extract(front, ? || '[0]'), json_extract(front, ?)) AS TEXT) AS rnk
        FROM record_issues WHERE kind = 'issue' AND (project = ? OR (${range.where}))
@@ -2146,12 +2151,13 @@ export function readBoard(
       total: number;
       branch: string | null;
       parent: string | null;
+      diverged: number;
     }>(
       `${cards}, n AS (
          SELECT *, ROW_NUMBER() OVER (PARTITION BY col ORDER BY num IS NULL, num, path) AS rn,
            COUNT(*) OVER (PARTITION BY col) AS total FROM c
        )
-       SELECT path, project, title, front, at, raw, col, rnk, total, branch, parent FROM n WHERE rn <= ? ORDER BY rn`,
+       SELECT path, project, title, front, at, raw, col, rnk, total, branch, parent, diverged FROM n WHERE rn <= ? ORDER BY rn`,
       ...args,
       BOARD_CARDS,
     )
@@ -2195,6 +2201,7 @@ export function readBoard(
       labels: strings(front["labels"]),
       updated: when(r.at),
       branch: r.branch,
+      diverged: r.diverged === 1,
       ...cardTalk(talk.get(r.path), r.at),
       ...family(r),
     });
@@ -2439,6 +2446,8 @@ export type Conversation = {
   front: Front;
   /** The branch it is read from: its project's branch when it has one; null for the default branch. */
   branch: string | null;
+  /** Both its project's branch and the default branch changed it since they last met (docs/api/record.md "Issues on a project's branch"). */
+  diverged: boolean;
   /** When the file last changed (ISO 8601); null when unknown (docs/api/record.md "Times"). */
   updated: string | null;
   opening: Entry;
@@ -2540,9 +2549,10 @@ export function readConversation(
         front: string;
         at: number;
         branch: string | null;
+        diverged: number;
       }
     >(
-      `SELECT i.path, i.project, i.title, i.front, i.at, i.branch, i.body, i.asked_author, i.asked_at, cp.agent
+      `SELECT i.path, i.project, i.title, i.front, i.at, i.branch, i.diverged, i.body, i.asked_author, i.asked_at, cp.agent
        FROM record_issues i LEFT JOIN commit_pushes cp ON cp.oid = i.asked_sha
        WHERE i.path = ? AND i.kind = 'issue'`,
       path,
@@ -2579,6 +2589,7 @@ export function readConversation(
     title: issue.title,
     front: JSON.parse(issue.front) as Front,
     branch: issue.branch,
+    diverged: issue.diverged === 1,
     updated: when(issue.at),
     opening: entryOf(issue),
     count,
@@ -2650,8 +2661,9 @@ function readAssigned(
       at: number;
       branch: string | null;
       parent: string | null;
+      diverged: number;
     }>(
-      `SELECT path, project, title, front, at, branch, parent FROM record_issues
+      `SELECT path, project, title, front, at, branch, parent, diverged FROM record_issues
        WHERE kind = 'issue' AND (project = ? OR (${range.where}))
          AND COALESCE(${first("front", column)}, '') != ?
          AND EXISTS (SELECT 1 FROM json_each(front, '$.assignees') a WHERE lower(ltrim(a.value, '@')) = ?)
@@ -2686,6 +2698,7 @@ function readAssigned(
       labels: strings(front["labels"]),
       updated: when(r.at),
       branch: r.branch,
+      diverged: r.diverged === 1,
       ...cardTalk(talk.get(r.path), r.at),
       ...family(r),
     };
