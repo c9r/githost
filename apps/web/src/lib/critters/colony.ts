@@ -1,6 +1,9 @@
 // Vendored unchanged from the program repository, project/brand, projects/brand/longroom/room/kit/colony.ts
 // (brand's kit, by lr-room): the generator behind the critter avatars. Fixes go to brand's kit first,
-// then are vendored again, so the creatures stay the kit's.
+// then are vendored again, so the creatures stay the kit's. Not type-checked here: the kit predates
+// main's strict TypeScript (noUncheckedIndexedAccess), and it stays byte-for-byte the kit's until the
+// kit itself is strict; index.ts, which calls it, is checked.
+// @ts-nocheck
 //
 // The colony, as a kit. Pure functions from a name (or seed) to an SVG string.
 // No I/O, no randomness, no DOM: the same input gives the same bytes, on the server or in the browser.
