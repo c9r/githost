@@ -29,6 +29,8 @@ interface ProjectBranch {
   ahead: number;
   behind: number;
   capped: boolean;
+  ahead_capped: boolean;
+  behind_capped: boolean;
   last: Last;
   status_line: string;
 }
@@ -301,6 +303,8 @@ export async function run(t: Helpers) {
           ahead: 1,
           behind: 0,
           capped: false,
+          ahead_capped: false,
+          behind_capped: false,
           last: a1,
           status_line: "Alpha is waiting on review.",
         },

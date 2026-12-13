@@ -1023,7 +1023,7 @@ repository with a `.githost/` folder on its default branch has one. Its places c
 ```yaml
 status: STATUS.md        # the status file name (or a list, tried in order)
 plan: PLAN.md            # the plan file name (or a list), the same way
-branch: project/{name}   # a project's branch; {name} is its directory's name
+branch: project/{name}   # a project's branch (this is the default); {name} is its own directory's name
 projects:                # optional globs from the root, narrowing which directories count
   include: ["projects/**"]
   exclude: ["**/vendor/**"]
@@ -1036,7 +1036,11 @@ counts toward the deepest project holding each path it changes. Detection reads 
 projects (`projects_truncated`). The old form, `projects: [folder/]`, is ignored with a warning in
 `config_warnings`.
 
-A missing key leaves its place out, with no defaults and no guessing. A config that doesn't parse
+A missing key leaves its place out, with no guessing, except `branch:`, which defaults to
+`project/{name}`. `{name}` is the project's own directory name at any depth, so
+`projects/web/ui` looks for `project/ui`, and two projects with one name share a branch. A
+project whose branch doesn't exist has a null `branch`: no ahead or behind, and no warning. A
+`branch:` without `{name}` (`branch: none`) turns project branches off. A config that doesn't parse
 leaves every place out, and `config_error` names the line. Unknown keys are kept.
 
 **When it's computed.** The engine computes the record after ref updates, never on a read. The
@@ -1078,7 +1082,8 @@ type Project = {
   plan: { path: string; heading: string } | null; // its plan file, if it has one
   last: Commit | null;                            // its newest non-merge commit, on any branch
   authors: Who[];                                 // distinct authors of those commits (its last 20 on each), ≤ 5, newest first
-  branch: { name: string; sha: string; ahead: number; behind: number; capped: boolean;   // from `branch:`, against the default branch
+  branch: { name: string; sha: string; ahead: number; behind: number; capped: boolean;   // from `branch:`
+            ahead_capped: boolean; behind_capped: boolean;, against the default branch
             last: Commit;                         // the branch's newest non-merge commit of its own (else its tip)
             status_line: string | null } | null;  // its status line from the branch
   below: number;                                  // projects below it, at any depth
@@ -1100,7 +1105,8 @@ type Record = {
             truncated: boolean; last: Commit | null } | null;
   plan: { path: string; heading: string } | null;            // its plan file and its first heading
   // The root's page only (empty on a project's):
-  branches: { name: string; sha: string; ahead: number; behind: number; capped: boolean; last: Commit }[];  // ≤ 100: the default first, then the newest
+  branches: { name: string; sha: string; ahead: number; behind: number; capped: boolean;
+              ahead_capped: boolean; behind_capped: boolean; last: Commit }[];  // ≤ 100: the default first, then the newest
   branches_total: number;
   branches_truncated: boolean;
   // Both pages, for the page's project and everything below it:
@@ -1112,7 +1118,9 @@ type Record = {
 ```
 
 `ahead` and `behind` count non-merge commits (merging the default branch into a branch is not
-the branch's work), walking at most 1000 each way (`capped`). On the root's page, an activity
+the branch's work), walking at most 1000 each way. Past that a count is a lower bound:
+`ahead_capped` and `behind_capped` say which walk stopped, and `capped` is either. A branch
+far behind still has an exact `ahead`. On the root's page, an activity
 row's `branch` is the default branch for its recent history, else the first branch whose walk
 reached the commit. A project's page lists the commits counted toward it and its sub-projects
 (each project keeps its newest 20), each once, labeled with their branch. A commit counts on the
