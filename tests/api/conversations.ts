@@ -677,6 +677,35 @@ export async function run(t: Helpers) {
         1,
         "a cycle counts each issue once, and stops",
       );
+      // The board's cards carry the same family, direct children only, in its one read.
+      type BoardCard = {
+        path: string;
+        parent: { path: string; title: string | null } | null;
+        children: { total: number; closed: number } | null;
+      };
+      const board = await ok<{ columns: { cards: BoardCard[] }[] }>(
+        "GET",
+        `/api/repos/${R}/record/board`,
+      );
+      const card = (p: string) =>
+        board.columns.flatMap((c) => c.cards).find((c) => c.path === p);
+      eq(
+        [
+          card("issues/goal.md")?.children,
+          card("issues/goal.md")?.parent,
+          card("issues/goal-b.md")?.parent,
+          card("issues/goal-b.md")?.children,
+          card("issues/goal-a.md")?.children,
+        ],
+        [
+          { total: 2, closed: 1 },
+          null,
+          { path: "issues/goal.md", title: "The goal" },
+          { total: 1, closed: 1 },
+          null,
+        ],
+        "board cards: parent and direct children (closed: the schema's last state)",
+      );
       // A rename with git: the children's links dangle, and the new path is where they likely meant.
       await git(work, "mv", "issues/goal.md", "issues/the-goal.md");
       await commit("Rename the goal", writer.name);
@@ -704,6 +733,31 @@ export async function run(t: Helpers) {
         [moved.children?.total, moved.children?.stale],
         [0, { count: 2, paths: ["issues/goal-a.md", "issues/goal-b.md"] }],
         "the renamed goal offers its 2 links to update",
+      );
+      // Renamed back (a → b → a): the links resolve again, and nothing is left to update.
+      await git(work, "mv", "issues/the-goal.md", "issues/goal.md");
+      await commit("Rename the goal back", writer.name);
+      await git(work, "push", "-q", remote(R, writer), "main");
+      const back = (
+        await until(
+          () => family("issues/goal.md"),
+          (x) => x.status === 200 && x.json.children?.total === 3,
+          "the goal back at its name",
+        )
+      ).json;
+      eq(
+        [back.children?.stale, (await family("issues/goal-a.md")).json.parent],
+        [
+          { count: 0, paths: [] },
+          {
+            path: "issues/goal.md",
+            found: true,
+            title: "The goal",
+            state: "open",
+            moved_to: null,
+          },
+        ],
+        "renamed back: no links to update, the parent found",
       );
     },
   );

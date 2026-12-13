@@ -156,6 +156,10 @@ export type Card = {
   updated: string;
   /** Read from its project's branch; null: the default branch. */
   branch: string | null;
+  /** The issue its `parent:` names; title null when no issue is there. Null without one. */
+  parent: { path: string; title: string | null } | null;
+  /** Its direct children, and how many are closed (the schema's last state). Null without any. */
+  children: { total: number; closed: number } | null;
 };
 /** GET /api/repos/:repo/record/board[?project=<path>]: a project's issues by column, rolled up from the projects below it. */
 export type Board = {
