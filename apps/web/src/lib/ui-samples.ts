@@ -19,7 +19,8 @@ const sha = (c: string) => c.repeat(40).slice(0, 40);
 export const agent = (login: string, owner: string | null = null): User => ({
   login,
   type: "Bot",
-  agent_owner: owner ? { login: owner, type: "User" } : null,
+  agent_owner:
+    owner !== null && owner !== "" ? { login: owner, type: "User" } : null,
 });
 export const person = (login: string): User => ({ login, type: "User" });
 export const builder = agent("builder-7", "ines");
@@ -138,14 +139,20 @@ const overlap = (
   agoMs: number,
   paths: string[],
 ): PullOverlap => ({
-  ref: branch ? `refs/heads/${branch}` : `refs/pull/${pr}/head`,
+  ref:
+    branch !== null && branch !== ""
+      ? `refs/heads/${branch}`
+      : `refs/pull/${pr}/head`,
   branch,
   pull_request:
     pr === null
       ? null
       : { number: pr, html_url: `/acceptance/atlas/pull/${pr}` },
-  agent: { login: agent, type: owner ? "Bot" : "User" },
-  on_behalf_of: owner ? { login: owner } : null,
+  agent: {
+    login: agent,
+    type: owner !== null && owner !== "" ? "Bot" : "User",
+  },
+  on_behalf_of: owner !== null && owner !== "" ? { login: owner } : null,
   pushed_at: iso(agoMs),
   paths,
 });

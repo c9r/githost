@@ -17,7 +17,7 @@ export function parsePatch(patch: string): DiffLine[] {
   if (lines.at(-1) === "") lines.pop();
   for (const line of lines) {
     const h = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)$/.exec(line);
-    if (h) {
+    if (h !== null) {
       o = Number(h[1]);
       n = Number(h[2]);
       out.push({ t: "hunk", text: line });
@@ -46,13 +46,14 @@ export function tokenLookup(
   const byOld = new Map<number, Tokens>();
   const byNew = new Map<number, Tokens>();
   const at: (Tokens | null)[] = lines.map(() => null);
-  if (hl)
+  if (hl !== null && hl !== undefined)
     lines.forEach((l, i) => {
       const t = hl[i];
       if (
         l.t === "hunk" ||
         l.t === "meta" ||
-        !t ||
+        t === null ||
+        t === undefined ||
         t.map((x) => x[1]).join("") !== l.text
       )
         return;
@@ -67,7 +68,7 @@ export function tokenLookup(
     line: (side: "old" | "new", n: number | null, text: string) => {
       const t =
         n === null ? undefined : (side === "old" ? byOld : byNew).get(n);
-      return t && t.map((x) => x[1]).join("") === text ? t : null;
+      return t !== undefined && t.map((x) => x[1]).join("") === text ? t : null;
     },
   };
 }

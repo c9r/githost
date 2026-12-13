@@ -26,12 +26,13 @@ export class Bookmarks {
   /** After an API call: a write's answer moves the bookmark on (a read's doesn't need to). */
   saw(method: string, res: Response): void {
     const b = res.headers.get(BOOKMARK_HEADER);
-    if (b && method !== "GET" && method !== "HEAD") this.wrote = b;
+    if (b !== null && b !== "" && method !== "GET" && method !== "HEAD")
+      this.wrote = b;
   }
 
   /** The Set-Cookie for this page's answer, if its calls wrote; append it (sign-in sets others). */
   cookie(secure: boolean): string | null {
-    if (!this.wrote) return null;
+    if (this.wrote === null) return null;
     return `${BOOKMARK_COOKIE}=${encodeURIComponent(this.wrote)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${BOOKMARK_MAX_AGE}${secure ? "; Secure" : ""}`;
   }
 }

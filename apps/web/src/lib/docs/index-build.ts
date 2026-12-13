@@ -57,7 +57,7 @@ export const plain = (s: string): string =>
     .replace(/!?\[((?:[^\]`]|`[^`]*`)*)\]\([^)]*\)/g, "$1")
     .split(/(`+[^`]*`+)/)
     .map((part, i) =>
-      i % 2
+      i % 2 !== 0
         ? part.replace(/^`+|`+$/g, "")
         : part
             .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
@@ -205,6 +205,6 @@ export function buildIndex(root: string): SearchIndex {
 
 /** The page a record's link opens. */
 export const recordHref = (index: SearchIndex, r: IndexRecord): string =>
-  index.pages[r.p]!.href + (r.a ? `#${r.a}` : "");
+  index.pages[r.p]!.href + (r.a !== "" ? `#${r.a}` : "");
 
 export const _test = { posix };

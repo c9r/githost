@@ -1,8 +1,8 @@
 export const short = (oid: string | null | undefined, n = 8) =>
-  oid ? oid.slice(0, n) : "";
+  oid !== null && oid !== undefined ? oid.slice(0, n) : "";
 export const ZERO = "0000000000000000000000000000000000000000";
 export const isZero = (oid: string | null | undefined) =>
-  !oid || /^0+$/.test(oid);
+  oid === null || oid === undefined || oid === "" || /^0+$/.test(oid);
 
 /** `refs/heads/main` → `main`; tags and other refs keep enough to stay unambiguous. */
 export function refName(ref: string): string {
@@ -10,7 +10,7 @@ export function refName(ref: string): string {
   if (ref.startsWith("refs/tags/")) return `tag ${ref.slice(10)}`;
   // A pull request's head: refs/pull/<n>/head as clients see it, refs/reviews/<n> in older rows.
   const pr = /^refs\/(?:pull\/(\d+)\/head|reviews\/(\d+))$/.exec(ref);
-  if (pr) return `pull request #${pr[1] ?? pr[2]}`;
+  if (pr !== null) return `pull request #${pr[1] ?? pr[2]}`;
   return ref;
 }
 
@@ -151,7 +151,7 @@ export function profileTabPath(
   login: string,
   tab?: "overview" | "repositories" | "activity",
 ): string {
-  return `${profilePath(login)}${tab && tab !== "overview" ? `?tab=${tab}` : ""}`;
+  return `${profilePath(login)}${tab !== undefined && tab !== "overview" ? `?tab=${tab}` : ""}`;
 }
 /** An agent's or person's page: the same as their profile. */
 export const agentPath = profilePath;
@@ -159,19 +159,19 @@ export const agentPath = profilePath;
 export const orgPath = (org: string) => `/${seg(org)}`;
 /** Target: `/orgs/<org>/teams[/<slug>]`. */
 export const teamPath = (org: string, slug?: string) =>
-  `/orgs/${seg(org)}/teams${slug ? `/${seg(slug)}` : ""}`;
+  `/orgs/${seg(org)}/teams${slug !== undefined && slug !== "" ? `/${seg(slug)}` : ""}`;
 /** Create a repository: `/new`, optionally `?owner=<org>`. */
 export const newRepoPath = (owner?: string) =>
-  `/new${owner ? `?${new URLSearchParams({ owner })}` : ""}`;
+  `/new${owner !== undefined && owner !== "" ? `?${new URLSearchParams({ owner })}` : ""}`;
 /** The organizations the signed-in account belongs to (GitHub: /settings/organizations). */
 export const yourOrgsPath = () => "/orgs";
 /** Target: `/orgs/<org>/people`. */
 /** An organization's settings (owners): base role, people, teams. GitHub: /organizations/<org>/settings. */
 /** An org's agents (members see them; owners manage them). */
 export const orgAgentsPath = (org: string, q?: Record<string, string>) =>
-  `/orgs/${seg(org)}/agents${q ? `?${new URLSearchParams(q)}` : ""}`;
+  `/orgs/${seg(org)}/agents${q !== undefined ? `?${new URLSearchParams(q)}` : ""}`;
 export const orgSettingsPath = (org: string, q?: Record<string, string>) =>
-  `/orgs/${seg(org)}/settings${q ? `?${new URLSearchParams(q)}` : ""}`;
+  `/orgs/${seg(org)}/settings${q !== undefined ? `?${new URLSearchParams(q)}` : ""}`;
 export const orgPeoplePath = (org: string) => `/orgs/${seg(org)}/people`;
 /** The signed-in person's settings: `/settings[/profile|sign-in|tokens|connections|agents|plan]`. */
 export const settingsPath = (
@@ -183,7 +183,7 @@ export const settingsPath = (
     | "connections"
     | "agents"
     | "plan",
-) => `/settings${section ? `/${section}` : ""}`;
+) => `/settings${section !== undefined ? `/${section}` : ""}`;
 /** The notifications inbox (platform). */
 export const notificationsPath = () => "/notifications";
 /** Search (search stream); `q` is the query. */
@@ -194,10 +194,10 @@ export function repoSearchPath(
   type?: string,
 ): string {
   const p = new URLSearchParams();
-  if (q) p.set("q", q);
-  if (type) p.set("type", type);
+  if (q !== undefined && q !== "") p.set("q", q);
+  if (type !== undefined && type !== "") p.set("type", type);
   const s = p.toString();
-  return `${repoPath(repo)}/search${s ? `?${s}` : ""}`;
+  return `${repoPath(repo)}/search${s !== "" ? `?${s}` : ""}`;
 }
 /** The page handle for an API full name: acceptance's repositories go by their bare name. */
 export const repoHandle = (fullName: string) =>
@@ -206,16 +206,16 @@ export const repoHandle = (fullName: string) =>
     : fullName;
 export function searchPath(q?: string, type?: string): string {
   const p = new URLSearchParams();
-  if (q) p.set("q", q);
-  if (type) p.set("type", type);
+  if (q !== undefined && q !== "") p.set("q", q);
+  if (type !== undefined && type !== "") p.set("type", type);
   const s = p.toString();
-  return `/search${s ? `?${s}` : ""}`;
+  return `/search${s !== "" ? `?${s}` : ""}`;
 }
 /** Target: your repositories (GitHub: `/<login>?tab=repositories`). */
 export const reposPath = () => "/repos";
 /** Pull requests across the repositories you can read. */
 export const pullsPath = (state?: string) =>
-  `/pulls${state ? `?state=${seg(state)}` : ""}`;
+  `/pulls${state !== undefined && state !== "" ? `?state=${seg(state)}` : ""}`;
 /** Agents and people who share a repository with you. */
 export const agentsPath = () => "/agents";
 /** The live activity feed. */
@@ -228,38 +228,38 @@ export const commitPath = (repo: string, oid: string) =>
 export function commitsPath(
   repo: string,
   q: {
-    ref?: string | null;
-    after?: string | null;
-    path?: string | null;
-    cursor?: string | null;
+    ref?: string | null | undefined;
+    after?: string | null | undefined;
+    path?: string | null | undefined;
+    cursor?: string | null | undefined;
   } = {},
 ): string {
   const p = new URLSearchParams();
-  if (q.ref) p.set("ref", q.ref);
-  if (q.path) p.set("path", q.path);
-  if (q.after) p.set("after", q.after);
-  if (q.cursor) p.set("cursor", q.cursor);
+  for (const k of ["ref", "path", "after", "cursor"] as const) {
+    const v = q[k];
+    if (v !== undefined && v !== null && v !== "") p.set(k, v);
+  }
   const s = p.toString();
-  return `${repoPath(repo)}/commits${s ? `?${s}` : ""}`;
+  return `${repoPath(repo)}/commits${s !== "" ? `?${s}` : ""}`;
 }
 /** Today's ref log, an addition of ours (target: `/<owner>/<repo>/activity`). */
 export const repoLogPath = (repo: string, before?: number) =>
-  `${repoPath(repo)}/log${before ? `?before=${before}` : ""}`;
+  `${repoPath(repo)}/log${before !== undefined && before !== 0 ? `?before=${before}` : ""}`;
 /** A list's filters as a query string (empty values left out). */
 function query(q: object): string {
   const p = new URLSearchParams();
   for (const [k, v] of Object.entries(q))
     if (v !== undefined && v !== null && v !== "") p.set(k, String(v));
   const s = p.toString();
-  return s ? `?${s}` : "";
+  return s !== "" ? `?${s}` : "";
 }
 export interface ListFilter {
-  state?: string;
-  label?: string;
-  assignee?: string;
-  milestone?: string;
-  author?: string;
-  page?: number;
+  state?: string | undefined;
+  label?: string | undefined;
+  assignee?: string | undefined;
+  milestone?: string | undefined;
+  author?: string | undefined;
+  page?: number | undefined;
 }
 /** Target: `/<owner>/<repo>/pulls`. */
 export const repoPullsPath = (repo: string, state?: string | ListFilter) =>
@@ -294,11 +294,11 @@ export function actionsPath(
   for (const [k, v] of Object.entries(q))
     if (v !== undefined && v !== null && v !== "") p.set(k, String(v));
   const s = p.toString();
-  return `${repoActionsPath(repo)}${s ? `?${s}` : ""}`;
+  return `${repoActionsPath(repo)}${s !== "" ? `?${s}` : ""}`;
 }
 /** A workflow run (an earlier attempt with `attempt`). Target: `/<owner>/<repo>/actions/runs/<id>[/attempts/<n>]`. */
 export const runPath = (repo: string, id: string | number, attempt?: number) =>
-  `${repoActionsPath(repo)}/runs/${seg(String(id))}${attempt ? `?attempt=${attempt}` : ""}`;
+  `${repoActionsPath(repo)}/runs/${seg(String(id))}${attempt !== undefined && attempt !== 0 ? `?attempt=${attempt}` : ""}`;
 /** The GitHub-shaped API of a repository (`/api/v3/repos/<owner>/<name>`); flat names are acceptance's. */
 export const ciApiPath = (repo: string) =>
   `/api/v3/repos/${repo.includes("/") ? repoSeg(repo) : `acceptance/${seg(repo)}`}`;
@@ -359,9 +359,11 @@ export function settledSteps<
 export const runTitle = (r: {
   name: string;
   run_number: number;
-  display_title?: string;
+  display_title?: string | undefined;
 }) =>
-  r.display_title && r.display_title !== r.name
+  r.display_title !== undefined &&
+  r.display_title !== "" &&
+  r.display_title !== r.name
     ? r.display_title
     : `${r.name} #${r.run_number}`;
 /** The word a person reads for a ciState. */
@@ -393,9 +395,10 @@ export function span(
   end: string | null | undefined,
   now = Date.now(),
 ): string {
-  if (!start) return "";
+  if (start === null || start === undefined || start === "") return "";
   const a = Date.parse(start);
-  const b = end ? Date.parse(end) : now;
+  const b =
+    end !== null && end !== undefined && end !== "" ? Date.parse(end) : now;
   return duration(b - a);
 }
 /** How long a run, job or check took, or "didn't start" for one canceled before it began
@@ -411,7 +414,13 @@ export function took(
   if (
     done &&
     conclusion === "cancelled" &&
-    (!start || !end || Date.parse(end) - Date.parse(start) < 1000)
+    (start === null ||
+      start === undefined ||
+      start === "" ||
+      end === null ||
+      end === undefined ||
+      end === "" ||
+      Date.parse(end) - Date.parse(start) < 1000)
   )
     return DIDNT_START;
   return span(start, done ? end : null, now);
@@ -419,17 +428,17 @@ export function took(
 export const DIDNT_START = "didn't start";
 /** ISO string → milliseconds (for Time). */
 export const ms = (at: string | null | undefined): number | null =>
-  at ? Date.parse(at) : null;
+  at !== null && at !== undefined && at !== "" ? Date.parse(at) : null;
 /** Target: `/<owner>/<repo>/settings[/access|branches]`. */
 export const repoSettingsPath = (
   repo: string,
   section?: "access" | "branches",
-) => `${repoPath(repo)}/settings${section ? `/${section}` : ""}`;
+) => `${repoPath(repo)}/settings${section !== undefined ? `/${section}` : ""}`;
 /** Target: `/<owner>/<repo>/tree/<ref>/<path>`. */
 /** The branches page: every branch, its tip and protection. */
 /** A repository's People: everyone with a role on it, and from where (`/<owner>/<repo>/people`). */
 export function peoplePath(repo: string, after?: string | null): string {
-  return `${repoPath(repo)}/people${after ? `?${new URLSearchParams({ after })}` : ""}`;
+  return `${repoPath(repo)}/people${after !== undefined && after !== null && after !== "" ? `?${new URLSearchParams({ after })}` : ""}`;
 }
 export function branchesPath(repo: string): string {
   return `${repoPath(repo)}/branches`;
@@ -445,7 +454,7 @@ export const releasePath = (repo: string, tag: string) =>
 
 export function treePath(repo: string, ref: string, path = ""): string {
   const q = new URLSearchParams({ ref });
-  if (path) q.set("path", path);
+  if (path !== "") q.set("path", path);
   return `${repoPath(repo)}/tree?${q}`;
 }
 /** Target: `/<owner>/<repo>/blob/<ref>/<path>`. */
@@ -482,10 +491,10 @@ export function comparePath(
   head?: string | null,
 ): string {
   const q = new URLSearchParams();
-  if (base) q.set("base", base);
-  if (head) q.set("head", head);
+  if (base !== undefined && base !== null && base !== "") q.set("base", base);
+  if (head !== undefined && head !== null && head !== "") q.set("head", head);
   const s = q.toString();
-  return `${repoPath(repo)}/compare${s ? `?${s}` : ""}`;
+  return `${repoPath(repo)}/compare${s !== "" ? `?${s}` : ""}`;
 }
 /** A download of the tree at `ref` (the gateway streams it; the session cookie authenticates). */
 export function archivePath(
@@ -498,7 +507,7 @@ export function archivePath(
 /** The /api listing of a directory at `ref` (JSON; up to 10,000 entries, docs/API.md). */
 export function treeApiPath(repo: string, ref: string, path = ""): string {
   const q = new URLSearchParams({ ref });
-  if (path) q.set("path", path);
+  if (path !== "") q.set("path", path);
   return `/api/repos/${seg(repo)}/tree?${q}`;
 }
 /** The raw bytes of a file at `ref`. */

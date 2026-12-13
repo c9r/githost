@@ -10,12 +10,12 @@ export function splitBody(text: string): BodyPart[] {
   let para: string[] = [];
   const flush = () => {
     const t = para.join("\n").trim();
-    if (t) out.push({ k: "text", text: t });
+    if (t !== "") out.push({ k: "text", text: t });
     para = [];
   };
   for (let i = 0; i < lines.length; i++) {
     const fence = /^\s*(```+|~~~+)\s*([\w-]*)\s*$/.exec(lines[i]!);
-    if (!fence) {
+    if (fence === null) {
       if (lines[i]!.trim() === "") flush();
       else para.push(lines[i]!);
       continue;
@@ -35,7 +35,10 @@ export function splitBody(text: string): BodyPart[] {
 }
 
 export const hasSuggestion = (text: string | null | undefined) =>
-  !!text && splitBody(text).some((p) => p.k === "suggestion");
+  text !== null &&
+  text !== undefined &&
+  text !== "" &&
+  splitBody(text).some((p) => p.k === "suggestion");
 
 export type Inline =
   | { k: "text"; text: string }

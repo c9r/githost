@@ -20,13 +20,14 @@ const docs = defineCollection({
       "ARCHITECTURE.md",
     ],
     // A page's id is its path under docs/ without `.md`, `index` naming its folder.
-    id: (f) =>
-      f === "ARCHITECTURE.md"
-        ? "contributing/architecture"
-        : f
-            .replace(/^docs\//, "")
-            .replace(/\.md$/, "")
-            .replace(/(^|\/)index$/, "") || "index",
+    id: (f) => {
+      if (f === "ARCHITECTURE.md") return "contributing/architecture";
+      const id = f
+        .replace(/^docs\//, "")
+        .replace(/\.md$/, "")
+        .replace(/(^|\/)index$/, "");
+      return id !== "" ? id : "index";
+    },
     defaults: (f) =>
       f === "ARCHITECTURE.md"
         ? {
