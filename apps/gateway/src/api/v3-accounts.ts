@@ -26,6 +26,9 @@ import {
 import {
   ghFail,
   ghJson,
+  keyPage,
+  keyPageResponse,
+  keyPaging,
   pageResponse,
   paging,
   type Route,
@@ -449,40 +452,50 @@ async function listMembers(c: V3Ctx): Promise<Response> {
   return pageResponse(c, p, page, rows.length > end);
 }
 
-/** `GET /orgs/:org/teams` (members; others 404). 3 calls; ≤ 500 teams. */
+/** `GET /orgs/:org/teams` (members; others 404), by slug, a page read from the org (keyPaging). 3 calls. */
 async function listTeams(c: V3Ctx): Promise<Response> {
   const v = await orgView(c, param(c, "org"));
   if (!v.member) ghFail(404, "Not Found");
-  const teams = await accountStub(c.env, v.org.login).teams();
-  const p = paging(c.url);
-  const from = (p.page - 1) * p.perPage;
-  return pageResponse(
+  const p = keyPaging(c.url);
+  const { page, next } = keyPage(
+    await accountStub(c.env, v.org.login).teams(
+      p.after,
+      p.perPage + 1,
+      p.offset,
+    ),
+    p,
+    (t) => t.slug,
+  );
+  return keyPageResponse(
     c,
     p,
-    teams
-      .slice(from, from + p.perPage)
-      .map((t) => teamShape(c.origin, v.org, t)),
-    false,
-    teams.length,
+    page.map((t) => teamShape(c.origin, v.org, t)),
+    next,
   );
 }
 
 /**
- * `GET /user/orgs`: the caller's organizations, by login (the copy on the caller's own Account
- * DO, at most 500), with their Registry ids. 2 calls in sequence.
+ * `GET /user/orgs`: the caller's organizations, by login (a page of the copy on the caller's own
+ * Account DO; keyPaging), with their Registry ids. 2 calls in sequence.
  */
 async function listUserOrgs(c: V3Ctx): Promise<Response> {
-  const p = paging(c.url);
+  const p = keyPaging(c.url);
   const login = c.auth?.account?.login;
-  if (login === undefined) return pageResponse(c, p, [], false);
-  const all = await accountStub(c.env, login).memberships();
-  const from = (p.page - 1) * p.perPage;
-  const slice = all.slice(from, from + p.perPage);
+  if (login === undefined) return keyPageResponse(c, p, [], null);
+  const { page: slice, next } = keyPage(
+    await accountStub(c.env, login).memberships(
+      p.after,
+      p.perPage + 1,
+      p.offset,
+    ),
+    p,
+    (m) => m.org.toLowerCase(),
+  );
   const ids = await ownerIds(
     c,
     slice.map((m) => m.org),
   );
-  return pageResponse(
+  return keyPageResponse(
     c,
     p,
     slice.map((m) => {
@@ -505,8 +518,7 @@ async function listUserOrgs(c: V3Ctx): Promise<Response> {
         role: m.role === "owner" ? "admin" : "member",
       };
     }),
-    false,
-    all.length,
+    next,
   );
 }
 

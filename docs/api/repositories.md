@@ -42,6 +42,9 @@ site admin's repository in `acceptance` is the acceptance endpoint's, and its gr
 because it's public (signed in or not), so you see its owner and not who else has access. `[]`
 means no one. `teams` is also `null` to someone in the repository who isn't a member of the
 owning organization, a writer or a site administrator, as the collaborators list trims it.
+Each lists the first 500 (by login, by slug); past them the answer adds `"grantsMore": true` or
+`"teamsMore": true`, and `GET /api/v3/repos/:owner/:repo/collaborators?affiliation=direct` and
+`…/teams` page through every one.
 
 `record` is true when the repository has a record summary (`.githost/` on its default branch; see
 "The record summary").
@@ -76,7 +79,8 @@ of `/api/v3` (see "Repository invitations"). `DELETE` removes it (`204`).
 protection rule (below). A pattern that was never configured has the **migrated rule**, which is
 today's behaviour: a pull request, 1 approval of the current head, stale approvals dismissed,
 the merger one of the approvers, admins included. Replacing the list drops the rules of the
-patterns it leaves out, and keeps the rest.
+patterns it leaves out, and keeps the rest. A repository has at most 100 protected patterns:
+more is `422` (here, in `POST /api/repos`' `protected`, and when a rule adds a pattern).
 
 ### Export and restore: `/api/repos/:repo/export`, `/api/repos/:repo/restore` (repository admins)
 A whole repository, out and back in bounded pieces. `pnpm backup` drives these, and [Backup and recovery](../selfhost/backup.md) describes the format and what a restore keeps.
@@ -147,12 +151,12 @@ An upload never completed expires with R2's lifecycle rule for `tmp/`
   the last pusher's own approval doesn't count with `require_last_push_approval`), no
   outstanding change requests, every review conversation resolved when
   `required_conversation_resolution` (any revision, outdated threads too), required checks passing at the head, the head containing the
-  base's tip when `strict`, and no
+  base's tip when `strict`, the merger an approver when `require_merger_approval`, and no
   `lock_branch`. `bypass_pull_request_allowances` users skip the review requirements;
   repository admins skip everything (except lock, draft and conflicts) when `enforce_admins` is
   off. A refused merge is `405` with `merge_blockers`. `GET …/pulls/:n` shows the same as
   `merge_blockers: [{rule, reason, hint, scope: "pull"|"you"}]` (scope `you`: only the caller is
-  blocked) and `mergeable_state`: `draft`, `dirty` (conflicts), `blocked`,
+  blocked, e.g. the author) and `mergeable_state`: `draft`, `dirty` (conflicts), `blocked`,
   `behind` (strict, head lacks the base tip), `unstable` (non-required checks failing),
   `clean` or `unknown`.
 - **Pushes** to a ref under a rule: refused if it requires pull requests, unless the pusher is

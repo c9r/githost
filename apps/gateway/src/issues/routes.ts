@@ -56,7 +56,7 @@ export async function collaborators(
   field: string,
 ): Promise<Who[]> {
   if (logins.length === 0) return [];
-  const all = await c.collaborators();
+  const all = await c.assignable(logins);
   return logins.map((l) => {
     const w = all.find((x) => x.login.toLowerCase() === l.toLowerCase());
     return w === undefined
@@ -676,14 +676,12 @@ export const issueRoutes: Route[] = [
     pattern: "/assignees",
     action: "issues:read",
     async handler(c) {
-      const all = await c.collaborators();
       const p = paging(c.url);
+      const { items, total } = await c.assignees(p);
       return page(
         c.url,
-        all
-          .slice((p.page - 1) * p.perPage, p.page * p.perPage)
-          .map((w) => user(c, w.login, w.kind)),
-        all.length,
+        items.map((w) => user(c, w.login, w.kind)),
+        total,
         p,
       );
     },
@@ -693,10 +691,8 @@ export const issueRoutes: Route[] = [
     pattern: "/assignees/:login",
     action: "issues:read",
     async handler(c) {
-      const all = await c.collaborators();
-      return all.some(
-        (w) => w.login.toLowerCase() === param(c, "login").toLowerCase(),
-      )
+      const login = param(c, "login");
+      return (await c.assignable([login])).length > 0
         ? reply(null, 204)
         : reply({ message: "Not Found" }, 404);
     },

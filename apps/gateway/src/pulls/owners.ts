@@ -91,11 +91,10 @@ export function codeOwnerReview(
     who.length > 0 &&
     s.owners.sets.some((x) => x.owners.some((o) => o.includes("/")))
   ) {
-    // Each approver's teams, as their latest approval recorded them.
+    // Each approver's teams, as their latest approval recorded them (≤ MAX_REVIEWERS approvers: gate.ts).
     for (const v of sql.exec<{ by: string; teams: string | null }>(
       `SELECT v.by, v.teams FROM verdicts v WHERE v.review = ? AND v.state = 'APPROVED'
-         AND v.id = (SELECT MAX(id) FROM verdicts w WHERE w.review = v.review AND w.by = v.by AND w.verdict IN ('approve', 'reject'))
-       LIMIT 100`,
+         AND v.id = (SELECT MAX(id) FROM verdicts w WHERE w.review = v.review AND w.by = v.by AND w.verdict IN ('approve', 'reject'))`,
       n,
     ))
       if (who.includes(v.by.toLowerCase()))

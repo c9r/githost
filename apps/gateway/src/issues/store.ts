@@ -843,6 +843,28 @@ export function createIssue(
   return n;
 }
 
+/**
+ * The most open pull requests that track one branch of this repository (one per base): a push to
+ * it gives each its new head (pulls/store.ts trackBranch), all of them in that push. Opening or
+ * reopening one past it is refused.
+ */
+export const MAX_TRACKING = 100;
+
+/** Refuse (422) one more open pull request tracking branch `headRef` here when MAX_TRACKING already do. */
+export function refuseTrackingPast(sql: SqlStorage, headRef: string): void {
+  const n = sql
+    .exec<{ n: number }>(
+      "SELECT count(*) AS n FROM reviews r JOIN issues i ON i.number = r.id WHERE r.head_ref = ? AND r.head_repo IS NULL AND i.state = 'open'",
+      headRef,
+    )
+    .one().n;
+  if (n >= MAX_TRACKING)
+    refuse(
+      422,
+      `at most ${MAX_TRACKING} open pull requests from ${headRef.replace(/^refs\/heads\//, "")}; close some first`,
+    );
+}
+
 /** Close or reopen; a pull request's review state follows (a merged one stays closed). */
 export function setState(
   db: Db,
@@ -863,14 +885,25 @@ export function setState(
     return;
   }
   if (issue.pull === 1) {
-    const rs = db.sql
-      .exec<{ state: string }>(
-        "SELECT state FROM reviews WHERE id = ?",
+    const r = db.sql
+      .exec<{
+        state: string;
+        head_ref: string | null;
+        head_repo: string | null;
+      }>(
+        "SELECT state, head_ref, head_repo FROM reviews WHERE id = ?",
         issue.number,
       )
-      .toArray()[0]?.state;
-    if (rs === "merged")
+      .toArray()[0];
+    if (r?.state === "merged")
       refuse(422, "a merged pull request cannot be reopened");
+    if (
+      state === "open" &&
+      r !== undefined &&
+      r.head_ref !== null &&
+      r.head_repo === null
+    )
+      refuseTrackingPast(db.sql, r.head_ref);
     db.sql.exec(
       "UPDATE reviews SET state = ?, updated_at = ?, dirty = dirty + 1 WHERE id = ?",
       state === "closed" ? "closed" : "open",

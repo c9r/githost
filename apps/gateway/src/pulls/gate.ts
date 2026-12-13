@@ -76,6 +76,13 @@ export interface Who {
 const short = (s: string) => s.slice(0, 7);
 const branch = (r: string) => r.replace(/^refs\/heads\//, "");
 
+/**
+ * The most people who approve or request changes on one pull request (pulls/store.ts submitReview
+ * refuses a new one past it), so the gate reads every reviewer's latest verdict, uncapped, in
+ * bounded work.
+ */
+export const MAX_REVIEWERS = 100;
+
 /** The rule for `ref`, from the DO's own tables, or undefined when none applies. */
 export function ruleFor(sql: SqlStorage, ref: string): StoredRule | undefined {
   return (
@@ -202,8 +209,7 @@ export function gate(
       }>(
         `SELECT v.by, v.by_kind AS byKind, v.by_id AS byId, v.by_owner AS byOwner, v.by_owner_id AS byOwnerId, v.by_chain AS byChain, v.state, v.revision, v.delegated_by AS via FROM verdicts v
          WHERE v.review = ? AND v.verdict IN ('approve', 'reject')
-           AND v.id = (SELECT MAX(id) FROM verdicts w WHERE w.review = v.review AND w.by = v.by AND w.verdict IN ('approve', 'reject'))
-         LIMIT 100`,
+           AND v.id = (SELECT MAX(id) FROM verdicts w WHERE w.review = v.review AND w.by = v.by AND w.verdict IN ('approve', 'reject'))`,
         n,
       )
       .toArray();
@@ -213,7 +219,7 @@ export function gate(
           v.state === "APPROVED" &&
           v.by !== r.author &&
           // The author rule by canDecide (the author and the author's own Bots never count).
-          // ≤100 verdicts, each a few indexed single-row reads in this DO: no subrequests.
+          // ≤ MAX_REVIEWERS verdicts, each a few indexed single-row reads in this DO: no subrequests.
           (v.byId === null
             ? legacyVerdictCounts(
                 { login: v.by, kind: v.byKind, owner: v.byOwner },

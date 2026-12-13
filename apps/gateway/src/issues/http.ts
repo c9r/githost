@@ -48,8 +48,18 @@ export interface CollabCtx {
   conditional(
     version: string,
   ): Promise<{ notModified: Response | null; headers: Record<string, string> }>;
-  /** Logins that may be assigned or requested as reviewers (one lookup, cached per request). */
-  collaborators(): Promise<{ login: string; kind: Kind }[]>;
+  /**
+   * Of `logins`, those that may be assigned or requested as reviewers: the repository's direct
+   * collaborators among them, and the caller (assignableHere). One indexed lookup.
+   */
+  assignable(
+    logins: readonly string[],
+  ): Promise<{ login: string; kind: Kind }[]>;
+  /** A page of everyone assignable, by login (the caller last when not a collaborator), and how many there are. */
+  assignees(p: {
+    page: number;
+    perPage: number;
+  }): Promise<{ items: { login: string; kind: Kind }[]; total: number }>;
   /** The repository as GraphQL's node ids name it (api/graphql/ids.ts): REST node_ids are the same ids. */
   node: NodeRepo;
   /** `<origin>/api/repos/<repo>` today; `<origin>/api/v3/repos/<owner>/<name>` under v3. */
@@ -376,3 +386,37 @@ export function authorUser(
 
 export const iso = (ms: number | null | undefined): string | null =>
   ms === null || ms === undefined ? null : new Date(ms).toISOString();
+
+/**
+ * CollabCtx's assignable() and assignees() on the repository `stub`, for the caller `me` (null:
+ * anonymous): the direct collaborators, read from the Repo DO a page or a few logins at a time,
+ * and the caller, who is assignable too.
+ */
+export function assignableHere(
+  stub: DurableObjectStub<Repo>,
+  me: { login: string; kind: Kind } | null,
+): Pick<CollabCtx, "assignable" | "assignees"> {
+  return {
+    async assignable(logins) {
+      const out = await stub.assignable(logins);
+      const lc = me?.login.toLowerCase();
+      if (
+        me !== null &&
+        logins.some((l) => l.toLowerCase() === lc) &&
+        !out.some((x) => x.login.toLowerCase() === lc)
+      )
+        out.push(me);
+      return out;
+    },
+    async assignees(p) {
+      const from = (p.page - 1) * p.perPage;
+      const r = await stub.assignees(me?.login ?? "", from, p.perPage);
+      const items = r.page;
+      // The caller, when not a collaborator, comes after them all: at index `total`.
+      const extra = me !== null && !r.listed;
+      if (extra && r.total >= from && r.total < from + p.perPage)
+        items.push(me);
+      return { items, total: r.total + (extra ? 1 : 0) };
+    },
+  };
+}
