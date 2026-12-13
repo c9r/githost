@@ -74,6 +74,7 @@ const { capture, captures }: Capture = await import(captureModule);
 interface Settle {
   settle: (page: Page, now: number) => Promise<void>;
   fingerprint: (page: Page) => Promise<{ digest: string; lines: string }>;
+  futureTimes: (page: Page) => Promise<string[]>;
 }
 const settleModule = "../tests/ui/settle.ts";
 
@@ -667,6 +668,18 @@ try {
           await ctx.addCookies([
             { name: "githost_session", value: session.session, url: BASE },
           ]);
+        // --docs: the host's clock back to the seed's now before each page, so in the minutes a
+        // shoot takes nothing it records (or a run its watchdog stalls) is dated after SEED_NOW,
+        // which the pages, read at SEED_NOW, would show as in the future.
+        if (DOCS && seedNow !== undefined)
+          await fetch(`${BASE}/api/dev/clock`, {
+            method: "PUT",
+            headers: {
+              authorization: `Bearer ${TOKEN}`,
+              "content-type": "application/json",
+            },
+            body: JSON.stringify({ at: seedNow }),
+          });
         const page = await ctx.newPage();
         const res = await page.goto(BASE + s.path, { waitUntil: "load" });
         await page.evaluate(() => document.fonts.ready);
@@ -704,6 +717,11 @@ try {
         });
         if (docsPage !== undefined && seedNow !== undefined) {
           await docsPage.settle(page, Date.parse(seedNow));
+          // The seed's story ends at SEED_NOW: a moment after it is a seeding fault, not news.
+          for (const t of await docsPage.futureTimes(page))
+            console.error(
+              `future time on ${s.id} ${theme} ${width}: ${t} (dated after SEED_NOW)`,
+            );
           const fp = await docsPage.fingerprint(page);
           prints[`${s.id}.${theme}.${width}`] = fp.digest;
           writeFileSync(
