@@ -420,7 +420,7 @@ describe("queues", () => {
     const ev = (seq: number): RepoEvent => ({
       seq,
       id: `bud:${seq}`,
-      repo: { id: 0, full_name: "bud", visibility: "private" },
+      repo: { id: undefined, full_name: "bud", visibility: "private" },
       type: "push",
       action: null,
       actor: { id: 0, login: "x", type: "Bot", kind: "agent" },
@@ -503,7 +503,7 @@ describe("queues", () => {
           id: `x:${i}`,
           type: "issue_comment",
           action: "created",
-          repo: { id: 0, full_name: "trunc", visibility: "private" },
+          repo: { id: undefined, full_name: "trunc", visibility: "private" },
           actor: { id: 0, login: "admin", type: "User" },
           at: new Date().toISOString(),
           payload: { truncated: true },

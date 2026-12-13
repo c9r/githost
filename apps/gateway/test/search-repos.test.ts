@@ -233,14 +233,14 @@ describe("repository search (S2)", () => {
 
   it("the index consumer folds a batch's state messages to the newest v per repository", () => {
     const m = (
-      id: number,
+      id: number | undefined,
       v: number,
       d: string | null,
       registry = true,
     ): StateMessage => ({
       type: "githost.state",
-      id: `${id}:${v}`,
-      repo: { id, full_name: `o/r${id}`, visibility: "private" },
+      id: `${id ?? "none"}:${v}`,
+      repo: { id, full_name: `o/r${id ?? "none"}`, visibility: "private" },
       v,
       summary: null,
       reviews: [],
@@ -259,7 +259,7 @@ describe("repository search (S2)", () => {
         m(1, 2, "new"),
         m(1, 1, "old"),
         m(2, 1, null, false),
-        m(0, 1, "no id"),
+        m(undefined, 1, "no id"),
       ]),
     ).toEqual([
       {

@@ -62,6 +62,8 @@ export interface ForkLinks {
 export async function forkDeleted(env: Env, e: RepoEvent): Promise<void> {
   const l = (e.payload as { fork_links?: ForkLinks }).fork_links;
   if (!l) return;
+  // Forking came after stored ids, so a repository with fork links has one.
+  if (e.repo.id === undefined) return;
   const gone = storageKey(e.repo.id);
   const a = {
     name: e.actor.login,
