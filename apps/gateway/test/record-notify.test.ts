@@ -306,9 +306,9 @@ describe("the record pass's notifications", () => {
         [
           ["eve", "assign", { assigned: "1" }],
           ["bo", "comment", undefined],
-          ["ana", "goal_closed", { state: "open" }],
+          ["ana", "state_change", { state: "open" }],
           // eve's confirmer is dee, who assigned eve; the actor's own change is dropped downstream.
-          ["dee", "goal_closed", { state: "open" }],
+          ["dee", "state_change", { state: "open" }],
         ],
         "1",
       ]);
