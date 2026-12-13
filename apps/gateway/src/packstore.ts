@@ -112,9 +112,12 @@ export async function deletePacks(env: Env, keys: string[]): Promise<void> {
 }
 
 /**
- * Default merge cap (R_max): the most pack bytes one repack merges. A repack's memory is about
- * twice the bytes it merges when they are big blobs (scale-line notebook, "Container sizing"),
- * so 4 GiB keeps a merge inside standard-4's 12 GiB with room for serving.
+ * Default merge cap (R_max): the most pack bytes one repack merges. The engine copies a merge one
+ * entry at a time (main.rs repack, chunk_size 1), so its memory is about the largest object, not
+ * the merge (program notebooks/engine-ceiling.md: +63 MiB for a 453 MB merge of 48 MiB blobs,
+ * where 50-entry chunks held 1.8x the merge). What the cap bounds is the engine's disk and a
+ * repack's time: a merge's inputs and its output are both on the container's disk while it runs
+ * (standard-2: 12 GB), beside the repository's other packs.
  */
 export const REPACK_MAX_BYTES = 4 * 2 ** 30;
 
@@ -142,8 +145,10 @@ export function repackMax(env: { REPACK_MAX_BYTES?: string }): number {
  *
  * Frozen packs count toward MAX_STREAM_PACKS: past it, full clones go to the engine instead of
  * streaming from R2 (git.ts). That happens from about MAX_STREAM_PACKS / 2 frozen packs, a
- * repository of roughly (MAX_STREAM_PACKS / 2) × rMax / 2 bytes or more. A frozen pack's
- * unreachable objects are never collected by repacks; see the notebook's "frozen-pack rewrite".
+ * repository of roughly (MAX_STREAM_PACKS / 2) × rMax / 2 bytes or more. No repack collects
+ * unreachable objects, frozen or not: a merge copies every object of the packs it merges except
+ * those a kept pack holds (main.rs repack), so it drops duplicates only. Collecting them is the
+ * notebook's "frozen-pack rewrite", designed and deferred.
  */
 export function repackPlan(
   packs: { bytes: number; duplicates: number }[],
