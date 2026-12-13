@@ -417,11 +417,14 @@ const unlimited = [everyUnlimited("repositories") && "repositories", everyUnlimi
   /* The page's one real record: the push's line, wrapped as a terminal wraps it, with a hanging
      indent after the first line so the whole line reads at every width. */
   .front-term {
+    max-width: 42rem;
     margin: 0.75rem 0;
     padding: 0.75rem 1rem;
-    background: var(--bg-inset);
-    border: 1px solid var(--b-line);
-    border-radius: var(--radius-container); /* a code frame is a container (tokens.css "Radius") */
+    /* On a sheet's surface, as the examples beside the other claims are (sheet.css). */
+    background: var(--bg-canvas);
+    border: 1px solid var(--border-surface);
+    border-radius: var(--radius-container);
+    box-shadow: var(--shadow-card);
     line-height: 1.5;
   }
   .front-term code {
