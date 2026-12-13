@@ -78,7 +78,8 @@ const file = (p: string) => p.split("/").pop() ?? p;
   .for-you h2 { margin: 0; }
   .lede { margin: var(--space-1) 0 0; }
   .fy-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-3); }
-  .fy-list li { overflow-wrap: anywhere; }
+  /* A row's title and the line under it stand apart, so each link's 24px target clears the other's (WCAG 2.5.8). */
+  .fy-list li { display: grid; row-gap: var(--space-2); overflow-wrap: anywhere; }
   .fy-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
   .more > summary { cursor: pointer; color: var(--fg-muted); padding-block: var(--space-1); }
   .more > .fy-list { margin-top: var(--space-3); }
