@@ -218,7 +218,9 @@ if (flag("--dry-run")) {
       { get: (_, k) => `<${String(k)}>` },
     ),
   };
-  const plan = PAGES(placeholder).filter((p) => !ONLY || ONLY.includes(p.id));
+  const plan = PAGES(placeholder).filter(
+    (p) => ONLY === undefined || ONLY.includes(p.id),
+  );
   // Page heights from the committed baselines (their PNG header); a page without one counts as one capture.
   const heightOf = (name: string): number | null => {
     const f = join(BASELINES, `${name}.png`);
@@ -257,12 +259,13 @@ let BASE = opt("--base") ?? "",
   seedFile = opt("--seed") ?? "";
 let server: ChildProcess | undefined,
   runner: FakeRunner<Dispatch> | undefined,
-  browser: Browser | null | undefined;
+  browser: Browser | undefined;
 // The seed's temp dir, while there is one.
 let work = "";
 const cleanup = () => {
   server?.kill("SIGTERM");
-  if (work) rmSync(work, { recursive: true, force: true, maxRetries: 3 });
+  if (work !== "")
+    rmSync(work, { recursive: true, force: true, maxRetries: 3 });
   work = "";
 };
 // The browser is closed on every exit path: the finally below on success, failure and exceptions;
@@ -270,12 +273,12 @@ const cleanup = () => {
 // browser can't hold the exit. A connected platform browser also ends when its socket closes.
 // Nothing retries a capture.
 const closeBrowser = (): Promise<void> =>
-  browser
+  browser !== undefined
     ? Promise.race([
         browser.close().catch(() => {}),
         new Promise((r) => setTimeout(r, 5000)),
       ]).then(() => {
-        browser = null;
+        browser = undefined;
       })
     : Promise.resolve();
 process.on("exit", () => {
@@ -321,13 +324,13 @@ try {
   failures += st.length;
   if (!given(RULE) && !flag("--no-selftest"))
     say(
-      st.length
+      st.length > 0
         ? "self-test FAILED"
         : "self-test passed: a name 3px low, an ellipsis ref off its baseline, a mark's letter 3px below its name's baseline, a count 3px low, an icon 3px low, a label centered on a chip in a row, a page wider than its viewport, a 1px shift and a faint fill each fail; a planted late raster is retaken, a page that never settles fails capture; clean controls pass",
     );
 
   // 2. A seeded host.
-  if (!BASE) {
+  if (BASE === "") {
     const port = await servePort();
     BASE = `http://127.0.0.1:${port}`;
     runner = await startFakeRunner<Dispatch>();
@@ -363,7 +366,7 @@ try {
     }
     say(`serving ${BASE}`);
   }
-  if (!seedFile) {
+  if (seedFile === "") {
     work = mkdtempSync(join(resolve(tmpdir()), "githost-ui-"));
     const env = { ...process.env, BASE, ACCEPTANCE_TOKEN: TOKEN, SEED_NOW };
     const r = spawnSync(process.execPath, [script("seed-demo"), work], {
@@ -377,7 +380,7 @@ try {
     seedFile = join(work, "seed.json");
     const demo = JSON.parse(readFileSync(seedFile, "utf8")) as DemoSeed;
     process.env.SEED_NOW = SEED_NOW; // seed-ci reads it
-    if (runner)
+    if (runner !== undefined)
       demo.ci = await seedCi({
         base: BASE,
         admin: TOKEN,
@@ -417,15 +420,23 @@ try {
   const pages: UiPage[] = EVERY_PAGE
     ? // Every page and state ui-shots lists, by its id; focus shots are the same pages again.
       allPages(seed).filter(
-        (p) => !given(p.focus) && (!ONLY || ONLY.includes(p.id)),
+        (p) => !given(p.focus) && (ONLY === undefined || ONLY.includes(p.id)),
       )
     : [
-        ...PAGES(seed).filter((p) => (ONLY ? ONLY.includes(p.id) : !PATHS)),
+        ...PAGES(seed).filter((p) =>
+          ONLY !== undefined ? ONLY.includes(p.id) : PATHS === undefined,
+        ),
         ...(PATHS ?? []).map((path) => ({ id: path, path })),
       ];
   let rulePages: UiPage[] = [];
   // Not when shooting baselines, nor for --paths or the baseline rule alone.
-  if (ALL_PAGES && !EVERY_PAGE && !PATHS && !UPDATE && RULE !== "baseline") {
+  if (
+    ALL_PAGES &&
+    !EVERY_PAGE &&
+    PATHS === undefined &&
+    !UPDATE &&
+    RULE !== "baseline"
+  ) {
     seed.commits = await findCommits(
       BASE,
       seed,
@@ -435,7 +446,9 @@ try {
     // Focus shots are the same pages again; ui-shots' list keeps its own ids and expected statuses.
     rulePages = allPages(seed).filter(
       (p) =>
-        !given(p.focus) && !shot.has(p.path) && (!ONLY || ONLY.includes(p.id)),
+        !given(p.focus) &&
+        !shot.has(p.path) &&
+        (ONLY === undefined || ONLY.includes(p.id)),
     );
   }
 
@@ -450,7 +463,7 @@ try {
   const manifest = existsSync(manifestPath)
     ? (JSON.parse(readFileSync(manifestPath, "utf8")) as { browser?: string })
     : null;
-  if (!UPDATE && manifest && manifest.browser !== version)
+  if (!UPDATE && manifest !== null && manifest.browser !== version)
     console.log(
       `WARN baselines were shot with ${manifest.browser}, this browser is ${version}: anti-aliasing may differ (shoot both trees in one run, as ui-same does)`,
     );
@@ -458,7 +471,7 @@ try {
     overflows: string[] = [],
     baselines: string[] = [];
   const overflowed = (p: UiPage, theme: string, width: number, o: Overflow) =>
-    `${p.id} (${p.path}) ${theme} ${width}: ${o.scrollWidth}px wide in a ${o.width}px viewport${o.culprits.length ? `\n    past the edge: ${o.culprits.join("; ")}` : ""}`;
+    `${p.id} (${p.path}) ${theme} ${width}: ${o.scrollWidth}px wide in a ${o.width}px viewport${o.culprits.length > 0 ? `\n    past the edge: ${o.culprits.join("; ")}` : ""}`;
   const written: string[] = [],
     changed: string[] = [],
     retaken: string[] = [];
@@ -513,7 +526,8 @@ try {
               if (given(RULE)) {
                 if (RULE !== "baseline") {
                   const o = await page.evaluate(overflowRule);
-                  if (o) overflows.push(overflowed(p, theme, width, o));
+                  if (o !== null)
+                    overflows.push(overflowed(p, theme, width, o));
                 }
                 await openDetails(page);
                 if (RULE !== "overflow")
@@ -549,7 +563,7 @@ try {
                 const old = existsSync(join(BASELINES, file))
                   ? readFileSync(join(BASELINES, file))
                   : null;
-                if (!old || compare(png, old).pixels !== 0) {
+                if (old === null || compare(png, old).pixels !== 0) {
                   writeFileSync(join(BASELINES, file), png);
                   changed.push(file);
                 }
@@ -589,11 +603,11 @@ try {
                     join(diffDir, `${name}.baseline.png`),
                     readFileSync(join(BASELINES, file)),
                   );
-                  if (r.diff)
+                  if (r.diff !== null)
                     writeFileSync(join(diffDir, `${name}.diff.png`), r.diff);
                   visual.push(
                     `${name} (${p.path}): ${r.why}\n` +
-                      (r.diff
+                      (r.diff !== null
                         ? `    diff     ${join(diffDir, `${name}.diff.png`)}\n`
                         : "") +
                       `    actual   ${join(diffDir, `${name}.actual.png`)}\n    baseline ${join(diffDir, `${name}.baseline.png`)}`,
@@ -604,7 +618,7 @@ try {
               // Overflow as the page loads (menus opened all at once could reach past an edge, which a
               // reader never sees); then every <details> open, so their contents are measured too.
               const o = await page.evaluate(overflowRule);
-              if (o) overflows.push(overflowed(p, theme, width, o));
+              if (o !== null) overflows.push(overflowed(p, theme, width, o));
               await openDetails(page);
               for (const v of await page.evaluate(baselineRule, {}))
                 baselines.push(
@@ -631,7 +645,7 @@ try {
               }
               await page.evaluate(() => document.fonts.ready);
               const o = await page.evaluate(overflowRule);
-              if (o) overflows.push(overflowed(p, theme, width, o));
+              if (o !== null) overflows.push(overflowed(p, theme, width, o));
             } catch (e) {
               overflows.push(
                 `${p.id} (${p.path}) ${theme} ${width}: ${message(e).split("\n")[0]}`,
@@ -660,7 +674,7 @@ try {
     (pages.length + rulePages.length) * THEMES.length * WIDTHS.length;
   if (UPDATE) {
     // Baselines no page makes any more go, so the folder holds only what is checked.
-    if (!ONLY)
+    if (ONLY === undefined)
       for (const f of readdirSync(BASELINES))
         if (f.endsWith(".png") && !written.includes(f))
           unlinkSync(join(BASELINES, f));
@@ -679,28 +693,28 @@ try {
       ) + "\n",
     );
     say(
-      `${changed.length} of ${written.length} baselines changed in ${BASE_NAME} (${version})${changed.length && !given(BASELINES_DIR) ? `: ${changed.join(", ")}; review them (git diff --stat, open the PNGs) and commit them with the change` : ""}`,
+      `${changed.length} of ${written.length} baselines changed in ${BASE_NAME} (${version})${changed.length > 0 && !given(BASELINES_DIR) ? `: ${changed.join(", ")}; review them (git diff --stat, open the PNGs) and commit them with the change` : ""}`,
     );
   } else if (given(RULE)) {
-    if (visual.length) for (const v of visual) console.log(`FAIL ${v}`);
-  } else if (visual.length) {
+    if (visual.length > 0) for (const v of visual) console.log(`FAIL ${v}`);
+  } else if (visual.length > 0) {
     console.log(
       `\nFAIL visual: ${visual.length} of ${shots} shots differ from ${BASE_NAME}. If the change was meant to move pixels, it isn't a refactor: nothing is retaken.`,
     );
     for (const v of visual) console.log(`  ${v}`);
   } else say(`visual: ${shots} shots match their baselines`);
-  if (retaken.length)
+  if (retaken.length > 0)
     say(
       `visual: ${retaken.length} matched only on a second load (a flake, not a change):\n    ${retaken.join("\n    ")}`,
     );
-  if (overflows.length) {
+  if (overflows.length > 0) {
     console.log(
       `\nFAIL pages: ${overflows.length} page views are wider than their viewport or didn't load (docs/contributing/ui.md "Checking your page"):`,
     );
     for (const r of overflows) console.log(`  ${r}`);
   } else if (RULE !== "baseline")
     say(`overflow: every page fits its width, on ${views} page views`);
-  if (baselines.length) {
+  if (baselines.length > 0) {
     console.log(
       `\nFAIL baseline rule: ${baselines.length} inline components sit off their line (text more than 0.5px off its baseline, a box more than 2px off its text's middle; docs/contributing/ui.md "Checking your page"):`,
     );
@@ -721,5 +735,5 @@ try {
   runner?.close();
   cleanup();
 }
-say(failures ? `FAILED (${failures})` : "passed");
-process.exit(failures ? 1 : 0);
+say(failures > 0 ? `FAILED (${failures})` : "passed");
+process.exit(failures > 0 ? 1 : 0);

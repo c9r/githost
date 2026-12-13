@@ -85,7 +85,7 @@ function findChrome() {
     "/usr/bin/chromium",
     "/usr/bin/chromium-browser",
   ];
-  return candidates.find((p) => p && existsSync(p));
+  return candidates.find((p) => p !== undefined && existsSync(p));
 }
 
 const freePort = () =>
@@ -207,20 +207,22 @@ before(async () => {
       throw new Error(`wrangler dev didn't come up:\n${out}`);
     await new Promise((r) => setTimeout(r, 250));
   }
+  const programBrowser = process.env.PROGRAM_BROWSER ?? "";
+  const requireBrowser = (process.env.REQUIRE_BROWSER ?? "") !== "";
   if (process.env.UI_TEST_BROWSER !== "1") {
     // Off unless asked for (scripts/gate.ts asks when the change touches pages): no browser at
     // all, so nothing keeps the owner's display awake; the jsdom audit below still runs.
     browserError = "in-browser checks off (UI_TEST_BROWSER=1 runs them)";
-  } else if (process.env.PROGRAM_BROWSER) {
+  } else if (programBrowser !== "") {
     // The platform browser, a DevTools endpoint that reaches loopback: no local Chrome launch.
     const { chromium } = playwright();
     try {
-      browser = await chromium.connectOverCDP(process.env.PROGRAM_BROWSER);
+      browser = await chromium.connectOverCDP(programBrowser);
     } catch (e) {
-      if (process.env.REQUIRE_BROWSER) throw e;
+      if (requireBrowser) throw e;
       browserError = `PROGRAM_BROWSER: ${String((e as Error).message).split("\n")[0]}`;
     }
-  } else if (chromePath) {
+  } else if (chromePath !== undefined) {
     const { chromium } = playwright();
     try {
       browser = await chromium.launch({
@@ -230,7 +232,7 @@ before(async () => {
     } catch (e) {
       // Some sandboxes (macOS Seatbelt) forbid Chromium's mach-port rendezvous. Say so; the
       // jsdom audit below still runs. Set REQUIRE_BROWSER=1 to make this fatal.
-      if (process.env.REQUIRE_BROWSER) throw e;
+      if (requireBrowser) throw e;
       browserError = String((e as Error).message).split("\n")[0] ?? "";
       console.warn(
         `warning: Chrome would not start, skipping in-browser checks: ${browserError}`,
@@ -241,7 +243,7 @@ before(async () => {
 
 after(async () => {
   await browser?.close();
-  if (server && server.exitCode === null) {
+  if (server !== undefined && server.exitCode === null) {
     const exited = new Promise((r) => server!.once("exit", r));
     server.kill("SIGTERM");
     await Promise.race([exited, new Promise((r) => setTimeout(r, 10_000))]);
@@ -633,7 +635,7 @@ void describe("in a browser", () => {
   for (const scheme of ["light", "dark"] as const)
     for (const width of [1280, 390]) {
       void test(`every page is axe-clean (${scheme}, ${width})`, async (t) => {
-        if (!browser) return t.skip(browserError);
+        if (browser === undefined) return t.skip(browserError);
         const ctx = await signedIn(scheme, width);
         const page = await ctx.newPage();
         const failures: string[] = [];
@@ -701,7 +703,7 @@ void describe("in a browser", () => {
     }
 
   void test("keyboard: the first Tab reaches a visible skip link that moves focus to the content", async (t) => {
-    if (!browser) return t.skip(browserError);
+    if (browser === undefined) return t.skip(browserError);
     const ctx = await signedIn("light");
     const page = await ctx.newPage();
     await page.goto(`${base}/acceptance/atlas`);
@@ -712,7 +714,10 @@ void describe("in a browser", () => {
       true,
     );
     const box = await skip.boundingBox();
-    assert.ok(box && box.y >= 0, "skip link is on screen when focused");
+    assert.ok(
+      box !== null && box.y >= 0,
+      "skip link is on screen when focused",
+    );
     const outline = await skip.evaluate(
       (el) => getComputedStyle(el).outlineStyle,
     );
@@ -723,7 +728,7 @@ void describe("in a browser", () => {
   });
 
   void test("the activity island hydrates and polls the events API", async (t) => {
-    if (!browser) return t.skip(browserError);
+    if (browser === undefined) return t.skip(browserError);
     const ctx = await signedIn("light");
     const page = await ctx.newPage();
     const polled = page.waitForRequest(

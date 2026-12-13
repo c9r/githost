@@ -70,7 +70,7 @@ export async function selfTest(browser: Browser): Promise<string[]> {
     // Overflow: clean controls fit 640px; a 900px-wide box in them doesn't, and is named.
     await p.setContent(page(CLEAN));
     const fits = await p.evaluate(overflowRule);
-    if (fits)
+    if (fits !== null)
       fails.push(
         `clean controls reported as overflowing: ${JSON.stringify(fits)}`,
       );
@@ -78,7 +78,7 @@ export async function selfTest(browser: Browser): Promise<string[]> {
       page(CLEAN + `<pre class="wide" style="width: 900px">a long line</pre>`),
     );
     const wide = await p.evaluate(overflowRule);
-    if (!wide)
+    if (wide === null)
       fails.push(
         "planted a page wider than its viewport: not caught by the overflow check",
       );
@@ -92,7 +92,7 @@ export async function selfTest(browser: Browser): Promise<string[]> {
       `<p class="${cls}">Merged by <span class="who"><span class="mark">A</span><a href="#n">ada-lovelace</a></span> into <code class="ref">main</code> today.</p><p class="${cls}">Open <span class="count">3</span></p><p class="${cls}"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7"/></svg> 2 comments</p><div class="${cls}"><div class="row-t"><span>Pushed by</span><span class="chip"><span class="av"></span><span>builder-7</span></span></div></div>`;
     await p.setContent(page(line("")));
     const ok = await p.evaluate(baselineRule, {});
-    if (ok.length)
+    if (ok.length > 0)
       fails.push(`baseline rule on a clean line: ${JSON.stringify(ok)}`);
     for (const [cls, name, want] of [
       ["low", "a name 3px low", ".who"],
@@ -140,7 +140,7 @@ export async function selfTest(browser: Browser): Promise<string[]> {
     const lateText = () =>
       p.evaluate(() => {
         const c = document.querySelector(".card");
-        if (!c) throw new Error("no .card");
+        if (c === null) throw new Error("no .card");
         c.append(" and its late text");
       });
     await p.setContent(page(card()));
@@ -165,7 +165,7 @@ export async function selfTest(browser: Browser): Promise<string[]> {
       onFrame: () =>
         p.evaluate((k) => {
           const c = document.querySelector<HTMLElement>(".card");
-          if (!c) throw new Error("no .card");
+          if (c === null) throw new Error("no .card");
           c.style.width = `${200 + k}px`;
         }, ++n),
     }).then(
