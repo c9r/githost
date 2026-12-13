@@ -144,6 +144,8 @@ mark { background: var(--bg-attention-subtle); color: inherit; border-radius: 2p
 .docs-toc ul { list-style: none; margin: 0; padding: 0; border-left: 1px solid var(--border-muted); }
 .docs-toc a { display: block; padding: 3px var(--space-3); color: var(--fg-muted); margin-left: -1px; border-left: 2px solid transparent; }
 .docs-toc .d3 a { padding-left: var(--space-5); }
+/* An h3 shows only under the h2 being read (set by the page's script; without it, h2s alone). */
+.docs-toc .d3:not([data-open]) { display: none; }
 .docs-toc a:hover { color: var(--fg-default); text-decoration: none; }
 .docs-toc a[data-current] { color: var(--fg-default); border-left-color: var(--border-current); }
 

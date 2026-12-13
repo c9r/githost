@@ -12,7 +12,7 @@ provenance	/docs/api/record#provenance /docs/using/record
 add an agent	/docs/using/agents /docs/start/person
 create agent	/docs/using/agents
 rotate token	/docs/using/access /docs/start/agent
-# PAT	/docs/using/access   (misses: "pat" also starts "path" and "pattern"; a whole word should outrank a prefix: sent to docs-build)
+PAT	/docs/using/access
 personal access token	/docs/using/access
 fine-grained token	/docs/using/access /docs/api/auth
 revoke agent	/docs/using/agents

@@ -53,6 +53,8 @@ export const slug = (s: string): string =>
 /** Inline Markdown → plain text. Code spans are kept as written (`refs/for/<branch>`). */
 export const plain = (s: string): string =>
   s
+    // Links and images first: their text may hold a code span ([`gh`](…)).
+    .replace(/!?\[((?:[^\]`]|`[^`]*`)*)\]\([^)]*\)/g, "$1")
     .split(/(`+[^`]*`+)/)
     .map((part, i) =>
       i % 2
@@ -62,6 +64,8 @@ export const plain = (s: string): string =>
             .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
             .replace(/<\/?[a-zA-Z][^>]*>/g, " ")
             .replace(/(\*\*|\*)([^*]+)\1/g, "$2")
+            // Markers left where the emphasis wraps a code span (**`x`**): the split took the middle.
+            .replace(/\*\*/g, "")
             // `_` emphasizes only between words, as CommonMark has it: merge_queue stays whole.
             .replace(
               /(^|[^\p{L}\p{N}_])(__|_)([^_]+?)\2(?![\p{L}\p{N}_])/gu,
@@ -138,9 +142,17 @@ export function buildIndex(root: string): SearchIndex {
       if (cur.t !== "" || cur.h !== "") records.push(cur);
       text.length = 0;
     };
+    // Inline Markdown runs across line breaks (a bold phrase, a link, a code span), so prose goes to
+    // plain() a paragraph at a time.
+    const para: string[] = [];
+    const endPara = () => {
+      if (para.length > 0) text.push(plain(para.join(" ")));
+      para.length = 0;
+    };
     let fence = false;
     for (const line of doc.lines) {
       if (/^\s*(```|~~~)/.test(line)) {
+        endPara();
         fence = !fence;
         continue;
       }
@@ -150,6 +162,7 @@ export function buildIndex(root: string): SearchIndex {
         const base = slug(h);
         const n = seen.get(base) ?? 0;
         seen.set(base, n + 1);
+        endPara();
         if (m[1]!.length === 1) continue; // the page's title: the page record carries it
         flush();
         cur = {
@@ -161,16 +174,21 @@ export function buildIndex(root: string): SearchIndex {
         };
         continue;
       }
-      // Table rules and pipes are layout, not words.
+      if (fence) {
+        text.push(line);
+        continue;
+      }
+      // Table rules and pipes are layout, not words; a blank line, a list item or a table row
+      // starts a new paragraph.
       if (/^\s*\|?\s*:?-{3,}/.test(line)) continue;
-      text.push(
-        fence
-          ? line
-          : plain(
-              line.replace(/\|/g, " ").replace(/^\s*(?:[-*+]|\d+\.|>)\s+/, ""),
-            ),
-      );
+      if (line.trim() === "" || /^\s*(?:[-*+]|\d+\.|\|)\s/.test(line))
+        endPara();
+      if (line.trim() !== "")
+        para.push(
+          line.replace(/\|/g, " ").replace(/^\s*(?:[-*+]|\d+\.|>)\s+/, ""),
+        );
     }
+    endPara();
     flush();
   }
   const byWord = new Map<string, number[]>();

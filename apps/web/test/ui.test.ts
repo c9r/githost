@@ -485,6 +485,8 @@ void describe("docs", () => {
     const failures: string[] = [];
     for (const [from, h] of html) {
       if (!/<h1[\s>]/.test(h)) failures.push(`${from}: no h1`);
+      if (!/<meta name="description" content="[^"]+"/.test(h))
+        failures.push(`${from}: no meta description`);
       for (const [, href] of h.matchAll(/<a\s[^>]*href="([^"]+)"/g)) {
         const [path, hash] = href!.replace(/&amp;/g, "&").split("#") as [
           string,

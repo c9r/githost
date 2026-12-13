@@ -163,6 +163,14 @@ void test("search text keeps code as written", () => {
     plain("_emphasis_ and snake_case_name"),
     "emphasis and snake_case_name",
   );
+  assert.equal(
+    plain("As [GitHub's `/search/code`](https://x) does"),
+    "As GitHub's /search/code does",
+  );
+  assert.equal(
+    plain("at **`/api/v3/repos`** (the API)"),
+    "at /api/v3/repos (the API)",
+  );
 });
 
 // What people type, and where it should take them (test/docs-queries.tsv).
@@ -192,6 +200,24 @@ for (const [q, expected] of QUERIES)
       `top three: ${top.join(", ")}`,
     );
   });
+
+void test("search text is a paragraph at a time: emphasis across a line break leaves no markers", () => {
+  const md = index.records.filter(
+    (r) => /\*\*[A-Za-z]/.test(r.t) && !r.t.includes("`"),
+  );
+  assert.ok(
+    md.length < 10,
+    md
+      .slice(0, 3)
+      .map((r) => r.t.slice(0, 80))
+      .join(" | "),
+  );
+});
+
+void test("a whole word outranks a prefix of a longer one", () => {
+  const top = search(index, "PAT", 3).hits.map((h) => h.href);
+  assert.ok(top[0]?.startsWith("/docs/using/access") === true, top.join(", "));
+});
 
 void test("search marks whole words in its snippets and says when nothing matches", () => {
   const r = search(index, "merge queue", 5);
