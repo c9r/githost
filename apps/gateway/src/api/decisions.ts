@@ -14,6 +14,8 @@ import {
   type DecisionKind,
 } from "../auth/can";
 import { simpleUser } from "./shapes";
+import type { DecisionJson } from "../repo/decisions";
+import type { Result } from "../issues/store";
 
 const R = "/repos/:owner/:repo/decisions";
 const KINDS: DecisionKind[] = ["review", "merge", "run_approval", "ask"];
@@ -60,8 +62,7 @@ function base(c: V3Ctx): string {
 }
 
 /** The Decision as the API shows it: users as GitHub's simple users, times as ISO 8601. */
-// biome-ignore lint/suspicious/noExplicitAny: the DO's record crosses RPC as plain data
-export function decisionOut(c: V3Ctx, d: any) {
+export function decisionOut(c: V3Ctx, d: DecisionJson) {
   const b = base(c);
   const subject =
     d.kind === "run_approval"
@@ -82,7 +83,7 @@ export function decisionOut(c: V3Ctx, d: any) {
         delegate: d.viewer.delegate.allowed
           ? {
               ...d.viewer.delegate,
-              suggested: d.viewer.delegate.suggested.map((x: P) => who(c, x)),
+              suggested: d.viewer.delegate.suggested.map((x) => who(c, x)),
               asker: who(c, d.viewer.delegate.asker),
             }
           : d.viewer.delegate,
@@ -99,15 +100,13 @@ export function decisionOut(c: V3Ctx, d: any) {
     asked_by: who(c, d.asked_by),
     asked_of: who(c, d.asked_of),
     holder: who(c, d.holder),
-    chain: d.chain.map(
-      (h: { from: P; to: P; note: string | null; at: number }) => ({
-        from: who(c, h.from),
-        to: who(c, h.to),
-        note: h.note,
-        at: iso(h.at),
-      }),
-    ),
-    delegated_by: d.chain.map((h: { from: P }) => who(c, h.from)),
+    chain: d.chain.map((h) => ({
+      from: who(c, h.from),
+      to: who(c, h.to),
+      note: h.note,
+      at: iso(h.at),
+    })),
+    delegated_by: d.chain.map((h) => who(c, h.from)),
     decided_by: who(c, d.decided_by),
     decided_at: iso(d.decided_at),
     note: d.note,
@@ -119,11 +118,9 @@ export function decisionOut(c: V3Ctx, d: any) {
   };
 }
 
-function unwrap<T>(r: unknown): T {
-  // biome-ignore lint/suspicious/noExplicitAny: an RPC Result
-  const x = r as any;
-  if (x && "error" in x) ghFail(x.status, x.error);
-  return x.ok as T;
+/** A Repo DO Result: its value, or its refusal as a GitHub-shaped error. */
+function unwrap<T>(r: Result<T>): T {
+  return "error" in r ? ghFail(r.status, r.error) : r.ok;
 }
 
 const str = (v: unknown, field: string, max: number): string | null => {
@@ -191,7 +188,7 @@ export const routes: Route[] = [
         str(b.asked_of, "asked_of", 100) ?? ghFail(422, "asked_of is required");
       const question = str(b.question, "question", 2000);
       if (kind === "ask" && !question) ghFail(422, "an ask needs a question");
-      const out = unwrap<{ decision: unknown; calls: number }>(
+      const out = unwrap(
         await c.repo.decisionAsk(actorOf(c), deciderOf(c), {
           kind,
           subject,
@@ -228,7 +225,7 @@ export const routes: Route[] = [
       const action = b.action as DecisionAct;
       if (!ACTS.includes(action))
         ghFail(422, `action must be one of ${ACTS.join(", ")}`);
-      const out = unwrap<{ decision: unknown; calls: number }>(
+      const out = unwrap(
         await c.repo.decisionAct(actorOf(c), deciderOf(c), {
           id,
           action,
