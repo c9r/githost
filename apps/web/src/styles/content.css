@@ -95,8 +95,9 @@
 }
 .feed-status {
   display: inline-flex;
-  align-items: center;
+  align-items: baseline;
 }
+.feed-status > .dot { align-self: center; } /* a box among words: centered on them */
 .feed-head .btn-invisible {
   color: var(--fg-muted);
 }
@@ -201,7 +202,7 @@
 .fe-meta {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: baseline;
   gap: 0 var(--space-4);
   min-height: 24px;
   font-size: var(--text-meta);
@@ -301,7 +302,7 @@ pre.cmd {
 .file > header {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: baseline;
   gap: var(--space-2) var(--space-3);
   padding: var(--space-2) var(--space-4);
   background: var(--bg-subtle);
@@ -318,7 +319,8 @@ pre.cmd {
 .file > header .fd-path { margin: 0; font-family: var(--font-mono); font-size: var(--text-xs); font-weight: var(--fw-normal); overflow-wrap: anywhere; }
 .fd-dir { color: var(--fg-muted); }
 .fd-name { color: var(--fg-default); font-weight: var(--fw-semibold); }
-.fd-stat { display: inline-flex; align-items: center; gap: var(--space-1); margin-left: auto; font-family: var(--font-mono); font-size: var(--text-xs); }
+.fd-stat { display: inline-flex; align-items: baseline; gap: var(--space-1); margin-left: auto; font-family: var(--font-mono); font-size: var(--text-xs); }
+.fd-stat > .fd-bar { align-self: center; } /* a box among words: centered on them */
 .fd-stat .adds, .fd-stat .dels { font-weight: var(--fw-medium); }
 .fd-bar { display: inline-flex; gap: 2px; margin-left: var(--space-1); }
 .fd-b { width: 8px; height: 8px; border-radius: 2px; /* spacing: a data mark (a diff-stat block), not a corner */ background: var(--bg-neutral); }
@@ -486,7 +488,7 @@ table.code tr.note td {
   .cards table.data tr {
     display: flex;
     flex-wrap: wrap;
-    align-items: center;
+    align-items: baseline;
     gap: var(--space-1) var(--space-3);
     padding: var(--space-3) var(--space-4);
     border-bottom: 1px solid var(--border-muted);

@@ -366,13 +366,17 @@
 .underline-nav a {
   position: relative;
   display: inline-flex;
-  align-items: center;
+  align-items: baseline;
+  /* A tall target: its words share a baseline, and their line is centered in it. */
+  flex-wrap: wrap;
+  align-content: center;
   gap: var(--space-2);
   min-height: 3rem;
   padding: 0 var(--space-2);
   color: var(--fg-default);
   white-space: nowrap;
 }
+.underline-nav a > :where(svg) { align-self: baseline; position: relative; top: calc((16px - 1cap) / 2); margin-block-start: calc(1cap - 16px); flex-shrink: 0; } /* an icon among words: on their baseline, dropped so its middle is their cap height's; its margin keeps it from making the line taller */
 .underline-nav a .octicon {
   color: var(--fg-muted);
 }
@@ -455,7 +459,10 @@
 }
 .subnav a {
   display: inline-flex;
-  align-items: center;
+  align-items: baseline;
+  /* A tall target: its words share a baseline, and their line is centered in it. */
+  flex-wrap: wrap;
+  align-content: center;
   gap: var(--space-2);
   min-height: var(--control-md);
   padding: 0 var(--space-3);
@@ -466,6 +473,7 @@
 .subnav a .octicon {
   color: var(--fg-muted);
 }
+.subnav a > .octicon { align-self: baseline; position: relative; top: calc((16px - 1cap) / 2); margin-block-start: calc(1cap - 16px); flex-shrink: 0; } /* an icon among words: on their baseline, dropped so its middle is their cap height's; its margin keeps it from making the line taller */
 .subnav a:hover {
   background: var(--bg-hover);
   text-decoration: none;
@@ -956,9 +964,11 @@ legend {
   padding: 0;
   margin-bottom: var(--space-1);
 }
+/* A check or radio and its words: the words (a name, a hint) share a baseline; the box centers on
+   their line, as before. */
 .choice {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: var(--space-2);
   font-weight: var(--fw-normal);
   min-height: 24px;
@@ -968,6 +978,7 @@ legend {
   height: 1rem;
   margin: 0;
   flex-shrink: 0;
+  align-self: center;
   accent-color: var(--fg-accent);
 }
 
@@ -1139,13 +1150,14 @@ dl.facts dd {
 }
 .confirm-head {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: var(--space-2);
   padding: var(--space-3) var(--card-pad);
   background: var(--bg-danger-subtle);
   border-bottom: 1px solid color-mix(in oklab, var(--border-danger) 40%, var(--border-default));
   color: var(--fg-danger);
 }
+.confirm-head > :where(svg) { align-self: baseline; position: relative; top: calc((16px - 1cap) / 2); margin-block-start: calc(1cap - 16px); flex-shrink: 0; } /* an icon among words: on their baseline, dropped so its middle is their cap height's; its margin keeps it from making the line taller */
 .confirm-title {
   margin: 0;
   font-size: var(--text-md);

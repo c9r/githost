@@ -219,7 +219,7 @@ const picker = (id: string, label: string, value: string) => ({
   .sum { display: flex; flex-wrap: wrap; gap: var(--space-3) var(--space-7, 3rem); margin: 0; padding-top: var(--space-3); border-top: 1px solid var(--border-muted); }
   .sum > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
   .sum dt { font-size: var(--text-meta); color: var(--fg-muted); overflow-wrap: anywhere; }
-  .sum dd { margin: 0; display: flex; align-items: center; gap: var(--space-3); min-height: 24px; font-size: var(--text-sm); }
+  .sum dd { margin: 0; display: flex; align-items: baseline; gap: var(--space-3); min-height: 24px; font-size: var(--text-sm); }
   .sum .num { font-variant-numeric: tabular-nums; }
   .ink-links :global(a) { color: var(--fg-default); font-weight: var(--fw-normal); text-decoration-line: underline; text-decoration-color: var(--border-default); }
   .ink-links :global(a:is(:hover, :focus-visible)) { color: var(--fg-accent); text-decoration-color: currentColor; }
@@ -227,7 +227,8 @@ const picker = (id: string, label: string, value: string) => ({
   .propose { box-shadow: var(--shadow-card); overflow: clip; }
   .propose-head { padding: var(--space-4) var(--card-pad, var(--space-4)) var(--space-3); border-bottom: 1px solid var(--border-muted); display: flex; flex-direction: column; gap: var(--space-1); }
   .propose-head h2 { margin: 0; font-size: var(--text-lg); font-weight: var(--fw-semibold); }
-  .propose-what { margin: 0; display: flex; align-items: center; gap: var(--space-2); color: var(--fg-default); font-size: var(--text-sm); overflow-wrap: anywhere; }
+  .propose-what { margin: 0; display: flex; align-items: baseline; gap: var(--space-2); color: var(--fg-default); font-size: var(--text-sm); overflow-wrap: anywhere; }
+  .propose-what > :global(svg) { align-self: baseline; position: relative; top: calc((16px - 1cap) / 2); margin-block-start: calc(1cap - 16px); flex-shrink: 0; } /* an icon among words: on their baseline, dropped so its middle is their cap height's; its margin keeps it from making the line taller */
   .propose-what :global(svg) { color: var(--fg-success); flex: none; }
   .propose-body { padding: var(--space-4) var(--card-pad, var(--space-4)); }
   .propose .field { max-width: none; }

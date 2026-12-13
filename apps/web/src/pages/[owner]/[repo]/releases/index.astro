@@ -60,7 +60,7 @@ const latest = pageNo === 1 ? items.find((r) => !r.draft && !r.prerelease)?.id :
   .releases { list-style: none; margin: 0; padding: 0; }
   .rel-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-1) var(--space-3); border-bottom: 1px solid var(--border-muted); }
   .rel-head h2 { margin: 0; font-size: var(--fs-lg, 1.25rem); overflow-wrap: anywhere; }
-  .rel-badges { display: inline-flex; gap: var(--space-1); align-items: center; }
+  .rel-badges { display: inline-flex; gap: var(--space-1); align-items: baseline; }
   .rel-meta { grid-column: 1 / -1; margin: 0; display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: baseline; }
   /* An icon in the line centers on its text's cap height. */
   .rel-meta :global(.octicon) { vertical-align: calc((1cap - 16px) / 2); }

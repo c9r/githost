@@ -239,7 +239,8 @@ const commenters = [...new Map(reviews.items.filter((r) => r.state === "COMMENTE
   @media (max-width: 47.99rem) {
     .gutter-item > .station-icon { display: none; }
   }
-  .ds-row { display: flex; align-items: center; gap: var(--space-2); font-family: var(--font-mono); font-size: var(--text-sm); font-weight: var(--fw-medium); }
+  .ds-row { display: flex; align-items: baseline; gap: var(--space-2); font-family: var(--font-mono); font-size: var(--text-sm); font-weight: var(--fw-medium); }
+  .ds-row > :global(.ds-bar) { align-self: center; } /* a box among words: centered on them */
   .ds-add { color: var(--fg-success); }
   .ds-del { color: var(--fg-danger); }
   .ds-bar { display: inline-flex; gap: 2px; margin-left: auto; }
