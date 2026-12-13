@@ -76,7 +76,7 @@ const at = Date.parse(card.updated);
   )}
 </li>
 <style>
-  .board-card { position: relative; display: grid; gap: var(--space-1); padding: var(--space-3); background: var(--bg-canvas); border: 1px solid var(--border-default); border-radius: var(--radius-card); }
+  .board-card { position: relative; display: grid; gap: var(--space-1); padding: var(--space-3) var(--sheet-inset); background: var(--bg-canvas); border: 1px solid var(--border-default); border-radius: var(--radius-card); }
   .board-card.mine { box-shadow: inset 3px 0 0 var(--fg-accent); }
   .board-card-t { font-weight: var(--fw-semibold); color: var(--fg-default); overflow-wrap: anywhere; line-height: var(--lh-tight); text-decoration: none; }
   .board-card-t::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
