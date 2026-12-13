@@ -16,7 +16,7 @@ const { api } = Astro.locals;
 // fail alone: no checks, or no link, shown then).
 const data = await load(Astro, () =>
   Promise.all([
-    api.commit(name, oid),
+    api.commit(name, oid, { hl: 1 }),
     api.ci.checkRuns(name, oid).catch(() => null),
     api.ci.status(name, oid).catch(() => null),
     api.commitPulls(name, oid).catch(() => []),

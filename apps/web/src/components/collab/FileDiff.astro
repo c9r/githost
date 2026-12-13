@@ -92,7 +92,7 @@ const blocks = (() => { const t = f.additions + f.deletions; if (!t) return Arra
                       <input type="hidden" name="side" value={side} />
                       <input type="hidden" name="head" value={head} />
                       <label for={`lc-${index}`}>Comment on {side === "LEFT" ? "old" : "new"} line {num}</label>
-                      <textarea id={`lc-${index}`} name="body" rows="4" required aria-describedby={`lc-${index}-hint`} data-focus-on-load>{side === "RIGHT" ? "```suggestion\n" + l.text + "\n```\n" : ""}</textarea>
+                      <textarea id={`lc-${index}`} name="body" rows={side === "RIGHT" ? Math.max(4, l.text.split("\n").length + 3) : 4} class:list={[{ suggest: side === "RIGHT" }]} required aria-describedby={`lc-${index}-hint`} data-focus-on-load>{side === "RIGHT" ? "```suggestion\n" + l.text + "\n```\n" : ""}</textarea>
                       <p class="hint" id={`lc-${index}-hint`}>{side === "RIGHT" ? "Edit the suggestion block to propose a change the author can apply, or replace it with a comment." : "A comment on a removed line."}</p>
                       <div class="btn-group"><button type="submit" class="btn btn-sm btn-primary">Comment</button><a class="btn btn-sm" href={`${here}#f${index}`}>Cancel</a></div>
                     </form>
@@ -118,6 +118,9 @@ const blocks = (() => { const t = f.additions + f.deletions; if (!t) return Arra
   td.ln a .plus { visibility: hidden; color: var(--fg-accent); font-weight: var(--fw-semibold); }
   tr:hover td.ln a .plus, td.ln a:focus-visible .plus { visibility: visible; }
   .line-form { padding: var(--space-2); white-space: normal; font-family: var(--font-sans); }
+  /* A suggestion is code: set as the diff sets it, and the box grows to hold it (its closing fence
+     never scrolls out of sight on a phone); rows is the fallback where field-sizing isn't. */
+  .line-form textarea.suggest { font-family: var(--font-mono); font-size: var(--text-xs); field-sizing: content; }
   tr.note :global(.thread), tr.note :global(.flash) { margin: var(--space-2); white-space: normal; font-family: var(--font-sans); }
   /* Threads and the comment form span the visible width of the diff (content.css caps a note at 75ch);
      sticky, so they stay in view while long lines scroll sideways under them. */

@@ -992,6 +992,22 @@ try {
         r.html.includes("&lt;img src=x onerror=alert(1)&gt;"),
         "the comment shows as text",
       );
+      // The commit's own page draws its diff the same way: highlighted, and as text.
+      const [tip] = await api<{ oid: string }[]>(
+        "GET",
+        "/api/repos/atlas/commits?ref=web-hl&limit=1",
+      );
+      const sha = tip?.oid;
+      expect(sha !== undefined, "no web-hl tip");
+      const c = await b.get(`/acceptance/atlas/commit/${sha}`);
+      expect(
+        c.status === 200 &&
+          /<span class="t-s"[^>]*>[^<]*&lt;script&gt;alert\(1\)&lt;\/script&gt;/.test(
+            c.html,
+          ) &&
+          !c.html.includes("<script>alert(1)"),
+        `the commit page's diff isn't highlighted as text: ${c.status}`,
+      );
     },
   );
   for (const [path, texts] of pages) {
@@ -3583,7 +3599,7 @@ try {
             title: "1 finding",
             summary: "1 issue",
             annotations: [
-              at(line, "Use <code>RFC 4180</code> quoting."),
+              at(line, "Use <code>RFC 4180</code> quoting, as `csv.ts` does."),
               at(100_000, "far away"),
             ],
           },
@@ -3596,7 +3612,7 @@ try {
         `id="f${changed.indexOf(readme)}-RIGHT${line}"`,
       );
       const msg = p.html.indexOf(
-        "Use &lt;code&gt;RFC 4180&lt;/code&gt; quoting.",
+        "Use &lt;code&gt;RFC 4180&lt;/code&gt; quoting, as",
       );
       expect(
         row > 0 &&
@@ -3608,6 +3624,16 @@ try {
       expect(
         !p.html.includes("<code>RFC 4180</code>"),
         "annotation text not escaped",
+      );
+      // Its `code` is set as code; its title (a rule id) is meta after the message, not a prefix.
+      expect(
+        p.html.includes("<code>csv.ts</code>") && !p.html.includes("`csv.ts`"),
+        "the annotation's `code` isn't set as code",
+      );
+      expect(
+        !p.html.includes("</strong> lint: ") &&
+          /lint<\/span> · README.md/.test(p.html),
+        "the annotation's title isn't meta",
       );
       expect(
         !p.html.includes("far away"),
