@@ -371,7 +371,16 @@ is inset by the same amount plus the sheet's 1px border (`--head-inset`), so wor
 words, and the actions end where the sheet's content ends. The sheet isn't outdented: a phone has
 no gutter for it. `components/section-head.css` applies it to any head followed by a sheet, and the
 gate's inset rule (`insetRule` in `tests/ui/rule.ts`) checks it on every page at 0.5px: a head's
-first content (a lead icon or mark, else its words) against the sheet's.
+first content (a lead icon or mark, else its words) against the sheet's edge, border and inset. The
+sheet may follow the head directly or open what follows it (a stack or grid of sheets, a day's head
+and its list, an empty state, a diff, a log behind its status line); a table's caption is the head
+over the table. A sheet's title stands above it, never as a bare heading in a band at its top: a
+band holds a head row (tabs, filters, a file's name and actions).
+
+Inside a sheet, the head row and the body share the inset, measured by what the eye sees: a row's
+first mark (a disc, a pill, a callout, an icon) starts on the inset, centered on the title's first
+line; no row hangs its mark in a gutter. A strip of tabs hangs its padding outside the inset, so the
+first tab's icon or word is on it.
 
 **Spacing.** Every padding, margin and gap is one of the levels in `tokens.css`: `--space-pair` (an
 icon and its own word), `--space-inline` (between things in a line), `--pad-row` (inside a row, which

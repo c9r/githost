@@ -52,12 +52,14 @@ const pushedByOther = pusher !== undefined && pusher !== c.author.name;
     </header>
     <ChecksSummary repo={name} checks={checks?.check_runs ?? []} statuses={status?.statuses ?? []} />
     <section aria-labelledby="changes-h" class="stack">
-      <h2 id="changes-h">Changes{c.parents.length > 1 ? " against the first parent" : ""}</h2>
+      <h2 id="changes-h" class="changes-h">Changes{c.parents.length > 1 ? " against the first parent" : ""}</h2>
       {c.files.length === 0 ? <p class="empty">No file changes.</p> : <Diff files={c.files} />}
     </section>
   </div>
 </Layout>
 <style>
+  /* Over the files' sheets, the head is on their inset (section-head.css). */
+  .changes-h:has(~ :not(.empty)) { padding-inline: var(--head-inset); }
   /* The commit: its subject as the title, then one card: who pushed it (what githost saw, with whom
      they act for and the session behind it) on the left, and its ids on the right; the claims
      (author, committer) under the pusher, quieter. The body reads as the author wrote it. */

@@ -761,36 +761,48 @@
 }
 
 /* ---- DataTable */
+/* The sheet is the table's own box, which a caption stands outside of: the caption is the head
+   over the sheet, on its inset (tests/ui/rule.ts), not a gray band inside it. Separate borders,
+   so the sheet can take the container radius. */
 .table-wrap {
   overflow-x: auto;
   position: relative; /* contains its absolutely placed sr-only text, so that can't widen the page */
+}
+table.data {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: var(--text-sm);
   background: var(--bg-canvas);
   border: 1px solid var(--border-surface);
   box-shadow: var(--shadow-card);
   border-radius: var(--radius-container);
 }
-table.data {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: var(--text-sm);
-}
 table.data caption {
   text-align: left;
-  padding: var(--space-3) var(--space-4);
+  padding: 0 var(--head-inset) var(--space-2);
   font-weight: var(--fw-semibold);
-  background: var(--bg-subtle);
-  border-bottom: 1px solid var(--border-default);
+}
+table.data tr:first-child > :first-child {
+  border-top-left-radius: calc(var(--radius-container) - 1px);
+}
+table.data tr:first-child > :last-child {
+  border-top-right-radius: calc(var(--radius-container) - 1px);
 }
 table.data th,
 table.data td {
   text-align: left;
-  padding: var(--space-2) var(--space-4);
+  padding: var(--space-2) var(--sheet-inset);
   border-bottom: 1px solid var(--border-muted);
   vertical-align: middle;
 }
 table.data td:not(:first-child),
 table.data th:not(:first-child) {
   padding-left: var(--space-2);
+}
+table.data td:not(:last-child),
+table.data th:not(:last-child) {
+  padding-right: var(--space-2);
 }
 table.data thead th {
   font-size: var(--text-xs);
@@ -799,9 +811,6 @@ table.data thead th {
   background: var(--bg-subtle);
   border-bottom-color: var(--border-default);
   white-space: nowrap;
-}
-table.data caption + thead th {
-  background: var(--bg-canvas);
 }
 table.data tbody th {
   font-weight: var(--fw-medium);

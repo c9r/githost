@@ -79,6 +79,8 @@ const raw = `${ciApiPath(name)}/actions/jobs/${job.id}/logs`;
 </style>
 <style is:global>
   /* The steps as one sheet, each a row that opens onto its log, as GitHub's job view reads. */
+  /* The log's status line reads as part of the head, on the steps' inset. */
+  .job-log-bar { padding-inline: var(--head-inset); }
   .job-log .step {
     background: var(--bg-canvas);
     border: 1px solid var(--border-default);

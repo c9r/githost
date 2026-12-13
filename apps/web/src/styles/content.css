@@ -477,6 +477,20 @@ table.code tr.note td {
   .cards table.data tbody th {
     display: block;
   }
+  /* As cards, the rows' tbody is the sheet, and the caption stands above it. */
+  .cards table.data {
+    background: transparent;
+    border: 0;
+    box-shadow: none;
+    border-radius: 0;
+  }
+  .cards table.data tbody {
+    background: var(--bg-canvas);
+    border: 1px solid var(--border-surface);
+    box-shadow: var(--shadow-card);
+    border-radius: var(--radius-container);
+    overflow: clip;
+  }
   .cards table.data thead {
     position: absolute;
     width: 1px;
@@ -492,7 +506,7 @@ table.code tr.note td {
     flex-wrap: wrap;
     align-items: baseline;
     gap: var(--space-1) var(--space-3);
-    padding: var(--space-3) var(--space-4);
+    padding: var(--space-3) var(--sheet-inset);
     border-bottom: 1px solid var(--border-muted);
   }
   .cards table.data tbody tr:last-child {

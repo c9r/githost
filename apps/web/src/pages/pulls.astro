@@ -46,9 +46,9 @@ const closed = (s: string) => s === "merged" || s === "closed";
         Agents open one with <code>git push origin HEAD:refs/for/&lt;branch&gt;</code>.
       </Blankslate>
     ) : (
-      <section class="box" aria-labelledby="list-h">
-        <h2 id="list-h" class="box-header box-title">{view === "all" ? "All" : view === "open" ? "Open" : "Closed"} pull requests</h2>
-        <ul class="box-rows">
+      <section class="stack-sm" aria-labelledby="list-h">
+        <div class="sec-head"><h2 id="list-h">{view === "all" ? "All" : view === "open" ? "Open" : "Closed"} pull requests</h2></div>
+        <ul class="box box-rows">
           {list.map((r) => {
             const w = wait(r);
             return (
@@ -79,7 +79,6 @@ const closed = (s: string) => s === "merged" || s === "closed";
   </div>
 </Layout>
 <style>
-  .box-header.box-title { margin: 0; font-size: var(--text-sm); }
   .pull-title { margin: 0; font-weight: var(--fw-medium); overflow-wrap: anywhere; }
   .pull-title a { color: var(--fg-default); }
   .box-row-meta { margin: var(--space-1) 0 0; }
