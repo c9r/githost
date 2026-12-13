@@ -90,7 +90,7 @@ const writeProbe = (repo: string, who: H) =>
     undefined,
     who,
   );
-const e = env as unknown as { ACCOUNT: DurableObjectNamespace };
+const e = env;
 async function until<T>(
   f: () => Promise<T>,
   done: (v: T) => boolean,

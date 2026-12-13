@@ -186,19 +186,7 @@ export type ScopeNames = Parameters<typeof scopeArgs>[1];
 export function scopedCi(env: Env, doName: string, scope: DispatchScope) {
   const stub = repoStub(env, doName);
   return (op: string, args: Record<string, unknown>, names: ScopeNames) =>
-    repoCi(stub, op, { ...args, ...scopeArgs(scope, names) });
-}
-
-/**
- * One Repo DO `ci` call, typed as what it is: an RPC promise of an unvalidated result (the stub's
- * own type for `ci`'s `Promise<unknown>` is `never`).
- */
-export function repoCi(
-  stub: { ci(op: string, args: Record<string, unknown>): Promise<unknown> },
-  op: string,
-  args: Record<string, unknown>,
-): Promise<unknown> {
-  return stub.ci(op, args);
+    stub.ci(op, { ...args, ...scopeArgs(scope, names) });
 }
 
 /** Is `doName` (the path's repository) the one the scope names? Always, for the gateway's own callers. */

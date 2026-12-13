@@ -61,10 +61,7 @@ async function join(
 /** Make every cached owner view in the repository's DO older than the cache keeps them. */
 const age = (full: string) =>
   runInDurableObject(repoStub(env, full), (r: Repo) => {
-    for (const f of (
-      r as unknown as { facts: Map<string, { at: number }> }
-    ).facts.values())
-      f.at -= OWNER_FACTS_MS + 1;
+    for (const f of r["facts"].values()) f.at -= OWNER_FACTS_MS + 1;
   });
 
 describe("org facts, cached in the Repo DO", () => {
@@ -268,14 +265,10 @@ describe("org facts, cached in the Repo DO", () => {
     await runInDurableObject(
       repoStub(env, "acceptance/of-hot"),
       async (r: Repo) => {
-        const inner = r as unknown as {
-          env: typeof env;
-          facts: Map<string, { at: number }>;
-        };
         let calls = 0;
-        const real = inner.env.ACCOUNT;
-        inner.env = {
-          ...inner.env,
+        const real = r["env"].ACCOUNT;
+        r["env"] = {
+          ...r["env"],
           ACCOUNT: {
             idFromName: (n: string) => real.idFromName(n),
             get: (id: DurableObjectId) => {
@@ -299,14 +292,14 @@ describe("org facts, cached in the Repo DO", () => {
         expect((await r.ownerFacts("acceptance", "someone")).cached).toBe(true);
         expect(calls).toBe(1);
         // Expired: a second burst, again one call.
-        for (const f of inner.facts.values()) f.at -= OWNER_FACTS_MS + 1;
+        for (const f of r["facts"].values()) f.at -= OWNER_FACTS_MS + 1;
         await Promise.all(
           Array.from({ length: 10 }, () =>
             r.ownerFacts("acceptance", "someone"),
           ),
         );
         expect(calls).toBe(2);
-        inner.env = { ...inner.env, ACCOUNT: real } as typeof env;
+        r["env"] = { ...r["env"], ACCOUNT: real };
       },
     );
   });
@@ -320,7 +313,7 @@ describe("org facts, cached in the Repo DO", () => {
       async (r: Repo) => {
         for (let i = 0; i < OWNER_FACTS_MAX + 5; i++)
           await r.ownerFacts("acceptance", `nobody-${i}`);
-        const facts = (r as unknown as { facts: Map<string, unknown> }).facts;
+        const facts = r["facts"];
         expect(facts.size).toBe(OWNER_FACTS_MAX);
         expect(facts.has("acceptance\nnobody-0")).toBe(false);
         expect(facts.has(`acceptance\nnobody-${OWNER_FACTS_MAX + 4}`)).toBe(

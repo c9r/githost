@@ -44,14 +44,14 @@ type Row = {
   cancel: number;
 };
 /** A run the runner should be told to cancel (cancel-in-progress replaced it). */
-export interface Notify {
+export type Notify = {
   dispatchId: string;
   runId: number;
-}
-export interface Held {
+};
+export type Held = {
   state: "running" | "pending" | "cancelled";
   cancelRuns: Notify[];
-}
+};
 
 const err = (status: number, message: string): CiError => ({
   $error: status,

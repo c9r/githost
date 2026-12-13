@@ -10,6 +10,8 @@ import { LOG_PAGE, LOG_PAGES, walkCommits } from "../src/search/consumer";
 import type { EngineCommit } from "../src/search/meta";
 import type { SearchEnv } from "../src/search/seam";
 import { repoStub } from "../src/env";
+import type { Repo } from "../src/repo";
+import { envWith } from "./env-with";
 
 declare global {
   /** Vite's `import.meta.env` (vite/client's, not a dependency here): the scale knob below. */
@@ -107,6 +109,15 @@ function engine(g: Map<string, Node>, calls: number[]) {
 }
 
 /** A queue-driven run of the walk: the real Repo DO with a fake tip, counting engine, queue and Repo DO calls. */
+// What walkCommits calls of its bindings (method syntax, so the real bindings satisfy the types).
+type RepoFake = {
+  [K in "stateFor" | "commitWalk" | "addCommitPage"]: (
+    ...args: Parameters<Repo[K]>
+  ) => Promise<Awaited<ReturnType<Repo[K]>>>;
+};
+type EngineFake = { fetch(req: Request): Promise<Response> };
+type Namespace<S> = { idFromName(name: string): unknown; get(id: unknown): S };
+
 function harness(repo: string, g: Map<string, Node>) {
   const calls: number[] = [];
   const queue: string[] = [];
@@ -121,30 +132,36 @@ function harness(repo: string, g: Map<string, Node>) {
           : v;
       },
     });
-  const real = env as unknown as SearchEnv;
+  const real: SearchEnv = env;
   const stub = repoStub(real, `acceptance/${repo}`);
-  const fake = {
+  const fake: RepoFake = {
     stateFor: async () => ({
       head: "refs/heads/main",
-      refs: [{ name: "refs/heads/main", oid: tip }],
+      refs: [{ name: "refs/heads/main", oid: tip, peeled: null }],
       packs: [],
       key: repo,
     }),
     commitWalk: () => stub.commitWalk(),
-    addCommitPage: (t: string, f: string[], c: EngineCommit[]) =>
-      stub.addCommitPage(t, f, c),
+    addCommitPage: (t, f, c) => stub.addCommitPage(t, f, c),
   };
-  const e = {
-    ...real,
+  const repos: Namespace<RepoFake> = {
+    idFromName: () => ({}),
+    get: () => count(fake),
+  };
+  const engines: Namespace<EngineFake> = {
+    idFromName: () => ({}),
+    get: () => count({ fetch: engine(g, calls) }),
+  };
+  const searchIndex: { send(body: unknown): Promise<unknown> } = count({
+    send: async () => void queue.push(repo),
+  });
+  const e = envWith({
     ENGINE_URL: "http://engine",
     INTERNAL_SECRET: "s",
-    REPO: { idFromName: () => ({}), get: () => count(fake) },
-    ENGINE: {
-      idFromName: () => ({}),
-      get: () => count({ fetch: engine(g, calls) }),
-    },
-    SEARCH_INDEX: count({ send: async () => void queue.push(repo) }),
-  } as unknown as SearchEnv;
+    REPO: repos,
+    ENGINE: engines,
+    SEARCH_INDEX: searchIndex,
+  });
   return {
     calls,
     queue,

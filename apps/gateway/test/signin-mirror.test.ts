@@ -10,7 +10,7 @@ import { registry } from "../src/env";
 import { signinIdentities, signinSettings } from "../src/registry-client";
 import { signInInfo } from "../src/signin/api";
 
-const e = env as unknown as Env;
+const e = env;
 const ADMIN = {
   authorization: "Bearer test-admin",
   "content-type": "application/json",

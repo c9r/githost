@@ -1,3 +1,4 @@
+import type { Json } from "../json";
 // Artifacts (actions/upload-artifact, actions/download-artifact) and job summaries
 // (GITHUB_STEP_SUMMARY): the runner's door, the Repo DO's ops, and GitHub's artifacts API.
 //
@@ -433,7 +434,7 @@ export async function artifactOp(
   s: CiStore,
   op: string,
   args: Record<string, unknown>,
-): Promise<unknown> {
+): Promise<Json> {
   const n = (k: string) => Number(args[k]);
   const now = Date.now();
   switch (op) {

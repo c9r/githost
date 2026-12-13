@@ -11,12 +11,14 @@ import { Budget, BUDGET, budgeted, runWith } from "../src/budget";
 import { BINDINGS, CONSUMERS } from "../src/index";
 import { repoStub, tenantStub } from "../src/env";
 import type { Env } from "../src/env";
-import type { QueueBody, RepoEvent } from "../src/events/emit";
+import type { NotifySpec, QueueBody, RepoEvent } from "../src/events/emit";
 import type { Repo } from "../src/repo";
 import { Q, ROUTES } from "../src/events/queue";
 import { deliveryConsumer } from "../src/hooks/deliver";
 import { MAX_HOOKS, type DeliveryMessage } from "../src/hooks/store";
 import type { Delivery } from "../src/events/inbox";
+import { batchOf, fakeBatch, fakeMessage } from "./batch";
+import { envWith } from "./env-with";
 
 /** Each consumer's ceiling, and why it can't grow. */
 const CEILINGS: Record<string, { max: number; why: string }> = {
@@ -40,27 +42,15 @@ const CEILINGS: Record<string, { max: number; why: string }> = {
   },
 };
 
+/** What the consumers call of a delivery queue (method syntax: a real Queue satisfies it). */
+type DeliverySink = {
+  sendBatch(ms: { body: unknown }[]): Promise<unknown>;
+  send(body: unknown): Promise<unknown>;
+};
+
 const A = "a".repeat(40);
 const B = "b".repeat(40);
 const N = 100;
-
-function message<T>(body: T) {
-  return {
-    id: crypto.randomUUID(),
-    timestamp: new Date(),
-    body,
-    attempts: 1,
-    ack() {},
-    retry() {},
-  };
-}
-const batchOf = <T>(queue: string, bodies: T[]) =>
-  ({
-    queue,
-    messages: bodies.map(message),
-    ackAll() {},
-    retryAll() {},
-  }) as unknown as MessageBatch<T>;
 
 /** `queue`'s consumer (src/index.ts CONSUMERS); a queue without one fails the test. */
 function consumerOf(queue: string) {
@@ -76,12 +66,14 @@ async function count<T>(
   run?: (b: MessageBatch<T>, e: Env, budget: Budget) => Promise<void>,
 ): Promise<number> {
   const budget = new Budget(1000);
-  const e = budgeted(env as unknown as Env, budget, BINDINGS);
+  const e = budgeted(env, budget, BINDINGS);
   const batch = batchOf(queue, bodies);
+  // As src/index.ts hands a queue's batch to its consumer: the consumer checks what its bodies are.
+  const raw: MessageBatch<unknown> = batch;
   await runWith(budget, () =>
     run
       ? run(batch, e, budget)
-      : consumerOf(queue)(batch as unknown as MessageBatch<QueueBody>, e),
+      : consumerOf(queue)(raw as MessageBatch<QueueBody>, e),
   );
   return budget.used;
 }
@@ -118,14 +110,13 @@ async function made(tenantOf: (i: number) => number, n = N) {
           visibility: "public",
           tenant: t,
         },
-      }) as unknown as QueueBody,
+      }),
     ]);
   }
-  for (const [t, bodies] of by)
-    await tenantStub(env as unknown as Env, t).ingest(t, bodies);
+  for (const [t, bodies] of by) await tenantStub(env, t).ingest(t, bodies);
 }
 
-const participants = (n: number) =>
+const participants = (n: number): NotifySpec["participants"] =>
   Array.from({ length: n }, (_, i) => ({
     login: `qa-p${i}`,
     reason: "mention",
@@ -153,11 +144,11 @@ function ev(i: number, over: Partial<RepoEvent> = {}): RepoEvent {
       outgoing_pulls: [{ number: 1 }],
     },
     notify: {
-      subject: { type: "PullRequest", number: 1, title: "qa" },
+      subject: { type: "PullRequest", number: 1, title: "qa", url: "/qa" },
       participants: participants(60),
     },
     ...over,
-  } as unknown as RepoEvent;
+  };
 }
 
 describe("queue consumers: worst-case subrequests per invocation, held to fixed ceilings", () => {
@@ -227,20 +218,19 @@ describe("queue consumers: worst-case subrequests per invocation, held to fixed 
   });
 
   it("notify-deliver: 100 deliveries to 100 inboxes", async () => {
-    const d = (i: number): Delivery =>
-      ({
-        login: `qa-p${i}`,
-        event: `qa${i}:2`,
-        repo: {
-          id: 900_000 + i,
-          full_name: `qa-org/r${i}`,
-          visibility: "public",
-        },
-        subject: { type: "PullRequest", number: 1, title: "qa" },
-        reason: "mention",
-        actor: { login: "qa-actor", type: "Bot" },
-        at: Date.now(),
-      }) as unknown as Delivery;
+    const d = (i: number): Delivery => ({
+      login: `qa-p${i}`,
+      event: `qa${i}:2`,
+      repo: {
+        id: 900_000 + i,
+        full_name: `qa-org/r${i}`,
+        visibility: "public",
+      },
+      subject: { type: "PullRequest", number: 1, title: "qa", url: "/qa" },
+      reason: "mention",
+      actor: { login: "qa-actor", type: "Bot" },
+      at: Date.now(),
+    });
     hold(
       Q.notifyDeliver,
       await count(
@@ -254,7 +244,7 @@ describe("queue consumers: worst-case subrequests per invocation, held to fixed 
     for (let i = 0; i < 5; i++) {
       const repo = `qa-org/r${i}`;
       for (let h = 0; h < MAX_HOOKS; h++)
-        await repoStub(env as unknown as Env, repo).createHook(repo, {
+        await repoStub(env, repo).createHook(repo, {
           name: "web",
           active: true,
           events: ["*"],
@@ -287,7 +277,7 @@ describe("queue consumers: worst-case subrequests per invocation, held to fixed 
       body: JSON.stringify({ name: "qa-hd", writers: [] }),
     });
     expect(res.status).toBeLessThan(300);
-    const stub = repoStub(env as unknown as Env, "acceptance/qa-hd");
+    const stub = repoStub(env, "acceptance/qa-hd");
     await stub.update(
       { repo: "qa-hd", name: "pusher", kind: "agent" },
       [{ ref: "refs/heads/main", old: "0".repeat(40), new: A }],
@@ -327,42 +317,25 @@ describe("queue consumers: worst-case subrequests per invocation, held to fixed 
 
   it("past the caps nothing is lost: a 100-message batch is retried, never acked, until all of it is delivered", async () => {
     // Drain: run the consumer on the batch, then again on whatever it retried, until nothing is.
-    async function drain<T>(
+    async function drain<T extends QueueBody>(
       queue: string,
       bodies: T[],
-      binding: string,
+      withSink: (sink: DeliverySink) => Env,
     ): Promise<{ sent: unknown[]; runs: number }> {
       const sent: unknown[] = [];
+      const sink: DeliverySink = {
+        sendBatch: async (ms) => void sent.push(...ms.map((m) => m.body)),
+        send: async () => {},
+      };
+      const e = withSink(sink);
       let left = bodies;
       let runs = 0;
       while (left.length) {
         if (++runs > 100) throw new Error(`${queue}: never drains`);
-        const retried: T[] = [];
-        const acked: T[] = [];
-        const batch = {
-          queue,
-          messages: left.map((body) => ({
-            id: crypto.randomUUID(),
-            timestamp: new Date(),
-            body,
-            attempts: 99,
-            ack: () => acked.push(body),
-            retry: () => retried.push(body),
-          })),
-          ackAll() {},
-          retryAll() {},
-        } as unknown as MessageBatch<QueueBody>;
-        const e = {
-          ...(env as unknown as Env),
-          [binding]: {
-            sendBatch: async (ms: { body: unknown }[]) =>
-              void sent.push(...ms.map((m) => m.body)),
-            send: async () => {},
-          },
-        };
-        await consumerOf(queue)(batch, e as unknown as Env);
-        expect(acked).toEqual([]);
-        left = retried;
+        const messages = left.map((body) => fakeMessage(body, 99));
+        await consumerOf(queue)(fakeBatch(queue, messages), e);
+        expect(messages.filter((m) => m.acked)).toEqual([]);
+        left = messages.filter((m) => m.retried).map((m) => m.body);
       }
       return { sent, runs };
     }
@@ -371,25 +344,22 @@ describe("queue consumers: worst-case subrequests per invocation, held to fixed 
     await made(() => QA);
     for (let i = 0; i < 5; i++)
       for (let k = 0; k < MAX_HOOKS; k++)
-        await repoStub(env as unknown as Env, `qa-org/r${i}`).createHook(
-          `qa-org/r${i}`,
-          {
-            name: "web",
-            active: true,
-            events: ["*"],
-            config: {
-              url: `http://hooks.test/${i}/${k}`,
-              content_type: "json",
-              insecure_ssl: "0",
-              secret: null,
-            },
+        await repoStub(env, `qa-org/r${i}`).createHook(`qa-org/r${i}`, {
+          name: "web",
+          active: true,
+          events: ["*"],
+          config: {
+            url: `http://hooks.test/${i}/${k}`,
+            content_type: "json",
+            insecure_ssl: "0",
+            secret: null,
           },
-        );
+        });
     // notify: 100 events × 50 readers each = 5000 deliveries, 10 events a run.
     const n = await drain(
       Q.notify,
       Array.from({ length: N }, (_, i) => ev(i)),
-      "NOTIFY_DELIVER",
+      (sink) => envWith({ NOTIFY_DELIVER: sink }),
     );
     expect(n.runs).toBe(N / 10);
     expect(
@@ -405,7 +375,7 @@ describe("queue consumers: worst-case subrequests per invocation, held to fixed 
       Array.from({ length: N }, (_, i) =>
         ev(i % 5, { seq: 100 + i, id: `qa-h${i}` }),
       ),
-      "HOOK_DELIVERIES",
+      (sink) => envWith({ HOOK_DELIVERIES: sink }),
     );
     expect(h.runs).toBe(N / 5);
     expect(

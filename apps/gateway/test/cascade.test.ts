@@ -68,7 +68,7 @@ async function until<T>(
     await new Promise((r) => setTimeout(r, 50));
   }
 }
-const e = env as unknown as { ACCOUNT: DurableObjectNamespace };
+const e = env;
 const GRANT = (repo: string) => ({
   permissions: { contents: "read", metadata: "read" },
   repositories: [repo],
@@ -219,9 +219,7 @@ describe("a revoke reaches everything below", () => {
     )) as J;
     const lateT = await tokenFor("rr-late");
     expect(await me(lateT)).toBe(200);
-    const stub = e.ACCOUNT.get(e.ACCOUNT.idFromName("rr-a")) as unknown as {
-      addChild(id: number, login: string): Promise<void>;
-    };
+    const stub = e.ACCOUNT.get(e.ACCOUNT.idFromName("rr-a"));
     await stub.addChild(Number(late.id), "rr-late");
     const t0 = Date.now();
     while ((await me(lateT)) === 200 && Date.now() - t0 < 10_000)
