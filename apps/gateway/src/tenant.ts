@@ -18,7 +18,9 @@ import tenant0005 from "../migrations/tenant/0005-facts.sql";
 import tenant0006 from "../migrations/tenant/0006-exact-roles.sql";
 import tenant0007 from "../migrations/tenant/0007-forget-private.sql";
 import tenant0008 from "../migrations/tenant/0008-agent-last-active.sql";
+import tenant0009 from "../migrations/tenant/0009-reach.sql";
 import { registry, tenantStub } from "./env";
+import { REACH_PAGE } from "./registry";
 import type { RepoRow as SearchRepoRow, Search } from "./search/meta";
 import {
   handleOf,
@@ -74,6 +76,8 @@ export const TENANT_MIGRATIONS: readonly Migration[] = [
   // v0.3.0: the directory forgets private repositories\' search facts.
   { aspect: "tenant", version: 7, name: "forget-private", sql: tenant0007 },
   { aspect: "tenant", version: 8, name: "agent-last-active", sql: tenant0008 },
+  // Logins whose repository count may have changed, for the Registry's account_reach.
+  { aspect: "tenant", version: 9, name: "reach", sql: tenant0009 },
 ];
 
 /**
@@ -215,6 +219,8 @@ const RANK_SQL = (r = "r") => `MAX(
     WHERE g.rid = ${r}.id AND g.role IS NOT NULL AND tm.login = ? AND tm.present = 1), 0),
   COALESCE((SELECT 3 FROM site_admins s WHERE s.login = ? AND s.admin = 1), 0))`;
 const rankArgs = (lc: string) => [lc, lc, lc, lc, lc, lc];
+/** The repositories a login reaches here, its own and those fed to it: rankArgs(lc), then lc. */
+const REACH_SQL = `(SELECT COUNT(*) FROM repos r WHERE r.deleted = 0 AND r.created_at IS NOT NULL AND ${RANK_SQL()} > 0) + (SELECT COUNT(*) FROM views WHERE login = ?)`;
 /** A repository row (alias `r`) that holds its name: no live row with a larger id has the same name (a recreation whose older namesake's rename or deletion hasn't arrived yet). */
 const LIVE_NAME = (r: string, table = "repos", id = "id") =>
   `NOT EXISTS (SELECT 1 FROM ${table} n WHERE lower(n.repo) = lower(${r}.repo) AND n.${id} > ${r}.${id}${table === "repos" ? " AND n.deleted = 0" : ""})`;
@@ -380,7 +386,9 @@ export class Tenant extends DurableObject<Env> {
     for (let i = 0; i < RECHECK_PAGES && this.step(); i++);
     await this.fillFacts();
     await this.forgetPrivate();
-    const failed = !(await this.deliver());
+    const delivered = await this.deliver();
+    const sent = await this.sendReach();
+    const failed = !delivered || !sent;
     const now = Date.now();
     this.sql.exec("DELETE FROM hides WHERE at < ?", now - HIDE_MS);
     if (this.busy()) await this.ctx.storage.setAlarm(now + (failed ? 5000 : 0));
@@ -397,6 +405,65 @@ export class Tenant extends DurableObject<Env> {
       }),
     );
     await warnIfLarge(this.ctx.storage, "a Tenant DO");
+  }
+
+  /**
+   * A page of the logins whose count may have changed (reach_due), counted and sent to the
+   * Registry's account_reach: those homed here and those of no known home (the Registry keeps only
+   * a home's count). One Registry call, none when nothing is due. The marks it counted go; a login
+   * marked again meanwhile stays for the next page. False when the call failed (the alarm retries).
+   */
+  private async sendReach(): Promise<boolean> {
+    const due = this.sql
+      .exec<{ login: string; n: number }>(
+        "SELECT login, n FROM reach_due ORDER BY login LIMIT ?",
+        REACH_PAGE,
+      )
+      .toArray();
+    if (due.length === 0) return true;
+    const self = this.self();
+    const counts = due
+      .filter((d) => {
+        const home = this.sql
+          .exec<{ tenant: number }>(
+            "SELECT tenant FROM homes WHERE login = ?",
+            d.login,
+          )
+          .toArray()[0]?.tenant;
+        return home === undefined || home === self;
+      })
+      .map((d) => ({ login: d.login, repos: this.reach(d.login) }));
+    if (counts.length > 0)
+      try {
+        await registry(this.env).setReach(self, counts);
+      } catch (e) {
+        console.error(`tenant ${self}: sending repository counts failed`, e);
+        return false;
+      }
+    this.sql.exec(
+      "DELETE FROM reach_due WHERE (login, n) IN (SELECT value->>0, value->>1 FROM json_each(?))",
+      JSON.stringify(due.map((d) => [d.login, d.n])),
+    );
+    return true;
+  }
+
+  /** How many repositories `lc` reaches from here: those it ranks on, and those fed to it (views). */
+  private reach(lc: string): number {
+    return this.sql
+      .exec<{ repos: number }>(
+        `SELECT ${REACH_SQL} AS repos`,
+        ...rankArgs(lc),
+        lc,
+      )
+      .one().repos;
+  }
+
+  /** Mark `lc`'s repository count as possibly changed (sendReach counts it). */
+  private due(lc: string): void {
+    this.sql.exec(
+      "INSERT INTO reach_due (login) VALUES (?) ON CONFLICT (login) DO UPDATE SET n = n + 1",
+      lc,
+    );
   }
 
   /**
@@ -547,6 +614,7 @@ export class Tenant extends DurableObject<Env> {
     return (
       this.sql.exec("SELECT 1 FROM jobs LIMIT 1").toArray().length > 0 ||
       this.sql.exec("SELECT 1 FROM outbox LIMIT 1").toArray().length > 0 ||
+      this.sql.exec("SELECT 1 FROM reach_due LIMIT 1").toArray().length > 0 ||
       this.sql
         .exec(
           "SELECT 1 FROM tenant_meta WHERE k IN ('facts_after', 'private_after')",
@@ -599,6 +667,7 @@ export class Tenant extends DurableObject<Env> {
         login,
       )
       .toArray()[0]?.tenant;
+    if (home === undefined || home === self) this.due(login);
     const cur = this.sql
       .exec<{ role: string; home: number }>(
         "SELECT role, home FROM readers WHERE rid = ? AND login = ?",
@@ -675,6 +744,11 @@ export class Tenant extends DurableObject<Env> {
       let next: string | null = null;
       if (j.kind === "repo") {
         const rid = Number(j.arg);
+        // Its owner's count changes with it (created, deleted), and no source below names them.
+        const owner = this.sql
+          .exec<{ owner: string }>("SELECT owner FROM repos WHERE id = ?", rid)
+          .toArray()[0]?.owner;
+        if (owner !== undefined) this.due(owner.toLowerCase());
         // Everyone who may read it, or was told they do: each source's next page past the
         // cursor (a compound SELECT has few terms here), merged, the first RECHECK_PAGE taken.
         const page = (where: string, ...args: unknown[]) =>
@@ -932,6 +1006,7 @@ export class Tenant extends DurableObject<Env> {
             it.at,
           );
           this.setViewRepo(from, it.repo);
+          this.due(it.login);
           gone.delete(it.rid);
         } else if (it.k === "unview") {
           this.sql.exec(
@@ -940,6 +1015,7 @@ export class Tenant extends DurableObject<Env> {
             it.rid,
             it.at,
           );
+          this.due(it.login);
           if (!viewed(it.rid)) gone.add(it.rid);
         } else if (it.k === "repo") {
           if (viewed(it.repo.rid)) this.setViewRepo(from, it.repo);
@@ -976,6 +1052,7 @@ export class Tenant extends DurableObject<Env> {
       for (const rid of gone) this.forget(rid);
     });
     await this.schedule(items.some((i) => i.k === "feed"));
+    if (this.busy()) await alarmBy(this.ctx.storage, Date.now());
   }
 
   /**
@@ -1377,7 +1454,7 @@ export class Tenant extends DurableObject<Env> {
       const lc = a.login.toLowerCase();
       const r = this.sql
         .exec<{ repos: number; t: number | null; active: number | null }>(
-          `SELECT (SELECT COUNT(*) FROM repos r WHERE r.deleted = 0 AND r.created_at IS NOT NULL AND ${RANK_SQL()} > 0) + (SELECT COUNT(*) FROM views WHERE login = ?) AS repos,
+          `SELECT ${REACH_SQL} AS repos,
                   (SELECT MAX(t) FROM (SELECT MAX(at) AS t FROM feed WHERE agent_id = ? AND type = 'ref.updated'
                                        UNION ALL SELECT MAX(at) FROM feed WHERE agent = ? AND type = 'ref.updated' AND agent_id IS NULL)) AS t,
                   (SELECT MAX(t) FROM (SELECT MAX(at) AS t FROM feed WHERE agent_id = ?
