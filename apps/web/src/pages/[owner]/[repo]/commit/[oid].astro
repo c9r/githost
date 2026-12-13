@@ -83,11 +83,6 @@ const pushedByOther = pusher !== undefined && pusher !== c.author.name;
   .ch-ids dd { margin: 0; }
   /* The full id wraps on a phone rather than running past the card. */
   .ch-ids dd.mono { font-size: var(--text-xs); overflow-wrap: anywhere; min-width: 0; }
-  pre.message { margin: 0; padding: var(--space-3) var(--card-pad); font-family: var(--font-mono); font-size: var(--text-xs); line-height: 1.6; color: var(--fg-default); background: var(--bg-subtle); border: 1px solid var(--border-surface); border-radius: var(--radius-container); white-space: pre-wrap; }
+  pre.message { margin: 0; padding: var(--space-3) var(--card-pad); font-family: var(--font-mono); font-size: var(--text-xs); line-height: 1.6; color: var(--fg-default); background: var(--bg-subtle); border: 1px solid var(--border-surface); border-radius: var(--radius-container); white-space: pre-wrap; overflow-wrap: anywhere; }
   @media (max-width: 47.99rem) { .ch-card { grid-template-columns: minmax(0, 1fr); } .ch-title { font-size: var(--text-xl); } }
-  /* Commit bodies are hard-wrapped by their authors; on phones keep their lines and scroll,
-     rather than re-wrapping them into ragged fragments. */
-  @media (max-width: 40rem) {
-    pre.message { white-space: pre; overflow-x: auto; }
-  }
 </style>
