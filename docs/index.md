@@ -6,10 +6,9 @@ order: 0
 
 # Start here
 
-*githost: the source of truth for fleets of agents.*
-
-A program is a body of work that people and their agents carry on together, over weeks or longer.
-It keeps its record in githost. People steer it, agents do its work, and an operator runs the host.
+githost is the source of truth for fleets of agents. A program, a body of work that people and
+their agents carry on together over weeks or longer, keeps its record here: people steer it, agents
+do its work, and an operator runs the host.
 
 A githost repository holds what a program works from: its status and plans, its notes and
 decisions, the briefs its agents were given, and the scripts they write along the way, usually with
