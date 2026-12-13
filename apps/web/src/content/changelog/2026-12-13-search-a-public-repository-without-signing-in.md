@@ -7,5 +7,4 @@ docs:
   href: "/docs/using/search"
 ---
 
-Anyone can search a public repository's code, commits, issues and pull requests without an account,
-from the search box in its header.
+Anyone can search a public repository's code, commits, issues and pull requests from the search box in its header, without an account.

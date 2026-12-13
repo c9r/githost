@@ -8,7 +8,8 @@
  */
 import { getCollection, render } from "astro:content";
 import Layout from "../layouts/Layout.astro";
-import { BEGAN, byDay, dayHead, FIRST_COMMIT, totals } from "../lib/changelog";
+import { BEGAN, byDay, FIRST_COMMIT, totals } from "../lib/changelog";
+import { inline } from "../lib/markdown";
 
 export const prerender = true;
 
@@ -20,7 +21,6 @@ const days = await Promise.all(
   })),
 );
 const first = days[0]?.entries[0]?.e.id;
-const began = dayHead(BEGAN);
 const src = (name: string, theme: "light" | "dark") => `/changelog/${name}.${theme}.webp`;
 ---
 <Layout title="Changelog" description="What's new in githost, newest first." readerHeader="Changelog">
@@ -40,7 +40,7 @@ const src = (name: string, theme: "light" | "dark") => `/changelog/${name}.${the
           <div class="cl-entries">
             {day.entries.map(({ e, shot, Content }) => (
               <article class="cl-entry" id={e.id} aria-labelledby={`t-${e.id}`}>
-                <h3 class="cl-title" id={`t-${e.id}`}>{e.data.title}</h3>
+                <h3 class="cl-title" id={`t-${e.id}`}>{inline(e.data.title).map((p) => (p.k === "code" ? <code>{p.text}</code> : p.text))}</h3>
                 <div class="cl-body"><Content /></div>
                 {e.data.docs !== undefined && (
                   <p class="cl-docs"><a href={e.data.docs.href}>{e.data.docs.label}</a></p>
@@ -56,22 +56,15 @@ const src = (name: string, theme: "light" | "dark") => `/changelog/${name}.${the
                 )}
               </article>
             ))}
+            {day.date === BEGAN && (
+              <p class="cl-entry cl-began">
+                <span class="cl-began-title">Work on githost began</span>
+                <span class="cl-muted">{FIRST_COMMIT}</span>
+              </p>
+            )}
           </div>
         </section>
       ))}
-      <section class="cl-day cl-began" aria-labelledby="d-began">
-        <h2 class="cl-day-head" id="d-began">
-          <span class="cl-weekday">{began.weekday}<span class="cl-comma">,</span></span>
-          <span class="cl-date">{began.label}</span>
-          <span class="cl-n"><span class="sr-only">, </span>Day {began.n}</span>
-        </h2>
-        <div class="cl-entries">
-          <div class="cl-entry">
-            <p class="cl-title">Work on githost began</p>
-            <p class="cl-body cl-muted">{FIRST_COMMIT}</p>
-          </div>
-        </div>
-      </section>
     </div>
   </div>
 </Layout>
@@ -217,8 +210,20 @@ const src = (name: string, theme: "light" | "dark") => `/changelog/${name}.${the
       display: block !important;
     }
   }
+  /* The end of the line: the day work began, quieter than the entries above it. */
   .cl-began {
-    padding-bottom: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    margin: 0;
+    font-size: var(--text-sm);
+  }
+  .cl-began-title {
+    font-weight: 600;
+  }
+  .cl-title code {
+    font-size: 0.85em;
+    font-weight: 500;
   }
 
   /* Between a phone and a wide screen: a narrower rail. */
