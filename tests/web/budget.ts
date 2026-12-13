@@ -65,6 +65,8 @@ export const CEILINGS: Record<string, number> = {
   "[owner]/[repo]/settings/branches/index.astro": 4,
   "[owner]/[repo]/settings/branches/[...pattern].astro": 6, // the branches page's calls, plus the rule (GET …/protection) and the default branch's latest check runs (job names): two fixed calls (collab-lead's design)
   "[owner]/[repo]/settings/index.astro": 6,
+  // Watch or Unwatch: the session's calls, then at most your watches here and one write.
+  "[owner]/[repo]/watch.ts": 4,
   "[owner]/[repo]/tree.astro": 7, // repo, the tree, the viewer's watches here (Watch), plus the shell's fixed calls
   "activity.astro": 3,
   "agents/[name].astro": 5,
