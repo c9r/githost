@@ -8,6 +8,11 @@ import { AsyncLocalStorage } from "node:async_hooks";
 export interface ConnectorScope {
   /** /mcp's canonical URL: a token is accepted only for exactly this resource. */
   resource: string;
+  /**
+   * The connected app's name, from its own metadata document: set here when the request's token
+   * verifies (auth/authorize.ts), for the `Via-Client:` trailer of what it commits (mcp/tools.ts).
+   */
+  client?: string | undefined;
 }
 
 const als = new AsyncLocalStorage<ConnectorScope>();

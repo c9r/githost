@@ -17,6 +17,7 @@ import { mcpResource, resourceMetadataUrl } from "../oauth/oauth";
 import { inConnectorScope } from "../oauth/scope";
 import {
   AGENT_TOOLS,
+  CONNECTOR_TOOLS,
   type Plan,
   type Tool,
   type ToolCtx,
@@ -30,10 +31,30 @@ const SUPPORTED = [MODERN, ...LEGACY];
 const PV_META = "io.modelcontextprotocol/protocolVersion";
 const CAPS_META = "io.modelcontextprotocol/clientCapabilities";
 const SERVER_INFO_META = "io.modelcontextprotocol/serverInfo";
-const SERVER_INFO = { name: "githost", title: "githost", version: "1" };
+/**
+ * What githost says it is (the Connectors Directory asks for a title, a description, a website and
+ * icons): the icons are githost's own, served from its public origin.
+ */
+const serverInfo = (origin: string) => ({
+  name: "githost",
+  title: "githost",
+  version: "1",
+  description:
+    "Git hosting for people and the agents working with them: a program's repository, its status, projects and decisions.",
+  websiteUrl: origin,
+  icons: [
+    { src: `${origin}/favicon.svg`, mimeType: "image/svg+xml", sizes: ["any"] },
+    {
+      src: `${origin}/icon-day-512.png`,
+      mimeType: "image/png",
+      sizes: ["512x512"],
+    },
+  ],
+});
 /** A request body: a /files commit is ≤ 1 MiB of content, base64 or JSON-escaped. */
 const MAX_BODY = 4 * 1024 * 1024;
 
+/** For an agent's own token. */
 export const INSTRUCTIONS = [
   "githost hosts git repositories for people and the agents working with them.",
   "A program's repository is its memory: status, plans and notes are ordinary files.",
@@ -41,6 +62,15 @@ export const INSTRUCTIONS = [
   "Write with `commit_files`, which commits as you: give `expect` (the tip you read) and each edit's `base` (the blob you read), so nobody's work is overwritten.",
   "Ask a person to decide with `ask_decision`, and send them the page it returns; if they answer you in words instead, record it with `record_reported_decision`.",
   "Repositories are named `owner/name`; `repos` lists the ones you can reach.",
+].join(" ");
+
+/** For a person's own connection: it acts as them. */
+export const CONNECTOR_INSTRUCTIONS = [
+  "githost hosts git repositories for people and the agents working with them; this connection acts as you.",
+  "A program's repository is its memory: status, plans, notes and decisions are ordinary files.",
+  "`program_status` says where a repository stands; `project`, `board` and `decision` show one part of it; `record` reads files, directories, history and diffs.",
+  "`decide` records your choice on a decision that asks you, as a commit of yours labeled as made through this app.",
+  "Repositories are named `owner/name`; `repos` lists the ones you can reach. Every answer links to its page on githost.",
 ].join(" ");
 
 type Id = string | number;
@@ -136,12 +166,9 @@ function unauthorized(
   return r;
 }
 
-/**
- * The tools a credential sees. An agent's token: the agents' tools. The owner's connector token:
- * the read tools, as the owner, until the connector's own surface lands (mcp.md, step 4).
- */
+/** The tools a credential sees: an agent's token, the agents' tools; a person's connection, its own. */
 function toolsFor(connector: boolean): Tool[] {
-  return connector ? AGENT_TOOLS.filter((t) => !t.write) : AGENT_TOOLS;
+  return connector ? CONNECTOR_TOOLS : AGENT_TOOLS;
 }
 
 /**
@@ -191,6 +218,8 @@ async function handle(
   connector: boolean,
 ): Promise<Response> {
   const metadata = resourceMetadataUrl(env, url);
+  const info = serverInfo(publicOrigin(env, url));
+  const instructions = connector ? CONNECTOR_INSTRUCTIONS : INSTRUCTIONS;
   if (req.method !== "POST")
     return new Response(
       JSON.stringify({
@@ -297,7 +326,7 @@ async function handle(
         ? {
             resultType: "complete",
             ...result,
-            _meta: { [SERVER_INFO_META]: SERVER_INFO },
+            _meta: { [SERVER_INFO_META]: info },
           }
         : result,
     });
@@ -311,15 +340,15 @@ async function handle(
       return ok({
         protocolVersion: LEGACY.includes(asked) ? asked : LEGACY[0],
         capabilities: { tools: { listChanged: false } },
-        serverInfo: SERVER_INFO,
-        instructions: INSTRUCTIONS,
+        serverInfo: info,
+        instructions,
       });
     }
     case "server/discover":
       return ok({
         supportedVersions: SUPPORTED,
         capabilities: { tools: {} },
-        instructions: INSTRUCTIONS,
+        instructions,
         ttlMs: 3_600_000,
         cacheScope: "public",
       });
