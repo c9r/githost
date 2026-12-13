@@ -940,13 +940,30 @@ export function settleBy(
 
 // ---- what the viewer may do ----
 
+/** What the caller may do on a decision (the API's `viewer`). */
+export interface Viewer {
+  approve:
+    | { allowed: true; counts: boolean; reason?: string }
+    | { allowed: false; reason: string };
+  feedback: { allowed: true } | { allowed: false; reason: string };
+  delegate:
+    | { allowed: true; suggested: PrincipalRef[]; asker: PrincipalRef | null }
+    | { allowed: false; reason: string };
+  take_back: { allowed: true } | { allowed: false };
+}
+
+/** A decision as the Repo DO returns it over RPC: delegators named, and the caller's `viewer` when there is a caller. */
+export type DecisionJson = ReturnType<typeof withDelegators> & {
+  viewer?: Viewer;
+};
+
 /** Per decision, for the caller: may they approve (and would it count), send feedback, delegate, and to whom. */
 export function viewerOf(
   sql: SqlStorage,
   d: DecisionRecord,
   who: Decider,
   suggestions: PrincipalRef[],
-) {
+): Viewer {
   const f = facts(d);
   const approve = canDecide(f, who, "approve");
   const feedback = canDecide(f, who, "feedback");
