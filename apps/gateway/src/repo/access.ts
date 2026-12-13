@@ -2,6 +2,7 @@
 // grants, protected refs, visibility. Platform owns this section of the Repo DO; other
 // streams ask authorize()/can() rather than reading it.
 import { rank, type Role } from "../auth/actions";
+import type { RateState } from "../accounts/ratelimit";
 import type { RepoPolicy } from "../auth/can";
 
 export interface RepoMeta {
@@ -37,7 +38,7 @@ export type RepoPolicyPart = Omit<RepoPolicy, "baseRole" | "botOwner"> & {
   /** Asked with a job (a job token): whether that job is still running here. */
   jobLive?: boolean | undefined;
   /** A job token's rate-limit state, when policy() charged it (accounts/ratelimit.ts). */
-  rate?: import("../accounts/ratelimit").RateState | undefined;
+  rate?: RateState | undefined;
 };
 
 // Frozen: version 1 of the Repo DO's "access" migrations (repo/schema.ts), with migrateAccess.
