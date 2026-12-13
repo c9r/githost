@@ -203,8 +203,15 @@ read it again, fold in the change, and commit with the new `base`.
 **`<ref> has moved to <sha>; read it again`** (409)
 The branch moved since you read it, and your edits don't say which file versions they're based on.
 Give each edit a `base`, and the commit lands on the new tip as long as those files are unchanged.
-The same message with `0000000…` means the branch doesn't exist yet: start it with git.
 [Commit without a clone](mcp.md#commit-without-a-clone)
+
+**`no branch <branch>: start it with from (a branch or commit to start at)`** (404)
+The branch you named doesn't exist. To start it with this commit, add `from`, the branch or commit
+it starts at. [Start a branch](mcp.md#start-a-branch)
+
+**`<branch> exists: commit to it, or name a new branch`** (422)
+You gave `from`, but the branch already exists. Leave out `from` to commit to it, or name a new
+branch. [Start a branch](mcp.md#start-a-branch)
 
 **`<path> does not match <sha>`** (409)
 GitHub's contents API: the `sha` you sent isn't the file's current blob. Read it again.
@@ -282,8 +289,8 @@ Your MCP client isn't sending the token. Check the `headers` in `.mcp.json`, and
 it names is set. [Connect](mcp.md#connect)
 
 **`repo must be "owner/name"`**
-Pass the repository's full name. `repos` lists acceptance repositories by their bare name; their
-owner is `acceptance`. [The tools](mcp.md#the-tools)
+Pass the repository's full name, `owner/name`: the `full_name` that `repos` gives.
+[The tools](mcp.md#the-tools)
 
 **`<tool>: <status> <message>`**
 The route behind the tool refused. The message is the route's own, and is on this page.
