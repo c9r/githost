@@ -946,6 +946,70 @@ function applyIssues(
   metaSet(sql, "issues_sources", sources);
 }
 
+/**
+ * For watches (watches/store.ts): which of `paths`, changed by a push to `branch` (null: the
+ * default branch) that the index has read, are issue files whose last indexed change touched only
+ * the board's order key: a reorder, which rings no watch. `#body` in changed_keys (the text
+ * changed too), a rebuild's NULL, or no board: not quiet. One read of the config, one of the rows.
+ */
+export function reorderedOnly(
+  sql: SqlStorage,
+  branch: string | null,
+  paths: readonly string[],
+): Set<string> {
+  const row = sql
+    .exec<{ config: string | null }>(
+      "SELECT config FROM record_summary WHERE id = 1",
+    )
+    .toArray()[0];
+  if (row === undefined) return new Set();
+  const order = boardOf(storedConfig(row.config))["order"];
+  if (typeof order !== "string" || !KEY.test(order)) return new Set();
+  const rows = sql
+    .exec<{ path: string; changed_keys: string | null }>(
+      `SELECT path, changed_keys FROM record_issues WHERE kind = 'issue' AND branch IS ? AND path IN (SELECT value FROM json_each(?))`,
+      branch,
+      JSON.stringify(paths),
+    )
+    .toArray();
+  const out = new Set<string>();
+  for (const r of rows) {
+    if (r.changed_keys === null) continue;
+    const keys = JSON.parse(r.changed_keys) as string[];
+    if (keys.length > 0 && keys.every((k) => k === order)) out.add(r.path);
+  }
+  return out;
+}
+
+/** Whether any of `paths` is an indexed issue file (kind issue) on `branch` (null: the default branch). One read. */
+export function hasIssueFiles(
+  sql: SqlStorage,
+  branch: string | null,
+  paths: readonly string[],
+): boolean {
+  return (
+    sql
+      .exec(
+        "SELECT 1 FROM record_issues WHERE kind = 'issue' AND branch IS ? AND path IN (SELECT value FROM json_each(?)) LIMIT 1",
+        branch,
+        JSON.stringify(paths),
+      )
+      .toArray().length > 0
+  );
+}
+
+/** The tip the issue index last read for `branch` (null: the default branch), or undefined. */
+export function issuesTip(
+  sql: SqlStorage,
+  branch: string | null,
+): string | undefined {
+  if (branch === null) return metaGet(sql, "issues_from");
+  const s = metaGet(sql, "issues_sources");
+  if (s === undefined) return undefined;
+  const tip = (JSON.parse(s) as Record<string, unknown>)[branch];
+  return typeof tip === "string" ? tip : undefined;
+}
+
 /** True while a rebuild of the index has pages to go (the alarm comes back for them). */
 export function issuesBuilding(sql: SqlStorage): boolean {
   return metaGet(sql, "issues_cursor") !== undefined;

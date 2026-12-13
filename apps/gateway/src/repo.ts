@@ -1631,7 +1631,7 @@ export class Repo extends DurableObject<Env> {
         const repo =
           repoIdentity(this.sql)?.full_name ?? this.meta("name") ?? "";
         const a = ov.step(this.sql, this.overlapEmit, repo, t);
-        const b = wt.step(this.sql, this.overlapEmit, repo, t);
+        const b = wt.step(this.sql, this.overlapEmit, repo, this.headRef(), t);
         return a === null ? b : b === null ? a : Math.min(a, b);
       }),
     );
