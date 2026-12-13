@@ -470,7 +470,7 @@ export class Account extends DurableObject<Env> {
       sql: this.sql,
       queue: env.EVENTS,
       storage: ctx.storage,
-      state: () => null,
+      state: () => undefined,
     });
     // Bots from before owner ids were kept: the alarm fills theirs, off every request path.
     // V2: a person's agent from before gets its creator and chain, then walks what that narrowed.

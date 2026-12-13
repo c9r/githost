@@ -31,16 +31,16 @@ export interface Delivery {
   /** The event's id: a thread ignores an event it already has (at-least-once queues). */
   event: string;
   /** Absent for an account notice (subject type "AccountNotice": a plan's warning, billing): no repository. */
-  repo?: RepoRef;
+  repo?: RepoRef | undefined;
   subject: NotifySpec["subject"];
   /** A notification's reason; absent when the delivery only carries `involved`. */
-  reason?: NotifySpec["participants"][number]["reason"];
+  reason?: NotifySpec["participants"][number]["reason"] | undefined;
   /** The item's snapshot, for involvement search (search/involve.ts): the recipient is involved, or owns an agent that is. */
-  involved?: Involved;
+  involved?: Involved | undefined;
   /** Who caused it: the page's Who mark. */
-  actor?: { login: string; type: string };
+  actor?: { login: string; type: string } | undefined;
   /** A mention of this retired agent, delivered to the recipient as its nearest active ancestor (V2-3). */
-  retired_mention?: string;
+  retired_mention?: string | undefined;
   at: number;
 }
 
@@ -63,16 +63,16 @@ export function isDelivery(b: unknown): b is Delivery {
 
 export interface Thread {
   id: number;
-  /** null for an account notice. */
-  repo: RepoRef | null;
+  /** undefined for an account notice. */
+  repo: RepoRef | undefined;
   subject: NotifySpec["subject"];
   reason: string;
   unread: boolean;
   updated_at: number;
-  last_read_at: number | null;
-  actor: { login: string; type: string } | null;
+  last_read_at: number | undefined;
+  actor: { login: string; type: string } | undefined;
   /** The retired agent the latest mention named, when it reached this principal for it (V2-3). */
-  retired_mention: string | null;
+  retired_mention: string | undefined;
 }
 
 type Raw = {
@@ -88,16 +88,17 @@ type Raw = {
   retired_mention: string | null;
 };
 
+// The row's own spellings of absence (repo_name '' for an account notice, SQL nulls) end here.
 const threadOf = (r: Raw): Thread => ({
   id: r.id,
-  repo: r.repo_name ? JSON.parse(r.repo) : null,
+  repo: r.repo_name !== "" ? JSON.parse(r.repo) : undefined,
   subject: JSON.parse(r.subject),
   reason: r.reason,
-  unread: !!r.unread,
+  unread: r.unread !== 0,
   updated_at: r.updated_at,
-  last_read_at: r.last_read_at,
-  actor: r.actor ? JSON.parse(r.actor) : null,
-  retired_mention: r.retired_mention ?? null,
+  last_read_at: r.last_read_at ?? undefined,
+  actor: r.actor !== null ? JSON.parse(r.actor) : undefined,
+  retired_mention: r.retired_mention ?? undefined,
 });
 
 const COLS =
@@ -142,9 +143,9 @@ function inboxBaseline(sql: SqlStorage): void {
   );
   // Added after the first inboxes were made: the last event's actor.
   if (
-    !sql
+    sql
       .exec("SELECT 1 FROM pragma_table_info('threads') WHERE name = 'actor'")
-      .toArray().length
+      .toArray().length === 0
   )
     sql.exec("ALTER TABLE threads ADD COLUMN actor TEXT");
 }
@@ -188,10 +189,10 @@ export class Inbox extends DurableObject<Env> {
   async deliver(d: Delivery): Promise<boolean> {
     if (
       this.sql.exec("SELECT 1 FROM seen WHERE event = ?", d.event).toArray()
-        .length
+        .length > 0
     )
       return false;
-    if (d.involved && d.repo) {
+    if (d.involved !== undefined && d.repo !== undefined) {
       const item = d.involved;
       const repo = d.repo;
       this.ctx.storage.transactionSync(() =>
@@ -202,7 +203,7 @@ export class Inbox extends DurableObject<Env> {
         ),
       );
     }
-    if (!d.reason) {
+    if (d.reason === undefined) {
       this.sql.exec(
         "INSERT OR IGNORE INTO seen VALUES (?, ?)",
         d.event,
@@ -213,13 +214,15 @@ export class Inbox extends DurableObject<Env> {
     const reason = d.reason;
     // An account notice is its own thread (keyed by its event); repo_name '' keeps it out of
     // GitHub's list, where every thread has a repository.
-    const key = d.repo
-      ? `${d.repo.full_name}|${d.subject.type}|${d.subject.number ?? d.subject.url}`
-      : `account|${d.subject.type}|${d.event}`;
+    const key =
+      d.repo !== undefined
+        ? `${d.repo.full_name}|${d.subject.type}|${d.subject.number ?? d.subject.url}`
+        : `account|${d.subject.type}|${d.event}`;
     // A notice's thread is the notice: once written, a resend changes nothing, even after `seen` forgets it.
     if (
-      !d.repo &&
-      this.sql.exec("SELECT 1 FROM threads WHERE key = ?", key).toArray().length
+      d.repo === undefined &&
+      this.sql.exec("SELECT 1 FROM threads WHERE key = ?", key).toArray()
+        .length > 0
     )
       return false;
     this.ctx.storage.transactionSync(() => {
@@ -230,12 +233,12 @@ export class Inbox extends DurableObject<Env> {
            updated_at = MAX(threads.updated_at, excluded.updated_at), last_event = excluded.last_event`,
         key,
         d.repo?.full_name ?? "",
-        d.repo ? JSON.stringify(d.repo) : "null",
+        d.repo !== undefined ? JSON.stringify(d.repo) : "null",
         JSON.stringify(d.subject),
         reason,
         d.at,
         d.event,
-        d.actor ? JSON.stringify(d.actor) : null,
+        d.actor !== undefined ? JSON.stringify(d.actor) : null,
         d.retired_mention ?? null,
       );
       this.touch();
@@ -280,16 +283,16 @@ export class Inbox extends DurableObject<Env> {
     );
   }
 
-  /** `list`, and when the inbox last changed (null: never), in one call. */
+  /** `list`, and when the inbox last changed (undefined: never), in one call. */
   listPage(q: Parameters<Inbox["list"]>[0]): {
     threads: Thread[];
-    changedAt: number | null;
+    changedAt: number | undefined;
   } {
     return {
       threads: this.list(q),
-      changedAt:
-        this.sql.exec<{ at: number }>("SELECT at FROM changed").toArray()[0]
-          ?.at ?? null,
+      changedAt: this.sql
+        .exec<{ at: number }>("SELECT at FROM changed")
+        .toArray()[0]?.at,
     };
   }
 
@@ -297,17 +300,17 @@ export class Inbox extends DurableObject<Env> {
   list(q: {
     all: boolean;
     participating: boolean;
-    since: number | null;
-    before: number | null;
-    repo: string | null;
+    since: number | undefined;
+    before: number | undefined;
+    repo: string | undefined;
     perPage: number;
     page: number;
-    notices?: boolean;
+    notices?: boolean | undefined;
   }): Thread[] {
     // GitHub's list has repository threads only; `notices` lists the account notices instead.
     const where = [
       "done = 0",
-      q.notices ? "repo_name = ''" : "repo_name != ''",
+      q.notices === true ? "repo_name = ''" : "repo_name != ''",
     ];
     const args: (string | number)[] = [];
     if (!q.all) where.push("unread = 1");
@@ -315,15 +318,15 @@ export class Inbox extends DurableObject<Env> {
       where.push("reason IN (SELECT value FROM json_each(?))");
       args.push(JSON.stringify(PARTICIPATING));
     }
-    if (q.since !== null) {
+    if (q.since !== undefined) {
       where.push("updated_at >= ?");
       args.push(q.since);
     }
-    if (q.before !== null) {
+    if (q.before !== undefined) {
       where.push("updated_at < ?");
       args.push(q.before);
     }
-    if (q.repo) {
+    if (q.repo !== undefined) {
       where.push("repo_name = ?");
       args.push(q.repo);
     }
@@ -338,11 +341,11 @@ export class Inbox extends DurableObject<Env> {
       .map(threadOf);
   }
 
-  get(id: number): Thread | null {
+  get(id: number): Thread | undefined {
     const r = this.sql
       .exec<Raw>(`SELECT ${COLS} FROM threads WHERE id = ? AND done = 0`, id)
       .toArray()[0];
-    return r ? threadOf(r) : null;
+    return r !== undefined ? threadOf(r) : undefined;
   }
 
   count(): { unread: number } {
@@ -367,14 +370,14 @@ export class Inbox extends DurableObject<Env> {
   }
 
   /** Mark everything updated up to `lastReadAt` read (optionally in one repository). */
-  markAllRead(lastReadAt: number, repo: string | null): number {
+  markAllRead(lastReadAt: number, repo: string | undefined): number {
     const n = this.sql.exec(
-      `UPDATE threads SET unread = 0, last_read_at = ? WHERE unread = 1 AND updated_at <= ? ${repo ? "AND repo_name = ?" : ""}`,
+      `UPDATE threads SET unread = 0, last_read_at = ? WHERE unread = 1 AND updated_at <= ? ${repo !== undefined ? "AND repo_name = ?" : ""}`,
       Date.now(),
       lastReadAt,
-      ...(repo ? [repo] : []),
+      ...(repo !== undefined ? [repo] : []),
     ).rowsWritten;
-    if (n) this.touch();
+    if (n > 0) this.touch();
     return n;
   }
 

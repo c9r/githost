@@ -50,9 +50,9 @@ export const tenantOfRepo = (env: object, handle: string) =>
 /** An owner's tenant when the caller has its account: a user's or org's own id; a Bot's needs the directory. */
 export const tenantOfAccount = (
   env: object,
-  a: { id?: number | null; login: string; type: string },
+  a: { id?: number | null | undefined; login: string; type: string },
 ) =>
-  a.type !== "Bot" && a.id
+  a.type !== "Bot" && typeof a.id === "number" && a.id > 0
     ? Promise.resolve(a.id)
     : tenantOfLogin(env, a.login);
 
@@ -62,7 +62,8 @@ export async function homeTenant(
   p: Reader,
 ): Promise<number | null> {
   if (p.home !== undefined && p.home !== null) return p.home;
-  return p.name ? tenantOfLogin(env, p.name) : null;
+  // An anonymous reader's name is "": no home.
+  return p.name !== "" ? tenantOfLogin(env, p.name) : null;
 }
 
 /** `wait=` asks the tenant at most this many times, whatever the wait (reads.md decision 3). */
@@ -92,7 +93,10 @@ export async function events(
   let res = await ask(q);
   for (
     let i = 1;
-    i < WAIT_PROBES && !q.last && !res.events.length && step > 0;
+    i < WAIT_PROBES &&
+    q.last === undefined &&
+    res.events.length === 0 &&
+    step > 0;
     i++
   ) {
     await new Promise((r) => setTimeout(r, step));
@@ -137,10 +141,12 @@ const principalItem = (
 ): PrincipalItem => ({
   name: a.name,
   kind: a.kind,
-  admin: !!a.admin,
-  revoked: !!a.revoked,
+  admin: a.admin !== 0,
+  revoked: a.revoked !== 0,
   createdAt: a.created_at,
-  ...(repos ? { repos: repos as NonNullable<PrincipalItem["repos"]> } : {}),
+  ...(repos !== undefined
+    ? { repos: repos as NonNullable<PrincipalItem["repos"]> }
+    : {}),
 });
 
 /**
@@ -171,7 +177,10 @@ export async function principalsPage(
     const last = rows.at(-1);
     return {
       items: rows.map((a) => principalItem(a)),
-      next: rows.length === lim && last ? last.name.toLowerCase() : null,
+      next:
+        rows.length === lim && last !== undefined
+          ? last.name.toLowerCase()
+          : null,
     };
   }
   if (p.admin && org === null && only !== null) {
@@ -183,7 +192,7 @@ export async function principalsPage(
         params: [only.toLowerCase()],
       },
     );
-    if (!a) return { items: [], next: null };
+    if (a === undefined) return { items: [], next: null };
     const repos =
       a.tenant === null
         ? []
@@ -206,7 +215,7 @@ export async function principalsPage(
     org !== null ? await tenantOfLogin(env, org) : await homeTenant(env, p);
   if (t === null) return org !== null ? null : { items: [], next: null };
   const res = await tenantStub(env, t).principals(p, cursor, lim, only, org);
-  if (!res) return null;
+  if (res === null) return null;
   const byLogin = new Map(res.items.map((x) => [x.login, x.repos]));
   // Site administrators act everywhere, so everyone sees them: those in this page's range.
   const rows = await query<PrincipalRow>(env, "accounts", {
@@ -226,7 +235,7 @@ export async function principalsPage(
     .map((a) => principalItem(a, byLogin.get(a.name.toLowerCase()) ?? []))
     .sort((x, y) => (x.name.toLowerCase() < y.name.toLowerCase() ? -1 : 1));
   const lastShown = items[lim - 1];
-  if (items.length > lim && lastShown)
+  if (items.length > lim && lastShown !== undefined)
     return { items: items.slice(0, lim), next: lastShown.name.toLowerCase() };
   return { items, next: res.next };
 }

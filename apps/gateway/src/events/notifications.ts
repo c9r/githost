@@ -3,18 +3,19 @@
 // included), and `GET /user/notices`, the account notices GitHub's list leaves out.
 
 import { conditional, ghFail, ghJson, type Route, type V3Ctx } from "../api/v3";
-import { linkNext, perPage } from "./paging";
+import { linkNext, pageOf, perPage } from "./paging";
 import { repositoryObject } from "../hooks/store";
 import type { Thread } from "./inbox";
 import { inboxStub } from "./notify";
 
-const iso = (ms: number | null) =>
-  ms === null ? null : new Date(ms).toISOString();
+/** A time as GitHub writes it: ISO 8601, or null where there's none. */
+const iso = (ms: number | undefined) =>
+  ms === undefined ? null : new Date(ms).toISOString();
 
 function threadOut(c: V3Ctx, t: Thread) {
   const url = `${c.origin}/api/v3/notifications/threads/${t.id}`;
   let repository = null;
-  if (t.repo) {
+  if (t.repo !== undefined) {
     const [first, second] = t.repo.full_name.split("/", 2);
     const [owner, name] =
       first !== undefined && second !== undefined
@@ -47,9 +48,9 @@ function threadOut(c: V3Ctx, t: Thread) {
     url,
     subscription_url: `${url}/subscription`,
     /** githost's addition: who caused the latest update. */
-    actor: t.actor,
+    actor: t.actor ?? null,
     /** githost's addition (V2-3): the retired agent a mention named; it reached you as its nearest active ancestor. */
-    ...(t.retired_mention
+    ...(t.retired_mention !== undefined
       ? { retired_mention: { login: t.retired_mention } }
       : {}),
   };
@@ -57,8 +58,8 @@ function threadOut(c: V3Ctx, t: Thread) {
 
 const bool = (v: string | null) => v === "true" || v === "1";
 
-function time(v: string | null, field: string): number | null {
-  if (v === null) return null;
+function time(v: string | null, field: string): number | undefined {
+  if (v === null) return undefined;
   const t = Date.parse(v);
   return Number.isNaN(t) ? ghFail(422, `${field} must be an ISO 8601 time`) : t;
 }
@@ -67,13 +68,13 @@ function time(v: string | null, field: string): number | null {
 async function notices(c: V3Ctx): Promise<Response> {
   const q = c.url.searchParams;
   const n = perPage(c.url, 50);
-  const page = Math.max(1, Number(q.get("page") ?? 1) || 1);
+  const page = pageOf(c.url);
   const { threads } = (await inboxStub(c.env, c.subject.login).listPage({
     all: bool(q.get("all")),
     participating: false,
-    since: null,
-    before: null,
-    repo: null,
+    since: undefined,
+    before: undefined,
+    repo: undefined,
     perPage: n,
     page,
     notices: true,
@@ -85,10 +86,10 @@ async function notices(c: V3Ctx): Promise<Response> {
   );
 }
 
-async function list(c: V3Ctx, repo: string | null): Promise<Response> {
+async function list(c: V3Ctx, repo: string | undefined): Promise<Response> {
   const q = c.url.searchParams;
   const n = perPage(c.url, 50);
-  const page = Math.max(1, Number(q.get("page") ?? 1) || 1);
+  const page = pageOf(c.url);
   const { threads, changedAt } = (await inboxStub(
     c.env,
     c.subject.login,
@@ -100,13 +101,13 @@ async function list(c: V3Ctx, repo: string | null): Promise<Response> {
     repo,
     perPage: n,
     page,
-  })) as { threads: Thread[]; changedAt: number | null };
+  })) as { threads: Thread[]; changedAt: number | undefined };
   // Every change to the inbox moves changedAt: it is the version (GitHub's Last-Modified,
   // If-Modified-Since and X-Poll-Interval; docs/api/v3.md, "Conditional requests").
-  const cond = await conditional(c, changedAt ?? "none", changedAt, {
+  const cond = await conditional(c, changedAt ?? "none", changedAt ?? null, {
     "x-poll-interval": "60",
   });
-  if (cond.notModified) return cond.notModified;
+  if (cond.notModified !== null) return cond.notModified;
   const res = ghJson(
     threads.map((t) => threadOut(c, t)),
     200,
@@ -116,7 +117,7 @@ async function list(c: V3Ctx, repo: string | null): Promise<Response> {
   return res;
 }
 
-async function markAll(c: V3Ctx, repo: string | null): Promise<Response> {
+async function markAll(c: V3Ctx, repo: string | undefined): Promise<Response> {
   let v: Record<string, unknown> = {};
   if (c.req.headers.get("content-length") !== "0") {
     try {
@@ -143,13 +144,13 @@ export const routes: Route[] = [
     method: "GET",
     pattern: "/notifications",
     action: "user",
-    handler: (c) => list(c, null),
+    handler: (c) => list(c, undefined),
   },
   {
     method: "PUT",
     pattern: "/notifications",
     action: "user",
-    handler: (c) => markAll(c, null),
+    handler: (c) => markAll(c, undefined),
   },
   { method: "GET", pattern: "/user/notices", action: "user", handler: notices },
   {
@@ -164,10 +165,12 @@ export const routes: Route[] = [
     pattern: "/notifications/threads/:thread_id",
     action: "user",
     handler: async (c) => {
-      const t = (await inboxStub(c.env, c.subject.login).get(
-        threadId(c),
-      )) as Thread | null;
-      return t ? ghJson(threadOut(c, t)) : ghFail(404, "Not Found");
+      const t = (await inboxStub(c.env, c.subject.login).get(threadId(c))) as
+        | Thread
+        | undefined;
+      return t !== undefined
+        ? ghJson(threadOut(c, t))
+        : ghFail(404, "Not Found");
     },
   },
   {

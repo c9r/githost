@@ -767,24 +767,37 @@ async function events(
   repoTenant?: number,
 ): Promise<Response> {
   const q = url.searchParams;
-  const after = q.get("after");
-  const filterRepo = q.get("repo");
-  if (repo && filterRepo && filterRepo !== repo)
+  // Empty and missing parameters mean the same here: absent.
+  const param = (k: string) => {
+    const v = q.get(k);
+    return v === null || v === "" ? undefined : v;
+  };
+  const after = param("after");
+  const filterRepo = param("repo");
+  if (repo !== null && filterRepo !== undefined && filterRepo !== repo)
     return json({ events: [], cursor: after ?? "0" });
+  const limit = intParam(q.get("limit"), 100, 1000);
+  const last =
+    param("last") !== undefined ? intParam(q.get("last"), 0, 1000) : 0;
   const fq: EventQuery = {
-    after: after ? intParam(after, 0, Number.MAX_SAFE_INTEGER) : 0,
-    limit: intParam(q.get("limit"), 100, 1000) || 100,
+    after:
+      after !== undefined ? intParam(after, 0, Number.MAX_SAFE_INTEGER) : 0,
+    // limit=0 asks for the default.
+    limit: limit > 0 ? limit : 100,
     repo: repo ?? filterRepo,
-    agent,
-    types: q.get("types")?.split(",").filter(Boolean) ?? null,
+    agent: agent ?? undefined,
+    types: param("types")
+      ?.split(",")
+      .filter((t) => t !== ""),
     wait: intParam(q.get("wait"), 0, 30),
-    last: q.get("last") ? intParam(q.get("last"), 0, 1000) || null : null,
+    last: last > 0 ? last : undefined,
   };
   try {
     // A repository's feed is its tenant's, its owner's: the policy's ownerId when the route authorized it, else the directory.
-    const t = fq.repo
-      ? (repoTenant ?? (await TenantReads.tenantOfRepo(env, fq.repo)))
-      : await TenantReads.homeTenant(env, reader);
+    const t =
+      fq.repo !== undefined
+        ? (repoTenant ?? (await TenantReads.tenantOfRepo(env, fq.repo)))
+        : await TenantReads.homeTenant(env, reader);
     return json(await TenantReads.events(env, t, reader, fq));
   } catch (e) {
     if (!(e instanceof TenantReads.CursorGone)) throw e;

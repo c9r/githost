@@ -136,14 +136,16 @@ export function involveSent(sql: SqlStorage, items: Involved[]): void {
 /** The issue or pull request an event is about, if any (it carries a snapshot). */
 export function itemOf(ev: {
   type: string;
-  notify?: { subject: { type: string; number?: number } } | null;
-}): number | null {
+  notify?:
+    | { subject: { type: string; number?: number | undefined } }
+    | undefined;
+}): number | undefined {
   const s = ev.notify?.subject;
-  return s &&
+  return s !== undefined &&
     (s.type === "Issue" || s.type === "PullRequest") &&
     typeof s.number === "number"
     ? s.number
-    : null;
+    : undefined;
 }
 
 /** Everyone `item` involves, once each (any case), its author first. */

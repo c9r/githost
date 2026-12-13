@@ -57,28 +57,31 @@ function queueOf(env: SearchEnv, b: Binding): Queue<QueueBody> | undefined {
 type Route = {
   binding: Binding;
   wants: (b: QueueBody) => boolean;
-  delaySeconds?: number;
+  delaySeconds?: number | undefined;
 };
 
+/** The push payload's fields routing reads (GitHub's push webhook, plus our default_branch and outgoing_pulls). */
 type PushPayload = {
-  ref?: string;
-  created?: boolean;
-  deleted?: boolean;
-  default_branch?: string | null;
-  outgoing_pulls?: unknown[];
+  ref: string;
+  created: boolean;
+  deleted: boolean;
+  /** The repository's default branch when pushed (null for one without). */
+  default_branch?: string | null | undefined;
+  outgoing_pulls?: unknown[] | undefined;
 };
+
+/** A push that moves the repository's default branch (not its creation or deletion). */
+const movesDefault = (p: PushPayload): boolean =>
+  !p.deleted &&
+  typeof p.default_branch === "string" &&
+  p.ref === `refs/heads/${p.default_branch}`;
 
 export function collabWants(b: QueueBody): boolean {
   if (!isRepoEvent(b)) return false;
   if (b.type === "push") {
     const p = b.payload as PushPayload;
     if ((p.outgoing_pulls?.length ?? 0) > 0) return true;
-    return (
-      !p.created &&
-      !p.deleted &&
-      !!p.default_branch &&
-      p.ref === `refs/heads/${p.default_branch}`
-    );
+    return !p.created && movesDefault(p);
   }
   // A pull request's head (or its being reopened) is new: its code owners (pulls/owners.ts).
   if (b.type === "pull_request")
@@ -123,7 +126,8 @@ export const ROUTES: Route[] = [
   {
     binding: "NOTIFY_QUEUE",
     wants: (b) =>
-      isRepoEvent(b) && (!!b.notify?.participants.length || !!b.involved),
+      isRepoEvent(b) &&
+      ((b.notify?.participants.length ?? 0) > 0 || b.involved !== undefined),
   },
   // Webhooks get GitHub's types only: our dotted feed types (ref.updated, collab.*, githost.*, and
   // any old `review.*` row still in a Repo DO) stay internal.
@@ -142,16 +146,7 @@ export const ROUTES: Route[] = [
       if (!isRepoEvent(b)) return false;
       if (b.type === "repository") return (b as RepoEvent).action === "created";
       if (b.type !== "push") return false;
-      const p = (b as RepoEvent).payload as {
-        ref?: string;
-        deleted?: boolean;
-        default_branch?: string | null;
-      };
-      return (
-        !p.deleted &&
-        !!p.default_branch &&
-        p.ref === `refs/heads/${p.default_branch}`
-      );
+      return movesDefault((b as RepoEvent).payload as PushPayload);
     },
   },
 ];
@@ -169,7 +164,7 @@ export function fitting<T>(
   let total = 0;
   for (const m of messages) {
     const n = byteSize(m.body);
-    if (out.length >= limit || (out.length && total + n > bytes)) {
+    if (out.length >= limit || (out.length > 0 && total + n > bytes)) {
       m.retry({ delaySeconds: 1 });
       continue;
     }
@@ -187,17 +182,19 @@ export async function router(
   const msgs = fitting(batch.messages);
   for (const r of ROUTES) {
     const q = queueOf(env, r.binding);
-    if (!q) continue;
+    if (q === undefined) continue;
     // Org events (membership, teams, base role) are the index's alone.
     const bodies = msgs
       .map((m) => m.body)
       .filter(
         (b) => (r.binding === "INDEX_QUEUE" || !isOrgEvent(b)) && r.wants(b),
       );
-    if (bodies.length)
+    if (bodies.length > 0)
       await q.sendBatch(
         bodies.map((body) => ({ body, contentType: "json" as const })),
-        r.delaySeconds ? { delaySeconds: r.delaySeconds } : undefined,
+        r.delaySeconds !== undefined
+          ? { delaySeconds: r.delaySeconds }
+          : undefined,
       );
   }
 }
@@ -230,11 +227,11 @@ const carried = (b: QueueBody): number | undefined =>
 export function grantees(b: QueueBody): string[] {
   if (b.type === "githost.state") return [];
   const p = (b as RepoEvent | OrgEvent).payload as {
-    collaborators?: { login: string }[];
-    member?: { login?: string };
-    membership?: { user?: { login?: string } };
-    account?: { login?: string };
-    site_admin?: boolean;
+    collaborators?: { login: string }[] | undefined;
+    member?: { login: string } | undefined;
+    membership?: { user: { login: string } } | undefined;
+    account?: { login: string } | undefined;
+    site_admin?: boolean | undefined;
   };
   const out: (string | undefined)[] = [];
   if (b.type === "repository" && b.action === "created")
@@ -242,15 +239,18 @@ export function grantees(b: QueueBody): string[] {
   else if (b.type === "member" || b.type === "membership")
     out.push(p.member?.login);
   else if (b.type === "organization") out.push(p.membership?.user?.login);
-  else if (b.type === "account" && p.site_admin) out.push(p.account?.login);
-  return out.filter((l): l is string => !!l).map((l) => l.toLowerCase());
+  else if (b.type === "account" && p.site_admin === true)
+    out.push(p.account?.login);
+  return out
+    .filter((l): l is string => l !== undefined)
+    .map((l) => l.toLowerCase());
 }
 
 /** An account event of a site administrator: the built-in org's tenant gets it too (site admins administer its repositories). */
 const siteAdminEvent = (b: QueueBody) =>
   isOrgEvent(b) &&
   b.type === "account" &&
-  !!(b.payload as { site_admin?: boolean }).site_admin;
+  (b.payload as { site_admin?: boolean | undefined }).site_admin === true;
 
 /**
  * `index`: payloads the queue left out come back from their Repo DO; then each message goes to its
@@ -267,14 +267,17 @@ export async function indexConsumer(
   let refetched = 0;
   for (const m of batch.messages) {
     const b = m.body;
-    if (isRepoEvent(b) && (b.payload as { truncated?: boolean }).truncated) {
+    if (
+      isRepoEvent(b) &&
+      (b.payload as { truncated?: boolean | undefined }).truncated === true
+    ) {
       if (refetched >= REFETCH) {
         m.retry({ delaySeconds: 1 });
         continue;
       }
       refetched++;
       const full = await repoStub(env, b.repo.full_name).event(b.seq);
-      if (full) {
+      if (full !== undefined) {
         fetched.push({ m, b: { ...b, payload: full.payload } });
         continue;
       }
@@ -283,13 +286,13 @@ export async function indexConsumer(
   }
   // Owners of messages without a tenant, and everyone a message may give a role to: one query.
   const unknown = fetched
-    .filter((x) => !carried(x.b))
+    .filter((x) => carried(x.b) === undefined)
     .map((x) => ownerLogin(x.b));
   const people = fetched.flatMap((x) => grantees(x.b));
   const looked =
-    (unknown.length || people.length
+    (unknown.length > 0 || people.length > 0
       ? await tenantsOfLogins(env.DB_ACCOUNTS, [...unknown, ...people])
-      : null) ?? new Map<string, number>();
+      : undefined) ?? new Map<string, number>();
   const byTenant = new Map<number, QueueBody[]>();
   const ready: QueueBody[] = [];
   for (const { m, b } of fetched) {
@@ -328,7 +331,7 @@ export async function indexConsumer(
   // messages carry (the newest per repository): one call, if any.
   const vis = visibilityChanges(ready);
   const facts = factChanges(ready);
-  if (vis.length || facts.length)
+  if (vis.length > 0 || facts.length > 0)
     await registryWrite(env, (r) => r.indexFacts(facts, vis));
 }
 
@@ -338,9 +341,10 @@ export function factChanges(bodies: readonly QueueBody[]): RepoFactsChange[] {
   for (const b of bodies) {
     if (b.type !== "githost.state") continue;
     const m = b as StateMessage;
-    if (!m.registry || !m.repo.id) continue;
+    // A repository id of 0 is a DO from before ids: the directory can't key it.
+    if (m.registry === undefined || m.repo.id === 0) continue;
     const old = by.get(m.repo.id);
-    if (!old || old.v < m.v)
+    if (old === undefined || old.v < m.v)
       by.set(m.repo.id, { id: m.repo.id, v: m.v, ...m.registry });
   }
   return [...by.values()];
@@ -356,7 +360,7 @@ export function visibilityChanges(
       isRepoEvent(b) &&
       b.type === "repository" &&
       (b.action === "publicized" || b.action === "privatized") &&
-      b.repo.id
+      b.repo.id !== 0
     )
       out.push({
         id: b.repo.id,
