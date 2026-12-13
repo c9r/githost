@@ -3,7 +3,7 @@
 
 import { hookTargetRefusal } from "./target";
 import { isJsonObject, type Json, type JsonObject, parseJson } from "../json";
-import { ghFail, ghJson, type Route, type V3Ctx } from "../api/v3";
+import { ghFail, ghJson, routeRepo, type Route, type V3Ctx } from "../api/v3";
 import { linkNext, perPage } from "../events/paging";
 import type {
   DeliveryMessage,
@@ -15,7 +15,7 @@ import type {
 const iso = (ms: number) => new Date(ms).toISOString();
 
 function base(c: V3Ctx): string {
-  return `${c.origin}/api/v3/repos/${c.full!.owner}/${c.full!.name}/hooks`;
+  return `${c.origin}/api/v3/repos/${routeRepo(c).owner}/${routeRepo(c).name}/hooks`;
 }
 
 export function hookOut(c: V3Ctx, h: HookRow) {
@@ -160,6 +160,15 @@ async function hook(c: V3Ctx): Promise<HookRow> {
   return h ?? ghFail(404, "Not Found");
 }
 
+/** Update a hook read just before; deleted meanwhile is a 404, as GitHub answers. */
+async function updated(
+  c: V3Ctx,
+  id: number,
+  u: Parameters<V3Ctx["repo"]["updateHook"]>[1],
+): Promise<HookRow> {
+  return (await c.repo.updateHook(id, u)) ?? ghFail(404, "Not Found");
+}
+
 /** Queue a ping or a redelivery: one send to `hook-deliveries`. */
 async function enqueue(c: V3Ctx, m: DeliveryMessage): Promise<void> {
   const queue = c.env.HOOK_DELIVERIES;
@@ -170,7 +179,7 @@ async function enqueue(c: V3Ctx, m: DeliveryMessage): Promise<void> {
 
 const ping = (c: V3Ctx, h: HookRow) =>
   enqueue(c, {
-    repo: c.full!.full,
+    repo: routeRepo(c).full,
     hook: h.id,
     seq: null,
     event: "ping",
@@ -221,7 +230,7 @@ const table: Route[] = [
       const config = parseConfig(c, v.config, undefined);
       const events = v.events === undefined ? ["push"] : parseEvents(v.events);
       const active = v.active === undefined ? true : v.active === true;
-      const h = await c.repo.createHook(c.full!.full, {
+      const h = await c.repo.createHook(routeRepo(c).full, {
         name: "web",
         active,
         events,
@@ -258,7 +267,7 @@ const table: Route[] = [
         active: v.active === undefined ? h.active : v.active === true,
         config: parseConfig(c, v.config, h.config),
       };
-      return ghJson(hookOut(c, (await c.repo.updateHook(h.id, u)) as HookRow));
+      return ghJson(hookOut(c, await updated(c, h.id, u)));
     },
   },
   {
@@ -283,11 +292,7 @@ const table: Route[] = [
     handler: async (c) => {
       const h = await hook(c);
       const config = parseConfig(c, await body(c.req), h.config);
-      return ghJson(
-        configOut(
-          ((await c.repo.updateHook(h.id, { config })) as HookRow).config,
-        ),
-      );
+      return ghJson(configOut((await updated(c, h.id, { config })).config));
     },
   },
   {
@@ -332,7 +337,7 @@ const table: Route[] = [
     action: "metadata:read",
     handler: async (c) => {
       const d = await c.repo.hookDelivery(hookId(c), deliveryId(c));
-      return d !== null
+      return d !== undefined
         ? ghJson(deliveryOut(c, d, true))
         : ghFail(404, "Not Found");
     },
@@ -343,14 +348,14 @@ const table: Route[] = [
     action: "metadata:read",
     handler: async (c) => {
       const d = await c.repo.hookDelivery(hookId(c), deliveryId(c));
-      if (d === null) return ghFail(404, "Not Found");
+      if (d === undefined) return ghFail(404, "Not Found");
       if (d.redeliverable === false)
         ghFail(
           422,
           "This delivery's payload was longer than githost stores (64 KB), and its event is past the 7 days events are kept, so it can't be sent again.",
         );
       await enqueue(c, {
-        repo: c.full!.full,
+        repo: routeRepo(c).full,
         hook: d.hook_id,
         seq: d.event_seq,
         event: d.event,

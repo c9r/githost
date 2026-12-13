@@ -105,7 +105,7 @@ function resolve(
   if (noRef(ref) && s.head === null)
     return v3fail(409, "Git Repository is empty.");
   return (
-    resolveRef(s, noRef(ref) ? null : ref) ??
+    resolveRef(s, noRef(ref) ? undefined : ref) ??
     v3fail(404, `No commit found for the ref ${ref}`)
   );
 }
