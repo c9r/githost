@@ -92,7 +92,7 @@ const blocks = (f: DiffFile) => { const t = f.additions + f.deletions; if (!t) r
   .filelist { list-style: none; margin: 0; padding: 0; }
   .filelist li { display: flex; align-items: baseline; gap: var(--space-2); min-width: 0; }
   /* A 24px target (WCAG 2.2 2.5.8): the row is the link's height, the type unchanged. */
-  .filelist a { display: flex; align-items: center; min-width: 0; min-height: 24px; white-space: nowrap; }
+  .filelist a { display: flex; align-items: baseline; min-width: 0; min-height: 24px; white-space: nowrap; }
   .filelist .dir, .filelist .name { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   .filelist .dir { flex: 0 1000 auto; }
   .filelist .name { flex: 0 1 auto; }

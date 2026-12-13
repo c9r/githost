@@ -6,10 +6,13 @@
    weight and no underline; prose keeps its own links.
    Specificity: the :not() makes these (0,2,2), the same as base.css's list rules, and this file
    comes later, so it wins wherever it's used. */
+/* Its items are text, so they share a baseline: a span holding a 24px link is taller than a span of
+   plain words, and centering the two put their words on different lines (the People page's "via
+   team agents · also read"). */
 .meta-line {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: baseline;
   gap: 0 var(--space-1);
   min-height: 24px;
   font-size: var(--text-meta);

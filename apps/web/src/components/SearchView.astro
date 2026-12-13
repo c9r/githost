@@ -296,7 +296,8 @@ const many = !within || /(^|\s)repo:/.test(q);
   .sr-files, .sr-rows, .sr-list { list-style: none; margin: 0; padding: 0; }
   .sr-file { padding: var(--space-4) var(--card-pad); }
   .sr-file + .sr-file { border-top: 1px solid var(--border-muted); }
-  .sr-file-h { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); margin: 0 0 var(--space-2); font-size: var(--text-sm); }
+  .sr-file-h { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-2); margin: 0 0 var(--space-2); font-size: var(--text-sm); }
+  .sr-file-h > :global(svg) { align-self: baseline; position: relative; top: calc((16px - 1cap) / 2); margin-block-start: calc(1cap - 16px); flex-shrink: 0; } /* an icon among words: on their baseline, dropped so its middle is their cap height's; its margin keeps it from making the line taller */
   .sr-file-h > :global(svg) { color: var(--fg-muted); }
   .sr-repo { color: var(--fg-muted); text-decoration: none; }
   .sr-sep { color: var(--fg-subtle); }
@@ -313,12 +314,12 @@ const many = !within || /(^|\s)repo:/.test(q);
   .sr-icon { color: var(--fg-muted); padding-top: 3px; }
   .sr-body { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
   .sr-body p { margin: 0; }
-  .sr-title { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); font-size: var(--text-body); font-weight: var(--fw-normal); line-height: 1.4; }
+  .sr-title { margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-2); font-size: var(--text-body); font-weight: var(--fw-normal); line-height: 1.4; }
   .sr-title a { font-weight: var(--fw-medium); color: var(--fg-default); text-decoration: none; overflow-wrap: anywhere; }
   .sr-title a:is(:hover, :focus-visible) { color: var(--fg-accent); text-decoration: underline; }
   .sr-desc { font-size: var(--text-sm); color: var(--fg-default); white-space: pre-wrap; overflow-wrap: anywhere; }
   .sr-clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
-  .sr-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-2); min-height: 24px; font-size: var(--text-meta); color: var(--fg-muted); }
+  .sr-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-2); min-height: 24px; font-size: var(--text-meta); color: var(--fg-muted); }
   .sr-meta a { color: var(--fg-default); text-decoration: underline; text-decoration-color: var(--border-default); line-height: 24px; }
   .sr-meta a:is(:hover, :focus-visible) { color: var(--fg-accent); text-decoration-color: currentColor; }
   .sr-dot::before { content: "·"; margin-right: var(--space-2); color: var(--fg-subtle); }
@@ -326,7 +327,8 @@ const many = !within || /(^|\s)repo:/.test(q);
   /* Issues and pull requests: the lists' own rows (ListRow), state disc, title, meta. */
   .sr-list { display: grid; grid-template-columns: calc(2rem + var(--card-pad)) minmax(0, 1fr) minmax(0, max-content) max-content; padding-right: var(--card-pad); }
   .sr-list :global(.lr-meta a) { color: var(--fg-default); text-decoration: underline; text-decoration-color: var(--border-default); }
-  .sr-comments { display: inline-flex; align-items: center; gap: var(--space-1); font-size: var(--text-meta); color: var(--fg-muted); }
+  .sr-comments { display: inline-flex; align-items: baseline; gap: var(--space-1); font-size: var(--text-meta); color: var(--fg-muted); }
+  .sr-comments > :global(svg) { align-self: baseline; position: relative; top: calc((16px - 1cap) / 2); margin-block-start: calc(1cap - 16px); flex-shrink: 0; } /* an icon among words: on their baseline, dropped so its middle is their cap height's; its margin keeps it from making the line taller */
   @media (max-width: 47.99rem) { .sr-list { grid-template-columns: 1fr; padding: 0 var(--space-4); } }
   @media (max-width: 33.99rem) {
     .sr-row :global(.btn) { padding-inline: var(--space-3); }
