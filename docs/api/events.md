@@ -61,5 +61,3 @@ their twins).
 `number` is the pull request's number. A release that creates its tag produces `ref.updated` (reason
 `release`) too. Webhooks (`…/hooks`, `events: ["release"]` or `["fork"]`) get the same payloads plus
 `repository` and `sender`.
-
-**Next:** [Tags, releases and forks](releases.md)

@@ -475,7 +475,7 @@ runner's fallback: it needs the runner to start as root, and refuses jobs otherw
   not the dispatch's token. Nor can it read another job's processes, environment or workspace,
   which also covers their `GITHUB_TOKEN`s and secrets. The data directory lets jobs through to
   their own directory and lists nothing.
-- **The runner's door secret is this dispatch's own.** It is derived from `INTERNAL_SECRET` and
+- **The runner's secret is this dispatch's own.** It is derived from `INTERNAL_SECRET` and
   the dispatch id, so even if read it would open no other dispatch's container. The gateway
   doesn't take it at all.
 - **What jobs of one dispatch still share:** the container's CPU, memory and disk, its loopback
