@@ -34,7 +34,7 @@ const whole = !after && !page.next && !page.trimmed && !page.hidden;
   ) : (
     <PeopleSheet owner={owner} groups={page.groups} counted={whole}>
       {page.trimmed && <p slot="foot" class="pp-foot">Members of {owner} and its teams are visible only to its members.</p>}
-      {page.hidden && <p slot="foot" class="pp-foot">Others with access are visible only to people and agents with access.</p>}
+      {page.hidden && <p slot="foot" class="pp-foot">Everyone else here is visible only to people and agents with access.</p>}
     </PeopleSheet>
   )}
   {(after || page.next) && (
