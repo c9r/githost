@@ -32,7 +32,7 @@ export function routeOf(method: string, path: string): string | null {
   } else if (/^\/api\/pulls\/?$/.test(p)) return `${method} /api/pulls`;
   else return null;
   if (
-    !/^\/(issues|pulls|labels|milestones|assignees|branches\/.+\/protection|rules\/branches|protected|merge-queue|overlaps)(\/|$)/.test(
+    !/^\/(issues|pulls|labels|milestones|assignees|branches\/.+\/protection|rules\/branches|protected|merge-queue|overlaps|commits\/[^/]+\/pulls$)(\/|$)/.test(
       p,
     )
   )
@@ -40,6 +40,7 @@ export function routeOf(method: string, path: string): string | null {
   p = p
     .replace(/^\/branches\/.+\/protection/, "/branches/{branch}/protection")
     .replace(/^\/rules\/branches\/.+$/, "/rules/branches/{branch}")
+    .replace(/^\/commits\/[^/]+\/pulls$/, "/commits/{sha}/pulls")
     .replace(/\/labels\/[^/]+$/, "/labels/{name}")
     .replace(/^\/assignees\/[^/]+$/, "/assignees/{login}")
     .replace(/\/reactions\/[^/]+$/, "/reactions/{id}")
@@ -185,6 +186,9 @@ export const CEILINGS: Record<string, number> = {
   "GET {v3}/labels/{name}": 4,
   "GET {v3}/milestones": 4,
   "GET {v3}/pulls": 4,
+  // List pull requests associated with a commit: auth 3 + one Repo DO read (commitPulls), as GET pulls.
+  "GET {v3}/commits/{sha}/pulls": 4,
+  "GET {v3}/commits/{sha}/pulls (304)": 4,
   "GET {v3}/pulls/{n}": 10,
   "GET {v3}/pulls/{n}/page": 10,
   "GET {v3}/pulls/{n}/view": 10,
@@ -346,6 +350,7 @@ export const ROUTES = [
   "PATCH /milestones/{n}",
   "DELETE /milestones/{n}",
   "GET /pulls",
+  "GET /commits/{sha}/pulls",
   "POST /pulls",
   "GET /pulls/{n}",
   "PATCH /pulls/{n}",

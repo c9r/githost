@@ -1670,6 +1670,70 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
         [sq.json.sha, 1, "Add c (squashed)", alice.name, walt.name],
         "squash commit",
       );
+      // List pull requests associated with a commit: the merge commit, the squash commit, and an
+      // open pull request's head each name their pull request; a branch name stands for its tip.
+      await git(work, "fetch", "-q", remote(R, alice), "main");
+      await git(work, "checkout", "-q", "-B", "assoc", "FETCH_HEAD");
+      writeFileSync(join(work, "d.txt"), "assoc\n");
+      await git(work, "add", ".");
+      await git(work, "commit", "-qm", "add d");
+      await git(work, "push", "-q", remote(R, alice), "assoc");
+      const assocHead = await git(work, "rev-parse", "HEAD");
+      const open = await ok<Pull>("POST", api("/pulls"), {
+        auth: bearer(alice),
+        body: { title: "Add d", head: "assoc", base: "main" },
+      });
+      const commitPulls = async (ref: string) =>
+        (
+          await ok<Pull[]>(
+            "GET",
+            `/api/v3/repos/acceptance/${R}/commits/${ref}/pulls`,
+            { auth: bearer(rita) },
+          )
+        ).map((p) => [p.number, p.state, p.merge_commit_sha, p.head.sha]);
+      eq(
+        await commitPulls(m.json.sha),
+        [[n, "closed", m.json.sha, pr.head.sha]],
+        "commit pulls: the merge commit",
+      );
+      eq(
+        (await commitPulls(sq.json.sha)).map(([x, s, c]) => [x, s, c]),
+        [[o.number, "closed", sq.json.sha]],
+        "commit pulls: the squash commit",
+      );
+      eq(
+        (await commitPulls(assocHead.toUpperCase())).map(([x, s]) => [x, s]),
+        [[open.number, "open"]],
+        "commit pulls: an open pull request's head",
+      );
+      eq(
+        (await commitPulls("assoc")).map(([x]) => x),
+        [open.number],
+        "commit pulls: a branch name",
+      );
+      eq(await commitPulls("0".repeat(40)), [], "commit pulls: none");
+      eq(
+        (
+          await call(
+            "GET",
+            `/api/v3/repos/acceptance/${R}/commits/no-such-branch/pulls`,
+            { auth: bearer(rita) },
+          )
+        ).status,
+        422,
+        "commit pulls: an unknown branch",
+      );
+      eq(
+        (
+          await call(
+            "GET",
+            `/api/v3/repos/acceptance/${R}/commits/${m.json.sha}/pulls`,
+            { auth: bearer(olga) },
+          )
+        ).status,
+        404,
+        "commit pulls: an outsider",
+      );
       // Subrequest budget on the expensive ones.
       const expensive: [method: string, path: string][] = [
         ["GET", api(`/pulls/${o.number}`)],

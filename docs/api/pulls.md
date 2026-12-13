@@ -234,6 +234,16 @@ earlier approvals (**re-review on push**).
 
 #### `GET /api/repos/:repo/pulls?state=open|closed|all&head=<branch>&base=<branch>&sort=created|updated|popularity|long-running&direction=desc|asc`
 
+#### `GET /api/v3/repos/{owner}/{repo}/commits/{commit_sha}/pulls?per_page=30&page=1`
+GitHub's "List pull requests associated with a commit": an array of pull requests, in the shape
+`GET …/pulls` lists them, newest first, with `Link`. It lists the pull requests that landed as this
+commit (their `merge_commit_sha`: the merge commit, the squash commit, or the tip a rebase left on
+the base) and the open ones whose head it is. `commit_sha` is a full commit id (any case) or a
+branch name, which stands for the branch's tip; an unknown branch is a `422` (`No commit found for
+SHA: …`), and a commit no pull request landed as or opened from is `[]`. Unlike GitHub, the other
+commits a merged pull request brought in (a merge's branch commits, a rebase's earlier ones) don't
+name it: only the commit it landed as does. One Repo DO read (`pulls:read`).
+
 #### `POST /api/repos/:repo/pulls`
 `{"title", "head": branch|"owner:branch", "base": branch, "body"?, "draft"?, "head_repo"?:
 "owner/name"}` → `201 pull`. Both branches must exist and differ; one open pull request per

@@ -957,6 +957,32 @@ export const pullRoutes: Route[] = [
     },
   },
   {
+    // GitHub's "List pull requests associated with a commit": the pull requests that landed as this
+    // commit (merge_commit_sha: a merge, a squash, or a rebase's tip) and the open ones whose head
+    // it is. A branch name stands for its tip. One Repo DO call (pulls/store.ts commitPulls).
+    method: "GET",
+    pattern: "/commits/:sha/pulls",
+    action: "pulls:read",
+    async handler(c) {
+      const sha = c.params.sha ?? fail(404, "Not Found");
+      const pg = paging(c.url);
+      const r =
+        (await c.stub.commitPulls(sha, pg)) ??
+        fail(422, `No commit found for SHA: ${sha}`);
+      const cond = await c.conditional(r.version);
+      if (cond.notModified !== null) return cond.notModified;
+      return withHeaders(
+        page(
+          c.url,
+          r.items.map((d) => pullJson(c, d)),
+          r.total,
+          pg,
+        ),
+        cond.headers,
+      );
+    },
+  },
+  {
     method: "POST",
     pattern: "/pulls",
     action: "pulls:write",
