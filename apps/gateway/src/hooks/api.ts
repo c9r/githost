@@ -2,6 +2,7 @@
 // `hooks:admin`. Hooks and their delivery log live in the Repo DO (src/hooks/store.ts).
 
 import { hookTargetRefusal } from "./target";
+import { isJsonObject, type Json, type JsonObject, parseJson } from "../json";
 import { ghFail, ghJson, type Route, type V3Ctx } from "../api/v3";
 import { linkNext, perPage } from "../events/paging";
 import type {
@@ -40,7 +41,7 @@ const configOut = (cfg: HookConfig) => ({
   content_type: cfg.content_type,
   insecure_ssl: cfg.insecure_ssl,
   url: cfg.url,
-  ...(cfg.secret ? { secret: "********" } : {}),
+  ...(cfg.secret !== null ? { secret: "********" } : {}),
 });
 
 function deliveryOut(c: V3Ctx, d: DeliveryRow, full: boolean) {
@@ -72,11 +73,10 @@ function deliveryOut(c: V3Ctx, d: DeliveryRow, full: boolean) {
   return out;
 }
 
-async function body(req: Request): Promise<Record<string, unknown>> {
+async function body(req: Request): Promise<JsonObject> {
   try {
-    const v = await req.json();
-    if (v && typeof v === "object" && !Array.isArray(v))
-      return v as Record<string, unknown>;
+    const v = parseJson(await req.text());
+    if (isJsonObject(v)) return v;
   } catch {
     // fall through
   }
@@ -88,12 +88,14 @@ const unprocessable = (msg: string): never =>
 
 function parseConfig(
   c: V3Ctx,
-  v: unknown,
-  prev: HookConfig | null,
+  v: Json | undefined,
+  prev: HookConfig | undefined,
 ): HookConfig {
-  if (v === undefined && prev) return prev;
-  if (!v || typeof v !== "object") return unprocessable("config is required");
-  const o = v as Record<string, unknown>;
+  if (v === undefined && prev !== undefined) return prev;
+  if (typeof v !== "object" || v === null)
+    return unprocessable("config is required");
+  // GitHub-style leniency kept: a list is a config with nothing set.
+  const o: JsonObject = Array.isArray(v) ? {} : v;
   const url = o.url ?? prev?.url;
   if (typeof url !== "string") return unprocessable("config.url is required");
   let u: URL;
@@ -103,7 +105,7 @@ function parseConfig(
     return unprocessable("config.url is not a URL");
   }
   const refused = hookTargetRefusal(u, c.env);
-  if (refused) unprocessable(`config.url ${refused}`);
+  if (refused !== null) unprocessable(`config.url ${refused}`);
   const ct = o.content_type ?? prev?.content_type ?? "form";
   if (ct !== "json" && ct !== "form")
     unprocessable("config.content_type must be json or form");
@@ -122,7 +124,7 @@ function parseConfig(
             typeof o.secret === "boolean"
           ? String(o.secret)
           : unprocessable("config.secret must be a string");
-  if (secret && secret.length > 1000)
+  if (secret !== null && secret.length > 1000)
     unprocessable("config.secret is too long");
   return {
     url,
@@ -147,6 +149,12 @@ const hookId = (c: V3Ctx) => {
   return Number.isInteger(n) && n > 0 ? n : ghFail(404, "Not Found");
 };
 
+/** The `:delivery_id` parameter; a non-number is 0, which no delivery has. */
+const deliveryId = (c: V3Ctx): number => {
+  const n = Number(c.params.delivery_id);
+  return Number.isNaN(n) ? 0 : n;
+};
+
 async function hook(c: V3Ctx): Promise<HookRow> {
   const h = await c.repo.getHook(hookId(c));
   return h ?? ghFail(404, "Not Found");
@@ -154,9 +162,10 @@ async function hook(c: V3Ctx): Promise<HookRow> {
 
 /** Queue a ping or a redelivery: one send to `hook-deliveries`. */
 async function enqueue(c: V3Ctx, m: DeliveryMessage): Promise<void> {
-  if (!c.env.HOOK_DELIVERIES)
-    ghFail(503, "webhook deliveries are not configured");
-  await c.env.HOOK_DELIVERIES!.send(m, { contentType: "json" });
+  const queue = c.env.HOOK_DELIVERIES;
+  if (queue === undefined)
+    return ghFail(503, "webhook deliveries are not configured");
+  await queue.send(m, { contentType: "json" });
 }
 
 const ping = (c: V3Ctx, h: HookRow) =>
@@ -209,7 +218,7 @@ const table: Route[] = [
       const v = await body(c.req);
       if (v.name !== undefined && v.name !== "web")
         unprocessable("name must be web");
-      const config = parseConfig(c, v.config, null);
+      const config = parseConfig(c, v.config, undefined);
       const events = v.events === undefined ? ["push"] : parseEvents(v.events);
       const active = v.active === undefined ? true : v.active === true;
       const h = await c.repo.createHook(c.full!.full, {
@@ -298,7 +307,8 @@ const table: Route[] = [
       const h = await hook(c);
       const n = perPage(c.url);
       const cursor = c.url.searchParams.get("cursor");
-      const before = cursor && /^\d+$/.test(cursor) ? Number(cursor) : null;
+      const before =
+        cursor !== null && /^\d+$/.test(cursor) ? Number(cursor) : null;
       const rows = (await c.repo.hookDeliveries(
         h.id,
         n,
@@ -306,7 +316,7 @@ const table: Route[] = [
       )) as DeliveryRow[];
       const last = rows.at(-1);
       const headers =
-        rows.length === n && last
+        rows.length === n && last !== undefined
           ? linkNext(c.url, "cursor", String(last.id))
           : {};
       return ghJson(
@@ -321,11 +331,10 @@ const table: Route[] = [
     pattern: `${P}/:hook_id/deliveries/:delivery_id`,
     action: "metadata:read",
     handler: async (c) => {
-      const d = await c.repo.hookDelivery(
-        hookId(c),
-        Number(c.params.delivery_id) || 0,
-      );
-      return d ? ghJson(deliveryOut(c, d, true)) : ghFail(404, "Not Found");
+      const d = await c.repo.hookDelivery(hookId(c), deliveryId(c));
+      return d !== null
+        ? ghJson(deliveryOut(c, d, true))
+        : ghFail(404, "Not Found");
     },
   },
   {
@@ -333,24 +342,21 @@ const table: Route[] = [
     pattern: `${P}/:hook_id/deliveries/:delivery_id/attempts`,
     action: "metadata:read",
     handler: async (c) => {
-      const d = await c.repo.hookDelivery(
-        hookId(c),
-        Number(c.params.delivery_id) || 0,
-      );
-      if (!d) ghFail(404, "Not Found");
-      if (d!.redeliverable === false)
+      const d = await c.repo.hookDelivery(hookId(c), deliveryId(c));
+      if (d === null) return ghFail(404, "Not Found");
+      if (d.redeliverable === false)
         ghFail(
           422,
           "This delivery's payload was longer than githost stores (64 KB), and its event is past the 7 days events are kept, so it can't be sent again.",
         );
       await enqueue(c, {
         repo: c.full!.full,
-        hook: d!.hook_id,
-        seq: d!.event_seq,
-        event: d!.event,
-        action: d!.action,
-        guid: d!.guid,
-        redeliver: d!.id,
+        hook: d.hook_id,
+        seq: d.event_seq,
+        event: d.event,
+        action: d.action,
+        guid: d.guid,
+        redeliver: d.id,
       });
       return ghJson({}, 202);
     },
