@@ -826,12 +826,12 @@ export class Registry extends CountedDurableObject<Env> {
     );
   }
 
-  /** A person's identities from this object: only until D1's copy is marked mirrored (registry-client.ts signinIdentities). */
+  /** A person's identities, as this object (the source) has them: tests compare D1's copy with it. No request reads them here (registry-client.ts signinIdentities reads D1). */
   signinIdentities(login: string): SignIn.IdentityVal[] {
     return SignInSql.selectIdentitiesOf(this.sql, login);
   }
 
-  /** The settings from this object: only until D1's copy is marked mirrored (registry-client.ts signinSettings). */
+  /** The settings, as this object (the source) has them: tests compare D1's copy with it. No request reads them here (registry-client.ts signinSettings reads D1). */
   signinSettings(): SignIn.Settings {
     return SignInOps.settings(this.sql);
   }
