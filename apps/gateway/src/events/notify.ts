@@ -263,7 +263,12 @@ export async function notifyConsumer(
       const actor = ev.actor.login;
       const look = {
         look: true,
-        state: stateFor(ev.notify, undefined, ev.id, ev.seq),
+        state: stateFor(
+          ev.notify,
+          ev.notify.look !== undefined ? { state: ev.notify.look } : undefined,
+          ev.id,
+          ev.seq,
+        ),
       };
       const own = [...mine.values()].find(
         (d) => d.login.toLowerCase() === actor.toLowerCase(),
@@ -316,7 +321,13 @@ export async function notifyConsumer(
  */
 export function stateFor(
   spec: NotifySpec,
-  p: Participant | undefined,
+  p:
+    | {
+        reason?: Participant["reason"] | undefined;
+        state?: Participant["state"];
+        watch?: Participant["watch"];
+      }
+    | undefined,
   event: string,
   seq: number,
 ): SlotState {
