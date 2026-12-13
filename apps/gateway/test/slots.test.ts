@@ -11,6 +11,7 @@ import { describe, expect, it } from "vitest";
 import type { NotifySpec, RepoRef } from "../src/events/emit";
 import type { Delivery, Inbox } from "../src/events/inbox";
 import { inboxStub, stateFor } from "../src/events/notify";
+import { bodyOf } from "../src/push/copy";
 import { retainBy } from "../src/retention";
 import { watchFacets } from "../src/watches/store";
 import {
@@ -189,6 +190,37 @@ describe("settling", () => {
         { key: KEY, reason: "comment", unread: 1 },
       ]);
     });
+  });
+
+  it("an unread thread says what its push said; once read it says nothing more", async () => {
+    const { login, stub, run } = inbox();
+    const pushed = await run((sql) => {
+      deliverSlot(
+        sql,
+        d(login, "assign", 1, { assigned: "1" }, { assigned: "0" }),
+        T,
+        SETTLE,
+      );
+      deliverSlot(
+        sql,
+        d(login, "comment", 2, { comments: "1" }, { comments: "0" }, "bo"),
+        T + 1_000,
+        SETTLE,
+      );
+      const [fired, ...more] = fireDue(sql, T + 31_000);
+      expect(more).toEqual([]);
+      if (fired === undefined) throw new Error("nothing fired");
+      const id = sql.exec<{ id: number }>("SELECT id FROM threads").one().id;
+      return { id, body: bodyOf(fired) };
+    });
+    const t = await stub.get(pushed.id);
+    if (t === undefined || t.change === undefined) throw new Error("no change");
+    expect(bodyOf({ reason: t.reason, actor: t.actor, change: t.change })).toBe(
+      pushed.body,
+    );
+    expect(pushed.body).toMatch(/^Assigned to you · /);
+    expect(await stub.markRead(pushed.id)).toBe(true);
+    expect((await stub.get(pushed.id))?.change).toBeUndefined();
   });
 
   it("the actor's own change is a look: it never notifies, and closes what it answered", async () => {

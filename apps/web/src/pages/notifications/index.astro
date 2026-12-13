@@ -270,7 +270,7 @@ const unreadAll = recent.filter((t) => t.unread).length;
                       </a>
                       <p class="meta">
                         <span>{KIND[t.subject.type]}{numberOf(t) ? ` #${numberOf(t)}` : ""}</span>
-                        <span class="nt-dot">{REASON[t.reason] ?? t.reason}</span>
+                        <span class="nt-dot">{t.summary ?? REASON[t.reason] ?? t.reason}</span>
                         {t.actor && <span class="nt-dot by"><Who name={t.actor.login} kind={t.actor.type === "Bot" ? "Bot" : "User"} size={16} /></span>}
                         <span class="nt-dot"><Time at={Date.parse(t.updated_at)} /></span>
                       </p>

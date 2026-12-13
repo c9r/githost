@@ -134,7 +134,9 @@ function commonDir(paths: string[]): string {
 }
 
 /** "You were mentioned · 3 new comments from ana, bo". */
-export function bodyOf(s: Settled): string {
+export function bodyOf(
+  s: Pick<Settled, "reason" | "actor" | "change">,
+): string {
   const parts = [whyOf(s)];
   const said = s.change.items
     .map((c) => changeOf(c, s.reason))
