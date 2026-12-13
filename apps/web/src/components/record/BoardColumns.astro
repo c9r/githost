@@ -1,0 +1,95 @@
+---
+/**
+ * A board's columns, in order: on the board page whole, and on a project page compact (the open
+ * columns' top cards, the done column folded away). Order is priority: each open column's top card
+ * is marked Next, and someone who may reorder gets a Move menu on every card, offering only the
+ * moves the board page will make (lib/board-order.ts `place`).
+ *
+ * @example <BoardColumns repo="acme/plans" board={board} base="main" me="ada" steer={{ action }} />
+ */
+import BoardCard from "./BoardCard.astro";
+import { closedOf, inOrder, place, titleOf } from "../../lib/board-order";
+import type { Board } from "../../lib/record";
+
+interface Props {
+  repo: string;
+  board: Board;
+  base: string;
+  me?: string | undefined;
+  /** Compact: at most this many cards per column, and the done column left out. */
+  max?: number;
+  /** Heading level for the column titles. */
+  level?: 2 | 3;
+  /** Reordering, for someone who may: where Move posts, and the card just moved (its menu takes focus). */
+  steer?: { action: string; focus?: string | undefined };
+}
+const { repo, base, me, max, level = 2, steer } = Astro.props;
+// Each column in the board's order: rank as a number, lower first, then cards without one.
+const board = inOrder(Astro.props.board);
+const H = level === 2 ? "h2" : "h3";
+const label = titleOf;
+// The closed column (done) folds; every other is open.
+const values = board.columns.map((c) => c.value);
+const done = closedOf(board);
+const folded = (v: string | null) => v === done;
+const columns = max !== undefined ? board.columns.filter((c) => !folded(c.value)) : board.columns;
+const doneCount = board.columns.find((c) => folded(c.value))?.count ?? 0;
+---
+<div class:list={["board-cols", { compact: max !== undefined }]}>
+  {columns.map((c, i) => {
+    const id = `col-${board.project.replace(/\W+/g, "-")}-${i}`;
+    const cards = max !== undefined ? c.cards.slice(0, max) : c.cards;
+    const open = !folded(c.value);
+    const list = (
+      <>
+        <ol class="board-list" aria-labelledby={id}>
+          {cards.map((card, n) => (
+            <BoardCard
+              repo={repo}
+              card={card}
+              base={base}
+              page={board.project}
+              me={me}
+              next={open && n === 0}
+              steer={steer !== undefined ? {
+                can: { top: place(board, card.path, { to: "top" }) !== undefined, up: place(board, card.path, { to: "up" }) !== undefined, down: place(board, card.path, { to: "down" }) !== undefined, bottom: place(board, card.path, { to: "bottom" }) !== undefined },
+                others: values.filter((v): v is string => v !== null && v !== c.value),
+                action: steer.action,
+                focus: steer.focus === card.path,
+              } : undefined}
+            />
+          ))}
+        </ol>
+        {c.count > cards.length && <p class="small muted">and {c.count - cards.length} more</p>}
+      </>
+    );
+    return folded(c.value) && c.count > 0 ? (
+      <details class="board-col">
+        <summary><H id={id} class="board-col-h">{label(c.value)}{" "}<span class="count">{c.count}</span></H></summary>
+        {list}
+      </details>
+    ) : (
+      <section class="board-col" aria-labelledby={id}>
+        <H id={id} class="board-col-h">{label(c.value)}{" "}<span class="count">{c.count}</span></H>
+        {c.count === 0 ? <p class="small muted">None</p> : list}
+      </section>
+    );
+  })}
+</div>
+{max !== undefined && doneCount > 0 && <p class="small muted board-done">{doneCount} {label(done)} · on the board</p>}
+<style>
+  /* Side by side where there's room, each column its own height; stacked on a phone. */
+  .board-cols { display: grid; gap: var(--space-4); align-items: start; }
+  @media (min-width: 720px) {
+    .board-cols { grid-auto-flow: column; grid-auto-columns: minmax(16rem, 1fr); overflow-x: auto; padding-bottom: var(--space-2); }
+  }
+  .board-col { display: grid; gap: var(--space-2); align-content: start; padding: var(--space-3); background: var(--bg-subtle); border-radius: var(--radius-container); }
+  .board-col-h { display: flex; align-items: baseline; gap: var(--space-2); margin: 0; font-size: var(--text-md); font-weight: var(--fw-semibold); }
+  .board-col-h .count { font-size: var(--text-sm); font-weight: var(--fw-normal); color: var(--fg-muted); }
+  details.board-col > summary { cursor: pointer; }
+  details.board-col > summary .board-col-h { display: inline; }
+  details.board-col[open] > summary { margin-bottom: var(--space-2); }
+  .board-list { display: grid; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
+  .board-col > p { margin: 0; }
+  .board-done { margin: var(--space-2) 0 0; }
+</style>

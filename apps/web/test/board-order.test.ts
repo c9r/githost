@@ -1,0 +1,235 @@
+// A board's order as people steer it (lib/board-order.ts): ranks are fractional-index strings
+// compared as strings, a move rewrites only the card that moved, and the page drawn straight after
+// a move shows it where the commit put it.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+  inOrder,
+  place,
+  rankBetween,
+  slot,
+  withMoved,
+} from "../src/lib/board-order.ts";
+// Cards and boards as lib/record.ts types them (that module reaches the app's worker types, which
+// Node's tests don't load).
+type Card = {
+  path: string;
+  project: string;
+  title: string;
+  column: string | null;
+  rank: string | null;
+  assignees: string[];
+  labels: string[];
+  updated: string;
+  branch: string | null;
+};
+type Board = {
+  project: string;
+  column: string;
+  order: string;
+  pending: boolean;
+  built_from: string | null;
+  description: null;
+  columns: { value: string | null; count: number; cards: Card[] }[];
+};
+
+void test("a rank between two others is the shortest number between them, a whole one when it fits", () => {
+  assert.equal(rankBetween(undefined, undefined), "1");
+  assert.equal(rankBetween(1, 5), "3");
+  assert.equal(rankBetween(3, 4), "3.5");
+  assert.equal(rankBetween(3, 3.5), "3.3");
+  assert.equal(rankBetween(undefined, 1), "0");
+  assert.equal(rankBetween(undefined, 0.5), "0");
+  assert.equal(rankBetween(undefined, 0), "-1");
+  assert.equal(rankBetween(4, undefined), "5");
+  assert.equal(rankBetween(4.5, undefined), "5");
+  assert.equal(rankBetween(2, 2), undefined);
+  assert.equal(rankBetween(3, 1), undefined);
+});
+
+void test("60 moves into one gap stay in order and short, spreading a few neighbors when it fills", () => {
+  // Cards ranked 1..6; each time a new card goes between the second and third.
+  let ranks = [1, 2, 3, 4, 5, 6];
+  let touched = 0;
+  for (let i = 0; i < 60; i++) {
+    const r = slot(ranks, 2);
+    assert.ok(r !== undefined, `move ${i}: room`);
+    assert.ok(
+      r.renumber.length <= 4,
+      `move ${i}: at most four neighbors renumbered`,
+    );
+    touched = Math.max(touched, r.renumber.length);
+    const next = [...ranks];
+    for (const n of r.renumber) next[n.index] = Number(n.rank);
+    next.splice(2, 0, Number(r.rank));
+    for (const x of [r.rank, ...r.renumber.map((n) => n.rank)])
+      assert.ok(
+        x.length <= 16 && !/e/.test(x),
+        `move ${i}: ${x} is written short`,
+      );
+    assert.ok(
+      next.every((x, j) => j === 0 || (next[j - 1] ?? x) < x),
+      `move ${i}: in order ${next.join(" ")}`,
+    );
+    ranks = next;
+  }
+  assert.ok(touched > 0, "the gap filled at least once, and was spread");
+});
+
+const card = (path: string, column: string, rank: string | null): Card => ({
+  path,
+  project: "",
+  title: path,
+  column,
+  rank,
+  assignees: [],
+  labels: [],
+  updated: "2026-12-01T00:00:00Z",
+  branch: null,
+});
+const board = (cols: { [value: string]: Card[] }): Board => ({
+  project: "",
+  column: "state",
+  order: "rank",
+  pending: false,
+  built_from: null,
+  description: null,
+  columns: Object.entries(cols).map(([value, cards]) => ({
+    value,
+    count: cards.length,
+    cards,
+  })),
+});
+// Ranks as people write them: whole numbers, one card without a rank, one with something else.
+const b = board({
+  todo: [
+    card("a", "todo", "1"),
+    card("b", "todo", "2"),
+    card("c", "todo", "3"),
+    card("u1", "todo", null),
+    card("u2", "todo", "soon"),
+  ],
+  doing: [card("d", "doing", "7")],
+  done: [],
+});
+const rankOf = (bd: Board, col: string) =>
+  bd.columns.find((c) => c.value === col)!.cards.map((k) => k.path);
+const moved = (
+  column: string,
+  rank: string,
+  after: string | null,
+  said: string,
+) => ({ column, rank, renumber: [], after, said });
+
+void test("a move puts the card between its new neighbors, and only it changes", () => {
+  assert.deepEqual(
+    place(b, "c", { to: "top" }),
+    moved("todo", "0", null, "Moved to the top"),
+  );
+  assert.deepEqual(
+    place(b, "c", { to: "up" }),
+    moved("todo", "1.5", "a", "Moved up"),
+  );
+  assert.deepEqual(
+    place(b, "a", { to: "down" }),
+    moved("todo", "2.5", "b", "Moved down"),
+  );
+  assert.deepEqual(
+    place(b, "a", { to: "bottom" }),
+    moved("todo", "4", "c", "Moved to the bottom"),
+  );
+  assert.deepEqual(
+    place(b, "a", { column: "doing" }),
+    moved("doing", "8", "d", "Moved to Doing"),
+  );
+  assert.deepEqual(
+    place(b, "a", { column: "done" }),
+    moved("done", "1", null, "Moved to Done"),
+  );
+});
+
+void test("a move that goes nowhere, or a card not on the board, writes nothing", () => {
+  assert.equal(place(b, "a", { to: "top" }), undefined);
+  assert.equal(place(b, "a", { to: "up" }), undefined);
+  assert.equal(place(b, "c", { to: "down" }), undefined);
+  assert.equal(place(b, "c", { to: "bottom" }), undefined);
+  assert.equal(place(b, "a", { column: "todo" }), undefined);
+  assert.equal(place(b, "nope", { to: "top" }), undefined);
+});
+
+void test("a card without a number joins the numbered ones going up, and can't go down", () => {
+  // The first one goes up past the last numbered card; one further down, to just after them.
+  assert.equal(place(b, "u1", { to: "up" })?.rank, "2.5");
+  assert.equal(place(b, "u2", { to: "up" })?.rank, "4");
+  assert.equal(place(b, "u2", { to: "top" })?.rank, "0");
+  assert.equal(place(b, "u1", { to: "down" }), undefined);
+  assert.equal(place(b, "u1", { to: "bottom" }), undefined);
+});
+
+void test("a crowded gap renumbers a few neighbors in the same move", () => {
+  const tight = board({
+    todo: [
+      card("p", "todo", "1"),
+      card("q", "todo", "1.000000000001"),
+      card("r", "todo", "5"),
+    ],
+  });
+  const r = place(tight, "r", { to: "up" });
+  assert.ok(
+    r !== undefined && r.renumber.length > 0 && r.after === "p",
+    JSON.stringify(r),
+  );
+  const ranks = new Map([
+    ["p", "1"],
+    ["q", "1.000000000001"],
+    ["r", r.rank],
+    ...r.renumber.map((n) => [n.path, n.rank] as const),
+  ]);
+  assert.ok(
+    Number(ranks.get("p")) < Number(ranks.get("r")) &&
+      Number(ranks.get("r")) < Number(ranks.get("q")),
+    JSON.stringify([...ranks]),
+  );
+});
+
+void test("columns read in number order, not as strings, with cards without a number last", () => {
+  const mixed = board({
+    todo: [
+      card("ten", "todo", "10"),
+      card("x", "todo", null),
+      card("nine", "todo", "9"),
+      card("half", "todo", "0.5"),
+    ],
+  });
+  assert.deepEqual(rankOf(inOrder(mixed), "todo"), [
+    "half",
+    "nine",
+    "ten",
+    "x",
+  ]);
+});
+
+void test("the page drawn after a move shows the card where it went, in its new column", () => {
+  assert.deepEqual(rankOf(withMoved(b, "c", "todo", null, "0"), "todo"), [
+    "c",
+    "a",
+    "b",
+    "u1",
+    "u2",
+  ]);
+  assert.deepEqual(rankOf(withMoved(b, "u2", "todo", "c", "4"), "todo"), [
+    "a",
+    "b",
+    "c",
+    "u2",
+    "u1",
+  ]);
+  const across = withMoved(b, "a", "doing", "d", "8");
+  assert.deepEqual(rankOf(across, "todo"), ["b", "c", "u1", "u2"]);
+  assert.deepEqual(rankOf(across, "doing"), ["d", "a"]);
+  assert.deepEqual(
+    across.columns.map((c) => c.count),
+    [4, 2, 0],
+  );
+  assert.equal(withMoved(b, "nope", "todo", null, "1"), b);
+});
