@@ -17,8 +17,16 @@ import type { Abilities, Pull } from "../../lib/collab";
 import type { Decision } from "../../lib/api";
 import { short } from "../../lib/format";
 import Icon from "../Icon.astro";
-interface Props { pull: Pull; can: Abilities; id?: string; me?: string | null; decision?: Decision | null }
-const { pull, can, id = "review", me = null, decision = null } = Astro.props;
+interface Props {
+  pull: Pull;
+  can: Abilities;
+  id?: string | undefined;
+  me?: string | null | undefined;
+  decision?: Decision | null | undefined;
+  /** The viewer's own approval of this head stands: Approve is said as done, not offered again. */
+  approved?: boolean | undefined;
+}
+const { pull, can, id = "review", me = null, decision = null, approved = false } = Astro.props;
 const open = pull.state === "open" && !pull.merged;
 const v = decision?.viewer;
 const author = !!me && me === pull.user.login;
@@ -26,9 +34,9 @@ const approve = v ? v.approve.allowed : can.can_review.ok;
 const feedback = v ? v.feedback.allowed : can.can_review.ok;
 const delegate = v ? v.delegate.allowed : can.can_review.ok || author;
 const full = approve || feedback;
-// Who to ask by default: the asker (for a held decision), else the author (a writer's row), else
-// the first suggested or requested reviewer (the author's row).
-const who = v?.delegate.asker?.login ?? (!author ? pull.user.login : v?.delegate.suggested?.[0]?.login ?? pull.requested_reviewers?.[0]?.login ?? "");
+// Who to ask by default: the asker (for a held decision), else the first suggested or requested
+// reviewer. Never the author (they can't review their own pull request) nor the viewer.
+const who = v?.delegate.asker?.login ?? [...(v?.delegate.suggested ?? []), ...(pull.requested_reviewers ?? [])].map((u) => u.login).find((l) => l !== pull.user.login && l !== me) ?? "";
 ---
 {open && (full || delegate || me) && (
   <section class:list={["review-form", { "rf-full": full }]} aria-labelledby={`${id}-h`} id={id}>
@@ -44,9 +52,16 @@ const who = v?.delegate.asker?.login ?? (!author ? pull.user.login : v?.delegate
         {who && <input type="hidden" name="delegate_default" value={who} />}
         <fieldset class="rf-choices">
           <legend class="sr-only">{full ? "Your review" : "Who to ask"}</legend>
-          {approve && (
+          {approve && approved && (
+            <div class="rf-choice rf-approve rf-done">
+              <span class="rf-icon" aria-hidden="true"><Icon name="check" /></span>
+              <span class="rf-name">You approved</span>
+              <span class="rf-what">At this head. A new push asks again.</span>
+            </div>
+          )}
+          {approve && !approved && (
             <label class="rf-choice rf-approve">
-              <input type="radio" name="event" value="APPROVE" aria-keyshortcuts="A" />
+              <input type="radio" name="event" value="APPROVE" aria-keyshortcuts="A" required />
               <span class="rf-icon" aria-hidden="true"><Icon name="check" /></span>
               <span class="rf-name">Approve<kbd class="rf-key" aria-hidden="true">A</kbd></span>
               <span class="rf-what">Ready to merge at this head{v && v.approve.counts === false ? " (recorded; it doesn't count toward the rule)" : ""}.</span>
@@ -54,7 +69,7 @@ const who = v?.delegate.asker?.login ?? (!author ? pull.user.login : v?.delegate
           )}
           {feedback && (
             <label class="rf-choice rf-feedback">
-              <input type="radio" name="event" value="REQUEST_CHANGES" aria-keyshortcuts="R" />
+              <input type="radio" name="event" value="REQUEST_CHANGES" aria-keyshortcuts="R" required />
               <span class="rf-icon" aria-hidden="true"><Icon name="comment" /></span>
               <span class="rf-name">Request changes<kbd class="rf-key" aria-hidden="true">R</kbd></span>
               <span class="rf-what">Changes for {pull.user.login} to make. Merging waits for the next push.</span>
@@ -62,7 +77,7 @@ const who = v?.delegate.asker?.login ?? (!author ? pull.user.login : v?.delegate
           )}
           {delegate && (
             <label class="rf-choice rf-delegate">
-              <input type="radio" name="event" value="DELEGATE" aria-keyshortcuts="D" checked={!full} />
+              <input type="radio" name="event" value="DELEGATE" aria-keyshortcuts="D" checked={!full} required />
               <span class="rf-icon" aria-hidden="true"><Icon name="people" /></span>
               <span class="rf-name">Ask {who || "someone"}<kbd class="rf-key" aria-hidden="true">D</kbd></span>
               <span class="rf-what">{full ? "They decide in your place: " : "They can approve, request changes or ask someone else: "}{who ? <>{who}, or someone else:</> : <>name an agent or a person:</>}</span>
@@ -72,7 +87,7 @@ const who = v?.delegate.asker?.login ?? (!author ? pull.user.login : v?.delegate
         </fieldset>
         <div class="rf-note">
           <label for={`${id}-body`} class="rf-note-l">Comment <span class="hint">{feedback ? "optional; required to request changes" : "optional"}</span></label>
-          <textarea id={`${id}-body`} name="body" rows="3" placeholder={full ? "Leave a comment" : "What should they look at?"}></textarea>
+          <textarea id={`${id}-body`} name="body" rows="3" placeholder={full ? "Say what to change, or why it's ready" : "What should they look at?"}></textarea>
         </div>
         <div class="rf-actions">
           <p class="hint rf-after">{full ? `${pull.user.login} is notified in the conversation and its event feed.` : "They're notified."}</p>
@@ -131,14 +146,21 @@ const who = v?.delegate.asker?.login ?? (!author ? pull.user.login : v?.delegate
   .rf-note-l .hint { margin-left: var(--space-1); }
   .rf-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-4); }
   .rf-after { margin: 0; }
+  /* The act sits at the right, as the conversation's own Comment and Close do, even when the hint wraps. */
+  .rf-send { margin-left: auto; }
   /* The act names the answer once one is chosen. */
   .rf-l { display: none; }
   .review-form:has(input[value="APPROVE"]:checked) .rf-l-APPROVE,
   .review-form:has(input[value="REQUEST_CHANGES"]:checked) .rf-l-REQUEST_CHANGES,
   .review-form:has(input[value="DELEGATE"]:checked) .rf-l-DELEGATE { display: inline; }
   .review-form:has(input[name="event"]:checked) .rf-l0 { display: none; }
-  /* Before a choice the act waits: quiet, and not yet a target. */
-  .review-form:not(:has(input[name="event"]:checked)) .rf-send { background: var(--bg-neutral); color: var(--fg-muted); pointer-events: none; }
+  /* The note belongs to an answer: it opens once one is chosen, so at rest the page has one comment
+     box (the conversation's own, below). Sending with no answer chosen asks for one (required). */
+  .review-form:not(:has(input[name="event"]:checked)) .rf-note { display: none; }
+  /* Done: your approval of this head, said, not offered again. */
+  .rf-done { cursor: default; background: var(--bg-subtle); }
+  .rf-done:hover { border-color: var(--border-default); background: var(--bg-subtle); }
+  .rf-done .rf-icon { color: var(--fg-on-emphasis); background: var(--tone); }
   @media (pointer: coarse) { .rf-key { display: none; } }
   @media (max-width: 47.99rem) { .rf-choices { grid-template-columns: minmax(0, 1fr); } }
   @media (forced-colors: active) {

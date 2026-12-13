@@ -7,7 +7,7 @@
  * @example <PullHeader repo={name} pull={pull} tab="conversation" />
  */
 import type { Pull } from "../../lib/collab";
-import { checksFailing, kindOf, ms, names, ownersOf } from "../../lib/collab";
+import { authorMove, checksFailing, headBranch, kindOf, ms, names, ownersOf } from "../../lib/collab";
 import Session from "../Session.astro";
 import { commitPath, plural, pullCommitsPath, pullFilesPath, pullPath, queuePath } from "../../lib/format";
 import { ordinal } from "../../lib/collab-forms";
@@ -39,12 +39,16 @@ const { repo, pull, tab, note, editHref, me, canWeighIn = false } = Astro.props;
 const commits = Astro.props.commits ?? pull.commits;
 const files = Astro.props.files ?? pull.changed_files;
 const n = pull.number;
+const branch = headBranch(pull);
 const open = pull.state === "open" && !pull.merged;
-// While required checks fail it's the author's move, whatever the reviews say (the API's
-// waiting_on agrees once it knows about checks; until then the blockers decide here).
-const w = open && checksFailing(pull) ? { kind: "author" as const, logins: [pull.user.login] } : pull.waiting_on;
+// While the branch conflicts with its base, or required checks fail, it's the author's move, whatever
+// the reviews say (the API's waiting_on agrees once it knows about checks; until then the blockers
+// decide here). A conflict leads: nothing else settles until the branch is updated.
+const conflict = open && pull.mergeable === false;
+const failing = open && !conflict && checksFailing(pull);
+const w = conflict || failing ? { kind: "author" as const, logins: [pull.user.login] } : pull.waiting_on;
 const waitLine = !open || !w || w.kind === "nobody" ? null
-  : w.kind === "author" ? (checksFailing(pull) ? "Required checks are failing" : `${pull.user.login} is addressing review comments`)
+  : w.kind === "author" ? (failing ? "Required checks are failing" : authorMove(pull.user.login, pull.base.ref, conflict))
   : w.kind === "reviewers" ? (w.logins.length ? `Ready for review: ${names(w.logins)}` : "Ready for review")
   : w.logins.length ? `Ready to merge: ${names(w.logins)}` : "Ready to merge";
 // Provenance: whom the author acts for, and the latest session that says why (from GET pull).
@@ -56,7 +60,7 @@ const wanted = !named && w?.kind === "reviewers" && w.logins.length === 0 && can
 const mine = named || wanted;
 // Said plainly when the move is the viewer's own: what's theirs to do, not a list with their name in it.
 const others = (w && w.kind !== "nobody" ? w.logins : []).filter((l) => l !== me);
-const mineKind = !named || !w || w.kind === "nobody" ? null : w.kind === "author" && checksFailing(pull) ? "checks" : w.kind;
+const mineKind = !named || !w || w.kind === "nobody" ? null : w.kind === "author" && conflict ? "conflict" : w.kind === "author" && failing ? "checks" : w.kind;
 const count = commits && commits > 0 ? `${plural(commits, "commit")} ` : "";
 // In its base's merge queue, where it stands is the news: it's already on its way, whatever the
 // reviews say (feedback still matters: the review form stays below the merge box).
@@ -68,9 +72,9 @@ const queued = open ? (pull.merge_queue_entry ?? null) : null;
     <p class="item-head-meta">
       <IssueState state={pull.state} pull={pull} />
       {pull.merged ? (
-        <span><Who name={pull.merged_by?.login ?? pull.user.login} kind={kindOf(pull.merged_by ?? pull.user)} showKind /> merged {count}into <Ref name={pull.base.ref} /> from <Ref name={pull.head.ref} />{pull.merge_commit_sha && <> as <span class="ink-links merge-oid"><Oid oid={pull.merge_commit_sha} href={commitPath(repo, pull.merge_commit_sha)} /></span></>} <Time at={ms(pull.merged_at)} /></span>
+        <span><Who name={pull.merged_by?.login ?? pull.user.login} kind={kindOf(pull.merged_by ?? pull.user)} showKind /> merged {count}into <Ref name={pull.base.ref} /> {branch !== undefined && <>from <Ref name={branch} /></>}{pull.merge_commit_sha && <> as <span class="ink-links merge-oid"><Oid oid={pull.merge_commit_sha} href={commitPath(repo, pull.merge_commit_sha)} /></span></>} <Time at={ms(pull.merged_at)} /></span>
       ) : (
-        <span><Who name={pull.user.login} kind={kindOf(pull.user)} showKind forWhom={owners.get(pull.user.login)} /> {pull.state === "open" ? "wants to merge" : "proposed merging"} {count}into <Ref name={pull.base.ref} /> from <Ref name={pull.head.ref} /></span>
+        <span><Who name={pull.user.login} kind={kindOf(pull.user)} showKind forWhom={owners.get(pull.user.login)} /> {pull.state === "open" ? "wants to merge" : "proposed merging"} {count}into <Ref name={pull.base.ref} /> {branch !== undefined && <>from <Ref name={branch} /></>}</span>
       )}
       {session && <Session url={session.url} />}
     </p>
@@ -79,8 +83,8 @@ const queued = open ? (pull.merge_queue_entry ?? null) : null;
         <span>In the merge queue · {ordinal(queued.position)} in line for <a class="ink-meta" href={queuePath(repo, pull.base.ref)}>{pull.base.ref}</a></span>
       </NextBand>
     ) : waitLine && w && w.kind !== "nobody" && (
-      <NextBand tone={w.kind} mine={mine} icon={w.kind === "author" ? (checksFailing(pull) ? "x-circle" : "pencil") : w.kind === "reviewers" ? "eye" : "git-merge"}>
-        {wanted ? <span>{waitLine}. <strong>Your review is requested.</strong></span> : named ? <span>{mineKind === "merger" ? <strong>Ready for you to merge.</strong> : mineKind === "reviewers" ? <><strong>Your review is requested.</strong>{others.length > 0 && ` Also requested from ${names(others)}.`}</> : mineKind === "checks" ? <><strong>Required checks are failing.</strong> Over to you.</> : <><strong>New review comments</strong> to address.</>}</span> : <span>{waitLine}.</span>}
+      <NextBand tone={w.kind} mine={mine} icon={w.kind === "author" ? (conflict || failing ? "x-circle" : "pencil") : w.kind === "reviewers" ? "eye" : "git-merge"}>
+        {wanted ? <span>{waitLine}. <strong>Your review is requested.</strong></span> : named ? <span>{mineKind === "merger" ? <strong>Ready for you to merge.</strong> : mineKind === "reviewers" ? <><strong>Your review is requested.</strong>{others.length > 0 && ` Also requested from ${names(others)}.`}</> : mineKind === "checks" ? <><strong>Required checks are failing.</strong> Over to you.</> : mineKind === "conflict" ? <><strong>Update your branch with {pull.base.ref}:</strong> it has conflicts.</> : <><strong>New review comments</strong> to address.</>}</span> : <span>{waitLine}.</span>}
         {mine && <a slot="action" class="btn btn-sm" href={w.kind === "merger" ? "#merge" : "#review"}>{w.kind === "merger" ? "Merge" : "Review"}</a>}
       </NextBand>
     )}

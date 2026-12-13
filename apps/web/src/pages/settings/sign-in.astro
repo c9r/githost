@@ -57,7 +57,7 @@ const describe = (i: LinkedIdentity) => i.email ?? `${i.providerName} account ${
       </div>
       <div class="set-sheet">
         {identities.length === 0 ? (
-          <p class="set-empty"><Icon name="shield-lock" /> None yet. You sign in with a token; link a provider below to sign in with it instead.</p>
+          <p class="set-empty"><Icon name="shield-lock" /> None yet. You sign in with a token{info.providers.length > 0 ? "; link a provider below to sign in with it instead." : ". This instance has no sign-in providers set up."}</p>
         ) : (
           <ul class="set-rows" aria-labelledby="linked-h">
             {identities.map((i) => (

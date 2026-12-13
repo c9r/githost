@@ -26,16 +26,11 @@
 .side-sec > p a { color: var(--fg-default); }
 .side .small { font-size: var(--text-sm); }
 .side .muted.small { color: var(--fg-subtle); }
-/* Under the title: only where the sidebar stacks below the conversation, as a wrapping row. */
+/* Where the sidebar stacks below the conversation it stays one block, whole, in that one place
+   (the review of af76b3e: split between the title and the foot it read as two sidebars). */
 .side-top { display: none; }
 @media (max-width: 63.24rem) {
-  .side-top { display: flex; flex-wrap: wrap; gap: var(--space-3) var(--space-5); padding-bottom: var(--space-3); border-bottom: 1px solid var(--border-muted); }
-  .side-top .side-sec { padding: 0; border-bottom: 0; min-width: 0; }
-  /* In the flow: its text lines up with the label and values above (the padding is only the hover fill). */
-  .side-top .side-edit > summary { position: static; margin-inline-start: calc(-1 * var(--space-2)); }
-  .side-top > .hint { flex-basis: 100%; }
   .side:not(.side-top) { position: static; }
-  .side:not(.side-top) .facts-sec { display: none; }
 }
 
 /* ---- PeopleList: who's in a conversation, each name with whom it acts for under it and its kind
