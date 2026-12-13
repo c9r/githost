@@ -106,7 +106,9 @@ export function subscriptionOf(env: Env, v: unknown): Subscription | undefined {
 }
 
 /** The VAPID config, or undefined when the instance hasn't set it (push off). */
-export function vapidOf(env: Env): Vapid | undefined {
+export function vapidOf(
+  env: Pick<Env, "VAPID_KEYS" | "VAPID_SUBJECT" | "PUBLIC_ORIGIN">,
+): Vapid | undefined {
   if (env.VAPID_KEYS === undefined || env.VAPID_KEYS === "") return undefined;
   const k = JSON.parse(env.VAPID_KEYS) as {
     publicKey?: unknown;
