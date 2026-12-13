@@ -628,7 +628,7 @@ async function repoRoutes(
   }
   if (a === "record" && !b && m === "GET") {
     // The record (repo/record.ts, docs/api/record.md "Record"): one Repo DO read, computed after ref
-    // updates, never here. The root's page, or `?project=<path>`'s. for_you: the "For the owner"
+    // updates, never here. The root's page, or `?project=<path>`'s. for_you: the "For you"
     // lines, for the repository's administrators only.
     need(c, "contents:read");
     const anonymous = c.auth.subject.type === "Anonymous";
