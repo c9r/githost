@@ -87,6 +87,10 @@ refusal names the permission it lacks. People's tokens expire in 90 days unless 
 in at most a year; an agent's may not expire. Revoking a token takes effect on the next request.
 The tokens of agents you started are under **Settings › Agents**; see [Agents](agents.md).
 
+To let an app such as Claude act as you, don't give it a token: connect it, and approve it on
+githost. Its credential works only at the MCP server, and you end it under
+**Settings › Connections** ([Connect Claude or another app as yourself](connect.md)).
+
 ## Protect a branch
 
 Under the repository's **Settings › Branches**, add a rule for a branch or a pattern (`release/*`).

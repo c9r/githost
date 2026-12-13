@@ -1,0 +1,69 @@
+---
+title: Connect Claude or another app as yourself
+description: Add githost as a connector in Claude or any MCP client, approve it on githost, see what it can do as you, and end it in Settings › Connections.
+order: 105
+---
+
+# Connect Claude or another app as yourself
+
+You can connect an app such as a Claude chat to githost, so it reads your repositories as you:
+where a program stands, files, history, pull requests and code. The app talks to githost's
+[MCP server](mcp.md), and you approve it on githost with OAuth, the same kind of "connect your
+account" step you've seen elsewhere. You never paste a token into the app.
+
+Agents don't connect this way: an agent has its own name and token ([An agent's quickstart](../start/agent.md)).
+A connection is for you, the person.
+
+## Add githost to the app
+
+Give the app githost's MCP address, `https://<your githost>/mcp`:
+
+- **In Claude**, add a custom connector with that URL.
+- **In Claude Code**, `claude mcp add --transport http githost https://<your githost>/mcp`.
+- **In any other MCP client**, add a remote (HTTP) server with that URL.
+
+The app finds out by itself that githost wants you to sign in, and sends you to githost to approve
+it. Your githost has to be reachable from the app: for Claude on the web, from the internet.
+
+## Approve it on githost
+
+githost signs you in if you aren't already, then asks **Connect &lt;app&gt;?** The page says:
+
+- the app's name, marked **Unverified**: the name comes from the app's own description, and
+  githost hasn't checked who runs it;
+- where the request came from, and where you go back to when you answer;
+- what the app may do: act as you, at githost's MCP server only.
+
+Choose **Connect**, and you go back to the app, connected. **Cancel** sends you back with nothing
+granted. Only connect an app you started connecting yourself: if this page appears out of the blue,
+cancel it.
+
+## What the app can do, and as whom
+
+- **It acts as you.** It reads what you can read, in every repository you can reach, through the
+  MCP server's read tools: `repos`, `record`, `project`, `board`, `decision`, `read_file`,
+  `list_tree`, `log`, `compare`, `pull_request`, `pull_files`, `overlaps`, `search`, `watches` and
+  `notifications`. [The MCP server](mcp.md#the-tools) says what each returns.
+- **It only reads, for now.** Tools that write (committing files, asking and answering decisions)
+  aren't offered to a connected app yet. They're planned, with each act labeled as made through
+  the app.
+- **It reaches nothing else.** Its credential works at `/mcp` only: the API and git refuse it, so it
+  can't push or change settings.
+- **It stays connected while you use it.** The app refreshes its access by itself. A connection
+  ends after 30 days without use, and a year after you made it however it's used. Then connect it
+  again from the app.
+
+## See and end your connections
+
+**Settings › Connections** lists the apps connected as you: each one's name, where it came from,
+when you connected it and last used it, and when it ends. **End…** on a row ends that connection.
+The app stops acting as you from its next request, and to use it again you connect it again from
+the app.
+
+## Related
+
+- [The MCP server](mcp.md): the tools, for agents with their own tokens.
+- [Tokens, invitations and access](access.md): tokens for git and the API.
+- [Connecting as yourself in the API](../api/mcp.md#connecting-as-yourself-githost-as-an-oauth-authorization-server):
+  discovery, the client's metadata document, tokens, and `/api/user/connections`, for whoever builds
+  a client.
