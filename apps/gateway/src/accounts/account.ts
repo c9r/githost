@@ -1638,7 +1638,7 @@ export class Account extends DurableObject<Env> {
         );
       if (o.status === "rejected") {
         console.error(
-          `revoke cascade ${this.info()?.login} → ${c.login}: ${(o.reason as Error)?.message}`,
+          `revoke cascade ${this.info()?.login} → ${c.login}: ${o.reason instanceof Error ? o.reason.message : String(o.reason)}`,
         );
         break;
       }
@@ -2676,7 +2676,7 @@ export class Account extends DurableObject<Env> {
       )
       .toArray();
     // Rows were narrowed, so the walk had a chain (narrowPage answers none without one).
-    const person = a.chain?.at(-1)?.login;
+    const person = a.chain.at(-1)?.login;
     if (person === undefined)
       throw new Error(`narrow ${a.login}: narrowed rows but no chain`);
     try {

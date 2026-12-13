@@ -39,10 +39,14 @@ export function work(body: unknown): IndexMessage | null {
     return b.kind === "issues" || b.kind === "deleted"
       ? null
       : (body as IndexMessage);
+  const r = b.repo;
+  const full =
+    typeof r === "object" && r !== null && "full_name" in r
+      ? r.full_name
+      : undefined;
+  if (typeof b.type !== "string" || typeof full !== "string") return null;
   const ev = body as PushEnvelope;
-  if (typeof ev.type !== "string" || typeof ev.repo?.full_name !== "string")
-    return null;
-  const repo = handleOf(ev.repo.full_name);
+  const repo = handleOf(full);
   // An unreadable time is no time (the queue's delay then counts from now).
   const at = typeof ev.at === "string" ? Date.parse(ev.at) : NaN;
   const msg: IndexMessage = Number.isNaN(at) ? { repo } : { repo, at };

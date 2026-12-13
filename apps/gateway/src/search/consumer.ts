@@ -81,7 +81,7 @@ export async function indexRepo(
   const fresh = out.segments.map((s) => s.key).filter((k) => !before.has(k));
   // The invocation's subrequests so far, counting the swap, kept for GET /api/v3/search/index.
   const stats = {
-    ...(out.stats ?? {}),
+    ...out.stats,
     subrequests: (budgetOf(env)?.used ?? 0) + 1,
   };
   const r = await stub.swapCodeManifest(

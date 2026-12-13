@@ -179,7 +179,7 @@ async function searchNamed(
     .bind(JSON.stringify(names))
     .all<{ handle: string; tenant: number }>();
   const by = new Map<number, string[]>();
-  for (const r of results ?? [])
+  for (const r of results)
     by.set(r.tenant, [...(by.get(r.tenant) ?? []), r.handle]);
   const parts = await Promise.all(
     [...by].map(([t, hs]) =>
