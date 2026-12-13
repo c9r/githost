@@ -10,13 +10,23 @@ const [dir, counter, i] = process.argv.slice(2);
 const out = join(dir, "..", `concurrent-out-${i}`);
 mkdirSync(out, { recursive: true });
 const r = await cachedBuild(
-  { dir, names: ["githost-engine", "githost-runner"], hash: (name) => `src-${name}`, toolchain: "test-host-000000000000", log: () => {}, pollMs: 20 },
+  {
+    dir,
+    names: ["githost-engine", "githost-runner"],
+    hash: (name) => `src-${name}`,
+    toolchain: "test-host-000000000000",
+    log: () => {},
+    pollMs: 20,
+  },
   async () => {
     appendFileSync(counter, i);
     await new Promise((r) => setTimeout(r, 2000));
     const paths: Record<string, string> = {};
-    for (const name of ["githost-engine", "githost-runner"]) writeFileSync((paths[name] = join(out, name)), `${name} from ${i}`);
+    for (const name of ["githost-engine", "githost-runner"])
+      writeFileSync((paths[name] = join(out, name)), `${name} from ${i}`);
     return paths;
   },
 );
-process.stdout.write(JSON.stringify({ built: r.built, engine: r.paths["githost-engine"] }));
+process.stdout.write(
+  JSON.stringify({ built: r.built, engine: r.paths["githost-engine"] }),
+);
