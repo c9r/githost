@@ -19,7 +19,7 @@ interface Props {
   class?: string;
 }
 const { repo, rows, decisions = [], me, id, class: cls } = Astro.props;
-const feedbackFor = (d: Decision) => d.feedback !== null && me !== undefined && d.asked_by?.login === me;
+const feedbackFor = (d: Decision) => d.feedback !== null && me !== undefined && d.asked_by !== null && d.asked_by.login === me;
 const head = rows.slice(0, 5);
 const rest = rows.slice(5);
 const file = (p: string) => p.split("/").pop() ?? p;

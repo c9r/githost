@@ -123,7 +123,7 @@ const crumbs = [
       <Breadcrumbs items={crumbs} />
       <p class="dc-state">
         {open ? <Label variant="attention">Open</Label> : <Label variant="done">Decided</Label>}
-        <span class="muted small">{asked ? <>Asked of {asked.map((l, i) => <>{i > 0 && (i === asked.length - 1 ? " and " : ", ")}<Who name={l} size={16} /></>)}</> : "Asked of the repository's administrators"}{d.asked_by !== null && <> · asked by <Who name={d.asked_by.login} size={16} /></>} · updated <Time at={Date.parse(d.updated)} />{open && d.feedback !== null && <> · feedback from <Who name={d.feedback.by} size={16} /> <Time at={Date.parse(d.feedback.at)} /></>}</span>
+        <span class="muted small">{asked ? <>Asked of {asked.map((l, i) => <>{i > 0 && (i === asked.length - 1 ? " and " : ", ")}<Who name={l} size={16} /></>)}</> : "Asked of the repository's administrators"}{d.asked_by !== null && <> · asked by <Who name={d.asked_by.login ?? d.asked_by.name} link={d.asked_by.login !== null} size={16} /></>} · updated <Time at={Date.parse(d.updated)} />{open && d.feedback !== null && <> · feedback from <Who name={d.feedback.login ?? d.feedback.name} link={d.feedback.login !== null} size={16} /> <Time at={Date.parse(d.feedback.at)} /></>}</span>
       </p>
       <h1 id="decision-h" class="dc-title">{d.title}</h1>
     </header>

@@ -95,6 +95,13 @@ export type DecidedBy = {
   author: Who;
   pusher: { login: string; kind: string; at: string } | null;
 };
+/** A commit's author as the record reads it: the claimed login (null when the email claims none), and who pushed it when that was someone else. */
+export type DecisionAuthor = {
+  login: string | null;
+  name: string;
+  at: string;
+  pushed_by: string | null;
+};
 /** A decision file (docs/api/record.md "Decisions"): open while `decided` is null. */
 export type Decision = {
   path: string;
@@ -109,10 +116,10 @@ export type Decision = {
   /** Null while open, or when the engine's walks didn't reach the deciding commit (`known` false). */
   decided_by: DecidedBy | null;
   known: boolean;
-  /** Whoever first brought the file into the record; null for a file first met in a rebuild. */
-  asked_by: { login: string; at: string } | null;
-  /** Feedback waiting on the asker, while it's open; cleared by the asker's next change or a decision. */
-  feedback: { by: string; at: string } | null;
+  /** The author of the commit that added the file. */
+  asked_by: DecisionAuthor | null;
+  /** The newest commit that grew "## Feedback", by someone other than the asker, while it's open; the asker's next change clears it. */
+  feedback: DecisionAuthor | null;
 };
 /** On the record summary's pages; null without `decisions:` in .githost/config. */
 export type Decisions = {
