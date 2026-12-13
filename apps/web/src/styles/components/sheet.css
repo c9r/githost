@@ -1,6 +1,6 @@
 /* ---- Sheet: the surface everything sits on. A hairline, the canvas and the card's lift, square.
    A sheet holds rows (.sheet-rows of ItemRows), groups of rows under a small head
-   (.sheet-group), or a body. docs/UI.md "Sheet". */
+   (.sheet-group), or a body. docs/contributing/ui.md "Sheet". */
 .sheet {
   list-style: none;
   margin: 0;

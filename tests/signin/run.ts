@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Sign-in end to end (docs/SIGNIN.md), against the real host and a local identity provider that
+// Sign-in end to end (docs/selfhost/signin.md), against the real host and a local identity provider that
 // speaks real OIDC and GitHub's OAuth (tests/signin/mock-idp.ts):
 //   - in a real browser ($PROGRAM_BROWSER; skipped without one): the first administrator claims
 //     the instance through the claim link, chooses a username and sets the join policy; a person

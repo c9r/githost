@@ -1,4 +1,4 @@
-// /api/graphql (docs/API.md, "GraphQL"): gh 2.107.0's operations end to end, in GitHub's shapes,
+// /api/graphql (docs/api/graphql.md, "GraphQL"): gh 2.107.0's operations end to end, in GitHub's shapes,
 // as writers, a reader and an outsider, and the subrequest audit. Every GraphQL answer must
 // carry the gateway's measured count (x-githost-subrequests) and the plan's worst case
 // (x-githost-graphql-plan): measured ≤ plan ≤ 16 on every request, and each operation's plan

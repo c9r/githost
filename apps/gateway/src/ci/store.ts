@@ -3280,7 +3280,7 @@ export function jobLive(
 }
 
 /** Ops the Repo DO's `ci(op, args)` runs. Each returns plain data, or a CiError. */
-// ---- conditional reads (docs/API.md, "Conditional requests"; ci/api.ts condPage) ----
+// ---- conditional reads (docs/api/v3.md, "Conditional requests"; ci/api.ts condPage) ----
 
 /** Ops that only read CI's tables. Every other op bumps CI's change counter (over-bumping only costs a cache miss). */
 const READ_OPS = new Set([

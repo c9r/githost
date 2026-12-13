@@ -1680,7 +1680,7 @@ export class Repo extends DurableObject<Env> {
     return record.readRecord(this.sql, viewer);
   }
 
-  /** What this repository keeps only for a while (src/retention.ts, docs/RETENTION.md): one bounded page of each, when due. */
+  /** What this repository keeps only for a while (src/retention.ts, docs/selfhost/retention.md): one bounded page of each, when due. */
   private async retention(now: number): Promise<void> {
     // Past 2 GB, a daily warning naming the largest tables (src/storagewatch.ts).
     await warnIfLarge(
@@ -1748,7 +1748,7 @@ export class Repo extends DurableObject<Env> {
     return page.through >= Number.MAX_SAFE_INTEGER ? null : now;
   }
 
-  // ---- export and restore (repo/export.ts, docs/BACKUP.md) ----
+  // ---- export and restore (repo/export.ts, docs/selfhost/backup.md) ----
 
   /** Snapshot the repository for an export (one transaction) and describe it. */
   async exportStart(): Promise<exp.ExportManifest> {
@@ -1829,7 +1829,7 @@ export class Repo extends DurableObject<Env> {
     );
     if ("ok" in out) {
       touchState(this.sql);
-      // No queue step survives a restore: every merge queue group is built again (docs/BACKUP.md).
+      // No queue step survives a restore: every merge queue group is built again (docs/selfhost/backup.md).
       this.ctx.storage.transactionSync(() =>
         queue.restored(this.db, Date.now()),
       );
@@ -2572,7 +2572,7 @@ export class Repo extends DurableObject<Env> {
           : { id: u.new, ...(u.author ? { author: u.author } : {}) },
         pusher: { name: a.name, email: null },
         reason,
-        // Ours: provenance (docs/API.md "Provenance"): who pushed (by id), for whom, the push's
+        // Ours: provenance (docs/api/record.md "Provenance"): who pushed (by id), for whom, the push's
         // session option, and its commits' trailer sessions (≤20).
         provenance: prov.pushEventProvenance(a, deleted ? null : this.pushing),
         // Ours: the repository's default branch after this update (search indexes only it).

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // `pnpm selfhost`: provision and deploy a githost instance on your own Cloudflare account, or
-// upgrade it. docs/SELFHOST.md is the guide; this is the command it runs.
+// upgrade it. docs/selfhost/index.md is the guide; this is the command it runs.
 //
 //   pnpm selfhost [--host git.example.com] [--account <id>] [--prefix githost]
 //                 [--images prebuilt|docker] [--image-source ghcr.io/<owner>]
@@ -108,7 +108,7 @@ type Registry = Awaited<ReturnType<typeof startRegistry>>;
 
 const CF_REGISTRY = "registry.cloudflare.com";
 
-/** R2 lifecycle rules for the packs bucket (docs/DEPLOY.md, "Packs" and "CI logs"). */
+/** R2 lifecycle rules for the packs bucket (docs/selfhost/deploy.md, "Packs" and "CI logs"). */
 const LIFECYCLE = [
   // Temporary fetch packs a failed response left behind.
   { name: "expire-fetch-tmp", prefix: "tmp/", days: 1 },
@@ -481,7 +481,7 @@ try {
       }
       d1Ids[name] = have.find((x) => x.name === name)?.uuid!;
       if (!d1Ids[name]) fail(`D1 ${name} was created but isn't listed`);
-      // Read replication spreads reads over regions (docs/DEPLOY.md). wrangler shows the setting but
+      // Read replication spreads reads over regions (docs/selfhost/deploy.md). wrangler shows the setting but
       // has no command to change it, so this is one API call with wrangler's credentials. Without
       // it every read goes to the primary, which is correct, so a failure only warns.
       const info: { read_replication?: { mode?: string } } = JSON.parse(
@@ -540,7 +540,7 @@ try {
       );
     }
     // R2's default rule aborts incomplete multipart uploads after 7 days; artifacts and caches
-    // upload in parts and depend on it (docs/CI.md, "Caches"). Put one back if it's gone.
+    // upload in parts and depend on it (docs/using/ci.md, "Caches"). Put one back if it's gone.
     if (!/Abort incomplete multipart/i.test(listed)) {
       await must([
         "r2",
@@ -653,7 +653,7 @@ try {
       } catch (e) {
         if (/^no image /.test((e as Error).message))
           fail(
-            `${(e as Error).message}. CI hasn't published the ${img.key} image for this checkout yet (.github/workflows/images.yml builds it on every push to main that changes it), or the package is private and ${ghcrToken ? "GITHOST_GHCR_TOKEN's user can't see it" : "needs GITHOST_GHCR_TOKEN"} (GitHub can answer "not found" for both). Wait for the workflow, see docs/SELFHOST.md "Container images", or build it yourself with --images docker (needs Docker).`,
+            `${(e as Error).message}. CI hasn't published the ${img.key} image for this checkout yet (.github/workflows/images.yml builds it on every push to main that changes it), or the package is private and ${ghcrToken ? "GITHOST_GHCR_TOKEN's user can't see it" : "needs GITHOST_GHCR_TOKEN"} (GitHub can answer "not found" for both). Wait for the workflow, see docs/selfhost/index.md "Container images", or build it yourself with --images docker (needs Docker).`,
           );
         throw e;
       }

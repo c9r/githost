@@ -437,7 +437,7 @@ function startWrangler(): ChildProcess {
       ...(process.env.GITHOST_RATE_LIMITS
         ? ["--var", `RATE_LIMITS:${process.env.GITHOST_RATE_LIMITS}`]
         : []),
-      // Sign-in providers (docs/SIGNIN.md): AUTH_* and ADMIN_CLAIM pass through as given (tests/signin
+      // Sign-in providers (docs/selfhost/signin.md): AUTH_* and ADMIN_CLAIM pass through as given (tests/signin
       // points them at its mock IdP). AUTH_SECRET signs the flow's cookies: fresh each start unless given.
       "--var",
       `AUTH_SECRET:${process.env.AUTH_SECRET || randomBytes(32).toString("base64")}`,
@@ -449,7 +449,7 @@ function startWrangler(): ChildProcess {
               k === "ADMIN_CLAIM"),
         )
         .flatMap(([k, v]) => ["--var", `${k}:${v}`]),
-      // Plans and billing (apps/gateway/src/plans, src/billing; docs/DEPLOY.md "Plans and limits", "Billing with Stripe"), off unless set: GITHOST_PLANS,
+      // Plans and billing (apps/gateway/src/plans, src/billing; docs/selfhost/deploy.md "Plans and limits", "Billing with Stripe"), off unless set: GITHOST_PLANS,
       // GITHOST_STRIPE_SECRET_KEY, … become PLANS, STRIPE_SECRET_KEY, … (tests/billing, scripts/stripe-check.ts).
       // Prefixed, so a STRIPE_SECRET_KEY in someone's shell never turns billing on by accident.
       ...[

@@ -2,7 +2,7 @@
 // R2 under `tmp/<repo>/archive-<tree>-<prefix hash>.<ext>` (bounded bodies: never in its
 // response); the Worker streams the object with one R2 get. The engine remembers what it
 // uploaded, so a second request for the same tree and prefix costs no rebuild; `tmp/` expires
-// (R2 lifecycle, docs/DEPLOY.md), and if the object is gone the engine rebuilds it (`force`).
+// (R2 lifecycle, docs/selfhost/deploy.md), and if the object is gone the engine rebuilds it (`force`).
 // Cost: engine 1 + R2 get 1, or 2 + 2 when the object expired under a fresh marker.
 import type { Env } from "../env";
 import { packKey, sliced } from "../packstore";

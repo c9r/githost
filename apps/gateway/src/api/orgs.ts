@@ -1,4 +1,4 @@
-// Organizations, members and teams: /api/orgs (docs/API.md, "Organizations and teams").
+// Organizations, members and teams: /api/orgs (docs/api/accounts.md, "Organizations and teams").
 // Each request: one owner-view call to the org's Account DO, then a bounded number of others.
 import { createAccount, ensureAcceptanceOrg } from "../accounts/create";
 import { addOwners, setMembership } from "../accounts/orgs";

@@ -1,4 +1,4 @@
-// POST /api/graphql: the GraphQL subset gh sends (docs/API.md, "GraphQL"), in GitHub's schema
+// POST /api/graphql: the GraphQL subset gh sends (docs/api/graphql.md, "GraphQL"), in GitHub's schema
 // names and shapes. In order, and nothing reaches a Durable Object before step 4:
 // 1. parse and validate against the static schema (schema.ts);
 // 2. plan (plan.ts): pagination bounds, nodes, depth, the repositories touched, and the worst-case

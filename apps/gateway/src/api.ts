@@ -569,7 +569,7 @@ async function repoRoutes(
     return json({ patterns: pats });
   }
   if (a === "export" || a === "restore") {
-    // Export and restore (docs/BACKUP.md): everything in the repository, so its admins only.
+    // Export and restore (docs/selfhost/backup.md): everything in the repository, so its admins only.
     need(c, "members:admin");
     const who = { key: c.key, stub: c.stub };
     return a === "export"
@@ -627,7 +627,7 @@ async function repoRoutes(
     );
   }
   if (a === "record" && !b && m === "GET") {
-    // The record summary (repo/record.ts, docs/API.md "Record"): one Repo DO read, computed after
+    // The record summary (repo/record.ts, docs/api/record.md "Record"): one Repo DO read, computed after
     // ref updates, never here. for_you: lines naming the viewer, and the owner phrases for admins.
     need(c, "contents:read");
     const anonymous = c.auth.subject.type === "Anonymous";
@@ -733,14 +733,14 @@ async function events(
     return json(await TenantReads.events(env, t, reader, fq));
   } catch (e) {
     if (!(e instanceof TenantReads.CursorGone)) throw e;
-    // The feed keeps 90 days (docs/RETENTION.md), and each tenant's cursors are its own: what came
+    // The feed keeps 90 days (docs/selfhost/retention.md), and each tenant's cursors are its own: what came
     // after this cursor may be gone, or it's another feed's, so say so.
     return json(
       {
         message:
           "This cursor is older than the feed's 90-day window, or belongs to another feed: some events after it may be missing. Resync from current state, then follow the feed from `cursor`.",
         cursor: String(e.through),
-        documentation_url: "docs/RETENTION.md",
+        documentation_url: "docs/selfhost/retention.md",
       },
       410,
     );
@@ -871,7 +871,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     });
 
   // The post-deploy call for the D1 read copies (src/mirror-sync.ts): site administrators, never a
-  // fine-grained token. Repeat until "pending" is 0 (docs/DEPLOY.md).
+  // fine-grained token. Repeat until "pending" is 0 (docs/selfhost/deploy.md).
   if (
     parts[0] === "admin" &&
     parts[1] === "mirror" &&
@@ -1095,7 +1095,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     }
   }
 
-  // An instance's accounts, for its backup (docs/BACKUP.md): every account by login, then one
+  // An instance's accounts, for its backup (docs/selfhost/backup.md): every account by login, then one
   // account's profile. Never a token, session or secret. Restore goes through the ordinary
   // create, member and team calls, so their events and indexes follow.
   // The accounts export's pages come from the Registry DO, the source of truth (a backup must
@@ -1329,7 +1329,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
   }
 
   // Point-in-time recovery of one repository's or account's Durable Object, or the Registry's
-  // (src/pitr.ts, docs/BACKUP.md): 3 calls. The answer's `undo` recovers to just before.
+  // (src/pitr.ts, docs/selfhost/backup.md): 3 calls. The answer's `undo` recovers to just before.
   if (
     parts[0] === "admin" &&
     parts[1] === "pitr" &&

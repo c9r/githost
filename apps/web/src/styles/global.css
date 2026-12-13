@@ -1,5 +1,5 @@
 /* githost UI styles, in cascade order: tokens, base, the shell, components, content patterns.
-   docs/UI.md describes each layer. Page-specific rules live in the page's own <style>. */
+   docs/contributing/ui.md describes each layer. Page-specific rules live in the page's own <style>. */
 @import "./tokens.css";
 @import "./base.css";
 @import "./shell.css";

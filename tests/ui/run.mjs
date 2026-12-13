@@ -31,7 +31,7 @@
 // Fails (exit 1) on any differing page, with the diff, actual and baseline images written to
 // $UI_DIFF_DIR (gate.ts sets it beside its logs; else a temp dir) and their paths printed, and on
 // any page wider than its viewport or component off its line, with page, theme, width and selector.
-// --plant injects a known violation into every page, to see a failing run (docs/UI.md).
+// --plant injects a known violation into every page, to see a failing run (docs/contributing/ui.md).
 import { spawn, spawnSync } from "node:child_process";
 import {
   existsSync,
@@ -224,7 +224,7 @@ let failures = 0;
 // 0. Safari's baseline, read from the source (Chromium can't see it): no inline box clips its own text.
 for (const f of inlineBaseline()) {
   console.log(
-    `FAIL inline-baseline: ${f.file}:${f.line} ${f.selector}: an inline box with overflow has its baseline at its bottom edge in Safari (docs/UI.md "Baselines")`,
+    `FAIL inline-baseline: ${f.file}:${f.line} ${f.selector}: an inline box with overflow has its baseline at its bottom edge in Safari (docs/contributing/ui.md "Baselines")`,
   );
   failures++;
 }
@@ -604,14 +604,14 @@ try {
     );
   if (overflows.length) {
     console.log(
-      `\nFAIL pages: ${overflows.length} page views are wider than their viewport or didn't load (docs/UI.md "Checking your page"):`,
+      `\nFAIL pages: ${overflows.length} page views are wider than their viewport or didn't load (docs/contributing/ui.md "Checking your page"):`,
     );
     for (const r of overflows) console.log(`  ${r}`);
   } else if (RULE !== "baseline")
     say(`overflow: every page fits its width, on ${views} page views`);
   if (baselines.length) {
     console.log(
-      `\nFAIL baseline rule: ${baselines.length} inline components sit off their line (text more than 0.5px off its baseline, a box more than 2px off its text's middle; docs/UI.md "Checking your page"):`,
+      `\nFAIL baseline rule: ${baselines.length} inline components sit off their line (text more than 0.5px off its baseline, a box more than 2px off its text's middle; docs/contributing/ui.md "Checking your page"):`,
     );
     for (const b of baselines) console.log(`  ${b}`);
   } else if (RULE !== "overflow")

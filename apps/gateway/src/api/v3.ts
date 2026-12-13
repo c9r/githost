@@ -401,7 +401,7 @@ export async function v3(req: Request, env: Env, url: URL): Promise<Response> {
     ? new Request(req.url, { method: "GET", headers: req.headers })
     : req;
   const path = url.pathname.slice("/api/v3".length).replace(/\/+$/, "") || "/";
-  // Rate limits (docs/API.md "Rate limits"): a conditional request is charged 0 now, and 1 below
+  // Rate limits (docs/api/rate-limits.md "Rate limits"): a conditional request is charged 0 now, and 1 below
   // if it answers 200; GET /rate_limit is free; writes count toward the secondary limit.
   const conditionalReq =
     r.headers.has("if-none-match") || r.headers.has("if-modified-since");
@@ -454,7 +454,7 @@ export async function chargeAfter(env: Env, m: MeterCtx): Promise<void> {
   if (pending) await pending;
 }
 
-// ---- conditional requests (docs/API.md, "Conditional requests") ----
+// ---- conditional requests (docs/api/v3.md, "Conditional requests") ----
 
 /** What a conditional answer carries: caching stays private to the caller who was authorized. */
 const CACHE_HEADERS = {

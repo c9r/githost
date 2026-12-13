@@ -1,4 +1,4 @@
-// GitHub's users and organizations, read side (/api/v3; docs/API.md, "REST API v3"): profiles,
+// GitHub's users and organizations, read side (/api/v3; docs/api/v3.md, "REST API v3"): profiles,
 // an account's repositories, an org's members and teams. Data: Account DOs (profile, members,
 // teams; accounts/account.ts) and the Registry's index (repositories the viewer reads). Every
 // handler makes at most 3 subrequests of its own, named on each (plus the router's one to
@@ -355,7 +355,7 @@ async function getUserByLogin(c: V3Ctx): Promise<Response> {
 }
 
 /**
- * Ours, on an agent (V2, docs/API.md "Agents"): its creator and chain for anyone who sees it; its
+ * Ours, on an agent (V2, docs/api/accounts.md "Agents"): its creator and chain for anyone who sees it; its
  * grant and where its chain narrowed what it held only for itself, its chain, its owner and site
  * administrators (they name repositories). One D1 query when its grant lists repositories.
  */

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Billing end to end (docs/DEPLOY.md "Billing with Stripe"): githost with plans and Stripe
+// Billing end to end (docs/selfhost/deploy.md "Billing with Stripe"): githost with plans and Stripe
 // configured, against Stripe's official API mock, with webhook fixtures signed as Stripe signs them.
 //
 //   node tests/billing/run.ts --serve

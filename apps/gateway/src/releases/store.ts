@@ -4,7 +4,7 @@
 import type { Kind } from "../registry";
 
 // Frozen: version 1 of the Repo DO's "releases" migrations (repo/schema.ts).
-// Change these tables with a new migration there, never here (src/migrate.ts, docs/UPGRADING.md).
+// Change these tables with a new migration there, never here (src/migrate.ts, docs/selfhost/upgrading.md).
 export const RELEASE_SCHEMA = `
   CREATE TABLE IF NOT EXISTS releases (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

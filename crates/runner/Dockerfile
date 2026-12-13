@@ -11,7 +11,7 @@ FROM debian:bookworm-slim
 # What jobs commonly expect on a runner: bash, git (the checkout builtin leaves a .git jobs can
 # use), curl, a compiler toolchain's basics. bubblewrap sandboxes each job; the runner probes it
 # at start. Where the Container doesn't allow it (no user namespaces), the container is the
-# boundary (GITHOST_RUNNER_ISOLATION=container, below; docs/CI.md, Isolation): one per dispatch,
+# boundary (GITHOST_RUNNER_ISOLATION=container, below; docs/using/ci.md, Isolation): one per dispatch,
 # no internet, and the runner, which starts as root for this, runs each job as a user of its
 # own, so no job can read the runner's memory, environment or files, or another job's.
 # GITHOST_RUNNER_ALLOW_UNISOLATED is never set here.

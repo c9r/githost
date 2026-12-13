@@ -102,7 +102,7 @@ async function list(c: V3Ctx, repo: string | null): Promise<Response> {
     page,
   })) as { threads: Thread[]; changedAt: number | null };
   // Every change to the inbox moves changedAt: it is the version (GitHub's Last-Modified,
-  // If-Modified-Since and X-Poll-Interval; docs/API.md, "Conditional requests").
+  // If-Modified-Since and X-Poll-Interval; docs/api/v3.md, "Conditional requests").
   const cond = await conditional(c, changedAt ?? "none", changedAt, {
     "x-poll-interval": "60",
   });

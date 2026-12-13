@@ -1,4 +1,4 @@
-// Export and restore (docs/BACKUP.md), on the upgrade test's seeded state (tests/upgrade/run.ts):
+// Export and restore (docs/selfhost/backup.md), on the upgrade test's seeded state (tests/upgrade/run.ts):
 // export the seeded repository `upa` with scripts/backup.ts, verify the files, restore them into a
 // new repository on the same instance, back up the whole instance (accounts too), and restore the
 // backup onto a second, empty instance; then read each copy as the original was read (snapshot.ts)

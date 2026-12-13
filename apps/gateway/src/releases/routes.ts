@@ -1,4 +1,4 @@
-// Tags and releases, GitHub v3-shaped (docs/API.md, "Tags and releases"). code-releases.
+// Tags and releases, GitHub v3-shaped (docs/api/releases.md, "Tags and releases"). code-releases.
 //
 // Every handler makes a fixed number of subrequests: the mount's authentication and access
 // (2), then at most a Repo DO state or lookup, one engine call and one or two R2 calls.

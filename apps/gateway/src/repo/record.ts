@@ -1,4 +1,4 @@
-// The record summary (docs/API.md "Record"): a program repository's status, projects, branches,
+// The record summary (docs/api/record.md "Record"): a program repository's status, projects, branches,
 // notes, activity and "for you" lines, in one Repo DO read. Only a repository with `.githost/` on
 // its default branch has one; its places come from `.githost/config` (crates/engine/src/config.rs),
 // and a place without a key is left out. The engine computes it (crates/engine/

@@ -120,7 +120,7 @@ export function cloneUrl(url: string, origin: string): string {
 }
 
 // ---- URLs. Every link in the UI is built here, so moving to GitHub's scheme is one change.
-// Routes, GitHub's scheme (docs/UI.md, "URLs"). `repo` is the repository's handle as the API
+// Routes, GitHub's scheme (docs/contributing/ui.md, "URLs"). `repo` is the repository's handle as the API
 // gives it: `name` for acceptance's repositories, `owner/name` for everyone else's. Its pages
 // live at `/<owner>/<repo>` (pages/[owner]/[repo]); `/r/<name>` redirects there.
 

@@ -1,4 +1,4 @@
-// An account's plan and this month's usage (plans, src/plans; docs/API.md "Plan and usage").
+// An account's plan and this month's usage (plans, src/plans; docs/api/billing.md "Plan and usage").
 // githost's additions: GitHub has no such endpoint. Every route answers 404 when PLANS is unset,
 // as if it didn't exist.
 //   GET /api/v3/user/plan                         the caller's (an agent: its owner's)

@@ -124,7 +124,7 @@ export async function loadOrgTeams(
   );
 }
 
-// ---- Owners' changes (docs/API.md, "Organizations: members and teams (writes)"). The API
+// ---- Owners' changes (docs/api/v3.md, "Organizations: members and teams (writes)"). The API
 // decides who may: a refusal comes back as an ApiError for the page to show.
 const o = (org: string) => `/orgs/${encodeURIComponent(org)}`;
 const s = encodeURIComponent;

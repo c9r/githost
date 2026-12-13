@@ -1,4 +1,4 @@
-/* Components: one block per component in components/, named as in docs/UI.md. Some blocks also
+/* Components: one block per component in components/, named as in docs/contributing/ui.md. Some blocks also
    style the class names pages used before the component existed (.notice, .empty, .count,
    .panel), so pages move over without breaking. */
 
@@ -336,7 +336,7 @@
   text-align: center;
   font-variant-numeric: tabular-nums;
   /* A count is a number in the line: its figures sit on the line's baseline, like every inline
-     thing with text (docs/UI.md "Baselines"). */
+     thing with text (docs/contributing/ui.md "Baselines"). */
   vertical-align: baseline;
 }
 .counter-primary {
@@ -686,7 +686,7 @@
 }
 /* A two-line row's leading icon (a title, then a meta line) belongs to the title line: the icon and
    the title share the line's baseline, and the icon drops by half its height less half the cap
-   height, so its middle is the title's cap-height middle (docs/UI.md "Checking your page", boxes).
+   height, so its middle is the title's cap-height middle (docs/contributing/ui.md "Checking your page", boxes).
    `1cap` reads the icon's own font, which it inherits from the row. One-line rows center instead. */
 .box-row:has(> .octicon:first-child + .box-row-main > .box-row-meta) {
   align-items: baseline;

@@ -1,5 +1,5 @@
 // Issues and pull requests: GitHub's v3 shapes as the gateway serves them under
-// /api/repos/:repo/{issues,pulls,labels,milestones,assignees} (docs/API.md, "Issues and pull
+// /api/repos/:repo/{issues,pulls,labels,milestones,assignees} (docs/api/pulls.md, "Issues and pull
 // requests"), the client calls the pages make, and what the viewer may do on each.
 import type { Kind, Me, RepoDetail } from "./api";
 
@@ -77,7 +77,7 @@ export interface Viewer extends Partial<
   >;
 }
 
-/** A pull request's place in its base's merge queue (docs/API.md "Merge queue"). */
+/** A pull request's place in its base's merge queue (docs/api/pulls.md "Merge queue"). */
 export type QueueState =
   | "QUEUED"
   | "AWAITING_CHECKS"
@@ -302,13 +302,13 @@ export interface Pull {
     >
   >;
   viewer?: Viewer;
-  /** The base has a merge queue: merging is "Merge when ready" (docs/API.md "Merge queue"). */
+  /** The base has a merge queue: merging is "Merge when ready" (docs/api/pulls.md "Merge queue"). */
   merge_queue_required?: boolean;
   /** Its entry in that queue, or null. */
   merge_queue_entry?: QueueEntry | null;
   /** GitHub's auto_merge: who turned it on, or null. On a queue base it means "joins when ready". */
   auto_merge?: { enabled_by: User; merge_method: string } | null;
-  /** Provenance (docs/API.md "Provenance"; GET pull, not the list): the sessions of pushes to the
+  /** Provenance (docs/api/record.md "Provenance"; GET pull, not the list): the sessions of pushes to the
    * head branch since it opened, and the agents that pushed it, with whom each acts for. */
   provenance?: PullProvenance;
 }
@@ -784,7 +784,7 @@ const no = (why: string): Can => ({ ok: false, why });
 /**
  * What the signed-in viewer may do on an issue or pull request, and why not. Uses the API's
  * `viewer` block when it is there (its hint, else today's wording for the same refusal); without
- * it, today's rules from the repository role (docs/API.md, "Who may do what").
+ * it, today's rules from the repository role (docs/api/pulls.md, "Who may do what").
  */
 export function abilities(
   me: Me | null,

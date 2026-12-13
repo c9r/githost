@@ -1,4 +1,4 @@
-// A backup carries the agent tree, and a restore rebuilds it no wider than it was (V2; docs/BACKUP.md
+// A backup carries the agent tree, and a restore rebuilds it no wider than it was (V2; docs/selfhost/backup.md
 // "Restore a whole instance"). The export names an agent's creator by login and its grant's
 // repositories by owner/name (ids are each instance's own). The restore makes each agent with its
 // creator and chain, and with no access at all wherever it can't be sure: a creator that doesn't

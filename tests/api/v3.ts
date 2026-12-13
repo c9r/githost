@@ -1,4 +1,4 @@
-// The /api/v3 router and platform's endpoints (docs/API.md, "REST API v3"), driven by real
+// The /api/v3 router and platform's endpoints (docs/api/v3.md, "REST API v3"), driven by real
 // GitHub clients: @octokit/rest with baseUrl <host>/api/v3, and the `gh` CLI (`gh api`).
 // Run from run.ts.
 import { execFile } from "node:child_process";
@@ -2247,7 +2247,7 @@ export async function v3Checks(t: Helpers) {
     },
   );
 
-  // ---- Conditional requests (docs/API.md, "Conditional requests") ----
+  // ---- Conditional requests (docs/api/v3.md, "Conditional requests") ----
   await check(
     "v3 (octokit): conditional requests: ETag, If-None-Match → 304 when unchanged, 200 after a change",
     async () => {
@@ -2611,7 +2611,7 @@ export async function v3Checks(t: Helpers) {
   );
 
   // gh: `gh api` with a full http:// URL (gh forces https for GH_HOST's relative paths; see
-  // docs/API.md, "Using gh") and the token from GH_ENTERPRISE_TOKEN for that host.
+  // docs/api/v3.md, "Using gh") and the token from GH_ENTERPRISE_TOKEN for that host.
   const gh = await findGh();
   if (!gh) return;
   const host = new URL(BASE).host;

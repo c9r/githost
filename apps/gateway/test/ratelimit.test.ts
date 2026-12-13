@@ -1,4 +1,4 @@
-// Rate limits (accounts/ratelimit.ts, auth/meter.ts; docs/API.md "Rate limits"): the counters,
+// Rate limits (accounts/ratelimit.ts, auth/meter.ts; docs/api/rate-limits.md "Rate limits"): the counters,
 // a job token's limit in the Repo DO's policy() call (which leaves version() and so collab's
 // 304s alone), the admin exemption, verify() without a meter counting nothing (git), and
 // GraphQL's cost in points. The HTTP side is tests/api/limits.ts.

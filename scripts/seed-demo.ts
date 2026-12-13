@@ -138,7 +138,7 @@ const mk = async (
     admin,
     ...(owner ? { owner } : {}),
   });
-// Provenance (docs/API.md "Provenance"): ines runs planner and builder-7, so their pushes read
+// Provenance (docs/api/record.md "Provenance"): ines runs planner and builder-7, so their pushes read
 // "builder-7 for ines". rhea reviews and merges; she doesn't own them (the author rule would stop
 // her approving her own agents' work).
 await mk("ines", "human");
@@ -761,7 +761,7 @@ await api(
   human.token,
 );
 // The session that explains the head, attached by its pusher once the pull request is open: the
-// pull's provenance lists it (docs/API.md "Provenance"); the commit also names it in a trailer.
+// pull's provenance lists it (docs/api/record.md "Provenance"); the commit also names it in a trailer.
 await api(
   "POST",
   "/api/v3/repos/acceptance/atlas/provenance/sessions",
@@ -1258,7 +1258,7 @@ await api(
   },
   docs.token,
 );
-// A merge queue on relay's main (docs/API.md "Merge queue"): three of builder-7's and planner's
+// A merge queue on relay's main (docs/api/pulls.md "Merge queue"): three of builder-7's and planner's
 // pull requests in line, the first's merge group built and its check running, for the queue page
 // and a queued pull request's merge box. Nobody posts the groups' checks, so they stay in line.
 {
@@ -1348,7 +1348,7 @@ await api(
     await new Promise((ok) => setTimeout(ok, 250));
   }
 }
-// A record repository (docs/API.md "The record summary"): .githost/config names its places, so it
+// A record repository (docs/api/record.md "The record summary"): .githost/config names its places, so it
 // has a Record home. A status with a "For you" section, a plan with front matter, two
 // projects (one with its project/ branch) and a long notebook, for the Record home and reading pages.
 {

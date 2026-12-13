@@ -1,6 +1,6 @@
 /* githost design tokens. Every color, size and depth in the UI comes from here; component CSS
    never uses a raw value. Light and dark in one declaration each, via light-dark(), so a theme
-   is never a second stylesheet that drifts. Documented in docs/UI.md ("Tokens").
+   is never a second stylesheet that drifts. Documented in docs/contributing/ui.md ("Tokens").
 
    Contrast (WCAG 2.2): every fg-* token is ≥ 4.5:1 on bg-canvas, bg-subtle and bg-overlay in both
    themes; border-control and the focus ring are ≥ 3:1 against the surfaces they sit on. */
@@ -67,7 +67,7 @@
   --border-current: light-dark(#19648c, #8fe3ff);
   --border-emphasis: light-dark(#66605a, #a99e91);
 
-  /* ---- Roles. Each status color means one thing everywhere (docs/UI.md, "Status"):
+  /* ---- Roles. Each status color means one thing everywhere (docs/contributing/ui.md, "Status"):
      accent = links / selection (the kit's follow), open = an open pull request or issue,
      success = approved / clean, danger = rejected / conflict, done = merged (a warm plum,
      purple as merged is on GitHub but quiet beside the sand),

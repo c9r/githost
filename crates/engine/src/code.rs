@@ -35,7 +35,7 @@ const INLINE: u64 = 1 << 20;
 /// The gateway streams the answer through, so this bounds the engine, not the Worker.
 const MAX_BLOB: u64 = 100 << 20;
 /// How long a cached archive's marker is trusted. Must stay under the R2 lifecycle rule that
-/// expires `tmp/` (docs/DEPLOY.md: 1 day); the gateway rebuilds (`force`) if the object is gone.
+/// expires `tmp/` (docs/selfhost/deploy.md: 1 day); the gateway rebuilds (`force`) if the object is gone.
 const ARCHIVE_TTL: std::time::Duration = std::time::Duration::from_secs(12 * 3600);
 
 /// Repository names: `name`, or `owner/name` once namespaces land.

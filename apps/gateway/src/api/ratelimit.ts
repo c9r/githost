@@ -1,4 +1,4 @@
-// GET /api/v3/rate_limit (GitHub's shape; docs/API.md "Rate limits"): the caller's limits, from
+// GET /api/v3/rate_limit (GitHub's shape; docs/api/rate-limits.md "Rate limits"): the caller's limits, from
 // the state the router's meter got when the request was verified (accounts/ratelimit.ts). Free:
 // it costs nothing against the limit, and no call past authentication.
 import type { Bucket } from "../accounts/ratelimit";

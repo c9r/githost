@@ -29,7 +29,7 @@ export interface Env {
   HOOK_BACKOFF?: string;
   /** `allow`: webhooks may deliver to loopback and private addresses (hooks/target.ts). Off by default. */
   WEBHOOK_PRIVATE_TARGETS?: string;
-  /** At most this many dispatches of one repository in flight at once (default 20; 0: no limit). docs/CI.md. */
+  /** At most this many dispatches of one repository in flight at once (default 20; 0: no limit). docs/using/ci.md. */
   CI_MAX_INFLIGHT_DISPATCHES?: string;
   /** Bearer token for /acceptance/* (administrator). Unset, those three routes answer 404. */
   ACCEPTANCE_TOKEN?: string;
@@ -66,7 +66,7 @@ export interface Env {
   /** Rate limits: anonymous callers per IP (the Workers rate-limiting binding; accounts/ratelimit.ts). */
   ANON_LIMITER?: RateLimit;
   /**
-   * Plans (src/plans, docs/DEPLOY.md "Plans and limits"): JSON plan definitions.
+   * Plans (src/plans, docs/selfhost/deploy.md "Plans and limits"): JSON plan definitions.
    * Unset: no plans, no limits, no metering; githost as self-hosters know it.
    */
   PLANS?: string;
@@ -77,7 +77,7 @@ export interface Env {
   /** Tests only (tests/api/limits.ts, through GITHOST_RATE_LIMITS): JSON overrides of the rate limits. Never set in production. */
   RATE_LIMITS?: string;
   /**
-   * Sign-in with providers (src/signin/, docs/SIGNIN.md). Each provider is enabled when its client
+   * Sign-in with providers (src/signin/, docs/selfhost/signin.md). Each provider is enabled when its client
    * id (a var) and secret (a secret) are set, and AUTH_SECRET (a secret: ≥ 32 random bytes) signs
    * the flow's short-lived cookies.
    */
@@ -99,7 +99,7 @@ export interface Env {
   AUTH_OIDC_NAME?: string;
   /** Secret: the setup command's one-time code for claiming the instance as its first administrator. */
   ADMIN_CLAIM?: string;
-  /** Billing (docs/DEPLOY.md "Billing with Stripe"), off unless both secrets and PLANS are set. Secret: Stripe's API key. */
+  /** Billing (docs/selfhost/deploy.md "Billing with Stripe"), off unless both secrets and PLANS are set. Secret: Stripe's API key. */
   STRIPE_SECRET_KEY?: string;
   /** Secret: the webhook endpoint's signing secret (whsec_…). */
   STRIPE_WEBHOOK_SECRET?: string;

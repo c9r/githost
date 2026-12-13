@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The real GitHub CLI against githost (docs/API.md, "gh"): a pinned gh release
+// The real GitHub CLI against githost (docs/api/gh.md, "gh"): a pinned gh release
 // (tests/gh/fetch-gh.ts) drives the host as an agent, the way it would drive GitHub.
 //
 //   node tests/gh/run.ts --serve [--only api,repo,issue,pr,run] [--record]
@@ -353,7 +353,7 @@ function ghUser(agent: Agent): GhUser {
   // gh's own git credential helper serves only https hosts, and for `gh repo clone` gh clears
   // every other helper for the host (`-c credential.http://github.localhost.helper=`). So on this
   // http path git gets the agent's name and token from GIT_ASKPASS, which git asks before giving
-  // up (GIT_TERMINAL_PROMPT=0) and gh leaves alone (docs/API.md "gh").
+  // up (GIT_TERMINAL_PROMPT=0) and gh leaves alone (docs/api/gh.md "gh").
   writeFileSync(
     join(home, ".gitconfig"),
     `[user]\n\tname = ${agent.name}\n\temail = ${agent.name}@users.noreply.github.localhost\n[init]\n\tdefaultBranch = main\n`,
@@ -413,7 +413,7 @@ async function serve() {
   const child = spawn("pnpm", ["acceptance:serve"], {
     cwd: root,
     // The real runner runs this suite's jobs. A runner without a working sandbox refuses jobs
-    // (docs/CI.md, Isolation); this suite checks gh against the Actions API, not the sandbox, and
+    // (docs/using/ci.md, Isolation); this suite checks gh against the Actions API, not the sandbox, and
     // its own workflows are trusted, so it opts in explicitly where no sandbox can start.
     env: {
       ...process.env,

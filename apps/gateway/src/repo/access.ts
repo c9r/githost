@@ -41,7 +41,7 @@ export type RepoPolicyPart = Omit<RepoPolicy, "baseRole" | "botOwner"> & {
 };
 
 // Frozen: version 1 of the Repo DO's "access" migrations (repo/schema.ts), with migrateAccess.
-// Change these tables with a new migration there, never here (src/migrate.ts, docs/UPGRADING.md).
+// Change these tables with a new migration there, never here (src/migrate.ts, docs/selfhost/upgrading.md).
 export const ACCESS_SCHEMA = `
   CREATE TABLE IF NOT EXISTS access_meta (
     id INTEGER NOT NULL,

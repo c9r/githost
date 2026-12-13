@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Plans end to end (apps/gateway/src/plans; docs/API.md "Plan and usage"): pushes are never
+// Plans end to end (apps/gateway/src/plans; docs/api/billing.md "Plan and usage"): pushes are never
 // charged or refused for time (their engine minutes are the operator's figure); CI minutes are
 // each job's own time rounded up, warned at 80% and 100%, refused past the grace (110%) at
 // dispatch with a failed check run that says why; storage is warned on every push past 80% and

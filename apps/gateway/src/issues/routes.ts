@@ -1,5 +1,5 @@
 // GitHub v3 issue endpoints, relative to a repository: issues, comments, labels, assignees,
-// milestones, reactions and issue events (docs/API.md "Issues"). Each handler makes one or two
+// milestones, reactions and issue events (docs/api/pulls.md "Issues"). Each handler makes one or two
 // Repo DO calls (plus, when assigning, one collaborator lookup): bounded by construction.
 import type { CollabOp } from "../repo";
 import { param } from "../api/param";

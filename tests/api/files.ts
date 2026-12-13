@@ -521,7 +521,7 @@ export async function run(t: Helpers): Promise<void> {
   await check(
     "files: the record summary shows a /files commit with its agent as author",
     async () => {
-      // A program repository: .githost/ on the default branch gives it a record (docs/API.md "Record").
+      // A program repository: .githost/ on the default branch gives it a record (docs/api/record.md "Record").
       const R2 = `files-rec-${base}`;
       await ok("POST", "/api/repos", {
         body: { name: R2, writers: [w.name], readers: [] },

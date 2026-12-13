@@ -1,4 +1,4 @@
-// Sign-in providers (docs/SIGNIN.md): GitHub (OAuth 2.0), Google (OIDC) and one generic OIDC
+// Sign-in providers (docs/selfhost/signin.md): GitHub (OAuth 2.0), Google (OIDC) and one generic OIDC
 // provider (Okta, Entra ID, Google Workspace, Keycloak, …). Each is enabled when its client id
 // (a var) and its client secret (a secret) are both set; any subset may be.
 

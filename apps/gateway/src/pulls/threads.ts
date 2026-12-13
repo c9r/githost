@@ -1,4 +1,4 @@
-// Review threads (docs/API.md "Conversations"): a line comment that replies to nothing starts a
+// Review threads (docs/api/pulls.md "Conversations"): a line comment that replies to nothing starts a
 // thread; its replies (in_reply_to, always the root) join it. A thread is resolved or not; the
 // state lives on its root comment. GitHub resolves threads only through GraphQL
 // (resolveReviewThread); ours is REST, GitHub-shaped, and every change is attributed and emitted

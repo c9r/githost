@@ -1,4 +1,4 @@
-// Agents people and organizations own, and the profile (docs/API.md "Agents you own";
+// Agents people and organizations own, and the profile (docs/api/accounts.md "Agents you own";
 // MODEL.md §1): create, list (paged by login; at most 10,000), mint the agent a token, revoke
 // (sticky: git and the API answer 401, minting answers 409), restore. Run from run.ts.
 import { join } from "node:path";

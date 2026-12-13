@@ -1,4 +1,4 @@
-// The one place tests raise rate limits (docs/API.md "Rate limits"): checks that write in bulk as
+// The one place tests raise rate limits (docs/api/rate-limits.md "Rate limits"): checks that write in bulk as
 // one account (the subrequest audits' worst cases: 100 org members, 100 agents, 100 comments)
 // would trip the secondary limit (80 writes a minute), as they would on GitHub. They lift that
 // account's caps through the site administrator's form, PATCH /api/v3/admin/users/:login/rate_limit,

@@ -1,4 +1,4 @@
-// tests/gh: gh run list / view / view --log / watch / rerun, on githost's CI (docs/CI.md).
+// tests/gh: gh run list / view / view --log / watch / rerun, on githost's CI (docs/using/ci.md).
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { GhCtx } from "./types.ts";

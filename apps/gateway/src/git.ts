@@ -441,7 +441,7 @@ export async function receivePack(
     const i = o.indexOf("=");
     if (i > 0) opts.set(o.slice(0, i), o.slice(i + 1));
   }
-  // Provenance: `git push -o session=<url>` (docs/API.md "Provenance"). Checked before anything
+  // Provenance: `git push -o session=<url>` (docs/api/record.md "Provenance"). Checked before anything
   // changes: an invalid one refuses the whole push, so nothing is half-applied.
   let session: string | null = null;
   if (opts.has("session")) {

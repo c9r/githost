@@ -1,4 +1,4 @@
-// Durable Object schema migrations (src/migrate.ts, docs/UPGRADING.md).
+// Durable Object schema migrations (src/migrate.ts, docs/selfhost/upgrading.md).
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { repoStub } from "../src/env";
@@ -143,7 +143,7 @@ describe("DO schema migrations", () => {
   };
 
   // A state from before versions has the baselines' tables and no record. Every later entry is
-  // applied once, on top of it, so only the baselines need be idempotent (docs/UPGRADING.md).
+  // applied once, on top of it, so only the baselines need be idempotent (docs/selfhost/upgrading.md).
   for (const c of CLASSES)
     it(`a ${c.name} DO from before versions (its tables, no record) upgrades through the list`, async () => {
       expect(() => checkMigrations(c.list)).not.toThrow();
