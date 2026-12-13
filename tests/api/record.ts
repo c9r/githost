@@ -929,12 +929,24 @@ export async function run(t: Helpers) {
       );
       // Two comments of one date come in the order they were added, not by name; an undated name
       // sits where its commit's time puts it.
+      // Commit times have one-second resolution, so each commit names its own.
+      const at = async (msg: string, author: string, date: string) => {
+        await git(work, "add", ".");
+        await git(
+          work,
+          "commit",
+          "-qm",
+          msg,
+          `--author=${author}`,
+          `--date=${date}`,
+        );
+      };
       put("issues/root-1/2026-12-05-zed.md", "First, from zed.\n");
-      await commit("zed comments", stranger);
+      await at("zed comments", stranger, "2026-12-05T10:00:00Z");
       put("issues/root-1/2026-12-05-amy.md", "Then amy.\n");
-      await commit("amy comments", bot);
+      await at("amy comments", bot, "2026-12-05T11:00:00Z");
       put("issues/root-1/note.md", "Undated, added last.\n");
-      await commit("an undated comment", bot);
+      await at("an undated comment", bot, "2026-12-06T09:00:00Z");
       await git(work, "push", "-q", remote(R, sync), "main");
       const same = (
         await poll(
