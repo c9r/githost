@@ -299,12 +299,12 @@ async function mergeUpstream(c: V3Ctx): Promise<Response> {
     actorIn(c, c.repo.handle),
     [{ ref, old: cur ?? "0".repeat(40), new: up }],
     true,
-    a.pack ?? undefined,
+    a.pack,
   );
   if (r === undefined) throw new Error("update answers each ref it is given");
   if (r.error !== null) {
     // Keep the engine's cache and the pack list in step (forks/adopt.ts).
-    if (a.pack !== null)
+    if (a.pack !== undefined)
       await c.stub.addPack(
         a.pack.key,
         a.pack.objects,

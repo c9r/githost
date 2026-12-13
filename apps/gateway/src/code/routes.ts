@@ -136,7 +136,7 @@ export async function withBlameProvenance<
 
 function resolve(s: RepoState, ref: string | null) {
   if (noRef(ref) && s.head === null) fail(404, "repository is empty");
-  return resolveRef(s, ref) ?? fail(404, `unknown ref ${ref}`);
+  return resolveRef(s, ref ?? undefined) ?? fail(404, `unknown ref ${ref}`);
 }
 
 /** Blobs up to this size are inlined in the JSON; past it, `content` is null (fetch `raw`). */

@@ -3322,7 +3322,9 @@ export class Repo extends DurableObject<Env> {
       state,
       resolved: r,
       row:
-        r === null ? undefined : prov.provenanceRows(this.sql, [r.oid])[r.oid],
+        r === undefined
+          ? undefined
+          : prov.provenanceRows(this.sql, [r.oid])[r.oid],
     };
   }
 
@@ -4717,10 +4719,10 @@ export class Repo extends DurableObject<Env> {
     a: Actor,
     pull: pulls.Open,
     network: string | null,
-    pack: NewPack | null,
+    pack: NewPack | undefined,
     link: { fork: string; base: string; baseKey: string },
   ): Promise<Result<{ n: number; pull: pulls.PullData }>> {
-    if (pack !== null)
+    if (pack !== undefined)
       await this.addPack(
         pack.key,
         pack.objects,
@@ -4798,9 +4800,9 @@ export class Repo extends DurableObject<Env> {
     n: number,
     headRepo: string,
     head: string,
-    pack: NewPack | null,
+    pack: NewPack | undefined,
   ): Promise<Result<boolean>> {
-    if (pack !== null)
+    if (pack !== undefined)
       await this.addPack(
         pack.key,
         pack.objects,
@@ -5296,7 +5298,7 @@ export class Repo extends DurableObject<Env> {
     return hooks.listHooks(this.sql);
   }
 
-  getHook(id: number): hooks.HookRow | null {
+  getHook(id: number): hooks.HookRow | undefined {
     return hooks.getHook(this.sql, id);
   }
 
@@ -5314,7 +5316,7 @@ export class Repo extends DurableObject<Env> {
   updateHook(
     id: number,
     u: Parameters<typeof hooks.updateHook>[2],
-  ): hooks.HookRow | null {
+  ): hooks.HookRow | undefined {
     return hooks.updateHook(this.sql, id, u);
   }
 
@@ -5330,10 +5332,10 @@ export class Repo extends DurableObject<Env> {
     return hooks.deliveries(this.sql, id, perPage, before);
   }
 
-  hookDelivery(id: number, delivery: number): hooks.DeliveryRow | null {
+  hookDelivery(id: number, delivery: number): hooks.DeliveryRow | undefined {
     const d = hooks.getDelivery(this.sql, id, delivery);
-    return d === null
-      ? null
+    return d === undefined
+      ? undefined
       : {
           ...d,
           redeliverable:
@@ -5354,14 +5356,14 @@ export class Repo extends DurableObject<Env> {
   /** For the delivery consumer: the request to send, or null if the hook is gone or inactive. */
   prepareDelivery(m: hooks.DeliveryMessage): PreparedDelivery | null {
     const h = hooks.getHook(this.sql, m.hook);
-    if (h === null || (!h.active && m.event !== "ping")) return null;
+    if (h === undefined || (!h.active && m.event !== "ping")) return null;
     const repo = repoIdentity(this.sql);
     if (repo === undefined) return null;
     const origin = (this.env.PUBLIC_ORIGIN ?? "").replace(/\/+$/, "");
     let body: string;
     if (m.redeliver !== undefined) {
       const d = hooks.getDelivery(this.sql, m.hook, m.redeliver);
-      if (d === null) return null;
+      if (d === undefined) return null;
       if (hooks.isCut(d)) {
         // Stored cut short: the original body is re-built from its event while the outbox has it.
         const ev =

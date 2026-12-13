@@ -214,11 +214,11 @@ export function listHooks(sql: SqlStorage): HookRow[] {
     .map(hookOf);
 }
 
-export function getHook(sql: SqlStorage, id: number): HookRow | null {
+export function getHook(sql: SqlStorage, id: number): HookRow | undefined {
   const r = sql
     .exec<RawHook>("SELECT * FROM hooks WHERE id = ?", id)
     .toArray()[0];
-  return r !== undefined ? hookOf(r) : null;
+  return r !== undefined ? hookOf(r) : undefined;
 }
 
 export function createHook(
@@ -242,7 +242,7 @@ export function createHook(
     .exec<{ id: number }>("SELECT last_insert_rowid() AS id")
     .one().id;
   const made = getHook(sql, id);
-  if (made === null) throw new Error(`hook ${id} was just inserted`);
+  if (made === undefined) throw new Error(`hook ${id} was just inserted`);
   return made;
 }
 
@@ -250,9 +250,9 @@ export function updateHook(
   sql: SqlStorage,
   id: number,
   u: { active?: boolean; events?: string[]; config?: Partial<HookConfig> },
-): HookRow | null {
+): HookRow | undefined {
   const h = getHook(sql, id);
-  if (h === null) return null;
+  if (h === undefined) return undefined;
   const config = { ...h.config, ...u.config };
   sql.exec(
     "UPDATE hooks SET active = ?, events = ?, config = ?, updated_at = ? WHERE id = ?",
@@ -315,7 +315,7 @@ export function getDelivery(
   sql: SqlStorage,
   hookId: number,
   id: number,
-): DeliveryRow | null {
+): DeliveryRow | undefined {
   const r = sql
     .exec<RawDelivery>(
       "SELECT * FROM hook_deliveries WHERE hook_id = ? AND id = ?",
@@ -323,7 +323,7 @@ export function getDelivery(
       id,
     )
     .toArray()[0];
-  return r !== undefined ? deliveryOf(r) : null;
+  return r !== undefined ? deliveryOf(r) : undefined;
 }
 
 export function recordDelivery(
