@@ -11,12 +11,15 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
+## v0.7.6 (2026-12-13, dbd0fefe)
+
 - **Security — sign-in and connections:** with `AUTH_SECRET` unset, the sealed values that OAuth consent reads (`/api/oauth/*`) were checked against a key anyone could compute. An empty secret now verifies nothing and seals nothing. `pnpm selfhost` always sets `AUTH_SECRET`; an instance deployed without it now refuses those requests instead of trusting them. No action needed.
 - **API — MCP:** `view_decide` answers a new `binding` for the decision as it now is, so a view can change the answer it just gave; the old binding stays refused as stale. No action needed.
 - **Fix — API:** a collaborator's or a team's `permission` of `constructor` (or any name every object has) was accepted, and made an invitation or grant that gave nothing; it's now refused with 422 like any unknown permission. No action needed.
 - **API:** a site administrator's `GET /api/agents` says how many repositories each principal reaches (`reposCount`, the number `GET /api/v3/user/agents` gives as `repos_count`), kept by each account's home tenant as access changes and read in one more D1 query per page. A tenant counts its people as it next wakes after the upgrade. **Migrations:** Registry migration registry/9, Tenant migration tenant/9, accounts database 8. No action needed.
 
 - **Fix — CI:** a repository's alarm ran CI's step without the repository's name, and right after a repository was created it logged `ci watchdog: not an owner/name` and skipped that step. The alarm now names the repository from the Repo DO's own identity, and a repository not yet created has no CI step. No action needed.
+- **UI:** a Watch toggle on folder, file and project pages, and a board page for a project's issues, its columns in sentence case. Signed out, the header shows only what works for a stranger: the mark, Docs, Sign in, and Get started where joining is open. The last square panels take the container's radius, phone segmented controls keep their icons, and a flash draws only its own border. No action needed.
 
 ## v0.7.5 (2026-12-13, 2f942619)
 
