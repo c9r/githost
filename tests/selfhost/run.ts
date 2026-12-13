@@ -67,7 +67,11 @@ interface Generated {
 }
 /** The instance's state file, as far as these checks read it. */
 interface State {
-  d1: { name: string; uuid: string }[];
+  d1: {
+    name: string;
+    uuid: string;
+    accounts?: { login: string; type: string }[];
+  }[];
   queues: string[];
   r2: Record<
     string,
@@ -532,6 +536,58 @@ await check(
     const put = r1.log.findIndex((l) => l.effect === "write");
     const lastDeploy = r1.log.findLastIndex((l) => l.effect === "deploy");
     assert(put > lastDeploy, "the record was written before the deploy");
+  },
+);
+
+await check(
+  "reserved logins: refuses to deploy over accounts that hold one, naming them; --accept-reserved deploys",
+  () => {
+    const st = join(dir, "acme-state.json");
+    const seed = (accounts?: { login: string; type: string }[]) => {
+      const state = JSON.parse(readFileSync(st, "utf8")) as State;
+      const db = state.d1.find((d) => d.name === "acme-accounts");
+      assert(db, "acme has no accounts database");
+      if (accounts) db.accounts = accounts;
+      else delete db.accounts;
+      writeFileSync(st, JSON.stringify(state));
+    };
+    // `mcp` became reserved after accounts could take it: one that did, beside one that's fine.
+    seed([
+      { login: "Mcp", type: "Organization" },
+      { login: "alice", type: "User" },
+    ]);
+    let refused: string | null = null;
+    try {
+      selfhost("reserved", acmeArgs);
+    } catch (e) {
+      refused = (e as Error).message;
+    }
+    assert(
+      refused &&
+        /reserves a login an account here already holds: Mcp \(an organization\)/.test(
+          refused,
+        ) &&
+        !/alice/.test(refused) &&
+        /answer 404/.test(refused) &&
+        /--accept-reserved/.test(refused),
+      `not refused, or not said plainly: ${refused}`,
+    );
+    const accepted = selfhost("reserved-accepted", [
+      ...acmeArgs,
+      "--accept-reserved",
+    ]);
+    assert(
+      /--accept-reserved: this release reserves/.test(accepted.stdout) &&
+        accepted.log.some((l) => l.effect === "deploy"),
+      "--accept-reserved didn't deploy, or didn't say what it accepted",
+    );
+    seed([{ login: "alice", type: "User" }]);
+    const clean = selfhost("reserved-none", acmeArgs);
+    assert(
+      !/reserves/.test(clean.stdout),
+      "warned with no reserved login held",
+    );
+    seed();
   },
 );
 

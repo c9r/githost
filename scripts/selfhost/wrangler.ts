@@ -50,7 +50,14 @@ export interface LogEntry {
 /** The pretend account's contents. */
 export interface DryState {
   account: { id: string; name: string };
-  d1: { uuid: string; name: string; created: string; replication?: string }[];
+  d1: {
+    uuid: string;
+    name: string;
+    created: string;
+    replication?: string;
+    /** Rows of its `accounts` table, for `d1 execute` (tests seed them). */
+    accounts?: { login: string; type: string }[];
+  }[];
   r2: Record<
     string,
     {
@@ -259,6 +266,22 @@ export function recordingWrangler({
       save();
       return ok(
         `✅ Successfully created DB '${c2}'\n{\n  "d1_databases": [\n    {\n      "binding": "DB",\n      "database_name": "${c2}",\n      "database_id": "${d.uuid}"\n    }\n  ]\n}\n`,
+      );
+    }
+    if (c0 === "d1" && c1 === "execute") {
+      // Only the query `pnpm selfhost` makes (scripts/selfhost/reserved.ts): it answers every
+      // seeded account, and the caller picks the reserved ones.
+      rec("read");
+      const d = state.d1.find((x) => x.name === c2);
+      if (!d)
+        return notFound(
+          `/accounts/${state.account.id}/d1/database/${c2}`,
+          7404,
+        );
+      return ok(
+        JSON.stringify([
+          { results: d.accounts ?? [], success: true, meta: {} },
+        ]),
       );
     }
     if (c0 === "d1" && c1 === "info") {
