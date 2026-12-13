@@ -46,9 +46,10 @@ const full = me !== null || reader;
 const back = encodeURIComponent(path === Astro.url.pathname ? path + Astro.url.search : path);
 const unread = Astro.locals.unread ?? 0;
 // Signed out, "Get started" is offered only where someone can join by signing in (front.astro's
-// rule); on an invitation-only instance the header says Sign in alone.
+// rule); on an invitation-only instance the header says Sign in alone. A page anyone may read (the
+// docs, prerendered and making no subrequests) can't ask, and keeps its own account group.
 const canJoin =
-  me === null
+  !full
     ? await Astro.locals.api.signInInfo().then(
         (i) => i.providers.length > 0 && i.join !== undefined && i.join !== "invite",
         () => false,
