@@ -272,13 +272,22 @@ try {
       `${JSON.stringify({ taken: head, shots } satisfies Prints, null, 2)}\n`,
     );
     // The commits the retake is for: what changed the web app since the shots were last taken.
+    // Since the commit that last wrote fingerprints.json: always in this branch's history, where
+    // the commit stored in it (`taken`) may have been rebased away.
+    const last = git(
+      "log",
+      "-1",
+      "--format=%H",
+      "--",
+      "docs/shots/fingerprints.json",
+    );
     const since =
-      before.taken === ""
+      last === ""
         ? []
         : git(
             "log",
             "--format=%h",
-            `${before.taken}..${head}`,
+            `${last}..${head}`,
             "--",
             "apps/web",
             "scripts/ui-pages.ts",
