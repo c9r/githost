@@ -201,7 +201,7 @@ The gate and the battery start at once, whatever the machine's load: the operati
 |---|---|
 | `tsc` | `pnpm typecheck`: the root `tsconfig.json` (scripts/ and tests/, as Node runs them: erasable syntax only, `.ts` imports), then each app's |
 | `fmt` | `pnpm fmt:check`: the TypeScript as oxfmt formats it (`.oxfmtrc.json`; `pnpm fmt` fixes it). A branch from before the reformat is carried over it by `node scripts/fmt-rebase.ts`, which reformats its commits instead of merging them |
-| `lint` | `pnpm lint:correctness`: oxlint's correctness rules, type-aware (`.oxlintrc.json`), with no exceptions in the code: no disable comments. The vendored `apps/web/src/lib/critters/colony.ts` is outside it, as it's outside tsc: it stays as the brand kit ships it |
+| `lint` | `pnpm lint`: oxlint, type-aware, the whole of `.oxlintrc.json`: its correctness rules, no `any` or unsafe use of one, strict booleans with no allowances, no unnecessary condition or type assertion, no misused or floating promises, type-only imports. There are no exceptions in the code: the paths suite refuses disable comments. |
 | `unit` | `pnpm -r test` (gateway vitest in the Workers pool, web `node --test`) |
 | `cargo` | `cargo test --workspace --offline` |
 | `api/1`, `api/2` | `node tests/api/run.ts --serve --shard accounts,search` and `--skip accounts,search`: test:api in two shards, each on its own host (below) |
