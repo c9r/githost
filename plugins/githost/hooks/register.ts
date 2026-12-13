@@ -223,7 +223,14 @@ function readAt(l: Line): string {
 /** One line per subject: what, why it's yours, what changed, where to read. */
 export function renderLine(l: Line): string {
   const change = flat(l.change, 120);
-  return `- ${subjectRef(l.subject)}: ${WHY[l.reason]}${change === "" ? "" : `; ${change}`}. Read: ${readAt(l)}`;
+  const why = WHY[l.reason];
+  // githost's change may already say why ("assigned to you by ana"): say it once.
+  const said = change.toLowerCase().startsWith(why.toLowerCase())
+    ? change
+    : change === ""
+      ? why
+      : `${why}; ${change}`;
+  return `- ${subjectRef(l.subject)}: ${said}. Read: ${readAt(l)}`;
 }
 
 /** The message a delivery becomes: a header naming githost and the delivery, then its lines. */
@@ -362,6 +369,7 @@ export interface Host {
     ): Promise<{
       content: readonly { type: string; text?: string }[];
       isError: boolean;
+      structuredContent?: unknown;
     }>;
   };
   prompt: {
@@ -387,7 +395,11 @@ async function call($: Host, tool: string, args: Obj): Promise<unknown> {
   const r = await $.mcp.call(SERVER, tool, args);
   const text = r.content.find((c) => c.type === "text")?.text ?? "";
   if (r.isError) throw new Error(`${tool}: ${text}`);
-  return JSON.parse(text) as unknown;
+  // githost's tools answer with structured content, and the same JSON as
+  // text, after a lead line when there is one.
+  if (isObj(r.structuredContent)) return r.structuredContent;
+  const json = text.indexOf("{");
+  return json < 0 ? undefined : (JSON.parse(text.slice(json)) as unknown);
 }
 
 export function port($: Host): Port {
