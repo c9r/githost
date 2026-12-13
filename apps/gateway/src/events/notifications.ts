@@ -269,6 +269,8 @@ export const routes: Route[] = [
     method: "POST",
     pattern: "/notifications/deliveries/:delivery_id/ack",
     action: "user",
+    // Only the caller's own read state: a fine-grained token may (auth/can.ts FineGrainedOptIn).
+    fineGrained: "own-inbox",
     handler: async (c) =>
       ghJson(
         await inboxStub(c.env, c.subject.login).ack(
@@ -280,12 +282,16 @@ export const routes: Route[] = [
     method: "POST",
     pattern: "/notifications/read",
     action: "user",
+    // Only the caller's own read state: a fine-grained token may (auth/can.ts FineGrainedOptIn).
+    fineGrained: "own-inbox",
     handler: readSubject,
   },
   {
     method: "PUT",
     pattern: "/notifications",
     action: "user",
+    // Only the caller's own read state: a fine-grained token may (auth/can.ts FineGrainedOptIn).
+    fineGrained: "own-inbox",
     handler: (c) => markAll(c, undefined),
   },
   { method: "GET", pattern: "/user/notices", action: "user", handler: notices },
@@ -311,6 +317,8 @@ export const routes: Route[] = [
     method: "PATCH",
     pattern: "/notifications/threads/:thread_id",
     action: "user",
+    // Only the caller's own read state: a fine-grained token may (auth/can.ts FineGrainedOptIn).
+    fineGrained: "own-inbox",
     handler: async (c) => {
       if (!(await inboxStub(c.env, c.subject.login).markRead(threadId(c))))
         ghFail(404, "Not Found");
@@ -321,6 +329,8 @@ export const routes: Route[] = [
     method: "DELETE",
     pattern: "/notifications/threads/:thread_id",
     action: "user",
+    // Only the caller's own read state: a fine-grained token may (auth/can.ts FineGrainedOptIn).
+    fineGrained: "own-inbox",
     handler: async (c) => {
       await inboxStub(c.env, c.subject.login).done(threadId(c));
       return new Response(null, { status: 204 });

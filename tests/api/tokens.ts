@@ -287,4 +287,55 @@ export async function tokenChecks(h: Helpers) {
       );
     },
   );
+
+  await check(
+    "tokens: a fine-grained token reads and acknowledges its own notifications, and still can't change the account",
+    async () => {
+      const ft = await mint({ permissions: { issues: "write" } });
+      // Its own read state only (auth/can.ts "own-inbox"): each is 2xx, not 403.
+      const asFt = { auth: bearer(ft) };
+      eq(
+        (await call("GET", `${V}/notifications?wait=0`, asFt)).status,
+        200,
+        "take",
+      );
+      eq(
+        (
+          await call(
+            "POST",
+            `${V}/notifications/deliveries/0123456789abcdef/ack`,
+            asFt,
+          )
+        ).status,
+        200,
+        "ack",
+      );
+      eq(
+        (
+          await call("POST", `${V}/notifications/read`, {
+            ...asFt,
+            body: { repo: repo.full_name, type: "Issue", number: 1 },
+          })
+        ).status,
+        204,
+        "read a subject",
+      );
+      eq(
+        (await call("PUT", `${V}/notifications`, { ...asFt, body: {} })).status,
+        202,
+        "mark all read",
+      );
+      // An account write is still refused.
+      eq(
+        (
+          await call("PATCH", `${V}/user`, {
+            ...asFt,
+            body: { name: "nope" },
+          })
+        ).status,
+        403,
+        "PATCH /user",
+      );
+    },
+  );
 }
