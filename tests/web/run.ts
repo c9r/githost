@@ -4215,7 +4215,7 @@ try {
       const col = (name: string, n: number) =>
         new RegExp(`>${name} <span[^>]*>${n}</span>`).test(r.html);
       expect(
-        col("todo", 2) && col("doing", 1) && col("done", 1),
+        col("Todo", 2) && col("Doing", 1) && col("Done", 1),
         `the columns and their counts: ${(r.html.match(/board-col-h[^>]*>[^<]*<span[^>]*>\d+/g) ?? []).join(" | ")}`,
       );
       expect(
@@ -4230,7 +4230,7 @@ try {
         "the issue folder's README says what the board is for",
       );
       expect(
-        /<details[^>]*class="board-col[^"]*"[^>]*>\s*<summary[^>]*>\s*<h2[^>]*>done/.test(
+        /<details[^>]*class="board-col[^"]*"[^>]*>\s*<summary[^>]*>\s*<h2[^>]*>Done/.test(
           r.html,
         ),
         "done folds to its count",
