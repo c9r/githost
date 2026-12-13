@@ -450,26 +450,31 @@ void describe("docs", () => {
     assert.ok(hits.hits.some((h) => h.href === "/docs/api/pulls#merge-queue"));
     const page = await (await fetch(`${base}/docs/search?q=self-host`)).text();
     assert.match(page, /<mark>self-?host/i);
-    // The header: a server island the static page asks for. Signed out, the reader's header (Sign
-    // in) at no call; signed in, the app's own (the avatar menu), at the shell's calls.
+    // The header: a server island the static page asks for. Its prerendered fallback is Sign in
+    // alone (it can't ask whether joining is open); signed out, the island asks (one call) and adds
+    // Get started where it is; signed in, the app's own (the avatar menu), at the shell's calls.
     const home = await (await fetch(`${base}/docs`)).text();
     const island = /fetch\("(\/_server-islands\/DocsHeader\?[^"]+)"/.exec(
       home,
     )?.[1];
     assert.ok(island !== undefined, "no header island on /docs");
     assert.match(home, /<header class="app-header">[\s\S]*?Sign in/);
+    assert.doesNotMatch(
+      /<header class="app-header">[\s\S]*?<\/header>/.exec(home)?.[0] ?? "",
+      /Get started/,
+    );
     const out = await fetch(base + island);
     assert.equal(out.status, 200);
-    assert.equal(out.headers.get("x-githost-web-subrequests"), "0");
+    // Signed out, the island asks one thing: whether joining is open (for Get started).
+    assert.equal(out.headers.get("x-githost-web-subrequests"), "1");
     assert.match(out.headers.get("cache-control") ?? "", /private/);
     const outHtml = await out.text();
     // Both ways in come back to the page, not to the island.
     assert.match(outHtml, /href="\/signin\?next=%2Fdocs"[^>]*>Sign in/);
-    assert.match(
-      outHtml,
-      /href="\/signin\?join=1&(amp;)?next=%2Fdocs"[^>]*>[\s\S]*?Get started/,
-    );
-    // Signed out, only what works: the brand, Docs (current here), Sign in and Get started; no
+    // The mock enables no sign-in provider, so joining is closed: the island says Sign in alone too.
+    assert.doesNotMatch(outHtml, /Get started/);
+    // Signed out, only what works: the brand, Docs (current here), Sign in (and Get started where
+    // joining is open); no
     // sections, which would each ask to sign in, and no search, which finds nothing signed out.
     assert.match(outHtml, /href="\/docs" aria-current="page"/);
     assert.doesNotMatch(

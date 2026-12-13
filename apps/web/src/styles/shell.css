@@ -160,6 +160,12 @@
   align-items: baseline;
   gap: var(--space-4);
 }
+/* The docs' header: the fallback's Sign in alone and the island's Sign in and Get started take the
+   same width, right-aligned, so the swap moves nothing (Get started measured 104px, the gap 16). */
+.app-header-tools > .signed-out-reader {
+  justify-content: flex-end;
+  min-width: 11rem;
+}
 .signin-link {
   font-size: var(--text-sm);
   font-weight: var(--fw-medium);
