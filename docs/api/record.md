@@ -595,8 +595,9 @@ subrequests at most).
   checklist item a child issue, in one commit as the caller: a new issue file beside the parent
   (named from `title`, which defaults to the item's text), with the first state value and the
   schema's parent key naming the parent (`parent: epic.md`), and the parent's first unticked item
-  reading `item` (`- [ ] Ship it`, compared trimmed) ticked and linked to it
-  (`- [x] [Ship it](ship-it.md)`). Items in fenced code don't count. The parent's blob is
+  reading `item` (`- [ ] Ship it`, compared trimmed) made a link to it
+  (`- [Ship it](ship-it.md)`): a plain list item, with no box, ticked or not, since the child carries
+  its own state). Items in fenced code don't count. The parent's blob is
   compare-and-swapped, and a taken child name takes the next (`-2`), once, then 409. 422 when
   there's no such unticked item, or for a database issue. 201 `{subject, commit}`: the child.
 
