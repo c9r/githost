@@ -26,7 +26,7 @@ statuses too.
 ### Workflow runs
 - `GET …/actions/runs?actor=&branch=&event=&status=&head_sha=` → `{"total_count", "workflow_runs": [run]}`, newest first. `status` takes a status (`queued`, `in_progress`, `completed`) or a conclusion (`success`, `failure`, `cancelled`, `skipped`, `timed_out`).
 - `GET …/actions/workflows/:workflow_id/runs` the same, for one workflow (`:workflow_id` is the id or the file name, `ci.yml`).
-- `GET …/actions/runs/:run_id` → run: `id, name, head_branch, head_sha, path, run_number, run_attempt, event, status, conclusion, workflow_id, check_suite_id, actor, triggering_actor, created_at, updated_at, run_started_at, jobs_url, logs_url, cancel_url, rerun_url, previous_attempt_url, …`, plus ours: `cancel_requested`, `approved_by`, `approved_at`.
+- `GET …/actions/runs/:run_id` → run: `id, name, head_branch, head_sha, path, run_number, run_attempt, event, status, conclusion, workflow_id, check_suite_id, actor, triggering_actor, created_at, updated_at, run_started_at, jobs_url, logs_url, cancel_url, rerun_url, previous_attempt_url, …`, plus ours: `cancel_requested`, `approved_by`, `approved_at`, and `no_secrets`: why the run has no secrets and a read-only token, as a sentence, or null when it has them ([Secrets](../using/ci.md#secrets)).
 - `POST …/actions/runs/:run_id/rerun` → 201. A new attempt of every job. Only completed runs (else 403).
 - `POST …/actions/runs/:run_id/rerun-failed-jobs` → 201. A new attempt of the failed, cancelled and timed-out jobs and the jobs that need them; the others are carried into the new attempt as they were (log included). 403 if none failed.
 - **When no runner is up** (starting, down, refusing), dispatches, re-runs and runs triggered by pushes and pull requests are not refused: the run is `queued` and its JSON says so in ours, `waiting_for_runner: {tries, next_try_at, last_error}` (null once a runner has taken it). The repository retries with backoff (15 s, 30 s, 1 min, 2 min, then every 5 min, a few runs per try); a run no runner takes within 6 hours ends `failure` with a `(runner)` job whose output says why. Cancelling a run no runner has taken ends it at once.
@@ -109,3 +109,5 @@ Artifacts and summaries, each call at most 3 subrequests whatever the size:
 - `GET /internal/ci/artifacts/:owner/:repo/runs/:run_id` → `{"artifacts": [{"id", "name", "size", "digest"}]}`: per name, the newest of any attempt, for download-artifact.
 - `GET /internal/ci/artifacts/:owner/:repo/zip/:id` → the zip, streamed.
 - `PUT /internal/ci/summaries/:owner/:repo/:job_id` (markdown, at most 1 MiB, content-length required) → 201; stored at `ci/r<id>/summaries/<job>`.
+
+**Next:** [GitHub's REST API (v3)](v3.md)

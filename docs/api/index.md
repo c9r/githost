@@ -88,7 +88,7 @@ credentials), 403 (authenticated but not allowed), 404 (no such thing, *or* not 
 **The acceptance interface.** Repositories in the built-in `acceptance` org are also at
 `/<name>.git` and `/acceptance/<name>.git`. The acceptance interface is exactly three endpoints,
 `POST /acceptance/agents`, `POST /acceptance/repos` and `GET /acceptance/repos/<name>/log`, fixed
-by the program's charter and pinned by tests/api/acceptance.ts. Every other `/acceptance/…` path
+by the program's charter and pinned by githost's tests. Every other `/acceptance/…` path
 belongs to the acceptance org's repositories (git, or the UI's pages). One shadow follows from
 that: for an acceptance repository named `repos`, the UI path `/acceptance/repos/<x>/log` is the
 log endpoint, not a page.
@@ -118,11 +118,13 @@ the [docs home](../index.md).
 
 ### `PUT /api/dev/clock` `{"at": "<ISO time>" | null}`
 
-Exists only when the host is served with `GITHOST_DEV_CLOCK=1` (`scripts/serve.ts` passes
-`DEV_CLOCK=1` to the gateway; `scripts/ui-shots.ts` sets it; `acceptance:serve` and production
-leave it off, and then it is a 404). Administrator token. From then on the host's clock reads
-`at`, advancing in real time; `null` restores the real clock. `scripts/seed-demo.ts` uses it so
+Exists only when the host is served with `GITHOST_DEV_CLOCK=1`, as the demo seed and the UI
+screenshots are; `acceptance:serve` and production leave it off, and then it is a 404.
+Administrator token. From then on the host's clock reads
+`at`, advancing in real time; `null` restores the real clock. The demo seed uses it so
 seeded events, ref updates, reviews and comments carry times spread over the past week in story
 order instead of all reading "just now". Process-wide and meant for a serial seed, never for
-concurrent use. See `apps/gateway/src/devclock.ts`. Under the same switch, `GET /api/dev/r2?prefix=`
-lists up to 100 R2 keys under a prefix, with their `sizes` (tests/api/plans.ts weighs a repository's packs with it).
+concurrent use. Under the same switch, `GET /api/dev/r2?prefix=`
+lists up to 100 R2 keys under a prefix, with their `sizes`.
+
+**Next:** [Authentication and tokens](auth.md)

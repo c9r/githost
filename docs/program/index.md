@@ -1,6 +1,6 @@
 ---
 title: Running a program
-description: How a program keeps its record on githost — status, plans, decisions and evals, as one practice.
+description: How a program keeps its record on githost — status, plans, issues, decisions and evals, as one practice.
 order: 1
 ---
 

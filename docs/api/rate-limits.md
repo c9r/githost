@@ -65,6 +65,8 @@ The administrator token sees the defaults, never decreasing. Anonymous callers g
 - for a job token, the Repo DO's `policy()`;
 - for an anonymous caller, the binding: 1 call where there were none.
 
-A conditional request that answers 200 makes one more call, the late charge. The audits hold each route's "conditional 200" to its ceiling + 1 (tests/api/budget.ts, tests/api/ci.ts). An unknown `/api/v3` path now authenticates (1 call), so its 404 is charged and carries the headers.
+A conditional request that answers 200 makes one more call, the late charge. githost's tests hold each route's "conditional 200" to its ceiling + 1. An unknown `/api/v3` path now authenticates (1 call), so its 404 is charged and carries the headers.
 
-**Tests only.** `GITHOST_RATE_LIMITS` makes `scripts/serve.ts` pass `RATE_LIMITS`, JSON overrides of the defaults, for example `{"core": 6, "graphql": 4, "minute": 3, "hour": 100, "windowS": 5, "job": 1000, "web": 20}`. Only tests/api/limits.ts sets it, on a serve of its own. Production configuration never sets it. Suites that write in bulk as one account lift that account's caps through the administrator's form (tests/api/unthrottle.ts), so every other account runs on the defaults.
+**Tests only.** `GITHOST_RATE_LIMITS` makes `scripts/serve.ts` pass `RATE_LIMITS`, JSON overrides of the defaults, for example `{"core": 6, "graphql": 4, "minute": 3, "hour": 100, "windowS": 5, "job": 1000, "web": 20}`. Only githost's own tests set it, on a serve of their own. Production configuration never sets it. Suites that write in bulk as one account lift that account's caps through the administrator's form (tests/api/unthrottle.ts), so every other account runs on the defaults.
+
+**Next:** [Billing, plans and usage](billing.md)
