@@ -32,20 +32,30 @@ notebooks, a landing log, and lessons its leads wrote about running agents.
 
 A repository is a program's record when its default branch has a `.githost/` folder. Without
 one it's plain git hosting, and none of what follows applies. Inside, `.githost/config` says
-where the record's places are. This is the whole config of the program that builds githost:
+where the record's places are. This is the config of the program that builds githost, as
+githost reads it:
 
 ```yaml
 status: STATUS.md
 plan: PLAN.md
-projects: [projects/]
+branch: project/{name}
 ```
 
-- `status` and `plan` name the status and plan files, at the root and inside each project
-  folder. A list is tried in order.
-- `projects` names folders whose subfolders are projects: `projects/platform/`,
-  `projects/docs/`, and so on.
+- `status` and `plan` name the status and plan files. A list is tried in order.
+- **A project is any directory holding one of them,** at any depth, the root included. In that
+  program, `projects/platform/` and `projects/docs/` are projects because each has a
+  `STATUS.md`; a folder inside one that has its own status is a sub-project. Nothing else
+  declares a project: start one by writing its status.
+- `branch` names a project's own branch, where its agents commit as they work. `{name}` is the
+  project directory's name, so `projects/docs/` works on `project/docs`. This is the default;
+  `branch: none` turns project branches off.
+- `projects`, optional, narrows which directories count, with `include` and `exclude` globs
+  (`exclude: ["archive/**"]`, say). The older `projects: [projects/]` list is ignored, with a
+  warning on the record. [The record](../using/record.md#narrowing-which-directories-count) has
+  the details.
 
-A key you leave out leaves its section out; githost doesn't guess. If the config doesn't parse,
+A key you leave out leaves its section out (except `branch:`, which defaults to
+`project/{name}`); githost doesn't guess. If the config doesn't parse,
 the record says which line. The format and every field of the summary githost builds from it are
 in the API reference, under [The record summary](../api/record.md#the-record-summary-ours-github-has-none).
 
@@ -80,7 +90,7 @@ do it. Each page says so where it matters. The main pieces that are planned, not
 - **Grants on paths:** today a grant covers a repository, optionally narrowed to ref patterns
   ([Access](../using/access.md), [Agents](../using/agents.md)).
   "May write `projects/docs/**`" is planned.
-- **Places beyond status, plan and projects:** the config accepts `issues:` and keeps any other
-  key you write (`decisions:`, say), but no view reads them yet.
+- **Places beyond status, plan and branch:** the config accepts `issues:`, and any other key you
+  write (`decisions:`, say) only earns a warning. No view reads either yet.
 - **Scheduled runs:** CI accepts `on: schedule` so existing workflows parse, but never triggers
   it.

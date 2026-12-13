@@ -132,8 +132,12 @@ projects:                # optional globs from the root, narrowing which directo
 project, at any depth, the root included (its path is `""`). A project's `parent` is the nearest
 project above it, skipping plain directories, so projects nest the way the files do. A commit
 counts toward the deepest project holding each path it changes. Detection reads at most 500
-projects (`projects_truncated`). The old form, `projects: [folder/]`, is ignored with a warning in
-`config_warnings`.
+projects (`projects_truncated`). `projects.include` and `projects.exclude` are globs matched
+against a directory's path from the root (`projects/docs`; the root is `""`): `*` within one
+segment, `**` across any number of segments, zero included, so `archive/**` matches `archive` and
+everything under it. A directory counts when it holds a marker file, matches `include` (or
+`include` is absent) and matches no `exclude`. Dot-directories are always skipped. The old form,
+`projects: [folder/]`, is ignored with a warning in `config_warnings`.
 
 A missing key leaves its place out, with no guessing, except `branch:`, which defaults to
 `project/{name}`. `{name}` is the project's own directory name at any depth, so
