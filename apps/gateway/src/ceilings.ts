@@ -15,7 +15,7 @@ export const CEILINGS = {
   Registry: 32,
   // Alarm ≤ 11: DELIVER_HOMES receives, the facts query, forgetFacts, the reach page.
   Tenant: 16,
-  // Alarm: local storage only; RPC: local storage only.
+  // Alarm ≤ 8: the push pass's PUSH_PER_TURN sends, one fetch each; RPC: local storage only.
   Inbox: 16,
   // No binding calls: it starts its container and forwards to it.
   Engine: 16,

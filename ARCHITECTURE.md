@@ -168,7 +168,7 @@ The budget is enforced where `SUBREQUEST_BUDGET` is `enforce`: in serve and in u
 | Account | 32 | Alarm ≤ 26: an owner lookup 1, one page of paged work (the first of: revocation cascade ≤ 9, the V2 walk ≤ 10, an orphan job ≤ 10, a retirement ≤ 12 or a chain re-stored ≤ 9, each `RETIRE_PAGE`/`CASCADE_PAGE` 8), the outbox ≤ 3, billing's drain ≤ 10 (`DRAIN_BATCH` 5 × 2). RPC: `revokeTree` ≤ 14. |
 | Registry | 32 | Alarm ≤ 16: `MIRROR_PAGES_PER_ALARM` 8 rounds of a drain batch and, once the outbox is empty, a prune query; + ≤ 9 once, for D1 migrations not yet applied. RPC: `sync` ≤ 17 (the same catch-up, then `MIRROR_PAGES_PER_FLUSH` 8); each write ≤ 8. |
 | Tenant | 16 | Alarm ≤ 11: `DELIVER_HOMES` 8 receives, the facts query, `forgetFacts`, the reach page. RPC: local storage. |
-| Inbox | 16 | Local storage only. |
+| Inbox | 16 | Alarm ≤ 8: the push pass sends at most `PUSH_PER_TURN` (8) Web Pushes, one fetch each (`src/events/channels.ts`). RPC: local storage only (a delivery queues its push in the same transaction). |
 | Engine, Runner | 16 | No binding calls: each starts its container and forwards to it. |
 | EngineEgress, RunnerEgress | 16 | One `/internal` route each, bounded as the Worker's are. |
 
