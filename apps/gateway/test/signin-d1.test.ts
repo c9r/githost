@@ -128,4 +128,33 @@ describe("sign-in reads D1, and writes only on change", () => {
       });
     }
   });
+  it("a flush that drains identities first still drains everyone else's keys", async () => {
+    const u = await SELF.fetch("http://h/api/users", {
+      method: "POST",
+      headers: ADMIN,
+      body: JSON.stringify({ login: "sd-fla" }),
+    });
+    expect(u.status).toBe(201);
+    const reg = registry(env);
+    const me = ext("601", null);
+    await reg.signinRestoreIdentity("sd-fla", {
+      ...me,
+      login: "sd-fla",
+      createdAt: 1000,
+      lastUsedAt: 2000,
+    });
+    // A setting waits in the outbox (as a claim's does, beside its new identity)...
+    await runInDurableObject(reg, (_: Registry, state) => {
+      state.storage.sql.exec(
+        "INSERT OR REPLACE INTO SignInSetting (key, value) VALUES ('name', ?)",
+        JSON.stringify("Flush Hall"),
+      );
+    });
+    // ...and a write that queues an identity flushes both before it returns.
+    await reg.signinResolve(me, { claim: false });
+    const row = await env.DB_ACCOUNTS.withSession("first-primary")
+      .prepare("SELECT value FROM SignInSetting WHERE key = 'name'")
+      .first<{ value: string }>();
+    expect(row?.value).toBe(JSON.stringify("Flush Hall"));
+  });
 });
