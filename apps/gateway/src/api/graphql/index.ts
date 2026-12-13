@@ -11,7 +11,6 @@
 import {
   execute,
   type GraphQLError,
-  type OperationDefinitionNode,
   parse,
   validate,
   Kind,
@@ -52,9 +51,10 @@ export function ghErrorJson(e: GraphQLError): Record<string, unknown> {
   const type =
     e.extensions?.type ??
     (e.originalError as { type?: string } | undefined)?.type;
-  if (type) out.type = type;
-  if (e.path) out.path = e.path;
-  if (e.locations) out.locations = e.locations;
+  // Every type set here (plan.ts's extensions, GqlFail's) is a non-empty string.
+  if (type !== undefined) out.type = type;
+  if (e.path !== undefined) out.path = e.path;
+  if (e.locations !== undefined) out.locations = e.locations;
   out.message = e.message;
   return out;
 }
@@ -102,7 +102,7 @@ export async function graphqlHttp(
       );
     }
     const h = rateHeaders(m);
-    if (!Object.keys(h).length) return res;
+    if (Object.keys(h).length === 0) return res;
     const out = new Response(res.body, res);
     for (const [k, v] of Object.entries(h)) out.headers.set(k, v);
     return out;
@@ -141,13 +141,13 @@ async function graphqlRun(
       ],
     });
   const variables =
-    body.variables &&
     typeof body.variables === "object" &&
+    body.variables !== null &&
     !Array.isArray(body.variables)
       ? (body.variables as Record<string, unknown>)
       : {};
   const operationName =
-    typeof body.operationName === "string" && body.operationName
+    typeof body.operationName === "string" && body.operationName !== ""
       ? body.operationName
       : undefined;
 
@@ -159,23 +159,22 @@ async function graphqlRun(
     return errorsOnly([e as GraphQLError]);
   }
   const invalid = validate(schema, doc, RULES);
-  if (invalid.length) return errorsOnly(invalid);
-  const op = getOperationAST(
-    doc,
-    operationName,
-  ) as OperationDefinitionNode | null;
-  if (!op)
+  if (invalid.length > 0) return errorsOnly(invalid);
+  // graphql-js answers null for no such operation.
+  const op = getOperationAST(doc, operationName) ?? undefined;
+  if (op === undefined)
     return errorsOnly([
       {
-        message: operationName
-          ? `No operation named "${operationName}"`
-          : "An operation name is required",
+        message:
+          operationName !== undefined
+            ? `No operation named "${operationName}"`
+            : "An operation name is required",
       } as GraphQLError,
     ]);
 
   // 2–3. The plan, from the query alone.
   const plan = planOf(schema, doc, op, variables);
-  if (plan.errors.length) return errorsOnly(plan.errors, plan.subrequests);
+  if (plan.errors.length > 0) return errorsOnly(plan.errors, plan.subrequests);
 
   // 4. Authorize once (GitHub's GraphQL always needs a credential), charging the plan's points;
   // mutations count toward the secondary limit.
@@ -183,7 +182,7 @@ async function graphqlRun(
   meter.write = op.operation === "mutation";
   const scopes = new Map<string, RepoScope>();
   let auth: Authenticated;
-  if (plan.repos.length) {
+  if (plan.repos.length > 0) {
     const all = await authorizeAll(env, req, plan.repos);
     for (const [i, rn] of plan.repos.entries()) {
       const a = all[i];
@@ -232,7 +231,8 @@ async function graphqlRun(
   });
   const out: Record<string, unknown> = {};
   if (result.data !== undefined) out.data = result.data;
-  if (result.errors?.length) out.errors = result.errors.map(ghErrorJson);
+  if (result.errors !== undefined && result.errors.length > 0)
+    out.errors = result.errors.map(ghErrorJson);
   // The plan's worst case, beside the gateway's measured x-githost-subrequests (tests/api/graphql.ts holds measured ≤ planned).
   return json(out, 200, { "x-githost-graphql-plan": String(plan.subrequests) });
 }

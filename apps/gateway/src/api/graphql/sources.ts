@@ -17,14 +17,15 @@ export interface Source {
   cost: number;
   /** The route, for the docs and the audit table. */
   route: string;
-  /** One call serves every object in a list (none yet). */
-  batch?: boolean;
+  /** One call serves every object in a list. */
+  batch: boolean;
 }
 
 const S = (name: string, cost: number, route: string): Source => ({
   name,
   cost,
   route,
+  batch: false,
 });
 
 export const SOURCE: Record<string, Source> = {
@@ -194,10 +195,13 @@ export const CALLS: Record<string, string> = {
 };
 
 /** The source that loads `level` on an object of `type` (a pull request loads every level from its page). */
-export const levelSource = (type: string, level: string): Source | null => {
+export const levelSource = (
+  type: string,
+  level: string,
+): Source | undefined => {
   const name =
     type === "PullRequest" && level !== "repo" ? "pull" : LEVEL_SOURCE[level];
-  return name === undefined ? null : (SOURCE[name] ?? null);
+  return name === undefined ? undefined : SOURCE[name];
 };
 
 /** Fields that make a call of their own only when given `after` (past what their level carries). */
