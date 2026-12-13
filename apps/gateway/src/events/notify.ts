@@ -8,7 +8,7 @@
 // tenant, ≤ NOTIFY_TENANTS; events of other tenants come back), → one `notify-deliver` message
 // each (notification, snapshot or both), in sendBatches of ≤ 100 and ≤ 240 KB, at most MAX_SENDS an
 // invocation; an event that doesn't fit whole goes on after its last recipient delivered
-// (resume_after, 1 send): at most 1 + 6 + 7 + 1 = 15 subrequests.
+// (resume_after, 1 send): at most 1 + 6 + 4 + 1 = 12 subrequests.
 // `notify-deliver` consumer (batch ≤ 10): one Inbox DO call per message, a delivery or one
 // repository's record feed entries for one login: decisions asked of them (repo/record-feed.ts).
 // Watches (watches/store.ts) arrive as events of ≤ 50 participants, each with its own thread;
@@ -45,7 +45,7 @@ export const NOTIFY_TENANTS = 6;
  * delivery up to a message's size, so one event alone can need more: what doesn't fit goes on as
  * the event again, `resume_after` its last recipient delivered (1 send more).
  */
-export const MAX_SENDS = 7;
+export const MAX_SENDS = 4;
 
 /** A notify message the consumer works: an event or an involvement message (NotifyMessage). */
 type NotifyBody = Extract<NotifyMessage, RepoEvent | InvolveMessage>;

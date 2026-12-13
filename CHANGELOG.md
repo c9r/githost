@@ -11,6 +11,7 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
+- **Fix — queues:** notify sends at most 4 sendBatches an invocation, down from 7, so it makes at most 12 subrequests, not 15. Whatever doesn't fit goes on with `resume_after` as before. No action needed.
 - **Notifications:** opening an issue or pull request marks its notification read, as on GitHub, and for five minutes after, its pushes aren't sent to your devices: you're already looking at it. The Inbox thread still updates. The page tells your Inbox in one call ([docs/api/push.md](docs/api/push.md)). **Migrations:** Inbox migration push/3. No action needed.
 
 - **Scale — reads:** `GET /api/instance` and `/api/me/identities` read the directory database alone and never fall back to the Registry, the directory's single writer: settings the database doesn't have yet are their defaults. An administrator's accounts export reads identities from the database too, and a site administrator's `repo:` search honors the request's bookmark. Every response that called the Registry says so in `x-githost-registry`, and the API tests fail on any read that does. No action needed.

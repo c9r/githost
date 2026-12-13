@@ -20,6 +20,7 @@ import type {
 import type { Involved } from "../src/search/involve";
 import type { Repo } from "../src/repo";
 import { Q, ROUTES } from "../src/events/queue";
+import { MAX_SENDS } from "../src/events/notify";
 import { deliveryConsumer } from "../src/hooks/deliver";
 import { MAX_HOOKS, type DeliveryMessage } from "../src/hooks/store";
 import type { Delivery } from "../src/events/inbox";
@@ -34,8 +35,8 @@ const CEILINGS: Record<string, { max: number; why: string }> = {
     why: "4 truncated payloads fetched back + 1 directory query (tenants not carried) + 6 Tenant ingests (the rest retried) + 1 Registry grants",
   },
   [Q.notify]: {
-    max: 15,
-    why: "1 directory batch (tenants, site admins) + ≤ 6 Tenant readersOf (other tenants' events retried) + ≤ MAX_SENDS (7) sendBatches + 1 send of an event delivered in part (resume_after)",
+    max: 12,
+    why: "1 directory batch (tenants, site admins) + ≤ 6 Tenant readersOf (other tenants' events retried) + ≤ MAX_SENDS (4) sendBatches + 1 send of an event delivered in part (resume_after)",
   },
   [Q.notifyDeliver]: { max: 10, why: "1 Inbox call each, 10 per invocation" },
   [Q.hooks]: {
@@ -428,13 +429,14 @@ describe("queue consumers: worst-case subrequests per invocation, held to fixed 
             secret: null,
           },
         });
-    // notify: 100 events × 50 readers each = 5000 deliveries, 10 events a run.
+    // notify: 100 events × 50 readers each = 5000 deliveries; a run takes the whole events that fit
+    // MAX_SENDS sendBatches of 100 (8 of 50 readers) and retries the rest.
     const n = await drain(
       Q.notify,
       Array.from({ length: N }, (_, i) => ev(i)),
       (sink) => envWith({ NOTIFY_DELIVER: sink }),
     );
-    expect(n.runs).toBe(N / 10);
+    expect(n.runs).toBe(Math.ceil(N / ((MAX_SENDS * 100) / 50)));
     expect(
       new Set(
         (n.sent as { login: string; event: string }[]).map(
