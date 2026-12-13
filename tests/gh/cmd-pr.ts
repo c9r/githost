@@ -61,11 +61,16 @@ export default async function pr(t: GhCtx) {
     git("commit", "-qm", `change ${file}`);
     git("push", "-q", "origin", b);
   };
-  const until = async <T>(f: () => Promise<T>, what: string, ms = 120_000) => {
+  /** Polls `f` until it answers something other than undefined, and returns that. */
+  const until = async <T>(
+    f: () => Promise<T | undefined>,
+    what: string,
+    ms = 120_000,
+  ): Promise<T> => {
     const t = Date.now();
     for (;;) {
       const v = await f();
-      if (v) return v as Exclude<T, false | null | undefined>;
+      if (v !== undefined) return v;
       if (Date.now() - t > ms)
         throw new Error(`${what}: not after ${ms / 1000} s`);
       await new Promise((r) => setTimeout(r, 500));
@@ -91,7 +96,7 @@ export default async function pr(t: GhCtx) {
       "PR body from gh",
     ]);
     const m = /\/pull\/(\d+)\s*$/.exec(r.stdout.trim());
-    expect(m, `no PR URL in: ${r.stdout}`);
+    expect(m !== null, `no PR URL in: ${r.stdout}`);
     n = Number(m[1]);
     const j = await rest<Pull>(`repos/${full}/pulls/${n}`);
     eq(
@@ -164,7 +169,7 @@ export default async function pr(t: GhCtx) {
         (p) => p.title === "Proposal from refs/for",
       );
       expect(
-        m && m.head.ref === `pull/${m.number}/head`,
+        m !== undefined && m.head.ref === `pull/${m.number}/head`,
         `refs/for PR: ${JSON.stringify(m?.head)}`,
       );
       git("checkout", "-q", "main");
@@ -199,7 +204,7 @@ export default async function pr(t: GhCtx) {
           await rest<{ total_count: number }>(
             `repos/${full}/commits/${head}/check-runs`,
           )
-        ).total_count > 0,
+        ).total_count > 0 || undefined,
       "check runs on the head",
     );
     const r = await gina.gh([
@@ -356,7 +361,8 @@ export default async function pr(t: GhCtx) {
         "--merge",
       ]);
       await until(
-        async () => (await rest<Pull>(`repos/${full}/pulls/${m}`)).merged,
+        async () =>
+          (await rest<Pull>(`repos/${full}/pulls/${m}`)).merged || undefined,
         "auto-merge",
       );
     },
@@ -369,7 +375,7 @@ export default async function pr(t: GhCtx) {
       ) as { full_name?: string };
       const forkFull = made.full_name;
       expect(
-        forkFull?.startsWith(`${fern.agent.name}/`),
+        forkFull?.startsWith(`${fern.agent.name}/`) === true,
         `fork: ${JSON.stringify(made)}`,
       );
       const fdir = join(tmp, `pr-fork-${name}`);
@@ -396,7 +402,7 @@ export default async function pr(t: GhCtx) {
         "fork body",
       ]);
       const m = /\/pull\/(\d+)\s*$/.exec(r.stdout.trim());
-      expect(m, `no PR URL in: ${r.stdout}\n${r.stderr ?? ""}`);
+      expect(m !== null, `no PR URL in: ${r.stdout}\n${r.stderr ?? ""}`);
       const j = await rest<Pull>(`repos/${full}/pulls/${m[1]}`);
       eq(
         [
@@ -479,7 +485,7 @@ export default async function pr(t: GhCtx) {
       const group = await until(
         async () =>
           (await rest<Pull>(`repos/${full}/pulls/${m}`)).merge_queue_entry
-            ?.merge_group,
+            ?.merge_group ?? undefined,
         "queued and its group built",
       );
       expect(
@@ -488,7 +494,7 @@ export default async function pr(t: GhCtx) {
       );
       const j = await until(async () => {
         const p = await rest<Pull>(`repos/${full}/pulls/${m}`);
-        return p.merged ? p : null;
+        return p.merged ? p : undefined;
       }, "landed through the queue");
       eq(
         [j.merge_commit_sha, j.merged_by?.login],

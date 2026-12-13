@@ -44,7 +44,7 @@ function asset() {
   const arch = ({ arm64: "arm64", x64: "amd64" } as Record<string, string>)[
     process.arch
   ];
-  if (!os || !arch)
+  if (os === undefined || arch === undefined)
     throw new Error(`no pinned gh for ${process.platform}/${process.arch}`);
   return `${os}_${arch}.${os === "macOS" ? "zip" : "tar.gz"}`;
 }
@@ -53,8 +53,10 @@ const sha256 = (file: string) =>
   createHash("sha256").update(readFileSync(file)).digest("hex");
 
 export function cacheDir() {
-  if (process.env.GITHOST_GH_CACHE) return process.env.GITHOST_GH_CACHE;
-  const base = process.env.XDG_CACHE_HOME || join(homedir(), ".cache");
+  const given = process.env.GITHOST_GH_CACHE ?? "";
+  if (given !== "") return given;
+  const xdg = process.env.XDG_CACHE_HOME ?? "";
+  const base = xdg !== "" ? xdg : join(homedir(), ".cache");
   return join(base, "githost-gh");
 }
 
@@ -116,7 +118,7 @@ export function ghPath() {
   return bin;
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (fileURLToPath(import.meta.url) === process.argv[1]) {
   try {
     console.log(ghPath());
   } catch (e) {

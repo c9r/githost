@@ -55,8 +55,8 @@ interface Generated {
   }[];
   ratelimits: { namespace_id: string }[];
   queues: {
-    producers: { queue: string; dead_letter_queue?: string }[];
-    consumers: { queue: string; dead_letter_queue?: string }[];
+    producers: { queue: string; dead_letter_queue?: string | undefined }[];
+    consumers: { queue: string; dead_letter_queue?: string | undefined }[];
   };
   r2_buckets: { bucket_name: string }[];
   services: { service: string; binding?: string }[];
@@ -116,7 +116,7 @@ async function check(name: string, fn: () => void | Promise<void>) {
     );
   }
 }
-function assert(cond: unknown, msg: string): asserts cond {
+function assert(cond: boolean, msg: string): asserts cond {
   if (!cond) throw new Error(msg);
 }
 const eqSet = (a: Iterable<string>, b: Iterable<string>, what: string) => {
@@ -307,7 +307,7 @@ await check(
     for (const d of gw.d1_databases) {
       const real = state.d1.find((x) => x.name === d.database_name);
       assert(
-        real && real.uuid === d.database_id,
+        real !== undefined && real.uuid === d.database_id,
         `${d.binding}: id ${d.database_id} isn't ${d.database_name}'s`,
       );
     }
@@ -338,7 +338,7 @@ await check(
       join(root, "apps/gateway/src/signin/providers.ts"),
       "utf8",
     ).match(/callbackUrl[^`]*`\$\{origin\}(\/[^`]*)\$\{id\}(\/[^`]*)`/);
-    assert(cb, "can't find callbackUrl in src/signin/providers.ts");
+    assert(cb !== null, "can't find callbackUrl in src/signin/providers.ts");
     for (const id of ["github", "google", "oidc"]) {
       const url = `https://code.acme.dev${cb[1]}${id}${cb[2]}`;
       assert(r2.stdout.includes(url), `the summary doesn't print ${url}`);
@@ -351,7 +351,8 @@ await check(
       [...gw.queues.producers, ...gw.queues.consumers].every(
         (q) =>
           q.queue.startsWith("acme-") &&
-          (!q.dead_letter_queue || q.dead_letter_queue.startsWith("acme-")),
+          (q.dead_letter_queue === undefined ||
+            q.dead_letter_queue.startsWith("acme-")),
       ),
       "queue names",
     );
@@ -412,7 +413,7 @@ await check(
       const b = (JSON.parse(readFileSync(stateFile, "utf8")) as State).r2[
         "acme-packs"
       ];
-      assert(b, "no acme-packs bucket");
+      assert(b !== undefined, "no acme-packs bucket");
       return b.lifecycle.map((r) => `${r.id}: ${r.action}`);
     };
     eqSet(
@@ -426,7 +427,7 @@ await check(
     );
     const st = JSON.parse(readFileSync(stateFile, "utf8")) as State;
     const b = st.r2["acme-packs"];
-    assert(b, "no acme-packs bucket");
+    assert(b !== undefined, "no acme-packs bucket");
     b.lifecycle = b.lifecycle.filter((r) => !/^Abort/.test(r.action));
     writeFileSync(stateFile, JSON.stringify(st));
     const r = selfhost("acme-lifecycle", acmeArgs);
@@ -508,7 +509,7 @@ const head = rev("HEAD");
 const record = (stateFile: string, bucket: string): Deployed | null => {
   const raw = (JSON.parse(readFileSync(stateFile, "utf8")) as State).r2[bucket]
     ?.objects?.["selfhost/deployed.json"];
-  return raw ? (JSON.parse(raw) as Deployed) : null;
+  return raw !== undefined ? (JSON.parse(raw) as Deployed) : null;
 };
 const setRecord = (
   stateFile: string,
@@ -517,9 +518,9 @@ const setRecord = (
 ) => {
   const st = JSON.parse(readFileSync(stateFile, "utf8")) as State;
   const b = st.r2[bucket];
-  if (!b) throw new Error(`${stateFile}: no R2 bucket ${bucket}`);
+  if (b === undefined) throw new Error(`${stateFile}: no R2 bucket ${bucket}`);
   const objects = (b.objects ??= {});
-  if (value) objects["selfhost/deployed.json"] = JSON.stringify(value);
+  if (value !== null) objects["selfhost/deployed.json"] = JSON.stringify(value);
   else delete objects["selfhost/deployed.json"];
   writeFileSync(stateFile, JSON.stringify(st));
 };
@@ -546,8 +547,8 @@ await check(
     const seed = (accounts?: { login: string; type: string }[]) => {
       const state = JSON.parse(readFileSync(st, "utf8")) as State;
       const db = state.d1.find((d) => d.name === "acme-accounts");
-      assert(db, "acme has no accounts database");
-      if (accounts) db.accounts = accounts;
+      assert(db !== undefined, "acme has no accounts database");
+      if (accounts !== undefined) db.accounts = accounts;
       else delete db.accounts;
       writeFileSync(st, JSON.stringify(state));
     };
@@ -563,7 +564,7 @@ await check(
       refused = (e as Error).message;
     }
     assert(
-      refused &&
+      refused !== null &&
         /reserves a login an account here already holds: Mcp \(an organization\)/.test(
           refused,
         ) &&
@@ -611,7 +612,9 @@ await check(
     });
     const before = refused("stop-before");
     assert(
-      before && /required stop/.test(before) && /git checkout/.test(before),
+      before !== null &&
+        /required stop/.test(before) &&
+        /git checkout/.test(before),
       `skipping a stop wasn't refused: ${before}`,
     );
     assert(
@@ -622,7 +625,7 @@ await check(
     setRecord(st, "acme-packs", null);
     const none = refused("stop-unrecorded");
     assert(
-      none && /no record/.test(none) && /--deployed/.test(none),
+      none !== null && /no record/.test(none) && /--deployed/.test(none),
       `an unrecorded instance wasn't refused: ${none}`,
     );
     const told = selfhost(
@@ -698,7 +701,7 @@ await check(
     setRecord(st, "acme-packs", { version: "v9.9.9", commit: child });
     const down = refusedWith("down-contract", `${rev("HEAD~1")}:${child}`);
     assert(
-      down &&
+      down !== null &&
         /restore from a point in time/.test(down) &&
         /can't roll back/.test(down),
       `going back across the contract wasn't refused: ${down}`,
@@ -710,7 +713,7 @@ await check(
     // No contract tag in this checkout yet: anything past the stop counts as past it.
     const fallback = refusedWith("down-untagged", `${head}:v99.0.0`);
     assert(
-      fallback && /restore from a point in time/.test(fallback),
+      fallback !== null && /restore from a point in time/.test(fallback),
       `going back to the stop wasn't refused: ${fallback}`,
     );
     // Both on the far side of the contract: an ordinary one-release rollback.
@@ -726,7 +729,7 @@ await check(
     });
     const unknown = refusedWith("down-unknown", rev("HEAD~1"));
     assert(
-      unknown && /git fetch --tags/.test(unknown),
+      unknown !== null && /git fetch --tags/.test(unknown),
       `an unknown running commit wasn't refused: ${unknown}`,
     );
     setRecord(st, "acme-packs", { version: head, commit: head });
@@ -790,7 +793,7 @@ await check(
     });
     const below = run("floor-below", rev("HEAD~2"));
     assert(
-      below &&
+      below !== null &&
         /before v9\.9\.9/.test(below) &&
         /restore from a point in time/.test(below),
       `going below the recorded floor wasn't refused: ${below}`,
@@ -807,7 +810,7 @@ await check(
     });
     const unknown = run("floor-unknown", rev("HEAD~2"));
     assert(
-      unknown && /git fetch --tags/.test(unknown),
+      unknown !== null && /git fetch --tags/.test(unknown),
       `an unknown floor wasn't refused: ${unknown}`,
     );
     setRecord(st, "acme-packs", { version: head, commit: head });
@@ -865,14 +868,14 @@ await check(
       listed(selfhost("shrink-3", base)),
       "not listed again on the next run",
     );
-    let refused = null;
+    let refused: string | null = null;
     try {
       selfhost("shrink-noyes", [...base, "--prune"]);
     } catch (e) {
       refused = (e as Error).message;
     }
     assert(
-      refused &&
+      refused !== null &&
         /--yes/.test(refused) &&
         stateNow().d1.some((d) => d.name === "shrink-legacy"),
       `--prune without --yes: ${refused}`,
@@ -933,10 +936,10 @@ await check(
           throw Object.assign(new Error("fetch failed"), {
             cause: { code: "ECONNREFUSED" },
           });
-        if (s)
+        if (typeof s === "number")
           return {
             ok: false,
-            status: s as number,
+            status: s,
             text: async () => "not found",
           };
         const left = Math.max(0, pages - calls);
@@ -1029,7 +1032,9 @@ await check(
       sleep,
     }).catch((x) => x);
     assert(
-      e && !(e instanceof StillFilling) && /for 5 minutes/.test(e.message),
+      e instanceof Error &&
+        !(e instanceof StillFilling) &&
+        /for 5 minutes/.test(e.message),
       `never answering: ${e?.message}`,
     );
   },
@@ -1049,14 +1054,14 @@ await check(
       "--state",
       join(dir, "big-state.json"),
     ];
-    let out = null;
+    let out: string | null = null;
     try {
       selfhost("big-first", args, { GITHOST_SELFHOST_DRY_SYNC: "50,5" });
     } catch (x) {
       out = (x as Error).message;
     }
     assert(
-      out && /exited 1/.test(out),
+      out !== null && /exited 1/.test(out),
       "a run that didn't finish the sync didn't exit 1",
     );
     assert(
@@ -1210,8 +1215,8 @@ for (const f of [
   "wrangler.selfhost-dry-run-first.jsonc",
 ])
   rmSync(join(root, "apps/gateway", f), { force: true });
-if (!failures) rmSync(dir, { recursive: true, force: true });
+if (failures === 0) rmSync(dir, { recursive: true, force: true });
 console.log(
-  `\nselfhost: ${failures ? `${failures} failed (logs in ${dir})` : "all passed"} in ${((Date.now() - t0) / 1000).toFixed(0)} s`,
+  `\nselfhost: ${failures > 0 ? `${failures} failed (logs in ${dir})` : "all passed"} in ${((Date.now() - t0) / 1000).toFixed(0)} s`,
 );
-process.exit(failures ? 1 : 0);
+process.exit(failures > 0 ? 1 : 0);

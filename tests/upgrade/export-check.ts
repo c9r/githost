@@ -27,8 +27,10 @@ interface Tree {
 /** A line of an accounts file (the fields read here). */
 interface AccountLine {
   login: string;
-  identities?: unknown[];
-  signin?: { invites?: { usedBy?: string }[] };
+  identities?: unknown[] | undefined;
+  signin?:
+    | { invites?: { usedBy?: string | undefined }[] | undefined }
+    | undefined;
 }
 
 /** The seed's grants on upa (seed.ts): a restore keeps the target's access, so they're granted again. */
@@ -160,7 +162,7 @@ export async function exportRestoreCheck({
     `[export] upa: ${rows} rows in ${Object.keys(contents.tables).length} tables, ${contents.objects.length} objects, ${((Date.now() - t0) / 1000).toFixed(1)}s\n`,
   );
   const bad = await verifyExport(dir);
-  if (bad.length) return [`the export isn't whole: ${bad.join("; ")}`];
+  if (bad.length > 0) return [`the export isn't whole: ${bad.join("; ")}`];
 
   // A person (or an agent no one here owns) is invited, and accepts with their own token (threat review H6).
   const grant = async (
@@ -170,14 +172,13 @@ export async function exportRestoreCheck({
     principals: Record<string, SeedPrincipal>,
   ) => {
     for (const [who, role] of Object.entries(GRANTS)) {
-      const r = await cl.json<{ invitation?: { id: number } } | null>(
-        "PUT",
-        `/api/repos/${name}/grants/${who}`,
-        { body: { role } },
-      );
-      if (!r?.invitation) continue;
+      const r = await cl.json<{
+        invitation?: { id: number } | undefined;
+      } | null>("PUT", `/api/repos/${name}/grants/${who}`, { body: { role } });
+      if (r?.invitation === undefined) continue;
       const invited = principals[who];
-      if (!invited) throw new Error(`the manifest has no principal ${who}`);
+      if (invited === undefined)
+        throw new Error(`the manifest has no principal ${who}`);
       await client(at, invited.token).json(
         "PATCH",
         `/api/v3/user/repository_invitations/${r.invitation.id}`,
@@ -194,7 +195,7 @@ export async function exportRestoreCheck({
     manifest: aimed(manifest, "upa-copy"),
     work: join(work, "snap-copy"),
   });
-  if (!want) throw new Error("the original's snapshot has no upa");
+  if (want === undefined) throw new Error("the original's snapshot has no upa");
   for (const d of differences(want, asOriginal(same, "upa-copy")))
     problems.push(`restored on the same instance: ${d}`);
 
@@ -229,7 +230,7 @@ export async function exportRestoreCheck({
   // bot-b (hal's, from the baseline) got hal as creator from its alarm; wait for that, so the
   // backup says so.
   const hal = manifest.principals.hal;
-  if (!hal) throw new Error("the manifest has no principal hal");
+  if (hal === undefined) throw new Error("the manifest has no principal hal");
   const halC = client(base, hal.token);
   await halC.json("POST", "/api/v3/user/agents", {
     body: { login: "tr-lead" },
@@ -280,7 +281,7 @@ export async function exportRestoreCheck({
         problems.push(`backup of ${name}: ${p}`);
   }
 
-  if (!b.accounts) problems.push("backup: no accounts exported");
+  if ((b.accounts ?? 0) === 0) problems.push("backup: no accounts exported");
 
   // A second, empty instance: the whole backup restored onto it, accounts first. Nobody there has
   // a credential until an administrator gives one, so each principal gets a new token (rotation).
@@ -355,7 +356,7 @@ export async function exportRestoreCheck({
       head(join(all, "accounts.jsonl")),
       head(join(work, "accounts-other.jsonl")),
     ];
-    if (!was?.invites?.some((i) => i.usedBy === "upid"))
+    if (was?.invites?.some((i) => i.usedBy === "upid") !== true)
       problems.push(
         `sign-in: the export's invites lack the used one (${JSON.stringify(was)})`,
       );
@@ -364,14 +365,14 @@ export async function exportRestoreCheck({
         `sign-in settings differ:\n    was   ${JSON.stringify(was)}\n    is    ${JSON.stringify(is)}`,
       );
     if (
-      !lines(join(work, "accounts-other.jsonl")).find((a) => a.login === "upid")
-        ?.identities?.length
+      (lines(join(work, "accounts-other.jsonl")).find((a) => a.login === "upid")
+        ?.identities?.length ?? 0) === 0
     )
       problems.push("sign-in: upid's identity not restored");
 
     const principals: Record<string, SeedPrincipal> = {};
     for (const [name, p] of Object.entries(manifest.principals)) {
-      if (p.revoked) {
+      if (p.revoked === true) {
         principals[name] = { ...p, token: "ghp_none" }; // revoked there too: no token works, as here
         continue;
       }
@@ -384,7 +385,7 @@ export async function exportRestoreCheck({
         ...p,
         token: t.token,
         oldToken: "ghp_none",
-        ...(p.fineGrained
+        ...(p.fineGrained !== undefined
           ? { fineGrained: { ...p.fineGrained, token: t.token } }
           : {}),
       };
@@ -396,7 +397,8 @@ export async function exportRestoreCheck({
       work: join(work, "snap-other"),
     });
     const thereUpa = there.repos.upa;
-    if (!thereUpa) throw new Error("the other instance's snapshot has no upa");
+    if (thereUpa === undefined)
+      throw new Error("the other instance's snapshot has no upa");
     for (const d of differences(want, thereUpa))
       problems.push(`restored on another instance: ${d}`);
     // An org repository's team grant came back by slug (regrant).

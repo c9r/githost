@@ -4,19 +4,23 @@
 // Node built-ins only.
 import { createServer, type AddressInfo } from "node:net";
 
-export async function servePort(given = process.env.PORT): Promise<number> {
+export async function servePort(
+  given: string = process.env.PORT ?? "",
+): Promise<number> {
   const srv = createServer();
   try {
     await new Promise<void>((resolve, reject) => {
       srv.once("error", reject);
-      srv.listen(given ? Number(given) : 0, "127.0.0.1", () => resolve());
+      srv.listen(given !== "" ? Number(given) : 0, "127.0.0.1", () =>
+        resolve(),
+      );
     });
   } catch (err) {
     const e = err as NodeJS.ErrnoException;
     console.error(
       e.code === "EADDRINUSE"
         ? `error: PORT=${given} is already in use on 127.0.0.1 (another host?): pick a free port or leave PORT unset`
-        : `error: can't listen on 127.0.0.1:${given || 0}: ${e.message}`,
+        : `error: can't listen on 127.0.0.1:${given !== "" ? given : 0}: ${e.message}`,
     );
     process.exit(2);
   }

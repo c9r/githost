@@ -60,9 +60,14 @@ if (back !== undefined && back?.for !== commit) {
   );
   process.exit(1);
 }
-const targetDir = resolve(root, process.env.CARGO_TARGET_DIR || "target");
+/** The environment variable `k`, or `fallback` where it's unset or empty. */
+const envOr = (k: string, fallback: string): string => {
+  const v = process.env[k] ?? "";
+  return v !== "" ? v : fallback;
+};
+const targetDir = resolve(root, envOr("CARGO_TARGET_DIR", "target"));
 const cache = resolve(
-  process.env.GITHOST_UPGRADE_CACHE || join(targetDir, "upgrade"),
+  envOr("GITHOST_UPGRADE_CACHE", join(targetDir, "upgrade")),
 );
 const old = join(cache, commit);
 const work = mkdtempSync(join(tmpdir(), "githost-upgrade-"));
@@ -92,13 +97,16 @@ async function locked(dir: string, fn: () => Promise<void>) {
       break;
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+      // The owner's pid, or 0 where the file is missing, empty or not a number.
       let pid = 0;
       try {
-        pid = Number(readFileSync(join(lock, "pid"), "utf8"));
+        const n = Number(readFileSync(join(lock, "pid"), "utf8"));
+        if (!Number.isNaN(n)) pid = n;
       } catch {}
-      let alive = !pid;
+      // No pid yet counts as alive: its owner may be writing it.
+      let alive = pid === 0;
       try {
-        if (pid) {
+        if (pid !== 0) {
           process.kill(pid, 0);
           alive = true;
         }
@@ -108,7 +116,7 @@ async function locked(dir: string, fn: () => Promise<void>) {
       if (!alive) rmSync(lock, { recursive: true, force: true });
       else {
         if (!said) {
-          log(`waiting for pid ${pid || "?"} (${lock})`);
+          log(`waiting for pid ${pid !== 0 ? pid : "?"} (${lock})`);
           said = true;
         }
         await new Promise((r) => setTimeout(r, 1000));
@@ -245,8 +253,8 @@ async function seeded() {
       readFileSync(join(dir, "manifest.json"), "utf8"),
     ) as Manifest;
     return (
-      m.incomplete ||
-      m.notes?.some((n: string) => /^workflow run not completed/.test(n))
+      m.incomplete !== undefined ||
+      m.notes.some((n: string) => /^workflow run not completed/.test(n))
     );
   };
   const good = () => existsSync(join(dir, "snapshot.json")) && !unfinished();
@@ -270,7 +278,7 @@ async function seeded() {
         admin: TOKEN,
         work: join(tmp, "git"),
       });
-      if (manifest.incomplete)
+      if (manifest.incomplete !== undefined)
         throw new Error(
           `the baseline's seed didn't finish its workflow run (${manifest.incomplete}); nothing cached, run again when the machine is less loaded`,
         );
@@ -301,7 +309,7 @@ async function seeded() {
 
 const failures: string[] = [];
 function check(what: string, diffs: string[]) {
-  if (diffs.length) {
+  if (diffs.length > 0) {
     failures.push(
       `${what}:\n  ${diffs.slice(0, 40).join("\n  ")}${diffs.length > 40 ? `\n  … and ${diffs.length - 40} more` : ""}`,
     );
@@ -342,8 +350,8 @@ async function main() {
 
   // Back: the baseline on the state this code migrated (a rollback), unless this pin's contract
   // makes that impossible (baseline.json `back.skip`): then it says so, and never claims "ok".
-  if (back?.skip)
-    log(`skip the baseline serving the migrated state: ${back.skip}`);
+  const skip = back?.skip ?? "";
+  if (skip !== "") log(`skip the baseline serving the migrated state: ${skip}`);
   else {
     const rb = await serve(old, state, "baseline-after");
     try {
@@ -423,7 +431,7 @@ try {
   failures.push(`error: ${(e as Error).stack ?? String(e)}`);
 }
 await cleanup();
-if (failures.length) {
+if (failures.length > 0) {
   console.log(
     `upgrade: FAIL (baseline ${commit}; logs in ${work})\n\n${failures.join("\n\n")}`,
   );

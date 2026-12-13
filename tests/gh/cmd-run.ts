@@ -35,11 +35,16 @@ export default async function run(t: GhCtx) {
   gina.git(["add", "."], dir);
   gina.git(["commit", "-qm", "ci"], dir);
   gina.git(["push", "-q", `http://github.localhost/${full}.git`, "main"], dir);
-  const until = async <T>(f: () => Promise<T>, what: string, ms = 120_000) => {
+  /** Polls `f` until it answers something other than undefined, and returns that. */
+  const until = async <T>(
+    f: () => Promise<T | undefined>,
+    what: string,
+    ms = 120_000,
+  ): Promise<T> => {
     const t = Date.now();
     for (;;) {
       const v = await f();
-      if (v) return v as Exclude<T, false | null | undefined>;
+      if (v !== undefined) return v;
       if (Date.now() - t > ms)
         throw new Error(`${what}: not after ${ms / 1000} s`);
       await new Promise((r) => setTimeout(r, 500));
@@ -132,7 +137,7 @@ export default async function run(t: GhCtx) {
     await gina.gh(["run", "rerun", id, "-R", full]);
     const r = await until(async () => {
       const x = await rest<WorkflowRun>(`repos/${full}/actions/runs/${id}`);
-      return x.run_attempt === 2 && x.status === "completed" && x;
+      return x.run_attempt === 2 && x.status === "completed" ? x : undefined;
     }, "attempt 2 completed");
     eq(r.conclusion, "success", "attempt 2");
   });

@@ -49,9 +49,14 @@ interface OrgSnap {
 
 /** The error execFileSync throws: the child's output beside the message. */
 interface ExecError extends Error {
-  stderr?: string;
-  stdout?: string;
+  stderr?: string | undefined;
+  stdout?: string | undefined;
 }
+/** What a failed git said: its stderr, or the error's message where it wrote none. */
+const said = (e: ExecError): string => {
+  const err = e.stderr ?? "";
+  return err !== "" ? err : e.message;
+};
 
 const list = <T>(v: unknown): T[] => (Array.isArray(v) ? v : []);
 
@@ -78,7 +83,10 @@ export async function snapshot({
   async function get(
     path: string,
     token = admin,
-    { raw = false, accept }: { raw?: boolean; accept?: string } = {},
+    {
+      raw = false,
+      accept,
+    }: { raw?: boolean | undefined; accept?: string | undefined } = {},
   ): Promise<{
     status: number;
     json?: unknown;
@@ -88,7 +96,7 @@ export async function snapshot({
     const r = await fetch(path.startsWith("http") ? path : base + path, {
       headers: {
         authorization: `Bearer ${token}`,
-        ...(accept ? { accept } : {}),
+        ...(accept !== undefined ? { accept } : {}),
       },
     });
     if (raw) {
@@ -102,7 +110,7 @@ export async function snapshot({
     const t = await r.text();
     let json: unknown = null;
     try {
-      json = t ? JSON.parse(t) : null;
+      json = t !== "" ? JSON.parse(t) : null;
     } catch {
       json = t;
     }
@@ -129,10 +137,10 @@ export async function snapshot({
   // ---- Principals: each token-bearing one, as itself; and as everyone sees it ----
   for (const [name, p] of Object.entries(P)) {
     const e: Rec = (s.principals[name] = {});
-    if (!p.revoked) e.user = await body("/api/v3/user", p.token);
-    e.me = p.revoked ? undefined : await body("/api/me", p.token);
+    if (p.revoked !== true) e.user = await body("/api/v3/user", p.token);
+    e.me = p.revoked === true ? undefined : await body("/api/me", p.token);
     e.public = await body(`/api/v3/users/${name}`);
-    if (p.fineGrained)
+    if (p.fineGrained !== undefined)
       e.fineGrainedUser = await body("/api/v3/user", p.fineGrained.token);
   }
   const agents = await body("/api/agents?limit=500");
@@ -164,7 +172,7 @@ export async function snapshot({
   s.tokens.hal = await body("/api/v3/user/tokens", principal("hal").token);
 
   // ---- The organization ----
-  if (m.org) {
+  if (m.org !== null) {
     const o = m.org.login,
       hal = principal("hal").token;
     const org: OrgSnap = {
@@ -296,7 +304,7 @@ export async function snapshot({
     }
     // CI on the seeded sha(s): check runs (and annotations), statuses, suites, workflow runs, jobs, logs.
     const ci = m.ci?.[key];
-    if (ci) {
+    if (ci !== undefined) {
       const rci: Rec = {};
       r.ci = rci;
       for (const sha of new Set([ci.sha, ci.runSha].filter(Boolean))) {
@@ -333,11 +341,12 @@ export async function snapshot({
       }
       rci.workflows = await body(`${V}/actions/workflows`);
     }
-    if (m.hooks?.[key]) {
+    const hooks = m.hooks?.[key];
+    if (hooks !== undefined) {
       r.hooks = await body(`${V}/hooks`);
       const hook: Rec = {};
       r.hook = hook;
-      for (const id of m.hooks[key])
+      for (const id of hooks)
         hook[id] = {
           one: await body(`${V}/hooks/${id}`),
           config: await body(`${V}/hooks/${id}/config`),
@@ -386,9 +395,7 @@ function gitState(
   } catch (err) {
     const e = err as ExecError;
     out.lsRemote = {
-      __error: String(e.stderr || e.message)
-        .trim()
-        .split("\n")[0],
+      __error: String(said(e)).trim().split("\n")[0],
     };
   }
   const M = join(dir, "mirror.git");
@@ -403,8 +410,9 @@ function gitState(
           .split("\n")
           .filter(Boolean)
           .map((l) => {
-            const [ref, oid, peeled] = l.split(" ");
-            return [ref, peeled ? { oid, peeled } : oid];
+            // %(*objectname) is empty but for an annotated tag.
+            const [ref, oid, peeled = ""] = l.split(" ");
+            return [ref, peeled !== "" ? { oid, peeled } : oid];
           }),
       );
     out.refs = refs;
@@ -419,7 +427,7 @@ function gitState(
       out.fsck = "ok";
     } catch (err) {
       const e = err as ExecError;
-      out.fsck = String(e.stdout || "") + String(e.stderr || e.message);
+      out.fsck = String(e.stdout ?? "") + String(said(e));
     }
     out.objects = Number(
       git(["rev-list", "--all", "--objects"], M).split("\n").filter(Boolean)
@@ -428,9 +436,7 @@ function gitState(
   } catch (err) {
     const e = err as ExecError;
     out.clone = {
-      __error: String(e.stderr || e.message)
-        .trim()
-        .split("\n")[0],
+      __error: String(said(e)).trim().split("\n")[0],
     };
   }
   rmSync(dir, { recursive: true, force: true });
@@ -466,7 +472,7 @@ function gitStatus(
     const m = /returned error: (\d+)|(Authentication failed)/.exec(
       String(e.stderr),
     );
-    return m ? `refused ${m[1] ?? "auth"}` : "refused";
+    return m !== null ? `refused ${m[1] ?? "auth"}` : "refused";
   }
 }
 
@@ -500,17 +506,17 @@ const ID_KEYS = [
   "sha",
 ];
 // unique within the array, so it is an identity, not a grouping (a ref log's `ref` repeats).
-const idKey = (arr: Rec[]): string | undefined =>
-  arr.length &&
-  arr.every((x) => x && typeof x === "object" && !Array.isArray(x))
-    ? ID_KEYS.find(
-        (k) =>
-          arr.every(
-            (x) =>
-              x[k] !== undefined && x[k] !== null && typeof x[k] !== "object",
-          ) && new Set(arr.map((x) => String(x[k]))).size === arr.length,
-      )
-    : undefined;
+const isRec = (x: unknown): x is Rec =>
+  typeof x === "object" && x !== null && !Array.isArray(x);
+const idKey = (arr: readonly unknown[]): string | undefined => {
+  if (arr.length === 0 || !arr.every(isRec)) return undefined;
+  return ID_KEYS.find(
+    (k) =>
+      arr.every(
+        (x) => x[k] !== undefined && x[k] !== null && typeof x[k] !== "object",
+      ) && new Set(arr.map((x) => String(x[k]))).size === arr.length,
+  );
+};
 const cmp = (a: unknown, b: unknown): number =>
   typeof a === "number" && typeof b === "number"
     ? a - b
@@ -523,9 +529,9 @@ function canonical(v: unknown): unknown {
   if (Array.isArray(v)) {
     const a = v.map(canonical) as Rec[],
       k = idKey(a);
-    return k ? a.sort((x, y) => cmp(x[k], y[k])) : a;
+    return k !== undefined ? a.sort((x, y) => cmp(x[k], y[k])) : a;
   }
-  if (v && typeof v === "object")
+  if (typeof v === "object" && v !== null)
     return Object.fromEntries(
       Object.entries(v)
         .filter(([, x]) => x !== undefined)
@@ -621,8 +627,10 @@ export function compare(
 ): string[] {
   const out: string[] = [];
   const rule = (path: string) => rules.find((r) => r.re.test(path));
+  // JSON.stringify answers undefined for undefined (and functions and symbols), though typed string.
+  const stringify = (v: unknown): string | undefined => JSON.stringify(v);
   const show = (v: unknown) => {
-    const t = JSON.stringify(v);
+    const t = stringify(v);
     return t === undefined
       ? "undefined"
       : t.length > 120
@@ -637,8 +645,8 @@ export function compare(
         out.push(`${path}: was an array of ${a.length}, now ${show(b)}`);
         return;
       }
-      const k = idKey(a as Rec[]);
-      if (k && (b.length === 0 || idKey(b as Rec[]) === k)) {
+      const k = idKey(a);
+      if (k !== undefined && (b.length === 0 || idKey(b) === k)) {
         const byId = new Map((b as Rec[]).map((x) => [String(x[k]), x]));
         for (const x of a as Rec[]) {
           const y = byId.get(String(x[k]));
@@ -656,13 +664,13 @@ export function compare(
       }
       return;
     }
-    if (a && typeof a === "object") {
-      if (!b || typeof b !== "object" || Array.isArray(b)) {
+    if (typeof a === "object" && a !== null) {
+      if (b === null || typeof b !== "object" || Array.isArray(b)) {
         out.push(`${path}: was an object, now ${show(b)}`);
         return;
       }
       for (const [key, x] of Object.entries(a)) {
-        const p = path ? `${path}.${key}` : key;
+        const p = path !== "" ? `${path}.${key}` : key;
         if (!(key in b)) {
           if (rule(p)?.kind !== "ignore")
             out.push(`${p}: missing (was ${show(x)})`);
@@ -685,8 +693,8 @@ export function compare(
     if (
       r?.kind === "login" &&
       typeof a === "string" &&
-      b &&
       typeof b === "object" &&
+      b !== null &&
       (b as { login?: unknown }).login === a
     )
       return;
@@ -708,8 +716,8 @@ export function compare(
 if (import.meta.url === `file://${process.argv[1]}`) {
   const args = process.argv.slice(2);
   if (args[0] === "--compare") {
-    const [, beforePath, afterPath] = args;
-    if (!beforePath || !afterPath) {
+    const [, beforePath = "", afterPath = ""] = args;
+    if (beforePath === "" || afterPath === "") {
       console.error(
         "usage: node tests/upgrade/snapshot.ts --compare <a.json> <b.json>",
       );
@@ -721,10 +729,10 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     );
     for (const x of d) console.log(x);
     console.error(`${d.length} difference(s)`);
-    process.exit(d.length ? 1 : 0);
+    process.exit(d.length > 0 ? 1 : 0);
   }
-  const [base, admin, manifestPath, work] = args;
-  if (!base || !admin || !manifestPath || !work) {
+  const [base = "", admin = "", manifestPath = "", work = ""] = args;
+  if (base === "" || admin === "" || manifestPath === "" || work === "") {
     console.error(
       "usage: node tests/upgrade/snapshot.ts <base> <admin> <manifest.json> <work> | --compare <a.json> <b.json>",
     );
