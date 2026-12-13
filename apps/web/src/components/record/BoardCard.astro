@@ -58,13 +58,19 @@ const at = card.updated === null ? Number.NaN : Date.parse(card.updated);
   <a class="board-card-t" href={issueFilePath(repo, card.path)}>{card.title}</a>
   {mine && <span class="sr-only">(assigned to you)</span>}
   {card.parent !== null && <p class="board-parent small muted">Part of {card.parent.title ?? <><code>{card.parent.path}</code> (not found)</>}</p>}
+  {/* Who and when on the first line, where on a second; each separator ends the item before it,
+      so a wrapped line never starts with one. */}
   <p class="board-card-m small muted">
     {stateWord !== undefined && <span class="board-state">{stateWord} ·</span>}
-    {card.assignees.length > 0 ? card.assignees.map((a) => <Who name={a.replace(/^@/, "")} size={16} link={false} />) : <span>No one assigned</span>}
-    {from !== "" && <span>· {from}</span>}
-    {branch !== null && <span>· on <code>{branch}</code></span>}
-    {Number.isFinite(at) && <span>· <Time at={at} /></span>}
+    <span>{card.assignees.length > 0 ? card.assignees.map((a, i) => <>{i > 0 && ", "}<Who name={a.replace(/^@/, "")} size={16} link={false} /></>) : "No one assigned"}{Number.isFinite(at) && " ·"}</span>
+    {Number.isFinite(at) && <span><Time at={at} /></span>}
   </p>
+  {(from !== "" || branch !== null) && (
+    <p class="board-card-m small muted">
+      {from !== "" && <span>{from}{branch !== null && " ·"}</span>}
+      {branch !== null && <span>on <code>{branch}</code></span>}
+    </p>
+  )}
   {card.children !== null && card.children.total > 0 && (
     <p class="board-progress small">
       <span class="board-progress-bar" aria-hidden="true"><span style={`width: ${Math.round((100 * card.children.closed) / card.children.total)}%`}></span></span>

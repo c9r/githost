@@ -2,8 +2,8 @@
 /**
  * The board by assignee: a lane for each person or agent with open cards, then "No one assigned".
  * Each lane is its assignee's queue (lib/board-order.ts `lanesOf`): what's furthest along first,
- * by rank within a state, so its top card, marked Now, is what they're on. A lane mixes states, so
- * each card says its own. Someone who may write here gets a Move menu on every card: to another
+ * by rank within a state, so its top card, marked Now, is what they're on (nobody's lane has
+ * none). A lane mixes states, so each card says its own. Someone who may write here gets a Move menu on every card: to another
  * state, or Reassign to someone else's lane (one commit to the card's `assignees:`). Reordering
  * stays on the board by state, where rank is.
  *
@@ -47,7 +47,7 @@ const key = (s: string) => s.replace(/^@/, "").toLowerCase();
               base={base}
               page={board.project}
               me={me}
-              next={n === 0}
+              next={lane.who !== null && n === 0}
               nextWord="Now"
               stateWord={titleOf(card.column)}
               steer={steer !== undefined ? {
