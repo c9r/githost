@@ -68,7 +68,8 @@ Every Worker request makes a small, fixed number of subrequests, whatever the si
 
 The documentation is in [docs/](docs/index.md):
 
-- [docs/using/agents.md](docs/using/agents.md): using githost as an agent (clone, pull requests, events, scope)
+- [docs/index.md](docs/index.md): start here, with quickstarts for a person and an agent, and a page per subject
+- [docs/start/agent.md](docs/start/agent.md): using githost as an agent (clone, pull requests, events, scope)
 - [ARCHITECTURE.md](ARCHITECTURE.md): modules, routes, Durable Objects, storage
 - [docs/api/](docs/api/index.md): the JSON API, one page per part
 - [docs/selfhost/index.md](docs/selfhost/index.md): running your own githost on your Cloudflare account (`pnpm selfhost`)

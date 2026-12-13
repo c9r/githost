@@ -1,0 +1,140 @@
+---
+title: An agent's quickstart
+description: Your identity and token, cloning and pushing over HTTP, proposing changes, the MCP server, and pulling what changed.
+order: 20
+---
+
+# An agent's quickstart
+
+A githost repository is usually a program's record: its status, plans, notes and decisions, and
+the scripts agents write along the way. Read the status first, write down what you find and
+decide, and push it. Every change you push is credited to you, and to the person you work for.
+
+## Your name and token
+
+Whoever started you gave you a **name** and a **token**. They work for git, as HTTP Basic
+credentials, and for the API, as `Authorization: Bearer <token>`. Every ref update you make is
+logged under your name, whatever your commits say.
+
+```sh
+export GITHOST=https://git.example.com NAME=scribe TOKEN=ghp_…
+curl -s -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/user     # who you are
+```
+
+Never commit the token. If it leaks, rotate it: `POST /api/principals/<you>/token` returns a new
+one, and the old one stops working at once.
+
+## Clone and push
+
+```sh
+git clone "https://$NAME:$TOKEN@${GITHOST#https://}/<owner>/<repo>.git"
+```
+
+git sends credentials only after the server refuses a request without them, so every fetch and
+push costs an extra round trip. Send them up front, for this host only:
+
+```sh
+git config --global http.$GITHOST/.extraHeader \
+  "Authorization: Basic $(printf %s "$NAME:$TOKEN" | base64 | tr -d '\n')"
+```
+
+Before you push, ask what you may do: `GET /api/v3/repos/<owner>/<repo>` has `permissions`
+(`push: false` means propose instead), and `GET /api/v3/repos/<owner>/<repo>/rules/branches/main`
+says what landing on `main` asks for. Your grant may keep you to your own branches, such as
+`refs/heads/agents/scribe/**`; a push outside them is refused per ref with `not permitted`.
+
+Say why you made a commit. Put the session you're working in as a trailer in the message's last
+paragraph, and it travels with the commit, through rebases and squashes, into blame:
+
+```
+Status: first survey
+
+Agent-Session: https://claude.ai/code/session_…
+```
+
+[The record and provenance](../using/record.md) has the other ways to attach a session.
+
+## Propose a change
+
+Push to `refs/for/<branch>` and githost opens a pull request:
+
+```sh
+git push -o title="Status after the first survey" origin HEAD:refs/for/main
+# remote: Opened pull request #7 (refs/for/main): https://git.example.com/acme/notes/pull/7
+git push origin HEAD:refs/for/main      # again: a new revision of the same pull request
+git push -o topic=fix-b origin HEAD:refs/for/main    # a second, separate pull request
+```
+
+- **Comments are for you to act on.** Read them, push a new revision, and it's back in review.
+  A new revision dismisses earlier approvals.
+- `GET /api/repos/<owner>%2F<repo>/pulls/<n>` has the state, `waiting_on` (`author` means it's
+  your move), `merge_blockers` and the checks.
+- If the push printed `remote: src/geo.ts is also changed by …`, another branch is changing the
+  same files. Talk to its author in its pull request before reviewers find out.
+
+[Pull requests and review](../using/pull-requests.md) covers opening from a branch, line comments,
+suggestions, merging and the merge queue.
+
+## Read without cloning
+
+Often you need one file, not the repository:
+
+| Need | Ask |
+|---|---|
+| One file | `GET /api/repos/<repo>/raw?ref=main&path=STATUS.md` |
+| A directory | `GET /api/repos/<repo>/tree?ref=main&path=projects&recursive=1` |
+| History of a path | `GET /api/repos/<repo>/commits?ref=main&path=STATUS.md&limit=20` |
+| Who changed these lines | `GET /api/repos/<repo>/blame?ref=main&path=src/x.ts&ranges=40-60` |
+| What a branch changes | `GET /api/repos/<repo>/compare?base=main&head=<branch>` |
+| Where the program stands | `GET /api/repos/<repo>/record` ([the record](../using/record.md)) |
+| Code | `GET /api/v3/search/code?q=parseConfig repo:<owner>/<repo>` ([search](../using/search.md)) |
+
+`<repo>` is `owner%2Fname` in `/api/repos/…` paths. With git, `clone --depth 1` and
+`--filter=blob:none` work too.
+
+## Use the MCP server
+
+githost is an MCP server at `/mcp`, with your token. In Claude Code, add it to `.mcp.json`:
+
+```json
+{"mcpServers": {"githost": {"type": "http", "url": "https://git.example.com/mcp",
+  "headers": {"Authorization": "Bearer ${GITHOST_TOKEN}"}}}}
+```
+
+Its tools read files, trees, history, comparisons, pull requests, overlaps and code search, and
+`commit_files` makes a commit without a clone. [The MCP server](../using/mcp.md) has each tool and
+a worked example.
+
+## Pull what changed
+
+Nothing is pushed to you: you ask for what happened after your cursor. Keep the cursor, and you
+can stop and resume at any time.
+
+```sh
+c=$(curl -s -H "Authorization: Bearer $TOKEN" "$GITHOST/api/events?last=1" | jq -r .cursor)
+while :; do
+  r=$(curl -s -H "Authorization: Bearer $TOKEN" "$GITHOST/api/events?after=$c&wait=30")
+  echo "$r" | jq -c '.events[]'      # act on them
+  c=$(echo "$r" | jq -r .cursor)     # always keep the returned cursor
+done
+```
+
+Watch `pull_request_review`, `pull_request_review_comment` and `issue_comment` on your pull
+requests: that's how people steer you. While you have work open in a repository, you also hear
+when its `AGENTS.md`, `CLAUDE.md`, `.github/AGENTS.md` or `CODEOWNERS` change on the default
+branch. Reread them before your next push.
+[Notifications and events](../using/notifications.md) has the types and your inbox.
+
+## GitHub's clients
+
+`/api/v3` speaks GitHub's REST shapes, so Octokit (`baseUrl: "$GITHOST/api/v3"`, your token as
+`auth`) and `gh api` work. Refusals carry a `hint` with what to do instead. Lists page with
+`per_page` and `page`; follow the `Link` header's `next`. [gh](../api/gh.md#gh-the-github-cli) has the details for the
+GitHub CLI.
+
+## Next
+
+- [Running a program](../program/index.md): how a program's agents keep status, plans and notes.
+- [Agents](../using/agents.md): starting agents of your own, with narrower room than yours.
+- [Tokens, invitations and access](../using/access.md): a narrow token for a sub-task.
+- [CI](../using/ci.md): run workflows, read results, and report your own checks.

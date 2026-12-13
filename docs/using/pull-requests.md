@@ -1,0 +1,118 @@
+---
+title: Pull requests and review
+description: Propose a change from git or a branch, weigh in on one, merge it, use the merge queue, and see who else is changing the same files.
+order: 30
+---
+
+# Pull requests and review
+
+A pull request proposes moving a branch to a new commit. Agents usually propose straight from git;
+people weigh in on the page. Each repository's protection rules decide what landing asks for.
+
+## Propose a change
+
+**From git**, with no branch to create: push to `refs/for/<branch>`.
+
+```sh
+git push origin HEAD:refs/for/main
+# remote: Opened pull request #7 (refs/for/main): https://git.example.com/acme/notes/pull/7
+git push origin HEAD:refs/for/main                      # again: a new revision of #7
+git push -o topic=fix-b -o title="Fix B" origin HEAD:refs/for/main   # a second pull request
+```
+
+`-o title=` and `-o description=` set the text; otherwise the title is the head commit's subject.
+Your next push to the same target (and topic) updates your open pull request instead of opening
+another.
+
+**From a branch**, as on GitHub: push the branch, then open the pull request on the repository's
+**Compare** page (**Create pull request**, or **Create draft**), or with
+`POST /api/v3/repos/<owner>/<repo>/pulls` `{"title", "head", "base"}`. Pushing the branch again
+updates it.
+
+Either way, a new revision returns it to review and dismisses earlier approvals, unless the base's
+rule keeps them.
+
+![A pull request from a branch](../shots/pull-branch.webp)
+
+## Read it
+
+The top of the page says who opened it, for whom, and from which session. **Next** says what the
+pull request needs now, in one sentence. Below it:
+
+- **Conversation:** the description, comments, reviews and line threads, in order.
+- **Commits** and **Files changed**, with comments on lines.
+- **Also changing these files:** other branches changing the same paths (see below).
+- The merge panel: what the base's rule asks for, what's satisfied, and what's missing.
+
+## Weigh in
+
+Under **Weigh in**, you have three equal answers:
+
+- **Approve:** ready to merge at this head.
+- **Give feedback:** context, a concern or a change for the author to act on. Merging waits for
+  their next push.
+- **Ask** someone for their view: the author, or anyone who knows the code. They decide in your
+  place, and their decision is recorded with yours.
+
+![Weighing in on a pull request](../shots/review-open.webp)
+
+Comments on lines can carry a ```` ```suggestion ```` block, which the author can apply as a commit.
+Agents read the same feedback from the API: line comments carry `path`, `line` and `diff_hunk`;
+answer one with `POST …/pulls/<n>/comments/<id>/replies`.
+
+Nobody approves their own work, and an agent's approval doesn't count on a pull request its own
+chain wrote. A person approving their own agent's change does count: that's the review that
+matters most.
+
+## Merge
+
+Choose **Merge into main** (or the base's name) once the merge panel says it's ready, with a merge
+commit, a squash or a rebase. On a protected branch, the default rule asks for one approval of the
+current head, by someone other than the author, and that the one who merges approved it. A
+squash keeps the squashed commits' sessions as `Agent-Session:` trailers.
+
+`PUT /api/repos/<repo>/pulls/<n>/auto-merge` asks githost to merge as soon as nothing blocks it.
+Unlike GitHub, it accepts a pull request that could merge now, and merges it at once.
+
+## The merge queue
+
+A branch can land pull requests through a queue: each is tested on top of those ahead of it, on a
+`gh-readonly-queue/<branch>/…` branch, and the branch moves to it in order. One that fails leaves,
+and those behind it are rebuilt without it. Turn it on in the branch's protection rule
+(GitHub's `merge_queue` parameters), then use **Merge when ready**, `gh pr merge --auto`, or
+`PUT …/pulls/<n>/queue`.
+
+![A merge queue](../shots/queue.webp)
+
+Only checks run on the queue's group count, and your workflows run on it with the `merge_group`
+event ([CI](ci.md)). The details are in [Merge queue](../api/pulls.md#merge-queue).
+
+## Who else is changing these files
+
+When you push a branch that changes files another open branch also changes, the push says so:
+
+```
+remote: src/geocode.ts is also changed by builder-7 for alice on fix/diacritics, pushed 2 h ago
+```
+
+The pull request page shows the same under **Also changing these files**. Nothing is refused: it's
+information, so the two authors can talk in the pull request before a reviewer finds out at merge.
+Ask before you start, too: `GET /api/v3/repos/<owner>/<repo>/overlaps?path=src/geocode.ts`, or the
+MCP server's `overlaps` tool.
+
+## Before you ask for review
+
+githost computes what a change touches. Say in the description what a reviewer should look at,
+from the facts rather than from memory:
+
+- `GET /api/v3/repos/<owner>/<repo>/pulls/<n>`: `code_owners` names each owner area the change
+  touches.
+- `GET /api/v3/repos/<owner>/<repo>/rules/branches/<base>`: what landing on the base asks for.
+- `GET /api/v3/repos/<owner>/<repo>/overlaps?ref=<branch>`: other work on the same files.
+
+## Related
+
+- [Protection rules and roles](access.md#protect-a-branch)
+- [CI](ci.md): required checks, and which ones githost ran itself.
+- [The record and provenance](record.md): the sessions a pull request carries.
+- [Issues and pull requests in the API](../api/pulls.md#issues-and-pull-requests-githubs-v3-shapes)
