@@ -202,7 +202,7 @@ export async function run(t: Helpers): Promise<void> {
           "read_file",
         );
         expect(
-          f.content[0].text?.includes("hello mcp"),
+          f.content[0]?.text?.includes("hello mcp"),
           "the text carries the content",
         );
       } finally {
