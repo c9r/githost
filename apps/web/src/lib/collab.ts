@@ -771,6 +771,23 @@ export function blockerChecks(b: Blocker): string[] {
     : [];
 }
 
+/**
+ * The author's move, said as what stands in the way: conflicts with the base first (nothing else can
+ * be settled until the branch is updated), else review comments to address. Failing required checks
+ * name themselves where they're shown.
+ */
+export const authorMove = (author: string, base: string, conflict: boolean) =>
+  conflict
+    ? `${author} needs to update the branch with ${base}`
+    : `${author} is addressing review comments`;
+
+/**
+ * The branch a pull request comes from, or undefined when it has none: one opened by a push to
+ * refs/for/<base> lives only at refs/pull/<n>/head, an address, not a branch anyone named.
+ */
+export const headBranch = (p: { number: number; head: { ref: string } }) =>
+  p.head.ref === `pull/${p.number}/head` ? undefined : p.head.ref;
+
 /** Required checks fail at the head: the author's move, whatever the reviews say. */
 export const checksFailing = (p: { merge_blockers?: Blocker[] }) =>
   !!p.merge_blockers?.some(

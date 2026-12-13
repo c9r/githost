@@ -44,7 +44,8 @@ const src = e.source?.issue;
 const here = !!src && (src.repository.full_name === repo || src.repository.full_name.endsWith(`/${repo}`));
 const srcHref = !src ? "" : here ? (src.pull_request ? pullPath(repo, src.number) : issuePath(repo, src.number)) : (() => { try { return new URL(src.html_url).pathname; } catch { return src.html_url; } })();
 const srcRef = !src ? "" : here ? `#${src.number}` : `${src.repository.full_name}#${src.number}`;
-const icon: IconName | undefined = ev === "cross-referenced" ? (src?.pull_request ? "git-pull-request" : "issue-opened") : icons[ev];
+// The icon says the state as the label would: a merged pull request merges, closed as not planned skips.
+const icon: IconName | undefined = ev === "cross-referenced" ? (src?.pull_request ? (src.pull_request.merged_at ? "git-merge" : src.state === "closed" ? "git-pull-request-closed" : "git-pull-request") : "issue-opened") : ev === "closed" && e.state_reason === "not_planned" ? "skip" : icons[ev];
 ---
 {known && (
   <li class="ev" id={`event-${e.id}`}>

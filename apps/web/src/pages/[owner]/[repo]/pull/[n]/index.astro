@@ -3,6 +3,7 @@
 // threads), and events in time order; the merge box and the review form; the sidebar (reviewers,
 // assignees, labels, milestone). Forms post back here, including the Overview's quick
 // actions (approve, reject, merge, comment with `return`).
+import Box from "../../../../../components/Box.astro";
 import Button from "../../../../../components/Button.astro";
 import IdentityMark from "../../../../../components/IdentityMark.astro";
 import StateLabel from "../../../../../components/StateLabel.astro";
@@ -124,14 +125,15 @@ const commenters = [...new Map(reviews.items.filter((r) => r.state === "COMMENTE
 <Layout title={`${pull.title} · Pull request #${pull.number} · ${name}`} repo={{ name, tab: "pulls", detail: repo }}>
   <div class="stack-lg">
     {editing ? (
-      <form method="post" class="stack" action={here}>
-        <input type="hidden" name="action" value="edit" />
-        <div class="field"><label for="edit-title">Title</label><input id="edit-title" name="title" type="text" required value={pull.title} maxlength="1024" /></div>
-        <div class="field"><label for="edit-body">Description</label><textarea id="edit-body" name="body" rows="8">{pull.body ?? ""}</textarea></div>
-        <div class="btn-group"><Button type="submit" variant="primary">Save</Button><Button href={here}>Cancel</Button></div>
-      </form>
+      <Box title={`Edit pull request #${pull.number}`} level={1}>
+        <form method="post" class="stack" action={here}>
+          <input type="hidden" name="action" value="edit" />
+          <div class="field"><label for="edit-title">Title</label><input id="edit-title" name="title" type="text" required value={pull.title} maxlength="1024" /></div>
+          <div class="field"><label for="edit-body">Description</label><textarea id="edit-body" name="body" rows="8">{pull.body ?? ""}</textarea></div>
+          <div class="btn-group"><Button type="submit" variant="primary">Save</Button><Button href={here}>Cancel</Button></div>
+        </form>
+      </Box>
     ) : <PullHeader me={Astro.locals.me?.name} canWeighIn={can.can_review.ok} repo={name} pull={pull} tab="conversation" note={note} editHref={can.can_edit.ok ? `${here}?edit=1` : undefined} />}
-    <Sidebar place="top" repo={name} issue={pull} labels={labels.items} milestones={milestones.items} assignees={people.items} can={can.can_label} pull />
 
     <div class="cols">
       <div class="conv-col">
@@ -170,7 +172,7 @@ const commenters = [...new Map(reviews.items.filter((r) => r.state === "COMMENTE
         {me && <div class="gutter-item">
           <span class="gutter-mark"><IdentityMark name={me.name} kind={me.kind} size={32} /></span>
           <div class="stack">
-            <ReviewForm pull={pull} can={can} me={me?.name} decision={held} />
+            <ReviewForm pull={pull} can={can} me={me?.name} decision={held} approved={me !== null && me !== undefined && latest.get(me.name)?.state === "APPROVED" && latest.get(me.name)?.commit_id === head} />
             <Composer noun="pull request" state={pull.state} merged={pull.merged} can={can} quiet={pull.state === "open" && !pull.merged} />
           </div>
         </div>}
@@ -195,7 +197,7 @@ const commenters = [...new Map(reviews.items.filter((r) => r.state === "COMMENTE
         )}
         <section class="side-sec" aria-labelledby="side-reviewers">
           <h2 id="side-reviewers" class="side-h">Reviewers</h2>
-          {latest.size === 0 && requested.length === 0 && commenters.length === 0 ? <p class="muted small">No reviews yet</p> : (
+          {latest.size === 0 && requested.length === 0 && commenters.length === 0 ? <p class="muted small">No reviews</p> : (
             <ul class="side-list">
               {[...latest.values()].map((r) => (
                 <li class="side-pair"><Who name={r.user.login} kind={kindOf(r.user)} showKind />

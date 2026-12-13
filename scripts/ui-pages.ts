@@ -647,7 +647,7 @@ export function shots(s: Seed): Shot[] {
           {
             id: "run-done",
             title: "Workflow run, after a re-run was asked for",
-            path: `/acceptance/atlas/actions/runs/${s.ci.runs.ok}?done=${encodeURIComponent("Re-running every job. A new attempt has started.")}`,
+            path: `/acceptance/atlas/actions/runs/${s.ci.runs.failed}?done=${encodeURIComponent("Re-running the failed jobs and the jobs that need them.")}`,
           },
           {
             id: "job-failed",

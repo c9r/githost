@@ -93,7 +93,10 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
     );
 
   ctx.locals.unread = null;
-  if (session && !isPublic) {
+  // A page that rewrites to /404 (a repository you can't see, a page that isn't there) keeps its
+  // header: signed in, the 404 knows who you are, so it doesn't read as signed out. Only /404: on
+  // /429 or /500 asking who you are could fail the same way again.
+  if (session !== null && (!isPublic || path === "/404")) {
     // Who's signed in, and their unread count for the header's dot, in parallel. A missing or
     // failing count only means no dot.
     const [me, unread] = await Promise.allSettled([

@@ -59,7 +59,7 @@ const milestoneTitle = (n?: string) => (n === "none" ? "No milestone" : mileston
 const assigneeTitle = (a?: string) => (a === "none" ? "No one" : a === "*" ? "Anyone" : a);
 const desc = [
   f.label && `labeled ${f.label}`,
-  f.assignee && `assigned to ${assigneeTitle(f.assignee)}`,
+  f.assignee && (f.assignee === "none" ? "assigned to no one" : f.assignee === "*" ? "assigned to anyone" : `assigned to ${f.assignee}`),
   f.milestone && `in ${milestoneTitle(f.milestone)}`,
   f.author && `opened by ${f.author}`,
 ].filter(Boolean).join(", ");
@@ -113,8 +113,8 @@ const caption = `${f.state === "all" ? "All" : f.state === "open" ? "Open" : "Cl
           <Fragment slot="labels">{i.labels.map((l) => <IssueLabel label={l} href={at({ label: l.name })} />)}</Fragment>
           <Fragment slot="meta">
             <span>#{i.number}</span><span class="sep" aria-hidden="true">·</span>
-            <span>{i.state === "open" ? "opened" : "closed"} <Time at={ms(i.state === "open" ? i.created_at : (i.closed_at ?? i.updated_at))} /></span><span>by</span>
-            <Who name={i.user.login} kind={kindOf(i.user)} size={16} forWhom={ownersOf(undefined, [i.user]).get(i.user.login)} />
+            {/* One phrase, so the meta line's separator spacing doesn't open a gap before "by". */}
+            <span class="opened-by">{i.state === "open" ? "opened" : "closed"} <Time at={ms(i.state === "open" ? i.created_at : (i.closed_at ?? i.updated_at))} /> by <Who name={i.user.login} kind={kindOf(i.user)} size={16} forWhom={ownersOf(undefined, [i.user]).get(i.user.login)} /></span>
             {i.milestone && <><span class="sep" aria-hidden="true">·</span><a href={at({ milestone: String(i.milestone.number) })}><Icon name="milestone" />{i.milestone.title}</a></>}
           </Fragment>
           {i.assignees.length > 0 || i.comments > 0 ? (
