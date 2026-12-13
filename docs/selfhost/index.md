@@ -46,16 +46,13 @@ You don't need Docker. The engine and CI runner images are built by this reposit
 
 ## Install
 
+Clone GitHost, check out the newest release, then install that release's dependencies:
+
 ```sh
 git clone https://github.com/c9r/githost.git
 cd githost
+git checkout "$(git tag --sort=-v:refname | head -1)"   # the newest release, such as v0.5.3
 GITHOST_SKIP_PREBUILD=1 pnpm install --frozen-lockfile
-```
-
-Then check out the newest release, which `git tag --sort=-v:refname | head -1` names:
-
-```sh
-git checkout v0.5.3
 ```
 
 Releases are made only on commits that passed GitHost's acceptance battery; `main` between them isn't. Moving to a later release is in [Upgrading](upgrading.md#upgrades).
