@@ -14,7 +14,7 @@ if (log instanceof Response) return log;
 const oldest = log.length ? Math.min(...log.map((l) => l.seq)) : null;
 ---
 <Layout title={`Ref log · ${name}`} repo={{ name, tab: "code", code: "log" }}>
-  <PageHeader title="Ref log"><Fragment slot="description">Every ref update, attributed to the identity that made it, whatever its commits claim.</Fragment></PageHeader>
+  <PageHeader title="Ref log" named><Fragment slot="description">Every ref update, attributed to the identity that made it, whatever its commits claim.</Fragment></PageHeader>
   {log.length === 0 ? <p class="empty">No ref updates{before ? " before this point" : " yet"}.</p> : <LogTable repo={name} entries={log} caption={before ? `Updates before #${before}` : "Newest updates first"} />}
   <Pagination label="Ref log pages" newest={before ? repoLogPath(name) : undefined} older={log.length === PAGE && oldest !== null && oldest > 1 ? repoLogPath(name, oldest) : undefined} />
 </Layout>

@@ -23,7 +23,7 @@ const at = (p: number) => (p === 1 ? releasesPath(name) : `${releasesPath(name)}
 const latest = pageNo === 1 ? items.find((r) => !r.draft && !r.prerelease)?.id : undefined;
 ---
 <Layout title={`Releases · ${name}`} repo={{ name, tab: "code", code: "releases" }}>
-  <PageHeader title="Releases"><Fragment slot="description">Newest first · <a href={tagsPath(name)}>Tags</a></Fragment></PageHeader>
+  <PageHeader title="Releases" named><Fragment slot="description">Newest first · <a href={tagsPath(name)}>Tags</a></Fragment></PageHeader>
   {items.length === 0 ? (
     <div class="empty stack"><p>No releases yet. A writer publishes one with <code>POST /api/v3/repos/…/releases</code> (<a href="/docs/using/repositories#releases">Releases</a>).</p></div>
   ) : (

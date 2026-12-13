@@ -103,7 +103,7 @@ const picker = (id: string, label: string, value: string) => ({
 ---
 <Layout title={`Compare · ${name}`} repo={{ name, tab: "code", code: "compare" }}>
   <div class="stack-lg">
-    <PageHeader title="Compare changes"><Fragment slot="description">What a branch, tag or commit adds to another. Between two branches, propose it as a pull request.</Fragment></PageHeader>
+    <PageHeader title="Compare changes" named><Fragment slot="description">What a branch, tag or commit adds to another. Between two branches, propose it as a pull request.</Fragment></PageHeader>
     {/* One quiet row: base ← compare, read as a sentence; stacked at full width on a phone. */}
     <form method="get" class="pick" action={comparePath(name)}>
       <Icon name="git-compare" class="pick-icon" />
