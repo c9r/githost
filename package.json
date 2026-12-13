@@ -28,6 +28,7 @@
     "ui:same": "node scripts/ui-same.ts",
     "lint": "oxlint",
     "lint:correctness": "oxlint -A all -D correctness",
+    "lint:gate": "oxlint -A all -D correctness -D typescript/no-misused-promises",
     "fmt": "oxfmt '**/*.ts' '**/*.tsx'",
     "fmt:check": "oxfmt --check '**/*.ts' '**/*.tsx'"
   },
