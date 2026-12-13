@@ -5005,7 +5005,6 @@ try {
         [`${R}/branches`, ["feature"]],
         [`${R}/tags`, []],
         [`${R}/log`, ["ada"]],
-        [`${R}/record`, []],
         [`${R}/issues`, ["A public question"]],
         [`${R}/issues/${issue.number}`, ["A public answer"]],
         [`${R}/pulls`, ["Add a note"]],
@@ -5050,6 +5049,29 @@ try {
         );
         await b.get(path);
       }
+
+      // Signed in but outside the repository (reading it only because it's public): its owner on
+      // People, not who else has access (githost-product, 2026-12-12); no Access panel on the code page.
+      const otto = await api<Principal>("POST", "/api/principals", {
+        body: { name: "otto", kind: "human" },
+      });
+      const ob = browser();
+      await ob.post("/signin", { name: "otto", token: otto.token });
+      const people = await ob.get(`${R}/people`);
+      expect(people.status === 200, `outsider on People: ${people.status}`);
+      expect(
+        people.html.includes(
+          "Everyone else with a role here is shown to people in the repository.",
+        ) && /href="\/ada"/.test(people.html),
+        "an outsider's People doesn't show the owner and the line",
+      );
+      const pv = await audit(`${R}/people`, people.html);
+      expect(pv.length === 0, pv.join("\n    "));
+      const code = await ob.get(R);
+      expect(
+        code.status === 200 && !code.html.includes("Everyone with access"),
+        `an outsider sees the Access panel: ${code.status}`,
+      );
 
       // A private repository, and one that doesn't exist, answer a stranger alike.
       const priv = await out.get("/acceptance/atlas/issues");

@@ -80,7 +80,7 @@ What plays this part in production, per Cloudflare's documentation (read 2026-12
 - **Per location.** The binding counts per Cloudflare location, so an IP spread over locations gets more. That's the same caveat as GitHub's own anonymous limit being approximate.
 - **`namespace_id`.** It must be unique in the account; change 1001 if the account already uses it.
 - **Check after deploying:** 61 anonymous `curl https://<route>/api/v3/users/acceptance` within a minute from one IP gives a 403 on the 61st, with `X-RateLimit-Remaining: 0`.
-- **The web UI's pages** call the gateway through its `UiApi` entrypoint (apps/web/wrangler.jsonc's service binding names it), which isn't metered at all. So browsing, signed in or not, counts against no API limit. Deploy the gateway first, so the entrypoint exists when the web Worker binds to it (`pnpm selfhost` does, as below).
+- **The web UI's pages** call the gateway through its `UiApi` entrypoint (apps/web/wrangler.jsonc's service binding names it), which isn't metered at all. So browsing counts against no API limit. Signed-out pages of public repositories count against `ANON_LIMITER` per client, under their own key (60 a minute), with no setting of their own. Deploy the gateway first, so the entrypoint exists when the web Worker binds to it (`pnpm selfhost` does, as below).
 
 ## Plans and limits (off by default)
 
