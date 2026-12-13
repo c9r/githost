@@ -25,7 +25,7 @@ export interface Session {
 /** A watch: hear when someone else changes these paths on this branch (docs/api/record.md "Watches"). */
 export interface Watch {
   id: string;
-  repository: { full_name: string; default_branch: string };
+  repository: { full_name: string };
   paths: string[];
   /** The branch it follows, as given; null: the default branch, whichever it is. */
   ref: string | null;

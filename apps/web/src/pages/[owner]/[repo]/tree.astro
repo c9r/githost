@@ -41,7 +41,8 @@ const more = tree?.truncated ? (tree.total ?? 0) - tree.entries.length : 0;
 const n = (x: number) => x.toLocaleString("en");
 const glob = folderGlob(path);
 const on = watchRef(ref, repo.defaultBranch);
-const watching = findWatch(await watches, glob, on) !== undefined;
+const base = repo.defaultBranch ?? "main";
+const watching = findWatch(await watches, glob, on, base) !== undefined;
 ---
 <Layout title={`${path || "Files"} · ${name}`} repo={{ name, tab: "code", code: "files" }}>
   <PageHeader title="Files">{tree && <Fragment slot="description">at <span class="ref"><span class="ref-t">{refName(ref)}</span></span> · <Oid oid={tree.commit} href={commitPath(name, tree.commit)} /></Fragment>}</PageHeader>
@@ -50,7 +51,7 @@ const watching = findWatch(await watches, glob, on) !== undefined;
       <div class="row small treebar">
         <a href={commitsPath(name, { ref, path: path || null })}>History{path ? " of this directory" : ""}</a>
         <span class="treebar-act">
-          {canWatch && <WatchButton repo={name} glob={glob} ref={on} watching={watching} what={path !== "" ? path : "everything here"} />}
+          {canWatch && <WatchButton repo={name} glob={glob} ref={on} base={base} watching={watching} what={path !== "" ? path : "everything here"} />}
           <CloneMenu url={cloneUrl(repo.url, Astro.url.origin)} tarGz={archivePath(name, ref, "tar.gz")} zip={archivePath(name, ref, "zip")} />
         </span>
       </div>

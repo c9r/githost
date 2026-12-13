@@ -83,7 +83,7 @@ const allOn = path && shownOn.length === 1 ? shownOn[0] : null;
 // has one, since that's where its work is pushed.
 const watchGlob = folderGlob(path);
 const watchOn = project?.branch ? shortRef(project.branch.name) : undefined;
-const watching = findWatch(watches, watchGlob, watchOn) !== undefined;
+const watching = findWatch(watches, watchGlob, watchOn, ref) !== undefined;
 const crumbs = path
   ? [
       { label: rootName, href: recordPath(name) },
@@ -100,7 +100,7 @@ const crumbs = path
   {path && (
     <div class="project-bar">
       <Breadcrumbs items={crumbs} />
-      <span class="project-links small">{record.issues !== null && <a href={boardPath(name, path)}>Board</a>}<a href={treePath(name, ref, path)}>Files in {path}</a><WatchButton repo={name} glob={watchGlob} ref={watchOn} watching={watching} what={path} /></span>
+      <span class="project-links small">{record.issues !== null && <a href={boardPath(name, path)}>Board</a>}<a href={treePath(name, ref, path)}>Files in {path}</a><WatchButton repo={name} glob={watchGlob} ref={watchOn} base={ref} watching={watching} what={path} /></span>
     </div>
   )}
   <div class:list={["cols", { solo: !side }]}>
@@ -126,7 +126,7 @@ const crumbs = path
       {record.for_you.length === 0 && asks.length === 0 && assigned.length === 0 && !path && <p class="small muted nothing">Nothing for you in the status or plans.</p>}
 
       {(projects.length > 0 || !path) && (<section class="stack" aria-labelledby="projects-h">
-        <div class="section-head"><h2 id="projects-h">{path ? "Sub-projects" : "Projects"}</h2>{!path && <span class="project-links small">{record.issues !== null && <a href={boardPath(name)}>Board</a>}<a href={branchesPath(name)}>Branches</a><WatchButton repo={name} glob={watchGlob} watching={watching} what="everything in this repository" /></span>}</div>
+        <div class="section-head"><h2 id="projects-h">{path ? "Sub-projects" : "Projects"}</h2>{!path && <span class="project-links small">{record.issues !== null && <a href={boardPath(name)}>Board</a>}<a href={branchesPath(name)}>Branches</a><WatchButton repo={name} glob={watchGlob} base={ref} watching={watching} what="everything in this repository" /></span>}</div>
         <p class="muted small lede">{path ? "The projects inside this one, most recently active first." : "Every folder with a status or plan, most recently active first."}</p>
         {projects.length === 0 ? (
           <Blankslate icon="file-directory-fill" title="No projects yet" level={3}>A folder with a {config.status[0] ?? "STATUS.md"} or {config.plan[0] ?? "PLAN.md"} appears here as a project, with who's working in it.</Blankslate>

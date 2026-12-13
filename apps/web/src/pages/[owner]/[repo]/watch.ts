@@ -16,6 +16,8 @@ export const POST: APIRoute = async ({ params, request, locals, redirect }) => {
   const name = repoParam(params);
   const glob = formText(form, "glob").trim();
   const ref = formText(form, "ref").trim();
+  // The default branch as the page knew it: Unwatch matches a watch on it by name or by default.
+  const base = formText(form, "base").trim();
   const act = formText(form, "action");
   const back = backPath(formText(form, "back")) ?? "/";
   const to = (error?: string) =>
@@ -39,7 +41,12 @@ export const POST: APIRoute = async ({ params, request, locals, redirect }) => {
       );
       return to();
     }
-    const w = findWatch(await locals.api.watches(name), glob, on);
+    const w = findWatch(
+      await locals.api.watches(name),
+      glob,
+      on,
+      base !== "" ? base : "main",
+    );
     if (w !== undefined) {
       const rest = w.paths.filter((p) => p !== glob && p !== `${glob}**`);
       if (rest.length === 0) await locals.api.unwatch(name, w.id);
