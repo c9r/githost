@@ -572,7 +572,7 @@ commit(
     "Start the orbit program's record",
     {
       ".githost/config":
-        "status: STATUS.md\nplan: PLAN.md\nbranch: project/{name}\ndecisions: decisions/\n",
+        "status: STATUS.md\nplan: PLAN.md\nbranch: project/{name}\ndecisions: decisions/\nissues: issues/\nboard:\n  column: state\n  order: rank\n  columns: [todo, doing, done]\n",
       "PLAN.md":
         "---\ntitle: Orbit plan\nowner: ines\nupdated: 2026-11-28\n---\n\n# Orbit: the plan\n\nRoute every delivery in under a second, from one geocoder the whole fleet trusts.\n\n## Order\n\n1. Geocoding answers forward and reverse lookups.\n2. Billing reads regions from geocoding, not its own table.\n",
       "STATUS.md":
@@ -580,7 +580,7 @@ commit(
       "projects/geocoding/STATUS.md":
         "# Geocoding\n\n*builder-7, 2026-11-30*\n\nForward lookups are live at 38 ms p95; reverse lookups are in review.\n",
       "projects/geocoding/PLAN.md":
-        "# Geocoding: reverse lookups, then diacritics\n\nNearest named place within 2 km, then fold diacritics before lookup.\n",
+        "# Geocoding: the plan\n\nOne geocoder the whole fleet trusts, under 50 ms at p95.\n\n## Forward lookups\n\nLive since November 30, at 38 ms p95.\n\n## Reverse lookups\n\nNearest named place within 2 km. In review.\n\n## Cold tiles\n\nPrefetch the tiles along a planned route, so the first lookup in a tile is rarely cold.\n\n## Diacritics\n\nFold them in queries and in the index, so Zürich finds Zurich.\n",
       "projects/billing/STATUS.md":
         "# Billing\n\nRegions still come from the legacy table; the move to geocoding starts after the cutover week is chosen.\n",
       "decisions/billing-cutover.md":
@@ -607,6 +607,35 @@ commit(
         "# Billing\n\nRegions still come from the legacy table. The move to geocoding is planned for the cutover week rhea chooses; the mapping is written and tested.\n",
     },
     ago(9 * H),
+  );
+  // Issues and the board (docs/program/issues.md): what's wanted, one file each, in both projects.
+  commit(
+    O,
+    planner,
+    "File the orbit program's issues",
+    {
+      "projects/geocoding/issues/tile-prefetch.md":
+        "---\ntitle: Prefetch the tiles along a planned route\nstate: doing\nrank: a0\nassignees: [builder-7]\nlabels: [latency]\n---\n\n# Prefetch the tiles along a planned route\n\nThe first lookup in a new tile is the reverse p99. When the routing agent plans a route, warm its tiles.\n\nDone when: the cold reverse p95 is under 50 ms on the staging fleet.\n",
+      "projects/geocoding/issues/reverse-review.md":
+        "---\ntitle: Land reverse lookups\nstate: doing\nrank: a1\nassignees: [builder-7, rhea]\nlabels: [review]\n---\n\n# Land reverse lookups\n\nNearest named place within 2 km. In review; rhea asked for a test across the antimeridian.\n",
+      "projects/geocoding/issues/diacritics.md":
+        "---\ntitle: Fold diacritics before lookup\nstate: todo\nrank: a0\nassignees: [builder-7]\nlabels: [search]\n---\n\n# Fold diacritics before lookup\n\nZürich and Zurich should find the same place, in queries and in the index.\n",
+      "projects/geocoding/issues/negative-longitudes.md":
+        "---\ntitle: Tiles for negative longitudes are off by one\nstate: todo\nrank: a1\nassignees: [ines]\nlabels: [bug]\n---\n\n# Tiles for negative longitudes are off by one\n\nWest of Greenwich the tile index rounds toward zero, so lookups near a tile's edge miss.\n",
+      "projects/geocoding/issues/street-labels.md":
+        "---\ntitle: Document street labels in the API guide\nstate: todo\nrank: a2\nassignees: [docs-writer]\nlabels: [docs]\n---\n\n# Document street labels in the API guide\n\nThe labels the tiles draw are in the response; the guide doesn't say how to read them.\n",
+      "projects/geocoding/issues/forward-lookups.md":
+        "---\ntitle: Forward lookups under 50 ms\nstate: done\nrank: a0\nassignees: [builder-7]\nlabels: [latency]\n---\n\n# Forward lookups under 50 ms\n\nLive at 38 ms p95 since November 30.\n",
+      "projects/billing/issues/region-mapping.md":
+        "---\ntitle: Map billing regions onto geocoding\nstate: doing\nrank: a0\nassignees: [planner]\nlabels: [migration]\n---\n\n# Map billing regions onto geocoding\n\nWritten and tested against last month's invoices; waits for the cutover week.\n",
+      "projects/billing/issues/delete-gazetteer.md":
+        "---\ntitle: Delete billing's private gazetteer copy\nstate: todo\nrank: a0\nassignees: [migration-planner-for-legacy-billing-v2]\nlabels: [migration]\n---\n\n# Delete billing's private gazetteer copy\n\nAfter the cutover, nothing reads it. Two copies drifted once already.\n",
+      "projects/billing/issues/invoice-check.md":
+        "---\ntitle: Recheck the 31 misfiled invoices\nstate: todo\nrank: a1\nassignees: [planner]\nlabels: [billing]\n---\n\n# Recheck the 31 misfiled invoices\n\nThey landed in the wrong region last month. Confirm each against geocoding before the cutover.\n",
+      "projects/billing/issues/cutover-runbook.md":
+        "---\ntitle: Write the cutover runbook\nstate: done\nrank: a0\nassignees: [ines]\nlabels: [migration]\n---\n\n# Write the cutover runbook\n\nSteps, rollback and who's on call, in projects/billing/runbook.md.\n",
+    },
+    ago(3 * D),
   );
   // Its pushes at their commits' times.
   await clock(9 * H);

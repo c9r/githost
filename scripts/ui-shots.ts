@@ -11,7 +11,7 @@
 // seed's SEED_NOW (required) with the serve's port as githost.example (tests/ui/settle.ts), and its
 // first screen fingerprinted into <out>/fingerprints.json, keyed "<id>.<theme>.<width>" (what was
 // hashed beside each PNG, as <id>.<theme>.<width>.fp.txt).
-// --readme: just the README's seven images (docs/screenshots/*.webp), with no caption band (they
+// --readme: just the README's images (README_SHOTS, docs/screenshots/*.webp), with no caption band (they
 // are the product shown to the world). The README names no commit: it would only go stale. Nothing
 // else is shot.
 //
@@ -33,6 +33,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -98,6 +99,24 @@ interface PageContext2D {
   measureText(text: string): { width: number };
   textBaseline: string;
   drawImage(img: PageImage, x: number, y: number): void;
+  /** The 9-argument form: a source rectangle of `img` into a destination one. */
+  drawImage(
+    img: PageImage,
+    sx: number,
+    sy: number,
+    sw: number,
+    sh: number,
+    dx: number,
+    dy: number,
+    dw: number,
+    dh: number,
+  ): void;
+  getImageData(
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+  ): { data: Uint8ClampedArray };
 }
 interface PageCanvas {
   width: number;
@@ -385,44 +404,90 @@ const STATE_TARGETS = [
 ];
 const STATES = ["rest", "hover", "focus", "active"];
 
-// The README's images: a shot, theme and width, and the WebP it becomes (cut to maxHeight).
+// The README's images (design, 2026-12-13; the README's text and markup are brand's). Each page is
+// shown once, in one theme, light and dark both represented across them; the hero follows the
+// reader's theme. A grid image has a thumbnail of one shape, its first screen at 1440x900 (`thumb`),
+// linking to the whole page (`to`, cut to maxHeight). The phone is shot at `scale` 2, and its
+// thumbnail is the band from its question to its options, centered on a 1440x900 canvas of its
+// page's ground.
 const README_SHOTS: {
   id: string;
   theme: "light" | "dark";
   width: number;
   to: string;
   maxHeight?: number | undefined;
+  thumb?: string | undefined;
+  /** The thumbnail's band of the page, in CSS px from its top: [0, 900], its first screen, unless said. */
+  thumbBand?: [number, number] | undefined;
+  scale?: number | undefined;
 }[] = [
-  // The Overview, a Record home and the pull request page, light and dark, and the pull request page on a phone.
+  // The hero: a project page, its first screen and a little more, day and night.
+  {
+    id: "project",
+    theme: "light",
+    width: 1440,
+    to: "project.light.1440.webp",
+    maxHeight: 1000,
+  },
+  {
+    id: "project",
+    theme: "dark",
+    width: 1440,
+    to: "project.dark.1440.webp",
+    maxHeight: 1000,
+  },
+  // The grid, in the README's order.
   {
     id: "needs-you",
     theme: "light",
     width: 1440,
     to: "overview.light.1440.webp",
+    thumb: "overview.light.thumb.webp",
   },
   {
-    id: "needs-you",
+    id: "pull-branch",
     theme: "dark",
     width: 1440,
-    to: "overview.dark.1440.webp",
+    to: "pull.dark.1440.webp",
+    thumb: "pull.dark.thumb.webp",
   },
-  { id: "record", theme: "light", width: 1440, to: "record.light.1440.webp" },
-  { id: "record", theme: "dark", width: 1440, to: "record.dark.1440.webp" },
   {
-    id: "pull-branch",
-    theme: "light",
-    width: 1440,
-    to: "pull.light.1440.webp",
-  },
-  { id: "pull-branch", theme: "dark", width: 1440, to: "pull.dark.1440.webp" },
-  {
-    id: "pull-branch",
+    id: "decision",
     theme: "dark",
     width: 390,
-    to: "pull.dark.390.webp",
-    maxHeight: 3200,
+    to: "decision.dark.390.webp",
+    thumb: "decision.dark.thumb.webp",
+    // From the path above the question through both options: who it asks, what, and the choices.
+    thumbBand: [168, 690],
+    scale: 2,
+  },
+  {
+    id: "board",
+    theme: "light",
+    width: 1440,
+    to: "board.light.1440.webp",
+    thumb: "board.light.thumb.webp",
+  },
+  {
+    id: "agent-busy",
+    theme: "light",
+    width: 1440,
+    to: "agent.light.1440.webp",
+    thumb: "agent.light.thumb.webp",
+  },
+  {
+    id: "record",
+    theme: "dark",
+    width: 1440,
+    to: "record.dark.1440.webp",
+    thumb: "record.dark.thumb.webp",
   },
 ];
+/** A README shot's device scale (the phone's is 2, so its thumbnail reads at a desktop one's size). */
+const readmeScale = (id: string, theme: string, width: number) =>
+  README_SHOTS.find(
+    (r) => r.id === id && r.theme === theme && r.width === width,
+  )?.scale ?? 1;
 // --views light.1440,dark.390: only those theme and width pairs (all four when absent).
 const VIEWS = opt("--views")?.split(",");
 const wanted = (id: string, theme: string, width: number) =>
@@ -663,6 +728,9 @@ try {
         viewport: { width, height: width < 600 ? 844 : 900 },
         colorScheme: theme,
         reducedMotion: "reduce",
+        ...(README
+          ? { deviceScaleFactor: readmeScale(s.id, theme, width) }
+          : {}),
       });
       try {
         if (s.auth !== false)
@@ -1077,53 +1145,93 @@ async function rowShots(
   return bad;
 }
 
-/** The README's seven images, as WebP (Chrome's canvas encodes them; no image library needed). */
+/** The README's images (README_SHOTS) and their thumbnails, as WebP, in docs/screenshots/. */
 async function readmeImages(dir: string) {
   const page = await browser!.newPage();
-  const webp = async (
-    from: string,
-    to: string,
-    maxHeight: number | undefined,
-  ) => {
+  // Drawn in the browser's canvas and encoded there as WebP (no image library needed): the PNG cut
+  // to `maxHeight`, or a thumbnail: a band of the PNG (`top`, `height`, in its pixels) scaled to
+  // 900 tall and centered on a 1440x900 canvas, the canvas filled with the page's ground (its
+  // bottom-left pixel, the page under the footer) where the band is narrower (the phone).
+  type Kind =
+    | { maxHeight?: number | undefined }
+    | { thumb: true; top: number; height: number };
+  const webp = async (from: string, to: string, kind: Kind) => {
     const b64 = readFileSync(join(dir, from)).toString("base64");
     const url = await page.evaluate(
-      async ({
-        b64,
-        maxHeight,
-      }: {
-        b64: string;
-        maxHeight?: number | undefined;
-      }) => {
+      async ({ b64, kind }: { b64: string; kind: Kind }) => {
         const img = new Image();
         img.src = `data:image/png;base64,${b64}`;
         await img.decode();
         const c = document.createElement("canvas");
-        c.width = img.width;
-        c.height = Math.min(img.height, maxHeight ?? img.height);
-        c.getContext("2d")!.drawImage(img, 0, 0);
+        const g = c.getContext("2d")!;
+        if (!("thumb" in kind)) {
+          c.width = img.width;
+          c.height = Math.min(img.height, kind.maxHeight ?? img.height);
+          g.drawImage(img, 0, 0);
+        } else {
+          [c.width, c.height] = [1440, 900];
+          const h = Math.min(kind.height, img.height - kind.top);
+          const k = Math.min(900 / h, 1440 / img.width);
+          const w = Math.round(img.width * k);
+          if (w < 1440) {
+            const probe = document.createElement("canvas");
+            [probe.width, probe.height] = [1, 1];
+            probe
+              .getContext("2d")!
+              .drawImage(img, 0, img.height - 1, 1, 1, 0, 0, 1, 1);
+            const [r, gr, bl] = probe
+              .getContext("2d")!
+              .getImageData(0, 0, 1, 1).data;
+            g.fillStyle = `rgb(${r} ${gr} ${bl})`;
+            g.fillRect(0, 0, 1440, 900);
+          }
+          g.drawImage(
+            img,
+            0,
+            kind.top,
+            img.width,
+            h,
+            Math.round((1440 - w) / 2),
+            0,
+            w,
+            Math.round(h * k),
+          );
+        }
         return c.toDataURL("image/webp", 0.85);
       },
-      { b64, maxHeight },
+      { b64, kind },
     );
     writeFileSync(
       join(root, "docs/screenshots", to),
       Buffer.from(url.slice(url.indexOf(",") + 1), "base64"),
     );
   };
-  for (const r of README_SHOTS)
-    await webp(`${r.id}.${r.theme}.${r.width}.png`, r.to, r.maxHeight);
+  for (const r of README_SHOTS) {
+    const from = `${r.id}.${r.theme}.${r.width}.png`;
+    await webp(from, r.to, {
+      maxHeight:
+        r.maxHeight === undefined ? undefined : r.maxHeight * (r.scale ?? 1),
+    });
+    if (r.thumb !== undefined) {
+      const k = r.scale ?? 1;
+      const [top, bottom] = r.thumbBand ?? [0, 900];
+      await webp(from, r.thumb, {
+        thumb: true,
+        top: top * k,
+        height: (bottom - top) * k,
+      });
+    }
+  }
   await page.close();
-  const readme = join(root, "README.md");
-  const text = readFileSync(readme, "utf8");
-  const [before, rest] = [
-    text.slice(0, text.indexOf("## What it looks like")),
-    text.slice(text.indexOf("## What it looks like")),
-  ];
-  const end = rest.indexOf("\n## ", 1);
-  const section = rest
-    .slice(0, end)
-    .replace(/\n> \*\*Earlier build\.\*\*[^]*?\n\n/, "\n");
-  writeFileSync(readme, before + section + rest.slice(end));
+  // Only these files: an image the README no longer shows goes.
+  const keep = new Set(
+    README_SHOTS.flatMap((r) =>
+      r.thumb !== undefined ? [r.to, r.thumb] : [r.to],
+    ),
+  );
+  for (const f of readdirSync(join(root, "docs/screenshots")))
+    if (f.endsWith(".webp") && !keep.has(f))
+      rmSync(join(root, "docs/screenshots", f));
   console.error("README images refreshed");
 }
 
