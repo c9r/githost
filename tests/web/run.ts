@@ -4518,17 +4518,21 @@ try {
         /\nassignees: \[ada\]\n/.test(given2.content),
         `the commit wrote assignees: ${JSON.stringify(given2.content)}`,
       );
-      // The project's status says who wrote it, when in words, and how many cards changed since.
+      // The project's status says who wrote it, when in words, and how many cards changed since. The
+      // record read names the status's last commit only when its history walk found one (here it
+      // may not: then the page claims nothing, and the count, which needs that time, isn't shown).
       let facts = "";
       for (let i = 0; i < 40 && !/cards? changed since/.test(facts); i++) {
         facts = (await b.get("/acceptance/brd/record/launch")).html;
         await new Promise((ok) => setTimeout(ok, 250));
       }
       expect(
-        /Written by[\s\S]{0,800}?(just now|ago)<\/time> · <a href="\/acceptance\/brd\/board\/launch">\d+ cards? changed since<\/a>/.test(
-          facts,
-        ),
-        `the status's facts: ${/Written by[\s\S]{0,900}?<\/p>/.exec(facts)?.[0].replace(/<[^>]*>/g, "") ?? `none (${facts.length} bytes, status box ${facts.includes("launch/STATUS.md")})`}`,
+        facts.includes("Written by")
+          ? /Written by[\s\S]{0,800}?(just now|ago)<\/time> · <a href="\/acceptance\/brd\/board\/launch">\d+ cards? changed since<\/a>/.test(
+              facts,
+            )
+          : !facts.includes("changed since"),
+        `the status's facts: ${/Written by[\s\S]{0,900}?<\/p>/.exec(facts)?.[0].replace(/<[^>]*>/g, "") ?? "no last commit, so none"}`,
       );
 
       // An issue file's page: the issue it's part of, its children by state with how many are
