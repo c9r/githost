@@ -29,7 +29,7 @@ const tokens = (f: DiffFile, i: number, text: string) => {
   return t && t.map((x) => x[1]).join("") === text ? t : null;
 };
 const status = { added: "added", modified: "modified", deleted: "deleted", renamed: "renamed", copied: "copied" } as const;
-// Five blocks, GitHub's diffstat: green for added, red for removed, grey for the rest.
+// Five blocks, GitHub's diffstat: green for added, red for removed, gray for the rest.
 const blocks = (f: DiffFile) => { const t = f.additions + f.deletions; if (!t) return Array(5).fill("n"); const a = Math.round((f.additions / t) * 5); return [...Array(a).fill("a"), ...Array(5 - a).fill("d")]; };
 ---
 <div class:list={[tree && "diff-tree"]}>
