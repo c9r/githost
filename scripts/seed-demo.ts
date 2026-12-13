@@ -1365,7 +1365,8 @@ await api(
     planner,
     "Start the orbit program's record",
     {
-      ".githost/config": "status: STATUS.md\nplan: PLAN.md\n",
+      ".githost/config":
+        "status: STATUS.md\nplan: PLAN.md\nbranch: project/{name}\n",
       "PLAN.md":
         "---\ntitle: Orbit plan\nowner: ines\nupdated: 2026-11-28\n---\n\n# Orbit: the plan\n\nRoute every delivery in under a second, from one geocoder the whole fleet trusts.\n\n## Order\n\n1. Geocoding answers forward and reverse lookups.\n2. Billing reads regions from geocoding, not its own table.\n",
       "STATUS.md":
