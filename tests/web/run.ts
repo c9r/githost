@@ -535,13 +535,18 @@ try {
 
   const b = browser();
 
-  await check("signed out, pages redirect to sign-in", async () => {
-    const r = await b.get("/acceptance/atlas");
-    expect(
-      r.status === 303 && r.location === "/signin?next=%2Facceptance%2Fatlas",
-      `got ${r.status} ${r.location}`,
-    );
-  });
+  await check(
+    "signed out, a private repository reads as missing and other pages redirect to sign-in",
+    async () => {
+      const r = await b.get("/acceptance/atlas");
+      expect(r.status === 404, `atlas: got ${r.status} ${r.location}`);
+      const repos = await b.get("/repos");
+      expect(
+        repos.status === 303 && repos.location === "/signin?next=%2Frepos",
+        `/repos: got ${repos.status} ${repos.location}`,
+      );
+    },
+  );
 
   await check("signed out, / is the instance's public front page", async () => {
     const r = await b.get("/");
@@ -4942,6 +4947,162 @@ try {
           `${path} shows a zero oid: ${/.{0,40}\b0{7,}\b.{0,20}/.exec(text)?.[0]}`,
         );
       }
+    },
+  );
+
+  await check(
+    "signed out: a public repository's pages read, with nothing about the viewer or its people; private reads as missing; writes and people sign in; page views are limited per client",
+    async () => {
+      const asAda = `Bearer ${ada.token}`;
+      await api("POST", "/api/repos", {
+        auth: asAda,
+        body: { owner: "ada", name: "plaza", visibility: "public" },
+      });
+      const pw = join(tmp, "plaza");
+      const pr = `${BASE}/ada/plaza.git`.replace(
+        "://",
+        `://ada:${encodeURIComponent(ada.token)}@`,
+      );
+      await git(tmp, "init", "-q", "-b", "main", pw);
+      writeFileSync(join(pw, "README.md"), "# plaza\n\nOpen to all.\n");
+      await git(pw, "add", ".");
+      await git(pw, "commit", "-qm", "Plaza begins");
+      await git(pw, "push", "-q", pr, "main");
+      await git(pw, "checkout", "-q", "-b", "feature");
+      writeFileSync(join(pw, "notes.txt"), "a note\n");
+      await git(pw, "add", ".");
+      await git(pw, "commit", "-qm", "Add a note");
+      await git(pw, "push", "-q", pr, "feature");
+      const oid = (await sh("git", ["rev-parse", "HEAD"], pw)).stdout.trim();
+      const issue = await api<{ number: number }>(
+        "POST",
+        "/api/v3/repos/ada/plaza/issues",
+        { auth: asAda, body: { title: "A public question" } },
+      );
+      await api(
+        "POST",
+        `/api/v3/repos/ada/plaza/issues/${issue.number}/comments`,
+        {
+          auth: asAda,
+          body: { body: "A public answer" },
+        },
+      );
+      const pull = await api<{ number: number }>(
+        "POST",
+        "/api/v3/repos/ada/plaza/pulls",
+        {
+          auth: asAda,
+          body: { title: "Add a note", head: "feature", base: "main" },
+        },
+      );
+      const R = "/ada/plaza";
+      const reads: PageChecks = [
+        [R, ["README.md", "Open to all."]],
+        [`${R}/tree/feature`, ["notes.txt"]],
+        [`${R}/blob/main/README.md`, ["Open to all."]],
+        [`${R}/commits/feature`, ["Add a note"]],
+        [`${R}/commit/${oid}`, ["Add a note"]],
+        [`${R}/branches`, ["feature"]],
+        [`${R}/tags`, []],
+        [`${R}/log`, ["ada"]],
+        [`${R}/record`, []],
+        [`${R}/issues`, ["A public question"]],
+        [`${R}/issues/${issue.number}`, ["A public answer"]],
+        [`${R}/pulls`, ["Add a note"]],
+        [`${R}/pull/${pull.number}`, ["Add a note"]],
+        [`${R}/pull/${pull.number}/files`, ["notes.txt"]],
+        [`${R}/pull/${pull.number}/commits`, ["Add a note"]],
+        [`${R}/compare?base=main&head=feature`, ["notes.txt"]],
+        [`${R}/releases`, []],
+        [`${R}/actions`, []],
+      ];
+      const out = browser();
+      // What only a viewer has: the session's own links and the repository's people panels.
+      const VIEWER = [
+        'action="/signout"',
+        'href="/notifications"',
+        "Your role",
+        "Everyone with access",
+        'href="/ada/plaza/settings"',
+        'href="/ada/plaza/people"',
+      ];
+      for (const [path, texts] of reads) {
+        const r = await out.get(path);
+        expect(r.status === 200, `${path}: ${r.status} ${r.location ?? ""}`);
+        for (const t of texts)
+          expect(r.html.includes(t), `${path}: missing "${t}"`);
+        for (const t of VIEWER)
+          expect(!r.html.includes(t), `${path}: a stranger sees ${t}`);
+        // The same page costs a stranger no more than a signed-in reader: the ceiling holds.
+        const n = async (cookie: string) =>
+          Number(
+            (
+              await fetch(BASE + path, {
+                headers: cookie ? { cookie } : {},
+                redirect: "manual",
+              })
+            ).headers.get("x-githost-web-subrequests"),
+          );
+        const [anon, signed] = [await n(""), await n(b.cookie)];
+        expect(
+          anon <= signed,
+          `${path}: ${anon} signed out > ${signed} signed in`,
+        );
+        await b.get(path);
+      }
+
+      // A private repository, and one that doesn't exist, answer a stranger alike.
+      const priv = await out.get("/acceptance/atlas/issues");
+      const none = await out.get("/acceptance/no-such-repo/issues");
+      expect(
+        priv.status === 404 && none.status === 404,
+        `private ${priv.status} ${priv.location ?? ""}, missing ${none.status} ${none.location ?? ""}`,
+      );
+      expect(
+        !priv.html.includes("atlas"),
+        "the 404 names the private repository",
+      );
+
+      // People, settings, search, the Overview, notifications and every write ask for sign-in.
+      for (const path of [
+        `${R}/people`,
+        `${R}/settings`,
+        `${R}/search?q=plaza`,
+        "/notifications",
+        "/repos",
+        "/new",
+        "/ada",
+      ]) {
+        const r = await out.get(path);
+        expect(
+          r.status === 303 && (r.location ?? "").startsWith("/signin"),
+          `${path}: ${r.status} ${r.location ?? ""}`,
+        );
+      }
+      const post = await out.post(`${R}/issues/new`, { title: "spam" });
+      expect(
+        post.status === 303 && (post.location ?? "").startsWith("/signin"),
+        `a stranger's post: ${post.status} ${post.location ?? ""}`,
+      );
+
+      // 60 page views a minute per client address (an IPv6 /64 is one client); then 429.
+      let limited: Response | null = null;
+      for (let i = 0; i < 80 && !limited; i++) {
+        const res = await fetch(BASE + R, {
+          headers: { "cf-connecting-ip": `2001:db8:1:2::${i.toString(16)}` },
+          redirect: "manual",
+        });
+        await res.text();
+        if (res.status === 429) limited = res;
+      }
+      expect(
+        limited !== null,
+        "80 views from one /64 in a minute weren't limited",
+      );
+      expect(
+        limited?.headers.get("retry-after") === "60",
+        `retry-after: ${limited?.headers.get("retry-after")}`,
+      );
     },
   );
 

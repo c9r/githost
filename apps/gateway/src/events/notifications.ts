@@ -139,6 +139,12 @@ const threadId = (c: V3Ctx) => {
   return Number.isInteger(n) && n > 0 ? n : ghFail(404, "Not Found");
 };
 
+/** A repository's notifications are someone's own: a stranger is asked to sign in, as on GitHub. */
+function signedIn(c: V3Ctx): void {
+  if (c.subject.type === "Anonymous" || !c.subject.id)
+    ghFail(401, "Requires authentication");
+}
+
 export const routes: Route[] = [
   {
     method: "GET",
@@ -194,12 +200,18 @@ export const routes: Route[] = [
     method: "GET",
     pattern: "/repos/:owner/:repo/notifications",
     action: "metadata:read",
-    handler: (c) => list(c, c.full!.full),
+    handler: (c) => {
+      signedIn(c);
+      return list(c, c.full!.full);
+    },
   },
   {
     method: "PUT",
     pattern: "/repos/:owner/:repo/notifications",
     action: "metadata:read",
-    handler: (c) => markAll(c, c.full!.full),
+    handler: (c) => {
+      signedIn(c);
+      return markAll(c, c.full!.full);
+    },
   },
 ];
