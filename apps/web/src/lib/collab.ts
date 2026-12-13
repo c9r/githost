@@ -347,8 +347,11 @@ export interface CommitProvenance {
   sessions: SessionLink[];
   origin?: string;
 }
+/** An agent's owner as a row says it ("builder-7 for ines"), or undefined when it says nothing.
+ * The built-in acceptance org owns every agent the battery makes: "for acceptance" tells no one anything. */
+export const shownOwner = (owner: string | null | undefined): string | undefined =>
+  owner === null || owner === undefined || owner === "acceptance" ? undefined : owner;
 /** Whom each agent that pushed acts for, by login (from a pull's provenance; 0 calls). */
-// The built-in acceptance org owns every agent the battery makes: "for acceptance" tells no one anything.
 export const ownersOf = (p?: PullProvenance, users: User[] = []) =>
   new Map<string, string>(
     [
@@ -365,7 +368,7 @@ export const ownersOf = (p?: PullProvenance, users: User[] = []) =>
           ? [[a.login, a.on_behalf_of.login]]
           : [],
       ),
-    ].filter(([, o]) => o !== "acceptance"),
+    ].filter(([, o]) => shownOwner(o) !== undefined),
   );
 export interface PullReview {
   id: number;
