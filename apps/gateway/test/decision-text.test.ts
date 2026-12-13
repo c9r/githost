@@ -90,7 +90,8 @@ it("the rendered text splits into the intro, what each option says past its firs
     '<h2 id="b">Feedback</h2>\n<p>Make it Monday.</p>\n',
   ].join("");
   const d = decisionHtml(html, ["friday", "monday", "after & freeze", "never"]);
-  expect(d.intro).toBe('<h1 id="t">Ship?</h1>\n<p>Context.</p>\n');
+  // The title heading is the page's own title, so the intro starts after it.
+  expect(d.intro).toBe("<p>Context.</p>\n");
   expect(d.more.get("friday")).toBe("<p>Then watch.</p>");
   // A section that doesn't open with a paragraph has nothing on its button, so it's all "more".
   expect(d.more.get("monday")).toBe("<ul><li>everyone</li></ul>");
