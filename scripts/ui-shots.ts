@@ -539,10 +539,10 @@ const CHANGELOG_SHOTS: {
   },
   {
     id: "project",
-    width: 390,
-    el: ".project-head",
+    width: 1440,
+    el: ".project-head .watch-form, aside[aria-label='For you']",
     to: "watch",
-    pad: 16,
+    pad: 24,
   },
   {
     id: "decision",
@@ -556,7 +556,7 @@ const CHANGELOG_SHOTS: {
     width: 1440,
     el: "section[aria-labelledby=direct-h]",
     to: "access",
-    pad: 24,
+    pad: 16,
   },
   {
     id: "job-failed",
@@ -568,7 +568,8 @@ const CHANGELOG_SHOTS: {
   {
     id: "pull-branch",
     width: 1440,
-    el: ".conv",
+    // What it opened with, then the timeline to its first review (a suggestion and its reply).
+    el: "#issue-body, .conv-list > li:nth-child(-n+3)",
     to: "pull",
     pad: 24,
   },
