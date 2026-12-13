@@ -193,6 +193,8 @@ fn sanitize(raw: &str, resolve: &dyn Fn(&str, Target) -> Option<String>) -> Stri
 /// (after ammonia's scheme check).
 fn builder(url: impl Fn(&UrlKey) -> Rewrite + Send + Sync + 'static) -> ammonia::Builder<'static> {
     let mut b = ammonia::Builder::default();
+    // Links in user content vouch for nothing (search engines) and get no handle on the page.
+    b.link_rel(Some("nofollow ugc noopener"));
     b.id_prefix(Some("user-content-"))
         .add_tags(["input", "label"])
         .add_tag_attributes("input", ["type", "checked", "disabled"])
@@ -351,6 +353,7 @@ mod tests {
         assert!(html.contains(r#"<img alt="c">"#), "a scheme the proxy can't fetch loses its src: {html}");
         assert!(html.contains(r#"src="/raw?path=docs/local.png""#), "{html}");
         assert!(html.contains(r#"width="20""#), "{html}");
+        assert!(html.contains(r#"<a href="https://x.org/" rel="nofollow ugc noopener">"#), "{html}");
         // The gateway checks this: HMAC-SHA-256 under HMAC-SHA-256("s", label), first 16 bytes, base64url;
         // apps/gateway/test/imageproxy.test.ts holds the same vector.
         assert_eq!(proxied("https://img.example/a.png").unwrap(), "/-/img/EPOaq1Y7k63ZCm6Rt5tDYQ/aHR0cHM6Ly9pbWcuZXhhbXBsZS9hLnBuZw");
