@@ -62,7 +62,7 @@ export type Project = {
   /** How many projects are below it, at any depth. */
   below: number;
 };
-/** A line under a "For you" (or "For the owner") heading in a status or plan file (lead's convention). */
+/** A line under a "For you" heading (or "For the owner", as older files say) in a status or plan file. */
 export type ForYou = {
   path: string;
   branch: string;
