@@ -11,6 +11,8 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
+## v0.7.3 (2026-12-13, 967274e9)
+
 - **API — MCP:** connect an app such as a Claude chat to githost's MCP server as yourself. githost is its own OAuth 2.1 authorization server: discovery metadata, clients identified by their metadata documents, a consent page, PKCE codes, rotating refresh tokens. A connection's tokens work only at `/mcp`, and you end one under Settings → Connections. **Migrations:** Account migration 9 (connections, their codes and tokens). Nothing else to do: `AUTH_SECRET`, which `pnpm selfhost` already sets, signs the consent request.
 - **UI:** the Overview's "since your last visit" and Mark all as read follow the person across devices, on the same server-side read marker as the Record home (it used a browser cookie). No action needed.
 - **API:** `GET /api/v3/repos/{owner}/{repo}/commits/{commit_sha}/pulls` lists the pull requests associated with a commit, as GitHub does: those that landed as it (`merge_commit_sha`, so a merge, a squash or a rebase) and the open ones whose head it is; a branch name stands for its tip. **Migrations:** Repo migration core/4 (an index on the merged commit). No action needed.
