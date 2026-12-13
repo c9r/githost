@@ -4,11 +4,10 @@
 // (a busy machine), the work bound exact.
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import type { Env } from "../src/env";
 import { tenantStub } from "../src/env";
 import { PRINCIPAL_REPOS_LISTED } from "../src/tenant";
 
-const e = env as unknown as Env;
+const e = env;
 const T = 990_001;
 
 async function seed(T: number) {

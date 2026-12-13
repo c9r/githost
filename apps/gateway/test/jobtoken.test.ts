@@ -1,12 +1,10 @@
 // Job tokens (src/auth/jobtoken.ts): sign, verify, refuse tampering, expiry, unknown keys; cap permissions.
 import { assert, describe, expect, it } from "vitest";
-import type { Env } from "../src/env";
 import { isJobToken, mintJobToken, verifyJobToken } from "../src/auth/jobtoken";
 
 const key = (n: number) =>
   btoa(String.fromCharCode(...new Uint8Array(32).fill(n)));
-const env = (keys: unknown) =>
-  ({ JOB_TOKEN_KEYS: JSON.stringify(keys) }) as unknown as Env;
+const env = (keys: unknown) => ({ JOB_TOKEN_KEYS: JSON.stringify(keys) });
 const claims = {
   r: "r7",
   repo: "acme/web",
@@ -20,15 +18,14 @@ const claims = {
 describe("job tokens", () => {
   it("round-trips and caps what a job may carry", async () => {
     const e = env([{ kid: "k1", key: key(1) }]);
-    const t = (await mintJobToken(e, {
-      ...claims,
-      perms: {
-        contents: "write",
-        administration: "write",
-        secrets: "read",
-        bogus: "write",
-      } as never,
-    }))!;
+    // More than a job may carry: a variable, so TypeScript's excess-property check lets it pass.
+    const asked = {
+      contents: "write",
+      administration: "write",
+      secrets: "read",
+      bogus: "write",
+    } as const;
+    const t = (await mintJobToken(e, { ...claims, perms: asked }))!;
     expect(isJobToken(t)).toBe(true);
     const c = await verifyJobToken(e, t);
     expect(c).toMatchObject({

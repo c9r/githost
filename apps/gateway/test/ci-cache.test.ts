@@ -4,8 +4,8 @@ import { env, runInDurableObject } from "cloudflare:test";
 import { assert, describe, expect, it } from "vitest";
 import { repoStub } from "../src/env";
 import type { Repo } from "../src/repo";
+import { isJsonObject, type JsonObject } from "../src/json";
 import { CiStore } from "../src/ci/store";
-import { repoCi } from "../src/ci/dispatchtoken";
 
 const SHA = "a".repeat(40);
 const V = "b".repeat(64);
@@ -60,33 +60,38 @@ async function job(
                 baseSha: SHA,
                 headRef: "feature",
                 action: "opened",
-                fork: pr.fork,
+                ...(pr.fork === undefined ? {} : { fork: pr.fork }),
               },
             }
           : {}),
-      } as never).dispatchId,
+      }).dispatchId,
   );
   const register = (id: string, runId?: number) =>
-    repoCi(stub, "register", {
-      repo: REPO,
-      dispatchId: id,
-      ...(runId ? { runId } : {}),
-      workflowPath: ".github/workflows/ci.yml",
-      workflowName: "CI",
-      sha: SHA,
-      ref: at,
-      event,
-      actor: "bob",
-      jobs: [{ key: "build", name: "build", needs: [] }],
-    }) as Promise<{
-      runId: number;
-      jobIds: Record<string, number>;
-      approval?: string;
-    }>;
+    stub
+      .ci("register", {
+        repo: REPO,
+        dispatchId: id,
+        ...(runId ? { runId } : {}),
+        workflowPath: ".github/workflows/ci.yml",
+        workflowName: "CI",
+        sha: SHA,
+        ref: at,
+        event,
+        actor: "bob",
+        jobs: [{ key: "build", name: "build", needs: [] }],
+      })
+      .then(
+        (v) =>
+          v as {
+            runId: number;
+            jobIds: Record<string, number>;
+            approval?: string;
+          },
+      );
   let reg = await register(dispatchId);
   if (reg.approval === "required") {
     // A fork's run from someone who can't write waits for a writer (#62): approve it, and the runner registers it again.
-    const ok = (await repoCi(stub, "approve", {
+    const ok = (await stub.ci("approve", {
       repo: REPO,
       id: reg.runId,
       actor: { login: "alice", type: "User" },
@@ -95,7 +100,7 @@ async function job(
   }
   const { build } = reg.jobIds;
   assert(build !== undefined, "no build job registered");
-  await repoCi(stub, "jobUpdate", {
+  await stub.ci("jobUpdate", {
     repo: REPO,
     id: build,
     update: { status: "in_progress", steps: [] },
@@ -104,7 +109,25 @@ async function job(
 }
 
 const ci = (stub: Stub, op: string, args: Record<string, unknown>) =>
-  repoCi(stub, op, { repo: REPO, ...args }) as Promise<Record<string, any>>;
+  stub.ci(op, { repo: REPO, ...args }) as Promise<JsonObject>;
+
+/** A cache entry's id: a number, or the answer isn't one. */
+function idOf(entry: JsonObject): number {
+  if (typeof entry.id !== "number")
+    throw new Error(`no id: ${JSON.stringify(entry)}`);
+  return entry.id;
+}
+
+/** A cacheList answer's entries. */
+function cachesOf(out: JsonObject): JsonObject[] {
+  const list = out.actions_caches;
+  if (!Array.isArray(list))
+    throw new Error(`no actions_caches: ${JSON.stringify(out)}`);
+  return list.map((c) => {
+    if (!isJsonObject(c)) throw new Error(`not a cache: ${JSON.stringify(c)}`);
+    return c;
+  });
+}
 
 /** Reserve and complete an entry of `size` bytes. */
 async function save(
@@ -209,13 +232,13 @@ describe("actions/cache scopes", () => {
         });
       }
       expect(
-        (
+        cachesOf(
           await ci(stub, "cacheList", {
             ref: "refs/heads/dev",
             limit: 30,
             offset: 0,
-          })
-        ).actions_caches.map((c: any) => c.key),
+          }),
+        ).map((c) => c.key),
       ).toEqual(["base-1"]);
     }
   });
@@ -268,7 +291,7 @@ describe("actions/cache scopes", () => {
         .$error,
     ).toBe(404);
 
-    await repoCi(stub, "jobUpdate", {
+    await stub.ci("jobUpdate", {
       repo: REPO,
       id: j,
       update: { status: "completed", conclusion: "success", steps: [] },
@@ -300,7 +323,7 @@ describe("actions/cache's size cap", () => {
     await lookup(stub, j, ["a"]); // a is now the more recently used
     await new Promise((r) => setTimeout(r, 5));
     const c = await save(stub, j, "c", 40);
-    expect(c.evicted).toEqual([`ci/r42/cache/${b.id}`]);
+    expect(c.evicted).toEqual([`ci/r42/cache/${idOf(b)}`]);
     expect((await lookup(stub, j, ["b"])).hit).toBeNull();
     expect((await lookup(stub, j, ["a"])).hit).toMatchObject({ id: a.id });
     expect((await ci(stub, "cacheUsage", {})).active_caches_size_in_bytes).toBe(
@@ -343,7 +366,7 @@ describe("actions/cache's size cap", () => {
     const d = await save(stub, await job(stub, "refs/heads/dev"), "k-1");
     const all = await ci(stub, "cacheList", { limit: 30, offset: 0 });
     expect(all.total_count).toBe(2);
-    expect(all.actions_caches[0]).toMatchObject({
+    expect(cachesOf(all)[0]).toMatchObject({
       ref: expect.any(String),
       key: "k-1",
       version: V,
@@ -353,7 +376,7 @@ describe("actions/cache's size cap", () => {
       key: "k-1",
       ref: "refs/heads/dev",
     });
-    expect(gone.keys).toEqual([`ci/r42/cache/${d.id}`]);
+    expect(gone.keys).toEqual([`ci/r42/cache/${idOf(d)}`]);
     expect(
       (await ci(stub, "cacheList", { limit: 30, offset: 0 })).total_count,
     ).toBe(1);

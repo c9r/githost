@@ -1,3 +1,4 @@
+import type { Json } from "./json";
 import * as prov from "./provenance/store";
 import { pitrPrepare, type PitrResult, type PitrTarget } from "./pitr";
 import type { OwnerView } from "./accounts/account";
@@ -1528,7 +1529,7 @@ export class Repo extends DurableObject<Env> {
   }
 
   /** CI's state (runs, jobs, checks, statuses, secrets): one delegating method into ci/store.ts. */
-  async ci(op: string, args: Record<string, unknown>): Promise<unknown> {
+  async ci(op: string, args: Record<string, unknown>): Promise<Json> {
     const out = await ciOp(this.ctx.storage, this.env, op, args);
     await this.flush();
     // A job or check run that completes now has its log expire a window from now; a shorter

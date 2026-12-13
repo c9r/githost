@@ -8,10 +8,9 @@ import {
 } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { statements, D1_MIGRATIONS } from "../src/d1migrate";
-import type { Env } from "../src/env";
 import { REGISTRY_MIRROR } from "../src/registry";
 
-const e = env as unknown as Env;
+const e = env;
 const ADMIN = {
   authorization: "Bearer test-admin",
   "content-type": "application/json",

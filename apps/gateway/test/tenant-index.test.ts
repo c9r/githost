@@ -4,11 +4,17 @@
 // team mentions, and a Bot's owner.
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { type Env, tenantStub } from "../src/env";
-import type { QueueBody } from "../src/events/emit";
+import { tenantStub } from "../src/env";
+import type {
+  OrgEvent,
+  QueueBody,
+  RepoEvent,
+  StateMessage,
+} from "../src/events/emit";
+import type { JsonObject } from "../src/json";
 import type { Reader } from "../src/events/feed";
 
-const e = env as unknown as Env;
+const e = env;
 const A = "a".repeat(40);
 const B = "b".repeat(40);
 const at = () => new Date().toISOString();
@@ -75,43 +81,42 @@ describe("tenant index: repository deleted", () => {
     seq: number,
     type: string,
     action: string | null,
-    payload: Record<string, unknown>,
+    payload: JsonObject,
     rid = 9,
-  ) =>
-    ({
-      seq,
-      id: `${rid}:${seq}`,
-      repo: {
-        id: rid,
-        full_name: "acme/gone",
-        visibility: "private",
-        tenant: 9001,
-      },
-      type,
-      action,
-      actor: { id: 0, login: "o", type: "User" },
-      at: at(),
-      payload,
-    }) as unknown as QueueBody;
-  const state = (v: number, rid = 9) =>
-    ({
-      type: "githost.state",
-      v,
-      repo: {
-        id: rid,
-        full_name: "acme/gone",
-        visibility: "private",
-        tenant: 9001,
-      },
-      summary: {
-        head: "main",
-        refs: 1,
-        updatedAt: 1,
-        lastPush: null,
-        openReviews: 0,
-      },
-      reviews: [],
-    }) as unknown as QueueBody;
+  ): RepoEvent => ({
+    seq,
+    id: `${rid}:${seq}`,
+    repo: {
+      id: rid,
+      full_name: "acme/gone",
+      visibility: "private",
+      tenant: 9001,
+    },
+    type,
+    action,
+    actor: { id: 0, login: "o", type: "User" },
+    at: at(),
+    payload,
+  });
+  const state = (v: number, rid = 9): StateMessage => ({
+    type: "githost.state",
+    id: `${rid}:state:${v}`,
+    v,
+    repo: {
+      id: rid,
+      full_name: "acme/gone",
+      visibility: "private",
+      tenant: 9001,
+    },
+    summary: {
+      head: "main",
+      refs: 1,
+      updatedAt: 1,
+      lastPush: null,
+      openReviews: 0,
+    },
+    reviews: [],
+  });
 
   it("drops the repository's access and summary, ignores late grants, and a recreated repository starts afresh", async () => {
     await T.ingest([
@@ -158,48 +163,52 @@ describe("tenant index: rows keyed by repository id", () => {
     seq: number,
     type: string,
     action: string | null,
-    payload: Record<string, unknown>,
-  ) =>
-    ({
-      seq,
-      id: `${rid}:${seq}`,
-      repo: {
-        id: rid,
-        full_name: "acme/reused",
-        visibility: "private",
-        tenant: 9002,
-      },
-      type,
-      action,
-      actor: { id: 0, login: "o", type: "User" },
-      at: at(),
-      payload,
-    }) as unknown as QueueBody;
+    payload: JsonObject,
+  ): RepoEvent => ({
+    seq,
+    id: `${rid}:${seq}`,
+    repo: {
+      id: rid,
+      full_name: "acme/reused",
+      visibility: "private",
+      tenant: 9002,
+    },
+    type,
+    action,
+    actor: { id: 0, login: "o", type: "User" },
+    at: at(),
+    payload,
+  });
   const made = (rid: number, seq: number, login: string) =>
     ev(rid, seq, "repository", "created", {
       collaborators: [{ login, role: "admin", refs: null }],
     });
-  const state = (rid: number, v: number, title: string, head: string) =>
-    ({
-      type: "githost.state",
-      v,
-      repo: {
-        id: rid,
-        full_name: "acme/reused",
-        visibility: "private",
-        tenant: 9002,
+  const state = (
+    rid: number,
+    v: number,
+    title: string,
+    head: string,
+  ): StateMessage => ({
+    type: "githost.state",
+    id: `${rid}:state:${v}`,
+    v,
+    repo: {
+      id: rid,
+      full_name: "acme/reused",
+      visibility: "private",
+      tenant: 9002,
+    },
+    summary: { head, refs: 1, updatedAt: 1, lastPush: null, openReviews: 1 },
+    reviews: [
+      {
+        kind: "pull",
+        id: 1,
+        state: "open",
+        updated_at: Date.now(),
+        data: { title },
       },
-      summary: { head, refs: 1, updatedAt: 1, lastPush: null, openReviews: 1 },
-      reviews: [
-        {
-          kind: "pull",
-          id: 1,
-          state: "open",
-          updated_at: Date.now(),
-          data: { title },
-        },
-      ],
-    }) as unknown as QueueBody;
+    ],
+  });
   const view = async (name: string) => ({
     marks: (await T.events(who(name), "acme/reused")).events.map((x) => x.mark),
     reviews: (await T.reviews(who(name), "acme/reused")).reviews.map((r) =>
@@ -263,36 +272,40 @@ describe("tenant index: renames and recreations, in any order", () => {
     seq: number,
     type: string,
     action: string | null,
-    payload: Record<string, unknown>,
-  ) =>
-    ({
-      seq,
-      id: `${rid}:${seq}`,
-      repo: { id: rid, full_name: full, visibility: "private", tenant: t },
-      type,
-      action,
-      actor: { id: 0, login: "o", type: "User" },
-      at: at(),
-      payload,
-    }) as unknown as QueueBody;
+    payload: JsonObject,
+  ): RepoEvent => ({
+    seq,
+    id: `${rid}:${seq}`,
+    repo: { id: rid, full_name: full, visibility: "private", tenant: t },
+    type,
+    action,
+    actor: { id: 0, login: "o", type: "User" },
+    at: at(),
+    payload,
+  });
   const made = (t: number, rid: number, full: string, login: string) =>
     ev(t, rid, full, 1, "repository", "created", {
       collaborators: [{ login, role: "admin", refs: null }],
     });
-  const state = (t: number, rid: number, full: string, v: number) =>
-    ({
-      type: "githost.state",
-      v,
-      repo: { id: rid, full_name: full, visibility: "private", tenant: t },
-      summary: {
-        head: "main",
-        refs: 1,
-        updatedAt: 1,
-        lastPush: null,
-        openReviews: 0,
-      },
-      reviews: [],
-    }) as unknown as QueueBody;
+  const state = (
+    t: number,
+    rid: number,
+    full: string,
+    v: number,
+  ): StateMessage => ({
+    type: "githost.state",
+    id: `${rid}:state:${v}`,
+    v,
+    repo: { id: rid, full_name: full, visibility: "private", tenant: t },
+    summary: {
+      head: "main",
+      refs: 1,
+      updatedAt: 1,
+      lastPush: null,
+      openReviews: 0,
+    },
+    reviews: [],
+  });
 
   it("a live repository renamed onto a deleted one's name keeps working (only a live newer row holds a name)", async () => {
     const T = tenant(9005);
@@ -350,23 +363,22 @@ describe("tenant index: public repositories in cross-repository views", () => {
     seq: number,
     type: string,
     action: string | null,
-    payload: Record<string, unknown>,
-  ) =>
-    ({
-      seq,
-      id: `8:${seq}`,
-      repo: {
-        id: 8,
-        full_name: "acme/vis",
-        visibility: "private",
-        tenant: 9003,
-      },
-      type,
-      action,
-      actor: { id: 0, login: "ann", type: "User" },
-      at: at(),
-      payload,
-    }) as unknown as QueueBody;
+    payload: JsonObject,
+  ): RepoEvent => ({
+    seq,
+    id: `8:${seq}`,
+    repo: {
+      id: 8,
+      full_name: "acme/vis",
+      visibility: "private",
+      tenant: 9003,
+    },
+    type,
+    action,
+    actor: { id: 0, login: "ann", type: "User" },
+    at: at(),
+    payload,
+  });
   const push = (seq: number) =>
     ev(seq, "push", null, {
       ref: "refs/heads/main",
@@ -374,8 +386,9 @@ describe("tenant index: public repositories in cross-repository views", () => {
       after: B,
       default_branch: "main",
     });
-  const state = {
+  const state: StateMessage = {
     type: "githost.state",
+    id: "8:state:1",
     v: 1,
     repo: { id: 8, full_name: "acme/vis", visibility: "private", tenant: 9003 },
     summary: {
@@ -394,7 +407,7 @@ describe("tenant index: public repositories in cross-repository views", () => {
         data: { title: "vis pr" },
       },
     ],
-  } as unknown as QueueBody;
+  };
   const seen = async (p: Reader) => ({
     events: (await T.events(p, "acme/vis")).events.length,
     reviews: (await T.reviews(p, "acme/vis")).reviews.length,
@@ -448,41 +461,39 @@ describe("tenant index: org facts (who reads a repository, as can() says)", () =
   const orgEv = (
     type: string,
     action: string,
-    payload: Record<string, unknown>,
+    payload: JsonObject,
     s = ++seq,
-  ) =>
-    ({
-      seq: s,
-      id: `org:${ORG}:${s}`,
-      repo: null,
-      organization: { id: ORG, login: "Acme2", tenant: ORG },
-      type,
-      action,
-      actor: { id: 0, login: "o", type: "User" },
-      at: at(),
-      payload,
-    }) as unknown as QueueBody;
+  ): OrgEvent => ({
+    seq: s,
+    id: `org:${ORG}:${s}`,
+    repo: null,
+    organization: { id: ORG, login: "Acme2", tenant: ORG },
+    type,
+    action,
+    actor: { id: 0, login: "o", type: "User" },
+    at: at(),
+    payload,
+  });
   let rseq = 0;
   const repoEv = (
     type: string,
     action: string | null,
-    payload: Record<string, unknown>,
-  ) =>
-    ({
-      seq: ++rseq,
-      id: `71:${rseq}`,
-      repo: {
-        id: 71,
-        full_name: "acme2/proj",
-        visibility: "private",
-        tenant: ORG,
-      },
-      type,
-      action,
-      actor: { id: 0, login: "o", type: "User" },
-      at: at(),
-      payload,
-    }) as unknown as QueueBody;
+    payload: JsonObject,
+  ): RepoEvent => ({
+    seq: ++rseq,
+    id: `71:${rseq}`,
+    repo: {
+      id: 71,
+      full_name: "acme2/proj",
+      visibility: "private",
+      tenant: ORG,
+    },
+    type,
+    action,
+    actor: { id: 0, login: "o", type: "User" },
+    at: at(),
+    payload,
+  });
   const member = (login: string, role: "admin" | "member") => ({
     membership: { user: { login }, role, state: "active" },
   });
@@ -643,43 +654,40 @@ describe("tenant index: a Bot's owner", () => {
     login: string,
     type: string,
     extra: Record<string, unknown> = {},
-  ) =>
-    ({
-      seq: 1,
-      id: `org:${id}:1`,
-      repo: null,
-      organization: { id, login, tenant: t },
-      type: "account",
-      action: "created",
-      actor: { id: 0, login: "system", type: "Bot" },
-      at: at(),
-      payload: { account: { id, login, type, ...extra }, site_admin: false },
-    }) as unknown as QueueBody;
-  const made = (t: number, id: number, full_name: string) =>
-    ({
-      seq: 1,
-      id: `${id}:1`,
-      repo: { id, full_name, visibility: "private", tenant: t },
-      type: "repository",
-      action: "created",
-      actor: { id: 0, login: "o", type: "User" },
-      at: at(),
-      payload: { collaborators: [] },
-    }) as unknown as QueueBody;
-  const memberOf = (oid: number, org: string, login: string) =>
-    ({
-      seq: 2,
-      id: `org:${oid}:2`,
-      repo: null,
-      organization: { id: oid, login: org, tenant: oid },
-      type: "organization",
-      action: "member_added",
-      actor: { id: 0, login: "o", type: "User" },
-      at: at(),
-      payload: {
-        membership: { user: { login }, role: "admin", state: "active" },
-      },
-    }) as unknown as QueueBody;
+  ): OrgEvent => ({
+    seq: 1,
+    id: `org:${id}:1`,
+    repo: null,
+    organization: { id, login, tenant: t },
+    type: "account",
+    action: "created",
+    actor: { id: 0, login: "system", type: "Bot" },
+    at: at(),
+    payload: { account: { id, login, type, ...extra }, site_admin: false },
+  });
+  const made = (t: number, id: number, full_name: string): RepoEvent => ({
+    seq: 1,
+    id: `${id}:1`,
+    repo: { id, full_name, visibility: "private", tenant: t },
+    type: "repository",
+    action: "created",
+    actor: { id: 0, login: "o", type: "User" },
+    at: at(),
+    payload: { collaborators: [] },
+  });
+  const memberOf = (oid: number, org: string, login: string): OrgEvent => ({
+    seq: 2,
+    id: `org:${oid}:2`,
+    repo: null,
+    organization: { id: oid, login: org, tenant: oid },
+    type: "organization",
+    action: "member_added",
+    actor: { id: 0, login: "o", type: "User" },
+    at: at(),
+    payload: {
+      membership: { user: { login }, role: "admin", state: "active" },
+    },
+  });
 
   it("administers its repositories only when the owner is a User", async () => {
     // A User's tenant holds its Bot and the Bot's repositories; an org's, likewise.

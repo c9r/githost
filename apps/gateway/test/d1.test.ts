@@ -4,9 +4,8 @@ import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { Budget, budgeted } from "../src/budget";
 import { D1_MIGRATIONS, d1Version, statements } from "../src/d1migrate";
-import type { Env } from "../src/env";
 
-const e = env as unknown as Env;
+const e = env;
 const tables = async (db: D1Database) =>
   (
     await db

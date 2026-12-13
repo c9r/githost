@@ -52,7 +52,7 @@ const ok = async (
 async function user(login: string) {
   return as(String((await ok("POST", "/api/users", { login })).token));
 }
-const e = env as unknown as { ACCOUNT: DurableObjectNamespace };
+const e = env;
 
 describe("agent_owner", () => {
   it("is {login, type}: an org's agent on its user, its comment and the collaborators list", async () => {

@@ -2,28 +2,31 @@
 // never awaited by the caller, and counted against the request's budget like any engine call.
 import { describe, expect, it } from "vitest";
 import { Budget, budgeted } from "../src/budget";
-import type { Env } from "../src/env";
+import { envWith } from "./env-with";
 import { prewarm } from "../src/prewarm";
 
 /** An ENGINE namespace that records which instance each request went to, and its path. */
 function fakeEngine() {
   const calls: string[] = [];
-  const ns = {
-    idFromName: (n: string) => n,
-    get: (id: string) => ({
-      fetch: async (req: Request) => {
-        calls.push(`${id} ${req.method} ${new URL(req.url).pathname}`);
+  const ns: {
+    idFromName(name: string): unknown;
+    get(id: unknown): { fetch(req: Request): Promise<Response> };
+  } = {
+    idFromName: (n) => n,
+    get: (id) => ({
+      fetch: async (req) => {
+        calls.push(`${String(id)} ${req.method} ${new URL(req.url).pathname}`);
         return new Response(null, { status: 204 });
       },
     }),
   };
   return {
     calls,
-    env: {
+    env: envWith({
       ENGINE: ns,
       ENGINE_URL: "http://engine",
       INTERNAL_SECRET: "s",
-    } as unknown as Env,
+    }),
   };
 }
 

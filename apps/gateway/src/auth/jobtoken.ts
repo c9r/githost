@@ -11,6 +11,9 @@
 
 import type { Env } from "../env";
 
+/** What signing and verifying read of the environment: the keys. */
+type KeysEnv = Pick<Env, "JOB_TOKEN_KEYS">;
+
 /** What a job token may carry: write at most; never secrets, repository_hooks, administration. */
 export const JOB_PERMISSIONS = [
   "contents",
@@ -71,7 +74,7 @@ interface Keys {
 }
 const cache = new Map<string, Promise<Keys>>();
 
-function keys(env: Env): Promise<Keys> {
+function keys(env: KeysEnv): Promise<Keys> {
   const raw = env.JOB_TOKEN_KEYS ?? "";
   let p = cache.get(raw);
   if (!p) {
@@ -124,7 +127,7 @@ export function capPerms(p: unknown): JobPerms {
 
 /** Sign a token for a job; null when there are no keys (JOB_TOKEN_KEYS unset). */
 export async function mintJobToken(
-  env: Env,
+  env: KeysEnv,
   c: Omit<JobClaims, "v" | "kid">,
   now = Date.now(),
 ): Promise<string | null> {
@@ -150,7 +153,7 @@ export async function mintJobToken(
 
 /** The claims of a valid, unexpired token, else null. Pure: no calls. Liveness is the caller's. */
 export async function verifyJobToken(
-  env: Env,
+  env: KeysEnv,
   token: string,
   now = Date.now(),
 ): Promise<JobClaims | null> {
