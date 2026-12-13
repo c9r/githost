@@ -10,7 +10,7 @@ import { blobPath, repoPath, settingsPath, treePath } from "../../lib/format";
 import { flash } from "../../lib/page";
 
 // Settings → Watching: every path you watch, in every repository, from a page's Watch button, an
-// agent's MCP call or the API, with the branch it follows and when it last rang; Unwatch on each.
+// agent's MCP call or the API, with the branch it follows and when it last notified you; Unwatch on each.
 // Unwatching asks nothing first: nothing is lost, and Watch on the page makes it again.
 
 const { api } = Astro.locals;
@@ -24,7 +24,7 @@ if (Astro.request.method === "POST") {
   if (String(form.get("action") ?? "") === "unwatch" && repo !== "" && id !== "") {
     try {
       await api.unwatch(repo, id);
-      return Astro.redirect(withQ({ done: `Unwatched in ${repo}. Threads it rang stay in your notifications.` }), 303);
+      return Astro.redirect(withQ({ done: `Unwatched in ${repo}. Notifications it already sent stay in Notifications.` }), 303);
     } catch (e) {
       if (!(e instanceof ApiError) || e.status >= 500) throw e;
       return Astro.redirect(withQ({ failed: `That didn't work: ${e.message}.` }), 303);
@@ -96,7 +96,7 @@ const words = (glob: string): string => {
                           return <>{k > 0 && ", "}{href !== null ? <a href={href} class="mono">{words(g)}</a> : <span class="mono">{g}</span>}</>;
                         })}</p>
                         <p class="set-row-d">
-                          {ref !== null ? <>On <span class="mono">{ref}</span></> : "On the default branch"} · {w.last_rang_at !== undefined && w.last_rang_at !== null ? <>Last rang <Time at={Date.parse(w.last_rang_at)} /></> : "Hasn't rung yet"}
+                          {ref !== null ? <>On <span class="mono">{ref}</span></> : "On the default branch"} · {w.last_rang_at !== undefined && w.last_rang_at !== null ? <>Last notified <Time at={Date.parse(w.last_rang_at)} /></> : "No notifications yet"}
                         </p>
                       </div>
                     </div>
