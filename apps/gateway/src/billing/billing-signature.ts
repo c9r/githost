@@ -14,8 +14,8 @@ export type SignatureCheck =
 
 const enc = new TextEncoder();
 
-function hexToBytes(hex: string): Uint8Array | null {
-  if (!/^(?:[0-9a-f]{2})+$/i.test(hex)) return null;
+function hexToBytes(hex: string): Uint8Array | undefined {
+  if (!/^(?:[0-9a-f]{2})+$/i.test(hex)) return undefined;
   const out = new Uint8Array(hex.length / 2);
   for (let i = 0; i < out.length; i++)
     out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
@@ -29,21 +29,23 @@ async function verifyStripeSignature(
   nowS: number,
   toleranceS = SIGNATURE_TOLERANCE_S,
 ): Promise<SignatureCheck> {
-  if (!header) return { ok: false, reason: "no Stripe-Signature header" };
-  let t: number | null = null;
+  // An empty header is no header.
+  if (header === null || header === "")
+    return { ok: false, reason: "no Stripe-Signature header" };
+  let t: number | undefined;
   const v1: Uint8Array[] = [];
   for (const part of header.split(",")) {
     const i = part.indexOf("=");
     if (i < 0) continue;
     const k = part.slice(0, i).trim();
     const v = part.slice(i + 1).trim();
-    if (k === "t") t = /^\d{1,12}$/.test(v) ? Number(v) : null;
+    if (k === "t") t = /^\d{1,12}$/.test(v) ? Number(v) : undefined;
     else if (k === "v1") {
       const b = hexToBytes(v);
-      if (b) v1.push(b);
+      if (b !== undefined) v1.push(b);
     }
   }
-  if (t === null)
+  if (t === undefined)
     return { ok: false, reason: "no timestamp in Stripe-Signature" };
   if (v1.length === 0)
     return { ok: false, reason: "no v1 signature in Stripe-Signature" };

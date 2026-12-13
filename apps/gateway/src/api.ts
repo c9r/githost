@@ -993,7 +993,9 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
       type: auth.account?.type ?? "User",
       id: auth.account?.id ?? 0,
       ...(plansOn(env) ? { plans: true } : {}),
-      ...(BillingStripe.stripeConfig(env) !== null ? { billing: true } : {}),
+      ...(BillingStripe.stripeConfig(env) !== undefined
+        ? { billing: true }
+        : {}),
     });
 
   // The post-deploy call for the D1 read copies (src/mirror-sync.ts): site administrators, never a

@@ -103,11 +103,11 @@ describe("configuration", () => {
   });
 
   it("is on only with both secrets and a plan that has a Stripe price", () => {
-    expect(stripeConfig(env)).toBeNull();
+    expect(stripeConfig(env)).toBeUndefined();
     const { STRIPE_WEBHOOK_SECRET: _secret, ...noSecret } = onEnv;
-    expect(stripeConfig(noSecret)).toBeNull();
+    expect(stripeConfig(noSecret)).toBeUndefined();
     const { PLANS: _plans, ...noPlans } = onEnv;
-    expect(stripeConfig(noPlans)).toBeNull();
+    expect(stripeConfig(noPlans)).toBeUndefined();
     expect(
       stripeConfig({
         ...onEnv,
@@ -116,7 +116,7 @@ describe("configuration", () => {
           plans: { free: { label: "Free", limits: {} } },
         }),
       }),
-    ).toBeNull();
+    ).toBeUndefined();
     expect(stripeConfig(onEnv)?.apiBase).toBe("http://stripe.test");
     const { STRIPE_API_BASE: _base, ...noBase } = onEnv;
     expect(stripeConfig(noBase)?.apiBase).toBe("https://api.stripe.com");
@@ -207,7 +207,7 @@ describe("what an event points at", () => {
           customer: "cus_1",
         }),
       ),
-    ).toBeNull();
+    ).toBeUndefined();
     expect(
       pointerOf(
         ev("invoice.payment_failed", {
@@ -233,7 +233,7 @@ describe("what an event points at", () => {
           metadata: {},
         }),
       ),
-    ).toBeNull();
+    ).toBeUndefined();
     expect(
       pointerOf(
         ev("customer.subscription.updated", {
@@ -242,7 +242,7 @@ describe("what an event points at", () => {
           metadata: { githost_account: "../x" },
         }),
       ),
-    ).toBeNull();
+    ).toBeUndefined();
   });
 });
 

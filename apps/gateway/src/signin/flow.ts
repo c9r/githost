@@ -58,14 +58,14 @@ interface Flow extends Record<string, unknown> {
   v: string;
   i: Intent;
   /** link: the signed-in login the identity is for. */
-  l?: string;
+  l?: string | undefined;
   /** claim: the hash of the claim code it started with (checked again against the current one). */
-  c?: string;
+  c?: string | undefined;
   x: string;
 }
 interface Pending extends Record<string, unknown> {
   ext: External;
-  /** The claim code's hash, for the first administrator; null otherwise. */
+  /** The claim code's hash, for the first administrator; null otherwise (this cookie's JSON wire). */
   claim: string | null;
   x: string;
 }
@@ -76,11 +76,12 @@ const MIN_CLAIM = 32;
 /** Is `hash` the hash of the claim code configured now? (Rotating or removing it stops a claim in progress.) */
 async function claimCurrent(
   env: Env,
-  hash: string | null | undefined,
+  hash: string | undefined,
 ): Promise<boolean> {
   const c = env.ADMIN_CLAIM ?? "";
   return (
-    !!hash &&
+    hash !== undefined &&
+    hash !== "" &&
     c.length >= MIN_CLAIM &&
     timingSafeEqual(hash, await sha256b64url(c))
   );
@@ -95,8 +96,10 @@ export function isSignInFlow(
   query?: URLSearchParams,
 ): boolean {
   const m = PATH.exec(path);
-  if (m) return m[2] ? method === "GET" : method === "POST";
-  if (method === "GET" && path === "/signin/claim") return !!query?.has("code");
+  if (m !== null)
+    return m[2] !== undefined ? method === "GET" : method === "POST";
+  if (method === "GET" && path === "/signin/claim")
+    return query?.has("code") === true;
   return method === "POST" && path === "/signin/join";
 }
 
@@ -108,7 +111,7 @@ export function isSignInFlow(
 function claimLink(url: URL, origin: string): Response {
   const code = (url.searchParams.get("code") ?? "").slice(0, 200);
   return redirect("/signin/claim", [
-    code
+    code !== ""
       ? setCookie(
           CLAIM_COOKIE,
           encodeURIComponent(code),
@@ -155,8 +158,11 @@ const setCookie = (
   `${cookieName(name, origin)}=${value}; HttpOnly; SameSite=Lax; Path=${cookiePath(origin, path)}; Max-Age=${maxAgeS}${secure(origin)}`;
 const clearCookie = (name: string, origin: string, path = "/signin") =>
   `${cookieName(name, origin)}=; HttpOnly; SameSite=Lax; Path=${cookiePath(origin, path)}; Max-Age=0${secure(origin)}`;
-const readCookie = (req: Request, name: string, origin: string) =>
-  cookie(req, cookieName(name, origin));
+const readCookie = (
+  req: Request,
+  name: string,
+  origin: string,
+): string | undefined => cookie(req, cookieName(name, origin)) ?? undefined;
 function claimFromCookie(req: Request, origin: string): string {
   try {
     return decodeURIComponent(readCookie(req, CLAIM_COOKIE, origin) ?? "");
@@ -175,15 +181,16 @@ const errorPage = (i: Intent, code: string, extra = "") =>
 
 /** POSTs come from our own pages only (a page on another site can't start a flow as you). */
 function sameOrigin(req: Request, origin: string, url: URL): boolean {
-  const o = req.headers.get("origin");
-  if (o) return o === origin || o === url.origin;
-  const site = req.headers.get("sec-fetch-site");
-  if (site) return site !== "cross-site";
+  // An empty header counts as none, as it always has.
+  const o = req.headers.get("origin") ?? "";
+  if (o !== "") return o === origin || o === url.origin;
+  const site = req.headers.get("sec-fetch-site") ?? "";
+  if (site !== "") return site !== "cross-site";
   // Neither header (old browsers): the Referer must be ours.
-  const ref = req.headers.get("referer");
+  const ref = req.headers.get("referer") ?? "";
   try {
     return (
-      !!ref &&
+      ref !== "" &&
       (new URL(ref).origin === origin || new URL(ref).origin === url.origin)
     );
   } catch {
@@ -211,8 +218,8 @@ export async function signInFlow(
   if (url.pathname === "/signin/claim") return claimLink(url, origin);
   const m = PATH.exec(url.pathname)!;
   const id = m[1] as ProviderId;
-  const p = secret ? provider(env, id) : null;
-  if (!m[2]) return start(req, env, url, origin, secret, p, id);
+  const p = secret !== "" ? provider(env, id) : undefined;
+  if (m[2] === undefined) return start(req, env, url, origin, secret, p, id);
   return callback(req, env, url, origin, secret, p, id);
 }
 
@@ -222,7 +229,7 @@ async function start(
   url: URL,
   origin: string,
   secret: string,
-  p: Provider | null,
+  p: Provider | undefined,
   id: ProviderId,
 ): Promise<Response> {
   const f = await form(req);
@@ -235,11 +242,11 @@ async function start(
   const next = safeNext(f.get("next"));
   if (!sameOrigin(req, origin, url))
     return redirect(errorPage(intent, "cross_site"));
-  if (!p) return redirect(errorPage(intent, "disabled"));
+  if (p === undefined) return redirect(errorPage(intent, "disabled"));
   let login: string | undefined;
   if (intent === "link") {
     const a = await authenticate(env, req);
-    if (!a.viaCookie || !a.account || a.account.type !== "User")
+    if (!a.viaCookie || a.account === null || a.account.type !== "User")
       return redirect(
         `/signin?next=${encodeURIComponent("/settings/sign-in")}`,
       );
@@ -252,8 +259,9 @@ async function start(
   let claimHash: string | undefined;
   if (intent === "claim") {
     // The code comes from the claim cookie (the link's GET moved it there), or from the form.
+    const formCode = f.get("code") ?? "";
     claimHash = await sha256b64url(
-      f.get("code") || claimFromCookie(req, origin),
+      formCode !== "" ? formCode : claimFromCookie(req, origin),
     );
     if (!(await claimCurrent(env, claimHash)))
       return redirect(errorPage("claim", "code"));
@@ -265,8 +273,8 @@ async function start(
     v: randomToken(),
     i: intent,
     x: next,
-    ...(login ? { l: login } : {}),
-    ...(claimHash ? { c: claimHash } : {}),
+    ...(login !== undefined && login !== "" ? { l: login } : {}),
+    ...(claimHash !== undefined ? { c: claimHash } : {}),
   };
   let to: string;
   try {
@@ -296,30 +304,34 @@ async function callback(
   url: URL,
   origin: string,
   secret: string,
-  p: Provider | null,
+  p: Provider | undefined,
   id: ProviderId,
 ): Promise<Response> {
   const q = url.searchParams;
   // The flow cookie is single-use: cleared whatever happens next.
   const done = clearCookie(FLOW_COOKIE, origin);
-  const flow = secret
-    ? await unseal<Flow>(secret, "flow", readCookie(req, FLOW_COOKIE, origin))
-    : null;
+  const flow =
+    secret !== ""
+      ? await unseal<Flow>(secret, "flow", readCookie(req, FLOW_COOKIE, origin))
+      : undefined;
   const state = q.get("state") ?? "";
-  if (!flow || flow.p !== id || !state || !timingSafeEqual(state, flow.s))
+  if (
+    flow === undefined ||
+    flow.p !== id ||
+    state === "" ||
+    !timingSafeEqual(state, flow.s)
+  )
     return redirect(errorPage("signin", "state"), [done]);
   const intent = flow.i;
-  if (!p) return redirect(errorPage(intent, "disabled"), [done]);
-  if (q.get("error"))
+  if (p === undefined) return redirect(errorPage(intent, "disabled"), [done]);
+  const error = q.get("error") ?? "";
+  if (error !== "")
     return redirect(
-      errorPage(
-        intent,
-        q.get("error") === "access_denied" ? "denied" : "provider",
-      ),
+      errorPage(intent, error === "access_denied" ? "denied" : "provider"),
       [done],
     );
-  const code = q.get("code");
-  if (!code || code.length > 2000)
+  const code = q.get("code") ?? "";
+  if (code === "" || code.length > 2000)
     return redirect(errorPage(intent, "code"), [done]);
 
   let ext: External;
@@ -337,11 +349,10 @@ async function callback(
 
   if (intent === "link") {
     const a = await authenticate(env, req);
-    if (!a.viaCookie || !a.account || a.account.login !== flow.l)
+    if (!a.viaCookie || a.account === null || a.account.login !== flow.l)
       return redirect(errorPage("link", "session"), [done]);
-    const r = await registryWrite(env, (g) =>
-      g.signinLink(a.account!.login, ext),
-    );
+    const me = a.account.login;
+    const r = await registryWrite(env, (g) => g.signinLink(me, ext));
     return redirect(
       r === "other"
         ? errorPage("link", "linked_other")
@@ -361,7 +372,7 @@ async function callback(
     if (claim && !r.claimed)
       return redirect(errorPage("claim", "claimed"), [done]);
     const s = await accountStub(env, r.login).openSession({ admin: r.claimed });
-    if (!s) return redirect(errorPage(intent, "account"), [done]);
+    if (s === null) return redirect(errorPage(intent, "account"), [done]);
     return redirect(
       r.claimed ? "/settings/instance/sign-in?claimed=1" : flow.x,
       [
@@ -407,32 +418,36 @@ async function join(
   origin: string,
   secret: string,
 ): Promise<Response> {
-  const pending = secret
-    ? await unseal<Pending>(
-        secret,
-        "join",
-        readCookie(req, JOIN_COOKIE, origin),
-      )
-    : null;
-  if (!pending) return redirect(errorPage("signin", "expired"));
+  const pending =
+    secret !== ""
+      ? await unseal<Pending>(
+          secret,
+          "join",
+          readCookie(req, JOIN_COOKIE, origin),
+        )
+      : undefined;
+  if (pending === undefined) return redirect(errorPage("signin", "expired"));
+  // The cookie's null (or an empty hash, which no claim makes) is no claim.
+  const claimHash =
+    pending.claim !== null && pending.claim !== "" ? pending.claim : undefined;
   if (!sameOrigin(req, origin, url))
     return redirect(errorPage("signin", "cross_site"));
   const f = await form(req);
   const login = (f.get("login") ?? "").trim();
   const back = (error: string) =>
-    usernameUrl(pending.ext, login, !!pending.claim, error);
+    usernameUrl(pending.ext, login, claimHash !== undefined, error);
   // Sign-ups are limited per address too (every attempt counts, valid or not). Each account also
   // needs an identity not yet linked, so this caps how fast one address can try. 429, with the username page saying to try again later;
   // the pending cookie stays, so resubmitting the form later works.
   if (!(await allowed(env, `signup:${clientIp(req)}`)))
     return busyJoin(env, origin, back("busy"));
   if (!validLogin(login)) return redirect(back("invalid"));
-  if (pending.claim && !(await claimCurrent(env, pending.claim)))
+  if (claimHash !== undefined && !(await claimCurrent(env, claimHash)))
     return redirect(errorPage("claim", "code"), [
       clearCookie(JOIN_COOKIE, origin),
     ]);
   const r = await registryWrite(env, (g) =>
-    g.signinJoin(login, pending.ext, { claim: !!pending.claim }),
+    g.signinJoin(login, pending.ext, { claim: claimHash !== undefined }),
   );
   if ("error" in r) {
     if (r.error === "taken") return redirect(back("taken"));
@@ -452,7 +467,7 @@ async function join(
   });
   const s = await accountStub(env, login).openSession();
   const done = clearCookie(JOIN_COOKIE, origin);
-  if (!s) return redirect(errorPage("signin", "account"), [done]);
+  if (s === null) return redirect(errorPage("signin", "account"), [done]);
   return redirect(
     r.admin ? "/settings/instance/sign-in?claimed=1" : pending.x,
     [done, sessionCookie(s.session, origin)],
@@ -464,7 +479,7 @@ const clientIp = (req: Request) =>
 
 /** Under the per-address limit (ANON_LIMITER)? A limiter that fails lets the request through, as authorize.ts does. */
 const allowed = (env: Env, key: string): Promise<boolean> =>
-  env.ANON_LIMITER
+  env.ANON_LIMITER !== undefined
     ? env.ANON_LIMITER.limit({ key }).then(
         (r) => r.success,
         () => true,
@@ -482,7 +497,7 @@ async function busyJoin(
     "retry-after": "60",
     "cache-control": "no-store",
   };
-  if (!env.WEB)
+  if (env.WEB === undefined)
     return new Response(
       "Too many sign-ups from here. Wait a minute, then try again.\n",
       { status: 429, headers },
@@ -503,7 +518,7 @@ function refusedUrl(reason: string, ext: External): string {
   const q = new URLSearchParams({ reason, provider: ext.provider });
   const as =
     reason === "email_unverified" ? ext.suggest.slice(0, 254) : shownAs(ext);
-  if (as) q.set("as", as);
+  if (as !== "") q.set("as", as);
   return `/signin/refused?${q.toString()}`;
 }
 
@@ -515,11 +530,11 @@ function usernameUrl(
   error?: string,
 ): string {
   const q = new URLSearchParams({ provider: ext.provider });
-  if (login) q.set("login", login.slice(0, 39));
+  if (login !== "") q.set("login", login.slice(0, 39));
   const as = shownAs(ext);
-  if (as) q.set("as", as);
+  if (as !== "") q.set("as", as);
   if (claim) q.set("claim", "1");
-  if (error) q.set("error", error);
+  if (error !== undefined) q.set("error", error);
   return `/signin/username?${q.toString()}`;
 }
 

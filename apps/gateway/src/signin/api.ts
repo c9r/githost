@@ -38,10 +38,10 @@ const publicProviders = (env: Env) =>
 export async function signInInfo(env: Env, req?: Request): Promise<Response> {
   // It reads the Registry, so callers from outside are limited per address like any anonymous API
   // call (authorize.ts; the web UI's own calls come through its binding, without CF-Connecting-IP).
-  const ip = req?.headers.get("cf-connecting-ip");
+  const ip = req?.headers.get("cf-connecting-ip") ?? "";
   if (
-    ip &&
-    env.ANON_LIMITER &&
+    ip !== "" &&
+    env.ANON_LIMITER !== undefined &&
     !(await env.ANON_LIMITER.limit({ key: `ip:${ip}` }).then(
       (r) => r.success,
       () => true,
@@ -54,7 +54,7 @@ export async function signInInfo(env: Env, req?: Request): Promise<Response> {
   // D1's copy (registry-client.ts): the front page's every view, so never the Registry.
   const s = await signinSettings(env);
   // The claim is open only while unclaimed and with a code long enough to count (flow.ts MIN_CLAIM).
-  const claim = (env.ADMIN_CLAIM ?? "").length >= 32 && !s.claimed;
+  const claim = (env.ADMIN_CLAIM ?? "").length >= 32 && s.claimed === null;
   return json({
     name: s.name,
     join: s.join,
@@ -74,7 +74,7 @@ export async function signInRoutes(
   const m = req.method;
   if (parts[0] === "me" && parts[1] === "identities") {
     const a = auth.account;
-    if (!a || a.type !== "User")
+    if (a === null || a.type !== "User")
       fail(403, "only people have linked identities");
     if (parts.length === 2 && m === "GET") {
       const ids = await signinIdentities(env, a!.login);
@@ -120,7 +120,7 @@ export async function signInRoutes(
     parts.length === 2 &&
     m === "PUT"
   ) {
-    if (!auth.principal?.admin) fail(403, "administrators only");
+    if (auth.principal?.admin !== true) fail(403, "administrators only");
     const v = await body(req);
     const name =
       normalizeName(str(v.name, "name", 1000)) ??
@@ -129,7 +129,7 @@ export async function signInRoutes(
     return json({ name: s.name });
   }
   if (parts[0] === "admin" && parts[1] === "signin") {
-    if (!auth.principal?.admin) fail(403, "administrators only");
+    if (auth.principal?.admin !== true) fail(403, "administrators only");
     const by = auth.principal!.name;
     if (parts.length === 2 && m === "GET")
       return json({
@@ -153,12 +153,12 @@ export async function signInRoutes(
         ...new Set(
           raw.map(
             (d) =>
-              (typeof d === "string" ? normalizeDomain(d) : null) ??
+              (typeof d === "string" ? normalizeDomain(d) : undefined) ??
               fail(400, `not a domain: ${String(d)}`),
           ),
         ),
       ];
-      if (join === "domains" && !domains.length)
+      if (join === "domains" && domains.length === 0)
         fail(422, "list at least one domain, or choose another policy");
       const verifiedEmail =
         v.verifiedEmail === undefined
@@ -200,7 +200,10 @@ export async function signInRoutes(
         invitedBy,
         ...(createdAt !== undefined ? { createdAt } : {}),
         usedBy,
-        usedAt: usedBy ? (time(v.usedAt, "usedAt") ?? null) : null,
+        usedAt:
+          usedBy !== null && usedBy !== ""
+            ? (time(v.usedAt, "usedAt") ?? null)
+            : null,
       });
       if (r === "full")
         fail(422, "the invite list is full: remove used or old invites first");
