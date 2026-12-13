@@ -19,7 +19,7 @@ import Blankslate from "../../../components/Blankslate.astro";
 import { COPY } from "../../../lib/brand-copy";
 import Layout from "../../../layouts/Layout.astro";
 import { ApiError, type Commit, type Readme, type Tree } from "../../../lib/api";
-import { absolute, archivePath, blobPath, branchesPath, bytes, cloneUrl, commitPath, commitsPath, describeUpdate, peoplePath, pullPath, refName, repoLogPath, repoParam, subject, treePath } from "../../../lib/format";
+import { absolute, archivePath, repoPullsPath, blobPath, branchesPath, bytes, cloneUrl, commitPath, commitsPath, describeUpdate, peoplePath, pullPath, refName, repoLogPath, repoParam, subject, treePath } from "../../../lib/format";
 import { refLimitWords } from "../../../lib/access";
 import { viewerCan } from "../../../lib/can";
 import { kindOf, type ListPage, type Pull } from "../../../lib/collab";
@@ -68,7 +68,10 @@ const current = refs.find((r) => r.name === ref || refName(r.name) === ref)?.nam
 const verb = { created: "created", deleted: "deleted", updated: "pushed to" } as const;
 // "Compare & pull request" for the viewer's own recent pushes (writers: GitHub offers it to whoever can open one here).
 const pushes = viewerCan(repo, "contents:write") ? recentPushes(me?.name, log, refs, openPulls.items.map((p) => p.head.ref), repo.defaultBranch) : { shown: [], more: 0 };
-const reviews = openPulls.items;
+// The sidebar shows the five most recently updated; the rest are a link away.
+const REVIEWS_SHOWN = 5;
+const reviews = openPulls.items.slice(0, REVIEWS_SHOWN);
+const moreReviews = openPulls.items.length > REVIEWS_SHOWN;
 const authorDiffers = latest && (!latest.pushedBy || latest.pushedBy.agent !== latest.author.name);
 ---
 <Layout title={repo.name} repo={{ name, tab: "code", code: "files", detail: repo, primary: true }}>
@@ -156,6 +159,7 @@ const authorDiffers = latest && (!latest.pushedBy || latest.pushedBy.agent !== l
           <ul class="grants">
             {reviews.map((r) => <li><a href={pullPath(name, r.number)}>{r.title}</a> <Badge value={r.review_state} label={r.review_state === "rejected" ? "changes requested" : undefined} /> <div class="small muted">by <Who name={r.user.login} kind={kindOf(r.user)} link={false} /> into <span class="ref"><span class="ref-t">{r.base.ref}</span></span></div></li>)}
           </ul>
+          {moreReviews && <a class="small" href={repoPullsPath(name)}>All pull requests</a>}
         </section>
       )}
     </aside>
