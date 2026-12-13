@@ -71,6 +71,15 @@ describe("entry-point budgets", () => {
       expect(lastInvocation(probe)?.log).toEqual(["PACKS.head", "PACKS.head"]);
       await expect(probe.heads(3)).rejects.toThrow(SubrequestBudgetExceeded);
       expect(lastInvocation(probe)?.used).toBe(3);
+      // A subclass the runtime makes of its own (local development wraps each Durable Object class)
+      // is budgeted through the class it extends.
+      class Wrapped extends Probe {}
+      const wrapped = new Wrapped(state, {
+        ...env,
+        SUBREQUEST_BUDGET: "enforce",
+      });
+      await wrapped.heads(1);
+      expect(lastInvocation(wrapped)?.used).toBe(1);
     });
   });
 });

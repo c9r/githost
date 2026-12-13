@@ -330,9 +330,14 @@ const finished = new WeakMap<object, Budget>();
 const budgetedClasses = new WeakSet<object>();
 const entries = new WeakSet<object>();
 
-/** Whether budgetEntryPoints has given `cls` its budgets. */
+/**
+ * Whether budgetEntryPoints has given `cls`, or a class it extends, its budgets. The runtime may
+ * construct a subclass of its own: local development's wraps each Durable Object class.
+ */
 export function isBudgetedClass(cls: object): boolean {
-  return budgetedClasses.has(cls);
+  for (let c: object | null = cls; c !== null; c = Reflect.getPrototypeOf(c))
+    if (budgetedClasses.has(c)) return true;
+  return false;
 }
 
 /** Whether `f` is a method budgetEntryPoints made an entry point (for the coverage test). */
