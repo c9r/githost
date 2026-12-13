@@ -607,7 +607,7 @@ try {
 
   let docsIsland = "/_server-islands/DocsHeader";
   await check(
-    "signed out, the docs are readable, and call nothing",
+    "signed out, the docs are readable, and their header asks only whether joining is open",
     async () => {
       // Prerendered pages are static assets; search and a miss run in the Worker with no API call.
       for (const path of ["/docs", "/docs/api/auth", "/docs/using/ci"]) {
@@ -628,8 +628,9 @@ try {
         j.status === 200 && JSON.parse(j.html).hits.length > 0,
         `search.json: ${j.status}`,
       );
-      // The header, a server island the static page asks for: signed out, Sign in; the worst-case
-      // pass below asks again signed in (the bell and avatar, at the shell's two calls).
+      // The header, a server island the static page asks for: signed out, Sign in, and Get started
+      // only where joining is open (one call, to ask); the worst-case pass below asks again signed
+      // in (the bell and avatar, at the shell's two calls).
       const home = await b.get("/docs");
       const island = /fetch\("(\/_server-islands\/DocsHeader\?[^"]+)"/.exec(
         home.html,
@@ -641,8 +642,8 @@ try {
       expect(
         h.status === 200 &&
           /Sign in/.test(await h.text()) &&
-          h.headers.get("x-githost-web-subrequests") === "0",
-        `island signed out: ${h.status}`,
+          h.headers.get("x-githost-web-subrequests") === "1",
+        `island signed out: ${h.status} ${h.headers.get("x-githost-web-subrequests")}`,
       );
       docsIsland = island;
       const miss = await b.get("/docs/no-such-page");

@@ -13,9 +13,10 @@
  * The unread dot reads `Astro.locals.unread` (set by middleware from platform's notifications
  * count; absent means no dot).
  *
- * `reader`: a prerendered page anyone may read (the docs). It can't ask the join policy (it makes no
- * subrequests), so signed out it offers Get started; the signed-in header (the docs' server island)
- * replaces it at the same height.
+ * `reader`: a page anyone may read (the docs). Its prerendered `fallback` can't ask the join policy
+ * (it makes no subrequests), so it says Sign in alone; the server island that replaces it asks, and
+ * adds Get started where joining is open. The signed-out group keeps its width either way, so
+ * nothing shifts when the island swaps in.
  */
 import { avatarMenu, createMenu, SECTIONS, type SectionKey } from "../lib/nav";
 import { dashboardPath, notificationsPath, repoSearchPath, searchPath } from "../lib/format";
@@ -31,14 +32,16 @@ interface Props {
   section?: SectionKey | null;
   /** On a repository's pages: search scopes to it (a chip in the field, removable). */
   repo?: { name: string; full: string } | null;
-  /** A prerendered public page (the docs): signed out, Get started without asking (see above). */
+  /** A page anyone may read (the docs; see above). */
   reader?: boolean | undefined;
+  /** The docs' prerendered fallback: asks nothing, so offers no Get started (see above). */
+  fallback?: boolean | undefined;
   /** Narrow screens' title when the page is in no section ("Docs"). */
   label?: string | undefined;
   /** The page's path, where Astro.url isn't it (inside a server island it is the island's). */
   path?: string | undefined;
 }
-const { section = null, repo = null, reader = false, label, path = Astro.url.pathname } = Astro.props;
+const { section = null, repo = null, reader = false, fallback = false, label, path = Astro.url.pathname } = Astro.props;
 /** The scope chip's words: the repository's own name. */
 const scopeName = repo ? repo.full.split("/").at(-1)! : "";
 const me = Astro.locals.me;
@@ -51,9 +54,8 @@ const unread = Astro.locals.unread ?? 0;
 // rule); on an invitation-only instance the header says Sign in alone. A page anyone may read (the
 // docs, prerendered and making no subrequests) can't ask, and keeps its own account group; the
 // sign-in pages are the way in already, and offer joining themselves where it's open.
-const canJoin = reader
-  ? true
-  : !full && path !== "/signin" && !path.startsWith("/signin/")
+const canJoin =
+  !full && !fallback && path !== "/signin" && !path.startsWith("/signin/")
     ? await Astro.locals.api.signInInfo().then(
         (i) => i.providers.length > 0 && i.join !== undefined && i.join !== "invite",
         () => false,
@@ -116,7 +118,7 @@ const q = path === "/search" ? (Astro.url.searchParams.get("q") ?? "") : "";
           </form>
         )}
         {repo && <a class="icon-btn search-link" href={repoSearchPath(repo.name)} aria-label={`Search ${repo.full}`}><Icon name="search" /></a>}
-        <div class="signed-out">
+        <div class:list={["signed-out", { "signed-out-reader": reader }]}>
           <a class="signin-link" href={`/signin?next=${back}`}>Sign in</a>
           {canJoin && <Button variant="primary" size="sm" href={`/signin?join=1&next=${back}`}>Get started</Button>}
         </div>
