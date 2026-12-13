@@ -19,7 +19,7 @@ import Changes from "./Changes.astro";
 import ProjectRow from "./ProjectRow.astro";
 import type { Readme } from "../../lib/api";
 import { blobPath, branchesPath, treePath } from "../../lib/format";
-import { docName, plain, recordPath, shortRef, whoName, type Record } from "../../lib/record";
+import { boardPath, docName, plain, recordPath, shortRef, whoName, type Record } from "../../lib/record";
 
 interface Props {
   /** The repository ("owner/name"). */
@@ -33,6 +33,8 @@ interface Props {
 const { repo: name, record, statusHtml, seenAt = null } = Astro.props;
 // Open decisions asking this viewer, at the top of For you.
 const asks = record.decisions?.for_you ?? [];
+// Open issues assigned to this viewer, after the decisions.
+const assigned = record.issues?.for_you ?? [];
 const project = record.project;
 /** The page's project directory; "" is the root. */
 const path = project?.path ?? "";
@@ -47,7 +49,7 @@ const rootName = name.split("/").pop() ?? name;
 // own words. A status cut to a reading height keeps them (some may be out of sight).
 const statusWhole = record.status !== null && record.status.markdown != null && !long;
 const forYou = record.for_you.filter((r) => !(statusWhole && r.path === record.status?.path && r.branch === record.status.branch));
-const side = forYou.length > 0 || asks.length > 0;
+const side = forYou.length > 0 || asks.length > 0 || assigned.length > 0;
 const notes = record.notes.slice(0, 6);
 const projects = record.projects;
 const moreProjects = Math.max(0, projects.length - 8);
@@ -89,12 +91,12 @@ const crumbs = path
   {path && (
     <div class="project-bar">
       <Breadcrumbs items={crumbs} />
-      <a class="small" href={treePath(name, ref, path)}>Files in {path}</a>
+      <span class="project-links small">{record.issues !== null && <a href={boardPath(name, path)}>Board</a>}<a href={treePath(name, ref, path)}>Files in {path}</a></span>
     </div>
   )}
   <div class:list={["cols", { solo: !side }]}>
     <div class="stack-lg main">
-      {side && <ForYou repo={name} rows={forYou} decisions={asks} me={Astro.locals.me?.name} id="foryou-phone-h" class="phone-only" />}
+      {side && <ForYou repo={name} rows={forYou} decisions={asks} issues={assigned} project={path} base={ref} me={Astro.locals.me?.name} id="foryou-phone-h" class="phone-only" />}
       {config.status.length > 0 ? (<section class="stack" aria-labelledby="stands-h">
         <div class="section-head">
           <h2 id="stands-h">Status</h2>
@@ -112,10 +114,10 @@ const crumbs = path
         )}
       </section>) : <Unset key="status" example="STATUS.md" what="Status: the file that says where the work stands" />}
 
-      {record.for_you.length === 0 && asks.length === 0 && !path && <p class="small muted nothing">Nothing for you in the status or plans.</p>}
+      {record.for_you.length === 0 && asks.length === 0 && assigned.length === 0 && !path && <p class="small muted nothing">Nothing for you in the status or plans.</p>}
 
       {(projects.length > 0 || !path) && (<section class="stack" aria-labelledby="projects-h">
-        <div class="section-head"><h2 id="projects-h">{path ? "Sub-projects" : "Projects"}</h2>{!path && <a class="small" href={branchesPath(name)}>Branches</a>}</div>
+        <div class="section-head"><h2 id="projects-h">{path ? "Sub-projects" : "Projects"}</h2>{!path && <span class="project-links small">{record.issues !== null && <a href={boardPath(name)}>Board</a>}<a href={branchesPath(name)}>Branches</a></span>}</div>
         <p class="muted small lede">{path ? "The projects inside this one, most recently active first." : "Every folder with a status or plan, most recently active first."}</p>
         {projects.length === 0 ? (
           <Blankslate icon="file-directory-fill" title="No projects yet" level={3}>A folder with a {config.status[0] ?? "STATUS.md"} or {config.plan[0] ?? "PLAN.md"} appears here as a project, with who's working in it.</Blankslate>
@@ -174,7 +176,7 @@ const crumbs = path
 
     {side && (
       <aside class="stack-lg" aria-label="For you">
-        <ForYou repo={name} rows={forYou} decisions={asks} me={Astro.locals.me?.name} id="foryou-h" class="wide-only" />
+        <ForYou repo={name} rows={forYou} decisions={asks} issues={assigned} project={path} base={ref} me={Astro.locals.me?.name} id="foryou-h" class="wide-only" />
       </aside>
     )}
   </div>
@@ -187,6 +189,7 @@ const crumbs = path
   .since { margin: 0 0 var(--space-2); font-size: var(--text-sm); font-weight: var(--fw-semibold); color: var(--fg-default); }
   .since.earlier { margin-top: var(--space-4); padding-top: var(--space-3); border-top: 1px solid var(--border-muted); color: var(--fg-muted); }
   .project-bar { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--space-2) var(--space-4); margin-bottom: var(--space-4); }
+  .project-links { display: inline-flex; flex-wrap: wrap; column-gap: var(--space-3); }
   .section-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); }
   .pad { padding: var(--space-3) var(--sheet-inset) 0; margin: 0; }
   .status-body { padding: var(--space-4) var(--sheet-inset); overflow-wrap: anywhere; margin: 0; white-space: normal; }

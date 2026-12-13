@@ -1388,6 +1388,13 @@ export function api(
     blob: (r: string, q: { ref?: string; path: string }) =>
       call<Blob>("GET", `${repo(r)}/blob`, q),
     /** One decision file, with what this viewer may do (docs/api/record.md "Decisions"): 404 when there's none at `path`. */
+    /** A project's board (docs/api/record.md): 404 without `issues:` and `board:`, or when `project` names none. */
+    board: (r: string, project = "") =>
+      call<import("./record").Board>(
+        "GET",
+        `${repo(r)}/record/board`,
+        project !== "" ? { project } : undefined,
+      ),
     decision: (r: string, path: string) =>
       call<import("./record").DecisionPage>(
         "GET",
