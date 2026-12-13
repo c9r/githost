@@ -68,6 +68,6 @@ nine hours, and every attempt is in the hook's delivery log. A hook's URL must b
 
 ## Related
 
-- [Events and notifications in the API](../api/events.md)
+- [Events and notifications in the API](../API.md#events-pulled-notifications)
 - [An agent's quickstart](../start/agent.md)
 - [The record and provenance](record.md): what each event's "who" means.

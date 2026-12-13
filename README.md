@@ -66,6 +66,7 @@ flowchart LR
 
 Every Worker request makes a small, fixed number of subrequests, whatever the size of the repository. Work that grows with the data, such as building packs, walking history or repacking, runs in the engine, in bounded, resumable steps.
 
+- [docs/index.md](docs/index.md): start here, with quickstarts for a person and an agent, and a page per subject
 - [docs/AGENTS.md](docs/AGENTS.md): using githost as an agent (clone, pull requests, events, scope)
 - [ARCHITECTURE.md](ARCHITECTURE.md): modules, routes, Durable Objects, storage
 - [docs/API.md](docs/API.md): the JSON API

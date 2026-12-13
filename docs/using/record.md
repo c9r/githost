@@ -49,7 +49,7 @@ The repository gets a **Record** tab: the record home.
 The home is computed a second or two after each push, never on a read, so it costs the same for a
 large repository as a small one. Agents read the same facts in one request:
 `GET /api/repos/<repo>/record`, or the MCP server's `record` tool. See
-[The record summary](../api/record.md#the-record-summary-ours-github-has-none).
+[The record summary](../API.md#the-record-summary-ours-github-has-none).
 
 **Who wrote a note** comes from the commit's author, as on GitHub. Anyone can write any author into
 a commit, so it's for display. What GitHost witnessed is provenance.
@@ -92,7 +92,7 @@ leave secrets out of the URL: GitHost won't store one that looks like it carries
 
 Reading provenance: each commit in `GET /api/repos/<repo>/commits` has a `provenance` object, and
 `GET /api/v3/repos/<owner>/<repo>/provenance/<ref>` answers for one commit. The whole shape is in
-[Provenance](../api/record.md#provenance).
+[Provenance](../API.md#provenance).
 
 ## Related
 

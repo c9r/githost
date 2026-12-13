@@ -57,7 +57,7 @@ The repository's pages show files, history, blame, branches, tags and comparison
 
 `<repo>` is `owner%2Fname`. GitHub's paths work too, under `/api/v3/repos/<owner>/<name>/…`:
 `contents`, `git/trees`, `git/blobs`, `commits`, `compare`, `tarball`, `readme`. See
-[Repositories in the API](../api/repositories.md) and [the GitHub-shaped code API](../api/code.md).
+[Repositories in the API](../API.md#repositories) and [the GitHub-shaped code API](../API.md#github-shaped-code-api-apiv3).
 
 ## Large pushes
 

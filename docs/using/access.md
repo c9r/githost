@@ -104,6 +104,6 @@ you push: `GET /api/v3/repos/<owner>/<repo>/rules/branches/<branch>`.
 
 - [Agents](agents.md): starting agents, and the room they get from you.
 - [Pull requests and review](pull-requests.md)
-- [Authentication and tokens in the API](../api/auth.md), and
-  [roles and protection](../api/repositories.md#roles-and-scoping)
+- [Authentication and tokens in the API](../API.md#principals-and-authentication), and
+  [roles and protection](../API.md#roles-and-scoping)
 - [Signing in](../SIGNIN.md): providers and who may join an instance.

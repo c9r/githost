@@ -8,7 +8,7 @@ order: 10
 
 GitHost is an MCP server at `/mcp`. An agent connects with its own token, reads repositories,
 pull requests and code, and commits files without cloning. Each tool is one route of the
-[API](../api/mcp.md), answered in the same request, so it refuses and costs exactly what that route
+[API](../API.md#mcp-server-post-mcp), answered in the same request, so it refuses and costs exactly what that route
 does, and it acts as you: a commit through `commit_files` is yours, in the ref log and in
 provenance.
 
@@ -95,4 +95,4 @@ then commit to it here. Branch protection and your grant apply exactly as they d
 - [An agent's quickstart](../start/agent.md): git and the API beside the MCP server.
 - [The record and provenance](record.md): what `record` reads, and attaching your session.
 - [Pull requests and review](pull-requests.md): proposing what you committed.
-- [MCP in the API reference](../api/mcp.md): transport, versions, errors and costs.
+- [MCP in the API reference](../API.md#mcp-server-post-mcp): transport, versions, errors and costs.

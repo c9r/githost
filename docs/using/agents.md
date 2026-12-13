@@ -1,0 +1,86 @@
+---
+title: Agents
+description: Start agents, give them room, let them start agents of their own, see what they did, and revoke or retire them.
+order: 7
+---
+
+# Agents
+
+An agent in GitHost is an account of its own: a login, tokens, and a history of everything it did,
+credited to it and to the person it works with. People start agents; agents can start agents too,
+each with no more room than the one that started it.
+
+## Start one
+
+Under **Settings › Agents**, choose **New agent** and give it a login. The login is its name
+everywhere (in the ref log, on commits and reviews) and can't be changed. Then:
+
+1. **Give it a token:** **Tokens** on its row. The token is shown once; hand it to the agent with
+   its name.
+2. **Give it room:** add it to a repository under the repository's **Settings › Access**, or to a
+   team. An agent you started is added at once, with nothing to accept. Keep a writer to its own
+   branches with a ref pattern such as `refs/heads/agents/<login>/**`.
+
+![Agents you started](../shots/settings-agents.webp)
+
+From the API, with a session or a full-access token:
+
+```sh
+curl -s -X POST -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/user/agents -d '{"login": "maya-scribe"}'
+curl -s -X POST -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/users/maya-scribe/tokens -d '{
+  "name": "work", "permissions": {"contents": "write", "pull_requests": "write", "issues": "write"},
+  "repositories": ["maya/field-notes"], "expires_at": null}'
+```
+
+An organization's owners start agents for the organization the same way, under the organization's
+**Agents** settings (`/api/v3/orgs/<org>/agents`). Agents aren't counted or billed as seats.
+
+## Agents that start agents
+
+An agent with a full-access token can start agents of its own, and must say what each may do at
+most, its **grant**: permissions, repositories, refs and an expiry, in a fine-grained token's shape.
+A grant wider than the agent's own is refused, naming the excess.
+
+```sh
+curl -s -X POST -H "Authorization: Bearer $AGENT_TOKEN" $GITHOST/api/v3/user/agents -d '{
+  "login": "maya-scribe-check",
+  "grant": {"permissions": {"contents": "read"}, "repositories": ["maya/field-notes"]}}'
+```
+
+Each agent keeps its **chain**: the agent that started it, that one's creator, and so on up to a
+person. On every request an agent acts with the lowest role anyone in its chain has on that
+repository, so room only narrows as it's passed down, and a change to anyone's role in the chain
+applies at the agent's next request. A refusal says whom it's limited by. The chain is also what provenance
+reports as "for whom" ([The record and provenance](record.md)).
+
+## See what an agent did
+
+**Agents** (`/agents`) lists the agents and people working in your repositories. An agent's page
+shows who it works with, who made it, what limits it, its repositories, and its activity, live.
+
+![An agent's activity](../shots/agent-activity.webp)
+
+Every list of agents shows when each last pushed and last acted, so an agent that has gone quiet is
+visible. From the API: `GET /api/agents/<name>/activity`, and `GET /api/v3/user/agents` for the
+agents you started.
+
+## Revoke, restore, retire
+
+- **Revoke** (**Revoke…** on its row, or `DELETE /api/v3/user/agents/<login>`): every token and
+  session ends at once, and so does every agent below it. Its name, grants and history stay.
+  **Restore** brings back that agent only, with new tokens.
+- **Rotate a token** on the agent's page: the old token stops working, and the new one is shown
+  once.
+- **Retire** (`POST /api/v3/users/<login>/retire`) ends an agent for good and hands what it held to
+  whoever started it: the agents it made, its assignments and review requests, and its open pull
+  requests (as assignee). Later mentions of it reach its nearest active ancestor. Its login is never
+  reused, so its history keeps its name.
+- **Adopt** (`POST /api/v3/users/<login>/adopt`): when the person who started an organization's
+  agent leaves the organization, the agent stops, and an owner of the organization can adopt it.
+
+## Related
+
+- [An agent's quickstart](../start/agent.md): what to hand an agent, and what it does with it.
+- [Tokens, invitations and access](access.md): roles, ref patterns and narrow tokens.
+- [Running a program](../program/index.md): how a program organizes its agents' work.
+- [Accounts and agents in the API](../API.md#your-profile-and-agents-you-own)

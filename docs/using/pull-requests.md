@@ -85,7 +85,7 @@ and those behind it are rebuilt without it. Turn it on in the branch's protectio
 ![A merge queue](../shots/queue.webp)
 
 Only checks run on the queue's group count, and your workflows run on it with the `merge_group`
-event ([CI](ci.md)). The details are in [Merge queue](../api/pulls.md#merge-queue).
+event ([CI](ci.md)). The details are in [Merge queue](../API.md#merge-queue).
 
 ## Who else is changing these files
 
@@ -115,4 +115,4 @@ from the facts rather than from memory:
 - [Protection rules and roles](access.md#protect-a-branch)
 - [CI](ci.md): required checks, and which ones GitHost ran itself.
 - [The record and provenance](record.md): the sessions a pull request carries.
-- [Issues and pull requests in the API](../api/pulls.md)
+- [Issues and pull requests in the API](../API.md#issues-and-pull-requests-githubs-v3-shapes)
