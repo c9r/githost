@@ -169,11 +169,14 @@ A pack is one R2 object, `packs/<key>`. The engine writes it through the gateway
 
 ## Repack (geometric)
 
-A repository keeps at most 8 live packs that don't overlap, so a streamed clone reads at most 8. After a push or merge adds a pack, the Repo DO checks `repackPlan` (`src/packstore.ts`). A repack is due when there are more than 8 packs, or when a pack may overlap earlier ones (`duplicates > 0`). The plan merges the smallest suffix that:
+A streamed clone reads at most 8 live packs that don't overlap (`MAX_STREAM_PACKS`); more, or an overlap, sends a full clone to the engine (`git.ts`). After a push, a merge, a merge-queue build or a fork adds a pack, the Repo DO runs `repackPlan(packs, 8, R_max)` (`src/packstore.ts`) and sets an alarm if a repack is due.
 
-- leaves at most 7 packs;
-- includes every overlapping pack;
-- leaves the last kept pack at least twice the size of the merged result (`git repack --geometric=2`).
+- **The merge cap, R_max** (`REPACK_MAX_BYTES`, default 4 GiB, the same on both sides: the gateway's `REPACK_MAX_BYTES` var and the engine's `GITHOST_REPACK_MAX_BYTES`, which refuses a merge over its own cap before any work). No repack merges more than R_max bytes. The engine copies a merge one entry at a time, so its memory is about the largest object; the cap bounds the container's disk (a merge's inputs and output sit there together, beside the repository's other packs) and a repack's time.
+- **Frozen packs.** A pack over R_max / 2 never merges again, so any two unfrozen packs fit in one merge. Frozen packs still count toward the 8.
+- **The share.** The unfrozen packs may number `max(8 − frozen, 4)`. A repack is due when there are more than that, or when an unfrozen pack may overlap earlier ones (`duplicates > 0`).
+- **The merge.** Over the unfrozen packs, the smallest suffix that brings them within their share and takes in every overlapping pack, shrunk from its old end until it fits under R_max, then grown while the next older pack is under twice the merge and the merge still fits (`git repack --geometric=2`). One pack alone merges only if it overlaps.
+
+From about 4 frozen packs, a repository of roughly 4 × R_max / 2 = 8 GiB or more at the default, the live packs can pass 8, and full clones go to the engine. A merge copies every object of its packs except those a kept pack holds: it drops duplicates, never unreachable objects. Collecting those (rewriting a frozen pack) is designed and deferred (program `projects/code/notebooks/scale-line.md`, "Frozen-pack rewrite").
 
 The DO sets an alarm, and the alarm calls the engine's `POST /repos/<repo>/repack` with `{packs, merge, key}`. The engine writes one pack of the merged packs' objects, leaving out those a kept pack holds, so the result overlaps nothing. It stores the pack in R2 through `/internal/packs` and records it in its cache, then returns `{key, objects, bytes}`. The DO swaps the pack list in one transaction: merged rows out, the new row in with `duplicates = 0`. It skips the swap if the list lost a merged pack meanwhile. Merged packs move to `pack_garbage` and leave R2 after 15 minutes, in one batched `delete` from a later alarm, so a clone already streaming them finishes. Each alarm makes a bounded number of subrequests: the Registry flush, one engine call and one R2 delete.
 
@@ -234,11 +237,22 @@ Both protocol v0/v1 and v2 are served. With `Git-Protocol: version=2`, `info/ref
 The gateway reaches the engine at `ENGINE_URL` with `x-githost-secret: INTERNAL_SECRET`. Locally that is a loopback port that `serve.ts` passes in with `--var`. In production it is the `ENGINE` Container binding (`src/container.ts`, `wrangler.production.jsonc`): one container per repository, started by the `Engine` Durable Object with `ctx.container`. It serves the same HTTP interface, and `engineFetch` in `src/budget.ts` picks the binding when it exists. The container has no internet access; its `--gateway` is `http://gateway.internal`, which `interceptOutboundHttp` routes to the `EngineEgress` entrypoint, serving `/internal/packs` with the Worker's R2 binding. See `docs/selfhost/deploy.md`. The engine holds no authority: its disk cache (`<state>/engine/<repo>/objects/pack`, plus `keys/` markers and `staging/`) can be rebuilt from R2 at any time.
 
 - `GET /health`
-- `POST /repos/<repo>/warm` → 204: prewarm on intent (`src/prewarm.ts`). Reading a repository (`GET /api/repos/<r>`, which every repository page makes, and `GET /api/v3/repos/<o>/<r>`) or `GET info/refs?service=git-receive-pack`, by a signed-in caller, sends it under `waitUntil`, at most once a minute per repository per isolate. In production, the Engine DO starts the sleeping container on any request, so a person's push or page finds it running. The container sleeps after 30 minutes idle (`IDLE_MS`).
+- `POST /repos/<repo>/warm` → 204: prewarm on intent to push (`src/prewarm.ts`): a writer's `GET info/refs?service=git-receive-pack`, at most once a minute per repository and 30 repositories a minute per isolate. Reaching the engine starts its container; the engine does nothing more.
 - `POST /repos/<repo>/receive-pack` with headers `x-githost-key`, `x-githost-skip`, `x-githost-packs` and `x-githost-tips`, and the raw receive-pack body → `{error, stored, objects, bytes, duplicates, tips: [{oid, kind, peeled}]}`
 - `POST /repos/<repo>/repack` with `{packs, merge, key}` → `{key, objects, bytes}`, the merged pack stored in R2
 - `POST /repos/<repo>/upload-pack` with header `x-githost-packs: key,...` and the client's request body → the upload-pack response, streamed
 - `POST /engine/code/<action>` with `{repo, packs, ...}` in the body (the repo goes in the body because names may become `owner/name`; `engineFetch` routes it to the repo's container by the `x-githost-repo` header). See "Engine: code reads".
+- `GET /memory` → `{rss, rss_peak, anon, anon_peak}` in bytes: what the engine process holds now and at most since it started. `anon` leaves out mapped pack pages (Linux RssAnon; macOS phys_footprint); `anon_peak` is 0 on Linux. For measurement (program `projects/platform/tools/engine-measure.ts`).
+
+## Engine sizing and the awake set
+
+One Engine DO and one container per repository, standard-2 (1 vCPU, 6 GiB, 12 GB disk; `src/container.ts`), chosen in `ctx.container.start({instance})`. Production uses the `durable_object` scheduling policy, which has no `max_instances`: what bounds the engines running at once is the account, 60 TiB of container memory and 15,000 vCPU (Cloudflare's defaults). Memory binds first: 60 TiB / 6 GiB = **10,240 engines awake**. Past that a start fails, and so does every engine call to a sleeping repository.
+
+An engine sleeps `ENGINE_IDLE_MS` (30 minutes by default) after its last call, and its memory is billed as provisioned while it runs: 6 GiB × $0.0000025/GiB-s × 1,800 s ≈ $0.027 a wake before CPU. The awake set is the rate of distinct repositories woken times the idle time, so the account fits 10,240 repositories woken in any 30 minutes at the default idle time, and 153,600 in 30 minutes at the 2 minutes `docs/selfhost/deploy.md` recommends for a service.
+
+What wakes an engine: any engine call (`budget.ts` `engineFetch`; the Engine DO starts a sleeping container for every call). Pushes; code reads (commits, compare, tree, blob, raw, readme, blame, archives, v3 contents and git objects, pull-request diffs and files, search); fetches, shallow, filtered and past-8-pack clones; and background work (repack, the tree mirror, record passes, collab and search queues). Not: plain full clones (streamed from R2), `info/refs`, the record, board and conversation reads, a page view (no prewarm since engine-ceiling). Code reads don't check for anonymous callers, so a crawler of public repositories wakes an engine per repository it reads, slowed only by the anonymous rate limit.
+
+What an engine uses (measured on a native engine, program `projects/platform/notebooks/engine-ceiling.md`; a 273 MiB repository of 59k objects): every read, push and fetch measured under 400 MiB anonymous memory; a repack, copied one entry at a time, about the largest object it copies. 6 GiB is several times what this repository needs; the size that fits is open (per repository, by its pack bytes, at each start), and so is how anonymous code reads should wake engines.
 
 ## Engine: code reads (`crates/engine/src/code.rs`, `apps/gateway/src/code/`)
 
