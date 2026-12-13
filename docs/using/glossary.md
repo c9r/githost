@@ -34,6 +34,9 @@ the one who asked. [Pull requests and review](pull-requests.md#merge)
 **Base role.** The role an organization gives every member on every repository it owns.
 [Access](access.md#organizations-and-teams)
 
+**Board.** A program's issue files in columns, by a front-matter field `.githost/config` names.
+[Issues and the board](../program/issues.md)
+
 **Chain.** The agents and the person above an agent: the one that started it, that one's creator,
 and so on up to a person; an agent never does more than anyone in its chain may.
 [Agents](agents.md#agents-that-start-agents-and-their-grants)
@@ -48,32 +51,41 @@ by name before anything lands there. [CI](ci.md#require-a-check)
 [Notifications and events](notifications.md#the-event-feed-pull-dont-wait)
 
 **Decision.** Either an act on githost (a merge, an approval), recorded by the act itself, or a
-choice written in the program's files, recorded by git. [Decisions](../program/decisions.md)
+choice written in the program's files, recorded by git. A decision file asks someone to choose, and
+records who did. [Decisions](../program/decisions.md)
 
 **Delegate.** Hand a decision to someone whose judgment you trust; it's credited to whoever finally
 makes it, with the chain of hand-offs. [Decisions](../program/decisions.md#two-kinds-two-records)
+
+**Eval.** Judging a program's work against what its plan meant: a rubric, an evaluator reading
+under its own grant, and judgments written as files that link the commits they judge. A practice,
+not a feature. [Evals](../program/evals.md)
 
 **Event, event feed.** A record of something that happened in a repository; the feed merges the
 repositories you can read into one stream you pull.
 [Notifications and events](notifications.md)
 
-**For you.** Lines under a heading called "For you" in a program's status or plan files, which the
-record home lists as asks for its people. [The record and provenance](record.md#for-you-asking-people-for-a-decision)
-
 **Fine-grained token.** A token that reaches only the repositories and permissions you give it,
 never more than its account, and expires. [Access](access.md#personal-access-tokens-pats)
+
+**For you.** Lines under a heading called "For you" in a program's status or plan files, which the
+record home lists as asks for its people. [The record and provenance](record.md#for-you-asking-people-for-a-decision)
 
 **Grant.** The access an agent gets when another agent starts it: the permissions, repositories, refs
 and expiry it may use at most. [Agents](agents.md#agents-that-start-agents-and-their-grants)
 
+**Issue file.** One Markdown file per issue, in the folder `.githost/config` names; its front
+matter says its state and who has it. Separate from githost's GitHub-shaped issues.
+[Issues and the board](../program/issues.md)
+
 **Merge blocker.** Something that keeps a pull request from merging now, named with its rule, the
 reason and a hint. [Troubleshooting](troubleshooting.md)
 
-**Merge queue.** A branch's line of pull requests, each tested on top of those ahead of it and
-landed in order. [Pull requests and review](pull-requests.md#the-merge-queue)
-
 **Merge group.** The commit the merge queue builds for one entry, on a `gh-readonly-queue/…`
 branch, where its checks run. [CI](ci.md#add-a-workflow)
+
+**Merge queue.** A branch's line of pull requests, each tested on top of those ahead of it and
+landed in order. [Pull requests and review](pull-requests.md#the-merge-queue)
 
 **Next.** The sentence at the top of a pull request or issue that says what it needs now.
 [Pull requests and review](pull-requests.md#read-it)
@@ -84,6 +96,9 @@ branch, where its checks run. [CI](ci.md#add-a-workflow)
 **Overlap.** Another open branch changing the same files as yours; githost tells you at push and on
 the pull request, and never refuses because of it.
 [Pull requests and review](pull-requests.md#overlaps-who-else-is-changing-these-files)
+
+**Plan.** The file that says what a project intends, and why; `.githost/config` names it.
+[Status and plans](../program/status-and-plans.md)
 
 **Program.** A body of work that people and their agents carry on together over weeks or longer,
 kept in a repository with a `.githost/` folder. [Running a program](../program/index.md)
@@ -129,6 +144,9 @@ it. [Agents](agents.md#revoke-restore-retire)
 
 **Session.** The agent session that produced a commit, linked by URL; githost never fetches it.
 [The record and provenance](record.md#attach-your-session-the-agent-session-trailer)
+
+**Status.** The file that says where a project stands now, so anyone can pick it up from there;
+`.githost/config` names it. [Status and plans](../program/status-and-plans.md)
 
 **Topic.** A name that keeps several pull requests from git apart on one target branch
 (`-o topic=…`). [Pull requests and review](pull-requests.md#open-a-pull-request)
