@@ -24,6 +24,10 @@ export interface WranglerResult {
   stderr: string;
 }
 
+/** What a failed command said: its stderr, or its stdout when stderr is empty. */
+export const said = (r: WranglerResult): string =>
+  r.stderr !== "" ? r.stderr : r.stdout;
+
 export interface RunOptions {
   cwd?: string;
   input?: string;
@@ -104,11 +108,11 @@ function spawnWrangler(
 /** wrangler against the operator's account. `accountId` pins it so wrangler never asks. */
 export function realWrangler({
   accountId,
-}: { accountId?: string } = {}): Wrangler {
+}: { accountId?: string | undefined } = {}): Wrangler {
   const run = (args: string[], opts: RunOptions = {}) =>
     spawnWrangler(args, {
       ...opts,
-      env: accountId ? { CLOUDFLARE_ACCOUNT_ID: accountId } : {},
+      env: accountId !== undefined ? { CLOUDFLARE_ACCOUNT_ID: accountId } : {},
     });
   return {
     dryRun: false,
@@ -122,8 +126,7 @@ export function realWrangler({
      */
     async api(method: string, path: string, body?: unknown) {
       const t = await run(["auth", "token", "--json"]);
-      if (t.code !== 0)
-        throw new Error(`wrangler auth token: ${t.stderr || t.stdout}`);
+      if (t.code !== 0) throw new Error(`wrangler auth token: ${said(t)}`);
       const cred = JSON.parse(t.stdout) as {
         type?: string;
         key?: string;
@@ -185,7 +188,7 @@ function loadState(stateFile: string | undefined): DryState {
     queues: [],
     workers: {},
   };
-  return stateFile && existsSync(stateFile)
+  return stateFile !== undefined && existsSync(stateFile)
     ? (JSON.parse(readFileSync(stateFile, "utf8")) as DryState)
     : fresh;
 }
@@ -199,18 +202,20 @@ export function recordingWrangler({
   registryHost,
   accountId,
 }: {
-  stateFile?: string;
-  registryHost?: string;
-  accountId?: string;
+  stateFile?: string | undefined;
+  registryHost?: string | undefined;
+  accountId?: string | undefined;
 } = {}): Wrangler & {
   log: LogEntry[];
   state: DryState;
 } {
   const state = loadState(stateFile);
-  if (accountId) state.account.id = accountId;
+  if (accountId !== undefined) state.account.id = accountId;
   const log: LogEntry[] = [];
-  const save = () =>
-    stateFile && writeFileSync(stateFile, JSON.stringify(state, null, 2));
+  const save = () => {
+    if (stateFile !== undefined && stateFile !== "")
+      writeFileSync(stateFile, JSON.stringify(state, null, 2));
+  };
   const workerName = (args: string[], cwd: string): string => {
     const i = args.findIndex((a) => a === "-c" || a === "--config");
     const n = args.indexOf("--name");
@@ -273,7 +278,7 @@ export function recordingWrangler({
       // seeded account, and the caller picks the reserved ones.
       rec("read");
       const d = state.d1.find((x) => x.name === c2);
-      if (!d)
+      if (d === undefined)
         return notFound(
           `/accounts/${state.account.id}/d1/database/${c2}`,
           7404,
@@ -287,7 +292,7 @@ export function recordingWrangler({
     if (c0 === "d1" && c1 === "info") {
       rec("read");
       const d = state.d1.find((x) => x.name === c2);
-      if (!d)
+      if (d === undefined)
         return notFound(
           `/accounts/${state.account.id}/d1/database/${c2}`,
           7404,
@@ -307,7 +312,7 @@ export function recordingWrangler({
     if (c0 === "r2" && c1 === "bucket" && c2 === "info") {
       rec("read");
       const b = state.r2[arg(a, 3, "the bucket name")];
-      if (!b)
+      if (b === undefined)
         return notFound(
           `/accounts/${state.account.id}/r2/buckets/${a[3]}`,
           10006,
@@ -354,7 +359,7 @@ export function recordingWrangler({
     ) {
       rec("read");
       const b = state.r2[arg(a, 4, "the bucket name")];
-      if (!b)
+      if (b === undefined)
         return notFound(
           `/accounts/${state.account.id}/r2/buckets/${a[4]}/lifecycle`,
           10006,
@@ -365,7 +370,7 @@ export function recordingWrangler({
         );
       const rows = b.lifecycle.map(
         (r) =>
-          `name:     ${r.id}\nenabled:  Yes\nprefix:   ${r.prefix || "(all prefixes)"}\naction:   ${r.action}`,
+          `name:     ${r.id}\nenabled:  Yes\nprefix:   ${r.prefix !== "" ? r.prefix : "(all prefixes)"}\naction:   ${r.action}`,
       );
       return ok(
         `Listing lifecycle rules for bucket '${a[4]}'...\n${rows.join("\n\n")}\n`,
@@ -401,7 +406,7 @@ export function recordingWrangler({
           "the dry run's wrangler stand-in: lifecycle add with no --expire-days or --abort-multipart-days",
         );
       const b = state.r2[bucket];
-      if (!b)
+      if (b === undefined)
         throw new Error(`the dry run's wrangler stand-in: no bucket ${bucket}`);
       b.lifecycle.push({ id, prefix, action: actions.join(", ") });
       save();
@@ -413,7 +418,7 @@ export function recordingWrangler({
       );
       const key = rest.join("/");
       const b = state.r2[bucket];
-      if (!b)
+      if (b === undefined)
         return notFound(
           `/accounts/${state.account.id}/r2/buckets/${bucket}/objects/${key}`,
           10006,
@@ -481,7 +486,7 @@ export function recordingWrangler({
       rec("read");
       const name = workerName(args, cwd);
       const w = state.workers[name];
-      if (!w)
+      if (w === undefined)
         return notFound(
           `/accounts/${state.account.id}/workers/scripts/${name}/secrets`,
           10007,
@@ -506,9 +511,10 @@ export function recordingWrangler({
       // Wrangler builds and checks the generated configuration for real; --dry-run uploads nothing.
       const res = await spawnWrangler([...args, "--dry-run"], {
         ...opts,
-        env: registryHost
-          ? { CLOUDFLARE_CONTAINER_REGISTRY: registryHost }
-          : {},
+        env:
+          registryHost !== undefined
+            ? { CLOUDFLARE_CONTAINER_REGISTRY: registryHost }
+            : {},
       });
       if (res.code === 0) {
         const name = workerName(args, cwd);
@@ -535,15 +541,19 @@ export function recordingWrangler({
   async function api(
     method: string,
     path: string,
-    body?: { read_replication?: { mode: string } },
+    body?: { read_replication?: { mode: string } | undefined },
   ): Promise<unknown> {
     log.push({
       args: ["api", method, path, JSON.stringify(body)],
       effect: "create",
     });
     const m = /^\/accounts\/[^/]+\/d1\/database\/([^/]+)$/.exec(path);
-    const d = m && state.d1.find((x) => x.uuid === m[1]);
-    if (method !== "PUT" || !d || !body?.read_replication)
+    const d = m === null ? undefined : state.d1.find((x) => x.uuid === m[1]);
+    if (
+      method !== "PUT" ||
+      d === undefined ||
+      body?.read_replication === undefined
+    )
       throw new Error(`the dry run's API stand-in has no ${method} ${path}`);
     d.replication = body.read_replication.mode;
     save();

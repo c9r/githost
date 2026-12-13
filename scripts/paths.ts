@@ -64,7 +64,7 @@ export function checkPaths(root: string, base = "origin/main"): string[] {
     if (file === undefined || line === undefined || text === undefined)
       continue;
     const hits = pathHits(text);
-    if (hits.length)
+    if (hits.length > 0)
       out.push(
         `${file}:${line}: ${hits.join(", ")}: ${text.trim().slice(0, 160)}`,
       );
@@ -79,7 +79,7 @@ export function checkPaths(root: string, base = "origin/main"): string[] {
     const [sha = "", ...body] = c.split("\n");
     for (const line of body) {
       const hits = pathHits(line);
-      if (hits.length)
+      if (hits.length > 0)
         out.push(
           `commit ${sha.slice(0, 8)}: ${hits.join(", ")}: ${line.trim().slice(0, 160)}`,
         );

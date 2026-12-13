@@ -18,7 +18,7 @@ export interface DeployedRecord {
   commit: string;
   floor?: { version: string; commit: string } | null;
   at?: string;
-  resources?: Names;
+  resources?: Names | undefined;
   unused?: Names;
 }
 
@@ -47,10 +47,10 @@ export function usedBefore(
     rn: (name: string) => string;
   },
 ): Names {
-  if (!deployed) return { d1: [], queues: [] };
-  if (deployed.resources) return deployed.resources;
+  if (deployed === null) return { d1: [], queues: [] };
+  if (deployed.resources !== undefined) return deployed.resources;
   const text = git("show", `${deployed.commit}:${templatePath}`);
-  return text
+  return text !== null && text !== ""
     ? usedBy(parseJsonc<Template>(text, templatePath), rn)
     : { d1: [], queues: [] };
 }

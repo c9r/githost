@@ -33,7 +33,8 @@ interface Resp {
   topic: string;
   head: { sha: string };
   invitation: { id: number };
-  entries: { merge_group?: unknown }[];
+  /** A queue entry's group: null until it is built. */
+  entries: { merge_group: object | null }[];
   pull_request_review_id: number;
 }
 rmSync(WORK, { recursive: true, force: true });
@@ -50,11 +51,11 @@ async function api<T = Resp>(
       authorization: `Bearer ${token}`,
       "content-type": "application/json",
     },
-    body: body ? JSON.stringify(body) : null,
+    body: body !== undefined ? JSON.stringify(body) : null,
   });
   const t = await r.text();
   if (!r.ok) throw new Error(`${method} ${path} -> ${r.status} ${t}`);
-  return (t ? JSON.parse(t) : null) as T;
+  return (t !== "" ? JSON.parse(t) : null) as T;
 }
 const env = {
   ...process.env,
@@ -111,7 +112,8 @@ function commit(
 }
 // SEED_NOW (ISO) fixes "now" for the whole story, so commit ids and every recorded time repeat run to run
 // (tests/ui/run.ts sets it); unset, the story ends at the real now.
-const T0 = process.env.SEED_NOW ? Date.parse(process.env.SEED_NOW) : Date.now(),
+const seedNow = process.env.SEED_NOW ?? ""; // "" reads as unset
+const T0 = seedNow !== "" ? Date.parse(seedNow) : Date.now(),
   H = 60,
   D = 24 * H;
 /** `m` minutes before the seed started, as ISO. */
@@ -146,7 +148,7 @@ const mk = async (
     name,
     kind,
     admin,
-    ...(owner ? { owner } : {}),
+    ...(owner !== undefined ? { owner } : {}),
   });
 // Provenance (docs/api/record.md "Provenance"): ines runs planner and builder-7, so their pushes read
 // "builder-7 for ines". rhea reviews and merges; she doesn't own them (the author rule would stop
@@ -246,7 +248,7 @@ const msgs = [
 for (const [i, msg] of msgs.entries())
   commit(
     A,
-    i % 2 ? builder : planner,
+    i % 2 === 1 ? builder : planner,
     msg,
     { [`src/part${i}.ts`]: `export const part${i} = ${i};\n` },
     ago(4 * D + 9 * H - i * 40),
@@ -627,9 +629,9 @@ commit(
       branches: { name: string }[];
     }>("GET", "/api/repos/orbit/record").catch(() => null);
     if (
-      r &&
+      r !== null &&
       !r.pending &&
-      r.computed_at &&
+      r.computed_at !== null &&
       r.branches.some((b) => /project\/geocoding/.test(b.name))
     )
       break;
@@ -702,7 +704,7 @@ for (const [name, color, description] of [
   await api(
     "POST",
     "/api/repos/atlas/labels",
-    { name, color, ...(description ? { description } : {}) },
+    { name, color, ...(description !== null ? { description } : {}) },
     human.token,
   );
 const m1 = await api(
@@ -897,7 +899,7 @@ await clock(92);
 const threadRoot = (
   await api<Resp[]>("GET", `/api/repos/atlas/pulls/${pr.number}/comments`)
 ).find((c) => c.pull_request_review_id === rc.id);
-if (threadRoot)
+if (threadRoot !== undefined)
   await api(
     "POST",
     `/api/repos/atlas/pulls/${pr.number}/comments/${threadRoot.id}/replies`,
@@ -1450,7 +1452,8 @@ await api(
       "GET",
       "/api/v3/repos/acceptance/relay/merge-queue?branch=main",
     );
-    if (q.entries.length && q.entries.every((e) => e.merge_group)) break;
+    if (q.entries.length > 0 && q.entries.every((e) => e.merge_group !== null))
+      break;
     await new Promise((ok) => setTimeout(ok, 250));
   }
 }

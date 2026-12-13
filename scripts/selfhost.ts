@@ -99,6 +99,7 @@ import {
 } from "./selfhost/reserved.ts";
 import {
   isNotFound,
+  said,
   realWrangler,
   recordingWrangler,
   type RunOptions,
@@ -134,22 +135,24 @@ const ROTATABLE = [
 /** Sign-in providers: the config block, its client secret's name, its callback path. */
 const PROVIDERS: {
   id: string;
-  configured: (s: SigninConfig | undefined) => string | undefined;
+  /** Whether its block names it (the config file may leave a setting out or empty: both read as unset). */
+  configured: (s: SigninConfig | undefined) => boolean;
   secret: string;
 }[] = [
   {
     id: "github",
-    configured: (s) => s?.github?.clientId,
+    configured: (s) => (s?.github?.clientId ?? "") !== "",
     secret: "AUTH_GITHUB_CLIENT_SECRET",
   },
   {
     id: "google",
-    configured: (s) => s?.google?.clientId,
+    configured: (s) => (s?.google?.clientId ?? "") !== "",
     secret: "AUTH_GOOGLE_CLIENT_SECRET",
   },
   {
     id: "oidc",
-    configured: (s) => s?.oidc?.issuer && s?.oidc?.clientId,
+    configured: (s) =>
+      (s?.oidc?.issuer ?? "") !== "" && (s?.oidc?.clientId ?? "") !== "",
     secret: "AUTH_OIDC_CLIENT_SECRET",
   },
 ];
@@ -192,6 +195,9 @@ const fail: (msg: string) => never = (msg) => {
   process.stderr.write(`\n✗ ${msg}\n`);
   process.exit(1);
 };
+/** A flag's or an environment variable's value; given empty (""), it reads as not given. */
+const given = (v: string | undefined): string | undefined =>
+  v === "" ? undefined : v;
 
 if (flags.help) {
   const lines = readFileSync(new URL(import.meta.url), "utf8")
@@ -216,14 +222,20 @@ step(
 );
 const cfg: Config = { ...DEFAULTS, ...loadConfig(flags.config) };
 cfg.images = { ...DEFAULTS.images, ...cfg.images };
-if (flags.host) cfg.host = flags.host.toLowerCase();
-if (flags.prefix) cfg.prefix = flags.prefix;
-if (flags.account) cfg.accountId = flags.account;
-if (flags.images) cfg.images.from = flags.images;
-if (flags["image-source"])
-  cfg.images.source = flags["image-source"].replace(/\/+$/, "");
+const hostFlag = given(flags.host),
+  prefixFlag = given(flags.prefix),
+  accountFlag = given(flags.account),
+  imagesFlag = given(flags.images),
+  sourceFlag = given(flags["image-source"]);
+if (hostFlag !== undefined) cfg.host = hostFlag.toLowerCase();
+if (prefixFlag !== undefined) cfg.prefix = prefixFlag;
+if (accountFlag !== undefined) cfg.accountId = accountFlag;
+if (imagesFlag !== undefined) cfg.images.from = imagesFlag;
+if (sourceFlag !== undefined)
+  cfg.images.source = sourceFlag.replace(/\/+$/, "");
 if (flags.acceptance !== undefined) cfg.acceptance = flags.acceptance;
-if (!cfg.host) {
+// The config file may leave the hostname and the account out or empty: both read as unset.
+if (cfg.host === undefined || cfg.host === "") {
   if (!interactive())
     fail(
       "No hostname yet: pass --host git.example.com (the hostname people and agents will use; its domain must be on your Cloudflare account).",
@@ -264,7 +276,9 @@ say(
 step("Cloudflare account");
 const givenAccount = cfg.accountId;
 const givenAccountOpt =
-  givenAccount !== undefined ? { accountId: givenAccount } : {};
+  givenAccount !== undefined && givenAccount !== ""
+    ? { accountId: givenAccount }
+    : {};
 const wr = dryRun
   ? recordingWrangler({ stateFile: flags.state, ...givenAccountOpt })
   : realWrangler(givenAccountOpt);
@@ -276,13 +290,17 @@ if (who.code !== 0)
   );
 const accounts: { id: string; name: string }[] =
   JSON.parse(who.stdout).accounts ?? [];
-if (cfg.accountId && !accounts.some((a) => a.id === cfg.accountId))
+if (
+  cfg.accountId !== undefined &&
+  cfg.accountId !== "" &&
+  !accounts.some((a) => a.id === cfg.accountId)
+)
   fail(
     `account ${cfg.accountId} (githost.config.jsonc) isn't one this login can use.`,
   );
-if (!cfg.accountId) {
+if (cfg.accountId === undefined || cfg.accountId === "") {
   const [only] = accounts;
-  if (only && accounts.length === 1) cfg.accountId = only.id;
+  if (only !== undefined && accounts.length === 1) cfg.accountId = only.id;
   else if (accounts.length === 0)
     fail("this login has no Cloudflare accounts.");
   else {
@@ -293,7 +311,7 @@ if (!cfg.accountId) {
     accounts.forEach((a, i) => say(`  ${i + 1}. ${a.name} (${a.id})`));
     const pick = Number(await ask("Which account?"));
     const picked = accounts[pick - 1];
-    if (!picked) fail("no such account.");
+    if (picked === undefined) fail("no such account.");
     cfg.accountId = picked.id;
   }
 }
@@ -302,8 +320,10 @@ say(
   `  ${accounts.find((a) => a.id === cfg.accountId)?.name ?? ""} (${cfg.accountId})`,
 );
 // A dry run's account is pretend: it never saves one, so the real run that follows asks the real login.
-if (saveConfig(flags.config, dryRun ? withAccount(cfg, givenAccount) : cfg))
-  say(`  saved ${relative(process.cwd(), flags.config) || flags.config}`);
+if (saveConfig(flags.config, dryRun ? withAccount(cfg, givenAccount) : cfg)) {
+  const shown = relative(process.cwd(), flags.config);
+  say(`  saved ${shown !== "" ? shown : flags.config}`);
+}
 
 /** `c` with `accountId` as given: left off when none was given. */
 function withAccount(c: Config, accountId: string | undefined): Config {
@@ -318,7 +338,7 @@ const finish = async () => {
   for (const f of cleanup.reverse()) await f();
 };
 process.on("exit", () => {
-  for (const f of cleanup) if (f.sync) f();
+  for (const f of cleanup) if (f.sync === true) f();
 });
 
 try {
@@ -330,8 +350,7 @@ try {
   const created: string[] = [];
   const must = async (args: string[], opts?: RunOptions) => {
     const r = await wr.run(args, opts);
-    if (r.code !== 0)
-      fail(`wrangler ${args.join(" ")} failed:\n${r.stderr || r.stdout}`);
+    if (r.code !== 0) fail(`wrangler ${args.join(" ")} failed:\n${said(r)}`);
     return r;
   };
   /** Exists? true / false; any other failure stops the command. */
@@ -339,7 +358,7 @@ try {
     const r = await wr.run(args);
     if (r.code === 0) return true;
     if (isNotFound(r)) return false;
-    fail(`wrangler ${args.join(" ")} failed:\n${r.stderr || r.stdout}`);
+    fail(`wrangler ${args.join(" ")} failed:\n${said(r)}`);
   };
 
   // ---- 2b. Version: what runs now, and whether this checkout may go over it ----
@@ -347,7 +366,7 @@ try {
   step("Version");
   const git = gitIn(root);
   const target = currentVersion(git);
-  if (!target.commit)
+  if (target === undefined)
     fail(
       "this isn't a git checkout of githost: the version it deploys comes from git.",
     );
@@ -360,18 +379,19 @@ try {
   const gatewayName = rn(template.name);
   const recordPath = `${bucket}/${RECORD_KEY}`;
   let deployed: DeployedRecord | null = null;
-  if (flags.deployed) {
+  const deployedFlag = given(flags.deployed);
+  if (deployedFlag !== undefined) {
     const c = git(
       "rev-parse",
       "--verify",
       "--quiet",
-      `${flags.deployed}^{commit}`,
+      `${deployedFlag}^{commit}`,
     );
-    if (!c)
+    if (c === null)
       fail(
-        `--deployed ${flags.deployed}: not a tag or commit in this checkout (\`git fetch --tags\`).`,
+        `--deployed ${deployedFlag}: not a tag or commit in this checkout (\`git fetch --tags\`).`,
       );
-    deployed = { version: flags.deployed, commit: c };
+    deployed = { version: deployedFlag, commit: c };
   } else {
     const r = await wr.run([
       "r2",
@@ -390,12 +410,10 @@ try {
         );
       }
     } else if (!isNotFound(r))
-      fail(
-        `wrangler r2 object get ${recordPath} failed:\n${r.stderr || r.stdout}`,
-      );
+      fail(`wrangler r2 object get ${recordPath} failed:\n${said(r)}`);
   }
   const instanceExists =
-    !!deployed ||
+    deployed !== null ||
     (await exists([
       "secret",
       "list",
@@ -405,11 +423,10 @@ try {
       "json",
     ]));
   // Tests name their own stops (a dry run only), since this repository's tags are what they are.
+  const stopsEnv = given(process.env.GITHOST_SELFHOST_STOPS);
   const stops: (string | Stop)[] =
-    dryRun && process.env.GITHOST_SELFHOST_STOPS
-      ? process.env.GITHOST_SELFHOST_STOPS.split(
-          ",",
-        ) /* "<stop>" or "<stop>:<contract>" */
+    dryRun && stopsEnv !== undefined
+      ? stopsEnv.split(",") /* "<stop>" or "<stop>:<contract>" */
       : REQUIRED_STOPS;
   const verdict = checkStops({
     deployed,
@@ -422,7 +439,7 @@ try {
   if (!verdict.ok) fail(verdict.message);
   // Accounts that hold a login this release reserves: one D1 query on the accounts read copy.
   const accountsDb = res.d1.find((d) => d.binding === "DB_ACCOUNTS");
-  if (instanceExists && accountsDb) {
+  if (instanceExists && accountsDb !== undefined) {
     const q = await wr.run([
       "d1",
       "execute",
@@ -440,14 +457,15 @@ try {
         say(`  ⚠ --accept-reserved: ${refusal.split("\n")[0]}`);
     } else if (!isNotFound(q))
       fail(
-        `wrangler d1 execute ${rn(accountsDb.name)} (accounts holding reserved logins) failed:\n${q.stderr || q.stdout}`,
+        `wrangler d1 execute ${rn(accountsDb.name)} (accounts holding reserved logins) failed:\n${said(q)}`,
       );
   }
   const short = (v: string) => (/^[0-9a-f]{40}$/.test(v) ? v.slice(0, 12) : v);
   say(
-    `  ${short(target.version)}${!instanceExists ? " (a new instance)" : deployed ? ` over ${short(deployed.version)}` : " over a version nothing recorded"}`,
+    `  ${short(target.version)}${!instanceExists ? " (a new instance)" : deployed !== null ? ` over ${short(deployed.version)}` : " over a version nothing recorded"}`,
   );
-  if (git("status", "--porcelain", "--untracked-files=no"))
+  // null: git failed, which says nothing about changes.
+  if ((git("status", "--porcelain", "--untracked-files=no") ?? "") !== "")
     say(
       "  ⚠ uncommitted changes: they deploy too, but the record names only the commit",
     );
@@ -469,7 +487,7 @@ try {
 
   step("D1 databases");
   const d1Ids: Record<string, string> = {};
-  if (res.d1.length) {
+  if (res.d1.length > 0) {
     const list = async (): Promise<{ name: string; uuid: string }[]> =>
       JSON.parse((await must(["d1", "list", "--json"])).stdout);
     let have = await list();
@@ -480,8 +498,9 @@ try {
         created.push(`D1 ${name}`);
         have = await list();
       }
-      d1Ids[name] = have.find((x) => x.name === name)?.uuid ?? "";
-      if (!d1Ids[name]) fail(`D1 ${name} was created but isn't listed`);
+      const id = have.find((x) => x.name === name)?.uuid ?? "";
+      d1Ids[name] = id;
+      if (id === "") fail(`D1 ${name} was created but isn't listed`);
       // Read replication spreads reads over regions (docs/selfhost/deploy.md). wrangler shows the setting but
       // has no command to change it, so this is one API call with wrangler's credentials. Without
       // it every read goes to the primary, which is correct, so a failure only warns.
@@ -598,19 +617,20 @@ try {
     const sourcePath = cfg.images.source.split("/").slice(1).join("/");
     // A private package (GHCR): a token with read:packages, for the registry's token endpoint only.
     // Never written anywhere; the username is the package's owner unless GITHOST_GHCR_USER says otherwise.
-    const ghcrToken = process.env.GITHOST_GHCR_TOKEN;
-    const sourceAuth = ghcrToken
-      ? {
-          token: `${process.env.GITHOST_GHCR_USER || sourcePath.split("/")[0]}:${ghcrToken}`,
-        }
-      : undefined;
-    if (ghcrToken)
+    const ghcrToken = given(process.env.GITHOST_GHCR_TOKEN);
+    const sourceAuth =
+      ghcrToken !== undefined
+        ? {
+            token: `${given(process.env.GITHOST_GHCR_USER) ?? sourcePath.split("/")[0]}:${ghcrToken}`,
+          }
+        : undefined;
+    if (ghcrToken !== undefined)
       say(`  pulling from ${cfg.images.source} with GITHOST_GHCR_TOKEN`);
     if (dryRun) {
       // Stand-ins for the source registry (GHCR) and the account's registry.
       src = await startRegistry({
         auth: "bearer",
-        ...(sourceAuth ? { tokenBasic: sourceAuth.token } : {}),
+        ...(sourceAuth !== undefined ? { tokenBasic: sourceAuth.token } : {}),
       });
       dst = await startRegistry({
         auth: { basic: `${creds.username ?? "v1"}:${creds.password}` },
@@ -619,7 +639,10 @@ try {
       sourceBase = src.base;
       dstBase = dst.base;
     }
-    const from = registry(sourceBase, sourceAuth ? { auth: sourceAuth } : {});
+    const from = registry(
+      sourceBase,
+      sourceAuth !== undefined ? { auth: sourceAuth } : {},
+    );
     const to = registry(dstBase, {
       auth: { basic: `${creds.username ?? "v1"}:${creds.password}` },
     });
@@ -630,7 +653,7 @@ try {
       );
       const tag = imageTag(dockerfile);
       const dirty = dirtyInputs(dockerfile);
-      if (dirty.length)
+      if (dirty.length > 0)
         say(
           `  ⚠ ${img.key}: uncommitted changes to its inputs (${dirty.length}); the prebuilt image is built from what's committed. Use --images docker to deploy your changes.`,
         );
@@ -657,7 +680,7 @@ try {
       } catch (e) {
         if (/^no image /.test((e as Error).message))
           fail(
-            `${(e as Error).message}. CI hasn't published the ${img.key} image for this checkout yet (.github/workflows/images.yml builds it on every push to main that changes it), or the package is private and ${ghcrToken ? "GITHOST_GHCR_TOKEN's user can't see it" : "needs GITHOST_GHCR_TOKEN"} (GitHub can answer "not found" for both). Wait for the workflow, see docs/selfhost/index.md "Container images", or build it yourself with --images docker (needs Docker).`,
+            `${(e as Error).message}. CI hasn't published the ${img.key} image for this checkout yet (.github/workflows/images.yml builds it on every push to main that changes it), or the package is private and ${ghcrToken !== undefined ? "GITHOST_GHCR_TOKEN's user can't see it" : "needs GITHOST_GHCR_TOKEN"} (GitHub can answer "not found" for both). Wait for the workflow, see docs/selfhost/index.md "Container images", or build it yourself with --images docker (needs Docker).`,
           );
         throw e;
       }
@@ -736,7 +759,7 @@ try {
         ),
       };
     if (isNotFound(r)) return { exists: false, names: new Set() };
-    fail(`wrangler secret list failed:\n${r.stderr || r.stdout}`);
+    fail(`wrangler secret list failed:\n${said(r)}`);
   };
   const gwSecrets = await secretNames(gatewayDir, gatewayCfgName);
   const webSecrets = await secretNames(webDir, webCfgName);
@@ -747,14 +770,14 @@ try {
   // Good for 30 minutes (the route checks the prefix), enough for the deploy and the wait for a new
   // domain's certificate; a run that takes longer is rerun, which makes a new one.
   put.SETUP_TOKEN = `${Date.now() + 30 * 60_000}.${randomBytes(32).toString("hex")}`;
-  let claim: string | null = null;
+  let claim: string | undefined;
   if (
     !gwSecrets.names.has("ADMIN_CLAIM") ||
     flags["new-claim"] ||
     rotate.has("ADMIN_CLAIM")
   )
     claim = put.ADMIN_CLAIM = randomBytes(24).toString("base64url");
-  let acceptanceToken: string | null = null;
+  let acceptanceToken: string | undefined;
   if (
     cfg.acceptance &&
     (!gwSecrets.names.has("ACCEPTANCE_TOKEN") || rotate.has("ACCEPTANCE_TOKEN"))
@@ -762,8 +785,8 @@ try {
     acceptanceToken = put.ACCEPTANCE_TOKEN = randomBytes(32).toString("hex");
   for (const p of PROVIDERS) {
     if (!p.configured(cfg.signin) || gwSecrets.names.has(p.secret)) continue;
-    const env = process.env[`GITHOST_${p.secret}`];
-    if (env) put[p.secret] = env;
+    const secret = given(process.env[`GITHOST_${p.secret}`]);
+    if (secret !== undefined) put[p.secret] = secret;
     else if (dryRun) put[p.secret] = "dry-run-client-secret";
     else if (interactive())
       put[p.secret] = await askHidden(
@@ -784,7 +807,7 @@ try {
   const kept = [...gwSecrets.names].filter((k) => !(k in put));
   for (const k of rotate) if (gwSecrets.names.has(k)) say(`  rotating ${k}`);
   say(
-    `  setting ${Object.keys(put).join(", ")}${kept.length ? `; keeping ${kept.join(", ")}` : ""}`,
+    `  setting ${Object.keys(put).join(", ")}${kept.length > 0 ? `; keeping ${kept.join(", ")}` : ""}`,
   );
   // Secrets reach wrangler in a file only this user can read, removed as soon as the deploy ends.
   const secretsDir = mkdtempSync(join(tmpdir(), "githost-selfhost-"));
@@ -885,11 +908,11 @@ try {
 
   /** What only this run can show, for a run that stops before its summary. */
   const printOnce = () => {
-    if (claim)
+    if (claim !== undefined)
       say(
         `\n  Claim the first administrator account (one use; anyone with this link can claim it):\n  ${origin}/signin/claim?code=${claim}`,
       );
-    if (acceptanceToken)
+    if (acceptanceToken !== undefined)
       say(
         `\n  ACCEPTANCE_TOKEN (shown once; /acceptance/* answers to it): ${acceptanceToken}`,
       );
@@ -914,7 +937,7 @@ try {
         ...(dryRun ? { sleep: async () => {} } : {}),
       });
       say(
-        `  every store migrated and filled: ${migrated.map(([k]) => k).join(", ") || "none"}`,
+        `  every store migrated and filled: ${migrated.length > 0 ? migrated.map(([k]) => k).join(", ") : "none"}`,
       );
     } catch (e) {
       if (!(e instanceof StillFilling)) fail((e as Error).message);
@@ -927,7 +950,7 @@ try {
 
   // ---- 9. Done ----
 
-  if (named.length && flags.prune) {
+  if (named.length > 0 && flags.prune) {
     step("Prune");
     say(`  deleting: ${named.join(", ")}`);
     if (!flags.yes) {
@@ -943,19 +966,19 @@ try {
   }
 
   step(dryRun ? "Dry run complete" : "Done");
-  if (created.length) say(`  created: ${created.join(", ")}`);
+  if (created.length > 0) say(`  created: ${created.join(", ")}`);
   else say("  nothing new to create: every resource already existed");
   say(`\n  githost: ${origin}`);
   let claimed = null;
   if (!dryRun) claimed = await signinStatus(origin);
-  if (claim && !dryRun && claimed === null) {
+  if (claim !== undefined && !dryRun && claimed === null) {
     say(
       "\n  This release has no claim page yet (GET /api/signin doesn't answer). Rerun with --new-claim after upgrading to one;",
     );
     say(
       "  until then, `pnpm selfhost --acceptance` prints an administrator token for the API.",
     );
-  } else if (claim) {
+  } else if (claim !== undefined) {
     say(
       `\n  Claim the first administrator account (one use; anyone with this link can claim it):`,
     );
@@ -966,7 +989,7 @@ try {
     );
   else if (claimed?.claim === false)
     say("\n  The first administrator has claimed this instance.");
-  if (acceptanceToken)
+  if (acceptanceToken !== undefined)
     say(
       `\n  ACCEPTANCE_TOKEN (shown once; /acceptance/* answers to it): ${acceptanceToken}`,
     );
@@ -977,23 +1000,24 @@ try {
       `    ${p.id.padEnd(7)}${origin}/signin/${p.id}/callback${configured.includes(p) ? "" : "   (not configured)"}`,
     );
   say(`  Clone URLs look like ${origin}/<owner>/<repo>.git`);
-  if (named.length && !flags.prune) {
+  if (named.length > 0 && !flags.prune) {
     say(`\n  No longer used by this release: ${named.join(", ")}.`);
-    if (leftover.d1.length)
+    if (leftover.d1.length > 0)
       say(
         `  Back up what you want first (\`pnpm exec wrangler d1 export ${leftover.d1[0]} --remote --output ${leftover.d1[0]}.sql\` in apps/gateway),`,
       );
     say("  then rerun with --prune to delete them.");
-  } else if (flags.prune && !named.length)
+  } else if (flags.prune && named.length === 0)
     say("\n  --prune: nothing this release no longer uses.");
   if (dryRun) {
     const reads = wr.log!.filter((l) => l.effect === "read").length;
     say(
       `\n  wrangler stand-in: ${reads} reads, ${wr.log!.filter((l) => l.effect === "create").length} creates, ${wr.log!.filter((l) => l.effect === "deploy").length} deploys (dry-run). Pretend account: ${relative(root, flags.state)}`,
     );
-    if (process.env.GITHOST_SELFHOST_LOG)
+    const logFile = given(process.env.GITHOST_SELFHOST_LOG);
+    if (logFile !== undefined)
       writeFileSync(
-        process.env.GITHOST_SELFHOST_LOG,
+        logFile,
         JSON.stringify(
           { log: wr.log!, created, put: Object.keys(put) },
           null,

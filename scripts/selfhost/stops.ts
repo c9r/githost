@@ -48,12 +48,12 @@ export const REQUIRED_STOPS: Stop[] = [
   { stop: "v0.2.0", contract: "v0.3.0" },
 ];
 
-/** "v0.1.0" or "v0.1.0:v0.2.0" (tests) to { stop, contract }. */
+/** "v0.1.0" or "v0.1.0:v0.2.0" (tests) to { stop, contract }; "v0.1.0:" has no contract. */
 export const parseStop = (x: string | Stop): Stop => {
   if (typeof x !== "string") return x;
   // split always yields a first element; the default is never taken.
   const [stop = "", contract] = x.split(":");
-  return { stop, contract };
+  return { stop, contract: contract === "" ? undefined : contract };
 };
 
 export const RECORD_KEY = "selfhost/deployed.json";
@@ -73,10 +73,13 @@ export function gitIn(cwd: string): Git {
   };
 }
 
-/** What this checkout would deploy: its release tag if HEAD is exactly on one, and its commit. */
-export function currentVersion(git: Git): Version {
-  // Null outside a git checkout: the caller checks `commit` before it goes further.
-  const commit = git("rev-parse", "HEAD")!;
+/**
+ * What this checkout would deploy: its release tag if HEAD is exactly on one, and its commit.
+ * Undefined outside a git checkout.
+ */
+export function currentVersion(git: Git): Version | undefined {
+  const commit = git("rev-parse", "HEAD");
+  if (commit === null) return undefined;
   const tag = git(
     "describe",
     "--tags",
@@ -85,7 +88,7 @@ export function currentVersion(git: Git): Version {
     "v[0-9]*",
     "HEAD",
   );
-  return { version: tag || commit, commit };
+  return { version: tag ?? commit, commit };
 }
 
 /**
@@ -112,39 +115,43 @@ export function checkStops({
     git("merge-base", "--is-ancestor", a, b) !== null;
   const rev = (r: string) =>
     git("rev-parse", "--verify", "--quiet", `${r}^{commit}`);
-  const d = deployed && rev(deployed.commit);
-  if (deployed && !d)
+  const d = deployed === null ? null : rev(deployed.commit);
+  if (deployed !== null && d === null)
     return {
       ok: false,
       message: `this instance runs ${deployed.version}, a commit this checkout doesn't have, so it can't tell whether going to ${target.version} crosses a required stop. Run \`git fetch --tags origin\` and rerun.`,
     };
   // The floor the record carries: the latest contract the deployed release was past, as that
   // release knew it. It refuses going below a contract this older checkout doesn't list.
-  const floor = deployed?.floor && rev(deployed.floor.commit);
-  if (deployed?.floor && !floor)
-    return {
-      ok: false,
-      message: `this instance's record names ${deployed.floor.version}, a contract this checkout doesn't have. Run \`git fetch --tags origin\` and rerun.`,
-    };
-  if (floor && !isAncestor(floor, target.commit))
-    return {
-      ok: false,
-      message: downMessage(deployed, target, deployed.floor!.version),
-    };
+  // Records from before floors were kept have none (absent); later ones say null.
+  const recorded = deployed?.floor ?? null;
+  if (deployed !== null && recorded !== null) {
+    const floor = rev(recorded.commit);
+    if (floor === null)
+      return {
+        ok: false,
+        message: `this instance's record names ${recorded.version}, a contract this checkout doesn't have. Run \`git fetch --tags origin\` and rerun.`,
+      };
+    if (!isAncestor(floor, target.commit))
+      return {
+        ok: false,
+        message: downMessage(deployed, target, recorded.version),
+      };
+  }
   for (const entry of stops) {
     const { stop, contract } = parseStop(entry);
     const s = rev(stop);
-    if (!s) {
+    if (s === null) {
       notes.push(
         `required stop ${stop} isn't in this checkout (\`git fetch --tags\`); not checked`,
       );
       continue;
     }
     // Down: from the contract (or, before it's tagged here, anything past the stop) to before it.
-    const c = contract && rev(contract);
+    const c = contract === undefined ? null : rev(contract);
     const past = (x: string) =>
-      c ? isAncestor(c, x) : isAncestor(s, x) && s !== x;
-    if (d && past(d) && !past(target.commit))
+      c !== null ? isAncestor(c, x) : isAncestor(s, x) && s !== x;
+    if (deployed !== null && d !== null && past(d) && !past(target.commit))
       return {
         ok: false,
         message: downMessage(
@@ -155,7 +162,7 @@ export function checkStops({
       };
     // Only a target past the stop can skip it.
     if (!(isAncestor(s, target.commit) && s !== target.commit)) continue;
-    if (!deployed)
+    if (deployed === null)
       return {
         ok: false,
         message:
@@ -209,17 +216,17 @@ export function floorFor({
   let floor: Floor | null = null;
   const consider = (version: string, commit: string | null) => {
     if (
-      commit &&
+      commit !== null &&
       isAncestor(commit, target.commit) &&
-      (!floor || isAncestor(floor.commit, commit))
+      (floor === null || isAncestor(floor.commit, commit))
     )
       floor = { version, commit };
   };
   for (const entry of stops) {
     const { contract } = parseStop(entry);
-    if (contract) consider(contract, rev(contract));
+    if (contract !== undefined) consider(contract, rev(contract));
   }
-  if (deployed?.floor)
-    consider(deployed.floor.version, rev(deployed.floor.commit));
+  const recorded = deployed?.floor ?? null;
+  if (recorded !== null) consider(recorded.version, rev(recorded.commit));
   return floor;
 }

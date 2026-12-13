@@ -34,7 +34,7 @@ export interface Template {
   r2_buckets?: { bucket_name: string }[];
   queues?: {
     producers?: { queue: string }[];
-    consumers?: { queue: string; dead_letter_queue?: string }[];
+    consumers?: { queue: string; dead_letter_queue?: string | undefined }[];
   };
   containers?: {
     class_name: string;
@@ -49,7 +49,7 @@ export interface Template {
 /** The Astro build's wrangler.json for the web Worker. */
 export interface BuiltWeb {
   name: string;
-  topLevelName?: string;
+  topLevelName?: string | undefined;
   configPath?: string;
   userConfigPath?: string;
   workers_dev?: boolean;
@@ -79,7 +79,7 @@ export function resourcesOf(template: Template): Resources {
   for (const p of template.queues?.producers ?? []) queues.add(p.queue);
   for (const c of template.queues?.consumers ?? []) {
     queues.add(c.queue);
-    if (c.dead_letter_queue) queues.add(c.dead_letter_queue);
+    if (c.dead_letter_queue !== undefined) queues.add(c.dead_letter_queue);
   }
   const images: Resources["images"] = [];
   for (const c of template.containers ?? [])
@@ -99,16 +99,22 @@ export function resourcesOf(template: Template): Resources {
 
 /** The sign-in settings as Worker vars (names agreed with sign-in: docs/selfhost/signin.md). */
 function signinVars(signin: SigninConfig = {}): Record<string, string> {
+  // The config file may leave a setting out or empty (""): both read as unset.
+  const github = signin.github?.clientId ?? "";
+  const githubUrl = signin.github?.url ?? "";
+  const google = signin.google?.clientId ?? "";
+  const issuer = signin.oidc?.issuer ?? "";
+  const oidc = signin.oidc?.clientId ?? "";
+  const oidcName = signin.oidc?.name ?? "";
   const v: Record<string, string> = {};
-  if (signin.github?.clientId) v.AUTH_GITHUB_CLIENT_ID = signin.github.clientId;
+  if (github !== "") v.AUTH_GITHUB_CLIENT_ID = github;
   // GitHub Enterprise Server's base URL; github.com when absent.
-  if (signin.github?.clientId && signin.github.url)
-    v.AUTH_GITHUB_URL = signin.github.url;
-  if (signin.google?.clientId) v.AUTH_GOOGLE_CLIENT_ID = signin.google.clientId;
-  if (signin.oidc?.issuer && signin.oidc?.clientId) {
-    v.AUTH_OIDC_ISSUER = signin.oidc.issuer;
-    v.AUTH_OIDC_CLIENT_ID = signin.oidc.clientId;
-    if (signin.oidc.name) v.AUTH_OIDC_NAME = signin.oidc.name;
+  if (github !== "" && githubUrl !== "") v.AUTH_GITHUB_URL = githubUrl;
+  if (google !== "") v.AUTH_GOOGLE_CLIENT_ID = google;
+  if (issuer !== "" && oidc !== "") {
+    v.AUTH_OIDC_ISSUER = issuer;
+    v.AUTH_OIDC_CLIENT_ID = oidc;
+    if (oidcName !== "") v.AUTH_OIDC_NAME = oidcName;
   }
   return v;
 }
@@ -150,26 +156,28 @@ export function renderGateway(
   };
   for (const d of t.d1_databases ?? []) {
     d.database_name = rn(d.database_name);
-    const id = d1Ids[d.database_name];
-    if (!id) throw new Error(`no id for D1 database ${d.database_name}`);
+    const id = d1Ids[d.database_name] ?? "";
+    if (id === "") throw new Error(`no id for D1 database ${d.database_name}`);
     d.database_id = id;
   }
   for (const b of t.r2_buckets ?? []) b.bucket_name = rn(b.bucket_name);
   for (const p of t.queues?.producers ?? []) p.queue = rn(p.queue);
   for (const c of t.queues?.consumers ?? []) {
     c.queue = rn(c.queue);
-    if (c.dead_letter_queue) c.dead_letter_queue = rn(c.dead_letter_queue);
+    if (c.dead_letter_queue !== undefined)
+      c.dead_letter_queue = rn(c.dead_letter_queue);
   }
   for (const c of t.containers ?? [])
     for (const key of Object.keys(c.images ?? {})) {
-      const ref = images[`${c.class_name}/${key}`];
-      if (ref) c.images![key] = { image: ref };
+      const ref = images[`${c.class_name}/${key}`] ?? "";
+      if (ref !== "") c.images![key] = { image: ref };
     }
   if (withWeb) for (const s of t.services ?? []) s.service = rn(s.service);
   else t.services = (t.services ?? []).filter((s) => s.binding !== "WEB");
-  if (cfg.rateLimitNamespace)
-    for (const r of t.ratelimits ?? [])
-      r.namespace_id = String(cfg.rateLimitNamespace);
+  // Unset when left out, empty or 0 (the config file's own JSON).
+  const ns = cfg.rateLimitNamespace;
+  if (ns !== undefined && ns !== "" && ns !== 0)
+    for (const r of t.ratelimits ?? []) r.namespace_id = String(ns);
   return t;
 }
 
@@ -180,7 +188,7 @@ export function renderWeb(built: BuiltWeb, { cfg }: { cfg: Config }): BuiltWeb {
   delete w.configPath;
   delete w.userConfigPath;
   w.name = rn(w.name);
-  if (w.topLevelName) w.topLevelName = rn(w.topLevelName);
+  if (w.topLevelName !== undefined) w.topLevelName = rn(w.topLevelName);
   // Reached only through the gateway's WEB binding.
   w.workers_dev = false;
   w.preview_urls = false;

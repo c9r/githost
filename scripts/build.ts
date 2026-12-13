@@ -35,13 +35,12 @@ import { createInterface } from "node:readline";
 import { binCacheDir, cachedBuild, install, toolchainId } from "./bin-cache.ts";
 import { buildView, VIEWS } from "../apps/gateway/src/mcp/views/build.ts";
 import { fileURLToPath } from "node:url";
+import { env } from "./env.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+
 /** Cargo's target directory: CARGO_TARGET_DIR (relative to the checkout) if set, else <root>/target. */
-export const targetDir = resolve(
-  root,
-  process.env.CARGO_TARGET_DIR || "target",
-);
+export const targetDir = resolve(root, env("CARGO_TARGET_DIR") ?? "target");
 const log = (s: string) => process.stderr.write(`[build] ${s}\n`);
 const since = (t0: number): string =>
   `${((performance.now() - t0) / 1000).toFixed(1)}s`;
@@ -115,10 +114,10 @@ const cargo = (
  */
 /** One line of cargo's --message-format=json: only what buildNative reads. */
 interface CargoMessage {
-  reason?: string;
-  executable?: string | null;
-  fresh?: boolean;
-  target?: { name?: string };
+  reason?: string | undefined;
+  executable?: string | null | undefined;
+  fresh?: boolean | undefined;
+  target?: { name?: string | undefined } | undefined;
 }
 
 /** The native binaries, as cargo names them. */
@@ -130,11 +129,11 @@ export async function buildNative({
   const t0 = performance.now();
   // GITHOST_BIN_CACHE (scripts/bin-cache.ts): binaries another checkout built from these sources.
   const { dir, why } = binCacheDir();
-  if (why)
+  if (why !== undefined)
     log(
       `GITHOST_BIN_CACHE not used: ${why} (the source hash doesn't cover it)`,
     );
-  if (!dir) return cargoNative(t0, onBinary);
+  if (dir === null) return cargoNative(t0, onBinary);
   const { paths, built } = await cachedBuild(
     {
       dir,
@@ -188,18 +187,21 @@ async function cargoNative(
           say("[cargo]", l);
           return;
         }
-        const name = m.target?.name;
+        // No executable or name reads as "", which the checks below refuse.
+        const name = m.target?.name ?? "";
+        const executable = m.executable ?? "";
         if (
           m.reason !== "compiler-artifact" ||
-          !m.executable ||
-          !name ||
+          executable === "" ||
           !/^githost-(engine|runner)$/.test(name) ||
           seen.has(name)
         )
           return;
         seen.add(name);
-        log(`${name} ${m.fresh ? "up to date" : "built"} (${since(t0)})`);
-        onBinary?.(name, m.executable);
+        log(
+          `${name} ${m.fresh === true ? "up to date" : "built"} (${since(t0)})`,
+        );
+        onBinary?.(name, executable);
       },
     },
   );
@@ -400,7 +402,7 @@ export async function lock(): Promise<() => void> {
       } catch {}
       let alive = false;
       try {
-        if (pid) {
+        if (pid > 0) {
           process.kill(pid, 0);
           alive = true;
         }
@@ -408,10 +410,12 @@ export async function lock(): Promise<() => void> {
         alive = (k as NodeJS.ErrnoException).code === "EPERM";
       }
       // No pid yet: the owner is between mkdir and write; wait rather than steal.
-      if (pid && !alive) rmSync(lockDir, { recursive: true, force: true });
+      if (pid > 0 && !alive) rmSync(lockDir, { recursive: true, force: true });
       else {
         if (!waited) {
-          log(`waiting for another build in this checkout (pid ${pid || "?"})`);
+          log(
+            `waiting for another build in this checkout (pid ${pid > 0 ? pid : "?"})`,
+          );
           waited = true;
         }
         await new Promise((r) => setTimeout(r, 250));
@@ -433,7 +437,7 @@ export async function all(promises: Promise<unknown>[]): Promise<void> {
   const failed = (await Promise.allSettled(promises)).find(
     (r) => r.status === "rejected",
   );
-  if (failed) throw failed.reason;
+  if (failed !== undefined) throw failed.reason;
 }
 
 /** Build everything, in parallel, under the checkout's build lock. */

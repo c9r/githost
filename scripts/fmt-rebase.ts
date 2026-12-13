@@ -39,7 +39,7 @@ const FORMATTED = /\.(?:ts|tsx|mjs)$/;
 function reformat(): string {
   const text = git("show", "origin/main:.git-blame-ignore-revs");
   const sha = /^# oxfmt[^\n]*\n([0-9a-f]{40})$/m.exec(text)?.[1];
-  if (!sha)
+  if (sha === undefined)
     throw new Error(
       "no oxfmt commit in origin/main's .git-blame-ignore-revs: run git fetch",
     );
@@ -47,7 +47,7 @@ function reformat(): string {
 }
 
 function main(): void {
-  if (git("status", "--porcelain"))
+  if (git("status", "--porcelain") !== "")
     throw new Error("the working tree isn't clean: commit or stash first");
   const branch = git("symbolic-ref", "--short", "HEAD");
   const fmt = reformat();
@@ -115,9 +115,9 @@ function main(): void {
     }
     // Twice: oxfmt 0.82 settles some long signatures only on its second pass (the reformat had
     // two passes too), and a commit must come out as `pnpm fmt:check` wants it.
-    for (let pass = 0; pass < 2 && format.length; pass++)
+    for (let pass = 0; pass < 2 && format.length > 0; pass++)
       execFileSync(oxfmt, format, { cwd: root, stdio: "inherit" });
-    if (kept.length) git("add", "--", ...kept);
+    if (kept.length > 0) git("add", "--", ...kept);
     // -C keeps the message, author and date; --allow-empty: a commit that only reformatted.
     execFileSync(
       "git",

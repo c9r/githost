@@ -52,7 +52,7 @@ export function dockerfileInputs(dockerfile: string, context = root): string[] {
   const inputs = new Set<string>([dockerfile]);
   for (const line of text.split("\n")) {
     const m = /^\s*(COPY|ADD)\s+(.*)$/i.exec(line);
-    if (!m) continue;
+    if (m === null) continue;
     const [, , rest] = m;
     if (rest === undefined) throw new Error(`${dockerfile}: unparsed ${line}`);
     let args = rest.trim();
@@ -65,7 +65,8 @@ export function dockerfileInputs(dockerfile: string, context = root): string[] {
         throw new Error(
           `${dockerfile}: remote ADD ${src} can't be hashed; copy it into the repository`,
         );
-      const p = src.replace(/^\.\//, "").replace(/\/+$/, "") || ".";
+      const bare = src.replace(/^\.\//, "").replace(/\/+$/, "");
+      const p = bare !== "" ? bare : ".";
       if (p === ".")
         throw new Error(
           `${dockerfile}: COPY . copies the whole repository; name what it needs`,
@@ -88,7 +89,7 @@ export function imageTag(dockerfile: string, cwd = root): string {
     if (ALWAYS.includes(p)) continue;
     const hit = listing.split("\n").some((l) => {
       const path = l.split("\t")[1];
-      return path === p || path?.startsWith(`${p}/`);
+      return path !== undefined && (path === p || path.startsWith(`${p}/`));
     });
     if (!hit)
       throw new Error(`${dockerfile} copies ${p}, which isn't committed`);
@@ -126,8 +127,8 @@ export interface Manifest {
 
 /** How a registry client authenticates: see `registry`. */
 export interface RegistryAuth {
-  basic?: string;
-  token?: string;
+  basic?: string | undefined;
+  token?: string | undefined;
 }
 
 /** The calls a copy makes of a registry. */
@@ -171,21 +172,21 @@ export function registry(
     fetch: f = fetch,
   }: { auth?: RegistryAuth; fetch?: typeof fetch } = {},
 ): RegistryClient {
-  let bearer: string | null | undefined = null;
+  let bearer: string | undefined;
   const headers = (
     extra: Record<string, string> = {},
   ): Record<string, string> => ({
     ...extra,
-    ...(auth?.basic
+    ...(auth?.basic !== undefined
       ? { authorization: `Basic ${Buffer.from(auth.basic).toString("base64")}` }
       : {}),
-    ...(bearer ? { authorization: `Bearer ${bearer}` } : {}),
+    ...(bearer !== undefined ? { authorization: `Bearer ${bearer}` } : {}),
   });
   // A refusal while pulling: say what fixes it (pushes to Cloudflare's registry use basic auth).
   const denied = (status: number) =>
-    (status !== 401 && status !== 403) || auth?.basic
+    (status !== 401 && status !== 403) || auth?.basic !== undefined
       ? ""
-      : auth?.token
+      : auth?.token !== undefined
         ? " (the registry refused GITHOST_GHCR_TOKEN: it needs read:packages, from a user who can see the package)"
         : " (a private package needs GITHOST_GHCR_TOKEN)";
   async function call(
@@ -195,20 +196,31 @@ export function registry(
   ): Promise<Response> {
     const url = /^https?:/.test(path) ? path : `${base}${path}`;
     let res = await f(url, { method, ...init, headers: headers(init.headers) });
-    if (res.status === 401 && !auth?.basic && !bearer) {
+    if (
+      res.status === 401 &&
+      auth?.basic === undefined &&
+      bearer === undefined
+    ) {
       const ch = res.headers.get("www-authenticate") ?? "";
       const m = /^Bearer\s+(.*)$/i.exec(ch);
       const challenge = m?.[1];
       if (challenge === undefined) return res;
-      const params = Object.fromEntries(
-        [...challenge.matchAll(/(\w+)="([^"]*)"/g)].map((x) => [x[1], x[2]]),
+      // Both groups always match; an empty value ("") reads as unset.
+      const {
+        realm = "",
+        service = "",
+        scope = "",
+      } = Object.fromEntries(
+        [...challenge.matchAll(/(\w+)="([^"]*)"/g)].map(
+          (x): [string, string] => [x[1] ?? "", x[2] ?? ""],
+        ),
       );
-      const t = new URL(params.realm);
-      if (params.service) t.searchParams.set("service", params.service);
-      if (params.scope) t.searchParams.set("scope", params.scope);
+      const t = new URL(realm);
+      if (service !== "") t.searchParams.set("service", service);
+      if (scope !== "") t.searchParams.set("scope", scope);
       const tr = await f(
         t,
-        auth?.token
+        auth?.token !== undefined
           ? {
               headers: {
                 authorization: `Basic ${Buffer.from(auth.token).toString("base64")}`,
@@ -219,7 +231,9 @@ export function registry(
       if (!tr.ok)
         throw new Error(`${base}: token ${tr.status}${denied(tr.status)}`);
       const tj = (await tr.json()) as { token?: string; access_token?: string };
-      bearer = tj.token ?? tj.access_token;
+      // An empty token ("") reads as none, as a missing one does.
+      const got = tj.token ?? tj.access_token;
+      bearer = got === "" ? undefined : got;
       res = await f(url, { method, ...init, headers: headers(init.headers) });
     }
     return res;
@@ -311,7 +325,7 @@ export async function copyImage({
   log?: (line: string) => void;
 }): Promise<string> {
   let m = await from.client.manifest(from.repo, from.ref);
-  if (!m) throw new Error(`no image ${from.name}:${from.ref}`);
+  if (m === null) throw new Error(`no image ${from.name}:${from.ref}`);
   if (isIndex(m.type)) {
     const idx = JSON.parse(m.bytes.toString()) as { manifests: Descriptor[] };
     const pick = idx.manifests.find(
@@ -319,15 +333,15 @@ export async function copyImage({
         d.platform?.os === platform.os &&
         d.platform?.architecture === platform.architecture,
     );
-    if (!pick)
+    if (pick === undefined)
       throw new Error(
         `${from.name}:${from.ref} has no ${platform.os}/${platform.architecture} image`,
       );
     m = await from.client.manifest(from.repo, pick.digest);
-    if (!m) throw new Error(`${from.name}@${pick.digest} is missing`);
+    if (m === null) throw new Error(`${from.name}@${pick.digest} is missing`);
   }
   const have = await to.client.manifest(to.repo, to.tag);
-  if (have && have.digest === m.digest) {
+  if (have !== null && have.digest === m.digest) {
     log(`${to.name}:${to.tag} is already there`);
     return m.digest;
   }
@@ -371,8 +385,8 @@ export async function copyImage({
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
-  const [cmd, dockerfile] = process.argv.slice(2);
-  if (cmd !== "tag" || !dockerfile) {
+  const [cmd, dockerfile = ""] = process.argv.slice(2);
+  if (cmd !== "tag" || dockerfile === "") {
     console.error(
       "usage: node scripts/selfhost/images.ts tag <dockerfile, relative to the repository root>",
     );
