@@ -971,11 +971,14 @@ export class Repo extends DurableObject<Env> {
         // A merge queue taken off a rule clears it; one changed may start or land something.
         for (const base of queue.queuedBases(this.sql))
           queue.tick(this.db, base, now);
-        const s = rule
-          ? listRules(this.sql, after).find(
-              (r) => normalizePattern(r.pattern) === normalizePattern(pattern),
-            )!
-          : null;
+        const s =
+          rule === null
+            ? null
+            : (listRules(this.sql, after).find(
+                (r) =>
+                  normalizePattern(r.pattern) === normalizePattern(pattern),
+              ) ??
+              issues.refuse(500, `the rule for ${pattern} wasn't written`));
         // GitHub's branch_protection_rule event, attributed to the caller.
         this.emit(
           { ...a, repo: this.meta("name") ?? a.repo },
@@ -3348,7 +3351,10 @@ export class Repo extends DurableObject<Env> {
       ),
     );
     if ("error" in out) throw new Error(out.error);
-    return { review: this.review(out.ok.id)!, created: out.ok.created };
+    const review = this.review(out.ok.id);
+    // Closed or deleted between its write and this read.
+    if (review === undefined) throw new Error(`review ${out.ok.id} not found`);
+    return { review, created: out.ok.created };
   }
 
   /**
@@ -3439,11 +3445,11 @@ export class Repo extends DurableObject<Env> {
    * The base's protection rule evaluated for pull request `n` and caller `who` (pulls/gate.ts):
    * blockers with hints, approvals, mergeable_state. No subrequests.
    */
-  gate(n: number, who: Who, methods: Methods | null = null): Gate | null {
+  gate(n: number, who: Who, methods: Methods | null = null): Gate | undefined {
     const t = this.sql
       .exec<{ target: string }>("SELECT target FROM reviews WHERE id = ?", n)
       .toArray()[0];
-    if (!t) return null;
+    if (!t) return undefined;
     const tip = this.cur(t.target);
     return gate(this.sql, n, who, tip === ZERO_ID ? null : tip, methods);
   }
@@ -3651,16 +3657,23 @@ export class Repo extends DurableObject<Env> {
   issues(q: issues.IssueQuery) {
     return { ...issues.listIssues(this.sql, q), version: this.version() };
   }
-  /** A page of issue `n`'s comments (all issues': null), or null when there's no issue `n`. */
+  /** A page of issue `n`'s comments, or null when there's no issue `n`. */
   issueComments(
-    n: number | null,
+    n: number,
     since: number | undefined,
     page: number,
     perPage: number,
   ) {
-    if (n !== null && issues.issueRow(this.sql, n) === undefined) return null;
+    if (issues.issueRow(this.sql, n) === undefined) return null;
     return {
       ...issues.issueComments(this.sql, n, since, page, perPage),
+      version: this.version(),
+    };
+  }
+  /** A page of every issue's comments. */
+  allIssueComments(since: number | undefined, page: number, perPage: number) {
+    return {
+      ...issues.issueComments(this.sql, null, since, page, perPage),
       version: this.version(),
     };
   }
@@ -3711,7 +3724,7 @@ export class Repo extends DurableObject<Env> {
       ...pulls.listPulls(this.sql, q, (rows) =>
         issues.issueData(
           this.sql,
-          rows.map((r) => issues.issueRow(this.sql, r.number)!),
+          rows.flatMap((r) => issues.issueRow(this.sql, r.number) ?? []),
         ),
       ),
       version: this.version(),
@@ -3949,10 +3962,7 @@ export class Repo extends DurableObject<Env> {
     n: number,
     o: queue.EnqueueOpts,
   ): Promise<Result<queue.Entry & { position: number }>> {
-    const out = await this.tx((db, now) => {
-      queue.enqueue(db, a, n, o, now);
-      return queue.entryWithPosition(this.sql, n)!;
-    });
+    const out = await this.tx((db, now) => queue.enqueue(db, a, n, o, now));
     await this.armQueueAlarm();
     return out;
   }
@@ -3986,14 +3996,18 @@ export class Repo extends DurableObject<Env> {
         p.state === "closed"
       )
         return false;
-      if (queue.entryOf(this.sql, n)) return true;
+      if (queue.entryOf(this.sql, n) !== undefined) return true;
       const blockers = queue.enqueueBlockers(
         this.sql,
         n,
         { name: am.by, admin: am.admin },
         p.target,
       );
-      if (!blockers || blockers.length || !queue.queueOf(this.sql, p.target)) {
+      if (
+        !blockers ||
+        blockers.length ||
+        queue.queueOf(this.sql, p.target) === undefined
+      ) {
         this.sql.exec(
           "UPDATE reviews SET auto_merge_due = NULL WHERE id = ?",
           n,
@@ -4015,14 +4029,14 @@ export class Repo extends DurableObject<Env> {
     await this.armQueueAlarm();
   }
 
-  /** Step `build`, first half: what the engine needs, or null when the step is stale. */
+  /** Step `build`, first half: what the engine needs, or undefined when the step is stale. */
   queueBuildJob(
     n: number,
     gen: number,
-  ): (queue.BuildJob & { key: string; packs: string[] }) | null {
+  ): (queue.BuildJob & { key: string; packs: string[] }) | undefined {
     const j = queue.buildJob(this.sql, n, gen);
     const key = this.meta("key");
-    if (!j || !key) return null;
+    if (j === undefined || !key) return undefined;
     return {
       ...j,
       key,
@@ -4045,13 +4059,14 @@ export class Repo extends DurableObject<Env> {
   ): Promise<Result<ReturnType<typeof queue.built>>> {
     let packed = false;
     const out = await this.tx((db, now) => {
-      if (pack?.objects && r.ok && queue.buildJob(this.sql, n, gen)) {
+      const j = r.ok ? queue.buildJob(this.sql, n, gen) : undefined;
+      if (pack?.objects && j !== undefined) {
         this.insertPack(
           pack.key,
           pack.objects,
           pack.bytes,
           1,
-          queue.entryOf(this.sql, n)!.enqueuer,
+          j.enqueuer.name,
           undefined,
         );
         packed = true;
@@ -4063,8 +4078,8 @@ export class Repo extends DurableObject<Env> {
     return out;
   }
 
-  /** Step `land`, first half: whose authorization to check, or null when the step is stale. */
-  queueLandJob(n: number, gen: number): queue.LandJob | null {
+  /** Step `land`, first half: whose authorization to check, or undefined when the step is stale. */
+  queueLandJob(n: number, gen: number): queue.LandJob | undefined {
     return queue.landJob(this.sql, n, gen);
   }
 
@@ -4087,7 +4102,7 @@ export class Repo extends DurableObject<Env> {
     entries: queue.ListedEntry[];
   } {
     const b = base ?? this.headRef();
-    if (!b) return { base: null, config: null, entries: [] };
+    if (!b) return { base: null, config: undefined, entries: [] };
     const config = queue.queueOf(this.sql, b);
     // Each entry with its pull request's title and author, and its group's required checks: rows
     // of this DO (at most MAX_ENTRIES), for the queue page.
@@ -4128,16 +4143,23 @@ export class Repo extends DurableObject<Env> {
   reviewThread(n: number, id: number) {
     return threads.thread(this.sql, n, id);
   }
-  /** A page of review comments (pull request `n`'s, or every one: null), or null when there's no pull request `n`. */
+  /** A page of pull request `n`'s review comments (review `review`'s, or all: null), or null when there's no pull request `n`. */
   reviewComments(
-    n: number | null,
+    n: number,
     review: number | null,
     page: number,
     perPage: number,
   ) {
-    if (n !== null && !pulls.pullRow(this.sql, n)) return null;
+    if (pulls.pullRow(this.sql, n) === undefined) return null;
     return {
       ...pulls.reviewComments(this.sql, n, review, page, perPage),
+      version: this.version(),
+    };
+  }
+  /** A page of every pull request's review comments. */
+  allReviewComments(page: number, perPage: number) {
+    return {
+      ...pulls.reviewComments(this.sql, null, null, page, perPage),
       version: this.version(),
     };
   }
@@ -4610,7 +4632,10 @@ export class Repo extends DurableObject<Env> {
       link.baseKey,
       r.ok,
     );
-    return { ok: { n: r.ok, pull: pulls.getPull(this.sql, r.ok)! } };
+    const opened = pulls.getPull(this.sql, r.ok);
+    if (opened === undefined)
+      return { error: "pull request not found", status: 404 };
+    return { ok: { n: r.ok, pull: opened } };
   }
 
   /** In the base: a fork pull request as its re-sync needs it. */
@@ -4767,7 +4792,10 @@ export class Repo extends DurableObject<Env> {
       if (id === null)
         rid = this.rel.insert(r as NewRelease, a.name, a.kind, now);
       else this.rel.update((rid = id), r, now);
-      const rel = this.rel.get({ id: rid }, true)!;
+      const rel = this.rel.get({ id: rid }, true);
+      // Rolls the write back: what was just written can't be read.
+      if (rel === null)
+        throw new Error(`release ${rid} not found after its write`);
       this.releaseEvents(a, before, rel, base, now);
       return { error: null, release: rel };
     });

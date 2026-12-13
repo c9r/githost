@@ -173,24 +173,26 @@ export function mustIssue(sql: SqlStorage, n: number): IssueRow {
   return issueRow(sql, n) ?? refuse(404, "issue not found");
 }
 
+/** No reactions yet. */
+const noReactions = (): ReactionCounts => ({
+  total_count: 0,
+  "+1": 0,
+  "-1": 0,
+  laugh: 0,
+  confused: 0,
+  heart: 0,
+  hooray: 0,
+  rocket: 0,
+  eyes: 0,
+});
+
+/** Each of `ids`' reaction counts, by id; an id without reactions isn't in the map. */
 export function reactionCounts(
   sql: SqlStorage,
   subject: "issue" | "comment",
   ids: number[],
 ): Map<number, ReactionCounts> {
   const out = new Map<number, ReactionCounts>();
-  const empty = (): ReactionCounts => ({
-    total_count: 0,
-    "+1": 0,
-    "-1": 0,
-    laugh: 0,
-    confused: 0,
-    heart: 0,
-    hooray: 0,
-    rocket: 0,
-    eyes: 0,
-  });
-  for (const id of ids) out.set(id, empty());
   if (ids.length === 0) return out;
   const rows = sql
     .exec<{ id: number; content: Reaction; n: number }>(
@@ -200,7 +202,8 @@ export function reactionCounts(
     )
     .toArray();
   for (const r of rows) {
-    const c = out.get(r.id)!;
+    const c = out.get(r.id) ?? noReactions();
+    out.set(r.id, c);
     c[r.content] = r.n;
     c.total_count += r.n;
   }
@@ -264,7 +267,7 @@ export function issueData(sql: SqlStorage, rows: IssueRow[]): IssueData[] {
       .map((x) => ({ login: x.login, kind: x.kind })),
     milestoneRow: ms.find((m) => m.number === r.milestone) ?? null,
     comments: counts.find((c) => c.issue === r.number)?.n ?? 0,
-    reactions: reactions.get(r.number)!,
+    reactions: reactions.get(r.number) ?? noReactions(),
     pr: pr(prs.find((p) => p.id === r.number)),
   }));
 }
@@ -1058,7 +1061,7 @@ export function commentRows(
     "comment",
     rows.map((c) => c.id),
   );
-  return rows.map((c) => ({ ...c, reactions: r.get(c.id)! }));
+  return rows.map((c) => ({ ...c, reactions: r.get(c.id) ?? noReactions() }));
 }
 
 export function commentById(
@@ -1375,7 +1378,7 @@ export function saveLabel(
       p.description ?? null,
       now,
     );
-  const out = label(db.sql, name)!;
+  const out = label(db.sql, name) ?? refuse(404, "label not found");
   db.emit(
     a,
     "label",
@@ -1490,7 +1493,7 @@ export function saveMilestone(
   const num =
     cur?.number ??
     db.sql.exec<{ id: number }>("SELECT last_insert_rowid() AS id").one().id;
-  const out = milestone(db.sql, num)!;
+  const out = milestone(db.sql, num) ?? refuse(404, "milestone not found");
   db.emit(
     a,
     "milestone",

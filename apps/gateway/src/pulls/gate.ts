@@ -76,15 +76,18 @@ export interface Who {
 const short = (s: string) => s.slice(0, 7);
 const branch = (r: string) => r.replace(/^refs\/heads\//, "");
 
-/** The rule for `ref`, from the DO's own tables. */
-export function ruleFor(sql: SqlStorage, ref: string): StoredRule | null {
-  return effectiveRule(listRules(sql, readMeta(sql)?.protected ?? []), ref);
+/** The rule for `ref`, from the DO's own tables, or undefined when none applies. */
+export function ruleFor(sql: SqlStorage, ref: string): StoredRule | undefined {
+  return (
+    effectiveRule(listRules(sql, readMeta(sql)?.protected ?? []), ref) ??
+    undefined
+  );
 }
 
 /**
- * Evaluate pull request `n` against its base's rule for `who`. `tip`: the base's current tip;
- * `methods`: mergeability just computed for (head, tip), else the stored check is used if it is
- * for this head and tip.
+ * Evaluate pull request `n` against its base's rule for `who`, or undefined when there's no such
+ * pull request. `tip`: the base's current tip; `methods`: mergeability just computed for (head,
+ * tip), else the stored check is used if it is for this head and tip.
  */
 export function gate(
   sql: SqlStorage,
@@ -92,7 +95,7 @@ export function gate(
   who: Who,
   tip: string | null,
   methods: Methods | null = null,
-): Gate | null {
+): Gate | undefined {
   const r = sql
     .exec<{
       author: string;
@@ -107,7 +110,7 @@ export function gate(
       n,
     )
     .toArray()[0];
-  if (r === undefined) return null;
+  if (r === undefined) return undefined;
   const s = ruleFor(sql, r.target);
   const rule: Rule | null = s?.rule ?? null;
   // The rule's parts, null when the base has no rule or the rule hasn't the part.
