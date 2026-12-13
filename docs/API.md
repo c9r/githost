@@ -1142,6 +1142,8 @@ remote: …and 4 more files. 2 other branches change them; the newest is pull re
 The lines cover the paths *this push* changed, so a later push that touches other files doesn't
 repeat an overlap it already reported. The branch's whole set is in `GET …/overlaps?ref=<branch>`
 and on its pull request's page. "for alice" names an agent's owner; people are named alone.
+The pusher's own other branches are left out of the lines (the API still lists them): you know
+your own work, and a mirror's sync identity pushes every branch.
 
 The second pusher always learns at push. The first learns from the event below. The lookup reads
 the Repo DO's own index in the same call that updates the refs, so a push makes no extra request.

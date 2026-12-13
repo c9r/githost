@@ -704,4 +704,40 @@ export async function overlap(t: Helpers) {
       );
     },
   );
+
+  await check(
+    "overlap: a push names other agents' branches, never the pusher's own",
+    async () => {
+      // From main as it is now, so each branch changes only src/own.ts.
+      await git(work, "fetch", "-q", remote(R, pia), "main");
+      const tip = await git(work, "rev-parse", "FETCH_HEAD");
+      const push = async (name: string, who: Account) => {
+        await git(work, "checkout", "-q", "-B", name, tip);
+        writeFileSync(join(work, "src/own.ts"), `${name} ${Math.random()}\n`);
+        await git(work, "add", "src/own.ts");
+        await git(work, "commit", "-qm", `${name}: change src/own.ts`);
+        const r = await sh("git", ["push", remote(R, who), name], work);
+        eq(r.code, 0, `push ${name}: ${r.stderr}`);
+        return r.stderr;
+      };
+      const indexed = (n: number) =>
+        poll(
+          () => ok<Hit[]>("GET", `${V}/overlaps?path=src/own.ts`, as(pia)),
+          (l) => l.length === n,
+          `${n} branch(es) on src/own.ts indexed`,
+        );
+      await push("pia/own-1", pia);
+      await indexed(1);
+      const again = await push("pia/own-2", pia);
+      expect(!/also changed/.test(again), `pia's second branch: ${again}`);
+      await indexed(2);
+      const other = await push("quin/own", quin);
+      expect(
+        new RegExp(
+          `remote: src/own\\.ts is also changed by ${pia.name}( for \\S+)? on pia/own-[12],`,
+        ).test(other),
+        `quin's push: ${other}`,
+      );
+    },
+  );
 }
