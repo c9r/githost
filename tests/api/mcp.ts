@@ -727,10 +727,18 @@ export async function run(t: Helpers): Promise<void> {
         (j: Searched) => j.total_count,
       );
       // Each match's line and text, as GitHub's text_matches, at the route's cost (same() above).
-      const found = (await tool(rd, "search", { repo, query: "mcp" })).out
-        .structuredContent;
-      const note = found.items.find((i: any) => i.path === "notes/a.md");
-      expect(note, `notes/a.md found: ${JSON.stringify(found.items)}`);
+      type Found = {
+        items: {
+          path: string;
+          text_matches: { line?: number; fragment: string }[];
+        }[];
+      };
+      const found = (await tool<Found>(rd, "search", { repo, query: "mcp" }))
+        .out.structuredContent;
+      const note = must(
+        found.items.find((i) => i.path === "notes/a.md"),
+        `notes/a.md found: ${JSON.stringify(found.items)}`,
+      );
       eq(
         [note.text_matches[0]?.line, note.text_matches[0]?.fragment],
         [3, "hello mcp"],
@@ -742,15 +750,29 @@ export async function run(t: Helpers): Promise<void> {
   await check(
     "mcp: repos names full_name; commit_files starts a branch with from; record has a brief form",
     async () => {
-      const listed = (await tool(rd, "repos", {})).out.structuredContent;
+      // The shapes this check reads (docs/api/mcp.md, docs/api/code.md).
+      type Listed = { repositories: { full_name: string }[] };
+      type Made = {
+        commit: { sha: string; tree: { sha: string } };
+        old: string;
+        files: Record<string, string>;
+      };
+      type Logged = { commits: { oid: string }[] };
+      type Brief = Record<string, unknown> & { brief?: boolean };
+      const commitError = async (a: Principal, args: Record<string, unknown>) =>
+        (await tool<ToolError>(a, "commit_files", { repo, ...args })).out;
+
+      const listed = (await tool<Listed>(rd, "repos", {})).out
+        .structuredContent;
       expect(
-        listed.repositories.some((x: any) => x.full_name === repo),
-        `full_name ${repo}: ${JSON.stringify(listed.repositories.map((x: any) => x.full_name))}`,
+        listed.repositories.some((x) => x.full_name === repo),
+        `full_name ${repo}: ${JSON.stringify(listed.repositories.map((x) => x.full_name))}`,
       );
       // A branch from main, made by its first commit; an edit based on what main has.
-      const status = (await tool(w, "read_file", { repo, path: "STATUS.md" }))
-        .out.structuredContent.sha;
-      const { out: b1 } = await tool(w, "commit_files", {
+      const status = (
+        await tool<{ sha: string }>(w, "read_file", { repo, path: "STATUS.md" })
+      ).out.structuredContent.sha;
+      const { out: b1 } = await tool<Made>(w, "commit_files", {
         repo,
         branch: "start-here",
         from: "main",
@@ -764,112 +786,117 @@ export async function run(t: Helpers): Promise<void> {
           { path: "branch.md", content: "new\n", base: null },
         ],
       });
-      expect(!b1.isError, `from: ${b1.content[0]?.text}`);
-      const sha: string = b1.structuredContent.commit.sha;
+      expect(b1.isError !== true, `from: ${b1.content[0]?.text}`);
+      const sha = b1.structuredContent.commit.sha;
       eq(b1.structuredContent.old, "0".repeat(40), "a new branch");
-      const log = await ok<any>("GET", `${R}/log?limit=1`);
+      const log = await ok<
+        { agent: string; ref: string; old: string; new: string }[]
+      >("GET", `${R}/log?limit=1`);
       eq(
-        [log[0].agent, log[0].ref, log[0].old, log[0].new],
+        [log[0]?.agent, log[0]?.ref, log[0]?.old, log[0]?.new],
         [w.name, "refs/heads/start-here", "0".repeat(40), sha],
         "the log: the branch created, by the agent",
       );
-      const main = (await tool(rd, "log", { repo, limit: 1 })).out
-        .structuredContent.commits[0].oid;
+      const main = must(
+        (await tool<Logged>(rd, "log", { repo, limit: 1 })).out
+          .structuredContent.commits[0]?.oid,
+        "main's tip",
+      );
       const parent = (
-        await tool(rd, "log", { repo, ref: "start-here", limit: 2 })
-      ).out.structuredContent.commits[1].oid;
+        await tool<Logged>(rd, "log", { repo, ref: "start-here", limit: 2 })
+      ).out.structuredContent.commits[1]?.oid;
       eq(parent, main, "its parent is main's tip");
-      const { out: b2 } = await tool(w, "commit_files", {
-        repo,
-        branch: "start-here",
-        from: "main",
-        message: "again",
-        edits: [{ path: "x.md", content: "x\n", base: null }],
-      });
+      const refused = (out: ToolOut<ToolError>) => [
+        out.isError,
+        out.structuredContent.status,
+      ];
+      const x = [{ path: "x.md", content: "x\n", base: null }];
       eq(
-        [b2.isError, b2.structuredContent.status],
+        refused(
+          await commitError(w, {
+            branch: "start-here",
+            from: "main",
+            message: "again",
+            edits: x,
+          }),
+        ),
         [true, 422],
         "the branch exists",
       );
-      const { out: b3 } = await tool(w, "commit_files", {
-        repo,
-        branch: "nowhere",
-        from: "no-such-branch",
-        message: "x",
-        edits: [{ path: "x.md", content: "x\n", base: null }],
-      });
       eq(
-        [b3.isError, b3.structuredContent.status],
+        refused(
+          await commitError(w, {
+            branch: "nowhere",
+            from: "no-such-branch",
+            message: "x",
+            edits: x,
+          }),
+        ),
         [true, 404],
         "from names no branch",
       );
-      const { out: b4 } = await tool(w, "commit_files", {
+      const { out: b4 } = await tool<Made>(w, "commit_files", {
         repo,
         branch: "from-a-commit",
         from: main,
         message: "from a commit",
         edits: [{ path: "y.md", content: "y\n", base: null }],
       });
-      expect(!b4.isError, `from a commit: ${b4.content[0]?.text}`);
-      const { out: b5 } = await tool(w, "commit_files", {
-        repo,
-        branch: "from-nothing",
-        from: "1".repeat(40),
-        message: "x",
-        edits: [{ path: "x.md", content: "x\n", base: null }],
-      });
+      expect(b4.isError !== true, `from a commit: ${b4.content[0]?.text}`);
       eq(
-        [b5.isError, b5.structuredContent.status],
+        refused(
+          await commitError(w, {
+            branch: "from-nothing",
+            from: "1".repeat(40),
+            message: "x",
+            edits: x,
+          }),
+        ),
         [true, 422],
         "from names no commit",
       );
-      const { out: b6 } = await tool(rd, "commit_files", {
-        repo,
-        branch: "reader-branch",
-        from: "main",
-        message: "x",
-        edits: [{ path: "x.md", content: "x\n", base: null }],
-      });
       eq(
-        [b6.isError, b6.structuredContent.status],
+        refused(
+          await commitError(rd, {
+            branch: "reader-branch",
+            from: "main",
+            message: "x",
+            edits: x,
+          }),
+        ),
         [true, 403],
         "a reader can't",
       );
 
       // from names a commit: only one this repository holds. A blob or a tree isn't one, and
       // nor is a commit only a fork has (packs are per repository; the network shares none here).
+      const blob = must(b1.structuredContent.files["branch.md"], "the blob");
       for (const [id, what] of [
-        [b1.structuredContent.files["branch.md"], "a blob"],
+        [blob, "a blob"],
         [b1.structuredContent.commit.tree.sha, "a tree"],
-      ] as const) {
-        const { out } = await tool(w, "commit_files", {
-          repo,
-          branch: `from-${what.replace(" ", "-")}`,
-          from: id,
-          message: "x",
-          edits: [{ path: "x.md", content: "x\n", base: null }],
-        });
+      ] as const)
         eq(
-          [out.isError, out.structuredContent.status],
+          refused(
+            await commitError(w, {
+              branch: `from-${what.replace(" ", "-")}`,
+              from: id,
+              message: "x",
+              edits: x,
+            }),
+          ),
           [true, 422],
           `from names ${what}`,
         );
-      }
       // A branch that doesn't exist, without from: 404, naming from as the way to start it.
-      const { out: missing } = await tool(w, "commit_files", {
-        repo,
+      const missing = await commitError(w, {
         branch: "not-yet",
         expect: main,
         message: "x",
         edits: [{ path: "x.md", content: "x\n" }],
       });
-      eq(
-        [missing.isError, missing.structuredContent.status],
-        [true, 404],
-        "no such branch",
-      );
+      eq(refused(missing), [true, 404], "no such branch");
       expect(
-        /start it with from/.test(missing.structuredContent.error),
+        /start it with from/.test(missing.structuredContent.error ?? ""),
         `names from: ${missing.structuredContent.error}`,
       );
       const forkName = `mcp-fork-${base}`;
@@ -879,26 +906,25 @@ export async function run(t: Helpers): Promise<void> {
       });
       eq(forked.status, 202, `fork: ${forked.text}`);
       const forkRepo = `${rd.name}/${forkName}`;
-      let only = "";
-      for (let i = 0; i < 100 && !only; i++) {
-        const { out } = await tool(rd, "commit_files", {
+      let only: string | undefined;
+      for (let i = 0; i < 100 && only === undefined; i++) {
+        const { out } = await tool<Made>(rd, "commit_files", {
           repo: forkRepo,
           message: "only in the fork",
           edits: [{ path: "fork-only.md", content: "fork\n", base: null }],
         });
-        if (!out.isError) only = out.structuredContent.commit.sha;
+        if (out.isError !== true) only = out.structuredContent.commit.sha;
         else await new Promise((f) => setTimeout(f, 100));
       }
-      expect(only, "a commit in the fork");
-      const { out: b7 } = await tool(w, "commit_files", {
-        repo,
-        branch: "from-the-fork",
-        from: only,
-        message: "x",
-        edits: [{ path: "x.md", content: "x\n", base: null }],
-      });
       eq(
-        [b7.isError, b7.structuredContent.status],
+        refused(
+          await commitError(w, {
+            branch: "from-the-fork",
+            from: must(only, "a commit in the fork"),
+            message: "x",
+            edits: x,
+          }),
+        ),
         [true, 422],
         "from names a commit only the fork has",
       );
@@ -911,8 +937,8 @@ export async function run(t: Helpers): Promise<void> {
       );
 
       // brief: the top of the record, from the same route at the same cost.
-      const full = await tool(rd, "record", { repo });
-      const brief = await tool(rd, "record", { repo, brief: true });
+      const full = await tool<Brief>(rd, "record", { repo });
+      const brief = await tool<Brief>(rd, "record", { repo, brief: true });
       const bd = brief.out.structuredContent;
       eq(
         [
@@ -927,7 +953,8 @@ export async function run(t: Helpers): Promise<void> {
       );
       eq(brief.cost, full.cost, "brief costs what the record costs");
       expect(
-        brief.out.content[0].text!.length < full.out.content[0].text!.length,
+        (brief.out.content[0]?.text ?? "").length <
+          (full.out.content[0]?.text ?? "").length,
         "brief is shorter",
       );
     },
