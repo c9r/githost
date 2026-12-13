@@ -517,6 +517,9 @@ export type GroundOpts = Common & {
   ground?: string | undefined;
 };
 /** A person or an agent: one individual of the colony, alone in its round. Warm light for people, cool for agents. */
+/** The finest line a night creature draws on a tile of 40px or under, in CSS pixels. */
+const NIGHT_LINE_PX = 1.25;
+
 export function individual(
   name: string,
   kind: Kind,
@@ -556,6 +559,13 @@ export function individual(
   // a second stream for the traits that tell neighbors apart (form, light count and place); it never disturbs the first
   const v = rng(hash(name + "/" + kind + "/traits"));
   const small = size < 28;
+  // By night, on a tile of 40px or under, no line is finer than NIGHT_LINE_PX: pale glass on a dark
+  // ground fades to nothing thinner than that (a fine-line creature read as a dim smudge at 32px). In
+  // drawing units, through the creature's scale; by day, and on larger tiles, every line is as drawn.
+  const floor =
+    !day && size <= 40 ? (NIGHT_LINE_PX * 100) / size / (small ? 1.22 : 1.08) : 0;
+  /** A line's width: as drawn (`as`, its text today), or the night floor where that is wider. */
+  const sw = (w: number, as = String(w)): string => (floor > w ? f(floor) : as);
   const pick = Math.floor(r() * 5);
   const lc = (
     day
@@ -585,7 +595,7 @@ export function individual(
   const line = day ? "#1c5680" : CREATURE.night.glass;
   const glass = day
     ? `fill="rgba(40,110,160,${small ? ".12" : ".07"})" stroke="#1c5680" stroke-opacity="${small ? ".95" : ".7"}" stroke-width="${small ? 2.6 : 1.3}"`
-    : `fill="rgba(170,225,255,.10)" stroke="#cdeeff" stroke-opacity=".62" stroke-width="${small ? 2.6 : 1.3}"`;
+    : `fill="rgba(170,225,255,.10)" stroke="#cdeeff" stroke-opacity="${floor > 0 ? ".8" : ".62"}" stroke-width="${sw(small ? 2.6 : 1.3)}"`;
   const light = (x: number, y: number, R0: number) => {
     const R = R0 * (small ? 1.3 : 1);
     return `<circle cx="${f(x)}" cy="${f(y)}" r="${f(R * 2.1)}" fill="${lc}" opacity="${day ? 0.45 : 0.55}" filter="url(#${id}b)"${day ? ' style="mix-blend-mode:multiply"' : ""}/><circle cx="${f(x)}" cy="${f(y)}" r="${f(R)}" fill="${lc}"/><circle cx="${f(x)}" cy="${f(y)}" r="${f(R * 0.45)}" fill="#fffaf0"/>`;
@@ -637,7 +647,7 @@ export function individual(
       `<path d="M${f(-w)},${f(h / 2)} C${f(-w)},${f(-h * 0.9)} ${f(w)},${f(-h * 0.9)} ${f(w)},${f(h / 2)} Q0,${f(h / 2 - 16)} ${f(-w)},${f(h / 2)}Z" ${glass}/>` +
       (small
         ? ""
-        : `<path d="M${f(-w * 0.6)},${f(h / 2 - 3)} C${f(-w * 0.6)},${f(-h * 0.45)} ${f(w * 0.6)},${f(-h * 0.45)} ${f(w * 0.6)},${f(h / 2 - 3)}" fill="none" stroke="${line}" stroke-opacity=".3" stroke-width=".8"/><path d="M${f(-w * 0.55)},${f(-h * 0.3)} Q${f(-w * 0.2)},${f(-h * 0.55)} ${f(w * 0.2)},${f(-h * 0.52)}" fill="none" stroke="${day ? "#1c5680" : "#fff"}" stroke-opacity="${day ? 0.35 : 0.7}" stroke-width="1.2" stroke-linecap="round"/>`) +
+        : `<path d="M${f(-w * 0.6)},${f(h / 2 - 3)} C${f(-w * 0.6)},${f(-h * 0.45)} ${f(w * 0.6)},${f(-h * 0.45)} ${f(w * 0.6)},${f(h / 2 - 3)}" fill="none" stroke="${line}" stroke-opacity=".3" stroke-width="${sw(0.8, ".8")}"/><path d="M${f(-w * 0.55)},${f(-h * 0.3)} Q${f(-w * 0.2)},${f(-h * 0.55)} ${f(w * 0.2)},${f(-h * 0.52)}" fill="none" stroke="${day ? "#1c5680" : "#fff"}" stroke-opacity="${day ? 0.35 : 0.7}" stroke-width="${sw(1.2)}" stroke-linecap="round"/>`) +
       (lights === 3
         ? light(-w * 0.32, h * 0.1, 3.6 * k) + light(w * 0.32, h * 0.1, 3.6 * k)
         : light(0, place < 0.5 ? -h * 0.05 : h * 0.22, 5.5 * k));
@@ -654,7 +664,7 @@ export function individual(
         : cls === 1
           ? i % 2 === 0 && i / 2 < lights
           : i >= n - lights);
-    body = `<path d="M0,-30 Q${f(4 - r() * 8)},-8 0,6" fill="none" stroke="${line}" stroke-opacity=".5" stroke-width="${small ? 2.4 : 1.2}"/>`;
+    body = `<path d="M0,-30 Q${f(4 - r() * 8)},-8 0,6" fill="none" stroke="${line}" stroke-opacity=".5" stroke-width="${sw(small ? 2.4 : 1.2)}"/>`;
     for (let i = 0; i < n; i++) {
       const a = (i / n) * Math.PI * 2 + r(),
         d = i === 0 ? 0 : 9 + r() * 4;
@@ -681,7 +691,7 @@ export function individual(
       d += ` L${f(x)},${f(y)}`;
       pts.push([x, y]);
     }
-    body = `<path d="${d}" fill="none" stroke="${lc}" stroke-opacity=".75" stroke-width="${small ? 3.2 : 1.6}" stroke-linecap="round"/>`;
+    body = `<path d="${d}" fill="none" stroke="${lc}" stroke-opacity=".75" stroke-width="${sw(small ? 3.2 : 1.6)}" stroke-linecap="round"/>`;
     let n = small ? 2 : 4 + Math.floor(r() * 3);
     // an agent's coil: its beads of light follow its traits, in count and in where along the spring they sit
     if (lights !== 0) n = small ? lights : lights + 2;
@@ -705,7 +715,7 @@ export function individual(
     sc = day ? "#c9772f" : CREATURE.night.body;
   const stem = small
     ? ""
-    : `<path d="M${f(-80 * side)},${f(cy - 30 - sag)} Q${f(-20 * side)},${f(cy - 4)} 0,${f(cy - 3)} T${f(80 * side)},${f(cy - 34 + sag)}" fill="none" stroke="${sc}" stroke-opacity=".55" stroke-width="1.7" stroke-linecap="round"/><path d="M0,${f(cy - 3)} L0,${f(cy + 1)}" stroke="${sc}" stroke-opacity=".55" stroke-width="1.4"/>`;
+    : `<path d="M${f(-80 * side)},${f(cy - 30 - sag)} Q${f(-20 * side)},${f(cy - 4)} 0,${f(cy - 3)} T${f(80 * side)},${f(cy - 34 + sag)}" fill="none" stroke="${sc}" stroke-opacity=".55" stroke-width="${sw(1.7)}" stroke-linecap="round"/><path d="M0,${f(cy - 3)} L0,${f(cy + 1)}" stroke="${sc}" stroke-opacity=".55" stroke-width="${sw(1.4)}"/>`;
   const ground = o.ground ?? (day ? CREATURE.day.ground : CREATURE.night.tile);
   return `${svgOpen("0 0 100 100", size, o)}<defs><clipPath id="${id}c">${kind === "agent" && o.shape !== "round" ? '<rect width="100" height="100" rx="24"/>' : '<circle cx="50" cy="50" r="50"/>'}</clipPath>${blur(
     id + "b",

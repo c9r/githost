@@ -182,7 +182,7 @@ const lede = [activity, ...(asks.length > 0 ? [asks.join(", ")] : [])].join(". "
           <ul class="sheet">
             {summary.map((a) => (
               <li class="event item-row roomy ov-agent">
-                <span class="ov-agent-mark"><IdentityMark name={a.agent} kind={a.kind as Kind} size={32} /></span>
+                <span class="ov-agent-mark"><IdentityMark name={a.agent} kind={a.kind as Kind} size={40} /></span>
                 <div class="item-main">
                   <p class="ov-agent-who"><a class="ov-agent-name" href={agentPath(a.agent)}>{a.agent}</a>{a.kind === "agent" && <span class="sr-only"> (agent)</span>}{a.owner && <span class="ov-for ink-links">for <a href={`/${a.owner}`}>{a.owner}</a></span>}</p>
                   <p class="what ink-links">{a.what} <span class="muted">in {a.repos.map((r, i) => <>{i > 0 && ", "}<a href={repoPath(r)}>{r}</a></>)}</span></p>
@@ -331,6 +331,10 @@ const lede = [activity, ...(asks.length > 0 ? [asks.join(", ")] : [])].join(". "
   .ov-sec { display: flex; flex-direction: column; gap: var(--space-3); }
   /* What each agent did: its mark, its name and whom it acts for, what it did, the latest thing
      and the session behind it. The agents are the page's subject, so they read at body size. */
+  /* The agents are met here, so each critter is drawn at 40px (GitHub's size in a feed) and the row's
+     lead is as wide; the name's line sits level with the critter's upper half. */
+  .ov-agent.item-row { grid-template-columns: 2.5rem minmax(0, 1fr) auto; }
+  .ov-agent-mark { display: flex; }
   .ov-agent-who { display: flex; align-items: baseline; gap: var(--space-2); flex-wrap: wrap; font-size: var(--text-body); }
   .ov-agent-name { font-weight: var(--fw-medium); color: var(--fg-default); overflow-wrap: anywhere; }
   .ov-for { font-size: var(--text-sm); color: var(--fg-muted); }
