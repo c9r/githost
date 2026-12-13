@@ -308,8 +308,7 @@ What choosing it means.
 
 A file without `decided` is open. Who decided and when are never front-matter keys: they are the
 commit that set `decided` (the commit whose file says it while none of its parents' does, so a
-merge that only carries the answer in isn't it), and who pushed that commit as githost saw it
-it: the push, or a `/files` commit's caller (`pusher`, null where githost has no record of it, as
+merge that only carries the answer in isn't it), and who pushed that commit as githost saw it: the push, or a `/files` commit's caller (`pusher`, null where githost has no record of it, as
 for history from before). Removing `decided` reopens a decision. The engine finds that commit in
 each push's range, else in history from the tip, walking at most 500 and 2000 commits; when
 neither reaches it, `decided_by` is null and `known` false. Decision files go into the issue
