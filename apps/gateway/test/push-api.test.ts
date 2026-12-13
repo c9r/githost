@@ -353,3 +353,80 @@ describe("presence", () => {
     expect(rows.every((x) => x.until > Date.now())).toBe(true);
   });
 });
+
+describe("notification stats", () => {
+  it("pushes sent are counted by the hour; a site admin reads them, nobody else", async () => {
+    const as = await person("pa-noor");
+    const sub = await subscription();
+    expect(
+      (
+        await call(as, "POST", "/user/push/devices", {
+          subscription: sub,
+          name: "Phone",
+        })
+      ).status,
+    ).toBe(201);
+    const sent: string[] = [];
+    await runInDurableObject(inbox("pa-noor"), async (_: Inbox, state) => {
+      const now = Date.now();
+      const s = (n: number): Settled => ({
+        thread: 0,
+        key: `acme/atlas|Issue|${String(n)}`,
+        repo: { id: 1, full_name: "acme/atlas", visibility: "private" },
+        subject: {
+          type: "Issue",
+          number: n,
+          title: `Subject ${String(n)}`,
+          url: `/acme/atlas/issues/${String(n)}`,
+        },
+        reason: "mention",
+        change: { by: ["ana"], items: [{ kind: "comments", count: 1 }] },
+        actor: { login: "ana", type: "User" },
+        at: now,
+      });
+      // One subject: one push of one line. Then five at once: one summary of five lines.
+      queuePushes(state.storage.sql, [s(1)], now);
+      await drainPushes(state.storage.sql, env, now, (_e, _d, p) => {
+        sent.push(p.title);
+        return Promise.resolve({ kind: "sent" });
+      });
+      queuePushes(state.storage.sql, [2, 3, 4, 5, 6].map(s), now);
+      await drainPushes(state.storage.sql, env, now, (_e, _d, p) => {
+        sent.push(p.title);
+        return Promise.resolve({ kind: "sent" });
+      });
+    });
+    expect(sent).toHaveLength(2);
+    const path = "/admin/users/pa-noor/notification-stats?hours=2";
+    expect((await call(as, "GET", path)).status).toBe(403);
+    const r = await call(ADMIN, "GET", path);
+    expect(r.status).toBe(200);
+    const body = await r.json<{
+      login: string;
+      hours: {
+        hour: string;
+        deliveries: Record<string, number>;
+        lines: Record<string, number>;
+        nil: number;
+        fold: number;
+      }[];
+    }>();
+    expect(body.login).toBe("pa-noor");
+    expect(body.hours).toHaveLength(1);
+    expect(body.hours[0]).toMatchObject({
+      deliveries: { push: 2 },
+      lines: { push: 6 },
+      nil: 0,
+      fold: 0,
+    });
+    expect(
+      (
+        await call(
+          ADMIN,
+          "GET",
+          "/admin/users/pa-noor/notification-stats?hours=0",
+        )
+      ).status,
+    ).toBe(422);
+  });
+});
