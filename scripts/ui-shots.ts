@@ -517,13 +517,15 @@ for (const [sig, code] of [
   ["SIGTERM", 143],
   ["SIGHUP", 129],
 ] as const)
-  process.once(sig, () =>
-    Promise.race([
-      browser?.close(),
-      new Promise<void>((r) => setTimeout(r, 5000)),
-    ])
-      .catch(() => {})
-      .finally(() => process.exit(code)),
+  process.once(
+    sig,
+    () =>
+      void Promise.race([
+        browser?.close(),
+        new Promise<void>((r) => setTimeout(r, 5000)),
+      ])
+        .catch(() => {})
+        .finally(() => process.exit(code)),
   );
 
 const began = Date.now();

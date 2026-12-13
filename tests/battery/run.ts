@@ -1739,11 +1739,15 @@ const sigs: [NodeJS.Signals, number][] = [
   ["SIGHUP", 129],
 ];
 for (const [sig, code] of sigs) {
-  process.once(sig, async () => {
-    if (SERVER !== null) await stopServer(SERVER).catch(() => {});
-    removeTmp();
-    process.exit(code);
-  });
+  process.once(
+    sig,
+    () =>
+      void (async () => {
+        if (SERVER !== null) await stopServer(SERVER).catch(() => {});
+        removeTmp();
+        process.exit(code);
+      })(),
+  );
 }
 
 main().catch((e) => {

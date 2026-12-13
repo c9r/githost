@@ -10,6 +10,7 @@ import { execFileSync, spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
+import type * as Playwright from "playwright-core";
 import { createServer } from "node:net";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -22,8 +23,7 @@ import type { Browser, BrowserContext } from "playwright-core";
 const here = dirname(fileURLToPath(import.meta.url));
 const app = join(here, "..");
 const require = createRequire(import.meta.url);
-const playwright = () =>
-  require("playwright-core") as typeof import("playwright-core");
+const playwright = () => require("playwright-core") as typeof Playwright;
 
 // What page.evaluate() callbacks run against: the page's own globals (this tsconfig has no DOM lib).
 interface PageElement {
