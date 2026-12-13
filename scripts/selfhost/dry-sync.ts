@@ -10,7 +10,7 @@ export async function startSyncStandIn(
   token: string,
   spec = "",
 ): Promise<{ base: string; describe: string; close: () => Promise<void> }> {
-  const [pages = 3, accepted = Infinity] = String(spec || "3")
+  const [pages = 3, accepted = Infinity] = (spec !== "" ? spec : "3")
     .split(",")
     .map((x) => (x === "" ? undefined : Number(x)));
   let calls = 0;

@@ -46,6 +46,7 @@ import type { Seed, Shot } from "./ui-pages.ts";
 import type { Dispatch } from "./seed-ci.ts";
 import { startFakeRunner } from "../tests/api/fake-runner.ts";
 import type { FakeRunner } from "../tests/api/fake-runner.ts";
+import { env } from "./env.ts";
 
 // tests/ui/capture.ts is checked under tests/ui/tsconfig.json, with the DOM lib its page.evaluate
 // functions need and this program leaves out: a static import would pull it in here without that
@@ -122,7 +123,8 @@ const opt = (k: string) => {
 const flag = (k: string) => args.includes(k);
 const CHECK = flag("--check");
 const SHOOT = flag("--shoot");
-const EXECUTABLE = opt("--executable");
+// "" (not given, or given empty): the installed Chrome.
+const EXECUTABLE = opt("--executable") ?? "";
 const ONLY = opt("--only")?.split(",");
 // --states: the interaction-state crops (STATE_TARGETS); alone, or with --only, those pages too.
 const STATES_ONLY = flag("--states");
@@ -132,9 +134,9 @@ const README = flag("--readme");
 const WORKERS = Number(opt("--workers") ?? "4");
 const ROWS_ONLY = flag("--rows");
 // `--rows counts,labels`: those ROW_TARGETS alone.
-const rowsArg = opt("--rows");
+const rowsArg = opt("--rows") ?? "";
 const ROW_IDS =
-  rowsArg && !rowsArg.startsWith("--") ? rowsArg.split(",") : null;
+  rowsArg !== "" && !rowsArg.startsWith("--") ? rowsArg.split(",") : null;
 const SCALES = (opt("--scales") ?? "2").split(",").map(Number);
 // Dense text rows (rowShots below): a page (by shot id, so seeded paths resolve) and the rows on it.
 const ROW_TARGETS = [
@@ -459,9 +461,10 @@ const out = resolve(
       sha.slice(0, 12) + (dirty ? "-dirty" : ""),
     ),
 );
-const TOKEN = process.env.ACCEPTANCE_TOKEN || `shots-${process.pid}`;
-let BASE = opt("--base");
-let seedFile = opt("--seed");
+const TOKEN = env("ACCEPTANCE_TOKEN") ?? `shots-${process.pid}`;
+// "" (not given, or given empty): serve here, and seed.
+let BASE = opt("--base") ?? "";
+let seedFile = opt("--seed") ?? "";
 let server: ChildProcessByStdio<null, Readable, Readable> | undefined;
 let browser: Browser | undefined;
 let runner: FakeRunner<Dispatch> | undefined;
@@ -469,11 +472,11 @@ let runner: FakeRunner<Dispatch> | undefined;
 let composer: Promise<Page> | undefined;
 // The seed's temp dir: its path is printed when made, and it is removed on every exit path
 // (success, failure, SIGINT, SIGTERM, SIGHUP), so a crashed run leaves nothing behind.
-let work: string | null = null;
+let work: string | undefined;
 const removeWork = () => {
-  if (!work) return;
+  if (work === undefined) return;
   const w = work;
-  work = null;
+  work = undefined;
   try {
     rmSync(w, { recursive: true, force: true, maxRetries: 3 });
   } catch (e) {
@@ -504,8 +507,9 @@ for (const [sig, code] of [
 const began = Date.now();
 const since = () => `${((Date.now() - began) / 1000).toFixed(0)} s`;
 try {
-  if (!BASE) {
-    const port = process.env.PORT ? Number(process.env.PORT) : await freePort();
+  if (BASE === "") {
+    const givenPort = env("PORT");
+    const port = givenPort !== undefined ? Number(givenPort) : await freePort();
     BASE = `http://127.0.0.1:${port}`;
     // CI's runner side is played by the seed (scripts/seed-ci.ts) through a stand-in runner.
     runner = await startFakeRunner<Dispatch>();
@@ -543,7 +547,7 @@ try {
     await new Promise((ok) => setTimeout(ok, 2000));
     console.error(`serving ${BASE} after ${since()}`);
   }
-  if (!seedFile) {
+  if (seedFile === "") {
     work = mkdtempSync(join(tmpdir(), "githost-shots-"));
     console.error(`temp dir ${work}`);
     const r = spawnSync(
@@ -559,7 +563,7 @@ try {
         `seed failed:\n${r.stdout.split("\n").slice(-6).join("\n")}\n${r.stderr.replace(/^.*xcrun_db.*\n/gm, "")}`,
       );
     seedFile = join(work, "seed.json");
-    if (runner) {
+    if (runner !== undefined) {
       const demo: DemoSeed = JSON.parse(readFileSync(seedFile, "utf8"));
       demo.ci = await seedCi({
         base: BASE,
@@ -580,9 +584,9 @@ try {
   seed.commits = await findCommits(BASE, seed, cookie);
   const list = README
     ? shots(seed).filter((s) => README_SHOTS.some((r) => r.id === s.id))
-    : (STATES_ONLY || ROWS_ONLY) && !SHOOT && !ONLY
+    : (STATES_ONLY || ROWS_ONLY) && !SHOOT && ONLY === undefined
       ? []
-      : shots(seed).filter((s) => !ONLY || ONLY.includes(s.id));
+      : shots(seed).filter((s) => ONLY === undefined || ONLY.includes(s.id));
   if (list.some((s) => s.id.startsWith("search"))) await waitForIndex(cookie);
   let bad = 0;
   for (const s of list) {
@@ -600,19 +604,22 @@ try {
   }
   if (CHECK) {
     console.error(
-      bad
+      bad > 0
         ? `${bad} of ${list.length} failed`
         : `all ${list.length} pages answer as expected`,
     );
-    process.exitCode = bad ? 1 : 0;
+    process.exitCode = bad > 0 ? 1 : 0;
   } else {
     mkdirSync(out, { recursive: true });
     const { chromium } = await import("playwright-core");
+    const cdp = env("PROGRAM_BROWSER");
     browser =
-      process.env.PROGRAM_BROWSER && !EXECUTABLE
-        ? await chromium.connectOverCDP(process.env.PROGRAM_BROWSER) // the platform's headless Chrome, outside the sandbox
+      cdp !== undefined && EXECUTABLE === ""
+        ? await chromium.connectOverCDP(cdp) // the platform's headless Chrome, outside the sandbox
         : await chromium.launch(
-            EXECUTABLE ? { executablePath: EXECUTABLE } : { channel: "chrome" },
+            EXECUTABLE !== ""
+              ? { executablePath: EXECUTABLE }
+              : { channel: "chrome" },
           );
     // Every image is one screencast frame (tests/ui/capture.ts), never a screenshot: a screenshot
     // holds a display-sleep assertion that keeps the owner's display awake. A whole page is one frame,
@@ -636,7 +643,7 @@ try {
       try {
         if (s.auth !== false)
           await ctx.addCookies([
-            { name: "githost_session", value: session.session, url: BASE! },
+            { name: "githost_session", value: session.session, url: BASE },
           ]);
         const page = await ctx.newPage();
         const res = await page.goto(BASE + s.path, { waitUntil: "load" });
@@ -709,16 +716,16 @@ try {
     else if (taken > 0) {
       writeReadme(out, list, sha, dirty);
       console.error(
-        `${taken} shots in ${out}, ${((Date.now() - started) / 1000).toFixed(0)} s${bad ? `, ${bad} failed` : ""}`,
+        `${taken} shots in ${out}, ${((Date.now() - started) / 1000).toFixed(0)} s${bad > 0 ? `, ${bad} failed` : ""}`,
       );
     }
     if (ROWS_ONLY)
       bad += await rowShots(out, session.session, sha, shots(seed));
     if (STATES_ONLY) bad += await stateShots(out, session.session, sha);
-    process.exitCode = bad ? 1 : 0;
+    process.exitCode = bad > 0 ? 1 : 0;
   }
 } finally {
-  if (browser)
+  if (browser !== undefined)
     console.error(`ui-shots: ${captures.n} captures, all screencast frames`);
   await browser?.close();
   server?.kill("SIGTERM");
@@ -741,7 +748,7 @@ async function stateShots(
   sha: string,
 ): Promise<number> {
   const base = BASE;
-  if (base === undefined) throw new Error("stateShots: BASE is not set");
+  if (base === "") throw new Error("stateShots: BASE is not set");
   const sdir = join(dir, "states");
   mkdirSync(sdir, { recursive: true });
   let bad = 0;
@@ -766,11 +773,12 @@ async function stateShots(
             await page.goto(base + t.path, { waitUntil: "load" });
             await page.evaluate(() => document.fonts.ready);
             await page.mouse.move(width - 1, width < 600 ? 843 : 899);
-            if (t.open) await page.locator(t.open).first().click();
+            if (t.open !== undefined)
+              await page.locator(t.open).first().click();
             const el = page.locator(t.el).first();
             // A row's state is the row's: hover the row itself, focus and press its link.
             const target =
-              t.rowHover && state === "hover"
+              t.rowHover === true && state === "hover"
                 ? page.locator(t.frame).first()
                 : el;
             if (!(await el.isVisible()))
@@ -838,7 +846,7 @@ async function stateShots(
           rows.push(
             await Promise.all(
               row.map(async (c) => {
-                if (!c) return null;
+                if (c === null) return null;
                 const img = new Image();
                 img.src = `data:image/png;base64,${c.b64}`;
                 await img.decode();
@@ -864,7 +872,7 @@ async function stateShots(
         );
         const c = document.createElement("canvas");
         const first = rows[0];
-        if (!first) throw new Error("state sheet: no rows");
+        if (first === undefined) throw new Error("state sheet: no rows");
         c.width = gap + (w + gap) * first.length;
         c.height = gap + (h + lh + gap) * rows.length;
         const g = c.getContext("2d")!;
@@ -876,8 +884,8 @@ async function stateShots(
             const x = gap + j * (w + gap),
               y = gap + i * (h + lh + gap);
             g.fillStyle = "#fff";
-            g.fillText(cell ? cell.label : "missing", x, y + 20);
-            if (cell) g.drawImage(cell.img, x, y + lh);
+            g.fillText(cell !== null ? cell.label : "missing", x, y + 20);
+            if (cell !== null) g.drawImage(cell.img, x, y + lh);
           }),
         );
         return c.toDataURL("image/png");
@@ -892,14 +900,14 @@ async function stateShots(
   await page.close();
   const rows = STATE_TARGETS.map(
     (t) =>
-      `| ${t.title} | \`${t.path}\` | ${t.ref ? `compare [${t.ref}](${t.ref}.png)` : ""} | [sheet](${t.id}.png) · ${THEMES.flatMap((th) => STATES.map((st) => `[${st} ${th}](${t.id}.${st}.${th}.png)`)).join(" · ")} |`,
+      `| ${t.title} | \`${t.path}\` | ${t.ref !== undefined ? `compare [${t.ref}](${t.ref}.png)` : ""} | [sheet](${t.id}.png) · ${THEMES.flatMap((th) => STATES.map((st) => `[${st} ${th}](${t.id}.${st}.${th}.png)`)).join(" · ")} |`,
   );
   writeFileSync(
     join(sdir, "README.md"),
     `# Interaction states at githost ${sha.slice(0, 12)}\n\nTaken ${new Date().toISOString().slice(0, 16)}Z by \`scripts/ui-shots.ts\` (\`--states\` for these alone): 1440 wide (390 where the target says so) at 2x, light and dark; each target at rest, hovered, keyboard-focused and active (mouse held down), cropped to its frame. The sheets put the states across, light above dark. Check each against [CHECKLIST.md](../../CHECKLIST.md) "States".\n\n| Target | Page | Reference | Crops |\n|---|---|---|---|\n${rows.join("\n")}\n`,
   );
   console.error(
-    `${done.length} state crops in ${sdir}${bad ? `, ${bad} failed` : ""}`,
+    `${done.length} state crops in ${sdir}${bad > 0 ? `, ${bad} failed` : ""}`,
   );
   return bad;
 }
@@ -916,7 +924,7 @@ async function rowShots(
   all: Shot[],
 ): Promise<number> {
   const base = BASE;
-  if (base === undefined) throw new Error("rowShots: BASE is not set");
+  if (base === "") throw new Error("rowShots: BASE is not set");
   const rdir = join(dir, "rows");
   mkdirSync(rdir, { recursive: true });
   let bad = 0;
@@ -934,12 +942,12 @@ async function rowShots(
           { name: "githost_session", value: sessionId, url: base },
         ]);
         for (const t of ROW_TARGETS.filter(
-          (t) => !ROW_IDS || ROW_IDS.includes(t.id),
+          (t) => ROW_IDS === null || ROW_IDS.includes(t.id),
         )) {
           const path = all.find((s) => s.id === t.shot)?.path;
           const page = await ctx.newPage();
           try {
-            if (!path) throw new Error(`no shot "${t.shot}"`);
+            if (path === undefined) throw new Error(`no shot "${t.shot}"`);
             await page.goto(base + path, { waitUntil: "load" });
             await page.evaluate(() => document.fonts.ready);
             await page.mouse.move(width - 1, 1);
@@ -951,7 +959,7 @@ async function rowShots(
             });
             const rows = page.locator(t.rows);
             const n = Math.min(ROWS_PER_TARGET, await rows.count());
-            if (!n) throw new Error(`no rows match ${t.rows}`);
+            if (n === 0) throw new Error(`no rows match ${t.rows}`);
             for (let i = 0; i < n; i++) {
               const row = rows.nth(i);
               await row.evaluate((el) =>
@@ -994,7 +1002,7 @@ async function rowShots(
         await ctx.close();
       }
   const rows = ROW_TARGETS.filter(
-    (t) => !ROW_IDS || ROW_IDS.includes(t.id),
+    (t) => ROW_IDS === null || ROW_IDS.includes(t.id),
   ).map(
     (t) =>
       `| ${t.title} | \`${t.rows}\` | ${done
@@ -1007,7 +1015,7 @@ async function rowShots(
     `# Dense rows at githost ${sha.slice(0, 12)}\n\nTaken ${new Date().toISOString().slice(0, 16)}Z by \`scripts/ui-shots.ts --rows\`: the first ${ROWS_PER_TARGET} rows of each page, light and dark, 1440 and 390, at ${SCALES.map((s) => `${s}x`).join(" and ")}, each cut out of one screencast frame. Check text on its baseline, marks beside names, and each row's rhythm.\n\n| Rows | Selector | Crops (row.theme.width@scale) |\n|---|---|---|\n${rows.join("\n")}\n`,
   );
   console.error(
-    `${done.length} row crops in ${rdir}${bad ? `, ${bad} failed` : ""}`,
+    `${done.length} row crops in ${rdir}${bad > 0 ? `, ${bad} failed` : ""}`,
   );
   return bad;
 }

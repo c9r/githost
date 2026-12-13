@@ -25,19 +25,25 @@ import {
   stopBuilds,
 } from "./build.ts";
 import { startFront } from "./front.ts";
+import { env } from "./env.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-const port = Number(process.env.PORT || 8787);
+/** `--var <name>:<value>` for wrangler, from the variable `from`; none when that is unset. */
+const varIfSet = (name: string, from = name): string[] => {
+  const v = env(from);
+  return v === undefined ? [] : ["--var", `${name}:${v}`];
+};
+const port = Number(env("PORT") ?? 8787);
 const token = process.env.ACCEPTANCE_TOKEN ?? "";
-if (!token)
+if (token === "")
   console.error(
     "warning: ACCEPTANCE_TOKEN is not set; /acceptance/* will refuse every request",
   );
 // A state directory serve made itself is removed when serve stops: each run stores whole
 // repositories, and runs left behind fill the disk. One passed in is the caller's, and kept.
-const ownState = !process.env.GITHOST_STATE_DIR;
-const state =
-  process.env.GITHOST_STATE_DIR || mkdtempSync(join(tmpdir(), "githost-"));
+const givenState = env("GITHOST_STATE_DIR");
+const ownState = givenState === undefined;
+const state = givenState ?? mkdtempSync(join(tmpdir(), "githost-"));
 const removeState = () => {
   if (!ownState) return;
   try {
@@ -56,7 +62,7 @@ mkdirSync(state, { recursive: true });
 // side call /internal/ci with it).
 const givenSecret = process.env.INTERNAL_SECRET;
 const secret =
-  givenSecret && givenSecret.length >= 32
+  givenSecret !== undefined && givenSecret.length >= 32
     ? givenSecret
     : randomBytes(32).toString("hex");
 // The runner's own door: derived as the gateway derives it (apps/gateway/src/ci/dispatchtoken.ts).
@@ -199,7 +205,7 @@ const freePorts = async (n: number): Promise<number[]> => {
 // Runner Container. RUNNER_URL in the environment means someone else's runner (a test's fake):
 // then none is started here. Ours starts only after "ready", and nothing else waits for it: the
 // gateway treats a runner it can't reach as unavailable. Its failing doesn't stop serve.
-const ownRunner = !process.env.RUNNER_URL;
+const ownRunner = env("RUNNER_URL") === undefined;
 const [enginePort, runnerPort, wranglerPort] = await freePorts(3);
 if (
   enginePort === undefined ||
@@ -229,7 +235,7 @@ function startNative(
   { critical, env }: { critical: boolean; env: Record<string, string> },
 ): Promise<void> {
   const stale = staleBinary(`githost-${name}`, bin);
-  if (stale) return Promise.reject(new Error(stale));
+  if (stale !== null) return Promise.reject(new Error(stale));
   const c = spawn(
     bin,
     // The gateway's /internal door, directly: the engine's bodies come in whole already.
@@ -284,12 +290,13 @@ const since = () => `${((performance.now() - t0) / 1000).toFixed(1)}s`;
 // last built. scripts/gate.ts builds once and starts every suite's serves this way, so parallel
 // serves in one checkout neither queue on the build lock nor see another suite rebuild the web UI
 // (apps/web's ui.test.ts runs `astro build` into apps/web/dist).
-const prebuilt = process.env.GITHOST_PREBUILT;
-const webDist = prebuilt ? join(prebuilt, "web") : join(root, "apps/web/dist");
+const prebuilt = env("GITHOST_PREBUILT");
+const webDist =
+  prebuilt !== undefined ? join(prebuilt, "web") : join(root, "apps/web/dist");
 let binary: Record<string, Promise<string>>,
   native: Promise<void>,
   workers: Promise<void>;
-if (prebuilt) {
+if (prebuilt !== undefined) {
   log(
     `prebuilt: binaries from ${prebuilt}, Workers as built (state in ${state})`,
   );
@@ -299,7 +306,7 @@ if (prebuilt) {
     join(webDist, "server/wrangler.json"),
   ];
   const missing = need.filter((p) => !existsSync(p));
-  if (missing.length) {
+  if (missing.length > 0) {
     log(
       `GITHOST_PREBUILT is set but ${missing.join(", ")} is missing: build first (node scripts/build.ts)`,
     );
@@ -328,7 +335,8 @@ if (prebuilt) {
   native = buildNative({
     onBinary: (name, path) => {
       const done = built[name];
-      if (!done) throw new Error(`cargo built an unexpected binary ${name}`);
+      if (done === undefined)
+        throw new Error(`cargo built an unexpected binary ${name}`);
       done(path);
     },
   });
@@ -342,7 +350,8 @@ if (prebuilt) {
 // failure is the runner's alone.
 const nativeBinary = (name: string): Promise<string> => {
   const bin = binary[name];
-  if (!bin) return Promise.reject(new Error(`no native binary ${name}`));
+  if (bin === undefined)
+    return Promise.reject(new Error(`no native binary ${name}`));
   return Promise.race([
     bin,
     native.then(() => Promise.reject(new Error(`cargo built no ${name}`))),
@@ -414,45 +423,25 @@ function startWrangler(): ChildProcess {
       "--var",
       `SUBREQUEST_BUDGET:${process.env.SUBREQUEST_BUDGET ?? "enforce"}`,
       // Webhook retry delays (seconds, comma-separated); tests shorten them.
-      ...(process.env.HOOK_BACKOFF
-        ? ["--var", `HOOK_BACKOFF:${process.env.HOOK_BACKOFF}`]
-        : []),
+      ...varIfSet("HOOK_BACKOFF"),
       // Webhooks to loopback and private addresses (tests' local receivers): refused unless set.
-      ...(process.env.WEBHOOK_PRIVATE_TARGETS
-        ? [
-            "--var",
-            `WEBHOOK_PRIVATE_TARGETS:${process.env.WEBHOOK_PRIVATE_TARGETS}`,
-          ]
-        : []),
+      ...varIfSet("WEBHOOK_PRIVATE_TARGETS"),
       // The connector's client documents and redirects on loopback http (tests only): refused unless set.
-      ...(process.env.OAUTH_CIMD_ALLOW_LOOPBACK
-        ? [
-            "--var",
-            `OAUTH_CIMD_ALLOW_LOOPBACK:${process.env.OAUTH_CIMD_ALLOW_LOOPBACK}`,
-          ]
-        : []),
-      ...(process.env.CI_MAX_INFLIGHT_DISPATCHES
-        ? [
-            "--var",
-            `CI_MAX_INFLIGHT_DISPATCHES:${process.env.CI_MAX_INFLIGHT_DISPATCHES}`,
-          ]
-        : []),
+      ...varIfSet("OAUTH_CIMD_ALLOW_LOOPBACK"),
+      ...varIfSet("CI_MAX_INFLIGHT_DISPATCHES"),
       // The repack merge cap in bytes (apps/gateway/src/packstore.ts; default 4 GiB); the engine reads the same variable.
-      ...(process.env.GITHOST_REPACK_MAX_BYTES
-        ? ["--var", `REPACK_MAX_BYTES:${process.env.GITHOST_REPACK_MAX_BYTES}`]
-        : []),
+      ...varIfSet("REPACK_MAX_BYTES", "GITHOST_REPACK_MAX_BYTES"),
       // Rate limits, tests only (tests/api/limits.ts): JSON overrides of the defaults (apps/gateway/src/accounts/ratelimit.ts). Never in production.
-      ...(process.env.GITHOST_RATE_LIMITS
-        ? ["--var", `RATE_LIMITS:${process.env.GITHOST_RATE_LIMITS}`]
-        : []),
+      ...varIfSet("RATE_LIMITS", "GITHOST_RATE_LIMITS"),
       // Sign-in providers (docs/selfhost/signin.md): AUTH_* and ADMIN_CLAIM pass through as given (tests/signin
       // points them at its mock IdP). AUTH_SECRET signs the flow's cookies: fresh each start unless given.
       "--var",
-      `AUTH_SECRET:${process.env.AUTH_SECRET || randomBytes(32).toString("base64")}`,
+      `AUTH_SECRET:${env("AUTH_SECRET") ?? randomBytes(32).toString("base64")}`,
       ...Object.entries(process.env)
         .filter(
           ([k, v]) =>
-            v &&
+            v !== undefined &&
+            v !== "" &&
             (/^AUTH_(GITHUB|GOOGLE|OIDC)_[A-Z_]+$/.test(k) ||
               k === "ADMIN_CLAIM"),
         )
@@ -466,14 +455,8 @@ function startWrangler(): ChildProcess {
         "STRIPE_WEBHOOK_SECRET",
         "STRIPE_PORTAL_CONFIGURATION",
         "STRIPE_API_BASE",
-      ].flatMap((k) =>
-        process.env[`GITHOST_${k}`]
-          ? ["--var", `${k}:${process.env[`GITHOST_${k}`]}`]
-          : [],
-      ),
-      ...(process.env.GITHOST_ENGINE_IDLE_MS
-        ? ["--var", `ENGINE_IDLE_MS:${process.env.GITHOST_ENGINE_IDLE_MS}`]
-        : []),
+      ].flatMap((k) => varIfSet(k, `GITHOST_${k}`)),
+      ...varIfSet("ENGINE_IDLE_MS", "GITHOST_ENGINE_IDLE_MS"),
     ],
     {
       cwd: join(root, "apps/gateway"),
@@ -535,9 +518,10 @@ await until(async () => {
       );
       const body = res.ok ? ((await res.json()) as { pending?: number }) : null;
       if (body?.pending === 0) break;
-      last = body
-        ? `${body.pending} rows pending`
-        : `HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`;
+      last =
+        body !== null
+          ? `${body.pending} rows pending`
+          : `HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`;
     } catch (e) {
       last = (e as Error).message;
     }

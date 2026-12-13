@@ -31,6 +31,7 @@ import {
 import type { WriteStream } from "node:fs";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
+import { env } from "./env.ts";
 
 const SPOOL_AT = 8 << 20;
 export const LOCAL_MAX_BODY = 4 * 1024 ** 3;
@@ -41,8 +42,8 @@ type ReceiveError = Error & { status?: number };
 /** A request body, read in full: in memory (`buf`) or in a spool file (`file`); `done` removes the file. */
 interface Body {
   size: number;
-  buf?: Buffer;
-  file?: string | null;
+  buf?: Buffer | undefined;
+  file?: string | undefined;
   done: () => void;
 }
 interface FrontOptions {
@@ -121,7 +122,7 @@ export function startFront({
     if (Number(req.headers["content-length"] ?? 0) > maxBody)
       return fail(413, `request body exceeds ${maxBody} bytes\n`);
     receive(req, spoolDir, maxBody, async (err, body) => {
-      if (err) return fail(err.status ?? 400, err.message + "\n");
+      if (err !== null) return fail(err.status ?? 400, err.message + "\n");
       if (!(await whenReady()))
         return (body!.done(), fail(503, "gateway not up yet\n"));
       if (hasBody) headers["content-length"] = String(body!.size);
@@ -153,7 +154,7 @@ export function startFront({
         up.end();
         return;
       }
-      if (body!.file)
+      if (body!.file !== undefined)
         createReadStream(body!.file, { highWaterMark: 1 << 20 })
           .on("error", () => up.destroy())
           .pipe(up);
@@ -179,7 +180,7 @@ export function startFront({
       for (let i = 0; i < req.rawHeaders.length; i += 2)
         lines.push(`${req.rawHeaders[i]}: ${req.rawHeaders[i + 1]}`);
       s.write(lines.join("\r\n") + "\r\n\r\n");
-      if (head?.length) s.write(head);
+      if (head.length > 0) s.write(head);
       s.pipe(socket).pipe(s);
     });
     s.on("error", () => socket.destroy());
@@ -224,11 +225,12 @@ export function startFront({
 // requests for any other host are refused (403) and never forwarded: the front is not an open
 // proxy. docs/api/gh.md, "gh".
 const GH_LOCAL = "github.localhost";
+
 // GITHOST_FRONT_REFUSED_LOG=<file>: every refused proxy request (another host, CONNECT) is appended
 // there as a line, so a test (tests/gh) can fail on any attempt to reach beyond the host.
 function refused(what: string) {
-  const file = process.env.GITHOST_FRONT_REFUSED_LOG;
-  if (file)
+  const file = env("GITHOST_FRONT_REFUSED_LOG");
+  if (file !== undefined)
     try {
       appendFileSync(file, `${what}\n`);
     } catch {}
@@ -245,9 +247,9 @@ export function ghLocalPath(url: string): string | null {
   }
   if (
     u.protocol !== "http:" ||
-    u.username ||
-    u.password ||
-    (u.port && u.port !== "80")
+    u.username !== "" ||
+    u.password !== "" ||
+    (u.port !== "" && u.port !== "80")
   )
     return null;
   const rest = u.pathname + u.search;
@@ -267,11 +269,11 @@ function receive(
 ) {
   let parts: Buffer[] = [];
   let size = 0;
-  let file: string | null = null;
-  let sink: WriteStream | null = null;
+  let file: string | undefined;
+  let sink: WriteStream | undefined;
   let failed = false;
   const done = () => {
-    if (file) rmSync(file, { force: true });
+    if (file !== undefined) rmSync(file, { force: true });
   };
   const fail = (e: ReceiveError) => {
     if (failed) return;
@@ -291,14 +293,14 @@ function receive(
         }),
       );
     }
-    if (!sink && size > SPOOL_AT) {
+    if (sink === undefined && size > SPOOL_AT) {
       file = join(spoolDir, `body-${randomBytes(8).toString("hex")}`);
       sink = createWriteStream(file);
       sink.on("error", (e) => fail(Object.assign(e, { status: 507 })));
       for (const p of parts) sink.write(p);
       parts = [];
     }
-    if (sink) {
+    if (sink !== undefined) {
       if (!sink.write(d)) {
         req.pause();
         sink.once("drain", () => req.resume());
@@ -311,7 +313,8 @@ function receive(
   );
   req.on("end", () => {
     if (failed) return;
-    if (!sink) return cb(null, { size, buf: Buffer.concat(parts, size), done });
+    if (sink === undefined)
+      return cb(null, { size, buf: Buffer.concat(parts, size), done });
     sink.end(() => (failed ? null : cb(null, { size, file, done })));
   });
 }

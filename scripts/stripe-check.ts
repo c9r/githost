@@ -33,7 +33,8 @@ interface StripeObject {
   id: string;
   mode?: string;
   client_reference_id?: string;
-  customer?: string;
+  /** Stripe sends null for a session with no customer yet. */
+  customer?: string | null | undefined;
   data?: { id: string }[];
   settings?: { dashboard?: { display_name?: string } };
   error?: { message?: string };
@@ -111,12 +112,12 @@ async function stripeApi(
 ): Promise<StripeObject> {
   const body = new URLSearchParams();
   const walk = (k: string, v: unknown): unknown =>
-    v && typeof v === "object"
+    v !== null && typeof v === "object"
       ? Object.entries(v).forEach(([kk, vv]) => walk(`${k}[${kk}]`, vv))
       : v !== undefined &&
         body.append(k, String(v as string | number | boolean | null));
   Object.entries(params).forEach(([k, v]) => walk(k, v));
-  const url = `https://api.stripe.com${path}${method === "GET" && body.size ? `?${body.toString()}` : ""}`;
+  const url = `https://api.stripe.com${path}${method === "GET" && body.size > 0 ? `?${body.toString()}` : ""}`;
   const res = await fetch(url, {
     method,
     headers: {
@@ -152,7 +153,8 @@ const price = await must(
       active: "true",
       limit: 1,
     });
-    if (found.data![0]) return found.data![0].id;
+    const first = found.data![0];
+    if (first !== undefined) return first.id;
     const product = await stripeApi("POST", "/v1/products", {
       name: "githost check (test mode)",
     });
@@ -281,15 +283,15 @@ await must(
 async function http(
   method: string,
   path: string,
-  { auth, body }: { auth?: string; body?: unknown } = {},
+  { auth, body }: { auth?: string | undefined; body?: unknown } = {},
 ) {
   const res = await fetch(`${BASE}${path}`, {
     method,
     headers: {
-      ...(auth ? { authorization: auth } : {}),
-      ...(body ? { "content-type": "application/json" } : {}),
+      ...(auth !== undefined ? { authorization: auth } : {}),
+      ...(body !== undefined ? { "content-type": "application/json" } : {}),
     },
-    body: body ? JSON.stringify(body) : null,
+    body: body !== undefined ? JSON.stringify(body) : null,
   });
   const text = await res.text();
   let json: Reply | null = null;
@@ -320,7 +322,7 @@ async function until(
   let v: Reply | null = null;
   while (Date.now() - t0 < ms) {
     v = await view();
-    if (v && pred(v)) return v;
+    if (v !== null && pred(v)) return v;
     await sleep(1000);
   }
   throw new Error(
@@ -338,12 +340,12 @@ const session = await must(
     );
     if (r.status !== 201) throw new Error(`${r.status} ${r.text}`);
     const id = /\/(cs_test_[A-Za-z0-9]+)/.exec(r.json!.url)?.[1];
-    if (!id) throw new Error(`no session id in ${r.json!.url}`);
+    if (id === undefined) throw new Error(`no session id in ${r.json!.url}`);
     const s = await stripeApi("GET", `/v1/checkout/sessions/${id}`);
     if (
       s.mode !== "subscription" ||
       s.client_reference_id !== person.login ||
-      !s.customer
+      (s.customer ?? "") === ""
     )
       throw new Error(
         `session ${JSON.stringify({ mode: s.mode, client_reference_id: s.client_reference_id, customer: s.customer })}`,
@@ -353,7 +355,7 @@ const session = await must(
   },
 );
 
-let sub_id: string | null | undefined = null;
+let sub_id: string | undefined;
 await must(
   INTERACTIVE
     ? "you pay in Checkout (test card 4242 4242 4242 4242, any future date, any CVC)"
@@ -410,7 +412,7 @@ await must("the customer portal opens for the account's customer", async () => {
 await must(
   "canceling in Stripe falls back to the free plan, keeping the record",
   async () => {
-    if (!sub_id) {
+    if (sub_id === undefined) {
       const list = await stripeApi("GET", "/v1/subscriptions", {
         customer: session.customer,
         limit: 1,
@@ -422,7 +424,8 @@ await must(
       (v) => v.plan === "free" && v.subscription?.status === "canceled",
       "plan free",
     );
-    if (!v.hasCustomer) throw new Error("the customer record went away");
+    if (v.hasCustomer !== true)
+      throw new Error("the customer record went away");
   },
 );
 

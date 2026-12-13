@@ -10,7 +10,7 @@ export class StillFilling extends Error {
   pending: number | null;
   constructor(pending: number | null, why: string) {
     super(
-      `the instance is still filling its indexes${pending ? ` (${pending} left)` : ""}; rerun \`pnpm selfhost\` to continue (${why}).\n` +
+      `the instance is still filling its indexes${pending !== null && pending !== 0 ? ` (${pending} left)` : ""}; rerun \`pnpm selfhost\` to continue (${why}).\n` +
         "  It's deployed and serving. Until a run reports them complete, lists and searches can show partial results.",
     );
     this.pending = pending;
@@ -28,7 +28,7 @@ type Reply = Pick<Response, "ok" | "status" | "text"> &
   Partial<Pick<Response, "json">>;
 
 export interface MigrateOptions {
-  expiresAt?: number;
+  expiresAt?: number | undefined;
   waitMs?: number;
   fetch?: (
     url: string,
@@ -63,7 +63,7 @@ export async function migrate(
   let pending: number | null = null;
   let failingSince: number | null = null;
   for (;;) {
-    if (expiresAt && now() > expiresAt - MARGIN_MS)
+    if (expiresAt !== undefined && now() > expiresAt - MARGIN_MS)
       throw new StillFilling(pending, "this run's setup token expires");
     let r: Reply;
     try {
@@ -103,7 +103,9 @@ export async function migrate(
       throw new Error(
         `${origin}/-/setup/migrate answered ${r.status} ${await r.text()} for ${Math.round(waitMs / 60_000)} minutes. Check that the hostname resolves (docs/selfhost/troubleshooting.md), then rerun \`pnpm selfhost\`.`,
       );
-    say(`  waiting for ${origin} (${r.status || (await r.text())})…`);
+    say(
+      `  waiting for ${origin} (${r.status !== 0 ? r.status : await r.text()})…`,
+    );
     await sleep(10_000);
   }
 }

@@ -24,14 +24,17 @@ import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const args = process.argv.slice(2);
-const opt = (k: string) => {
+/** A flag's value; an empty one ("") reads as not given. */
+const opt = (k: string): string | undefined => {
   const i = args.indexOf(k);
-  return i >= 0 ? args[i + 1] : undefined;
+  const v = i >= 0 ? args[i + 1] : undefined;
+  return v === "" ? undefined : v;
 };
-const base = args.find(
-  (a, i) => !a.startsWith("--") && !(i > 0 && args[i - 1] === "--only"),
-);
-if (!base) {
+const base =
+  args.find(
+    (a, i) => !a.startsWith("--") && !(i > 0 && args[i - 1] === "--only"),
+  ) ?? "";
+if (base === "") {
   console.error("usage: pnpm ui:same <base-commit> [--only id,id] [--keep]");
   process.exit(2);
 }
@@ -42,7 +45,7 @@ const git = (...a: string[]) => {
 };
 const say = (s: string) => console.log(`[ui-same] ${s}`);
 
-if (git("status", "--porcelain", "--untracked-files=no")) {
+if (git("status", "--porcelain", "--untracked-files=no") !== "") {
   console.error(
     "ui-same: commit or stash your changes first (it checks the base out in place, then comes back)",
   );
@@ -50,8 +53,8 @@ if (git("status", "--porcelain", "--untracked-files=no")) {
 }
 const baseSha = git("rev-parse", "--short=8", `${base}^{commit}`);
 const headSha = git("rev-parse", "--short=8", "HEAD");
-const back =
-  git("symbolic-ref", "-q", "--short", "HEAD") || git("rev-parse", "HEAD");
+const branch = git("symbolic-ref", "-q", "--short", "HEAD");
+const back = branch !== "" ? branch : git("rev-parse", "HEAD");
 const work = join(root, ".ui-same");
 const harness = join(work, "harness"),
   shots = join(work, `base-${baseSha}`);
@@ -69,7 +72,7 @@ for (const f of [
   cpSync(join(root, f), join(harness, f), { recursive: true });
 
 const onlyIds = opt("--only");
-const only = onlyIds ? ["--only", onlyIds] : [];
+const only = onlyIds !== undefined ? ["--only", onlyIds] : [];
 const run = (
   runner: string,
   extra: string[],
