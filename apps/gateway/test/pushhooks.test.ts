@@ -489,6 +489,8 @@ let y = <X,>(v: X): X => v!;
     expect(got.code).toMatch(/export function register\(on\)/);
     expect(got.code).toMatch(/Kind\[?.*"note"/);
     const bad = strip(`export function register(on {\n}`);
-    expect("error" in bad && bad.error).toMatch(/^register\.ts: .*\(1:/);
+    expect("error" in bad && bad.error).toMatch(
+      /^register\.ts:1:\d+: Unexpected token/,
+    );
   });
 });
