@@ -21,7 +21,7 @@ export interface Sig {
   email: string;
   /** Seconds since the epoch. */
   time: number;
-  offset?: number;
+  offset?: number | undefined;
 }
 
 export interface FilesInput {
@@ -29,7 +29,11 @@ export interface FilesInput {
   /** Entries of each existing directory on the edited paths ("" is the root), except `raw` ones. */
   dirs: Record<string, Row[]>;
   /** Content is passed beside the JSON (`Committer.files`' `contents`); null deletes. */
-  edits: { path: string; mode?: number; base?: string | null }[];
+  edits: {
+    path: string;
+    mode?: number | undefined;
+    base?: string | null | undefined;
+  }[];
   author: Sig;
   committer: Sig;
   message: string;
@@ -100,10 +104,10 @@ export class Committer {
       off += b.length;
       return [at, b.length];
     };
-    const edits = input.edits.map((e, i) => ({
-      ...e,
-      content: contents[i] ? put(contents[i]) : null,
-    }));
+    const edits = input.edits.map((e, i) => {
+      const c = contents[i] ?? null;
+      return { ...e, content: c === null ? null : put(c) };
+    });
     const rawIndex = Object.entries(raw).map(([d, b]) => [d, ...put(b)]);
     const json = enc.encode(JSON.stringify({ ...input, edits, raw: rawIndex }));
     const buf = new Uint8Array(4 + json.length + off);
@@ -119,15 +123,15 @@ export class Committer {
     const out = JSON.parse(
       dec.decode(all.subarray(4, 4 + jlen)),
     ) as FilesOutput & {
-      error?: string;
-      conflicts?: [string, string | null][];
+      error?: string | undefined;
+      conflicts?: [string, string | null][] | undefined;
       trees_out: [string, number, number][];
     };
     if (out.error === "conflict")
       return {
         conflicts: out.conflicts!.map(([path, blob]) => ({ path, blob })),
       };
-    if (out.error) return { refused: out.error };
+    if (out.error !== undefined) return { refused: out.error };
     const pack = all.subarray(4 + jlen, 4 + jlen + out.pack_bytes);
     const tail = 4 + jlen + out.pack_bytes;
     const trees: Record<string, Uint8Array> = {};

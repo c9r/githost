@@ -38,7 +38,7 @@ export interface MirrorTable {
    * No longer mirrored: the DO's table is gone, and D1's with it (a contract's migrations drop
    * both). Its entry stays, because the prune cursor names a table by its place in the list.
    */
-  retired?: true;
+  retired?: true | undefined;
 }
 
 export const MIRROR_KEYS = 500;
@@ -90,24 +90,32 @@ function seed(
 ): number {
   let n = 0;
   for (const t of tables) {
-    if (t.retired || (only && only.table !== t.name)) continue;
+    if (t.retired || (only !== undefined && only.table !== t.name)) continue;
     // A table a later migration makes (mirror/2 runs before it on a fresh DO): that migration
     // queues its own rows (e.g. migrations/registry/0002-repo-facts.sql).
     if (
-      !sql
+      sql
         .exec(
           "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
           t.name,
         )
-        .toArray().length
+        .toArray().length === 0
     )
       continue;
     n += sql.exec(
-      `INSERT OR REPLACE INTO mirror_outbox (tbl, k) SELECT '${t.name}', json_array(${t.key.join(", ")}) FROM ${t.name} ${only ? `WHERE ${only.where}` : ""}`,
+      `INSERT OR REPLACE INTO mirror_outbox (tbl, k) SELECT '${t.name}', json_array(${t.key.join(", ")}) FROM ${t.name} ${only !== undefined ? `WHERE ${only.where}` : ""}`,
       ...(only?.args ?? []),
     ).rowsWritten;
   }
   return n;
+}
+
+/** A key as the prune cursor holds it: the JSON array D1's `json_array(<key>)` gave. */
+function keyOf(text: string): unknown[] {
+  const k: unknown = JSON.parse(text);
+  if (!Array.isArray(k))
+    throw new Error(`mirror: prune cursor ${text} is not a key`);
+  return k;
 }
 
 export class Mirror {
@@ -150,7 +158,7 @@ export class Mirror {
           .join("\n"),
       );
     // Keys left from before a restart (a failed drain, the seed): the alarm takes them.
-    if (this.pending()) void this.arm();
+    if (this.pending() > 0) void this.arm();
   }
 
   /** Keys waiting to reach D1. */
@@ -268,7 +276,7 @@ export class Mirror {
       .toArray()[0];
     return {
       pending: this.pending(),
-      pruning: !!p?.pruning,
+      pruning: p !== undefined && p.pruning !== 0,
       done_at: p?.done_at ?? null,
     };
   }
@@ -286,9 +294,9 @@ export class Mirror {
         "SELECT tbl, after FROM mirror_prune WHERE id = 1 AND pruning = 1",
       )
       .toArray()[0];
-    if (!cur) return false;
+    if (cur === undefined) return false;
     const t = this.tables[cur.tbl];
-    if (!t) {
+    if (t === undefined) {
       sql.exec(
         "UPDATE mirror_prune SET pruning = 0, done_at = ? WHERE id = 1",
         Date.now(),
@@ -302,12 +310,11 @@ export class Mirror {
       return true;
     }
     await this.ready();
-    const after: unknown[] | null =
-      cur.after === null ? null : JSON.parse(cur.after);
+    const after = cur.after === null ? undefined : keyOf(cur.after);
     const { results } = await this.db()
       .withSession("first-primary")
       .prepare(
-        `SELECT json_array(${t.key.join(", ")}) AS k FROM ${t.name} ${after ? `WHERE ${tuple(t.key)} > ${tuple(t.key.map(() => "?"))}` : ""} ORDER BY ${t.key.join(", ")} LIMIT ?`,
+        `SELECT json_array(${t.key.join(", ")}) AS k FROM ${t.name} ${after !== undefined ? `WHERE ${tuple(t.key)} > ${tuple(t.key.map(() => "?"))}` : ""} ORDER BY ${t.key.join(", ")} LIMIT ?`,
       )
       .bind(...(after ?? []), MIRROR_KEYS)
       .all<{ k: string }>();
@@ -341,7 +348,7 @@ export class Mirror {
         MIRROR_KEYS,
       )
       .toArray();
-    if (!page.length) return { empty: true, bookmark: null };
+    if (page.length === 0) return { empty: true, bookmark: null };
     await this.ready();
     // Writes go to the primary whatever the session; the session gives the write's bookmark.
     const db = this.db().withSession("first-primary");
@@ -356,7 +363,7 @@ export class Mirror {
     for (const t of this.tables) {
       if (t.retired) continue;
       const mine = page.filter((r) => r.tbl === t.name);
-      if (!mine.length) continue;
+      if (mine.length === 0) continue;
       // The keys' current rows, as JSON arrays in column order, with their size.
       const rows = sql
         .exec<{ k: string; row: string }>(
@@ -371,14 +378,17 @@ export class Mirror {
       for (const r of mine) {
         const row = live.get(r.k);
         // Always at least one key per drain, however big its row.
-        if (sent.length && bytes + (row?.length ?? r.k.length) > MIRROR_BYTES)
+        if (
+          sent.length > 0 &&
+          bytes + (row?.length ?? r.k.length) > MIRROR_BYTES
+        )
           break;
         bytes += row?.length ?? r.k.length;
         sent.push(r.n);
         if (row === undefined) gone.push(r.k);
         else up.push(row);
       }
-      if (up.length)
+      if (up.length > 0)
         stmts.push(
           db
             .prepare(
@@ -386,7 +396,7 @@ export class Mirror {
             )
             .bind(`[${up.join(",")}]`),
         );
-      if (gone.length)
+      if (gone.length > 0)
         stmts.push(
           db
             .prepare(
@@ -396,7 +406,7 @@ export class Mirror {
         );
       if (bytes > MIRROR_BYTES) break;
     }
-    if (stmts.length)
+    if (stmts.length > 0)
       this.d1Bytes =
         (await db.batch(stmts)).at(-1)?.meta.size_after ?? this.d1Bytes;
     // Only the outbox rows read here: a key changed again meanwhile has a newer row, and stays.

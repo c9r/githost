@@ -41,7 +41,8 @@ function parse(h: string | null): Partial<Record<Database, string>> {
   const out: Partial<Record<Database, string>> = {};
   for (const part of (h ?? "").split(",")) {
     const [k, v] = part.trim().split("=");
-    if (k === "accounts" && v && /^[0-9a-f-]{1,200}$/i.test(v)) out[k] = v;
+    if (k === "accounts" && v !== undefined && /^[0-9a-f-]{1,200}$/i.test(v))
+      out[k] = v;
   }
   return out;
 }
@@ -61,35 +62,38 @@ export function withReads<T>(req: Request, fn: () => T): T {
 /** The newest bookmark per database this request saw or made, for the response (null: none). */
 export function bookmark(): string | null {
   const c = als.getStore();
-  if (!c) return null;
+  if (c === undefined) return null;
   const all: Partial<Record<Database, string>> = { ...c.from };
   for (const [db, s] of c.sessions) {
     const b = s.getBookmark();
-    if (b) all[db] = newer(all[db], b);
+    if (b !== null) all[db] = newer(all[db], b);
   }
   for (const [db, b] of Object.entries(c.wrote) as [Database, string][])
     all[db] = newer(all[db], b);
   const parts = Object.entries(all).map(([k, v]) => `${k}=${v}`);
-  return parts.length ? parts.join(",") : null;
+  return parts.length > 0 ? parts.join(",") : null;
 }
 
 /** Bookmarks order as strings (D1's are fixed-width hex). */
 const newer = (a: string | undefined, b: string) =>
   a === undefined || b > a ? b : a;
 
-/** Record a write's bookmark (a writer DO's answer), so this response carries it. */
-export function wrote(db: Database, b: string | null | undefined): void {
+/**
+ * Record a write's bookmark (a writer DO's answer), so this response carries it. Null: the write
+ * gave no bookmark (no drain of it reached D1: nothing to send, or the alarm retries it).
+ */
+export function wrote(db: Database, b: string | null): void {
   const c = als.getStore();
-  if (c && b) c.wrote[db] = newer(c.wrote[db], b);
+  if (c !== undefined && b !== null) c.wrote[db] = newer(c.wrote[db], b);
 }
 
 /** The session this request reads `db` through (outside a request: any replica). */
 export function session(env: object, db: Database): D1DatabaseSession {
   const binding = (env as D1Env)[BINDING[db]];
   const c = als.getStore();
-  if (!c) return binding.withSession("first-unconstrained");
+  if (c === undefined) return binding.withSession("first-unconstrained");
   let s = c.sessions.get(db);
-  if (!s) {
+  if (s === undefined) {
     // The client's bookmark, or this request's own write's: read at least that far.
     const from = c.wrote[db] ?? c.from[db];
     s = binding.withSession(from ?? "first-unconstrained");
@@ -103,7 +107,7 @@ export function session(env: object, db: Database): D1DatabaseSession {
  * been written, and the answer is empty (src/d1migrate.ts). Anything else is an error.
  */
 const notYet = (e: unknown) =>
-  /no such table/i.test(String((e as Error)?.message ?? e));
+  /no such table/i.test(e instanceof Error ? e.message : String(e));
 
 const prepare = (s: D1DatabaseSession, q: Query<unknown>) =>
   s.prepare(q.sql).bind(...q.params);
@@ -138,7 +142,7 @@ export async function batch(
   db: Database,
   qs: readonly Query<unknown[]>[],
 ): Promise<unknown> {
-  if (!qs.length) return [];
+  if (qs.length === 0) return [];
   const s = session(env, db);
   try {
     return (await s.batch(qs.map((q) => prepare(s, q)))).map((r) => r.results);

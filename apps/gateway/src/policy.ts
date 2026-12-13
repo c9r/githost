@@ -15,7 +15,7 @@ export function reviewTarget(
       if (kv.startsWith("topic=")) topic = kv.slice(6);
     rest = rest.slice(0, pct);
   }
-  if (!rest) return null;
+  if (rest === "") return null;
   return {
     target: rest.startsWith("refs/") ? rest : `refs/heads/${rest}`,
     topic,
@@ -38,7 +38,7 @@ export function pushCheck(
   kind: string | undefined,
 ): { error: string | null; bypass: string | null } {
   if (c.ref.startsWith("refs/for/")) {
-    if (!reviewTarget(c.ref))
+    if (reviewTarget(c.ref) === null)
       return {
         error: "bad pull request ref; push to refs/for/<branch>",
         bypass: null,

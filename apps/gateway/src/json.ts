@@ -22,5 +22,5 @@ export function isJsonObject(v: Json | undefined): v is JsonObject {
 
 /** `text` parsed: JSON.parse's answer is a Json value by definition. */
 export function parseJson(text: string): Json {
-  return JSON.parse(text);
+  return JSON.parse(text) as Json;
 }

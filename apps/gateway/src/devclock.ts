@@ -34,12 +34,16 @@ export async function devClock(
   if (req.method === "GET")
     return json({ now: new Date(Date.now()).toISOString(), offsetMs: offset });
   if (req.method !== "PUT") return json({ error: "method not allowed" }, 405);
-  let at: unknown;
+  let body: unknown;
   try {
-    at = ((await req.json()) as { at?: unknown })?.at;
+    body = await req.json<unknown>();
   } catch {
     return json({ error: 'body must be JSON: {"at": ISO time | null}' }, 400);
   }
+  const at =
+    typeof body === "object" && body !== null && "at" in body
+      ? body.at
+      : undefined;
   if (at === null) {
     offset = 0;
   } else {
@@ -63,7 +67,7 @@ export async function devR2(
   if (!devClockEnabled(env)) return json({ error: "not found" }, 404);
   if (!isAdmin) return json({ error: "unauthorized" }, 401);
   const prefix = url.searchParams.get("prefix") ?? "";
-  if (!prefix) return json({ error: "prefix is required" }, 400);
+  if (prefix === "") return json({ error: "prefix is required" }, 400);
   const l = await env.PACKS.list({ prefix, limit: 100 });
   return json({
     keys: l.objects.map((o) => o.key),

@@ -163,6 +163,29 @@ export type FanItem =
       v: number;
     };
 
+const FAN_KINDS: ReadonlySet<string> = new Set([
+  "view",
+  "unview",
+  "repo",
+  "feed",
+  "review",
+] satisfies FanItem["k"][]);
+
+/**
+ * An outbox row's item, as written (`satisfies FanItem` at each write), or none for a kind this
+ * version doesn't know (a row written by another version during a deploy): it isn't sent.
+ */
+function fanItemOf(text: string): FanItem[] {
+  const v: unknown = JSON.parse(text);
+  return typeof v === "object" &&
+    v !== null &&
+    "k" in v &&
+    typeof v.k === "string" &&
+    FAN_KINDS.has(v.k)
+    ? [v as FanItem]
+    : [];
+}
+
 /** Legacy role → rank (0: none). */
 /** GitHub's five roles, least first, for a collaborator's exact role (people()). */
 const EXACT = ["read", "triage", "write", "maintain", "admin"] as const;
@@ -255,8 +278,8 @@ const summary = (r: SummaryRow) => ({
   id: r.id,
   createdAt: r.created_at ?? 0,
   defaultBranch: r.head,
-  refs: r.refs ?? 0,
-  openReviews: r.open_reviews ?? 0,
+  refs: r.refs,
+  openReviews: r.open_reviews,
   updatedAt: r.updated_at,
   lastPush: lastPushOf(r.last_push),
 });
@@ -517,13 +540,13 @@ export class Tenant extends DurableObject<Env> {
       .map((r) => r.id);
     const got =
       ids.length > 0
-        ? ((
+        ? (
             await this.env.DB_ACCOUNTS.prepare(
               "SELECT id, description FROM repo_facts WHERE id IN (SELECT value FROM json_each(?))",
             )
               .bind(JSON.stringify(ids))
               .all<{ id: number; description: string | null }>()
-          ).results ?? [])
+          ).results
         : [];
     this.ctx.storage.transactionSync(() => {
       for (const g of got)
@@ -949,7 +972,7 @@ export class Tenant extends DurableObject<Env> {
         ? [
             {
               home,
-              items: take.map((r) => JSON.parse(r.item) as FanItem),
+              items: take.flatMap((r) => fanItemOf(r.item)),
               last: last.n,
             },
           ]
@@ -1034,7 +1057,7 @@ export class Tenant extends DurableObject<Env> {
               it.at,
               it.data,
             );
-        } else if (it.k === "review") {
+        } else {
           if (viewed(it.rid))
             this.setReview(
               from,

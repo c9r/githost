@@ -120,7 +120,7 @@ export async function infoRefs(
       ? accountStub(env, repo.owner).pushCheck()
       : null,
   ]);
-  if (refused) {
+  if (refused !== null) {
     await body.cancel().catch(() => {});
     return pushRefused(refused, origin);
   }
@@ -130,7 +130,10 @@ export async function infoRefs(
 }
 
 function requestBody(req: Request): ReadableStream<Uint8Array> {
-  const body = req.body ?? new ReadableStream({ start: (c) => c.close() });
+  // A request body is a byte stream; workers-types leave its chunk type as any.
+  const body =
+    (req.body as ReadableStream<Uint8Array> | null) ??
+    new ReadableStream<Uint8Array>({ start: (c) => c.close() });
   const enc = req.headers.get("content-encoding");
   if (enc === "gzip" || enc === "x-gzip")
     return body.pipeThrough(new DecompressionStream("gzip"));
@@ -182,17 +185,17 @@ export async function uploadPack(
   // Full clones never need delta search: stream the stored packs back to back (PLAN.md).
   if (
     parsed.done &&
-    !parsed.haves.length &&
-    !parsed.shallow.length &&
-    !parsed.deepen &&
-    !parsed.filter
+    parsed.haves.length === 0 &&
+    parsed.shallow.length === 0 &&
+    parsed.deepen === null &&
+    parsed.filter === null
   ) {
     const packs = await stub.packList();
     const objects = packs.reduce((a, p) => a + p.objects, 0);
     // At most MAX_STREAM_PACKS R2 gets (bounded subrequests); past that a repack is due and
     // the engine serves the clone in one subrequest.
     if (
-      packs.length &&
+      packs.length > 0 &&
       packs.length <= MAX_STREAM_PACKS &&
       packs.every((p) => p.duplicates === 0) &&
       objects < 2 ** 32
@@ -233,7 +236,7 @@ export async function uploadPack(
       status: res.status === 400 ? 400 : 500,
     });
   const key = res.headers.get("x-githost-pack-key");
-  if (!key) return result(res.body, "engine");
+  if (key === null) return result(res.body, "engine");
   // The engine stored the pack in R2 (bounded bodies); its response is the protocol lines
   // before the pack. One get streams the pack in side-band, then the temporary object goes.
   const head = new Uint8Array(await res.arrayBuffer());
@@ -247,31 +250,31 @@ interface EngineReceive {
   stored: boolean;
   objects: number;
   bytes: number;
-  duplicates?: number;
+  duplicates?: number | undefined;
   /** `workflows`: whether the tip's commit has `.github/workflows/*.yml|*.yaml`; absent: not looked at. */
   tips: {
     oid: string;
     kind: string;
     peeled: string | null;
-    workflows?: boolean;
+    workflows?: boolean | undefined;
   }[];
   /** Every commit in the pack. */
-  commits?: string[];
+  commits?: string[] | undefined;
   /** The command list, parsed by the engine. */
-  commands?: Commands;
+  commands?: Commands | undefined;
   /** Per update (not creations or deletions): force push? merge commits? (pulls/push.ts) */
-  protected?: PushCheck[];
+  protected?: PushCheck[] | undefined;
   /** Provenance: the pack's distinct valid Agent-Session trailers (≤20), and the cut and invalid ones. */
-  sessions?: string[];
-  sessions_truncated?: boolean;
-  sessions_ignored?: number;
+  sessions?: string[] | undefined;
+  sessions_truncated?: boolean | undefined;
+  sessions_ignored?: number | undefined;
   /** Per pushed branch (and refs/for into the default branch): the paths it changes (overlap.rs); `paths` null: unknown. */
-  paths?: ({ ref: string } & PushPaths)[];
+  paths?: ({ ref: string } & PushPaths)[] | undefined;
 }
 
 /** A side-band progress line (band 2): git prints it as `remote: <text>`. */
 function remoteLine(text: string, sideband: number): Uint8Array {
-  if (!sideband) return new Uint8Array();
+  if (sideband === 0) return new Uint8Array();
   // One packet per line, each within the side-band's packet size (995 bytes for side-band).
   const enc = new TextEncoder();
   const pkts = text.split("\n").map((line) => {
@@ -336,10 +339,10 @@ export async function receivePack(
   const [start, admission] = await Promise.all([
     (async (): Promise<PushStart> =>
       auth.also?.push ?? (await stub.pushStart()))(),
-    payer ? payer.admitPush(repo.key) : null,
+    payer !== null ? payer.admitPush(repo.key) : null,
   ]);
   const live = start.packs;
-  if (admission && !admission.ok) {
+  if (admission !== null && !admission.ok) {
     await whole.cancel().catch(() => {});
     return pushRefused(admission.refusal, origin);
   }
@@ -358,7 +361,7 @@ export async function receivePack(
           "x-githost-parse": "1",
           "x-githost-packs": state.packs.join(","),
           // What new branches' changed paths are compared against (overlap.rs).
-          ...(start.head && start.head.oid !== ZERO_ID
+          ...(start.head !== null && start.head.oid !== ZERO_ID
             ? { "x-githost-head": `${start.head.ref} ${start.head.oid}` }
             : {}),
         },
@@ -366,13 +369,15 @@ export async function receivePack(
       },
     );
     if (res.status === 400) {
-      const e = (await res.json()) as {
+      // The engine's 400 here always carries `capabilities`: the client's when the command list
+      // was over its cap, else null.
+      const e = await res.json<{
         error: string;
-        capabilities?: string[] | null;
-      };
+        capabilities: string[] | null;
+      }>();
       // Over the engine's command-list cap: refused in git's own terms (report-status `unpack
       // <reason>`, side-band framed as the client asked), so git prints the reason.
-      if (e.capabilities?.includes("report-status")) {
+      if (e.capabilities?.includes("report-status") === true) {
         const c = new Set(e.capabilities);
         const sideband = c.has("side-band-64k")
           ? 65515
@@ -386,16 +391,16 @@ export async function receivePack(
       }
       return new Response(`bad request: ${e.error}`, { status: 400 });
     }
-    checked = (await res.json()) as EngineReceive;
+    checked = await res.json<EngineReceive>();
   } catch (e) {
-    if (cap?.over()) return tooLarge();
+    if (cap?.over() === true) return tooLarge();
     return new Response(`engine unavailable: ${(e as Error).message}\n`, {
       status: 502,
     });
   }
-  if (cap?.over()) return tooLarge();
+  if (cap?.over() === true) return tooLarge();
   const cmds = checked.commands;
-  if (!cmds)
+  if (cmds === undefined)
     return new Response(
       `receive failed: ${checked.error ?? "no command list"}\n`,
       { status: 500 },
@@ -418,7 +423,7 @@ export async function receivePack(
     const status = caps.has("report-status")
       ? reportStatus({ unpack_error: unpackError, results, sideband })
       : new Uint8Array();
-    const lines = [...warned, ...(remote ? [remote] : [])].map((l) =>
+    const lines = [...warned, ...(remote !== null ? [remote] : [])].map((l) =>
       remoteLine(l, sideband),
     );
     const pre = new Uint8Array(lines.reduce((n, l) => n + l.length, 0));
@@ -430,14 +435,14 @@ export async function receivePack(
       headers: noCache("application/x-git-receive-pack-result"),
     });
   };
-  if (checked.error) {
+  if (checked.error !== null) {
     return respond(
       checked.error,
       cmds.commands.map((c) => ({ ref: c.ref, error: "unpacker error" })),
     );
   }
   const opts = new Map<string, string>();
-  for (const o of cmds.options ?? []) {
+  for (const o of cmds.options) {
     const i = o.indexOf("=");
     if (i > 0) opts.set(o.slice(0, i), o.slice(i + 1));
   }
@@ -460,8 +465,8 @@ export async function receivePack(
   // Plans: a pack bigger than the storage the owner's plan has left is refused whole,
   // before any ref moves; nothing of it is kept.
   if (
-    payer &&
-    admission?.ok &&
+    payer !== null &&
+    admission?.ok === true &&
     admission.storageLeft !== null &&
     checked.stored &&
     checked.bytes > admission.storageLeft
@@ -469,7 +474,8 @@ export async function receivePack(
     // The engine sweeps its unadopted staged pack by age; only the R2 object needs deleting.
     await deletePacks(env, [key]).catch(() => {});
     const r = await payer.pushTooLarge(checked.bytes);
-    const error = r ? gitLine(r, origin) : "githost: storage limit reached";
+    const error =
+      r !== null ? gitLine(r, origin) : "githost: storage limit reached";
     return respond(
       null,
       cmds.commands.map((c) => ({ ref: c.ref, error: "storage limit" })),
@@ -479,7 +485,7 @@ export async function receivePack(
   const pushed = {
     session,
     trailers: checked.sessions ?? [],
-    truncated: !!checked.sessions_truncated,
+    truncated: checked.sessions_truncated === true,
   };
   // A stored pack is staged: recorded only with a ref update or review that needs it.
   const pack = checked.stored
@@ -497,7 +503,8 @@ export async function receivePack(
   // The engine keeps nothing it isn't told about: its staged pack is adopted when a later live pack
   // list names it, and swept by age otherwise. Only a refused pack's R2 object needs deleting.
   const settle = async () => {
-    if (pack && !kept) await deletePacks(env, [key]).catch(() => {});
+    if (pack !== undefined && !kept)
+      await deletePacks(env, [key]).catch(() => {});
   };
 
   const tipInfo = new Map(checked.tips.map((t) => [t.oid, t]));
@@ -528,14 +535,15 @@ export async function receivePack(
       bypass = d.bypass;
       // Branch protection's push hook (pulls/push.ts), for refs under a rule only.
       const rule =
-        !error && auth.policy && !reviewTarget(c.ref)
+        error === null && auth.policy !== null && reviewTarget(c.ref) === null
           ? protectionOf(auth.policy, c.ref)
           : null;
-      if (rule) error = protectedPush(c, rule, protectedChecks.get(c.ref));
+      if (rule !== null)
+        error = protectedPush(c, rule, protectedChecks.get(c.ref));
     }
     seen.add(c.ref);
-    if (error) results.set(c.ref, error);
-    else if (reviewTarget(c.ref)) reviews.push(c);
+    if (error !== null) results.set(c.ref, error);
+    else if (reviewTarget(c.ref) !== null) reviews.push(c);
     else {
       const wf = tipInfo.get(c.new)?.workflows;
       const paths = pathsOf.get(c.ref);
@@ -544,9 +552,9 @@ export async function receivePack(
         old: c.old,
         new: c.new,
         peeled: tipInfo.get(c.new)?.peeled ?? null,
-        ...(bypass ? { reason: "bypass" as const } : {}),
+        ...(bypass !== null ? { reason: "bypass" as const } : {}),
         ...(wf === undefined ? {} : { workflows: wf }),
-        ...(paths ? { paths } : {}),
+        ...(paths !== undefined ? { paths } : {}),
       });
     }
   }
@@ -562,7 +570,7 @@ export async function receivePack(
     );
   }
   const atomic = caps.has("atomic");
-  if (atomic && results.size) {
+  if (atomic && results.size > 0) {
     await settle();
     return respond(
       null,
@@ -576,26 +584,25 @@ export async function receivePack(
   const applied = await stub.push(actor, updates, atomic, pack, pushed);
   for (const r of applied.results) {
     results.set(r.ref, r.error);
-    if (!r.error) kept = true;
+    if (r.error === null) kept = true;
   }
   // Overlap (V3): other branches changing the same files, from the Repo DO's index, at no extra
   // call. Informational: up to 3 lines and a link per pushed ref (overlap/store.ts remoteLines).
   const origin_ = publicOrigin(env, new URL(req.url));
   // The link is a page (a person opens it from the terminal); agents get the API through the events.
   const site = repoHtmlUrl(origin_, repo);
-  const defaultBranch = start.head
-    ? start.head.ref.replace(/^refs\/heads\//, "")
-    : undefined;
+  const defaultBranch =
+    start.head !== null
+      ? start.head.ref.replace(/^refs\/heads\//, "")
+      : undefined;
   const overlapNotes: string[] = [];
   const pushedAt = Date.now();
   for (const o of applied.overlaps)
     overlapNotes.push(...remoteLines(o, site, defaultBranch, pushedAt));
-  if (
-    pack &&
-    !kept &&
-    reviews.length &&
-    !(atomic && updates.some((u) => results.get(u.ref)))
-  ) {
+  // An atomic push with a failed update applies nothing, reviews included.
+  const atomicFailed =
+    atomic && updates.some((u) => typeof results.get(u.ref) === "string");
+  if (pack !== undefined && !kept && reviews.length > 0 && !atomicFailed) {
     // Reviews read the pushed objects; record the pack before opening them.
     await stub.addPack(
       pack.key,
@@ -613,17 +620,21 @@ export async function receivePack(
   // Pushes to refs/for/<branch> open or update pull requests; refs/for/* itself is never created.
   // Each one's number and page go back to the pusher as `remote:` lines, as GitHub prints its own.
   const proposed: string[] = [];
-  if (!(atomic && updates.some((u) => results.get(u.ref)))) {
-    if (reviews.length) {
+  if (!atomicFailed) {
+    if (reviews.length > 0) {
       // Fixed work for any number of refs (≤ MAX_REVIEW_REFS): one engine call for the titles
       // (none with -o title=), one Repo DO transaction for the pull requests.
-      const title = opts.get("title") ?? null;
-      const packs = kept && pack ? [...state.packs, pack.key] : state.packs;
-      const subjects = title
-        ? new Map<string, string>()
-        : await commitSubjects(env, repo, packs, [
-            ...new Set(reviews.map((c) => c.new)),
-          ]);
+      // An empty `-o title=` is no title: the commit's subject names the pull request.
+      const given = opts.get("title");
+      const title = given !== undefined && given !== "" ? given : undefined;
+      const packs =
+        kept && pack !== undefined ? [...state.packs, pack.key] : state.packs;
+      const subjects =
+        title !== undefined
+          ? new Map<string, string>()
+          : await commitSubjects(env, repo, packs, [
+              ...new Set(reviews.map((c) => c.new)),
+            ]);
       try {
         const assoc = association(auth.subject, auth.policy);
         const opened = await stub.proposeMany(
@@ -657,7 +668,7 @@ export async function receivePack(
           );
         }
         for (const o of opened)
-          if (o.overlap)
+          if (o.overlap !== undefined)
             overlapNotes.push(
               ...remoteLines(o.overlap, site, defaultBranch, pushedAt),
             );
@@ -673,13 +684,13 @@ export async function receivePack(
   const notes = [
     ...proposed,
     ...overlapNotes,
-    ...(ignored
+    ...(ignored > 0
       ? [
           `provenance: sessions_ignored=${ignored} (Agent-Session trailers that aren't valid session URLs)`,
         ]
       : []),
   ];
-  const note = notes.length ? notes.join("\n") : null;
+  const note = notes.length > 0 ? notes.join("\n") : null;
   return respond(
     null,
     cmds.commands.map((c) => ({
@@ -711,9 +722,9 @@ function enginePack(
       async pull(c) {
         pack ??= readPack(env, key, 0, bytes).getReader();
         const { done, value } = await pack.read();
-        if (value) c.enqueue(sideband(value, max));
+        if (value !== undefined) c.enqueue(sideband(value, max));
         if (done) {
-          if (max) c.enqueue(new TextEncoder().encode("0000"));
+          if (max > 0) c.enqueue(new TextEncoder().encode("0000"));
           c.close();
           await drop();
         }
@@ -745,11 +756,11 @@ function streamPacks(
       },
       async pull(c) {
         for (;;) {
-          if (!cur) {
+          if (cur === null) {
             const p = packs[i++];
-            if (!p) {
+            if (p === undefined) {
               c.enqueue(sideband(concat.finish(), max));
-              if (max) c.enqueue(new TextEncoder().encode("0000"));
+              if (max > 0) c.enqueue(new TextEncoder().encode("0000"));
               return c.close();
             }
             cur = readPack(env, p.key, 12, p.bytes - 32).getReader();

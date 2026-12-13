@@ -62,7 +62,7 @@ function patchGlobalFetch() {
   patched = true;
   globalThis.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
     const b = als.getStore();
-    if (b)
+    if (b !== undefined)
       b.spend(
         `fetch ${typeof input === "string" ? input : input instanceof URL ? input.href : input.url}`,
       );
@@ -83,7 +83,7 @@ export async function engineFetch(
 ): Promise<Response> {
   const ns = (env as { ENGINE?: DurableObjectNamespace }).ENGINE;
   let res: Response;
-  if (ns) {
+  if (ns !== undefined) {
     // The instance for the repository: in the path (`/repos/<repo>/…`), or for `/engine/<area>/…`
     // calls, whose body names it, in the `x-githost-repo` header.
     const repo =
@@ -115,12 +115,14 @@ function counted<T extends object>(
   methods: Set<string> | null,
 ): T {
   return new Proxy(target, {
-    get(t, p, _r) {
-      const v = Reflect.get(t, p, t);
+    get(t, p, _r): unknown {
+      const v: unknown = Reflect.get(t, p, t);
       if (typeof p !== "string" || typeof v !== "function") return v;
-      if (methods ? !methods.has(p) : p === "then" || p === "constructor")
-        return methods ? v.bind(t) : v;
-      return (...args: unknown[]) => {
+      if (
+        methods !== null ? !methods.has(p) : p === "then" || p === "constructor"
+      )
+        return methods !== null ? v.bind(t) : v;
+      return (...args: unknown[]): unknown => {
         budget.spend(`${label}.${p}`);
         return Reflect.apply(v, t, args);
       };
@@ -142,7 +144,7 @@ const R2_UPLOAD_METHODS = new Set(["uploadPart", "complete", "abort"]);
 function countedR2(bucket: R2Bucket, budget: Budget, label: string): R2Bucket {
   const wrapped = counted(bucket, budget, label, R2_METHODS);
   return new Proxy(wrapped, {
-    get(t, p, r) {
+    get(t, p, r): unknown {
       if (p === "createMultipartUpload" || p === "resumeMultipartUpload") {
         const f = Reflect.get(t, p, r) as (...a: unknown[]) => unknown;
         if (p === "resumeMultipartUpload")
@@ -169,19 +171,19 @@ function countedNamespace<T extends DurableObjectNamespace>(
   label: string,
 ): T {
   return new Proxy(ns, {
-    get(t, p) {
-      const v = Reflect.get(t, p, t);
+    get(t, p): unknown {
+      const v: unknown = Reflect.get(t, p, t);
       if (p === "get" || p === "getByName") {
         return (...args: unknown[]) =>
           counted(
-            Reflect.apply(v as (...a: unknown[]) => object, t, args) as object,
+            Reflect.apply(v as (...a: unknown[]) => object, t, args),
             budget,
             label,
             null,
           );
       }
       return typeof v === "function"
-        ? (...a: unknown[]) => Reflect.apply(v, t, a)
+        ? (...a: unknown[]): unknown => Reflect.apply(v, t, a)
         : v;
     },
   });
@@ -202,14 +204,11 @@ function countedStatement(
   // Reflect.set is the assignment `st[m] = ...`, typed for a wrapper of any of the four.
   for (const m of D1_RUNS) {
     const f = st[m];
-    Reflect.set(
-      st,
-      m,
-      (...a: unknown[]) => (
-        budget.spend(`${label}.${m}`),
-        Reflect.apply(f, st, a)
-      ),
+    const run = (...a: unknown[]): unknown => (
+      budget.spend(`${label}.${m}`),
+      Reflect.apply(f, st, a)
     );
+    Reflect.set(st, m, run);
   }
   const bind = st.bind.bind(st);
   Reflect.set(st, "bind", (...a: unknown[]) =>
@@ -224,8 +223,8 @@ function countedD1<T extends D1Database | D1DatabaseSession>(
   label: string,
 ): T {
   return new Proxy(db, {
-    get(t, p) {
-      const v = Reflect.get(t, p, t);
+    get(t, p): unknown {
+      const v: unknown = Reflect.get(t, p, t);
       if (typeof v !== "function") return v;
       if (p === "prepare")
         return (q: string) =>
@@ -238,11 +237,11 @@ function countedD1<T extends D1Database | D1DatabaseSession>(
         return (...a: unknown[]) =>
           countedD1(Reflect.apply(v, t, a) as D1DatabaseSession, budget, label);
       if (p === "batch" || p === "exec")
-        return (...a: unknown[]) => (
+        return (...a: unknown[]): unknown => (
           budget.spend(`${label}.${p}`),
           Reflect.apply(v, t, a)
         );
-      return (...a: unknown[]) => Reflect.apply(v, t, a);
+      return (...a: unknown[]): unknown => Reflect.apply(v, t, a);
     },
   });
 }
@@ -261,8 +260,10 @@ export function budgeted<E extends object>(
 ): E {
   patchGlobalFetch();
   const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(env)) {
-    if (!v || (typeof v !== "object" && typeof v !== "function")) out[k] = v;
+  const entries: [string, unknown][] = Object.entries(env);
+  for (const [k, v] of entries) {
+    if (v === null || (typeof v !== "object" && typeof v !== "function"))
+      out[k] = v;
     else if (kinds[k] === "durable-object")
       out[k] = countedNamespace(v as DurableObjectNamespace, budget, k);
     else if (kinds[k] === "r2") out[k] = countedR2(v as R2Bucket, budget, k);
