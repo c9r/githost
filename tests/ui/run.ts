@@ -5,7 +5,7 @@
 //                                             the gate (gate.ts suite "ui", pnpm test:ui): every page
 //                                             scripts/ui-pages.ts lists answers its status, fits its width,
 //                                             keeps its lines on their baseline and its heads on their
-//                                             sheet's inset, light and dark, 1440 and 390
+//                                             sheet's inset, at 1440 and 390, by day
 //   node tests/ui/run.ts --serve --baselines DIR [--update]
 //                                             shoot into DIR, or compare with it: scripts/ui-same.ts's
 //                                             proof that a refactor changes no pixel (nothing is committed)
@@ -27,7 +27,7 @@
 //    fail; clean controls pass. The gate (--rule) skips it.
 // 2. Serve githost (scripts/serve.ts, GITHOST_PREBUILT honored) with the dev clock, seed it with
 //    scripts/seed-demo.ts and seed-ci.ts at a fixed SEED_NOW, so commit ids and recorded times repeat.
-// 3. For every page, light and dark, 1440 and 390: load it signed in as the seeded admin, then
+// 3. For every page, at 1440 and 390 (and light and dark when shooting): load it signed in as the seeded admin, then
 //    measure, in the DOM, horizontal overflow, inline components off their line and heads off their
 //    sheet's inset (rule.ts), with every <details> open. With --baselines (ui-same), also freeze
 //    relative times at SEED_NOW (shoot.ts normalize), shoot the full page at 1x and compare it with
@@ -143,7 +143,29 @@ const PATHS = opt("--paths")?.split(",").filter(Boolean);
 const ALL_PAGES = flag("--all-pages");
 // The story's "now": every seeded time is before it, and relative times are read at it.
 const SEED_NOW = "2026-12-01T12:00:00.000Z";
-const THEMES = ["light", "dark"] as const;
+// Pages measured at once in each of the four views (light and dark, 1440 and 390). The DOM checks
+// share nothing between pages; a capture uses the window's one screencast, so shooting goes one by one.
+const CONCURRENCY = given(RULE) ? 6 : 1;
+/** Run `work` over `items`, at most `n` at a time. */
+async function pool<T>(
+  items: readonly T[],
+  n: number,
+  work: (item: T) => Promise<void>,
+): Promise<void> {
+  let next = 0;
+  const lane = async (): Promise<void> => {
+    for (let i = next++; i < items.length; i = next++) {
+      const item = items[i];
+      if (item !== undefined) await work(item);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, lane));
+}
+// The DOM checks measure geometry, which the moods share (they differ in color alone; axe checks
+// contrast in both, in apps/web/test/ui.test.ts), so the gate measures by day; pixels need both.
+const THEMES = given(RULE)
+  ? (["light"] as const)
+  : (["light", "dark"] as const);
 const WIDTHS = [1440, 390];
 
 /** The pages, from the seed's ids. `mask`: selectors hidden in the shot (what the seed can't freeze). */
@@ -453,18 +475,25 @@ try {
         await ctx.addCookies([
           { name: "githost_session", value: session.session, url: BASE },
         ]);
+        // Signed-out pages in a context of their own, so pages can load side by side.
+        const anon = await b.newContext({
+          viewport: { width, height: width < 600 ? 844 : 900 },
+          deviceScaleFactor: 1,
+          colorScheme: theme,
+          reducedMotion: "reduce",
+        });
+        anon.setDefaultTimeout(120_000);
         try {
-          for (const p of pages) {
+          await pool(pages, CONCURRENCY, async (p) => {
             const name = `${p.id}.${theme}.${width}`;
-            if (p.auth === false) await ctx.clearCookies();
-            const page = await ctx.newPage();
+            const page = await (p.auth === false ? anon : ctx).newPage();
             try {
               const res = await page.goto(BASE + p.path, { waitUntil: "load" });
               if (res?.status() !== (p.status ?? 200)) {
                 visual.push(
                   `${name}: ${p.path} answered ${res?.status()}, expected ${p.status ?? 200}`,
                 );
-                continue;
+                return;
               }
               await normalize(page, {
                 now: Date.parse(SEED_NOW),
@@ -479,7 +508,7 @@ try {
                   console.log(
                     `  margin ${p.id} ${theme} ${width}: ${v.margin}px beside a ${v.gap}px gap: ${v.selector} (in ${v.parent})`,
                   );
-                continue;
+                return;
               }
               if (given(RULE)) {
                 if (RULE !== "baseline") {
@@ -504,7 +533,7 @@ try {
                     baselines.push(
                       `${p.id} (${p.path}) ${theme} ${width}: ${v.offset > 0 ? "+" : ""}${v.offset}px a head off its sheet's inset: ${v.selector} ${v.text}`,
                     );
-                continue;
+                return;
               }
               const shot = await fullShot(page);
               // Under load a page once came out with none of normalize()'s changes (live times, raw ids,
@@ -571,7 +600,7 @@ try {
                   );
                 }
               }
-              if (flag("--visual-only")) continue;
+              if (flag("--visual-only")) return;
               // Overflow as the page loads (menus opened all at once could reach past an edge, which a
               // reader never sees); then every <details> open, so their contents are measured too.
               const o = await page.evaluate(overflowRule);
@@ -587,16 +616,8 @@ try {
                 );
             } finally {
               await page.close();
-              if (p.auth === false)
-                await ctx.addCookies([
-                  {
-                    name: "githost_session",
-                    value: session.session,
-                    url: BASE,
-                  },
-                ]);
             }
-          }
+          });
           for (const p of rulePages) {
             if (p.auth === false) await ctx.clearCookies();
             const page = await ctx.newPage();
@@ -628,6 +649,7 @@ try {
             }
           }
         } finally {
+          await anon.close();
           await ctx.close();
         }
       }),
