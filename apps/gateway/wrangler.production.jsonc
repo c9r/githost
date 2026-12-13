@@ -97,7 +97,8 @@
   "rules": [
     { "type": "CompiledWasm", "globs": ["**/*.wasm"], "fallthrough": true },
     // Migration SQL (migrations/<aspect>/NNNN-name.sql), imported as strings (src/migrate.ts).
-    { "type": "Text", "globs": ["**/*.sql"], "fallthrough": true }
+    { "type": "Text", "globs": ["**/*.sql"], "fallthrough": true },
+    { "type": "Text", "globs": ["**/*.html"], "fallthrough": true }
   ],
   "vars": {
     // Built into request URLs only; with ENGINE bound, requests go through the binding.

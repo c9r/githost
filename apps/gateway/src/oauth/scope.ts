@@ -13,6 +13,8 @@ export interface ConnectorScope {
    * verifies (auth/authorize.ts), for the `Via-Client:` trailer of what it commits (mcp/tools.ts).
    */
   client?: string | undefined;
+  /** The connection's grant id, set with `client`: what a view's binding is bound to. */
+  grant?: string | undefined;
 }
 
 const als = new AsyncLocalStorage<ConnectorScope>();

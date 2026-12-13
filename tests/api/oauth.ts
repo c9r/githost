@@ -14,6 +14,9 @@
 //   refuse it; its `decide` is the owner's commit, labeled `Via: claude-chat` with the app's name;
 // - every tool, the agents' and the connector's, meets the Connectors Directory's criteria, and the
 //   server says what it is (title, description, website, icons);
+// - views: show_decision and view_decide are listed only to a client that draws views (2026 `_meta`,
+//   or a 2025 client's signed session id); show_decision's binding lets its view decide, once, the
+//   file as shown, as the owner labeled `Via: view`; a forged, foreign, stale or replayed one can't;
 // - Settings → Connections lists it, and ending it stops its tokens at once.
 // The time rules (code and token lifetimes, the grace window, the idle and one-year limits) are unit
 // tests over the same functions (apps/gateway/test/connector.test.ts).
@@ -414,12 +417,14 @@ export async function run(t: Helpers): Promise<void> {
     auth: string,
     name: string,
     args: Record<string, unknown>,
+    headers: Record<string, string> = {},
   ) => {
     const r = await call<ToolOut>("POST", "/mcp", {
       auth,
       headers: {
         "content-type": "application/json",
         accept: "application/json, text/event-stream",
+        ...headers,
       },
       raw: JSON.stringify({
         jsonrpc: "2.0",
@@ -705,6 +710,296 @@ export async function run(t: Helpers): Promise<void> {
         (r) => r.json.decided === "a",
         "the record says it's decided",
       );
+    },
+  );
+
+  await check(
+    "oauth: views are listed only to a client that draws them; show_decision binds, and view_decide commits as the owner, once, what was shown",
+    async () => {
+      expect(live !== undefined, "a live pair");
+      const as = `Bearer ${live.access_token}`;
+      const repo = `acceptance/surface-${owner.name}`;
+      const R = `/api/repos/${encodeURIComponent(repo)}`;
+      const rpc = (
+        method: string,
+        params: Record<string, unknown>,
+        headers: Record<string, string> = {},
+        auth = as,
+      ) =>
+        call<{
+          result?: Record<string, unknown> & {
+            tools?: ListedTool[];
+            contents?: { uri: string; mimeType: string; text: string }[];
+          };
+          error?: { code: number };
+        }>("POST", "/mcp", {
+          auth,
+          headers: {
+            "content-type": "application/json",
+            accept: "application/json, text/event-stream",
+            ...headers,
+          },
+          raw: JSON.stringify({ jsonrpc: "2.0", id: 9, method, params }),
+        });
+      const viewNames = (tools: ListedTool[] | undefined) =>
+        (tools ?? [])
+          .map((x) => x.name)
+          .filter((n) => n === "show_decision" || n === "view_decide");
+
+      // Gating: nothing advertised, none; a 2026 client's _meta, or a 2025 client's session id.
+      eq(
+        viewNames((await rpc("tools/list", {})).json.result?.tools),
+        [],
+        "a client advertising nothing",
+      );
+      const modern = await rpc(
+        "tools/list",
+        {
+          _meta: {
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientCapabilities": {
+              extensions: { "io.modelcontextprotocol/ui": {} },
+            },
+          },
+        },
+        { "mcp-protocol-version": "2026-07-28", "mcp-method": "tools/list" },
+      );
+      eq(
+        viewNames(modern.json.result?.tools),
+        ["show_decision", "view_decide"],
+        `a 2026 client advertising the ui extension: ${modern.text.slice(0, 200)}`,
+      );
+      const shown = modern.json.result?.tools?.find(
+        (x) => x.name === "show_decision",
+      );
+      expect(
+        JSON.stringify(shown).includes(
+          '"resourceUri":"ui://githost/decision"',
+        ) &&
+          JSON.stringify(shown).includes(
+            '"ui/resourceUri":"ui://githost/decision"',
+          ),
+        `show_decision names its view under both keys: ${JSON.stringify(shown)}`,
+      );
+      const init = await rpc("initialize", {
+        protocolVersion: "2025-11-25",
+        capabilities: { extensions: { "io.modelcontextprotocol/ui": {} } },
+        clientInfo: { name: "some-chat", version: "1" },
+      });
+      const sid = init.headers.get("mcp-session-id") ?? "";
+      expect(sid !== "", "a 2025 client gets a session id");
+      const session = { "mcp-session-id": sid };
+      eq(
+        viewNames((await rpc("tools/list", {}, session)).json.result?.tools),
+        ["show_decision", "view_decide"],
+        "a 2025 client whose session id says it advertised the extension",
+      );
+      const forged = await rpc(
+        "tools/list",
+        {},
+        {
+          "mcp-session-id": `${sid.slice(0, -4)}AAAA`,
+        },
+      );
+      eq(
+        [forged.status, viewNames(forged.json.result?.tools)],
+        [200, []],
+        "a forged session id is no error, and no views",
+      );
+      const plain = await rpc("initialize", {
+        protocolVersion: "2025-11-25",
+        capabilities: {},
+        clientInfo: { name: "some-chat", version: "1" },
+      });
+      eq(
+        viewNames(
+          (
+            await rpc(
+              "tools/list",
+              {},
+              {
+                "mcp-session-id": plain.headers.get("mcp-session-id") ?? "",
+              },
+            )
+          ).json.result?.tools,
+        ),
+        [],
+        "a 2025 client that advertised nothing",
+      );
+      const agentInit = await rpc(
+        "initialize",
+        {
+          protocolVersion: "2025-11-25",
+          capabilities: { extensions: { "io.modelcontextprotocol/ui": {} } },
+          clientInfo: { name: "agent", version: "1" },
+        },
+        {},
+        bearer(agent),
+      );
+      eq(
+        agentInit.headers.get("mcp-session-id"),
+        null,
+        "an agent's token gets no session id",
+      );
+
+      // The page: one self-contained document, the MCP Apps type.
+      const page = await rpc("resources/read", {
+        uri: "ui://githost/decision",
+      });
+      const doc = page.json.result?.contents?.[0];
+      expect(
+        doc !== undefined &&
+          doc.mimeType === "text/html;profile=mcp-app" &&
+          doc.text.includes("<html") &&
+          !/<script[^>]+src=/i.test(doc.text),
+        `the decision page: ${page.text.slice(0, 200)}`,
+      );
+
+      // A decision asking the owner, shown and decided from the view.
+      const ask = async (path: string) => {
+        const out = await toolCall(bearer(agent), "ask_decision", {
+          repo,
+          path,
+          title: path,
+          question: "Which?",
+          options: ["a", "b"],
+          for: [owner.name],
+        });
+        expect(out?.result?.isError !== true, `ask ${path}`);
+        await until(
+          () => call("GET", `${R}/decisions/${path}`, { auth: bearer(agent) }),
+          (r) => r.status === 200,
+          `the record holds ${path}`,
+        );
+      };
+      const show = async (path: string) => {
+        const out = await toolCall(
+          as,
+          "show_decision",
+          { repo, item: path },
+          session,
+        );
+        const sc = out?.result?.structuredContent ?? {};
+        expect(
+          out?.result?.isError !== true &&
+            typeof sc.binding === "string" &&
+            sc.binding !== "" &&
+            sc.repo === repo &&
+            typeof sc.page === "string",
+          `show_decision ${path}: ${JSON.stringify(sc).slice(0, 300)}`,
+        );
+        return String(sc.binding);
+      };
+      const tap = (binding: string, option: string, auth = as) =>
+        toolCall(auth, "view_decide", { binding, option }, session);
+
+      await ask("decisions/view.md");
+      const binding = await show("decisions/view.md");
+      const refused = async (
+        binding: string,
+        option: string,
+        what: string,
+        auth = as,
+      ) => {
+        const out = await tap(binding, option, auth);
+        eq(out?.result?.isError, true, what);
+        return {
+          reason: out?.result?.structuredContent.reason,
+          error: String(out?.result?.structuredContent.error),
+        };
+      };
+      const forgedTap = await refused(
+        `${binding.slice(0, -4)}AAAA`,
+        "b",
+        "a forged binding",
+      );
+      expect(
+        forgedTap.error.startsWith("binding isn't one githost drew"),
+        forgedTap.error,
+      );
+      const unlisted = await refused(
+        binding,
+        "c",
+        "an option the view didn't show",
+      );
+      expect(
+        unlisted.error.startsWith("option must be one of those shown: a, b"),
+        unlisted.error,
+      );
+      // The owner's other connection: its own grant, so not this view's.
+      const c2 = await connect();
+      const t2 = await exchange(c2.code, c2.verifier);
+      eq(t2.status, 200, "a second connection");
+      const foreign = await refused(
+        binding,
+        "b",
+        "another connection's binding",
+        `Bearer ${t2.json.access_token}`,
+      );
+      eq(foreign.reason, "not_yours", "refused as another connection's");
+      const byAgent = await tap(binding, "b", bearer(agent));
+      eq(byAgent?.error?.code, -32602, "an agent's token has no view_decide");
+      const done = await tap(binding, "b");
+      expect(
+        done?.result?.isError !== true &&
+          done?.result?.structuredContent.decided === "b",
+        `view_decide: ${done?.result?.content[0]?.text}`,
+      );
+      const sha = String(done?.result?.structuredContent.commit);
+      const log = await ok<{ agent: string; new: string }[]>(
+        "GET",
+        `${R}/log?limit=1`,
+      );
+      eq(
+        [log[0]?.agent, log[0]?.new],
+        [owner.name, sha],
+        "the tap is the owner's commit",
+      );
+      const commit = await ok<{ commit: { message: string } }>(
+        "GET",
+        `/api/v3/repos/${repo}/commits/${sha}`,
+      );
+      eq(
+        commit.commit.message,
+        `Decided: b\n\nVia: view\nVia-Client: ${SHOWN}`,
+        "labeled as made in the view",
+      );
+      const replay = await refused(binding, "a", "the same binding again");
+      eq(
+        replay.reason,
+        "stale",
+        "a replay is stale: the file isn't what was shown",
+      );
+
+      // Changed after it was shown: the owner never decides on text they didn't see.
+      await ask("decisions/moved.md");
+      const moved = await show("decisions/moved.md");
+      const blob = await ok<{ oid: string; content: string }>(
+        "GET",
+        `${R}/blob?path=decisions/moved.md`,
+      );
+      const edit = await toolCall(bearer(agent), "commit_files", {
+        repo,
+        branch: "main",
+        message: "reword",
+        edits: [
+          {
+            path: "decisions/moved.md",
+            base: blob.oid,
+            content: blob.content.replace("Which?", "Which, really?"),
+          },
+        ],
+      });
+      expect(
+        edit?.result?.isError !== true,
+        `reword: ${edit?.result?.content[0]?.text}`,
+      );
+      const stale = await refused(
+        moved,
+        "a",
+        "a decision changed since it was shown",
+      );
+      eq(stale.reason, "stale", "refused as stale");
     },
   );
 
