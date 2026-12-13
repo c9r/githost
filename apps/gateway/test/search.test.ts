@@ -218,3 +218,13 @@ describe("UI URLs (search/names.ts)", () => {
     );
   });
 });
+
+describe("qualifiers that aren't ours", () => {
+  it("are words, even a name every object has", () => {
+    for (const fields of [REPO_FIELDS, COMMIT_FIELDS, ISSUE_FIELDS]) {
+      const q = parseMeta("x constructor:y", fields, []);
+      expect(q.words).toEqual(["x", "constructor:y"]);
+      expect(q.invalid).toEqual([]);
+    }
+  });
+});

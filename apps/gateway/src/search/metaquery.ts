@@ -1,5 +1,6 @@
 // Parsing repository, commit and issue search queries (`q`) into what the Repo DO (src/search/repo.ts) and DB_ACCOUNTS (src/search/repos.ts) run: free text
 // (FTS5, each term quoted so user input can't inject FTS syntax) and typed filters.
+import { ownValue } from "../own";
 import { qualifierHandle } from "./names";
 import { terms } from "./query";
 
@@ -135,7 +136,7 @@ export function parseMeta(
     const m = /^([a-z-]+):(.+)$/i.exec(raw);
     const key = m?.[1]?.toLowerCase();
     const val = m?.[2]?.replace(/^"(.*)"$/, "$1") ?? "";
-    const spec = key === undefined ? undefined : fields[key];
+    const spec = key === undefined ? undefined : ownValue(fields, key);
     if (
       key === undefined ||
       (spec === undefined &&
@@ -178,7 +179,8 @@ export function parseMeta(
       else if (kind === "label") out.labels.push(val.toLowerCase());
       else if (kind === "is") {
         const v = val.toLowerCase();
-        if (!(IS_VALUES[col] ?? []).includes(v)) out.invalid.push(raw);
+        if (!(ownValue(IS_VALUES, col) ?? []).includes(v))
+          out.invalid.push(raw);
         else out[col === "no" ? "no" : "is"].push(v);
       } else if (kind === "num") {
         const r = numRange(val);
