@@ -6,6 +6,7 @@ import { ACCEPTANCE } from "../../lib/format";
 
 export const ALL: APIRoute = ({ params, url, request }) => {
   const to = `/${ACCEPTANCE}/${params.path ?? ""}${url.search}`;
-  const status = request.method === "GET" || request.method === "HEAD" ? 301 : 308;
+  const status =
+    request.method === "GET" || request.method === "HEAD" ? 301 : 308;
   return new Response(null, { status, headers: { location: to } });
 };

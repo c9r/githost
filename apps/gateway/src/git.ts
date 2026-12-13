@@ -7,7 +7,18 @@ import { plansOn } from "./plans/plans-config";
 import { gitLine, warningLine } from "./plans/plans-refusal";
 import { deletePacks, MAX_STREAM_PACKS, readPack } from "./packstore";
 import type { AccessAlso, PushStart, Update } from "./repo";
-import { advertiseV2, v2Request, PackConcat, pkt, reportStatus, sideband, uploadRequest, validRefName, ZERO_ID, type Commands } from "./wire";
+import {
+  advertiseV2,
+  v2Request,
+  PackConcat,
+  pkt,
+  reportStatus,
+  sideband,
+  uploadRequest,
+  validRefName,
+  ZERO_ID,
+  type Commands,
+} from "./wire";
 import type { PackRow } from "./repo";
 import { commitSubjects } from "./api";
 import { pushCheck, reviewTarget } from "./policy";
@@ -34,7 +45,17 @@ const UPLOAD_CAPS = [
   "include-tag",
   AGENT,
 ];
-const RECEIVE_CAPS = ["report-status", "delete-refs", "no-thin", "atomic", "ofs-delta", "side-band-64k", "quiet", "push-options", AGENT];
+const RECEIVE_CAPS = [
+  "report-status",
+  "delete-refs",
+  "no-thin",
+  "atomic",
+  "ofs-delta",
+  "side-band-64k",
+  "quiet",
+  "push-options",
+  AGENT,
+];
 
 function noCache(contentType: string): HeadersInit {
   return { "content-type": contentType, "cache-control": "no-cache" };
@@ -42,26 +63,48 @@ function noCache(contentType: string): HeadersInit {
 
 /** Whether the client asked for protocol v2 (`Git-Protocol: version=2`). */
 export function wantsV2(req: Request): boolean {
-  return (req.headers.get("git-protocol") ?? "").split(":").includes("version=2");
+  return (req.headers.get("git-protocol") ?? "")
+    .split(":")
+    .includes("version=2");
 }
 
 /** A push refused by the owner's plan, as git shows it: text/plain, each line prefixed `remote:`. */
 function pushRefused(r: Refusal, origin: string): Response {
-  return new Response(`${gitLine(r, origin)}\n`, { status: 403, headers: { "content-type": "text/plain; charset=utf-8" } });
+  return new Response(`${gitLine(r, origin)}\n`, {
+    status: 403,
+    headers: { "content-type": "text/plain; charset=utf-8" },
+  });
 }
 
 /** What info/refs asks the authorizing Repo DO call for (authorize's `also`): the v0 advertisement, or nothing under v2. */
-export function advertiseAlso(service: string, v2: boolean): AccessAlso | undefined {
+export function advertiseAlso(
+  service: string,
+  v2: boolean,
+): AccessAlso | undefined {
   if (v2 && service === "git-upload-pack") return undefined;
-  return { advertisement: { service, capabilities: service === "git-upload-pack" ? UPLOAD_CAPS : RECEIVE_CAPS } };
+  return {
+    advertisement: {
+      service,
+      capabilities: service === "git-upload-pack" ? UPLOAD_CAPS : RECEIVE_CAPS,
+    },
+  };
 }
 
 /** `ad`: the advertisement the authorizing call already returned (advertiseAlso); else asked for here. */
-export async function infoRefs(env: Env, repo: RepoRef, service: string, v2 = false, origin = "", ad?: ReadableStream<Uint8Array>): Promise<Response> {
+export async function infoRefs(
+  env: Env,
+  repo: RepoRef,
+  service: string,
+  v2 = false,
+  origin = "",
+  ad?: ReadableStream<Uint8Array>,
+): Promise<Response> {
   if (v2 && service === "git-upload-pack") {
     // v2 over HTTP: the capability advertisement, with no `# service` line (as git http-backend).
     void ad?.cancel().catch(() => {});
-    return new Response(advertiseV2(AGENT), { headers: noCache(`application/x-${service}-advertisement`) });
+    return new Response(advertiseV2(AGENT), {
+      headers: noCache(`application/x-${service}-advertisement`),
+    });
   }
   // Streamed from the Repo DO a page at a time: one call, and memory flat in the number of refs.
   // Plans: a push's discovery is where git shows a refusal best (its text/plain body as
@@ -69,20 +112,28 @@ export async function infoRefs(env: Env, repo: RepoRef, service: string, v2 = fa
   // One call to the owner's Account DO, in parallel; none when PLANS is unset. The advertisement
   // usually came with the authorizing Repo DO call already (index.ts, authorize's `also`).
   const [body, refused] = await Promise.all([
-    ad ?? repoStub(env, repo.full).advertisement(advertiseAlso(service, false)!.advertisement!),
-    service === "git-receive-pack" && plansOn(env) ? accountStub(env, repo.owner).pushCheck() : null,
+    ad ??
+      repoStub(env, repo.full).advertisement(
+        advertiseAlso(service, false)!.advertisement!,
+      ),
+    service === "git-receive-pack" && plansOn(env)
+      ? accountStub(env, repo.owner).pushCheck()
+      : null,
   ]);
   if (refused) {
     await body.cancel().catch(() => {});
     return pushRefused(refused, origin);
   }
-  return new Response(body, { headers: noCache(`application/x-${service}-advertisement`) });
+  return new Response(body, {
+    headers: noCache(`application/x-${service}-advertisement`),
+  });
 }
 
 function requestBody(req: Request): ReadableStream<Uint8Array> {
   const body = req.body ?? new ReadableStream({ start: (c) => c.close() });
   const enc = req.headers.get("content-encoding");
-  if (enc === "gzip" || enc === "x-gzip") return body.pipeThrough(new DecompressionStream("gzip"));
+  if (enc === "gzip" || enc === "x-gzip")
+    return body.pipeThrough(new DecompressionStream("gzip"));
   return body;
 }
 
@@ -90,52 +141,97 @@ function engineHeaders(env: Env): Record<string, string> {
   return { "x-githost-secret": env.INTERNAL_SECRET ?? "" };
 }
 
-export async function uploadPack(env: Env, repo: RepoRef, req: Request): Promise<Response> {
-  const body = new Uint8Array(await new Response(requestBody(req)).arrayBuffer());
+export async function uploadPack(
+  env: Env,
+  repo: RepoRef,
+  req: Request,
+): Promise<Response> {
+  const body = new Uint8Array(
+    await new Response(requestBody(req)).arrayBuffer(),
+  );
   const stub = repoStub(env, repo.full);
   const v2 = wantsV2(req);
   const result = (b: BodyInit | null, path: string) =>
-    new Response(b, { headers: { ...noCache("application/x-git-upload-pack-result"), "x-githost-path": path } });
+    new Response(b, {
+      headers: {
+        ...noCache("application/x-git-upload-pack-result"),
+        "x-githost-path": path,
+      },
+    });
   let parsed;
   try {
     if (v2) {
       const cmd = v2Request(body);
       if (cmd.command === "ls-refs") {
-        return result(await stub.advertisement({ lsRefs: cmd.args }), "ls-refs");
+        return result(
+          await stub.advertisement({ lsRefs: cmd.args }),
+          "ls-refs",
+        );
       }
-      if (cmd.command !== "fetch") return new Response(`unknown command ${cmd.command}\n`, { status: 400 });
+      if (cmd.command !== "fetch")
+        return new Response(`unknown command ${cmd.command}\n`, {
+          status: 400,
+        });
     }
     parsed = uploadRequest(body, v2);
   } catch (e) {
-    return new Response(`bad request: ${(e as Error).message}`, { status: 400 });
+    return new Response(`bad request: ${(e as Error).message}`, {
+      status: 400,
+    });
   }
   // Full clones never need delta search: stream the stored packs back to back (PLAN.md).
-  if (parsed.done && !parsed.haves.length && !parsed.shallow.length && !parsed.deepen && !parsed.filter) {
+  if (
+    parsed.done &&
+    !parsed.haves.length &&
+    !parsed.shallow.length &&
+    !parsed.deepen &&
+    !parsed.filter
+  ) {
     const packs = await stub.packList();
     const objects = packs.reduce((a, p) => a + p.objects, 0);
     // At most MAX_STREAM_PACKS R2 gets (bounded subrequests); past that a repack is due and
     // the engine serves the clone in one subrequest.
-    if (packs.length && packs.length <= MAX_STREAM_PACKS && packs.every((p) => p.duplicates === 0) && objects < 2 ** 32) {
+    if (
+      packs.length &&
+      packs.length <= MAX_STREAM_PACKS &&
+      packs.every((p) => p.duplicates === 0) &&
+      objects < 2 ** 32
+    ) {
       const caps = new Set(parsed.capabilities);
-      const max = v2 || caps.has("side-band-64k") ? 65515 : caps.has("side-band") ? 995 : 0;
+      const max =
+        v2 || caps.has("side-band-64k")
+          ? 65515
+          : caps.has("side-band")
+            ? 995
+            : 0;
       // A clone wants every ref, so include-tag adds nothing the stream lacks.
-      return result(streamPacks(env, packs, objects, max, v2 ? "packfile\n" : "NAK\n"), "stream");
+      return result(
+        streamPacks(env, packs, objects, max, v2 ? "packfile\n" : "NAK\n"),
+        "stream",
+      );
     }
   }
   // Packs and annotated tags (include-tag) only: not every branch through state().
   const state = await stub.fetchState();
   const tags = state.tags.map((r) => `${r.oid}:${r.peeled}`);
-  const res = await engineFetch(env, `${env.ENGINE_URL}/repos/${repo.key}/upload-pack`, {
-    method: "POST",
-    headers: {
-      ...engineHeaders(env),
-      "x-githost-packs": state.packs.join(","),
-      "x-githost-tags": tags.join(","),
-      "x-githost-protocol": v2 ? "2" : "0",
+  const res = await engineFetch(
+    env,
+    `${env.ENGINE_URL}/repos/${repo.key}/upload-pack`,
+    {
+      method: "POST",
+      headers: {
+        ...engineHeaders(env),
+        "x-githost-packs": state.packs.join(","),
+        "x-githost-tags": tags.join(","),
+        "x-githost-protocol": v2 ? "2" : "0",
+      },
+      body,
     },
-    body,
-  });
-  if (!res.ok) return new Response(`engine: ${await res.text()}`, { status: res.status === 400 ? 400 : 500 });
+  );
+  if (!res.ok)
+    return new Response(`engine: ${await res.text()}`, {
+      status: res.status === 400 ? 400 : 500,
+    });
   const key = res.headers.get("x-githost-pack-key");
   if (!key) return result(res.body, "engine");
   // The engine stored the pack in R2 (bounded bodies); its response is the protocol lines
@@ -153,7 +249,12 @@ interface EngineReceive {
   bytes: number;
   duplicates?: number;
   /** `workflows`: whether the tip's commit has `.github/workflows/*.yml|*.yaml`; absent: not looked at. */
-  tips: { oid: string; kind: string; peeled: string | null; workflows?: boolean }[];
+  tips: {
+    oid: string;
+    kind: string;
+    peeled: string | null;
+    workflows?: boolean;
+  }[];
   /** Every commit in the pack. */
   commits?: string[];
   /** The command list, parsed by the engine. */
@@ -207,12 +308,23 @@ export async function receivePack(
   // through JS: git sends large pushes chunked in small pieces, and per-chunk cost dominated.
   // Strict mode: the 100 MB request cap production enforces, for declared and chunked bodies.
   const strict = isStrict(env);
-  const tooLarge = () => new Response(PUSH_TOO_LARGE, { status: 413, headers: { "content-type": "text/plain" } });
-  if (strict && Number(req.headers.get("content-length") ?? 0) > MAX_REQUEST_BODY) return tooLarge();
+  const tooLarge = () =>
+    new Response(PUSH_TOO_LARGE, {
+      status: 413,
+      headers: { "content-type": "text/plain" },
+    });
+  if (
+    strict &&
+    Number(req.headers.get("content-length") ?? 0) > MAX_REQUEST_BODY
+  )
+    return tooLarge();
   // A declared length is enforced by the runtime, so only a chunked body needs the counting
   // cap (a JS transform on every chunk). Behind acceptance:serve's front every body is declared.
   const raw = requestBody(req);
-  const cap = strict && req.headers.get("content-length") === null ? capped(raw, MAX_REQUEST_BODY, "push") : null;
+  const cap =
+    strict && req.headers.get("content-length") === null
+      ? capped(raw, MAX_REQUEST_BODY, "push")
+      : null;
   const whole = cap?.body ?? raw;
 
   const stub = repoStub(env, repo.full);
@@ -222,7 +334,8 @@ export async function receivePack(
   // and records its engine time, in parallel (1 call).
   const payer = plansOn(env) ? accountStub(env, repo.owner) : null;
   const [start, admission] = await Promise.all([
-    (async (): Promise<PushStart> => auth.also?.push ?? (await stub.pushStart()))(),
+    (async (): Promise<PushStart> =>
+      auth.also?.push ?? (await stub.pushStart()))(),
     payer ? payer.admitPush(repo.key) : null,
   ]);
   const live = start.packs;
@@ -234,53 +347,94 @@ export async function receivePack(
   const key = `${repo.key}/${Date.now()}-${crypto.randomUUID()}.pack`;
   let checked: EngineReceive;
   try {
-    const res = await engineFetch(env, `${env.ENGINE_URL}/repos/${repo.key}/receive-pack`, {
-      method: "POST",
-      headers: {
-        ...engineHeaders(env),
-        "x-githost-key": key,
-        "x-githost-parse": "1",
-        "x-githost-packs": state.packs.join(","),
-        // What new branches' changed paths are compared against (overlap.rs).
-        ...(start.head && start.head.oid !== ZERO_ID ? { "x-githost-head": `${start.head.ref} ${start.head.oid}` } : {}),
+    const res = await engineFetch(
+      env,
+      `${env.ENGINE_URL}/repos/${repo.key}/receive-pack`,
+      {
+        method: "POST",
+        headers: {
+          ...engineHeaders(env),
+          "x-githost-key": key,
+          "x-githost-parse": "1",
+          "x-githost-packs": state.packs.join(","),
+          // What new branches' changed paths are compared against (overlap.rs).
+          ...(start.head && start.head.oid !== ZERO_ID
+            ? { "x-githost-head": `${start.head.ref} ${start.head.oid}` }
+            : {}),
+        },
+        body: whole,
       },
-      body: whole,
-    });
+    );
     if (res.status === 400) {
-      const e = (await res.json()) as { error: string; capabilities?: string[] | null };
+      const e = (await res.json()) as {
+        error: string;
+        capabilities?: string[] | null;
+      };
       // Over the engine's command-list cap: refused in git's own terms (report-status `unpack
       // <reason>`, side-band framed as the client asked), so git prints the reason.
       if (e.capabilities?.includes("report-status")) {
         const c = new Set(e.capabilities);
-        const sideband = c.has("side-band-64k") ? 65515 : c.has("side-band") ? 995 : 0;
-        return new Response(reportStatus({ unpack_error: e.error, results: [], sideband }), { headers: noCache("application/x-git-receive-pack-result") });
+        const sideband = c.has("side-band-64k")
+          ? 65515
+          : c.has("side-band")
+            ? 995
+            : 0;
+        return new Response(
+          reportStatus({ unpack_error: e.error, results: [], sideband }),
+          { headers: noCache("application/x-git-receive-pack-result") },
+        );
       }
       return new Response(`bad request: ${e.error}`, { status: 400 });
     }
     checked = (await res.json()) as EngineReceive;
   } catch (e) {
     if (cap?.over()) return tooLarge();
-    return new Response(`engine unavailable: ${(e as Error).message}\n`, { status: 502 });
+    return new Response(`engine unavailable: ${(e as Error).message}\n`, {
+      status: 502,
+    });
   }
   if (cap?.over()) return tooLarge();
   const cmds = checked.commands;
-  if (!cmds) return new Response(`receive failed: ${checked.error ?? "no command list"}\n`, { status: 500 });
+  if (!cmds)
+    return new Response(
+      `receive failed: ${checked.error ?? "no command list"}\n`,
+      { status: 500 },
+    );
   const caps = new Set(cmds.capabilities);
-  const sideband = caps.has("side-band-64k") ? 65515 : caps.has("side-band") ? 995 : 0;
+  const sideband = caps.has("side-band-64k")
+    ? 65515
+    : caps.has("side-band")
+      ? 995
+      : 0;
   // Plans: while the owner is past 80% of storage or CI minutes, every push says so (`remote:`).
-  const warned = admission?.ok ? admission.warnings.map((w) => warningLine(w, admission.page, origin)) : [];
-  const respond = (unpackError: string | null, results: { ref: string; error: string | null }[], remote: string | null = null) => {
-    const status = caps.has("report-status") ? reportStatus({ unpack_error: unpackError, results, sideband }) : new Uint8Array();
-    const lines = [...warned, ...(remote ? [remote] : [])].map((l) => remoteLine(l, sideband));
+  const warned = admission?.ok
+    ? admission.warnings.map((w) => warningLine(w, admission.page, origin))
+    : [];
+  const respond = (
+    unpackError: string | null,
+    results: { ref: string; error: string | null }[],
+    remote: string | null = null,
+  ) => {
+    const status = caps.has("report-status")
+      ? reportStatus({ unpack_error: unpackError, results, sideband })
+      : new Uint8Array();
+    const lines = [...warned, ...(remote ? [remote] : [])].map((l) =>
+      remoteLine(l, sideband),
+    );
     const pre = new Uint8Array(lines.reduce((n, l) => n + l.length, 0));
     lines.reduce((at, l) => (pre.set(l, at), at + l.length), 0);
     const body = new Uint8Array(pre.length + status.length);
     body.set(pre);
     body.set(status, pre.length);
-    return new Response(body, { headers: noCache("application/x-git-receive-pack-result") });
+    return new Response(body, {
+      headers: noCache("application/x-git-receive-pack-result"),
+    });
   };
   if (checked.error) {
-    return respond(checked.error, cmds.commands.map((c) => ({ ref: c.ref, error: "unpacker error" })));
+    return respond(
+      checked.error,
+      cmds.commands.map((c) => ({ ref: c.ref, error: "unpacker error" })),
+    );
   }
   const opts = new Map<string, string>();
   for (const o of cmds.options ?? []) {
@@ -295,23 +449,49 @@ export async function receivePack(
     if (!v.ok) {
       const error = `session: ${sessionError(v.reason)}`;
       if (checked.stored) await deletePacks(env, [key]).catch(() => {});
-      return respond(null, cmds.commands.map((c) => ({ ref: c.ref, error })), error);
+      return respond(
+        null,
+        cmds.commands.map((c) => ({ ref: c.ref, error })),
+        error,
+      );
     }
     session = v.href;
   }
   // Plans: a pack bigger than the storage the owner's plan has left is refused whole,
   // before any ref moves; nothing of it is kept.
-  if (payer && admission?.ok && admission.storageLeft !== null && checked.stored && checked.bytes > admission.storageLeft) {
+  if (
+    payer &&
+    admission?.ok &&
+    admission.storageLeft !== null &&
+    checked.stored &&
+    checked.bytes > admission.storageLeft
+  ) {
     // The engine sweeps its unadopted staged pack by age; only the R2 object needs deleting.
     await deletePacks(env, [key]).catch(() => {});
     const r = await payer.pushTooLarge(checked.bytes);
     const error = r ? gitLine(r, origin) : "githost: storage limit reached";
-    return respond(null, cmds.commands.map((c) => ({ ref: c.ref, error: "storage limit" })), error);
+    return respond(
+      null,
+      cmds.commands.map((c) => ({ ref: c.ref, error: "storage limit" })),
+      error,
+    );
   }
-  const pushed = { session, trailers: checked.sessions ?? [], truncated: !!checked.sessions_truncated };
+  const pushed = {
+    session,
+    trailers: checked.sessions ?? [],
+    truncated: !!checked.sessions_truncated,
+  };
   // A stored pack is staged: recorded only with a ref update or review that needs it.
   const pack = checked.stored
-    ? { key, objects: checked.objects, bytes: checked.bytes, duplicates: checked.duplicates ?? 1, agent, known: state.packs, commits: checked.commits ?? [] }
+    ? {
+        key,
+        objects: checked.objects,
+        bytes: checked.bytes,
+        duplicates: checked.duplicates ?? 1,
+        agent,
+        known: state.packs,
+        commits: checked.commits ?? [],
+      }
     : undefined;
   let kept = false;
   // The engine keeps nothing it isn't told about: its staged pack is adopted when a later live pack
@@ -320,19 +500,26 @@ export async function receivePack(
     if (pack && !kept) await deletePacks(env, [key]).catch(() => {});
   };
 
-
   const tipInfo = new Map(checked.tips.map((t) => [t.oid, t]));
-  const pathsOf = new Map((checked.paths ?? []).map(({ ref, ...p }) => [ref, p]));
+  const pathsOf = new Map(
+    (checked.paths ?? []).map(({ ref, ...p }) => [ref, p]),
+  );
   const results = new Map<string, string | null>();
   const updates: Update[] = [];
   const seen = new Set<string>();
   const reviews: typeof cmds.commands = [];
-  const protectedChecks = new Map((checked.protected ?? []).map((x) => [x.ref, x]));
+  const protectedChecks = new Map(
+    (checked.protected ?? []).map((x) => [x.ref, x]),
+  );
   for (const c of cmds.commands) {
     let error: string | null = null;
     let bypass: string | null = null;
     if (!validRefName(c.ref)) error = "funny refname";
-    else if (c.new !== ZERO_ID && c.ref.startsWith("refs/heads/") && tipInfo.get(c.new)?.kind !== "commit")
+    else if (
+      c.new !== ZERO_ID &&
+      c.ref.startsWith("refs/heads/") &&
+      tipInfo.get(c.new)?.kind !== "commit"
+    )
       error = "branch must point to a commit";
     else if (seen.has(c.ref)) error = "duplicate ref";
     else {
@@ -340,7 +527,10 @@ export async function receivePack(
       error = d.error;
       bypass = d.bypass;
       // Branch protection's push hook (pulls/push.ts), for refs under a rule only.
-      const rule = !error && auth.policy && !reviewTarget(c.ref) ? protectionOf(auth.policy, c.ref) : null;
+      const rule =
+        !error && auth.policy && !reviewTarget(c.ref)
+          ? protectionOf(auth.policy, c.ref)
+          : null;
       if (rule) error = protectedPush(c, rule, protectedChecks.get(c.ref));
     }
     seen.add(c.ref);
@@ -363,12 +553,24 @@ export async function receivePack(
   if (reviews.length > MAX_REVIEW_REFS) {
     await settle();
     const error = `too many refs/for refs: ${reviews.length}, at most ${MAX_REVIEW_REFS} per push; push them in batches`;
-    return respond(null, cmds.commands.map((c) => ({ ref: c.ref, error: results.get(c.ref) ?? error })));
+    return respond(
+      null,
+      cmds.commands.map((c) => ({
+        ref: c.ref,
+        error: results.get(c.ref) ?? error,
+      })),
+    );
   }
   const atomic = caps.has("atomic");
   if (atomic && results.size) {
     await settle();
-    return respond(null, cmds.commands.map((c) => ({ ref: c.ref, error: results.get(c.ref) ?? "atomic push failed" })));
+    return respond(
+      null,
+      cmds.commands.map((c) => ({
+        ref: c.ref,
+        error: results.get(c.ref) ?? "atomic push failed",
+      })),
+    );
   }
   const actor = { repo: repo.handle, ...auth.actor, session };
   const applied = await stub.push(actor, updates, atomic, pack, pushed);
@@ -381,13 +583,31 @@ export async function receivePack(
   const origin_ = publicOrigin(env, new URL(req.url));
   // The link is a page (a person opens it from the terminal); agents get the API through the events.
   const site = repoHtmlUrl(origin_, repo);
-  const defaultBranch = start.head ? start.head.ref.replace(/^refs\/heads\//, "") : null;
+  const defaultBranch = start.head
+    ? start.head.ref.replace(/^refs\/heads\//, "")
+    : null;
   const overlapNotes: string[] = [];
   const pushedAt = Date.now();
-  for (const o of applied.overlaps) overlapNotes.push(...remoteLines(o, site, defaultBranch, pushedAt));
-  if (pack && !kept && reviews.length && !(atomic && updates.some((u) => results.get(u.ref)))) {
+  for (const o of applied.overlaps)
+    overlapNotes.push(...remoteLines(o, site, defaultBranch, pushedAt));
+  if (
+    pack &&
+    !kept &&
+    reviews.length &&
+    !(atomic && updates.some((u) => results.get(u.ref)))
+  ) {
     // Reviews read the pushed objects; record the pack before opening them.
-    await stub.addPack(pack.key, pack.objects, pack.bytes, pack.duplicates, pack.agent, pack.known, pack.commits, actor, session);
+    await stub.addPack(
+      pack.key,
+      pack.objects,
+      pack.bytes,
+      pack.duplicates,
+      pack.agent,
+      pack.known,
+      pack.commits,
+      actor,
+      session,
+    );
     kept = true;
   }
   // Pushes to refs/for/<branch> open or update pull requests; refs/for/* itself is never created.
@@ -399,7 +619,11 @@ export async function receivePack(
       // (none with -o title=), one Repo DO transaction for the pull requests.
       const title = opts.get("title") ?? null;
       const packs = kept && pack ? [...state.packs, pack.key] : state.packs;
-      const subjects = title ? new Map<string, string>() : await commitSubjects(env, repo, packs, [...new Set(reviews.map((c) => c.new))]);
+      const subjects = title
+        ? new Map<string, string>()
+        : await commitSubjects(env, repo, packs, [
+            ...new Set(reviews.map((c) => c.new)),
+          ]);
       try {
         const assoc = association(auth.subject, auth.policy);
         const opened = await stub.proposeMany(
@@ -410,7 +634,10 @@ export async function receivePack(
               target: t.target,
               topic: t.topic ?? opts.get("topic") ?? "",
               head: c.new,
-              title: title ?? subjects.get(c.new) ?? `Pull request for ${t.target.replace(/^refs\/heads\//, "")}`,
+              title:
+                title ??
+                subjects.get(c.new) ??
+                `Pull request for ${t.target.replace(/^refs\/heads\//, "")}`,
               description: opts.get("description") ?? null,
               reason: "push" as const,
               association: assoc,
@@ -420,26 +647,56 @@ export async function receivePack(
         );
         for (const c of reviews) results.set(c.ref, null);
         const base = repoHtmlUrl(publicOrigin(env, new URL(req.url)), repo);
-        opened.forEach((o, i) => proposed.push(`${o.created ? "Opened" : "Updated"} pull request #${o.id} (${reviews[i].ref}): ${base}/pull/${o.id}`));
-        for (const o of opened) if (o.overlap) overlapNotes.push(...remoteLines(o.overlap, site, defaultBranch, pushedAt));
+        opened.forEach((o, i) =>
+          proposed.push(
+            `${o.created ? "Opened" : "Updated"} pull request #${o.id} (${reviews[i].ref}): ${base}/pull/${o.id}`,
+          ),
+        );
+        for (const o of opened)
+          if (o.overlap)
+            overlapNotes.push(
+              ...remoteLines(o.overlap, site, defaultBranch, pushedAt),
+            );
       } catch (e) {
-        for (const c of reviews) results.set(c.ref, `pull request failed: ${(e as Error).message}`);
+        for (const c of reviews)
+          results.set(c.ref, `pull request failed: ${(e as Error).message}`);
       }
     }
   }
   await settle();
   // Invalid trailers are the client's history: ignored, and counted here (sessions_ignored).
   const ignored = checked.sessions_ignored ?? 0;
-  const notes = [...proposed, ...overlapNotes, ...(ignored ? [`provenance: sessions_ignored=${ignored} (Agent-Session trailers that aren't valid session URLs)`] : [])];
+  const notes = [
+    ...proposed,
+    ...overlapNotes,
+    ...(ignored
+      ? [
+          `provenance: sessions_ignored=${ignored} (Agent-Session trailers that aren't valid session URLs)`,
+        ]
+      : []),
+  ];
   const note = notes.length ? notes.join("\n") : null;
-  return respond(null, cmds.commands.map((c) => ({ ref: c.ref, error: results.get(c.ref) ?? null })), note);
+  return respond(
+    null,
+    cmds.commands.map((c) => ({
+      ref: c.ref,
+      error: results.get(c.ref) ?? null,
+    })),
+    note,
+  );
 }
 
 export { json };
 
 /** NAK (v0) or `packfile` (v2), then every stored pack as one pack: summed header, segment bodies, new SHA-1 trailer. */
 /** Protocol lines, then a pack the engine stored under `key`, framed in side-band; then delete it. */
-function enginePack(env: Env, key: string, bytes: number, max: number, head: Uint8Array): ReadableStream<Uint8Array> {
+function enginePack(
+  env: Env,
+  key: string,
+  bytes: number,
+  max: number,
+  head: Uint8Array,
+): ReadableStream<Uint8Array> {
   let pack: ReadableStreamDefaultReader<Uint8Array> | null = null;
   const drop = () => deletePacks(env, [key]).catch(() => {});
   return new ReadableStream<Uint8Array>(
@@ -466,7 +723,13 @@ function enginePack(env: Env, key: string, bytes: number, max: number, head: Uin
   );
 }
 
-function streamPacks(env: Env, packs: PackRow[], objects: number, max: number, first: string): ReadableStream<Uint8Array> {
+function streamPacks(
+  env: Env,
+  packs: PackRow[],
+  objects: number,
+  max: number,
+  first: string,
+): ReadableStream<Uint8Array> {
   const concat = new PackConcat(objects);
   let i = 0;
   let cur: ReadableStreamDefaultReader<Uint8Array> | null = null;

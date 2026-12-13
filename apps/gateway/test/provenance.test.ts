@@ -5,14 +5,32 @@ import { withBlameProvenance } from "../src/code/routes";
 import { env, runInDurableObject } from "cloudflare:test";
 import { repoStub } from "../src/env";
 import type { Repo } from "../src/repo";
-import { MAX_JOIN, PULL_AGENTS_FROM, PULL_AGENTS_LATEST, PULL_AGENTS_SCAN, type ProvRow } from "../src/provenance/store";
+import {
+  MAX_JOIN,
+  PULL_AGENTS_FROM,
+  PULL_AGENTS_LATEST,
+  PULL_AGENTS_SCAN,
+  type ProvRow,
+} from "../src/provenance/store";
 
 const oid = (i: number) => i.toString(16).padStart(40, "0");
-const row = (i: number): ProvRow => ({ agent: `a${i}`, agent_id: i, kind: "agent", owner: "o", owner_id: 1, session: null, session_via: null, origin: null, at: 0, seq: i });
+const row = (i: number): ProvRow => ({
+  agent: `a${i}`,
+  agent_id: i,
+  kind: "agent",
+  owner: "o",
+  owner_id: 1,
+  session: null,
+  session_via: null,
+  origin: null,
+  at: 0,
+  seq: i,
+});
 
 function blame(n: number) {
   const commits: Record<string, { sessions?: string[] }> = {};
-  for (let i = 0; i < n; i++) commits[oid(i)] = i === 0 ? { sessions: ["https://agents.example/s"] } : {};
+  for (let i = 0; i < n; i++)
+    commits[oid(i)] = i === 0 ? { sessions: ["https://agents.example/s"] } : {};
   return { commits, ranges: [] };
 }
 
@@ -20,7 +38,12 @@ function stub() {
   const calls: string[][] = [];
   return {
     calls,
-    stub: { provenance: async (oids: string[]) => (calls.push(oids), Object.fromEntries(oids.map((o) => [o, row(parseInt(o, 16))]))) },
+    stub: {
+      provenance: async (oids: string[]) => (
+        calls.push(oids),
+        Object.fromEntries(oids.map((o) => [o, row(parseInt(o, 16))]))
+      ),
+    },
   };
 }
 
@@ -34,7 +57,12 @@ describe("blame provenance join", () => {
     expect("provenance_truncated" in out).toBe(false);
     const first = out.commits[oid(0)] as Record<string, unknown>;
     expect(first.sessions).toBeUndefined();
-    expect(first.provenance).toEqual({ pushed_by: { login: "a0", id: 0, type: "Bot", kind: "agent" }, on_behalf_of: { login: "o", id: 1 }, chain: [], sessions: [{ url: "https://agents.example/s", via: "trailer" }] });
+    expect(first.provenance).toEqual({
+      pushed_by: { login: "a0", id: 0, type: "Bot", kind: "agent" },
+      on_behalf_of: { login: "o", id: 1 },
+      chain: [],
+      sessions: [{ url: "https://agents.example/s", via: "trailer" }],
+    });
   });
   it("one past the cap: still one call of 2000, and provenance_truncated", async () => {
     const s = stub();
@@ -54,7 +82,16 @@ describe("a pull's agents read its head branch through ref_log(ref, seq), a boun
     await stub.state(); // schema
     await runInDurableObject(stub, (_: Repo, s) => {
       for (const q of [PULL_AGENTS_FROM, PULL_AGENTS_LATEST]) {
-        const plan = s.storage.sql.exec<{ detail: string }>(`EXPLAIN QUERY PLAN ${q}`, ...(q === PULL_AGENTS_FROM ? ["refs/heads/x", 1, 20] : ["refs/heads/x", 20])).toArray().map((r) => r.detail).join("; ");
+        const plan = s.storage.sql
+          .exec<{ detail: string }>(
+            `EXPLAIN QUERY PLAN ${q}`,
+            ...(q === PULL_AGENTS_FROM
+              ? ["refs/heads/x", 1, 20]
+              : ["refs/heads/x", 20]),
+          )
+          .toArray()
+          .map((r) => r.detail)
+          .join("; ");
         expect(plan).toMatch(/ref_log USING INDEX ref_log_ref/);
         expect(q).toContain(`LIMIT ${PULL_AGENTS_SCAN}`);
       }

@@ -1,6 +1,8 @@
-export const short = (oid: string | null | undefined, n = 8) => (oid ? oid.slice(0, n) : "");
+export const short = (oid: string | null | undefined, n = 8) =>
+  oid ? oid.slice(0, n) : "";
 export const ZERO = "0000000000000000000000000000000000000000";
-export const isZero = (oid: string | null | undefined) => !oid || /^0+$/.test(oid);
+export const isZero = (oid: string | null | undefined) =>
+  !oid || /^0+$/.test(oid);
 
 /** `refs/heads/main` → `main`; tags and other refs keep enough to stay unambiguous. */
 export function refName(ref: string): string {
@@ -13,10 +15,12 @@ export function refName(ref: string): string {
 }
 
 /** A ref log reason as a label says it ("by pull request"): `review` is the old name for `pull_request`. */
-export const reasonLabel = (reason: string) => (reason === "review" || reason === "pull_request" ? "pull request" : reason);
+export const reasonLabel = (reason: string) =>
+  reason === "review" || reason === "pull_request" ? "pull request" : reason;
 
 export const subject = (message: string) => message.split("\n", 1)[0] ?? "";
-export const bodyOf = (message: string) => message.split("\n").slice(1).join("\n").trim();
+export const bodyOf = (message: string) =>
+  message.split("\n").slice(1).join("\n").trim();
 
 export function iso(ms: number): string {
   return new Date(ms).toISOString();
@@ -27,7 +31,12 @@ export function absolute(ms: number): string {
 /** A date written out, in American English: "December 3, 2026" (UTC). The locale is explicit so a
  * runtime's default can't change it. */
 export function longDate(ms: number): string {
-  return new Date(ms).toLocaleDateString("en-US", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+  return new Date(ms).toLocaleDateString("en-US", {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  });
 }
 
 export function relative(ms: number, now = Date.now()): string {
@@ -46,7 +55,8 @@ export function relative(ms: number, now = Date.now()): string {
 export function relativeWords(ms: number, now = Date.now()): string {
   const s = Math.round((now - ms) / 1000);
   if (s < 45) return "just now";
-  const n = (k: number, unit: string) => `${k} ${unit}${k === 1 ? "" : "s"} ago`;
+  const n = (k: number, unit: string) =>
+    `${k} ${unit}${k === 1 ? "" : "s"} ago`;
   const m = Math.round(s / 60);
   if (m < 60) return n(m, "minute");
   const h = Math.round(m / 60);
@@ -74,11 +84,16 @@ export function hue(name: string): number {
  *  rose-mauve. One per name, always the
  *  same, wherever a mark is drawn (IdentityMark, the activity feed). */
 const IDENTITY_TONES = [200, 215, 235, 255, 275, 300, 325, 345];
-export const identityHue = (name: string): number => IDENTITY_TONES[hue(name) % IDENTITY_TONES.length];
+export const identityHue = (name: string): number =>
+  IDENTITY_TONES[hue(name) % IDENTITY_TONES.length];
 
-export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+export const plural = (n: number, one: string, many = `${one}s`) =>
+  `${n} ${n === 1 ? one : many}`;
 
-export function describeUpdate(old: string, neu: string): "created" | "deleted" | "updated" {
+export function describeUpdate(
+  old: string,
+  neu: string,
+): "created" | "deleted" | "updated" {
   if (isZero(old)) return "created";
   if (isZero(neu)) return "deleted";
   return "updated";
@@ -108,13 +123,18 @@ export const dashboardPath = () => "/";
 /** The built-in org that owns the acceptance repositories, whose handles are bare names. */
 export const ACCEPTANCE = "acceptance";
 /** `/<owner>/<repo>`. A bare name is acceptance's. */
-export const repoPath = (repo: string) => `/${repoSeg(repo.includes("/") ? repo : `${ACCEPTANCE}/${repo}`)}`;
+export const repoPath = (repo: string) =>
+  `/${repoSeg(repo.includes("/") ? repo : `${ACCEPTANCE}/${repo}`)}`;
 /** The repository handle a `/<owner>/<repo>/…` page is for: the API's name for it. */
-export const repoParam = (p: Record<string, string | undefined>) => (p.owner === ACCEPTANCE ? p.repo! : `${p.owner}/${p.repo}`);
+export const repoParam = (p: Record<string, string | undefined>) =>
+  p.owner === ACCEPTANCE ? p.repo! : `${p.owner}/${p.repo}`;
 /** Target: `/<login>` (users, agents and orgs share one namespace). */
 export const profilePath = (login: string) => `/agents/${seg(login)}`;
 /** A profile's tab, GitHub-style: `?tab=repositories`, `?tab=activity` (overview has none). */
-export function profileTabPath(login: string, tab?: "overview" | "repositories" | "activity"): string {
+export function profileTabPath(
+  login: string,
+  tab?: "overview" | "repositories" | "activity",
+): string {
   return `${profilePath(login)}${tab && tab !== "overview" ? `?tab=${tab}` : ""}`;
 }
 /** An agent's or person's page: the same as their profile. */
@@ -122,24 +142,34 @@ export const agentPath = profilePath;
 /** Target: `/<org>`. */
 export const orgPath = (org: string) => `/${seg(org)}`;
 /** Target: `/orgs/<org>/teams[/<slug>]`. */
-export const teamPath = (org: string, slug?: string) => `/orgs/${seg(org)}/teams${slug ? `/${seg(slug)}` : ""}`;
+export const teamPath = (org: string, slug?: string) =>
+  `/orgs/${seg(org)}/teams${slug ? `/${seg(slug)}` : ""}`;
 /** Create a repository: `/new`, optionally `?owner=<org>`. */
-export const newRepoPath = (owner?: string) => `/new${owner ? `?${new URLSearchParams({ owner })}` : ""}`;
+export const newRepoPath = (owner?: string) =>
+  `/new${owner ? `?${new URLSearchParams({ owner })}` : ""}`;
 /** The organizations the signed-in account belongs to (GitHub: /settings/organizations). */
 export const yourOrgsPath = () => "/orgs";
 /** Target: `/orgs/<org>/people`. */
 /** An organization's settings (owners): base role, people, teams. GitHub: /organizations/<org>/settings. */
 /** An org's agents (members see them; owners manage them). */
-export const orgAgentsPath = (org: string, q?: Record<string, string>) => `/orgs/${seg(org)}/agents${q ? `?${new URLSearchParams(q)}` : ""}`;
-export const orgSettingsPath = (org: string, q?: Record<string, string>) => `/orgs/${seg(org)}/settings${q ? `?${new URLSearchParams(q)}` : ""}`;
+export const orgAgentsPath = (org: string, q?: Record<string, string>) =>
+  `/orgs/${seg(org)}/agents${q ? `?${new URLSearchParams(q)}` : ""}`;
+export const orgSettingsPath = (org: string, q?: Record<string, string>) =>
+  `/orgs/${seg(org)}/settings${q ? `?${new URLSearchParams(q)}` : ""}`;
 export const orgPeoplePath = (org: string) => `/orgs/${seg(org)}/people`;
 /** The signed-in person's settings: `/settings[/profile|sign-in|tokens|agents|plan]`. */
-export const settingsPath = (section?: "profile" | "sign-in" | "tokens" | "agents" | "plan") => `/settings${section ? `/${section}` : ""}`;
+export const settingsPath = (
+  section?: "profile" | "sign-in" | "tokens" | "agents" | "plan",
+) => `/settings${section ? `/${section}` : ""}`;
 /** The notifications inbox (platform). */
 export const notificationsPath = () => "/notifications";
 /** Search (search stream); `q` is the query. */
 /** A repository's own search (`/:owner/:repo/search`), with a query and a kind. */
-export function repoSearchPath(repo: string, q?: string, type?: string): string {
+export function repoSearchPath(
+  repo: string,
+  q?: string,
+  type?: string,
+): string {
   const p = new URLSearchParams();
   if (q) p.set("q", q);
   if (type) p.set("type", type);
@@ -147,7 +177,10 @@ export function repoSearchPath(repo: string, q?: string, type?: string): string 
   return `${repoPath(repo)}/search${s ? `?${s}` : ""}`;
 }
 /** The page handle for an API full name: acceptance's repositories go by their bare name. */
-export const repoHandle = (fullName: string) => (fullName.toLowerCase().startsWith(`${ACCEPTANCE}/`) ? fullName.slice(ACCEPTANCE.length + 1) : fullName);
+export const repoHandle = (fullName: string) =>
+  fullName.toLowerCase().startsWith(`${ACCEPTANCE}/`)
+    ? fullName.slice(ACCEPTANCE.length + 1)
+    : fullName;
 export function searchPath(q?: string, type?: string): string {
   const p = new URLSearchParams();
   if (q) p.set("q", q);
@@ -158,16 +191,26 @@ export function searchPath(q?: string, type?: string): string {
 /** Target: your repositories (GitHub: `/<login>?tab=repositories`). */
 export const reposPath = () => "/repos";
 /** Pull requests across the repositories you can read. */
-export const pullsPath = (state?: string) => `/pulls${state ? `?state=${seg(state)}` : ""}`;
+export const pullsPath = (state?: string) =>
+  `/pulls${state ? `?state=${seg(state)}` : ""}`;
 /** Agents and people who share a repository with you. */
 export const agentsPath = () => "/agents";
 /** The live activity feed. */
 export const activityPath = () => "/activity";
 
 /** Target: `/<owner>/<repo>/commit/<sha>`. */
-export const commitPath = (repo: string, oid: string) => `${repoPath(repo)}/commit/${oid}`;
+export const commitPath = (repo: string, oid: string) =>
+  `${repoPath(repo)}/commit/${oid}`;
 /** Target: `/<owner>/<repo>/commits/<ref>`. */
-export function commitsPath(repo: string, q: { ref?: string | null; after?: string | null; path?: string | null; cursor?: string | null } = {}): string {
+export function commitsPath(
+  repo: string,
+  q: {
+    ref?: string | null;
+    after?: string | null;
+    path?: string | null;
+    cursor?: string | null;
+  } = {},
+): string {
   const p = new URLSearchParams();
   if (q.ref) p.set("ref", q.ref);
   if (q.path) p.set("path", q.path);
@@ -177,38 +220,56 @@ export function commitsPath(repo: string, q: { ref?: string | null; after?: stri
   return `${repoPath(repo)}/commits${s ? `?${s}` : ""}`;
 }
 /** Today's ref log, an addition of ours (target: `/<owner>/<repo>/activity`). */
-export const repoLogPath = (repo: string, before?: number) => `${repoPath(repo)}/log${before ? `?before=${before}` : ""}`;
+export const repoLogPath = (repo: string, before?: number) =>
+  `${repoPath(repo)}/log${before ? `?before=${before}` : ""}`;
 /** A list's filters as a query string (empty values left out). */
 function query(q: object): string {
   const p = new URLSearchParams();
-  for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== null && v !== "") p.set(k, String(v));
+  for (const [k, v] of Object.entries(q))
+    if (v !== undefined && v !== null && v !== "") p.set(k, String(v));
   const s = p.toString();
   return s ? `?${s}` : "";
 }
-export interface ListFilter { state?: string; label?: string; assignee?: string; milestone?: string; author?: string; page?: number }
+export interface ListFilter {
+  state?: string;
+  label?: string;
+  assignee?: string;
+  milestone?: string;
+  author?: string;
+  page?: number;
+}
 /** Target: `/<owner>/<repo>/pulls`. */
 export const repoPullsPath = (repo: string, state?: string | ListFilter) =>
   `${repoPath(repo)}/pulls${query(typeof state === "string" ? { state } : (state ?? {}))}`;
 /** Target: `/<owner>/<repo>/pull/<n>` (also the old review pages' successor). */
-export const pullPath = (repo: string, id: string | number) => `${repoPath(repo)}/pull/${seg(String(id))}`;
+export const pullPath = (repo: string, id: string | number) =>
+  `${repoPath(repo)}/pull/${seg(String(id))}`;
 /** Target: `/<owner>/<repo>/pull/<n>/commits`. */
-export const pullCommitsPath = (repo: string, id: string | number) => `${pullPath(repo, id)}/commits`;
+export const pullCommitsPath = (repo: string, id: string | number) =>
+  `${pullPath(repo, id)}/commits`;
 /** Target: `/<owner>/<repo>/pull/<n>/files`. */
-export const pullFilesPath = (repo: string, id: string | number) => `${pullPath(repo, id)}/files`;
+export const pullFilesPath = (repo: string, id: string | number) =>
+  `${pullPath(repo, id)}/files`;
 /** Today's name for a pull request page. */
 export const reviewPath = pullPath;
 /** Target: `/<owner>/<repo>/issues`, with filters. */
-export const repoIssuesPath = (repo: string, f: ListFilter = {}) => `${repoPath(repo)}/issues${query({ ...f })}`;
+export const repoIssuesPath = (repo: string, f: ListFilter = {}) =>
+  `${repoPath(repo)}/issues${query({ ...f })}`;
 /** Target: `/<owner>/<repo>/issues/new`. */
 export const newIssuePath = (repo: string) => `${repoPath(repo)}/issues/new`;
 /** Target: `/<owner>/<repo>/issues/<n>`. */
-export const issuePath = (repo: string, n: string | number) => `${repoPath(repo)}/issues/${seg(String(n))}`;
+export const issuePath = (repo: string, n: string | number) =>
+  `${repoPath(repo)}/issues/${seg(String(n))}`;
 /** Target: `/<owner>/<repo>/actions` (ci). */
 export const repoActionsPath = (repo: string) => `${repoPath(repo)}/actions`;
 /** The runs list, filtered (`workflow` id, `branch`, `actor`, `status`, `page`). Target: `/<owner>/<repo>/actions?…`. */
-export function actionsPath(repo: string, q: Record<string, string | number | null | undefined> = {}): string {
+export function actionsPath(
+  repo: string,
+  q: Record<string, string | number | null | undefined> = {},
+): string {
   const p = new URLSearchParams();
-  for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== null && v !== "") p.set(k, String(v));
+  for (const [k, v] of Object.entries(q))
+    if (v !== undefined && v !== null && v !== "") p.set(k, String(v));
   const s = p.toString();
   return `${repoActionsPath(repo)}${s ? `?${s}` : ""}`;
 }
@@ -216,39 +277,88 @@ export function actionsPath(repo: string, q: Record<string, string | number | nu
 export const runPath = (repo: string, id: string | number, attempt?: number) =>
   `${repoActionsPath(repo)}/runs/${seg(String(id))}${attempt ? `?attempt=${attempt}` : ""}`;
 /** The GitHub-shaped API of a repository (`/api/v3/repos/<owner>/<name>`); flat names are acceptance's. */
-export const ciApiPath = (repo: string) => `/api/v3/repos/${repo.includes("/") ? repoSeg(repo) : `acceptance/${seg(repo)}`}`;
+export const ciApiPath = (repo: string) =>
+  `/api/v3/repos/${repo.includes("/") ? repoSeg(repo) : `acceptance/${seg(repo)}`}`;
 /** A job and its log. Target: `/<owner>/<repo>/actions/runs/<run>/job/<id>`. */
-export const jobPath = (repo: string, id: string | number) => `${repoActionsPath(repo)}/jobs/${seg(String(id))}`;
+export const jobPath = (repo: string, id: string | number) =>
+  `${repoActionsPath(repo)}/jobs/${seg(String(id))}`;
 
 /**
  * A run's, job's, step's or check's state as one StateLabel key: the conclusion once
  * completed, else the status.
  */
-export function ciState(status: string, conclusion: string | null | undefined): string {
-  if (status !== "completed") return status === "in_progress" ? "in_progress" : status === "waiting" ? "waiting" : "queued";
+export function ciState(
+  status: string,
+  conclusion: string | null | undefined,
+): string {
+  if (status !== "completed")
+    return status === "in_progress"
+      ? "in_progress"
+      : status === "waiting"
+        ? "waiting"
+        : "queued";
   return conclusion ?? "neutral";
 }
 /**
  * A finished job's steps as they ended. If the runner went quiet, githost ends the job (failure, or
  * cancelled) but its open step stays "in progress": that step ends with the job, at the job's end.
  */
-export function settledSteps<S extends { status: string; conclusion: string | null; completed_at: string | null }>(
-  job: { status: string; conclusion: string | null; completed_at: string | null; steps: S[] },
-): S[] {
+export function settledSteps<
+  S extends {
+    status: string;
+    conclusion: string | null;
+    completed_at: string | null;
+  },
+>(job: {
+  status: string;
+  conclusion: string | null;
+  completed_at: string | null;
+  steps: S[];
+}): S[] {
   if (job.status !== "completed") return job.steps;
-  return job.steps.map((s) => (s.status === "completed" ? s : { ...s, status: "completed", conclusion: s.status === "queued" ? "skipped" : job.conclusion === "cancelled" ? "cancelled" : "failure", completed_at: s.status === "queued" ? null : job.completed_at }) as S);
+  return job.steps.map(
+    (s) =>
+      (s.status === "completed"
+        ? s
+        : {
+            ...s,
+            status: "completed",
+            conclusion:
+              s.status === "queued"
+                ? "skipped"
+                : job.conclusion === "cancelled"
+                  ? "cancelled"
+                  : "failure",
+            completed_at: s.status === "queued" ? null : job.completed_at,
+          }) as S,
+  );
 }
 /** What a run's title says: what ran (display_title) when it says more than the workflow's name. */
-export const runTitle = (r: { name: string; run_number: number; display_title?: string }) =>
-  r.display_title && r.display_title !== r.name ? r.display_title : `${r.name} #${r.run_number}`;
+export const runTitle = (r: {
+  name: string;
+  run_number: number;
+  display_title?: string;
+}) =>
+  r.display_title && r.display_title !== r.name
+    ? r.display_title
+    : `${r.name} #${r.run_number}`;
 /** The word a person reads for a ciState. */
 export const ciWord = (state: string) =>
-  (({ in_progress: "in progress", timed_out: "timed out", action_required: "needs action", cancelled: "canceled", success: "success", failure: "failure" }) as Record<string, string>)[state] ??
-  state.replace(/_/g, " ");
+  (
+    {
+      in_progress: "in progress",
+      timed_out: "timed out",
+      action_required: "needs action",
+      cancelled: "canceled",
+      success: "success",
+      failure: "failure",
+    } as Record<string, string>
+  )[state] ?? state.replace(/_/g, " ");
 
 /** "1 m 05 s", "42 s", "2 h 03 m": an elapsed time. */
 export function duration(ms: number | null | undefined): string {
-  if (ms === null || ms === undefined || !Number.isFinite(ms) || ms < 0) return "";
+  if (ms === null || ms === undefined || !Number.isFinite(ms) || ms < 0)
+    return "";
   const s = Math.round(ms / 1000);
   if (s < 60) return `${s} s`;
   const m = Math.floor(s / 60);
@@ -256,7 +366,11 @@ export function duration(ms: number | null | undefined): string {
   return `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} m`;
 }
 /** From `start` to `end` (ISO strings), or to `now` while running. */
-export function span(start: string | null | undefined, end: string | null | undefined, now = Date.now()): string {
+export function span(
+  start: string | null | undefined,
+  end: string | null | undefined,
+  now = Date.now(),
+): string {
   if (!start) return "";
   const a = Date.parse(start);
   const b = end ? Date.parse(end) : now;
@@ -265,15 +379,30 @@ export function span(start: string | null | undefined, end: string | null | unde
 /** How long a run, job or check took, or "didn't start" for one canceled before it began
  *  (queued and canceled, or a merge group torn down: no start, or under a second): "0 s" would say
  *  it ran. While it runs (`done` false), the time so far. */
-export function took(start: string | null | undefined, end: string | null | undefined, done: boolean, conclusion?: string | null, now = Date.now()): string {
-  if (done && conclusion === "cancelled" && (!start || !end || Date.parse(end) - Date.parse(start) < 1000)) return DIDNT_START;
+export function took(
+  start: string | null | undefined,
+  end: string | null | undefined,
+  done: boolean,
+  conclusion?: string | null,
+  now = Date.now(),
+): string {
+  if (
+    done &&
+    conclusion === "cancelled" &&
+    (!start || !end || Date.parse(end) - Date.parse(start) < 1000)
+  )
+    return DIDNT_START;
   return span(start, done ? end : null, now);
 }
 export const DIDNT_START = "didn't start";
 /** ISO string → milliseconds (for Time). */
-export const ms = (at: string | null | undefined): number | null => (at ? Date.parse(at) : null);
+export const ms = (at: string | null | undefined): number | null =>
+  at ? Date.parse(at) : null;
 /** Target: `/<owner>/<repo>/settings[/access|branches]`. */
-export const repoSettingsPath = (repo: string, section?: "access" | "branches") => `${repoPath(repo)}/settings${section ? `/${section}` : ""}`;
+export const repoSettingsPath = (
+  repo: string,
+  section?: "access" | "branches",
+) => `${repoPath(repo)}/settings${section ? `/${section}` : ""}`;
 /** Target: `/<owner>/<repo>/tree/<ref>/<path>`. */
 /** The branches page: every branch, its tip and protection. */
 /** A repository's People: everyone with a role on it, and from where (`/<owner>/<repo>/people`). */
@@ -289,7 +418,8 @@ export const tagsPath = (repo: string) => `${repoPath(repo)}/tags`;
 /** The Releases list (newest first). */
 export const releasesPath = (repo: string) => `${repoPath(repo)}/releases`;
 /** A release's page, as its html_url names it: `/<owner>/<repo>/releases/tag/<tag>` (slashes kept). */
-export const releasePath = (repo: string, tag: string) => `${releasesPath(repo)}/tag/${tag.split("/").map(encodeURIComponent).join("/")}`;
+export const releasePath = (repo: string, tag: string) =>
+  `${releasesPath(repo)}/tag/${tag.split("/").map(encodeURIComponent).join("/")}`;
 
 export function treePath(repo: string, ref: string, path = ""): string {
   const q = new URLSearchParams({ ref });
@@ -324,7 +454,11 @@ export function blamePath(repo: string, ref: string, path: string): string {
   return `${repoPath(repo)}/blame?${new URLSearchParams({ ref, path })}`;
 }
 /** Target: `/<owner>/<repo>/compare/<base>...<head>`. */
-export function comparePath(repo: string, base?: string | null, head?: string | null): string {
+export function comparePath(
+  repo: string,
+  base?: string | null,
+  head?: string | null,
+): string {
   const q = new URLSearchParams();
   if (base) q.set("base", base);
   if (head) q.set("head", head);
@@ -332,7 +466,11 @@ export function comparePath(repo: string, base?: string | null, head?: string | 
   return `${repoPath(repo)}/compare${s ? `?${s}` : ""}`;
 }
 /** A download of the tree at `ref` (the gateway streams it; the session cookie authenticates). */
-export function archivePath(repo: string, ref: string, format: "tar.gz" | "zip"): string {
+export function archivePath(
+  repo: string,
+  ref: string,
+  format: "tar.gz" | "zip",
+): string {
   return `/api/repos/${seg(repo)}/archive/${seg(ref)}.${format}`;
 }
 /** The /api listing of a directory at `ref` (JSON; up to 10,000 entries, docs/API.md). */
@@ -347,4 +485,8 @@ export function rawPath(repo: string, ref: string, path: string): string {
 }
 
 /** A branch's merge queue page (GitHub's /<owner>/<repo>/queue/<branch>). */
-export const queuePath = (repo: string, branch: string) => `${repoPath(repo)}/queue/${branch.split("/").map((s) => encodeURIComponent(s)).join("/")}`;
+export const queuePath = (repo: string, branch: string) =>
+  `${repoPath(repo)}/queue/${branch
+    .split("/")
+    .map((s) => encodeURIComponent(s))
+    .join("/")}`;

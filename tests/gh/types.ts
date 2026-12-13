@@ -56,12 +56,20 @@ export interface GhCtx {
   /** This run's scratch directory. */
   tmp: string;
   /** A call to the host as the administrator; the body is as `T` says. */
-  admin: <T = unknown>(method: string, path: string, body?: unknown) => Promise<T>;
+  admin: <T = unknown>(
+    method: string,
+    path: string,
+    body?: unknown,
+  ) => Promise<T>;
   mkAgent: (name: string) => Promise<Agent>;
   ghUser: (agent: Agent) => GhUser;
   check: (name: string, fn: () => unknown) => Promise<void>;
   /** check(), unless `key` is pending: then it's reported as PENDING and not run. */
-  checkUnlessPending: (key: string, name: string, fn: () => unknown) => Promise<void>;
+  checkUnlessPending: (
+    key: string,
+    name: string,
+    fn: () => unknown,
+  ) => Promise<void>;
   expect: (c: unknown, msg: string) => asserts c;
   eq: (a: unknown, b: unknown, what: string) => void;
   root: string;

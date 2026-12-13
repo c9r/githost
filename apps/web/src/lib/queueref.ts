@@ -5,4 +5,5 @@
  * moved on the enqueuer's behalf. Activity leaves it out; the pull request page shows the queue
  * state, and the landing itself (the base moving) is an update like any other.
  */
-export const queueRef = (ref: string | undefined): boolean => /^(refs\/heads\/)?gh-readonly-queue\//.test(ref ?? "");
+export const queueRef = (ref: string | undefined): boolean =>
+  /^(refs\/heads\/)?gh-readonly-queue\//.test(ref ?? "");

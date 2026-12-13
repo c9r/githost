@@ -27,7 +27,16 @@ export function collabCtxV3(c: V3Ctx): CollabCtx {
     repo: ref.handle,
     key: c.key ?? ref.key,
     stub: c.repo,
-    actor: { repo: ref.handle, name: c.actor.name, kind: c.actor.kind, id: c.actor.id, owner: c.actor.owner ?? null, ownerId: c.actor.ownerId ?? null, ownerType: c.actor.ownerType ?? null, ...(c.actor.chain?.length ? { chain: c.actor.chain } : {}) },
+    actor: {
+      repo: ref.handle,
+      name: c.actor.name,
+      kind: c.actor.kind,
+      id: c.actor.id,
+      owner: c.actor.owner ?? null,
+      ownerId: c.actor.ownerId ?? null,
+      ownerType: c.actor.ownerType ?? null,
+      ...(c.actor.chain?.length ? { chain: c.actor.chain } : {}),
+    },
     admin: c.subject.siteAdmin,
     actorId: c.subject.id || null,
     can: (action, r) => c.can(action, r).ok,
@@ -38,13 +47,20 @@ export function collabCtxV3(c: V3Ctx): CollabCtx {
     // The answer depends on the caller's access too (the viewer block, gate's code owners): their
     // role, ref scopes, token limits and teams join the Repo DO's version.
     conditional: (version) =>
-      conditional(c, `${version}\n${JSON.stringify([roleOf(c.subject, p), refScopes(c.subject, p), c.subject.token, teamsOf(c.subject, p.owner)])}`),
+      conditional(
+        c,
+        `${version}\n${JSON.stringify([roleOf(c.subject, p), refScopes(c.subject, p), c.subject.token, teamsOf(c.subject, p.owner)])}`,
+      ),
     collaborators: () =>
       (collab ??= c.repo.accessInfo().then((i) => {
         // The repository's direct collaborators (bounded: accessInfo lists at most 500).
-        const out = (i?.collaborators ?? []).map((g) => ({ login: g.login, kind: kindOf(g.type) as Kind }));
+        const out = (i?.collaborators ?? []).map((g) => ({
+          login: g.login,
+          kind: kindOf(g.type) as Kind,
+        }));
         const me = c.actor.name;
-        if (me && !out.some((x) => x.login.toLowerCase() === me.toLowerCase())) out.push({ login: me, kind: c.actor.kind });
+        if (me && !out.some((x) => x.login.toLowerCase() === me.toLowerCase()))
+          out.push({ login: me, kind: c.actor.kind });
         return out;
       })),
     apiBase: `${c.origin}/api/v3/repos/${enc(p.owner)}/${enc(p.name)}`,
@@ -62,7 +78,8 @@ const mount = (r: CollabRoute): Route => ({
       return await r.handler(collabCtxV3(c));
     } catch (e) {
       // The handlers' GitHub-shaped errors, answered by the router.
-      if (e instanceof ApiError) throw new GhError(e.status, e.message, e.extra);
+      if (e instanceof ApiError)
+        throw new GhError(e.status, e.message, e.extra);
       throw e;
     }
   },

@@ -45,7 +45,9 @@ export interface CollabCtx {
    * the call the route makes anyway); the caller's access is folded in here. notModified: answer
    * it now, before the expensive part; else add `headers` to the 200. /api/repos: never 304.
    */
-  conditional(version: string): Promise<{ notModified: Response | null; headers: Record<string, string> }>;
+  conditional(
+    version: string,
+  ): Promise<{ notModified: Response | null; headers: Record<string, string> }>;
   /** Logins that may be assigned or requested as reviewers (one lookup, cached per request). */
   collaborators(): Promise<{ login: string; kind: Kind }[]>;
   /** The repository as GraphQL's node ids name it (api/graphql/ids.ts): REST node_ids are the same ids. */
@@ -74,20 +76,34 @@ export class ApiError extends Error {
     super(message);
   }
 }
-export const fail = (status: number, message: string, extra?: Record<string, unknown>): never => {
+export const fail = (
+  status: number,
+  message: string,
+  extra?: Record<string, unknown>,
+): never => {
   throw new ApiError(status, message, extra);
 };
 
 /** `res` with `headers` added (a conditional()'s validator on a 200). */
-export function withHeaders(res: Response, headers: Record<string, string>): Response {
+export function withHeaders(
+  res: Response,
+  headers: Record<string, string>,
+): Response {
   for (const [k, v] of Object.entries(headers)) res.headers.set(k, v);
   return res;
 }
 
-export function reply(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
+export function reply(
+  body: unknown,
+  status = 200,
+  headers: Record<string, string> = {},
+): Response {
   return new Response(body === null ? null : JSON.stringify(body), {
     status,
-    headers: body === null ? headers : { "content-type": "application/json; charset=utf-8", ...headers },
+    headers:
+      body === null
+        ? headers
+        : { "content-type": "application/json; charset=utf-8", ...headers },
   });
 }
 
@@ -98,7 +114,12 @@ export function unwrap<T>(r: Result<unknown>): T {
 }
 
 /** Find the route for (method, path) and run it, checking its action first. */
-export async function dispatch(routes: Route[], method: string, path: string, base: Omit<CollabCtx, "params">): Promise<Response | null> {
+export async function dispatch(
+  routes: Route[],
+  method: string,
+  path: string,
+  base: Omit<CollabCtx, "params">,
+): Promise<Response | null> {
   const parts = path.split("/").filter(Boolean);
   let allowed = false;
   for (const r of routes) {
@@ -113,14 +134,29 @@ export async function dispatch(routes: Route[], method: string, path: string, ba
       }
     };
     // Parameters decoded, as platform's router does (a label "good first" is good%20first).
-    if (!pat.every((p, i) => (p.startsWith(":") ? (params[p.slice(1)] = dec(parts[i]) ?? "\u0000") !== "\u0000" : p === parts[i]))) continue;
+    if (
+      !pat.every((p, i) =>
+        p.startsWith(":")
+          ? (params[p.slice(1)] = dec(parts[i]) ?? "\u0000") !== "\u0000"
+          : p === parts[i],
+      )
+    )
+      continue;
     allowed = true;
     if (r.method !== method) continue;
     try {
       if (!base.can(r.action)) fail(403, `not permitted: ${r.action}`);
       return await r.handler({ ...base, params });
     } catch (e) {
-      if (e instanceof ApiError) return reply({ message: e.message, documentation_url: `${base.origin}/docs/API.md`, ...e.extra }, e.status);
+      if (e instanceof ApiError)
+        return reply(
+          {
+            message: e.message,
+            documentation_url: `${base.origin}/docs/API.md`,
+            ...e.extra,
+          },
+          e.status,
+        );
       throw e;
     }
   }
@@ -140,7 +176,11 @@ export interface BundlePart {
 /** A bundle part: what its own GET answered (status, JSON body, Link header). */
 export async function part(res: Response) {
   const text = await res.text();
-  return { status: res.status, body: text ? (JSON.parse(text) as unknown) : null, link: res.headers.get("link") };
+  return {
+    status: res.status,
+    body: text ? (JSON.parse(text) as unknown) : null,
+    link: res.headers.get("link"),
+  };
 }
 
 /**
@@ -153,13 +193,22 @@ export async function part(res: Response) {
  * concurrently: with 3 parts, a few subrequests are in flight at once, within a Worker's 6
  * simultaneous connections; a bundle that grows past that would queue (keep bundles small).
  */
-export async function bundle(c: CollabCtx, parts: BundlePart[]): Promise<Response> {
+export async function bundle(
+  c: CollabCtx,
+  parts: BundlePart[],
+): Promise<Response> {
   const { params: _, ...base } = c;
   const out = await Promise.all(
     parts.map(async (p) => {
       const url = new URL(c.url);
       url.search = new URLSearchParams(p.query ?? {}).toString();
-      return [p.key, await part((await dispatch(p.routes, "GET", p.path, { ...base, url })) ?? reply({ message: "Not Found" }, 404))] as const;
+      return [
+        p.key,
+        await part(
+          (await dispatch(p.routes, "GET", p.path, { ...base, url })) ??
+            reply({ message: "Not Found" }, 404),
+        ),
+      ] as const;
     }),
   );
   return reply(Object.fromEntries(out));
@@ -170,32 +219,56 @@ export async function bundle(c: CollabCtx, parts: BundlePart[]): Promise<Respons
 export async function body(req: Request): Promise<Record<string, unknown>> {
   try {
     const v = await req.json();
-    if (v && typeof v === "object" && !Array.isArray(v)) return v as Record<string, unknown>;
+    if (v && typeof v === "object" && !Array.isArray(v))
+      return v as Record<string, unknown>;
   } catch {
     // fall through
   }
   return fail(400, "Problems parsing JSON");
 }
 export const str = (v: unknown, field: string, max = 65_536): string =>
-  typeof v === "string" && v.length <= max ? v : fail(422, `${field} must be a string of at most ${max} characters`);
-export const optStr = (v: unknown, field: string, max = 65_536): string | undefined => (v === undefined ? undefined : str(v, field, max));
-export const nullStr = (v: unknown, field: string, max = 65_536): string | null | undefined =>
+  typeof v === "string" && v.length <= max
+    ? v
+    : fail(422, `${field} must be a string of at most ${max} characters`);
+export const optStr = (
+  v: unknown,
+  field: string,
+  max = 65_536,
+): string | undefined => (v === undefined ? undefined : str(v, field, max));
+export const nullStr = (
+  v: unknown,
+  field: string,
+  max = 65_536,
+): string | null | undefined =>
   v === undefined ? undefined : v === null ? null : str(v, field, max);
 export const strList = (v: unknown, field: string): string[] =>
-  Array.isArray(v) && v.length <= 100 && v.every((x) => typeof x === "string" && x.length <= 100)
+  Array.isArray(v) &&
+  v.length <= 100 &&
+  v.every((x) => typeof x === "string" && x.length <= 100)
     ? (v as string[])
     : fail(422, `${field} must be a list of strings`);
 export const int = (v: string | undefined, what: string): number => {
   const n = Number(v);
-  return Number.isInteger(n) && n > 0 && n < 2 ** 31 ? n : fail(404, `${what} not found`);
+  return Number.isInteger(n) && n > 0 && n < 2 ** 31
+    ? n
+    : fail(404, `${what} not found`);
 };
 export const isoParam = (v: string | null, field: string): number | null => {
   if (v === null) return null;
   const t = Date.parse(v);
   return Number.isNaN(t) ? fail(422, `${field} must be an ISO 8601 time`) : t;
 };
-export const oneOf = <T extends string>(v: string | null, allowed: readonly T[], def: T, field: string): T =>
-  v === null ? def : (allowed as readonly string[]).includes(v) ? (v as T) : fail(422, `${field} must be one of ${allowed.join(", ")}`);
+export const oneOf = <T extends string>(
+  v: string | null,
+  allowed: readonly T[],
+  def: T,
+  field: string,
+): T =>
+  v === null
+    ? def
+    : (allowed as readonly string[]).includes(v)
+      ? (v as T)
+      : fail(422, `${field} must be one of ${allowed.join(", ")}`);
 
 // ---- pagination: ?page=&per_page= (≤ 100) with GitHub's Link header ----
 
@@ -209,7 +282,12 @@ export function paging(url: URL): { page: number; perPage: number } {
 }
 
 /** A page of a list, with `Link` (next, last, first, prev) as GitHub sends it. */
-export function page(url: URL, items: unknown[], total: number, p: { page: number; perPage: number }): Response {
+export function page(
+  url: URL,
+  items: unknown[],
+  total: number,
+  p: { page: number; perPage: number },
+): Response {
   const last = Math.max(1, Math.ceil(total / p.perPage));
   const at = (n: number) => {
     const u = new URL(url);
@@ -218,10 +296,18 @@ export function page(url: URL, items: unknown[], total: number, p: { page: numbe
     return `<${u}>`;
   };
   const links: string[] = [];
-  if (p.page < last) links.push(`${at(p.page + 1)}; rel="next"`, `${at(last)}; rel="last"`);
-  if (p.page > 1) links.push(`${at(1)}; rel="first"`, `${at(Math.min(p.page - 1, last))}; rel="prev"`);
+  if (p.page < last)
+    links.push(`${at(p.page + 1)}; rel="next"`, `${at(last)}; rel="last"`);
+  if (p.page > 1)
+    links.push(
+      `${at(1)}; rel="first"`,
+      `${at(Math.min(p.page - 1, last))}; rel="prev"`,
+    );
   // x-total-count (githost's addition): the list's size, for GraphQL's totalCount (api/graphql).
-  return reply(items, 200, { "x-total-count": String(total), ...(links.length ? { link: links.join(", ") } : {}) });
+  return reply(items, 200, {
+    "x-total-count": String(total),
+    ...(links.length ? { link: links.join(", ") } : {}),
+  });
 }
 
 // ---- shapes shared by issues and pulls ----
@@ -237,7 +323,11 @@ export function loginId(login: string): number {
 }
 
 /** GitHub's simple user: agents are `Bot`, people `User`. */
-export function user(c: Pick<CollabCtx, "origin">, login: string | null, kind: Kind | string | null) {
+export function user(
+  c: Pick<CollabCtx, "origin">,
+  login: string | null,
+  kind: Kind | string | null,
+) {
   if (login === null) return null;
   const id = loginId(login);
   return {
@@ -261,10 +351,17 @@ export function authorUser(
   c: Pick<CollabCtx, "origin">,
   login: string,
   kind: Kind | string | null,
-  kept: { id: number | null | undefined; owner: string | null | undefined; ownerType?: "User" | "Bot" | "Organization" | null | undefined },
+  kept: {
+    id: number | null | undefined;
+    owner: string | null | undefined;
+    ownerType?: "User" | "Bot" | "Organization" | null | undefined;
+  },
 ) {
   const u = user(c, login, kind)!;
-  return kind === "agent" && kept.id != null ? { ...u, agent_owner: agentOwner(kept.owner, kept.ownerType) } : u;
+  return kind === "agent" && kept.id != null
+    ? { ...u, agent_owner: agentOwner(kept.owner, kept.ownerType) }
+    : u;
 }
 
-export const iso = (ms: number | null | undefined): string | null => (ms === null || ms === undefined ? null : new Date(ms).toISOString());
+export const iso = (ms: number | null | undefined): string | null =>
+  ms === null || ms === undefined ? null : new Date(ms).toISOString();

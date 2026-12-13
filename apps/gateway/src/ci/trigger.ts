@@ -38,9 +38,22 @@ const SHA = /^[0-9a-f]{40}$/;
 
 /** A merge group's fields, as GitHub's `merge_group` payload spells them. */
 function mergeGroupOf(p: Record<string, unknown>) {
-  const m = p.merge_group as { head_sha?: unknown; head_ref?: unknown; base_sha?: unknown; base_ref?: unknown } | undefined;
-  if (typeof m?.head_ref !== "string" || !m.head_ref.startsWith("refs/heads/")) return null;
-  return m as { head_sha?: unknown; head_ref: string; base_sha?: unknown; base_ref?: unknown };
+  const m = p.merge_group as
+    | {
+        head_sha?: unknown;
+        head_ref?: unknown;
+        base_sha?: unknown;
+        base_ref?: unknown;
+      }
+    | undefined;
+  if (typeof m?.head_ref !== "string" || !m.head_ref.startsWith("refs/heads/"))
+    return null;
+  return m as {
+    head_sha?: unknown;
+    head_ref: string;
+    base_sha?: unknown;
+    base_ref?: unknown;
+  };
 }
 
 /**
@@ -62,19 +75,39 @@ export function dispatchFor(ev: Envelope): NewDispatch | null {
     const ref = typeof p.ref === "string" ? p.ref : "";
     const after = typeof p.after === "string" ? p.after : "";
     // Branches and tags only (not refs/reviews/*, refs/for/*); deletions run nothing.
-    if (!/^refs\/(heads|tags)\//.test(ref) || !/^[0-9a-f]{40}$/.test(after) || after === ZERO || p.deleted === true) return null;
+    if (
+      !/^refs\/(heads|tags)\//.test(ref) ||
+      !/^[0-9a-f]{40}$/.test(after) ||
+      after === ZERO ||
+      p.deleted === true
+    )
+      return null;
     // The engine found no workflow files at the new tip: nothing would run, so no runner starts
     // (a container each, in production). Only an explicit false: merges and the rest dispatch.
     if (p.has_workflows === false) return null;
-    const before = typeof p.before === "string" && /^[0-9a-f]{40}$/.test(p.before) ? p.before : undefined;
-    return { repo: ev.repo.full_name, event: "push", sha: after, ref, ...(before ? { before } : {}), actor: ev.actor.login };
+    const before =
+      typeof p.before === "string" && /^[0-9a-f]{40}$/.test(p.before)
+        ? p.before
+        : undefined;
+    return {
+      repo: ev.repo.full_name,
+      event: "push",
+      sha: after,
+      ref,
+      ...(before ? { before } : {}),
+      actor: ev.actor.login,
+    };
   }
   if (ev.type === "pull_request") {
     if (!ev.action || !PR_ACTIONS.has(ev.action)) return null;
     const pr = p.pull_request as
       | {
           number?: unknown;
-          head?: { ref?: unknown; sha?: unknown; repo?: { full_name?: unknown; fork?: unknown } | null };
+          head?: {
+            ref?: unknown;
+            sha?: unknown;
+            repo?: { full_name?: unknown; fork?: unknown } | null;
+          };
           base?: { ref?: unknown; sha?: unknown };
           user?: { login?: unknown } | null;
           title?: unknown;
@@ -83,9 +116,22 @@ export function dispatchFor(ev: Envelope): NewDispatch | null {
     const number = Number(pr?.number ?? p.number);
     const head = pr?.head;
     const base = pr?.base;
-    if (!Number.isInteger(number) || typeof head?.sha !== "string" || !/^[0-9a-f]{40}$/.test(head.sha) || typeof head.ref !== "string") return null;
+    if (
+      !Number.isInteger(number) ||
+      typeof head?.sha !== "string" ||
+      !/^[0-9a-f]{40}$/.test(head.sha) ||
+      typeof head.ref !== "string"
+    )
+      return null;
     // base.sha is null when the base branch doesn't exist yet (collab): the zero id then.
-    if (typeof base?.ref !== "string" || !(base.sha === null || (typeof base.sha === "string" && /^[0-9a-f]{40}$/.test(base.sha)))) return null;
+    if (
+      typeof base?.ref !== "string" ||
+      !(
+        base.sha === null ||
+        (typeof base.sha === "string" && /^[0-9a-f]{40}$/.test(base.sha))
+      )
+    )
+      return null;
     const short = (r: string) => r.replace(/^refs\/heads\//, "");
     return {
       repo: ev.repo.full_name,
@@ -96,15 +142,26 @@ export function dispatchFor(ev: Envelope): NewDispatch | null {
       actor: ev.actor.login,
       // head.ref is a branch, or refs/reviews/<n> for a PR opened by pushing to refs/for/*.
       pr: {
-        number, baseRef: short(base.ref), baseSha: (base.sha as string | null) ?? ZERO, headRef: short(head.ref), action: ev.action,
-        ...(typeof pr?.title === "string" && pr.title ? { title: pr.title.slice(0, 256) } : {}),
+        number,
+        baseRef: short(base.ref),
+        baseSha: (base.sha as string | null) ?? ZERO,
+        headRef: short(head.ref),
+        action: ev.action,
+        ...(typeof pr?.title === "string" && pr.title
+          ? { title: pr.title.slice(0, 256) }
+          : {}),
         // A head in another repository (a fork) runs without secrets and with a read-only token,
         // and waits for a writer's approval unless its author can write here (store.ts holdsFork).
         ...(fromFork(ev.repo.full_name, head.repo)
           ? {
               fork: true,
-              author: typeof pr?.user?.login === "string" ? pr.user.login : ev.actor.login,
-              ...(typeof head.repo?.full_name === "string" ? { headRepo: head.repo.full_name } : {}),
+              author:
+                typeof pr?.user?.login === "string"
+                  ? pr.user.login
+                  : ev.actor.login,
+              ...(typeof head.repo?.full_name === "string"
+                ? { headRepo: head.repo.full_name }
+                : {}),
             }
           : {}),
       },
@@ -115,10 +172,25 @@ export function dispatchFor(ev: Envelope): NewDispatch | null {
   if (ev.type === "merge_group") {
     if (ev.action !== "checks_requested") return null;
     const m = mergeGroupOf(p);
-    if (!m || typeof m.head_sha !== "string" || !SHA.test(m.head_sha)) return null;
-    if (typeof m.base_ref !== "string" || typeof m.base_sha !== "string" || !SHA.test(m.base_sha)) return null;
-    const baseRef = m.base_ref.startsWith("refs/") ? m.base_ref : `refs/heads/${m.base_ref}`;
-    return { repo: ev.repo.full_name, event: "merge_group", sha: m.head_sha, ref: m.head_ref, actor: ev.actor.login, mergeGroup: { baseRef, baseSha: m.base_sha } };
+    if (!m || typeof m.head_sha !== "string" || !SHA.test(m.head_sha))
+      return null;
+    if (
+      typeof m.base_ref !== "string" ||
+      typeof m.base_sha !== "string" ||
+      !SHA.test(m.base_sha)
+    )
+      return null;
+    const baseRef = m.base_ref.startsWith("refs/")
+      ? m.base_ref
+      : `refs/heads/${m.base_ref}`;
+    return {
+      repo: ev.repo.full_name,
+      event: "merge_group",
+      sha: m.head_sha,
+      ref: m.head_ref,
+      actor: ev.actor.login,
+      mergeGroup: { baseRef, baseSha: m.base_sha },
+    };
   }
   return null;
 }
@@ -129,21 +201,37 @@ export function dispatchFor(ev: Envelope): NewDispatch | null {
  * fork that has since been deleted (GitHub's "unknown repository"): still a fork's code. GitHub's
  * REST shape always has it, so a full_name other than the base's counts too.
  */
-export function fromFork(base: string, repo: { full_name?: unknown; fork?: unknown } | null | undefined): boolean {
+export function fromFork(
+  base: string,
+  repo: { full_name?: unknown; fork?: unknown } | null | undefined,
+): boolean {
   if (repo === null) return true;
   if (!repo) return false;
   if (repo.fork === true) return true;
-  return typeof repo.full_name === "string" && repo.full_name.toLowerCase() !== base.toLowerCase();
+  return (
+    typeof repo.full_name === "string" &&
+    repo.full_name.toLowerCase() !== base.toLowerCase()
+  );
 }
 
 /** The `ci` queue consumer. */
-export async function ciConsumer(batch: MessageBatch<unknown>, env: Env): Promise<void> {
+export async function ciConsumer(
+  batch: MessageBatch<unknown>,
+  env: Env,
+): Promise<void> {
   // Decide per message; ack what runs nothing; take at most MAX_REPOS repositories; retry the rest.
-  type Item = { msg: Message<unknown>; eventId: string; repo: string } & ({ dispatch: NewDispatch } | { cancelGroup: string });
+  type Item = { msg: Message<unknown>; eventId: string; repo: string } & (
+    | { dispatch: NewDispatch }
+    | { cancelGroup: string }
+  );
   const byRepo = new Map<string, Item[]>();
   for (const msg of batch.messages) {
     const ev = msg.body as Envelope;
-    const ok = ev && typeof ev === "object" && typeof ev.id === "string" && ev.repo?.full_name;
+    const ok =
+      ev &&
+      typeof ev === "object" &&
+      typeof ev.id === "string" &&
+      ev.repo?.full_name;
     const d = ok ? dispatchFor(ev) : null;
     const c = ok && !d ? cancelFor(ev) : null;
     const r = (d || c) && splitRepo(ev.repo.full_name);
@@ -160,7 +248,9 @@ export async function ciConsumer(batch: MessageBatch<unknown>, env: Env): Promis
       msg.retry({ delaySeconds: 1 });
       continue;
     }
-    const item: Item = d ? { msg, eventId: ev.id, repo, dispatch: d } : { msg, eventId: ev.id, repo, cancelGroup: c!.ref };
+    const item: Item = d
+      ? { msg, eventId: ev.id, repo, dispatch: d }
+      : { msg, eventId: ev.id, repo, cancelGroup: c!.ref };
     if (list) list.push(item);
     else byRepo.set(doName, [item]);
   }
@@ -168,7 +258,11 @@ export async function ciConsumer(batch: MessageBatch<unknown>, env: Env): Promis
     try {
       await repoStub(env, doName).ci("triggerDispatches", {
         repo: items[0].repo,
-        items: items.map((it) => ("dispatch" in it ? { eventId: it.eventId, dispatch: it.dispatch } : { eventId: it.eventId, cancelGroup: it.cancelGroup })),
+        items: items.map((it) =>
+          "dispatch" in it
+            ? { eventId: it.eventId, dispatch: it.dispatch }
+            : { eventId: it.eventId, cancelGroup: it.cancelGroup },
+        ),
       });
     } catch (e) {
       console.error(`ci trigger: ${doName}: ${(e as Error).message}`);

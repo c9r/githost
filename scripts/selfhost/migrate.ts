@@ -24,12 +24,16 @@ interface SetupAnswer {
 }
 
 /** The part of a fetch response `migrate` reads (the stand-in for a failed request has no body to parse). */
-type Reply = Pick<Response, "ok" | "status" | "text"> & Partial<Pick<Response, "json">>;
+type Reply = Pick<Response, "ok" | "status" | "text"> &
+  Partial<Pick<Response, "json">>;
 
 export interface MigrateOptions {
   expiresAt?: number;
   waitMs?: number;
-  fetch?: (url: string, init: { method: string; headers: Record<string, string> }) => Promise<Reply>;
+  fetch?: (
+    url: string,
+    init: { method: string; headers: Record<string, string> },
+  ) => Promise<Reply>;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
   say?: (line: string) => void;
@@ -45,33 +49,53 @@ const MARGIN_MS = 60_000;
 export async function migrate(
   origin: string,
   token: string,
-  { expiresAt, waitMs = 5 * 60_000, fetch: f = fetch, now = Date.now, sleep, say = () => {} }: MigrateOptions = {},
+  {
+    expiresAt,
+    waitMs = 5 * 60_000,
+    fetch: f = fetch,
+    now = Date.now,
+    sleep,
+    say = () => {},
+  }: MigrateOptions = {},
 ): Promise<[string, unknown][]> {
   sleep ??= (ms) => new Promise((r) => setTimeout(r, ms));
   let pages = 0;
   let pending: number | null = null;
   let failingSince: number | null = null;
   for (;;) {
-    if (expiresAt && now() > expiresAt - MARGIN_MS) throw new StillFilling(pending, "this run's setup token expires");
+    if (expiresAt && now() > expiresAt - MARGIN_MS)
+      throw new StillFilling(pending, "this run's setup token expires");
     let r: Reply;
     try {
-      r = await f(`${origin}/-/setup/migrate`, { method: "POST", headers: { authorization: `Bearer ${token}` } });
+      r = await f(`${origin}/-/setup/migrate`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}` },
+      });
     } catch (e) {
       const err = e as Error & { cause?: { code?: unknown } };
-      r = { ok: false, status: 0, text: async () => String(err.cause?.code ?? err.message) };
+      r = {
+        ok: false,
+        status: 0,
+        text: async () => String(err.cause?.code ?? err.message),
+      };
     }
     if (r.ok) {
       const j = (await r.json!()) as SetupAnswer;
       pages++;
       failingSince = null;
       pending = j.pending;
-      if (j.pending === 0) return Object.entries(j).filter(([k]) => k !== "pending");
+      if (j.pending === 0)
+        return Object.entries(j).filter(([k]) => k !== "pending");
       if (pages % 10 === 0) say(`  ${j.pending} still to fill…`);
       continue;
     }
     // After a page succeeded, a 404 means this token no longer opens the route: it expired, or a
     // newer run replaced it. Either way, the next run continues.
-    if (pages > 0 && r.status === 404) throw new StillFilling(pending, "the setup route stopped accepting this run's token");
+    if (pages > 0 && r.status === 404)
+      throw new StillFilling(
+        pending,
+        "the setup route stopped accepting this run's token",
+      );
     // Not reachable yet (a new custom domain's DNS and certificate take a few minutes), the new
     // version not serving everywhere yet (404 until the new SETUP_TOKEN is live), or a blip.
     failingSince ??= now();

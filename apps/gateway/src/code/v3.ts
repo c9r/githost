@@ -10,8 +10,21 @@ import { type Route, type V3Ctx, v3json } from "../v3mount";
 
 const V3_BASE = "/api/v3";
 import { type ArchiveFormat, archiveResponse } from "./archive";
-import { codeEngine, codeJson, EngineError, type RepoState, resolveRef, shortRef } from "./engine";
-import { type Commit, parseRanges, readmeLinks, withBlameProvenance, withPushedBy } from "./routes";
+import {
+  codeEngine,
+  codeJson,
+  EngineError,
+  type RepoState,
+  resolveRef,
+  shortRef,
+} from "./engine";
+import {
+  type Commit,
+  parseRanges,
+  readmeLinks,
+  withBlameProvenance,
+  withPushedBy,
+} from "./routes";
 import { commitPeople, type Person } from "../pulls/people";
 
 const HEX40 = /^[0-9a-f]{40}$/;
@@ -37,15 +50,24 @@ type EngineFile = {
  * If-None-Match then costs what resolving costs: auth and Repo state, or auth alone for an
  * object named by its sha. No engine call.
  */
-async function cached(c: V3Ctx, version: string, build: () => Promise<Response>): Promise<Response> {
-  const k = await conditional({ req: c.req, url: c.url, subject: c.auth.subject }, `${version}\n${c.req.headers.get("accept") ?? ""}`);
+async function cached(
+  c: V3Ctx,
+  version: string,
+  build: () => Promise<Response>,
+): Promise<Response> {
+  const k = await conditional(
+    { req: c.req, url: c.url, subject: c.auth.subject },
+    `${version}\n${c.req.headers.get("accept") ?? ""}`,
+  );
   if (k.notModified) return k.notModified;
   const res = await build();
-  if (res.status === 200) for (const [h, v] of Object.entries(k.headers)) res.headers.set(h, v);
+  if (res.status === 200)
+    for (const [h, v] of Object.entries(k.headers)) res.headers.set(h, v);
   return res;
 }
 
-const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+const iso = (ms: number) =>
+  new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
 
 function links(c: V3Ctx) {
   const origin = publicOrigin(c.env, c.url);
@@ -55,23 +77,46 @@ function links(c: V3Ctx) {
   };
 }
 
-async function engineCall<T>(c: V3Ctx, s: RepoState, action: string, payload: Record<string, unknown>): Promise<T> {
+async function engineCall<T>(
+  c: V3Ctx,
+  s: RepoState,
+  action: string,
+  payload: Record<string, unknown>,
+): Promise<T> {
   try {
     return await codeJson<T>(c.env, c.repo.key, action, s.packs, payload);
   } catch (e) {
-    if (e instanceof EngineError) return v3fail(e.status === 404 ? 404 : e.status >= 500 ? 502 : 422, e.status === 404 ? "Not Found" : e.message);
+    if (e instanceof EngineError)
+      return v3fail(
+        e.status === 404 ? 404 : e.status >= 500 ? 502 : 422,
+        e.status === 404 ? "Not Found" : e.message,
+      );
     throw e;
   }
 }
 
-function resolve(s: RepoState, ref: string | null): { ref: string; oid: string } {
+function resolve(
+  s: RepoState,
+  ref: string | null,
+): { ref: string; oid: string } {
   if (!ref && !s.head) return v3fail(409, "Git Repository is empty.");
-  return resolveRef(s, ref || null) ?? v3fail(404, `No commit found for the ref ${ref}`);
+  return (
+    resolveRef(s, ref || null) ??
+    v3fail(404, `No commit found for the ref ${ref}`)
+  );
 }
 
-function commitOut(c: V3Ctx, x: EngineCommit & { pushedBy?: unknown; provenance?: unknown }, people: (email: string) => Person = () => null) {
+function commitOut(
+  c: V3Ctx,
+  x: EngineCommit & { pushedBy?: unknown; provenance?: unknown },
+  people: (email: string) => Person = () => null,
+) {
   const l = links(c);
-  const person = (p: Sig) => ({ name: p.name, email: p.email, date: iso(p.at) });
+  const person = (p: Sig) => ({
+    name: p.name,
+    email: p.email,
+    date: iso(p.at),
+  });
   return {
     sha: x.oid,
     node_id: x.oid,
@@ -82,14 +127,24 @@ function commitOut(c: V3Ctx, x: EngineCommit & { pushedBy?: unknown; provenance?
       tree: { sha: x.tree, url: `${l.api}/git/trees/${x.tree}` },
       url: `${l.api}/git/commits/${x.oid}`,
       comment_count: 0,
-      verification: { verified: false, reason: "unsigned", signature: null, payload: null, verified_at: null },
+      verification: {
+        verified: false,
+        reason: "unsigned",
+        signature: null,
+        payload: null,
+        verified_at: null,
+      },
     },
     url: `${l.api}/commits/${x.oid}`,
     html_url: `${l.html}/commit/${x.oid}`,
     comments_url: `${l.api}/commits/${x.oid}/comments`,
     author: people(x.author.email),
     committer: people(x.committer.email),
-    parents: x.parents.map((p) => ({ sha: p, url: `${l.api}/commits/${p}`, html_url: `${l.html}/commit/${p}` })),
+    parents: x.parents.map((p) => ({
+      sha: p,
+      url: `${l.api}/commits/${p}`,
+      html_url: `${l.html}/commit/${p}`,
+    })),
     // Ours: who pushed it (the authenticated principal), beside who authored it.
     pushed_by: x.pushedBy ?? null,
     // Ours: provenance (docs/API.md "Provenance"): who pushed it, for whom, and its sessions.
@@ -102,9 +157,19 @@ async function commitsOut(c: V3Ctx, commits: EngineCommit[]) {
   // GitHub's author/committer accounts from noreply emails (pulls/people.ts): Registry 1, in parallel.
   const [by, people] = await Promise.all([
     withPushedBy(c, commits),
-    commitPeople(c.env, publicOrigin(c.env, c.url), commits.flatMap((x) => [x.author.email, x.committer.email])),
+    commitPeople(
+      c.env,
+      publicOrigin(c.env, c.url),
+      commits.flatMap((x) => [x.author.email, x.committer.email]),
+    ),
   ]);
-  return commits.map((x, i) => commitOut(c, { ...x, pushedBy: by[i].pushedBy, provenance: by[i].provenance }, people));
+  return commits.map((x, i) =>
+    commitOut(
+      c,
+      { ...x, pushedBy: by[i].pushedBy, provenance: by[i].provenance },
+      people,
+    ),
+  );
 }
 
 function fileOut(c: V3Ctx, head: string, f: EngineFile) {
@@ -126,14 +191,35 @@ function fileOut(c: V3Ctx, head: string, f: EngineFile) {
 }
 const origin = (c: V3Ctx) => publicOrigin(c.env, c.url);
 
-function contentEntry(c: V3Ctx, ref: string, e: { name: string; path: string; type: string; oid: string; size: number | null; mode?: string }) {
+function contentEntry(
+  c: V3Ctx,
+  ref: string,
+  e: {
+    name: string;
+    path: string;
+    type: string;
+    oid: string;
+    size: number | null;
+    mode?: string;
+  },
+) {
   const l = links(c);
-  const type = e.type === "tree" ? "dir" : e.type === "commit" ? "submodule" : e.mode === "120000" ? "symlink" : "file";
+  const type =
+    e.type === "tree"
+      ? "dir"
+      : e.type === "commit"
+        ? "submodule"
+        : e.mode === "120000"
+          ? "symlink"
+          : "file";
   const p = encodeURIComponent(e.path).replace(/%2F/g, "/");
   const self = `${l.api}/contents/${p}?ref=${encodeURIComponent(ref)}`;
   const git = `${l.api}/git/${type === "dir" ? "trees" : "blobs"}/${e.oid}`;
   const html = `${l.html}/${type === "dir" ? "tree" : "blob"}?ref=${encodeURIComponent(ref)}&path=${encodeURIComponent(e.path)}`;
-  const download = type === "file" || type === "symlink" ? `${origin(c)}/api/repos/${encodeURIComponent(c.repo.handle)}/raw?ref=${encodeURIComponent(ref)}&path=${encodeURIComponent(e.path)}` : null;
+  const download =
+    type === "file" || type === "symlink"
+      ? `${origin(c)}/api/repos/${encodeURIComponent(c.repo.handle)}/raw?ref=${encodeURIComponent(ref)}&path=${encodeURIComponent(e.path)}`
+      : null;
   return {
     type,
     size: type === "dir" || type === "submodule" ? 0 : (e.size ?? 0),
@@ -155,14 +241,17 @@ function contentEntry(c: V3Ctx, ref: string, e: { name: string; path: string; ty
  */
 export const CONTENTS_DIR_MAX = 1000;
 
-const wantsRaw = (req: Request) => /application\/vnd\.github(\.v3)?\.raw/.test(req.headers.get("accept") ?? "");
+const wantsRaw = (req: Request) =>
+  /application\/vnd\.github(\.v3)?\.raw/.test(req.headers.get("accept") ?? "");
 
 /** `?per_page` (≤100, default 30) and `?page` (1-based). */
 function paging(url: URL) {
   const n = (k: string, d: number) => {
     const v = url.searchParams.get(k);
     const x = v === null ? d : Number(v);
-    return Number.isInteger(x) && x > 0 ? x : v3fail(422, `${k} must be a positive integer`);
+    return Number.isInteger(x) && x > 0
+      ? x
+      : v3fail(422, `${k} must be a positive integer`);
   };
   return { perPage: Math.min(n("per_page", 30), 100), page: n("page", 1) };
 }
@@ -171,15 +260,30 @@ async function contents(c: V3Ctx): Promise<Response> {
   const s = await c.stub.stateFor([c.url.searchParams.get("ref")]);
   const r = resolve(s, c.url.searchParams.get("ref"));
   const path = c.params.path.replace(/^\/+|\/+$/g, "");
-  return cached(c, `contents ${r.oid} ${path}`, () => contentsAt(c, s, r, path));
+  return cached(c, `contents ${r.oid} ${path}`, () =>
+    contentsAt(c, s, r, path),
+  );
 }
 
-async function contentsAt(c: V3Ctx, s: RepoState, r: { ref: string; oid: string }, path: string): Promise<Response> {
+async function contentsAt(
+  c: V3Ctx,
+  s: RepoState,
+  r: { ref: string; oid: string },
+  path: string,
+): Promise<Response> {
   if (wantsRaw(c.req) && path) {
-    const res = await codeEngine(c.env, c.repo.key, "blob", s.packs, { commit: r.oid, path });
+    const res = await codeEngine(c.env, c.repo.key, "blob", s.packs, {
+      commit: r.oid,
+      path,
+    });
     if (res.ok) {
       const oid = res.headers.get("x-githost-oid") ?? "";
-      return new Response(res.body, { headers: { "content-type": "application/vnd.github.raw; charset=utf-8", etag: `"${oid}"` } });
+      return new Response(res.body, {
+        headers: {
+          "content-type": "application/vnd.github.raw; charset=utf-8",
+          etag: `"${oid}"`,
+        },
+      });
     }
     await res.body?.cancel();
     if (res.status !== 404) v3fail(502, "engine error");
@@ -194,7 +298,14 @@ async function contentsAt(c: V3Ctx, s: RepoState, r: { ref: string; oid: string 
     size?: number;
     content?: string;
     target?: string;
-    entries?: { name: string; path: string; type: string; oid: string; size: number | null; mode: string }[];
+    entries?: {
+      name: string;
+      path: string;
+      type: string;
+      oid: string;
+      size: number | null;
+      mode: string;
+    }[];
     truncated?: boolean;
     total?: number;
   }>(c, s, "contents", { commit: r.oid, path, limit: CONTENTS_DIR_MAX });
@@ -202,12 +313,27 @@ async function contentsAt(c: V3Ctx, s: RepoState, r: { ref: string; oid: string 
     // GitHub lists at most 1,000 entries of a directory, silently; past that, git/trees. The
     // body stays GitHub's (a bare array), and these headers say what was left out and where.
     const more: Record<string, string> = v.truncated
-      ? { "x-githost-truncated": `${v.entries!.length} of ${v.total} entries`, link: `<${links(c).api}/git/trees/${v.oid}>; rel="tree"` }
+      ? {
+          "x-githost-truncated": `${v.entries!.length} of ${v.total} entries`,
+          link: `<${links(c).api}/git/trees/${v.oid}>; rel="tree"`,
+        }
       : {};
-    return v3json(v.entries!.map((e) => contentEntry(c, r.ref, e)), 200, more);
+    return v3json(
+      v.entries!.map((e) => contentEntry(c, r.ref, e)),
+      200,
+      more,
+    );
   }
-  const base = contentEntry(c, r.ref, { name: v.name, path: v.path, type: v.type === "submodule" ? "commit" : "blob", oid: v.oid, size: v.size ?? 0, mode: v.mode });
-  if (v.type === "submodule") return v3json({ ...base, submodule_git_url: null });
+  const base = contentEntry(c, r.ref, {
+    name: v.name,
+    path: v.path,
+    type: v.type === "submodule" ? "commit" : "blob",
+    oid: v.oid,
+    size: v.size ?? 0,
+    mode: v.mode,
+  });
+  if (v.type === "submodule")
+    return v3json({ ...base, submodule_git_url: null });
   if (v.type === "symlink") return v3json({ ...base, target: v.target ?? "" });
   return v3json({
     ...base,
@@ -229,16 +355,34 @@ async function readme(c: V3Ctx): Promise<Response> {
   return cached(c, `readme ${r.oid} ${dir}`, () => readmeAt(c, s, r, dir));
 }
 
-async function readmeAt(c: V3Ctx, s: RepoState, r: { ref: string; oid: string }, dir: string): Promise<Response> {
+async function readmeAt(
+  c: V3Ctx,
+  s: RepoState,
+  r: { ref: string; oid: string },
+  dir: string,
+): Promise<Response> {
   let v: { path: string; html: string };
   try {
-    v = await codeJson<{ path: string; html: string }>(c.env, c.repo.key, "readme", s.packs, { commit: r.oid, path: dir, links: readmeLinks(c.repo.handle, r.ref) });
+    v = await codeJson<{ path: string; html: string }>(
+      c.env,
+      c.repo.key,
+      "readme",
+      s.packs,
+      { commit: r.oid, path: dir, links: readmeLinks(c.repo.handle, r.ref) },
+    );
   } catch (e) {
     if (e instanceof EngineError && e.status === 404) v3fail(404, "Not Found");
     throw e;
   }
-  if (/application\/vnd\.github(\.v3)?\.html/.test(c.req.headers.get("accept") ?? "")) {
-    return new Response(`<div id="readme" class="markdown-body">${v.html}</div>`, { headers: { "content-type": "text/html; charset=utf-8" } });
+  if (
+    /application\/vnd\.github(\.v3)?\.html/.test(
+      c.req.headers.get("accept") ?? "",
+    )
+  ) {
+    return new Response(
+      `<div id="readme" class="markdown-body">${v.html}</div>`,
+      { headers: { "content-type": "text/html; charset=utf-8" } },
+    );
   }
   return contentsAt(c, s, r, v.path);
 }
@@ -247,7 +391,8 @@ async function gitTree(c: V3Ctx): Promise<Response> {
   const sha = c.params.sha;
   const rec = c.url.searchParams.get("recursive");
   // A tree named by its sha is the same tree forever: answer 304 before even reading state.
-  if (HEX40.test(sha)) return cached(c, `tree ${sha} ${rec}`, () => treeAt(c, sha, rec));
+  if (HEX40.test(sha))
+    return cached(c, `tree ${sha} ${rec}`, () => treeAt(c, sha, rec));
   const s = await c.stub.stateFor([sha]);
   const oid = resolve(s, sha).oid;
   return cached(c, `tree ${oid} ${rec}`, () => treeAt(c, oid, rec, s));
@@ -259,17 +404,30 @@ async function gitTree(c: V3Ctx): Promise<Response> {
  * of JSON, which parsed, mapped and re-serialized here cost +34–99 MB of the isolate's 128 MB.
  * Errors are small JSON and map as engineCall's do.
  */
-async function treeAt(c: V3Ctx, oid: string, rec: string | null, state?: RepoState): Promise<Response> {
+async function treeAt(
+  c: V3Ctx,
+  oid: string,
+  rec: string | null,
+  state?: RepoState,
+): Promise<Response> {
   const s = state ?? (await c.stub.stateFor([]));
   const recursive = rec !== null && rec !== "0" && rec !== "false";
-  const res = await codeEngine(c.env, c.repo.key, "object", s.packs, { oid, kind: "tree", recursive, api: links(c).api });
+  const res = await codeEngine(c.env, c.repo.key, "object", s.packs, {
+    oid,
+    kind: "tree",
+    recursive,
+    api: links(c).api,
+  });
   if (res.status !== 200 || !res.body) {
     const v = (await res.json().catch(() => ({}))) as { error?: string };
     if (res.status === 404) v3fail(404, "Not Found");
-    if (res.status >= 400 && res.status < 500) v3fail(422, v.error ?? "not found");
+    if (res.status >= 400 && res.status < 500)
+      v3fail(422, v.error ?? "not found");
     return v3fail(502, `engine: ${v.error ?? res.status}`);
   }
-  return new Response(res.body, { headers: { "content-type": "application/json; charset=utf-8" } });
+  return new Response(res.body, {
+    headers: { "content-type": "application/json; charset=utf-8" },
+  });
 }
 
 async function gitBlob(c: V3Ctx): Promise<Response> {
@@ -288,28 +446,45 @@ async function gitBlob(c: V3Ctx): Promise<Response> {
 async function blobAt(c: V3Ctx, sha: string): Promise<Response> {
   const s = await c.stub.stateFor([]);
   const raw = wantsRaw(c.req);
-  const res = await codeEngine(c.env, c.repo.key, "object", s.packs, { oid: sha, kind: "blob", ...(raw ? {} : { encoding: "base64" }) });
+  const res = await codeEngine(c.env, c.repo.key, "object", s.packs, {
+    oid: sha,
+    kind: "blob",
+    ...(raw ? {} : { encoding: "base64" }),
+  });
   if (!res.ok || !res.body) {
     await res.body?.cancel();
     if (res.status === 404) v3fail(404, "Not Found");
     if (res.status === 413)
-      v3fail(403, "This API returns blobs up to 100 MB in size. The requested blob is too large to fetch via the API; clone the repository or use the raw contents endpoint.", {
-        errors: [{ resource: "Blob", field: "data", code: "too_large" }],
-      });
+      v3fail(
+        403,
+        "This API returns blobs up to 100 MB in size. The requested blob is too large to fetch via the API; clone the repository or use the raw contents endpoint.",
+        {
+          errors: [{ resource: "Blob", field: "data", code: "too_large" }],
+        },
+      );
     return v3fail(502, "engine error");
   }
   const oid = res.headers.get("x-githost-oid") ?? sha;
-  if (raw) return new Response(res.body, { headers: { "content-type": "application/vnd.github.raw" } });
+  if (raw)
+    return new Response(res.body, {
+      headers: { "content-type": "application/vnd.github.raw" },
+    });
   const size = Number(res.headers.get("x-githost-size") ?? 0);
   const head = `${JSON.stringify({ sha: oid, node_id: oid, size, url: `${links(c).api}/git/blobs/${oid}` }).slice(0, -1)},"content":"`;
-  return new Response(around(head, res.body, `","encoding":"base64"}`), { headers: { "content-type": "application/json; charset=utf-8" } });
+  return new Response(around(head, res.body, `","encoding":"base64"}`), {
+    headers: { "content-type": "application/json; charset=utf-8" },
+  });
 }
 
 /**
  * `head`, then `body` chunk by chunk, then `tail`, through workerd's native byte stream (no JS
  * transform, so nothing of `body` is held or copied in the isolate).
  */
-function around(head: string, body: ReadableStream<Uint8Array>, tail: string): ReadableStream<Uint8Array> {
+function around(
+  head: string,
+  body: ReadableStream<Uint8Array>,
+  tail: string,
+): ReadableStream<Uint8Array> {
   const enc = new TextEncoder();
   const { readable, writable } = new IdentityTransformStream();
   (async () => {
@@ -333,13 +508,21 @@ async function listCommits(c: V3Ctx): Promise<Response> {
   const cursor = q.get("cursor");
   // Pages past the first follow the cursor in the Link header (bounded: the engine resumes the
   // walk where it stopped); a bare `page=N` skips N-1 pages within one bounded walk.
-  const h = await engineCall<{ commits: EngineCommit[]; next: string | null; skipped: number }>(c, s, "history", {
+  const h = await engineCall<{
+    commits: EngineCommit[];
+    next: string | null;
+    skipped: number;
+  }>(c, s, "history", {
     start: [r.oid],
     path: q.get("path") ?? "",
     limit: perPage,
     ...(cursor !== null ? { cursor } : { skip: (page - 1) * perPage }),
   });
-  if (h.skipped > 0 && h.next) v3fail(422, "page is too deep for one request; follow the Link header's next URL instead");
+  if (h.skipped > 0 && h.next)
+    v3fail(
+      422,
+      "page is too deep for one request; follow the Link header's next URL instead",
+    );
   const headers: Record<string, string> = {};
   if (h.next && h.commits.length === perPage) {
     const next = new URL(c.url);
@@ -359,21 +542,33 @@ async function oneCommit(c: V3Ctx): Promise<Response> {
   const s = await c.stub.stateFor([c.params.ref]);
   const r = resolve(s, c.params.ref);
   return cached(c, `commit ${r.oid}`, async () => {
-    const x = await engineCall<EngineCommit & { files: EngineFile[]; stats: unknown }>(c, s, "commit", { oid: r.oid });
+    const x = await engineCall<
+      EngineCommit & { files: EngineFile[]; stats: unknown }
+    >(c, s, "commit", { oid: r.oid });
     const [out] = await commitsOut(c, [x]);
-    return v3json({ ...out, stats: x.stats, files: x.files.map((f) => fileOut(c, x.oid, f)) });
+    return v3json({
+      ...out,
+      stats: x.stats,
+      files: x.files.map((f) => fileOut(c, x.oid, f)),
+    });
   });
 }
 
 async function compare(c: V3Ctx): Promise<Response> {
-  const m = /^(.+?)(\.\.\.?)(.+)$/.exec(c.params.basehead) ?? v3fail(404, "Not Found");
+  const m =
+    /^(.+?)(\.\.\.?)(.+)$/.exec(c.params.basehead) ?? v3fail(404, "Not Found");
   // `owner:branch` names the branch in a fork on GitHub; repositories are flat here.
   const strip = (x: string) => x.replace(/^[^:]+:/, "");
   const s = await c.stub.stateFor([strip(m![1]), strip(m![3])]);
   const base = resolve(s, strip(m![1]));
   const head = resolve(s, strip(m![3]));
-  const { perPage, page } = { perPage: Math.min(Number(c.url.searchParams.get("per_page")) || 250, 250), page: Number(c.url.searchParams.get("page")) || 1 };
-  return cached(c, `compare ${base.oid} ${head.oid} ${page} ${perPage}`, () => compareAt(c, s, m!, base, head, page, perPage));
+  const { perPage, page } = {
+    perPage: Math.min(Number(c.url.searchParams.get("per_page")) || 250, 250),
+    page: Number(c.url.searchParams.get("page")) || 1,
+  };
+  return cached(c, `compare ${base.oid} ${head.oid} ${page} ${perPage}`, () =>
+    compareAt(c, s, m!, base, head, page, perPage),
+  );
 }
 
 async function compareAt(
@@ -394,7 +589,8 @@ async function compareAt(
     commits: EngineCommit[];
     files: EngineFile[] | null;
   }>(c, s, "compare", { base: base.oid, head: head.oid, page, perPage });
-  if (!v.mergeBase && base.oid !== head.oid) v3fail(404, `No common ancestor between ${m![1]} and ${m![3]}.`);
+  if (!v.mergeBase && base.oid !== head.oid)
+    v3fail(404, `No common ancestor between ${m![1]} and ${m![3]}.`);
   const l = links(c);
   // One more engine call would fetch the base commits; the list carries the merge base, so
   // base_commit and merge_base_commit are given as {sha, url} only when not in the page.
@@ -414,13 +610,17 @@ async function compareAt(
       diff_url: `${l.html}/compare/${c.params.basehead}.diff`,
       patch_url: `${l.html}/compare/${c.params.basehead}.patch`,
       base_commit: { sha: base.oid, url: `${l.api}/commits/${base.oid}` },
-      merge_base_commit: v.mergeBase ? { sha: v.mergeBase, url: `${l.api}/commits/${v.mergeBase}` } : null,
+      merge_base_commit: v.mergeBase
+        ? { sha: v.mergeBase, url: `${l.api}/commits/${v.mergeBase}` }
+        : null,
       status: v.status,
       ahead_by: v.aheadBy,
       behind_by: v.behindBy,
       total_commits: v.totalCommits,
       commits,
-      ...(v.files ? { files: v.files.map((f) => fileOut(c, head.oid, f)) } : {}),
+      ...(v.files
+        ? { files: v.files.map((f) => fileOut(c, head.oid, f)) }
+        : {}),
     },
     200,
     headers,
@@ -432,9 +632,18 @@ function archive(format: ArchiveFormat) {
     const s = await c.stub.stateFor([c.params.ref || null]);
     const r = resolve(s, c.params.ref || null);
     try {
-      return await archiveResponse(c.env, c.repo.key, s.packs, r.oid, format, `${c.repo.owner}-${c.repo.name}-${shortRef(r.ref, r.oid)}`, c.req.method);
+      return await archiveResponse(
+        c.env,
+        c.repo.key,
+        s.packs,
+        r.oid,
+        format,
+        `${c.repo.owner}-${c.repo.name}-${shortRef(r.ref, r.oid)}`,
+        c.req.method,
+      );
     } catch (e) {
-      if (e instanceof EngineError) return v3fail(e.status === 404 ? 404 : 502, e.message);
+      if (e instanceof EngineError)
+        return v3fail(e.status === 404 ? 404 : 502, e.message);
       throw e;
     }
   };
@@ -444,28 +653,89 @@ async function blame(c: V3Ctx): Promise<Response> {
   // Ours (GitHub has blame only in GraphQL): `/repos/{o}/{r}/blame/{path}?ref=&ranges=1-10`.
   const s = await c.stub.stateFor([c.url.searchParams.get("ref")]);
   const r = resolve(s, c.url.searchParams.get("ref"));
-  const path = c.params.path.replace(/^\/+|\/+$/g, "") || v3fail(422, "path is required");
+  const path =
+    c.params.path.replace(/^\/+|\/+$/g, "") || v3fail(422, "path is required");
   let ranges: [number, number][] | null;
   try {
     ranges = parseRanges(c.url.searchParams.get("ranges"));
   } catch (e) {
     return v3fail(422, (e as Error).message);
   }
-  const out = await engineCall<{ commits: Record<string, { sessions?: string[] }> } & Record<string, unknown>>(c, s, "blame", { commit: r.oid, path, ranges });
+  const out = await engineCall<
+    { commits: Record<string, { sessions?: string[] }> } & Record<
+      string,
+      unknown
+    >
+  >(c, s, "blame", { commit: r.oid, path, ranges });
   return v3json({ ref: r.ref, ...(await withBlameProvenance(c.stub, out)) });
 }
 
 const R = "/repos/:owner/:repo";
 export const codeRoutes: Route[] = [
-  { method: "GET", pattern: `${R}/contents/*path`, action: "contents:read", handler: contents },
-  { method: "GET", pattern: `${R}/git/trees/:sha`, action: "contents:read", handler: gitTree },
-  { method: "GET", pattern: `${R}/git/blobs/:sha`, action: "contents:read", handler: gitBlob },
-  { method: "GET", pattern: `${R}/commits`, action: "contents:read", handler: listCommits },
-  { method: "GET", pattern: `${R}/commits/*ref`, action: "contents:read", handler: oneCommit },
-  { method: "GET", pattern: `${R}/compare/*basehead`, action: "contents:read", handler: compare },
-  { method: "GET", pattern: `${R}/tarball/*ref`, action: "contents:read", handler: archive("tar.gz") },
-  { method: "GET", pattern: `${R}/zipball/*ref`, action: "contents:read", handler: archive("zip") },
-  { method: "GET", pattern: `${R}/blame/*path`, action: "contents:read", handler: blame },
-  { method: "GET", pattern: `${R}/readme`, action: "contents:read", handler: readme },
-  { method: "GET", pattern: `${R}/readme/*dir`, action: "contents:read", handler: readme },
+  {
+    method: "GET",
+    pattern: `${R}/contents/*path`,
+    action: "contents:read",
+    handler: contents,
+  },
+  {
+    method: "GET",
+    pattern: `${R}/git/trees/:sha`,
+    action: "contents:read",
+    handler: gitTree,
+  },
+  {
+    method: "GET",
+    pattern: `${R}/git/blobs/:sha`,
+    action: "contents:read",
+    handler: gitBlob,
+  },
+  {
+    method: "GET",
+    pattern: `${R}/commits`,
+    action: "contents:read",
+    handler: listCommits,
+  },
+  {
+    method: "GET",
+    pattern: `${R}/commits/*ref`,
+    action: "contents:read",
+    handler: oneCommit,
+  },
+  {
+    method: "GET",
+    pattern: `${R}/compare/*basehead`,
+    action: "contents:read",
+    handler: compare,
+  },
+  {
+    method: "GET",
+    pattern: `${R}/tarball/*ref`,
+    action: "contents:read",
+    handler: archive("tar.gz"),
+  },
+  {
+    method: "GET",
+    pattern: `${R}/zipball/*ref`,
+    action: "contents:read",
+    handler: archive("zip"),
+  },
+  {
+    method: "GET",
+    pattern: `${R}/blame/*path`,
+    action: "contents:read",
+    handler: blame,
+  },
+  {
+    method: "GET",
+    pattern: `${R}/readme`,
+    action: "contents:read",
+    handler: readme,
+  },
+  {
+    method: "GET",
+    pattern: `${R}/readme/*dir`,
+    action: "contents:read",
+    handler: readme,
+  },
 ];

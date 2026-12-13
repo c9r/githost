@@ -28,31 +28,43 @@ function agent(a: Json): OwnedAgent {
     login: str(a.login) ?? "?",
     name: str(a.name),
     owner: str(owner?.login),
-    createdAt: typeof a.created_at === "string" ? Date.parse(a.created_at) : null,
+    createdAt:
+      typeof a.created_at === "string" ? Date.parse(a.created_at) : null,
     revoked: a.revoked === true,
     // Asked of platform (2026-12-10): what it reaches and when it last pushed, in the list itself.
     // Optional until GET /user/agents carries them; then the row shows them.
     reposCount: typeof a.repos_count === "number" ? a.repos_count : null,
     pushedAt: typeof a.pushed_at === "string" ? Date.parse(a.pushed_at) : null,
-    activeAt: typeof a.last_active_at === "string" ? Date.parse(a.last_active_at) : null,
+    activeAt:
+      typeof a.last_active_at === "string"
+        ? Date.parse(a.last_active_at)
+        : null,
   };
 }
 
 /** Where the agents live: yours (`/user/agents`) or an org's (`/orgs/:org/agents`). */
-const base = (org?: string | null) => (org ? `/orgs/${encodeURIComponent(org)}/agents` : "/user/agents");
+const base = (org?: string | null) =>
+  org ? `/orgs/${encodeURIComponent(org)}/agents` : "/user/agents";
 
 /** The agents, by login, live ones first. One page of up to 100 (the API pages by `after`).
  *  For an org, null when the API refuses (not a member): the page answers 404. */
-export async function listAgents(api: Api, org?: string | null): Promise<OwnedAgent[] | null> {
+export async function listAgents(
+  api: Api,
+  org?: string | null,
+): Promise<OwnedAgent[] | null> {
   let raw: Json[] | null;
   try {
     raw = await api.v3<Json[]>(`${base(org)}?per_page=100`);
   } catch (e) {
-    if (org && e instanceof ApiError && (e.status === 404 || e.status === 403)) return null;
+    if (org && e instanceof ApiError && (e.status === 404 || e.status === 403))
+      return null;
     throw e;
   }
   const list = (raw ?? []).map(agent);
-  return list.sort((a, b) => Number(a.revoked) - Number(b.revoked) || a.login.localeCompare(b.login));
+  return list.sort(
+    (a, b) =>
+      Number(a.revoked) - Number(b.revoked) || a.login.localeCompare(b.login),
+  );
 }
 
 /** Agents you started (see listAgents). */
@@ -60,19 +72,42 @@ export async function listMyAgents(api: Api): Promise<OwnedAgent[]> {
   return (await listAgents(api)) ?? [];
 }
 
-export async function createAgent(api: Api, login: string, name?: string | null, org?: string | null): Promise<OwnedAgent> {
-  return agent(await api.v3send<Json>("POST", base(org), { login, ...(name ? { name } : {}) }));
+export async function createAgent(
+  api: Api,
+  login: string,
+  name?: string | null,
+  org?: string | null,
+): Promise<OwnedAgent> {
+  return agent(
+    await api.v3send<Json>("POST", base(org), {
+      login,
+      ...(name ? { name } : {}),
+    }),
+  );
 }
 
 /** Revokes the agent: every token and session ends and stays ended (minting a token answers 409)
  *  until it is restored. The account, its grants (granting nothing) and its history stay. */
-export async function revokeAgent(api: Api, login: string, org?: string | null): Promise<void> {
+export async function revokeAgent(
+  api: Api,
+  login: string,
+  org?: string | null,
+): Promise<void> {
   await api.v3send<void>("DELETE", `${base(org)}/${encodeURIComponent(login)}`);
 }
 
 /** The one way back from a revocation; the agent then needs a new token. */
-export async function restoreAgent(api: Api, login: string, org?: string | null): Promise<OwnedAgent> {
-  return agent(await api.v3send<Json>("POST", `${base(org)}/${encodeURIComponent(login)}/restore`));
+export async function restoreAgent(
+  api: Api,
+  login: string,
+  org?: string | null,
+): Promise<OwnedAgent> {
+  return agent(
+    await api.v3send<Json>(
+      "POST",
+      `${base(org)}/${encodeURIComponent(login)}/restore`,
+    ),
+  );
 }
 
 /** The agents pages' POST (create, revoke, restore), for /settings/agents and /orgs/:org/agents:
@@ -81,35 +116,66 @@ export async function restoreAgent(api: Api, login: string, org?: string | null)
 export async function agentsAction(
   api: Api,
   form: FormData,
-  at: { org?: string | null; here: string; tokensFor: (login: string, q?: Record<string, string>) => string },
+  at: {
+    org?: string | null;
+    here: string;
+    tokensFor: (login: string, q?: Record<string, string>) => string;
+  },
 ): Promise<{ redirect: string } | { formError: string } | null> {
   const action = String(form.get("action") ?? "");
   const login = String(form.get("login") ?? "").trim();
-  const flash = (q: Record<string, string>) => `${at.here}?${new URLSearchParams(q)}`;
+  const flash = (q: Record<string, string>) =>
+    `${at.here}?${new URLSearchParams(q)}`;
   try {
     if (action === "create") {
       const name = String(form.get("name") ?? "").trim();
-      if (!login) return { formError: "Give the agent a login: letters, digits and hyphens." };
+      if (!login)
+        return {
+          formError: "Give the agent a login: letters, digits and hyphens.",
+        };
       const a = await createAgent(api, login, name || null, at.org);
-      return { redirect: at.tokensFor(a.login, { new: "1", done: `${a.login} is created. Give it a token so it can work.` }) };
+      return {
+        redirect: at.tokensFor(a.login, {
+          new: "1",
+          done: `${a.login} is created. Give it a token so it can work.`,
+        }),
+      };
     }
     if (action === "revoke") {
       await revokeAgent(api, login, at.org);
-      return { redirect: flash({ done: `${login} is revoked: its tokens and sessions have ended, and it can't get new ones until it's restored.` }) };
+      return {
+        redirect: flash({
+          done: `${login} is revoked: its tokens and sessions have ended, and it can't get new ones until it's restored.`,
+        }),
+      };
     }
     if (action === "restore") {
       await restoreAgent(api, login, at.org);
-      return { redirect: at.tokensFor(login, { new: "1", done: `${login} is restored. Its old tokens and sessions stay ended: give it a new token.` }) };
+      return {
+        redirect: at.tokensFor(login, {
+          new: "1",
+          done: `${login} is restored. Its old tokens and sessions stay ended: give it a new token.`,
+        }),
+      };
     }
     return null;
   } catch (e) {
     if (!(e instanceof ApiError) || e.status >= 500) throw e;
-    if (action === "create") return { formError: e.status === 422 ? `That login won't do: ${e.message}.` : `The agent wasn't created: ${e.message}.` };
+    if (action === "create")
+      return {
+        formError:
+          e.status === 422
+            ? `That login won't do: ${e.message}.`
+            : `The agent wasn't created: ${e.message}.`,
+      };
     return { redirect: flash({ failed: `That didn't work: ${e.message}.` }) };
   }
 }
 
 /** PATCH /api/v3/user: your display name and bio. */
-export async function updateProfile(api: Api, p: { name?: string; bio?: string }): Promise<void> {
+export async function updateProfile(
+  api: Api,
+  p: { name?: string; bio?: string },
+): Promise<void> {
   await api.v3send<unknown>("PATCH", "/user", p);
 }

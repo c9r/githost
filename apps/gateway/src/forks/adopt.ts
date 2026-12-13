@@ -20,18 +20,59 @@ export interface Adopted {
  */
 export async function adopt(
   env: Env,
-  a: { target: string; targetPacks: string[]; source: string; sourcePacks: string[]; head: string; have: string[]; ancestor?: string; agent: string },
+  a: {
+    target: string;
+    targetPacks: string[];
+    source: string;
+    sourcePacks: string[];
+    head: string;
+    have: string[];
+    ancestor?: string;
+    agent: string;
+  },
 ): Promise<Adopted> {
   const key = `${a.target}/${Date.now()}-${crypto.randomUUID()}.pack`;
-  const res = await engineFetch(env, `${env.ENGINE_URL}/repos/${a.target}/adopt`, {
-    method: "POST",
-    headers: { "x-githost-secret": env.INTERNAL_SECRET ?? "", "content-type": "application/json" },
-    body: JSON.stringify({ source: a.source, from: a.sourcePacks, packs: a.targetPacks, head: [a.head], have: a.have, key, ancestor: a.ancestor }),
-  });
-  const v = (await res.json()) as { error?: string; objects: number; bytes: number; duplicates: number; commits: string[]; fastForward: boolean };
+  const res = await engineFetch(
+    env,
+    `${env.ENGINE_URL}/repos/${a.target}/adopt`,
+    {
+      method: "POST",
+      headers: {
+        "x-githost-secret": env.INTERNAL_SECRET ?? "",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        source: a.source,
+        from: a.sourcePacks,
+        packs: a.targetPacks,
+        head: [a.head],
+        have: a.have,
+        key,
+        ancestor: a.ancestor,
+      }),
+    },
+  );
+  const v = (await res.json()) as {
+    error?: string;
+    objects: number;
+    bytes: number;
+    duplicates: number;
+    commits: string[];
+    fastForward: boolean;
+  };
   if (!res.ok || v.error) throw new Error(`adopt: ${v.error ?? res.status}`);
   return {
     fastForward: v.fastForward,
-    pack: v.objects ? { key, objects: v.objects, bytes: v.bytes, duplicates: v.duplicates, agent: a.agent, known: a.targetPacks, commits: v.commits } : null,
+    pack: v.objects
+      ? {
+          key,
+          objects: v.objects,
+          bytes: v.bytes,
+          duplicates: v.duplicates,
+          agent: a.agent,
+          known: a.targetPacks,
+          commits: v.commits,
+        }
+      : null,
   };
 }

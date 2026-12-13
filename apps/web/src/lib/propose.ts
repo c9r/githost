@@ -24,7 +24,15 @@ export interface RecentPush {
   forViewer: boolean;
 }
 
-type LogRow = { agent: string; kind: string; ref: string; old: string; new: string; at: number; on_behalf_of?: { login: string } | null };
+type LogRow = {
+  agent: string;
+  kind: string;
+  ref: string;
+  old: string;
+  new: string;
+  at: number;
+  on_behalf_of?: { login: string } | null;
+};
 
 /**
  * The viewer's recently pushed branches with no open pull request, newest first: each branch's
@@ -50,7 +58,12 @@ export function recentPushes(
   const out: RecentPush[] = [];
   for (const l of log) {
     // The merge queue's group branches are the queue's work, not the enqueuer's push to propose.
-    if (!l.ref.startsWith("refs/heads/") || l.ref.startsWith("refs/heads/gh-readonly-queue/") || seen.has(l.ref)) continue;
+    if (
+      !l.ref.startsWith("refs/heads/") ||
+      l.ref.startsWith("refs/heads/gh-readonly-queue/") ||
+      seen.has(l.ref)
+    )
+      continue;
     seen.add(l.ref); // only a branch's latest update counts: someone else's later push takes it
     if (now - l.at > RECENT_MS) continue;
     const mine = l.agent === viewer;
@@ -70,11 +83,20 @@ export function recentPushes(
 export function branchTitle(branch: string): string {
   const last = refName(branch).split("/").filter(Boolean).pop() ?? "";
   const words = last.replace(/[-_]+/g, " ").trim();
-  return words ? words.charAt(0).toUpperCase() + words.slice(1) : refName(branch);
+  return words
+    ? words.charAt(0).toUpperCase() + words.slice(1)
+    : refName(branch);
 }
 
 /** The form's first title and description: a single commit's subject and body, else the branch. */
-export function proposalDefaults(head: string, commits: { message: string }[]): { title: string; body: string } {
-  if (commits.length === 1) return { title: subject(commits[0]!.message) || branchTitle(head), body: bodyOf(commits[0]!.message) };
+export function proposalDefaults(
+  head: string,
+  commits: { message: string }[],
+): { title: string; body: string } {
+  if (commits.length === 1)
+    return {
+      title: subject(commits[0]!.message) || branchTitle(head),
+      body: bodyOf(commits[0]!.message),
+    };
   return { title: branchTitle(head), body: "" };
 }

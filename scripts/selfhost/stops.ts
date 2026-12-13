@@ -34,7 +34,9 @@ export interface Floor {
   commit: string;
 }
 
-export type StopsVerdict = { ok: true; notes: string[] } | { ok: false; message: string; notes?: undefined };
+export type StopsVerdict =
+  | { ok: true; notes: string[] }
+  | { ok: false; message: string; notes?: undefined };
 
 export const REQUIRED_STOPS: Stop[] = [
   // v0.2.0 deletes the Index Durable Object class: an instance must have run v0.1.0, which moves
@@ -47,7 +49,10 @@ export const REQUIRED_STOPS: Stop[] = [
 ];
 
 /** "v0.1.0" or "v0.1.0:v0.2.0" (tests) to { stop, contract }. */
-export const parseStop = (x: string | Stop): Stop => (typeof x === "string" ? { stop: x.split(":")[0], contract: x.split(":")[1] } : x);
+export const parseStop = (x: string | Stop): Stop =>
+  typeof x === "string"
+    ? { stop: x.split(":")[0], contract: x.split(":")[1] }
+    : x;
 
 export const RECORD_KEY = "selfhost/deployed.json";
 
@@ -55,7 +60,11 @@ export const RECORD_KEY = "selfhost/deployed.json";
 export function gitIn(cwd: string): Git {
   return (...args) => {
     try {
-      return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+      return execFileSync("git", args, {
+        cwd,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+      }).trim();
     } catch {
       return null;
     }
@@ -66,7 +75,14 @@ export function gitIn(cwd: string): Git {
 export function currentVersion(git: Git): Version {
   // Null outside a git checkout: the caller checks `commit` before it goes further.
   const commit = git("rev-parse", "HEAD")!;
-  const tag = git("describe", "--tags", "--exact-match", "--match", "v[0-9]*", "HEAD");
+  const tag = git(
+    "describe",
+    "--tags",
+    "--exact-match",
+    "--match",
+    "v[0-9]*",
+    "HEAD",
+  );
   return { version: tag || commit, commit };
 }
 
@@ -90,8 +106,10 @@ export function checkStops({
 }): StopsVerdict {
   const notes: string[] = [];
   if (!exists) return { ok: true, notes };
-  const isAncestor = (a: string, b: string) => git("merge-base", "--is-ancestor", a, b) !== null;
-  const rev = (r: string) => git("rev-parse", "--verify", "--quiet", `${r}^{commit}`);
+  const isAncestor = (a: string, b: string) =>
+    git("merge-base", "--is-ancestor", a, b) !== null;
+  const rev = (r: string) =>
+    git("rev-parse", "--verify", "--quiet", `${r}^{commit}`);
   const d = deployed && rev(deployed.commit);
   if (deployed && !d)
     return {
@@ -102,19 +120,37 @@ export function checkStops({
   // release knew it. It refuses going below a contract this older checkout doesn't list.
   const floor = deployed?.floor && rev(deployed.floor.commit);
   if (deployed?.floor && !floor)
-    return { ok: false, message: `this instance's record names ${deployed.floor.version}, a contract this checkout doesn't have. Run \`git fetch --tags origin\` and rerun.` };
-  if (floor && !isAncestor(floor, target.commit)) return { ok: false, message: downMessage(deployed!, target, deployed!.floor!.version) };
+    return {
+      ok: false,
+      message: `this instance's record names ${deployed.floor.version}, a contract this checkout doesn't have. Run \`git fetch --tags origin\` and rerun.`,
+    };
+  if (floor && !isAncestor(floor, target.commit))
+    return {
+      ok: false,
+      message: downMessage(deployed!, target, deployed!.floor!.version),
+    };
   for (const entry of stops) {
     const { stop, contract } = parseStop(entry);
     const s = rev(stop);
     if (!s) {
-      notes.push(`required stop ${stop} isn't in this checkout (\`git fetch --tags\`); not checked`);
+      notes.push(
+        `required stop ${stop} isn't in this checkout (\`git fetch --tags\`); not checked`,
+      );
       continue;
     }
     // Down: from the contract (or, before it's tagged here, anything past the stop) to before it.
     const c = contract && rev(contract);
-    const past = (x: string) => (c ? isAncestor(c, x) : isAncestor(s, x) && s !== x);
-    if (d && past(d) && !past(target.commit)) return { ok: false, message: downMessage(deployed!, target, contract ?? `the release after ${stop}`) };
+    const past = (x: string) =>
+      c ? isAncestor(c, x) : isAncestor(s, x) && s !== x;
+    if (d && past(d) && !past(target.commit))
+      return {
+        ok: false,
+        message: downMessage(
+          deployed!,
+          target,
+          contract ?? `the release after ${stop}`,
+        ),
+      };
     // Only a target past the stop can skip it.
     if (!(isAncestor(s, target.commit) && s !== target.commit)) continue;
     if (!deployed)
@@ -136,7 +172,11 @@ export function checkStops({
   return { ok: true, notes };
 }
 
-function downMessage(deployed: DeployedRecord, target: Version, contract: string): string {
+function downMessage(
+  deployed: DeployedRecord,
+  target: Version,
+  contract: string,
+): string {
   return (
     `this instance runs ${deployed.version}, and ${target.version} is before ${contract}, which removed what older releases need (a Durable Object class, a table). Deploying older code can't undo that, and Cloudflare can't roll back across it.\n` +
     `  To go back, restore from a point in time before the upgrade (docs/SELFHOST.md, "If an upgrade goes wrong"; docs/BACKUP.md). To stay, check out ${deployed.version} or later.`
@@ -160,16 +200,24 @@ export function floorFor({
   stops?: (string | Stop)[];
   git: Git;
 }): Floor | null {
-  const isAncestor = (a: string, b: string) => git("merge-base", "--is-ancestor", a, b) !== null;
-  const rev = (r: string) => git("rev-parse", "--verify", "--quiet", `${r}^{commit}`);
+  const isAncestor = (a: string, b: string) =>
+    git("merge-base", "--is-ancestor", a, b) !== null;
+  const rev = (r: string) =>
+    git("rev-parse", "--verify", "--quiet", `${r}^{commit}`);
   let floor: Floor | null = null;
   const consider = (version: string, commit: string | null) => {
-    if (commit && isAncestor(commit, target.commit) && (!floor || isAncestor(floor.commit, commit))) floor = { version, commit };
+    if (
+      commit &&
+      isAncestor(commit, target.commit) &&
+      (!floor || isAncestor(floor.commit, commit))
+    )
+      floor = { version, commit };
   };
   for (const entry of stops) {
     const { contract } = parseStop(entry);
     if (contract) consider(contract, rev(contract));
   }
-  if (deployed?.floor) consider(deployed.floor.version, rev(deployed.floor.commit));
+  if (deployed?.floor)
+    consider(deployed.floor.version, rev(deployed.floor.commit));
   return floor;
 }

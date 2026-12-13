@@ -3,7 +3,10 @@
 // next version, never an edit to one that has shipped. The order of REPO_MIGRATIONS is the
 // order entries apply in.
 import { ensureRateTables } from "../accounts/ratelimit";
-import { ensureSchema as ensureCiSchema, forgetSchema as forgetCiSchema } from "../ci/store";
+import {
+  ensureSchema as ensureCiSchema,
+  forgetSchema as forgetCiSchema,
+} from "../ci/store";
 import { ensureEventTables } from "../events/emit";
 import { FORK_SCHEMA } from "../forks/store";
 import { ensureHookTables } from "../hooks/store";

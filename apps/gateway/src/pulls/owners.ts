@@ -13,7 +13,12 @@ export interface Owners {
    * Distinct owner sets: `login` or `org/team`, lower case, with how many of the changed paths
    * each decides and the first 3 of them (absent in results stored before they were counted).
    */
-  sets: { pattern: string; owners: string[]; paths?: number; sample?: string[] }[];
+  sets: {
+    pattern: string;
+    owners: string[];
+    paths?: number;
+    sample?: string[];
+  }[];
   /** Changed paths no line gives an owner, and the first 3 (absent in older stored results). */
   unowned?: number;
   unowned_sample?: string[];
@@ -34,14 +39,26 @@ export interface CodeOwnerReview {
 type Checked = { head?: string; tip?: string; owners?: Owners | null };
 
 /** The owners stored for pull request `n`'s current head and its base's current tip, or null. */
-export function storedOwners(sql: SqlStorage, n: number): { owners: Owners; author: string } | null {
+export function storedOwners(
+  sql: SqlStorage,
+  n: number,
+): { owners: Owners; author: string } | null {
   const r = sql
-    .exec<{ head: string; target: string; author: string; checked: string | null }>("SELECT head, target, author, checked FROM reviews WHERE id = ?", n)
+    .exec<{
+      head: string;
+      target: string;
+      author: string;
+      checked: string | null;
+    }>("SELECT head, target, author, checked FROM reviews WHERE id = ?", n)
     .toArray()[0];
   if (!r?.checked) return null;
-  const tip = sql.exec<{ oid: string }>("SELECT oid FROM refs WHERE name = ?", r.target).toArray()[0]?.oid ?? null;
+  const tip =
+    sql
+      .exec<{ oid: string }>("SELECT oid FROM refs WHERE name = ?", r.target)
+      .toArray()[0]?.oid ?? null;
   const c = JSON.parse(r.checked) as Checked;
-  if (!c.owners || c.head !== r.head || c.tip !== (tip ?? "0".repeat(40))) return null;
+  if (!c.owners || c.head !== r.head || c.tip !== (tip ?? "0".repeat(40)))
+    return null;
   return { owners: c.owners, author: r.author };
 }
 
@@ -51,13 +68,20 @@ export function storedOwners(sql: SqlStorage, n: number): { owners: Owners; auth
  * approver who was in that team when they approved (the verdict keeps their teams; membership
  * changed later isn't seen). The pull request's author never counts, even as an owner.
  */
-export function codeOwnerReview(sql: SqlStorage, n: number, approvers: string[]): CodeOwnerReview {
+export function codeOwnerReview(
+  sql: SqlStorage,
+  n: number,
+  approvers: string[],
+): CodeOwnerReview {
   const s = storedOwners(sql, n);
   if (!s) return { needed: [], known: false, truncated: false };
   const author = s.author.toLowerCase();
   const who = approvers.map((a) => a.toLowerCase()).filter((a) => a !== author);
   const teams = new Set<string>();
-  if (who.length && s.owners.sets.some((x) => x.owners.some((o) => o.includes("/")))) {
+  if (
+    who.length &&
+    s.owners.sets.some((x) => x.owners.some((o) => o.includes("/")))
+  ) {
     // Each approver's teams, as their latest approval recorded them.
     for (const v of sql.exec<{ by: string; teams: string | null }>(
       `SELECT v.by, v.teams FROM verdicts v WHERE v.review = ? AND v.state = 'APPROVED'
@@ -65,18 +89,32 @@ export function codeOwnerReview(sql: SqlStorage, n: number, approvers: string[])
        LIMIT 100`,
       n,
     ))
-      if (who.includes(v.by.toLowerCase())) for (const t of JSON.parse(v.teams ?? "[]") as string[]) teams.add(t.toLowerCase());
+      if (who.includes(v.by.toLowerCase()))
+        for (const t of JSON.parse(v.teams ?? "[]") as string[])
+          teams.add(t.toLowerCase());
   }
   const met = (o: string) => (o.includes("/") ? teams.has(o) : who.includes(o));
-  return { needed: s.owners.sets.filter((x) => !x.owners.some(met)).map((x) => x.owners), known: true, truncated: s.owners.truncated };
+  return {
+    needed: s.owners.sets
+      .filter((x) => !x.owners.some(met))
+      .map((x) => x.owners),
+    known: true,
+    truncated: s.owners.truncated,
+  };
 }
 
 /** Owners (logins, not teams) to ask for a review now that `owners` are known for the head. */
-export function ownersToRequest(owners: Owners, author: string, requested: string[]): string[] {
+export function ownersToRequest(
+  owners: Owners,
+  author: string,
+  requested: string[],
+): string[] {
   const a = author.toLowerCase();
   const have = new Set(requested.map((r) => r.toLowerCase()));
   const out = new Set<string>();
-  for (const s of owners.sets) for (const o of s.owners) if (!o.includes("/") && o !== a && !have.has(o)) out.add(o);
+  for (const s of owners.sets)
+    for (const o of s.owners)
+      if (!o.includes("/") && o !== a && !have.has(o)) out.add(o);
   return [...out].sort().slice(0, 15);
 }
 
@@ -84,7 +122,14 @@ export function ownersToRequest(owners: Owners, author: string, requested: strin
  * The caller's teams in the repository owner's org, as CODEOWNERS names them (`org/slug`).
  * By slug: `teams` holds team ids (for can()), `slugs` the same teams' slugs.
  */
-export function teamsOf(subject: { orgs: Record<string, { teams: string[]; slugs?: string[] }> }, owner: string): string[] {
-  const k = Object.keys(subject.orgs).find((o) => o.toLowerCase() === owner.toLowerCase());
-  return k ? (subject.orgs[k].slugs ?? []).map((t) => `${owner}/${t}`.toLowerCase()) : [];
+export function teamsOf(
+  subject: { orgs: Record<string, { teams: string[]; slugs?: string[] }> },
+  owner: string,
+): string[] {
+  const k = Object.keys(subject.orgs).find(
+    (o) => o.toLowerCase() === owner.toLowerCase(),
+  );
+  return k
+    ? (subject.orgs[k].slugs ?? []).map((t) => `${owner}/${t}`.toLowerCase())
+    : [];
 }

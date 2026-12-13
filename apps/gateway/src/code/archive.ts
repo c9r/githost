@@ -20,11 +20,23 @@ export async function archiveResponse(
   method = "GET",
 ): Promise<Response> {
   const req = { commit, format, prefix: `${name}/` };
-  let a = await codeJson<{ key: string; bytes: number; cached: boolean }>(env, repo, "archive", packs, req);
-  let obj = method === "HEAD" ? await env.PACKS.head(packKey(a.key)) : await env.PACKS.get(packKey(a.key));
+  let a = await codeJson<{ key: string; bytes: number; cached: boolean }>(
+    env,
+    repo,
+    "archive",
+    packs,
+    req,
+  );
+  let obj =
+    method === "HEAD"
+      ? await env.PACKS.head(packKey(a.key))
+      : await env.PACKS.get(packKey(a.key));
   if (!obj) {
     a = await codeJson(env, repo, "archive", packs, { ...req, force: true });
-    obj = method === "HEAD" ? await env.PACKS.head(packKey(a.key)) : await env.PACKS.get(packKey(a.key));
+    obj =
+      method === "HEAD"
+        ? await env.PACKS.head(packKey(a.key))
+        : await env.PACKS.get(packKey(a.key));
     if (!obj) return new Response("archive unavailable\n", { status: 503 });
   }
   const headers = {
@@ -39,6 +51,8 @@ export async function archiveResponse(
   // streamed at ~8.5 MB/s (#104). Re-sliced into 1 MiB BYOB reads, as the clone's packs are; a
   // FixedLengthStream keeps the content-length.
   const { readable, writable } = new FixedLengthStream(obj.size);
-  void sliced((obj as R2ObjectBody).body).pipeTo(writable).catch(() => {});
+  void sliced((obj as R2ObjectBody).body)
+    .pipeTo(writable)
+    .catch(() => {});
   return new Response(readable, { headers });
 }

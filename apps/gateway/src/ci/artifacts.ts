@@ -28,7 +28,12 @@
 import type { Env } from "../env";
 import { json, timingSafeEqual } from "../env";
 import type { CiCtx, Route } from "./api";
-import { type DispatchScope, type ScopeNames, scopeCovers, scopedCi } from "./dispatchtoken";
+import {
+  type DispatchScope,
+  type ScopeNames,
+  scopeCovers,
+  scopedCi,
+} from "./dispatchtoken";
 import { fullName, repoDoName } from "./names";
 import { branchOf, iso, nodeId } from "./shape";
 import * as PlansCi from "../plans/plans-ci";
@@ -48,44 +53,105 @@ export const MAX_SUMMARY = 1 << 20;
 const EXPIRE_BATCH = 100;
 const DAY = 24 * 3600_000;
 
-const err = (status: number, message: string): CiError => ({ $error: status, message });
-const isErr = (v: unknown): v is CiError => !!v && typeof v === "object" && "$error" in v;
+const err = (status: number, message: string): CiError => ({
+  $error: status,
+  message,
+});
+const isErr = (v: unknown): v is CiError =>
+  !!v && typeof v === "object" && "$error" in v;
 
-export const artifactKey = (key: string, id: number) => `ci/${key}/artifacts/${id}.zip`;
-export const summaryKey = (key: string, jobId: number) => `ci/${key}/summaries/${jobId}`;
+export const artifactKey = (key: string, id: number) =>
+  `ci/${key}/artifacts/${id}.zip`;
+export const summaryKey = (key: string, jobId: number) =>
+  `ci/${key}/summaries/${jobId}`;
 
 // ---- upload ids that carry their R2 key (see the header) ----
 
 const enc = new TextEncoder();
-const b64url = (b: Uint8Array) => btoa(String.fromCharCode(...b)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const b64url = (b: Uint8Array) =>
+  btoa(String.fromCharCode(...b))
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "");
 const unb64url = (s: string): string | null => {
   try {
-    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0)));
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(
+      Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) =>
+        c.charCodeAt(0),
+      ),
+    );
   } catch {
     return null;
   }
 };
-async function uploadMac(env: Env, key: string, uploadId: string, full: string, id: number, jobId: number): Promise<string> {
-  const k = await crypto.subtle.importKey("raw", enc.encode(env.INTERNAL_SECRET ?? ""), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  const msg = ["githost ci artifact upload", key, uploadId, full.toLowerCase(), id, jobId].join("\n");
-  return b64url(new Uint8Array(await crypto.subtle.sign("HMAC", k, enc.encode(msg))));
+async function uploadMac(
+  env: Env,
+  key: string,
+  uploadId: string,
+  full: string,
+  id: number,
+  jobId: number,
+): Promise<string> {
+  const k = await crypto.subtle.importKey(
+    "raw",
+    enc.encode(env.INTERNAL_SECRET ?? ""),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const msg = [
+    "githost ci artifact upload",
+    key,
+    uploadId,
+    full.toLowerCase(),
+    id,
+    jobId,
+  ].join("\n");
+  return b64url(
+    new Uint8Array(await crypto.subtle.sign("HMAC", k, enc.encode(msg))),
+  );
 }
-export async function sealUpload(env: Env, key: string, uploadId: string, full: string, id: number, jobId: number): Promise<string> {
+export async function sealUpload(
+  env: Env,
+  key: string,
+  uploadId: string,
+  full: string,
+  id: number,
+  jobId: number,
+): Promise<string> {
   return `${b64url(enc.encode(key))}.${b64url(enc.encode(uploadId))}.${await uploadMac(env, key, uploadId, full, id, jobId)}`;
 }
 /** The key and R2 upload id an upload id carries, if its mac binds them to this repository, artifact and job. */
-export async function openUpload(env: Env, token: string, full: string, id: number, jobId: number): Promise<{ key: string; uploadId: string } | null> {
+export async function openUpload(
+  env: Env,
+  token: string,
+  full: string,
+  id: number,
+  jobId: number,
+): Promise<{ key: string; uploadId: string } | null> {
   const [k, u, mac, extra] = token.split(".");
   if (!k || !u || !mac || extra !== undefined) return null;
   const key = unb64url(k);
   const uploadId = unb64url(u);
-  if (key === null || uploadId === null || !new RegExp(`^ci/r\\d+/artifacts/${id}\\.zip$`).test(key)) return null;
-  return timingSafeEqual(mac, await uploadMac(env, key, uploadId, full, id, jobId)) ? { key, uploadId } : null;
+  if (
+    key === null ||
+    uploadId === null ||
+    !new RegExp(`^ci/r\\d+/artifacts/${id}\\.zip$`).test(key)
+  )
+    return null;
+  return timingSafeEqual(
+    mac,
+    await uploadMac(env, key, uploadId, full, id, jobId),
+  )
+    ? { key, uploadId }
+    : null;
 }
 
 /** GitHub's rule for artifact names (actions/toolkit's upload-artifact). */
 export function validArtifactName(name: string): boolean {
-  return name.length > 0 && name.length <= 255 && !/["':<>|*?\\/\r\n]/.test(name);
+  return (
+    name.length > 0 && name.length <= 255 && !/["':<>|*?\\/\r\n]/.test(name)
+  );
 }
 
 interface ArtifactRow {
@@ -123,120 +189,273 @@ function shape(s: CiStore, a: ArtifactRow) {
     created_at: iso(a.created_at),
     updated_at: iso(a.updated_at),
     expires_at: iso(a.expires_at),
-    workflow_run: { id: a.run_id, repository_id: null, head_repository_id: null, head_branch: a.ref ? branchOf(a.ref) : null, head_sha: a.sha ?? null },
+    workflow_run: {
+      id: a.run_id,
+      repository_id: null,
+      head_repository_id: null,
+      head_branch: a.ref ? branchOf(a.ref) : null,
+      head_sha: a.sha ?? null,
+    },
   };
 }
 
 // ---- the Repo DO's side ----
 
 function row(s: CiStore, id: number): ArtifactRow | null {
-  return (s.sql.exec(`${SELECT} WHERE a.id = ?`, id).toArray()[0] as unknown as ArtifactRow) ?? null;
+  return (
+    (s.sql
+      .exec(`${SELECT} WHERE a.id = ?`, id)
+      .toArray()[0] as unknown as ArtifactRow) ?? null
+  );
 }
 
 /** May job `jobId` write now (its run's current attempt, not a re-run's copy)? */
-function writable(s: CiStore, jobId: number): { runId: number; attempt: number } | CiError {
+function writable(
+  s: CiStore,
+  jobId: number,
+): { runId: number; attempt: number } | CiError {
   const j = s.checkRow(jobId);
   if (!j || j.kind !== "job") return err(404, "job not found");
   const r = s.runRow(j.run_id!)!;
-  if (j.attempt !== r.attempt || j.log_job) return err(409, "this job is not part of the run's current attempt");
+  if (j.attempt !== r.attempt || j.log_job)
+    return err(409, "this job is not part of the run's current attempt");
   return { runId: r.id, attempt: r.attempt };
 }
 
-function create(s: CiStore, a: { jobId: number; name: string; size: number; digest: unknown; retentionDays: unknown; overwrite: boolean }, now: number) {
+function create(
+  s: CiStore,
+  a: {
+    jobId: number;
+    name: string;
+    size: number;
+    digest: unknown;
+    retentionDays: unknown;
+    overwrite: boolean;
+  },
+  now: number,
+) {
   const w = writable(s, a.jobId);
   if (isErr(w)) return w;
-  if (!validArtifactName(a.name)) return err(400, `artifact name ${JSON.stringify(a.name)} is not valid: 1..255 characters, none of " : < > | * ? \\ / or line breaks`);
-  if (!Number.isSafeInteger(a.size) || a.size <= 0 || a.size > MAX_ARTIFACT) return err(400, `an artifact is 1..${MAX_ARTIFACT} bytes`);
-  const digest = typeof a.digest === "string" && /^sha256:[0-9a-f]{64}$/.test(a.digest) ? a.digest : null;
+  if (!validArtifactName(a.name))
+    return err(
+      400,
+      `artifact name ${JSON.stringify(a.name)} is not valid: 1..255 characters, none of " : < > | * ? \\ / or line breaks`,
+    );
+  if (!Number.isSafeInteger(a.size) || a.size <= 0 || a.size > MAX_ARTIFACT)
+    return err(400, `an artifact is 1..${MAX_ARTIFACT} bytes`);
+  const digest =
+    typeof a.digest === "string" && /^sha256:[0-9a-f]{64}$/.test(a.digest)
+      ? a.digest
+      : null;
   // The repository's artifact and log retention is the default and the most (as on GitHub).
   const most = retentionDays(s.sql);
-  const rd = a.retentionDays === undefined || a.retentionDays === null || a.retentionDays === 0 ? most : Number(a.retentionDays);
-  if (!Number.isInteger(rd) || rd < 1) return err(400, `retention-days must be 1..${MAX_RETENTION_DAYS}`);
+  const rd =
+    a.retentionDays === undefined ||
+    a.retentionDays === null ||
+    a.retentionDays === 0
+      ? most
+      : Number(a.retentionDays);
+  if (!Number.isInteger(rd) || rd < 1)
+    return err(400, `retention-days must be 1..${MAX_RETENTION_DAYS}`);
   const days = Math.min(rd, most);
   return s.storage.transactionSync(() => {
-    const n = s.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM ci_artifacts WHERE run_id = ? AND status IN ('uploading', 'ready')", w.runId).one().n;
-    if (n >= MAX_RUN_ARTIFACTS) return err(409, `a run holds at most ${MAX_RUN_ARTIFACTS} artifacts`);
+    const n = s.sql
+      .exec<{ n: number }>(
+        "SELECT COUNT(*) AS n FROM ci_artifacts WHERE run_id = ? AND status IN ('uploading', 'ready')",
+        w.runId,
+      )
+      .one().n;
+    if (n >= MAX_RUN_ARTIFACTS)
+      return err(409, `a run holds at most ${MAX_RUN_ARTIFACTS} artifacts`);
     const clash = s.sql
-      .exec("SELECT id FROM ci_artifacts WHERE run_id = ? AND attempt = ? AND name = ? AND status = 'ready' LIMIT 1", w.runId, w.attempt, a.name)
+      .exec(
+        "SELECT id FROM ci_artifacts WHERE run_id = ? AND attempt = ? AND name = ? AND status = 'ready' LIMIT 1",
+        w.runId,
+        w.attempt,
+        a.name,
+      )
       .toArray().length;
     if (clash && !a.overwrite)
-      return err(409, `an artifact named ${JSON.stringify(a.name)} already exists in this run; give it another name, or set overwrite: true to replace it`);
+      return err(
+        409,
+        `an artifact named ${JSON.stringify(a.name)} already exists in this run; give it another name, or set overwrite: true to replace it`,
+      );
     const id = s.sql
       .exec<{ id: number }>(
         `INSERT INTO ci_artifacts (run_id, attempt, job_id, name, size, digest, status, overwrite, created_at, updated_at, expires_at)
          VALUES (?, ?, ?, ?, ?, ?, 'uploading', ?, ?, ?, ?) RETURNING id`,
-        w.runId, w.attempt, a.jobId, a.name, a.size, digest, a.overwrite ? 1 : 0, now, now, now + days * DAY,
+        w.runId,
+        w.attempt,
+        a.jobId,
+        a.name,
+        a.size,
+        digest,
+        a.overwrite ? 1 : 0,
+        now,
+        now,
+        now + days * DAY,
       )
       .one().id;
     s.sql.exec("UPDATE ci_runs SET last_seen = ? WHERE id = ?", now, w.runId);
-    return { id, runId: w.runId, key: artifactKey(s.key, id), expiresAt: iso(now + days * DAY) };
+    return {
+      id,
+      runId: w.runId,
+      key: artifactKey(s.key, id),
+      expiresAt: iso(now + days * DAY),
+    };
   });
 }
 
 /** The upload completed in R2 (`size` bytes): ready it, and retire what it replaces (their R2 keys). */
-function done(s: CiStore, id: number, jobId: number, size: number, now: number) {
+function done(
+  s: CiStore,
+  id: number,
+  jobId: number,
+  size: number,
+  now: number,
+) {
   return s.storage.transactionSync(() => {
     const a = row(s, id);
-    if (!a || a.job_id !== jobId || a.status !== "uploading") return err(404, "no such upload");
+    if (!a || a.job_id !== jobId || a.status !== "uploading")
+      return err(404, "no such upload");
     const fail = (status: number, why: string) => {
-      s.sql.exec("UPDATE ci_artifacts SET status = 'failed', updated_at = ? WHERE id = ?", now, id);
+      s.sql.exec(
+        "UPDATE ci_artifacts SET status = 'failed', updated_at = ? WHERE id = ?",
+        now,
+        id,
+      );
       return err(status, why);
     };
-    if (size !== a.size) return fail(400, `the artifact was declared as ${a.size} bytes, and ${size} arrived`);
+    if (size !== a.size)
+      return fail(
+        400,
+        `the artifact was declared as ${a.size} bytes, and ${size} arrived`,
+      );
     const older = s.sql
-      .exec<{ id: number; attempt: number }>("SELECT id, attempt FROM ci_artifacts WHERE run_id = ? AND name = ? AND status = 'ready' AND id != ?", a.run_id, a.name, id)
+      .exec<{ id: number; attempt: number }>(
+        "SELECT id, attempt FROM ci_artifacts WHERE run_id = ? AND name = ? AND status = 'ready' AND id != ?",
+        a.run_id,
+        a.name,
+        id,
+      )
       .toArray();
     // Two jobs of one attempt raced to the same name: the first to finish keeps it.
     if (!a.overwrite && older.some((o) => o.attempt === a.attempt))
-      return fail(409, `an artifact named ${JSON.stringify(a.name)} already exists in this run; give it another name, or set overwrite: true to replace it`);
-    s.sql.exec("UPDATE ci_artifacts SET status = 'ready', updated_at = ? WHERE id = ?", now, id);
+      return fail(
+        409,
+        `an artifact named ${JSON.stringify(a.name)} already exists in this run; give it another name, or set overwrite: true to replace it`,
+      );
+    s.sql.exec(
+      "UPDATE ci_artifacts SET status = 'ready', updated_at = ? WHERE id = ?",
+      now,
+      id,
+    );
     const replaced = a.overwrite ? older : [];
-    for (const o of replaced) s.sql.exec("UPDATE ci_artifacts SET status = 'deleted', updated_at = ? WHERE id = ?", now, o.id);
+    for (const o of replaced)
+      s.sql.exec(
+        "UPDATE ci_artifacts SET status = 'deleted', updated_at = ? WHERE id = ?",
+        now,
+        o.id,
+      );
     s.sql.exec("UPDATE ci_runs SET last_seen = ? WHERE id = ?", now, a.run_id);
     return { deleted: replaced.map((o) => artifactKey(s.key, o.id)) };
   });
 }
 
-function list(s: CiStore, f: { runId: number | null; name: string | null }, limit: number, offset: number) {
+function list(
+  s: CiStore,
+  f: { runId: number | null; name: string | null },
+  limit: number,
+  offset: number,
+) {
   const where = [SHOWN];
   const args: unknown[] = [];
   if (f.runId !== null) {
     if (!s.runRow(f.runId)) return err(404, "workflow run not found");
-    where.push("a.run_id = ?"), args.push(f.runId);
+    (where.push("a.run_id = ?"), args.push(f.runId));
   }
-  if (f.name) where.push("a.name = ?"), args.push(f.name);
+  if (f.name) (where.push("a.name = ?"), args.push(f.name));
   const w = ` WHERE ${where.join(" AND ")}`;
-  const total = s.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM ci_artifacts a${w}`, ...args).one().n;
-  const rows = s.sql.exec(`${SELECT}${w} ORDER BY a.id DESC LIMIT ? OFFSET ?`, ...args, limit, offset).toArray() as unknown as ArtifactRow[];
+  const total = s.sql
+    .exec<{ n: number }>(
+      `SELECT COUNT(*) AS n FROM ci_artifacts a${w}`,
+      ...args,
+    )
+    .one().n;
+  const rows = s.sql
+    .exec(
+      `${SELECT}${w} ORDER BY a.id DESC LIMIT ? OFFSET ?`,
+      ...args,
+      limit,
+      offset,
+    )
+    .toArray() as unknown as ArtifactRow[];
   return { total_count: total, artifacts: rows.map((a) => shape(s, a)) };
 }
 
 /** Remove up to EXPIRE_BATCH expired artifacts (R2 first, so a failed delete leaves them listed; the caller re-arms). */
-export async function expireArtifacts(s: CiStore, now: number): Promise<boolean> {
+export async function expireArtifacts(
+  s: CiStore,
+  now: number,
+): Promise<boolean> {
   const due = s.sql
-    .exec<{ id: number; status: string }>("SELECT id, status FROM ci_artifacts WHERE status IN ('uploading', 'ready') AND expires_at <= ? ORDER BY expires_at LIMIT ?", now, EXPIRE_BATCH)
+    .exec<{ id: number; status: string }>(
+      "SELECT id, status FROM ci_artifacts WHERE status IN ('uploading', 'ready') AND expires_at <= ? ORDER BY expires_at LIMIT ?",
+      now,
+      EXPIRE_BATCH,
+    )
     .toArray();
   if (!due.length) return false;
   await s.env.PACKS.delete(due.map((a) => artifactKey(s.key, a.id)));
-  for (const a of due) s.sql.exec("UPDATE ci_artifacts SET status = ?, updated_at = ? WHERE id = ?", a.status === "ready" ? "expired" : "failed", now, a.id);
+  for (const a of due)
+    s.sql.exec(
+      "UPDATE ci_artifacts SET status = ?, updated_at = ? WHERE id = ?",
+      a.status === "ready" ? "expired" : "failed",
+      now,
+      a.id,
+    );
   return due.length === EXPIRE_BATCH;
 }
 
 /** When the next artifact expires, for the watchdog's alarm. */
 export function nextExpiry(s: CiStore): number | null {
-  return s.sql.exec<{ t: number | null }>("SELECT MIN(expires_at) AS t FROM ci_artifacts WHERE status IN ('uploading', 'ready')").one().t;
+  return s.sql
+    .exec<{ t: number | null }>(
+      "SELECT MIN(expires_at) AS t FROM ci_artifacts WHERE status IN ('uploading', 'ready')",
+    )
+    .one().t;
 }
 
 /** The Repo DO's artifact and summary ops (ciOp hands over the ones it doesn't know). */
-export async function artifactOp(s: CiStore, op: string, args: Record<string, unknown>): Promise<unknown> {
+export async function artifactOp(
+  s: CiStore,
+  op: string,
+  args: Record<string, unknown>,
+): Promise<unknown> {
   const n = (k: string) => Number(args[k]);
   const now = Date.now();
   switch (op) {
     case "artifactCreate": {
       // Plans (M6): room in the owner's storage, before anything is reserved.
-      const refused = await PlansCi.uploadRefusal(s.sql, s.env, n("size"), "artifact");
+      const refused = await PlansCi.uploadRefusal(
+        s.sql,
+        s.env,
+        n("size"),
+        "artifact",
+      );
       if (refused) return err(403, refused);
-      const out = create(s, { jobId: n("jobId"), name: String(args.name ?? ""), size: n("size"), digest: args.digest, retentionDays: args.retentionDays, overwrite: args.overwrite === true }, now);
+      const out = create(
+        s,
+        {
+          jobId: n("jobId"),
+          name: String(args.name ?? ""),
+          size: n("size"),
+          digest: args.digest,
+          retentionDays: args.retentionDays,
+          overwrite: args.overwrite === true,
+        },
+        now,
+      );
       if (!isErr(out)) await s.armWatchdog();
       return out;
     }
@@ -245,43 +464,87 @@ export async function artifactOp(s: CiStore, op: string, args: Record<string, un
     case "artifactAbort": {
       const a = row(s, n("id"));
       if (!a || a.job_id !== n("jobId")) return err(404, "no such upload");
-      if (a.status === "uploading") s.sql.exec("UPDATE ci_artifacts SET status = 'failed', updated_at = ? WHERE id = ?", now, a.id);
+      if (a.status === "uploading")
+        s.sql.exec(
+          "UPDATE ci_artifacts SET status = 'failed', updated_at = ? WHERE id = ?",
+          now,
+          a.id,
+        );
       return { ok: true };
     }
     case "artifactsForRun": {
       // The runner's view (download-artifact): per name, the newest ready artifact of any attempt.
       const rows = s.sql
-        .exec<{ id: number; name: string; size: number; digest: string | null }>(
+        .exec<{
+          id: number;
+          name: string;
+          size: number;
+          digest: string | null;
+        }>(
           `SELECT id, name, size, digest FROM ci_artifacts WHERE id IN
              (SELECT MAX(id) FROM ci_artifacts WHERE run_id = ? AND status = 'ready' GROUP BY name) ORDER BY id DESC`,
           n("runId"),
         )
         .toArray();
-      return { artifacts: rows.map((a) => ({ id: a.id, name: a.name, size: a.size, digest: a.digest ?? "" })) };
+      return {
+        artifacts: rows.map((a) => ({
+          id: a.id,
+          name: a.name,
+          size: a.size,
+          digest: a.digest ?? "",
+        })),
+      };
     }
     case "artifactZip": {
       const a = row(s, n("id"));
-      if (!a || !(a.status === "ready" || a.status === "expired")) return err(404, "Not Found");
+      if (!a || !(a.status === "ready" || a.status === "expired"))
+        return err(404, "Not Found");
       if (a.status === "expired") return err(410, "Artifact has expired");
-      return { key: artifactKey(s.key, a.id), name: a.name, size: a.size, digest: a.digest };
+      return {
+        key: artifactKey(s.key, a.id),
+        name: a.name,
+        size: a.size,
+        digest: a.digest,
+      };
     }
     case "listArtifacts":
-      return list(s, { runId: args.runId === null || args.runId === undefined ? null : n("runId"), name: (args.name as string) || null }, n("limit"), n("offset"));
+      return list(
+        s,
+        {
+          runId:
+            args.runId === null || args.runId === undefined ? null : n("runId"),
+          name: (args.name as string) || null,
+        },
+        n("limit"),
+        n("offset"),
+      );
     case "getArtifact": {
       const a = row(s, n("id"));
-      return a && (a.status === "ready" || a.status === "expired") ? shape(s, a) : err(404, "Not Found");
+      return a && (a.status === "ready" || a.status === "expired")
+        ? shape(s, a)
+        : err(404, "Not Found");
     }
     case "deleteArtifact": {
       const a = row(s, n("id"));
-      if (!a || !(a.status === "ready" || a.status === "expired")) return err(404, "Not Found");
-      s.sql.exec("UPDATE ci_artifacts SET status = 'deleted', updated_at = ? WHERE id = ?", now, a.id);
+      if (!a || !(a.status === "ready" || a.status === "expired"))
+        return err(404, "Not Found");
+      s.sql.exec(
+        "UPDATE ci_artifacts SET status = 'deleted', updated_at = ? WHERE id = ?",
+        now,
+        a.id,
+      );
       return { key: artifactKey(s.key, a.id), stored: a.status === "ready" };
     }
     case "summaryPut": {
       const id = n("jobId");
       const w = writable(s, id);
       if (isErr(w)) return w;
-      s.sql.exec("INSERT OR REPLACE INTO ci_summaries (job_id, bytes, at) VALUES (?, ?, ?)", id, n("bytes"), now);
+      s.sql.exec(
+        "INSERT OR REPLACE INTO ci_summaries (job_id, bytes, at) VALUES (?, ?, ?)",
+        id,
+        n("bytes"),
+        now,
+      );
       s.sql.exec("UPDATE ci_runs SET last_seen = ? WHERE id = ?", now, w.runId);
       return { key: summaryKey(s.key, id) };
     }
@@ -289,8 +552,12 @@ export async function artifactOp(s: CiStore, op: string, args: Record<string, un
       const j = s.checkRow(n("id"));
       if (!j || j.kind !== "job") return err(404, "job not found");
       const src = j.log_job ?? j.id;
-      const has = s.sql.exec("SELECT 1 FROM ci_summaries WHERE job_id = ?", src).toArray().length;
-      return has ? { key: summaryKey(s.key, src) } : err(404, "this job wrote no summary");
+      const has = s.sql
+        .exec("SELECT 1 FROM ci_summaries WHERE job_id = ?", src)
+        .toArray().length;
+      return has
+        ? { key: summaryKey(s.key, src) }
+        : err(404, "this job wrote no summary");
     }
     default:
       return err(400, `unknown ci op ${op}`);
@@ -300,9 +567,12 @@ export async function artifactOp(s: CiStore, op: string, args: Record<string, un
 // ---- the runner's door (behind x-githost-secret, checked by the caller) ----
 
 const bad = (status: number, error: string) => json({ error }, status);
-const out = (v: unknown, ok = 200) => (isErr(v) ? bad(v.$error, v.message) : json(v, ok));
+const out = (v: unknown, ok = 200) =>
+  isErr(v) ? bad(v.$error, v.message) : json(v, ok);
 
-async function smallJson(req: Request): Promise<Record<string, unknown> | null> {
+async function smallJson(
+  req: Request,
+): Promise<Record<string, unknown> | null> {
   const len = Number(req.headers.get("content-length") ?? NaN);
   if (len > 1 << 20) return null;
   const text = await req.text();
@@ -316,34 +586,62 @@ async function smallJson(req: Request): Promise<Record<string, unknown> | null> 
 }
 
 const partsValid = (p: unknown): p is R2UploadedPart[] =>
-  Array.isArray(p) && p.length > 0 && p.length <= 10_000 && p.every((x) => Number.isInteger(x?.partNumber) && typeof x?.etag === "string");
+  Array.isArray(p) &&
+  p.length > 0 &&
+  p.length <= 10_000 &&
+  p.every(
+    (x) => Number.isInteger(x?.partNumber) && typeof x?.etag === "string",
+  );
 
 /** `/internal/ci/artifacts/...` and `/internal/ci/summaries/...`. */
-export async function artifactInternal(req: Request, env: Env, url: URL, scope: DispatchScope): Promise<Response> {
-  const m = /^\/internal\/ci\/(artifacts|summaries)\/([^/]+)\/([^/]+)\/(.+)$/.exec(url.pathname);
+export async function artifactInternal(
+  req: Request,
+  env: Env,
+  url: URL,
+  scope: DispatchScope,
+): Promise<Response> {
+  const m =
+    /^\/internal\/ci\/(artifacts|summaries)\/([^/]+)\/([^/]+)\/(.+)$/.exec(
+      url.pathname,
+    );
   if (!m) return bad(404, "not found");
   const owner = decodeURIComponent(m[2]);
   const name = decodeURIComponent(m[3]);
   const doName = repoDoName(owner, name);
-  if (!doName || !scopeCovers(scope, doName)) return bad(404, "repository not found");
+  if (!doName || !scopeCovers(scope, doName))
+    return bad(404, "repository not found");
   const full = fullName(owner, name);
   // `names`: what a runner's request names, checked against its dispatch (scopeArgs).
   const scoped = scopedCi(env, doName, scope);
-  const ci = (op: string, args: Record<string, unknown>, names: ScopeNames) => scoped(op, { repo: full, ...args }, names);
+  const ci = (op: string, args: Record<string, unknown>, names: ScopeNames) =>
+    scoped(op, { repo: full, ...args }, names);
   const rest = m[4].split("/");
   const method = req.method;
 
   if (m[1] === "summaries") {
     const jobId = Number(rest[0]);
-    if (rest.length !== 1 || !Number.isSafeInteger(jobId) || method !== "PUT") return bad(404, "not found");
+    if (rest.length !== 1 || !Number.isSafeInteger(jobId) || method !== "PUT")
+      return bad(404, "not found");
     const len = Number(req.headers.get("content-length"));
-    if (!req.body || !Number.isInteger(len) || len < 0) return bad(411, "a summary needs a content-length");
-    if (len > MAX_SUMMARY) return bad(413, `a summary is at most ${MAX_SUMMARY} bytes; truncate it with a line saying so`);
+    if (!req.body || !Number.isInteger(len) || len < 0)
+      return bad(411, "a summary needs a content-length");
+    if (len > MAX_SUMMARY)
+      return bad(
+        413,
+        `a summary is at most ${MAX_SUMMARY} bytes; truncate it with a line saying so`,
+      );
     const body = new Uint8Array(await req.arrayBuffer());
-    if (body.byteLength > MAX_SUMMARY) return bad(413, `a summary is at most ${MAX_SUMMARY} bytes`);
-    const r = await ci("summaryPut", { jobId, bytes: body.byteLength }, { job: jobId });
+    if (body.byteLength > MAX_SUMMARY)
+      return bad(413, `a summary is at most ${MAX_SUMMARY} bytes`);
+    const r = await ci(
+      "summaryPut",
+      { jobId, bytes: body.byteLength },
+      { job: jobId },
+    );
     if (isErr(r)) return out(r);
-    await env.PACKS.put((r as { key: string }).key, body, { httpMetadata: { contentType: "text/markdown; charset=utf-8" } });
+    await env.PACKS.put((r as { key: string }).key, body, {
+      httpMetadata: { contentType: "text/markdown; charset=utf-8" },
+    });
     return json({}, 201);
   }
 
@@ -362,7 +660,12 @@ export async function artifactInternal(req: Request, env: Env, url: URL, scope: 
     if (isErr(a)) return out(a);
     const obj = await env.PACKS.get((a as { key: string }).key);
     if (!obj) return bad(404, "the artifact's archive is missing");
-    return new Response(obj.body, { headers: { "content-type": "application/zip", "content-length": String(obj.size) } });
+    return new Response(obj.body, {
+      headers: {
+        "content-type": "application/zip",
+        "content-length": String(obj.size),
+      },
+    });
   }
 
   const jobId = Number(rest[0]);
@@ -372,16 +675,51 @@ export async function artifactInternal(req: Request, env: Env, url: URL, scope: 
   if (rest.length === 1 && method === "POST") {
     const v = await smallJson(req);
     if (!v) return bad(400, "body must be a JSON object");
-    const r = await ci("artifactCreate", { jobId, name: v.name, size: v.size, digest: v.digest, retentionDays: v.retentionDays, overwrite: v.overwrite === true }, { job: jobId });
+    const r = await ci(
+      "artifactCreate",
+      {
+        jobId,
+        name: v.name,
+        size: v.size,
+        digest: v.digest,
+        retentionDays: v.retentionDays,
+        overwrite: v.overwrite === true,
+      },
+      { job: jobId },
+    );
     if (isErr(r)) return out(r);
-    const c = r as { id: number; runId: number; key: string; expiresAt: string };
-    const up = await env.PACKS.createMultipartUpload(c.key, { httpMetadata: { contentType: "application/zip" } });
-    const uploadId = await sealUpload(env, c.key, up.uploadId, full, c.id, jobId);
-    return json({ artifactId: c.id, uploadId, partSize: ARTIFACT_PART, url: `${publicBase(env, url)}/${full}/actions/runs/${c.runId}/artifacts/${c.id}`, expiresAt: c.expiresAt }, 201);
+    const c = r as {
+      id: number;
+      runId: number;
+      key: string;
+      expiresAt: string;
+    };
+    const up = await env.PACKS.createMultipartUpload(c.key, {
+      httpMetadata: { contentType: "application/zip" },
+    });
+    const uploadId = await sealUpload(
+      env,
+      c.key,
+      up.uploadId,
+      full,
+      c.id,
+      jobId,
+    );
+    return json(
+      {
+        artifactId: c.id,
+        uploadId,
+        partSize: ARTIFACT_PART,
+        url: `${publicBase(env, url)}/${full}/actions/runs/${c.runId}/artifacts/${c.id}`,
+        expiresAt: c.expiresAt,
+      },
+      201,
+    );
   }
 
   const id = Number(rest[1]);
-  if (rest.length < 3 || !Number.isSafeInteger(id)) return bad(404, "not found");
+  if (rest.length < 3 || !Number.isSafeInteger(id))
+    return bad(404, "not found");
   const opened = (token: string) => openUpload(env, token, full, id, jobId);
 
   // <jobId>/<id>/parts/<k>: one part, straight into R2.
@@ -390,18 +728,30 @@ export async function artifactInternal(req: Request, env: Env, url: URL, scope: 
     const token = req.headers.get("x-githost-upload-id");
     const len = Number(req.headers.get("content-length"));
     if (!token) return bad(400, "x-githost-upload-id is required");
-    if (!Number.isInteger(part) || part < 1 || part > 10_000) return bad(400, "part number must be 1..10000");
-    if (!req.body || !(Number.isInteger(len) && len > 0)) return bad(411, "a part needs a content-length");
-    if (len > ARTIFACT_PART) return bad(413, `a part is at most ${ARTIFACT_PART} bytes`);
+    if (!Number.isInteger(part) || part < 1 || part > 10_000)
+      return bad(400, "part number must be 1..10000");
+    if (!req.body || !(Number.isInteger(len) && len > 0))
+      return bad(411, "a part needs a content-length");
+    if (len > ARTIFACT_PART)
+      return bad(413, `a part is at most ${ARTIFACT_PART} bytes`);
     const up = await opened(token);
-    if (!up) return bad(403, "x-githost-upload-id isn't this artifact's upload");
-    const p = await env.PACKS.resumeMultipartUpload(up.key, up.uploadId).uploadPart(part, req.body);
+    if (!up)
+      return bad(403, "x-githost-upload-id isn't this artifact's upload");
+    const p = await env.PACKS.resumeMultipartUpload(
+      up.key,
+      up.uploadId,
+    ).uploadPart(part, req.body);
     return json({ partNumber: p.partNumber, etag: p.etag });
   }
 
-  if ((rest[2] === "complete" || rest[2] === "abort") && rest.length === 3 && method === "POST") {
+  if (
+    (rest[2] === "complete" || rest[2] === "abort") &&
+    rest.length === 3 &&
+    method === "POST"
+  ) {
     const v = await smallJson(req);
-    if (!v || typeof v.uploadId !== "string") return bad(400, "uploadId is required");
+    if (!v || typeof v.uploadId !== "string")
+      return bad(400, "uploadId is required");
     const up = await opened(v.uploadId);
     if (!up) return bad(403, "uploadId isn't this artifact's upload");
     const { key } = up;
@@ -410,9 +760,14 @@ export async function artifactInternal(req: Request, env: Env, url: URL, scope: 
       await upload.abort().catch(() => {});
       return out(await ci("artifactAbort", { id, jobId }, { job: jobId }));
     }
-    if (!partsValid(v.parts)) return bad(400, "parts must be [{partNumber, etag}]");
+    if (!partsValid(v.parts))
+      return bad(400, "parts must be [{partNumber, etag}]");
     const obj = await upload.complete(v.parts);
-    const r = await ci("artifactDone", { id, jobId, size: obj.size }, { job: jobId });
+    const r = await ci(
+      "artifactDone",
+      { id, jobId, size: obj.size },
+      { job: jobId },
+    );
     if (isErr(r)) {
       await env.PACKS.delete(key);
       return out(r);
@@ -425,7 +780,8 @@ export async function artifactInternal(req: Request, env: Env, url: URL, scope: 
   return bad(404, "not found");
 }
 
-const publicBase = (env: Env, url: URL) => (env.PUBLIC_ORIGIN?.replace(/\/+$/, "") || url.origin);
+const publicBase = (env: Env, url: URL) =>
+  env.PUBLIC_ORIGIN?.replace(/\/+$/, "") || url.origin;
 
 // ---- the API (api.ts mounts these; its helpers come in, so there's no import cycle) ----
 
@@ -433,7 +789,11 @@ export interface ApiHelpers {
   op<T>(c: CiCtx, name: string, args?: Record<string, unknown>): Promise<T>;
   idParam(c: CiCtx, k: string): number;
   paging(c: CiCtx): { limit: number; offset: number; page: number };
-  page(c: CiCtx, body: Record<string, unknown> & { total_count: number }, p: { limit: number; page: number }): Response;
+  page(
+    c: CiCtx,
+    body: Record<string, unknown> & { total_count: number },
+    p: { limit: number; page: number },
+  ): Response;
   jsonRes(body: unknown, status?: number): Response;
   fail(status: number, message: string): never;
 }
@@ -443,14 +803,28 @@ export function artifactRoutes(h: ApiHelpers, R: string): Route[] {
     const p = h.paging(c);
     const name = c.url.searchParams.get("name");
     const runId = byRun ? h.idParam(c, "run_id") : null;
-    return h.page(c, await h.op(c, "listArtifacts", { runId, name, limit: p.limit, offset: p.offset }), p);
+    return h.page(
+      c,
+      await h.op(c, "listArtifacts", {
+        runId,
+        name,
+        limit: p.limit,
+        offset: p.offset,
+      }),
+      p,
+    );
   };
 
   /** GitHub redirects to a signed blob URL; we stream the zip itself (one R2 get). */
   async function download(c: CiCtx): Promise<Response> {
     const id = h.idParam(c, "artifact_id");
     if (c.params.archive_format !== "zip") h.fail(404, "Not Found");
-    const a = await h.op<{ key: string; name: string; size: number; digest: string | null }>(c, "artifactZip", { id });
+    const a = await h.op<{
+      key: string;
+      name: string;
+      size: number;
+      digest: string | null;
+    }>(c, "artifactZip", { id });
     const obj = await c.env.PACKS.get(a.key);
     if (!obj) h.fail(404, "the artifact's archive is missing");
     const headers: Record<string, string> = {
@@ -463,25 +837,69 @@ export function artifactRoutes(h: ApiHelpers, R: string): Route[] {
   }
 
   async function remove(c: CiCtx): Promise<Response> {
-    const r = await h.op<{ key: string; stored: boolean }>(c, "deleteArtifact", { id: h.idParam(c, "artifact_id") });
+    const r = await h.op<{ key: string; stored: boolean }>(
+      c,
+      "deleteArtifact",
+      { id: h.idParam(c, "artifact_id") },
+    );
     if (r.stored) await c.env.PACKS.delete(r.key);
     return new Response(null, { status: 204 });
   }
 
   /** Ours: the job's GITHUB_STEP_SUMMARY, as the runner stored it (masked, ≤ 1 MiB). */
   async function summary(c: CiCtx): Promise<Response> {
-    const r = await h.op<{ key: string }>(c, "summaryInfo", { id: h.idParam(c, "job_id") });
+    const r = await h.op<{ key: string }>(c, "summaryInfo", {
+      id: h.idParam(c, "job_id"),
+    });
     const obj = await c.env.PACKS.get(r.key);
     if (!obj) h.fail(404, "this job wrote no summary");
-    return new Response(obj!.body, { headers: { "content-type": "text/markdown; charset=utf-8", "content-length": String(obj!.size) } });
+    return new Response(obj!.body, {
+      headers: {
+        "content-type": "text/markdown; charset=utf-8",
+        "content-length": String(obj!.size),
+      },
+    });
   }
 
   return [
-    { method: "GET", pattern: `${R}/actions/artifacts`, action: "actions:read", handler: listing(false) },
-    { method: "GET", pattern: `${R}/actions/runs/:run_id/artifacts`, action: "actions:read", handler: listing(true) },
-    { method: "GET", pattern: `${R}/actions/artifacts/:artifact_id`, action: "actions:read", handler: async (c) => h.jsonRes(await h.op(c, "getArtifact", { id: h.idParam(c, "artifact_id") })) },
-    { method: "GET", pattern: `${R}/actions/artifacts/:artifact_id/:archive_format`, action: "actions:read", handler: download },
-    { method: "DELETE", pattern: `${R}/actions/artifacts/:artifact_id`, action: "actions:write", handler: remove },
-    { method: "GET", pattern: `${R}/actions/jobs/:job_id/summary`, action: "actions:read", handler: summary },
+    {
+      method: "GET",
+      pattern: `${R}/actions/artifacts`,
+      action: "actions:read",
+      handler: listing(false),
+    },
+    {
+      method: "GET",
+      pattern: `${R}/actions/runs/:run_id/artifacts`,
+      action: "actions:read",
+      handler: listing(true),
+    },
+    {
+      method: "GET",
+      pattern: `${R}/actions/artifacts/:artifact_id`,
+      action: "actions:read",
+      handler: async (c) =>
+        h.jsonRes(
+          await h.op(c, "getArtifact", { id: h.idParam(c, "artifact_id") }),
+        ),
+    },
+    {
+      method: "GET",
+      pattern: `${R}/actions/artifacts/:artifact_id/:archive_format`,
+      action: "actions:read",
+      handler: download,
+    },
+    {
+      method: "DELETE",
+      pattern: `${R}/actions/artifacts/:artifact_id`,
+      action: "actions:write",
+      handler: remove,
+    },
+    {
+      method: "GET",
+      pattern: `${R}/actions/jobs/:job_id/summary`,
+      action: "actions:read",
+      handler: summary,
+    },
   ];
 }

@@ -10,16 +10,41 @@ import assert from "node:assert/strict";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../../..");
 // Spelled in pieces, so this file doesn't match itself.
-const CAPTURE = new RegExp(["screen", "shot\\s*\\(", "|", "Page\\.capture", "Screenshot", "|", "startScreen", "cast"].join(""));
-const files = (dir: string): string[] => readdirSync(dir).flatMap((n) => {
-  const p = join(dir, n);
-  if (n === "node_modules") return [];
-  return statSync(p).isDirectory() ? files(p) : /\.(mjs|js|ts|tsx)$/.test(n) ? [p] : [];
-});
+const CAPTURE = new RegExp(
+  [
+    "screen",
+    "shot\\s*\\(",
+    "|",
+    "Page\\.capture",
+    "Screenshot",
+    "|",
+    "startScreen",
+    "cast",
+  ].join(""),
+);
+const files = (dir: string): string[] =>
+  readdirSync(dir).flatMap((n) => {
+    const p = join(dir, n);
+    if (n === "node_modules") return [];
+    return statSync(p).isDirectory()
+      ? files(p)
+      : /\.(mjs|js|ts|tsx)$/.test(n)
+        ? [p]
+        : [];
+  });
 
 test("tests/web, apps/web/test and scripts take no screenshots", () => {
-  const hits = [join(root, "tests/web"), join(root, "apps/web/test"), join(root, "scripts")].flatMap(files)
+  const hits = [
+    join(root, "tests/web"),
+    join(root, "apps/web/test"),
+    join(root, "scripts"),
+  ]
+    .flatMap(files)
     .filter((f) => CAPTURE.test(readFileSync(f, "utf8")))
     .map((f) => relative(root, f));
-  assert.deepEqual(hits, [], `screenshots in ${hits.join(", ")}: use capture() from tests/ui/shoot.mjs (a screencast frame, counted)`);
+  assert.deepEqual(
+    hits,
+    [],
+    `screenshots in ${hits.join(", ")}: use capture() from tests/ui/shoot.mjs (a screencast frame, counted)`,
+  );
 });

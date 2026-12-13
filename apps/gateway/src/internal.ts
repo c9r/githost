@@ -3,10 +3,16 @@ import { mirrorSync } from "./mirror-sync";
 import { importKey, validImportObject } from "./imports";
 import { ciInternal } from "./ci/internal";
 import { isDispatchToken, verifyDispatchToken } from "./ci/dispatchtoken";
-import { PART, packKey as storedPackKey, sliced, validPackKey } from "./packstore";
+import {
+  PART,
+  packKey as storedPackKey,
+  sliced,
+  validPackKey,
+} from "./packstore";
 
 /** Search segment keys, after `search/`: `<repo>/<name>.seg`. */
-const validSegmentKey = (key: string) => /^[^/]+\/[A-Za-z0-9-]+\.seg$/.test(key);
+const validSegmentKey = (key: string) =>
+  /^[^/]+\/[A-Za-z0-9-]+\.seg$/.test(key);
 
 /**
  * The engine's door to R2. Each request makes one R2 call (charter: bounded subrequests) and
@@ -22,40 +28,71 @@ const validSegmentKey = (key: string) => /^[^/]+\/[A-Za-z0-9-]+\.seg$/.test(key)
  * Search index segments (the engine's, design: program repo projects/search) use the same five
  * routes at /internal/search/<repo>/<name>.seg; the R2 key is the path after /internal/.
  */
-export async function internal(req: Request, env: Env, url: URL): Promise<Response> {
+export async function internal(
+  req: Request,
+  env: Env,
+  url: URL,
+): Promise<Response> {
   const cred = req.headers.get("x-githost-secret") ?? "";
   // The CI runner's door: its dispatch's token, scoped to that dispatch (ci/dispatchtoken.ts).
   // The runner never holds INTERNAL_SECRET, so nothing a job finds opens the routes below.
   if (isDispatchToken(cred)) {
-    const scope = url.pathname.startsWith("/internal/ci/") ? await verifyDispatchToken(env, cred) : null;
-    return scope ? ciInternal(req, env, url, scope) : new Response("forbidden\n", { status: 403 });
+    const scope = url.pathname.startsWith("/internal/ci/")
+      ? await verifyDispatchToken(env, cred)
+      : null;
+    return scope
+      ? ciInternal(req, env, url, scope)
+      : new Response("forbidden\n", { status: 403 });
   }
-  if (!env.INTERNAL_SECRET || !timingSafeEqual(cred, env.INTERNAL_SECRET)) return new Response("forbidden\n", { status: 403 });
-  if (url.pathname.startsWith("/internal/ci/")) return ciInternal(req, env, url, null);
+  if (!env.INTERNAL_SECRET || !timingSafeEqual(cred, env.INTERNAL_SECRET))
+    return new Response("forbidden\n", { status: 403 });
+  if (url.pathname.startsWith("/internal/ci/"))
+    return ciInternal(req, env, url, null);
   // The D1 read copies' writers, woken after a deploy or upgrade (src/mirror-sync.ts); the same
   // handler as the site administrator's POST /api/admin/mirror/sync, which production uses.
-  if (url.pathname === "/internal/mirror/sync" && req.method === "POST") return mirrorSync(env);
+  if (url.pathname === "/internal/mirror/sync" && req.method === "POST")
+    return mirrorSync(env);
   const imp = /^\/internal\/imports\/(.+)$/.exec(url.pathname);
   if (imp && req.method === "GET") {
-    if (!validImportObject(imp[1])) return new Response("not found\n", { status: 404 });
+    if (!validImportObject(imp[1]))
+      return new Response("not found\n", { status: 404 });
     const obj = await env.PACKS.get(importKey(imp[1]));
     if (!obj) return new Response("not found\n", { status: 404 });
-    return new Response(sliced(obj.body), { headers: { "content-length": String(obj.size), "content-type": "application/octet-stream" } });
+    return new Response(sliced(obj.body), {
+      headers: {
+        "content-length": String(obj.size),
+        "content-type": "application/octet-stream",
+      },
+    });
   }
-  const m = /^\/internal\/(packs|search)\/([^/]+\/[^/]+)(?:\/uploads(?:\/([^/]+)(?:\/(\d+|complete))?)?)?$/.exec(url.pathname);
+  const m =
+    /^\/internal\/(packs|search)\/([^/]+\/[^/]+)(?:\/uploads(?:\/([^/]+)(?:\/(\d+|complete))?)?)?$/.exec(
+      url.pathname,
+    );
   if (!m) return new Response("not found\n", { status: 404 });
   const [, kind, key, uploadId, part] = m;
-  if (kind === "packs" ? !validPackKey(key) : !validSegmentKey(key)) return new Response("not found\n", { status: 404 });
-  const packKey = kind === "packs" ? storedPackKey : (k: string) => `search/${k}`;
+  if (kind === "packs" ? !validPackKey(key) : !validSegmentKey(key))
+    return new Response("not found\n", { status: 404 });
+  const packKey =
+    kind === "packs" ? storedPackKey : (k: string) => `search/${k}`;
   const isUpload = url.pathname.includes("/uploads");
   const sized = (): number | Response => {
     const len = Number(req.headers.get("content-length"));
-    return req.body && len > 0 && len <= PART ? len : new Response(`body of 1..${PART} bytes with a length required\n`, { status: 411 });
+    return req.body && len > 0 && len <= PART
+      ? len
+      : new Response(`body of 1..${PART} bytes with a length required\n`, {
+          status: 411,
+        });
   };
   if (!isUpload && req.method === "GET") {
     const obj = await env.PACKS.get(packKey(key));
     if (!obj) return new Response("not found\n", { status: 404 });
-    return new Response(sliced(obj.body), { headers: { "content-length": String(obj.size), "content-type": "application/octet-stream" } });
+    return new Response(sliced(obj.body), {
+      headers: {
+        "content-length": String(obj.size),
+        "content-type": "application/octet-stream",
+      },
+    });
   }
   if (!isUpload && req.method === "PUT") {
     const len = sized();
@@ -91,4 +128,3 @@ export async function internal(req: Request, env: Env, url: URL): Promise<Respon
   }
   return new Response("not found\n", { status: 404 });
 }
-

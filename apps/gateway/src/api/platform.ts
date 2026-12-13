@@ -31,7 +31,8 @@ async function getUser(c: V3Ctx): Promise<Response> {
 }
 
 /** Clone URL: acceptance repositories keep `/<name>.git` (the acceptance interface's URLs). */
-const cloneUrl = (c: V3Ctx) => `${c.origin}${c.full!.handle === c.full!.name ? `/${c.full!.name}` : `/${c.full!.owner}/${c.full!.name}`}.git`;
+const cloneUrl = (c: V3Ctx) =>
+  `${c.origin}${c.full!.handle === c.full!.name ? `/${c.full!.name}` : `/${c.full!.owner}/${c.full!.name}`}.git`;
 
 /** `GET /repos/:owner/:repo` (api/v3-repos.ts repoNow: the Repo DO, 2 calls). */
 async function getRepo(c: V3Ctx): Promise<Response> {
@@ -47,8 +48,15 @@ async function getRepo(c: V3Ctx): Promise<Response> {
 async function tokens(c: V3Ctx): Promise<Response> {
   try {
     csrf(c.req, c.url, c.auth!);
-    const parts = c.url.pathname.slice("/api/v3/".length).replace(/\/+$/, "").split("/").map(decodeURIComponent);
-    return (await tokenRoutes(c.req, c.env, c.auth!, parts)) ?? ghFail(404, "Not Found");
+    const parts = c.url.pathname
+      .slice("/api/v3/".length)
+      .replace(/\/+$/, "")
+      .split("/")
+      .map(decodeURIComponent);
+    return (
+      (await tokenRoutes(c.req, c.env, c.auth!, parts)) ??
+      ghFail(404, "Not Found")
+    );
   } catch (e) {
     if (e instanceof HttpError) return ghFail(e.status, e.message, e.extra);
     throw e;
@@ -61,10 +69,36 @@ export const routes: Route[] = [
   { method: "GET", pattern: "/user", action: "user", handler: getUser },
   { method: "GET", pattern: "/user/tokens", action: "user", handler: tokens },
   { method: "POST", pattern: "/user/tokens", action: "user", handler: tokens },
-  { method: "DELETE", pattern: "/user/tokens/:id", action: "user", handler: tokens },
-  { method: "GET", pattern: "/users/:login/tokens", action: "user", handler: tokens },
-  { method: "POST", pattern: "/users/:login/tokens", action: "user", handler: tokens },
-  { method: "DELETE", pattern: "/users/:login/tokens/:id", action: "user", handler: tokens },
-  { method: "GET", pattern: R, action: "metadata:read", fresh: true, handler: getRepo },
+  {
+    method: "DELETE",
+    pattern: "/user/tokens/:id",
+    action: "user",
+    handler: tokens,
+  },
+  {
+    method: "GET",
+    pattern: "/users/:login/tokens",
+    action: "user",
+    handler: tokens,
+  },
+  {
+    method: "POST",
+    pattern: "/users/:login/tokens",
+    action: "user",
+    handler: tokens,
+  },
+  {
+    method: "DELETE",
+    pattern: "/users/:login/tokens/:id",
+    action: "user",
+    handler: tokens,
+  },
+  {
+    method: "GET",
+    pattern: R,
+    action: "metadata:read",
+    fresh: true,
+    handler: getRepo,
+  },
   ...agentRoutes,
 ];

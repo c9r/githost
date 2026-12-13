@@ -15,15 +15,25 @@ const TOP = 5;
  * The largest tables by approximate rows: MAX(rowid), one index probe each, since DO SQLite has no
  * dbstat to give bytes. Tables without a rowid are left out.
  */
-export function largestTables(sql: SqlStorage, top = TOP): { table: string; rows: number }[] {
+export function largestTables(
+  sql: SqlStorage,
+  top = TOP,
+): { table: string; rows: number }[] {
   const names = sql
-    .exec<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND name NOT LIKE '\\_cf\\_%' ESCAPE '\\'")
+    .exec<{ name: string }>(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND name NOT LIKE '\\_cf\\_%' ESCAPE '\\'",
+    )
     .toArray()
     .map((r) => r.name);
   const out: { table: string; rows: number }[] = [];
   for (const table of names) {
     try {
-      const n = sql.exec<{ n: number | null }>(`SELECT MAX(rowid) AS n FROM "${table.replace(/"/g, '""')}"`).one().n ?? 0;
+      const n =
+        sql
+          .exec<{ n: number | null }>(
+            `SELECT MAX(rowid) AS n FROM "${table.replace(/"/g, '""')}"`,
+          )
+          .one().n ?? 0;
       if (n > 0) out.push({ table, rows: n });
     } catch {
       // WITHOUT ROWID or virtual: not counted
@@ -36,7 +46,12 @@ export function largestTables(sql: SqlStorage, top = TOP): { table: string; rows
  * From a DO's alarm: if its SQLite is past SIZE_WARN_BYTES and it hasn't warned in the last day,
  * log a warning naming `who` and its largest tables. Returns the message, or null.
  */
-export async function warnIfLarge(storage: DurableObjectStorage, who: string, now = Date.now(), limit = SIZE_WARN_BYTES): Promise<string | null> {
+export async function warnIfLarge(
+  storage: DurableObjectStorage,
+  who: string,
+  now = Date.now(),
+  limit = SIZE_WARN_BYTES,
+): Promise<string | null> {
   const size = storage.sql.databaseSize;
   if (size < limit) return null;
   const last = (await storage.get<number>(WARNED)) ?? 0;

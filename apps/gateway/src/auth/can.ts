@@ -2,7 +2,14 @@
 // caller loads the Subject and the RepoPolicy once per request (auth/authorize.ts).
 import { parseRepo } from "../accounts/names";
 import { matchesAny, mostSpecific } from "../patterns";
-import { ACTIONS, type Action, type ActionRule, maxRole, rank, type Role } from "./actions";
+import {
+  ACTIONS,
+  type Action,
+  type ActionRule,
+  maxRole,
+  rank,
+  type Role,
+} from "./actions";
 
 export type { Action, Role } from "./actions";
 
@@ -38,7 +45,11 @@ export interface ChainLink {
 }
 
 /** An org membership as the owner's Account DO reports it (OwnerView.membership). */
-export type Membership = { role: "member" | "owner"; teams: string[]; slugs?: string[] };
+export type Membership = {
+  role: "member" | "owner";
+  teams: string[];
+  slugs?: string[];
+};
 
 /** Who is asking, from the credential (Account DO). */
 export interface Subject {
@@ -130,7 +141,13 @@ export interface CanOpts {
 
 export type Decision =
   | { ok: true; role: Role; bypass?: string }
-  | { ok: false; status: 401 | 403 | 404; reason: string; hint?: string; readOnly?: true };
+  | {
+      ok: false;
+      status: 401 | 403 | 404;
+      reason: string;
+      hint?: string;
+      readOnly?: true;
+    };
 
 const lc = (s: string) => s.toLowerCase();
 
@@ -162,21 +179,36 @@ function inheritedRole(s: Subject, r: RepoPolicy): Role | null {
 /** The subject's role on the repository from its own sources: the highest of each (MODEL.md §2), or null. */
 export function ownRole(s: Subject, r: RepoPolicy): Role | null {
   if (s.job) return s.job.repoKey === `r${r.id}` ? "write" : null;
-  const direct = s.type === "Anonymous" ? null : (r.collaborators[lc(s.login)]?.role ?? null);
+  const direct =
+    s.type === "Anonymous"
+      ? null
+      : (r.collaborators[lc(s.login)]?.role ?? null);
   return maxRole(inheritedRole(s, r), direct);
 }
 
 /** An ancestor as a subject of its own (V2): its login, its membership here; never a site administrator's reach. */
 function ancestorSubject(a: ChainLink, r: RepoPolicy): Subject {
   const m = r.chainOrgs?.[lc(a.login)] ?? null;
-  return { id: a.id, login: a.login, type: a.type, siteAdmin: false, owner: null, orgs: m ? { [r.owner]: m } : {}, token: null };
+  return {
+    id: a.id,
+    login: a.login,
+    type: a.type,
+    siteAdmin: false,
+    owner: null,
+    orgs: m ? { [r.owner]: m } : {},
+    token: null,
+  };
 }
 
 /**
  * The lowest ancestor's role, when it is below `own` (V2: grants only narrow): `{login, role}`, or
  * null when nothing caps. Asked only with the chain's facts (r.chainOrgs).
  */
-export function chainCap(s: Subject, r: RepoPolicy, own: Role | null): { login: string; role: Role | null } | null {
+export function chainCap(
+  s: Subject,
+  r: RepoPolicy,
+  own: Role | null,
+): { login: string; role: Role | null } | null {
   if (!s.chain?.length || !r.chainOrgs || own === null) return null;
   let cap: { login: string; role: Role | null } | null = null;
   for (const a of s.chain) {
@@ -201,11 +233,17 @@ export function roleOf(s: Subject, r: RepoPolicy): Role | null {
  * an org member without write is not MEMBER. CONTRIBUTOR (merged here before) is decided in the
  * Repo DO, which sees the history; here it is NONE.
  */
-export type Association = "OWNER" | "MEMBER" | "COLLABORATOR" | "CONTRIBUTOR" | "NONE";
+export type Association =
+  | "OWNER"
+  | "MEMBER"
+  | "COLLABORATOR"
+  | "CONTRIBUTOR"
+  | "NONE";
 export function association(s: Subject, r: RepoPolicy | null): Association {
   if (!r || s.type === "Anonymous") return "NONE";
   if (lc(s.login) === lc(r.owner)) return "OWNER";
-  if (rank(r.collaborators[lc(s.login)]?.role ?? null) >= rank("write")) return "COLLABORATOR";
+  if (rank(r.collaborators[lc(s.login)]?.role ?? null) >= rank("write"))
+    return "COLLABORATOR";
   return rank(inheritedRole(s, r)) >= rank("write") ? "MEMBER" : "NONE";
 }
 
@@ -216,7 +254,8 @@ export function association(s: Subject, r: RepoPolicy | null): Association {
  */
 export function refScopes(s: Subject, r: RepoPolicy): string[][] {
   const out: string[][] = [];
-  const g = s.type === "Anonymous" || s.job ? undefined : r.collaborators[lc(s.login)];
+  const g =
+    s.type === "Anonymous" || s.job ? undefined : r.collaborators[lc(s.login)];
   if (g?.refs && rank(inheritedRole(s, r)) < rank("write")) out.push(g.refs);
   if (s.token?.refs) out.push(s.token.refs);
   if (s.grant?.refs) out.push(s.grant.refs);
@@ -225,7 +264,8 @@ export function refScopes(s: Subject, r: RepoPolicy): string[][] {
     for (const a of s.chain ?? []) {
       const ag = ancestorSubject(a, r);
       const ga = r.collaborators[lc(a.login)];
-      if (ga?.refs && rank(inheritedRole(ag, r)) < rank("write")) out.push(ga.refs);
+      if (ga?.refs && rank(inheritedRole(ag, r)) < rank("write"))
+        out.push(ga.refs);
     }
   return out;
 }
@@ -245,9 +285,14 @@ export type FineGrainedOptIn = "create-repository";
  * unless the route opts in. The one opt-in is GitHub's rule: creating a repository, with every
  * repository (not a list) and administration: write. The account's own role still decides where.
  */
-export function fineGrainedWrite(t: TokenLimits, optIn?: FineGrainedOptIn): string | null {
-  if (optIn !== "create-repository") return "fine-grained tokens can't change accounts or organizations; use a session or a full-access token";
-  if (t.repositories === "all" && t.permissions.administration === "write") return null;
+export function fineGrainedWrite(
+  t: TokenLimits,
+  optIn?: FineGrainedOptIn,
+): string | null {
+  if (optIn !== "create-repository")
+    return "fine-grained tokens can't change accounts or organizations; use a session or a full-access token";
+  if (t.repositories === "all" && t.permissions.administration === "write")
+    return null;
   return 'fine-grained tokens can\'t create repositories without repositories "all" and administration: write; use a session or a full-access token';
 }
 
@@ -260,36 +305,81 @@ export function tokenHandles(t: TokenLimits | null): string[] | null {
   });
 }
 
-const deny = (status: 401 | 403 | 404, reason: string, hint?: string): Decision => (hint ? { ok: false, status, reason, hint } : { ok: false, status, reason });
+const deny = (
+  status: 401 | 403 | 404,
+  reason: string,
+  hint?: string,
+): Decision =>
+  hint ? { ok: false, status, reason, hint } : { ok: false, status, reason };
 
 /** May `s` do `action` on `r` (at `ref`, for actions that name one)? */
-export function can(s: Subject, r: RepoPolicy, action: Action, ref?: string, opts: CanOpts = {}): Decision {
+export function can(
+  s: Subject,
+  r: RepoPolicy,
+  action: Action,
+  ref?: string,
+  opts: CanOpts = {},
+): Decision {
   const rule: ActionRule = ACTIONS[action];
   if (!rule) return deny(403, `unknown action ${action}`);
   const own = ownRole(s, r);
   const cap = chainCap(s, r, own);
   const role = cap ? cap.role : own;
   // Narrowing is never silent (V2): an agent capped by its chain hears by whom.
-  const left = cap && s.stopped && s.chain?.[0]?.login === cap.login ? s.stopped.org : null;
+  const left =
+    cap && s.stopped && s.chain?.[0]?.login === cap.login
+      ? s.stopped.org
+      : null;
   const limited = left
     ? `its creator left ${left}; an org owner can adopt it (POST /api/v3/users/${s.login}/adopt)`
-    : cap ? `limited to what ${cap.login} can do (${cap.role ?? "no access"} here)` : null;
-  if (!own) return s.type === "Anonymous" ? deny(401, "authentication required") : deny(404, "repository not found");
+    : cap
+      ? `limited to what ${cap.login} can do (${cap.role ?? "no access"} here)`
+      : null;
+  if (!own)
+    return s.type === "Anonymous"
+      ? deny(401, "authentication required")
+      : deny(404, "repository not found");
   // An agent's grant bounds what it reaches before its chain does: outside it, the repository isn't there.
   if (s.grant) {
-    if (s.grant.expiresAt !== null && s.grant.expiresAt <= Date.now()) return deny(401, "this agent's grant has expired", "its creator makes a new agent");
-    if (s.grant.repositories !== "all" && !s.grant.repositories.includes(r.id)) return deny(404, "repository not found", "this agent's grant doesn't include this repository");
+    if (s.grant.expiresAt !== null && s.grant.expiresAt <= Date.now())
+      return deny(
+        401,
+        "this agent's grant has expired",
+        "its creator makes a new agent",
+      );
+    if (s.grant.repositories !== "all" && !s.grant.repositories.includes(r.id))
+      return deny(
+        404,
+        "repository not found",
+        "this agent's grant doesn't include this repository",
+      );
   }
-  if (!role) return deny(403, limited!, `${cap!.login} needs a role on ${r.owner}/${r.name} first`);
+  if (!role)
+    return deny(
+      403,
+      limited!,
+      `${cap!.login} needs a role on ${r.owner}/${r.name} first`,
+    );
   // Anonymous callers (public repositories) only read.
-  if (s.type === "Anonymous" && !action.endsWith(":read")) return deny(401, "authentication required");
+  if (s.type === "Anonymous" && !action.endsWith(":read"))
+    return deny(401, "authentication required");
   if (s.token) {
-    if (s.token.expiresAt !== null && s.token.expiresAt <= Date.now()) return deny(401, "token expired");
-    if (!tokenCoversRepo(s.token, r)) return deny(404, "repository not found", "this token is not granted this repository");
+    if (s.token.expiresAt !== null && s.token.expiresAt <= Date.now())
+      return deny(401, "token expired");
+    if (!tokenCoversRepo(s.token, r))
+      return deny(
+        404,
+        "repository not found",
+        "this token is not granted this repository",
+      );
     for (const [perm, level] of rule.token) {
       const have = s.token.permissions[perm];
       if (!have || (level === "write" && have !== "write"))
-        return deny(403, `token lacks ${perm}:${level}`, `create a token with ${perm}: ${level} for ${r.owner}/${r.name}`);
+        return deny(
+          403,
+          `token lacks ${perm}:${level}`,
+          `create a token with ${perm}: ${level} for ${r.owner}/${r.name}`,
+        );
     }
   }
   if (s.grant) {
@@ -297,7 +387,11 @@ export function can(s: Subject, r: RepoPolicy, action: Action, ref?: string, opt
     for (const [perm, level] of rule.token) {
       const have = g.permissions[perm];
       if (!have || (level === "write" && have !== "write"))
-        return deny(403, `outside this agent's grant: ${perm}:${level}`, "its creator makes a new agent with a grant that includes it");
+        return deny(
+          403,
+          `outside this agent's grant: ${perm}:${level}`,
+          "its creator makes a new agent with a grant that includes it",
+        );
     }
   }
   if (rank(role) < rank(rule.min)) {
@@ -305,7 +399,15 @@ export function can(s: Subject, r: RepoPolicy, action: Action, ref?: string, opt
     const ro = rank(role) < rank("write") && rank(rule.min) >= rank("write");
     const reason = `${rule.does} needs the ${rule.min} role (you have ${role}${limited && rank(own) >= rank(rule.min) ? `, ${limited}` : ""})`;
     // `readOnly`: git's refusal keeps its old words in front (index.ts), for clients that match them.
-    return ro ? { ok: false, status: 403, reason, hint: "open a pull request or ask an admin for write access", readOnly: true } : deny(403, reason);
+    return ro
+      ? {
+          ok: false,
+          status: 403,
+          reason,
+          hint: "open a pull request or ask an admin for write access",
+          readOnly: true,
+        }
+      : deny(403, reason);
   }
   if (!rule.ref) return { ok: true, role };
   // Without a ref this is the coarse check (may the subject do it to some ref?); callers
@@ -314,24 +416,52 @@ export function can(s: Subject, r: RepoPolicy, action: Action, ref?: string, opt
   if (rule.ref === "write") {
     // Review refs: any writer may propose a change to any branch (policy.ts validates the ref).
     if (ref.startsWith("refs/for/")) return { ok: true, role };
-    if (ref.startsWith("refs/reviews/")) return deny(403, "refs/reviews/* is managed by the server");
+    if (ref.startsWith("refs/reviews/"))
+      return deny(403, "refs/reviews/* is managed by the server");
   }
   const outside = refScopes(s, r).find((scope) => !matchesAny(ref, scope));
   if (outside)
-    return deny(403, "not permitted: outside this agent's ref scope", `push to ${outside.join(" or ")}, or open a pull request (git push origin HEAD:refs/for/<branch>)`);
+    return deny(
+      403,
+      "not permitted: outside this agent's ref scope",
+      `push to ${outside.join(" or ")}, or open a pull request (git push origin HEAD:refs/for/<branch>)`,
+    );
   if (rule.ref === "write") {
     // A merge queue's temporary branches (pulls/queue.ts) are written by the queue only, as on GitHub.
-    if (queueOwns(r, ref)) return deny(403, "refs/heads/gh-readonly-queue/* is managed by the merge queue", "add the pull request to the merge queue instead (gh pr merge --auto)");
+    if (queueOwns(r, ref))
+      return deny(
+        403,
+        "refs/heads/gh-readonly-queue/* is managed by the merge queue",
+        "add the pull request to the merge queue instead (gh pr merge --auto)",
+      );
     // Branch protection, last: it never widens a token's or an agent's ref scope (above).
     const p = protectionOf(r, ref);
     if (p) {
       const short = ref.replace(/^refs\/heads\//, "");
-      if (p.lock) return deny(403, "protected: the branch is locked", "a maintainer unlocks it in its protection rule (lock_branch)");
+      if (p.lock)
+        return deny(
+          403,
+          "protected: the branch is locked",
+          "a maintainer unlocks it in its protection rule (lock_branch)",
+        );
       if (opts.delete)
-        return p.deletions ? { ok: true, role } : deny(403, "protected: deleting it is not allowed", "a maintainer allows it in its protection rule (allow_deletions)");
+        return p.deletions
+          ? { ok: true, role }
+          : deny(
+              403,
+              "protected: deleting it is not allowed",
+              "a maintainer allows it in its protection rule (allow_deletions)",
+            );
       if (p.pr) {
-        const bypass = p.bypass.some((b) => lc(b) === lc(s.login)) || (role === "admin" && !p.enforceAdmins);
-        if (!bypass) return deny(403, `protected: merge a pull request instead (git push origin HEAD:refs/for/${short})`, `git push origin HEAD:refs/for/${short}`);
+        const bypass =
+          p.bypass.some((b) => lc(b) === lc(s.login)) ||
+          (role === "admin" && !p.enforceAdmins);
+        if (!bypass)
+          return deny(
+            403,
+            `protected: merge a pull request instead (git push origin HEAD:refs/for/${short})`,
+            `git push origin HEAD:refs/for/${short}`,
+          );
         return { ok: true, role, bypass: p.pattern };
       }
     }
@@ -339,14 +469,33 @@ export function can(s: Subject, r: RepoPolicy, action: Action, ref?: string, opt
   return { ok: true, role };
 }
 
-const MIGRATED = { pr: true, bypass: [], enforceAdmins: true, lock: false, deletions: false, forcePushes: false, linearHistory: false };
+const MIGRATED = {
+  pr: true,
+  bypass: [],
+  enforceAdmins: true,
+  lock: false,
+  deletions: false,
+  forcePushes: false,
+  linearHistory: false,
+};
 
 /** The protection rule for `ref` (most specific pattern first), or null if unprotected. */
-export function protectionOf(r: RepoPolicy, ref: string): ProtectionSummary | null {
-  const p = mostSpecific(ref, r.protected.map((pattern) => ({ pattern })));
+export function protectionOf(
+  r: RepoPolicy,
+  ref: string,
+): ProtectionSummary | null {
+  const p = mostSpecific(
+    ref,
+    r.protected.map((pattern) => ({ pattern })),
+  );
   if (!p) return null;
   const n = (x: string) => (x.startsWith("refs/") ? x : `refs/heads/${x}`);
-  return r.protection?.find((x) => n(x.pattern) === n(p.pattern)) ?? { pattern: p.pattern, ...MIGRATED };
+  return (
+    r.protection?.find((x) => n(x.pattern) === n(p.pattern)) ?? {
+      pattern: p.pattern,
+      ...MIGRATED,
+    }
+  );
 }
 
 const QUEUE_PREFIX = "refs/heads/gh-readonly-queue/";
@@ -357,9 +506,11 @@ const QUEUE_PREFIX = "refs/heads/gh-readonly-queue/";
  * a merge queue on the base, such a ref is an ordinary branch, as it always was.
  */
 export function queueOwns(r: RepoPolicy, ref: string): boolean {
-  if (!ref.startsWith(QUEUE_PREFIX) || !r.protection?.some((p) => p.queue)) return false;
+  if (!ref.startsWith(QUEUE_PREFIX) || !r.protection?.some((p) => p.queue))
+    return false;
   const rest = ref.slice(QUEUE_PREFIX.length);
-  for (let i = rest.indexOf("/"); i > 0; i = rest.indexOf("/", i + 1)) if (protectionOf(r, `refs/heads/${rest.slice(0, i)}`)?.queue) return true;
+  for (let i = rest.indexOf("/"); i > 0; i = rest.indexOf("/", i + 1))
+    if (protectionOf(r, `refs/heads/${rest.slice(0, i)}`)?.queue) return true;
   return false;
 }
 
@@ -412,7 +563,12 @@ export type DecideResult =
   | { ok: false; status: 403 | 409 | 422; reason: string };
 
 /** The role a decision kind's "yes" needs to count (and, for merge and run approval, to be given at all). */
-export const DECISION_ROLE: Record<DecisionKind, Role | null> = { review: "write", merge: "write", run_approval: "write", ask: null };
+export const DECISION_ROLE: Record<DecisionKind, Role | null> = {
+  review: "write",
+  merge: "write",
+  run_approval: "write",
+  ask: null,
+};
 
 /**
  * Is `who` the change's author for approval's purposes: the author itself, or a Bot the author
@@ -422,13 +578,24 @@ export const DECISION_ROLE: Record<DecisionKind, Role | null> = { review: "write
  * known (a re-registered login is someone else); by login, case-insensitively, only for rows
  * from before ids were kept.
  */
-export function isAuthorish(who: Pick<Decider, "id" | "login" | "type" | "owner" | "ownerId" | "chainIds">, author: DecisionFacts["author"]): boolean {
+export function isAuthorish(
+  who: Pick<
+    Decider,
+    "id" | "login" | "type" | "owner" | "ownerId" | "chainIds"
+  >,
+  author: DecisionFacts["author"],
+): boolean {
   if (!author) return false;
-  if (lc(who.login) === lc(author.login) && (author.id == null || author.id === who.id)) return true;
+  if (
+    lc(who.login) === lc(author.login) &&
+    (author.id == null || author.id === who.id)
+  )
+    return true;
   if (who.type !== "Bot") return false;
   // V2: any agent whose chain includes the author (its creator, or theirs), by id.
   if (author.id != null && who.chainIds?.includes(author.id)) return true;
-  if (author.id != null && who.ownerId != null) return who.ownerId === author.id;
+  if (author.id != null && who.ownerId != null)
+    return who.ownerId === author.id;
   return !!who.owner && lc(who.owner) === lc(author.login);
 }
 
@@ -437,32 +604,69 @@ export function isAuthorish(who: Pick<Decider, "id" | "login" | "type" | "owner"
  * bypass: the final decider is checked against the author rule whatever the chain was, and
  * its own role decides whether a "yes" counts.
  */
-export function canDecide(d: DecisionFacts, who: Decider, act: DecisionAct, opts: { to?: PrincipalRef } = {}): DecideResult {
-  const no = (status: 403 | 409 | 422, reason: string): DecideResult => ({ ok: false, status, reason });
+export function canDecide(
+  d: DecisionFacts,
+  who: Decider,
+  act: DecisionAct,
+  opts: { to?: PrincipalRef } = {},
+): DecideResult {
+  const no = (status: 403 | 409 | 422, reason: string): DecideResult => ({
+    ok: false,
+    status,
+    reason,
+  });
   if (who.type === "Anonymous" || !who.id) return no(403, "sign in to decide");
-  if (d.state !== "open") return no(409, `this decision is already ${d.state.replace("_", " ")}`);
+  if (d.state !== "open")
+    return no(409, `this decision is already ${d.state.replace("_", " ")}`);
   if (act === "take_back") {
     // Anyone earlier in the chain (whoever delegated it) takes it back while it is open.
-    if (!d.chain.some((h) => h.from.id === who.id)) return no(403, "only someone who delegated this decision can take it back");
+    if (!d.chain.some((h) => h.from.id === who.id))
+      return no(
+        403,
+        "only someone who delegated this decision can take it back",
+      );
     return { ok: true, counts: false };
   }
-  if (who.id !== d.holder.id) return no(403, `this decision is ${d.holder.login}'s to make`);
+  if (who.id !== d.holder.id)
+    return no(403, `this decision is ${d.holder.login}'s to make`);
   if (act === "delegate") {
     const to = opts.to;
     if (!to) return no(422, "delegate: name who decides (to)");
     if (to.id === who.id) return no(422, "delegate: you already decide this");
-    if (d.chain.length >= MAX_CHAIN) return no(422, `delegate: a decision is delegated at most ${MAX_CHAIN} times`);
-    if (to.id === d.asked_of.id || d.chain.some((h) => h.from.id === to.id || h.to.id === to.id)) return no(422, `delegate: ${to.login} already had this decision`);
+    if (d.chain.length >= MAX_CHAIN)
+      return no(
+        422,
+        `delegate: a decision is delegated at most ${MAX_CHAIN} times`,
+      );
+    if (
+      to.id === d.asked_of.id ||
+      d.chain.some((h) => h.from.id === to.id || h.to.id === to.id)
+    )
+      return no(422, `delegate: ${to.login} already had this decision`);
     return { ok: true, counts: false };
   }
   if (act === "feedback") return { ok: true, counts: false };
   // approve
-  if (isAuthorish(who, d.author)) return no(403, d.chain.length > 0 ? "the author's side can't approve its own change, even when delegated" : "the author can't approve its own change");
+  if (isAuthorish(who, d.author))
+    return no(
+      403,
+      d.chain.length > 0
+        ? "the author's side can't approve its own change, even when delegated"
+        : "the author can't approve its own change",
+    );
   const need = DECISION_ROLE[d.kind];
   if (need && rank(who.role) < rank(need) && !who.siteAdmin) {
     // Never raised by delegation: a review approval without write is recorded but doesn't count.
-    if (d.kind === "review") return { ok: true, counts: false, reason: `${who.login} doesn't have write access, so the approval doesn't count toward required reviews` };
-    return no(403, `${d.kind === "merge" ? "merging" : "approving a run"} needs the ${need} role (${who.login} has ${who.role ?? "none"})`);
+    if (d.kind === "review")
+      return {
+        ok: true,
+        counts: false,
+        reason: `${who.login} doesn't have write access, so the approval doesn't count toward required reviews`,
+      };
+    return no(
+      403,
+      `${d.kind === "merge" ? "merging" : "approving a run"} needs the ${need} role (${who.login} has ${who.role ?? "none"})`,
+    );
   }
   return { ok: true, counts: true };
 }

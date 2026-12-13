@@ -7,10 +7,19 @@ import { ciApiPath, commitPath, repoParam } from "../../../../lib/format";
 export const GET: APIRoute = async ({ params, locals }) => {
   const repo = repoParam(params);
   try {
-    const run = await locals.api.v3<{ head_sha?: string }>(`${ciApiPath(repo).slice("/api/v3".length)}/check-runs/${encodeURIComponent(params.id!)}`);
-    if (run?.head_sha) return new Response(null, { status: 302, headers: { location: commitPath(repo, run.head_sha) } });
+    const run = await locals.api.v3<{ head_sha?: string }>(
+      `${ciApiPath(repo).slice("/api/v3".length)}/check-runs/${encodeURIComponent(params.id!)}`,
+    );
+    if (run?.head_sha)
+      return new Response(null, {
+        status: 302,
+        headers: { location: commitPath(repo, run.head_sha) },
+      });
   } catch (e) {
     if (!(e instanceof ApiError) || e.status >= 500) throw e;
   }
-  return new Response("Not found", { status: 404, headers: { "content-type": "text/plain; charset=utf-8" } });
+  return new Response("Not found", {
+    status: 404,
+    headers: { "content-type": "text/plain; charset=utf-8" },
+  });
 };

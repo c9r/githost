@@ -6,7 +6,12 @@ export function normalizePattern(p: string): string {
 }
 
 export function validPattern(p: unknown): p is string {
-  return typeof p === "string" && p.length > 0 && p.length <= 256 && !/[\s\\\0]/.test(p);
+  return (
+    typeof p === "string" &&
+    p.length > 0 &&
+    p.length <= 256 &&
+    !/[\s\\\0]/.test(p)
+  );
 }
 
 const cache = new Map<string, RegExp>();
@@ -16,7 +21,13 @@ function compile(pattern: string): RegExp {
   if (!re) {
     const src = normalizePattern(pattern)
       .split(/(\*\*|\*)/)
-      .map((part) => (part === "**" ? ".*" : part === "*" ? "[^/]*" : part.replace(/[.+?^${}()|[\]\\]/g, "\\$&")))
+      .map((part) =>
+        part === "**"
+          ? ".*"
+          : part === "*"
+            ? "[^/]*"
+            : part.replace(/[.+?^${}()|[\]\\]/g, "\\$&"),
+      )
       .join("");
     re = new RegExp(`^${src}$`);
     if (cache.size > 1000) cache.clear();
@@ -41,13 +52,20 @@ function specificity(p: string): [number, number, number] {
  * (equal specificity: no wildcards, literal length, wildcard count) go to the first in `items`,
  * i.e. `protected` order: deterministic, and the only case where order matters.
  */
-export function mostSpecific<T extends { pattern: string }>(ref: string, items: readonly T[]): T | null {
+export function mostSpecific<T extends { pattern: string }>(
+  ref: string,
+  items: readonly T[],
+): T | null {
   let best: T | null = null;
   let bs: [number, number, number] | null = null;
   for (const it of items) {
     if (!compile(it.pattern).test(ref)) continue;
     const s = specificity(it.pattern);
-    if (!bs || s[0] > bs[0] || (s[0] === bs[0] && (s[1] > bs[1] || (s[1] === bs[1] && s[2] > bs[2])))) {
+    if (
+      !bs ||
+      s[0] > bs[0] ||
+      (s[0] === bs[0] && (s[1] > bs[1] || (s[1] === bs[1] && s[2] > bs[2])))
+    ) {
       best = it;
       bs = s;
     }

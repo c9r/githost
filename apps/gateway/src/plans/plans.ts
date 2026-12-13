@@ -13,10 +13,16 @@ export interface PlanChange {
   readonly at: number;
 }
 
-export type PlanChangeResult = { ok: true; plan: string } | { ok: false; error: "unknown plan" };
+export type PlanChangeResult =
+  | { ok: true; plan: string }
+  | { ok: false; error: "unknown plan" };
 
 /** The stable codes of what a plan refuses (`plan_limit.code` in the API). */
-export type RefusalCode = "storage_limit" | "ci_minutes_limit" | "repositories_limit" | "agents_limit";
+export type RefusalCode =
+  | "storage_limit"
+  | "ci_minutes_limit"
+  | "repositories_limit"
+  | "agents_limit";
 
 /** What a limit refused, and the words to say so. */
 export interface Refusal {
@@ -82,18 +88,36 @@ export interface ComputeCharge {
 /** An account's plan and usage this month (GET /user/plan, the settings page, billing). */
 export interface UsageView {
   readonly account: string;
-  readonly plan: { readonly name: string; readonly label: string; readonly description: string | null; readonly price: string | null };
+  readonly plan: {
+    readonly name: string;
+    readonly label: string;
+    readonly description: string | null;
+    readonly price: string | null;
+  };
   /** "YYYY-MM", UTC. */
   readonly period: string;
   readonly periodStart: number;
   readonly periodEnd: number;
-  readonly ciMinutes: { readonly used: number; readonly included: number | null; readonly refusedAt: number | null };
-  readonly storage: { readonly bytes: number; readonly included: number | null; readonly refusedAt: number | null };
+  readonly ciMinutes: {
+    readonly used: number;
+    readonly included: number | null;
+    readonly refusedAt: number | null;
+  };
+  readonly storage: {
+    readonly bytes: number;
+    readonly included: number | null;
+    readonly refusedAt: number | null;
+  };
   readonly repositories: { readonly included: number | null };
   readonly agents: { readonly count: number; readonly included: number | null };
   readonly warnings: readonly Warning[];
   /** Operators only (site administrators): git engine minutes this account's pushes kept running. */
   readonly engineMinutes?: number;
   /** Operators only: the plan set for this account (null: the configured default), for backups. */
-  readonly assignment?: { readonly plan: string; readonly source: string | null; readonly reason: string | null; readonly changedAt: number | null } | null;
+  readonly assignment?: {
+    readonly plan: string;
+    readonly source: string | null;
+    readonly reason: string | null;
+    readonly changedAt: number | null;
+  } | null;
 }

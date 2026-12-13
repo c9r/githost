@@ -17,14 +17,20 @@ import { mirrorSync } from "../mirror-sync";
  *
  * Subrequests: mirrorSync's, one DO call per writer (a fixed list).
  */
-export async function setupRoute(req: Request, env: Env, url: URL): Promise<Response> {
+export async function setupRoute(
+  req: Request,
+  env: Env,
+  url: URL,
+): Promise<Response> {
   const notFound = () => json({ error: "not found" }, 404);
   if (!env.SETUP_TOKEN) return notFound();
-  const bearer = /^Bearer (.+)$/.exec(req.headers.get("authorization") ?? "")?.[1] ?? "";
+  const bearer =
+    /^Bearer (.+)$/.exec(req.headers.get("authorization") ?? "")?.[1] ?? "";
   if (!timingSafeEqual(bearer, env.SETUP_TOKEN)) return notFound();
   // After the compare, so the expiry check can't tell anyone anything about the token.
   const expires = Number(/^(\d+)\./.exec(env.SETUP_TOKEN)?.[1]);
   if (!Number.isFinite(expires) || Date.now() > expires) return notFound();
-  if (url.pathname !== "/-/setup/migrate" || req.method !== "POST") return notFound();
+  if (url.pathname !== "/-/setup/migrate" || req.method !== "POST")
+    return notFound();
   return mirrorSync(env);
 }

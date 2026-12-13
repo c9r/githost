@@ -5,7 +5,14 @@
 // as GitHub's `pull_request_review_thread` webhook event (resolved / unresolved). The gate counts
 // unresolved threads for required_conversation_resolution (pulls/gate.ts).
 import type { Actor } from "../repo";
-import { type CommentData, commentRows, mustIssue, record, refuse, timeline } from "../issues/store";
+import {
+  type CommentData,
+  commentRows,
+  mustIssue,
+  record,
+  refuse,
+  timeline,
+} from "../issues/store";
 import type { PullDb } from "./store";
 import { autoMergeDue } from "./automerge";
 
@@ -22,22 +29,61 @@ export interface ThreadData {
 const ROOTS = "review = ? AND path IS NOT NULL AND in_reply_to IS NULL";
 
 /** A pull request's threads, oldest first, one page. */
-export function threads(sql: SqlStorage, n: number, page: number, perPage: number): { items: ThreadData[]; total: number } {
+export function threads(
+  sql: SqlStorage,
+  n: number,
+  page: number,
+  perPage: number,
+): { items: ThreadData[]; total: number } {
   const roots = commentRows(sql, ROOTS, [n], perPage, (page - 1) * perPage);
   const items = roots.map((root) => {
-    const replies = commentRows(sql, "in_reply_to = ?", [root.id], THREAD_COMMENTS - 1, 0);
-    const all = sql.exec<{ k: number }>("SELECT COUNT(*) AS k FROM comments WHERE in_reply_to = ?", root.id).one().k;
+    const replies = commentRows(
+      sql,
+      "in_reply_to = ?",
+      [root.id],
+      THREAD_COMMENTS - 1,
+      0,
+    );
+    const all = sql
+      .exec<{ k: number }>(
+        "SELECT COUNT(*) AS k FROM comments WHERE in_reply_to = ?",
+        root.id,
+      )
+      .one().k;
     return { root, comments: [root, ...replies], more: all - replies.length };
   });
-  return { items, total: sql.exec<{ k: number }>(`SELECT COUNT(*) AS k FROM comments WHERE ${ROOTS}`, n).one().k };
+  return {
+    items,
+    total: sql
+      .exec<{ k: number }>(
+        `SELECT COUNT(*) AS k FROM comments WHERE ${ROOTS}`,
+        n,
+      )
+      .one().k,
+  };
 }
 
 /** One thread by its id (the root comment's), or null. */
-export function thread(sql: SqlStorage, n: number, id: number): ThreadData | null {
+export function thread(
+  sql: SqlStorage,
+  n: number,
+  id: number,
+): ThreadData | null {
   const root = commentRows(sql, `${ROOTS} AND id = ?`, [n, id], 1, 0)[0];
   if (!root) return null;
-  const replies = commentRows(sql, "in_reply_to = ?", [root.id], THREAD_COMMENTS - 1, 0);
-  const all = sql.exec<{ k: number }>("SELECT COUNT(*) AS k FROM comments WHERE in_reply_to = ?", root.id).one().k;
+  const replies = commentRows(
+    sql,
+    "in_reply_to = ?",
+    [root.id],
+    THREAD_COMMENTS - 1,
+    0,
+  );
+  const all = sql
+    .exec<{ k: number }>(
+      "SELECT COUNT(*) AS k FROM comments WHERE in_reply_to = ?",
+      root.id,
+    )
+    .one().k;
   return { root, comments: [root, ...replies], more: all - replies.length };
 }
 
@@ -46,15 +92,30 @@ export function thread(sql: SqlStorage, n: number, id: number): ThreadData | nul
  * thread's author, or someone with triage (`triage`); on a locked conversation only triage.
  * Already in that state: nothing happens (no event). Returns whether it changed.
  */
-export function resolveThread(db: PullDb, a: Actor, n: number, id: number, resolved: boolean, triage: boolean, now: number): boolean {
+export function resolveThread(
+  db: PullDb,
+  a: Actor,
+  n: number,
+  id: number,
+  resolved: boolean,
+  triage: boolean,
+  now: number,
+): boolean {
   const issue = mustIssue(db.sql, n);
   if (!issue.pull) refuse(404, "pull request not found");
   const t = thread(db.sql, n, id) ?? refuse(404, "review thread not found");
   const me = a.name.toLowerCase();
   if (!triage) {
-    if (issue.locked) refuse(403, "the conversation is locked: only someone with triage access resolves threads");
+    if (issue.locked)
+      refuse(
+        403,
+        "the conversation is locked: only someone with triage access resolves threads",
+      );
     if (me !== issue.author.toLowerCase() && me !== t.root.author.toLowerCase())
-      refuse(403, "only the pull request's author, the thread's author, or someone with triage access resolves a thread");
+      refuse(
+        403,
+        "only the pull request's author, the thread's author, or someone with triage access resolves a thread",
+      );
   }
   if (!!t.root.resolvedAt === resolved) return false;
   db.sql.exec(
@@ -73,16 +134,35 @@ export function resolveThread(db: PullDb, a: Actor, n: number, id: number, resol
     issue,
     "pull_request_review_thread",
     action,
-    { thread: { id, path: t.root.path, line: t.root.line, comments: t.comments.map((c) => c.id) } },
+    {
+      thread: {
+        id,
+        path: t.root.path,
+        line: t.root.line,
+        comments: t.comments.map((c) => c.id),
+      },
+    },
     now,
     { timeline: false, also: [[t.root.author, "comment"]] },
   );
-  timeline(db, a, n, `review_thread_${action}`, { thread_id: id, path: t.root.path, line: t.root.line }, now);
+  timeline(
+    db,
+    a,
+    n,
+    `review_thread_${action}`,
+    { thread_id: id, path: t.root.path, line: t.root.line },
+    now,
+  );
   if (resolved) autoMergeDue(db.sql, n, now);
   return true;
 }
 
 /** Unresolved threads on pull request `n`, every revision's, outdated ones too (as GitHub counts). */
 export function unresolvedThreads(sql: SqlStorage, n: number): number {
-  return sql.exec<{ k: number }>(`SELECT COUNT(*) AS k FROM comments WHERE ${ROOTS} AND resolved_at IS NULL`, n).one().k;
+  return sql
+    .exec<{ k: number }>(
+      `SELECT COUNT(*) AS k FROM comments WHERE ${ROOTS} AND resolved_at IS NULL`,
+      n,
+    )
+    .one().k;
 }

@@ -23,7 +23,10 @@ export interface DeployedRecord {
 }
 
 /** The instance's names for what a template uses: { d1: [names], queues: [names] }. */
-export function usedBy(template: Template, rn: (name: string) => string): Names {
+export function usedBy(
+  template: Template,
+  rn: (name: string) => string,
+): Names {
   const r = resourcesOf(template);
   return { d1: r.d1.map((d) => rn(d.name)), queues: r.queues.map(rn) };
 }
@@ -34,16 +37,33 @@ export function usedBy(template: Template, rn: (name: string) => string): Names 
  */
 export function usedBefore(
   deployed: DeployedRecord | null,
-  { git, templatePath, rn }: { git: (...args: string[]) => string | null; templatePath: string; rn: (name: string) => string },
+  {
+    git,
+    templatePath,
+    rn,
+  }: {
+    git: (...args: string[]) => string | null;
+    templatePath: string;
+    rn: (name: string) => string;
+  },
 ): Names {
   if (!deployed) return { d1: [], queues: [] };
   if (deployed.resources) return deployed.resources;
   const text = git("show", `${deployed.commit}:${templatePath}`);
-  return text ? usedBy(parseJsonc<Template>(text, templatePath), rn) : { d1: [], queues: [] };
+  return text
+    ? usedBy(parseJsonc<Template>(text, templatePath), rn)
+    : { d1: [], queues: [] };
 }
 
 /** Before minus now, plus what earlier runs left unpruned, minus what now uses again. */
-export function unused(before: Names, now: Names, carried: Names = { d1: [], queues: [] }): Names {
-  const pick = (k: keyof Names): string[] => [...new Set([...before[k], ...(carried[k] ?? [])])].filter((n) => !now[k].includes(n)).sort();
+export function unused(
+  before: Names,
+  now: Names,
+  carried: Names = { d1: [], queues: [] },
+): Names {
+  const pick = (k: keyof Names): string[] =>
+    [...new Set([...before[k], ...(carried[k] ?? [])])]
+      .filter((n) => !now[k].includes(n))
+      .sort();
   return { d1: pick("d1"), queues: pick("queues") };
 }

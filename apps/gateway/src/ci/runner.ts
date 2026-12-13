@@ -18,7 +18,11 @@ import { plansOn } from "../plans/plans-config";
 import { runnerIdleMs } from "../plans/plans-config";
 import { gitLine } from "../plans/plans-refusal";
 import type { Dispatch } from "./store";
-import { isDispatchToken, mintDispatchToken, runnerSecret } from "./dispatchtoken";
+import {
+  isDispatchToken,
+  mintDispatchToken,
+  runnerSecret,
+} from "./dispatchtoken";
 import { repoDoName, splitRepo } from "./names";
 
 /** Where the runner listens inside its container (its Dockerfile: --listen 0.0.0.0:8080). */
@@ -30,16 +34,29 @@ const INSTANCE = "standard-2";
 export class RunnerUnavailable extends Error {}
 
 /** One subrequest to the runner for `dispatchId` (its container in production). */
-export async function runnerFetch(env: Env, dispatchId: string, path: "/dispatch" | "/cancel", body: unknown): Promise<Response> {
+export async function runnerFetch(
+  env: Env,
+  dispatchId: string,
+  path: "/dispatch" | "/cancel",
+  body: unknown,
+): Promise<Response> {
   // A container serves one dispatch and takes that dispatch's own secret; a native runner, the one.
   const secret = await runnerSecret(env, env.RUNNER ? dispatchId : undefined);
   const init: RequestInit = {
     method: "POST",
-    headers: { "x-githost-secret": secret, "x-githost-dispatch": dispatchId, "content-type": "application/json" },
+    headers: {
+      "x-githost-secret": secret,
+      "x-githost-dispatch": dispatchId,
+      "content-type": "application/json",
+    },
     body: JSON.stringify(body),
   };
-  if (env.RUNNER) return env.RUNNER.get(env.RUNNER.idFromName(dispatchId)).fetch(new Request(`http://runner${path}`, init));
-  if (!env.RUNNER_URL) throw new RunnerUnavailable("no runner is configured (RUNNER_URL)");
+  if (env.RUNNER)
+    return env.RUNNER.get(env.RUNNER.idFromName(dispatchId)).fetch(
+      new Request(`http://runner${path}`, init),
+    );
+  if (!env.RUNNER_URL)
+    throw new RunnerUnavailable("no runner is configured (RUNNER_URL)");
   try {
     return await fetch(`${env.RUNNER_URL.replace(/\/+$/, "")}${path}`, init);
   } catch (e) {
@@ -49,7 +66,12 @@ export async function runnerFetch(env: Env, dispatchId: string, path: "/dispatch
 
 /** Send a dispatch; true when the runner accepted it (202). */
 export async function dispatch(env: Env, d: Dispatch): Promise<boolean> {
-  const res = await runnerFetch(env, d.dispatchId, "/dispatch", await withToken(env, d));
+  const res = await runnerFetch(
+    env,
+    d.dispatchId,
+    "/dispatch",
+    await withToken(env, d),
+  );
   await res.body?.cancel();
   return res.ok;
 }
@@ -74,19 +96,38 @@ const FINAL_STATUSES = new Set([400, 404, 405, 413, 415, 422]);
  * up; src/plans), or the runner answered one of FINAL_STATUSES. The plan check is one call to
  * the owner's Account DO, only with PLANS set.
  */
-export async function trySend(env: Env, d: Dispatch, origin = ""): Promise<string | null | Refusal> {
+export async function trySend(
+  env: Env,
+  d: Dispatch,
+  origin = "",
+): Promise<string | null | Refusal> {
   if (plansOn(env)) {
     const r = await accountStub(env, d.repo.split("/")[0]).admitCompute();
-    if (r) return { refused: gitLine(r, origin || (env.PUBLIC_ORIGIN?.replace(/\/+$/, "") ?? "")) };
+    if (r)
+      return {
+        refused: gitLine(
+          r,
+          origin || (env.PUBLIC_ORIGIN?.replace(/\/+$/, "") ?? ""),
+        ),
+      };
   }
   try {
-    const res = await runnerFetch(env, d.dispatchId, "/dispatch", await withToken(env, d));
+    const res = await runnerFetch(
+      env,
+      d.dispatchId,
+      "/dispatch",
+      await withToken(env, d),
+    );
     const text = res.ok ? "" : (await res.text()).slice(0, 200);
     if (res.ok) await res.body?.cancel();
     if (res.ok) return null;
     const why = `the runner answered ${res.status}${text ? `: ${text}` : ""}`;
     return FINAL_STATUSES.has(res.status)
-      ? { refused: `The runner refused this ${d.event} run, so it will not start: ${why}. Nothing retries it; re-run it once the runner is fixed.`, title: "Not started: the runner refused it", context: "githost/ci" }
+      ? {
+          refused: `The runner refused this ${d.event} run, so it will not start: ${why}. Nothing retries it; re-run it once the runner is fixed.`,
+          title: "Not started: the runner refused it",
+          context: "githost/ci",
+        }
       : why;
   } catch (e) {
     return (e as Error).message;
@@ -94,14 +135,25 @@ export async function trySend(env: Env, d: Dispatch, origin = ""): Promise<strin
 }
 
 /** The dispatch as the runner gets it: with its token, the runner's only key to /internal/ci for it. */
-async function withToken(env: Env, d: Dispatch): Promise<Dispatch & { token: string }> {
+async function withToken(
+  env: Env,
+  d: Dispatch,
+): Promise<Dispatch & { token: string }> {
   const r = splitRepo(d.repo);
   const doName = r && repoDoName(r.owner, r.name);
-  return { ...d, token: (doName && (await mintDispatchToken(env, doName, d.dispatchId))) || "" };
+  return {
+    ...d,
+    token:
+      (doName && (await mintDispatchToken(env, doName, d.dispatchId))) || "",
+  };
 }
 
 /** Best effort: the runner also learns of a cancel from its next callback's reply. */
-export async function cancelRun(env: Env, dispatchId: string, runId: number): Promise<void> {
+export async function cancelRun(
+  env: Env,
+  dispatchId: string,
+  runId: number,
+): Promise<void> {
   try {
     const res = await runnerFetch(env, dispatchId, "/cancel", { runId });
     await res.body?.cancel();
@@ -115,7 +167,10 @@ export class Runner extends DurableObject<Env> {
 
   private container(): Container {
     const c = this.ctx.container;
-    if (!c) throw new Error("Runner: no container (this class only runs with a containers config)");
+    if (!c)
+      throw new Error(
+        "Runner: no container (this class only runs with a containers config)",
+      );
     return c;
   }
 
@@ -123,15 +178,24 @@ export class Runner extends DurableObject<Env> {
   private async start(dispatchId: string): Promise<void> {
     const c = this.container();
     if (!c.running) {
-      const loopback = (this.ctx.exports as unknown as Record<string, Fetcher | ((o: { props: object }) => Fetcher)>).RunnerEgress;
-      const egress = typeof loopback === "function" ? loopback({ props: {} }) : loopback;
+      const loopback = (
+        this.ctx.exports as unknown as Record<
+          string,
+          Fetcher | ((o: { props: object }) => Fetcher)
+        >
+      ).RunnerEgress;
+      const egress =
+        typeof loopback === "function" ? loopback({ props: {} }) : loopback;
       await c.interceptOutboundHttp(RUNNER_EGRESS_HOST, egress);
       c.start({
         image: c.images.runner,
         instance: INSTANCE,
         enableInternet: false,
         // Never INTERNAL_SECRET: the runner's door takes the derived secret, its calls carry tokens.
-        env: { GITHOST_RUNNER_SECRET: await runnerSecret(this.env, dispatchId), GITHOST_GATEWAY: `http://${RUNNER_EGRESS_HOST}` },
+        env: {
+          GITHOST_RUNNER_SECRET: await runnerSecret(this.env, dispatchId),
+          GITHOST_GATEWAY: `http://${RUNNER_EGRESS_HOST}`,
+        },
       });
       // A runner with nothing to do sleeps; a dispatch is one run, so this is its tail (RUNNER_IDLE_MS).
       await c.setInactivityTimeout(runnerIdleMs(this.env));
@@ -157,8 +221,14 @@ export class Runner extends DurableObject<Env> {
     const named = this.ctx.id.name;
     const said = req.headers.get("x-githost-dispatch");
     const d = named ?? said;
-    if (!d) throw new Error("Runner: no dispatch id (neither the object's name nor x-githost-dispatch)");
-    if (named && said && named !== said) throw new Error("Runner: x-githost-dispatch isn't this container's dispatch");
+    if (!d)
+      throw new Error(
+        "Runner: no dispatch id (neither the object's name nor x-githost-dispatch)",
+      );
+    if (named && said && named !== said)
+      throw new Error(
+        "Runner: x-githost-dispatch isn't this container's dispatch",
+      );
     return d;
   }
 
@@ -181,7 +251,11 @@ export class Runner extends DurableObject<Env> {
 export class RunnerEgress extends WorkerEntrypoint<Env> {
   async fetch(req: Request): Promise<Response> {
     const url = new URL(req.url);
-    if (!url.pathname.startsWith("/internal/ci/") || !isDispatchToken(req.headers.get("x-githost-secret"))) return new Response("forbidden\n", { status: 403 });
+    if (
+      !url.pathname.startsWith("/internal/ci/") ||
+      !isDispatchToken(req.headers.get("x-githost-secret"))
+    )
+      return new Response("forbidden\n", { status: 403 });
     return internal(req, this.env, url);
   }
 }

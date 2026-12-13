@@ -19,8 +19,12 @@ export const ALLOWED: ReadonlyMap<string, string> = new Map([
 ]);
 
 /** Why `path` may not be tracked, or null: refused by its extension and not being converted. */
-export function sourceRefusal(path: string, allowed: ReadonlyMap<string, string> = ALLOWED): string | null {
-  if (!REFUSED.test(path) || path.split("/").includes("node_modules")) return null;
+export function sourceRefusal(
+  path: string,
+  allowed: ReadonlyMap<string, string> = ALLOWED,
+): string | null {
+  if (!REFUSED.test(path) || path.split("/").includes("node_modules"))
+    return null;
   if (/\.(?:mts|cts)$/.test(path)) return "a .mts or .cts: plain .ts only";
   return allowed.has(path) ? null : "JavaScript: write it in TypeScript (.ts)";
 }
@@ -29,15 +33,25 @@ export function sourceRefusal(path: string, allowed: ReadonlyMap<string, string>
  * Every tracked file at `root` that must be TypeScript and isn't, and every ALLOWED entry that is
  * no longer tracked (converted: take it off the list): `path: why`. Empty: clean.
  */
-export function checkSources(root: string, allowed: ReadonlyMap<string, string> = ALLOWED): string[] {
-  const tracked = execFileSync("git", ["ls-files", "-z"], { cwd: root, encoding: "utf8", maxBuffer: 1 << 28 })
-    .split("\0").filter(Boolean);
+export function checkSources(
+  root: string,
+  allowed: ReadonlyMap<string, string> = ALLOWED,
+): string[] {
+  const tracked = execFileSync("git", ["ls-files", "-z"], {
+    cwd: root,
+    encoding: "utf8",
+    maxBuffer: 1 << 28,
+  })
+    .split("\0")
+    .filter(Boolean);
   const out: string[] = [];
   for (const p of tracked) {
     const why = sourceRefusal(p, allowed);
     if (why) out.push(`${p}: ${why}`);
   }
   const have = new Set(tracked);
-  for (const p of allowed.keys()) if (!have.has(p)) out.push(`${p}: converted, so off scripts/sources.ts's ALLOWED`);
+  for (const p of allowed.keys())
+    if (!have.has(p))
+      out.push(`${p}: converted, so off scripts/sources.ts's ALLOWED`);
   return out;
 }

@@ -46,13 +46,30 @@ const NEEDS: Record<RepoAction, Level> = {
 
 /** Today's roles (reader / writer / admin) and the model's (read … admin), as permissions. */
 const ORDER: Level[] = ["pull", "triage", "push", "maintain", "admin"];
-const ROLE_LEVEL: Record<string, Level> = { reader: "pull", read: "pull", triage: "triage", writer: "push", write: "push", maintain: "maintain", admin: "admin" };
+const ROLE_LEVEL: Record<string, Level> = {
+  reader: "pull",
+  read: "pull",
+  triage: "triage",
+  writer: "push",
+  write: "push",
+  maintain: "maintain",
+  admin: "admin",
+};
 
-export function permissionsOf(repo: { permissions?: RepoPermissions | null; role?: string | null }): RepoPermissions {
+export function permissionsOf(repo: {
+  permissions?: RepoPermissions | null;
+  role?: string | null;
+}): RepoPermissions {
   if (repo.permissions) return repo.permissions;
   const level = repo.role ? ROLE_LEVEL[repo.role] : undefined;
   const n = level ? ORDER.indexOf(level) : -1;
-  return { pull: n >= 0, triage: n >= 1, push: n >= 2, maintain: n >= 3, admin: n >= 4 };
+  return {
+    pull: n >= 0,
+    triage: n >= 1,
+    push: n >= 2,
+    maintain: n >= 3,
+    admin: n >= 4,
+  };
 }
 
 /**
@@ -61,12 +78,18 @@ export function permissionsOf(repo: { permissions?: RepoPermissions | null; role
  *
  * @example {viewerCan(repo, "pulls:merge") && <Button variant="primary">Merge</Button>}
  */
-export function viewerCan(repo: { permissions?: RepoPermissions | null; role?: string | null }, action: RepoAction): boolean {
+export function viewerCan(
+  repo: { permissions?: RepoPermissions | null; role?: string | null },
+  action: RepoAction,
+): boolean {
   return permissionsOf(repo)[NEEDS[action]];
 }
 
 /** Whether the viewer may push to this ref directly: the ref's own answer when given. */
-export function viewerCanPushRef(repo: { permissions?: RepoPermissions | null; role?: string | null }, ref: { protected?: boolean; viewerCanPush?: boolean }): boolean {
+export function viewerCanPushRef(
+  repo: { permissions?: RepoPermissions | null; role?: string | null },
+  ref: { protected?: boolean; viewerCanPush?: boolean },
+): boolean {
   if (typeof ref.viewerCanPush === "boolean") return ref.viewerCanPush;
   return !ref.protected && viewerCan(repo, "contents:write");
 }

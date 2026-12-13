@@ -3,9 +3,14 @@
 // on every API call, so a form post's redirect reads its own write.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { BOOKMARK_COOKIE, BOOKMARK_HEADER, Bookmarks } from "../src/lib/bookmark.ts";
+import {
+  BOOKMARK_COOKIE,
+  BOOKMARK_HEADER,
+  Bookmarks,
+} from "../src/lib/bookmark.ts";
 
-const answer = (b: string | null) => new Response(null, { headers: b ? { [BOOKMARK_HEADER]: b } : {} });
+const answer = (b: string | null) =>
+  new Response(null, { headers: b ? { [BOOKMARK_HEADER]: b } : {} });
 
 test("a write's bookmark becomes the cookie, HttpOnly, Lax, 60 s, Path=/", () => {
   const bm = new Bookmarks(null);
@@ -25,7 +30,11 @@ test("the browser's cookie goes on the next render's calls, and reads don't rese
   bm.saw("GET", answer("accounts=0000001b"));
   bm.saw("HEAD", answer("accounts=0000001b"));
   assert.equal(bm.header(), "accounts=0000001a");
-  assert.equal(bm.cookie(false), null, "a render that only read sets no cookie");
+  assert.equal(
+    bm.cookie(false),
+    null,
+    "a render that only read sets no cookie",
+  );
 });
 
 test("a later write in the same render moves the bookmark on", () => {

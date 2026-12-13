@@ -6,7 +6,13 @@
 import { deleteRepo } from "../accounts/create";
 import { ACCEPTANCE_ORG, repoHtmlUrl, validLogin } from "../accounts/names";
 import { rank, type Role } from "../auth/actions";
-import { chainCap, ownRole, type RepoPolicy, roleOf, type Subject } from "../auth/can";
+import {
+  chainCap,
+  ownRole,
+  type RepoPolicy,
+  roleOf,
+  type Subject,
+} from "../auth/can";
 import { accountStub, repoStub, tenantStub } from "../env";
 import { feedRow, NOT_IN_FEED, type OutEvent } from "../events/feed";
 import { REPO_EVENTS_MAX, type recentEvents } from "../events/emit";
@@ -18,27 +24,82 @@ import { permissionsOf } from "./permissions";
 import { iso, repoShape, simpleUser } from "./shapes";
 import { teamId } from "./v3-accounts";
 import { invitationShape, inviteOrAdd } from "./v3-invitations";
-import { conditional, ghBody, ghFail, ghJson, noContent, pageResponse, paging, type Route, type V3Ctx } from "./v3";
-import { accountsForWrite, lookupAccounts, lookupAccountsWithChain } from "../registry-client";
+import {
+  conditional,
+  ghBody,
+  ghFail,
+  ghJson,
+  noContent,
+  pageResponse,
+  paging,
+  type Route,
+  type V3Ctx,
+} from "./v3";
+import {
+  accountsForWrite,
+  lookupAccounts,
+  lookupAccountsWithChain,
+} from "../registry-client";
 import { hideRemoved, tenantOfRepo } from "../events/tenant-reads";
 import { ACCEPTANCE_TENANT, bySourceRole, type PeopleSource } from "../tenant";
 
 const R = "/repos/:owner/:repo";
 
 /** GitHub's permission names ↔ our roles (ours accepted too). */
-const FROM_GITHUB: Record<string, Role> = { pull: "read", read: "read", triage: "triage", push: "write", write: "write", maintain: "maintain", admin: "admin" };
+const FROM_GITHUB: Record<string, Role> = {
+  pull: "read",
+  read: "read",
+  triage: "triage",
+  push: "write",
+  write: "write",
+  maintain: "maintain",
+  admin: "admin",
+};
 /** GitHub's one-word permission for a role: `admin`, `maintain`, `push`, `triage`, `pull`. */
-const TO_GITHUB: Record<Role, string> = { admin: "admin", maintain: "maintain", write: "push", triage: "triage", read: "pull" };
+const TO_GITHUB: Record<Role, string> = {
+  admin: "admin",
+  maintain: "maintain",
+  write: "push",
+  triage: "triage",
+  read: "pull",
+};
 /** `permission` in …/collaborators/:u/permission: GitHub's four legacy names. */
-const legacyPermission = (r: Role | null) => (!r ? "none" : r === "admin" ? "admin" : rank(r) >= rank("write") ? "write" : "read");
+const legacyPermission = (r: Role | null) =>
+  !r
+    ? "none"
+    : r === "admin"
+      ? "admin"
+      : rank(r) >= rank("write")
+        ? "write"
+        : "read";
 
 /** The Repo DO's actor for changes: the repository's handle and the caller. */
-const actor = (c: V3Ctx): Actor => ({ repo: c.full!.handle, name: c.actor.name, kind: c.actor.kind, id: c.actor.id });
+const actor = (c: V3Ctx): Actor => ({
+  repo: c.full!.handle,
+  name: c.actor.name,
+  kind: c.actor.kind,
+  id: c.actor.id,
+});
 
-const userOf = (c: V3Ctx, a: Pick<AccountRef, "id" | "login" | "type" | "owner" | "ownerType">) =>
-  simpleUser(c.origin, { id: a.id, login: a.login, type: a.type === "Bot" ? "Bot" : a.type === "Organization" ? "Organization" : "User", owner: a.owner, ownerType: a.ownerType });
+const userOf = (
+  c: V3Ctx,
+  a: Pick<AccountRef, "id" | "login" | "type" | "owner" | "ownerType">,
+) =>
+  simpleUser(c.origin, {
+    id: a.id,
+    login: a.login,
+    type:
+      a.type === "Bot"
+        ? "Bot"
+        : a.type === "Organization"
+          ? "Organization"
+          : "User",
+    owner: a.owner,
+    ownerType: a.ownerType,
+  });
 
-const gitUrl = (c: V3Ctx) => `${c.origin}${c.full!.handle === c.full!.name ? `/${c.full!.name}` : `/${c.full!.owner}/${c.full!.name}`}.git`;
+const gitUrl = (c: V3Ctx) =>
+  `${c.origin}${c.full!.handle === c.full!.name ? `/${c.full!.name}` : `/${c.full!.owner}/${c.full!.name}`}.git`;
 
 // ---- the repository ----
 
@@ -48,7 +109,10 @@ const gitUrl = (c: V3Ctx) => `${c.origin}${c.full!.handle === c.full!.name ? `/$
  * from the Registry once, and keeps it (2 more calls, that one time).
  */
 export async function repoNow(c: V3Ctx) {
-  const [info, sum] = await Promise.all([c.repo.accessInfo(), c.repo.summary()]);
+  const [info, sum] = await Promise.all([
+    c.repo.accessInfo(),
+    c.repo.summary(),
+  ]);
   if (!info) return ghFail(404, "Not Found");
   let ownerId = info.ownerId ?? null;
   if (ownerId === null) {
@@ -61,7 +125,11 @@ export async function repoNow(c: V3Ctx) {
   const d = c.can("metadata:read");
   return repoShape(c.origin, {
     id: info.id,
-    owner: { id: ownerId ?? undefined, login: info.owner, type: info.ownerType },
+    owner: {
+      id: ownerId ?? undefined,
+      login: info.owner,
+      type: info.ownerType,
+    },
     name: info.name,
     visibility: info.visibility,
     description: sum.description ?? null,
@@ -79,7 +147,13 @@ export async function repoNow(c: V3Ctx) {
 export function descriptionOf(v: unknown): string | null | undefined {
   if (v === undefined) return undefined;
   if (v === null) return null;
-  return typeof v === "string" && v.length <= 350 ? v : ghFail(422, "description must be a string of at most 350 characters", { errors: [{ resource: "Repository", field: "description", code: "invalid" }] });
+  return typeof v === "string" && v.length <= 350
+    ? v
+    : ghFail(422, "description must be a string of at most 350 characters", {
+        errors: [
+          { resource: "Repository", field: "description", code: "invalid" },
+        ],
+      });
 }
 
 /**
@@ -89,14 +163,41 @@ export function descriptionOf(v: unknown): string | null | undefined {
  */
 async function patchRepo(c: V3Ctx): Promise<Response> {
   const b = await ghBody(c.req);
-  const known = ["private", "visibility", "name", "description", "default_branch"];
+  const known = [
+    "private",
+    "visibility",
+    "name",
+    "description",
+    "default_branch",
+  ];
   const unknown = Object.keys(b).filter((k) => !known.includes(k));
-  if (unknown.length) ghFail(422, `unsupported fields: ${unknown.join(", ")}`, { errors: unknown.map((field) => ({ resource: "Repository", field, code: "unsupported" })) });
-  if (b.name !== undefined && b.name !== c.full!.name) ghFail(422, "rename not supported yet", { errors: [{ resource: "Repository", field: "name", code: "unsupported" }] });
+  if (unknown.length)
+    ghFail(422, `unsupported fields: ${unknown.join(", ")}`, {
+      errors: unknown.map((field) => ({
+        resource: "Repository",
+        field,
+        code: "unsupported",
+      })),
+    });
+  if (b.name !== undefined && b.name !== c.full!.name)
+    ghFail(422, "rename not supported yet", {
+      errors: [{ resource: "Repository", field: "name", code: "unsupported" }],
+    });
   let vis: "private" | "public" | null = null;
-  if (b.visibility !== undefined) vis = b.visibility === "public" || b.visibility === "private" ? b.visibility : ghFail(422, "visibility must be public or private");
-  if (b.private !== undefined) vis = b.private === true ? "private" : b.private === false ? "public" : ghFail(422, "private must be a boolean");
-  if (vis === "public" && c.full!.owner.toLowerCase() === ACCEPTANCE_ORG) ghFail(422, "acceptance repositories are always private");
+  if (b.visibility !== undefined)
+    vis =
+      b.visibility === "public" || b.visibility === "private"
+        ? b.visibility
+        : ghFail(422, "visibility must be public or private");
+  if (b.private !== undefined)
+    vis =
+      b.private === true
+        ? "private"
+        : b.private === false
+          ? "public"
+          : ghFail(422, "private must be a boolean");
+  if (vis === "public" && c.full!.owner.toLowerCase() === ACCEPTANCE_ORG)
+    ghFail(422, "acceptance repositories are always private");
   // A fork of a private repository stays private, as on GitHub: making it public would publish
   // the parent's history to everyone (hardening.md M1). Its parent is asked as it is now (1 call).
   if (vis === "public" && vis !== c.policy!.visibility) {
@@ -105,18 +206,38 @@ async function patchRepo(c: V3Ctx): Promise<Response> {
       const parent = await repoStub(c.env, f.parent).policy(null);
       const same = parent && (f.parentId === null || parent.id === f.parentId);
       if (!same || parent!.visibility !== "public")
-        ghFail(422, "a fork of a private repository can't be made public", { errors: [{ resource: "Repository", field: "visibility", code: "invalid" }] });
+        ghFail(422, "a fork of a private repository can't be made public", {
+          errors: [
+            { resource: "Repository", field: "visibility", code: "invalid" },
+          ],
+        });
     }
   }
   const description = descriptionOf(b.description);
   const branch = b.default_branch;
-  if (branch !== undefined && (typeof branch !== "string" || !branch || branch.startsWith("refs/")))
-    ghFail(422, "default_branch must be a branch name", { errors: [{ resource: "Repository", field: "default_branch", code: "invalid" }] });
+  if (
+    branch !== undefined &&
+    (typeof branch !== "string" || !branch || branch.startsWith("refs/"))
+  )
+    ghFail(422, "default_branch must be a branch name", {
+      errors: [
+        { resource: "Repository", field: "default_branch", code: "invalid" },
+      ],
+    });
   if (description !== undefined || branch !== undefined) {
-    const r = await c.repo.editRepo({ description, defaultBranch: branch as string | undefined }, actor(c));
-    if (r === "no branch") ghFail(422, `${branch} is not a branch of this repository`, { errors: [{ resource: "Repository", field: "default_branch", code: "invalid" }] });
+    const r = await c.repo.editRepo(
+      { description, defaultBranch: branch as string | undefined },
+      actor(c),
+    );
+    if (r === "no branch")
+      ghFail(422, `${branch} is not a branch of this repository`, {
+        errors: [
+          { resource: "Repository", field: "default_branch", code: "invalid" },
+        ],
+      });
   }
-  if (vis && vis !== c.policy!.visibility) await c.repo.setVisibility(vis, actor(c));
+  if (vis && vis !== c.policy!.visibility)
+    await c.repo.setVisibility(vis, actor(c));
   return ghJson(await repoNow(c));
 }
 
@@ -125,9 +246,20 @@ async function patchRepo(c: V3Ctx): Promise<Response> {
  * deleted. 503 with `Retry-After` while the repository's events are still being sent.
  */
 async function removeRepo(c: V3Ctx): Promise<Response> {
-  if (c.full!.owner.toLowerCase() === ACCEPTANCE_ORG) ghFail(403, "acceptance repositories can't be deleted");
+  if (c.full!.owner.toLowerCase() === ACCEPTANCE_ORG)
+    ghFail(403, "acceptance repositories can't be deleted");
   const r = await deleteRepo(c.env, c.full!, c.policy!.ownerType, actor(c));
-  if (r === "busy") return ghJson({ message: "The repository couldn't be deleted just now, and nothing was removed. Retry in a few seconds.", documentation_url: "https://docs.github.com/rest", status: "503" }, 503, { "retry-after": "5" });
+  if (r === "busy")
+    return ghJson(
+      {
+        message:
+          "The repository couldn't be deleted just now, and nothing was removed. Retry in a few seconds.",
+        documentation_url: "https://docs.github.com/rest",
+        status: "503",
+      },
+      503,
+      { "retry-after": "5" },
+    );
   return r === "ok" ? noContent() : ghFail(404, "Not Found");
 }
 
@@ -155,67 +287,125 @@ async function removeRepo(c: V3Ctx): Promise<Response> {
  * yet): left out, and no limit is claimed from it.
  */
 async function chainLimits(
-  c: V3Ctx, tenant: () => Promise<number | null>, accounts: { type: string; chain: { login: string }[] }[], merged: Map<string, { role: Role }>, all: { after: string; through: string | null } | null,
+  c: V3Ctx,
+  tenant: () => Promise<number | null>,
+  accounts: { type: string; chain: { login: string }[] }[],
+  merged: Map<string, { role: Role }>,
+  all: { after: string; through: string | null } | null,
 ): Promise<Map<string, Role | null>> {
   const out = new Map<string, Role | null>();
   const ask: string[] = [];
   for (const a of accounts)
-    for (const l of a.type === "Bot" ? a.chain.map((x) => x.login.toLowerCase()) : []) {
+    for (const l of a.type === "Bot"
+      ? a.chain.map((x) => x.login.toLowerCase())
+      : []) {
       if (out.has(l) || ask.includes(l)) continue;
       const m = merged.get(l);
       if (m) out.set(l, m.role);
-      else if (c.policy!.ownerType !== "Organization" && l === c.policy!.owner.toLowerCase()) out.set(l, "admin");
-      else if (all && l > all.after && (all.through === null || l <= all.through)) out.set(l, null);
+      else if (
+        c.policy!.ownerType !== "Organization" &&
+        l === c.policy!.owner.toLowerCase()
+      )
+        out.set(l, "admin");
+      else if (
+        all &&
+        l > all.after &&
+        (all.through === null || l <= all.through)
+      )
+        out.set(l, null);
       else ask.push(l);
     }
   if (ask.length) {
     const t = await tenant();
-    const got: Record<string, string | null> | null = t ? await tenantStub(c.env, t).roles(c.policy!.id, ask) : null;
-    if (got) for (const l of ask) out.set(l, (got[l] as Role | null | undefined) ?? null);
+    const got: Record<string, string | null> | null = t
+      ? await tenantStub(c.env, t).roles(c.policy!.id, ask)
+      : null;
+    if (got)
+      for (const l of ask)
+        out.set(l, (got[l] as Role | null | undefined) ?? null);
   }
   return out;
 }
 
 /** The lowest role along `chain` when it's below `own`: {login, role_name} (role_name null: no access here). */
-function limitOf(links: { login: string }[], own: Role, roles: Map<string, Role | null>): { login: string; role_name: Role | null } | null {
+function limitOf(
+  links: { login: string }[],
+  own: Role,
+  roles: Map<string, Role | null>,
+): { login: string; role_name: Role | null } | null {
   let cap: { login: string; role_name: Role | null } | null = null;
   for (const l of links.map((x) => x.login)) {
     if (!roles.has(l.toLowerCase())) continue;
     const r = roles.get(l.toLowerCase()) ?? null;
-    if (rank(r) < rank(cap ? cap.role_name : own)) cap = { login: l, role_name: r };
+    if (rank(r) < rank(cap ? cap.role_name : own))
+      cap = { login: l, role_name: r };
   }
   return cap;
 }
 
 async function listCollaborators(c: V3Ctx): Promise<Response> {
   const raw = c.url.searchParams.get("affiliation") ?? "all";
-  const aff = raw === "all" || raw === "direct" || raw === "outside" ? raw : ghFail(422, "affiliation must be outside, direct or all");
+  const aff =
+    raw === "all" || raw === "direct" || raw === "outside"
+      ? raw
+      : ghFail(422, "affiliation must be outside, direct or all");
   // Org membership is the org's to show (GET /orgs/:org/members): who holds a role through the org
   // or a team is listed to the org's members, the repository's writers and site administrators;
   // anyone else who reads it sees direct grants and owners. No extra call: the
   // caller's standing came with authorize().
   if (c.subject.type === "Anonymous") ghFail(401, "Requires authentication");
   const pol = c.policy!;
-  const inOrg = Object.keys(c.subject.orgs ?? {}).some((o) => o.toLowerCase() === pol.owner.toLowerCase());
-  const trimmed = pol.ownerType === "Organization" && !c.subject.siteAdmin && !inOrg && !c.can("contents:write").ok;
-  if (trimmed && aff === "outside") ghFail(403, "only the organization's members and the repository's writers can list its outside collaborators");
+  const inOrg = Object.keys(c.subject.orgs ?? {}).some(
+    (o) => o.toLowerCase() === pol.owner.toLowerCase(),
+  );
+  const trimmed =
+    pol.ownerType === "Organization" &&
+    !c.subject.siteAdmin &&
+    !inOrg &&
+    !c.can("contents:write").ok;
+  if (trimmed && aff === "outside")
+    ghFail(
+      403,
+      "only the organization's members and the repository's writers can list its outside collaborators",
+    );
   const pg = paging(c.url);
   const after = (c.url.searchParams.get("after") ?? "").toLowerCase();
   const skip = after ? 0 : (pg.page - 1) * pg.perPage;
-  if (skip + pg.perPage > 400) ghFail(422, "follow the Link header's next to page further");
+  if (skip + pg.perPage > 400)
+    ghFail(422, "follow the Link header's next to page further");
   const n = skip + pg.perPage;
   // The owner's tenant: its id, as events() takes it; the built-in org's, and a Bot owner's (its person's) by name.
   let tid: Promise<number | null> | null = null;
   const tenant = () =>
-    (tid ??= c.full!.owner.toLowerCase() === ACCEPTANCE_ORG ? Promise.resolve(ACCEPTANCE_TENANT) : pol.ownerId && !pol.botOwner ? Promise.resolve(pol.ownerId) : tenantOfRepo(c.env, c.full!.handle));
+    (tid ??=
+      c.full!.owner.toLowerCase() === ACCEPTANCE_ORG
+        ? Promise.resolve(ACCEPTANCE_TENANT)
+        : pol.ownerId && !pol.botOwner
+          ? Promise.resolve(pol.ownerId)
+          : tenantOfRepo(c.env, c.full!.handle));
   const [info, got] = await Promise.all([
     aff === "outside" ? null : c.repo.accessInfo(),
     // Trimmed, only direct grants show (the owner is an org, never listed): the Repo DO has them all,
     // so pages are full and there's one call fewer.
-    aff === "direct" || trimmed ? null : tenant().then((t) => (t ? tenantStub(c.env, t).people(pol.id, aff === "all" ? "others" : "outside", after, n) : null)),
+    aff === "direct" || trimmed
+      ? null
+      : tenant().then((t) =>
+          t
+            ? tenantStub(c.env, t).people(
+                pol.id,
+                aff === "all" ? "others" : "outside",
+                after,
+                n,
+              )
+            : null,
+        ),
   ]);
-  const merged = new Map<string, { role: Role; sources: PeopleSource[]; refs: string[] | null }>();
-  for (const x of got?.rows ?? []) merged.set(x.login, { role: x.role, sources: x.sources, refs: x.refs });
+  const merged = new Map<
+    string,
+    { role: Role; sources: PeopleSource[]; refs: string[] | null }
+  >();
+  for (const x of got?.rows ?? [])
+    merged.set(x.login, { role: x.role, sources: x.sources, refs: x.refs });
   // The tenant's answer is complete through `through`; direct grants past it wait for the next page.
   const through = got ? got.through : null;
   for (const d of info?.collaborators ?? []) {
@@ -223,14 +413,24 @@ async function listCollaborators(c: V3Ctx): Promise<Response> {
     if (l <= after || (through !== null && l > through)) continue;
     const m = merged.get(l);
     if (m) {
-      m.sources = bySourceRole([{ kind: "direct", role_name: d.role }, ...m.sources]);
+      m.sources = bySourceRole([
+        { kind: "direct", role_name: d.role },
+        ...m.sources,
+      ]);
       if (rank(d.role) > rank(m.role)) m.role = d.role;
       m.refs = d.refs;
-    } else merged.set(l, { role: d.role, sources: [{ kind: "direct", role_name: d.role }], refs: d.refs });
+    } else
+      merged.set(l, {
+        role: d.role,
+        sources: [{ kind: "direct", role_name: d.role }],
+        refs: d.refs,
+      });
   }
   if (trimmed)
     for (const [l, x] of merged) {
-      const seen = x.sources.filter((src) => src.kind === "direct" || src.kind === "owner");
+      const seen = x.sources.filter(
+        (src) => src.kind === "direct" || src.kind === "owner",
+      );
       if (!seen.length) merged.delete(l);
       // The role these sources give (they're highest first), so a hidden team's grant doesn't show through.
       else Object.assign(x, { sources: seen, role: seen[0].role_name });
@@ -238,18 +438,46 @@ async function listCollaborators(c: V3Ctx): Promise<Response> {
   const logins = [...merged.keys()].sort();
   if (aff === "direct" && logins.length > 500) logins.length = 500;
   const page = logins.slice(skip, n);
-  const nextAfter = logins.length > n ? page[page.length - 1] : aff !== "direct" ? through : null;
-  const accounts = new Map((page.length ? await lookupAccountsWithChain(c.env, page) : []).map((a) => [a.login.toLowerCase(), a]));
+  const nextAfter =
+    logins.length > n
+      ? page[page.length - 1]
+      : aff !== "direct"
+        ? through
+        : null;
+  const accounts = new Map(
+    (page.length ? await lookupAccountsWithChain(c.env, page) : []).map((a) => [
+      a.login.toLowerCase(),
+      a,
+    ]),
+  );
   // Trimmed, roles through the org and its teams are hidden: an ancestor's too, so no limits show.
-  const limits = trimmed ? null : await chainLimits(c, tenant, [...accounts.values()], merged, aff === "all" && got ? { after, through } : null);
+  const limits = trimmed
+    ? null
+    : await chainLimits(
+        c,
+        tenant,
+        [...accounts.values()],
+        merged,
+        aff === "all" && got ? { after, through } : null,
+      );
   // An account deleted since its grant can't act here: it isn't listed.
   const items = page.flatMap((l) => {
     const a = accounts.get(l);
     const x = merged.get(l)!;
     if (!a || a.type === "Organization") return [];
     // V2: an agent acts here with at most its chain's lowest role (auth/can.ts chainCap): which, when it's lower.
-    const lim = a.type === "Bot" && limits ? limitOf(a.chain, x.role, limits) : null;
-    return [{ ...userOf(c, a), permissions: permissionsOf(x.role), role_name: x.role, ref_patterns: x.refs, sources: x.sources, ...(a.type === "Bot" ? { limited_by: lim } : {}) }];
+    const lim =
+      a.type === "Bot" && limits ? limitOf(a.chain, x.role, limits) : null;
+    return [
+      {
+        ...userOf(c, a),
+        permissions: permissionsOf(x.role),
+        role_name: x.role,
+        ref_patterns: x.refs,
+        sources: x.sources,
+        ...(a.type === "Bot" ? { limited_by: lim } : {}),
+      },
+    ];
   });
   const res = pageResponse(c, pg, items, nextAfter !== null);
   // Ours: whether this list leaves out roles through the org and its teams (the page says so).
@@ -272,15 +500,26 @@ async function listCollaborators(c: V3Ctx): Promise<Response> {
  * A login's role on this repository from every source (roleOf()): its account, the Repo DO's
  * policy for it, and its standing with the owner. 3 calls, in parallel.
  */
-async function roleOfLogin(c: V3Ctx, login: string): Promise<{ account: AccountRef | null; role: Role | null; limitedBy?: { login: string; role_name: Role | null } | null }> {
+async function roleOfLogin(
+  c: V3Ctx,
+  login: string,
+): Promise<{
+  account: AccountRef | null;
+  role: Role | null;
+  limitedBy?: { login: string; role_name: Role | null } | null;
+}> {
   if (!validLogin(login)) return { account: null, role: null };
   const owner = c.policy!.owner;
   // The account first: an agent's chain (V2, the directory's creator_id walk) goes with the two calls after it.
   const [a] = await lookupAccountsWithChain(c.env, [login]);
-  if (!a || a.type === "Organization") return { account: a ?? null, role: null };
+  if (!a || a.type === "Organization")
+    return { account: a ?? null, role: null };
   const chain = a.type === "Bot" ? a.chain : [];
   const links = chain.map((l) => l.login);
-  const [part, view] = await Promise.all([c.repo.policy(login, undefined, undefined, links), accountStub(c.env, owner).ownerView(login, links)]);
+  const [part, view] = await Promise.all([
+    c.repo.policy(login, undefined, undefined, links),
+    accountStub(c.env, owner).ownerView(login, links),
+  ]);
   if (!part) return { account: a, role: null };
   const subject: Subject = {
     id: a.id,
@@ -294,18 +533,27 @@ async function roleOfLogin(c: V3Ctx, login: string): Promise<{ account: AccountR
   };
   const policy: RepoPolicy = {
     ...part,
-    baseRole: part.ownerType === "Organization" ? (view?.baseRole ?? null) : null,
+    baseRole:
+      part.ownerType === "Organization" ? (view?.baseRole ?? null) : null,
     botOwner: view?.botOwner ?? null,
     ...(chain.length ? { chainOrgs: view?.chain ?? {} } : {}),
   };
   // The role can() acts on: capped by the chain, and by whom (null: nothing taken away).
   const cap = chainCap(subject, policy, ownRole(subject, policy));
-  return { account: a, role: roleOf(subject, policy), ...(a.type === "Bot" ? { limitedBy: cap ? { login: cap.login, role_name: cap.role } : null } : {}) };
+  return {
+    account: a,
+    role: roleOf(subject, policy),
+    ...(a.type === "Bot"
+      ? { limitedBy: cap ? { login: cap.login, role_name: cap.role } : null }
+      : {}),
+  };
 }
 
 /** `GET /repos/:owner/:repo/collaborators/:username`: 204 if they can read it, else 404. 3 calls. */
 async function isCollaborator(c: V3Ctx): Promise<Response> {
-  return (await roleOfLogin(c, c.params.username)).role ? noContent() : ghFail(404, "Not Found");
+  return (await roleOfLogin(c, c.params.username)).role
+    ? noContent()
+    : ghFail(404, "Not Found");
 }
 
 /** `GET /repos/:owner/:repo/collaborators/:username/permission`: their role from every source. 3 calls. */
@@ -315,7 +563,11 @@ async function collaboratorPermission(c: V3Ctx): Promise<Response> {
   return ghJson({
     permission: legacyPermission(r.role),
     role_name: r.role ?? "none",
-    user: { ...userOf(c, a), permissions: permissionsOf(r.role), role_name: r.role ?? "none" },
+    user: {
+      ...userOf(c, a),
+      permissions: permissionsOf(r.role),
+      role_name: r.role ?? "none",
+    },
     ...(r.limitedBy !== undefined ? { limited_by: r.limitedBy } : {}),
   });
 }
@@ -329,15 +581,38 @@ async function collaboratorPermission(c: V3Ctx): Promise<Response> {
 async function putCollaborator(c: V3Ctx): Promise<Response> {
   const b = await ghBody(c.req);
   const perm = b.permission ?? "push";
-  const role = (typeof perm === "string" && FROM_GITHUB[perm]) || ghFail(422, "permission must be pull, triage, push, maintain or admin");
+  const role =
+    (typeof perm === "string" && FROM_GITHUB[perm]) ||
+    ghFail(422, "permission must be pull, triage, push, maintain or admin");
   const pats = b.ref_patterns;
-  const refs = pats === undefined || pats === null ? null : Array.isArray(pats) && pats.length && pats.every(validPattern) ? (pats as string[]).map(normalizePattern) : ghFail(422, "ref_patterns must be a non-empty list of ref patterns, or null");
+  const refs =
+    pats === undefined || pats === null
+      ? null
+      : Array.isArray(pats) && pats.length && pats.every(validPattern)
+        ? (pats as string[]).map(normalizePattern)
+        : ghFail(
+            422,
+            "ref_patterns must be a non-empty list of ref patterns, or null",
+          );
   if (!validLogin(c.params.username)) ghFail(404, "Not Found");
   const [a] = await accountsForWrite(c.env, [c.params.username]);
   if (!a || a.type === "Organization") ghFail(404, "Not Found");
   const out = await inviteOrAdd(c, a!, { role, refs }, actor(c));
   if ("added" in out) return noContent();
-  return ghJson(invitationShape(c.origin, { id: c.policy!.id, full: c.full!.full, owner: c.full!.owner, name: c.full!.name }, out.invitation, a!), 201);
+  return ghJson(
+    invitationShape(
+      c.origin,
+      {
+        id: c.policy!.id,
+        full: c.full!.full,
+        owner: c.full!.owner,
+        name: c.full!.name,
+      },
+      out.invitation,
+      a!,
+    ),
+    201,
+  );
 }
 
 /**
@@ -345,7 +620,10 @@ async function putCollaborator(c: V3Ctx): Promise<Response> {
  * 1 call, and their home tenant drops its copies in the same request (2 more, when one was removed).
  */
 async function deleteCollaborator(c: V3Ctx): Promise<Response> {
-  if (validLogin(c.params.username) && (await c.repo.removeCollaborator(c.params.username, actor(c))) !== null)
+  if (
+    validLogin(c.params.username) &&
+    (await c.repo.removeCollaborator(c.params.username, actor(c))) !== null
+  )
     await hideRemoved(c.env, c.params.username, c.full!.owner, c.policy!.id);
   return noContent();
 }
@@ -355,8 +633,12 @@ async function deleteCollaborator(c: V3Ctx): Promise<Response> {
 /** `GET /repos/:owner/:repo/teams`: the teams granted it (org repositories). 2 calls; ≤ 500. */
 async function listRepoTeams(c: V3Ctx): Promise<Response> {
   const p = paging(c.url);
-  if (c.policy!.ownerType !== "Organization") return pageResponse(c, p, [], false);
-  const [info, org] = await Promise.all([c.repo.accessInfo(), accountStub(c.env, c.policy!.owner).profile()]);
+  if (c.policy!.ownerType !== "Organization")
+    return pageResponse(c, p, [], false);
+  const [info, org] = await Promise.all([
+    c.repo.accessInfo(),
+    accountStub(c.env, c.policy!.owner).profile(),
+  ]);
   if (!info || !org) return ghFail(404, "Not Found");
   const teams = await accountStub(c.env, org.login).teams();
   const bySlug = new Map(teams.map((t) => [t.slug, t]));
@@ -393,28 +675,83 @@ async function listRepoTeams(c: V3Ctx): Promise<Response> {
 // ---- events ----
 
 const ZERO = "0".repeat(40);
-const pascal = (s: string) => s.replace(/(^|[_.])(\w)/g, (_m, _s, ch: string) => ch.toUpperCase());
+const pascal = (s: string) =>
+  s.replace(/(^|[_.])(\w)/g, (_m, _s, ch: string) => ch.toUpperCase());
 
 /** GitHub's event for one of the index's feed rows; our `githost` field keeps the row. */
 function eventShape(c: V3Ctx, e: OutEvent, actors: Map<string, AccountRef>) {
-  const { id, cursor: _c, at, repo: _r, agent, agent_id: _a, kind: _k, type: t, notify: _n, ...data } = e;
+  const {
+    id,
+    cursor: _c,
+    at,
+    repo: _r,
+    agent,
+    agent_id: _a,
+    kind: _k,
+    type: t,
+    notify: _n,
+    ...data
+  } = e;
   const short = (ref: string) => ref.replace(/^refs\/(heads|tags)\//, "");
   let type: string;
   let payload: Record<string, unknown> = data;
   if (t === "ref.updated") {
     const ref = String(data.ref ?? "");
     const refType = ref.startsWith("refs/tags/") ? "tag" : "branch";
-    if (data.new === ZERO) (type = "DeleteEvent"), (payload = { ref: short(ref), ref_type: refType, pusher_type: "user" });
-    else if (data.old === ZERO) (type = "CreateEvent"), (payload = { ref: short(ref), ref_type: refType, master_branch: null, description: null, pusher_type: "user" });
-    else (type = "PushEvent"), (payload = { repository_id: c.policy!.id, push_id: id, ref, head: data.new, before: data.old });
+    if (data.new === ZERO)
+      ((type = "DeleteEvent"),
+        (payload = {
+          ref: short(ref),
+          ref_type: refType,
+          pusher_type: "user",
+        }));
+    else if (data.old === ZERO)
+      ((type = "CreateEvent"),
+        (payload = {
+          ref: short(ref),
+          ref_type: refType,
+          master_branch: null,
+          description: null,
+          pusher_type: "user",
+        }));
+    else
+      ((type = "PushEvent"),
+        (payload = {
+          repository_id: c.policy!.id,
+          push_id: id,
+          ref,
+          head: data.new,
+          before: data.old,
+        }));
   } else type = `${pascal(t)}Event`;
-  const a = e.agent_id ? { id: e.agent_id, login: agent, type: e.kind === "agent" ? "Bot" : "User" } : actors.get(agent.toLowerCase());
-  const u = simpleUser(c.origin, { id: a?.id, login: a?.login ?? agent, type: a?.type === "Bot" ? "Bot" : "User" });
+  const a = e.agent_id
+    ? {
+        id: e.agent_id,
+        login: agent,
+        type: e.kind === "agent" ? "Bot" : "User",
+      }
+    : actors.get(agent.toLowerCase());
+  const u = simpleUser(c.origin, {
+    id: a?.id,
+    login: a?.login ?? agent,
+    type: a?.type === "Bot" ? "Bot" : "User",
+  });
   return {
     id: String(id),
     type,
-    actor: { id: u.id, login: u.login, display_login: u.login, gravatar_id: "", url: u.url, avatar_url: u.avatar_url },
-    repo: { id: c.policy!.id, name: c.full!.full, url: `${c.origin}/api/v3/repos/${c.full!.full}` },
+    actor: {
+      id: u.id,
+      login: u.login,
+      display_login: u.login,
+      gravatar_id: "",
+      url: u.url,
+      avatar_url: u.avatar_url,
+    },
+    repo: {
+      id: c.policy!.id,
+      name: c.full!.full,
+      url: `${c.origin}/api/v3/repos/${c.full!.full}`,
+    },
     payload,
     public: c.policy!.visibility === "public",
     created_at: iso(at),
@@ -433,9 +770,15 @@ async function repoEvents(c: V3Ctx): Promise<Response> {
   const p = paging(c.url);
   const from = (p.page - 1) * p.perPage;
   if (from >= REPO_EVENTS_MAX) return pageResponse(c, p, [], false);
-  const { top, events } = (await c.repo.recentEvents(from, p.perPage + 1, [...NOT_IN_FEED])) as ReturnType<typeof recentEvents>;
+  const { top, events } = (await c.repo.recentEvents(from, p.perPage + 1, [
+    ...NOT_IN_FEED,
+  ])) as ReturnType<typeof recentEvents>;
   // The newest event fixes every page: a client that has it gets 304.
-  const cond = await conditional(c, top ? String(top.seq) : "none", top ? top.at : null);
+  const cond = await conditional(
+    c,
+    top ? String(top.seq) : "none",
+    top ? top.at : null,
+  );
   if (cond.notModified) return cond.notModified;
   // As the feed shows them (feedRow: `push` is ref.updated; access changes aren't listed;
   // recentEvents leaves old review.* rows out), whole.
@@ -443,24 +786,88 @@ async function repoEvents(c: V3Ctx): Promise<Response> {
   for (const ev of events.slice(0, p.perPage)) {
     const row = feedRow(ev);
     if (!row) continue;
-    rows.push({ ...row.data, id: ev.seq, cursor: String(ev.seq), at: Date.parse(ev.at), repo: c.full!.handle, agent: ev.actor.login, agent_id: ev.actor.id || null, kind: ev.actor.kind ?? (ev.actor.type === "Bot" ? "agent" : "human"), type: row.type } as OutEvent);
+    rows.push({
+      ...row.data,
+      id: ev.seq,
+      cursor: String(ev.seq),
+      at: Date.parse(ev.at),
+      repo: c.full!.handle,
+      agent: ev.actor.login,
+      agent_id: ev.actor.id || null,
+      kind: ev.actor.kind ?? (ev.actor.type === "Bot" ? "agent" : "human"),
+      type: row.type,
+    } as OutEvent);
   }
-  const logins = [...new Set(rows.filter((e) => !e.agent_id).map((e) => e.agent.toLowerCase()))];
-  const actors = new Map((logins.length ? await lookupAccounts(c.env, logins) : []).map((a) => [a.login.toLowerCase(), a]));
+  const logins = [
+    ...new Set(
+      rows.filter((e) => !e.agent_id).map((e) => e.agent.toLowerCase()),
+    ),
+  ];
+  const actors = new Map(
+    (logins.length ? await lookupAccounts(c.env, logins) : []).map((a) => [
+      a.login.toLowerCase(),
+      a,
+    ]),
+  );
   const more = events.length > p.perPage && from + p.perPage < REPO_EVENTS_MAX;
-  const out = pageResponse(c, p, rows.map((e) => eventShape(c, e, actors)), more);
+  const out = pageResponse(
+    c,
+    p,
+    rows.map((e) => eventShape(c, e, actors)),
+    more,
+  );
   for (const [k, v] of Object.entries(cond.headers)) out.headers.set(k, v);
   return out;
 }
 
 export const routes: Route[] = [
   { method: "PATCH", pattern: R, action: "members:admin", handler: patchRepo },
-  { method: "DELETE", pattern: R, action: "members:admin", handler: removeRepo },
-  { method: "GET", pattern: `${R}/collaborators`, action: "metadata:read", handler: listCollaborators },
-  { method: "GET", pattern: `${R}/collaborators/:username`, action: "metadata:read", handler: isCollaborator },
-  { method: "PUT", pattern: `${R}/collaborators/:username`, action: "members:admin", handler: putCollaborator },
-  { method: "DELETE", pattern: `${R}/collaborators/:username`, action: "members:admin", handler: deleteCollaborator },
-  { method: "GET", pattern: `${R}/collaborators/:username/permission`, action: "metadata:read", handler: collaboratorPermission },
-  { method: "GET", pattern: `${R}/teams`, action: "metadata:read", handler: listRepoTeams },
-  { method: "GET", pattern: `${R}/events`, action: "metadata:read", handler: repoEvents },
+  {
+    method: "DELETE",
+    pattern: R,
+    action: "members:admin",
+    handler: removeRepo,
+  },
+  {
+    method: "GET",
+    pattern: `${R}/collaborators`,
+    action: "metadata:read",
+    handler: listCollaborators,
+  },
+  {
+    method: "GET",
+    pattern: `${R}/collaborators/:username`,
+    action: "metadata:read",
+    handler: isCollaborator,
+  },
+  {
+    method: "PUT",
+    pattern: `${R}/collaborators/:username`,
+    action: "members:admin",
+    handler: putCollaborator,
+  },
+  {
+    method: "DELETE",
+    pattern: `${R}/collaborators/:username`,
+    action: "members:admin",
+    handler: deleteCollaborator,
+  },
+  {
+    method: "GET",
+    pattern: `${R}/collaborators/:username/permission`,
+    action: "metadata:read",
+    handler: collaboratorPermission,
+  },
+  {
+    method: "GET",
+    pattern: `${R}/teams`,
+    action: "metadata:read",
+    handler: listRepoTeams,
+  },
+  {
+    method: "GET",
+    pattern: `${R}/events`,
+    action: "metadata:read",
+    handler: repoEvents,
+  },
 ];

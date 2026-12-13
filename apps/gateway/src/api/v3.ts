@@ -11,15 +11,34 @@
 import { conditionalTag, ifNoneMatchHas, weakTag } from "./etag";
 import { accountStub, type Env, publicOrigin, repoStub } from "../env";
 import type { Kind, Principal } from "../registry";
-import { parseRepo, type RepoName, repoName, repoRef, storageKey } from "../accounts/names";
+import {
+  parseRepo,
+  type RepoName,
+  repoName,
+  repoRef,
+  storageKey,
+} from "../accounts/names";
 import type { Action } from "../auth/actions";
-import { ANONYMOUS, type Authenticated, type Authorized, authenticate, authorize, decide } from "../auth/authorize";
+import {
+  ANONYMOUS,
+  type Authenticated,
+  type Authorized,
+  authenticate,
+  authorize,
+  decide,
+} from "../auth/authorize";
 import type { Route as CodeRoute } from "../v3mount";
 import { routes as releasesRoutes } from "../releases/routes";
 import { routes as forksRoutes } from "../forks/routes";
 import { codeRoutes as codeReadRoutes } from "../code/v3";
 import { provenanceRoutes } from "../provenance/routes";
-import { type Decision, type FineGrainedOptIn, fineGrainedWrite, type RepoPolicy, type Subject } from "../auth/can";
+import {
+  type Decision,
+  type FineGrainedOptIn,
+  fineGrainedWrite,
+  type RepoPolicy,
+  type Subject,
+} from "../auth/can";
 import { credential } from "../auth/credentials";
 import { routes as collabRoutes } from "../issues/v3";
 import { routes as ciRoutes } from "../ci/api";
@@ -39,7 +58,12 @@ import { routes as orgRoutes } from "./v3-orgs";
 import { routes as repoRoutes } from "./v3-repos";
 import { routes as overlapRoutes } from "./v3-overlaps";
 import { routes as rateRoutes } from "./ratelimit";
-import { type MeterCtx, metered, RateLimited, rateHeaders } from "../auth/meter";
+import {
+  type MeterCtx,
+  metered,
+  RateLimited,
+  rateHeaders,
+} from "../auth/meter";
 import { afterResponse } from "../search/seam";
 
 export type { Action } from "../auth/actions";
@@ -68,7 +92,15 @@ export interface V3Ctx {
   /** authenticate()'s whole answer (account profile, session, cookie); null on "public" routes. */
   auth: Authenticated | null;
   /** Attribution: the name and kind events and the ref log record. */
-  actor: { name: string; kind: Kind; id?: number; owner?: string | null; ownerId?: number | null; ownerType?: "User" | "Bot" | "Organization" | null; chain?: import("../auth/can").ChainLink[] };
+  actor: {
+    name: string;
+    kind: Kind;
+    id?: number;
+    owner?: string | null;
+    ownerId?: number | null;
+    ownerType?: "User" | "Bot" | "Organization" | null;
+    chain?: import("../auth/can").ChainLink[];
+  };
   /** Repository routes: the access table; null elsewhere. */
   policy: RepoPolicy | null;
   /** can() for this subject on this repository (repository routes; elsewhere, always 404). */
@@ -113,7 +145,11 @@ export class GhError extends Error {
 }
 
 /** Throw a GitHub-shaped error; the router answers it. */
-export const ghFail = (status: number, message: string, extra?: Record<string, unknown>): never => {
+export const ghFail = (
+  status: number,
+  message: string,
+  extra?: Record<string, unknown>,
+): never => {
   throw new GhError(status, message, extra);
 };
 
@@ -129,20 +165,42 @@ export async function ghBody(req: Request): Promise<Record<string, unknown>> {
   } catch {
     return ghFail(400, "Problems parsing JSON");
   }
-  return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : ghFail(400, "Body should be a JSON object");
+  return v && typeof v === "object" && !Array.isArray(v)
+    ? (v as Record<string, unknown>)
+    : ghFail(400, "Body should be a JSON object");
 }
 
-export const ghJson = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
-  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8", ...headers } });
+export const ghJson = (
+  body: unknown,
+  status = 200,
+  headers: Record<string, string> = {},
+) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8", ...headers },
+  });
 
-export function ghError(status: number, message: string, extra: Record<string, unknown> = {}): Response {
-  return ghJson({ message, documentation_url: DOCS, status: String(status), ...extra }, status);
+export function ghError(
+  status: number,
+  message: string,
+  extra: Record<string, unknown> = {},
+): Response {
+  return ghJson(
+    { message, documentation_url: DOCS, status: String(status), ...extra },
+    status,
+  );
 }
 
 /** A refusal from can(), GitHub-shaped (with our `hint`). */
 export function refusal(d: Extract<Decision, { ok: false }>): Response {
   if (d.status === 404) return ghError(404, "Not Found");
-  if (d.status === 401) return ghError(401, d.reason === "authentication required" ? "Requires authentication" : d.reason);
+  if (d.status === 401)
+    return ghError(
+      401,
+      d.reason === "authentication required"
+        ? "Requires authentication"
+        : d.reason,
+    );
   return ghError(403, d.reason, d.hint ? { hint: d.hint } : {});
 }
 
@@ -150,11 +208,36 @@ export function refusal(d: Extract<Decision, { ok: false }>): Response {
 
 /** Search does its own authorization (search/api.ts); mounted here unchanged. */
 const searchRoutes: Route[] = [
-  { method: "GET", pattern: "/search/code", action: "public", handler: (c) => searchApi(c.req, c.env as SearchEnv, c.url) },
-  { method: "GET", pattern: "/search/index/:repo", action: "public", handler: (c) => searchApi(c.req, c.env as SearchEnv, c.url) },
-  { method: "GET", pattern: "/search/index/:owner/:name", action: "public", handler: (c) => searchApi(c.req, c.env as SearchEnv, c.url) },
-  ...["repositories", "commits", "issues"].map((k): Route => ({ method: "GET", pattern: `/search/${k}`, action: "public", handler: (c) => searchApi(c.req, c.env as SearchEnv, c.url) })),
-  { method: "POST", pattern: "/search/reindex", action: "public", handler: (c) => searchApi(c.req, c.env as SearchEnv, c.url) },
+  {
+    method: "GET",
+    pattern: "/search/code",
+    action: "public",
+    handler: (c) => searchApi(c.req, c.env as SearchEnv, c.url),
+  },
+  {
+    method: "GET",
+    pattern: "/search/index/:repo",
+    action: "public",
+    handler: (c) => searchApi(c.req, c.env as SearchEnv, c.url),
+  },
+  {
+    method: "GET",
+    pattern: "/search/index/:owner/:name",
+    action: "public",
+    handler: (c) => searchApi(c.req, c.env as SearchEnv, c.url),
+  },
+  ...["repositories", "commits", "issues"].map((k): Route => ({
+    method: "GET",
+    pattern: `/search/${k}`,
+    action: "public",
+    handler: (c) => searchApi(c.req, c.env as SearchEnv, c.url),
+  })),
+  {
+    method: "POST",
+    pattern: "/search/reindex",
+    action: "public",
+    handler: (c) => searchApi(c.req, c.env as SearchEnv, c.url),
+  },
 ];
 
 /**
@@ -171,7 +254,11 @@ function codeRoutes(table: CodeRoute[]): Route[] {
       const p = c.policy!;
       const auth = c.auth as Authorized;
       const repo = repoRef(repoName(p.owner, p.name), p.id);
-      const principal: Principal = { name: auth.actor.name, kind: auth.actor.kind, admin: auth.subject.siteAdmin };
+      const principal: Principal = {
+        name: auth.actor.name,
+        kind: auth.actor.kind,
+        admin: auth.subject.siteAdmin,
+      };
       return r.handler({
         env: c.env,
         req: c.req,
@@ -181,7 +268,8 @@ function codeRoutes(table: CodeRoute[]): Route[] {
         auth,
         repo,
         stub: c.repo,
-        can: (action: string, ref?: string) => auth.can(action as Action, ref).ok,
+        can: (action: string, ref?: string) =>
+          auth.can(action as Action, ref).ok,
       });
     },
   }));
@@ -217,7 +305,14 @@ export const ROUTES: Route[] = [
 ];
 
 /** Match `path` (after /api/v3, no trailing slash) to a route; `allowed` lists methods for a 405. */
-export function matchRoute(routes: Route[], method: string, path: string): { route: Route; params: Record<string, string> } | { allowed: string[] } | null {
+export function matchRoute(
+  routes: Route[],
+  method: string,
+  path: string,
+):
+  | { route: Route; params: Record<string, string> }
+  | { allowed: string[] }
+  | null {
   const segs = path.split("/");
   const allowed: string[] = [];
   const decode = (s: string): string | null => {
@@ -234,12 +329,18 @@ export function matchRoute(routes: Route[], method: string, path: string): { rou
     // lies between them (at least one segment).
     const w = ps.findIndex((p) => p.startsWith("*"));
     const tail = w < 0 ? 0 : ps.length - 1 - w;
-    if (w < 0 ? ps.length !== segs.length : segs.length < ps.length - (tail ? 0 : 1)) continue;
+    if (
+      w < 0
+        ? ps.length !== segs.length
+        : segs.length < ps.length - (tail ? 0 : 1)
+    )
+      continue;
     const params: Record<string, string> = {};
     let ok = true;
     // Pattern segment i lines up with path segment at(i): before the wildcard from the start,
     // after it from the end.
-    const at = (i: number) => (w >= 0 && i > w ? segs.length - (ps.length - i) : i);
+    const at = (i: number) =>
+      w >= 0 && i > w ? segs.length - (ps.length - i) : i;
     for (let i = 0; i < ps.length && ok; i++) {
       if (i === w) {
         const v = decode(segs.slice(w, segs.length - tail).join("/"));
@@ -252,7 +353,11 @@ export function matchRoute(routes: Route[], method: string, path: string): { rou
       } else ok = ps[i] === segs[at(i)];
     }
     if (!ok) continue;
-    if (route.method === method || (method === "HEAD" && route.method === "GET")) return { route, params };
+    if (
+      route.method === method ||
+      (method === "HEAD" && route.method === "GET")
+    )
+      return { route, params };
     if (!allowed.includes(route.method)) allowed.push(route.method);
   }
   return allowed.length ? { allowed } : null;
@@ -260,12 +365,21 @@ export function matchRoute(routes: Route[], method: string, path: string): { rou
 
 const crossSite = (req: Request, url: URL) => {
   const origin = req.headers.get("origin");
-  return !(req.headers.get("content-type") ?? "").startsWith("application/json") || (origin !== null && origin !== url.origin);
+  return (
+    !(req.headers.get("content-type") ?? "").startsWith("application/json") ||
+    (origin !== null && origin !== url.origin)
+  );
 };
 
-const noRepo = (): Decision => ({ ok: false, status: 404, reason: "repository not found" });
+const noRepo = (): Decision => ({
+  ok: false,
+  status: 404,
+  reason: "repository not found",
+});
 
-const publicCtx = (c: Pick<V3Ctx, "env" | "req" | "url" | "origin" | "params">): V3Ctx => ({
+const publicCtx = (
+  c: Pick<V3Ctx, "env" | "req" | "url" | "origin" | "params">,
+): V3Ctx => ({
   ...c,
   subject: ANONYMOUS,
   principal: null,
@@ -281,20 +395,33 @@ const publicCtx = (c: Pick<V3Ctx, "env" | "req" | "url" | "origin" | "params">):
 /** Every /api/v3 path; GETs answer conditionally (`conditionalize`); HEAD is GET without the body. */
 export async function v3(req: Request, env: Env, url: URL): Promise<Response> {
   const head = req.method === "HEAD";
-  const r = head ? new Request(req.url, { method: "GET", headers: req.headers }) : req;
+  const r = head
+    ? new Request(req.url, { method: "GET", headers: req.headers })
+    : req;
   const path = url.pathname.slice("/api/v3".length).replace(/\/+$/, "") || "/";
   // Rate limits (docs/API.md "Rate limits"): a conditional request is charged 0 now, and 1 below
   // if it answers 200; GET /rate_limit is free; writes count toward the secondary limit.
-  const conditionalReq = r.headers.has("if-none-match") || r.headers.has("if-modified-since");
+  const conditionalReq =
+    r.headers.has("if-none-match") || r.headers.has("if-modified-since");
   const write = r.method !== "GET";
-  const meter = { resource: "core" as const, cost: conditionalReq || path === "/rate_limit" ? 0 : 1, write, conditional: conditionalReq };
+  const meter = {
+    resource: "core" as const,
+    cost: conditionalReq || path === "/rate_limit" ? 0 : 1,
+    write,
+    conditional: conditionalReq,
+  };
   return metered(meter, async (m) => {
     const res = await dispatch(r, env, url);
     const out = r.method === "GET" ? await conditionalize(r, res) : res;
-    if (conditionalReq && out.status === 200 && path !== "/rate_limit") await chargeAfter(env, m);
+    if (conditionalReq && out.status === 200 && path !== "/rate_limit")
+      await chargeAfter(env, m);
     const h = new Headers(out.headers);
     for (const [k, v] of Object.entries(rateHeaders(m))) h.set(k, v);
-    return new Response(head ? null : out.body, { status: out.status, statusText: out.statusText, headers: h });
+    return new Response(head ? null : out.body, {
+      status: out.status,
+      statusText: out.statusText,
+      headers: h,
+    });
   });
 }
 
@@ -307,11 +434,20 @@ export async function chargeAfter(env: Env, m: MeterCtx): Promise<void> {
   const w = m.who;
   if (!w || !m.rate || m.rate.refused) return;
   let p: Promise<unknown> | null = null;
-  if (w.kind === "account") p = accountStub(env, w.login).chargeLate(w.tokenId, m.meter.resource, 1);
-  else if (w.kind === "job") p = repoStub(env, w.repo).chargeJobLate(w.job, m.meter.resource, 1);
+  if (w.kind === "account")
+    p = accountStub(env, w.login).chargeLate(w.tokenId, m.meter.resource, 1);
+  else if (w.kind === "job")
+    p = repoStub(env, w.repo).chargeJobLate(w.job, m.meter.resource, 1);
   if (!p) return;
   const b = m.rate[m.meter.resource];
-  m.rate = { ...m.rate, [m.meter.resource]: { ...b, used: b.used + 1, remaining: Math.max(0, b.remaining - 1) } };
+  m.rate = {
+    ...m.rate,
+    [m.meter.resource]: {
+      ...b,
+      used: b.used + 1,
+      remaining: Math.max(0, b.remaining - 1),
+    },
+  };
   const pending = afterResponse(p);
   if (pending) await pending;
 }
@@ -319,7 +455,10 @@ export async function chargeAfter(env: Env, m: MeterCtx): Promise<void> {
 // ---- conditional requests (docs/API.md, "Conditional requests") ----
 
 /** What a conditional answer carries: caching stays private to the caller who was authorized. */
-const CACHE_HEADERS = { "cache-control": "private, max-age=60, s-maxage=60", vary: "Accept, Authorization, Cookie" };
+const CACHE_HEADERS = {
+  "cache-control": "private, max-age=60, s-maxage=60",
+  vary: "Accept, Authorization, Cookie",
+};
 
 /** Whether `If-None-Match` names `tag` (weak comparison; `*` matches anything). */
 function noneMatch(req: Request, tag: string): boolean {
@@ -330,8 +469,16 @@ function noneMatch(req: Request, tag: string): boolean {
  * `Last-Modified` for a change at `ms`, or null while that second is still running: a later
  * change in the same second would share the date, and `If-Modified-Since` would hide it.
  */
-export function lastModified(ms: number | null, now = Date.now()): string | null {
-  if (ms === null || !Number.isFinite(ms) || Math.floor(ms / 1000) >= Math.floor(now / 1000)) return null;
+export function lastModified(
+  ms: number | null,
+  now = Date.now(),
+): string | null {
+  if (
+    ms === null ||
+    !Number.isFinite(ms) ||
+    Math.floor(ms / 1000) >= Math.floor(now / 1000)
+  )
+    return null;
   return new Date(ms).toUTCString();
 }
 
@@ -339,7 +486,9 @@ export function lastModified(ms: number | null, now = Date.now()): string | null
 function fresh(req: Request, tag: string, modified: string | null): boolean {
   if (req.headers.has("if-none-match")) return noneMatch(req, tag);
   const since = Date.parse(req.headers.get("if-modified-since") ?? "");
-  return modified !== null && !Number.isNaN(since) && Date.parse(modified) <= since;
+  return (
+    modified !== null && !Number.isNaN(since) && Date.parse(modified) <= since
+  );
 }
 
 /** 304 with the validator and caching headers, no body. */
@@ -359,10 +508,16 @@ function notModified(tag: string, extra: Headers | null = null): Response {
  * is already built: no subrequests. Answers that set their own ETag (`conditional`) pass through.
  */
 async function conditionalize(req: Request, res: Response): Promise<Response> {
-  if (res.status !== 200 || res.headers.has("etag") || !/^application\/json/.test(res.headers.get("content-type") ?? "")) return res;
+  if (
+    res.status !== 200 ||
+    res.headers.has("etag") ||
+    !/^application\/json/.test(res.headers.get("content-type") ?? "")
+  )
+    return res;
   const body = await res.arrayBuffer();
   const tag = await weakTag(body);
-  if (fresh(req, tag, res.headers.get("last-modified"))) return notModified(tag, res.headers);
+  if (fresh(req, tag, res.headers.get("last-modified")))
+    return notModified(tag, res.headers);
   const h = new Headers(res.headers);
   h.set("etag", tag);
   for (const [k, v] of Object.entries(CACHE_HEADERS)) h.set(k, v);
@@ -388,23 +543,46 @@ export async function conditional(
   changedAt: number | null = null,
   extra: Record<string, string> = {},
 ): Promise<{ notModified: Response | null; headers: Record<string, string> }> {
-  const tag = await conditionalTag(c.subject?.login ?? "", `${c.url.pathname}${c.url.search}`, version);
+  const tag = await conditionalTag(
+    c.subject?.login ?? "",
+    `${c.url.pathname}${c.url.search}`,
+    version,
+  );
   const lm = lastModified(changedAt);
-  const headers: Record<string, string> = { ...CACHE_HEADERS, etag: tag, ...(lm ? { "last-modified": lm } : {}), ...extra };
-  if (c.req.method !== "GET" || !fresh(c.req, tag, lm)) return { notModified: null, headers };
+  const headers: Record<string, string> = {
+    ...CACHE_HEADERS,
+    etag: tag,
+    ...(lm ? { "last-modified": lm } : {}),
+    ...extra,
+  };
+  if (c.req.method !== "GET" || !fresh(c.req, tag, lm))
+    return { notModified: null, headers };
   return { notModified: notModified(tag, new Headers(headers)), headers };
 }
 
 /** A "user" route's context, from one authenticate() answer (/api/graphql's createRepository). */
-export function userContext(base: Pick<V3Ctx, "env" | "req" | "url" | "origin" | "params">, a: Authenticated): V3Ctx {
-  return { ...publicCtx(base), subject: a.subject, principal: a.principal, auth: a, actor: a.actor };
+export function userContext(
+  base: Pick<V3Ctx, "env" | "req" | "url" | "origin" | "params">,
+  a: Authenticated,
+): V3Ctx {
+  return {
+    ...publicCtx(base),
+    subject: a.subject,
+    principal: a.principal,
+    auth: a,
+    actor: a.actor,
+  };
 }
 
 /**
  * A repository route's context, from one authorize() answer. Also used by /api/graphql
  * (api/graphql/dispatch.ts), which calls the same route handlers in process.
  */
-export function repoContext(base: Pick<V3Ctx, "env" | "req" | "url" | "origin" | "params">, auth: Authorized, rn: RepoName): V3Ctx {
+export function repoContext(
+  base: Pick<V3Ctx, "env" | "req" | "url" | "origin" | "params">,
+  auth: Authorized,
+  rn: RepoName,
+): V3Ctx {
   return {
     ...base,
     subject: auth.subject,
@@ -427,16 +605,34 @@ async function dispatch(req: Request, env: Env, url: URL): Promise<Response> {
     try {
       await authenticate(env, req);
     } catch (e) {
-      if (e instanceof RateLimited) return ghJson({ message: e.message, documentation_url: e.documentationUrl, status: String(e.status) }, e.status);
+      if (e instanceof RateLimited)
+        return ghJson(
+          {
+            message: e.message,
+            documentation_url: e.documentationUrl,
+            status: String(e.status),
+          },
+          e.status,
+        );
       throw e;
     }
   }
   if (!m) return ghError(404, "Not Found");
   if (!("route" in m))
-    return new Response(JSON.stringify({ message: `Method not allowed; use ${m.allowed.join(", ")}`, documentation_url: DOCS, status: "405" }), {
-      status: 405,
-      headers: { "content-type": "application/json; charset=utf-8", allow: m.allowed.join(", ") },
-    });
+    return new Response(
+      JSON.stringify({
+        message: `Method not allowed; use ${m.allowed.join(", ")}`,
+        documentation_url: DOCS,
+        status: "405",
+      }),
+      {
+        status: 405,
+        headers: {
+          "content-type": "application/json; charset=utf-8",
+          allow: m.allowed.join(", "),
+        },
+      },
+    );
   const { route, params } = m;
   try {
     const base = { env, req, url, origin: publicOrigin(env, url), params };
@@ -447,26 +643,57 @@ async function dispatch(req: Request, env: Env, url: URL): Promise<Response> {
       // One Account DO call (none for the admin token or an anonymous caller).
       const a = await authenticate(env, req);
       if (a.badCredentials) return ghError(401, "Bad credentials");
-      if (!a.principal) return route.action === "any" ? await route.handler(publicCtx(base)) : ghError(401, "Requires authentication");
-      if (a.viaCookie && write && crossSite(req, url)) return ghError(403, "cross-site request refused");
+      if (!a.principal)
+        return route.action === "any"
+          ? await route.handler(publicCtx(base))
+          : ghError(401, "Requires authentication");
+      if (a.viaCookie && write && crossSite(req, url))
+        return ghError(403, "cross-site request refused");
       // Account- and org-level writes: decided here once, for every route (no subrequests).
-      const refused = write && a.subject.token ? fineGrainedWrite(a.subject.token, route.fineGrained) : null;
+      const refused =
+        write && a.subject.token
+          ? fineGrainedWrite(a.subject.token, route.fineGrained)
+          : null;
       if (refused) return ghError(403, refused);
-      return await route.handler({ ...publicCtx(base), subject: a.subject, principal: a.principal, auth: a, actor: a.actor });
+      return await route.handler({
+        ...publicCtx(base),
+        subject: a.subject,
+        principal: a.principal,
+        auth: a,
+        actor: a.actor,
+      });
     }
 
     // A repository route: authorize() (2 DO calls, a 3rd only to re-ask a refusal), then can(action).
-    const rn = params.owner !== undefined && params.repo !== undefined ? parseRepo(`${params.owner}/${params.repo}`) : null;
-    if (!rn) return credential(req, env) === null ? ghError(401, "Requires authentication") : ghError(404, "Not Found");
-    const auth = await authorize(env, req, rn, { action: route.action, fresh: route.fresh });
+    const rn =
+      params.owner !== undefined && params.repo !== undefined
+        ? parseRepo(`${params.owner}/${params.repo}`)
+        : null;
+    if (!rn)
+      return credential(req, env) === null
+        ? ghError(401, "Requires authentication")
+        : ghError(404, "Not Found");
+    const auth = await authorize(env, req, rn, {
+      action: route.action,
+      fresh: route.fresh,
+    });
     if (auth.badCredentials) return ghError(401, "Bad credentials");
-    if (auth.viaCookie && write && crossSite(req, url)) return ghError(403, "cross-site request refused");
+    if (auth.viaCookie && write && crossSite(req, url))
+      return ghError(403, "cross-site request refused");
     const d = auth.can(route.action);
     if (!d.ok) return refusal(d);
     return await route.handler(repoContext(base, auth, rn));
   } catch (e) {
     if (e instanceof GhError) return ghError(e.status, e.message, e.extra);
-    if (e instanceof RateLimited) return ghJson({ message: e.message, documentation_url: e.documentationUrl, status: String(e.status) }, e.status);
+    if (e instanceof RateLimited)
+      return ghJson(
+        {
+          message: e.message,
+          documentation_url: e.documentationUrl,
+          status: String(e.status),
+        },
+        e.status,
+      );
     console.error(e);
     return ghError(500, "internal error");
   }
@@ -485,7 +712,9 @@ export function paging(url: URL, def = 30): Paging {
     const v = url.searchParams.get(k);
     if (v === null || v === "") return d;
     const n = Number(v);
-    return Number.isInteger(n) && n >= 1 ? n : ghFail(422, `${k} must be a positive integer`);
+    return Number.isInteger(n) && n >= 1
+      ? n
+      : ghFail(422, `${k} must be a positive integer`);
   };
   return { page: num("page", 1), perPage: Math.min(num("per_page", def), 100) };
 }
@@ -494,8 +723,15 @@ export function paging(url: URL, def = 30): Paging {
  * GitHub's `Link` header for a page: `prev`, `next`, `last` (when `total` is known) and `first`.
  * `more` says whether a next page exists when the total isn't known.
  */
-export function linkHeader(url: URL, origin: string, p: Paging, more: boolean, total?: number): string | null {
-  const last = total === undefined ? null : Math.max(1, Math.ceil(total / p.perPage));
+export function linkHeader(
+  url: URL,
+  origin: string,
+  p: Paging,
+  more: boolean,
+  total?: number,
+): string | null {
+  const last =
+    total === undefined ? null : Math.max(1, Math.ceil(total / p.perPage));
   const at = (n: number) => {
     const u = new URL(url.pathname + url.search, origin);
     u.searchParams.set("per_page", String(p.perPage));
@@ -504,14 +740,21 @@ export function linkHeader(url: URL, origin: string, p: Paging, more: boolean, t
   };
   const out: string[] = [];
   if (p.page > 1) out.push(`${at(p.page - 1)}; rel="prev"`);
-  if (last !== null ? p.page < last : more) out.push(`${at(p.page + 1)}; rel="next"`);
+  if (last !== null ? p.page < last : more)
+    out.push(`${at(p.page + 1)}; rel="next"`);
   if (last !== null && p.page < last) out.push(`${at(last)}; rel="last"`);
   if (p.page > 1) out.push(`${at(1)}; rel="first"`);
   return out.length ? out.join(", ") : null;
 }
 
 /** A JSON page with its Link header. */
-export function pageResponse(c: Pick<V3Ctx, "url" | "origin">, p: Paging, items: unknown[], more: boolean, total?: number): Response {
+export function pageResponse(
+  c: Pick<V3Ctx, "url" | "origin">,
+  p: Paging,
+  items: unknown[],
+  more: boolean,
+  total?: number,
+): Response {
   const link = linkHeader(c.url, c.origin, p, more, total);
   return ghJson(items, 200, link ? { link } : {});
 }

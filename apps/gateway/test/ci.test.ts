@@ -1,12 +1,29 @@
 // CI state in the Repo DO (src/ci/store.ts): the watchdog and the required-checks helper.
 // The API end to end is in tests/api/ci.ts.
-import { env, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
+import {
+  env,
+  runDurableObjectAlarm,
+  runInDurableObject,
+} from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { repoStub } from "../src/env";
 import type { Repo } from "../src/repo";
 import { verifyJobToken } from "../src/auth/jobtoken";
-import { bumpCiVersion, ciAlarm, ciOp, CiStore, DISPATCH_HORIZON_MS, requiredChecksState, STALL_MS } from "../src/ci/store";
-import { artifactKey, openUpload, sealUpload, summaryKey } from "../src/ci/artifacts";
+import {
+  bumpCiVersion,
+  ciAlarm,
+  ciOp,
+  CiStore,
+  DISPATCH_HORIZON_MS,
+  requiredChecksState,
+  STALL_MS,
+} from "../src/ci/store";
+import {
+  artifactKey,
+  openUpload,
+  sealUpload,
+  summaryKey,
+} from "../src/ci/artifacts";
 import { liveKey, logKey } from "../src/ci/names";
 import { ACCESS_SCHEMA, setCollaborator } from "../src/repo/access";
 import { conditionalTag } from "../src/api/etag";
@@ -15,7 +32,11 @@ const SHA = "a".repeat(40);
 let n = 0;
 const fresh = () => repoStub(env, `ci-unit-${++n}-${Date.now()}`);
 
-async function register(stub: ReturnType<typeof fresh>, jobs = [{ key: "build", name: "build", needs: [] as string[] }], extra: Record<string, unknown> = {}) {
+async function register(
+  stub: ReturnType<typeof fresh>,
+  jobs = [{ key: "build", name: "build", needs: [] as string[] }],
+  extra: Record<string, unknown> = {},
+) {
   return (await stub.ci("register", {
     repo: "acceptance/x",
     dispatchId: crypto.randomUUID(),
@@ -31,42 +52,83 @@ async function register(stub: ReturnType<typeof fresh>, jobs = [{ key: "build", 
 }
 
 describe("alarm turns and CI's version (the ETags' change counter)", () => {
-  const version = (stub: ReturnType<typeof fresh>) => runInDurableObject(stub, (_: Repo, state) => state.storage.sql.exec<{ v: string }>("SELECT v FROM ci_meta WHERE k = 'version'").toArray()[0]?.v ?? "0");
+  const version = (stub: ReturnType<typeof fresh>) =>
+    runInDurableObject(
+      stub,
+      (_: Repo, state) =>
+        state.storage.sql
+          .exec<{ v: string }>("SELECT v FROM ci_meta WHERE k = 'version'")
+          .toArray()[0]?.v ?? "0",
+    );
 
   it("a turn with nothing to do keeps it, so no ETag moves; a turn that changes a run moves it", async () => {
     const stub = fresh();
     const reg = await register(stub);
-    await stub.ci("jobUpdate", { repo: "acceptance/x", id: reg.jobIds.build, update: { status: "in_progress", steps: [] } });
+    await stub.ci("jobUpdate", {
+      repo: "acceptance/x",
+      id: reg.jobIds.build,
+      update: { status: "in_progress", steps: [] },
+    });
     // The first turn has work: it sweeps this registration, which has no dispatch (registered directly).
     const v = await version(stub);
-    await runInDurableObject(stub, (_: Repo, state) => ciAlarm(state.storage, env));
+    await runInDurableObject(stub, (_: Repo, state) =>
+      ciAlarm(state.storage, env),
+    );
     const v0 = await version(stub);
     expect(Number(v0)).toBeGreaterThan(Number(v));
     // Any alarm turn runs ciAlarm (a record pass's, retention's): with nothing due, nothing moves.
-    await runInDurableObject(stub, (_: Repo, state) => ciAlarm(state.storage, env));
-    await runInDurableObject(stub, (_: Repo, state) => ciAlarm(state.storage, env));
+    await runInDurableObject(stub, (_: Repo, state) =>
+      ciAlarm(state.storage, env),
+    );
+    await runInDurableObject(stub, (_: Repo, state) =>
+      ciAlarm(state.storage, env),
+    );
     expect(await version(stub)).toBe(v0);
     // A run whose runner went quiet: the turn fails it, and the version moves.
-    await runInDurableObject(stub, (_: Repo, state) => state.storage.sql.exec("UPDATE ci_runs SET last_seen = ?", Date.now() - STALL_MS - 1000));
-    await runInDurableObject(stub, (_: Repo, state) => ciAlarm(state.storage, env));
+    await runInDurableObject(stub, (_: Repo, state) =>
+      state.storage.sql.exec(
+        "UPDATE ci_runs SET last_seen = ?",
+        Date.now() - STALL_MS - 1000,
+      ),
+    );
+    await runInDurableObject(stub, (_: Repo, state) =>
+      ciAlarm(state.storage, env),
+    );
     expect(Number(await version(stub))).toBeGreaterThan(Number(v0));
-    const run = (await stub.ci("getRun", { repo: "acceptance/x", id: reg.runId })) as { conclusion: string };
+    const run = (await stub.ci("getRun", {
+      repo: "acceptance/x",
+      id: reg.runId,
+    })) as { conclusion: string };
     expect(run.conclusion).toBe("failure");
   });
 
   it("never reuses a number: an ETag read during an idle turn doesn't match what a later change writes", async () => {
     const stub = fresh();
     const reg = await register(stub);
-    await stub.ci("jobUpdate", { repo: "acceptance/x", id: reg.jobIds.build, update: { status: "in_progress", steps: [] } });
-    await runInDurableObject(stub, (_: Repo, state) => ciAlarm(state.storage, env)); // settles the registration
+    await stub.ci("jobUpdate", {
+      repo: "acceptance/x",
+      id: reg.jobIds.build,
+      update: { status: "in_progress", steps: [] },
+    });
+    await runInDurableObject(stub, (_: Repo, state) =>
+      ciAlarm(state.storage, env),
+    ); // settles the registration
     const url = `/repos/acceptance/x/actions/runs/${reg.runId}`;
     const read = (inm: string | null) =>
-      runInDurableObject(stub, (_: Repo, state) => ciOp(state.storage, env, "getRun", { repo: "acceptance/x", id: reg.runId, $cond: { who: "alice", url, inm } })) as Promise<{ $version: string; $notModified?: boolean }>;
+      runInDurableObject(stub, (_: Repo, state) =>
+        ciOp(state.storage, env, "getRun", {
+          repo: "acceptance/x",
+          id: reg.runId,
+          $cond: { who: "alice", url, inm },
+        }),
+      ) as Promise<{ $version: string; $notModified?: boolean }>;
     const v0 = (await read(null)).$version;
     // An idle turn; a read while it runs sees the number it bumped to, and caches that ETag.
     const during = await runInDurableObject(stub, async (_: Repo, state) => {
       const turn = ciAlarm(state.storage, env);
-      const seen = state.storage.sql.exec<{ v: string }>("SELECT v FROM ci_meta WHERE k = 'version'").one().v;
+      const seen = state.storage.sql
+        .exec<{ v: string }>("SELECT v FROM ci_meta WHERE k = 'version'")
+        .one().v;
       await turn;
       return seen;
     });
@@ -77,17 +139,26 @@ describe("alarm turns and CI's version (the ETags' change counter)", () => {
     // twice today, which would skip this one by luck; the counter doesn't rely on that.)
     const once = await runInDurableObject(stub, (_: Repo, state) => {
       bumpCiVersion(state.storage.sql);
-      return state.storage.sql.exec<{ v: string }>("SELECT v FROM ci_meta WHERE k = 'version'").one().v;
+      return state.storage.sql
+        .exec<{ v: string }>("SELECT v FROM ci_meta WHERE k = 'version'")
+        .one().v;
     });
     expect(Number(once)).toBeGreaterThan(Number(during));
     // A real change: the run completes. The ETag cached during the idle turn must not match it.
-    await stub.ci("jobUpdate", { repo: "acceptance/x", id: reg.jobIds.build, update: { status: "completed", conclusion: "success", steps: [] } });
+    await stub.ci("jobUpdate", {
+      repo: "acceptance/x",
+      id: reg.jobIds.build,
+      update: { status: "completed", conclusion: "success", steps: [] },
+    });
     const after = await read(stale);
     expect(after.$notModified).toBeUndefined();
     expect(after.$version).not.toBe(during);
     expect(after.$version).not.toBe(v0);
     // And an unchanged run still answers 304 to its own current ETag.
-    expect((await read(await conditionalTag("alice", url, after.$version))).$notModified).toBe(true);
+    expect(
+      (await read(await conditionalTag("alice", url, after.$version)))
+        .$notModified,
+    ).toBe(true);
   });
 });
 
@@ -95,23 +166,39 @@ describe("watchdog", () => {
   it("arms an alarm when a run registers, and fails the run once the runner goes quiet", async () => {
     const stub = fresh();
     const reg = await register(stub);
-    await stub.ci("jobUpdate", { repo: "acceptance/x", id: reg.jobIds.build, update: { status: "in_progress", steps: [] } });
-    const at = await runInDurableObject(stub, (_: Repo, state) => state.storage.getAlarm());
+    await stub.ci("jobUpdate", {
+      repo: "acceptance/x",
+      id: reg.jobIds.build,
+      update: { status: "in_progress", steps: [] },
+    });
+    const at = await runInDurableObject(stub, (_: Repo, state) =>
+      state.storage.getAlarm(),
+    );
     expect(at).not.toBeNull();
     expect(at! - Date.now()).toBeGreaterThan(STALL_MS - 60_000);
     // Not stale yet: the alarm leaves it running.
     await runInDurableObject(stub, async (_: Repo, state) => {
-      const failed = await new CiStore(state.storage, env, "").watchdog(Date.now());
+      const failed = await new CiStore(state.storage, env, "").watchdog(
+        Date.now(),
+      );
       expect(failed).toBe(0);
     });
     // Later than the stall: failed, with a reason.
     await runInDurableObject(stub, async (_: Repo, state) => {
-      const failed = await new CiStore(state.storage, env, "").watchdog(Date.now() + STALL_MS + 1000);
+      const failed = await new CiStore(state.storage, env, "").watchdog(
+        Date.now() + STALL_MS + 1000,
+      );
       expect(failed).toBe(1);
     });
-    const run = (await stub.ci("getRun", { repo: "acceptance/x", id: reg.runId })) as { status: string; conclusion: string };
+    const run = (await stub.ci("getRun", {
+      repo: "acceptance/x",
+      id: reg.runId,
+    })) as { status: string; conclusion: string };
     expect([run.status, run.conclusion]).toEqual(["completed", "failure"]);
-    const job = (await stub.ci("getCheck", { repo: "acceptance/x", id: reg.jobIds.build })) as { conclusion: string; output: { title: string } };
+    const job = (await stub.ci("getCheck", {
+      repo: "acceptance/x",
+      id: reg.jobIds.build,
+    })) as { conclusion: string; output: { title: string } };
     expect(job.conclusion).toBe("failure");
     expect(job.output.title).toMatch(/stopped reporting/);
   });
@@ -126,16 +213,35 @@ describe("watchdog", () => {
       update: {
         status: "in_progress",
         steps: [
-          { name: "Set up job", status: "completed", conclusion: "success", number: 1, startedAt: at, completedAt: at },
+          {
+            name: "Set up job",
+            status: "completed",
+            conclusion: "success",
+            number: 1,
+            startedAt: at,
+            completedAt: at,
+          },
           { name: "build", status: "in_progress", number: 2, startedAt: at },
           { name: "test", status: "queued", number: 3 },
         ],
       },
     });
-    await runInDurableObject(stub, (_: Repo, state) => new CiStore(state.storage, env, "").watchdog(Date.now() + STALL_MS + 1000));
-    const job = (await stub.ci("getJob", { repo: "acceptance/x", id: reg.jobIds.build })) as {
+    await runInDurableObject(stub, (_: Repo, state) =>
+      new CiStore(state.storage, env, "").watchdog(
+        Date.now() + STALL_MS + 1000,
+      ),
+    );
+    const job = (await stub.ci("getJob", {
+      repo: "acceptance/x",
+      id: reg.jobIds.build,
+    })) as {
       status: string;
-      steps: { name: string; status: string; conclusion: string | null; completed_at: string | null }[];
+      steps: {
+        name: string;
+        status: string;
+        conclusion: string | null;
+        completed_at: string | null;
+      }[];
     };
     expect(job.status).toBe("completed");
     expect(job.steps.map((x) => [x.name, x.status, x.conclusion])).toEqual([
@@ -150,8 +256,15 @@ describe("watchdog", () => {
     const stub = fresh();
     const reg = await register(stub);
     await stub.ci("cancel", { repo: "acceptance/x", id: reg.runId });
-    await runInDurableObject(stub, (_: Repo, state) => new CiStore(state.storage, env, "").watchdog(Date.now() + STALL_MS + 1000));
-    const run = (await stub.ci("getRun", { repo: "acceptance/x", id: reg.runId })) as { conclusion: string };
+    await runInDurableObject(stub, (_: Repo, state) =>
+      new CiStore(state.storage, env, "").watchdog(
+        Date.now() + STALL_MS + 1000,
+      ),
+    );
+    const run = (await stub.ci("getRun", {
+      repo: "acceptance/x",
+      id: reg.runId,
+    })) as { conclusion: string };
     expect(run.conclusion).toBe("cancelled");
   });
 
@@ -168,15 +281,29 @@ describe("display_title", () => {
     const stub = fresh();
     const titled = await register(stub, undefined, { title: "Fix the parser" });
     const plain = await register(stub);
-    const get = async (id: number) => ((await stub.ci("getRun", { repo: "acceptance/x", id })) as { display_title: string }).display_title;
+    const get = async (id: number) =>
+      (
+        (await stub.ci("getRun", { repo: "acceptance/x", id })) as {
+          display_title: string;
+        }
+      ).display_title;
     expect(await get(titled.runId)).toBe("Fix the parser");
     expect(await get(plain.runId)).toBe("CI");
   });
 
   it("is the workflow's name for workflow_dispatch, whatever the commit", async () => {
     const stub = fresh();
-    const reg = await register(stub, undefined, { title: "Fix the parser", event: "workflow_dispatch" });
-    expect(((await stub.ci("getRun", { repo: "acceptance/x", id: reg.runId })) as { display_title: string }).display_title).toBe("CI");
+    const reg = await register(stub, undefined, {
+      title: "Fix the parser",
+      event: "workflow_dispatch",
+    });
+    expect(
+      (
+        (await stub.ci("getRun", { repo: "acceptance/x", id: reg.runId })) as {
+          display_title: string;
+        }
+      ).display_title,
+    ).toBe("CI");
   });
 });
 
@@ -189,40 +316,140 @@ describe("requiredChecksState", () => {
     ]);
     const r = "acceptance/x";
     const who = { login: "bot", type: "Bot" };
-    await stub.ci("jobUpdate", { repo: r, id: reg.jobIds.build, update: { status: "completed", conclusion: "success", steps: [] } });
-    await stub.ci("jobUpdate", { repo: r, id: reg.jobIds.test, update: { status: "in_progress", steps: [] } });
-    await stub.ci("createStatus", { repo: r, sha: SHA, status: { state: "success", context: "lint", target_url: null, description: null }, actor: who });
-    await stub.ci("createStatus", { repo: r, sha: SHA, status: { state: "failure", context: "e2e", target_url: null, description: null }, actor: who });
+    await stub.ci("jobUpdate", {
+      repo: r,
+      id: reg.jobIds.build,
+      update: { status: "completed", conclusion: "success", steps: [] },
+    });
+    await stub.ci("jobUpdate", {
+      repo: r,
+      id: reg.jobIds.test,
+      update: { status: "in_progress", steps: [] },
+    });
+    await stub.ci("createStatus", {
+      repo: r,
+      sha: SHA,
+      status: {
+        state: "success",
+        context: "lint",
+        target_url: null,
+        description: null,
+      },
+      actor: who,
+    });
+    await stub.ci("createStatus", {
+      repo: r,
+      sha: SHA,
+      status: {
+        state: "failure",
+        context: "e2e",
+        target_url: null,
+        description: null,
+      },
+      actor: who,
+    });
     const state = (contexts: string[], runner: string[] = []) =>
       runInDurableObject(stub, (_: Repo, s) => {
-        const { state, missing, failing } = requiredChecksState(s.storage.sql, SHA, contexts, new Set(runner));
+        const { state, missing, failing } = requiredChecksState(
+          s.storage.sql,
+          SHA,
+          contexts,
+          new Set(runner),
+        );
         return { state, missing, failing };
       });
-    const full = (contexts: string[], runner: string[] = []) => runInDurableObject(stub, (_: Repo, s) => requiredChecksState(s.storage.sql, SHA, contexts, new Set(runner)));
-    expect(await state(["build", "lint"])).toEqual({ state: "success", missing: [], failing: [] });
-    expect(await state(["build", "test"])).toEqual({ state: "pending", missing: [], failing: [] });
-    expect(await state(["build", "deploy"])).toEqual({ state: "pending", missing: ["deploy"], failing: [] });
-    expect(await state(["build", "e2e", "deploy"])).toEqual({ state: "failure", missing: ["deploy"], failing: ["e2e"] });
+    const full = (contexts: string[], runner: string[] = []) =>
+      runInDurableObject(stub, (_: Repo, s) =>
+        requiredChecksState(s.storage.sql, SHA, contexts, new Set(runner)),
+      );
+    expect(await state(["build", "lint"])).toEqual({
+      state: "success",
+      missing: [],
+      failing: [],
+    });
+    expect(await state(["build", "test"])).toEqual({
+      state: "pending",
+      missing: [],
+      failing: [],
+    });
+    expect(await state(["build", "deploy"])).toEqual({
+      state: "pending",
+      missing: ["deploy"],
+      failing: [],
+    });
+    expect(await state(["build", "e2e", "deploy"])).toEqual({
+      state: "failure",
+      missing: ["deploy"],
+      failing: ["e2e"],
+    });
     // An agent's own check run counts by name, newest first.
     const c = (await stub.ci("createCheck", {
       repo: r,
-      check: { name: "e2e", head_sha: SHA, status: "completed", conclusion: "success", started_at: null, completed_at: null, details_url: null, external_id: null, output: null },
+      check: {
+        name: "e2e",
+        head_sha: SHA,
+        status: "completed",
+        conclusion: "success",
+        started_at: null,
+        completed_at: null,
+        details_url: null,
+        external_id: null,
+        output: null,
+      },
       actor: who,
     })) as { id: number };
     expect(c.id).toBeGreaterThan(0);
-    expect(await state(["build", "e2e"])).toEqual({ state: "success", missing: [], failing: [] });
+    expect(await state(["build", "e2e"])).toEqual({
+      state: "success",
+      missing: [],
+      failing: [],
+    });
 
     // app_id 15368 (githost's runner): only a job's check run counts. build's job passes; lint's
     // status and e2e's check run are reports, which don't count; test's job is still running.
-    const w = await full(["build", "lint", "e2e", "test"], ["build", "lint", "e2e", "test"]);
-    expect([w.state, w.missing, w.failing, w.pending, w.reported]).toEqual(["pending", [], [], ["test"], ["lint", "e2e"]]);
+    const w = await full(
+      ["build", "lint", "e2e", "test"],
+      ["build", "lint", "e2e", "test"],
+    );
+    expect([w.state, w.missing, w.failing, w.pending, w.reported]).toEqual([
+      "pending",
+      [],
+      [],
+      ["test"],
+      ["lint", "e2e"],
+    ]);
     const [build, lint, e2e] = w.checks;
-    expect([build.state, build.app_id, build.satisfied_by?.type, build.satisfied_by?.app_id, build.satisfied_by?.login]).toEqual(["success", 15368, "check_run", 15368, "github-actions"]);
-    expect([lint.state, lint.satisfied_by, lint.reported_by?.type, lint.reported_by?.login]).toEqual(["reported", null, "status", "bot"]);
-    expect([e2e.state, e2e.reported_by?.type, e2e.reported_by?.id, e2e.reported_by?.app_id]).toEqual(["reported", "check_run", c.id, null]);
+    expect([
+      build.state,
+      build.app_id,
+      build.satisfied_by?.type,
+      build.satisfied_by?.app_id,
+      build.satisfied_by?.login,
+    ]).toEqual(["success", 15368, "check_run", 15368, "github-actions"]);
+    expect([
+      lint.state,
+      lint.satisfied_by,
+      lint.reported_by?.type,
+      lint.reported_by?.login,
+    ]).toEqual(["reported", null, "status", "bot"]);
+    expect([
+      e2e.state,
+      e2e.reported_by?.type,
+      e2e.reported_by?.id,
+      e2e.reported_by?.app_id,
+    ]).toEqual(["reported", "check_run", c.id, null]);
     // The same contexts from any source: the reports count, as before.
     const any = await full(["lint", "e2e"]);
-    expect([any.state, any.checks.map((x) => [x.app_id, x.satisfied_by?.login])]).toEqual(["success", [[null, "bot"], [null, "bot"]]]);
+    expect([
+      any.state,
+      any.checks.map((x) => [x.app_id, x.satisfied_by?.login]),
+    ]).toEqual([
+      "success",
+      [
+        [null, "bot"],
+        [null, "bot"],
+      ],
+    ]);
   });
 });
 
@@ -231,9 +458,15 @@ describe("sealed boxes and log archives", () => {
     const { newKeyPair, seal, sealOpen } = await import("../src/ci/sealed");
     const kp = newKeyPair();
     const m = new TextEncoder().encode("hunter2");
-    expect(new TextDecoder().decode(sealOpen(seal(m, kp.publicKey), kp.publicKey, kp.secretKey)!)).toBe("hunter2");
+    expect(
+      new TextDecoder().decode(
+        sealOpen(seal(m, kp.publicKey), kp.publicKey, kp.secretKey)!,
+      ),
+    ).toBe("hunter2");
     const other = newKeyPair();
-    expect(sealOpen(seal(m, other.publicKey), kp.publicKey, kp.secretKey)).toBeNull();
+    expect(
+      sealOpen(seal(m, other.publicKey), kp.publicKey, kp.secretKey),
+    ).toBeNull();
     expect(sealOpen(new Uint8Array(10), kp.publicKey, kp.secretKey)).toBeNull();
   });
 
@@ -241,10 +474,14 @@ describe("sealed boxes and log archives", () => {
     const { zipStream } = await import("../src/ci/zip");
     const enc = new TextEncoder();
     const body = (s: string) => new Response(enc.encode(s)).body!;
-    const bytes = new Uint8Array(await new Response(zipStream([
-      { name: "1_build.txt", size: 6, body: body("hello\n") },
-      { name: "2_test (a, b).txt", size: 0, body: null },
-    ])).arrayBuffer());
+    const bytes = new Uint8Array(
+      await new Response(
+        zipStream([
+          { name: "1_build.txt", size: 6, body: body("hello\n") },
+          { name: "2_test (a, b).txt", size: 0, body: null },
+        ]),
+      ).arrayBuffer(),
+    );
     const v = new DataView(bytes.buffer);
     const end = bytes.length - 22;
     expect(v.getUint32(end, true)).toBe(0x06054b50);
@@ -259,23 +496,50 @@ describe("sealed boxes and log archives", () => {
 describe("pending dispatches (no runner yet)", () => {
   const R = "acceptance/x";
   const pending = (state: DurableObjectState) =>
-    state.storage.sql.exec<{ state: string; tries: number; next_at: number | null }>("SELECT state, tries, next_at FROM ci_dispatches ORDER BY at DESC LIMIT 1").one();
+    state.storage.sql
+      .exec<{ state: string; tries: number; next_at: number | null }>(
+        "SELECT state, tries, next_at FROM ci_dispatches ORDER BY at DESC LIMIT 1",
+      )
+      .one();
 
   it("a re-run the runner refused waits, is retried by the alarm with backoff, and is sent once the runner takes it", async () => {
     const stub = fresh();
     const reg = await register(stub);
-    await stub.ci("jobUpdate", { repo: R, id: reg.jobIds.build, update: { status: "completed", conclusion: "failure", steps: [] } });
-    const { dispatch } = (await stub.ci("rerun", { repo: R, id: reg.runId, failedOnly: true, actor: { login: "alice", type: "Bot" } })) as { dispatch: { dispatchId: string } };
-    await stub.ci("dispatchFailed", { repo: R, id: dispatch.dispatchId, error: "runner unreachable" });
-    const run = (await stub.ci("getRun", { repo: R, id: reg.runId })) as { status: string; waiting_for_runner: { tries: number; last_error: string } | null };
+    await stub.ci("jobUpdate", {
+      repo: R,
+      id: reg.jobIds.build,
+      update: { status: "completed", conclusion: "failure", steps: [] },
+    });
+    const { dispatch } = (await stub.ci("rerun", {
+      repo: R,
+      id: reg.runId,
+      failedOnly: true,
+      actor: { login: "alice", type: "Bot" },
+    })) as { dispatch: { dispatchId: string } };
+    await stub.ci("dispatchFailed", {
+      repo: R,
+      id: dispatch.dispatchId,
+      error: "runner unreachable",
+    });
+    const run = (await stub.ci("getRun", { repo: R, id: reg.runId })) as {
+      status: string;
+      waiting_for_runner: { tries: number; last_error: string } | null;
+    };
     expect(run.status).toBe("queued");
-    expect(run.waiting_for_runner).toMatchObject({ tries: 1, last_error: "runner unreachable" });
-    const alarm = await runInDurableObject(stub, (_: Repo, state) => state.storage.getAlarm());
+    expect(run.waiting_for_runner).toMatchObject({
+      tries: 1,
+      last_error: "runner unreachable",
+    });
+    const alarm = await runInDurableObject(stub, (_: Repo, state) =>
+      state.storage.getAlarm(),
+    );
     expect(alarm! - Date.now()).toBeLessThan(20_000);
     await runInDurableObject(stub, async (_: Repo, state) => {
       const s = new CiStore(state.storage, env, "");
       // Refused again: two tries, the next one later.
-      expect(await s.retryDispatches(async () => "still down", Date.now() + 20_000)).toBe(1);
+      expect(
+        await s.retryDispatches(async () => "still down", Date.now() + 20_000),
+      ).toBe(1);
       const p = pending(state);
       expect([p.state, p.tries]).toEqual(["pending", 2]);
       expect(p.next_at! - Date.now()).toBeGreaterThan(25_000);
@@ -283,11 +547,18 @@ describe("pending dispatches (no runner yet)", () => {
       expect(await s.watchdog(Date.now() + STALL_MS * 3)).toBe(0);
       // Taken.
       const sent: string[] = [];
-      expect(await s.retryDispatches(async (d) => (sent.push(d.dispatchId), null), Date.now() + 60_000)).toBe(1);
+      expect(
+        await s.retryDispatches(
+          async (d) => (sent.push(d.dispatchId), null),
+          Date.now() + 60_000,
+        ),
+      ).toBe(1);
       expect(sent).toEqual([dispatch.dispatchId]);
       expect(pending(state).state).toBe("sent");
     });
-    const after = (await stub.ci("getRun", { repo: R, id: reg.runId })) as { waiting_for_runner: unknown };
+    const after = (await stub.ci("getRun", { repo: R, id: reg.runId })) as {
+      waiting_for_runner: unknown;
+    };
     expect(after.waiting_for_runner).toBeNull();
   });
 
@@ -295,37 +566,90 @@ describe("pending dispatches (no runner yet)", () => {
     const stub = fresh();
     await register(stub); // the repo's CI state exists
     const ids = await runInDurableObject(stub, (_: Repo, state) => {
-      const s = new CiStore(state.storage, env, R) as unknown as { newDispatch: (d: object) => { dispatchId: string }; placeholderRun: (d: object, now: number) => number; sql: SqlStorage };
+      const s = new CiStore(state.storage, env, R) as unknown as {
+        newDispatch: (d: object) => { dispatchId: string };
+        placeholderRun: (d: object, now: number) => number;
+        sql: SqlStorage;
+      };
       const mk = () => {
-        const d = s.newDispatch({ repo: R, event: "workflow_dispatch", sha: SHA, ref: "refs/heads/main", actor: "alice", workflow: ".github/workflows/deploy.yml" });
+        const d = s.newDispatch({
+          repo: R,
+          event: "workflow_dispatch",
+          sha: SHA,
+          ref: "refs/heads/main",
+          actor: "alice",
+          workflow: ".github/workflows/deploy.yml",
+        });
         const runId = s.placeholderRun(d, Date.now());
-        s.sql.exec("UPDATE ci_dispatches SET run_id = ? WHERE id = ?", runId, d.dispatchId);
+        s.sql.exec(
+          "UPDATE ci_dispatches SET run_id = ? WHERE id = ?",
+          runId,
+          d.dispatchId,
+        );
         return { dispatchId: d.dispatchId, runId };
       };
       return { lost: mk(), found: mk() };
     });
-    const queued = (await stub.ci("getRun", { repo: R, id: ids.lost.runId })) as { status: string; name: string; run_number: number };
-    expect([queued.status, queued.name, queued.run_number]).toEqual(["queued", "deploy", 1]);
+    const queued = (await stub.ci("getRun", {
+      repo: R,
+      id: ids.lost.runId,
+    })) as { status: string; name: string; run_number: number };
+    expect([queued.status, queued.name, queued.run_number]).toEqual([
+      "queued",
+      "deploy",
+      1,
+    ]);
     // The runner registers the second: same run, now with its jobs and the workflow's name.
     const reg = (await stub.ci("register", {
-      repo: R, dispatchId: ids.found.dispatchId, workflowPath: ".github/workflows/deploy.yml", workflowName: "Deploy", sha: SHA, ref: "refs/heads/main",
-      event: "workflow_dispatch", actor: "alice", jobs: [{ key: "ship", name: "ship", needs: [] }],
+      repo: R,
+      dispatchId: ids.found.dispatchId,
+      workflowPath: ".github/workflows/deploy.yml",
+      workflowName: "Deploy",
+      sha: SHA,
+      ref: "refs/heads/main",
+      event: "workflow_dispatch",
+      actor: "alice",
+      jobs: [{ key: "ship", name: "ship", needs: [] }],
     })) as { runId: number };
     expect(reg.runId).toBe(ids.found.runId);
-    expect(((await stub.ci("getRun", { repo: R, id: reg.runId })) as { name: string }).name).toBe("Deploy");
+    expect(
+      (
+        (await stub.ci("getRun", { repo: R, id: reg.runId })) as {
+          name: string;
+        }
+      ).name,
+    ).toBe("Deploy");
     // The first: past the horizon, failed with a reason.
     await runInDurableObject(stub, async (_: Repo, state) => {
       const s = new CiStore(state.storage, env, "");
       await s.retryDispatches(async () => "down", Date.now() + 120_000);
-      await s.retryDispatches(async () => "up, too late", Date.now() + DISPATCH_HORIZON_MS + 120_000);
+      await s.retryDispatches(
+        async () => "up, too late",
+        Date.now() + DISPATCH_HORIZON_MS + 120_000,
+      );
     });
-    const lost = (await stub.ci("getRun", { repo: R, id: ids.lost.runId })) as { status: string; conclusion: string };
+    const lost = (await stub.ci("getRun", { repo: R, id: ids.lost.runId })) as {
+      status: string;
+      conclusion: string;
+    };
     expect([lost.status, lost.conclusion]).toEqual(["completed", "failure"]);
-    const jobs = (await stub.ci("runJobs", { repo: R, id: ids.lost.runId, all: false, attempt: null, limit: 10, offset: 0 })) as { jobs: { id: number; name: string }[] };
+    const jobs = (await stub.ci("runJobs", {
+      repo: R,
+      id: ids.lost.runId,
+      all: false,
+      attempt: null,
+      limit: 10,
+      offset: 0,
+    })) as { jobs: { id: number; name: string }[] };
     expect(jobs.jobs.map((j) => j.name)).toEqual(["(runner)"]);
-    const why = (await stub.ci("getCheck", { repo: R, id: jobs.jobs[0].id })) as { output: { title: string; summary: string } };
+    const why = (await stub.ci("getCheck", {
+      repo: R,
+      id: jobs.jobs[0].id,
+    })) as { output: { title: string; summary: string } };
     expect(why.output.title).toBe("No runner took this run");
-    expect(why.output.summary).toMatch(/1 try\) and none took it; the last answer: down/);
+    expect(why.output.summary).toMatch(
+      /1 try\) and none took it; the last answer: down/,
+    );
   });
 
   it("a dispatch the runner refuses for good is not retried: it fails visibly, as a check on the commit", async () => {
@@ -333,19 +657,49 @@ describe("pending dispatches (no runner yet)", () => {
     await register(stub);
     const group = "c".repeat(40);
     await runInDurableObject(stub, async (_: Repo, state) => {
-      const s = new CiStore(state.storage, env, R) as unknown as CiStore & { newDispatch: (d: object) => { dispatchId: string } };
-      s.newDispatch({ repo: R, event: "merge_group", sha: group, ref: "refs/heads/gh-readonly-queue/main/pr-1-x", actor: "alice", mergeGroup: { baseRef: "refs/heads/main", baseSha: SHA } });
+      const s = new CiStore(state.storage, env, R) as unknown as CiStore & {
+        newDispatch: (d: object) => { dispatchId: string };
+      };
+      s.newDispatch({
+        repo: R,
+        event: "merge_group",
+        sha: group,
+        ref: "refs/heads/gh-readonly-queue/main/pr-1-x",
+        actor: "alice",
+        mergeGroup: { baseRef: "refs/heads/main", baseSha: SHA },
+      });
       const tries: string[] = [];
       // A 400 from the runner (what an event it doesn't handle got): final, so one try only.
-      const refuse = async () => (tries.push("x"), { refused: "The runner refused this merge_group run: the runner answered 400", title: "Not started: the runner refused it", context: "githost/ci" });
+      const refuse = async () => (
+        tries.push("x"),
+        {
+          refused:
+            "The runner refused this merge_group run: the runner answered 400",
+          title: "Not started: the runner refused it",
+          context: "githost/ci",
+        }
+      );
       expect(await s.retryDispatches(refuse, Date.now() + 60_000)).toBe(1);
       expect(await s.retryDispatches(refuse, Date.now() + 600_000)).toBe(0);
       expect(tries).toHaveLength(1);
-      const d = state.storage.sql.exec<{ state: string }>("SELECT state FROM ci_dispatches WHERE json_extract(body, '$.sha') = ?", group).one();
+      const d = state.storage.sql
+        .exec<{ state: string }>(
+          "SELECT state FROM ci_dispatches WHERE json_extract(body, '$.sha') = ?",
+          group,
+        )
+        .one();
       expect(d.state).toBe("failed");
-      const c = state.storage.sql.exec<{ name: string; conclusion: string; output: string }>("SELECT name, conclusion, output FROM ci_checks WHERE head_sha = ?", group).one();
+      const c = state.storage.sql
+        .exec<{ name: string; conclusion: string; output: string }>(
+          "SELECT name, conclusion, output FROM ci_checks WHERE head_sha = ?",
+          group,
+        )
+        .one();
       expect([c.name, c.conclusion]).toEqual(["githost/ci", "failure"]);
-      expect(JSON.parse(c.output)).toMatchObject({ title: "Not started: the runner refused it", summary: expect.stringMatching(/answered 400/) });
+      expect(JSON.parse(c.output)).toMatchObject({
+        title: "Not started: the runner refused it",
+        summary: expect.stringMatching(/answered 400/),
+      });
     });
   });
 
@@ -353,77 +707,214 @@ describe("pending dispatches (no runner yet)", () => {
     const stub = fresh();
     await register(stub);
     const runId = await runInDurableObject(stub, (_: Repo, state) => {
-      const s = new CiStore(state.storage, env, R) as unknown as { newDispatch: (d: object) => { dispatchId: string }; placeholderRun: (d: object, now: number) => number };
-      return s.placeholderRun(s.newDispatch({ repo: R, event: "workflow_dispatch", sha: SHA, ref: "refs/heads/main", actor: "alice", workflow: ".github/workflows/ci.yml" }), Date.now());
+      const s = new CiStore(state.storage, env, R) as unknown as {
+        newDispatch: (d: object) => { dispatchId: string };
+        placeholderRun: (d: object, now: number) => number;
+      };
+      return s.placeholderRun(
+        s.newDispatch({
+          repo: R,
+          event: "workflow_dispatch",
+          sha: SHA,
+          ref: "refs/heads/main",
+          actor: "alice",
+          workflow: ".github/workflows/ci.yml",
+        }),
+        Date.now(),
+      );
     });
-    const r = (await stub.ci("cancel", { repo: R, id: runId })) as { pending: boolean };
+    const r = (await stub.ci("cancel", { repo: R, id: runId })) as {
+      pending: boolean;
+    };
     expect(r.pending).toBe(true);
-    const run = (await stub.ci("getRun", { repo: R, id: runId })) as { status: string; conclusion: string };
+    const run = (await stub.ci("getRun", { repo: R, id: runId })) as {
+      status: string;
+      conclusion: string;
+    };
     expect([run.status, run.conclusion]).toEqual(["completed", "cancelled"]);
   });
 });
 
 describe("fork pull requests and failure notifications", () => {
-  async function dispatchAndRegister(stub: ReturnType<typeof fresh>, d: Record<string, unknown>, ref: string, event: string) {
-    await stub.ci("putSecret", { repo: "acceptance/x", name: "TOKEN", value: "s3cret" });
-    const dispatchId = await runInDurableObject(stub, (_: Repo, state) =>
-      new CiStore(state.storage, env, "acceptance/x").newDispatch({ repo: "acceptance/x", sha: SHA, ref, actor: "bob", event, ...d } as never).dispatchId,
+  async function dispatchAndRegister(
+    stub: ReturnType<typeof fresh>,
+    d: Record<string, unknown>,
+    ref: string,
+    event: string,
+  ) {
+    await stub.ci("putSecret", {
+      repo: "acceptance/x",
+      name: "TOKEN",
+      value: "s3cret",
+    });
+    const dispatchId = await runInDurableObject(
+      stub,
+      (_: Repo, state) =>
+        new CiStore(state.storage, env, "acceptance/x").newDispatch({
+          repo: "acceptance/x",
+          sha: SHA,
+          ref,
+          actor: "bob",
+          event,
+          ...d,
+        } as never).dispatchId,
     );
     return (await stub.ci("register", {
-      repo: "acceptance/x", dispatchId, workflowPath: ".github/workflows/ci.yml", workflowName: "CI", sha: SHA, ref, event, actor: "bob",
+      repo: "acceptance/x",
+      dispatchId,
+      workflowPath: ".github/workflows/ci.yml",
+      workflowName: "CI",
+      sha: SHA,
+      ref,
+      event,
+      actor: "bob",
       jobs: [{ key: "build", name: "build", needs: [] }],
-    })) as { runId: number; jobIds: Record<string, number>; secrets: Record<string, string> };
+    })) as {
+      runId: number;
+      jobIds: Record<string, number>;
+      secrets: Record<string, string>;
+    };
   }
 
   it("a pull request from a fork gets no secrets; one from the same repository does", async () => {
-    const pr = { number: 3, baseRef: "main", baseSha: SHA, headRef: "feature", action: "opened" };
+    const pr = {
+      number: 3,
+      baseRef: "main",
+      baseSha: SHA,
+      headRef: "feature",
+      action: "opened",
+    };
     // No access tables here, so the author can't write and the run waits: secrets stay empty either way.
-    const forked = await dispatchAndRegister(fresh(), { pr: { ...pr, fork: true } }, "refs/pull/3/head", "pull_request");
+    const forked = await dispatchAndRegister(
+      fresh(),
+      { pr: { ...pr, fork: true } },
+      "refs/pull/3/head",
+      "pull_request",
+    );
     expect(forked.secrets).toEqual({});
-    const same = await dispatchAndRegister(fresh(), { pr }, "refs/pull/3/head", "pull_request");
+    const same = await dispatchAndRegister(
+      fresh(),
+      { pr },
+      "refs/pull/3/head",
+      "pull_request",
+    );
     expect(same.secrets).toEqual({ TOKEN: "s3cret" });
   });
 
   it("a pull request from a fork gets a read-only GITHUB_TOKEN, whatever the workflow asks", async () => {
-    const pr = { number: 4, baseRef: "main", baseSha: SHA, headRef: "feature", action: "opened" };
+    const pr = {
+      number: 4,
+      baseRef: "main",
+      baseSha: SHA,
+      headRef: "feature",
+      action: "opened",
+    };
     const claimsOf = async (fork: boolean) => {
       const stub = fresh();
       // The token names the repository by key: the Repo DO's meta (set when a repository is created).
       await runInDurableObject(stub, (_: Repo, state) => {
-        state.storage.sql.exec("CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT)");
-        state.storage.sql.exec("INSERT OR REPLACE INTO meta VALUES ('key', 'r42')");
+        state.storage.sql.exec(
+          "CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT)",
+        );
+        state.storage.sql.exec(
+          "INSERT OR REPLACE INTO meta VALUES ('key', 'r42')",
+        );
         // bob writes here, so his fork's run doesn't wait for approval (that has its own tests).
         state.storage.sql.exec(ACCESS_SCHEMA);
-        state.storage.sql.exec("INSERT INTO access_meta (id, owner, owner_type, name, created_at) VALUES (42, 'acceptance', 'Organization', 'x', 0)");
-        setCollaborator(state.storage.sql, { login: "bob", type: "User", role: "write", refs: null });
+        state.storage.sql.exec(
+          "INSERT INTO access_meta (id, owner, owner_type, name, created_at) VALUES (42, 'acceptance', 'Organization', 'x', 0)",
+        );
+        setCollaborator(state.storage.sql, {
+          login: "bob",
+          type: "User",
+          role: "write",
+          refs: null,
+        });
       });
-      await stub.ci("putSecret", { repo: "acceptance/x", name: "TOKEN", value: "s3cret" });
-      const dispatchId = await runInDurableObject(stub, (_: Repo, state) =>
-        new CiStore(state.storage, env, "acceptance/x").newDispatch({ repo: "acceptance/x", sha: SHA, ref: "refs/pull/4/head", actor: "bob", event: "pull_request", pr: fork ? { ...pr, fork, author: "bob" } : pr } as never).dispatchId,
+      await stub.ci("putSecret", {
+        repo: "acceptance/x",
+        name: "TOKEN",
+        value: "s3cret",
+      });
+      const dispatchId = await runInDurableObject(
+        stub,
+        (_: Repo, state) =>
+          new CiStore(state.storage, env, "acceptance/x").newDispatch({
+            repo: "acceptance/x",
+            sha: SHA,
+            ref: "refs/pull/4/head",
+            actor: "bob",
+            event: "pull_request",
+            pr: fork ? { ...pr, fork, author: "bob" } : pr,
+          } as never).dispatchId,
       );
       const reg = (await stub.ci("register", {
-        repo: "acceptance/x", dispatchId, workflowPath: ".github/workflows/ci.yml", workflowName: "CI", sha: SHA, ref: "refs/pull/4/head", event: "pull_request", actor: "bob",
-        jobs: [{ key: "build", name: "build", needs: [], permissions: { contents: "write", issues: "write", metadata: "read" } }],
+        repo: "acceptance/x",
+        dispatchId,
+        workflowPath: ".github/workflows/ci.yml",
+        workflowName: "CI",
+        sha: SHA,
+        ref: "refs/pull/4/head",
+        event: "pull_request",
+        actor: "bob",
+        jobs: [
+          {
+            key: "build",
+            name: "build",
+            needs: [],
+            permissions: {
+              contents: "write",
+              issues: "write",
+              metadata: "read",
+            },
+          },
+        ],
       })) as { jobIds: Record<string, number> };
-      const { token } = (await stub.ci("jobUpdate", { repo: "acceptance/x", id: reg.jobIds.build, update: { status: "in_progress", steps: [] } })) as { token: string };
+      const { token } = (await stub.ci("jobUpdate", {
+        repo: "acceptance/x",
+        id: reg.jobIds.build,
+        update: { status: "in_progress", steps: [] },
+      })) as { token: string };
       return (await verifyJobToken(env as never, token))!;
     };
-    expect((await claimsOf(true)).perms).toEqual({ contents: "read", issues: "read", metadata: "read" });
-    expect((await claimsOf(false)).perms).toEqual({ contents: "write", issues: "write", metadata: "read" });
+    expect((await claimsOf(true)).perms).toEqual({
+      contents: "read",
+      issues: "read",
+      metadata: "read",
+    });
+    expect((await claimsOf(false)).perms).toEqual({
+      contents: "write",
+      issues: "write",
+      metadata: "read",
+    });
   });
 
   it("a failed run notifies whoever triggered it, even as the actor; a successful one notifies nobody", async () => {
     const notes = async (stub: ReturnType<typeof fresh>) =>
       runInDurableObject(stub, (_: Repo, state) =>
         state.storage.sql
-          .exec<{ action: string; notify: string | null }>("SELECT action, notify FROM repo_events WHERE type = 'workflow_run' ORDER BY seq")
+          .exec<{ action: string; notify: string | null }>(
+            "SELECT action, notify FROM repo_events WHERE type = 'workflow_run' ORDER BY seq",
+          )
           .toArray()
           .filter((e) => e.notify)
           .map((e) => ({ action: e.action, ...JSON.parse(e.notify!) })),
       );
-    const done = async (stub: ReturnType<typeof fresh>, id: number, conclusion: string) => {
-      await stub.ci("jobUpdate", { repo: "acceptance/x", id, update: { status: "in_progress", steps: [] } });
-      await stub.ci("jobUpdate", { repo: "acceptance/x", id, update: { status: "completed", conclusion, steps: [] } });
+    const done = async (
+      stub: ReturnType<typeof fresh>,
+      id: number,
+      conclusion: string,
+    ) => {
+      await stub.ci("jobUpdate", {
+        repo: "acceptance/x",
+        id,
+        update: { status: "in_progress", steps: [] },
+      });
+      await stub.ci("jobUpdate", {
+        repo: "acceptance/x",
+        id,
+        update: { status: "completed", conclusion, steps: [] },
+      });
     };
     const ok = fresh();
     const r1 = await register(ok);
@@ -435,64 +926,181 @@ describe("fork pull requests and failure notifications", () => {
     await done(bad, r2.jobIds.build, "failure");
     const [n] = await notes(bad);
     expect(n.action).toBe("completed");
-    expect(n.subject).toMatchObject({ type: "CheckSuite", title: "CI #1 failed on main" });
+    expect(n.subject).toMatchObject({
+      type: "CheckSuite",
+      title: "CI #1 failed on main",
+    });
     expect(n.subject.url).toMatch(new RegExp(`/actions/runs/${r2.runId}$`));
-    expect(n.participants).toEqual([{ login: "alice", reason: "ci_activity", self: true }]);
+    expect(n.participants).toEqual([
+      { login: "alice", reason: "ci_activity", self: true },
+    ]);
   });
 });
 
 describe("approval for runs from forks", () => {
-  const PR = { number: 7, baseRef: "main", baseSha: SHA, headRef: "feature", action: "opened", fork: true, author: "mallory" };
-  type Reg = { runId: number; attempt: number; jobIds: Record<string, number>; cancelled: boolean; approval?: string; secrets: Record<string, string> };
-  async function forkRun(stub: ReturnType<typeof fresh>, pr: Record<string, unknown>, grants: [string, string][] = [], authorChain?: unknown[]) {
+  const PR = {
+    number: 7,
+    baseRef: "main",
+    baseSha: SHA,
+    headRef: "feature",
+    action: "opened",
+    fork: true,
+    author: "mallory",
+  };
+  type Reg = {
+    runId: number;
+    attempt: number;
+    jobIds: Record<string, number>;
+    cancelled: boolean;
+    approval?: string;
+    secrets: Record<string, string>;
+  };
+  async function forkRun(
+    stub: ReturnType<typeof fresh>,
+    pr: Record<string, unknown>,
+    grants: [string, string][] = [],
+    authorChain?: unknown[],
+  ) {
     const dispatchId = await runInDurableObject(stub, (_: Repo, state) => {
       state.storage.sql.exec(ACCESS_SCHEMA);
       if (authorChain) {
         // The pull's row as openPull leaves it, as far as this needs: its author's chain (the rest filled in blank).
         const cols = state.storage.sql
-          .exec<{ name: string; type: string; notnull: number; dflt_value: unknown; pk: number }>("PRAGMA table_info(reviews)")
+          .exec<{
+            name: string;
+            type: string;
+            notnull: number;
+            dflt_value: unknown;
+            pk: number;
+          }>("PRAGMA table_info(reviews)")
           .toArray()
           .filter((c) => c.notnull && c.dflt_value === null && !c.pk);
         state.storage.sql.exec(
           `INSERT INTO reviews (id, author_chain${cols.map((c) => `, ${c.name}`).join("")}) VALUES (?, ?${cols.map(() => ", ?").join("")})`,
-          pr.number, JSON.stringify(authorChain), ...cols.map((c) => (/INT/i.test(c.type) ? 0 : "")),
+          pr.number,
+          JSON.stringify(authorChain),
+          ...cols.map((c) => (/INT/i.test(c.type) ? 0 : "")),
         );
       }
-      state.storage.sql.exec("INSERT INTO access_meta (id, owner, owner_type, name, created_at) VALUES (1, 'acceptance', 'Organization', 'x', 0)");
-      for (const [login, role] of grants) setCollaborator(state.storage.sql, { login, type: "User", role: role as never, refs: null });
-      return new CiStore(state.storage, env, "acceptance/x").newDispatch({ repo: "acceptance/x", sha: SHA, ref: "refs/pull/7/head", actor: "mallory", event: "pull_request", pr } as never).dispatchId;
+      state.storage.sql.exec(
+        "INSERT INTO access_meta (id, owner, owner_type, name, created_at) VALUES (1, 'acceptance', 'Organization', 'x', 0)",
+      );
+      for (const [login, role] of grants)
+        setCollaborator(state.storage.sql, {
+          login,
+          type: "User",
+          role: role as never,
+          refs: null,
+        });
+      return new CiStore(state.storage, env, "acceptance/x").newDispatch({
+        repo: "acceptance/x",
+        sha: SHA,
+        ref: "refs/pull/7/head",
+        actor: "mallory",
+        event: "pull_request",
+        pr,
+      } as never).dispatchId;
     });
     const req = {
-      repo: "acceptance/x", dispatchId, workflowPath: ".github/workflows/ci.yml", workflowName: "CI", sha: SHA, ref: "refs/pull/7/head", event: "pull_request", actor: "mallory",
+      repo: "acceptance/x",
+      dispatchId,
+      workflowPath: ".github/workflows/ci.yml",
+      workflowName: "CI",
+      sha: SHA,
+      ref: "refs/pull/7/head",
+      event: "pull_request",
+      actor: "mallory",
       jobs: [{ key: "build", name: "build", needs: [] }],
     };
-    return { reg: (await stub.ci("register", req)) as Reg, again: async () => (await stub.ci("register", req)) as Reg };
+    return {
+      reg: (await stub.ci("register", req)) as Reg,
+      again: async () => (await stub.ci("register", req)) as Reg,
+    };
   }
-  const held = (r: Reg) => r.cancelled && r.approval === "required" && Object.keys(r.jobIds).length === 0;
+  const held = (r: Reg) =>
+    r.cancelled &&
+    r.approval === "required" &&
+    Object.keys(r.jobIds).length === 0;
 
   it("who waits, decided live from this repository's grants: readers and outsiders do; the owner and direct writers don't", async () => {
     expect(held((await forkRun(fresh(), PR)).reg)).toBe(true);
-    expect(held((await forkRun(fresh(), PR, [["mallory", "read"]])).reg)).toBe(true);
-    expect(held((await forkRun(fresh(), PR, [["mallory", "triage"]])).reg)).toBe(true);
-    expect(held((await forkRun(fresh(), PR, [["mallory", "write"]])).reg)).toBe(false);
-    expect(held((await forkRun(fresh(), PR, [["Mallory", "maintain"]])).reg)).toBe(false);
-    expect(held((await forkRun(fresh(), PR, [["mallory", "admin"]])).reg)).toBe(false);
-    expect(held((await forkRun(fresh(), { ...PR, author: "acceptance" })).reg)).toBe(false);
+    expect(held((await forkRun(fresh(), PR, [["mallory", "read"]])).reg)).toBe(
+      true,
+    );
+    expect(
+      held((await forkRun(fresh(), PR, [["mallory", "triage"]])).reg),
+    ).toBe(true);
+    expect(held((await forkRun(fresh(), PR, [["mallory", "write"]])).reg)).toBe(
+      false,
+    );
+    expect(
+      held((await forkRun(fresh(), PR, [["Mallory", "maintain"]])).reg),
+    ).toBe(false);
+    expect(held((await forkRun(fresh(), PR, [["mallory", "admin"]])).reg)).toBe(
+      false,
+    );
+    expect(
+      held((await forkRun(fresh(), { ...PR, author: "acceptance" })).reg),
+    ).toBe(false);
     // author_association (collab: as of the PR's opening, display-only) doesn't decide.
-    expect(held((await forkRun(fresh(), { ...PR, association: "COLLABORATOR" })).reg)).toBe(true);
-    expect(held((await forkRun(fresh(), { ...PR, association: "NONE" }, [["mallory", "write"]])).reg)).toBe(false);
+    expect(
+      held(
+        (await forkRun(fresh(), { ...PR, association: "COLLABORATOR" })).reg,
+      ),
+    ).toBe(true);
+    expect(
+      held(
+        (
+          await forkRun(fresh(), { ...PR, association: "NONE" }, [
+            ["mallory", "write"],
+          ])
+        ).reg,
+      ),
+    ).toBe(false);
     // A pull request from the same repository never waits.
-    expect(held((await forkRun(fresh(), { ...PR, fork: undefined })).reg)).toBe(false);
+    expect(held((await forkRun(fresh(), { ...PR, fork: undefined })).reg)).toBe(
+      false,
+    );
   });
 
   it("an agent author is capped by its chain (V2): a narrowed agent's fork pull request is held", async () => {
     const chain = [{ id: 5, login: "mal-person", type: "User" }];
     // The agent writes, its person only reads: held, as can() would refuse it a write.
-    expect(held((await forkRun(fresh(), PR, [["mallory", "write"], ["mal-person", "read"]], chain)).reg)).toBe(true);
+    expect(
+      held(
+        (
+          await forkRun(
+            fresh(),
+            PR,
+            [
+              ["mallory", "write"],
+              ["mal-person", "read"],
+            ],
+            chain,
+          )
+        ).reg,
+      ),
+    ).toBe(true);
     // Its person has no role here at all: held.
-    expect(held((await forkRun(fresh(), PR, [["mallory", "admin"]], chain)).reg)).toBe(true);
+    expect(
+      held((await forkRun(fresh(), PR, [["mallory", "admin"]], chain)).reg),
+    ).toBe(true);
     // Both write: it runs.
-    expect(held((await forkRun(fresh(), PR, [["mallory", "write"], ["mal-person", "write"]], chain)).reg)).toBe(false);
+    expect(
+      held(
+        (
+          await forkRun(
+            fresh(),
+            PR,
+            [
+              ["mallory", "write"],
+              ["mal-person", "write"],
+            ],
+            chain,
+          )
+        ).reg,
+      ),
+    ).toBe(false);
   });
 
   it("a held run starts nothing until a writer approves it; then it runs in the same attempt, approval on record", async () => {
@@ -502,33 +1110,102 @@ describe("approval for runs from forks", () => {
     expect(reg.secrets).toEqual({});
     expect(held(await again())).toBe(true);
     const R7 = "acceptance/x";
-    const run = (await stub.ci("getRun", { repo: R7, id: reg.runId })) as { status: string; conclusion: string; approved_by: unknown };
-    expect([run.status, run.conclusion, run.approved_by]).toEqual(["completed", "action_required", null]);
-    const jobs = (await stub.ci("runJobs", { repo: R7, id: reg.runId, all: false, attempt: null, limit: 10, offset: 0 })) as { jobs: { id: number; name: string; conclusion: string }[] };
-    expect(jobs.jobs.map((j) => [j.name, j.conclusion])).toEqual([["Approval required", "action_required"]]);
-    const why = (await stub.ci("getCheck", { repo: R7, id: jobs.jobs[0].id })) as { output: { summary: string } };
-    expect(why.output.summary).toMatch(/@mallory can't write to this repository/);
+    const run = (await stub.ci("getRun", { repo: R7, id: reg.runId })) as {
+      status: string;
+      conclusion: string;
+      approved_by: unknown;
+    };
+    expect([run.status, run.conclusion, run.approved_by]).toEqual([
+      "completed",
+      "action_required",
+      null,
+    ]);
+    const jobs = (await stub.ci("runJobs", {
+      repo: R7,
+      id: reg.runId,
+      all: false,
+      attempt: null,
+      limit: 10,
+      offset: 0,
+    })) as { jobs: { id: number; name: string; conclusion: string }[] };
+    expect(jobs.jobs.map((j) => [j.name, j.conclusion])).toEqual([
+      ["Approval required", "action_required"],
+    ]);
+    const why = (await stub.ci("getCheck", {
+      repo: R7,
+      id: jobs.jobs[0].id,
+    })) as { output: { summary: string } };
+    expect(why.output.summary).toMatch(
+      /@mallory can't write to this repository/,
+    );
     // A re-run doesn't get around it.
-    expect(await stub.ci("rerun", { repo: R7, id: reg.runId, failedOnly: false, actor: { login: "alice", type: "User" } })).toMatchObject({ $error: 403 });
+    expect(
+      await stub.ci("rerun", {
+        repo: R7,
+        id: reg.runId,
+        failedOnly: false,
+        actor: { login: "alice", type: "User" },
+      }),
+    ).toMatchObject({ $error: 403 });
 
-    const ok = (await stub.ci("approve", { repo: R7, id: reg.runId, actor: { login: "alice", type: "User" } })) as { dispatch: { rerun: { runId: number }; workflow: string } };
+    const ok = (await stub.ci("approve", {
+      repo: R7,
+      id: reg.runId,
+      actor: { login: "alice", type: "User" },
+    })) as { dispatch: { rerun: { runId: number }; workflow: string } };
     expect(ok.dispatch.rerun.runId).toBe(reg.runId);
     expect(ok.dispatch.workflow).toBe(".github/workflows/ci.yml");
-    expect(await stub.ci("approve", { repo: R7, id: reg.runId, actor: { login: "alice", type: "User" } })).toMatchObject({ $error: 403 });
-    const queued = (await stub.ci("getRun", { repo: R7, id: reg.runId })) as { status: string; approved_by: { login: string }; approved_at: string };
-    expect([queued.status, queued.approved_by.login]).toEqual(["queued", "alice"]);
+    expect(
+      await stub.ci("approve", {
+        repo: R7,
+        id: reg.runId,
+        actor: { login: "alice", type: "User" },
+      }),
+    ).toMatchObject({ $error: 403 });
+    const queued = (await stub.ci("getRun", { repo: R7, id: reg.runId })) as {
+      status: string;
+      approved_by: { login: string };
+      approved_at: string;
+    };
+    expect([queued.status, queued.approved_by.login]).toEqual([
+      "queued",
+      "alice",
+    ]);
     expect(queued.approved_at).toMatch(/Z$/);
 
     const ran = (await stub.ci("register", {
-      repo: R7, dispatchId: (ok.dispatch as unknown as { dispatchId: string }).dispatchId, runId: reg.runId, workflowPath: ".github/workflows/ci.yml", workflowName: "CI",
-      sha: SHA, ref: "refs/pull/7/head", event: "pull_request", actor: "mallory", jobs: [{ key: "build", name: "build", needs: [] }],
+      repo: R7,
+      dispatchId: (ok.dispatch as unknown as { dispatchId: string }).dispatchId,
+      runId: reg.runId,
+      workflowPath: ".github/workflows/ci.yml",
+      workflowName: "CI",
+      sha: SHA,
+      ref: "refs/pull/7/head",
+      event: "pull_request",
+      actor: "mallory",
+      jobs: [{ key: "build", name: "build", needs: [] }],
     })) as Reg;
-    expect([ran.cancelled, ran.attempt, Object.keys(ran.jobIds)]).toEqual([false, 1, ["build"]]);
+    expect([ran.cancelled, ran.attempt, Object.keys(ran.jobIds)]).toEqual([
+      false,
+      1,
+      ["build"],
+    ]);
     expect(ran.secrets).toEqual({});
-    const after = (await stub.ci("runJobs", { repo: R7, id: reg.runId, all: true, attempt: null, limit: 10, offset: 0 })) as { jobs: { name: string }[] };
+    const after = (await stub.ci("runJobs", {
+      repo: R7,
+      id: reg.runId,
+      all: true,
+      attempt: null,
+      limit: 10,
+      offset: 0,
+    })) as { jobs: { name: string }[] };
     expect(after.jobs.map((j) => j.name)).toEqual(["build"]);
     const approvals = await runInDurableObject(stub, (_: Repo, state) =>
-      state.storage.sql.exec<{ actor: string }>("SELECT actor FROM repo_events WHERE type = 'workflow_run' AND action = 'approved'").toArray(),
+      state.storage.sql
+        .exec<{ actor: string }>(
+          "SELECT actor FROM repo_events WHERE type = 'workflow_run' AND action = 'approved'",
+        )
+        .toArray(),
     );
     expect(approvals.length).toBe(1);
     expect(approvals[0].actor).toMatch(/alice/);
@@ -539,14 +1216,30 @@ describe("R2 keys under the repository's storage key", () => {
   it("CiStore reads r<id> from the Repo DO's meta, and log ops hand it to the runner's routes", async () => {
     const stub = fresh();
     await runInDurableObject(stub, (_: Repo, state) => {
-      state.storage.sql.exec("CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL)");
-      state.storage.sql.exec("INSERT OR REPLACE INTO meta VALUES ('key', 'r42')");
+      state.storage.sql.exec(
+        "CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL)",
+      );
+      state.storage.sql.exec(
+        "INSERT OR REPLACE INTO meta VALUES ('key', 'r42')",
+      );
     });
     const reg = await register(stub);
-    const allowed = (await stub.ci("logAllowed", { repo: "acceptance/x", id: reg.jobIds.build })) as { key: string };
-    const stored = (await stub.ci("logStored", { repo: "acceptance/x", id: reg.jobIds.build, seq: 0 })) as { key: string };
+    const allowed = (await stub.ci("logAllowed", {
+      repo: "acceptance/x",
+      id: reg.jobIds.build,
+    })) as { key: string };
+    const stored = (await stub.ci("logStored", {
+      repo: "acceptance/x",
+      id: reg.jobIds.build,
+      seq: 0,
+    })) as { key: string };
     expect([allowed.key, stored.key]).toEqual(["r42", "r42"]);
-    expect([liveKey("r42", 7, 0), logKey("r42", 7), artifactKey("r42", 3), summaryKey("r42", 7)]).toEqual([
+    expect([
+      liveKey("r42", 7, 0),
+      logKey("r42", 7),
+      artifactKey("r42", 3),
+      summaryKey("r42", 7),
+    ]).toEqual([
       "ci/live/r42/7/0",
       "ci/r42/logs/7",
       "ci/r42/artifacts/3.zip",
@@ -556,18 +1249,38 @@ describe("R2 keys under the repository's storage key", () => {
 
   it("an artifact upload id carries its key, bound to the repository, artifact and job", async () => {
     const e = { ...env, INTERNAL_SECRET: "s3cret" };
-    const tok = await sealUpload(e, "ci/r42/artifacts/3.zip", "r2-upload-xyz", "Acme/Widgets", 3, 9);
-    expect(await openUpload(e, tok, "acme/widgets", 3, 9)).toEqual({ key: "ci/r42/artifacts/3.zip", uploadId: "r2-upload-xyz" });
+    const tok = await sealUpload(
+      e,
+      "ci/r42/artifacts/3.zip",
+      "r2-upload-xyz",
+      "Acme/Widgets",
+      3,
+      9,
+    );
+    expect(await openUpload(e, tok, "acme/widgets", 3, 9)).toEqual({
+      key: "ci/r42/artifacts/3.zip",
+      uploadId: "r2-upload-xyz",
+    });
     // Another repository, artifact or job, another secret, or any edit: refused.
     expect(await openUpload(e, tok, "acme/other", 3, 9)).toBeNull();
     expect(await openUpload(e, tok, "acme/widgets", 4, 9)).toBeNull();
     expect(await openUpload(e, tok, "acme/widgets", 3, 8)).toBeNull();
-    expect(await openUpload({ ...e, INTERNAL_SECRET: "other" }, tok, "acme/widgets", 3, 9)).toBeNull();
+    expect(
+      await openUpload(
+        { ...e, INTERNAL_SECRET: "other" },
+        tok,
+        "acme/widgets",
+        3,
+        9,
+      ),
+    ).toBeNull();
     const [k, u, mac] = tok.split(".");
     const forged = `${btoa("ci/r7/artifacts/3.zip").replace(/=+$/, "")}.${u}.${mac}`;
     expect(await openUpload(e, forged, "acme/widgets", 3, 9)).toBeNull();
     expect(await openUpload(e, `${k}.${u}`, "acme/widgets", 3, 9)).toBeNull();
-    expect(await openUpload(e, `${k}.${u}.${mac}x`, "acme/widgets", 3, 9)).toBeNull();
+    expect(
+      await openUpload(e, `${k}.${u}.${mac}x`, "acme/widgets", 3, 9),
+    ).toBeNull();
     expect(await openUpload(e, "garbage", "acme/widgets", 3, 9)).toBeNull();
   });
 });
@@ -578,7 +1291,13 @@ describe("conditional reads (CI's change counter)", () => {
     const stub = fresh();
     const reg = await register(stub);
     const read = (inm: string | null, who = "rita") =>
-      stub.ci("listRuns", { repo: "acceptance/x", filter: {}, limit: 30, offset: 0, $cond: { who, url: "/api/v3/repos/acceptance/x/actions/runs", inm } }) as Promise<{
+      stub.ci("listRuns", {
+        repo: "acceptance/x",
+        filter: {},
+        limit: 30,
+        offset: 0,
+        $cond: { who, url: "/api/v3/repos/acceptance/x/actions/runs", inm },
+      }) as Promise<{
         $version: string;
         $notModified?: boolean;
         total_count?: number;
@@ -586,12 +1305,24 @@ describe("conditional reads (CI's change counter)", () => {
       }>;
     const a = await read(null);
     expect(a.$body?.total_count).toBe(1);
-    const tag = await conditionalTag("rita", "/api/v3/repos/acceptance/x/actions/runs", a.$version);
-    expect(await read(tag)).toEqual({ $version: a.$version, $notModified: true, total_count: 1 });
+    const tag = await conditionalTag(
+      "rita",
+      "/api/v3/repos/acceptance/x/actions/runs",
+      a.$version,
+    );
+    expect(await read(tag)).toEqual({
+      $version: a.$version,
+      $notModified: true,
+      total_count: 1,
+    });
     expect((await read(tag, "olga")).$body).toBeDefined();
     // A read moves nothing; a write does.
     expect((await read(null)).$version).toBe(a.$version);
-    await stub.ci("jobUpdate", { repo: "acceptance/x", id: reg.jobIds.build, update: { status: "in_progress", steps: [] } });
+    await stub.ci("jobUpdate", {
+      repo: "acceptance/x",
+      id: reg.jobIds.build,
+      update: { status: "in_progress", steps: [] },
+    });
     const b = await read(tag);
     expect(b.$version).not.toBe(a.$version);
     expect(b.$body?.total_count).toBe(1);
@@ -600,7 +1331,12 @@ describe("conditional reads (CI's change counter)", () => {
 
 describe("check-run annotations", () => {
   const ann = (line: number, extra: Record<string, unknown> = {}) => ({
-    path: "src/a.ts", start_line: line, end_line: line, annotation_level: "failure", message: `m${line}`, ...extra,
+    path: "src/a.ts",
+    start_line: line,
+    end_line: line,
+    annotation_level: "failure",
+    message: `m${line}`,
+    ...extra,
   });
   it("a job's annotations append, beyond the cap are counted not stored, and malformed ones count as dropped", async () => {
     const { MAX_PER_CHECK } = await import("../src/ci/annotations");
@@ -608,38 +1344,143 @@ describe("check-run annotations", () => {
     const reg = await register(stub);
     const r = "acceptance/x";
     const id = reg.jobIds.build;
-    await stub.ci("jobUpdate", { repo: r, id, update: { status: "in_progress", steps: [], annotations: [ann(3, { start_column: 5, end_column: 2, title: "t" }), { path: "", start_line: 1 }] } });
+    await stub.ci("jobUpdate", {
+      repo: r,
+      id,
+      update: {
+        status: "in_progress",
+        steps: [],
+        annotations: [
+          ann(3, { start_column: 5, end_column: 2, title: "t" }),
+          { path: "", start_line: 1 },
+        ],
+      },
+    });
     // Up to the cap, 200 a report (the runner sends ≤ 50).
     for (let i = 0; i < Math.ceil(MAX_PER_CHECK / 200); i++)
-      await stub.ci("jobUpdate", { repo: r, id, update: { status: "in_progress", steps: [], annotations: Array.from({ length: 200 }, (_, k) => ann(10 + k)) } });
-    await stub.ci("jobUpdate", { repo: r, id, update: { status: "completed", conclusion: "failure", steps: [], annotationsDropped: 7 } });
+      await stub.ci("jobUpdate", {
+        repo: r,
+        id,
+        update: {
+          status: "in_progress",
+          steps: [],
+          annotations: Array.from({ length: 200 }, (_, k) => ann(10 + k)),
+        },
+      });
+    await stub.ci("jobUpdate", {
+      repo: r,
+      id,
+      update: {
+        status: "completed",
+        conclusion: "failure",
+        steps: [],
+        annotationsDropped: 7,
+      },
+    });
     const sent = 1 + 200 * Math.ceil(MAX_PER_CHECK / 200);
-    const check = (await stub.ci("getCheck", { repo: r, id })) as { output: { annotations_count: number; annotations_dropped: number } };
+    const check = (await stub.ci("getCheck", { repo: r, id })) as {
+      output: { annotations_count: number; annotations_dropped: number };
+    };
     expect(check.output.annotations_count).toBe(sent + 1 + 7);
     expect(check.output.annotations_dropped).toBe(sent + 1 + 7 - MAX_PER_CHECK);
-    const page = (await stub.ci("listAnnotations", { repo: r, id, limit: 2, offset: 0 })) as { total_count: number; annotations: Record<string, unknown>[] };
+    const page = (await stub.ci("listAnnotations", {
+      repo: r,
+      id,
+      limit: 2,
+      offset: 0,
+    })) as { total_count: number; annotations: Record<string, unknown>[] };
     expect(page.total_count).toBe(MAX_PER_CHECK);
-    expect(page.annotations[0]).toMatchObject({ path: "src/a.ts", start_line: 3, start_column: 2, end_column: 5, annotation_level: "failure", title: "t", message: "m3" });
-    expect(page.annotations[0].blob_href).toMatch(new RegExp(`/blob/${SHA}/src/a\\.ts$`));
+    expect(page.annotations[0]).toMatchObject({
+      path: "src/a.ts",
+      start_line: 3,
+      start_column: 2,
+      end_column: 5,
+      annotation_level: "failure",
+      title: "t",
+      message: "m3",
+    });
+    expect(page.annotations[0].blob_href).toMatch(
+      new RegExp(`/blob/${SHA}/src/a\\.ts$`),
+    );
     // A finished job takes no more.
-    await stub.ci("jobUpdate", { repo: r, id, update: { status: "in_progress", steps: [], annotations: [ann(1)] } });
-    expect(((await stub.ci("getCheck", { repo: r, id })) as { output: { annotations_count: number } }).output.annotations_count).toBe(sent + 1 + 7);
+    await stub.ci("jobUpdate", {
+      repo: r,
+      id,
+      update: { status: "in_progress", steps: [], annotations: [ann(1)] },
+    });
+    expect(
+      (
+        (await stub.ci("getCheck", { repo: r, id })) as {
+          output: { annotations_count: number };
+        }
+      ).output.annotations_count,
+    ).toBe(sent + 1 + 7);
   });
   it("an agent's check run appends across updates; a commit's newest check run per name answers for the Files tab", async () => {
     const stub = fresh();
     const r = "acceptance/x";
     const who = { login: "bot", type: "Bot" };
-    const check = { name: "lint", head_sha: SHA, status: "in_progress", conclusion: null, started_at: null, completed_at: null, details_url: null, external_id: null, output: null };
-    const a = (await stub.ci("createCheck", { repo: r, check, actor: who, annotations: [ann(2)] })) as { id: number };
-    await stub.ci("updateCheck", { repo: r, id: a.id, patch: {}, actor: who, annotations: [ann(1, { path: "b.md", annotation_level: "notice" })] });
-    expect(((await stub.ci("getCheck", { repo: r, id: a.id })) as { output: { annotations_count: number } }).output.annotations_count).toBe(2);
+    const check = {
+      name: "lint",
+      head_sha: SHA,
+      status: "in_progress",
+      conclusion: null,
+      started_at: null,
+      completed_at: null,
+      details_url: null,
+      external_id: null,
+      output: null,
+    };
+    const a = (await stub.ci("createCheck", {
+      repo: r,
+      check,
+      actor: who,
+      annotations: [ann(2)],
+    })) as { id: number };
+    await stub.ci("updateCheck", {
+      repo: r,
+      id: a.id,
+      patch: {},
+      actor: who,
+      annotations: [ann(1, { path: "b.md", annotation_level: "notice" })],
+    });
+    expect(
+      (
+        (await stub.ci("getCheck", { repo: r, id: a.id })) as {
+          output: { annotations_count: number };
+        }
+      ).output.annotations_count,
+    ).toBe(2);
     const forSha = async (path: string | null) =>
-      (await stub.ci("annotationsForSha", { repo: r, ref: SHA, path, limit: 30, offset: 0 })) as { total_count: number; annotations: { path: string; start_line: number; check_run: { name: string } }[] };
+      (await stub.ci("annotationsForSha", {
+        repo: r,
+        ref: SHA,
+        path,
+        limit: 30,
+        offset: 0,
+      })) as {
+        total_count: number;
+        annotations: {
+          path: string;
+          start_line: number;
+          check_run: { name: string };
+        }[];
+      };
     const all = await forSha(null);
-    expect(all.annotations.map((x) => [x.path, x.start_line])).toEqual([["b.md", 1], ["src/a.ts", 2]]);
+    expect(all.annotations.map((x) => [x.path, x.start_line])).toEqual([
+      ["b.md", 1],
+      ["src/a.ts", 2],
+    ]);
     expect((await forSha("b.md")).total_count).toBe(1);
     // A newer check run of the same name replaces the older one's annotations.
-    await stub.ci("createCheck", { repo: r, check, actor: who, annotations: [ann(9)] });
-    expect((await forSha(null)).annotations.map((x) => x.start_line)).toEqual([9]);
+    await stub.ci("createCheck", {
+      repo: r,
+      check,
+      actor: who,
+      annotations: [ann(9)],
+    });
+    expect((await forSha(null)).annotations.map((x) => x.start_line)).toEqual([
+      9,
+    ]);
   });
 });

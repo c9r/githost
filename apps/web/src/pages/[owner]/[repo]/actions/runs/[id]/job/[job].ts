@@ -4,4 +4,7 @@ import type { APIRoute } from "astro";
 import { jobPath, repoParam } from "../../../../../../../lib/format";
 
 export const GET: APIRoute = ({ params, url }) =>
-  new Response(null, { status: 301, headers: { location: jobPath(repoParam(params), params.job!) + url.search } });
+  new Response(null, {
+    status: 301,
+    headers: { location: jobPath(repoParam(params), params.job!) + url.search },
+  });

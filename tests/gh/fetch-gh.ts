@@ -14,27 +14,43 @@
 // gh_<version>_checksums.txt, and update docs/API.md ("gh").
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const VERSION = "2.107.0";
 export const SHA256 = {
-  "macOS_arm64.zip": "91e143fc21df77ec3130b7e68711f71075dd6aae330296f25fc8819a2f574fbe",
-  "macOS_amd64.zip": "fdaeb8bc75e2af94ef5beb57723c9d7521e546070479dffa370f98de95f006be",
-  "linux_arm64.tar.gz": "2aa49071b5cc4665ae6f3af7d513f874fa9a648daf0aa4107f0630444ffbca1f",
-  "linux_amd64.tar.gz": "3ff57ee1d323cf8ccb836f8fa4e59b9490aec0ebf596478e90f2ddd796bbb270",
+  "macOS_arm64.zip":
+    "91e143fc21df77ec3130b7e68711f71075dd6aae330296f25fc8819a2f574fbe",
+  "macOS_amd64.zip":
+    "fdaeb8bc75e2af94ef5beb57723c9d7521e546070479dffa370f98de95f006be",
+  "linux_arm64.tar.gz":
+    "2aa49071b5cc4665ae6f3af7d513f874fa9a648daf0aa4107f0630444ffbca1f",
+  "linux_amd64.tar.gz":
+    "3ff57ee1d323cf8ccb836f8fa4e59b9490aec0ebf596478e90f2ddd796bbb270",
 };
 
 function asset() {
-  const os = ({ darwin: "macOS", linux: "linux" } as Record<string, string>)[process.platform];
-  const arch = ({ arm64: "arm64", x64: "amd64" } as Record<string, string>)[process.arch];
-  if (!os || !arch) throw new Error(`no pinned gh for ${process.platform}/${process.arch}`);
+  const os = ({ darwin: "macOS", linux: "linux" } as Record<string, string>)[
+    process.platform
+  ];
+  const arch = ({ arm64: "arm64", x64: "amd64" } as Record<string, string>)[
+    process.arch
+  ];
+  if (!os || !arch)
+    throw new Error(`no pinned gh for ${process.platform}/${process.arch}`);
   return `${os}_${arch}.${os === "macOS" ? "zip" : "tar.gz"}`;
 }
 
-const sha256 = (file: string) => createHash("sha256").update(readFileSync(file)).digest("hex");
+const sha256 = (file: string) =>
+  createHash("sha256").update(readFileSync(file)).digest("hex");
 
 export function cacheDir() {
   if (process.env.GITHOST_GH_CACHE) return process.env.GITHOST_GH_CACHE;
@@ -51,13 +67,29 @@ export function ghPath() {
   const dir = join(cacheDir(), VERSION);
   const archive = join(dir, name);
   const bin = join(dir, stem, "bin", "gh");
-  if (existsSync(bin) && existsSync(archive) && sha256(archive) === want) return bin;
+  if (existsSync(bin) && existsSync(archive) && sha256(archive) === want)
+    return bin;
   mkdirSync(dir, { recursive: true });
   const part = `${archive}.part-${process.pid}`;
   const url = `https://github.com/cli/cli/releases/download/v${VERSION}/${name}`;
   process.stderr.write(`fetch-gh: downloading ${url}\n`);
   try {
-    execFileSync("curl", ["-fsSL", "--retry", "2", "--connect-timeout", "20", "-m", "300", "-o", part, url], { stdio: ["ignore", "inherit", "inherit"] });
+    execFileSync(
+      "curl",
+      [
+        "-fsSL",
+        "--retry",
+        "2",
+        "--connect-timeout",
+        "20",
+        "-m",
+        "300",
+        "-o",
+        part,
+        url,
+      ],
+      { stdio: ["ignore", "inherit", "inherit"] },
+    );
   } catch {
     rmSync(part, { force: true });
     throw new Error(`fetch-gh: couldn't download ${url}`);
@@ -79,7 +111,8 @@ export function ghPath() {
   rmSync(tmp, { recursive: true, force: true });
   renameSync(part, archive);
   const v = execFileSync(bin, ["--version"], { encoding: "utf8" });
-  if (!v.includes(`gh version ${VERSION} `)) throw new Error(`fetch-gh: ${bin} says ${v.trim()}`);
+  if (!v.includes(`gh version ${VERSION} `))
+    throw new Error(`fetch-gh: ${bin} says ${v.trim()}`);
   return bin;
 }
 

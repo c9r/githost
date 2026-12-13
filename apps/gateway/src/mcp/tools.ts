@@ -11,7 +11,11 @@ export type ToolCtx = {
 };
 export type Plan = { method: "GET" | "POST"; path: string; body?: unknown };
 type Args = Record<string, unknown>;
-export type Result = { content: { type: "text"; text: string }[]; structuredContent: Record<string, unknown>; isError?: true };
+export type Result = {
+  content: { type: "text"; text: string }[];
+  structuredContent: Record<string, unknown>;
+  isError?: true;
+};
 export type Tool = {
   name: string;
   title: string;
@@ -22,7 +26,13 @@ export type Tool = {
   write: boolean;
   /** The route to call, or why the arguments can't be used. */
   plan(args: Args, ctx: ToolCtx): Plan | string;
-  shape(status: number, data: unknown, args: Args, ctx: ToolCtx, headers: Headers): Result;
+  shape(
+    status: number,
+    data: unknown,
+    args: Args,
+    ctx: ToolCtx,
+    headers: Headers,
+  ): Result;
 };
 
 /** The most a result's text may be: under claude.ai's ~150,000 characters and Claude Code's 25,000-token default, with room. */
@@ -31,79 +41,161 @@ export const MAX_TEXT = 90_000;
 const MAX_PATCH = 8_000;
 
 /** A tool result: the data as JSON text for the model, and the same as structured content. */
-export function toolResult(isError: boolean, data: Record<string, unknown>, lead?: string): Result {
+export function toolResult(
+  isError: boolean,
+  data: Record<string, unknown>,
+  lead?: string,
+): Result {
   let text = JSON.stringify(data);
   if (text.length > MAX_TEXT) {
     const msg = `the result is over ${MAX_TEXT} characters: ask for less (a narrower path, a smaller limit, the next page)`;
-    return { content: [{ type: "text", text: msg }], structuredContent: { error: msg }, isError: true };
+    return {
+      content: [{ type: "text", text: msg }],
+      structuredContent: { error: msg },
+      isError: true,
+    };
   }
   if (lead) text = `${lead}\n${text}`;
-  return { content: [{ type: "text", text }], structuredContent: data, ...(isError ? { isError: true as const } : {}) };
+  return {
+    content: [{ type: "text", text }],
+    structuredContent: data,
+    ...(isError ? { isError: true as const } : {}),
+  };
 }
 
 // ---- arguments ----
 
 const REPO = /^([A-Za-z0-9][A-Za-z0-9._-]*)\/([A-Za-z0-9._-]+)$/;
-const str = (a: Args, k: string): string | undefined => (typeof a[k] === "string" && (a[k] as string) !== "" ? (a[k] as string) : undefined);
-const int = (a: Args, k: string, lo: number, hi: number): number | undefined | string => {
+const str = (a: Args, k: string): string | undefined =>
+  typeof a[k] === "string" && (a[k] as string) !== ""
+    ? (a[k] as string)
+    : undefined;
+const int = (
+  a: Args,
+  k: string,
+  lo: number,
+  hi: number,
+): number | undefined | string => {
   const v = a[k];
   if (v === undefined || v === null) return undefined;
-  if (typeof v !== "number" || !Number.isInteger(v) || v < lo || v > hi) return `${k} must be an integer from ${lo} to ${hi}`;
+  if (typeof v !== "number" || !Number.isInteger(v) || v < lo || v > hi)
+    return `${k} must be an integer from ${lo} to ${hi}`;
   return v;
 };
-function repoOf(a: Args): { owner: string; name: string; full: string; api: string; page: string } | string {
+function repoOf(
+  a: Args,
+):
+  | { owner: string; name: string; full: string; api: string; page: string }
+  | string {
   const r = str(a, "repo");
   const m = r ? REPO.exec(r) : null;
   if (!m) return `repo must be "owner/name"`;
-  return { owner: m[1], name: m[2], full: r!, api: encodeURIComponent(r!), page: `/${m[1]}/${m[2]}` };
+  return {
+    owner: m[1],
+    name: m[2],
+    full: r!,
+    api: encodeURIComponent(r!),
+    page: `/${m[1]}/${m[2]}`,
+  };
 }
 const qs = (o: Record<string, string | number | boolean | undefined>) => {
   const p = new URLSearchParams();
-  for (const [k, v] of Object.entries(o)) if (v !== undefined && v !== false) p.set(k, String(v === true ? 1 : v));
+  for (const [k, v] of Object.entries(o))
+    if (v !== undefined && v !== false) p.set(k, String(v === true ? 1 : v));
   const s = p.toString();
   return s ? `?${s}` : "";
 };
 /** A repository path as given: relative, no `.` or `..` segments (the route refuses the rest too). */
-const cleanPath = (p: string | undefined) => (p ?? "").replace(/^\/+|\/+$/g, "");
+const cleanPath = (p: string | undefined) =>
+  (p ?? "").replace(/^\/+|\/+$/g, "");
 
 // ---- schemas ----
 
 const S = {
   repo: { type: "string", description: 'The repository, "owner/name".' },
-  ref: { type: "string", description: "A branch, tag or commit id. Default: the default branch." },
-  path: { type: "string", description: "A path in the repository, relative to its root." },
+  ref: {
+    type: "string",
+    description: "A branch, tag or commit id. Default: the default branch.",
+  },
+  path: {
+    type: "string",
+    description: "A path in the repository, relative to its root.",
+  },
 };
-const object = (properties: Record<string, unknown>, required: string[]) => ({ type: "object", properties, required, additionalProperties: false });
+const object = (properties: Record<string, unknown>, required: string[]) => ({
+  type: "object",
+  properties,
+  required,
+  additionalProperties: false,
+});
 const READ = { readOnlyHint: true, openWorldHint: false };
 
 /** An error from the route, as a tool error the model can act on. */
 function failed(status: number, data: unknown, what: string): Result {
-  const d = (data && typeof data === "object" ? data : {}) as Record<string, unknown>;
+  const d = (data && typeof data === "object" ? data : {}) as Record<
+    string,
+    unknown
+  >;
   const message = String(d.message ?? d.error ?? `HTTP ${status}`);
-  return toolResult(true, { status, error: message, ...(status === 409 || status === 422 ? { details: d } : {}) }, `${what}: ${status} ${message}`);
+  return toolResult(
+    true,
+    {
+      status,
+      error: message,
+      ...(status === 409 || status === 422 ? { details: d } : {}),
+    },
+    `${what}: ${status} ${message}`,
+  );
 }
 
 const cutPatch = (f: Record<string, unknown>) =>
-  typeof f.patch === "string" && f.patch.length > MAX_PATCH ? { ...f, patch: `${f.patch.slice(0, MAX_PATCH)}\n… (cut at ${MAX_PATCH} characters)`, patchCut: true } : f;
+  typeof f.patch === "string" && f.patch.length > MAX_PATCH
+    ? {
+        ...f,
+        patch: `${f.patch.slice(0, MAX_PATCH)}\n… (cut at ${MAX_PATCH} characters)`,
+        patchCut: true,
+      }
+    : f;
 const dropHl = ({ hl: _hl, ...f }: Record<string, unknown>) => f;
-const nextLink = (h: Headers): string | null => /<([^>]+)>;\s*rel="next"/.exec(h.get("link") ?? "")?.[1] ?? null;
+const nextLink = (h: Headers): string | null =>
+  /<([^>]+)>;\s*rel="next"/.exec(h.get("link") ?? "")?.[1] ?? null;
 
 // ---- the tools ----
 
 const repos: Tool = {
   name: "repos",
   title: "Repositories",
-  description: "The repositories you hold a role on (reader, writer or admin), by name, with their default branch and last push.",
-  inputSchema: object({ limit: { type: "integer", minimum: 1, maximum: 500, description: "At most this many (default 100)." }, after: { type: "string", description: "Continue after this repository name (from the previous page)." } }, []),
+  description:
+    "The repositories you hold a role on (reader, writer or admin), by name, with their default branch and last push.",
+  inputSchema: object(
+    {
+      limit: {
+        type: "integer",
+        minimum: 1,
+        maximum: 500,
+        description: "At most this many (default 100).",
+      },
+      after: {
+        type: "string",
+        description:
+          "Continue after this repository name (from the previous page).",
+      },
+    },
+    [],
+  ),
   annotations: { title: "Repositories", ...READ },
   write: false,
   plan(a) {
     const limit = int(a, "limit", 1, 500);
     if (typeof limit === "string") return limit;
-    return { method: "GET", path: `/api/repos${qs({ limit: limit ?? 100, after: str(a, "after") })}` };
+    return {
+      method: "GET",
+      path: `/api/repos${qs({ limit: limit ?? 100, after: str(a, "after") })}`,
+    };
   },
   shape(status, data) {
-    if (status !== 200 || !Array.isArray(data)) return failed(status, data, "repos");
+    if (status !== 200 || !Array.isArray(data))
+      return failed(status, data, "repos");
     return toolResult(false, { repositories: data });
   },
 };
@@ -118,20 +210,30 @@ const record: Tool = {
   write: false,
   plan(a) {
     const r = repoOf(a);
-    return typeof r === "string" ? r : { method: "GET", path: `/api/repos/${r.api}/record` };
+    return typeof r === "string"
+      ? r
+      : { method: "GET", path: `/api/repos/${r.api}/record` };
   },
   shape(status, data, a, ctx) {
-    if (status !== 200 || !data || typeof data !== "object") return failed(status, data, "record");
+    if (status !== 200 || !data || typeof data !== "object")
+      return failed(status, data, "record");
     const r = repoOf(a) as Exclude<ReturnType<typeof repoOf>, string>;
-    return toolResult(false, { ...(data as object), page: `${ctx.links}${r.page}` });
+    return toolResult(false, {
+      ...(data as object),
+      page: `${ctx.links}${r.page}`,
+    });
   },
 };
 
 const readFile: Tool = {
   name: "read_file",
   title: "Read a file",
-  description: "A file's text at a ref (UTF-8; binary files report their size only). Files over 1 MB have no content. For a directory, use list_tree.",
-  inputSchema: object({ repo: S.repo, path: S.path, ref: S.ref }, ["repo", "path"]),
+  description:
+    "A file's text at a ref (UTF-8; binary files report their size only). Files over 1 MB have no content. For a directory, use list_tree.",
+  inputSchema: object({ repo: S.repo, path: S.path, ref: S.ref }, [
+    "repo",
+    "path",
+  ]),
   annotations: { title: "Read a file", ...READ },
   write: false,
   plan(a) {
@@ -139,31 +241,60 @@ const readFile: Tool = {
     if (typeof r === "string") return r;
     const path = cleanPath(str(a, "path"));
     if (!path) return "path is required";
-    return { method: "GET", path: `/api/repos/${r.api}/blob${qs({ ref: str(a, "ref"), path })}` };
+    return {
+      method: "GET",
+      path: `/api/repos/${r.api}/blob${qs({ ref: str(a, "ref"), path })}`,
+    };
   },
   shape(status, data, a, ctx) {
-    if (status !== 200 || !data || typeof data !== "object") return failed(status, data, "read_file");
+    if (status !== 200 || !data || typeof data !== "object")
+      return failed(status, data, "read_file");
     const r = repoOf(a) as Exclude<ReturnType<typeof repoOf>, string>;
     const d = data as Record<string, unknown>;
     const page = `${ctx.links}${r.page}/blob${qs({ ref: str(a, "ref"), path: cleanPath(str(a, "path")) })}`;
     // Binary content isn't for a model: its size and id say what it is.
-    const out = d.binary ? { path: d.path, sha: d.oid, size: d.size, binary: true, content: null } : { path: d.path, sha: d.oid, size: d.size, binary: false, content: d.content };
+    const out = d.binary
+      ? { path: d.path, sha: d.oid, size: d.size, binary: true, content: null }
+      : {
+          path: d.path,
+          sha: d.oid,
+          size: d.size,
+          binary: false,
+          content: d.content,
+        };
     let text = typeof out.content === "string" ? out.content : "";
     let truncated = false;
     if (text.length > MAX_TEXT - 2000) {
       text = text.slice(0, MAX_TEXT - 2000);
       truncated = true;
     }
-    return toolResult(false, { ...out, ...(typeof out.content === "string" ? { content: text } : {}), truncated, page });
+    return toolResult(false, {
+      ...out,
+      ...(typeof out.content === "string" ? { content: text } : {}),
+      truncated,
+      page,
+    });
   },
 };
 
 const listTree: Tool = {
   name: "list_tree",
   title: "List a directory",
-  description: "The entries of a directory at a ref (name, path, type, mode, blob id, size); with recursive, everything below it.",
+  description:
+    "The entries of a directory at a ref (name, path, type, mode, blob id, size); with recursive, everything below it.",
   inputSchema: object(
-    { repo: S.repo, path: { ...S.path, description: "A directory (default: the root)." }, ref: S.ref, recursive: { type: "boolean" }, limit: { type: "integer", minimum: 1, maximum: 2000, description: "At most this many entries (default 500)." } },
+    {
+      repo: S.repo,
+      path: { ...S.path, description: "A directory (default: the root)." },
+      ref: S.ref,
+      recursive: { type: "boolean" },
+      limit: {
+        type: "integer",
+        minimum: 1,
+        maximum: 2000,
+        description: "At most this many entries (default 500).",
+      },
+    },
     ["repo"],
   ),
   annotations: { title: "List a directory", ...READ },
@@ -173,21 +304,41 @@ const listTree: Tool = {
     if (typeof r === "string") return r;
     const limit = int(a, "limit", 1, 2000);
     if (typeof limit === "string") return limit;
-    return { method: "GET", path: `/api/repos/${r.api}/tree${qs({ ref: str(a, "ref"), path: cleanPath(str(a, "path")) || undefined, recursive: a.recursive === true, limit: limit ?? 500 })}` };
+    return {
+      method: "GET",
+      path: `/api/repos/${r.api}/tree${qs({ ref: str(a, "ref"), path: cleanPath(str(a, "path")) || undefined, recursive: a.recursive === true, limit: limit ?? 500 })}`,
+    };
   },
   shape(status, data, a, ctx) {
-    if (status !== 200 || !data || typeof data !== "object") return failed(status, data, "list_tree");
+    if (status !== 200 || !data || typeof data !== "object")
+      return failed(status, data, "list_tree");
     const r = repoOf(a) as Exclude<ReturnType<typeof repoOf>, string>;
-    return toolResult(false, { ...(data as object), page: `${ctx.links}${r.page}/tree${qs({ ref: str(a, "ref"), path: cleanPath(str(a, "path")) || undefined })}` });
+    return toolResult(false, {
+      ...(data as object),
+      page: `${ctx.links}${r.page}/tree${qs({ ref: str(a, "ref"), path: cleanPath(str(a, "path")) || undefined })}`,
+    });
   },
 };
 
 const log: Tool = {
   name: "log",
   title: "History",
-  description: "Commits from a ref, newest first (author, committer, message, and who pushed each); with path, the history of that file or directory. Page with `after` (no path) or `cursor` (with path), from the previous result.",
+  description:
+    "Commits from a ref, newest first (author, committer, message, and who pushed each); with path, the history of that file or directory. Page with `after` (no path) or `cursor` (with path), from the previous result.",
   inputSchema: object(
-    { repo: S.repo, ref: S.ref, path: S.path, limit: { type: "integer", minimum: 1, maximum: 100, description: "At most this many (default 30)." }, after: { type: "string" }, cursor: { type: "string" } },
+    {
+      repo: S.repo,
+      ref: S.ref,
+      path: S.path,
+      limit: {
+        type: "integer",
+        minimum: 1,
+        maximum: 100,
+        description: "At most this many (default 30).",
+      },
+      after: { type: "string" },
+      cursor: { type: "string" },
+    },
     ["repo"],
   ),
   annotations: { title: "History", ...READ },
@@ -198,14 +349,24 @@ const log: Tool = {
     const limit = int(a, "limit", 1, 100);
     if (typeof limit === "string") return limit;
     const path = cleanPath(str(a, "path")) || undefined;
-    return { method: "GET", path: `/api/repos/${r.api}/commits${qs({ ref: str(a, "ref"), path, limit: limit ?? 30, after: path ? undefined : str(a, "after"), cursor: path ? str(a, "cursor") : undefined })}` };
+    return {
+      method: "GET",
+      path: `/api/repos/${r.api}/commits${qs({ ref: str(a, "ref"), path, limit: limit ?? 30, after: path ? undefined : str(a, "after"), cursor: path ? str(a, "cursor") : undefined })}`,
+    };
   },
   shape(status, data, a, ctx, headers) {
-    if (status !== 200 || !Array.isArray(data)) return failed(status, data, "log");
+    if (status !== 200 || !Array.isArray(data))
+      return failed(status, data, "log");
     const r = repoOf(a) as Exclude<ReturnType<typeof repoOf>, string>;
     const next = nextLink(headers);
-    const cursor = next ? new URL(next, ctx.origin).searchParams.get("cursor") : null;
-    return toolResult(false, { commits: data, ...(cursor ? { cursor } : {}), page: `${ctx.links}${r.page}/commits${qs({ ref: str(a, "ref"), path: cleanPath(str(a, "path")) || undefined })}` });
+    const cursor = next
+      ? new URL(next, ctx.origin).searchParams.get("cursor")
+      : null;
+    return toolResult(false, {
+      commits: data,
+      ...(cursor ? { cursor } : {}),
+      page: `${ctx.links}${r.page}/commits${qs({ ref: str(a, "ref"), path: cleanPath(str(a, "path")) || undefined })}`,
+    });
   },
 };
 
@@ -214,7 +375,21 @@ const compare: Tool = {
   title: "Compare",
   description:
     "What `head` has that `base` doesn't: its commits (oldest first) and the changed files with their patches (page 1 only; long patches are cut). Use it to read a branch's changes: base = the default branch, head = the branch.",
-  inputSchema: object({ repo: S.repo, base: S.ref, head: S.ref, page: { type: "integer", minimum: 1, maximum: 1000 }, per_page: { type: "integer", minimum: 1, maximum: 100, description: "Commits per page (default 30)." } }, ["repo", "base", "head"]),
+  inputSchema: object(
+    {
+      repo: S.repo,
+      base: S.ref,
+      head: S.ref,
+      page: { type: "integer", minimum: 1, maximum: 1000 },
+      per_page: {
+        type: "integer",
+        minimum: 1,
+        maximum: 100,
+        description: "Commits per page (default 30).",
+      },
+    },
+    ["repo", "base", "head"],
+  ),
   annotations: { title: "Compare", ...READ },
   write: false,
   plan(a) {
@@ -227,68 +402,115 @@ const compare: Tool = {
     if (typeof page === "string") return page;
     const per = int(a, "per_page", 1, 100);
     if (typeof per === "string") return per;
-    return { method: "GET", path: `/api/repos/${r.api}/compare${qs({ base, head, page, per_page: per ?? 30 })}` };
+    return {
+      method: "GET",
+      path: `/api/repos/${r.api}/compare${qs({ base, head, page, per_page: per ?? 30 })}`,
+    };
   },
   shape(status, data, a, ctx) {
-    if (status !== 200 || !data || typeof data !== "object") return failed(status, data, "compare");
+    if (status !== 200 || !data || typeof data !== "object")
+      return failed(status, data, "compare");
     const r = repoOf(a) as Exclude<ReturnType<typeof repoOf>, string>;
     const d = data as Record<string, unknown>;
-    const files = Array.isArray(d.files) ? (d.files as Record<string, unknown>[]).map((f) => cutPatch(dropHl(f))) : d.files;
-    return toolResult(false, { ...d, files, page: `${ctx.links}${r.page}/compare${qs({ base: str(a, "base"), head: str(a, "head") })}` });
+    const files = Array.isArray(d.files)
+      ? (d.files as Record<string, unknown>[]).map((f) => cutPatch(dropHl(f)))
+      : d.files;
+    return toolResult(false, {
+      ...d,
+      files,
+      page: `${ctx.links}${r.page}/compare${qs({ base: str(a, "base"), head: str(a, "head") })}`,
+    });
   },
 };
 
 const pullRequest: Tool = {
   name: "pull_request",
   title: "A pull request",
-  description: "A pull request: title, body, state, head and base, mergeability, reviewers. Its files are pull_files.",
-  inputSchema: object({ repo: S.repo, number: { type: "integer", minimum: 1 } }, ["repo", "number"]),
+  description:
+    "A pull request: title, body, state, head and base, mergeability, reviewers. Its files are pull_files.",
+  inputSchema: object(
+    { repo: S.repo, number: { type: "integer", minimum: 1 } },
+    ["repo", "number"],
+  ),
   annotations: { title: "A pull request", ...READ },
   write: false,
   plan(a) {
     const r = repoOf(a);
     if (typeof r === "string") return r;
     const n = int(a, "number", 1, 2 ** 31);
-    if (typeof n !== "number") return typeof n === "string" ? n : "number is required";
+    if (typeof n !== "number")
+      return typeof n === "string" ? n : "number is required";
     return { method: "GET", path: `/api/repos/${r.api}/pulls/${n}` };
   },
   shape(status, data, a, ctx) {
-    if (status !== 200 || !data || typeof data !== "object") return failed(status, data, "pull_request");
+    if (status !== 200 || !data || typeof data !== "object")
+      return failed(status, data, "pull_request");
     const r = repoOf(a) as Exclude<ReturnType<typeof repoOf>, string>;
-    return toolResult(false, { ...(data as object), page: `${ctx.links}${r.page}/pull/${a.number}` });
+    return toolResult(false, {
+      ...(data as object),
+      page: `${ctx.links}${r.page}/pull/${a.number}`,
+    });
   },
 };
 
 const pullFiles: Tool = {
   name: "pull_files",
   title: "A pull request's files",
-  description: "The files a pull request changes, with patches (long ones cut), a page at a time.",
-  inputSchema: object({ repo: S.repo, number: { type: "integer", minimum: 1 }, page: { type: "integer", minimum: 1, maximum: 1000 }, per_page: { type: "integer", minimum: 1, maximum: 100 } }, ["repo", "number"]),
+  description:
+    "The files a pull request changes, with patches (long ones cut), a page at a time.",
+  inputSchema: object(
+    {
+      repo: S.repo,
+      number: { type: "integer", minimum: 1 },
+      page: { type: "integer", minimum: 1, maximum: 1000 },
+      per_page: { type: "integer", minimum: 1, maximum: 100 },
+    },
+    ["repo", "number"],
+  ),
   annotations: { title: "A pull request's files", ...READ },
   write: false,
   plan(a) {
     const r = repoOf(a);
     if (typeof r === "string") return r;
     const n = int(a, "number", 1, 2 ** 31);
-    if (typeof n !== "number") return typeof n === "string" ? n : "number is required";
+    if (typeof n !== "number")
+      return typeof n === "string" ? n : "number is required";
     const page = int(a, "page", 1, 1000);
     if (typeof page === "string") return page;
     const per = int(a, "per_page", 1, 100);
     if (typeof per === "string") return per;
-    return { method: "GET", path: `/api/repos/${r.api}/pulls/${n}/files${qs({ page, per_page: per ?? 30 })}` };
+    return {
+      method: "GET",
+      path: `/api/repos/${r.api}/pulls/${n}/files${qs({ page, per_page: per ?? 30 })}`,
+    };
   },
   shape(status, data, a, ctx, headers) {
-    if (status !== 200 || !Array.isArray(data)) return failed(status, data, "pull_files");
+    if (status !== 200 || !Array.isArray(data))
+      return failed(status, data, "pull_files");
     const r = repoOf(a) as Exclude<ReturnType<typeof repoOf>, string>;
-    return toolResult(false, { files: (data as Record<string, unknown>[]).map((f) => cutPatch(dropHl(f))), more: nextLink(headers) !== null, page: `${ctx.links}${r.page}/pull/${a.number}/files` });
+    return toolResult(false, {
+      files: (data as Record<string, unknown>[]).map((f) =>
+        cutPatch(dropHl(f)),
+      ),
+      more: nextLink(headers) !== null,
+      page: `${ctx.links}${r.page}/pull/${a.number}/files`,
+    });
   },
 };
 
 const overlaps: Tool = {
   name: "overlaps",
   title: "Overlaps",
-  description: "Who else is changing the same files: other branches and pull requests that share paths with `ref`, or every active branch changing `path`. Newest push first.",
-  inputSchema: object({ repo: S.repo, ref: { type: "string", description: "A branch or ref." }, path: S.path }, ["repo"]),
+  description:
+    "Who else is changing the same files: other branches and pull requests that share paths with `ref`, or every active branch changing `path`. Newest push first.",
+  inputSchema: object(
+    {
+      repo: S.repo,
+      ref: { type: "string", description: "A branch or ref." },
+      path: S.path,
+    },
+    ["repo"],
+  ),
   annotations: { title: "Overlaps", ...READ },
   write: false,
   plan(a) {
@@ -297,10 +519,14 @@ const overlaps: Tool = {
     const ref = str(a, "ref");
     const path = cleanPath(str(a, "path")) || undefined;
     if (!ref && !path) return "give ref, path, or both";
-    return { method: "GET", path: `/api/v3/repos/${r.owner}/${r.name}/overlaps${qs({ ref, path, per_page: 50 })}` };
+    return {
+      method: "GET",
+      path: `/api/v3/repos/${r.owner}/${r.name}/overlaps${qs({ ref, path, per_page: 50 })}`,
+    };
   },
   shape(status, data) {
-    if (status !== 200 || !Array.isArray(data)) return failed(status, data, "overlaps");
+    if (status !== 200 || !Array.isArray(data))
+      return failed(status, data, "overlaps");
     return toolResult(false, { overlaps: data });
   },
 };
@@ -308,8 +534,17 @@ const overlaps: Tool = {
 const search: Tool = {
   name: "search",
   title: "Search code",
-  description: 'Search a repository\'s files: words match anywhere (case-insensitive), "an exact phrase", /a regex/, NOT term, a OR b, path:dir/, language:ts, extension:md.',
-  inputSchema: object({ repo: S.repo, query: { type: "string" }, page: { type: "integer", minimum: 1, maximum: 100 }, per_page: { type: "integer", minimum: 1, maximum: 100 } }, ["repo", "query"]),
+  description:
+    'Search a repository\'s files: words match anywhere (case-insensitive), "an exact phrase", /a regex/, NOT term, a OR b, path:dir/, language:ts, extension:md.',
+  inputSchema: object(
+    {
+      repo: S.repo,
+      query: { type: "string" },
+      page: { type: "integer", minimum: 1, maximum: 100 },
+      per_page: { type: "integer", minimum: 1, maximum: 100 },
+    },
+    ["repo", "query"],
+  ),
   annotations: { title: "Search code", ...READ },
   write: false,
   plan(a) {
@@ -317,19 +552,36 @@ const search: Tool = {
     if (typeof r === "string") return r;
     const q = str(a, "query");
     if (!q) return "query is required";
-    if (/(^|\s)repo:/.test(q)) return "name the repository in repo, not in the query";
+    if (/(^|\s)repo:/.test(q))
+      return "name the repository in repo, not in the query";
     const page = int(a, "page", 1, 100);
     if (typeof page === "string") return page;
     const per = int(a, "per_page", 1, 100);
     if (typeof per === "string") return per;
-    return { method: "GET", path: `/api/v3/search/code${qs({ q: `${q} repo:${r.full}`, page, per_page: per ?? 30 })}` };
+    return {
+      method: "GET",
+      path: `/api/v3/search/code${qs({ q: `${q} repo:${r.full}`, page, per_page: per ?? 30 })}`,
+    };
   },
   shape(status, data, a, ctx) {
-    if (status !== 200 || !data || typeof data !== "object") return failed(status, data, "search");
+    if (status !== 200 || !data || typeof data !== "object")
+      return failed(status, data, "search");
     const r = repoOf(a) as Exclude<ReturnType<typeof repoOf>, string>;
     const d = data as Record<string, unknown>;
-    const items = Array.isArray(d.items) ? (d.items as Record<string, unknown>[]).map((i) => ({ path: i.path, sha: i.sha, html_url: i.html_url, ...(i.text_matches ? { text_matches: i.text_matches } : {}) })) : [];
-    return toolResult(false, { total_count: d.total_count, incomplete_results: d.incomplete_results, items, page: `${ctx.links}${r.page}/search${qs({ q: str(a, "query") })}` });
+    const items = Array.isArray(d.items)
+      ? (d.items as Record<string, unknown>[]).map((i) => ({
+          path: i.path,
+          sha: i.sha,
+          html_url: i.html_url,
+          ...(i.text_matches ? { text_matches: i.text_matches } : {}),
+        }))
+      : [];
+    return toolResult(false, {
+      total_count: d.total_count,
+      incomplete_results: d.incomplete_results,
+      items,
+      page: `${ctx.links}${r.page}/search${qs({ q: str(a, "query") })}`,
+    });
   },
 };
 
@@ -339,9 +591,17 @@ const EDIT = {
     path: S.path,
     content: { type: "string", description: "The file's new text (UTF-8)." },
     content_base64: { type: "string", description: "Or its bytes, base64." },
-    delete: { type: "boolean", const: true, description: "Delete the file instead." },
+    delete: {
+      type: "boolean",
+      const: true,
+      description: "Delete the file instead.",
+    },
     mode: { type: "string", enum: ["100644", "100755"] },
-    base: { type: ["string", "null"], description: "The blob id you read at this path (from read_file's sha), or null if it didn't exist. With every edit's base given, the commit lands on whatever the tip is as long as these files are unchanged." },
+    base: {
+      type: ["string", "null"],
+      description:
+        "The blob id you read at this path (from read_file's sha), or null if it didn't exist. With every edit's base given, the commit lands on whatever the tip is as long as these files are unchanged.",
+    },
   },
   required: ["path"],
   additionalProperties: false,
@@ -355,31 +615,75 @@ const commitFiles: Tool = {
   inputSchema: object(
     {
       repo: S.repo,
-      branch: { type: "string", description: "Default: the default branch. It must exist." },
-      expect: { type: ["string", "null"], description: "The branch tip you read; null only for an empty repository's first commit." },
+      branch: {
+        type: "string",
+        description: "Default: the default branch. It must exist.",
+      },
+      expect: {
+        type: ["string", "null"],
+        description:
+          "The branch tip you read; null only for an empty repository's first commit.",
+      },
       message: { type: "string" },
       edits: { type: "array", items: EDIT, minItems: 1, maxItems: 100 },
     },
     ["repo", "expect", "message", "edits"],
   ),
-  annotations: { title: "Commit files", readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  annotations: {
+    title: "Commit files",
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: false,
+    openWorldHint: false,
+  },
   write: true,
   plan(a) {
     const r = repoOf(a);
     if (typeof r === "string") return r;
-    if (!("expect" in a) || (a.expect !== null && typeof a.expect !== "string")) return "expect is required: the branch tip you read (or null for an empty repository)";
+    if (!("expect" in a) || (a.expect !== null && typeof a.expect !== "string"))
+      return "expect is required: the branch tip you read (or null for an empty repository)";
     const message = str(a, "message");
     if (!message) return "message is required";
-    if (!Array.isArray(a.edits) || a.edits.length === 0) return "edits is required: at least one";
-    return { method: "POST", path: `/api/v3/repos/${r.owner}/${r.name}/files`, body: { ...(str(a, "branch") ? { branch: str(a, "branch") } : {}), expect: a.expect, message, edits: a.edits } };
+    if (!Array.isArray(a.edits) || a.edits.length === 0)
+      return "edits is required: at least one";
+    return {
+      method: "POST",
+      path: `/api/v3/repos/${r.owner}/${r.name}/files`,
+      body: {
+        ...(str(a, "branch") ? { branch: str(a, "branch") } : {}),
+        expect: a.expect,
+        message,
+        edits: a.edits,
+      },
+    };
   },
   shape(status, data, a, ctx) {
-    if (status !== 201 || !data || typeof data !== "object") return failed(status, data, "commit_files");
+    if (status !== 201 || !data || typeof data !== "object")
+      return failed(status, data, "commit_files");
     const r = repoOf(a) as Exclude<ReturnType<typeof repoOf>, string>;
     const d = data as { commit?: { sha?: string } };
-    return toolResult(false, { ...(data as object), page: `${ctx.links}${r.page}/commit/${d.commit?.sha ?? ""}` }, `committed ${d.commit?.sha ?? ""}`);
+    return toolResult(
+      false,
+      {
+        ...(data as object),
+        page: `${ctx.links}${r.page}/commit/${d.commit?.sha ?? ""}`,
+      },
+      `committed ${d.commit?.sha ?? ""}`,
+    );
   },
 };
 
 /** What an agent's token sees, in this order (tools/list is deterministic). */
-export const AGENT_TOOLS: Tool[] = [repos, record, readFile, listTree, log, compare, pullRequest, pullFiles, overlaps, search, commitFiles];
+export const AGENT_TOOLS: Tool[] = [
+  repos,
+  record,
+  readFile,
+  listTree,
+  log,
+  compare,
+  pullRequest,
+  pullFiles,
+  overlaps,
+  search,
+  commitFiles,
+];

@@ -15,7 +15,8 @@ const CRC_TABLE = (() => {
 
 function crc32(crc: number, b: Uint8Array): number {
   let c = ~crc >>> 0;
-  for (let i = 0; i < b.length; i++) c = CRC_TABLE[(c ^ b[i]) & 0xff] ^ (c >>> 8);
+  for (let i = 0; i < b.length; i++)
+    c = CRC_TABLE[(c ^ b[i]) & 0xff] ^ (c >>> 8);
   return ~c >>> 0;
 }
 
@@ -27,12 +28,21 @@ export interface ZipEntry {
 
 function dosTime(d: Date): { time: number; date: number } {
   return {
-    time: (d.getUTCHours() << 11) | (d.getUTCMinutes() << 5) | (d.getUTCSeconds() >> 1),
-    date: ((d.getUTCFullYear() - 1980) << 9) | ((d.getUTCMonth() + 1) << 5) | d.getUTCDate(),
+    time:
+      (d.getUTCHours() << 11) |
+      (d.getUTCMinutes() << 5) |
+      (d.getUTCSeconds() >> 1),
+    date:
+      ((d.getUTCFullYear() - 1980) << 9) |
+      ((d.getUTCMonth() + 1) << 5) |
+      d.getUTCDate(),
   };
 }
 
-export function zipStream(entries: ZipEntry[], at = new Date()): ReadableStream<Uint8Array> {
+export function zipStream(
+  entries: ZipEntry[],
+  at = new Date(),
+): ReadableStream<Uint8Array> {
   const enc = new TextEncoder();
   const { time, date } = dosTime(at);
   const FLAGS = 0x0808; // data descriptor, UTF-8 names
@@ -71,7 +81,8 @@ export function zipStream(entries: ZipEntry[], at = new Date()): ReadableStream<
             put(value);
           }
         }
-        if (n !== e.size) throw new Error(`zip: ${e.name}: ${n} bytes, expected ${e.size}`);
+        if (n !== e.size)
+          throw new Error(`zip: ${e.name}: ${n} bytes, expected ${e.size}`);
         const dd = new DataView(new ArrayBuffer(16));
         dd.setUint32(0, 0x08074b50, true);
         dd.setUint32(4, crc, true);

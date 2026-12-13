@@ -27,15 +27,24 @@ export class Engine extends DurableObject<Env> {
 
   private container(): Container {
     const c = this.ctx.container;
-    if (!c) throw new Error("Engine: no container (this class only runs with a containers config)");
+    if (!c)
+      throw new Error(
+        "Engine: no container (this class only runs with a containers config)",
+      );
     return c;
   }
 
   private async start(): Promise<void> {
     const c = this.container();
     if (!c.running) {
-      const loopback = (this.ctx.exports as unknown as Record<string, Fetcher | ((o: { props: object }) => Fetcher)>).EngineEgress;
-      const egress = typeof loopback === "function" ? loopback({ props: {} }) : loopback;
+      const loopback = (
+        this.ctx.exports as unknown as Record<
+          string,
+          Fetcher | ((o: { props: object }) => Fetcher)
+        >
+      ).EngineEgress;
+      const egress =
+        typeof loopback === "function" ? loopback({ props: {} }) : loopback;
       await c.interceptOutboundHttp(EGRESS_HOST, egress);
       c.start({
         image: c.images.engine,

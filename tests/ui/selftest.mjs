@@ -46,7 +46,8 @@ const CSS = `
   .sunk .who > .mark { position: relative; top: 3px; }
 `;
 
-const page = (body) => `<!doctype html><html><head><style>${CSS}</style></head><body>${body}</body></html>`;
+const page = (body) =>
+  `<!doctype html><html><head><style>${CSS}</style></head><body>${body}</body></html>`;
 const CLEAN = `
   <nav aria-label="clean tabs"><a class="tab" href="#a" aria-current="page">Code</a><a class="tab" href="#b">Issues</a></nav>
   <nav aria-label="clean pills"><a class="pill" href="#c" aria-current="page">Open</a><a class="pill" href="#d">Closed</a></nav>
@@ -58,32 +59,62 @@ export const SELFTEST_CAPTURES = 7;
 
 export async function selfTest(browser) {
   const fails = [];
-  const ctx = await browser.newContext({ viewport: { width: 640, height: 400 }, deviceScaleFactor: 1 });
-    ctx.setDefaultTimeout(120_000); // a loaded machine (the gate runs beside its other suites)
+  const ctx = await browser.newContext({
+    viewport: { width: 640, height: 400 },
+    deviceScaleFactor: 1,
+  });
+  ctx.setDefaultTimeout(120_000); // a loaded machine (the gate runs beside its other suites)
   try {
     const p = await ctx.newPage();
     // Overflow: clean controls fit 640px; a 900px-wide box in them doesn't, and is named.
     await p.setContent(page(CLEAN));
     const fits = await p.evaluate(overflowRule);
-    if (fits) fails.push(`clean controls reported as overflowing: ${JSON.stringify(fits)}`);
-    await p.setContent(page(CLEAN + `<pre class="wide" style="width: 900px">a long line</pre>`));
+    if (fits)
+      fails.push(
+        `clean controls reported as overflowing: ${JSON.stringify(fits)}`,
+      );
+    await p.setContent(
+      page(CLEAN + `<pre class="wide" style="width: 900px">a long line</pre>`),
+    );
     const wide = await p.evaluate(overflowRule);
-    if (!wide) fails.push("planted a page wider than its viewport: not caught by the overflow check");
-    else if (!wide.culprits.some((c) => c.includes("pre.wide"))) fails.push(`planted a page wider than its viewport: the culprit isn't named (${JSON.stringify(wide)})`);
+    if (!wide)
+      fails.push(
+        "planted a page wider than its viewport: not caught by the overflow check",
+      );
+    else if (!wide.culprits.some((c) => c.includes("pre.wide")))
+      fails.push(
+        `planted a page wider than its viewport: the culprit isn't named (${JSON.stringify(wide)})`,
+      );
     // The baseline rule: names and refs on the line's baseline pass; 3px low, or an ellipsis box
     // that puts its baseline at its bottom edge, fails.
-    const line = (cls) => `<p class="${cls}">Merged by <span class="who"><span class="mark">A</span><a href="#n">ada-lovelace</a></span> into <code class="ref">main</code> today.</p><p class="${cls}">Open <span class="count">3</span></p><p class="${cls}"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7"/></svg> 2 comments</p><div class="${cls}"><div class="row-t"><span>Pushed by</span><span class="chip"><span class="av"></span><span>builder-7</span></span></div></div>`;
+    const line = (cls) =>
+      `<p class="${cls}">Merged by <span class="who"><span class="mark">A</span><a href="#n">ada-lovelace</a></span> into <code class="ref">main</code> today.</p><p class="${cls}">Open <span class="count">3</span></p><p class="${cls}"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7"/></svg> 2 comments</p><div class="${cls}"><div class="row-t"><span>Pushed by</span><span class="chip"><span class="av"></span><span>builder-7</span></span></div></div>`;
     await p.setContent(page(line("")));
     const ok = await p.evaluate(baselineRule, {});
-    if (ok.length) fails.push(`baseline rule on a clean line: ${JSON.stringify(ok)}`);
-    for (const [cls, name, want] of [["low", "a name 3px low", ".who"], ["hidden", "a ref with overflow: hidden", ".ref"], ["sunk", "a mark 3px below its name's middle", ".mark"], ["countlow", "a count 3px below its line's baseline", ".count"], ["iconlow", "an icon 3px below its line's cap-height middle", "svg"], ["rowcenter", "a label centered on the chip beside it in a row", ".chip"]]) {
+    if (ok.length)
+      fails.push(`baseline rule on a clean line: ${JSON.stringify(ok)}`);
+    for (const [cls, name, want] of [
+      ["low", "a name 3px low", ".who"],
+      ["hidden", "a ref with overflow: hidden", ".ref"],
+      ["sunk", "a mark 3px below its name's middle", ".mark"],
+      ["countlow", "a count 3px below its line's baseline", ".count"],
+      ["iconlow", "an icon 3px below its line's cap-height middle", "svg"],
+      ["rowcenter", "a label centered on the chip beside it in a row", ".chip"],
+    ]) {
       await p.setContent(page(line(cls)));
       const found = await p.evaluate(baselineRule, {});
-      if (!found.some((v) => v.selector.includes(want))) fails.push(`planted ${name}: not caught by the baseline rule (found: ${JSON.stringify(found)})`);
+      if (!found.some((v) => v.selector.includes(want)))
+        fails.push(
+          `planted ${name}: not caught by the baseline rule (found: ${JSON.stringify(found)})`,
+        );
     }
     // The visual diff: an unchanged reshoot passes, a box moved 1px down fails.
     const shot = async (shift) => {
-      await p.setContent(page(`<div class="card" style="position: relative; top: ${shift}px; width: 200px">A card</div>`));
+      await p.setContent(
+        page(
+          `<div class="card" style="position: relative; top: ${shift}px; width: 200px">A card</div>`,
+        ),
+      );
       await settle(p);
       return capture(p);
     };
@@ -93,7 +124,11 @@ export async function selfTest(browser) {
     const moved = compare(await shot(1), base);
     if (moved.ok) fails.push("a 1px shift passed the diff");
     // A faint fill (a token a few steps lighter) must fail too.
-    await p.setContent(page(`<div class="card" style="position: relative; top: 0px; width: 200px; background: rgb(250, 250, 251)">A card</div>`));
+    await p.setContent(
+      page(
+        `<div class="card" style="position: relative; top: 0px; width: 200px; background: rgb(250, 250, 251)">A card</div>`,
+      ),
+    );
     await settle(p);
     const faint = compare(await capture(p), base);
     if (faint.ok) fails.push("a faint background change passed the diff");
@@ -101,7 +136,10 @@ export async function selfTest(browser) {
     // as a code block's text was under load). capture() must retake and return the complete page,
     // the same as a capture of it at rest; a page that changes after every frame must fail it.
     const card = () => `<div class="card" style="width: 200px">A card</div>`;
-    const lateText = () => p.evaluate(() => { document.querySelector(".card").append(" and its late text"); });
+    const lateText = () =>
+      p.evaluate(() => {
+        document.querySelector(".card").append(" and its late text");
+      });
     await p.setContent(page(card()));
     await lateText();
     await settle(p);
@@ -110,12 +148,29 @@ export async function selfTest(browser) {
     await settle(p);
     const before = captures.retakes;
     const late = await capture(p, { onFrame: (i) => i === 0 && lateText() });
-    if (captures.retakes === before) fails.push("planted late raster: the frame before it was accepted without a retake");
+    if (captures.retakes === before)
+      fails.push(
+        "planted late raster: the frame before it was accepted without a retake",
+      );
     const lateDiff = compare(late, complete);
-    if (!lateDiff.ok) fails.push(`planted late raster: capture() returned the incomplete frame (${lateDiff.why})`);
+    if (!lateDiff.ok)
+      fails.push(
+        `planted late raster: capture() returned the incomplete frame (${lateDiff.why})`,
+      );
     let n = 0;
-    const unsettled = await capture(p, { onFrame: () => p.evaluate((k) => { document.querySelector(".card").style.width = `${200 + k}px`; }, ++n) }).then(() => null, (e) => e);
-    if (!unsettled) fails.push(`planted unsettled page: capture() accepted a frame though no two of ${AGREE_FRAMES} agreed`);
+    const unsettled = await capture(p, {
+      onFrame: () =>
+        p.evaluate((k) => {
+          document.querySelector(".card").style.width = `${200 + k}px`;
+        }, ++n),
+    }).then(
+      () => null,
+      (e) => e,
+    );
+    if (!unsettled)
+      fails.push(
+        `planted unsettled page: capture() accepted a frame though no two of ${AGREE_FRAMES} agreed`,
+      );
   } finally {
     await ctx.close();
   }

@@ -4,7 +4,8 @@
 import type { Refusal, Warning } from "./plans";
 
 /** The plan page's link, on this host. */
-const link = (page: string | undefined, origin: string) => (page ? `${origin}${page}` : null);
+const link = (page: string | undefined, origin: string) =>
+  page ? `${origin}${page}` : null;
 
 /** A refusal as one line of text for git (report-status or a remote: line) or a check run. */
 export function gitLine(r: Refusal, origin: string): string {
@@ -13,19 +14,33 @@ export function gitLine(r: Refusal, origin: string): string {
 }
 
 /** A warning as one `remote:` line on a push. */
-export function warningLine(w: Warning, page: string | undefined, origin: string): string {
+export function warningLine(
+  w: Warning,
+  page: string | undefined,
+  origin: string,
+): string {
   const l = link(page, origin);
   return `githost: ${w.message}${l ? ` ${l}` : ""}`;
 }
 
 /** The fields a GitHub-shaped refusal carries (with `message`), `plan_limit` being ours. */
-export function ghRefusal(r: Refusal, origin: string): { message: string; extra: Record<string, unknown> } {
+export function ghRefusal(
+  r: Refusal,
+  origin: string,
+): { message: string; extra: Record<string, unknown> } {
   const l = link(r.page, origin);
   return {
     message: r.message,
     extra: {
       ...(l ? { hint: `Plan and usage: ${l}` } : {}),
-      plan_limit: { code: r.code, account: r.account, plan: r.plan, used: r.used, included: r.included, refused_at: r.refusedAt },
+      plan_limit: {
+        code: r.code,
+        account: r.account,
+        plan: r.plan,
+        used: r.used,
+        included: r.included,
+        refused_at: r.refusedAt,
+      },
     },
   };
 }

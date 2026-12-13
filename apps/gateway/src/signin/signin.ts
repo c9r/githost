@@ -78,7 +78,9 @@ interface External extends SignInIdentityRef {
   readonly suggest: string;
 }
 
-type Admission = { readonly ok: true; readonly email: string | null } | { readonly ok: false; readonly reason: Refusal };
+type Admission =
+  | { readonly ok: true; readonly email: string | null }
+  | { readonly ok: false; readonly reason: Refusal };
 
 export type {
   SignInIdentityRef as IdentityRef,

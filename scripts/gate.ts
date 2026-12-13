@@ -22,7 +22,16 @@
 // removed when the suite ends, its log is kept. Node built-ins only.
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { copyFileSync, cpSync, createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import {
+  copyFileSync,
+  cpSync,
+  createWriteStream,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -71,7 +80,14 @@ interface Result {
 }
 
 const apiSuites: Suite[] = process.argv.includes("--no-api-shards")
-  ? [{ name: "api", group: "api", cmd: [node, "tests/api/run.ts", "--serve"], prebuilt: true }]
+  ? [
+      {
+        name: "api",
+        group: "api",
+        cmd: [node, "tests/api/run.ts", "--serve"],
+        prebuilt: true,
+      },
+    ]
   : ["--shard", "--skip"].map((flag, i) => ({
       name: `api/${i + 1}`,
       group: "api",
@@ -80,24 +96,51 @@ const apiSuites: Suite[] = process.argv.includes("--no-api-shards")
     }));
 const SUITES: Suite[] = [
   // The preflight checks' own tests (machine paths and TypeScript only; the scans run below), and the bin cache's.
-  { name: "paths", cmd: [node, "--test", "--test-reporter=spec", "tests/paths/*.test.ts", "tests/build/*.test.ts"], build: false },
+  {
+    name: "paths",
+    cmd: [
+      node,
+      "--test",
+      "--test-reporter=spec",
+      "tests/paths/*.test.ts",
+      "tests/build/*.test.ts",
+    ],
+    build: false,
+  },
   { name: "tsc", cmd: ["pnpm", "typecheck"] },
   // apps/web's in-browser checks (apps/web/test/ui.test.ts: axe and keyboard) run, in the platform
   // browser, only when the change touches pages (PAGE_PATHS); a page-free change starts no Chrome.
-  { name: "unit", cmd: ["pnpm", "-r", "test"],
-    env: () => (touches(PAGE_PATHS) ? { UI_TEST_BROWSER: "1" } : { UI_TEST_BROWSER: "0" }) },
+  {
+    name: "unit",
+    cmd: ["pnpm", "-r", "test"],
+    env: () =>
+      touches(PAGE_PATHS) ? { UI_TEST_BROWSER: "1" } : { UI_TEST_BROWSER: "0" },
+  },
   // Its own target dir (<target>/gate-cargo, kept between runs): beside the build stage, tests/serve's
   // cold rebuild and any other cargo in <target>, a test that spawns CARGO_BIN_EXE_* (crates/runner
   // e2e) could find it gone mid-uplift (NotFound, seen only when the build stage rebuilt).
-  { name: "cargo", cmd: ["cargo", "test", "--workspace", "--offline"], build: false, env: () => ({ CARGO_TARGET_DIR: join(targetDir, "gate-cargo") }) },
+  {
+    name: "cargo",
+    cmd: ["cargo", "test", "--workspace", "--offline"],
+    build: false,
+    env: () => ({ CARGO_TARGET_DIR: join(targetDir, "gate-cargo") }),
+  },
   ...apiSuites,
   // Its real-browser pass (axe in the platform Chrome) only when the change touches pages.
-  { name: "web", cmd: [node, "tests/web/run.ts", "--serve"], prebuilt: true, env: () => (touches(PAGE_PATHS) ? {} : { PROGRAM_BROWSER: "" }) },
+  {
+    name: "web",
+    cmd: [node, "tests/web/run.ts", "--serve"],
+    prebuilt: true,
+    env: () => (touches(PAGE_PATHS) ? {} : { PROGRAM_BROWSER: "" }),
+  },
   {
     name: "battery",
     cmd: [node, "tests/battery/run.ts", "--serve"],
     prebuilt: true,
-    env: () => ({ BATTERY_SKIP_LARGE: "1", ACCEPTANCE_TOKEN: randomBytes(16).toString("hex") }),
+    env: () => ({
+      BATTERY_SKIP_LARGE: "1",
+      ACCEPTANCE_TOKEN: randomBytes(16).toString("hex"),
+    }),
   },
   // The upgrade test (tests/upgrade/run.ts): state an older pinned githost wrote, served by this code, and
   // back. Its first run in a checkout builds and seeds the baseline (minutes; cached under <target>/upgrade,
@@ -105,44 +148,90 @@ const SUITES: Suite[] = [
   { name: "upgrade", cmd: [node, "tests/upgrade/run.ts"], prebuilt: true },
   // Sign-in with GitHub, Google and OIDC against a local mock IdP (tests/signin/): the flows, the
   // join policy, the claim and the refusals; real-browser flows only when the change touches pages.
-  { name: "signin", cmd: [node, "tests/signin/run.ts", "--serve"], prebuilt: true, env: () => (touches(PAGE_PATHS) || touches(["tests/signin/"]) ? {} : { PROGRAM_BROWSER: "" }) },
+  {
+    name: "signin",
+    cmd: [node, "tests/signin/run.ts", "--serve"],
+    prebuilt: true,
+    env: () =>
+      touches(PAGE_PATHS) || touches(["tests/signin/"])
+        ? {}
+        : { PROGRAM_BROWSER: "" },
+  },
   // The real GitHub CLI (pinned; tests/gh/fetch-gh.ts fetches it once per machine) against its own serve.
   { name: "gh", cmd: [node, "tests/gh/run.ts", "--serve"], prebuilt: true },
   // Billing (plans and Stripe on) against Stripe's official stripe-mock (pinned; tests/billing/fetch-pinned.ts
   // fetches it once per machine), with webhook fixtures signed as Stripe signs them, on its own serve.
-  { name: "billing", cmd: [node, "tests/billing/run.ts", "--serve"], prebuilt: true },
+  {
+    name: "billing",
+    cmd: [node, "tests/billing/run.ts", "--serve"],
+    prebuilt: true,
+  },
   // The UI gate (tests/ui/run.mjs): /-/ui and the key pages against tests/ui/baselines, and the
   // layout checks (overflow, things on their line) there, and every page scripts/ui-pages.ts lists loads and fits. Diff images go
   // beside the logs (the suite's TMPDIR is removed). It runs only when the change touches what it
   // checks (UI_PATHS), else it passes as skipped.
-  { name: "ui", cmd: [node, "tests/ui/run.mjs", "--serve", "--all-pages"], prebuilt: true, env: () => ({ UI_DIFF_DIR: join(run, "ui-diff") }),
-    skip: () => (touches(UI_PATHS) ? null : "no apps/web or tests/ui changes") },
+  {
+    name: "ui",
+    cmd: [node, "tests/ui/run.mjs", "--serve", "--all-pages"],
+    prebuilt: true,
+    env: () => ({ UI_DIFF_DIR: join(run, "ui-diff") }),
+    skip: () => (touches(UI_PATHS) ? null : "no apps/web or tests/ui changes"),
+  },
   // Its serve builds (it must: it tests a cold engine), and a build of the web UI can't run beside
   // unit's (apps/web/test/ui.test.ts runs `astro build` into the same apps/web/dist): after unit.
-  { name: "serve", cmd: [node, "tests/serve/run.ts"], when: () => existsSync(join(root, "tests/serve/run.ts")), after: "unit", env: () => ({ GITHOST_BIN_CACHE: "" }) },
+  {
+    name: "serve",
+    cmd: [node, "tests/serve/run.ts"],
+    when: () => existsSync(join(root, "tests/serve/run.ts")),
+    after: "unit",
+    env: () => ({ GITHOST_BIN_CACHE: "" }),
+  },
   // `pnpm selfhost --dry-run` (tests/selfhost/run.ts): provisioning against a recording stand-in
   // for wrangler, and `wrangler deploy --dry-run` on the configs it generates. It deploys the web UI
   // from apps/web/dist, which unit's astro build rewrites: after unit.
-  { name: "selfhost", cmd: [node, "tests/selfhost/run.ts", "--no-build"], after: "unit" },
+  {
+    name: "selfhost",
+    cmd: [node, "tests/selfhost/run.ts", "--no-build"],
+    after: "unit",
+  },
 ];
 
 // What the ui suite checks: the web UI, the gate itself, and the seed its pages are shot from.
 const PAGE_PATHS = ["apps/web/", "tests/web/", "tests/ui/"];
-const UI_PATHS = ["apps/web/", "tests/ui/", "scripts/seed-demo.ts", "scripts/seed-ci.ts"];
+const UI_PATHS = [
+  "apps/web/",
+  "tests/ui/",
+  "scripts/seed-demo.ts",
+  "scripts/seed-ci.ts",
+];
 /**
  * Whether this checkout's change (commits since $GATE_BASE, else origin/main; staged, unstaged,
  * untracked) touches any of `paths`. Unknown: yes. A CI job has no origin/main: its workflow
  * passes the merge group's or pull request's base commit as GATE_BASE (.github/workflows/gate.yml).
  */
 function touches(paths: string[]): boolean {
-  const git = (...a: string[]): string => execFileSync("git", a, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+  const git = (...a: string[]): string =>
+    execFileSync("git", a, {
+      cwd: root,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    });
   try {
     const files = [
-      git("diff", "--name-only", `${process.env.GATE_BASE || "origin/main"}...HEAD`),
+      git(
+        "diff",
+        "--name-only",
+        `${process.env.GATE_BASE || "origin/main"}...HEAD`,
+      ),
       git("diff", "--name-only", "HEAD"),
       git("ls-files", "--others", "--exclude-standard"),
-    ].join("\n").split("\n").filter(Boolean);
-    return files.some((f) => paths.some((p) => (p.endsWith("/") ? f.startsWith(p) : f === p)));
+    ]
+      .join("\n")
+      .split("\n")
+      .filter(Boolean);
+    return files.some((f) =>
+      paths.some((p) => (p.endsWith("/") ? f.startsWith(p) : f === p)),
+    );
   } catch {
     return true;
   }
@@ -154,24 +243,32 @@ const opt = (k: string): string | undefined => {
   return i >= 0 ? args[i + 1] : undefined;
 };
 if (args.includes("--help") || args.includes("-h")) {
-  console.log("usage: node scripts/gate.ts [--only a,b] [--cargo-jobs N] [--no-api-shards] [--list]");
+  console.log(
+    "usage: node scripts/gate.ts [--only a,b] [--cargo-jobs N] [--no-api-shards] [--list]",
+  );
   console.log("  --only api runs every api shard; --only api/2 runs one");
   console.log(`suites: ${SUITES.map((s) => s.name).join(", ")}`);
   process.exit(0);
 }
 const available = SUITES.filter((s) => !s.when || s.when());
 if (args.includes("--list")) {
-  for (const s of available) console.log(`${s.name}\t${s.cmd.join(" ").replace(node, "node")}`);
+  for (const s of available)
+    console.log(`${s.name}\t${s.cmd.join(" ").replace(node, "node")}`);
   process.exit(0);
 }
 let chosen = available;
 const only = opt("--only");
 if (only) {
-  const names = only.split(",").map((s) => s.trim()).filter(Boolean);
+  const names = only
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
   const is = (s: Suite, n: string): boolean => s.name === n || s.group === n;
   const unknown = names.filter((n) => !SUITES.some((s) => is(s, n)));
   if (unknown.length) {
-    console.error(`error: unknown suite ${unknown.join(", ")} (suites: ${SUITES.map((s) => s.name).join(", ")})`);
+    console.error(
+      `error: unknown suite ${unknown.join(", ")} (suites: ${SUITES.map((s) => s.name).join(", ")})`,
+    );
     process.exit(2);
   }
   const absent = names.filter((n) => !available.some((s) => is(s, n)));
@@ -183,7 +280,10 @@ if (only) {
 }
 const cargoJobs = opt("--cargo-jobs");
 // GATE_JOBS: at most this many suites at a time. A finished suite hands its slot to the next waiting one.
-const gateJobs = Number(process.env.GATE_JOBS) > 0 ? Math.floor(Number(process.env.GATE_JOBS)) : Infinity;
+const gateJobs =
+  Number(process.env.GATE_JOBS) > 0
+    ? Math.floor(Number(process.env.GATE_JOBS))
+    : Infinity;
 let active = 0;
 const queued: (() => void)[] = [];
 async function slot(): Promise<() => void> {
@@ -199,7 +299,13 @@ async function slot(): Promise<() => void> {
 const skipped: Result[] = [];
 chosen = chosen.filter((s) => {
   const why = s.skip?.();
-  if (why) skipped.push({ name: s.name, ok: true, secs: "0", log: `skipped (${why})` });
+  if (why)
+    skipped.push({
+      name: s.name,
+      ok: true,
+      secs: "0",
+      log: `skipped (${why})`,
+    });
   return !why;
 });
 
@@ -207,31 +313,42 @@ chosen = chosen.filter((s) => {
 // "node_modules" matches it, "node_modules/" only a directory).
 // Cheap, so it runs before the run dir and the load wait.
 {
-  const tracked = execFileSync("git", ["ls-files", "-z"], { cwd: root, encoding: "utf8", maxBuffer: 1 << 28 }).split("\0");
+  const tracked = execFileSync("git", ["ls-files", "-z"], {
+    cwd: root,
+    encoding: "utf8",
+    maxBuffer: 1 << 28,
+  }).split("\0");
   const bad = tracked.filter((p) => p.split("/").includes("node_modules"));
   if (bad.length) {
-    console.error(`error: tracked paths under node_modules (git rm --cached them):\n  ${bad.slice(0, 20).join("\n  ")}`);
+    console.error(
+      `error: tracked paths under node_modules (git rm --cached them):\n  ${bad.slice(0, 20).join("\n  ")}`,
+    );
     process.exit(1);
   }
   // No machine paths (scripts/paths.ts): the tracked tree, and the messages of the commits being
   // landed. A line that must show a real shape carries `paths-ok`; prefer <checkout> or $ROOT.
   const paths = checkPaths(root, process.env.GATE_BASE || "origin/main");
   if (paths.length) {
-    console.error(`error: machine paths (use a placeholder such as <checkout> or $ROOT, or mark a line that must show one with paths-ok):\n  ${paths.slice(0, 50).join("\n  ")}`);
+    console.error(
+      `error: machine paths (use a placeholder such as <checkout> or $ROOT, or mark a line that must show one with paths-ok):\n  ${paths.slice(0, 50).join("\n  ")}`,
+    );
     process.exit(1);
   }
   // TypeScript only (scripts/sources.ts): no .js, .mjs, .cjs, .mts or .cts outside node_modules,
   // apart from the files on its list that are still being converted.
   const sources = checkSources(root);
   if (sources.length) {
-    console.error(`error: not TypeScript (Node runs .ts directly; see scripts/sources.ts):\n  ${sources.slice(0, 50).join("\n  ")}`);
+    console.error(
+      `error: not TypeScript (Node runs .ts directly; see scripts/sources.ts):\n  ${sources.slice(0, 50).join("\n  ")}`,
+    );
     process.exit(1);
   }
 }
 
 const t0 = performance.now();
 const secs = (t: number): string => ((performance.now() - t) / 1000).toFixed(0);
-const say = (s: string): void => console.log(`[gate ${secs(t0).padStart(4)}s] ${s}`);
+const say = (s: string): void =>
+  console.log(`[gate ${secs(t0).padStart(4)}s] ${s}`);
 // resolve(): a relative TMPDIR would otherwise be read from each suite's own cwd (apps/…) and
 // leave the run's dirs inside the checkout, where `git add` sweeps them up.
 const run = mkdtempSync(join(resolve(tmpdir()), "githost-gate-"));
@@ -245,17 +362,34 @@ function stopAll(code: number): void {
   if (stopping) return;
   stopping = true;
   stopBuilds();
-  for (const c of live) try { process.kill(-c.pid!, "SIGTERM"); } catch {}
+  for (const c of live)
+    try {
+      process.kill(-c.pid!, "SIGTERM");
+    } catch {}
   // The suites' own handlers stop their serves; give them the ~10 s serve needs, then kill.
-  setTimeout(() => {
-    for (const c of live) try { process.kill(-c.pid!, "SIGKILL"); } catch {}
-    process.exit(code);
-  }, live.size ? 12_000 : 0).unref?.();
+  setTimeout(
+    () => {
+      for (const c of live)
+        try {
+          process.kill(-c.pid!, "SIGKILL");
+        } catch {}
+      process.exit(code);
+    },
+    live.size ? 12_000 : 0,
+  ).unref?.();
   if (!live.size) process.exit(code);
 }
-for (const [sig, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]] as const) process.on(sig, () => stopAll(code));
+for (const [sig, code] of [
+  ["SIGINT", 130],
+  ["SIGTERM", 143],
+  ["SIGHUP", 129],
+] as const)
+  process.on(sig, () => stopAll(code));
 process.on("exit", () => {
-  for (const c of live) try { process.kill(-c.pid!, "SIGKILL"); } catch {}
+  for (const c of live)
+    try {
+      process.kill(-c.pid!, "SIGKILL");
+    } catch {}
 });
 
 const results: Result[] = [...skipped];
@@ -293,7 +427,8 @@ if (chosen.some((s) => s.build !== false)) {
 }
 mkdirSync(bin);
 if (chosen.some((s) => s.prebuilt)) {
-  for (const n of ["githost-engine", "githost-runner"]) copyFileSync(join(targetDir, "release", n), join(bin, n));
+  for (const n of ["githost-engine", "githost-runner"])
+    copyFileSync(join(targetDir, "release", n), join(bin, n));
   cpSync(join(root, "apps/web/dist"), join(bin, "web"), { recursive: true });
 }
 
@@ -315,14 +450,23 @@ function runSuiteNow(s: Suite): Promise<Result> {
     // (no network after install) into its home directory (not writable everywhere a gate runs).
     // Installs still honor the pin.
     const env: NodeJS.ProcessEnv = {
-      ...process.env, TMPDIR: tmp, GATE_NO_WAIT: "1", npm_config_manage_package_manager_versions: "false", ...(s.env?.() ?? {}),
+      ...process.env,
+      TMPDIR: tmp,
+      GATE_NO_WAIT: "1",
+      npm_config_manage_package_manager_versions: "false",
+      ...(s.env?.() ?? {}),
     };
     delete env.PORT;
     if (s.prebuilt) env.GITHOST_PREBUILT = bin;
     else delete env.GITHOST_PREBUILT;
     if (s.name === "cargo" && cargoJobs) env.CARGO_BUILD_JOBS = cargoJobs;
     const out = createWriteStream(log);
-    const c = spawn(s.cmd[0], s.cmd.slice(1), { cwd: root, env, stdio: ["ignore", "pipe", "pipe"], detached: true });
+    const c = spawn(s.cmd[0], s.cmd.slice(1), {
+      cwd: root,
+      env,
+      stdio: ["ignore", "pipe", "pipe"],
+      detached: true,
+    });
     live.add(c);
     c.stdout.pipe(out, { end: false });
     c.stderr.pipe(out, { end: false });
@@ -332,8 +476,15 @@ function runSuiteNow(s: Suite): Promise<Result> {
       out.end();
       // The suite's processes are gone or going; its serves removed their own state. Whatever
       // is left in its TMPDIR is scratch.
-      try { process.kill(-c.pid!, "SIGKILL"); } catch {}
-      rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      try {
+        process.kill(-c.pid!, "SIGKILL");
+      } catch {}
+      rmSync(tmp, {
+        recursive: true,
+        force: true,
+        maxRetries: 5,
+        retryDelay: 100,
+      });
       const r = { name: s.name, ok: code === 0, secs: secs(ts), log, why };
       say(`${s.name} ${r.ok ? "passed" : `FAILED (${why})`} in ${r.secs}s`);
       resolve(r);
@@ -354,11 +505,17 @@ function finish(): never {
   const wall = secs(t0);
   console.log("\nsuite     result  time   log");
   for (const r of results)
-    console.log(`${r.name.padEnd(9)} ${(r.ok ? "pass" : "FAIL").padEnd(7)} ${`${r.secs}s`.padStart(5)}  ${r.log}`);
+    console.log(
+      `${r.name.padEnd(9)} ${(r.ok ? "pass" : "FAIL").padEnd(7)} ${`${r.secs}s`.padStart(5)}  ${r.log}`,
+    );
   const failed = results.filter((r) => !r.ok);
-  const skipped = available.filter((s) => !chosen.includes(s)).map((s) => s.name);
-  console.log(`\n${failed.length ? `FAILED: ${failed.map((r) => r.name).join(", ")}` : "all passed"} in ${wall}s` +
-    (skipped.length ? ` (not run: ${skipped.join(", ")})` : ""));
+  const skipped = available
+    .filter((s) => !chosen.includes(s))
+    .map((s) => s.name);
+  console.log(
+    `\n${failed.length ? `FAILED: ${failed.map((r) => r.name).join(", ")}` : "all passed"} in ${wall}s` +
+      (skipped.length ? ` (not run: ${skipped.join(", ")})` : ""),
+  );
   // In a CI job (GITHUB_ACTIONS), the run dir goes with the job's directory: put each failed
   // suite's last lines in the job's log, folded, so the failure can be read where it's reported.
   if (process.env.GITHUB_ACTIONS === "true") {
@@ -366,12 +523,18 @@ function finish(): never {
       if (!existsSync(r.log)) continue;
       const lines = readFileSync(r.log, "utf8").split("\n");
       // Its FAIL lines first (a suite's summary tables can push them out of any tail), then the tail.
-      const fails = lines.filter((l) => /^\s*(FAIL|not ok)\b/.test(l)).slice(0, 50);
-      console.log(`::group::${r.name}: ${fails.length} FAIL lines, then the last ${Math.min(lines.length, 150)} of ${lines.length} log lines`);
+      const fails = lines
+        .filter((l) => /^\s*(FAIL|not ok)\b/.test(l))
+        .slice(0, 50);
+      console.log(
+        `::group::${r.name}: ${fails.length} FAIL lines, then the last ${Math.min(lines.length, 150)} of ${lines.length} log lines`,
+      );
       if (fails.length) console.log(`${fails.join("\n")}\n----`);
       console.log(lines.slice(-150).join("\n"));
       console.log("::endgroup::");
-      console.log(`::error title=gate: ${r.name} failed::${r.why ?? "failed"}; its log's last lines are in the group above`);
+      console.log(
+        `::error title=gate: ${r.name} failed::${r.why ?? "failed"}; its log's last lines are in the group above`,
+      );
     }
   }
   rmSync(bin, { recursive: true, force: true });

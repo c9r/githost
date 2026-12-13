@@ -125,7 +125,12 @@ export function baseFor(origin: string, full: string, id: number): Base {
   const o = origin.replace(/\/+$/, "");
   const [owner, name] = full.split("/");
   // The page: the same helper as every other html_url (/<owner>/<name>, web's routes since the URL move).
-  return { api: `${o}/api/v3/repos/${full}`, html: repoHtmlUrl(o, { owner, name }), full, id };
+  return {
+    api: `${o}/api/v3/repos/${full}`,
+    html: repoHtmlUrl(o, { owner, name }),
+    full,
+    id,
+  };
 }
 
 /** The repository object CI's shapes carry: GitHub's minimal one, with the same id and node_id as GET /repos. */
@@ -140,21 +145,34 @@ export const repository = (b: Base) => ({
 });
 
 export const iso = (ms: number | null | undefined): string | null =>
-  ms === null || ms === undefined ? null : new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+  ms === null || ms === undefined
+    ? null
+    : new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
 
 /** An opaque id, for kinds GraphQL doesn't have (artifacts). */
-export const nodeId = (kind: string, id: number) => btoa(`${kind}:${id}`).replace(/=+$/, "");
+export const nodeId = (kind: string, id: number) =>
+  btoa(`${kind}:${id}`).replace(/=+$/, "");
 
 /** The repository as GraphQL's ids name it (api/graphql/ids.ts). */
-const nodeRepo = (b: Base) => ({ id: b.id, owner: b.full.split("/")[0], name: b.full.split("/")[1] });
+const nodeRepo = (b: Base) => ({
+  id: b.id,
+  owner: b.full.split("/")[0],
+  name: b.full.split("/")[1],
+});
 /** The node id GraphQL gives the object (api/graphql/ids.ts): REST's node_id is the same. */
-const ciNode = (b: Base, type: NodeType, id: number) => gqlNodeId(type, nodeRepo(b), id);
+const ciNode = (b: Base, type: NodeType, id: number) =>
+  gqlNodeId(type, nodeRepo(b), id);
 
 export function user(login: string, type = "Bot") {
   return { login, id: 0, node_id: "", type, site_admin: false };
 }
 
-export const branchOf = (ref: string) => (ref.startsWith("refs/heads/") ? ref.slice(11) : ref.startsWith("refs/tags/") ? ref.slice(10) : ref);
+export const branchOf = (ref: string) =>
+  ref.startsWith("refs/heads/")
+    ? ref.slice(11)
+    : ref.startsWith("refs/tags/")
+      ? ref.slice(10)
+      : ref;
 
 /**
  * GitHub Actions' app id, which githost's runner answers as: a workflow job's check run carries
@@ -162,7 +180,12 @@ export const branchOf = (ref: string) => (ref.startsWith("refs/heads/") ? ref.sl
  */
 export const RUNNER_APP_ID = 15368;
 
-const ACTIONS_APP = { id: RUNNER_APP_ID, slug: "github-actions", name: "GitHub Actions", owner: null };
+const ACTIONS_APP = {
+  id: RUNNER_APP_ID,
+  slug: "github-actions",
+  name: "GitHub Actions",
+  owner: null,
+};
 
 export function workflow(b: Base, w: WorkflowRow) {
   return {
@@ -184,7 +207,9 @@ export function workflow(b: Base, w: WorkflowRow) {
  * push (both kept on the run when it's made), and the workflow's name otherwise (workflow_dispatch)
  * or when neither is known.
  */
-export function displayTitle(r: Pick<RunRow, "workflow_name" | "title">): string {
+export function displayTitle(
+  r: Pick<RunRow, "workflow_name" | "title">,
+): string {
   return r.title || r.workflow_name;
 }
 
@@ -220,7 +245,8 @@ export function run(b: Base, r: RunRow) {
     artifacts_url: `${url}/artifacts`,
     cancel_url: `${url}/cancel`,
     rerun_url: `${url}/rerun`,
-    previous_attempt_url: r.attempt > 1 ? `${url}/attempts/${r.attempt - 1}` : null,
+    previous_attempt_url:
+      r.attempt > 1 ? `${url}/attempts/${r.attempt - 1}` : null,
     workflow_url: `${b.api}/actions/workflows/${r.workflow_id}`,
     repository: repository(b),
     // Ours: a re-run or cancel has been asked for and the runner hasn't acted on it yet.
@@ -231,7 +257,11 @@ export function run(b: Base, r: RunRow) {
     // Ours: the runner hasn't taken this run yet (down or starting); githost keeps trying.
     waiting_for_runner:
       r.dispatch_state === "pending"
-        ? { tries: r.dispatch_tries ?? 0, next_try_at: iso(r.dispatch_next_at), last_error: r.dispatch_error ?? null }
+        ? {
+            tries: r.dispatch_tries ?? 0,
+            next_try_at: iso(r.dispatch_next_at),
+            last_error: r.dispatch_error ?? null,
+          }
         : null,
   };
 }
@@ -250,14 +280,24 @@ interface Step {
  * the job's conclusion, and steps that never started end as skipped, so a finished job never shows
  * a step still running.
  */
-export function closeSteps(raw: string | null, conclusion: string, at: string): string | null {
+export function closeSteps(
+  raw: string | null,
+  conclusion: string,
+  at: string,
+): string | null {
   if (!raw) return raw;
   const s = JSON.parse(raw) as Step[];
   return JSON.stringify(
     s.map((x) =>
       x.status === "completed"
         ? x
-        : { ...x, status: "completed", conclusion: x.status === "in_progress" ? conclusion : "skipped", completedAt: x.status === "in_progress" ? at : (x.completedAt ?? null) },
+        : {
+            ...x,
+            status: "completed",
+            conclusion: x.status === "in_progress" ? conclusion : "skipped",
+            completedAt:
+              x.status === "in_progress" ? at : (x.completedAt ?? null),
+          },
     ),
   );
 }
@@ -303,7 +343,12 @@ export function job(b: Base, j: CheckRow) {
     // Ours: where the log is, and whether it is whole yet (else read the live parts).
     logs_url: `${url}/logs`,
     // `expired_at`: when the log was deleted, its retention past (docs/RETENTION.md); null while kept.
-    log: { complete: j.log_stored === 1, parts: j.log_parts, live_url: `${url}/logs/live`, expired_at: j.expired_at ? iso(j.expired_at) : null },
+    log: {
+      complete: j.log_stored === 1,
+      parts: j.log_parts,
+      live_url: `${url}/logs/live`,
+      expired_at: j.expired_at ? iso(j.expired_at) : null,
+    },
     // Ours: the job's key in the workflow, and the keys it waits for (the run's job graph).
     key: j.job_key,
     needs: j.needs ? (JSON.parse(j.needs) as string[]) : [],
@@ -311,12 +356,21 @@ export function job(b: Base, j: CheckRow) {
     // shows `steps: []` for those; GET the job for them (one R2 read). Null until then.
     archived_at: j.archived_at ? iso(j.archived_at) : null,
     // Ours: the job's step summary (markdown), or null if it wrote none.
-    summary_url: j.summary_bytes === null || j.summary_bytes === undefined ? null : `${url}/summary`,
+    summary_url:
+      j.summary_bytes === null || j.summary_bytes === undefined
+        ? null
+        : `${url}/summary`,
   };
 }
 
 export function checkRun(b: Base, c: CheckRow) {
-  const out = c.output ? (JSON.parse(c.output) as { title?: string; summary?: string; text?: string }) : {};
+  const out = c.output
+    ? (JSON.parse(c.output) as {
+        title?: string;
+        summary?: string;
+        text?: string;
+      })
+    : {};
   const isJob = c.kind === "job";
   return {
     id: c.id,
@@ -324,8 +378,12 @@ export function checkRun(b: Base, c: CheckRow) {
     node_id: ciNode(b, "CheckRun", c.id),
     external_id: c.external_id ?? (isJob ? String(c.id) : ""),
     url: `${b.api}/check-runs/${c.id}`,
-    html_url: isJob ? `${b.html}/actions/runs/${c.run_id}/job/${c.id}` : `${b.html}/runs/${c.id}`,
-    details_url: c.details_url ?? (isJob ? `${b.html}/actions/runs/${c.run_id}/job/${c.id}` : null),
+    html_url: isJob
+      ? `${b.html}/actions/runs/${c.run_id}/job/${c.id}`
+      : `${b.html}/runs/${c.id}`,
+    details_url:
+      c.details_url ??
+      (isJob ? `${b.html}/actions/runs/${c.run_id}/job/${c.id}` : null),
     status: c.status,
     conclusion: c.conclusion,
     started_at: iso(c.started_at ?? c.created_at),
@@ -348,13 +406,22 @@ export function checkRun(b: Base, c: CheckRow) {
     // `output.text: null`; GET the check run for it (one R2 read). Null while it's in the row.
     archived_at: c.archived_at ? iso(c.archived_at) : null,
     check_suite: { id: c.suite_id },
-    app: isJob ? ACTIONS_APP : { id: 0, slug: c.creator, name: c.creator, owner: user(c.creator, c.creator_type) },
+    app: isJob
+      ? ACTIONS_APP
+      : {
+          id: 0,
+          slug: c.creator,
+          name: c.creator,
+          owner: user(c.creator, c.creator_type),
+        },
     pull_requests: [],
     // Ours: who posted it (agents post their own check runs), and for jobs, the workflow run.
     creator: user(c.creator, c.creator_type),
     workflow_run_id: c.run_id,
     // Ours, for jobs: the workflow's name and the run's event (GraphQL's checkSuite.workflowRun).
-    ...(isJob ? { workflow_name: c.workflow_name ?? null, event: c.run_event ?? null } : {}),
+    ...(isJob
+      ? { workflow_name: c.workflow_name ?? null, event: c.run_event ?? null }
+      : {}),
   };
 }
 
@@ -371,7 +438,14 @@ export function checkSuite(b: Base, s: SuiteRow) {
     before: null,
     after: s.head_sha,
     pull_requests: [],
-    app: isRun ? ACTIONS_APP : { id: 0, slug: s.creator, name: s.creator, owner: user(s.creator, s.creator_type) },
+    app: isRun
+      ? ACTIONS_APP
+      : {
+          id: 0,
+          slug: s.creator,
+          name: s.creator,
+          owner: user(s.creator, s.creator_type),
+        },
     created_at: iso(s.created_at),
     updated_at: iso(s.updated_at),
     rerequestable: isRun,

@@ -25,7 +25,10 @@ async function scheduleNextAlarm(access: QueueAccess): Promise<void> {
  * Handle up to DRAIN_BATCH ready messages, one at a time, then arm the alarm for what's left.
  * A receiver that throws gets its message rescheduled (a minute on), never lost.
  */
-async function drainQueue(access: QueueAccess, receive: (message: Queue.Message, row: Queue.Row) => Promise<Queue.Receipt>): Promise<void> {
+async function drainQueue(
+  access: QueueAccess,
+  receive: (message: Queue.Message, row: Queue.Row) => Promise<Queue.Receipt>,
+): Promise<void> {
   for (let i = 0; i < DRAIN_BATCH; i++) {
     const row = QueueSql.claim(access.sql, Date.now());
     if (!row) break;
@@ -33,7 +36,14 @@ async function drainQueue(access: QueueAccess, receive: (message: Queue.Message,
     try {
       receipt = await receive(JSON.parse(row.payload) as Queue.Message, row);
     } catch (e) {
-      console.error("account queue: " + row.type + " #" + row.messageId + ": " + (e as Error).message);
+      console.error(
+        "account queue: " +
+          row.type +
+          " #" +
+          row.messageId +
+          ": " +
+          (e as Error).message,
+      );
       receipt = { done: false, retryAt: Date.now() + 60_000 };
     }
     if (receipt.done) QueueSql.delete(access.sql, row.messageId);

@@ -27,7 +27,10 @@ export function homeOf(s: Subject): number | null {
 }
 
 /** The tenant of the account `login` (any case), from DB_ACCOUNTS, or null. One query (none for the built-in org). */
-export async function tenantOfLogin(env: object, login: string): Promise<number | null> {
+export async function tenantOfLogin(
+  env: object,
+  login: string,
+): Promise<number | null> {
   const lc = login.toLowerCase();
   if (lc === "acceptance") return ACCEPTANCE_TENANT;
   const rows = await query<{ tenant: number }[]>(env, "accounts", {
@@ -38,14 +41,26 @@ export async function tenantOfLogin(env: object, login: string): Promise<number 
 }
 
 /** A repository handle's tenant: its owner's (`acceptance` for a bare name). */
-export const tenantOfRepo = (env: object, handle: string) => tenantOfLogin(env, handle.includes("/") ? handle.slice(0, handle.indexOf("/")) : "acceptance");
+export const tenantOfRepo = (env: object, handle: string) =>
+  tenantOfLogin(
+    env,
+    handle.includes("/") ? handle.slice(0, handle.indexOf("/")) : "acceptance",
+  );
 
 /** An owner's tenant when the caller has its account: a user's or org's own id; a Bot's needs the directory. */
-export const tenantOfAccount = (env: object, a: { id?: number | null; login: string; type: string }) =>
-  a.type !== "Bot" && a.id ? Promise.resolve(a.id) : tenantOfLogin(env, a.login);
+export const tenantOfAccount = (
+  env: object,
+  a: { id?: number | null; login: string; type: string },
+) =>
+  a.type !== "Bot" && a.id
+    ? Promise.resolve(a.id)
+    : tenantOfLogin(env, a.login);
 
 /** The reader's home: from the credential, or the directory for a Bot whose owner's id isn't on it. */
-export async function homeTenant(env: object, p: Reader): Promise<number | null> {
+export async function homeTenant(
+  env: object,
+  p: Reader,
+): Promise<number | null> {
   if (p.home !== undefined && p.home !== null) return p.home;
   return p.name ? tenantOfLogin(env, p.name) : null;
 }
@@ -59,18 +74,29 @@ export const WAIT_PROBES = 3;
  * fixed number of subrequests however long the wait. A cursor that isn't this feed's, or is
  * older than its window, throws CursorGone.
  */
-export async function events(env: Env, t: number | null, p: Reader, q: EventQuery): Promise<{ events: OutEvent[]; cursor: string }> {
+export async function events(
+  env: Env,
+  t: number | null,
+  p: Reader,
+  q: EventQuery,
+): Promise<{ events: OutEvent[]; cursor: string }> {
   if (t === null) return { events: [], cursor: String(q.after) };
   const stub = tenantStub(env, t);
   const ask = async (qq: EventQuery) => {
-    const r = (await stub.eventsOrGone(t, p, qq)) as { events: OutEvent[]; cursor: string } | { gone: number };
+    const r = (await stub.eventsOrGone(t, p, qq)) as
+      | { events: OutEvent[]; cursor: string }
+      | { gone: number };
     if ("gone" in r) throw new CursorGone(r.gone);
     return r;
   };
   const wait = Math.min(q.wait ?? 0, 30);
   const step = Math.min(8, wait / WAIT_PROBES) * 1000;
   let res = await ask(q);
-  for (let i = 1; i < WAIT_PROBES && !q.last && !res.events.length && step > 0; i++) {
+  for (
+    let i = 1;
+    i < WAIT_PROBES && !q.last && !res.events.length && step > 0;
+    i++
+  ) {
     await new Promise((r) => setTimeout(r, step));
     res = await ask({ ...q, after: Number(res.cursor) });
   }
@@ -83,17 +109,34 @@ export async function events(env: Env, t: number | null, p: Reader, q: EventQuer
  * hides at once"). One directory query (on the primary: the request just wrote) and one Tenant DO
  * call; none when they live in that tenant (its reads re-check every time).
  */
-export async function hideRemoved(env: Env, login: string, owner: string, rid: number): Promise<void> {
+export async function hideRemoved(
+  env: Env,
+  login: string,
+  owner: string,
+  rid: number,
+): Promise<void> {
   const m = await tenantsOfLogins(env.DB_ACCOUNTS, [login, owner]);
   const home = m?.get(login.toLowerCase());
-  const t = owner.toLowerCase() === "acceptance" ? ACCEPTANCE_TENANT : m?.get(owner.toLowerCase());
+  const t =
+    owner.toLowerCase() === "acceptance"
+      ? ACCEPTANCE_TENANT
+      : m?.get(owner.toLowerCase());
   if (home === undefined || t === undefined || home === t) return;
   await tenantStub(env, home).hide(home, login, t, rid, Date.now());
 }
 
-type PrincipalRow = { name: string; kind: string; created_at: number; admin: number; revoked: number };
+type PrincipalRow = {
+  name: string;
+  kind: string;
+  created_at: number;
+  admin: number;
+  revoked: number;
+};
 const PRINCIPAL_COLS = "a.name, a.kind, a.created_at, a.admin, a.revoked";
-const principalItem = (a: PrincipalRow, repos?: { name: string; role: string }[]): PrincipalItem => ({
+const principalItem = (
+  a: PrincipalRow,
+  repos?: { name: string; role: string }[],
+): PrincipalItem => ({
   name: a.name,
   kind: a.kind,
   admin: !!a.admin,
@@ -127,18 +170,42 @@ export async function principalsPage(
       sql: `SELECT ${PRINCIPAL_COLS} FROM agents a WHERE lower(a.name) > ? ORDER BY lower(a.name) LIMIT ?`,
       params: [cursor, lim],
     });
-    return { items: rows.map((a) => principalItem(a)), next: rows.length === lim ? rows[rows.length - 1].name.toLowerCase() : null };
+    return {
+      items: rows.map((a) => principalItem(a)),
+      next:
+        rows.length === lim ? rows[rows.length - 1].name.toLowerCase() : null,
+    };
   }
   if (p.admin && org === null && only !== null) {
-    const [a] = await query<(PrincipalRow & { tenant: number | null })[]>(env, "accounts", {
-      sql: `SELECT ${PRINCIPAL_COLS}, t.tenant FROM agents a JOIN accounts ac ON ac.login = a.name LEFT JOIN account_tenants t ON t.id = ac.id WHERE lower(a.name) = ?`,
-      params: [only.toLowerCase()],
-    });
+    const [a] = await query<(PrincipalRow & { tenant: number | null })[]>(
+      env,
+      "accounts",
+      {
+        sql: `SELECT ${PRINCIPAL_COLS}, t.tenant FROM agents a JOIN accounts ac ON ac.login = a.name LEFT JOIN account_tenants t ON t.id = ac.id WHERE lower(a.name) = ?`,
+        params: [only.toLowerCase()],
+      },
+    );
     if (!a) return { items: [], next: null };
-    const repos = a.tenant === null ? [] : await tenantStub(env, a.tenant).repoPage({ name: a.name, admin: false }, "", 100);
-    return { items: [principalItem(a, repos.map((r) => ({ name: r.name, role: r.role })))], next: null };
+    const repos =
+      a.tenant === null
+        ? []
+        : await tenantStub(env, a.tenant).repoPage(
+            { name: a.name, admin: false },
+            "",
+            100,
+          );
+    return {
+      items: [
+        principalItem(
+          a,
+          repos.map((r) => ({ name: r.name, role: r.role })),
+        ),
+      ],
+      next: null,
+    };
   }
-  const t = org !== null ? await tenantOfLogin(env, org) : await homeTenant(env, p);
+  const t =
+    org !== null ? await tenantOfLogin(env, org) : await homeTenant(env, p);
   if (t === null) return org !== null ? null : { items: [], next: null };
   const res = await tenantStub(env, t).principals(p, cursor, lim, only, org);
   if (!res) return null;
@@ -147,11 +214,23 @@ export async function principalsPage(
   const rows = await query<PrincipalRow[]>(env, "accounts", {
     sql: `SELECT ${PRINCIPAL_COLS} FROM agents a WHERE lower(a.name) IN (SELECT value FROM json_each(?))
             OR (a.admin = 1 AND lower(a.name) > ?${only !== null ? " AND lower(a.name) = ?" : res.next !== null ? " AND lower(a.name) <= ?" : ""})`,
-    params: [JSON.stringify([...byLogin.keys()]), cursor, ...(only !== null ? [only.toLowerCase()] : res.next !== null ? [res.next] : [])],
+    params: [
+      JSON.stringify([...byLogin.keys()]),
+      cursor,
+      ...(only !== null
+        ? [only.toLowerCase()]
+        : res.next !== null
+          ? [res.next]
+          : []),
+    ],
   });
   const items = rows
     .map((a) => principalItem(a, byLogin.get(a.name.toLowerCase()) ?? []))
     .sort((x, y) => (x.name.toLowerCase() < y.name.toLowerCase() ? -1 : 1));
-  if (items.length > lim) return { items: items.slice(0, lim), next: items[lim - 1].name.toLowerCase() };
+  if (items.length > lim)
+    return {
+      items: items.slice(0, lim),
+      next: items[lim - 1].name.toLowerCase(),
+    };
   return { items, next: res.next };
 }

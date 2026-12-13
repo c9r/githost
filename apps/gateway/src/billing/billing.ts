@@ -88,9 +88,20 @@ export interface CheckoutStart {
 export interface View {
   readonly plan: string;
   /** Plans the account can choose: name, label, description, and whether Checkout sells it. */
-  readonly plans: readonly { name: string; label: string; price: string | null; description: string | null; purchasable: boolean }[];
+  readonly plans: readonly {
+    name: string;
+    label: string;
+    price: string | null;
+    description: string | null;
+    purchasable: boolean;
+  }[];
   readonly hasCustomer: boolean;
-  readonly subscription: { status: string; plan: string | null; cancelAtPeriodEnd: boolean; currentPeriodEnd: number | null } | null;
+  readonly subscription: {
+    status: string;
+    plan: string | null;
+    cancelAtPeriodEnd: boolean;
+    currentPeriodEnd: number | null;
+  } | null;
   readonly paymentFailedAt: number | null;
 }
 
@@ -105,4 +116,6 @@ export class Refusal extends Error {
 }
 
 /** Errors cross RPC as values: class identity doesn't survive it. */
-export type Result<T> = { ok: true; value: T } | { ok: false; status: number; error: string };
+export type Result<T> =
+  | { ok: true; value: T }
+  | { ok: false; status: number; error: string };

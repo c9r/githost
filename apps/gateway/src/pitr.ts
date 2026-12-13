@@ -16,8 +16,12 @@ export interface PitrResult {
 }
 
 /** Arrange for the next session to start at `to`. Nothing changes until the object restarts. */
-export async function pitrPrepare(storage: DurableObjectStorage, to: PitrTarget): Promise<PitrResult> {
-  const bookmark = "bookmark" in to ? to.bookmark : await storage.getBookmarkForTime(to.at);
+export async function pitrPrepare(
+  storage: DurableObjectStorage,
+  to: PitrTarget,
+): Promise<PitrResult> {
+  const bookmark =
+    "bookmark" in to ? to.bookmark : await storage.getBookmarkForTime(to.at);
   const undo = await storage.onNextSessionRestoreBookmark(bookmark);
   return { bookmark, undo };
 }

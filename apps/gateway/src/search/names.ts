@@ -4,12 +4,15 @@
 import { ACCEPTANCE_ORG, parseRepo, repoHtmlUrl } from "../accounts/names";
 
 /** `owner/name` for a handle. */
-export const fullOf = (handle: string): string => (handle.includes("/") ? handle : `${ACCEPTANCE_ORG}/${handle}`);
+export const fullOf = (handle: string): string =>
+  handle.includes("/") ? handle : `${ACCEPTANCE_ORG}/${handle}`;
 
 /** The handle for `owner/name` (or a handle already). */
 export const handleOf = (full: string): string => {
   const i = full.indexOf("/");
-  return i >= 0 && full.slice(0, i).toLowerCase() === ACCEPTANCE_ORG ? full.slice(i + 1) : full;
+  return i >= 0 && full.slice(0, i).toLowerCase() === ACCEPTANCE_ORG
+    ? full.slice(i + 1)
+    : full;
 };
 
 /** The owner's login, as written in the handle. */
@@ -21,10 +24,12 @@ export const qualifierHandle = (v: string): string | null => {
   return r ? r.handle : null;
 };
 
-const segs = (handle: string) => fullOf(handle).split("/").map(encodeURIComponent).join("/");
+const segs = (handle: string) =>
+  fullOf(handle).split("/").map(encodeURIComponent).join("/");
 
 /** `<origin>/api/v3/repos/<owner>/<name>`. */
-export const apiUrl = (origin: string, handle: string): string => `${origin}/api/v3/repos/${segs(handle)}`;
+export const apiUrl = (origin: string, handle: string): string =>
+  `${origin}/api/v3/repos/${segs(handle)}`;
 
 /** The repository's page in the UI (accounts/names.ts repoHtmlUrl, `/<owner>/<name>`). Every html_url search returns starts here. */
 export const htmlUrl = (origin: string, handle: string): string => {
@@ -33,7 +38,12 @@ export const htmlUrl = (origin: string, handle: string): string => {
 };
 
 /** A file at a commit in the UI: the blob page, `…/blob?ref=<ref>&path=<path>` (apps/web's blobPath). */
-export const blobUrl = (origin: string, handle: string, ref: string, path: string): string =>
+export const blobUrl = (
+  origin: string,
+  handle: string,
+  ref: string,
+  path: string,
+): string =>
   `${htmlUrl(origin, handle)}/blob?${new URLSearchParams({ ref, path })}`;
 
 /** GitHub's minimal repository object in search results. */
@@ -45,7 +55,10 @@ export function repoObject(origin: string, handle: string) {
     full_name: full,
     private: true,
     visibility: "private",
-    owner: { login: owner, type: owner.toLowerCase() === ACCEPTANCE_ORG ? "Organization" : "User" },
+    owner: {
+      login: owner,
+      type: owner.toLowerCase() === ACCEPTANCE_ORG ? "Organization" : "User",
+    },
     html_url: htmlUrl(origin, handle),
     url: apiUrl(origin, handle),
     fork: false,

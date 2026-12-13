@@ -11,5 +11,8 @@ import { type Env, json, registry } from "./env";
 export async function mirrorSync(env: Env): Promise<Response> {
   const accounts = await registry(env).sync();
   const status = { accounts };
-  return json({ ...status, pending: Object.values(status).reduce((n, s) => n + s.pending, 0) });
+  return json({
+    ...status,
+    pending: Object.values(status).reduce((n, s) => n + s.pending, 0),
+  });
 }

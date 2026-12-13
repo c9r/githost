@@ -15,21 +15,38 @@ import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import type { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
-import { all, buildNative, buildWasm, buildWeb, lock, staleBinary, stopBuilds } from "./build.ts";
+import {
+  all,
+  buildNative,
+  buildWasm,
+  buildWeb,
+  lock,
+  staleBinary,
+  stopBuilds,
+} from "./build.ts";
 import { startFront } from "./front.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const port = Number(process.env.PORT || 8787);
 const token = process.env.ACCEPTANCE_TOKEN ?? "";
-if (!token) console.error("warning: ACCEPTANCE_TOKEN is not set; /acceptance/* will refuse every request");
+if (!token)
+  console.error(
+    "warning: ACCEPTANCE_TOKEN is not set; /acceptance/* will refuse every request",
+  );
 // A state directory serve made itself is removed when serve stops: each run stores whole
 // repositories, and runs left behind fill the disk. One passed in is the caller's, and kept.
 const ownState = !process.env.GITHOST_STATE_DIR;
-const state = process.env.GITHOST_STATE_DIR || mkdtempSync(join(tmpdir(), "githost-"));
+const state =
+  process.env.GITHOST_STATE_DIR || mkdtempSync(join(tmpdir(), "githost-"));
 const removeState = () => {
   if (!ownState) return;
   try {
-    rmSync(state, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    rmSync(state, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 50,
+    });
   } catch (e) {
     log(`could not remove ${state}: ${(e as Error).message}`);
   }
@@ -38,12 +55,22 @@ mkdirSync(state, { recursive: true });
 // The gateway's INTERNAL_SECRET: fresh each start, or the caller's (tests that play the runner's
 // side call /internal/ci with it).
 const givenSecret = process.env.INTERNAL_SECRET;
-const secret = givenSecret && givenSecret.length >= 32 ? givenSecret : randomBytes(32).toString("hex");
+const secret =
+  givenSecret && givenSecret.length >= 32
+    ? givenSecret
+    : randomBytes(32).toString("hex");
 // The runner's own door: derived as the gateway derives it (apps/gateway/src/ci/dispatchtoken.ts).
 // The runner never gets INTERNAL_SECRET; its calls carry each dispatch's token.
-const runnerSecret = createHmac("sha256", secret).update("githost/ci/runner-inbound/v1").digest("base64url");
+const runnerSecret = createHmac("sha256", secret)
+  .update("githost/ci/runner-inbound/v1")
+  .digest("base64url");
 // Signs CI jobs' GITHUB_TOKENs (apps/gateway/src/auth/jobtoken.ts): fresh each start, like the secret.
-const jobTokenKeys = JSON.stringify([{ kid: randomBytes(4).toString("hex"), key: randomBytes(32).toString("base64") }]);
+const jobTokenKeys = JSON.stringify([
+  {
+    kid: randomBytes(4).toString("hex"),
+    key: randomBytes(32).toString("base64"),
+  },
+]);
 const log = (s: string) => process.stderr.write(`[serve] ${s}\n`);
 const children: ChildProcess[] = [];
 
@@ -73,7 +100,8 @@ const anyAlive = () => children.some(groupAlive);
  */
 async function groupsGone(ms: number): Promise<void> {
   const deadline = Date.now() + ms;
-  while (anyAlive() && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
+  while (anyAlive() && Date.now() < deadline)
+    await new Promise((r) => setTimeout(r, 50));
 }
 /** The same, blocking: for the exit handler, which can't wait on timers. */
 function groupsGoneSync(ms: number): void {
@@ -96,7 +124,8 @@ async function shutdown(code: number): Promise<void> {
   await groupsGone(5000);
   for (const c of children) killGroup(c, "SIGKILL");
   await groupsGone(2000);
-  if (anyAlive()) log("a child process outlived SIGKILL; removing the state anyway");
+  if (anyAlive())
+    log("a child process outlived SIGKILL; removing the state anyway");
   removeState();
   process.exit(code);
 }
@@ -118,7 +147,9 @@ for (const s of [process.stdout, process.stderr]) s.on("error", () => {});
 
 /** Forward a child's output to stderr, never letting it say "ready" before we do. */
 function forward(stream: Readable, prefix: string): void {
-  createInterface({ input: stream }).on("line", (l) => process.stderr.write(`${prefix} ${l.replace(/ready/gi, "up")}\n`));
+  createInterface({ input: stream }).on("line", (l) =>
+    process.stderr.write(`${prefix} ${l.replace(/ready/gi, "up")}\n`),
+  );
 }
 
 // The front takes $PORT first, and serve refuses to start if it can't: otherwise whatever holds
@@ -129,8 +160,17 @@ let gatewayUp!: () => void;
 const gatewayReady = new Promise<void>((r) => (gatewayUp = r));
 // STRICT=1: production's request-body cap, at the front as at Cloudflare's edge.
 const maxBody = process.env.STRICT === "1" ? 100_000_000 : undefined;
-front = await startFront({ port, upstream: () => gatewayPort, ready: gatewayReady, spoolDir: state, log, maxBody }).catch((e) => {
-  console.error(`error: 127.0.0.1:${port} is not available (${(e as NodeJS.ErrnoException).code ?? (e as Error).message})`);
+front = await startFront({
+  port,
+  upstream: () => gatewayPort,
+  ready: gatewayReady,
+  spoolDir: state,
+  log,
+  maxBody,
+}).catch((e) => {
+  console.error(
+    `error: 127.0.0.1:${port} is not available (${(e as NodeJS.ErrnoException).code ?? (e as Error).message})`,
+  );
   process.exit(1);
 });
 const runId = randomBytes(16).toString("hex");
@@ -141,11 +181,15 @@ const runId = randomBytes(16).toString("hex");
 // They are held open until all are picked, so they differ. The gateway's (wrangler's) port too.
 const freePorts = async (n: number): Promise<number[]> => {
   const servers = await Promise.all(
-    Array.from({ length: n }, () => new Promise<Server>((resolve, reject) => {
-      const s = createServer();
-      s.once("error", reject);
-      s.listen(0, "127.0.0.1", () => resolve(s));
-    })),
+    Array.from(
+      { length: n },
+      () =>
+        new Promise<Server>((resolve, reject) => {
+          const s = createServer();
+          s.once("error", reject);
+          s.listen(0, "127.0.0.1", () => resolve(s));
+        }),
+    ),
   );
   const ports = servers.map((s) => (s.address() as AddressInfo).port);
   await Promise.all(servers.map((s) => new Promise((r) => s.close(r))));
@@ -171,14 +215,36 @@ const runnerUrl = ownRunner ? `http://${runnerAddr}` : process.env.RUNNER_URL;
  * checked too. (In production the gateway starts each Container from an image built from the
  * deployed commit: there is no other target directory for it to be stale against.)
  */
-function startNative(name: string, bin: string, addr: string, data: string, { critical, env }: { critical: boolean; env: Record<string, string> }): Promise<void> {
+function startNative(
+  name: string,
+  bin: string,
+  addr: string,
+  data: string,
+  { critical, env }: { critical: boolean; env: Record<string, string> },
+): Promise<void> {
   const stale = staleBinary(`githost-${name}`, bin);
   if (stale) return Promise.reject(new Error(stale));
   const c = spawn(
     bin,
     // The gateway's /internal door, directly: the engine's bodies come in whole already.
-    ["--listen", addr, "--data", join(state, data), "--gateway", `http://127.0.0.1:${gatewayPort}`],
-    { env: { ...process.env, INTERNAL_SECRET: undefined, GITHOST_INTERNAL_SECRET: undefined, ...env }, stdio: ["ignore", "pipe", "pipe"], detached: true },
+    [
+      "--listen",
+      addr,
+      "--data",
+      join(state, data),
+      "--gateway",
+      `http://127.0.0.1:${gatewayPort}`,
+    ],
+    {
+      env: {
+        ...process.env,
+        INTERNAL_SECRET: undefined,
+        GITHOST_INTERNAL_SECRET: undefined,
+        ...env,
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+      detached: true,
+    },
   );
   children.push(c);
   forward(c.stderr!, `[${name}]`);
@@ -187,7 +253,7 @@ function startNative(name: string, bin: string, addr: string, data: string, { cr
     c.on("exit", (code, sig) => {
       const why = `${name} exited (${sig ?? code})${listening ? "" : ` before listening on ${addr}`}`;
       if (stopping) return;
-      if (critical) return log(why), shutdown(1);
+      if (critical) return (log(why), shutdown(1));
       log(`${why}; serving on without it`);
       reject(new Error(why));
     });
@@ -209,16 +275,31 @@ const since = () => `${((performance.now() - t0) / 1000).toFixed(1)}s`;
 // (apps/web's ui.test.ts runs `astro build` into apps/web/dist).
 const prebuilt = process.env.GITHOST_PREBUILT;
 const webDist = prebuilt ? join(prebuilt, "web") : join(root, "apps/web/dist");
-let binary: Record<string, Promise<string>>, native: Promise<void>, workers: Promise<void>;
+let binary: Record<string, Promise<string>>,
+  native: Promise<void>,
+  workers: Promise<void>;
 if (prebuilt) {
-  log(`prebuilt: binaries from ${prebuilt}, Workers as built (state in ${state})`);
-  const need = [join(prebuilt, "githost-engine"), join(root, "apps/gateway/build/wire.wasm"), join(webDist, "server/wrangler.json")];
+  log(
+    `prebuilt: binaries from ${prebuilt}, Workers as built (state in ${state})`,
+  );
+  const need = [
+    join(prebuilt, "githost-engine"),
+    join(root, "apps/gateway/build/wire.wasm"),
+    join(webDist, "server/wrangler.json"),
+  ];
   const missing = need.filter((p) => !existsSync(p));
   if (missing.length) {
-    log(`GITHOST_PREBUILT is set but ${missing.join(", ")} is missing: build first (node scripts/build.ts)`);
+    log(
+      `GITHOST_PREBUILT is set but ${missing.join(", ")} is missing: build first (node scripts/build.ts)`,
+    );
     await shutdown(1);
   }
-  binary = Object.fromEntries(["githost-engine", "githost-runner"].map((n) => [n, Promise.resolve(join(prebuilt, n))]));
+  binary = Object.fromEntries(
+    ["githost-engine", "githost-runner"].map((n) => [
+      n,
+      Promise.resolve(join(prebuilt, n)),
+    ]),
+  );
   native = new Promise(() => {}); // never settles: there is no build to fail
   workers = Promise.resolve();
 } else {
@@ -227,20 +308,33 @@ if (prebuilt) {
   // done. "ready" waits for the engine and the gateway, never for the runner.
   const unlock = await lock();
   const built: Record<string, (path: string) => void> = {};
-  binary = Object.fromEntries(["githost-engine", "githost-runner"].map((n) => [n, new Promise<string>((r) => (built[n] = r))]));
+  binary = Object.fromEntries(
+    ["githost-engine", "githost-runner"].map((n) => [
+      n,
+      new Promise<string>((r) => (built[n] = r)),
+    ]),
+  );
   native = buildNative({ onBinary: (name, path) => built[name](path) });
   workers = all([buildWasm(), buildWeb()]);
   // The lock is held until every build ends, which for the runner can be after "ready".
-  all([native, workers]).catch(() => {}).finally(unlock);
+  all([native, workers])
+    .catch(() => {})
+    .finally(unlock);
 }
 // A binary, or the native build's failure if that comes first. Once the engine is built, a
 // failure is the runner's alone.
 const nativeBinary = (name: string): Promise<string> =>
-  Promise.race([binary[name], native.then(() => Promise.reject(new Error(`cargo built no ${name}`)))]);
+  Promise.race([
+    binary[name],
+    native.then(() => Promise.reject(new Error(`cargo built no ${name}`))),
+  ]);
 try {
   await all([
     nativeBinary("githost-engine").then(async (bin) => {
-      await startNative("engine", bin, engineAddr, "engine", { critical: true, env: { GITHOST_INTERNAL_SECRET: secret } });
+      await startNative("engine", bin, engineAddr, "engine", {
+        critical: true,
+        env: { GITHOST_INTERNAL_SECRET: secret },
+      });
       log(`engine on ${engineAddr} (${since()})`);
     }),
     workers.then(() => {
@@ -254,78 +348,127 @@ try {
 }
 
 function startWrangler(): ChildProcess {
-const wrangler = spawn(
-  process.execPath,
-  [
-    join(root, "apps/gateway/node_modules/wrangler/bin/wrangler.js"),
-    "dev",
-    // The gateway is the primary Worker; the web UI runs beside it, reached by service binding.
-    "-c", "wrangler.jsonc",
-    "-c", join(webDist, "server/wrangler.json"),
-    "--ip", "127.0.0.1",
-    "--port", String(gatewayPort),
-    // The devtools inspector otherwise defaults to 9229, which wrangler checks is free and binds
-    // later: any other wrangler on the machine racing for it fails this start. 0: workerd picks.
-    "--inspector-port", "0",
-    "--persist-to", join(state, "wrangler"),
-    "--show-interactive-dev-session=false",
-    "--var", `ACCEPTANCE_TOKEN:${token}`,
-    "--var", `INTERNAL_SECRET:${secret}`,
-    "--var", `JOB_TOKEN_KEYS:${jobTokenKeys}`,
-    "--var", `ENGINE_URL:http://${engineAddr}`,
-    "--var", `RUNNER_URL:${runnerUrl}`,
-    "--var", `RUN_ID:${runId}`,
-    "--var", `PUBLIC_ORIGIN:${process.env.PUBLIC_ORIGIN ?? `http://127.0.0.1:${port}`}`,
-    "--var", `STRICT:${process.env.STRICT ?? "0"}`,
-    // Demo seeding only (scripts/ui-shots.ts): lets PUT /api/dev/clock set the time (apps/gateway/src/devclock.ts).
-    "--var", `DEV_CLOCK:${process.env.GITHOST_DEV_CLOCK === "1" ? "1" : "0"}`,
-    // test:api's subrequest audit: queue invocations log their subrequests (apps/gateway/src/index.ts).
-    "--var", `AUDIT:${process.env.GITHOST_AUDIT === "1" ? "1" : "0"}`,
-    "--var", `SUBREQUEST_BUDGET:${process.env.SUBREQUEST_BUDGET ?? "enforce"}`,
-    // Webhook retry delays (seconds, comma-separated); tests shorten them.
-    ...(process.env.HOOK_BACKOFF ? ["--var", `HOOK_BACKOFF:${process.env.HOOK_BACKOFF}`] : []),
-    // Webhooks to loopback and private addresses (tests' local receivers): refused unless set.
-    ...(process.env.WEBHOOK_PRIVATE_TARGETS ? ["--var", `WEBHOOK_PRIVATE_TARGETS:${process.env.WEBHOOK_PRIVATE_TARGETS}`] : []),
-    ...(process.env.CI_MAX_INFLIGHT_DISPATCHES ? ["--var", `CI_MAX_INFLIGHT_DISPATCHES:${process.env.CI_MAX_INFLIGHT_DISPATCHES}`] : []),
-    // The repack merge cap in bytes (apps/gateway/src/packstore.ts; default 4 GiB); the engine reads the same variable.
-    ...(process.env.GITHOST_REPACK_MAX_BYTES ? ["--var", `REPACK_MAX_BYTES:${process.env.GITHOST_REPACK_MAX_BYTES}`] : []),
-    // Rate limits, tests only (tests/api/limits.ts): JSON overrides of the defaults (apps/gateway/src/accounts/ratelimit.ts). Never in production.
-    ...(process.env.GITHOST_RATE_LIMITS ? ["--var", `RATE_LIMITS:${process.env.GITHOST_RATE_LIMITS}`] : []),
-    // Sign-in providers (docs/SIGNIN.md): AUTH_* and ADMIN_CLAIM pass through as given (tests/signin
-    // points them at its mock IdP). AUTH_SECRET signs the flow's cookies: fresh each start unless given.
-    "--var", `AUTH_SECRET:${process.env.AUTH_SECRET || randomBytes(32).toString("base64")}`,
-    ...Object.entries(process.env)
-      .filter(([k, v]) => v && (/^AUTH_(GITHUB|GOOGLE|OIDC)_[A-Z_]+$/.test(k) || k === "ADMIN_CLAIM"))
-      .flatMap(([k, v]) => ["--var", `${k}:${v}`]),
-    // Plans and billing (apps/gateway/src/plans, src/billing; docs/DEPLOY.md "Plans and limits", "Billing with Stripe"), off unless set: GITHOST_PLANS,
-    // GITHOST_STRIPE_SECRET_KEY, … become PLANS, STRIPE_SECRET_KEY, … (tests/billing, scripts/stripe-check.ts).
-    // Prefixed, so a STRIPE_SECRET_KEY in someone's shell never turns billing on by accident.
-    ...["PLANS", "STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET", "STRIPE_PORTAL_CONFIGURATION", "STRIPE_API_BASE"].flatMap((k) =>
-      process.env[`GITHOST_${k}`] ? ["--var", `${k}:${process.env[`GITHOST_${k}`]}`] : [],
-    ),
-    ...(process.env.GITHOST_ENGINE_IDLE_MS ? ["--var", `ENGINE_IDLE_MS:${process.env.GITHOST_ENGINE_IDLE_MS}`] : []),
-  ],
-  {
-    cwd: join(root, "apps/gateway"),
-    env: {
-      ...process.env,
-      WRANGLER_SEND_METRICS: "false",
-      WRANGLER_LOG_PATH: join(state, "wrangler-logs"),
-      XDG_CONFIG_HOME: join(state, "config"),
-      // No network after install: the banner's npm update check and miniflare's fetch of the
-      // `Request.cf` object from workers.cloudflare.com are both off (a placeholder cf is used).
-      WRANGLER_HIDE_BANNER: "true",
-      CLOUDFLARE_CF_FETCH_ENABLED: "false",
+  const wrangler = spawn(
+    process.execPath,
+    [
+      join(root, "apps/gateway/node_modules/wrangler/bin/wrangler.js"),
+      "dev",
+      // The gateway is the primary Worker; the web UI runs beside it, reached by service binding.
+      "-c",
+      "wrangler.jsonc",
+      "-c",
+      join(webDist, "server/wrangler.json"),
+      "--ip",
+      "127.0.0.1",
+      "--port",
+      String(gatewayPort),
+      // The devtools inspector otherwise defaults to 9229, which wrangler checks is free and binds
+      // later: any other wrangler on the machine racing for it fails this start. 0: workerd picks.
+      "--inspector-port",
+      "0",
+      "--persist-to",
+      join(state, "wrangler"),
+      "--show-interactive-dev-session=false",
+      "--var",
+      `ACCEPTANCE_TOKEN:${token}`,
+      "--var",
+      `INTERNAL_SECRET:${secret}`,
+      "--var",
+      `JOB_TOKEN_KEYS:${jobTokenKeys}`,
+      "--var",
+      `ENGINE_URL:http://${engineAddr}`,
+      "--var",
+      `RUNNER_URL:${runnerUrl}`,
+      "--var",
+      `RUN_ID:${runId}`,
+      "--var",
+      `PUBLIC_ORIGIN:${process.env.PUBLIC_ORIGIN ?? `http://127.0.0.1:${port}`}`,
+      "--var",
+      `STRICT:${process.env.STRICT ?? "0"}`,
+      // Demo seeding only (scripts/ui-shots.ts): lets PUT /api/dev/clock set the time (apps/gateway/src/devclock.ts).
+      "--var",
+      `DEV_CLOCK:${process.env.GITHOST_DEV_CLOCK === "1" ? "1" : "0"}`,
+      // test:api's subrequest audit: queue invocations log their subrequests (apps/gateway/src/index.ts).
+      "--var",
+      `AUDIT:${process.env.GITHOST_AUDIT === "1" ? "1" : "0"}`,
+      "--var",
+      `SUBREQUEST_BUDGET:${process.env.SUBREQUEST_BUDGET ?? "enforce"}`,
+      // Webhook retry delays (seconds, comma-separated); tests shorten them.
+      ...(process.env.HOOK_BACKOFF
+        ? ["--var", `HOOK_BACKOFF:${process.env.HOOK_BACKOFF}`]
+        : []),
+      // Webhooks to loopback and private addresses (tests' local receivers): refused unless set.
+      ...(process.env.WEBHOOK_PRIVATE_TARGETS
+        ? [
+            "--var",
+            `WEBHOOK_PRIVATE_TARGETS:${process.env.WEBHOOK_PRIVATE_TARGETS}`,
+          ]
+        : []),
+      ...(process.env.CI_MAX_INFLIGHT_DISPATCHES
+        ? [
+            "--var",
+            `CI_MAX_INFLIGHT_DISPATCHES:${process.env.CI_MAX_INFLIGHT_DISPATCHES}`,
+          ]
+        : []),
+      // The repack merge cap in bytes (apps/gateway/src/packstore.ts; default 4 GiB); the engine reads the same variable.
+      ...(process.env.GITHOST_REPACK_MAX_BYTES
+        ? ["--var", `REPACK_MAX_BYTES:${process.env.GITHOST_REPACK_MAX_BYTES}`]
+        : []),
+      // Rate limits, tests only (tests/api/limits.ts): JSON overrides of the defaults (apps/gateway/src/accounts/ratelimit.ts). Never in production.
+      ...(process.env.GITHOST_RATE_LIMITS
+        ? ["--var", `RATE_LIMITS:${process.env.GITHOST_RATE_LIMITS}`]
+        : []),
+      // Sign-in providers (docs/SIGNIN.md): AUTH_* and ADMIN_CLAIM pass through as given (tests/signin
+      // points them at its mock IdP). AUTH_SECRET signs the flow's cookies: fresh each start unless given.
+      "--var",
+      `AUTH_SECRET:${process.env.AUTH_SECRET || randomBytes(32).toString("base64")}`,
+      ...Object.entries(process.env)
+        .filter(
+          ([k, v]) =>
+            v &&
+            (/^AUTH_(GITHUB|GOOGLE|OIDC)_[A-Z_]+$/.test(k) ||
+              k === "ADMIN_CLAIM"),
+        )
+        .flatMap(([k, v]) => ["--var", `${k}:${v}`]),
+      // Plans and billing (apps/gateway/src/plans, src/billing; docs/DEPLOY.md "Plans and limits", "Billing with Stripe"), off unless set: GITHOST_PLANS,
+      // GITHOST_STRIPE_SECRET_KEY, … become PLANS, STRIPE_SECRET_KEY, … (tests/billing, scripts/stripe-check.ts).
+      // Prefixed, so a STRIPE_SECRET_KEY in someone's shell never turns billing on by accident.
+      ...[
+        "PLANS",
+        "STRIPE_SECRET_KEY",
+        "STRIPE_WEBHOOK_SECRET",
+        "STRIPE_PORTAL_CONFIGURATION",
+        "STRIPE_API_BASE",
+      ].flatMap((k) =>
+        process.env[`GITHOST_${k}`]
+          ? ["--var", `${k}:${process.env[`GITHOST_${k}`]}`]
+          : [],
+      ),
+      ...(process.env.GITHOST_ENGINE_IDLE_MS
+        ? ["--var", `ENGINE_IDLE_MS:${process.env.GITHOST_ENGINE_IDLE_MS}`]
+        : []),
+    ],
+    {
+      cwd: join(root, "apps/gateway"),
+      env: {
+        ...process.env,
+        WRANGLER_SEND_METRICS: "false",
+        WRANGLER_LOG_PATH: join(state, "wrangler-logs"),
+        XDG_CONFIG_HOME: join(state, "config"),
+        // No network after install: the banner's npm update check and miniflare's fetch of the
+        // `Request.cf` object from workers.cloudflare.com are both off (a placeholder cf is used).
+        WRANGLER_HIDE_BANNER: "true",
+        CLOUDFLARE_CF_FETCH_ENABLED: "false",
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+      detached: true,
     },
-    stdio: ["ignore", "pipe", "pipe"],
-    detached: true,
-  },
-);
-children.push(wrangler);
-wrangler.on("exit", (c) => (log(`wrangler exited (${c})`), shutdown(1)));
-forward(wrangler.stdout!, "[gateway]");
-forward(wrangler.stderr!, "[gateway]");
-return wrangler;
+  );
+  children.push(wrangler);
+  wrangler.on("exit", (c) => (log(`wrangler exited (${c})`), shutdown(1)));
+  forward(wrangler.stdout!, "[gateway]");
+  forward(wrangler.stderr!, "[gateway]");
+  return wrangler;
 }
 
 // Ready when our own gateway answers (only it knows this run's id), and a page request has
@@ -344,7 +487,9 @@ await until(async () => {
   return res.ok && (await res.text()).includes(runId);
 });
 await until(async () => {
-  const res = await fetch(`http://127.0.0.1:${gatewayPort}/signin`, { redirect: "manual" });
+  const res = await fetch(`http://127.0.0.1:${gatewayPort}/signin`, {
+    redirect: "manual",
+  });
   const html = await res.text();
   return res.status < 500 && /<html/i.test(html);
 });
@@ -357,15 +502,22 @@ await until(async () => {
   let last = "no answer";
   for (;;) {
     try {
-      const res = await fetch(`http://127.0.0.1:${gatewayPort}/internal/mirror/sync`, { method: "POST", headers: { "x-githost-secret": secret } });
+      const res = await fetch(
+        `http://127.0.0.1:${gatewayPort}/internal/mirror/sync`,
+        { method: "POST", headers: { "x-githost-secret": secret } },
+      );
       const body = res.ok ? ((await res.json()) as { pending?: number }) : null;
       if (body?.pending === 0) break;
-      last = body ? `${body.pending} rows pending` : `HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`;
+      last = body
+        ? `${body.pending} rows pending`
+        : `HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`;
     } catch (e) {
       last = (e as Error).message;
     }
     if (Date.now() > deadline) {
-      console.error(`error: the D1 read copies didn't sync in 60 s (POST /internal/mirror/sync: ${last})`);
+      console.error(
+        `error: the D1 read copies didn't sync in 60 s (POST /internal/mirror/sync: ${last})`,
+      );
       await shutdown(1);
     }
     await new Promise((r) => setTimeout(r, 200));
@@ -381,8 +533,14 @@ if (ownRunner)
   nativeBinary("githost-runner")
     // GITHOST_RUNNER_ALLOW_UNISOLATED passes through from serve's own environment: never set here.
     // Without it, a runner with no working sandbox runs no jobs and each run says why.
-    .then((bin) => startNative("runner", bin, runnerAddr, "runner", { critical: false, env: { GITHOST_RUNNER_SECRET: runnerSecret } }))
+    .then((bin) =>
+      startNative("runner", bin, runnerAddr, "runner", {
+        critical: false,
+        env: { GITHOST_RUNNER_SECRET: runnerSecret },
+      }),
+    )
     .then(
       () => log(`runner up on ${runnerUrl} (${since()})`),
-      (e: Error) => log(`runner not started: ${e.message}; serving on without it`),
+      (e: Error) =>
+        log(`runner not started: ${e.message}; serving on without it`),
     );

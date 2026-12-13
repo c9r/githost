@@ -58,10 +58,15 @@ export function migrateAnnotations(sql: SqlStorage): void {
   }
 }
 
-const err = (status: number, message: string): CiError => ({ $error: status, message });
+const err = (status: number, message: string): CiError => ({
+  $error: status,
+  message,
+});
 
-const str = (v: unknown, max: number): string | null => (typeof v === "string" ? (v.length > max ? v.slice(0, max) : v) : null);
-const pos = (v: unknown): number | null => (typeof v === "number" && Number.isSafeInteger(v) && v > 0 ? v : null);
+const str = (v: unknown, max: number): string | null =>
+  typeof v === "string" ? (v.length > max ? v.slice(0, max) : v) : null;
+const pos = (v: unknown): number | null =>
+  typeof v === "number" && Number.isSafeInteger(v) && v > 0 ? v : null;
 
 /**
  * One annotation as GitHub's API takes it, or why not. `strict` (the v3 API) refuses what's
@@ -71,21 +76,32 @@ export function annotation(v: unknown, strict: boolean): Annotation | string {
   if (!v || typeof v !== "object") return "each annotation must be an object";
   const a = v as Record<string, unknown>;
   const path = typeof a.path === "string" ? a.path.replace(/^\.?\/+/, "") : "";
-  if (!path || path.length > 1024) return "annotation path is required (a file in the repository)";
+  if (!path || path.length > 1024)
+    return "annotation path is required (a file in the repository)";
   const start = pos(a.start_line);
   if (start === null) return "annotation start_line must be a positive integer";
   const end = a.end_line === undefined && !strict ? start : pos(a.end_line);
-  if (end === null || end < start) return "annotation end_line must be an integer at least start_line";
+  if (end === null || end < start)
+    return "annotation end_line must be an integer at least start_line";
   const level = a.annotation_level;
-  if (!(LEVELS as readonly unknown[]).includes(level)) return `annotation_level must be one of ${LEVELS.join(", ")}`;
-  const message = typeof a.message === "string" && a.message.length ? a.message : null;
+  if (!(LEVELS as readonly unknown[]).includes(level))
+    return `annotation_level must be one of ${LEVELS.join(", ")}`;
+  const message =
+    typeof a.message === "string" && a.message.length ? a.message : null;
   if (message === null) return "annotation message is required";
-  if (strict && message.length > 65_535) return "annotation message must be at most 64 KB";
+  if (strict && message.length > 65_535)
+    return "annotation message must be at most 64 KB";
   // Columns only on one line (GitHub ignores them otherwise).
   let sc = start === end ? pos(a.start_column) : null;
   let ec = start === end ? pos(a.end_column) : null;
   if (sc !== null && ec !== null && ec < sc) [sc, ec] = [ec, sc];
-  if (strict && ((a.title !== undefined && a.title !== null && typeof a.title !== "string") || (typeof a.title === "string" && a.title.length > 255)))
+  if (
+    strict &&
+    ((a.title !== undefined &&
+      a.title !== null &&
+      typeof a.title !== "string") ||
+      (typeof a.title === "string" && a.title.length > 255))
+  )
     return "annotation title must be a string of at most 255 characters";
   return {
     path,
@@ -104,7 +120,8 @@ export function annotation(v: unknown, strict: boolean): Annotation | string {
 export function apiAnnotations(v: unknown): Annotation[] | string {
   if (v === undefined || v === null) return [];
   if (!Array.isArray(v)) return "output.annotations must be an array";
-  if (v.length > MAX_PER_REQUEST) return `at most ${MAX_PER_REQUEST} annotations per request; add more with further updates`;
+  if (v.length > MAX_PER_REQUEST)
+    return `at most ${MAX_PER_REQUEST} annotations per request; add more with further updates`;
   const out: Annotation[] = [];
   for (const a of v) {
     const one = annotation(a, true);
@@ -115,23 +132,50 @@ export function apiAnnotations(v: unknown): Annotation[] | string {
 }
 
 /** Append to check run `checkId` (inside the caller's transaction): stored up to the cap, the rest counted. */
-export function appendAnnotations(sql: SqlStorage, checkId: number, list: Annotation[], dropped = 0): void {
+export function appendAnnotations(
+  sql: SqlStorage,
+  checkId: number,
+  list: Annotation[],
+  dropped = 0,
+): void {
   if (!list.length && !dropped) return;
-  const row = sql.exec<{ s: number }>("SELECT ann_stored AS s FROM ci_checks WHERE id = ?", checkId).toArray()[0];
+  const row = sql
+    .exec<{ s: number }>(
+      "SELECT ann_stored AS s FROM ci_checks WHERE id = ?",
+      checkId,
+    )
+    .toArray()[0];
   if (!row) return;
   const room = Math.max(0, MAX_PER_CHECK - row.s);
   const keep = list.slice(0, room);
   for (const a of keep)
     sql.exec(
       "INSERT INTO ci_annotations (check_id, path, start_line, end_line, start_column, end_column, level, title, message, raw_details) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-      checkId, a.path, a.start_line, a.end_line, a.start_column, a.end_column, a.annotation_level, a.title, a.message, a.raw_details,
+      checkId,
+      a.path,
+      a.start_line,
+      a.end_line,
+      a.start_column,
+      a.end_column,
+      a.annotation_level,
+      a.title,
+      a.message,
+      a.raw_details,
     );
   const over = list.length - keep.length + Math.max(0, Math.floor(dropped));
-  sql.exec("UPDATE ci_checks SET ann_stored = ann_stored + ?, ann_dropped = ann_dropped + ? WHERE id = ?", keep.length, over, checkId);
+  sql.exec(
+    "UPDATE ci_checks SET ann_stored = ann_stored + ?, ann_dropped = ann_dropped + ? WHERE id = ?",
+    keep.length,
+    over,
+    checkId,
+  );
 }
 
 /** The runner's annotations from a job update: clipped, the malformed ones counted as dropped. */
-export function runnerAnnotations(v: unknown): { list: Annotation[]; bad: number } {
+export function runnerAnnotations(v: unknown): {
+  list: Annotation[];
+  bad: number;
+} {
   if (!Array.isArray(v)) return { list: [], bad: 0 };
   const list: Annotation[] = [];
   let bad = 0;
@@ -174,14 +218,43 @@ export function annotationShape(html: string, sha: string, r: Row) {
 }
 
 /** A check run's stored annotations, in the order they were made. */
-export function listAnnotations(sql: SqlStorage, html: string, checkId: number, limit: number, offset: number) {
-  const c = sql.exec<{ head_sha: string; ann_stored: number; ann_dropped: number; expired_at: number | null }>("SELECT head_sha, ann_stored, ann_dropped, expired_at FROM ci_checks WHERE id = ?", checkId).toArray()[0];
+export function listAnnotations(
+  sql: SqlStorage,
+  html: string,
+  checkId: number,
+  limit: number,
+  offset: number,
+) {
+  const c = sql
+    .exec<{
+      head_sha: string;
+      ann_stored: number;
+      ann_dropped: number;
+      expired_at: number | null;
+    }>(
+      "SELECT head_sha, ann_stored, ann_dropped, expired_at FROM ci_checks WHERE id = ?",
+      checkId,
+    )
+    .toArray()[0];
   if (!c) return err(404, "check run not found");
   // Gone with the log (ci/retention.ts): say so, rather than answer an empty list.
   if (c.expired_at !== null && c.ann_stored + c.ann_dropped > 0)
-    return err(410, `This check run's ${c.ann_stored + c.ann_dropped} annotations expired with its log on ${new Date(c.expired_at).toISOString()}.`);
-  const rows = sql.exec<Row>("SELECT * FROM ci_annotations WHERE check_id = ? ORDER BY id LIMIT ? OFFSET ?", checkId, limit, offset).toArray();
-  return { total_count: c.ann_stored, annotations: rows.map((r) => annotationShape(html, c.head_sha, r)) };
+    return err(
+      410,
+      `This check run's ${c.ann_stored + c.ann_dropped} annotations expired with its log on ${new Date(c.expired_at).toISOString()}.`,
+    );
+  const rows = sql
+    .exec<Row>(
+      "SELECT * FROM ci_annotations WHERE check_id = ? ORDER BY id LIMIT ? OFFSET ?",
+      checkId,
+      limit,
+      offset,
+    )
+    .toArray();
+  return {
+    total_count: c.ann_stored,
+    annotations: rows.map((r) => annotationShape(html, c.head_sha, r)),
+  };
 }
 
 /**
@@ -189,19 +262,46 @@ export function listAnnotations(sql: SqlStorage, html: string, checkId: number, 
  * (a job's current attempt), optionally of one path, by path and line, at most `limit`.
  * `total_count` counts them all (stored); `dropped` is what the check runs counted but didn't store.
  */
-export function annotationsForSha(sql: SqlStorage, html: string, sha: string, path: string | null, limit: number, offset: number) {
+export function annotationsForSha(
+  sql: SqlStorage,
+  html: string,
+  sha: string,
+  path: string | null,
+  limit: number,
+  offset: number,
+) {
   const latest = `c.head_sha = ? AND (
     (c.kind = 'check' AND c.id = (SELECT MAX(d.id) FROM ci_checks d WHERE d.head_sha = c.head_sha AND d.name = c.name AND d.kind = 'check'))
     OR (c.kind = 'job' AND c.attempt = (SELECT attempt FROM ci_runs WHERE id = c.run_id)))`;
   const pathCond = path === null ? "" : " AND a.path = ?";
   const args: unknown[] = path === null ? [sha] : [sha, path];
-  const total = sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM ci_annotations a JOIN ci_checks c ON c.id = a.check_id WHERE ${latest}${pathCond}`, ...args).one().n;
-  const dropped = sql.exec<{ n: number | null }>(`SELECT SUM(c.ann_dropped) AS n FROM ci_checks c WHERE ${latest}`, sha).one().n ?? 0;
+  const total = sql
+    .exec<{ n: number }>(
+      `SELECT COUNT(*) AS n FROM ci_annotations a JOIN ci_checks c ON c.id = a.check_id WHERE ${latest}${pathCond}`,
+      ...args,
+    )
+    .one().n;
+  const dropped =
+    sql
+      .exec<{ n: number | null }>(
+        `SELECT SUM(c.ann_dropped) AS n FROM ci_checks c WHERE ${latest}`,
+        sha,
+      )
+      .one().n ?? 0;
   const rows = sql
-    .exec<Row & { name: string; conclusion: string | null; kind: string; run_id: number | null }>(
+    .exec<
+      Row & {
+        name: string;
+        conclusion: string | null;
+        kind: string;
+        run_id: number | null;
+      }
+    >(
       `SELECT a.*, c.name, c.conclusion, c.kind, c.run_id FROM ci_annotations a JOIN ci_checks c ON c.id = a.check_id
        WHERE ${latest}${pathCond} ORDER BY a.path, a.start_line, a.id LIMIT ? OFFSET ?`,
-      ...args, limit, offset,
+      ...args,
+      limit,
+      offset,
     )
     .toArray();
   return {
@@ -213,7 +313,10 @@ export function annotationsForSha(sql: SqlStorage, html: string, sha: string, pa
         id: r.check_id,
         name: r.name,
         conclusion: r.conclusion,
-        html_url: r.kind === "job" ? `${html}/actions/runs/${r.run_id}/job/${r.check_id}` : `${html}/runs/${r.check_id}`,
+        html_url:
+          r.kind === "job"
+            ? `${html}/actions/runs/${r.run_id}/job/${r.check_id}`
+            : `${html}/runs/${r.check_id}`,
       },
     })),
   };

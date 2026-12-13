@@ -1,10 +1,25 @@
 import { accountStub, type Env, json, publicOrigin, repoStub } from "./env";
 import { prewarm } from "./prewarm";
-import { ACCEPTANCE_ORG, invalidLogin, parseRepo, type RepoName, repoName, repoRef, validAcceptanceLogin, validRepoName } from "./accounts/names";
+import {
+  ACCEPTANCE_ORG,
+  invalidLogin,
+  parseRepo,
+  type RepoName,
+  repoName,
+  repoRef,
+  validAcceptanceLogin,
+  validRepoName,
+} from "./accounts/names";
 import { createAccount, createRepo } from "./accounts/create";
 import { credential } from "./auth/credentials";
 import { api } from "./api";
-import { advertiseAlso, infoRefs, receivePack, uploadPack, wantsV2 } from "./git";
+import {
+  advertiseAlso,
+  infoRefs,
+  receivePack,
+  uploadPack,
+  wantsV2,
+} from "./git";
 import { devClock, devR2 } from "./devclock";
 import { internal } from "./internal";
 import { setupRoute } from "./setup/migrate";
@@ -14,13 +29,28 @@ import { graphqlHttp } from "./api/graphql";
 import { authorize, chargeDeferred } from "./auth/authorize";
 import { browserDownload } from "./releases/routes";
 import { BodyTooLarge, isStrict, MAX_REQUEST_BODY } from "./limits";
-import { type BindingKind, budgeted, newBudget, runWith, SubrequestBudgetExceeded } from "./budget";
+import {
+  type BindingKind,
+  budgeted,
+  newBudget,
+  runWith,
+  SubrequestBudgetExceeded,
+} from "./budget";
 import { consume } from "./search/consumer";
 import { billingRoutes } from "./billing/billing-service";
 import { type SearchEnv, type SearchMessage, withCtx } from "./search/seam";
 
 import { WorkerEntrypoint } from "cloudflare:workers";
-import { asUi, coreMeter, currentMeter, metered, PAGE_VIEW, PAGE_VIEW_HEADER, RateLimited, rateHeaders } from "./auth/meter";
+import {
+  asUi,
+  coreMeter,
+  currentMeter,
+  metered,
+  PAGE_VIEW,
+  PAGE_VIEW_HEADER,
+  RateLimited,
+  rateHeaders,
+} from "./auth/meter";
 export { Registry } from "./registry";
 export { Repo } from "./repo";
 export { Account } from "./accounts/account";
@@ -46,7 +76,8 @@ async function readJson(req: Request): Promise<Record<string, unknown> | null> {
   }
 }
 
-const isNameList = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === "string");
+const isNameList = (v: unknown): v is string[] =>
+  Array.isArray(v) && v.every((x) => typeof x === "string");
 
 /**
  * The acceptance interface (charter), unchanged on the outside: agents are Bots owned by the
@@ -62,7 +93,9 @@ const ACCEPTANCE_LOG = /^\/acceptance\/repos\/([^/]+)\/log$/;
 
 /** POST /acceptance/agents, POST /acceptance/repos, GET /acceptance/repos/<name>/log. */
 export const isAcceptanceApi = (method: string, path: string): boolean =>
-  (method === "POST" && (path === "/acceptance/agents" || path === "/acceptance/repos")) || (method === "GET" && ACCEPTANCE_LOG.test(path));
+  (method === "POST" &&
+    (path === "/acceptance/agents" || path === "/acceptance/repos")) ||
+  (method === "GET" && ACCEPTANCE_LOG.test(path));
 
 async function acceptance(req: Request, env: Env, url: URL): Promise<Response> {
   // An instance that didn't ask for the acceptance interface doesn't have it (`pnpm selfhost`
@@ -73,9 +106,20 @@ async function acceptance(req: Request, env: Env, url: URL): Promise<Response> {
   if (req.method === "POST" && path === "/acceptance/agents") {
     const body = await readJson(req);
     const name = body?.name;
-    if (typeof name !== "string" || !validAcceptanceLogin(name)) return json({ error: invalidLogin("invalid name", name) }, 400);
-    if ((await createAccount(env, { login: name, type: "Bot", owner: ACCEPTANCE_ORG })) === null) return json({ error: "agent exists" }, 409);
-    const t = await accountStub(env, name).createToken({ name: "acceptance", full: true });
+    if (typeof name !== "string" || !validAcceptanceLogin(name))
+      return json({ error: invalidLogin("invalid name", name) }, 400);
+    if (
+      (await createAccount(env, {
+        login: name,
+        type: "Bot",
+        owner: ACCEPTANCE_ORG,
+      })) === null
+    )
+      return json({ error: "agent exists" }, 409);
+    const t = await accountStub(env, name).createToken({
+      name: "acceptance",
+      full: true,
+    });
     return json({ name, token: t!.token }, 201);
   }
   if (req.method === "POST" && path === "/acceptance/repos") {
@@ -83,18 +127,27 @@ async function acceptance(req: Request, env: Env, url: URL): Promise<Response> {
     const name = body?.name;
     const writers = body?.writers ?? [];
     const readers = body?.readers ?? [];
-    if (typeof name !== "string" || !validRepoName(name)) return json({ error: "invalid name" }, 400);
-    if (!isNameList(writers) || !isNameList(readers)) return json({ error: "writers and readers must be lists of names" }, 400);
+    if (typeof name !== "string" || !validRepoName(name))
+      return json({ error: "invalid name" }, 400);
+    if (!isNameList(writers) || !isNameList(readers))
+      return json({ error: "writers and readers must be lists of names" }, 400);
     // A name in both lists is a writer.
     const w = new Set(writers.map((x) => x.toLowerCase()));
     const grants = [
-      ...readers.filter((r) => !w.has(r.toLowerCase())).map((login) => ({ login, role: "read" as const, refs: null })),
-      ...writers.map((login) => ({ login, role: "write" as const, refs: null })),
+      ...readers
+        .filter((r) => !w.has(r.toLowerCase()))
+        .map((login) => ({ login, role: "read" as const, refs: null })),
+      ...writers.map((login) => ({
+        login,
+        role: "write" as const,
+        refs: null,
+      })),
     ];
     const r = await createRepo(env, ACCEPTANCE_ORG, name, { grants });
     if (r === "exists") return json({ error: "repo exists" }, 409);
     if (r === "no owner") return json({ error: "no acceptance org" }, 500);
-    if (typeof r === "object" && "refused" in r) return json({ error: r.refused.message }, 403);
+    if (typeof r === "object" && "refused" in r)
+      return json({ error: r.refused.message }, 403);
     return json({ url: `${publicOrigin(env, url)}/${name}.git` }, 201);
   }
   const m = ACCEPTANCE_LOG.exec(path);
@@ -112,13 +165,24 @@ const challenge = () =>
     headers: { "www-authenticate": 'Basic realm="githost", charset="UTF-8"' },
   });
 
-async function git(req: Request, env: Env, url: URL, repo: RepoName, rest: string): Promise<Response> {
+async function git(
+  req: Request,
+  env: Env,
+  url: URL,
+  repo: RepoName,
+  rest: string,
+): Promise<Response> {
   let service: string | null = null;
   if (rest === "info/refs" && req.method === "GET") {
     service = url.searchParams.get("service");
     if (service !== "git-upload-pack" && service !== "git-receive-pack")
-      return new Response("only the smart HTTP protocol is supported\n", { status: 403 });
-  } else if ((rest === "git-upload-pack" || rest === "git-receive-pack") && req.method === "POST") {
+      return new Response("only the smart HTTP protocol is supported\n", {
+        status: 403,
+      });
+  } else if (
+    (rest === "git-upload-pack" || rest === "git-receive-pack") &&
+    req.method === "POST"
+  ) {
     service = rest;
   } else {
     return new Response("not found\n", { status: 404 });
@@ -126,9 +190,20 @@ async function git(req: Request, env: Env, url: URL, repo: RepoName, rest: strin
   const write = service === "git-receive-pack";
   // The Repo DO call that authorizes also answers what comes next: info/refs' advertisement,
   // receive-pack's pushStart() (one round trip, not two).
-  const also = rest === "info/refs" ? advertiseAlso(service, wantsV2(req)) : write ? { push: true } : undefined;
-  const auth = await authorize(env, req, repo, { action: write ? "contents:write" : "contents:read", also });
-  const refuse = (res: Response) => (void auth.also?.advertisement?.cancel().catch(() => {}), res);
+  const also =
+    rest === "info/refs"
+      ? advertiseAlso(service, wantsV2(req))
+      : write
+        ? { push: true }
+        : undefined;
+  const auth = await authorize(env, req, repo, {
+    action: write ? "contents:write" : "contents:read",
+    also,
+  });
+  const refuse = (res: Response) => (
+    void auth.also?.advertisement?.cancel().catch(() => {}),
+    res
+  );
   // Git sends credentials only when challenged: anonymous callers get a challenge for
   // anything but reading a public repository.
   if (auth.badCredentials) return refuse(challenge());
@@ -137,8 +212,19 @@ async function git(req: Request, env: Env, url: URL, repo: RepoName, rest: strin
     if (d.status === 401) return refuse(challenge());
     // A reader's push keeps "forbidden: read-only access" in front of the plain words: git clients
     // and scripts have matched that text since the first release.
-    const msg = d.status === 404 ? "repository not found" : d.readOnly ? `forbidden: read-only access: ${d.reason}` : d.reason.startsWith("forbidden") ? d.reason : `forbidden: ${d.reason}`;
-    return refuse(new Response(`${msg}${d.hint ? ` (${d.hint})` : ""}\n`, { status: d.status }));
+    const msg =
+      d.status === 404
+        ? "repository not found"
+        : d.readOnly
+          ? `forbidden: read-only access: ${d.reason}`
+          : d.reason.startsWith("forbidden")
+            ? d.reason
+            : `forbidden: ${d.reason}`;
+    return refuse(
+      new Response(`${msg}${d.hint ? ` (${d.hint})` : ""}\n`, {
+        status: d.status,
+      }),
+    );
   }
 
   // Served: a caller with no credential is charged to its IP now (index.ts limited(), H4 2).
@@ -146,9 +232,19 @@ async function git(req: Request, env: Env, url: URL, repo: RepoName, rest: strin
     refuse(new Response());
     throw e;
   });
-  const ref = repoRef(repoName(auth.policy!.owner, auth.policy!.name), auth.policy!.id);
+  const ref = repoRef(
+    repoName(auth.policy!.owner, auth.policy!.name),
+    auth.policy!.id,
+  );
   if (rest === "info/refs") {
-    const res = await infoRefs(env, ref, service, wantsV2(req), publicOrigin(env, url), auth.also?.advertisement);
+    const res = await infoRefs(
+      env,
+      ref,
+      service,
+      wantsV2(req),
+      publicOrigin(env, url),
+      auth.also?.advertisement,
+    );
     // A push is coming: start the engine while git builds its pack (prewarm.ts). Not for a push
     // the owner's plan refused at discovery: that would start a container for nothing, again on
     // every retry. Its DO calls take milliseconds; git's pack takes far longer.
@@ -160,7 +256,8 @@ async function git(req: Request, env: Env, url: URL, repo: RepoName, rest: strin
 }
 
 /** `/<name>.git/…` (acceptance/<name>) or `/<owner>/<name>.git/…`; `.git` optional. */
-const GIT_PATH = /^\/([^/]+?)(?:\/([^/]+?))?(?:\.git)?\/(info\/refs|git-upload-pack|git-receive-pack)$/;
+const GIT_PATH =
+  /^\/([^/]+?)(?:\/([^/]+?))?(?:\.git)?\/(info\/refs|git-upload-pack|git-receive-pack)$/;
 
 /**
  * Run a legacy /api/* or git request under a core meter (auth/meter.ts coreMeter): the credential
@@ -168,7 +265,11 @@ const GIT_PATH = /^\/([^/]+?)(?:\/([^/]+?))?(?:\.git)?\/(info\/refs|git-upload-p
  * X-RateLimit-* headers, and a refusal is GitHub's 403 or 429 with Retry-After, as JSON for the
  * API or plain text for git (which prints it).
  */
-function limited(write: boolean, text: boolean, fn: () => Promise<Response>): Promise<Response> {
+function limited(
+  write: boolean,
+  text: boolean,
+  fn: () => Promise<Response>,
+): Promise<Response> {
   // Inside a meter already (the UI's page view, index.ts UiApi): that one charges this request.
   if (currentMeter()) return fn();
   return metered(coreMeter(write), async (m) => {
@@ -178,62 +279,92 @@ function limited(write: boolean, text: boolean, fn: () => Promise<Response>): Pr
       res = await fn();
     } catch (e) {
       if (!(e instanceof RateLimited)) throw e;
-      const headers = { ...rateHeaders(m), "content-type": text ? "text/plain; charset=utf-8" : "application/json; charset=utf-8" };
-      return new Response(text ? `${e.message}\n` : JSON.stringify({ error: e.message, documentation_url: e.documentationUrl }), { status: e.status, headers });
+      const headers = {
+        ...rateHeaders(m),
+        "content-type": text
+          ? "text/plain; charset=utf-8"
+          : "application/json; charset=utf-8",
+      };
+      return new Response(
+        text
+          ? `${e.message}\n`
+          : JSON.stringify({
+              error: e.message,
+              documentation_url: e.documentationUrl,
+            }),
+        { status: e.status, headers },
+      );
     }
     const rh = rateHeaders(m);
     if (!Object.keys(rh).length) return res;
     const h = new Headers(res.headers);
     for (const [k, v] of Object.entries(rh)) h.set(k, v);
-    return new Response(res.body, { status: res.status, statusText: res.statusText, headers: h });
+    return new Response(res.body, {
+      status: res.status,
+      statusText: res.statusText,
+      headers: h,
+    });
   });
 }
 
 async function route(req: Request, env: Env): Promise<Response> {
-    const url = new URL(req.url);
-    const path = url.pathname;
-    if (path === "/healthz") return new Response(`ok ${env.RUN_ID ?? ""}\n`);
-    // Release assets' browser_download_url (before /acceptance/: acceptance repos' owner is `acceptance`).
-    if (path.includes("/releases/download/")) {
-      const dl = await browserDownload(req, env, url);
-      if (dl) return dl;
-    }
-    // The acceptance interface's three endpoints only: every other /acceptance/… path is the
-    // acceptance org's repositories (/acceptance/<name> pages, /acceptance/<name>.git), below.
-    if (isAcceptanceApi(req.method, path)) return acceptance(req, env, url);
-    if (path === "/api/dev/clock") return devClock(req, env, isAdminRequest(req, env));
-    if (path === "/api/dev/r2" && req.method === "GET") return devR2(url, env, isAdminRequest(req, env));
-    // githost's MCP server (mcp/mcp.ts): each tool is a route here, called in-process, inside one meter.
-    if (path === "/mcp") return mcp(req, env, url, { route: (r) => route(r, env), limited });
-    // Every /api/v3 path: GitHub's REST shapes, one router (api/v3.ts).
-    if (path === "/api/v3" || path.startsWith("/api/v3/")) return v3(req, env, url);
-    // GraphQL: the subset gh sends, bounded before it runs (api/graphql/).
-    if (path === "/api/graphql") return graphqlHttp(req, env, url);
-    // `pnpm selfhost`'s route (src/setup/migrate.ts), on its own public path: the command calls it
-    // over the instance's hostname. It answers only to that run's SETUP_TOKEN (404 without one).
-    if (path.startsWith("/-/setup/")) return setupRoute(req, env, url);
-    // Billing (billing/billing-service.ts): 404 unless Stripe is configured. Stripe's webhook calls are
-    // signed, not authenticated, so they skip the meter (an anonymous caller's limit would refuse
-    // Stripe's retries); an account's checkout and portal are metered as writes.
-    if (path === "/api/billing/webhook") return billingRoutes(req, env, url);
-    if (path.startsWith("/api/billing/")) return limited(req.method !== "GET" && req.method !== "HEAD", false, () => billingRoutes(req, env, url));
-    // Legacy /api/* is metered as /api/v3 is (H4 1): 1 per request, writes toward the secondary limit.
-    if (path.startsWith("/api/")) return limited(req.method !== "GET" && req.method !== "HEAD", false, () => api(req, env, url));
-    // The engine's and runner's door, on the public route only where they are native processes on
-    // loopback (wrangler.jsonc, serve). With the ENGINE Container binding (wrangler.production.jsonc)
-    // it doesn't exist here at all: containers reach it through EngineEgress and RunnerEgress.
-    if (path.startsWith("/internal/") && !env.ENGINE) return internal(req, env, url);
-    // Signing in with GitHub, Google or OIDC: the redirects, callbacks and joining (signin/flow.ts).
-    if (isSignInFlow(req.method, path, url.searchParams)) return signInFlow(req, env, url);
-    const m = GIT_PATH.exec(path);
-    const repo = m && parseRepo(m[2] === undefined ? m[1] : `${m[1]}/${m[2]}`);
-    // Git is charged as the API is (H4 2): anonymous callers per IP, accounts to their own core
-    // limit. Pushes aren't writes toward the secondary limit: a push is how an agent works, and
-    // 80 a minute would refuse ordinary bursts (the acceptance battery pushes 220 in a row).
-    if (m && repo) return limited(false, true, () => git(req, env, url, repo, m[3]));
-    // Everything else is the web UI (apps/web), reached through a service binding.
-    if (env.WEB && !path.startsWith("/api/")) return env.WEB.fetch(req);
-    return new Response("not found\n", { status: 404 });
+  const url = new URL(req.url);
+  const path = url.pathname;
+  if (path === "/healthz") return new Response(`ok ${env.RUN_ID ?? ""}\n`);
+  // Release assets' browser_download_url (before /acceptance/: acceptance repos' owner is `acceptance`).
+  if (path.includes("/releases/download/")) {
+    const dl = await browserDownload(req, env, url);
+    if (dl) return dl;
+  }
+  // The acceptance interface's three endpoints only: every other /acceptance/… path is the
+  // acceptance org's repositories (/acceptance/<name> pages, /acceptance/<name>.git), below.
+  if (isAcceptanceApi(req.method, path)) return acceptance(req, env, url);
+  if (path === "/api/dev/clock")
+    return devClock(req, env, isAdminRequest(req, env));
+  if (path === "/api/dev/r2" && req.method === "GET")
+    return devR2(url, env, isAdminRequest(req, env));
+  // githost's MCP server (mcp/mcp.ts): each tool is a route here, called in-process, inside one meter.
+  if (path === "/mcp")
+    return mcp(req, env, url, { route: (r) => route(r, env), limited });
+  // Every /api/v3 path: GitHub's REST shapes, one router (api/v3.ts).
+  if (path === "/api/v3" || path.startsWith("/api/v3/"))
+    return v3(req, env, url);
+  // GraphQL: the subset gh sends, bounded before it runs (api/graphql/).
+  if (path === "/api/graphql") return graphqlHttp(req, env, url);
+  // `pnpm selfhost`'s route (src/setup/migrate.ts), on its own public path: the command calls it
+  // over the instance's hostname. It answers only to that run's SETUP_TOKEN (404 without one).
+  if (path.startsWith("/-/setup/")) return setupRoute(req, env, url);
+  // Billing (billing/billing-service.ts): 404 unless Stripe is configured. Stripe's webhook calls are
+  // signed, not authenticated, so they skip the meter (an anonymous caller's limit would refuse
+  // Stripe's retries); an account's checkout and portal are metered as writes.
+  if (path === "/api/billing/webhook") return billingRoutes(req, env, url);
+  if (path.startsWith("/api/billing/"))
+    return limited(req.method !== "GET" && req.method !== "HEAD", false, () =>
+      billingRoutes(req, env, url),
+    );
+  // Legacy /api/* is metered as /api/v3 is (H4 1): 1 per request, writes toward the secondary limit.
+  if (path.startsWith("/api/"))
+    return limited(req.method !== "GET" && req.method !== "HEAD", false, () =>
+      api(req, env, url),
+    );
+  // The engine's and runner's door, on the public route only where they are native processes on
+  // loopback (wrangler.jsonc, serve). With the ENGINE Container binding (wrangler.production.jsonc)
+  // it doesn't exist here at all: containers reach it through EngineEgress and RunnerEgress.
+  if (path.startsWith("/internal/") && !env.ENGINE)
+    return internal(req, env, url);
+  // Signing in with GitHub, Google or OIDC: the redirects, callbacks and joining (signin/flow.ts).
+  if (isSignInFlow(req.method, path, url.searchParams))
+    return signInFlow(req, env, url);
+  const m = GIT_PATH.exec(path);
+  const repo = m && parseRepo(m[2] === undefined ? m[1] : `${m[1]}/${m[2]}`);
+  // Git is charged as the API is (H4 2): anonymous callers per IP, accounts to their own core
+  // limit. Pushes aren't writes toward the secondary limit: a push is how an agent works, and
+  // 80 a minute would refuse ordinary bursts (the acceptance battery pushes 220 in a row).
+  if (m && repo)
+    return limited(false, true, () => git(req, env, url, repo, m[3]));
+  // Everything else is the web UI (apps/web), reached through a service binding.
+  if (env.WEB && !path.startsWith("/api/")) return env.WEB.fetch(req);
+  return new Response("not found\n", { status: 404 });
 }
 
 /** How src/budget.ts counts each binding; any other object binding counts every call. */
@@ -264,7 +395,8 @@ export const BINDINGS: Record<string, BindingKind> = {
 };
 
 /** The search stream's consumer (src/search/consumer.ts) takes the router's `push` envelopes as they are. */
-const searchConsumer: Consumer = (batch, env) => consume(batch as unknown as MessageBatch<SearchMessage>, env as SearchEnv);
+const searchConsumer: Consumer = (batch, env) =>
+  consume(batch as unknown as MessageBatch<SearchMessage>, env as SearchEnv);
 
 /** Each queue's consumer (src/events/queue.ts). */
 type Consumer = (batch: MessageBatch<QueueBody>, env: Env) => Promise<void>;
@@ -285,7 +417,9 @@ function auditKinds(messages: readonly Message<unknown>[]): string {
   const kinds = new Set<string>();
   for (const m of messages) {
     const b = m.body as { type?: string; action?: string } | null;
-    kinds.add(b?.type ? `${b.type}${b.action ? `.${b.action}` : ""}` : "unknown");
+    kinds.add(
+      b?.type ? `${b.type}${b.action ? `.${b.action}` : ""}` : "unknown",
+    );
   }
   return [...kinds].sort().join("+") || "empty";
 }
@@ -296,25 +430,36 @@ const handler = {
     const path = new URL(req.url).pathname;
     // The JSON API and the UI are bounded by construction (cross-repository views are one
     // Registry call), so they enforce in every mode; git and /internal follow SUBREQUEST_BUDGET.
-    const bounded = !/^\/(internal|acceptance)\//.test(path) && !GIT_PATH.test(path);
+    const bounded =
+      !/^\/(internal|acceptance)\//.test(path) && !GIT_PATH.test(path);
     const budget = newBudget(bounded ? "enforce" : rawEnv.SUBREQUEST_BUDGET);
     budget.label = `${req.method} ${new URL(req.url).pathname}`;
-    if (isStrict(rawEnv) && Number(req.headers.get("content-length") ?? 0) > MAX_REQUEST_BODY)
-      return new Response(`request body exceeds ${MAX_REQUEST_BODY} bytes\n`, { status: 413 });
+    if (
+      isStrict(rawEnv) &&
+      Number(req.headers.get("content-length") ?? 0) > MAX_REQUEST_BODY
+    )
+      return new Response(`request body exceeds ${MAX_REQUEST_BODY} bytes\n`, {
+        status: 413,
+      });
     const env = budgeted(rawEnv, budget, BINDINGS);
     let res: Response;
     let bm: string | null = null;
     try {
       // D1 reads go through this request's sessions (src/d1.ts); the response says how far they read.
       res = await withReads(req, async () => {
-        const r = await runWith(budget, () => withCtx(ctx, () => route(req, env)));
+        const r = await runWith(budget, () =>
+          withCtx(ctx, () => route(req, env)),
+        );
         bm = bookmark();
         return r;
       });
     } catch (e) {
-      if (e instanceof BodyTooLarge) return new Response(`${e.message}\n`, { status: 502 });
+      if (e instanceof BodyTooLarge)
+        return new Response(`${e.message}\n`, { status: 502 });
       if (!(e instanceof SubrequestBudgetExceeded)) throw e;
-      console.error(`${req.method} ${new URL(req.url).pathname}: ${e.message}: ${budget.log.join(", ")}`);
+      console.error(
+        `${req.method} ${new URL(req.url).pathname}: ${e.message}: ${budget.log.join(", ")}`,
+      );
       res = new Response(`${e.message}\n`, { status: 500 });
     }
     // Subrequests made while a streamed body is read are counted (and enforced) but come
@@ -339,13 +484,20 @@ const handler = {
     budget.label = `queue ${batch.queue} (${batch.messages.length})`;
     const env = budgeted(rawEnv, budget, BINDINGS);
     try {
-      await runWith(budget, () => handler(batch as MessageBatch<QueueBody>, env));
+      await runWith(budget, () =>
+        handler(batch as MessageBatch<QueueBody>, env),
+      );
     } catch (e) {
-      console.error(`queue ${batch.queue}: ${(e as Error).message}${e instanceof SubrequestBudgetExceeded ? `: ${budget.log.join(", ")}` : ""}`);
+      console.error(
+        `queue ${batch.queue}: ${(e as Error).message}${e instanceof SubrequestBudgetExceeded ? `: ${budget.log.join(", ")}` : ""}`,
+      );
       throw e;
     } finally {
       // test:api's subrequest audit (tests/api/audit.ts) reads these from serve's log; off unless asked.
-      if (rawEnv.AUDIT === "1") console.log(`audit queue ${batch.queue} ${auditKinds(batch.messages)} ${budget.used}`);
+      if (rawEnv.AUDIT === "1")
+        console.log(
+          `audit queue ${batch.queue} ${auditKinds(batch.messages)} ${budget.used}`,
+        );
     }
   },
 } satisfies ExportedHandler<Env, QueueBody>;
@@ -361,7 +513,12 @@ export default handler;
  */
 export class UiApi extends WorkerEntrypoint<Env> {
   fetch(req: Request): Promise<Response> {
-    const run = () => handler.fetch(req as Parameters<typeof handler.fetch>[0], this.env, this.ctx);
+    const run = () =>
+      handler.fetch(
+        req as Parameters<typeof handler.fetch>[0],
+        this.env,
+        this.ctx,
+      );
     // A page view (the web UI marks the first call of each page it renders): charged once to the
     // signed-in account's "web" bucket by the verify() that call makes anyway; past it, the page
     // gets 429 with Retry-After (apps/web's middleware renders it). Anonymous pages aren't counted.
@@ -372,10 +529,20 @@ export class UiApi extends WorkerEntrypoint<Env> {
         const r = m.rate;
         if (!r?.refused) return res;
         await res.body?.cancel();
-        return new Response(JSON.stringify({ message: "You have viewed too many pages in a short time. Please wait before you try again.", retry_after: r.retryAfter }), {
-          status: 429,
-          headers: { "content-type": "application/json; charset=utf-8", "retry-after": String(r.retryAfter) },
-        });
+        return new Response(
+          JSON.stringify({
+            message:
+              "You have viewed too many pages in a short time. Please wait before you try again.",
+            retry_after: r.retryAfter,
+          }),
+          {
+            status: 429,
+            headers: {
+              "content-type": "application/json; charset=utf-8",
+              "retry-after": String(r.retryAfter),
+            },
+          },
+        );
       }),
     );
   }

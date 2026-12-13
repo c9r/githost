@@ -1,5 +1,11 @@
 // Events, queues, webhooks and notifications (MODEL.md §5) in the Workers runtime.
-import { SELF, createExecutionContext, createMessageBatch, env, getQueueResult } from "cloudflare:test";
+import {
+  SELF,
+  createExecutionContext,
+  createMessageBatch,
+  env,
+  getQueueResult,
+} from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import worker from "../src/index";
 import { repoStub } from "../src/env";
@@ -8,7 +14,12 @@ import type { QueueBody, RepoEvent } from "../src/events/emit";
 import { fitting, ROUTES, router } from "../src/events/queue";
 import { notifyConsumer } from "../src/events/notify";
 import { MAX_TEAM_MENTIONS, mentions, teamMentions } from "../src/issues/store";
-import { backoff, DEFAULT_BACKOFF, deliveryConsumer, sign } from "../src/hooks/deliver";
+import {
+  backoff,
+  DEFAULT_BACKOFF,
+  deliveryConsumer,
+  sign,
+} from "../src/hooks/deliver";
 import { hookTargetRefusal } from "../src/hooks/target";
 import type { DeliveryMessage } from "../src/hooks/store";
 
@@ -16,14 +27,26 @@ const ADMIN = { authorization: "Bearer test-admin" };
 const A = "a".repeat(40);
 const B = "b".repeat(40);
 
-async function call(method: string, path: string, body?: unknown, headers: Record<string, string> = ADMIN) {
+async function call(
+  method: string,
+  path: string,
+  body?: unknown,
+  headers: Record<string, string> = ADMIN,
+) {
   const res = await SELF.fetch(`http://h${path}`, {
     method,
-    headers: { ...headers, ...(body !== undefined ? { "content-type": "application/json" } : {}) },
+    headers: {
+      ...headers,
+      ...(body !== undefined ? { "content-type": "application/json" } : {}),
+    },
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
   const text = await res.text();
-  return { status: res.status, json: text ? JSON.parse(text) : null, headers: res.headers };
+  return {
+    status: res.status,
+    json: text ? JSON.parse(text) : null,
+    headers: res.headers,
+  };
 }
 
 /**
@@ -32,12 +55,17 @@ async function call(method: string, path: string, body?: unknown, headers: Recor
  * timeout above UNTIL_MS times its polls, so a slow hop waits instead of failing at vitest's 5 s.
  */
 const UNTIL_MS = 20_000;
-async function until<T>(f: () => Promise<T>, ok: (v: T) => boolean, what = "condition"): Promise<T> {
+async function until<T>(
+  f: () => Promise<T>,
+  ok: (v: T) => boolean,
+  what = "condition",
+): Promise<T> {
   const end = Date.now() + UNTIL_MS;
   for (;;) {
     const v = await f();
     if (ok(v)) return v;
-    if (Date.now() > end) throw new Error(`${what}: not reached after ${UNTIL_MS} ms`);
+    if (Date.now() > end)
+      throw new Error(`${what}: not reached after ${UNTIL_MS} ms`);
     await new Promise((r) => setTimeout(r, 50));
   }
 }
@@ -68,10 +96,23 @@ function fakeMessage<T>(body: T, attempts = 1) {
 }
 
 /** A directory that knows no one (D1's withSession → batch). */
-const NO_DIRECTORY = { withSession: () => ({ prepare: () => ({ bind: () => ({}) }), batch: async () => [{ results: [] }, { results: [] }] }) };
+const NO_DIRECTORY = {
+  withSession: () => ({
+    prepare: () => ({ bind: () => ({}) }),
+    batch: async () => [{ results: [] }, { results: [] }],
+  }),
+};
 
-const fakeBatch = <T>(queue: string, messages: ReturnType<typeof fakeMessage<T>>[]) =>
-  ({ queue, messages, ackAll() {}, retryAll() {} }) as unknown as MessageBatch<T> & { messages: typeof messages };
+const fakeBatch = <T>(
+  queue: string,
+  messages: ReturnType<typeof fakeMessage<T>>[],
+) =>
+  ({
+    queue,
+    messages,
+    ackAll() {},
+    retryAll() {},
+  }) as unknown as MessageBatch<T> & { messages: typeof messages };
 
 describe("webhook signatures", () => {
   it("matches GitHub's documented X-Hub-Signature-256 example", async () => {
@@ -102,20 +143,58 @@ describe("queues", () => {
     const out: { login: string; reason: string }[] = [];
     const e = {
       DB_ACCOUNTS: NO_DIRECTORY,
-      TENANT: { idFromName: () => "i", get: () => ({ readersOf: async (xs: { repo: string; logins: string[] }[]) => Object.fromEntries(xs.map((x) => [x.repo, x.logins])) }) },
-      NOTIFY_DELIVER: { sendBatch: async (xs: { body: { login: string; reason: string } }[]) => void out.push(...xs.map((x) => x.body)) },
+      TENANT: {
+        idFromName: () => "i",
+        get: () => ({
+          readersOf: async (xs: { repo: string; logins: string[] }[]) =>
+            Object.fromEntries(xs.map((x) => [x.repo, x.logins])),
+        }),
+      },
+      NOTIFY_DELIVER: {
+        sendBatch: async (xs: { body: { login: string; reason: string } }[]) =>
+          void out.push(...xs.map((x) => x.body)),
+      },
     } as unknown as Env;
     const ev = (self: boolean) =>
       ({
-        seq: 1, id: `n:${self}`, repo: { id: 1, full_name: "acceptance/n", visibility: "private" }, type: "workflow_run", action: "completed",
-        actor: { id: 0, login: "trig", type: "Bot" }, at: new Date().toISOString(), payload: {},
-        notify: { subject: { type: "CheckSuite", title: "ci #1 failed on main", url: "/x" }, participants: [{ login: "trig", reason: "ci_activity", self }, { login: "other", reason: "author" }] },
+        seq: 1,
+        id: `n:${self}`,
+        repo: { id: 1, full_name: "acceptance/n", visibility: "private" },
+        type: "workflow_run",
+        action: "completed",
+        actor: { id: 0, login: "trig", type: "Bot" },
+        at: new Date().toISOString(),
+        payload: {},
+        notify: {
+          subject: {
+            type: "CheckSuite",
+            title: "ci #1 failed on main",
+            url: "/x",
+          },
+          participants: [
+            { login: "trig", reason: "ci_activity", self },
+            { login: "other", reason: "author" },
+          ],
+        },
       }) as unknown as QueueBody;
-    await notifyConsumer(fakeBatch("githost-notify", [fakeMessage(ev(false), 1)]) as unknown as MessageBatch<QueueBody>, e);
+    await notifyConsumer(
+      fakeBatch("githost-notify", [
+        fakeMessage(ev(false), 1),
+      ]) as unknown as MessageBatch<QueueBody>,
+      e,
+    );
     expect(out.map((d) => d.login)).toEqual(["other"]);
     out.length = 0;
-    await notifyConsumer(fakeBatch("githost-notify", [fakeMessage(ev(true), 1)]) as unknown as MessageBatch<QueueBody>, e);
-    expect(out.map((d) => [d.login, d.reason])).toEqual([["trig", "ci_activity"], ["other", "author"]]);
+    await notifyConsumer(
+      fakeBatch("githost-notify", [
+        fakeMessage(ev(true), 1),
+      ]) as unknown as MessageBatch<QueueBody>,
+      e,
+    );
+    expect(out.map((d) => [d.login, d.reason])).toEqual([
+      ["trig", "ci_activity"],
+      ["other", "author"],
+    ]);
   });
 
   it("notify expands @org/team participants (team_mention) through the same tenant call; direct reasons win", async () => {
@@ -123,21 +202,69 @@ describe("queues", () => {
     const calls: unknown[] = [];
     const e = {
       DB_ACCOUNTS: NO_DIRECTORY,
-      TENANT: { idFromName: () => "i", get: () => ({ readersOf: async (xs: { repo: string; logins: string[]; teams?: string[]; actor?: string }[]) => {
-        calls.push(xs);
-        return { ...Object.fromEntries(xs.map((x) => [x.repo, x.logins])), teams: { t: { "acme/docs": ["ann", "bob", "me"] } } };
-      } }) },
-      NOTIFY_DELIVER: { sendBatch: async (xs: { body: { login: string; reason: string } }[]) => void out.push(...xs.map((x) => x.body)) },
+      TENANT: {
+        idFromName: () => "i",
+        get: () => ({
+          readersOf: async (
+            xs: {
+              repo: string;
+              logins: string[];
+              teams?: string[];
+              actor?: string;
+            }[],
+          ) => {
+            calls.push(xs);
+            return {
+              ...Object.fromEntries(xs.map((x) => [x.repo, x.logins])),
+              teams: { t: { "acme/docs": ["ann", "bob", "me"] } },
+            };
+          },
+        }),
+      },
+      NOTIFY_DELIVER: {
+        sendBatch: async (xs: { body: { login: string; reason: string } }[]) =>
+          void out.push(...xs.map((x) => x.body)),
+      },
     } as unknown as Env;
     const ev = {
-      seq: 1, id: "t:1", repo: { id: 1, full_name: "acceptance/t", visibility: "private" }, type: "issue_comment", action: "created",
-      actor: { id: 0, login: "me", type: "User" }, at: new Date().toISOString(), payload: {},
-      notify: { subject: { type: "Issue", number: 1, title: "t", url: "/x" }, participants: [{ login: "ann", reason: "author" }, { login: "acme/docs", reason: "team_mention" }] },
+      seq: 1,
+      id: "t:1",
+      repo: { id: 1, full_name: "acceptance/t", visibility: "private" },
+      type: "issue_comment",
+      action: "created",
+      actor: { id: 0, login: "me", type: "User" },
+      at: new Date().toISOString(),
+      payload: {},
+      notify: {
+        subject: { type: "Issue", number: 1, title: "t", url: "/x" },
+        participants: [
+          { login: "ann", reason: "author" },
+          { login: "acme/docs", reason: "team_mention" },
+        ],
+      },
     } as unknown as QueueBody;
-    await notifyConsumer(fakeBatch("githost-notify", [fakeMessage(ev, 1)]) as unknown as MessageBatch<QueueBody>, e);
-    expect(calls).toEqual([[{ repo: "t", seq: 1, logins: ["ann"], teams: ["acme/docs"], actor: "me" }]]);
+    await notifyConsumer(
+      fakeBatch("githost-notify", [
+        fakeMessage(ev, 1),
+      ]) as unknown as MessageBatch<QueueBody>,
+      e,
+    );
+    expect(calls).toEqual([
+      [
+        {
+          repo: "t",
+          seq: 1,
+          logins: ["ann"],
+          teams: ["acme/docs"],
+          actor: "me",
+        },
+      ],
+    ]);
     // ann keeps "author"; bob hears as a team member; the actor never hears their own mention.
-    expect(out.map((d) => [d.login, d.reason])).toEqual([["ann", "author"], ["bob", "team_mention"]]);
+    expect(out.map((d) => [d.login, d.reason])).toEqual([
+      ["ann", "author"],
+      ["bob", "team_mention"],
+    ]);
   });
 
   it("notify waits (retries) while the tenant hasn't applied a repository's earlier events, then delivers", async () => {
@@ -145,40 +272,103 @@ describe("queues", () => {
     let applied = 0;
     const e = {
       DB_ACCOUNTS: NO_DIRECTORY,
-      TENANT: { idFromName: () => "i", get: () => ({ readersOf: async (xs: { repo: string; logins: string[]; seq?: number }[]) => {
-        const r: Record<string, unknown> = {};
-        for (const x of xs) if (x.seq !== undefined && applied < x.seq - 1) ((r.behind ??= []) as string[]).push(x.repo); else r[x.repo] = applied ? x.logins : [];
-        return r;
-      } }) },
-      NOTIFY_DELIVER: { sendBatch: async (xs: { body: { login: string } }[]) => void out.push(...xs.map((x) => x.body.login)) },
+      TENANT: {
+        idFromName: () => "i",
+        get: () => ({
+          readersOf: async (
+            xs: { repo: string; logins: string[]; seq?: number }[],
+          ) => {
+            const r: Record<string, unknown> = {};
+            for (const x of xs)
+              if (x.seq !== undefined && applied < x.seq - 1)
+                ((r.behind ??= []) as string[]).push(x.repo);
+              else r[x.repo] = applied ? x.logins : [];
+            return r;
+          },
+        }),
+      },
+      NOTIFY_DELIVER: {
+        sendBatch: async (xs: { body: { login: string } }[]) =>
+          void out.push(...xs.map((x) => x.body.login)),
+      },
     } as unknown as Env;
     const ev = {
-      seq: 3, id: "w:3", repo: { id: 1, full_name: "acceptance/w", visibility: "private" }, type: "issue_comment", action: "created",
-      actor: { id: 0, login: "a", type: "User" }, at: new Date().toISOString(), payload: {},
-      notify: { subject: { type: "Issue", number: 1, title: "t", url: "/x" }, participants: [{ login: "author", reason: "author" }] },
+      seq: 3,
+      id: "w:3",
+      repo: { id: 1, full_name: "acceptance/w", visibility: "private" },
+      type: "issue_comment",
+      action: "created",
+      actor: { id: 0, login: "a", type: "User" },
+      at: new Date().toISOString(),
+      payload: {},
+      notify: {
+        subject: { type: "Issue", number: 1, title: "t", url: "/x" },
+        participants: [{ login: "author", reason: "author" }],
+      },
     } as unknown as QueueBody;
     const m = fakeMessage(ev, 1);
-    await notifyConsumer(fakeBatch("githost-notify", [m]) as unknown as MessageBatch<QueueBody>, e);
+    await notifyConsumer(
+      fakeBatch("githost-notify", [m]) as unknown as MessageBatch<QueueBody>,
+      e,
+    );
     expect([m.retried, out]).toEqual([{ delaySeconds: 1 }, []]);
     applied = 2;
     const again = fakeMessage(ev, 2);
-    await notifyConsumer(fakeBatch("githost-notify", [again]) as unknown as MessageBatch<QueueBody>, e);
+    await notifyConsumer(
+      fakeBatch("githost-notify", [
+        again,
+      ]) as unknown as MessageBatch<QueueBody>,
+      e,
+    );
     expect([again.retried, out]).toEqual([null, ["author"]]);
   });
 
   it("org events (repo null) go to the index only", async () => {
     const sent: Record<string, unknown[]> = {};
-    const q = (name: string) => ({ sendBatch: async (xs: { body: unknown }[]) => void (sent[name] = [...(sent[name] ?? []), ...xs.map((x) => x.body)]) });
-    const e = { INDEX_QUEUE: q("index"), CI_QUEUE: q("ci"), COLLAB_QUEUE: q("collab"), NOTIFY_QUEUE: q("notify"), HOOKS_QUEUE: q("hooks"), SEARCH_INDEX: q("search") } as unknown as Env;
+    const q = (name: string) => ({
+      sendBatch: async (xs: { body: unknown }[]) =>
+        void (sent[name] = [...(sent[name] ?? []), ...xs.map((x) => x.body)]),
+    });
+    const e = {
+      INDEX_QUEUE: q("index"),
+      CI_QUEUE: q("ci"),
+      COLLAB_QUEUE: q("collab"),
+      NOTIFY_QUEUE: q("notify"),
+      HOOKS_QUEUE: q("hooks"),
+      SEARCH_INDEX: q("search"),
+    } as unknown as Env;
     const org = {
-      seq: 1, id: "org:7:1", repo: null, organization: { id: 7, login: "acme" }, type: "membership", action: "added",
-      actor: { id: 0, login: "o", type: "User" }, at: new Date().toISOString(), payload: { scope: "team", member: { login: "m" }, team: { slug: "t" } },
+      seq: 1,
+      id: "org:7:1",
+      repo: null,
+      organization: { id: 7, login: "acme" },
+      type: "membership",
+      action: "added",
+      actor: { id: 0, login: "o", type: "User" },
+      at: new Date().toISOString(),
+      payload: { scope: "team", member: { login: "m" }, team: { slug: "t" } },
     } as unknown as QueueBody;
     const push = {
-      seq: 1, id: "1:1", repo: { id: 1, full_name: "acme/r", visibility: "private" }, type: "push", action: null,
-      actor: { id: 0, login: "o", type: "User" }, at: new Date().toISOString(), payload: { ref: "refs/heads/main", default_branch: "main", deleted: false },
+      seq: 1,
+      id: "1:1",
+      repo: { id: 1, full_name: "acme/r", visibility: "private" },
+      type: "push",
+      action: null,
+      actor: { id: 0, login: "o", type: "User" },
+      at: new Date().toISOString(),
+      payload: {
+        ref: "refs/heads/main",
+        default_branch: "main",
+        deleted: false,
+      },
     } as unknown as QueueBody;
-    await router(fakeBatch("githost-events", [fakeMessage(org, 1), fakeMessage(push, 1)]) as unknown as MessageBatch<QueueBody>, e);
+    await router(
+      fakeBatch("githost-events", [
+        fakeMessage(org, 1),
+        fakeMessage(push, 1),
+      ]) as unknown as MessageBatch<QueueBody>,
+      e,
+    );
     expect(sent.index).toEqual([org, push]);
     expect(sent.hooks).toEqual([push]);
     expect(sent.ci).toEqual([push]);
@@ -187,39 +377,97 @@ describe("queues", () => {
 
   it("ci gets pushes, pull requests and merge groups (the merge queue's required checks)", () => {
     const wants = ROUTES.find((r) => r.binding === "CI_QUEUE")!.wants;
-    const ev = (type: string) => ({ type, payload: {} }) as unknown as QueueBody;
-    expect(["push", "pull_request", "merge_group", "issues", "check_run"].map((t) => wants(ev(t)))).toEqual([true, true, true, false, false]);
+    const ev = (type: string) =>
+      ({ type, payload: {} }) as unknown as QueueBody;
+    expect(
+      ["push", "pull_request", "merge_group", "issues", "check_run"].map((t) =>
+        wants(ev(t)),
+      ),
+    ).toEqual([true, true, true, false, false]);
   });
 
   it("collab gets only pushes that name outgoing fork pull requests", () => {
     const wants = ROUTES.find((r) => r.binding === "COLLAB_QUEUE")!.wants;
-    const push = (payload: Record<string, unknown>) => ({ type: "push", payload }) as unknown as QueueBody;
-    expect(wants(push({ ref: "refs/heads/f", outgoing_pulls: [{ base: "acceptance/up", number: 3 }] }))).toBe(true);
-    expect(wants(push({ ref: "refs/heads/f", outgoing_pulls: [] }))).toBe(false);
+    const push = (payload: Record<string, unknown>) =>
+      ({ type: "push", payload }) as unknown as QueueBody;
+    expect(
+      wants(
+        push({
+          ref: "refs/heads/f",
+          outgoing_pulls: [{ base: "acceptance/up", number: 3 }],
+        }),
+      ),
+    ).toBe(true);
+    expect(wants(push({ ref: "refs/heads/f", outgoing_pulls: [] }))).toBe(
+      false,
+    );
     expect(wants(push({ ref: "refs/heads/f" }))).toBe(false);
-    expect(wants({ type: "pull_request", payload: { outgoing_pulls: [{ base: "x", number: 1 }] } } as unknown as QueueBody)).toBe(false);
+    expect(
+      wants({
+        type: "pull_request",
+        payload: { outgoing_pulls: [{ base: "x", number: 1 }] },
+      } as unknown as QueueBody),
+    ).toBe(false);
   });
 
   it("collab gets pushes that move the default branch, and public repositories' outgoing references", () => {
     const wants = ROUTES.find((r) => r.binding === "COLLAB_QUEUE")!.wants;
-    const push = (payload: Record<string, unknown>) => ({ type: "push", payload }) as unknown as QueueBody;
-    const main = { ref: "refs/heads/main", default_branch: "main", created: false, deleted: false };
+    const push = (payload: Record<string, unknown>) =>
+      ({ type: "push", payload }) as unknown as QueueBody;
+    const main = {
+      ref: "refs/heads/main",
+      default_branch: "main",
+      created: false,
+      deleted: false,
+    };
     expect(wants(push({ ...main, outgoing_pulls: [] }))).toBe(true);
     expect(wants(push({ ...main, ref: "refs/heads/topic" }))).toBe(false);
     expect(wants(push({ ...main, created: true }))).toBe(false);
     expect(wants(push({ ...main, deleted: true }))).toBe(false);
     expect(wants(push({ ...main, ref: "refs/tags/main" }))).toBe(false);
-    const xref = (visibility: string) => ({ type: "collab.cross_reference_out", repo: { visibility }, payload: { refs: [{ repo: "o/r", number: 1 }] } }) as unknown as QueueBody;
+    const xref = (visibility: string) =>
+      ({
+        type: "collab.cross_reference_out",
+        repo: { visibility },
+        payload: { refs: [{ repo: "o/r", number: 1 }] },
+      }) as unknown as QueueBody;
     expect(wants(xref("public"))).toBe(true);
     expect(wants(xref("private"))).toBe(false);
-    const del = (payload: Record<string, unknown>) => ({ type: "repository", action: "deleted", repo: { visibility: "private" }, payload }) as unknown as QueueBody;
-    expect(wants(del({ fork_links: { outgoing_pulls: [{ base: "o/r", base_key: "r1", number: 1 }], incoming_forks: [], truncated: false } }))).toBe(true);
-    expect(wants(del({ fork_links: { outgoing_pulls: [], incoming_forks: [{ repo: "o/f", key: "r2" }], truncated: true } }))).toBe(true);
+    const del = (payload: Record<string, unknown>) =>
+      ({
+        type: "repository",
+        action: "deleted",
+        repo: { visibility: "private" },
+        payload,
+      }) as unknown as QueueBody;
+    expect(
+      wants(
+        del({
+          fork_links: {
+            outgoing_pulls: [{ base: "o/r", base_key: "r1", number: 1 }],
+            incoming_forks: [],
+            truncated: false,
+          },
+        }),
+      ),
+    ).toBe(true);
+    expect(
+      wants(
+        del({
+          fork_links: {
+            outgoing_pulls: [],
+            incoming_forks: [{ repo: "o/f", key: "r2" }],
+            truncated: true,
+          },
+        }),
+      ),
+    ).toBe(true);
     expect(wants(del({}))).toBe(false);
   });
 
   it("router takes the prefix that fits one sendBatch and retries the rest", () => {
-    const big = (n: number) => fakeMessage({ type: "push", pad: "x".repeat(n) });
+    const big = (n: number) =>
+      fakeMessage({ type: "push", pad: "x".repeat(n) });
     const ms = [big(100_000), big(100_000), big(100_000)];
     const out = fitting(ms as unknown as Message<unknown>[]);
     expect(out.length).toBe(2);
@@ -239,88 +487,228 @@ describe("queues", () => {
     });
     const batch = createMessageBatch<QueueBody>(
       "githost-events",
-      Array.from({ length: 50 }, (_, i) => ({ id: `m${i}`, timestamp: new Date(), attempts: 1, body: ev(i + 1) })),
+      Array.from({ length: 50 }, (_, i) => ({
+        id: `m${i}`,
+        timestamp: new Date(),
+        attempts: 1,
+        body: ev(i + 1),
+      })),
     );
     const ctx = createExecutionContext();
-    await worker.queue!(batch as MessageBatch<QueueBody>, env as unknown as Env, ctx);
+    await worker.queue!(
+      batch as MessageBatch<QueueBody>,
+      env as unknown as Env,
+      ctx,
+    );
     const r = await getQueueResult(batch, ctx);
     expect(r.outcome).toBe("ok");
     expect(r.retryMessages).toEqual([]);
   });
 
-  it("the index fetches truncated payloads back, at most REFETCH per batch", async () => {
-    await call("POST", "/api/repos", { name: "trunc", writers: [] });
-    const big = "y".repeat(130_000);
-    const stub = repoStub(env, "acceptance/trunc");
-    const { review } = await stub.propose({ repo: "trunc", name: "admin", kind: "admin" }, { target: "refs/heads/main", topic: "", head: A, title: "t", description: null, reason: "api" });
-    // The Repo DO write POST …/issues/:n/comments makes (that route caps a body at 65,536 characters).
-    expect("ok" in (await stub.collab({ repo: "trunc", name: "admin", kind: "admin" }, { op: "comment", n: review.id, body: big }))).toBe(true);
-    const f = await until(
-      () => call("GET", "/api/events?repo=trunc&types=issue_comment"),
-      (r) => r.json.events.length === 1,
-      "the index has the event",
-    );
-    // Fetched back whole, then slimmed for the feed (FEED_TEXT): the whole body is the
-    // repository's own events' (GET /repos/:o/:r/events, from the Repo DO).
-    expect(f.json.events[0].body).toBe(`${big.slice(0, 279)}…`);
-    const v3 = await call("GET", "/api/v3/repos/acceptance/trunc/events?per_page=100");
-    expect(v3.status).toBe(200);
-    // No review.* events (removed in v0.3.0); the issue_comment carries the body.
-    const list = v3.json as { type: string; payload: { body?: string; comment?: { body?: string } } }[];
-    expect(list.filter((x) => x.type.startsWith("Review")).map((x) => x.type)).toEqual([]);
-    const whole = list.find((x) => (x.payload.comment?.body ?? x.payload.body)?.startsWith("yyy"));
-    expect((whole?.payload.comment?.body ?? whole?.payload.body)?.length).toBe(130_000);
-    // Twelve truncated events in one batch: REFETCH (4) fetched back, the rest retried later.
-    const ms = Array.from({ length: 12 }, (_, i) =>
-      fakeMessage<QueueBody>({ ...(f.json.events[0] as object), seq: 1000 + i, id: `x:${i}`, type: "issue_comment", action: "created", repo: { id: 0, full_name: "trunc", visibility: "private" }, actor: { id: 0, login: "admin", type: "User" }, at: new Date().toISOString(), payload: { truncated: true } } as RepoEvent),
-    );
-    const { indexConsumer, REFETCH } = await import("../src/events/queue");
-    await indexConsumer(fakeBatch("githost-index", ms), env as unknown as Env);
-    expect(ms.filter((m) => m.retried).length).toBe(12 - REFETCH);
-  }, UNTIL_MS + 10_000);
+  it(
+    "the index fetches truncated payloads back, at most REFETCH per batch",
+    async () => {
+      await call("POST", "/api/repos", { name: "trunc", writers: [] });
+      const big = "y".repeat(130_000);
+      const stub = repoStub(env, "acceptance/trunc");
+      const { review } = await stub.propose(
+        { repo: "trunc", name: "admin", kind: "admin" },
+        {
+          target: "refs/heads/main",
+          topic: "",
+          head: A,
+          title: "t",
+          description: null,
+          reason: "api",
+        },
+      );
+      // The Repo DO write POST …/issues/:n/comments makes (that route caps a body at 65,536 characters).
+      expect(
+        "ok" in
+          (await stub.collab(
+            { repo: "trunc", name: "admin", kind: "admin" },
+            { op: "comment", n: review.id, body: big },
+          )),
+      ).toBe(true);
+      const f = await until(
+        () => call("GET", "/api/events?repo=trunc&types=issue_comment"),
+        (r) => r.json.events.length === 1,
+        "the index has the event",
+      );
+      // Fetched back whole, then slimmed for the feed (FEED_TEXT): the whole body is the
+      // repository's own events' (GET /repos/:o/:r/events, from the Repo DO).
+      expect(f.json.events[0].body).toBe(`${big.slice(0, 279)}…`);
+      const v3 = await call(
+        "GET",
+        "/api/v3/repos/acceptance/trunc/events?per_page=100",
+      );
+      expect(v3.status).toBe(200);
+      // No review.* events (removed in v0.3.0); the issue_comment carries the body.
+      const list = v3.json as {
+        type: string;
+        payload: { body?: string; comment?: { body?: string } };
+      }[];
+      expect(
+        list.filter((x) => x.type.startsWith("Review")).map((x) => x.type),
+      ).toEqual([]);
+      const whole = list.find((x) =>
+        (x.payload.comment?.body ?? x.payload.body)?.startsWith("yyy"),
+      );
+      expect(
+        (whole?.payload.comment?.body ?? whole?.payload.body)?.length,
+      ).toBe(130_000);
+      // Twelve truncated events in one batch: REFETCH (4) fetched back, the rest retried later.
+      const ms = Array.from({ length: 12 }, (_, i) =>
+        fakeMessage<QueueBody>({
+          ...(f.json.events[0] as object),
+          seq: 1000 + i,
+          id: `x:${i}`,
+          type: "issue_comment",
+          action: "created",
+          repo: { id: 0, full_name: "trunc", visibility: "private" },
+          actor: { id: 0, login: "admin", type: "User" },
+          at: new Date().toISOString(),
+          payload: { truncated: true },
+        } as RepoEvent),
+      );
+      const { indexConsumer, REFETCH } = await import("../src/events/queue");
+      await indexConsumer(
+        fakeBatch("githost-index", ms),
+        env as unknown as Env,
+      );
+      expect(ms.filter((m) => m.retried).length).toBe(12 - REFETCH);
+    },
+    UNTIL_MS + 10_000,
+  );
 });
 
 describe("org mentions, end to end", () => {
-  it("an org owner with no direct grant who is @mentioned gets the thread", async () => {
-    const owner = await call("POST", "/api/users", { login: "own-ev" });
-    const writer = await call("POST", "/api/users", { login: "wri-ev" });
-    const oa = { authorization: `Bearer ${owner.json.token}` };
-    const wa = { authorization: `Bearer ${writer.json.token}` };
-    expect((await call("POST", "/api/orgs", { login: "org-ev" }, oa)).status).toBe(201);
-    expect((await call("PATCH", "/api/orgs/org-ev", { baseRole: "none" }, oa)).status).toBe(200);
-    const r = await call("POST", "/api/repos", { owner: "org-ev", name: "inbox" }, oa);
-    expect(r.status, JSON.stringify(r.json)).toBe(201);
-    // Invited, and accepting (threat review H6).
-    const inv = await call("PUT", "/api/repos/org-ev%2Finbox/grants/wri-ev", { role: "write" }, oa);
-    expect(inv.status, JSON.stringify(inv.json)).toBe(201);
-    expect((await call("PATCH", `/api/v3/user/repository_invitations/${inv.json.invitation.id}`, undefined, wa)).status).toBe(204);
-    const i = await call("POST", "/api/v3/repos/org-ev/inbox/issues", { title: "Owner, please look", body: "@own-ev the release notes need your sign-off" }, wa);
-    expect(i.status, JSON.stringify(i.json)).toBe(201);
-    const list = await until(
-      () => call("GET", "/api/v3/notifications", undefined, oa),
-      (x) => Array.isArray(x.json) && x.json.some((t: { subject: { title: string } }) => t.subject.title === "Owner, please look"),
-      "the org owner's inbox has the thread",
-    );
-    expect(list.json.find((t: { subject: { title: string } }) => t.subject.title === "Owner, please look")).toMatchObject({ reason: "mention", repository: { full_name: "org-ev/inbox" } });
-  }, 2 * UNTIL_MS + 10_000);
+  it(
+    "an org owner with no direct grant who is @mentioned gets the thread",
+    async () => {
+      const owner = await call("POST", "/api/users", { login: "own-ev" });
+      const writer = await call("POST", "/api/users", { login: "wri-ev" });
+      const oa = { authorization: `Bearer ${owner.json.token}` };
+      const wa = { authorization: `Bearer ${writer.json.token}` };
+      expect(
+        (await call("POST", "/api/orgs", { login: "org-ev" }, oa)).status,
+      ).toBe(201);
+      expect(
+        (await call("PATCH", "/api/orgs/org-ev", { baseRole: "none" }, oa))
+          .status,
+      ).toBe(200);
+      const r = await call(
+        "POST",
+        "/api/repos",
+        { owner: "org-ev", name: "inbox" },
+        oa,
+      );
+      expect(r.status, JSON.stringify(r.json)).toBe(201);
+      // Invited, and accepting (threat review H6).
+      const inv = await call(
+        "PUT",
+        "/api/repos/org-ev%2Finbox/grants/wri-ev",
+        { role: "write" },
+        oa,
+      );
+      expect(inv.status, JSON.stringify(inv.json)).toBe(201);
+      expect(
+        (
+          await call(
+            "PATCH",
+            `/api/v3/user/repository_invitations/${inv.json.invitation.id}`,
+            undefined,
+            wa,
+          )
+        ).status,
+      ).toBe(204);
+      const i = await call(
+        "POST",
+        "/api/v3/repos/org-ev/inbox/issues",
+        {
+          title: "Owner, please look",
+          body: "@own-ev the release notes need your sign-off",
+        },
+        wa,
+      );
+      expect(i.status, JSON.stringify(i.json)).toBe(201);
+      const list = await until(
+        () => call("GET", "/api/v3/notifications", undefined, oa),
+        (x) =>
+          Array.isArray(x.json) &&
+          x.json.some(
+            (t: { subject: { title: string } }) =>
+              t.subject.title === "Owner, please look",
+          ),
+        "the org owner's inbox has the thread",
+      );
+      expect(
+        list.json.find(
+          (t: { subject: { title: string } }) =>
+            t.subject.title === "Owner, please look",
+        ),
+      ).toMatchObject({
+        reason: "mention",
+        repository: { full_name: "org-ev/inbox" },
+      });
+    },
+    2 * UNTIL_MS + 10_000,
+  );
 });
 
 describe("webhooks", () => {
   it("REST: create, list, edit, read config, refuse readers, delete", async () => {
     const rita = await principal("hook-rita");
-    expect((await call("POST", "/api/repos", { name: "hooked", writers: [], readers: ["hook-rita"] })).status).toBe(201);
+    expect(
+      (
+        await call("POST", "/api/repos", {
+          name: "hooked",
+          writers: [],
+          readers: ["hook-rita"],
+        })
+      ).status,
+    ).toBe(201);
     const P = "/api/v3/repos/acceptance/hooked/hooks";
     const bad = await call("POST", P, { config: { url: "ftp://x" } });
     expect(bad.status).toBe(422);
-    const c = await call("POST", P, { name: "web", active: false, events: ["push"], config: { url: "http://hooks.example.com/hook", content_type: "json", secret: "s3" } });
+    const c = await call("POST", P, {
+      name: "web",
+      active: false,
+      events: ["push"],
+      config: {
+        url: "http://hooks.example.com/hook",
+        content_type: "json",
+        secret: "s3",
+      },
+    });
     expect(c.status).toBe(201);
-    expect(c.json).toMatchObject({ type: "Repository", name: "web", active: false, events: ["push"], config: { url: "http://hooks.example.com/hook", content_type: "json", secret: "********" } });
-    expect(c.json.deliveries_url).toMatch(/\/api\/v3\/repos\/acceptance\/hooked\/hooks\/\d+\/deliveries$/);
+    expect(c.json).toMatchObject({
+      type: "Repository",
+      name: "web",
+      active: false,
+      events: ["push"],
+      config: {
+        url: "http://hooks.example.com/hook",
+        content_type: "json",
+        secret: "********",
+      },
+    });
+    expect(c.json.deliveries_url).toMatch(
+      /\/api\/v3\/repos\/acceptance\/hooked\/hooks\/\d+\/deliveries$/,
+    );
     expect((await call("GET", P, undefined, rita.auth)).status).toBe(404);
     expect((await call("GET", P)).json.length).toBe(1);
-    const e = await call("PATCH", `${P}/${c.json.id}`, { add_events: ["pull_request"], remove_events: ["push"] });
+    const e = await call("PATCH", `${P}/${c.json.id}`, {
+      add_events: ["pull_request"],
+      remove_events: ["push"],
+    });
     expect(e.json.events).toEqual(["pull_request"]);
-    expect((await call("GET", `${P}/${c.json.id}/config`)).json).toEqual({ content_type: "json", insecure_ssl: "0", url: "http://hooks.example.com/hook", secret: "********" });
+    expect((await call("GET", `${P}/${c.json.id}/config`)).json).toEqual({
+      content_type: "json",
+      insecure_ssl: "0",
+      url: "http://hooks.example.com/hook",
+      secret: "********",
+    });
     expect((await call("DELETE", `${P}/${c.json.id}`)).status).toBe(204);
     expect((await call("GET", `${P}/${c.json.id}`)).status).toBe(404);
   });
@@ -329,68 +717,192 @@ describe("webhooks", () => {
     const no = {};
     const ok = (u: string) => hookTargetRefusal(new URL(u), no);
     for (const u of [
-      "http://127.0.0.1/x", "http://127.1/x", "http://2130706433/x", "http://0x7f000001/x", "http://0177.0.0.1/x", "http://0.0.0.0/x",
-      "http://10.1.2.3/x", "http://172.16.0.1/x", "http://172.31.255.255/x", "http://192.168.1.1/x", "http://169.254.169.254/latest/meta-data",
-      "http://100.64.0.1/x", "http://224.0.0.1/x", "http://[::1]/x", "http://[::]/x", "http://[fd00::1]/x", "http://[fe80::1]/x",
-      "http://[::ffff:127.0.0.1]/x", "http://[::ffff:10.0.0.1]/x", "http://[64:ff9b::a00:1]/x", "http://[2002:a00:1::]/x",
-      "http://localhost:8787/internal/packs/x", "http://LOCALHOST./x", "http://api.localhost/x", "http://printer.local/x", "http://gateway.internal/x", "http://intranet/x",
+      "http://127.0.0.1/x",
+      "http://127.1/x",
+      "http://2130706433/x",
+      "http://0x7f000001/x",
+      "http://0177.0.0.1/x",
+      "http://0.0.0.0/x",
+      "http://10.1.2.3/x",
+      "http://172.16.0.1/x",
+      "http://172.31.255.255/x",
+      "http://192.168.1.1/x",
+      "http://169.254.169.254/latest/meta-data",
+      "http://100.64.0.1/x",
+      "http://224.0.0.1/x",
+      "http://[::1]/x",
+      "http://[::]/x",
+      "http://[fd00::1]/x",
+      "http://[fe80::1]/x",
+      "http://[::ffff:127.0.0.1]/x",
+      "http://[::ffff:10.0.0.1]/x",
+      "http://[64:ff9b::a00:1]/x",
+      "http://[2002:a00:1::]/x",
+      "http://localhost:8787/internal/packs/x",
+      "http://LOCALHOST./x",
+      "http://api.localhost/x",
+      "http://printer.local/x",
+      "http://gateway.internal/x",
+      "http://intranet/x",
     ])
       expect(ok(u), u).not.toBeNull();
-    for (const u of ["https://hooks.example.com/in", "http://203.0.113.0.example.org/x", "http://8.8.8.8/x", "http://172.32.0.1/x", "http://[2606:4700::1111]/x", "https://hooks.test:8443/a?b=c"])
+    for (const u of [
+      "https://hooks.example.com/in",
+      "http://203.0.113.0.example.org/x",
+      "http://8.8.8.8/x",
+      "http://172.32.0.1/x",
+      "http://[2606:4700::1111]/x",
+      "https://hooks.test:8443/a?b=c",
+    ])
       expect(ok(u), u).toBeNull();
-    expect(hookTargetRefusal(new URL("ftp://hooks.example.com/"), no)).toMatch(/http/);
+    expect(hookTargetRefusal(new URL("ftp://hooks.example.com/"), no)).toMatch(
+      /http/,
+    );
     // The operator's general setting: private targets allowed (an internal CI server).
-    expect(hookTargetRefusal(new URL("http://10.1.2.3/x"), { WEBHOOK_PRIVATE_TARGETS: "allow" })).toBeNull();
+    expect(
+      hookTargetRefusal(new URL("http://10.1.2.3/x"), {
+        WEBHOOK_PRIVATE_TARGETS: "allow",
+      }),
+    ).toBeNull();
 
-    expect((await call("POST", "/api/repos", { name: "hooktargets", writers: [] })).status).toBe(201);
+    expect(
+      (await call("POST", "/api/repos", { name: "hooktargets", writers: [] }))
+        .status,
+    ).toBe(201);
     const P = "/api/v3/repos/acceptance/hooktargets/hooks";
-    for (const url of ["http://127.0.0.1:8787/internal/packs/x", "http://[::1]/", "http://169.254.169.254/", "http://localhost/"]) {
-      const r = await call("POST", P, { config: { url, content_type: "json" } });
-      expect([r.status, r.json.message], url).toEqual([422, expect.stringMatching(/^Validation Failed: config\.url /)]);
+    for (const url of [
+      "http://127.0.0.1:8787/internal/packs/x",
+      "http://[::1]/",
+      "http://169.254.169.254/",
+      "http://localhost/",
+    ]) {
+      const r = await call("POST", P, {
+        config: { url, content_type: "json" },
+      });
+      expect([r.status, r.json.message], url).toEqual([
+        422,
+        expect.stringMatching(/^Validation Failed: config\.url /),
+      ]);
     }
-    const h = await call("POST", P, { active: false, config: { url: "https://hooks.example.com/in", content_type: "json" } });
+    const h = await call("POST", P, {
+      active: false,
+      config: { url: "https://hooks.example.com/in", content_type: "json" },
+    });
     expect(h.status).toBe(201);
-    expect((await call("PATCH", `${P}/${h.json.id}/config`, { url: "http://10.0.0.1/" })).status).toBe(422);
-    expect((await call("PATCH", `${P}/${h.json.id}`, { config: { url: "http://192.168.0.1/" } })).status).toBe(422);
+    expect(
+      (
+        await call("PATCH", `${P}/${h.json.id}/config`, {
+          url: "http://10.0.0.1/",
+        })
+      ).status,
+    ).toBe(422);
+    expect(
+      (
+        await call("PATCH", `${P}/${h.json.id}`, {
+          config: { url: "http://192.168.0.1/" },
+        })
+      ).status,
+    ).toBe(422);
   });
 
   it("a hook saved with an inside URL isn't delivered; responses are read only as far as the log keeps; errors name nothing", async () => {
     await call("POST", "/api/repos", { name: "inside", writers: [] });
     const stub = repoStub(env, "acceptance/inside");
-    await stub.update({ repo: "inside", name: "pusher", kind: "agent" }, [{ ref: "refs/heads/main", old: "0".repeat(40), new: A }], false);
+    await stub.update(
+      { repo: "inside", name: "pusher", kind: "agent" },
+      [{ ref: "refs/heads/main", old: "0".repeat(40), new: A }],
+      false,
+    );
     const seq = ((await stub.event(1)) as RepoEvent).type === "push" ? 1 : 2;
     // Saved before this check existed (straight through the DO): refused at delivery, not retried.
-    const inside = (await stub.createHook("acceptance/inside", { name: "web", active: true, events: ["push"], config: { url: "http://127.0.0.1:8788/health", content_type: "json", insecure_ssl: "0", secret: null } })) as { id: number };
+    const inside = (await stub.createHook("acceptance/inside", {
+      name: "web",
+      active: true,
+      events: ["push"],
+      config: {
+        url: "http://127.0.0.1:8788/health",
+        content_type: "json",
+        insecure_ssl: "0",
+        secret: null,
+      },
+    })) as { id: number };
     let sent = 0;
     let pulled = 0;
     let mode: "stream" | "throw" = "stream";
     const send = (async () => {
       sent++;
-      if (mode === "throw") throw new Error("connect ECONNREFUSED 10.9.8.7:5432");
+      if (mode === "throw")
+        throw new Error("connect ECONNREFUSED 10.9.8.7:5432");
       // An endless body: the delivery must stop reading once the log has what it keeps.
-      const body = new ReadableStream<Uint8Array>({ pull(c) { pulled++; c.enqueue(new Uint8Array(65536).fill(120)); } });
+      const body = new ReadableStream<Uint8Array>({
+        pull(c) {
+          pulled++;
+          c.enqueue(new Uint8Array(65536).fill(120));
+        },
+      });
       return new Response(body, { status: 200 });
     }) as typeof fetch;
     const e = { ...(env as unknown as Env), HOOK_BACKOFF: undefined };
-    const msg = (hook: number, guid: string): DeliveryMessage => ({ repo: "acceptance/inside", hook, seq, event: "push", action: null, guid });
-    const m1 = fakeMessage(msg(inside.id, "21111111-2222-5333-8444-555555555555"), 1);
+    const msg = (hook: number, guid: string): DeliveryMessage => ({
+      repo: "acceptance/inside",
+      hook,
+      seq,
+      event: "push",
+      action: null,
+      guid,
+    });
+    const m1 = fakeMessage(
+      msg(inside.id, "21111111-2222-5333-8444-555555555555"),
+      1,
+    );
     await deliveryConsumer(fakeBatch("githost-hook-deliveries", [m1]), e, send);
     expect([sent, m1.acked, m1.retried]).toEqual([0, true, null]);
     const D = `/api/v3/repos/acceptance/inside/hooks/${inside.id}/deliveries`;
-    expect((await call("GET", D)).json[0]).toMatchObject({ status_code: 0, status: expect.stringMatching(/^refused: the URL is not a public address/) });
+    expect((await call("GET", D)).json[0]).toMatchObject({
+      status_code: 0,
+      status: expect.stringMatching(
+        /^refused: the URL is not a public address/,
+      ),
+    });
     // The operator allows private targets: delivered; an endless body is cut at the excerpt.
-    await deliveryConsumer(fakeBatch("githost-hook-deliveries", [fakeMessage(msg(inside.id, "31111111-2222-5333-8444-555555555555"), 1)]), { ...e, WEBHOOK_PRIVATE_TARGETS: "allow" }, send);
+    await deliveryConsumer(
+      fakeBatch("githost-hook-deliveries", [
+        fakeMessage(msg(inside.id, "31111111-2222-5333-8444-555555555555"), 1),
+      ]),
+      { ...e, WEBHOOK_PRIVATE_TARGETS: "allow" },
+      send,
+    );
     expect(sent).toBe(1);
     expect(pulled).toBeLessThan(8);
-    const full = (await call("GET", `${D}/${(await call("GET", D)).json[0].id}`)).json;
+    const full = (
+      await call("GET", `${D}/${(await call("GET", D)).json[0].id}`)
+    ).json;
     expect(full.response.payload.length).toBe(4096);
     // A connection error says only that it failed: not which port or host answered.
-    const pub = (await stub.createHook("acceptance/inside", { name: "web", active: true, events: ["push"], config: { url: "https://hooks.example.com/in", content_type: "json", insecure_ssl: "0", secret: null } })) as { id: number };
+    const pub = (await stub.createHook("acceptance/inside", {
+      name: "web",
+      active: true,
+      events: ["push"],
+      config: {
+        url: "https://hooks.example.com/in",
+        content_type: "json",
+        insecure_ssl: "0",
+        secret: null,
+      },
+    })) as { id: number };
     mode = "throw";
-    const m3 = fakeMessage(msg(pub.id, "41111111-2222-5333-8444-555555555555"), 1);
+    const m3 = fakeMessage(
+      msg(pub.id, "41111111-2222-5333-8444-555555555555"),
+      1,
+    );
     await deliveryConsumer(fakeBatch("githost-hook-deliveries", [m3]), e, send);
     expect(m3.retried).toEqual({ delaySeconds: 60 });
-    const last = (await call("GET", `/api/v3/repos/acceptance/inside/hooks/${pub.id}/deliveries`)).json[0];
+    const last = (
+      await call(
+        "GET",
+        `/api/v3/repos/acceptance/inside/hooks/${pub.id}/deliveries`,
+      )
+    ).json[0];
     expect(last.status).toBe("failed to connect");
   });
 
@@ -398,10 +910,31 @@ describe("webhooks", () => {
     await call("POST", "/api/repos", { name: "deliv", writers: [] });
     const stub = repoStub(env, "acceptance/deliv");
     // Created inactive through the DO (no ping), then the push event is delivered to it.
-    await stub.update({ repo: "deliv", name: "pusher", kind: "agent" }, [{ ref: "refs/heads/main", old: "0".repeat(40), new: A }], false);
-    const h = (await stub.createHook("acceptance/deliv", { name: "web", active: true, events: ["push"], config: { url: "http://hooks.test/in", content_type: "json", insecure_ssl: "0", secret: "topsecret" } })) as { id: number };
+    await stub.update(
+      { repo: "deliv", name: "pusher", kind: "agent" },
+      [{ ref: "refs/heads/main", old: "0".repeat(40), new: A }],
+      false,
+    );
+    const h = (await stub.createHook("acceptance/deliv", {
+      name: "web",
+      active: true,
+      events: ["push"],
+      config: {
+        url: "http://hooks.test/in",
+        content_type: "json",
+        insecure_ssl: "0",
+        secret: "topsecret",
+      },
+    })) as { id: number };
     const seq = ((await stub.event(1)) as RepoEvent).type === "push" ? 1 : 2;
-    const msg: DeliveryMessage = { repo: "acceptance/deliv", hook: h.id, seq, event: "push", action: null, guid: "11111111-2222-5333-8444-555555555555" };
+    const msg: DeliveryMessage = {
+      repo: "acceptance/deliv",
+      hook: h.id,
+      seq,
+      event: "push",
+      action: null,
+      guid: "11111111-2222-5333-8444-555555555555",
+    };
     const seen: Request[] = [];
     let status = 502;
     const send = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -419,14 +952,36 @@ describe("webhooks", () => {
     expect(req.headers.get("x-github-delivery")).toBe(msg.guid);
     expect(req.headers.get("x-github-hook-id")).toBe(String(h.id));
     expect(req.headers.get("content-type")).toBe("application/json");
-    expect(req.headers.get("x-hub-signature-256")).toBe(await sign("topsecret", body));
+    expect(req.headers.get("x-hub-signature-256")).toBe(
+      await sign("topsecret", body),
+    );
     const payload = JSON.parse(body);
-    expect(payload).toMatchObject({ ref: "refs/heads/main", before: "0".repeat(40), after: A, created: true, deleted: false, sender: { login: "pusher", type: "Bot" } });
-    expect(payload.repository).toMatchObject({ name: "deliv", full_name: "acceptance/deliv", private: true });
+    expect(payload).toMatchObject({
+      ref: "refs/heads/main",
+      before: "0".repeat(40),
+      after: A,
+      created: true,
+      deleted: false,
+      sender: { login: "pusher", type: "Bot" },
+    });
+    expect(payload.repository).toMatchObject({
+      name: "deliv",
+      full_name: "acceptance/deliv",
+      private: true,
+    });
     // Attempts 2..5 back off 5 m, 30 m, 2 h, 6 h; the sixth gives up.
-    for (const [attempt, delay] of [[2, 300], [3, 1800], [4, 7200], [5, 21600]]) {
+    for (const [attempt, delay] of [
+      [2, 300],
+      [3, 1800],
+      [4, 7200],
+      [5, 21600],
+    ]) {
       const m = fakeMessage(msg, attempt);
-      await deliveryConsumer(fakeBatch("githost-hook-deliveries", [m]), e, send);
+      await deliveryConsumer(
+        fakeBatch("githost-hook-deliveries", [m]),
+        e,
+        send,
+      );
       expect(m.retried).toEqual({ delaySeconds: delay });
     }
     const m6 = fakeMessage(msg, 6);
@@ -445,7 +1000,12 @@ describe("webhooks", () => {
     const P = `/api/v3/repos/acceptance/deliv/hooks/${h.id}`;
     const log = (await call("GET", `${P}/deliveries?per_page=5`)).json;
     expect(log.length).toBe(5);
-    expect(log[0]).toMatchObject({ guid: msg.guid, status_code: 200, event: "push", redelivery: false });
+    expect(log[0]).toMatchObject({
+      guid: msg.guid,
+      status_code: 200,
+      event: "push",
+      redelivery: false,
+    });
     expect(log[1]).toMatchObject({ status_code: 404 });
     const page2 = await call("GET", `${P}/deliveries?per_page=5`);
     expect(page2.headers.get("link")).toMatch(/cursor=\d+.*rel="next"/);
@@ -453,43 +1013,150 @@ describe("webhooks", () => {
     expect(one.request.payload.after).toBe(A);
     expect(one.request.headers["x-hub-signature-256"]).toMatch(/^sha256=/);
     expect(one.response).toMatchObject({ payload: "nope" });
-    expect((await call("POST", `${P}/deliveries/${log[0].id}/attempts`)).status).toBe(202);
-    expect((await call("GET", `${P}`)).json.last_response).toMatchObject({ code: 200, status: "active" });
+    expect(
+      (await call("POST", `${P}/deliveries/${log[0].id}/attempts`)).status,
+    ).toBe(202);
+    expect((await call("GET", `${P}`)).json.last_response).toMatchObject({
+      code: 200,
+      status: "active",
+    });
   });
 });
 
 describe("notifications", () => {
-  it("a comment reaches the review author's inbox, not the commenter's; read, count, done", async () => {
-    const al = await principal("n-alice");
-    const ri = await principal("n-rita");
-    await call("POST", "/api/repos", { name: "notes", writers: ["n-alice"], readers: ["n-rita"] });
-    const stub = repoStub(env, "acceptance/notes");
-    const { review } = await stub.propose({ repo: "notes", name: "n-alice", kind: "agent" }, { target: "refs/heads/main", topic: "", head: A, title: "Please look", description: null, reason: "api" });
-    expect((await call("POST", `/api/repos/notes/issues/${review.id}/comments`, { body: "looks off" }, ri.auth)).status).toBe(201);
-    const list = await until(
-      () => call("GET", "/api/v3/notifications", undefined, al.auth),
-      (r) => r.json.length === 1,
-      "the author's inbox has the thread",
-    );
-    const t = list.json[0];
-    // collab gives the author reason "comment" on a comment (issues/store.ts record()).
-    expect(["author", "comment"]).toContain(t.reason);
-    expect(t).toMatchObject({ unread: true, subject: { title: "Please look", type: "PullRequest" }, repository: { full_name: "acceptance/notes" } });
-    expect(new URL(t.repository.html_url).pathname).toBe("/acceptance/notes");
-    expect((await call("GET", "/api/v3/notifications/count", undefined, al.auth)).json).toEqual({ unread: 1 });
-    expect((await call("GET", "/api/v3/notifications", undefined, ri.auth)).json).toEqual([]);
-    expect((await call("GET", "/api/v3/repos/acceptance/notes/notifications", undefined, al.auth)).json.length).toBe(1);
-    expect((await call("PATCH", `/api/v3/notifications/threads/${t.id}`, undefined, al.auth)).status).toBe(205);
-    expect((await call("GET", "/api/v3/notifications/count", undefined, al.auth)).json).toEqual({ unread: 0 });
-    expect((await call("GET", "/api/v3/notifications", undefined, al.auth)).json).toEqual([]);
-    expect((await call("GET", "/api/v3/notifications?all=true", undefined, al.auth)).json[0].unread).toBe(false);
-    // A second comment makes the same thread unread again; marking all read clears it.
-    await call("POST", `/api/repos/notes/issues/${review.id}/comments`, { body: "still off" }, ri.auth);
-    await until(() => call("GET", "/api/v3/notifications/count", undefined, al.auth), (r) => r.json.unread === 1, "unread again");
-    expect((await call("PUT", "/api/v3/notifications", {}, al.auth)).status).toBe(202);
-    expect((await call("GET", "/api/v3/notifications/count", undefined, al.auth)).json).toEqual({ unread: 0 });
-    expect((await call("DELETE", `/api/v3/notifications/threads/${t.id}`, undefined, al.auth)).status).toBe(204);
-    expect((await call("GET", "/api/v3/notifications?all=true", undefined, al.auth)).json).toEqual([]);
-    expect((await call("GET", "/api/v3/notifications", undefined, {})).status).toBe(401);
-  }, 2 * UNTIL_MS + 10_000);
+  it(
+    "a comment reaches the review author's inbox, not the commenter's; read, count, done",
+    async () => {
+      const al = await principal("n-alice");
+      const ri = await principal("n-rita");
+      await call("POST", "/api/repos", {
+        name: "notes",
+        writers: ["n-alice"],
+        readers: ["n-rita"],
+      });
+      const stub = repoStub(env, "acceptance/notes");
+      const { review } = await stub.propose(
+        { repo: "notes", name: "n-alice", kind: "agent" },
+        {
+          target: "refs/heads/main",
+          topic: "",
+          head: A,
+          title: "Please look",
+          description: null,
+          reason: "api",
+        },
+      );
+      expect(
+        (
+          await call(
+            "POST",
+            `/api/repos/notes/issues/${review.id}/comments`,
+            { body: "looks off" },
+            ri.auth,
+          )
+        ).status,
+      ).toBe(201);
+      const list = await until(
+        () => call("GET", "/api/v3/notifications", undefined, al.auth),
+        (r) => r.json.length === 1,
+        "the author's inbox has the thread",
+      );
+      const t = list.json[0];
+      // collab gives the author reason "comment" on a comment (issues/store.ts record()).
+      expect(["author", "comment"]).toContain(t.reason);
+      expect(t).toMatchObject({
+        unread: true,
+        subject: { title: "Please look", type: "PullRequest" },
+        repository: { full_name: "acceptance/notes" },
+      });
+      expect(new URL(t.repository.html_url).pathname).toBe("/acceptance/notes");
+      expect(
+        (await call("GET", "/api/v3/notifications/count", undefined, al.auth))
+          .json,
+      ).toEqual({ unread: 1 });
+      expect(
+        (await call("GET", "/api/v3/notifications", undefined, ri.auth)).json,
+      ).toEqual([]);
+      expect(
+        (
+          await call(
+            "GET",
+            "/api/v3/repos/acceptance/notes/notifications",
+            undefined,
+            al.auth,
+          )
+        ).json.length,
+      ).toBe(1);
+      expect(
+        (
+          await call(
+            "PATCH",
+            `/api/v3/notifications/threads/${t.id}`,
+            undefined,
+            al.auth,
+          )
+        ).status,
+      ).toBe(205);
+      expect(
+        (await call("GET", "/api/v3/notifications/count", undefined, al.auth))
+          .json,
+      ).toEqual({ unread: 0 });
+      expect(
+        (await call("GET", "/api/v3/notifications", undefined, al.auth)).json,
+      ).toEqual([]);
+      expect(
+        (
+          await call(
+            "GET",
+            "/api/v3/notifications?all=true",
+            undefined,
+            al.auth,
+          )
+        ).json[0].unread,
+      ).toBe(false);
+      // A second comment makes the same thread unread again; marking all read clears it.
+      await call(
+        "POST",
+        `/api/repos/notes/issues/${review.id}/comments`,
+        { body: "still off" },
+        ri.auth,
+      );
+      await until(
+        () => call("GET", "/api/v3/notifications/count", undefined, al.auth),
+        (r) => r.json.unread === 1,
+        "unread again",
+      );
+      expect(
+        (await call("PUT", "/api/v3/notifications", {}, al.auth)).status,
+      ).toBe(202);
+      expect(
+        (await call("GET", "/api/v3/notifications/count", undefined, al.auth))
+          .json,
+      ).toEqual({ unread: 0 });
+      expect(
+        (
+          await call(
+            "DELETE",
+            `/api/v3/notifications/threads/${t.id}`,
+            undefined,
+            al.auth,
+          )
+        ).status,
+      ).toBe(204);
+      expect(
+        (
+          await call(
+            "GET",
+            "/api/v3/notifications?all=true",
+            undefined,
+            al.auth,
+          )
+        ).json,
+      ).toEqual([]);
+      expect(
+        (await call("GET", "/api/v3/notifications", undefined, {})).status,
+      ).toBe(401);
+    },
+    2 * UNTIL_MS + 10_000,
+  );
 });

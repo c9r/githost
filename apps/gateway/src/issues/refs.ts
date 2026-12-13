@@ -12,15 +12,20 @@ export interface Ref {
 export const MAX_REFS = 20;
 
 /** `#n` and `owner/repo#n`: clone it (`new RegExp(REF.source, "g")`) before iterating; it is /g. */
-export const REF = /(?<![\w/#&@.-])(?:([A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}))?#(\d{1,9})\b/g;
+export const REF =
+  /(?<![\w/#&@.-])(?:([A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}))?#(\d{1,9})\b/g;
 const CLOSING =
   /\b(?:close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved)\b:?\s+((?:[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100})?#\d{1,9})\b/gi;
 
 function prose(text: string | null | undefined): string {
-  return (text ?? "").replace(/```[\s\S]*?(```|$)/g, " ").replace(/`[^`\n]*`/g, " ");
+  return (text ?? "")
+    .replace(/```[\s\S]*?(```|$)/g, " ")
+    .replace(/`[^`\n]*`/g, " ");
 }
 
-function collect(matches: Iterable<{ repo: string | null; number: number }>): Ref[] {
+function collect(
+  matches: Iterable<{ repo: string | null; number: number }>,
+): Ref[] {
   const out = new Map<string, Ref>();
   for (const r of matches) {
     if (!(r.number > 0)) continue;
@@ -33,7 +38,12 @@ function collect(matches: Iterable<{ repo: string | null; number: number }>): Re
 
 /** Every `#n` / `owner/repo#n` in prose, once each. */
 export function references(text: string | null | undefined): Ref[] {
-  return collect([...prose(text).matchAll(REF)].map((m) => ({ repo: m[1] ?? null, number: Number(m[2]) })));
+  return collect(
+    [...prose(text).matchAll(REF)].map((m) => ({
+      repo: m[1] ?? null,
+      number: Number(m[2]),
+    })),
+  );
 }
 
 /** The references a closing keyword names ("Fixes #3, closes #4" → 3, 4). */

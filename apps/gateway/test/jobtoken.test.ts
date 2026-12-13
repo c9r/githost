@@ -3,17 +3,43 @@ import { describe, expect, it } from "vitest";
 import type { Env } from "../src/env";
 import { isJobToken, mintJobToken, verifyJobToken } from "../src/auth/jobtoken";
 
-const key = (n: number) => btoa(String.fromCharCode(...new Uint8Array(32).fill(n)));
-const env = (keys: unknown) => ({ JOB_TOKEN_KEYS: JSON.stringify(keys) }) as unknown as Env;
-const claims = { r: "r7", repo: "acme/web", run: 3, job: 11, att: 1, perms: { contents: "write", checks: "read" } as const, exp: Date.now() + 60_000 };
+const key = (n: number) =>
+  btoa(String.fromCharCode(...new Uint8Array(32).fill(n)));
+const env = (keys: unknown) =>
+  ({ JOB_TOKEN_KEYS: JSON.stringify(keys) }) as unknown as Env;
+const claims = {
+  r: "r7",
+  repo: "acme/web",
+  run: 3,
+  job: 11,
+  att: 1,
+  perms: { contents: "write", checks: "read" } as const,
+  exp: Date.now() + 60_000,
+};
 
 describe("job tokens", () => {
   it("round-trips and caps what a job may carry", async () => {
     const e = env([{ kid: "k1", key: key(1) }]);
-    const t = (await mintJobToken(e, { ...claims, perms: { contents: "write", administration: "write", secrets: "read", bogus: "write" } as never }))!;
+    const t = (await mintJobToken(e, {
+      ...claims,
+      perms: {
+        contents: "write",
+        administration: "write",
+        secrets: "read",
+        bogus: "write",
+      } as never,
+    }))!;
     expect(isJobToken(t)).toBe(true);
     const c = await verifyJobToken(e, t);
-    expect(c).toMatchObject({ v: 1, kid: "k1", r: "r7", repo: "acme/web", run: 3, job: 11, att: 1 });
+    expect(c).toMatchObject({
+      v: 1,
+      kid: "k1",
+      r: "r7",
+      repo: "acme/web",
+      run: 3,
+      job: 11,
+      att: 1,
+    });
     expect(c!.perms).toEqual({ contents: "write" });
   });
 
@@ -21,10 +47,21 @@ describe("job tokens", () => {
     const e = env([{ kid: "k1", key: key(1) }]);
     const t = (await mintJobToken(e, claims))!;
     const [body, mac] = t.split(".");
-    const forged = "ghs_" + btoa(JSON.stringify({ ...JSON.parse(atob(body.slice(4).replace(/-/g, "+").replace(/_/g, "/"))), r: "r8" })).replace(/=+$/, "");
+    const forged =
+      "ghs_" +
+      btoa(
+        JSON.stringify({
+          ...JSON.parse(
+            atob(body.slice(4).replace(/-/g, "+").replace(/_/g, "/")),
+          ),
+          r: "r8",
+        }),
+      ).replace(/=+$/, "");
     expect(await verifyJobToken(e, `${forged}.${mac}`)).toBeNull();
     expect(await verifyJobToken(e, `${body}.${mac.slice(0, -2)}AA`)).toBeNull();
-    expect(await verifyJobToken(env([{ kid: "k1", key: key(2) }]), t)).toBeNull();
+    expect(
+      await verifyJobToken(env([{ kid: "k1", key: key(2) }]), t),
+    ).toBeNull();
     expect(await verifyJobToken(e, t, claims.exp + 1)).toBeNull();
     expect(await verifyJobToken(env([]), t)).toBeNull();
     expect(await mintJobToken(env([]), claims)).toBeNull();
@@ -34,9 +71,17 @@ describe("job tokens", () => {
 
   it("rotates: the first key signs, every key verifies; expiry is capped at 24 h", async () => {
     const old = env([{ kid: "k1", key: key(1) }]);
-    const both = env([{ kid: "k2", key: key(2) }, { kid: "k1", key: key(1) }]);
-    expect(await verifyJobToken(both, (await mintJobToken(old, claims))!)).not.toBeNull();
-    const t = (await mintJobToken(both, { ...claims, exp: Date.now() + 7 * 24 * 3600_000 }))!;
+    const both = env([
+      { kid: "k2", key: key(2) },
+      { kid: "k1", key: key(1) },
+    ]);
+    expect(
+      await verifyJobToken(both, (await mintJobToken(old, claims))!),
+    ).not.toBeNull();
+    const t = (await mintJobToken(both, {
+      ...claims,
+      exp: Date.now() + 7 * 24 * 3600_000,
+    }))!;
     const c = (await verifyJobToken(both, t))!;
     expect(c.kid).toBe("k2");
     expect(c.exp).toBeLessThanOrEqual(Date.now() + 24 * 3600_000);
