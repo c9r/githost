@@ -347,7 +347,10 @@ export function can(
   ref?: string,
   opts: CanOpts = {},
 ): Decision {
-  const rule: ActionRule | undefined = ACTIONS[action];
+  // Own keys only: a cast string ("constructor", say) is no action and finds no rule.
+  const rule: ActionRule | undefined = Object.hasOwn(ACTIONS, action)
+    ? ACTIONS[action]
+    : undefined;
   if (rule === undefined) return deny(403, `unknown action ${action}`);
   const own = ownRole(s, r);
   const cap = chainCap(s, r, own);

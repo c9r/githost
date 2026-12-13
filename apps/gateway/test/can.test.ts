@@ -802,3 +802,16 @@ describe("a login named like an Object property (`constructor`)", () => {
     expect(roleOf(user("tostring"), repo)).toBeNull();
   });
 });
+
+describe("an action that isn't one", () => {
+  it("is refused, even as a name every object has", () => {
+    // The owner of the repository, who would pass any real action.
+    const ada = user("Ada");
+    for (const a of ["constructor", "toString", "__proto__", "nope"])
+      expect(can(ada, userRepo(), a as Action)).toMatchObject({
+        ok: false,
+        status: 403,
+      });
+    expect(can(ada, userRepo(), "contents:write").ok).toBe(true);
+  });
+});
