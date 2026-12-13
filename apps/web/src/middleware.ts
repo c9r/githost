@@ -58,6 +58,12 @@ export function repositoryRead(method: string, path: string): boolean {
   return page === undefined || !SIGNED_IN_REPO_PAGES.has(page);
 }
 
+/** A 429's `retry_after`, in seconds: 60 when it's missing, zero or not a number. */
+function retryAfter(v: unknown): number {
+  const n = Number(v);
+  return Number.isNaN(n) || n === 0 ? 60 : n;
+}
+
 export const onRequest = defineMiddleware(async (ctx, next) => {
   const session =
     ctx.cookies.get(HOST_SESSION_COOKIE)?.value ??
@@ -107,10 +113,10 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
     ]);
     if (me.status === "fulfilled") ctx.locals.me = me.value;
     else {
-      const e = me.reason;
+      const e: unknown = me.reason;
       // Too many pages in a short time (the gateway's page-view limit): GitHub-style 429, in HTML.
       if (e instanceof ApiError && e.status === 429) {
-        ctx.locals.retryAfter = Number(e.body.retry_after) || 60;
+        ctx.locals.retryAfter = retryAfter(e.body.retry_after);
         ctx.locals.retryPath = path + ctx.url.search;
         const res = await next("/429");
         res.headers.set("x-githost-web-subrequests", String(budget.used));
@@ -119,11 +125,10 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
       if (!(e instanceof ApiError && e.status === 401)) throw e;
       deleteSessionCookie(ctx.cookies, ctx.url.protocol === "https:");
     }
-    if (
-      unread.status === "fulfilled" &&
-      typeof unread.value?.unread === "number"
-    )
-      ctx.locals.unread = unread.value.unread;
+    // An empty answer parses as null (lib/api.ts), whatever the call's type says.
+    const count: { unread: number } | null =
+      unread.status === "fulfilled" ? unread.value : null;
+    if (typeof count?.unread === "number") ctx.locals.unread = count.unread;
   }
   // Signed out, a repository's page: the stranger's page-view limit, by the address Cloudflare saw
   // (one call; no viewer, so locals.me stays null and pages leave out what's someone's own).
@@ -141,7 +146,7 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
       // gateway does when its binding fails.
       if (!(e instanceof ApiError)) throw e;
       if (e.status === 429) {
-        ctx.locals.retryAfter = Number(e.body.retry_after) || 60;
+        ctx.locals.retryAfter = retryAfter(e.body.retry_after);
         ctx.locals.retryPath = path + ctx.url.search;
         const res = await next("/429");
         res.headers.set("x-githost-web-subrequests", String(budget.used));
@@ -151,10 +156,10 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
   }
   // Signed out at /: the instance's public front page (pages/-/front.astro, under "-", which no login can be), served at / itself.
   const front =
-    !ctx.locals.me &&
+    ctx.locals.me === null &&
     path === "/" &&
     (ctx.request.method === "GET" || ctx.request.method === "HEAD");
-  if (!ctx.locals.me && !isPublic && !front && !read && !readerHeader) {
+  if (ctx.locals.me === null && !isPublic && !front && !read && !readerHeader) {
     const back = path + ctx.url.search;
     const res = ctx.redirect(
       `/signin${back === "/" ? "" : `?next=${encodeURIComponent(back)}`}`,
@@ -173,7 +178,7 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
   }
   const res = await (front ? next("/-/front") : next());
   const set = bookmarks.cookie(ctx.url.protocol === "https:");
-  if (set) res.headers.append("set-cookie", set);
+  if (set !== null) res.headers.append("set-cookie", set);
   res.headers.set("x-githost-web-subrequests", String(budget.used));
   res.headers.set("x-content-type-options", "nosniff");
   res.headers.set("referrer-policy", "same-origin");

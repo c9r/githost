@@ -50,7 +50,9 @@ function scalarText(v: unknown): string {
 }
 const time = (v: unknown) => (typeof v === "string" ? Date.parse(v) : null);
 const base = (agent?: string | null) =>
-  agent ? `/users/${encodeURIComponent(agent)}/tokens` : "/user/tokens";
+  agent !== undefined && agent !== null && agent !== ""
+    ? `/users/${encodeURIComponent(agent)}/tokens`
+    : "/user/tokens";
 
 function token(t: Json): Token {
   const repos = t.repositories;
@@ -58,7 +60,7 @@ function token(t: Json): Token {
     id: scalarText(t.id),
     name: typeof t.name === "string" ? t.name : "(unnamed)",
     fullAccess: t.full_access === true,
-    permissions: (t.permissions as Token["permissions"]) ?? {},
+    permissions: (t.permissions as Token["permissions"] | undefined) ?? {},
     repositories: Array.isArray(repos) ? repos.map(String) : "all",
     refs: Array.isArray(t.refs) ? t.refs.map(String) : null,
     expiresAt: time(t.expires_at),
@@ -73,12 +75,13 @@ export async function listTokens(
   api: Api,
   agent?: string | null,
 ): Promise<Token[]> {
-  const list = ((await api.v3<Json[]>(base(agent))) ?? []).map(token);
-  return list.sort(
-    (a, b) =>
-      Number(!!a.revokedAt) - Number(!!b.revokedAt) ||
-      (b.createdAt ?? 0) - (a.createdAt ?? 0),
-  );
+  // An empty answer parses as null.
+  const list = ((await api.v3<Json[] | null>(base(agent))) ?? []).map(token);
+  const revoked = (t: Token) => Number(t.revokedAt !== null);
+  return list.sort((a, b) => {
+    const live = revoked(a) - revoked(b);
+    return live !== 0 ? live : (b.createdAt ?? 0) - (a.createdAt ?? 0);
+  });
 }
 
 /** Creates a token; the secret is in the answer only, once. */
@@ -110,8 +113,8 @@ export function describePermissions(
   t: Pick<Token, "fullAccess" | "permissions">,
 ): string {
   if (t.fullAccess) return "Full access";
-  const parts = TOKEN_PERMISSIONS.filter((p) => t.permissions[p.key]).map(
-    (p) => `${p.label}: ${t.permissions[p.key]}`,
-  );
-  return parts.length ? parts.join(", ") : "No permissions";
+  const parts = TOKEN_PERMISSIONS.filter(
+    (p) => t.permissions[p.key] !== undefined,
+  ).map((p) => `${p.label}: ${t.permissions[p.key]}`);
+  return parts.length > 0 ? parts.join(", ") : "No permissions";
 }

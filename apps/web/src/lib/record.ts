@@ -230,7 +230,7 @@ export async function loadRecord(
 }
 
 /** How a record names someone: their login where the email claims one, else the commit's name. */
-export const whoName = (w: Who): string => w.login ?? w.name ?? w.email;
+export const whoName = (w: Who): string => w.login ?? w.name;
 /** A branch's short name: "refs/heads/project/design" → "project/design". */
 export const shortRef = (ref: string): string =>
   ref.replace(/^refs\/heads\//, "");
@@ -247,18 +247,18 @@ export function plain(line: string): string {
 }
 /** A byline ("*design-director, 2026-12-11*") says who wrote it, not where it stands. */
 export const isByline = (line: string | null): boolean =>
-  !!line && /^\s*[*_(][^*_]*[*_)]\s*$/.test(line);
+  line !== null && line !== "" && /^\s*[*_(][^*_]*[*_)]\s*$/.test(line);
 
 /** A project's Record page: the root at /record, a project at /record/<its path>. */
 export const recordPath = (repo: string, project = ""): string =>
-  `${repoPath(repo)}/record${project ? "/" + project.split("/").map(encodeURIComponent).join("/") : ""}`;
+  `${repoPath(repo)}/record${project !== "" ? "/" + project.split("/").map(encodeURIComponent).join("/") : ""}`;
 /**
  * What to call a plan or status file: its heading, unless that's only a generic word ("Plan",
  * "Status", "README", "Notes"), which says nothing beside "Plan:"; then its path.
  */
 export function docName(heading: string | null, path: string): string {
-  const h = heading ? plain(heading) : "";
-  return !h || /^(plan|status|readme|notes?|todo)$/i.test(h) ? path : h;
+  const h = heading !== null && heading !== "" ? plain(heading) : "";
+  return h === "" || /^(plan|status|readme|notes?|todo)$/i.test(h) ? path : h;
 }
 
 /**

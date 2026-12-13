@@ -21,7 +21,7 @@ export interface OwnedAgent {
 }
 
 type Json = Record<string, unknown>;
-const str = (v: unknown) => (typeof v === "string" && v ? v : null);
+const str = (v: unknown) => (typeof v === "string" && v !== "" ? v : null);
 
 function agent(a: Json): OwnedAgent {
   const owner = a.agent_owner as Json | null | undefined;
@@ -45,7 +45,9 @@ function agent(a: Json): OwnedAgent {
 
 /** Where the agents live: yours (`/user/agents`) or an org's (`/orgs/:org/agents`). */
 const base = (org?: string | null) =>
-  org ? `/orgs/${encodeURIComponent(org)}/agents` : "/user/agents";
+  org !== undefined && org !== null && org !== ""
+    ? `/orgs/${encodeURIComponent(org)}/agents`
+    : "/user/agents";
 
 /** The agents, by login, live ones first. One page of up to 100 (the API pages by `after`).
  *  For an org, null when the API refuses (not a member): the page answers 404. */
@@ -55,17 +57,24 @@ export async function listAgents(
 ): Promise<OwnedAgent[] | null> {
   let raw: Json[] | null;
   try {
-    raw = await api.v3<Json[]>(`${base(org)}?per_page=100`);
+    // An empty answer parses as null.
+    raw = await api.v3<Json[] | null>(`${base(org)}?per_page=100`);
   } catch (e) {
-    if (org && e instanceof ApiError && (e.status === 404 || e.status === 403))
+    if (
+      org !== undefined &&
+      org !== null &&
+      org !== "" &&
+      e instanceof ApiError &&
+      (e.status === 404 || e.status === 403)
+    )
       return null;
     throw e;
   }
   const list = (raw ?? []).map(agent);
-  return list.sort(
-    (a, b) =>
-      Number(a.revoked) - Number(b.revoked) || a.login.localeCompare(b.login),
-  );
+  return list.sort((a, b) => {
+    const live = Number(a.revoked) - Number(b.revoked);
+    return live !== 0 ? live : a.login.localeCompare(b.login);
+  });
 }
 
 /** Agents you started (see listAgents). */
@@ -82,7 +91,7 @@ export async function createAgent(
   return agent(
     await api.v3send<Json>("POST", base(org), {
       login,
-      ...(name ? { name } : {}),
+      ...(name !== undefined && name !== null && name !== "" ? { name } : {}),
     }),
   );
 }
@@ -130,11 +139,16 @@ export async function agentsAction(
   try {
     if (action === "create") {
       const name = formText(form, "name").trim();
-      if (!login)
+      if (login === "")
         return {
           formError: "Give the agent a login: letters, digits and hyphens.",
         };
-      const a = await createAgent(api, login, name || null, at.org);
+      const a = await createAgent(
+        api,
+        login,
+        name !== "" ? name : null,
+        at.org,
+      );
       return {
         redirect: at.tokensFor(a.login, {
           new: "1",

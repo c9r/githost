@@ -35,8 +35,11 @@ const num = (v: unknown) => (typeof v === "number" ? v : null);
 
 /** null when org pages are off, the org doesn't exist, the viewer may not read it (401/404, as
  *  teams answer outsiders), or the API isn't there yet (501). */
+/** The flag as a flag: `FEATURES` is `as const`, but turning it off must still work here. */
+const orgsOn: boolean = FEATURES.orgs;
+
 async function get<T>(api: Api, path: string): Promise<T | null> {
-  if (!FEATURES.orgs) return null;
+  if (!orgsOn) return null;
   try {
     return (await api.v3<T>(path)) ?? null;
   } catch (e) {
@@ -51,12 +54,14 @@ async function get<T>(api: Api, path: string): Promise<T | null> {
 
 export async function loadOrg(api: Api, org: string): Promise<Org | null> {
   const o = await get<Json>(api, `/orgs/${encodeURIComponent(org)}`);
-  if (!o || (o.type !== undefined && o.type !== "Organization")) return null;
+  if (o === null || (o.type !== undefined && o.type !== "Organization"))
+    return null;
+  const created = str(o.created_at);
   return {
     login: str(o.login) ?? org,
     name: str(o.name),
     description: str(o.description),
-    createdAt: str(o.created_at) ? Date.parse(o.created_at as string) : null,
+    createdAt: created !== null && created !== "" ? Date.parse(created) : null,
     publicRepos: num(o.public_repos),
     viewerRole:
       o.viewer_role === "owner" || o.viewer_role === "member"
@@ -97,7 +102,7 @@ export async function loadOrgMembers(
 export async function loadMyOrgs(
   api: Api,
 ): Promise<{ org: string; role: "owner" | "member" }[]> {
-  if (!FEATURES.orgs) return [];
+  if (!orgsOn) return [];
   const list = (await api.myOrgs()) as Json[];
   return list.map((o) => ({
     org: str(o.org) ?? "?",
@@ -167,7 +172,8 @@ export async function createTeam(
   org: string,
   name: string,
 ): Promise<string> {
-  const t = await api.v3send<Json>("POST", `${o(org)}/teams`, { name });
+  // An empty answer parses as null.
+  const t = await api.v3send<Json | null>("POST", `${o(org)}/teams`, { name });
   return str(t?.slug) ?? name;
 }
 export async function deleteTeam(

@@ -154,10 +154,14 @@ export function queueAbilities(
   pull: Pull,
 ): { enqueue: Can; dequeue: Can } | null {
   const v = pull.viewer;
-  if (!pull.merge_queue_required || !v || v.can_enqueue === undefined)
+  if (
+    pull.merge_queue_required !== true ||
+    v === undefined ||
+    v.can_enqueue === undefined
+  )
     return null;
   const of = (k: QueueAbility): Can =>
-    v[k]
+    v[k] === true
       ? { ok: true, why: "" }
       : {
           ok: false,
@@ -241,7 +245,8 @@ export interface PullOverlap {
   branch: string | null;
   pull_request: { number: number; html_url: string } | null;
   agent: { login: string; type: string };
-  on_behalf_of: { login: string } | null;
+  /** Absent in a stranger's answer (the gateway's auth/strangers.ts): whom an agent acts for is people's business. */
+  on_behalf_of?: { login: string } | null | undefined;
   pushed_at: string;
   paths: string[];
 }
@@ -324,7 +329,8 @@ export interface PullProvenance {
   agents: {
     login: string;
     id: number | null;
-    on_behalf_of: { login: string; id: number | null } | null;
+    /** Absent in a stranger's answer (the gateway's auth/strangers.ts). */
+    on_behalf_of?: { login: string; id: number | null } | null | undefined;
   }[];
   truncated: boolean;
 }
@@ -336,7 +342,8 @@ export interface CommitProvenance {
     type: "Bot" | "User";
     kind: "agent" | "human" | "admin";
   } | null;
-  on_behalf_of: { login: string; id: number | null } | null;
+  /** Absent in a stranger's answer (the gateway's auth/strangers.ts). */
+  on_behalf_of?: { login: string; id: number | null } | null | undefined;
   sessions: SessionLink[];
   origin?: string;
 }
@@ -346,11 +353,18 @@ export const ownersOf = (p?: PullProvenance, users: User[] = []) =>
   new Map<string, string>(
     [
       ...users
-        .filter((u) => u.type === "Bot" && u.agent_owner)
+        .filter(
+          (u) =>
+            u.type === "Bot" &&
+            u.agent_owner !== undefined &&
+            u.agent_owner !== null,
+        )
         .map((u) => [u.login, u.agent_owner!.login] as [string, string]),
-      ...(p?.agents ?? [])
-        .filter((a) => a.on_behalf_of)
-        .map((a) => [a.login, a.on_behalf_of!.login] as [string, string]),
+      ...(p?.agents ?? []).flatMap((a): [string, string][] =>
+        a.on_behalf_of !== undefined && a.on_behalf_of !== null
+          ? [[a.login, a.on_behalf_of.login]]
+          : [],
+      ),
     ].filter(([, o]) => o !== "acceptance"),
   );
 export interface PullReview {
@@ -445,11 +459,10 @@ export function collabApi({ call, list, repo, seg, error }: Wire) {
   const n = (x: number | string) => seg(String(x));
   // A bundle part as its own call would have answered: the body, or the error it would throw.
   const one = <T>(x: Part | undefined): T => {
-    if (!x || x.status >= 300) {
-      const b = (x?.body && typeof x.body === "object" ? x.body : {}) as Record<
-        string,
-        unknown
-      >;
+    if (x === undefined || x.status >= 300) {
+      const b = (
+        typeof x?.body === "object" && x.body !== null ? x.body : {}
+      ) as Record<string, unknown>;
       throw error(
         x?.status ?? 502,
         typeof b.message === "string" ? b.message : `HTTP ${x?.status ?? 502}`,
@@ -459,12 +472,14 @@ export function collabApi({ call, list, repo, seg, error }: Wire) {
     return x.body as T;
   };
   const many = <T>(x: Part | undefined, page = 1): ListPage<T> => {
-    const items = one<T[]>(x) ?? [];
+    // A part's body is whatever the gateway sent: a list part's may be null.
+    const items = one<T[] | null>(x) ?? [];
     const rel = (r: string) => {
       const m = new RegExp(`<([^>]*)>; rel="${r}"`).exec(x?.link ?? "");
-      const v = m
-        ? Number(new URL(m[1]!, "http://x").searchParams.get("page"))
-        : NaN;
+      const v =
+        m !== null
+          ? Number(new URL(m[1]!, "http://x").searchParams.get("page"))
+          : NaN;
       return Number.isFinite(v) ? v : null;
     };
     return {
@@ -502,7 +517,7 @@ export function collabApi({ call, list, repo, seg, error }: Wire) {
       const b = await call<Record<string, Part>>(
         "GET",
         `${repo(r)}/issues/${n(i)}/page`,
-        q.page ? { page: q.page } : undefined,
+        q.page !== undefined && q.page !== 0 ? { page: q.page } : undefined,
       );
       return {
         issue: one<Issue>(b.issue),
@@ -713,7 +728,9 @@ export function collabApi({ call, list, repo, seg, error }: Wire) {
         "PUT",
         `${repo(r)}/pulls/${n(p)}/queue`,
         undefined,
-        expected ? { expected_head_sha: expected } : {},
+        expected !== undefined && expected !== ""
+          ? { expected_head_sha: expected }
+          : {},
       ),
     /** Out of the queue (an entry) or off auto-merge (still waiting to join). */
     dequeue: (r: string, p: number | string, queued: boolean) =>
@@ -737,7 +754,9 @@ export function collabApi({ call, list, repo, seg, error }: Wire) {
         undefined,
         {
           comments: ids.map(Number),
-          ...(commit_message ? { commit_message } : {}),
+          ...(commit_message !== undefined && commit_message !== ""
+            ? { commit_message }
+            : {}),
         },
       ),
   };
@@ -747,7 +766,7 @@ export function collabApi({ call, list, repo, seg, error }: Wire) {
 export const kindOf = (u: User | null | undefined): Kind | "User" | "Bot" =>
   u?.type === "Bot" ? "agent" : "human";
 export const ms = (iso: string | null | undefined) =>
-  iso ? Date.parse(iso) : 0;
+  iso !== null && iso !== undefined && iso !== "" ? Date.parse(iso) : 0;
 
 export interface Can {
   ok: boolean;
@@ -791,10 +810,10 @@ export const headBranch = (p: { number: number; head: { ref: string } }) =>
   p.head.ref === `pull/${p.number}/head` ? undefined : p.head.ref;
 
 /** Required checks fail at the head: the author's move, whatever the reviews say. */
-export const checksFailing = (p: { merge_blockers?: Blocker[] }) =>
-  !!p.merge_blockers?.some(
+export const checksFailing = (p: { merge_blockers?: Blocker[] | undefined }) =>
+  p.merge_blockers?.some(
     (b) => b.rule === "required_status_checks" && b.reason === "checks failing",
-  );
+  ) === true;
 export type Abilities = Record<Ability, Can>;
 
 const yes: Can = { ok: true, why: "" };
@@ -814,21 +833,22 @@ export function abilities(
   if (me === null) return SIGNED_OUT;
   const rules = roleRules(me, repo, item, reviews);
   const v = item.viewer;
-  if (!v) return rules;
+  if (v === undefined) return rules;
   const out = {} as Abilities;
   for (const k of Object.keys(rules) as Ability[]) {
     const r = v.reasons?.[k];
-    out[k] = v[k]
-      ? yes
-      : no(
-          r?.hint
-            ? sentence(r.hint)
-            : !rules[k].ok
-              ? rules[k].why
-              : r?.reason
-                ? sentence(r.reason)
-                : "You can't do this here.",
-        );
+    out[k] =
+      v[k] === true
+        ? yes
+        : no(
+            r?.hint !== undefined && r.hint !== ""
+              ? sentence(r.hint)
+              : !rules[k].ok
+                ? rules[k].why
+                : r !== undefined && r.reason !== ""
+                  ? sentence(r.reason)
+                  : "You can't do this here.",
+          );
   }
   return out;
 }
@@ -852,9 +872,9 @@ function roleRules(
 ): Abilities {
   const pull = "review_state" in item ? item : null;
   const admin =
-    !!me && (me.admin || me.kind === "admin" || repo.role === "admin");
+    me !== null && (me.admin || me.kind === "admin" || repo.role === "admin");
   const writer = admin || repo.role === "writer";
-  const author = !!me && me.name === item.user.login;
+  const author = me !== null && me.name === item.user.login;
   const merged = pull?.merged ?? false;
   const closed = item.state === "closed";
   const comment =
@@ -880,7 +900,7 @@ function roleRules(
         "Only people with write access can set labels, assignees and the milestone.",
       );
   let review: Can = yes;
-  if (!pull) review = no("Not a pull request.");
+  if (pull === null) review = no("Not a pull request.");
   else if (merged) review = no("It's merged.");
   else if (closed) review = no("It's closed. Reopen it to review.");
   else if (author)
@@ -892,17 +912,17 @@ function roleRules(
       "Only people with write access to the base branch can approve or request changes.",
     );
   let merge: Can = yes;
-  if (pull) {
+  if (pull !== null) {
     const head = pull.head.sha;
     const iApproved =
-      !!me &&
+      me !== null &&
       reviews.some(
         (r) =>
           r.user.login === me.name &&
           r.state === "APPROVED" &&
           r.commit_id === head,
       );
-    const isProtected = (repo.protected ?? []).some(
+    const isProtected = repo.protected.some(
       (p) =>
         p === pull.base.ref ||
         p === `refs/heads/${pull.base.ref}` ||
@@ -938,15 +958,15 @@ function roleRules(
     can_merge: merge,
   });
   const apply =
-    pull && !merged && !closed && (author || writer)
+    pull !== null && !merged && !closed && (author || writer)
       ? yes
       : no(
-          pull
+          pull !== null
             ? "Only the author and people with write access can apply suggestions to an open pull request."
             : "Not a pull request.",
         );
   // Applying needs collab-engine's /suggestions route, which ships with per-method `mergeability`.
-  if (pull && apply.ok && pull.mergeability === undefined)
+  if (pull !== null && apply.ok && pull.mergeability === undefined)
     return {
       ...base(),
       can_apply_suggestion: no(

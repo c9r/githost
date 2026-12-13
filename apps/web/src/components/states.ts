@@ -72,7 +72,7 @@ export const COMMON: Record<string, Look> = {
 };
 
 export const lookOf = (state: string, kind: StateKind = "pull"): Look =>
-  BY_KIND[kind]?.[state] ?? COMMON[state] ?? { v: "default", icon: "dot-fill" };
+  BY_KIND[kind][state] ?? COMMON[state] ?? { v: "default", icon: "dot-fill" };
 
 /** The word for a state: the look's, else the state with "_" as spaces. */
 export const wordOf = (state: string, kind: StateKind = "pull") =>

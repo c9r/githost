@@ -57,12 +57,16 @@ const ROLE_LEVEL: Record<string, Level> = {
 };
 
 export function permissionsOf(repo: {
-  permissions?: RepoPermissions | null;
-  role?: string | null;
+  permissions?: RepoPermissions | null | undefined;
+  role?: string | null | undefined;
 }): RepoPermissions {
-  if (repo.permissions) return repo.permissions;
-  const level = repo.role ? ROLE_LEVEL[repo.role] : undefined;
-  const n = level ? ORDER.indexOf(level) : -1;
+  if (repo.permissions !== undefined && repo.permissions !== null)
+    return repo.permissions;
+  const level =
+    repo.role !== undefined && repo.role !== null && repo.role !== ""
+      ? ROLE_LEVEL[repo.role]
+      : undefined;
+  const n = level !== undefined ? ORDER.indexOf(level) : -1;
   return {
     pull: n >= 0,
     triage: n >= 1,
@@ -79,7 +83,10 @@ export function permissionsOf(repo: {
  * @example {viewerCan(repo, "pulls:merge") && <Button variant="primary">Merge</Button>}
  */
 export function viewerCan(
-  repo: { permissions?: RepoPermissions | null; role?: string | null },
+  repo: {
+    permissions?: RepoPermissions | null | undefined;
+    role?: string | null;
+  },
   action: RepoAction,
 ): boolean {
   return permissionsOf(repo)[NEEDS[action]];
@@ -87,9 +94,15 @@ export function viewerCan(
 
 /** Whether the viewer may push to this ref directly: the ref's own answer when given. */
 export function viewerCanPushRef(
-  repo: { permissions?: RepoPermissions | null; role?: string | null },
-  ref: { protected?: boolean; viewerCanPush?: boolean },
+  repo: {
+    permissions?: RepoPermissions | null | undefined;
+    role?: string | null;
+  },
+  ref: {
+    protected?: boolean | undefined;
+    viewerCanPush?: boolean | undefined;
+  },
 ): boolean {
   if (typeof ref.viewerCanPush === "boolean") return ref.viewerCanPush;
-  return !ref.protected && viewerCan(repo, "contents:write");
+  return ref.protected !== true && viewerCan(repo, "contents:write");
 }
