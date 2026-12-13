@@ -15,6 +15,7 @@ import { codeJson } from "../code/engine";
 import { syncDecisionFeed } from "./record-feed";
 import { configuredOrigin, type Env } from "../env";
 import { emailLogin } from "../pulls/people";
+import { effectiveSchema, type IssueSchema } from "./issue-schema";
 import type { AccountRef } from "../registry";
 import { lookupAccounts } from "../registry-client";
 
@@ -321,8 +322,9 @@ export type RawIssueFile =
   | {
       path: string;
       project: string;
-      /** A README in an issue or decision folder: the folder's description. */
-      kind: "issue_readme" | "decision_readme";
+      /** A README in an issue or decision folder: the folder's description. An issue folder's
+       * schema file (`issue_schema`, issue-schema.ts): its text in `body`, cut (and so unread) past 64 KiB. */
+      kind: "issue_readme" | "decision_readme" | "issue_schema";
       title: string;
       front: Front;
       changed_keys?: string[] | undefined;
@@ -518,6 +520,31 @@ function boardOf(p: Parsed): Record<string, unknown> {
   return typeof board === "object" && board !== null && !Array.isArray(board)
     ? (board as Record<string, unknown>)
     : {};
+}
+
+/** An old `board:` block's keys and columns, while it's read (until v0.8.0, where no schema file applies). */
+function oldBoard(
+  p: Parsed,
+): { column: string; order: string; columns: string[] } | undefined {
+  const b = boardOf(p);
+  if (Object.keys(b).length === 0) return undefined;
+  const column = typeof b["column"] === "string" ? b["column"] : "state";
+  const order = typeof b["order"] === "string" ? b["order"] : "rank";
+  return KEY.test(column) && KEY.test(order)
+    ? { column, order, columns: strings(b["columns"]) }
+    : undefined;
+}
+
+/** A project's issue schema (issue-schema.ts); undefined without `issues:`. */
+function schemaOf(
+  sql: SqlStorage,
+  p: Parsed,
+  project: string,
+): IssueSchema | undefined {
+  const issues = folderOf(p, "issues");
+  return issues === null
+    ? undefined
+    : effectiveSchema(sql, project, issues, oldBoard(p));
 }
 
 /** The summary as stored: the root page's parts. Projects and their activity are rows of their own. */
@@ -1277,7 +1304,7 @@ export function readValueCounts(
     issues,
     keys,
     keys_complete: known.length <= COUNTS_KEYS,
-    pending: issuesBuilding(sql),
+    pending: issuesBuilding(sql) || recordStale(sql),
   };
 }
 
@@ -1298,20 +1325,29 @@ export function reorderedOnly(
     )
     .toArray()[0];
   if (row === undefined) return new Set();
-  const order = boardOf(storedConfig(row.config))["order"];
-  if (typeof order !== "string" || !KEY.test(order)) return new Set();
+  const parsed = storedConfig(row.config);
   const rows = sql
-    .exec<{ path: string; changed_keys: string | null }>(
-      `SELECT path, changed_keys FROM record_issues WHERE kind = 'issue' AND branch IS ? AND path IN (SELECT value FROM json_each(?))`,
+    .exec<{ path: string; project: string; changed_keys: string | null }>(
+      `SELECT path, project, changed_keys FROM record_issues WHERE kind = 'issue' AND branch IS ? AND path IN (SELECT value FROM json_each(?))`,
       branch,
       JSON.stringify(paths),
     )
     .toArray();
+  // Each issue's order key is its project's schema's: read once per project.
+  const rankOf = new Map<string, string | undefined>();
   const out = new Set<string>();
   for (const r of rows) {
     if (r.changed_keys === null) continue;
+    if (!rankOf.has(r.project))
+      rankOf.set(r.project, schemaOf(sql, parsed, r.project)?.rank);
+    const order = rankOf.get(r.project);
     const keys = JSON.parse(r.changed_keys) as string[];
-    if (keys.length > 0 && keys.every((k) => k === order)) out.add(r.path);
+    if (
+      order !== undefined &&
+      keys.length > 0 &&
+      keys.every((k) => k === order)
+    )
+      out.add(r.path);
   }
   return out;
 }
@@ -1570,7 +1606,11 @@ export type Card = {
   path: string;
   project: string;
   title: string;
+  /** Its column: its state when that's one of the schema's state values; null ("No state") otherwise. */
   column: string | null;
+  /** Its state as written, in or out of the schema; null when it has none. */
+  state: string | null;
+  /** Its rank as written; ordered as a number, lower first, non-numbers after. */
   rank: string | null;
   assignees: string[];
   labels: string[];
@@ -1595,15 +1635,21 @@ export type Description = {
 export type Board = {
   /** The page's project ("" for the root); the board rolls up its issues and those of the projects below it. */
   project: string;
-  /** `board:` in .githost/config: the front-matter keys it groups and orders by, and the columns it lists first. */
+  /** The page's schema's state key (the columns) and rank key (the order): `state` and `rank` unless `x-githost` names others. */
   column: string;
   order: string;
+  /** The schema the columns come from (issue-schema.ts): its file, "default", or ".githost/config (deprecated)". */
+  schema: { source: string; warnings: string[] };
+  /** The closed column: the state's last value. */
+  closed: string | null;
   /** The issue index is being rebuilt: the cards are its last complete build. */
   pending: boolean;
   /** The commit the index was built from. */
   built_from: string | null;
-  /** Listed columns first (even empty), then other values in use; "No state" (value null) leads when any issue has none. */
+  /** "No state" (value null) first when any issue has no state or one outside the schema, then the schema's state values in order, empty ones too. */
   columns: { value: string | null; count: number; cards: Card[] }[];
+  /** States in use that the schema doesn't list, most used first (at most 20): suggestions to add, never errors. */
+  outside: { value: string; count: number }[];
   /** The page's own issue folder's README; null without one. */
   description: Description | null;
 };
@@ -1618,10 +1664,18 @@ function strings(v: unknown): string[] {
       : [];
 }
 
+/** SQL: whether the text `x` is a plain number (`-?digits(.digits)?`), as a rank must be to sort as one. */
+/** SQL: whether text `x` is a plain decimal (the board compares those as numbers). */
+export const NUMERIC = (x: string) => `(
+  (CASE WHEN substr(${x}, 1, 1) = '-' THEN substr(${x}, 2) ELSE ${x} END) GLOB '[0-9]*'
+  AND (CASE WHEN substr(${x}, 1, 1) = '-' THEN substr(${x}, 2) ELSE ${x} END) NOT GLOB '*[^0-9.]*'
+  AND ${x} NOT GLOB '*.*.*' AND ${x} NOT GLOB '*.')`;
+
 /**
- * A project's board, from the issue index in one query: each column's first BOARD_CARDS cards by
- * rank (a fractional-index string, compared as a string), unranked after them newest first, and
- * its count. Null: no record; "no-project"; "no-board": no `board:` (or `issues:`) in the config.
+ * A project's board, from the issue index: its schema's state values are the columns, in order
+ * (issue-schema.ts); each column's first BOARD_CARDS cards by rank, compared as numbers, lower
+ * first, then those without a numeric rank by path; and its count. Null: no record; "no-project";
+ * "no-board": no `issues:` in the config.
  */
 export function readBoard(
   sql: SqlStorage,
@@ -1639,18 +1693,32 @@ export function readBoard(
       .length === 0
   )
     return "no-project";
-  const parsed = storedConfig(row.config);
-  const b = boardOf(parsed);
-  const column = typeof b["column"] === "string" ? b["column"] : "";
-  const order = typeof b["order"] === "string" ? b["order"] : "";
-  if (
-    !KEY.test(column) ||
-    !KEY.test(order) ||
-    listOf(parsed, "issues").length === 0
-  )
-    return "no-board";
-  const listed = strings(b["columns"]);
+  const schema = schemaOf(sql, storedConfig(row.config), page);
+  if (schema === undefined) return "no-board";
+  const column = schema.state.key;
+  const order = schema.rank;
+  const listed = schema.state.values;
   const range = below(page, "project");
+  // The issues with their state (`raw`), column (the state when listed) and numeric rank.
+  const cards = `WITH b AS (
+       SELECT path, project, title, front, at, branch,
+         CAST(COALESCE(json_extract(front, ? || '[0]'), json_extract(front, ?)) AS TEXT) AS raw,
+         CAST(COALESCE(json_extract(front, ? || '[0]'), json_extract(front, ?)) AS TEXT) AS rnk
+       FROM record_issues WHERE kind = 'issue' AND (project = ? OR (${range.where}))
+     ), c AS (
+       SELECT *, CASE WHEN raw IN (SELECT value FROM json_each(?)) THEN raw END AS col,
+         CASE WHEN rnk IS NOT NULL AND ${NUMERIC("rnk")} THEN CAST(rnk AS REAL) END AS num
+       FROM b
+     )`;
+  const args = [
+    `$."${column}"`,
+    `$."${column}"`,
+    `$."${order}"`,
+    `$."${order}"`,
+    page,
+    ...range.args,
+    JSON.stringify(listed),
+  ];
   const rows = sql
     .exec<{
       path: string;
@@ -1658,27 +1726,27 @@ export function readBoard(
       title: string;
       front: string;
       at: number;
+      raw: string | null;
       col: string | null;
       rnk: string | null;
       total: number;
       branch: string | null;
     }>(
-      `WITH b AS (
-         SELECT path, project, title, front, at, branch,
-           COALESCE(json_extract(front, ? || '[0]'), json_extract(front, ?)) AS col,
-           COALESCE(json_extract(front, ? || '[0]'), json_extract(front, ?)) AS rnk
-         FROM record_issues WHERE kind = 'issue' AND (project = ? OR (${range.where}))
-       ), n AS (
-         SELECT *, ROW_NUMBER() OVER (PARTITION BY col ORDER BY rnk IS NULL, rnk, at DESC, path) AS rn, COUNT(*) OVER (PARTITION BY col) AS total FROM b
+      `${cards}, n AS (
+         SELECT *, ROW_NUMBER() OVER (PARTITION BY col ORDER BY num IS NULL, num, path) AS rn,
+           COUNT(*) OVER (PARTITION BY col) AS total FROM c
        )
-       SELECT path, project, title, front, at, col, rnk, total, branch FROM n WHERE rn <= ? ORDER BY rn`,
-      `$."${column}"`,
-      `$."${column}"`,
-      `$."${order}"`,
-      `$."${order}"`,
-      page,
-      ...range.args,
+       SELECT path, project, title, front, at, raw, col, rnk, total, branch FROM n WHERE rn <= ? ORDER BY rn`,
+      ...args,
       BOARD_CARDS,
+    )
+    .toArray();
+  const outside = sql
+    .exec<{ value: string; count: number }>(
+      `${cards}
+       SELECT raw AS value, COUNT(*) AS count FROM c WHERE col IS NULL AND raw IS NOT NULL AND raw <> ''
+       GROUP BY raw ORDER BY count DESC, raw LIMIT 20`,
+      ...args,
     )
     .toArray();
   const byValue = new Map<
@@ -1696,18 +1764,17 @@ export function readBoard(
     rows.map((r) => r.path),
   );
   for (const r of rows) {
-    // A list where a value belongs reads as its first item (the query's col and rnk), as a card sits in one column.
+    // A list where a value belongs reads as its first item (the query's raw and rnk), as a card sits in one column.
     const front = JSON.parse(r.front) as Record<string, unknown>;
-    const value = r.col === null ? null : String(r.col);
-    const rank = r.rnk === null ? null : String(r.rnk);
-    const c = col(value);
+    const c = col(r.col);
     c.count = r.total;
     c.cards.push({
       path: r.path,
       project: r.project,
       title: r.title,
-      column: value,
-      rank,
+      column: r.col,
+      state: r.raw,
+      rank: r.rnk,
       assignees: strings(front["assignees"]),
       labels: strings(front["labels"]),
       updated: new Date(r.at).toISOString(),
@@ -1720,21 +1787,47 @@ export function readBoard(
   if (none !== undefined) columns.push(none);
   for (const v of listed)
     columns.push(byValue.get(v) ?? { value: v, count: 0, cards: [] });
-  const others = [...byValue.entries()]
-    .filter(
-      (e): e is [string, Board["columns"][number]] =>
-        e[0] !== null && !listed.includes(e[0]),
-    )
-    .sort(([a], [b]) => (a < b ? -1 : 1));
-  for (const [, c] of others) columns.push(c);
   return {
     project: page,
     column,
     order,
-    pending: issuesBuilding(sql),
+    schema: { source: schema.source, warnings: schema.warnings },
+    closed: schema.state.closed,
+    pending: issuesBuilding(sql) || recordStale(sql),
     built_from: metaGet(sql, "issues_from") ?? null,
     columns,
+    outside,
     description: readDescription(sql, "issue_readme", page),
+  };
+}
+
+/** GET …/record/schema?project=: a project's issue schema, from its file or the default (issue-schema.ts). */
+export function readIssueSchema(
+  sql: SqlStorage,
+  page = "",
+):
+  | (IssueSchema & { project: string; pending: boolean })
+  | null
+  | "no-project"
+  | "no-issues" {
+  const row = sql
+    .exec<{ githost: number; config: string | null }>(
+      "SELECT githost, config FROM record_summary WHERE id = 1",
+    )
+    .toArray()[0];
+  if (row === undefined || row.githost === 0) return null;
+  if (
+    page !== "" &&
+    sql.exec("SELECT 1 FROM record_projects WHERE path = ?", page).toArray()
+      .length === 0
+  )
+    return "no-project";
+  const schema = schemaOf(sql, storedConfig(row.config), page);
+  if (schema === undefined) return "no-issues";
+  return {
+    project: page,
+    ...schema,
+    pending: issuesBuilding(sql) || recordStale(sql),
   };
 }
 
@@ -1812,7 +1905,18 @@ export function commentSort(path: string, added: number): string {
     named.toISOString().slice(0, 10) === m[0]
       ? m[0]
       : new Date(added).toISOString().slice(0, 10);
-  return `${date}|${String(Math.max(0, added)).padStart(16, "0")}|${path}`;
+  return `${date}|${String(Math.max(0, added)).padStart(16, "0")}|${tieOrder(path)}`;
+}
+
+/**
+ * Two comments added in the same second: by name without `.md`, a numeric `-N` suffix compared as
+ * a number, none first, so `x.md`, `x-2.md`, `x-10.md` keep the order they were written in
+ * (by path, `-` sorts before `.`, and `-10` before `-2`).
+ */
+function tieOrder(path: string): string {
+  const stem = path.endsWith(".md") ? path.slice(0, -3) : path;
+  const m = /^(.*)-(\d{1,12})$/.exec(stem);
+  return m === null ? stem : `${m[1]}\u0001${(m[2] ?? "").padStart(12, "0")}`;
 }
 
 /** Comments a conversation page holds at most. */
@@ -1931,7 +2035,7 @@ export function readConversation(
     count,
     comments,
     next: more ? (shown.at(-1)?.sort ?? null) : null,
-    pending: issuesBuilding(sql),
+    pending: issuesBuilding(sql) || recordStale(sql),
   };
 }
 
@@ -1967,7 +2071,7 @@ export const ASSIGNED = 20;
 
 /**
  * The viewer's open issues: `assignees` names them (case aside, an "@" allowed, as `for:` is read),
- * and the board's column key (`state` without a board) isn't "done". In the page's project and
+ * and the page's schema's state isn't its closed value (issue-schema.ts). In the page's project and
  * below, newest first. An anonymous viewer has none. One query on the index.
  */
 function readAssigned(
@@ -1977,12 +2081,13 @@ function readAssigned(
   config: Parsed,
 ): Card[] {
   if (viewer.login === undefined) return [];
-  const b = boardOf(config);
+  const schema = schemaOf(sql, config, page);
   // Keys go into the JSON paths below, so only KEY's are used.
-  const key = (v: unknown) =>
-    typeof v === "string" && KEY.test(v) ? v : undefined;
-  const column = key(b["column"]) ?? "state";
-  const order = key(b["order"]);
+  const key = (v: string | undefined) =>
+    v !== undefined && KEY.test(v) ? v : undefined;
+  const column = key(schema?.state.key) ?? "state";
+  const order = key(schema?.rank);
+  const closed = schema?.state.closed ?? "done";
   const range = below(page, "project");
   const first = (front: string, k: string) =>
     `COALESCE(json_extract(${front}, '$."${k}"[0]'), json_extract(${front}, '$."${k}"'))`;
@@ -1997,11 +2102,12 @@ function readAssigned(
     }>(
       `SELECT path, project, title, front, at, branch FROM record_issues
        WHERE kind = 'issue' AND (project = ? OR (${range.where}))
-         AND COALESCE(${first("front", column)}, '') != 'done'
+         AND COALESCE(${first("front", column)}, '') != ?
          AND EXISTS (SELECT 1 FROM json_each(front, '$.assignees') a WHERE lower(ltrim(a.value, '@')) = ?)
        ORDER BY at DESC, path LIMIT ?`,
       page,
       ...range.args,
+      closed,
       viewer.login.toLowerCase(),
       ASSIGNED,
     )
@@ -2018,7 +2124,11 @@ function readAssigned(
       path: r.path,
       project: r.project,
       title: r.title,
-      column: one(column),
+      column:
+        schema?.state.values.includes(one(column) ?? "") === true
+          ? one(column)
+          : null,
+      state: one(column),
       rank: one(order),
       assignees: strings(front["assignees"]),
       labels: strings(front["labels"]),
@@ -2237,22 +2347,25 @@ export function readDecision(
   };
 }
 
-/** What the conversations layer reads of `.githost/config`: the issue folder and the board's keys. */
+/** What the conversations layer reads of a project's issues: their folder and its schema's keys. */
 export type IssueKeys = {
   /** The folder `issues:` names in each project (`issues/`, trimmed); null without the key. */
   folder: string | null;
-  /** The front-matter key the board groups by: `board.column`, else `state`. */
+  /** The front-matter key the board groups by: the schema's state key. */
   column: string;
-  /** The key it orders by, or null without a board. */
-  order: string | null;
-  /** The value that closes an issue: the board's last listed column, else `done`. */
-  closed: string;
-  /** A new issue's: the board's first listed column, else `todo`. */
-  opened: string;
+  /** The key it orders by: the schema's rank key, compared as numbers. */
+  order: string;
+  /** The value that closes an issue: the state's last value; null when the schema lists none. */
+  closed: string | null;
+  /** A new issue's: the state's first value; null when the schema lists none. */
+  opened: string | null;
 };
 
-/** The issue keys of the stored config: one indexed read. Null when the repository has no record. */
-export function issueKeys(sql: SqlStorage): IssueKeys | null {
+/**
+ * The issue keys of `project` (the root's by default), from its schema (issue-schema.ts): the
+ * stored config and the schema files' rows, a few indexed reads. Null when the repository has no record.
+ */
+export function issueKeys(sql: SqlStorage, project = ""): IssueKeys | null {
   const row = sql
     .exec<{ githost: number; config: string | null }>(
       "SELECT githost, config FROM record_summary WHERE id = 1",
@@ -2260,18 +2373,13 @@ export function issueKeys(sql: SqlStorage): IssueKeys | null {
     .toArray()[0];
   if (row === undefined || row.githost === 0) return null;
   const parsed = storedConfig(row.config);
-  const b = boardOf(parsed);
-  const column =
-    typeof b["column"] === "string" && KEY.test(b["column"])
-      ? b["column"]
-      : "state";
-  const order =
-    typeof b["order"] === "string" && KEY.test(b["order"]) ? b["order"] : null;
+  const s = schemaOf(sql, parsed, project);
+  const values = s?.state.values ?? [];
   return {
     folder: folderOf(parsed, "issues"),
-    column,
-    order,
-    closed: strings(b["columns"]).at(-1) ?? "done",
-    opened: strings(b["columns"])[0] ?? "todo",
+    column: s?.state.key ?? "state",
+    order: s?.rank ?? "rank",
+    closed: s?.state.closed ?? null,
+    opened: values[0] ?? null,
   };
 }

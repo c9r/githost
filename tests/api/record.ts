@@ -7,7 +7,7 @@
 // push shows within seconds. Only a repository with .githost/ has a record; what it reads comes from
 // .githost/config: every directory holding a status file is a project, nested, the root
 // included, and `?project=` reads one project's page.
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { must, type Helpers, type Principal } from "./types.ts";
 
@@ -52,6 +52,7 @@ interface Card {
   project: string;
   title: string;
   column: string | null;
+  state: string | null;
   rank: string | null;
   assignees: string[];
   labels: string[];
@@ -101,6 +102,9 @@ interface Board {
   pending: boolean;
   built_from: string | null;
   columns: { value: string | null; count: number; cards: Card[] }[];
+  schema: { source: string; warnings: string[] };
+  closed: string | null;
+  outside: { value: string; count: number }[];
   description: Description | null;
 }
 /** Decisions (docs/API.md "Decisions"): on the record's pages, and one by path. */
@@ -648,7 +652,7 @@ export async function run(t: Helpers) {
   });
 
   await check(
-    "record: a board reads the issue index, by column and rank, rolled up from the projects below",
+    "record: a board reads the issue index: its schema's states as columns, ranked by number, rolled up from the projects below",
     async () => {
       const board = (p?: string, auth?: string) =>
         call<Board>(
@@ -656,31 +660,32 @@ export async function run(t: Helpers) {
           `${path}/board${p === undefined ? "" : `?project=${encodeURIComponent(p)}`}`,
           auth !== undefined ? { auth } : undefined,
         );
-      eq(
-        (await board()).status,
-        404,
-        "no board: without `issues:` and `board:`",
-      );
+      eq((await board()).status, 404, "no board: without `issues:`");
       await git(work, "checkout", "-q", "main");
       put(
         ".githost/config",
-        "status: STATUS.md\nbranch: project/{name}\nissues: issues/\nboard:\n  column: state\n  order: rank\n  columns: [todo, doing, review, done]\n",
+        "status: STATUS.md\nbranch: project/{name}\nissues: issues/\n",
+      );
+      // The root's schema, which the projects below inherit: its states are the columns.
+      put(
+        "issues/schema.yaml",
+        "$schema: https://json-schema.org/draft/2020-12/schema\nproperties:\n  state:\n    enum: [todo, doing, review, done]\n  rank:\n    type: number\n",
       );
       const issue = (p: string, front: string, body = "") =>
         put(p, `---\n${front}\n---\n${body}`);
       issue(
         "issues/root-1.md",
-        "title: Name the host\nstate: todo\nrank: a1",
+        "title: Name the host\nstate: todo\nrank: 10",
         "# ignored: the title wins\n",
       );
       issue(
         "issues/root-2.md",
-        "state: todo\nrank: a0\nassignees: [ana]\nlabels: ui",
+        "state: todo\nrank: 9.5\nassignees: [ana]\nlabels: ui",
         "# Pick the palette\n",
       );
       issue(
         "projects/beta/issues/b-1.md",
-        `state: doing\nrank: a0\nassignees: ["@${kim.name.toUpperCase()}"]`,
+        `state: doing\nrank: 1\nassignees: ["@${kim.name.toUpperCase()}"]`,
         "# Measure the gauge\n",
       );
       issue(
@@ -700,7 +705,17 @@ export async function run(t: Helpers) {
           "the board",
         )
       ).json;
-      eq([b.column, b.order, b.pending], ["state", "rank", false], "its keys");
+      eq(
+        [b.column, b.order, b.pending, b.schema, b.closed],
+        [
+          "state",
+          "rank",
+          false,
+          { source: "issues/schema.yaml", warnings: [] },
+          "done",
+        ],
+        "its keys, from the root's schema; the last state is closed",
+      );
       eq(
         [b.description?.path, b.description?.markdown, b.description?.branch],
         ["issues/README.md", "# Filing\n\nOne file per issue.\n", null],
@@ -735,19 +750,38 @@ export async function run(t: Helpers) {
       eq(
         cols(b),
         [
-          [null, 1, ["No state yet"]],
+          [null, 2, ["No state yet", "Calibrate"]],
           ["todo", 2, ["Pick the palette", "Name the host"]],
           ["doing", 1, ["Measure the gauge"]],
           ["review", 0, []],
           ["done", 0, []],
-          ["blocked", 1, ["Calibrate"]],
         ],
-        "No state first, the listed columns in order (even empty), then values in use; cards by rank",
+        "No state first (none, or one the schema doesn't list), then the schema's states in order, even empty; cards by rank as numbers (9.5 < 10), then by path",
+      );
+      eq(
+        b.outside,
+        [{ value: "blocked", count: 1 }],
+        "the unlisted state, as a suggestion",
+      );
+      eq(
+        must(b.columns[0], "No state").cards.map((k) => [k.column, k.state]),
+        [
+          [null, null],
+          [null, "blocked"],
+        ],
+        "a card in No state keeps its state as written",
       );
       const card = must(must(b.columns[1], "column 1").cards[0], "a card");
       eq(
-        [card.path, card.project, card.rank, card.assignees, card.labels],
-        ["issues/root-2.md", "", "a0", ["ana"], ["ui"]],
+        [
+          card.path,
+          card.project,
+          card.rank,
+          card.state,
+          card.assignees,
+          card.labels,
+        ],
+        ["issues/root-2.md", "", "9.5", "todo", ["ana"], ["ui"]],
         "a card",
       );
       const beta = (await board("projects/beta")).json;
@@ -755,8 +789,8 @@ export async function run(t: Helpers) {
         cols(beta)
           .filter((c) => c[1] > 0)
           .map((c) => c[2]),
-        [["No state yet"], ["Measure the gauge"], ["Calibrate"]],
-        "beta's board rolls up the gauge's issues, not the root's",
+        [["No state yet", "Calibrate"], ["Measure the gauge"]],
+        "beta's board rolls up the gauge's issues, not the root's, in the root's columns (inherited)",
       );
       eq((await board("projects/nope")).status, 404, "no such project");
       eq(
@@ -770,10 +804,13 @@ export async function run(t: Helpers) {
         "an outsider doesn't",
       );
       // A drag: one issue's rank and column change; the next push's diff moves it. Kim's is done.
-      issue("issues/root-1.md", "title: Name the host\nstate: doing\nrank: Zz");
+      issue(
+        "issues/root-1.md",
+        "title: Name the host\nstate: doing\nrank: 0.5",
+      );
       issue(
         "projects/beta/issues/b-1.md",
-        `state: done\nrank: a0\nassignees: ["@${kim.name.toUpperCase()}"]`,
+        `state: done\nrank: 1\nassignees: ["@${kim.name.toUpperCase()}"]`,
         "# Measure the gauge\n",
       );
       const i2 = await commit("move: name the host", bot);
@@ -793,7 +830,7 @@ export async function run(t: Helpers) {
       eq(
         b2.columns.find((c) => c.value === "doing")!.cards.map((k) => k.title),
         ["Name the host"],
-        "moved, and ranked first (Zz < a0)",
+        "moved, and ranked first (0.5 < 1)",
       );
       eq(
         b2.columns.find((c) => c.value === "todo")!.cards.map((k) => k.title),
@@ -810,7 +847,7 @@ export async function run(t: Helpers) {
       await git(work, "checkout", "-q", "project/alpha");
       issue(
         "projects/alpha/issues/a-1.md",
-        "state: todo\nrank: a0",
+        "state: todo\nrank: 1",
         "# Filed on the branch\n",
       );
       await commit("file a-1", bot);
@@ -837,6 +874,72 @@ export async function run(t: Helpers) {
         ["project/alpha"],
         "and rolled up into the root's board",
       );
+    },
+  );
+
+  await check(
+    "record: an issue folder's schema: its file, inherited down the project tree, else the default the docs show",
+    async () => {
+      type Schema_ = {
+        source: string;
+        text: string;
+        write_to: string;
+        state: { key: string; values: string[]; closed: string | null };
+        rank: string;
+        warnings: string[];
+      };
+      const schema = (p?: string) =>
+        call<Schema_>(
+          "GET",
+          `${path}/schema${p === undefined ? "" : `?project=${encodeURIComponent(p)}`}`,
+        );
+      const root = (await schema()).json;
+      eq(
+        [root.source, root.state, root.rank, root.write_to],
+        [
+          "issues/schema.yaml",
+          {
+            key: "state",
+            values: ["todo", "doing", "review", "done"],
+            closed: "done",
+          },
+          "rank",
+          "issues/schema.yaml",
+        ],
+        "the root's file",
+      );
+      const beta = (await schema("projects/beta")).json;
+      eq(
+        [beta.source, beta.write_to],
+        ["issues/schema.yaml", "projects/beta/issues/schema.yaml"],
+        "beta has none of its own: the root's, and where to write its own",
+      );
+      // Without a file: the default, byte for byte as the docs show it.
+      await git(work, "checkout", "-q", "main");
+      await git(work, "rm", "-q", "issues/schema.yaml");
+      const s1 = await commit("back to the default schema", bot);
+      await git(work, "push", "-q", remote(R, sync), "main");
+      await poll(
+        () => call<Board>("GET", `${path}/board`),
+        (x) => x.status === 200 && x.json.built_from === s1,
+        "the push indexed",
+      );
+      const d = (await schema()).json;
+      eq(
+        [d.source, d.state.values, d.state.closed, d.warnings],
+        ["default", ["todo", "doing", "done"], "done", []],
+        "the default",
+      );
+      const docs = readFileSync(
+        new URL("../../docs/api/record.md", import.meta.url),
+        "utf8",
+      );
+      eq(
+        docs.includes("```yaml\n" + d.text + "```"),
+        true,
+        "the default's text is the docs' bytes",
+      );
+      eq((await schema("projects/nope")).status, 404, "no such project");
     },
   );
 

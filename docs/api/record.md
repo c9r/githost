@@ -250,23 +250,89 @@ lines and fenced code are skipped. An answered ask leaves when its line does. `l
 file's last change where the record knows it (the root's status document, the project's last),
 else null. A project's page shows the lines of it and the projects below it.
 
-### `GET /api/repos/:repo/record/board[?project=<path>]`
+### Issue schemas: `GET /api/repos/:repo/record/schema[?project=<path>]`
 Readers of the repository. The repository's `authorize` plus one Repo DO read (4 subrequests at
-most). A board is a view over issue files: nothing is stored but the files. [Issues and the board](../program/issues.md) is the practice behind it. It needs two keys in
-`.githost/config`:
+most). An issue folder's schema says what its issues' front matter holds: which key is the state
+(a board's columns), its values in order, and the other keys. It's a file in the repository,
+`<issues folder>/schema.yaml`, plain [JSON Schema](https://json-schema.org/draft/2020-12) written as
+YAML (`schema.yml` and `schema.json` are read too; when a folder holds more than one, the first in
+that order is read and the others are flagged in `warnings`). `issues:` in `.githost/config` names
+each project's issue folder:
 
 ```yaml
 issues: issues/          # each project's issue folder: any *.md under <project>/issues/ is an issue
-board:
-  column: state          # the front-matter key a board groups by
-  order: rank            # the front-matter key it orders by: a fractional-index string, compared as a string
-  columns: [todo, doing, review, done]   # listed first, in order, even when empty
 ```
 
+**Which schema applies.** A project's own file, else its parent project's, and so on up to the
+root's (the project tree, not directories), else the default below. The nearest file wins whole:
+nothing merges. Subfolders of an issue folder use their project's schema. A file that doesn't read
+(not YAML or JSON, not a mapping, over 64 KiB) is a warning, and the next one up applies.
+
+**The default**, byte for byte; `text` hands it out, and committing it as `write_to` makes it the
+project's own file:
+
+```yaml
+$schema: https://json-schema.org/draft/2020-12/schema
+# An issue's front matter. A board's columns are state's values, in order; the last is closed.
+# Keys and values outside this file are fine: githost suggests adding them, never refuses them.
+type: object
+properties:
+  state:
+    enum: [todo, doing, done]
+  rank:
+    type: number
+  assignees:
+    type: array
+    items:
+      type: string
+  labels:
+    type: array
+    items:
+      type: string
+```
+
+**Which key is which.** `state` is the key a board groups by, and `rank` the key it orders by.
+A schema that names them otherwise says so at its top: `x-githost: {state: status, rank: priority}`
+(JSON Schema ignores `x-` keywords). The state's `enum` is the board's columns, in order, and its
+last value is closed. A schema without an enum for the state key has only the "No state" column.
+
+**Loose.** Front matter outside the schema is never refused: a push with any keys and values is
+accepted. A state value the schema doesn't list puts its issue in "No state", and the board's
+`outside` names such values with their counts, so a page can suggest adding them; Value counts,
+below, has every key and value in use. A repository that wants refusal writes a hook.
+
+```ts
+type IssueSchema = {
+  project: string;
+  schema: object;              // the JSON Schema, as JSON
+  source: string;              // the file it was read from, or "default", or ".githost/config (deprecated)"
+  text: string;                // the file's text, or the default's bytes: commit it as it is
+  write_to: string;            // <this project's issue folder>/schema.yaml
+  state: { key: string; values: string[]; closed: string | null };   // the columns, in order; the last is closed
+  rank: string;                // the key cards are ordered by
+  warnings: string[];          // files that didn't read, or more than one in a folder
+  pending: boolean;
+};
+```
+
+404 without a record or `issues:`, or when `project` names no project. A new issue without a state
+takes the first of `state.values`.
+
+**The old `board:` block** (`column`, `order`, `columns` in `.githost/config`) is read until v0.8.0,
+and only where no schema file applies: `columns` serve as the state's values and `column` and
+`order` name the keys (`source: ".githost/config (deprecated)"`, and `text` is that schema, columns
+kept, to write out). The config warns until it's removed.
+
+### `GET /api/repos/:repo/record/board[?project=<path>]`
+Readers of the repository. The repository's `authorize` plus one Repo DO read (4 subrequests at
+most). A board is a view over issue files: nothing is stored but the files. [Issues and the
+board](../program/issues.md) is the practice behind it. It needs `issues:` in `.githost/config`;
+its columns are the page's schema's state values (Issue schemas, above).
+
 An issue's project is the project whose issue folder holds the file, so a board for a project
-rolls up its issues and those of every project below it. Card fields have fixed front-matter
-names: `title` (else the file's first heading, else its name), `assignees` and `labels` (a string
-or a list). 404 without `issues:` and `board: {column, order}`, or when `project` names no project.
+rolls up its issues and those of every project below it, in the page's columns. Card fields have
+fixed front-matter names: `title` (else the file's first heading, else its name), `assignees` and
+`labels` (a string or a list). 404 without `issues:`, or when `project` names no project.
 
 **Where a project's issues are read.** A project's issues are read from its branch
 (`project/{name}`, or what `branch:` names) whenever that branch exists, the way its status is.
@@ -283,13 +349,16 @@ folder's README, and the record's `decisions.description` is its decision folder
 (at most 16 KiB), the file's path, and the branch it was read from.
 
 **Assigned to you.** The record's `issues.for_you` lists the viewer's open issues in the page's
-project and below: `assignees` names them (case aside, and a leading `@` allowed), and the
-board's column key (`state` without a board) isn't `done`. At most 20, newest first, as cards.
+project and below: `assignees` names them (case aside, and a leading `@` allowed), and their state
+isn't the page's schema's closed value. At most 20, newest first, as cards.
 Any viewer who can read the repository gets their own; an anonymous one gets none. An issue
-leaves the list when its column becomes `done` or it's reassigned, on the next push's diff.
+leaves the list when its state becomes the closed one or it's reassigned, on the next push's diff.
 
 ```ts
-type Card = { path: string; project: string; title: string; column: string | null; rank: string | null;
+type Card = { path: string; project: string; title: string;
+              column: string | null;       // its state when the schema lists it; null: "No state"
+              state: string | null;        // its state as written, listed or not; null without one
+              rank: string | null;         // as written; ordered as a number
               assignees: string[]; labels: string[]; updated: string /* when the index last saw it change */;
               branch: string | null /* read from its project's branch; null: the default branch */;
               comments: number;            // its comments (Conversations, below)
@@ -297,18 +366,25 @@ type Card = { path: string; project: string; title: string; column: string | nul
               activity: string };          // the later of `updated` and the newest comment's time
 type Description = { path: string; markdown: string; truncated: boolean; branch: string | null };
 type Board = {
-  project: string; column: string; order: string;
-  pending: boolean;            // the index is being rebuilt: the cards are its last complete build
+  project: string;
+  column: string; order: string;   // the schema's state key and rank key
+  schema: { source: string; warnings: string[] };   // where the columns come from (Issue schemas)
+  closed: string | null;       // the closed column: the state's last value
+  pending: boolean;            // a push isn't in the index yet, or it's being rebuilt: the cards are its last complete build
   built_from: string | null;   // the default branch's commit the index was built from
   columns: { value: string | null; count: number; cards: Card[] /* ≤ 50 */ }[];
+  outside: { value: string; count: number }[];   // states in use the schema doesn't list, ≤ 20: suggestions
   description: Description | null;   // the page's issue folder's README
 };
 ```
 
-Columns: "No state" (`value: null`) first when any issue lacks the column key, then the listed
-columns in order, then other values in use, sorted. Within a column, cards come by `order`,
-then unranked ones newest first; `count` is the column's full size. A list where a single value
-belongs reads as its first item.
+Columns: "No state" (`value: null`) first when any issue has no state or one the schema doesn't
+list, then the schema's state values in order, empty ones too. Within a column, cards come by
+rank compared as numbers, lower first (`3`, `1.5`, `-2`: a plain decimal), then those whose rank
+is missing or isn't a number, by path; `count` is the column's full size. The board page's drag
+writes `rank:` as a plain decimal between its neighbors (`3`, `1.5`, `-1`), renumbering at most four
+neighbors in the same commit when a gap is crowded. A list where a single
+value belongs reads as its first item.
 
 **The issue index.** The record pass keeps an index of every issue file's front matter in the
 Repo DO, with no engine call of its own: each push's diff updates it (at most 500 issue files,
@@ -377,14 +453,15 @@ type Conversation = {
   count: number;             // all its comments
   comments: Entry[];         // after `cursor`, in conversation order (below), ≤ 50
   next: string | null;       // the cursor for the next page (opaque); null on the last
-  pending: boolean;          // the index is being rebuilt: this is its last complete build
+  pending: boolean;          // a push isn't in the index yet (a few seconds), or it's being rebuilt: read again for it
 };
 ```
 
 **Order.** By the file name's date prefix (`YYYY-MM-DD`, a real date). Within one date, by when
 each comment's commit added it, so two comments of a day keep the order they were written in, not
 their authors' alphabetical order. Commit times are whole seconds, so two added in the same second
-fall back to path order. A name without a date prefix sorts by its adding commit's date and time. The order is kept with each comment as it's indexed, and the cursor is that place, so
+fall back to their names: `x.md`, then `x-2.md`, then `x-10.md` (a numeric `-N` suffix compared as a
+number, none first). A name without a date prefix sorts by its adding commit's date and time. The order is kept with each comment as it's indexed, and the cursor is that place, so
 paging is stable while comments are added.
 
 400 without `path`; 404 when `path` isn't an issue file the index holds (a comment isn't one).
@@ -405,7 +482,7 @@ type Subject = {
   id: string;                    // file:<path> | issue:<n>
   kind: "file" | "issue";
   title: string;
-  state: "open" | "closed";      // a file is closed when its column key is the board's last column (`done` without a board)
+  state: "open" | "closed";      // a file is closed when its schema's state key holds the state's last value (`done` by default)
   column: string | null; rank: string | null;     // the board's keys (`state` and none without a board)
   assignees: string[]; labels: string[];
   author: Who | null;            // a file's: the commit that added it; null when the index didn't find it
@@ -422,8 +499,8 @@ type Event = { kind: "closed" | "reopened" | "labeled" | "unlabeled" | "assigned
 
 - `GET …/conversations?state=open|closed|all&kind=file|issue&project=<path>&assignee=<login>&sort=updated|board&cursor=`
   answers `{subjects: Subject[] /* ≤ 50 */, next: string | null, pending: boolean}`: issue files and
-  database issues together, newest activity first. `sort=board` is the board's order (rank, then
-  newest), issue files only; `project` is that project's issue files and those below it (database
+  database issues together, newest activity first. `sort=board` is the board's order (ranks as
+  numbers, lower first; a missing or non-numeric rank after, by path), issue files only; `project` is that project's issue files and those below it (database
   issues have no project). `state` defaults to `open`; `next` is the next page's `cursor`.
 - `GET …/conversations/<subject>[?cursor=]` answers `{subject: Subject & {front}, entries: Entry[],
   events: Event[], count, next, pending, viewer: {write, comment, triage}}`. `front` is a file's
@@ -442,8 +519,8 @@ permissions. Each is the repository's `authorize`, one Repo DO read and at most 
 subrequests at most).
 
 - `POST …/conversations` with `{title, markdown?, project?, assignees?, labels?}` opens an issue:
-  `<project>/<issues folder>/<slug>.md` (`-2`, `-3` when the name is taken), front matter with the board's
-  first column (`todo` without a board's columns), the assignees and labels, then `# Title` and the body, on the project's branch when it has one,
+  `<project>/<issues folder>/<slug>.md` (`-2`, `-3` when the name is taken), front matter with the
+  state's first value in the project's schema (`todo` by default; none when the schema lists none), the assignees and labels, then `# Title` and the body, on the project's branch when it has one,
   with the message `Issue: <title>`. A repository without `issues:` opens a database issue.
   201 `{subject, commit}` (`commit` null for a database issue).
 - `POST …/conversations/<subject>/entries` with `{markdown}` comments: the file
@@ -452,8 +529,8 @@ subrequests at most).
   `{entry, commit}`: the comment's path (a database comment's id).
 - `PATCH …/conversations/<subject>` with `{state?, assignees?, labels?}` sets front matter in
   place against the blob it read (compare-and-swap; a file changed meanwhile is read again once,
-  then 409). Closing sets the board's column key to its last column (`done` without a board);
-  reopening removes it. Every other line of the file stays as it was. 200 `{subject, commit}`
+  then 409). Closing sets the schema's state key to its last value (`done` by default;
+  422 when the schema lists none); reopening removes it. Every other line of the file stays as it was. 200 `{subject, commit}`
   (`commit` null when nothing changed).
 
 ### Decisions: `GET /api/repos/:repo/decisions/<path>`
@@ -665,8 +742,8 @@ widen it (the range runs from the first unread change to the latest, and the pat
 keeping its `updated_at`, so the watch rings once however many pushes follow. Reading the thread
 (`PATCH /notifications/threads/{id}`, or `PUT /notifications`) re-arms it, and the next change
 rings it again. Your own commits never ring your watches: a push's pusher is skipped.
-Reordering is quiet: an issue file whose change touched only the board's order key
-(`board.order` in `.githost/config`, such as `rank`) rings no watch, so dragging cards up and down
+Reordering is quiet: an issue file whose change touched only its schema's rank key
+(`rank`, or what `x-githost` names) rings no watch, so dragging cards up and down
 a board is heard by nobody, while moving one to another column rings as any edit does. For a push
 of issue files, the notification waits for the issue index to read the push (the record pass,
 about two seconds), and at most 30 seconds before ringing anyway. A watch on

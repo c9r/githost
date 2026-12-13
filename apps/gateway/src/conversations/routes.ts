@@ -275,7 +275,7 @@ export const conversationRoutes: Route[] = [
         at,
         (n) => issuePath(dir, title, n),
         issueText(title, markdown, {
-          [at.column]: at.opened,
+          ...(at.opened === null ? {} : { [at.column]: at.opened }),
           assignees,
           labels,
         }),
@@ -339,9 +339,19 @@ export const conversationRoutes: Route[] = [
           ...(assignees !== undefined ? { assignees } : {}),
           ...(labels !== undefined ? { labels } : {}),
         };
-        if (state === "closed") set[t.column] = t.closed;
+        if (state === "closed")
+          set[t.column] =
+            t.closed ??
+            fail(
+              422,
+              `the schema of ${id.path} lists no ${t.column} values, so none closes it`,
+            );
         // Reopening clears the closing column (the issue goes back to "No state").
-        else if (state === "open" && frontFirst(text, t.column) === t.closed)
+        else if (
+          state === "open" &&
+          t.closed !== null &&
+          frontFirst(text, t.column) === t.closed
+        )
           set[t.column] = undefined;
         const next = withFront(text, set);
         if (next === text)

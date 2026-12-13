@@ -46,6 +46,7 @@ const TOOLS = [
   "record",
   "project",
   "board",
+  "schema",
   "decision",
   "read_file",
   "list_tree",

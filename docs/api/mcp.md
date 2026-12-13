@@ -36,6 +36,7 @@ of their own.
 | `record` (`repo`, `brief`) | `GET /api/repos/:repo/record` (`brief`: below) |
 | `project` (`repo`, `path`, `brief`) | `GET /api/repos/:repo/record?project=<path>` |
 | `board` (`repo`, `path`) | `GET /api/repos/:repo/record/board[?project=<path>]` |
+| `schema` (`repo`, `path`) | `GET /api/repos/:repo/record/schema[?project=<path>]` |
 | `decision` (`repo`, `path`) | `GET /api/repos/:repo/decisions/<path>` |
 | `read_file` (`repo`, `path`, `ref`) | `GET /api/repos/:repo/blob`: `{"path", "sha", "size", "binary", "content", "truncated", "page"}` |
 | `list_tree` (`repo`, `path`, `ref`, `recursive`, `limit` ≤ 2000) | `GET /api/repos/:repo/tree` |

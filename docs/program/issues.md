@@ -16,35 +16,57 @@ is git's.
 
 ## The files
 
-Name a folder for issues in `.githost/config`, and say how the board reads them:
+Name a folder for issues in `.githost/config`:
 
 ```yaml
 issues: issues/          # any Markdown file under <project>/issues/ is an issue
-board:
-  column: state          # the front-matter key the board groups by
-  order: rank            # the key it orders by within a column
-  columns: [todo, doing, done]
 ```
 
 - **One file per issue,** in the issue folder of the project it belongs to:
   `projects/docs/issues/<name>.md`, or `issues/<name>.md` at the root for the whole program. Any
   project's folder works, so filing an issue in a project's folder is how it reaches that project.
-- **Front matter holds what the board reads.** The two keys `board:` names (here `state` and
-  `rank`), plus `assignees` and `labels`, each a list or a single value. The title is the file's
-  first heading, unless front matter has a `title`.
+- **Front matter holds what the board reads:** `state` (its column), `rank` (its place, a number,
+  lower first), and `assignees` and `labels`, each a list or a single value. The title is the
+  file's first heading, unless front matter has a `title`.
 - **The body is ordinary Markdown:** what's wanted and why, and whatever the work needs after
   that.
 
 Who opened an issue, and every change to it since, are in git's history; front matter doesn't need
 to repeat them.
 
+## The schema
+
+What the front matter holds, and so the board's columns, is the issue folder's schema:
+`<issues folder>/schema.yaml`, plain [JSON Schema](https://json-schema.org/draft/2020-12) written
+as YAML. Without one, githost's default applies: `state` is one of `todo`, `doing`, `done` (the
+last is closed), `rank` is a number, and `assignees` and `labels` are lists. To change the columns,
+write the schema out and edit it:
+
+```yaml
+$schema: https://json-schema.org/draft/2020-12/schema
+type: object
+properties:
+  state:
+    enum: [todo, doing, review, done]
+  rank:
+    type: number
+```
+
+`GET /api/repos/:repo/record/schema` hands out the schema in force, default or file, with its text
+and where to commit it to make it the project's own ([Issue schemas](../api/record.md#issue-schemas-get-apireposreporecordschemaprojectpath)).
+A project without its own file uses its parent project's, up to the root's. A program that calls
+the keys something else names them at the top: `x-githost: {state: status, rank: priority}`.
+
+The schema is loose. A key or value it doesn't name is never refused: the board shows the issue,
+and suggests adding the value. A repository that wants refusal writes a hook.
+
 ## The board
 
 The board is a view over the issue files, nothing more: githost stores no issue anywhere but in
-the files. Columns come from the `column` key. Issues with no value come first, under "No state";
-then the columns you listed, in order, even when empty; then any other value in use. Within a
-column, issues come in `rank` order (a string compared as a string, so `a0`, `a0V`, `a1` sort that
-way), then unranked ones, newest first.
+the files. Its columns are the schema's state values, in order, even when empty. Issues with no
+state, or one the schema doesn't list, come first, under "No state", with the unlisted values
+named so you can add them. Within a column, issues come in `rank` order, as numbers (`1`, `1.5`,
+`2`), then those without a numeric rank, by path.
 
 A project's board includes the issues of every project below it, so the root's board shows the
 whole program.
@@ -64,13 +86,9 @@ The program that builds githost keeps its issues this way. Its config:
 
 ```yaml
 issues: issues/
-board:
-  column: state
-  order: rank
-  columns: [todo, doing, done]
 ```
 
-and an `ISSUES.md` at its root that says how it uses them: one file per issue, named for the
+with the default schema (todo, doing, done), and an `ISSUES.md` at its root that says how it uses them: one file per issue, named for the
 problem in a few words (`readme-shots-stale.md`, not a number, so agents filing at once never need
 to agree on the next number), with a "Done when" line and dated notes. One of its issues, in
 `projects/design/issues/`:

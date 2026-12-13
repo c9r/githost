@@ -879,7 +879,7 @@ const board: Tool = {
   name: "board",
   title: "A board",
   description:
-    "A project's board: its issue files (and those of the projects below it) in columns by a front-matter key, ranked, at most 50 cards a column with each column's full count. Needs `issues:` and `board:` in .githost/config. Move a card by committing its file's front matter with commit_files.",
+    "A project's board: its issue files (and those of the projects below it) in columns by state, ranked by number, at most 50 cards a column with each column's full count. The columns are the issue folder's schema's state values (see schema); issues with no state or an unlisted one are in a first \"No state\" column. Needs `issues:` in .githost/config. Move a card by committing its file's front matter with commit_files.",
   inputSchema: object(
     {
       repo: S.repo,
@@ -911,6 +911,39 @@ const board: Tool = {
       // There's no board page yet: the project's record page is the nearest. A board page moves this link.
       page: `${ctx.links}${under(`${r.page}/record`, cleanPath(str(a, "path")))}`,
     });
+  },
+};
+
+const schema: Tool = {
+  name: "schema",
+  title: "An issue schema",
+  description:
+    "The schema a project's issues follow: its issue folder's schema.yaml (or its parent project's, up to the root's), else githost's default (state todo/doing/done, the last closed; rank a number; assignees; labels). The state key's values are the board's columns. Returns the schema, its source, and its text with write_to: commit that text there with commit_files to make the schema the project's own, then edit it. Loose: front matter outside it is accepted.",
+  inputSchema: object(
+    {
+      repo: S.repo,
+      path: {
+        ...PROJECT,
+        description: "The project's directory; \"\" or absent: the root's.",
+      },
+    },
+    ["repo"],
+  ),
+  annotations: { title: "An issue schema", ...READ },
+  write: false,
+  plan(a) {
+    const r = repoOf(a);
+    if (typeof r === "string") return r;
+    const path = cleanPath(str(a, "path"));
+    return {
+      method: "GET",
+      path: `/api/repos/${r.api}/record/schema${qs({ project: orUndefined(path) })}`,
+    };
+  },
+  shape(status, data) {
+    if (status !== 200 || data === null || typeof data !== "object")
+      return failed(status, data, "schema");
+    return toolResult(false, data as Record<string, unknown>);
   },
 };
 
@@ -1789,6 +1822,7 @@ export const AGENT_TOOLS: Tool[] = [
   record,
   project,
   board,
+  schema,
   decision,
   readFile,
   listTree,

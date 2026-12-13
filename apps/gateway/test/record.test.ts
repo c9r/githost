@@ -92,6 +92,23 @@ describe("a comment's place in its conversation (commentSort)", () => {
     for (const p of ["issues/a/note.md", "issues/a/2026-13-40-x.md"])
       expect(commentSort(p, day).slice(0, 10)).toBe("2026-12-05");
   });
+  it("breaks a same-second tie by name, a -N suffix as a number, none first", () => {
+    const order = [
+      "issues/a/2026-12-13-scout-10.md",
+      "issues/a/2026-12-13-scout-2.md",
+      "issues/a/2026-12-13-scout.md",
+      "issues/a/2026-12-13-scout-3.md",
+    ]
+      .map((p) => [p, commentSort(p, day)] as const)
+      .sort((x, y) => (x[1] < y[1] ? -1 : 1))
+      .map(([p]) => p.slice(9));
+    expect(order).toEqual([
+      "2026-12-13-scout.md",
+      "2026-12-13-scout-2.md",
+      "2026-12-13-scout-3.md",
+      "2026-12-13-scout-10.md",
+    ]);
+  });
   it("puts an earlier date first whenever it was added", () => {
     expect(
       commentSort("issues/a/2026-12-01-x.md", day + 86_400_000) <
