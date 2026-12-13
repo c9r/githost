@@ -5744,6 +5744,16 @@ try {
         code.status === 200 && !code.html.includes("Everyone with access"),
         `an outsider sees the Access panel: ${code.status}`,
       );
+      // An outsider holds no role here: "Public" says why they can read, and no role badge says otherwise.
+      expect(
+        !code.html.includes("Your role") && code.html.includes("Public"),
+        "an outsider is shown a role on a public repository",
+      );
+      const own = await b.get(R);
+      expect(
+        own.html.includes("Your role"),
+        "the owner isn't shown their role on their public repository",
+      );
 
       // A private repository, and one that doesn't exist, answer a stranger alike.
       const priv = await out.get("/acceptance/atlas/issues");
