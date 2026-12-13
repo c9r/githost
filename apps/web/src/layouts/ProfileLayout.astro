@@ -51,7 +51,7 @@ const kindWord = kind === "human" || kind === "User" ? "Person" : kind === "Orga
         </div>
       </div>
       <p class="profile-labels">
-        <Label>{kindWord}</Label>
+        <Label class={kindWord === "Person" ? "kind-person" : kindWord === "Agent" ? "kind-agent" : undefined}>{kindWord}</Label>
         {labels.map((l) => <Label variant={l.variant ?? "default"}>{l.text}</Label>)}
       </p>
       {Astro.slots.has("facts") && <dl class="facts profile-facts"><slot name="facts" /></dl>}

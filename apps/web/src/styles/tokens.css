@@ -57,29 +57,31 @@
   /* Inputs, controls and badges' boundaries: ≥ 3:1 against canvas (WCAG 1.4.11). */
   --border-control: light-dark(#8a837a, #7d7266);
   /* The current tab's underline (≥ 3:1; the tab is also bold and aria-current). */
-  /* Brand trial (stones): clay lives only in the header's mark; the current tab is ink. */
-  --border-current: light-dark(#1d1a17, #ece8e1);
+  /* The kit's follow (glass by day, spark by night), as links and focus are. */
+  --border-current: light-dark(#19648c, #8fe3ff);
   --border-emphasis: light-dark(#66605a, #a99e91);
 
   /* ---- Roles. Each status color means one thing everywhere (docs/UI.md, "Status"):
-     accent = links / selection (githost's clay), open = an open pull request or issue,
+     accent = links / selection (the kit's follow), open = an open pull request or issue,
      success = approved / clean, danger = rejected / conflict, done = merged (a warm plum,
      purple as merged is on GitHub but quiet beside the sand),
      attention = pending / unchecked. */
-  /* Brand trial (stones): links and selection take the indigo stone tone (avatar.tone.2), not clay. */
-  --fg-accent: light-dark(#4a5180, #aeb3dc);
+  /* The kit's role palette (brand's colony kit, tokens.json), chosen with the critters as one look:
+     follow carries what you can follow (links, refs that link, focus, the current tab), glass
+     #19648c by day and spark #8fe3ff by night. */
+  --fg-accent: light-dark(#19648c, #8fe3ff);
   --fg-open: light-dark(#1f7a3d, #6dd08a);
   --fg-success: light-dark(#1f7a3d, #6dd08a);
   --fg-danger: light-dark(#b8302a, #ff8a7e);
   --fg-done: light-dark(#7c3b77, #d9a3d3);
-  --fg-attention: light-dark(#8a5200, #e8b05a);
-  --bg-accent-subtle: light-dark(#ecedf4, #25263a);
+  --fg-attention: light-dark(#ad390a, #ff9f5a); /* the kit's attention, red-orange, off the action amber; by day a step darker than the kit's #c2410c, so text is ≥ 4.5:1 on every warm surface */
+  --bg-accent-subtle: light-dark(#e7f1f6, #14262e);
   --bg-success-subtle: light-dark(#e8f3e6, #17291b);
   --bg-danger-subtle: light-dark(#fbeae6, #35191a);
   --bg-done-subtle: light-dark(#f6ebf2, #2e1f2c);
   --bg-attention-subtle: light-dark(#fbf1dc, #2f2412);
-  --bg-accent-emphasis: light-dark(#4a5180, #5b6296);
-  --bg-accent-emphasis-hover: light-dark(#3f456e, #4f5585);
+  --bg-accent-emphasis: light-dark(#19648c, #1f6f93);
+  --bg-accent-emphasis-hover: light-dark(#145474, #1a6082);
   --bg-open-emphasis: light-dark(#1f7a3d, #237a3e);
   --bg-success-emphasis: light-dark(#1f7a3d, #237a3e);
   --bg-success-emphasis-hover: light-dark(#1a6934, #1e6b36);
@@ -91,15 +93,17 @@
      border's strength: the full red is for the button inside it. */
   --border-danger: light-dark(var(--bg-danger-emphasis), color-mix(in oklab, var(--fg-danger) 50%, var(--border-default)));
   --bg-done-emphasis: light-dark(#7c3b77, #864a81);
-  /* Waiting, as a solid fill (a state's icon tile): amber dark enough to carry white at 4.5:1. */
-  --bg-attention-emphasis: light-dark(#8f5a0a, #94601a);
-  /* The primary action: warm ink in light, warm paper in dark. Calm, unmistakable, not a color
-     that also means a state. */
-  /* Brand trial (stones): the primary is the slab stone's ink in light, its paper in dark. */
-  --bg-primary: light-dark(#1d1a17, #ece8e1);
-  --bg-primary-hover: light-dark(#38332e, #d9d4cb);
-  --bg-primary-active: light-dark(#0f0d0b, #c9c3b9);
-  --fg-on-primary: light-dark(#fffaf3, #1d1a17);
+  /* Waiting, as a solid fill (a state's icon tile): the kit's attention, dark enough to carry white at 4.5:1. */
+  --bg-attention-emphasis: light-dark(#c2410c, #a9481a);
+  /* The primary action: the kit's action amber as a fill, with ink on it. Amber is only ever a fill
+     here (on paper it's too faint for text or a thin line), and never a state's only cue. */
+  --bg-primary: light-dark(#ff9a14, #ffc46b);
+  --bg-primary-hover: light-dark(#f08a00, #ffb547);
+  --bg-primary-active: light-dark(#db7d00, #f5a83a);
+  --fg-on-primary: light-dark(#1b2a3a, #1b1712);
+  /* A written kind ("person", "agent") in its kind's ink, echoing the critters' lights. */
+  --fg-person: light-dark(#9a5200, #ffc46b);
+  --fg-agent: light-dark(#0b6e94, #8fe3ff);
 
   /* ---- Diffs: add, delete and hover are three distinguishable backgrounds in both themes. */
   --diff-add-bg: light-dark(#e6f4e3, #17271a);
@@ -108,10 +112,11 @@
 
   /* ---- Identity marks: square for agents, round for people (shared decision 1). */
   --mark-agent: light-dark(#5a5048, #6a5f55);
-  /* A critter's ground, tinted by kind and barely distinct from the page (the owner: no strong ground
-     behind a critter): about 4% by day, night-faint (the kit README); by night the kit's own step, as faint against the charcoal. */
-  --critter-ground-person: light-dark(rgb(255 154 20 / 0.04), rgb(255 214 160 / 0.09));
-  --critter-ground-agent: light-dark(rgb(20 174 230 / 0.04), rgb(170 225 255 / 0.08));
+  /* A critter's ground: a translucent wash of our own ink over whatever surface is beneath it, so it
+     is always a hair darker than its surface by day and a hair lighter by night, and warm. Never an
+     opaque color and never the kit's tint (the owner: no ground that ignores its context). Round
+     versus slab carries person versus agent. */
+  --critter-ground: color-mix(in oklab, var(--fg-default) 4%, transparent);
   /* The Lean's two stones (the front page's hero and sign-off): ink, and clay, the only clay. */
   --mark-a: light-dark(#1d1a17, #ece8e1);
   --mark-b: light-dark(#c2492f, #d0573c);
@@ -119,7 +124,7 @@
   --mark-org: light-dark(#5b4a8a, #6c5aa3);
 
   /* ---- Focus */
-  --focus-color: light-dark(#1d1a17, #ece8e1);
+  --focus-color: light-dark(#19648c, #8fe3ff); /* follow */
   --focus-width: 2px;
   --focus-offset: 2px;
 
