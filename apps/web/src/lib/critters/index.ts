@@ -6,7 +6,8 @@
 // the day creature by day, the night one by night, each drawn for its own light. The kit clips each to
 // its kind's shape (round for a person, a slab for an agent), and the mark's ground, a 4% wash of our ink
 // over whatever is beneath it, fills that shape (tokens.css --critter-ground), so the shape is there
-// without color. By night each creature carries the kit's glow, lit in its own color, as drawn.
+// without color. By night the kit's tile glow is left out (glow: false): on githost's charcoal it read
+// as a lit box behind every agent; the creature's own lights still bloom.
 import { individual } from "./colony";
 
 /** A person's or an agent's creature at a size, day and night, as two SVG strings. Decorative (aria-hidden). */
@@ -20,6 +21,7 @@ export function critter(
     individual(name, person ? "person" : "agent", mode, size, {
       ground: "none",
       shape: person ? "round" : "slab",
+      glow: false,
       id: `${id}${mode[0]}`,
     }).replace("<svg ", `<svg class="cr-${mode}" `);
   return { day: draw("day"), night: draw("night") };
