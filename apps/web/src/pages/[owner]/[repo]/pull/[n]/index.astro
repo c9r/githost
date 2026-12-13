@@ -220,7 +220,7 @@ const commenters = [...new Map(reviews.items.filter((r) => r.state === "COMMENTE
 <style>
   /* The merge station sits in the conversation's gutter (styles/components/conversation.css): its
      state on the rail, the panel beside it. */
-  .station-icon { display: inline-flex; align-items: center; justify-content: center; width: 2rem; height: 2rem; margin-top: var(--space-3); border-radius: var(--radius-sm); color: var(--fg-on-emphasis); background: var(--bg-neutral); }
+  .station-icon { display: inline-flex; align-items: center; justify-content: center; width: 2rem; height: 2rem; margin-top: var(--space-3); border-radius: var(--radius-sm); color: var(--fg-on-emphasis); background: var(--bg-neutral); box-shadow: 0 0 0 4px var(--bg-page); } /* ringed in the page, as every node on the rail, so the rail stops at its edge */
   .station-icon.tone-success { background: var(--bg-success-emphasis); }
   .station-icon.tone-danger { background: var(--bg-danger-emphasis); }
   .station-icon.tone-done { background: var(--bg-done-emphasis); }
