@@ -105,5 +105,5 @@ answer for the change later.
   merge queue.
 - [Notifications and events](../using/notifications.md): what reaches you, and when.
 - [Connect Claude or another app as yourself](../using/connect.md): ask a chat about your
-  repositories, approved with OAuth on githost.
+  repositories and decide what's asked of you, approved with OAuth on githost.
 - [Glossary](../using/glossary.md): the terms, a sentence each.
