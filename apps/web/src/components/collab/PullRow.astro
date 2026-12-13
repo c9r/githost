@@ -1,0 +1,72 @@
+---
+/**
+ * A pull request in a list: a repository's pull requests and /pulls draw the same row (ListRow's
+ * grammar). The meta line reads "#4 · builder-7 for ines · updated 2 h ago · into main"; on a list
+ * across repositories it starts with the repository. Whose move it is (lib/pull-row.ts waitOf) is
+ * the row's sentence; review and conflict pills sit with the title, after any labels.
+ *
+ * @example <PullRow repo="atlas" number={4} href={…} title={…} state="open" merged={false} author="builder-7" authorKind="agent" forWhom="ines" when={{ verb: "updated", at }} base="main" review="approved" conflict={false} wait={waitOf(…)} comments={2} />
+ */
+import type { ComponentProps } from "astro/types";
+import Icon from "../Icon.astro";
+import IdentityMark from "../IdentityMark.astro";
+import Label from "../Label.astro";
+import Ref from "../Ref.astro";
+import StateLabel from "../StateLabel.astro";
+import Time from "../Time.astro";
+import Who from "../Who.astro";
+import ListRow from "./ListRow.astro";
+import { repoPath } from "../../lib/format";
+import type { Wait } from "../../lib/pull-row";
+
+type Kind = ComponentProps<typeof Who>["kind"];
+interface Props {
+  /** The repository, on a list across repositories: the meta line starts with it, linked. */
+  repo?: string | undefined;
+  number: number | string;
+  href: string;
+  title: string;
+  state: "open" | "closed";
+  merged: boolean;
+  draft?: boolean | undefined;
+  author: string;
+  authorKind: Kind;
+  /** An agent author's owner: "builder-7 for ines". */
+  forWhom?: string | undefined;
+  when: { verb: "updated" | "merged" | "closed"; at: number };
+  base: string;
+  revision?: number | undefined;
+  review: "approved" | "rejected" | null;
+  conflict: boolean;
+  wait: Wait | null;
+  requested?: readonly { login: string; kind: Kind }[] | undefined;
+  comments: number;
+}
+const { repo, number, href, title, state, merged, draft = false, author, authorKind, forWhom, when, base, revision = 1, review, conflict, wait, requested = [], comments } = Astro.props;
+const open = state === "open" && !merged;
+const reviewers = requested.map((u) => u.login).join(", ");
+---
+<ListRow kind="pull" class="pull-row" state={state} merged={merged} draft={draft} href={href} title={title} whyTone={wait?.tone} whyIcon={wait?.icon} whyMine={wait?.mine === true}>
+  <Fragment slot="labels"><slot name="labels" />{open && review === "approved" && <StateLabel state="approved" size="sm" />}{open && review === "rejected" && <StateLabel state="rejected" label="changes requested" size="sm" />}{open && conflict && <StateLabel state="conflict" label="conflicts" size="sm" />}</Fragment>
+  <Fragment slot="meta">
+    {repo !== undefined && <><a class="pr-repo" href={repoPath(repo)}>{repo}</a><span class="sep" aria-hidden="true">·</span></>}
+    <span>#{number}</span><span class="sep" aria-hidden="true">·</span><Who name={author} kind={authorKind} size={16} forWhom={forWhom} /><span class="sep" aria-hidden="true">·</span>
+    <span>{when.verb} <Time at={when.at} /></span><span class="sep" aria-hidden="true">·</span>
+    <span>into <Ref name={base} /></span>
+    {revision > 1 && <><span class="sep" aria-hidden="true">·</span><span>revision {revision}</span></>}
+  </Fragment>
+  {wait !== null && <Fragment slot="why">{wait.check !== null ? <>Required check {wait.check.url !== null ? <a href={wait.check.url} class="mono">{wait.check.name}</a> : <span class="mono">{wait.check.name}</span>} failing</> : wait.text}</Fragment>}
+  {(draft && open) || requested.length > 0 || comments > 0 ? (
+    <Fragment slot="side">
+      {draft && open && <Label size="sm">draft</Label>}
+      {requested.length > 0 && <span class="people" title={`Review requested from ${reviewers}`}><span class="sr-only">Review requested from {reviewers}</span>{requested.slice(0, 3).map((u) => <IdentityMark name={u.login} kind={u.kind} size={20} />)}</span>}
+      {comments > 0 && <a class="comments" href={`${href}#comments`}><Icon name="comment" />{comments}<span class="sr-only"> comments</span></a>}
+    </Fragment>
+  ) : null}
+</ListRow>
+<style>
+  .people { display: inline-flex; gap: 2px; }
+  .comments { display: inline-flex; align-items: baseline; gap: var(--space-1); color: var(--fg-muted); min-height: 24px; font-size: var(--text-sm); text-decoration: none; }
+  .comments > :global(svg) { align-self: baseline; position: relative; top: calc((16px - 1cap) / 2); margin-block-start: calc(1cap - 16px); flex-shrink: 0; } /* an icon among words: on their baseline, dropped so its middle is their cap height's; its margin keeps it from making the line taller */
+  .comments:hover { color: var(--fg-default); }
+</style>
