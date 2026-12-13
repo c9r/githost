@@ -181,17 +181,17 @@ export interface Update {
   old: string;
   new: string;
   /** For annotated tags: the object the tag points to, finally. */
-  peeled?: string | null;
+  peeled?: string | null | undefined;
   /** Logged as a bypass of branch protection (internal: not in the acceptance log). */
-  reason?: "bypass";
+  reason?: "bypass" | undefined;
   /** From the engine at receive: whether the new tip has workflow files. Absent: not known. */
-  workflows?: boolean;
+  workflows?: boolean | undefined;
   /** From the engine at receive: the paths this update changes (overlap/store.ts). Absent: not asked. */
-  paths?: ov.PushPaths;
+  paths?: ov.PushPaths | undefined;
   /** A commit githost made (commitFiles): its author, for the push event's head_commit. */
-  author?: { name: string; email: string; username: string };
+  author?: { name: string; email: string; username: string } | undefined;
   /** A commit githost made (commitFiles): the paths it edited, for watches (watches/store.ts). */
-  edited?: string[];
+  edited?: string[] | undefined;
 }
 
 /** At most this many files, and this many bytes of content, per server-side commit (commitFiles). */
@@ -208,9 +208,9 @@ export interface FileEdit {
   path: string;
   content: Uint8Array | null;
   /** 0o100644 or 0o100755; absent keeps the existing file's mode (new files: 0o100644). */
-  mode?: number;
+  mode?: number | undefined;
   /** The blob the caller last read at `path`: null if it didn't exist. Absent: the branch must be at `expect`. */
-  base?: string | null;
+  base?: string | null | undefined;
 }
 
 export interface CommitRequest {
@@ -218,7 +218,7 @@ export interface CommitRequest {
   /** The tip the caller read; null for a new branch. */
   expect: string | null;
   /** A new branch: the commit it starts from (resolved by the caller). The branch must not exist. */
-  from?: string;
+  from?: string | undefined;
   edits: FileEdit[];
   message: string;
 }
@@ -251,7 +251,7 @@ export type NewPack = {
   agent: string;
   known: string[];
   /** Commits the pack brings in, attributed to the push that brought them (first one wins). */
-  commits?: string[];
+  commits?: string[] | undefined;
 };
 
 export type PackRow = {
@@ -349,6 +349,10 @@ export type Check = {
   measured?: string;
 };
 
+/** A review's stored check (reviews.checked), or undefined before the first. */
+const checkOf = (raw: string | null): Check | undefined =>
+  raw === null ? undefined : (JSON.parse(raw) as Check);
+
 export const reviewRef = pulls.reviewRef;
 
 /**
@@ -376,12 +380,12 @@ export const MAX_PUSH_TAG_EVENTS = 3;
  */
 export function quietRefs(
   updates: { ref: string }[],
-  head: string | null,
+  head: string | undefined,
 ): Set<string> {
   const quiet = new Set<string>();
   const isDefault = (ref: string) =>
     ref === (head ?? "refs/heads/main") ||
-    (head === null && ref === "refs/heads/master");
+    (head === undefined && ref === "refs/heads/master");
   const tags = updates.filter((u) => u.ref.startsWith("refs/tags/")).length;
   let left = MAX_PUSH_EVENTS;
   for (const u of updates) {
@@ -396,8 +400,8 @@ export function quietRefs(
 
 /** What access() may also answer, saving the request a second call (git: receive-pack's pushStart(), info/refs' advertisement). */
 export interface AccessAlso {
-  push?: boolean;
-  advertisement?: { service: string; capabilities: string[] };
+  push?: boolean | undefined;
+  advertisement?: { service: string; capabilities: string[] } | undefined;
 }
 
 export interface AccessAnswer {
@@ -599,12 +603,14 @@ export class Repo extends DurableObject<Env> {
   policy(
     login: string | null,
     job?: { run: number; job: number; att: number },
-    meter?: Meter | null,
+    meter: Meter | null = null,
     chain: string[] = [],
   ): RepoPolicyPart | null {
     const p = policyFor(this.sql, login, chain);
-    if (p && job) p.jobLive = jobLive(this.sql, job.run, job.job, job.att);
-    if (p && job && meter && p.jobLive)
+    if (p === null) return null;
+    if (job !== undefined)
+      p.jobLive = jobLive(this.sql, job.run, job.job, job.att);
+    if (job !== undefined && meter !== null && p.jobLive === true)
       p.rate = this.rated(() =>
         charge(this.sql, {
           limits: limitsOf(this.env),
@@ -617,12 +623,10 @@ export class Repo extends DurableObject<Env> {
         }),
       );
     // Each protected pattern's rule, as far as can() and the push hook need it (pulls/protection.ts).
-    return (
-      p && {
-        ...p,
-        protection: protectionSummary(listRules(this.sql, p.protected)),
-      }
-    );
+    return {
+      ...p,
+      protection: protectionSummary(listRules(this.sql, p.protected)),
+    };
   }
 
   /**
@@ -642,19 +646,20 @@ export class Repo extends DurableObject<Env> {
   ): Promise<AccessAnswer> {
     // V2: an agent's ancestors (≤ 8): their direct grants here, and their memberships in the
     // owner's view (the same one call, cached with the subject's), which cap its role.
-    if (!login) chain = [];
+    if (login === null) chain = [];
     chain = chain.slice(0, 8);
     const part = this.policy(login, undefined, undefined, chain);
     // What the request does next, in the same call (git's info/refs and receive-pack): the
     // caller drops it if it refuses. Never built for an anonymous caller of a private repository,
     // whom nothing here could serve.
     const extra: Pick<AccessAnswer, "push" | "advertisement"> = {};
-    if (part && (login || part.visibility === "public")) {
-      if (also.push) extra.push = this.pushStart();
-      if (also.advertisement)
+    if (part !== null && (login !== null || part.visibility === "public")) {
+      if (also.push === true) extra.push = this.pushStart();
+      if (also.advertisement !== undefined)
         extra.advertisement = this.advertisement(also.advertisement);
     }
-    if (!part || !login) return { part, owner: null, cached: false, ...extra };
+    if (part === null || login === null)
+      return { part, owner: null, cached: false, ...extra };
     const { view, cached } = await this.ownerFacts(
       part.owner,
       login,
@@ -672,13 +677,14 @@ export class Repo extends DurableObject<Env> {
     chain: string[] = [],
   ): Promise<{ view: OwnerView | null; cached: boolean }> {
     // The chain is part of the key: an agent's is fixed, but adoption (V2-2) re-stores it.
-    const key = `${owner.toLowerCase()}\n${login.toLowerCase()}${chain.length ? `\n${chain.join(",").toLowerCase()}` : ""}`;
+    const key = `${owner.toLowerCase()}\n${login.toLowerCase()}${chain.length > 0 ? `\n${chain.join(",").toLowerCase()}` : ""}`;
     const hit = this.facts.get(key);
     const now = Date.now();
     // A call in flight is as fresh as it gets: join it, whether or not `fresh` was asked. A hot
     // repository's burst after expiry then sends the owner one call, not one per request.
-    if (hit && !hit.settled) return { view: await hit.view, cached: false };
-    if (!fresh && hit && now - hit.at < OWNER_FACTS_MS)
+    if (hit !== undefined && !hit.settled)
+      return { view: await hit.view, cached: false };
+    if (!fresh && hit !== undefined && now - hit.at < OWNER_FACTS_MS)
       return { view: await hit.view, cached: true };
     const entry = {
       view: accountStub(this.env, owner).ownerView(login, chain),
@@ -686,8 +692,9 @@ export class Repo extends DurableObject<Env> {
       settled: false,
     };
     this.facts.delete(key);
-    if (this.facts.size >= OWNER_FACTS_MAX)
-      this.facts.delete(this.facts.keys().next().value!);
+    const oldest = this.facts.keys().next();
+    if (this.facts.size >= OWNER_FACTS_MAX && oldest.done !== true)
+      this.facts.delete(oldest.value);
     this.facts.set(key, entry);
     try {
       const view = await entry.view;
@@ -721,7 +728,7 @@ export class Repo extends DurableObject<Env> {
     record: boolean;
   }> {
     const v =
-      warnings && plansOn(this.env) ? this.meta("plans_warnings") : null;
+      warnings && plansOn(this.env) ? this.meta("plans_warnings") : undefined;
     // A repository with branches from before records: its first read starts its first compute.
     if (record.recordFirst(this.sql))
       await retainBy(
@@ -732,7 +739,8 @@ export class Repo extends DurableObject<Env> {
     // `record`: the repository has a record summary (.githost/; repo/record.ts), for the Record tab.
     return {
       info: accessInfo(this.sql),
-      planWarnings: v ? JSON.parse(v) : [],
+      // setPlanWarnings stores none as "".
+      planWarnings: v === undefined || v === "" ? [] : JSON.parse(v),
       record: record.hasRecord(this.sql),
     };
   }
@@ -752,13 +760,13 @@ export class Repo extends DurableObject<Env> {
     const out = this.ctx.storage.transactionSync(() => {
       const out = fn();
       const e = ev(out);
-      if (e)
+      if (e !== null)
         this.emit(
           { ...by, repo: this.meta("name") ?? by.repo },
           e.type,
           e.payload,
           Date.now(),
-          { action: e.action || null },
+          { action: e.action === "" ? null : e.action },
         );
       return out;
     });
@@ -777,7 +785,7 @@ export class Repo extends DurableObject<Env> {
       () => setCollaborator(this.sql, c),
       (prev) => ({
         type: "member",
-        action: prev ? "edited" : "added",
+        action: prev !== null ? "edited" : "added",
         payload: {
           member: { login: c.login, type: c.type },
           role: c.role,
@@ -794,7 +802,7 @@ export class Repo extends DurableObject<Env> {
       by,
       () => removeCollaborator(this.sql, login),
       (prev) =>
-        prev
+        prev !== null
           ? {
               type: "member",
               action: "removed",
@@ -822,7 +830,7 @@ export class Repo extends DurableObject<Env> {
         "added" in out
           ? {
               type: "member",
-              action: out.added ? "edited" : "added",
+              action: out.added !== null ? "edited" : "added",
               payload: {
                 member: { login: c.login, type: c.type },
                 role: c.role,
@@ -857,7 +865,7 @@ export class Repo extends DurableObject<Env> {
       by,
       () => {
         const inv = dropInvitation(this.sql, id, accountId);
-        if (!inv || inv.expiresAt <= Date.now()) return null;
+        if (inv === null || inv.expiresAt <= Date.now()) return null;
         setCollaborator(this.sql, {
           login: inv.login,
           type: inv.type,
@@ -868,7 +876,7 @@ export class Repo extends DurableObject<Env> {
         return inv;
       },
       (inv) =>
-        inv
+        inv !== null
           ? {
               type: "member",
               action: "added",
@@ -910,8 +918,8 @@ export class Repo extends DurableObject<Env> {
         const repository = {
           full_name: this.meta("full_name") ?? this.meta("name"),
         };
-        if (!role)
-          return prev
+        if (role === null)
+          return prev !== null
             ? {
                 type: "team",
                 action: "removed_from_repository",
@@ -921,7 +929,7 @@ export class Repo extends DurableObject<Env> {
                 },
               }
             : null;
-        const same = prev && prev.team_id === teamId;
+        const same = prev !== null && prev.team_id === teamId;
         if (same && prev.role === role) return null;
         return {
           type: "team",
@@ -954,12 +962,14 @@ export class Repo extends DurableObject<Env> {
     try {
       const out = this.ctx.storage.transactionSync(() => {
         const before = readMeta(this.sql)?.protected;
-        if (!before) throw new StoreError(404, "repository not found");
+        if (before === undefined)
+          throw new StoreError(404, "repository not found");
         const had = listRules(this.sql, before).find(
           (r) => normalizePattern(r.pattern) === normalizePattern(pattern),
         );
-        if (!rule && !had) throw new StoreError(404, "Branch not protected");
-        if (rule && !had && before.length >= MAX_RULES)
+        if (rule === null && had === undefined)
+          throw new StoreError(404, "Branch not protected");
+        if (rule !== null && had === undefined && before.length >= MAX_RULES)
           throw new StoreError(422, `at most ${MAX_RULES} protected patterns`);
         const after = putRule(this.sql, before, pattern, rule, a.name, now);
         setProtected(this.sql, after);
@@ -984,7 +994,12 @@ export class Repo extends DurableObject<Env> {
           { ...a, repo: this.meta("name") ?? a.repo },
           "branch_protection_rule",
           {
-            action: !rule ? "deleted" : had ? "edited" : "created",
+            action:
+              rule === null
+                ? "deleted"
+                : had !== undefined
+                  ? "edited"
+                  : "created",
             rule: { pattern: had?.pattern ?? pattern, ...(rule ?? {}) },
           },
           now,
@@ -1010,7 +1025,7 @@ export class Repo extends DurableObject<Env> {
       },
       () => ({
         type: "branch_protection_rule",
-        action: patterns.length ? "edited" : "deleted",
+        action: patterns.length > 0 ? "edited" : "deleted",
         payload: { rule: { patterns } },
       }),
     );
@@ -1022,7 +1037,8 @@ export class Repo extends DurableObject<Env> {
       () => {
         setVisibility(this.sql, v);
         const id = repoIdentity(this.sql);
-        if (id) setRepoIdentity(this.sql, { ...id, visibility: v });
+        if (id !== undefined)
+          setRepoIdentity(this.sql, { ...id, visibility: v });
         // The directory keeps search facts for public repositories only: one turned public needs
         // them all again, so the next state message carries them whole (registryFacts).
         this.setMeta("registry_sent", "null");
@@ -1044,7 +1060,7 @@ export class Repo extends DurableObject<Env> {
    * yet; ids are never reused, so it is only disk).
    */
   async deleteRepo(by: Actor = SYSTEM): Promise<"ok" | "missing" | "busy"> {
-    if (!readMeta(this.sql)) return "missing";
+    if (readMeta(this.sql) === undefined) return "missing";
     // Plans: the owner's storage stops counting this repository first, before anything
     // is announced or wiped, so a failure here leaves the repository whole and the delete
     // retryable ("busy"). While the delete runs, reportStorage holds off; if it stops short
@@ -1054,16 +1070,16 @@ export class Repo extends DurableObject<Env> {
     // wipe waits, so the index never misses one. Event seqs carry over the wipe: the index keys
     // events and access by (handle, seq), and a repository recreated under this name continues
     // the sequence rather than repeating seqs the index has already seen.
-    if (repoIdentity(this.sql)) {
+    if (repoIdentity(this.sql) !== undefined) {
       this.ctx.storage.transactionSync(() =>
         this.emit(by, "repository", { action: "deleted", ...this.forkLinks() }),
       );
       await this.flush();
       if (
-        this.env.EVENTS &&
+        this.env.EVENTS !== undefined &&
         this.sql
           .exec("SELECT 1 FROM repo_events WHERE sent = 0 LIMIT 1")
-          .toArray().length
+          .toArray().length > 0
       ) {
         this.setMeta("plans_deleting", "");
         return "busy";
@@ -1096,7 +1112,7 @@ export class Repo extends DurableObject<Env> {
     // CI makes its tables once per storage object (ci/store.ts): they went with the wipe.
     forgetSchema(this.sql);
     this.schema();
-    if (lastSeq)
+    if (lastSeq > 0)
       this.sql.exec(
         "INSERT INTO repo_events (seq, type, actor, at, payload, sent) VALUES (?, 'githost.wiped', '{}', ?, '{}', 1)",
         lastSeq,
@@ -1106,20 +1122,21 @@ export class Repo extends DurableObject<Env> {
     // its id. In a fork network its packs may be other forks' too: the ledger releases them,
     // deleting only those nobody else holds; outside one, nobody else can hold them.
     const at = Date.now() + PACK_GRACE_MS;
-    if (key && network)
+    if (key !== undefined && network !== undefined)
       for (const k of packs)
         releases.push({ key: k, holder: key, network, at });
     // Release assets are never shared between forks (code-releases): swept either way.
-    const prefixes = key
-      ? [
-          ...(network ? [] : [`packs/${key}/`]),
-          `assets/${key}/`,
-          `tmp/imports/${key}/`,
-          `search/${key}/`,
-          `ci/${key}/`,
-          `ci/live/${key}/`,
-        ]
-      : [];
+    const prefixes =
+      key !== undefined
+        ? [
+            ...(network !== undefined ? [] : [`packs/${key}/`]),
+            `assets/${key}/`,
+            `tmp/imports/${key}/`,
+            `search/${key}/`,
+            `ci/${key}/`,
+            `ci/live/${key}/`,
+          ]
+        : [];
     for (const p of [...sweeps, ...prefixes.map((prefix) => ({ prefix, at }))])
       this.sql.exec(
         "INSERT OR REPLACE INTO sweeps (prefix, at) VALUES (?, ?)",
@@ -1141,19 +1158,18 @@ export class Repo extends DurableObject<Env> {
 
   /** The acceptance log, or null if the repository doesn't exist. */
   logIfExists(): LogEntry[] | null {
-    return this.sql.exec("SELECT 1 FROM access_meta").toArray().length
+    return this.sql.exec("SELECT 1 FROM access_meta").toArray().length > 0
       ? this.log()
       : null;
   }
 
   // ---- events ----
 
-  private meta(k: string): string | null {
-    return (
-      this.sql
-        .exec<{ v: string }>("SELECT v FROM meta WHERE k = ?", k)
-        .toArray()[0]?.v ?? null
-    );
+  /** A meta value, or undefined when it was never set. */
+  private meta(k: string): string | undefined {
+    return this.sql
+      .exec<{ v: string }>("SELECT v FROM meta WHERE k = ?", k)
+      .toArray()[0]?.v;
   }
 
   private setMeta(k: string, v: string): void {
@@ -1168,7 +1184,8 @@ export class Repo extends DurableObject<Env> {
     at = Date.now(),
     extra: Partial<NewEvent> = {},
   ): void {
-    if (a.repo && !repoIdentity(this.sql))
+    // An actor without a repository (`repo: ""`) names none.
+    if (a.repo !== "" && repoIdentity(this.sql) === undefined)
       setRepoIdentity(this.sql, {
         full_name: a.repo.includes("/") ? a.repo : `acceptance/${a.repo}`,
       });
@@ -1176,13 +1193,13 @@ export class Repo extends DurableObject<Env> {
     // the envelope carries both (MODEL.md §5). Our own dotted types keep theirs in data.
     let { action, notify, ...rest } = payload as Record<string, unknown> & {
       action?: unknown;
-      notify?: NotifySpec;
+      notify?: NotifySpec | undefined;
     };
     if (type.includes(".") || typeof action !== "string") {
       rest = typeof action === "undefined" ? rest : { ...rest, action };
       action = undefined;
     }
-    if (notify) {
+    if (notify !== undefined) {
       const repo = this.meta("name") ?? a.repo;
       const kind = notify.subject.type === "PullRequest" ? "pulls" : "issues";
       notify = {
@@ -1201,7 +1218,7 @@ export class Repo extends DurableObject<Env> {
       actor: actorOf(a.name, a.kind, a.id ?? 0),
       payload: rest,
       at,
-      ...(notify ? { notify } : {}),
+      ...(notify !== undefined ? { notify } : {}),
       ...extra,
     });
   }
@@ -1229,7 +1246,7 @@ export class Repo extends DurableObject<Env> {
   private async uncountStorage(): Promise<boolean> {
     const m = readMeta(this.sql);
     const key = this.meta("key");
-    if (!plansOn(this.env) || !m || !key) return true;
+    if (!plansOn(this.env) || m === undefined || key === undefined) return true;
     const seq = Number(this.meta("plans_seq") ?? 0) + 1;
     this.setMeta("plans_seq", String(seq));
     try {
@@ -1281,7 +1298,13 @@ export class Repo extends DurableObject<Env> {
     if (!plansOn(this.env)) return;
     const m = readMeta(this.sql);
     const key = this.meta("key");
-    if (!m || !key || this.meta("plans_deleting")) return;
+    // plans_deleting: "1" while a delete holds reports off, "" once it lifts.
+    if (
+      m === undefined ||
+      key === undefined ||
+      this.meta("plans_deleting") === "1"
+    )
+      return;
     const bytes = this.storedBytes();
     if (this.meta("plans_bytes") === String(bytes)) return;
     const seq = Number(this.meta("plans_seq") ?? 0) + 1;
@@ -1314,7 +1337,7 @@ export class Repo extends DurableObject<Env> {
     const reviews: StateMessage["reviews"] = [];
     for (const d of dirty) {
       const r = this.indexed(d.id);
-      if (!r) continue;
+      if (r === undefined) continue;
       // The index lists reviews; their full description is on the review itself.
       const data = {
         ...r,
@@ -1336,9 +1359,10 @@ export class Repo extends DurableObject<Env> {
     return {
       summary,
       reviews,
-      ...(registry ? { registry: registry.facts } : {}),
+      ...(registry !== undefined ? { registry: registry.facts } : {}),
       clear: (sent: number[]) => {
-        if (registry) this.setMeta("registry_sent", registry.mark);
+        if (registry !== undefined)
+          this.setMeta("registry_sent", registry.mark);
         const ids = new Set(sent);
         // Only clear what was sent, and only if it hasn't changed since.
         for (const d of dirty)
@@ -1360,7 +1384,7 @@ export class Repo extends DurableObject<Env> {
   }
 
   /**
-   * What the Registry's repository search should hear (registry.ts repo_facts), or null if nothing
+   * What the Registry's repository search should hear (registry.ts repo_facts), or undefined if nothing
    * it shows changed since the last state message that carried it (meta `registry_sent`, set once
    * that message is sent): the description or default branch changed, or the last push is an hour
    * or more past the pushed_at sent. So at most one message an hour per repository carries it
@@ -1368,10 +1392,11 @@ export class Repo extends DurableObject<Env> {
    */
   private registryFacts(
     s: RepoSummaryRow,
-  ): { facts: RepoFacts; mark: string } | null {
+  ): { facts: RepoFacts; mark: string } | undefined {
     const description = s.description ?? null;
     const branch = s.head?.replace(/^refs\/heads\//, "") ?? null;
     const pushed = s.lastPush?.at ?? null;
+    // The mark as stored: JSON, "null" once a change asks for the facts whole (setVisibility).
     let prev: { d: string | null; b: string | null; p: number | null } | null =
       null;
     try {
@@ -1379,9 +1404,11 @@ export class Repo extends DurableObject<Env> {
     } catch {}
     const moved =
       pushed !== null &&
-      (prev?.p == null || pushed >= prev.p + PUSHED_AT_STEP_MS);
-    if (prev && prev.d === description && prev.b === branch && !moved)
-      return null;
+      (prev === null ||
+        prev.p === null ||
+        pushed >= prev.p + PUSHED_AT_STEP_MS);
+    if (prev !== null && prev.d === description && prev.b === branch && !moved)
+      return undefined;
     const p = moved ? pushed : (prev?.p ?? null);
     return {
       facts: { description, default_branch: branch, pushed_at: p },
@@ -1404,9 +1431,9 @@ export class Repo extends DurableObject<Env> {
   }
 
   /** A review as the Registry indexes it. */
-  private indexed(id: number): IndexedReview | null {
+  private indexed(id: number): IndexedReview | undefined {
     const r = this.review(id);
-    if (!r) return null;
+    if (r === undefined) return undefined;
     const verdicts = this.sql
       .exec<{
         by: string;
@@ -1428,11 +1455,10 @@ export class Repo extends DurableObject<Env> {
         id,
       )
       .one();
-    const raw = row.checked;
-    const c = raw ? (JSON.parse(raw) as Check) : null;
+    const c = checkOf(row.checked);
     const tip = this.cur(r.target);
-    const fresh =
-      c && c.head === r.head && c.tip === tip && r.state !== "merged";
+    const at = c !== undefined && c.head === r.head && c.tip === tip;
+    const fresh = at && r.state !== "merged";
     const commentCount = this.sql
       .exec<{ n: number }>(
         "SELECT COUNT(*) AS n FROM comments WHERE review = ?",
@@ -1445,8 +1471,9 @@ export class Repo extends DurableObject<Env> {
       commentCount,
       mergeable: fresh ? c.mergeable : "unknown",
       conflicts: fresh ? c.conflicts : null,
-      size: c && c.head === r.head && c.tip === tip ? c.size : null,
-      checks: row.checks ? (JSON.parse(row.checks) as HeadChecks) : null,
+      size: at ? c.size : null,
+      checks:
+        row.checks === null ? null : (JSON.parse(row.checks) as HeadChecks),
     };
   }
 
@@ -1462,7 +1489,8 @@ export class Repo extends DurableObject<Env> {
     changed?: readonly string[],
   ): Promise<void> {
     const r = this.review(id);
-    if (!r || r.head !== c.head || this.cur(r.target) !== c.tip) return;
+    if (r === undefined || r.head !== c.head || this.cur(r.target) !== c.tip)
+      return;
     const open = r.state !== "merged" && r.state !== "closed";
     const old = this.sql
       .exec<{ checked: string | null }>(
@@ -1470,7 +1498,7 @@ export class Repo extends DurableObject<Env> {
         id,
       )
       .one().checked;
-    const prev = old ? (JSON.parse(old) as Check) : null;
+    const prev = checkOf(old);
     const same = prev?.head === c.head && prev?.tip === c.tip;
     // An owners-only note keeps the mergeability already known for this (head, tip), and the other way round.
     const ownersOnly = c.methods === undefined && same;
@@ -1481,14 +1509,15 @@ export class Repo extends DurableObject<Env> {
     if (owners !== undefined) next.owners = owners;
     else delete next.owners;
     // The pull request's own paths, merge-base(base, head)..head, replace its branch's overlap rows.
-    if (changed && open) ov.measure(this.sql, id, changed, Date.now());
+    if (changed !== undefined && open)
+      ov.measure(this.sql, id, changed, Date.now());
     const measured =
-      changed && open
+      changed !== undefined && open
         ? c.head
         : prev?.head === c.head
-          ? prev?.measured
+          ? prev.measured
           : undefined;
-    if (measured) next.measured = measured;
+    if (measured !== undefined) next.measured = measured;
     else delete next.measured;
     const raw = JSON.stringify(next);
     const n = this.sql.exec(
@@ -1497,25 +1526,28 @@ export class Repo extends DurableObject<Env> {
       id,
       raw,
     ).rowsWritten;
-    const firstForHead =
-      next.owners && !(prev?.head === c.head && prev?.owners);
-    if (firstForHead && open) {
+    // Stored checks say "no owners" with null or by leaving the key out.
+    const nextOwners = next.owners ?? undefined;
+    const hadOwners =
+      prev?.head === c.head && (prev.owners ?? undefined) !== undefined;
+    if (nextOwners !== undefined && !hadOwners && open) {
       const want = ownersToRequest(
-        next.owners!,
+        nextOwners,
         r.author,
         pulls.requestedReviewers(this.sql, id).map((x) => x.login),
       );
       // Only owners who can review: direct collaborators with write access or more.
-      const who = want.length
-        ? this.sql
-            .exec<{ login: string; type: string }>(
-              `SELECT login, type FROM collaborators WHERE role IN ('write', 'maintain', 'admin') AND login_lc IN (${want.map(() => "?").join(", ")})`,
-              ...want,
-            )
-            .toArray()
-        : [];
+      const who =
+        want.length > 0
+          ? this.sql
+              .exec<{ login: string; type: string }>(
+                `SELECT login, type FROM collaborators WHERE role IN ('write', 'maintain', 'admin') AND login_lc IN (${want.map(() => "?").join(", ")})`,
+                ...want,
+              )
+              .toArray()
+          : [];
       const full = repoIdentity(this.sql)?.full_name;
-      if (who.length && full) {
+      if (who.length > 0 && full !== undefined) {
         const author: Actor = {
           repo: parseRepo(full)?.handle ?? full,
           name: r.author,
@@ -1533,7 +1565,7 @@ export class Repo extends DurableObject<Env> {
         );
       }
     }
-    if (n) {
+    if (n > 0) {
       touchState(this.sql);
       await this.flush();
     }
@@ -1573,18 +1605,19 @@ export class Repo extends DurableObject<Env> {
    * what the page already reads: never a call to the owner's DO on a read.
    */
   private setPlanWarnings(w: readonly Warning[]): void {
-    const v = w.length
-      ? JSON.stringify(
-          w.map((x) => ({
-            code: x.code,
-            level: x.level,
-            plan: x.planLabel,
-            included: x.included,
-            refused_at: x.refusedAt,
-            message: x.message,
-          })),
-        )
-      : "";
+    const v =
+      w.length > 0
+        ? JSON.stringify(
+            w.map((x) => ({
+              code: x.code,
+              level: x.level,
+              plan: x.planLabel,
+              included: x.included,
+              refused_at: x.refusedAt,
+              message: x.message,
+            })),
+          )
+        : "";
     if ((this.meta("plans_warnings") ?? "") !== v)
       this.setMeta("plans_warnings", v);
   }
@@ -1597,7 +1630,7 @@ export class Repo extends DurableObject<Env> {
       this.env,
       readMeta(this.sql)?.owner ?? null,
     );
-    if (r.warnings) this.setPlanWarnings(r.warnings);
+    if (r.warnings !== null) this.setPlanWarnings(r.warnings);
     if (!r.more) return;
     const at = await this.ctx.storage.getAlarm();
     if (at === null || at > Date.now() + 60_000)
@@ -1634,7 +1667,13 @@ export class Repo extends DurableObject<Env> {
         const repo =
           repoIdentity(this.sql)?.full_name ?? this.meta("name") ?? "";
         const a = ov.step(this.sql, this.overlapEmit, repo, t);
-        const b = wt.step(this.sql, this.overlapEmit, repo, this.headRef(), t);
+        const b = wt.step(
+          this.sql,
+          this.overlapEmit,
+          repo,
+          this.headRef() ?? null,
+          t,
+        );
         return a === null ? b : b === null ? a : Math.min(a, b);
       }),
     );
@@ -1665,7 +1704,7 @@ export class Repo extends DurableObject<Env> {
     const stale = record.recordStale(this.sql);
     if (!stale && !record.issuesBuilding(this.sql)) return null;
     const s = this.state();
-    if (!s.key) return null;
+    if (s.key === null) return null;
     const tx = <T>(fn: () => T) => this.ctx.storage.transactionSync(fn);
     const st = { key: s.key, packs: s.packs, head: s.head, refs: s.refs };
     // Refs moved: the summary and the index together. Else the issue index's next rebuild page alone.
@@ -1781,9 +1820,9 @@ export class Repo extends DurableObject<Env> {
   private async involveBackfill(now: number): Promise<number | null> {
     const page = involveBackfill(this.sql);
     const repo = repoIdentity(this.sql);
-    if (!page || !repo) return null;
-    if (page.items.length) {
-      if (!this.env.NOTIFY_QUEUE) return null;
+    if (page === null || repo === undefined) return null;
+    if (page.items.length > 0) {
+      if (this.env.NOTIFY_QUEUE === undefined) return null;
       const handle = this.meta("name") ?? handleOf(repo.full_name);
       await this.env.NOTIFY_QUEUE.sendBatch(
         involveMessages(repo, handle, page.items, now).map((body) => ({
@@ -1833,10 +1872,12 @@ export class Repo extends DurableObject<Env> {
     }
   }
   async exportDrop(id: string): Promise<boolean> {
-    if (!exp.exportManifest(this.sql, id)) return false;
+    if (exp.exportManifest(this.sql, id) === undefined) return false;
     exp.exportDrop(this.sql);
     // Packs it pinned may be due now.
-    if (this.sql.exec("SELECT 1 FROM pack_garbage LIMIT 1").toArray().length)
+    if (
+      this.sql.exec("SELECT 1 FROM pack_garbage LIMIT 1").toArray().length > 0
+    )
       await this.collectPacks();
     return true;
   }
@@ -1921,7 +1962,7 @@ export class Repo extends DurableObject<Env> {
         now,
       )
       .toArray()[0];
-    if (rel) {
+    if (rel !== undefined) {
       const keys = this.sql
         .exec<{ key: string }>(
           "SELECT key FROM pack_releases WHERE holder = ? AND network = ? AND at <= ? LIMIT 1000",
@@ -1948,12 +1989,12 @@ export class Repo extends DurableObject<Env> {
         now,
       )
       .toArray()[0];
-    if (due) {
+    if (due !== undefined) {
       const page = await this.env.PACKS.list({
         prefix: due.prefix,
         limit: 1000,
       });
-      if (page.objects.length)
+      if (page.objects.length > 0)
         await this.env.PACKS.delete(page.objects.map((o) => o.key));
       if (!page.truncated)
         this.sql.exec("DELETE FROM sweeps WHERE prefix = ?", due.prefix);
@@ -1986,10 +2027,11 @@ export class Repo extends DurableObject<Env> {
     const packs = this.packList();
     const plan = repackPlan(packs, undefined, repackMax(this.env));
     const repo = this.meta("key");
-    if (plan === null || !repo) return;
+    if (plan === null || repo === undefined) return;
     const merge = plan.map((i) => {
       const p = packs[i];
-      if (!p) throw new Error(`repack plan names pack ${i} of ${packs.length}`);
+      if (p === undefined)
+        throw new Error(`repack plan names pack ${i} of ${packs.length}`);
       return p.key;
     });
     const key = `${repo}/${Date.now()}-${crypto.randomUUID()}.pack`;
@@ -2021,11 +2063,11 @@ export class Repo extends DurableObject<Env> {
         );
       }
       // Objects kept packs hold were left out, so it overlaps none of them.
-      if (out.objects)
-        this.insertPack(key, out.objects, out.bytes, 0, "githost");
+      if (out.objects > 0)
+        this.insertPack(key, out.objects, out.bytes, 0, "githost", undefined);
       return true;
     });
-    if (!swapped || !out.objects)
+    if (!swapped || out.objects === 0)
       this.sql.exec(
         "INSERT OR REPLACE INTO pack_garbage (key, at) VALUES (?, ?)",
         key,
@@ -2049,10 +2091,10 @@ export class Repo extends DurableObject<Env> {
       )
       .toArray()
       .map((r) => r.key);
-    if (due.length) {
+    if (due.length > 0) {
       // Packs may be shared with forks: the network's ledger deletes those nobody holds.
       const network = this.meta("network");
-      if (network)
+      if (network !== undefined)
         await this.env.REPO.get(
           this.env.REPO.idFromName(ledgerName(network)),
         ).releasePacks(this.meta("key") ?? "", due);
@@ -2067,10 +2109,11 @@ export class Repo extends DurableObject<Env> {
       .toArray()[0]?.at;
     // Pinned packs only: come back when the snapshot's day is up (dropping it earlier sets its own).
     const wake =
-      next != null
+      next !== undefined && next !== null
         ? next + PACK_GRACE_MS
         : pinned !== null &&
-            this.sql.exec("SELECT 1 FROM pack_garbage LIMIT 1").toArray().length
+            this.sql.exec("SELECT 1 FROM pack_garbage LIMIT 1").toArray()
+              .length > 0
           ? pinned + 1
           : null;
     if (wake !== null) {
@@ -2091,14 +2134,17 @@ export class Repo extends DurableObject<Env> {
    */
   async search(a: Asker, req: rs.RepoSearchReq): Promise<rs.RepoSearchRes> {
     // V2: an agent's chain caps its role here too (its ancestors' rows, and their memberships with its own).
-    const chain = a.job ? [] : (a.subject.chain ?? []).map((c) => c.login);
+    const chain =
+      a.job !== null ? [] : (a.subject.chain ?? []).map((c) => c.login);
     const part = this.policy(
-      a.job
+      a.job !== null
         ? JOB_ACTOR
         : a.subject.type === "Anonymous"
           ? null
           : a.subject.login,
-      a.job ? { run: a.job.run, job: a.job.job, att: a.job.att } : undefined,
+      a.job !== null
+        ? { run: a.job.run, job: a.job.job, att: a.job.att }
+        : undefined,
       a.meter,
       chain,
     );
@@ -2143,12 +2189,13 @@ export class Repo extends DurableObject<Env> {
     }
     if (!may("contents:read")) return deny();
     const head = this.headRef();
-    const tip = head ? (this.ref(head)?.oid ?? null) : null;
+    const tip = head === undefined ? null : (this.ref(head)?.oid ?? null);
     const st = {
-      key: this.meta("key"),
+      key: this.meta("key") ?? null,
       packs: this.packList().map((p) => p.key),
     };
-    const fork = this.meta("parent") !== null || this.meta("fork") !== null;
+    const fork =
+      this.meta("parent") !== undefined || this.meta("fork") !== undefined;
     if (req.kind === "commits") {
       const walk = rs.commitWalk(this.sql);
       const behind =
@@ -2189,7 +2236,7 @@ export class Repo extends DurableObject<Env> {
     const k = `search_asked_${what}`;
     if (Number(this.meta(k) ?? 0) > now - rs.SEARCH_ASK_MS) return;
     const q = (this.env as SearchEnv).SEARCH_INDEX;
-    if (!q) return;
+    if (q === undefined) return;
     this.setMeta(k, String(now));
     const repo = handleOf(full);
     await q
@@ -2254,7 +2301,12 @@ export class Repo extends DurableObject<Env> {
       .exec<{ key: string }>("SELECT key FROM packs ORDER BY seq")
       .toArray()
       .map((p) => p.key);
-    return { refs, head: this.headRef(), packs, key: this.meta("key") };
+    return {
+      refs,
+      head: this.headRef() ?? null,
+      packs,
+      key: this.meta("key") ?? null,
+    };
   }
 
   /**
@@ -2272,29 +2324,30 @@ export class Repo extends DurableObject<Env> {
   } {
     const head = this.headRef();
     const rows = new Map<string, RefRow>();
-    const add = (r: RefRow | null | undefined) => {
-      if (r) rows.set(r.name, r);
+    const add = (r: RefRow | undefined) => {
+      if (r !== undefined) rows.set(r.name, r);
     };
-    const named = (n: string): RefRow | null => {
+    const named = (n: string): RefRow | undefined => {
       const pull = /^refs\/pull\/(\d+)\/head$/.exec(n);
-      if (pull) {
+      if (pull !== null) {
         const h = this.sql
           .exec<{ head: string }>(
             "SELECT head FROM reviews WHERE id = ?",
             Number(pull[1]),
           )
           .toArray()[0];
-        return h ? { name: n, oid: h.head, peeled: null } : null;
+        return h === undefined
+          ? undefined
+          : { name: n, oid: h.head, peeled: null };
       }
-      return (
-        this.sql
-          .exec<RefRow>("SELECT name, oid, peeled FROM refs WHERE name = ?", n)
-          .toArray()[0] ?? null
-      );
+      return this.sql
+        .exec<RefRow>("SELECT name, oid, peeled FROM refs WHERE name = ?", n)
+        .toArray()[0];
     };
     for (const name of names.slice(0, 8)) {
+      // An empty name resolves to nothing (no ref is named "", and it isn't an id).
       const ref = name ?? head;
-      if (!ref) continue;
+      if (ref === undefined) continue;
       for (const n of [ref, `refs/heads/${ref}`, `refs/tags/${ref}`])
         add(named(n));
       if (/^[0-9a-f]{7,39}$/.test(ref)) {
@@ -2312,7 +2365,7 @@ export class Repo extends DurableObject<Env> {
           add(r);
       }
     }
-    if (head) add(named(head));
+    if (head !== undefined) add(named(head));
     const packs = this.sql
       .exec<{ key: string }>("SELECT key FROM packs ORDER BY seq")
       .toArray()
@@ -2321,9 +2374,9 @@ export class Repo extends DurableObject<Env> {
       refs: [...rows.values()].sort((a, b) =>
         a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
       ),
-      head,
+      head: head ?? null,
       packs,
-      key: this.meta("key"),
+      key: this.meta("key") ?? null,
     };
   }
 
@@ -2346,22 +2399,20 @@ export class Repo extends DurableObject<Env> {
    * HEAD's target: the default branch set by PATCH /repos/:o/:r while it exists; otherwise main,
    * master, the first branch by name. A few indexed lookups, whatever the number of refs.
    */
-  private headRef(): string | null {
+  private headRef(): string | undefined {
     const has = (n: string) =>
       this.sql.exec("SELECT 1 FROM refs WHERE name = ?", n).toArray().length >
       0;
     const chosen = this.meta("default_branch");
-    if (chosen && has(chosen)) return chosen;
+    if (chosen !== undefined && has(chosen)) return chosen;
     for (const n of ["refs/heads/main", "refs/heads/master"])
       if (has(n)) return n;
     // '0' follows '/': every name under refs/heads/, in order.
-    return (
-      this.sql
-        .exec<{ name: string }>(
-          "SELECT name FROM refs WHERE name >= 'refs/heads/' AND name < 'refs/heads0' ORDER BY name LIMIT 1",
-        )
-        .toArray()[0]?.name ?? null
-    );
+    return this.sql
+      .exec<{ name: string }>(
+        "SELECT name FROM refs WHERE name >= 'refs/heads/' AND name < 'refs/heads0' ORDER BY name LIMIT 1",
+      )
+      .toArray()[0]?.name;
   }
 
   /**
@@ -2405,7 +2456,10 @@ export class Repo extends DurableObject<Env> {
           for (;;) {
             if (first) {
               const name = this.headRef();
-              head = name ? { name, oid: this.cur(name), peeled: null } : null;
+              head =
+                name === undefined
+                  ? null
+                  : { name, oid: this.cur(name), peeled: null };
             }
             const refs = this.refsAfter(after, ADVERTISE_PAGE);
             const last = refs.length < ADVERTISE_PAGE;
@@ -2422,10 +2476,10 @@ export class Repo extends DurableObject<Env> {
                   });
             first = false;
             const lastRef = refs.at(-1);
-            if (lastRef) after = lastRef.name;
-            if (page.length) ctl.enqueue(page);
+            if (lastRef !== undefined) after = lastRef.name;
+            if (page.length > 0) ctl.enqueue(page);
             if (last) return ctl.close();
-            if (page.length) return;
+            if (page.length > 0) return;
           }
         },
       },
@@ -2466,9 +2520,9 @@ export class Repo extends DurableObject<Env> {
     bytes: number,
     duplicates: number,
     agent: string,
-    known?: string[],
+    known: string[] | undefined,
   ): void {
-    if (known) {
+    if (known !== undefined) {
       const seen = new Set(known);
       const keys = this.sql
         .exec<{ key: string }>("SELECT key FROM packs")
@@ -2495,7 +2549,7 @@ export class Repo extends DurableObject<Env> {
     const ref = this.headRef();
     return {
       packs: this.packList(),
-      head: ref ? { ref, oid: this.cur(ref) } : null,
+      head: ref === undefined ? null : { ref, oid: this.cur(ref) },
     };
   }
 
@@ -2506,7 +2560,8 @@ export class Repo extends DurableObject<Env> {
         repo: this.meta("name") ?? "",
         name: p.name,
         kind: p.kind as Kind,
-        ...(p.id ? { id: p.id } : {}),
+        // overlap/store.ts stores a pusher without an id as 0.
+        ...(p.id !== undefined && p.id !== 0 ? { id: p.id } : {}),
         owner: p.owner ?? null,
       },
       type,
@@ -2594,7 +2649,7 @@ export class Repo extends DurableObject<Env> {
         FORK_PULLS_FOLLOWED,
       )
       .toArray();
-    return rows.length ? { outgoing_pulls: rows } : {};
+    return rows.length > 0 ? { outgoing_pulls: rows } : {};
   }
 
   private emitRefUpdate(a: Actor, u: Update, reason: Reason, at: number): void {
@@ -2618,7 +2673,10 @@ export class Repo extends DurableObject<Env> {
         commits: [],
         head_commit: deleted
           ? null
-          : { id: u.new, ...(u.author ? { author: u.author } : {}) },
+          : {
+              id: u.new,
+              ...(u.author !== undefined ? { author: u.author } : {}),
+            },
         pusher: { name: a.name, email: null },
         reason,
         // Ours: provenance (docs/api/record.md "Provenance"): who pushed (by id), for whom, the push's
@@ -2637,7 +2695,7 @@ export class Repo extends DurableObject<Env> {
       at,
     );
     const m = /^refs\/(heads|tags)\/(.+)$/.exec(u.ref);
-    if (!m || (!created && !deleted)) return;
+    if (m === null || (!created && !deleted)) return;
     const ref_type = m[1] === "heads" ? "branch" : "tag";
     const payload: Record<string, unknown> = {
       ref: m[2],
@@ -2704,10 +2762,10 @@ export class Repo extends DurableObject<Env> {
     actor: string | Actor,
     updates: Update[],
     atomic: boolean,
-    pack?: NewPack,
-    pushed?: prov.PushProvenance,
+    pack: NewPack | undefined,
+    pushed: prov.PushProvenance | undefined,
     /** Runs in the same transaction once every update has applied (commitFiles: the mirror). */
-    within?: () => void,
+    within: (() => void) | undefined,
   ): Promise<{
     results: { ref: string; error: string | null }[];
     overlaps: ov.PushOverlap[];
@@ -2737,8 +2795,11 @@ export class Repo extends DurableObject<Env> {
       });
       const results = checked.map((c) => c.result);
       // The updates that go ahead, in their order.
-      const applied = checked.filter((c) => !c.result.error).map((c) => c.u);
-      if (atomic && results.some((r) => r.error)) {
+      const applied = checked
+        .filter((c) => c.result.error === null)
+        .map((c) => c.u);
+      const allOk = results.every((r) => r.error === null);
+      if (atomic && !allOk) {
         return results.map((r) => ({
           ref: r.ref,
           error: r.error ?? "atomic push failed",
@@ -2747,7 +2808,7 @@ export class Repo extends DurableObject<Env> {
       const now = Date.now();
       // The pushed pack becomes visible with the first ref that needs it, in the same
       // transaction; a push whose updates are all refused leaves no pack behind.
-      if (pack && results.some((r) => !r.error)) {
+      if (pack !== undefined && applied.length > 0) {
         this.insertPack(
           pack.key,
           pack.objects,
@@ -2760,8 +2821,12 @@ export class Repo extends DurableObject<Env> {
       const quiet = quietRefs(applied, this.headRef());
       for (const u of applied)
         this.apply(a, u, u.reason ?? "push", now, quiet.has(u.ref));
-      if (within && results.every((r) => !r.error)) within();
-      if (pack?.commits?.length && results.some((r) => !r.error)) {
+      if (within !== undefined && allOk) within();
+      if (
+        pack?.commits !== undefined &&
+        pack.commits.length > 0 &&
+        applied.length > 0
+      ) {
         const seq = this.sql
           .exec<{ seq: number }>("SELECT max(seq) AS seq FROM ref_log")
           .one().seq;
@@ -2775,16 +2840,16 @@ export class Repo extends DurableObject<Env> {
         );
       }
       // Pull requests following a pushed branch keep the push's sessions (their summary).
-      if (pushed)
+      if (pushed !== undefined)
         for (const u of applied)
           prov.recordPullSessions(this.sql, u.ref, a, pushed, now);
       // Overlap: the pushed paths, looked up for the pusher's `remote:` lines and left for the
       // alarm's index step (one row per ref; the engine answers ≤ 21 refs per push).
-      const head = this.headRef();
+      const head = this.headRef() ?? null;
       applied.forEach((u) => {
-        if (!u.paths) return;
+        if (u.paths === undefined) return;
         const kind = ov.wantsPaths(u.ref, head, u.new);
-        if (!kind) return;
+        if (kind === null) return;
         ov.record(
           this.sql,
           a,
@@ -2797,10 +2862,10 @@ export class Repo extends DurableObject<Env> {
         );
         recorded = true;
         const o =
-          kind === "index" && u.paths.paths
+          kind === "index" && u.paths.paths !== null
             ? ov.lookup(this.sql, u.ref, u.paths.paths, a.name)
             : null;
-        if (o) overlaps.push(o);
+        if (o !== null) overlaps.push(o);
       });
       // Watches (watches/store.ts): what each update changed against its old tip (the engine's
       // paths and the ones it set back to the default branch's, or a server-side commit's edits),
@@ -2819,7 +2884,7 @@ export class Repo extends DurableObject<Env> {
     if (recorded) await retainBy(this.ctx.storage, "overlap", Date.now());
     await this.mirrorDue();
     await this.flush();
-    if (pack) await this.scheduleRepack();
+    if (pack !== undefined) await this.scheduleRepack();
     return { results: out, overlaps };
   }
 
@@ -2853,7 +2918,7 @@ export class Repo extends DurableObject<Env> {
         error: "a commit goes on a branch: refs/heads/<name>",
         status: 422,
       };
-    if (!req.edits.length) return { error: "no edits", status: 422 };
+    if (req.edits.length === 0) return { error: "no edits", status: 422 };
     if (req.edits.length > COMMIT_MAX_EDITS)
       return {
         error: `at most ${COMMIT_MAX_EDITS} files per commit; push larger changes with git`,
@@ -2866,7 +2931,8 @@ export class Repo extends DurableObject<Env> {
         status: 413,
       };
     const storageKey = this.meta("key");
-    if (!storageKey) return { error: "repository not found", status: 404 };
+    if (storageKey === undefined)
+      return { error: "repository not found", status: 404 };
     this.committer ??= new cg.Committer();
     const paths = req.edits.map((e) => e.path);
     const head = this.headRef();
@@ -2877,17 +2943,17 @@ export class Repo extends DurableObject<Env> {
       const expect = req.expect ?? ZERO_ID;
       // A new branch starts from `from`, and only while it doesn't exist; without `from`, only as
       // the first commit of an empty repository.
-      if (req.from && tip !== ZERO_ID)
+      if (req.from !== undefined && tip !== ZERO_ID)
         return {
           error: `${req.ref.slice("refs/heads/".length)} exists: commit to it, or name a new branch`,
           status: 422,
         };
       if (
-        !req.from &&
+        req.from === undefined &&
         tip === ZERO_ID &&
         (expect !== ZERO_ID ||
-          (head !== null && this.cur(head) !== ZERO_ID) ||
-          this.sql.exec("SELECT 1 FROM refs LIMIT 1").toArray().length)
+          (head !== undefined && this.cur(head) !== ZERO_ID) ||
+          this.sql.exec("SELECT 1 FROM refs LIMIT 1").toArray().length > 0)
       )
         return {
           error: `no branch ${req.ref.slice("refs/heads/".length)}: start it with from (a branch or commit to start at)`,
@@ -2939,18 +3005,18 @@ export class Repo extends DurableObject<Env> {
           },
         );
         const j = (await res.json()) as {
-          dirs?: Record<string, cg.Row[] | null>;
-          error?: string;
+          dirs?: Record<string, cg.Row[] | null> | undefined;
+          error?: string | undefined;
         };
-        if (!res.ok || !j.dirs)
-          return req.from && tip === ZERO_ID
+        if (!res.ok || j.dirs === undefined)
+          return req.from !== undefined && tip === ZERO_ID
             ? {
                 error: `from: ${req.from} isn't a commit here (${j.error ?? res.status})`,
                 status: 422,
               }
             : { error: `engine: ${j.error ?? res.status}`, status: 502 };
         for (const [d, rows] of Object.entries(j.dirs))
-          if (rows) dirs[d] = rows;
+          if (rows !== null) dirs[d] = rows;
       }
       const now = Date.now();
       const who = {
@@ -2964,7 +3030,7 @@ export class Repo extends DurableObject<Env> {
           dirs,
           edits: req.edits.map((e) => ({
             path: e.path,
-            ...(e.mode ? { mode: e.mode } : {}),
+            ...(e.mode !== undefined ? { mode: e.mode } : {}),
             ...(e.base !== undefined ? { base: e.base } : {}),
           })),
           author: who,
@@ -2985,7 +3051,7 @@ export class Repo extends DurableObject<Env> {
       // The seam for pre-receive hooks (when they exist): they see the edits and the commit before
       // anything is stored, as they would a push.
       const refused = this.preReceive(a, req.ref, tip, out);
-      if (refused) return { error: refused, status: 422 };
+      if (refused !== null) return { error: refused, status: 422 };
       const key = `${storageKey}/${now}-${crypto.randomUUID()}.pack`;
       await this.env.PACKS.put(packKey(key), pack);
       const known = this.packList().map((p) => p.key);
@@ -3018,8 +3084,9 @@ export class Repo extends DurableObject<Env> {
           },
         )
       ).results;
-      if (!r) throw new Error("push answered no result for its one update");
-      if (!r.error) {
+      if (r === undefined)
+        throw new Error("push answered no result for its one update");
+      if (r.error === null) {
         return {
           ok: {
             commit: out.commit,
@@ -3052,18 +3119,24 @@ export class Repo extends DurableObject<Env> {
   /** Schedule the mirror's alarm pass when the default branch moved under it. */
   private async mirrorDue(): Promise<void> {
     const head = this.headRef();
-    if (tm.stale(this.sql, head, head ? this.cur(head) : null))
+    if (
+      tm.stale(
+        this.sql,
+        head ?? null,
+        head === undefined ? null : this.cur(head),
+      )
+    )
       await retainBy(this.ctx.storage, "tree_mirror", Date.now());
   }
 
   /** One page of the mirror's rebuild (an engine `tree-delta` call). Returns when it's next due. */
   private async mirrorPass(now: number): Promise<number | null> {
-    const head = this.headRef();
-    const tip = head ? this.cur(head) : null;
+    const head = this.headRef() ?? null;
+    const tip = head === null ? null : this.cur(head);
     const want = this.ctx.storage.transactionSync(() =>
       tm.due(this.sql, head, tip === ZERO_ID ? null : tip),
     );
-    if (!want) return null;
+    if (want === null) return null;
     const res = await engineFetch(
       this.env,
       `${this.env.ENGINE_URL}/repos/${this.meta("key")}/tree-delta`,
@@ -3083,14 +3156,15 @@ export class Repo extends DurableObject<Env> {
       },
     );
     const j = (await res.json()) as {
-      dirs?: [string, cg.Row[] | null][];
-      next?: string | null;
-      error?: string;
+      dirs?: [string, cg.Row[] | null][] | undefined;
+      next?: string | null | undefined;
+      error?: string | undefined;
     };
-    if (!res.ok || !j.dirs)
+    const dirs = j.dirs;
+    if (!res.ok || dirs === undefined)
       throw new Error(`tree-delta: ${j.error ?? res.status}`);
     const done = this.ctx.storage.transactionSync(() =>
-      tm.applyPage(this.sql, j.dirs!, j.next ?? null),
+      tm.applyPage(this.sql, dirs, j.next ?? null),
     );
     // Another page, or the tip moved again while this rebuild ran: due now. Else nothing to do.
     if (!done) return now;
@@ -3137,7 +3211,7 @@ export class Repo extends DurableObject<Env> {
         // Ours (provenance): who by id, for whom, and the push's session option.
         .map(({ owner, owner_id, chain, ...r }) => ({
           ...r,
-          on_behalf_of: owner ? { login: owner, id: owner_id } : null,
+          on_behalf_of: owner !== null ? { login: owner, id: owner_id } : null,
           chain: prov.chainJson(prov.parseChain(chain)),
         }))
     );
@@ -3160,12 +3234,12 @@ export class Repo extends DurableObject<Env> {
       )
       .one().n;
     return {
-      head: this.headRef(),
+      head: this.headRef() ?? null,
       refs,
       updatedAt: r?.at ?? null,
       lastPush: r ?? null,
       openReviews,
-      description: this.meta("description"),
+      description: this.meta("description") ?? null,
     };
   }
 
@@ -3175,14 +3249,20 @@ export class Repo extends DurableObject<Env> {
    * GitHub's `changes`, which also brings the index's head up to date.
    */
   async editRepo(
-    p: { description?: string | null; defaultBranch?: string },
+    p: {
+      description?: string | null | undefined;
+      defaultBranch?: string | undefined;
+    },
     by: Actor = SYSTEM,
   ): Promise<"ok" | "no branch"> {
     const ref =
-      p.defaultBranch === undefined ? null : `refs/heads/${p.defaultBranch}`;
+      p.defaultBranch === undefined
+        ? undefined
+        : `refs/heads/${p.defaultBranch}`;
     if (
-      ref &&
-      !this.sql.exec("SELECT 1 FROM refs WHERE name = ?", ref).toArray().length
+      ref !== undefined &&
+      this.sql.exec("SELECT 1 FROM refs WHERE name = ?", ref).toArray()
+        .length === 0
     )
       return "no branch";
     await this.accessChange(
@@ -3191,15 +3271,19 @@ export class Repo extends DurableObject<Env> {
         const changes: Record<string, { from: string | null }> = {};
         if (p.description !== undefined) {
           const from = this.meta("description");
-          const to = p.description || null;
+          // "" clears it, as null does.
+          const to =
+            p.description === null || p.description === ""
+              ? undefined
+              : p.description;
           if (from !== to) {
-            changes.description = { from };
-            if (to === null)
+            changes.description = { from: from ?? null };
+            if (to === undefined)
               this.sql.exec("DELETE FROM meta WHERE k = 'description'");
             else this.setMeta("description", to);
           }
         }
-        if (ref) {
+        if (ref !== undefined) {
           const from = this.headRef();
           if (from !== ref) {
             changes.default_branch = {
@@ -3212,7 +3296,7 @@ export class Repo extends DurableObject<Env> {
         return changes;
       },
       (changes) =>
-        Object.keys(changes).length
+        Object.keys(changes).length > 0
           ? { type: "repository", action: "edited", payload: { changes } }
           : null,
     );
@@ -3237,7 +3321,10 @@ export class Repo extends DurableObject<Env> {
     return {
       state,
       resolved: r,
-      row: r ? (prov.provenanceRows(this.sql, [r.oid])[r.oid] ?? null) : null,
+      row:
+        r === null
+          ? null
+          : (prov.provenanceRows(this.sql, [r.oid])[r.oid] ?? null),
     };
   }
 
@@ -3255,6 +3342,7 @@ export class Repo extends DurableObject<Env> {
     const out = this.ctx.storage.transactionSync(() => {
       const r = prov.attachSessions(this.sql, who, oids, session);
       if (!r.ok) return r;
+      const owner = a.owner ?? null;
       const now = Date.now();
       const heads = this.sql
         .exec<{ id: number }>(
@@ -3271,7 +3359,8 @@ export class Repo extends DurableObject<Env> {
           action: "session_attached",
           session,
           commits: oids,
-          owner: a.owner ? { login: a.owner, id: a.ownerId ?? null } : null,
+          owner:
+            owner !== null ? { login: owner, id: a.ownerId ?? null } : null,
         },
         now,
       );
@@ -3305,7 +3394,7 @@ export class Repo extends DurableObject<Env> {
             oid,
           )
           .toArray()[0];
-      if (r) out[oid] = r;
+      if (r !== undefined) out[oid] = r;
     }
     return out;
   }
@@ -3329,7 +3418,7 @@ export class Repo extends DurableObject<Env> {
       title: string;
       description: string | null;
       reason: "push" | "api";
-      association?: Association;
+      association?: Association | undefined;
     },
   ): Promise<{ review: ReviewRow; created: boolean }> {
     const out = await this.tx((db, now) =>
@@ -3371,8 +3460,8 @@ export class Repo extends DurableObject<Env> {
       title: string;
       description: string | null;
       reason: "push" | "api";
-      association?: Association;
-      paths?: ov.PushPaths;
+      association?: Association | undefined;
+      paths?: ov.PushPaths | undefined;
     }[],
   ): Promise<{ id: number; created: boolean; overlap?: ov.PushOverlap }[]> {
     const out = await this.tx((db, now) =>
@@ -3394,14 +3483,15 @@ export class Repo extends DurableObject<Env> {
           now,
         );
         // A refs/for pull request's paths (overlap/store.ts), indexed as refs/pull/<n>/head.
-        if (!p.paths) return r;
+        if (p.paths === undefined) return r;
         const ref = `refs/pull/${r.id}/head`;
         // Against the target's tip (the engine's answer for refs/for/<default>), so no `before`.
         ov.record(this.sql, a, ref, ZERO_ID, p.head, p.paths, false, now);
-        const o = p.paths.paths
-          ? ov.lookup(this.sql, ref, p.paths.paths, a.name)
-          : null;
-        return o ? { ...r, overlap: o } : r;
+        const o =
+          p.paths.paths !== null
+            ? ov.lookup(this.sql, ref, p.paths.paths, a.name)
+            : null;
+        return o !== null ? { ...r, overlap: o } : r;
       }),
     );
     if ("error" in out) throw new Error(out.error);
@@ -3449,7 +3539,7 @@ export class Repo extends DurableObject<Env> {
     const t = this.sql
       .exec<{ target: string }>("SELECT target FROM reviews WHERE id = ?", n)
       .toArray()[0];
-    if (!t) return undefined;
+    if (t === undefined) return undefined;
     const tip = this.cur(t.target);
     return gate(this.sql, n, who, tip === ZERO_ID ? null : tip, methods);
   }
@@ -3483,10 +3573,10 @@ export class Repo extends DurableObject<Env> {
         n,
       )
       .toArray()[0];
-    if (!t || t.head !== head) return null;
+    if (t === undefined || t.head !== head) return null;
     const cur = this.cur(t.target);
     const tip = cur === ZERO_ID ? null : cur;
-    if (checked?.owners && checked.tip === tip)
+    if (checked !== null && checked.owners !== null && checked.tip === tip)
       await this.noteCheck(n, {
         head,
         tip: checked.tip,
@@ -3500,19 +3590,21 @@ export class Repo extends DurableObject<Env> {
       n,
       who,
       tip,
-      checked && checked.tip === tip ? checked.methods : null,
+      checked !== null && checked.tip === tip ? checked.methods : null,
     );
-    if (!g) return null;
+    if (g === undefined) return null;
     const ownersPending = g.blockers.some(
       (b) =>
         b.rule === "require_code_owner_reviews" &&
         b.reason === "code owners pending",
     );
     const needEngine =
-      !checked && tip && ((g.strict && !g.checked) || ownersPending)
+      checked === null &&
+      tip !== null &&
+      ((g.strict && !g.checked) || ownersPending)
         ? { owners: ownersPending }
         : null;
-    if (!needEngine && g.blockers.length)
+    if (needEngine === null && g.blockers.length > 0)
       this.sql.exec("UPDATE reviews SET auto_merge_due = NULL WHERE id = ?", n);
     const packs = this.sql
       .exec<{ key: string }>("SELECT key FROM packs ORDER BY seq")
@@ -3541,17 +3633,18 @@ export class Repo extends DurableObject<Env> {
       old: string;
       merged: string;
       method: pulls.MergeMethod;
-      requireApproval?: boolean;
-      who?: Who;
-      methods?: Methods | null;
-      rewritten?: [string, string][];
+      requireApproval?: boolean | undefined;
+      who?: Who | undefined;
+      methods?: Methods | null | undefined;
+      rewritten?: [string, string][] | undefined;
     },
   ): Promise<{
     error: "stale" | "not approved" | "changed" | "blocked" | null;
     review: ReviewRow | undefined;
     blockers?: Blocker[];
   }> {
-    const intoDefault = pulls.review(this.sql, id)?.target === this.headRef();
+    const target = pulls.review(this.sql, id)?.target;
+    const intoDefault = target !== undefined && target === this.headRef();
     const { rewritten, ...mm } = m;
     const out = await this.tx((db, now) => {
       const r = pulls.mergePull(
@@ -3568,7 +3661,11 @@ export class Repo extends DurableObject<Env> {
         const seq = this.sql
           .exec<{ seq: number }>("SELECT max(seq) AS seq FROM ref_log")
           .one().seq;
-        if (m.method === "rebase" && rewritten?.length)
+        if (
+          m.method === "rebase" &&
+          rewritten !== undefined &&
+          rewritten.length > 0
+        )
           prov.recordRewrites(this.sql, rewritten, a, seq, now);
         if (m.method === "squash") prov.markSquash(this.sql, m.merged);
       }
@@ -3763,31 +3860,29 @@ export class Repo extends DurableObject<Env> {
   pullView(
     n: number,
     include: {
-      reviews?: { page: number; perPage: number };
-      reviewComments?: { page: number; perPage: number };
+      reviews?: { page: number; perPage: number } | undefined;
+      reviewComments?: { page: number; perPage: number } | undefined;
       /** The pull's conversation comments (the issues store's, as GET …/issues/:n/comments). */
-      comments?: { perPage: number };
+      comments?: { perPage: number } | undefined;
       /** The head commit's latest check runs and combined status, from CI's store on this sql (GET …/pulls/:n/view); `repo`: owner/name as CI's routes name it. */
-      checks?: { perPage: number; repo: string };
+      checks?: { perPage: number; repo: string } | undefined;
       /** The base branch's required checks at the head: each context's wanted source and what satisfied it. */
-      required?: boolean;
+      required?: boolean | undefined;
       /** Other work changing this pull request's files (overlap/store.ts; the page's "Also changing these files"). */
-      overlaps?: boolean;
+      overlaps?: boolean | undefined;
     } = {},
   ) {
     const d = pulls.getPull(this.sql, n);
-    if (!d) return null;
+    if (d === undefined) return null;
     const s = this.stateFor([d.pull.target]);
-    const ci = include.checks
-      ? new CiStore(this.ctx.storage, this.env, include.checks.repo)
-      : null;
+    const checks = include.checks;
     return {
       version: this.version(),
       pull: d,
       tip: s.refs.find((r) => r.name === d.pull.target)?.oid ?? null,
       packs: s.packs,
       requested: pulls.requestedReviewers(this.sql, n),
-      ...(include.reviews
+      ...(include.reviews !== undefined
         ? {
             reviews: pulls.verdicts(
               this.sql,
@@ -3798,7 +3893,7 @@ export class Repo extends DurableObject<Env> {
           }
         : {}),
       // The pull request page's review comments (GET …/pulls/:n/page), in the same call.
-      ...(include.reviewComments
+      ...(include.reviewComments !== undefined
         ? {
             reviewComments: pulls.reviewComments(
               this.sql,
@@ -3809,35 +3904,34 @@ export class Repo extends DurableObject<Env> {
             ),
           }
         : {}),
-      ...(include.comments
+      ...(include.comments !== undefined
         ? this.commentEnds(n, include.comments.perPage)
         : {}),
-      ...(include.overlaps
+      ...(include.overlaps === true
         ? {
             overlaps:
               d.issue.state === "open" ? ov.pullOverlaps(this.sql, n) : [],
           }
         : {}),
-      ...(ci && include.checks
-        ? {
-            checkRuns: ci.checksForRef(
-              d.pull.head,
-              { latest: true },
-              include.checks.perPage,
-              0,
-            ),
-            status: ci.combinedStatus(d.pull.head, include.checks.perPage, 0),
-          }
-        : {}),
-      ...(include.required
+      ...(checks !== undefined ? this.headChecks(checks, d.pull.head) : {}),
+      ...(include.required === true
         ? { required: this.requiredAt(d.pull.target, d.pull.head) }
         : {}),
     };
   }
+  /** pullView's checks: the head commit's latest check runs and its combined status, from CI's store. */
+  private headChecks(o: { perPage: number; repo: string }, head: string) {
+    const ci = new CiStore(this.ctx.storage, this.env, o.repo);
+    return {
+      checkRuns: ci.checksForRef(head, { latest: true }, o.perPage, 0),
+      status: ci.combinedStatus(head, o.perPage, 0),
+    };
+  }
   /** The base's required checks at `head`: each context, the source its rule wants (app_id), and what satisfied it. */
   private requiredAt(target: string, head: string): RequiredCheck[] {
-    const rc = ruleFor(this.sql, target)?.rule.checks;
-    return rc?.contexts.length
+    // No rule, or a rule without required checks.
+    const rc = ruleFor(this.sql, target)?.rule.checks ?? null;
+    return rc !== null && rc.contexts.length > 0
       ? requiredChecksState(this.sql, head, rc.contexts, runnerContexts(rc))
           .checks
       : [];
@@ -3869,9 +3963,9 @@ export class Repo extends DurableObject<Env> {
     who: Who,
     methods: Methods | null,
   ) {
-    if (check) await this.noteCheck(n, check);
+    if (check !== null) await this.noteCheck(n, check);
     const d = pulls.getPull(this.sql, n);
-    return d
+    return d !== undefined
       ? {
           pull: d,
           gate: this.gate(n, who, methods),
@@ -3882,7 +3976,7 @@ export class Repo extends DurableObject<Env> {
   }
   /** A page of pull request `n`'s reviews, or null when there's no such pull request. */
   pullReviews(n: number, page: number, perPage: number) {
-    if (!pulls.pullRow(this.sql, n)) return null;
+    if (pulls.pullRow(this.sql, n) === undefined) return null;
     return {
       ...pulls.verdicts(this.sql, n, page, perPage),
       version: this.version(),
@@ -3909,7 +4003,13 @@ export class Repo extends DurableObject<Env> {
     const am = automerge.autoMergeOf(this.sql, n);
     const p = pulls.pullRow(this.sql, n);
     const key = this.meta("key");
-    if (!am || !p || !key || p.state === "merged" || p.state === "closed")
+    if (
+      am === undefined ||
+      p === undefined ||
+      key === undefined ||
+      p.state === "merged" ||
+      p.state === "closed"
+    )
       return null;
     return {
       pull: {
@@ -3948,7 +4048,7 @@ export class Repo extends DurableObject<Env> {
   private async queueAlarm(): Promise<void> {
     const now = Date.now();
     const bases = queue.queuedBases(this.sql);
-    if (!bases.length) return;
+    if (bases.length === 0) return;
     this.ctx.storage.transactionSync(() => {
       for (const base of bases) queue.tick(this.db, base, now);
     });
@@ -3988,8 +4088,8 @@ export class Repo extends DurableObject<Env> {
       const am = automerge.autoMergeOf(this.sql, n);
       const p = pulls.pullRow(this.sql, n);
       if (
-        !am ||
-        !p ||
+        am === undefined ||
+        p === undefined ||
         p.head !== head ||
         am.by.toLowerCase() !== a.name.toLowerCase() ||
         p.state === "merged" ||
@@ -4004,8 +4104,8 @@ export class Repo extends DurableObject<Env> {
         p.target,
       );
       if (
-        !blockers ||
-        blockers.length ||
+        blockers === undefined ||
+        blockers.length > 0 ||
         queue.queueOf(this.sql, p.target) === undefined
       ) {
         this.sql.exec(
@@ -4036,7 +4136,7 @@ export class Repo extends DurableObject<Env> {
   ): (queue.BuildJob & { key: string; packs: string[] }) | undefined {
     const j = queue.buildJob(this.sql, n, gen);
     const key = this.meta("key");
-    if (j === undefined || !key) return undefined;
+    if (j === undefined || key === undefined) return undefined;
     return {
       ...j,
       key,
@@ -4060,7 +4160,7 @@ export class Repo extends DurableObject<Env> {
     let packed = false;
     const out = await this.tx((db, now) => {
       const j = r.ok ? queue.buildJob(this.sql, n, gen) : undefined;
-      if (pack?.objects && j !== undefined) {
+      if (pack !== null && pack.objects > 0 && j !== undefined) {
         this.insertPack(
           pack.key,
           pack.objects,
@@ -4089,20 +4189,22 @@ export class Repo extends DurableObject<Env> {
     gen: number,
     mayMerge: boolean,
   ): Promise<Result<ReturnType<typeof queue.land>>> {
-    const intoDefault = queue.entryOf(this.sql, n)?.base === this.headRef();
+    const e = queue.entryOf(this.sql, n);
+    const intoDefault = e !== undefined && e.base === this.headRef();
     return this.tx((db, now) =>
       queue.land(db, n, gen, mayMerge, now, pulls.mergePull, intoDefault),
     );
   }
 
-  /** A base's merge queue (GET /queue/{branch}): its configuration and entries, in order. */
-  mergeQueue(base: string | null): {
-    base: string | null;
+  /** A base's merge queue (GET /queue/{branch}; undefined: the default branch's): its configuration and entries, in order. */
+  mergeQueue(base: string | undefined): {
+    base: string | undefined;
     config: ReturnType<typeof queue.queueOf>;
     entries: queue.ListedEntry[];
   } {
     const b = base ?? this.headRef();
-    if (!b) return { base: null, config: undefined, entries: [] };
+    if (b === undefined)
+      return { base: undefined, config: undefined, entries: [] };
     const config = queue.queueOf(this.sql, b);
     // Each entry with its pull request's title and author, and its group's required checks: rows
     // of this DO (at most MAX_ENTRIES), for the queue page.
@@ -4111,19 +4213,21 @@ export class Repo extends DurableObject<Env> {
       return {
         ...e,
         position: i + 1,
-        pr: p
-          ? {
-              title: p.title,
-              author: p.author,
-              authorKind: p.authorKind,
-              authorId: p.authorId ?? null,
-              owner: p.authorOwner ?? null,
-              ownerType: p.authorOwnerType ?? null,
-            }
-          : null,
-        checks: config
-          ? queue.groupChecks(this.sql, e, config.contexts, config.runner)
-          : null,
+        pr:
+          p !== undefined
+            ? {
+                title: p.title,
+                author: p.author,
+                authorKind: p.authorKind,
+                authorId: p.authorId ?? null,
+                owner: p.authorOwner ?? null,
+                ownerType: p.authorOwnerType ?? null,
+              }
+            : null,
+        checks:
+          config !== undefined
+            ? queue.groupChecks(this.sql, e, config.contexts, config.runner)
+            : null,
       };
     });
     return { base: b, config, entries };
@@ -4132,7 +4236,7 @@ export class Repo extends DurableObject<Env> {
   /** A page of pull request `n`'s threads with its head (for `outdated`), or null when there's no such pull request. */
   reviewThreads(n: number, page: number, perPage: number) {
     const p = pulls.pullRow(this.sql, n);
-    return p
+    return p !== undefined
       ? {
           ...threads.threads(this.sql, n, page, perPage),
           head: p.head,
@@ -4189,11 +4293,11 @@ export class Repo extends DurableObject<Env> {
     const read =
       decide(subject, policy, "issues:read").ok ||
       decide(subject, policy, "pulls:read").ok;
-    const role = policy ? roleOf(subject, policy) : null;
+    const role = policy !== null ? roleOf(subject, policy) : null;
     const write =
       read &&
       decide(subject, policy, "pulls:write").ok &&
-      !!role &&
+      role !== null &&
       rank(role) >= rank("write");
     const who = {
       login: to.login,
@@ -4229,20 +4333,22 @@ export class Repo extends DurableObject<Env> {
     d: dec.DecisionRecord | null,
     calls: { n: number },
   ): Promise<PrincipalRef> {
+    // An asker not yet known by id has id 0.
     if (
-      d &&
+      d !== null &&
       (login === "@asker" ||
         login.toLowerCase() === d.asked_by.login.toLowerCase()) &&
-      d.asked_by.id
+      d.asked_by.id !== 0
     )
       return d.asked_by;
     // An asker not yet known by id (a request made for the author, a grant from before ids): look them up.
     if (login === "@asker") {
-      if (!d) throw new StoreError(422, "no asker here; name who decides");
+      if (d === null)
+        throw new StoreError(422, "no asker here; name who decides");
       login = d.asked_by.login;
     }
     const c = collaboratorId(this.sql, login);
-    if (c?.id)
+    if (c !== null && c.id !== null)
       return {
         id: c.id,
         login: c.login,
@@ -4252,16 +4358,17 @@ export class Repo extends DurableObject<Env> {
       throw new StoreError(500, "decisions: one account lookup per act");
     calls.n++;
     const a = await accountStub(this.env, login).profile();
-    if (!a || a.type === "Organization")
+    if (a === null || a.type === "Organization")
       throw new StoreError(422, `${login} is not a user or agent`);
-    if (a.revokedAt != null) throw new StoreError(422, `${a.login} is revoked`);
+    if (a.revokedAt !== null)
+      throw new StoreError(422, `${a.login} is revoked`);
     const m = readMeta(this.sql);
     // A private personal repository: only its owner and collaborators can read it (org repositories: membership decides, checked when they act).
     if (
-      m &&
+      m !== undefined &&
       m.visibility === "private" &&
       m.ownerType !== "Organization" &&
-      !c &&
+      c === null &&
       a.login.toLowerCase() !== m.owner.toLowerCase()
     )
       throw new StoreError(422, `${a.login} has no access to this repository`);
@@ -4277,7 +4384,7 @@ export class Repo extends DurableObject<Env> {
     who: Decider | null,
   ): dec.DecisionJson {
     const base = dec.withDelegators(d);
-    if (!who) return base;
+    if (who === null) return base;
     return {
       ...base,
       viewer: dec.viewerOf(this.sql, d, who, dec.writerSuggestions(this.sql)),
@@ -4308,7 +4415,7 @@ export class Repo extends DurableObject<Env> {
 
   decisionGet(id: number, who: Decider) {
     const d = dec.getDecision(this.sql, id);
-    return d ? this.decisionJson(d, who) : null;
+    return d !== undefined ? this.decisionJson(d, who) : null;
   }
 
   /** Ask a decision of someone (kinds ask and merge; reviews and runs are asked by their own flows). */
@@ -4326,10 +4433,13 @@ export class Repo extends DurableObject<Env> {
     const issue = issues.issueRow(this.sql, q.subject);
     if (issue === undefined)
       return { error: "issue or pull request not found", status: 404 };
-    const pull = issue.pull ? pulls.pullRow(this.sql, q.subject) : null;
+    const pull =
+      issue.pull === 1 ? pulls.pullRow(this.sql, q.subject) : undefined;
     if (
       q.kind === "merge" &&
-      (!pull || pull.state === "merged" || issue.state === "closed")
+      (pull === undefined ||
+        pull.state === "merged" ||
+        issue.state === "closed")
     )
       return {
         error: "merge: the subject must be an open pull request",
@@ -4360,7 +4470,7 @@ export class Repo extends DurableObject<Env> {
           },
           asked_of: of,
           author:
-            q.kind === "merge" && pull
+            q.kind === "merge" && pull !== undefined
               ? {
                   login: pull.author,
                   id: null,
@@ -4384,13 +4494,13 @@ export class Repo extends DurableObject<Env> {
     input: {
       id: number;
       action: DecisionAct;
-      to?: string | null;
-      note?: string | null;
+      to?: string | null | undefined;
+      note?: string | null | undefined;
     },
   ): Promise<Result<{ decision: dec.DecisionJson; calls: number }>> {
     const calls = { n: 0 };
     const d = dec.getDecision(this.sql, input.id);
-    if (!d) return { error: "decision not found", status: 404 };
+    if (d === undefined) return { error: "decision not found", status: 404 };
     // Approving a run sends it to the runner, which this route's 4 calls don't cover: the run's
     // own endpoint does it (and settles this decision, under the same author rule).
     if (
@@ -4405,12 +4515,14 @@ export class Repo extends DurableObject<Env> {
     let to: PrincipalRef | null = null;
     try {
       if (input.action === "delegate") {
-        if (!input.to)
+        // Absent, null or "": nobody named.
+        const named = input.to ?? "";
+        if (named === "")
           return {
             error: 'delegate: name who decides (to), or "@asker"',
             status: 422,
           };
-        to = await this.principal(input.to, d, calls);
+        to = await this.principal(named, d, calls);
       }
     } catch (e) {
       if (e instanceof StoreError)
@@ -4477,7 +4589,10 @@ export class Repo extends DurableObject<Env> {
       );
     }
     if (d.kind !== "review") return;
-    if ((input(r) === "delegate" || input(r) === "take_back") && r.from)
+    if (
+      (input(r) === "delegate" || input(r) === "take_back") &&
+      r.from !== null
+    )
       pulls.swapReviewer(
         db,
         a,
@@ -4493,7 +4608,7 @@ export class Repo extends DurableObject<Env> {
         who.role === "write" ||
         who.role === "maintain" ||
         who.role === "admin" ||
-        !!who.siteAdmin;
+        who.siteAdmin === true;
       const event =
         d.state === "approved"
           ? r.result.counts
@@ -4529,8 +4644,8 @@ export class Repo extends DurableObject<Env> {
   } {
     const head = this.cur(ref);
     return {
-      key: this.meta("key"),
-      network: this.meta("network"),
+      key: this.meta("key") ?? null,
+      network: this.meta("network") ?? null,
       head: head === ZERO_ID ? null : head,
       packs: this.packList().map((p) => p.key),
     };
@@ -4556,7 +4671,7 @@ export class Repo extends DurableObject<Env> {
         FORK_LINKS_ON_DELETE + 1,
       )
       .toArray();
-    if (!out.length && !forks.length) return {};
+    if (out.length === 0 && forks.length === 0) return {};
     return {
       fork_links: {
         outgoing_pulls: out.slice(0, FORK_LINKS_ON_DELETE),
@@ -4570,7 +4685,7 @@ export class Repo extends DurableObject<Env> {
 
   /** Its storage key (r<id>), or null if no repository is here (deleted, or never made). */
   storageKeyHere(): string | null {
-    return readMeta(this.sql) ? this.meta("key") : null;
+    return readMeta(this.sql) === undefined ? null : (this.meta("key") ?? null);
   }
 
   /** In a fork: the base with storage key `baseKey` is gone; its pull requests stop following. */
@@ -4607,7 +4722,7 @@ export class Repo extends DurableObject<Env> {
     pack: NewPack | null,
     link: { fork: string; base: string; baseKey: string },
   ): Promise<Result<{ n: number; pull: pulls.PullData }>> {
-    if (pack)
+    if (pack !== null)
       await this.addPack(
         pack.key,
         pack.objects,
@@ -4617,9 +4732,16 @@ export class Repo extends DurableObject<Env> {
         pack.known,
         pack.commits,
       );
-    if (!network || network !== this.meta("network"))
+    if (network === null || network !== this.meta("network"))
       return {
         error: "the head repository is not in this repository's fork network",
+        status: 422,
+      };
+    // A fork's pull request follows a branch there (its outgoing link names it).
+    const headRef = pull.headRef;
+    if (headRef === null)
+      return {
+        error: "a fork's pull request needs its head branch",
         status: 422,
       };
     const r = await this.tx((db, now) => pulls.openPull(db, a, pull, now));
@@ -4627,7 +4749,7 @@ export class Repo extends DurableObject<Env> {
     // The fork's outgoing link, from here: this call's subrequest, not the Worker's, so POST
     // /pulls from a fork stays within its fixed count (tests/api/audit.ts).
     await repoStub(this.env, link.fork).linkPull(
-      pull.headRef!,
+      headRef,
       link.base,
       link.baseKey,
       r.ok,
@@ -4649,7 +4771,7 @@ export class Repo extends DurableObject<Env> {
     have: string[];
   } | null {
     const r = pulls.pullRow(this.sql, n);
-    if (!r) return null;
+    if (r === undefined) return null;
     const open =
       r.state !== "merged" &&
       this.sql
@@ -4680,7 +4802,7 @@ export class Repo extends DurableObject<Env> {
     head: string,
     pack: NewPack | null,
   ): Promise<Result<boolean>> {
-    if (pack)
+    if (pack !== null)
       await this.addPack(
         pack.key,
         pack.objects,
@@ -4749,7 +4871,7 @@ export class Repo extends DurableObject<Env> {
     const n = [
       ...new Set(numbers.filter((x) => Number.isInteger(x) && x > 0)),
     ].slice(0, 2000);
-    if (!n.length) return [];
+    if (n.length === 0) return [];
     return this.ctx.storage.sql
       .exec<{ number: number; pull: number }>(
         `SELECT number, pull FROM issues WHERE number IN (${n.map(() => "?").join(", ")})`,
@@ -4780,14 +4902,14 @@ export class Repo extends DurableObject<Env> {
   }> {
     const out = this.ctx.storage.transactionSync(() => {
       const before = id === null ? null : this.rel.get({ id }, true);
-      if (id !== null && !before)
+      if (id !== null && before === null)
         return { error: "not found" as const, release: null };
       if (r.tag !== undefined && this.rel.tagTaken(r.tag, id))
         return { error: "tag taken" as const, release: null };
-      if (tag && this.cur(tag.ref) !== tag.old)
+      if (tag !== null && this.cur(tag.ref) !== tag.old)
         return { error: "stale" as const, release: null };
       const now = Date.now();
-      if (tag) this.apply(a, tag, "release", now);
+      if (tag !== null) this.apply(a, tag, "release", now);
       let rid: number;
       if (id === null)
         rid = this.rel.insert(r as NewRelease, a.name, a.kind, now);
@@ -4826,38 +4948,45 @@ export class Repo extends DurableObject<Env> {
         { action, release: releaseJson(base, r), ...extra },
         at,
       );
-    if (!after) {
-      if (before) one("deleted", before);
+    if (after === null) {
+      if (before !== null) one("deleted", before);
       return;
     }
-    const published = !after.draft && (!before || !!before.draft);
+    // draft and prerelease are the rows' 0 or 1.
+    const published =
+      after.draft === 0 && (before === null || before.draft !== 0);
     const notify: NotifySpec = {
       subject: {
         type: "Release",
-        title: after.name || after.tag,
+        // An unnamed release (no name, or an empty one) goes by its tag.
+        title:
+          after.name === null || after.name === "" ? after.tag : after.name,
         url: `/api/v3/repos/${base.full}/releases/${after.id}`,
       },
       participants: [],
     };
-    if (!before) one("created", after);
-    if (before) {
+    if (before === null) one("created", after);
+    else {
       const changes: Record<string, { from: unknown }> = {};
       if (before.name !== after.name) changes.name = { from: before.name };
       if (before.body !== after.body) changes.body = { from: before.body };
       if (before.tag !== after.tag) changes.tag_name = { from: before.tag };
-      if (!before.draft && after.draft) one("unpublished", after);
+      if (before.draft === 0 && after.draft !== 0) one("unpublished", after);
       if (
-        Object.keys(changes).length ||
-        (!published && !!before.prerelease !== !!after.prerelease)
+        Object.keys(changes).length > 0 ||
+        (!published && before.prerelease !== after.prerelease)
       )
         one("edited", after, { changes });
     }
     if (published) one("published", after, { notify });
     if (
       published ||
-      (before && !after.draft && before.prerelease && !after.prerelease)
+      (before !== null &&
+        after.draft === 0 &&
+        before.prerelease !== 0 &&
+        after.prerelease === 0)
     )
-      one(after.prerelease ? "prereleased" : "released", after);
+      one(after.prerelease !== 0 ? "prereleased" : "released", after);
   }
 
   /** Delete a release (not its tag); returns the ids of its assets, whose bytes go next. */
@@ -4869,7 +4998,7 @@ export class Repo extends DurableObject<Env> {
     const out = this.ctx.storage.transactionSync(() => {
       const r = this.rel.get({ id }, true);
       const ids = this.rel.delete(id);
-      if (r) this.releaseEvents(a, r, null, base, Date.now());
+      if (r !== null) this.releaseEvents(a, r, null, base, Date.now());
       return ids;
     });
     await this.flush();
@@ -4888,17 +5017,19 @@ export class Repo extends DurableObject<Env> {
     },
   ) {
     const r = this.rel.get({ id: release }, true);
-    if (!r) return "no release" as const;
+    if (r === null) return "no release" as const;
     // Plans: room for it in the owner's storage (M6), asked when it's first reserved (not again
     // when a multipart upload records its id); then reported, so the reservation counts at once.
     const m =
-      plansOn(this.env) && asset.uploadId === null ? readMeta(this.sql) : null;
-    if (m) {
+      plansOn(this.env) && asset.uploadId === null
+        ? readMeta(this.sql)
+        : undefined;
+    if (m !== undefined) {
       const refused = await accountStub(this.env, m.owner).storageRoom(
         asset.size,
         "release asset",
       );
-      if (refused) return { refused };
+      if (refused !== null) return { refused };
     }
     const out = this.rel.reserveAsset(
       release,
@@ -4908,8 +5039,8 @@ export class Repo extends DurableObject<Env> {
       Date.now(),
     );
     if (typeof out === "string") return out;
-    if (m) await this.reportStorage();
-    return { asset: out, tag: r.tag, draft: !!r.draft };
+    if (m !== undefined) await this.reportStorage();
+    return { asset: out, tag: r.tag, draft: r.draft !== 0 };
   }
 
   /** An upload finished (GitHub has no event for assets; the release's JSON lists them). */
@@ -4961,7 +5092,8 @@ export class Repo extends DurableObject<Env> {
   }> {
     const out = this.ctx.storage.transactionSync(() => {
       let network = this.meta("network");
-      if (!network) this.setMeta("network", (network = crypto.randomUUID()));
+      if (network === undefined)
+        this.setMeta("network", (network = crypto.randomUUID()));
       const now = Date.now();
       this.sql.exec(
         "INSERT OR REPLACE INTO forks (name, by, at) VALUES (?, ?, ?)",
@@ -5007,9 +5139,9 @@ export class Repo extends DurableObject<Env> {
   ): Promise<boolean> {
     const ok = this.ctx.storage.transactionSync(() => {
       if (
-        this.packList().length ||
-        this.state().refs.length ||
-        this.meta("parent")
+        this.packList().length > 0 ||
+        this.state().refs.length > 0 ||
+        this.meta("parent") !== undefined
       )
         return false;
       const now = Date.now();
@@ -5075,9 +5207,9 @@ export class Repo extends DurableObject<Env> {
   } {
     const id = this.meta("parent_id");
     return {
-      parent: this.meta("parent"),
-      parentId: id === null ? null : Number(id),
-      network: this.meta("network"),
+      parent: this.meta("parent") ?? null,
+      parentId: id === undefined ? null : Number(id),
+      network: this.meta("network") ?? null,
     };
   }
 
@@ -5090,7 +5222,7 @@ export class Repo extends DurableObject<Env> {
     garbage: string[];
   } {
     return {
-      key: this.meta("key"),
+      key: this.meta("key") ?? null,
       ...this.forkInfo(),
       packs: this.packList().map((p) => p.key),
       garbage: this.sql
@@ -5148,9 +5280,9 @@ export class Repo extends DurableObject<Env> {
           holder,
         );
         if (
-          !this.sql
+          this.sql
             .exec("SELECT 1 FROM pack_holders WHERE key = ? LIMIT 1", k)
-            .toArray().length
+            .toArray().length === 0
         )
           out.push(k);
       }
@@ -5173,7 +5305,7 @@ export class Repo extends DurableObject<Env> {
     repo: string,
     h: Parameters<typeof hooks.createHook>[1],
   ): hooks.HookRow | { error: string } {
-    if (!repoIdentity(this.sql))
+    if (repoIdentity(this.sql) === undefined)
       setRepoIdentity(this.sql, {
         full_name: repo.includes("/") ? repo : `acceptance/${repo}`,
       });
@@ -5201,15 +5333,15 @@ export class Repo extends DurableObject<Env> {
 
   hookDelivery(id: number, delivery: number): hooks.DeliveryRow | null {
     const d = hooks.getDelivery(this.sql, id, delivery);
-    return (
-      d && {
-        ...d,
-        redeliverable:
-          !hooks.isCut(d) ||
-          (d.event_seq !== null &&
-            storedEvent(this.sql, d.event_seq) !== undefined),
-      }
-    );
+    return d === null
+      ? null
+      : {
+          ...d,
+          redeliverable:
+            !hooks.isCut(d) ||
+            (d.event_seq !== null &&
+              storedEvent(this.sql, d.event_seq) !== undefined),
+        };
   }
 
   /** For the `hooks` consumer: the hooks each event goes to, by seq. */
@@ -5223,14 +5355,14 @@ export class Repo extends DurableObject<Env> {
   /** For the delivery consumer: the request to send, or null if the hook is gone or inactive. */
   prepareDelivery(m: hooks.DeliveryMessage): PreparedDelivery | null {
     const h = hooks.getHook(this.sql, m.hook);
-    if (!h || (!h.active && m.event !== "ping")) return null;
+    if (h === null || (!h.active && m.event !== "ping")) return null;
     const repo = repoIdentity(this.sql);
-    if (!repo) return null;
+    if (repo === undefined) return null;
     const origin = (this.env.PUBLIC_ORIGIN ?? "").replace(/\/+$/, "");
     let body: string;
-    if (m.redeliver) {
+    if (m.redeliver !== undefined) {
       const d = hooks.getDelivery(this.sql, m.hook, m.redeliver);
-      if (!d) return null;
+      if (d === null) return null;
       if (hooks.isCut(d)) {
         // Stored cut short: the original body is re-built from its event while the outbox has it.
         const ev =
@@ -5255,7 +5387,8 @@ export class Repo extends DurableObject<Env> {
           events: h.events,
           config: {
             ...h.config,
-            secret: h.config.secret ? "********" : undefined,
+            // hooks/api.ts stores an empty secret as null.
+            secret: h.config.secret !== null ? "********" : undefined,
           },
         },
         repository: hooks.repositoryObject(

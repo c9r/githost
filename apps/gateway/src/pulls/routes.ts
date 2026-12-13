@@ -1469,9 +1469,13 @@ export const pullRoutes: Route[] = [
     async handler(c) {
       const b = query(c.url, "branch");
       const q = await c.stub.mergeQueue(
-        b === undefined ? null : b.startsWith("refs/") ? b : `refs/heads/${b}`,
+        b === undefined
+          ? undefined
+          : b.startsWith("refs/")
+            ? b
+            : `refs/heads/${b}`,
       );
-      if (q.base === null)
+      if (q.base === undefined)
         return fail(404, "the default branch has no merge queue");
       const branchName = q.base.replace(/^refs\/heads\//, "");
       if (q.config === undefined)
