@@ -14,7 +14,9 @@ import { type ArchiveFormat, archiveResponse } from "./archive";
 import {
   codeEngine,
   codeJson,
+  bytesOf,
   EngineError,
+  noRef,
   type RepoState,
   resolveRef,
   shortRef,
@@ -60,7 +62,7 @@ async function cached(
     { req: c.req, url: c.url, subject: c.auth.subject },
     `${version}\n${c.req.headers.get("accept") ?? ""}`,
   );
-  if (k.notModified) return k.notModified;
+  if (k.notModified !== null) return k.notModified;
   const res = await build();
   if (res.status === 200)
     for (const [h, v] of Object.entries(k.headers)) res.headers.set(h, v);
@@ -100,9 +102,10 @@ function resolve(
   s: RepoState,
   ref: string | null,
 ): { ref: string; oid: string } {
-  if (!ref && !s.head) return v3fail(409, "Git Repository is empty.");
+  if (noRef(ref) && s.head === null)
+    return v3fail(409, "Git Repository is empty.");
   return (
-    resolveRef(s, ref || null) ??
+    resolveRef(s, noRef(ref) ? null : ref) ??
     v3fail(404, `No commit found for the ref ${ref}`)
   );
 }
@@ -190,7 +193,7 @@ function fileOut(c: V3Ctx, head: string, f: EngineFile) {
     raw_url: `${origin(c)}/api/repos/${encodeURIComponent(c.repo.handle)}/raw?ref=${head}&path=${encodeURIComponent(f.path)}`,
     contents_url: `${l.api}/contents/${p}?ref=${head}`,
     ...(f.patch !== null ? { patch: f.patch } : {}),
-    ...(f.oldPath ? { previous_filename: f.oldPath } : {}),
+    ...(f.oldPath !== null ? { previous_filename: f.oldPath } : {}),
   };
 }
 const origin = (c: V3Ctx) => publicOrigin(c.env, c.url);
@@ -275,7 +278,7 @@ async function contentsAt(
   r: { ref: string; oid: string },
   path: string,
 ): Promise<Response> {
-  if (wantsRaw(c.req) && path) {
+  if (wantsRaw(c.req) && path !== "") {
     const res = await codeEngine(c.env, c.repo.key, "blob", s.packs, {
       commit: r.oid,
       path,
@@ -316,14 +319,18 @@ async function contentsAt(
   if (v.type === "dir") {
     // GitHub lists at most 1,000 entries of a directory, silently; past that, git/trees. The
     // body stays GitHub's (a bare array), and these headers say what was left out and where.
-    const more: Record<string, string> = v.truncated
-      ? {
-          "x-githost-truncated": `${v.entries!.length} of ${v.total} entries`,
-          link: `<${links(c).api}/git/trees/${v.oid}>; rel="tree"`,
-        }
-      : {};
+    const entries = v.entries;
+    if (entries === undefined)
+      throw new Error("the engine's directory listing has no entries");
+    const more: Record<string, string> =
+      v.truncated === true
+        ? {
+            "x-githost-truncated": `${entries.length} of ${v.total} entries`,
+            link: `<${links(c).api}/git/trees/${v.oid}>; rel="tree"`,
+          }
+        : {};
     return v3json(
-      v.entries!.map((e) => contentEntry(c, r.ref, e)),
+      entries.map((e) => contentEntry(c, r.ref, e)),
       200,
       more,
     );
@@ -422,8 +429,10 @@ async function treeAt(
     recursive,
     api: links(c).api,
   });
-  if (res.status !== 200 || !res.body) {
-    const v = (await res.json().catch(() => ({}))) as { error?: string };
+  if (res.status !== 200 || res.body === null) {
+    const v = await res
+      .json<{ error?: string | undefined }>()
+      .catch((): { error?: string | undefined } => ({}));
     if (res.status === 404) v3fail(404, "Not Found");
     if (res.status >= 400 && res.status < 500)
       v3fail(422, v.error ?? "not found");
@@ -455,7 +464,7 @@ async function blobAt(c: V3Ctx, sha: string): Promise<Response> {
     kind: "blob",
     ...(raw ? {} : { encoding: "base64" }),
   });
-  if (!res.ok || !res.body) {
+  if (!res.ok || res.body === null) {
     await res.body?.cancel();
     if (res.status === 404) v3fail(404, "Not Found");
     if (res.status === 413)
@@ -475,9 +484,12 @@ async function blobAt(c: V3Ctx, sha: string): Promise<Response> {
     });
   const size = Number(res.headers.get("x-githost-size") ?? 0);
   const head = `${JSON.stringify({ sha: oid, node_id: oid, size, url: `${links(c).api}/git/blobs/${oid}` }).slice(0, -1)},"content":"`;
-  return new Response(around(head, res.body, `","encoding":"base64"}`), {
-    headers: { "content-type": "application/json; charset=utf-8" },
-  });
+  return new Response(
+    around(head, bytesOf(res.body), `","encoding":"base64"}`),
+    {
+      headers: { "content-type": "application/json; charset=utf-8" },
+    },
+  );
 }
 
 /**
@@ -506,7 +518,7 @@ function around(
 async function listCommits(c: V3Ctx): Promise<Response> {
   const q = c.url.searchParams;
   const s = await c.stub.stateFor([q.get("sha")]);
-  if (!s.head && !q.get("sha")) return v3json([]);
+  if (s.head === null && noRef(q.get("sha"))) return v3json([]);
   const r = resolve(s, q.get("sha"));
   const { perPage, page } = paging(c.url);
   const cursor = q.get("cursor");
@@ -522,18 +534,18 @@ async function listCommits(c: V3Ctx): Promise<Response> {
     limit: perPage,
     ...(cursor !== null ? { cursor } : { skip: (page - 1) * perPage }),
   });
-  if (h.skipped > 0 && h.next)
+  if (h.skipped > 0 && h.next !== null)
     v3fail(
       422,
       "page is too deep for one request; follow the Link header's next URL instead",
     );
   const headers: Record<string, string> = {};
-  if (h.next && h.commits.length === perPage) {
+  if (h.next !== null && h.commits.length === perPage) {
     const next = new URL(c.url);
     next.searchParams.set("cursor", h.next);
     next.searchParams.set("page", String(page + 1));
     headers.link = `<${next.href}>; rel="next"`;
-  } else if (h.next && h.commits.length < perPage) {
+  } else if (h.next !== null && h.commits.length < perPage) {
     // The walk hit its per-request cap before filling the page: more may follow.
     const next = new URL(c.url);
     next.searchParams.set("cursor", h.next);
@@ -559,6 +571,12 @@ async function oneCommit(c: V3Ctx): Promise<Response> {
   });
 }
 
+/** A query parameter as a number; absent, 0 and non-numbers give the default. */
+function numberOr(raw: string | null, dflt: number): number {
+  const n = Number(raw);
+  return Number.isNaN(n) || n === 0 ? dflt : n;
+}
+
 async function compare(c: V3Ctx): Promise<Response> {
   const [, baseName, , headName] =
     /^(.+?)(\.\.\.?)(.+)$/.exec(param(c, "basehead")) ?? [];
@@ -570,8 +588,8 @@ async function compare(c: V3Ctx): Promise<Response> {
   const base = resolve(s, strip(baseName));
   const head = resolve(s, strip(headName));
   const { perPage, page } = {
-    perPage: Math.min(Number(c.url.searchParams.get("per_page")) || 250, 250),
-    page: Number(c.url.searchParams.get("page")) || 1,
+    perPage: Math.min(numberOr(c.url.searchParams.get("per_page"), 250), 250),
+    page: numberOr(c.url.searchParams.get("page"), 1),
   };
   return cached(c, `compare ${base.oid} ${head.oid} ${page} ${perPage}`, () =>
     compareAt(
@@ -604,7 +622,7 @@ async function compareAt(
     commits: EngineCommit[];
     files: EngineFile[] | null;
   }>(c, s, "compare", { base: base.oid, head: head.oid, page, perPage });
-  if (!v.mergeBase && base.oid !== head.oid)
+  if (v.mergeBase === null && base.oid !== head.oid)
     v3fail(404, `No common ancestor between ${names.base} and ${names.head}.`);
   const l = links(c);
   // One more engine call would fetch the base commits; the list carries the merge base, so
@@ -625,15 +643,16 @@ async function compareAt(
       diff_url: `${l.html}/compare/${c.params.basehead}.diff`,
       patch_url: `${l.html}/compare/${c.params.basehead}.patch`,
       base_commit: { sha: base.oid, url: `${l.api}/commits/${base.oid}` },
-      merge_base_commit: v.mergeBase
-        ? { sha: v.mergeBase, url: `${l.api}/commits/${v.mergeBase}` }
-        : null,
+      merge_base_commit:
+        v.mergeBase !== null
+          ? { sha: v.mergeBase, url: `${l.api}/commits/${v.mergeBase}` }
+          : null,
       status: v.status,
       ahead_by: v.aheadBy,
       behind_by: v.behindBy,
       total_commits: v.totalCommits,
       commits,
-      ...(v.files
+      ...(v.files !== null
         ? { files: v.files.map((f) => fileOut(c, head.oid, f)) }
         : {}),
     },
@@ -644,8 +663,10 @@ async function compareAt(
 
 function archive(format: ArchiveFormat) {
   return async (c: V3Ctx): Promise<Response> => {
-    const s = await c.stub.stateFor([c.params.ref || null]);
-    const r = resolve(s, c.params.ref || null);
+    const name =
+      c.params.ref === undefined || c.params.ref === "" ? null : c.params.ref;
+    const s = await c.stub.stateFor([name]);
+    const r = resolve(s, name);
     try {
       return await archiveResponse(
         c.env,
@@ -668,9 +689,8 @@ async function blame(c: V3Ctx): Promise<Response> {
   // Ours (GitHub has blame only in GraphQL): `/repos/{o}/{r}/blame/{path}?ref=&ranges=1-10`.
   const s = await c.stub.stateFor([c.url.searchParams.get("ref")]);
   const r = resolve(s, c.url.searchParams.get("ref"));
-  const path =
-    param(c, "path").replace(/^\/+|\/+$/g, "") ||
-    v3fail(422, "path is required");
+  const path = param(c, "path").replace(/^\/+|\/+$/g, "");
+  if (path === "") return v3fail(422, "path is required");
   let ranges: [number, number][] | null;
   try {
     ranges = parseRanges(c.url.searchParams.get("ranges"));
