@@ -63,14 +63,14 @@ export function threads(
   };
 }
 
-/** One thread by its id (the root comment's), or null. */
+/** One thread by its id (the root comment's), or undefined. */
 export function thread(
   sql: SqlStorage,
   n: number,
   id: number,
-): ThreadData | null {
+): ThreadData | undefined {
   const root = commentRows(sql, `${ROOTS} AND id = ?`, [n, id], 1, 0)[0];
-  if (!root) return null;
+  if (root === undefined) return undefined;
   const replies = commentRows(
     sql,
     "in_reply_to = ?",
@@ -102,11 +102,11 @@ export function resolveThread(
   now: number,
 ): boolean {
   const issue = mustIssue(db.sql, n);
-  if (!issue.pull) refuse(404, "pull request not found");
+  if (issue.pull === 0) refuse(404, "pull request not found");
   const t = thread(db.sql, n, id) ?? refuse(404, "review thread not found");
   const me = a.name.toLowerCase();
   if (!triage) {
-    if (issue.locked)
+    if (issue.locked === 1)
       refuse(
         403,
         "the conversation is locked: only someone with triage access resolves threads",
@@ -117,7 +117,7 @@ export function resolveThread(
         "only the pull request's author, the thread's author, or someone with triage access resolves a thread",
       );
   }
-  if (!!t.root.resolvedAt === resolved) return false;
+  if ((t.root.resolvedAt !== null) === resolved) return false;
   db.sql.exec(
     "UPDATE comments SET resolved_at = ?, resolved_by = ?, resolved_by_kind = ? WHERE id = ?",
     resolved ? now : null,
