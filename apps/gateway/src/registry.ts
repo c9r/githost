@@ -324,7 +324,7 @@ export class Registry extends DurableObject<Env> {
    */
   async sync(): Promise<MirrorStatus> {
     await migrateD1(this.sql, this.env.DB_ACCOUNTS, "accounts");
-    await this.mirror.flush();
+    await this.mirror.syncStep();
     return this.mirror.status();
   }
 

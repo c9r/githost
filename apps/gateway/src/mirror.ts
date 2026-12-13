@@ -11,8 +11,10 @@
 //   replays and retries are harmless and D1 converges on the DO.
 // - Drains run one at a time (a promise chain): the writer awaits them after its write (so the
 //   copy is current when the write returns), and the alarm retries what failed or was left.
-// - remirror(): every row (or a filter's) back into the outbox, drained a page per alarm step;
-//   D1 is rebuildable from the DO (backup and restore rely on it).
+// - remirror(): every row back into the outbox, a page of keys per alarm step (a seed cursor per
+//   table in `mirror_seed`, by keyset: never a whole table in one statement), drained as they go;
+//   a filter's rows (one login's) at once. D1 is rebuildable from the DO (backup and restore rely
+//   on it).
 // - remirror({ prune: true }) also removes what D1 has and the DO doesn't (a DO recovered to an
 //   earlier moment): once the outbox is empty, the alarm pages D1's keys table by table by keyset
 //   (≤ MIRROR_KEYS per query), and queues the ones absent here; the drain deletes them. The cursor
@@ -26,6 +28,7 @@ import { SIZE_WARN_BYTES } from "./storagewatch";
 import type { Migration } from "./migrate";
 import outbox0001 from "../migrations/mirror/0001-outbox.sql";
 import prune0003 from "../migrations/mirror/0003-prune.sql";
+import seed0004 from "../migrations/mirror/0004-seed.sql";
 
 export interface MirrorTable {
   /** Table name, the same in the DO and in D1. */
@@ -53,7 +56,7 @@ export const MIRROR_PAGES_PER_ALARM = 8;
 export const MIRROR_PAGES_PER_FLUSH = 8;
 
 export interface MirrorStatus {
-  /** Keys waiting to reach D1. */
+  /** Keys waiting to reach D1, and one for each table still being re-sent. */
   pending: number;
   /** A prune (remirror({ prune: true })) is under way. */
   pruning: boolean;
@@ -74,7 +77,8 @@ const tuple = (cols: readonly string[]) =>
 /**
  * The mirror's schema entries for a writer DO's migration list (src/migrate.ts), aspect "mirror":
  * v1 the outbox; v2 every existing row's key into it, once, so D1 gets rows from before the mirror
- * (local SQL, bounded by this object's rows; the alarm drains it); v3 the prune cursor.
+ * (local SQL, bounded by this object's rows; the alarm drains it); v3 the prune cursor; v4 the seed
+ * cursors (a whole table re-sent a page at a time).
  */
 export function mirrorMigrations(tables: readonly MirrorTable[]): Migration[] {
   return [
@@ -86,6 +90,7 @@ export function mirrorMigrations(tables: readonly MirrorTable[]): Migration[] {
       run: (st) => seed(st.sql, tables),
     },
     { aspect: "mirror", version: 3, name: "prune", sql: prune0003 },
+    { aspect: "mirror", version: 4, name: "seed-cursor", sql: seed0004 },
   ];
 }
 
@@ -167,10 +172,12 @@ export class Mirror {
     if (this.pending() > 0) void this.arm();
   }
 
-  /** Keys waiting to reach D1. */
+  /** Keys waiting to reach D1, and one for each table still being re-sent (mirror_seed). */
   pending(): number {
     return this.ctx.storage.sql
-      .exec<{ n: number }>("SELECT count(*) AS n FROM mirror_outbox")
+      .exec<{ n: number }>(
+        "SELECT (SELECT count(*) FROM mirror_outbox) + (SELECT count(*) FROM mirror_seed) AS n",
+      )
       .one().n;
   }
 
@@ -205,8 +212,14 @@ export class Mirror {
   async alarm(): Promise<void> {
     for (let i = 0; i < MIRROR_PAGES_PER_ALARM; i++) {
       // A page drained (more may follow), or, with the outbox empty, a prune page.
+      // A page drained; with the outbox empty, a seed page; with nothing to seed, a prune page (so a
+      // prune finishes only once every table has been re-sent).
       const run = this.chain.then(async () =>
-        (await this.drainPage()).empty ? this.prunePage() : true,
+        !(await this.drainPage()).empty
+          ? true
+          : this.seedPage()
+            ? true
+            : this.prunePage(),
       );
       this.chain = run.catch(() => {});
       let more = false;
@@ -233,9 +246,103 @@ export class Mirror {
    * drained by the alarm. Local SQL only (no subrequests): the outbox is the DO's own.
    */
   async remirror(only?: RemirrorFilter): Promise<number> {
-    const n = seed(this.ctx.storage.sql, this.tables, only);
+    const n =
+      only !== undefined
+        ? seed(this.ctx.storage.sql, this.tables, only)
+        : this.seedTables();
     await this.arm();
     return n;
+  }
+
+  /** A seed cursor for every mirrored table (restarting any under way): the alarm pages them. The number of tables. */
+  private seedTables(): number {
+    const sql = this.ctx.storage.sql;
+    let n = 0;
+    for (const t of this.tables) {
+      if (t.retired === true) continue;
+      sql.exec(
+        "INSERT OR REPLACE INTO mirror_seed (tbl, after) VALUES (?, NULL)",
+        t.name,
+      );
+      n++;
+    }
+    return n;
+  }
+
+  /** Whether a table is still being re-sent (mirror_seed). */
+  private seeding(): boolean {
+    return (
+      this.ctx.storage.sql.exec("SELECT 1 FROM mirror_seed LIMIT 1").toArray()
+        .length > 0
+    );
+  }
+
+  /**
+   * One seed page: the next ≤ MIRROR_KEYS keys of the first table being re-sent, after its cursor,
+   * into the outbox; the cursor moves to the last, and goes when the table is done. Local SQL only,
+   * by the primary key's index. True if anything was left to seed.
+   */
+  private seedPage(): boolean {
+    const sql = this.ctx.storage.sql;
+    const cur = sql
+      .exec<{ tbl: string; after: string | null }>(
+        "SELECT tbl, after FROM mirror_seed ORDER BY tbl LIMIT 1",
+      )
+      .toArray()[0];
+    if (cur === undefined) return false;
+    const t = this.tables.find((x) => x.name === cur.tbl);
+    const exists =
+      t !== undefined &&
+      t.retired !== true &&
+      sql
+        .exec(
+          "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+          t.name,
+        )
+        .toArray().length > 0;
+    if (t === undefined || !exists) {
+      sql.exec("DELETE FROM mirror_seed WHERE tbl = ?", cur.tbl);
+      return true;
+    }
+    const after = cur.after === null ? null : keyOf(cur.after);
+    const keys = sql
+      .exec<{ k: string }>(
+        `SELECT json_array(${t.key.join(", ")}) AS k FROM ${t.name}${after !== null ? ` WHERE ${tuple(t.key)} > ${tuple(t.key.map(() => "?"))}` : ""} ORDER BY ${t.key.join(", ")} LIMIT ?`,
+        ...(after ?? []),
+        MIRROR_KEYS,
+      )
+      .toArray()
+      .map((r) => r.k);
+    sql.exec(
+      "INSERT OR IGNORE INTO mirror_outbox (tbl, k) SELECT ?, value FROM json_each(?)",
+      t.name,
+      JSON.stringify(keys),
+    );
+    const last = keys.at(-1);
+    if (keys.length < MIRROR_KEYS || last === undefined)
+      sql.exec("DELETE FROM mirror_seed WHERE tbl = ?", t.name);
+    else
+      sql.exec("UPDATE mirror_seed SET after = ? WHERE tbl = ?", last, t.name);
+    return true;
+  }
+
+  /**
+   * The post-deploy step (the writer's sync()): a flush and, once the outbox is empty, one seed
+   * page and its flush. Bounded: two flushes. The caller repeats until status().pending is 0.
+   */
+  async syncStep(): Promise<void> {
+    await this.flush();
+    if (this.pending() > 0 && this.seeding() && this.outboxEmpty()) {
+      this.seedPage();
+      await this.flush();
+    }
+  }
+
+  private outboxEmpty(): boolean {
+    return (
+      this.ctx.storage.sql.exec("SELECT 1 FROM mirror_outbox LIMIT 1").toArray()
+        .length === 0
+    );
   }
 
   /**
@@ -244,7 +351,7 @@ export class Mirror {
    * already under way from the first table.
    */
   async prune(): Promise<{ queued: number }> {
-    const queued = seed(this.ctx.storage.sql, this.tables);
+    const queued = this.seedTables();
     this.ctx.storage.sql.exec(
       "INSERT OR REPLACE INTO mirror_prune (id, tbl, after, pruning, done_at) VALUES (1, 0, NULL, 1, NULL)",
     );
