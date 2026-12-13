@@ -157,14 +157,15 @@ const overlap = (
   paths,
 });
 
-export const merges: {
+/** Built per request: a Worker module's top level has no clock (Date.now() is 0 there). */
+export const merges = (): {
   title: string;
   note: string;
   pull: Pull;
   reviews: PullReview[];
   can: Can;
   overlaps?: PullOverlap[];
-}[] = [
+}[] => [
   {
     title: "Review required",
     note: "attention: no approval at this head yet",
@@ -311,7 +312,7 @@ const ev = (
   ...more,
 });
 /** One of each kind of line EventRow draws. */
-export const events: IssueEvent[] = [
+export const events = (): IssueEvent[] => [
   ev(1, rhea, "labeled", { label: { name: "geocoding", color: "1f7a3d" } }),
   ev(2, rhea, "assigned", { assignee: builder }),
   ev(3, builder, "review_requested", { requested_reviewer: sam }),

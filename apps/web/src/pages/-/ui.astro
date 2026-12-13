@@ -319,7 +319,7 @@ const iconNames = Object.keys(ICONS) as IconName[];
           <p class="meta-line guided"><span class="bl" aria-hidden="true"></span><span>#12 opened by</span> <Who name="builder-7" kind="agent" size={16} showKind /> <span>into</span> <Ref name="main" /> <Label size="sm">bug</Label> <span>3 comments<Counter n={3} /></span></p>
           <p class="guided"><span class="bl" aria-hidden="true"></span><Who name="builder-7" kind="agent" forWhom="ines" showKind /> wants to merge 3 commits into <Ref name="main" /> from <Ref name="agents/builder-7/reverse" /></p>
           <ul class="side-list guided"><li class="side-pair"><span class="bl" aria-hidden="true"></span><Who name="rhea" kind="human" showKind /><StateLabel kind="review" state="approved" size="sm" /></li></ul>
-          <div class="sec-head guided" role="figure" aria-label="Section head on its baseline"><span class="bl" aria-hidden="true"></span><p class="h2-like">Open questions <span class="count-quiet">3</span></p><a class="see-all" href="#lists">All pull requests</a></div>
+          <div class="sec-head guided" role="figure" aria-label="Section head on its baseline"><p class="h2-like"><span class="bl" aria-hidden="true"></span>Open questions <span class="count-quiet">3</span></p><a class="see-all" href="#lists">All pull requests</a></div>
         </div>
       </Specimen>
     </section>
@@ -445,9 +445,9 @@ const iconNames = Object.keys(ICONS) as IconName[];
         <Comment id="ui-changes" user={sam} at={new Date(now - H).toISOString()} verb="requested changes at 7a8b7a8" body="Say which normalization form, so a client can match it." variant="danger" />
       </Specimen>
       <Specimen title="EventRow" note="a quiet line of the same document, its icon on the rail" wide>
-        <ol class="ui-events">{events.map((e) => <EventRow repo={repo} e={e} pull />)}</ol>
+        <ol class="ui-events">{events().map((e) => <EventRow repo={repo} e={e} pull />)}</ol>
       </Specimen>
-      {merges.map((m, i) => (
+      {merges().map((m, i) => (
         <Specimen title={`MergeBox: ${m.title}`} note={m.note} scope={`m${i}`}>
           <div class="ui-merge"><MergeBox repo={repo} pull={m.pull} reviews={m.reviews} can={m.can} canComment overlaps={m.overlaps ?? []} /></div>
         </Specimen>
@@ -479,6 +479,10 @@ const iconNames = Object.keys(ICONS) as IconName[];
      ::after draws a 1px line there across the whole row. */
   .guided { position: relative; }
   .bl { display: inline-block; width: 0; height: 0; vertical-align: baseline; }
+  /* In a flex row the guide is an item of its own: it gives back its gap, and the next item keeps the
+     free space after it, so the row lays out as it would without the guide. */
+  .side-pair > .bl { margin-inline-end: calc(-1 * var(--space-1)); }
+  .side-pair > .bl + :global(*) { margin-inline-end: auto; }
   .bl::after { content: ""; position: absolute; left: 0; right: 0; height: 1px; background: color-mix(in oklab, var(--fg-danger) 55%, transparent); pointer-events: none; }
   .ui { display: flex; flex-direction: column; gap: var(--space-8); }
   .ui > section { display: flex; flex-direction: column; gap: var(--space-5); padding-top: var(--space-5); border-top: 1px solid var(--border-default); }
@@ -507,6 +511,9 @@ const iconNames = Object.keys(ICONS) as IconName[];
   .h2-like { margin: 0; font-size: var(--text-lg); font-weight: var(--fw-semibold); letter-spacing: -0.012em; }
   .h1-like { font-size: var(--text-xl); font-weight: var(--fw-semibold); line-height: var(--lh-tight); }
   .page-header { width: 100%; }
+  /* The header hides its sections below lg (they move to the drawer); the sample shows them at every width. */
+  .ui-bar-demo .sections { display: block; margin: 0; }
+  .ui-bar-demo .sections ul { flex-wrap: wrap; }
   .menus-demo { min-height: 7.5rem; }
   .bpick-demo { min-height: 26rem; }
   .ui-select { width: auto; }
