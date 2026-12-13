@@ -1,4 +1,5 @@
 import { RateLimited } from "./auth/meter";
+import { userDecisions } from "./api/user-decisions";
 import { CASCADE_BUDGET } from "./accounts/cascade";
 import { prewarm } from "./prewarm";
 import { mirrorSync } from "./mirror-sync";
@@ -989,6 +990,16 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
   // Per-repository routes authorize themselves (one round of at most 3 DO calls).
   if (parts[0] === "repos" && parts[1] !== undefined)
     return repoRoutes(req, env, url, parts[1], parts.slice(2));
+
+  // Decisions asked of the caller across repositories (api/user-decisions.ts): it authenticates
+  // as it lists what the caller reads, so it goes before the check below rather than twice.
+  if (
+    parts[0] === "user" &&
+    parts[1] === "decisions" &&
+    parts.length === 2 &&
+    m === "GET"
+  )
+    return userDecisions(req, env, url);
 
   const auth = await authenticate(env, req);
   if (auth.principal === null)

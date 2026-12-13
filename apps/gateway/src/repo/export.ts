@@ -91,6 +91,11 @@ export const NOT_EXPORTED: Record<string, string> = {
     "derived: recomputed by the next rebuild of the issue index",
   record_schema_values:
     "derived: recomputed by the next rebuild of the issue index",
+  // Decisions asked of you (src/repo/record-feed.ts): what the Inboxes were told, and changes in flight.
+  decision_for:
+    "derived: the next record pass tells every login its open decisions again",
+  record_feed:
+    "feed entries in flight: the next record pass sends decisions again",
 };
 /** Meta keys that belong to the repository a restore lands in, not to the export. */
 const IDENTITY_META = [

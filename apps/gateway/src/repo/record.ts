@@ -12,6 +12,7 @@
 // Authors are commit authors, never the pusher (on a mirror the pusher is the sync identity).
 // An author's login is a claim read from the email, as on GitHub: display only, never access.
 import { codeJson } from "../code/engine";
+import { syncDecisionFeed } from "./record-feed";
 import { configuredOrigin, type Env } from "../env";
 import { emailLogin } from "../pulls/people";
 import type { AccountRef } from "../registry";
@@ -689,6 +690,7 @@ export async function computeRecord(
       sql.exec("DELETE FROM record_projects");
       sql.exec("DELETE FROM record_activity");
       clearIssues(sql);
+      feedDecisions(sql, "all");
     });
     return recordGen(sql) !== gen;
   }
@@ -927,6 +929,7 @@ function applyIssues(
 ): void {
   if (i === null) {
     clearIssues(sql);
+    feedDecisions(sql, "all");
     return;
   }
   const put = (table: string, f: Exclude<RawIssueFile, { deleted: true }>) => {
@@ -1002,6 +1005,10 @@ function applyIssues(
     metaSet(sql, "issues_from", i.built_from);
     metaSet(sql, "issues_sig", i.sig);
     metaSet(sql, "issues_sources", sources);
+    feedDecisions(
+      sql,
+      i.files.map((f) => f.path),
+    );
     return;
   }
   // A rebuild's page: the first starts the staging table over. A page holds no gone files. A
@@ -1032,6 +1039,34 @@ function applyIssues(
   metaSet(sql, "issues_from", i.built_from);
   metaSet(sql, "issues_sig", i.sig);
   metaSet(sql, "issues_sources", sources);
+  feedDecisions(sql, "all");
+}
+
+/**
+ * Decisions asked of people across repositories (repo/record-feed.ts): the open decisions in
+ * `scope` (a diff's changed paths, or "all") compared with what each login's Inbox was told. A
+ * repository that never fed compares everything once, so decisions from before the feed reach
+ * their Inboxes on its first record pass. Inside the pass's transaction; local SQL.
+ */
+function feedDecisions(
+  sql: SqlStorage,
+  scope: readonly string[] | "all",
+): void {
+  const seeded = metaGet(sql, "record_feed_decisions") !== undefined;
+  const s = seeded ? scope : "all";
+  if (s !== "all" && s.length === 0) return;
+  const open = `(json_extract(d.front, '$.decided') IS NULL OR json_extract(d.front, '$.decided') = '')`;
+  const rows =
+    s === "all"
+      ? sql.exec<DecisionRow>(
+          `SELECT ${DECISION_COLUMNS} WHERE d.kind = 'decision' AND ${open}`,
+        )
+      : sql.exec<DecisionRow>(
+          `SELECT ${DECISION_COLUMNS} WHERE d.kind = 'decision' AND ${open} AND d.path IN (SELECT value FROM json_each(?))`,
+          JSON.stringify(s),
+        );
+  syncDecisionFeed(sql, rows.toArray().map(asDecision), s, Date.now());
+  if (!seeded) metaSet(sql, "record_feed_decisions", "1");
 }
 
 // ---- the inferred schema (docs/api/record.md "Schema"; migrations/record/0010-schema.sql) ----

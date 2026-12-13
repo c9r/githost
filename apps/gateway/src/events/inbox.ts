@@ -9,8 +9,14 @@ import inbox0004 from "../../migrations/inbox/0004-involved-author.sql";
 import inbox0005 from "../../migrations/inbox/0005-owner-type.sql";
 import inbox0006 from "../../migrations/inbox/0006-retired-mention.sql";
 import inbox0007 from "../../migrations/inbox/0007-watches.sql";
+import inbox0008 from "../../migrations/inbox/0008-decisions.sql";
 import { handleOf } from "./emit";
 import { NAMED_PATHS, watchTitle, watchUrl } from "../watches/store";
+import {
+  type DecisionCard,
+  type FeedMessageIn,
+  isDecisionEntry,
+} from "../repo/record-feed";
 import {
   type Involved,
   keepInvolved,
@@ -180,7 +186,11 @@ export const INBOX_MIGRATIONS: readonly Migration[] = [
   { aspect: "inbox", version: 5, name: "owner-type", sql: inbox0005 },
   { aspect: "inbox", version: 6, name: "retired-mention", sql: inbox0006 },
   { aspect: "inbox", version: 7, name: "watches", sql: inbox0007 },
+  { aspect: "inbox", version: 8, name: "decisions", sql: inbox0008 },
 ];
+
+/** How long a decision's removal is remembered (events/inbox.ts feed): far past any queue's retries. */
+export const DECISION_MARKER_MS = 7 * 86_400_000;
 
 /** A thread goes 5 months (152 days) after its last update, read or not, as on GitHub (docs/selfhost/retention.md). */
 export const THREAD_KEEP_MS = 152 * 86_400_000;
@@ -446,6 +456,77 @@ export class Inbox extends DurableObject<Env> {
         at,
       );
     return before;
+  }
+
+  /**
+   * One repository's record feed entries for this principal (repo/record-feed.ts), each by its
+   * kind; a kind this version doesn't know is skipped. A decision is applied unless a newer entry
+   * for it is already here; its removal stays a week as a marker, then goes. Returns how many applied.
+   */
+  feed(m: FeedMessageIn): number {
+    let n = 0;
+    this.ctx.storage.transactionSync(() => {
+      for (const e of m.entries) {
+        if (!isDecisionEntry(e)) continue;
+        const asked =
+          e.card === null
+            ? 0
+            : Date.parse(e.card.asked_by?.at ?? e.card.updated);
+        n += this.sql.exec(
+          `INSERT INTO decisions (repo_id, path, v, open, asked_at, card) VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT (repo_id, path) DO UPDATE SET v = excluded.v, open = excluded.open, asked_at = excluded.asked_at, card = excluded.card
+           WHERE excluded.v > decisions.v`,
+          m.repo_id,
+          e.path,
+          e.v,
+          e.card === null ? 0 : 1,
+          Number.isNaN(asked) ? 0 : asked,
+          e.card === null ? null : JSON.stringify(e.card),
+        ).rowsWritten;
+      }
+      this.sql.exec(
+        "DELETE FROM decisions WHERE open = 0 AND v < ?",
+        Date.now() - DECISION_MARKER_MS,
+      );
+    });
+    return n;
+  }
+
+  /**
+   * The open decisions asked of this principal in the repositories `readable` names (by id), oldest
+   * asked first, a page at a time (≤ 100), and how many there are in all of them.
+   */
+  decisionsFor(
+    readable: readonly number[],
+    perPage: number,
+    page: number,
+  ): {
+    items: { repo_id: number; path: string; card: DecisionCard }[];
+    total: number;
+  } {
+    const ids = JSON.stringify(readable);
+    const per = Math.min(Math.max(perPage, 1), 100);
+    const where = "open = 1 AND repo_id IN (SELECT value FROM json_each(?))";
+    const items = this.sql
+      .exec<{ repo_id: number; path: string; card: string }>(
+        `SELECT repo_id, path, card FROM decisions WHERE ${where} ORDER BY asked_at, repo_id, path LIMIT ? OFFSET ?`,
+        ids,
+        per,
+        (Math.max(1, page) - 1) * per,
+      )
+      .toArray()
+      .map((r) => ({
+        repo_id: r.repo_id,
+        path: r.path,
+        card: JSON.parse(r.card) as DecisionCard,
+      }));
+    const total = this.sql
+      .exec<{ n: number }>(
+        `SELECT count(*) AS n FROM decisions WHERE ${where}`,
+        ids,
+      )
+      .one().n;
+    return { items, total };
   }
 
   /** Involvement search for this principal (search/involve.ts searchInvolved), in the repositories `readable` names. */

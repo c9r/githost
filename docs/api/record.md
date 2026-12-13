@@ -458,6 +458,41 @@ type DecisionPage = Decision & {
 };
 ```
 
+### Decisions asked of you: `GET /api/user/decisions?state=open&per_page=30&page=1`
+Signed in. Every open decision whose `for:` names the caller, in every repository the caller may
+read, oldest asked first (the adding commit's author time; when the asker isn't known, when the
+file last changed), then by repository and path. The Overview's Open questions reads it. A
+decision with no `for:` asks the repository's administrators on its own page, and is nobody's here.
+
+```ts
+type AskedDecisions = {
+  items: {
+    repo: string;      // the repository's API name, as it's called now
+    path: string;
+    page: string;      // the decision's page: <origin>/<owner>/<repo>/decisions/<path>
+    project: string; title: string; for: string[];
+    asked_by: Asker | null; recommend: string | null; options: string[];
+    updated: string;
+  }[];
+  total: number;       // across every page
+};
+```
+
+`state` is `open` (the default); any other value is 422. `per_page` is at most 100. 401 without a
+credential. Text fields are cut at 300 characters, `options` at 10 and `for` at 20 names.
+
+How it's kept: each repository's record pass compares every changed decision's open `for:` logins
+with what it last told, and sends each login's changes to that login's Inbox through the
+`notify-deliver` queue (a page at a time from the repository's alarm, one Inbox call per message).
+So a push that asks, answers, reassigns or deletes a decision reaches the list within seconds, and
+a push that doesn't touch decisions sends nothing. Which repositories count is decided when the list
+is read: the caller's readable repositories (their first 500 by name), matched by id, so losing
+access hides a decision at once and a renamed repository keeps its decisions. A repository's
+decisions from before this list are sent on its first record pass after the upgrade.
+
+Subrequests: authenticate, the caller's home Tenant (their readable repositories), and one Inbox
+read: 3, whatever the number of decisions or repositories.
+
 ## Overlaps: who else is changing these files (ours; GitHub has none)
 
 Two agents changing the same file learn of each other when they push, before either opens a pull
