@@ -278,7 +278,8 @@ async function route(
         key,
         "commit",
         s.packs,
-        { oid: b },
+        // hl=1: files[] carry per-line highlighting tokens, as compare's do.
+        { oid: b, hl: q.get("hl") === "1" },
       );
       return json((await withPushedBy(c, [commit]))[0]);
     }

@@ -1400,8 +1400,8 @@ export function api(
       r: string,
       q: { ref?: string; limit?: number; after?: string } = {},
     ) => call<Commit[]>("GET", `${repo(r)}/commits`, q),
-    commit: (r: string, oid: string) =>
-      call<CommitDetail>("GET", `${repo(r)}/commits/${seg(oid)}`),
+    commit: (r: string, oid: string, q?: { hl?: 1 }) =>
+      call<CommitDetail>("GET", `${repo(r)}/commits/${seg(oid)}`, q),
     /** The pull requests that landed as this commit (merge, squash or rebase), and open ones headed at it. */
     commitPulls: (r: string, oid: string) =>
       call<Pull[]>("GET", `${v3(r)}/commits/${seg(oid)}/pulls`),
