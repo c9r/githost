@@ -516,7 +516,7 @@ export function individual(
     /** Default: round for a person, slab for an agent. */ shape?:
       | "round"
       | "slab";
-    /** Night only. false skips the radial glow that fills the round, for a UI's own dark ground (githost's warm charcoal), where it reads as a tinted box. Default true. */ glow?: boolean;
+    /** Night only. false skips the radial glow that fills the round, for a UI's own dark ground (githost's night ground), where it reads as a tinted box. Default true. */ glow?: boolean;
   } = {},
 ) {
   const day = mode === "day";
