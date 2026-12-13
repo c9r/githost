@@ -94,7 +94,11 @@ export function stored(d: PullData): Live {
           methods?: Live["mergeability"] | undefined;
         });
   const atHead = ch?.head === d.pull.head ? ch : undefined;
-  const fresh = d.pull.state === "merged" ? undefined : atHead;
+  // A check that failed on its last try says nothing about mergeability (the page checks again).
+  const fresh =
+    d.pull.state === "merged" || atHead?.mergeable === "error"
+      ? undefined
+      : atHead;
   const methods = fresh?.methods ?? null;
   return {
     mergeable: fresh === undefined ? null : fresh.mergeable !== "conflict",

@@ -19,7 +19,7 @@ const { reviews, repo, caption } = Astro.props;
             <th scope="row"><a href={reviewPath(rp, r.id)}>{r.title}</a> <span class="muted small">#{r.id}{r.revision > 1 ? ` · rev ${r.revision}` : ""}</span></th>
             {!repo && <td><a href={repoPath(rp)}>{rp}</a></td>}
             <td><Badge value={r.state} /></td>
-            <td>{r.state === "merged" ? <span class="muted">done</span> : <Badge value={r.mergeable} label={r.mergeable === "conflict" ? "conflicts" : r.mergeable} />}</td>
+            <td>{r.state === "merged" ? <span class="muted">done</span> : <Badge value={r.mergeable} label={{ clean: "clean", "fast-forward": "fast-forward", conflict: "conflicts", unknown: "Checking", error: "Couldn't check" }[r.mergeable]} />}</td>
             <td><Who name={r.author} kind={r.authorKind} /></td>
             <td data-label="into"><span class="ref" title={r.target}><span class="ref-t">{refName(r.target)}</span></span></td>
             <td class="nowrap muted"><Time at={r.updatedAt} /></td>

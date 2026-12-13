@@ -50,9 +50,12 @@ export type IndexedReview = ReviewRow & {
     at: number;
   }[];
   commentCount: number;
+  /** "clean", "fast-forward", "conflict", "unknown" (its check is pending), or "error" (its check failed on its last try). */
   mergeable: string;
   conflicts: string[] | null;
   size: { files: number; additions: number; deletions: number } | null;
+  /** With mergeable "error": when the check gave up (ms). */
+  checkFailedAt?: number | undefined;
   /** The head's checks (pulls/checks.ts): null when nothing reported and nothing is required. */
   checks?: HeadChecks;
 };

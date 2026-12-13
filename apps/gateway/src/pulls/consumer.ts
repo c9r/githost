@@ -74,7 +74,7 @@ export async function collabConsumer(
   for (const msg of batch.messages.slice(1)) msg.retry();
   for (const msg of batch.messages.slice(0, 1)) {
     try {
-      await handle(env, msg.body);
+      await handle(env, msg.body, lastDelivery(msg));
       msg.ack();
     } catch (e) {
       console.error(`collab queue: ${(e as Error).message}`);
@@ -83,7 +83,21 @@ export async function collabConsumer(
   }
 }
 
-async function handle(env: Env, b: QueueBody): Promise<void> {
+/**
+ * The delivery after which the queue gives up on a message: githost-collab's max_retries is 10
+ * (wrangler.jsonc, wrangler.production.jsonc), so the 11th. A check that fails then is noted as
+ * failed, so the pull request never says "checking" for good.
+ */
+export const LAST_ATTEMPT = 11;
+
+/** Is this the message's last delivery (LAST_ATTEMPT)? */
+export const lastDelivery = (m: { attempts: number }): boolean =>
+  m.attempts >= LAST_ATTEMPT;
+
+/** What a check needs of the Repo DO: a real stub, or a test's fake. */
+type CheckStub = Pick<ReturnType<typeof repoStub>, "noteCheck">;
+
+async function handle(env: Env, b: QueueBody, last: boolean): Promise<void> {
   if (b.type === "githost.state") return;
   const e = b as RepoEvent;
   if (e.type === "push") {
@@ -104,9 +118,9 @@ async function handle(env: Env, b: QueueBody): Promise<void> {
     const fork = forkPushOf({ ...e, type: "push" });
     if (fork !== undefined) await syncForkPulls(env, fork);
   } else if (e.type === "pull_request") {
-    await headCheck(env, e);
+    await headCheck(env, e, last);
   } else if (e.type === "collab.mergeable") {
-    await mergeableStep(env, e);
+    await mergeableStep(env, e, last);
   } else if (e.type === "collab.auto_merge") {
     await autoMerge(env, e);
   } else if (e.type === "collab.queue") {
@@ -183,37 +197,61 @@ type MethodState = {
  * owners in one engine call, noted for the review index (Repo DO noteCheck). With `paths`, also
  * its paths for overlap. Engine 1 + Repo DO 1.
  */
-async function check(
-  env: Env,
-  stub: ReturnType<typeof repoStub>,
+export async function check(
+  env: Pick<Env, "ENGINE_URL" | "INTERNAL_SECRET">,
+  stub: CheckStub,
   job: { key: string; packs: string[]; head: string; tip: string },
   n: number,
   paths: boolean,
+  last: boolean,
 ): Promise<void> {
-  const res = await engineFetch(
-    env,
-    `${env.ENGINE_URL}/repos/${job.key}/mergeability`,
-    {
-      method: "POST",
-      headers: {
-        "x-githost-secret": env.INTERNAL_SECRET ?? "",
-        "content-type": "application/json",
+  const failed = async (why: string) => {
+    if (!last) throw new Error(why);
+    // The queue's last delivery: say so on the pull request (its page checks again when opened).
+    console.error(`mergeability ${n}: ${why}; noted as failed`);
+    await stub.noteCheck(n, {
+      head: job.head,
+      tip: job.tip,
+      mergeable: "error",
+      conflicts: null,
+      size: null,
+      methods: null,
+      failedAt: Date.now(),
+    });
+  };
+  let res: Response;
+  try {
+    res = await engineFetch(
+      env,
+      `${env.ENGINE_URL}/repos/${job.key}/mergeability`,
+      {
+        method: "POST",
+        headers: {
+          "x-githost-secret": env.INTERNAL_SECRET ?? "",
+          "content-type": "application/json",
+        },
+        // Every method (the gate and the pull request's own page read them from the note), its
+        // size, merge-base(base, head)..head as its diff counts it, and its code owners. `paths`:
+        // the pull request's own paths for overlap, measured against the base it states, in the
+        // same tree diff as its code owners (overlap/store.ts measure).
+        body: JSON.stringify({
+          packs: job.packs,
+          ours: job.tip,
+          theirs: job.head,
+          owners: true,
+          size: true,
+          ...(paths ? { paths: REF_PATHS } : {}),
+        }),
       },
-      // Every method (the gate and the pull request's own page read them from the note), its
-      // size, merge-base(base, head)..head as its diff counts it, and its code owners. `paths`:
-      // the pull request's own paths for overlap, measured against the base it states, in the
-      // same tree diff as its code owners (overlap/store.ts measure).
-      body: JSON.stringify({
-        packs: job.packs,
-        ours: job.tip,
-        theirs: job.head,
-        owners: true,
-        size: true,
-        ...(paths ? { paths: REF_PATHS } : {}),
-      }),
-    },
-  );
-  if (!res.ok) throw new Error(`engine mergeability: ${res.status}`);
+    );
+  } catch (err) {
+    await failed(`engine mergeability: ${(err as Error).message}`);
+    return;
+  }
+  if (!res.ok) {
+    await failed(`engine mergeability: ${res.status}`);
+    return;
+  }
   const out = await res.json<Checked>();
   const methods = { merge: out.merge, squash: out.squash, rebase: out.rebase };
   const conflict = out.merge.state === "conflict";
@@ -240,7 +278,7 @@ async function check(
  * A pull request's head is new: its mergeability, size, code owners and paths, noted so the review
  * index has them without anyone opening it. 3 subrequests: DO state, engine, DO note.
  */
-async function headCheck(env: Env, e: RepoEvent): Promise<void> {
+async function headCheck(env: Env, e: RepoEvent, last: boolean): Promise<void> {
   // issues/store.ts record: pull_request is null only when the pull request's row is gone.
   const p = e.payload as {
     number: number;
@@ -260,6 +298,7 @@ async function headCheck(env: Env, e: RepoEvent): Promise<void> {
     { key: s.key, packs: s.packs, head, tip },
     p.number,
     true,
+    last,
   );
 }
 
@@ -268,7 +307,11 @@ async function headCheck(env: Env, e: RepoEvent): Promise<void> {
  * - page: queue the next page's checks, Repo DO 1.
  * - pull: the job 1, then check's engine 1 and note 1 = 3 (1 when already checked or stale).
  */
-async function mergeableStep(env: Env, e: RepoEvent): Promise<void> {
+async function mergeableStep(
+  env: Env,
+  e: RepoEvent,
+  last: boolean,
+): Promise<void> {
   const step = e.payload as MergeableStep;
   const rn = parseRepo(e.repo.full_name);
   if (rn === null) return;
@@ -287,7 +330,7 @@ async function mergeableStep(env: Env, e: RepoEvent): Promise<void> {
   const job = await stub.mergeableJob(step.number);
   if (job === undefined) return;
   // Its paths are its head's, measured when the head moved: a base move doesn't change them.
-  await check(env, stub, job, step.number, false);
+  await check(env, stub, job, step.number, false, last);
 }
 
 /**

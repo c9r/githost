@@ -439,7 +439,13 @@ export type ReviewState =
   | "rejected"
   | "merged"
   | "closed";
-export type Mergeable = "clean" | "fast-forward" | "conflict" | "unknown";
+/** "unknown": its check is pending; "error": its check failed on its last try (opening the pull request checks again). */
+export type Mergeable =
+  | "clean"
+  | "fast-forward"
+  | "conflict"
+  | "unknown"
+  | "error";
 export interface Review {
   id: number | string;
   title: string;
@@ -456,6 +462,8 @@ export interface Review {
   base: string | null;
   revision: number;
   mergeable: Mergeable;
+  /** With mergeable "error": when the check gave up (ms). */
+  checkFailedAt?: number | undefined;
   conflicts: string[] | null;
   mergedOid: string | null;
   mergedBy: string | null;
