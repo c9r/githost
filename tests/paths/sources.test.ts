@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkSources, sourceRefusal } from "../../scripts/sources.ts";
 
-test("refuses JavaScript and module-kind TypeScript; lets .ts, .tsx and node_modules through", () => {
+void test("refuses JavaScript and module-kind TypeScript; lets .ts, .tsx and node_modules through", () => {
   for (const p of ["a.js", "scripts/x.mjs", "x.cjs", "c.jsx"])
     assert.match(sourceRefusal(p) ?? "", /write it in TypeScript/, p);
   for (const p of ["tests/y.mts", "z.cts"])
@@ -25,7 +25,7 @@ test("refuses JavaScript and module-kind TypeScript; lets .ts, .tsx and node_mod
     assert.equal(sourceRefusal(p), null, p);
 });
 
-test("the scan: every tracked file, by path", () => {
+void test("the scan: every tracked file, by path", () => {
   const dir = mkdtempSync(join(tmpdir(), "sources-"));
   const git = (...a: string[]): string =>
     execFileSync("git", a, { cwd: dir, encoding: "utf8" });
