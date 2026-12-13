@@ -25,17 +25,22 @@ export function hookTargetRefusal(
   if (host.startsWith("["))
     return ipv6Private(host.slice(1, -1)) ? "is not a public address" : null;
   const v4 = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(host);
-  if (v4)
-    return ipv4Private(v4.slice(1).map(Number))
+  if (v4) {
+    const [, a, b, c] = v4;
+    // The pattern captures all four; were one missing, refuse (fail closed).
+    if (a === undefined || b === undefined || c === undefined)
+      return "is not a public address";
+    return ipv4Private(Number(a), Number(b), Number(c))
       ? "is not a public address"
       : null;
+  }
   if (!host.includes(".")) return "must be a fully qualified name";
   if (/(^|\.)(localhost|local|internal|localdomain|home\.arpa)$/.test(host))
     return "is not a public name";
   return null;
 }
 
-function ipv4Private([a, b, c]: number[]): boolean {
+function ipv4Private(a: number, b: number, c: number): boolean {
   return (
     a === 0 ||
     a === 10 ||

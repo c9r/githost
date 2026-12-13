@@ -539,7 +539,7 @@ export class Repo extends DurableObject<Env> {
         full_name,
         id: m.id,
         visibility: m.visibility,
-        tenant: m.tenant,
+        ...(m.tenant !== undefined ? { tenant: m.tenant } : {}),
       });
       // Owners who are accounts (not organizations) administer their repositories.
       const owner =
@@ -1324,7 +1324,7 @@ export class Repo extends DurableObject<Env> {
     return {
       summary,
       reviews,
-      registry: registry?.facts,
+      ...(registry ? { registry: registry.facts } : {}),
       clear: (sent: number[]) => {
         if (registry) this.setMeta("registry_sent", registry.mark);
         const ids = new Set(sent);
@@ -1461,10 +1461,13 @@ export class Repo extends DurableObject<Env> {
     const prev = old ? (JSON.parse(old) as Check) : null;
     const same = prev?.head === c.head && prev?.tip === c.tip;
     // An owners-only note keeps the mergeability already known for this (head, tip), and the other way round.
-    const next: Check =
-      c.methods === undefined && same
-        ? { ...prev!, owners: c.owners }
-        : { ...c, owners: c.owners ?? (same ? prev?.owners : undefined) };
+    const ownersOnly = c.methods === undefined && same;
+    const next: Check = ownersOnly ? { ...prev! } : { ...c };
+    const owners = ownersOnly
+      ? c.owners
+      : (c.owners ?? (same ? prev?.owners : undefined));
+    if (owners !== undefined) next.owners = owners;
+    else delete next.owners;
     // The pull request's own paths, merge-base(base, head)..head, replace its branch's overlap rows.
     if (changed && open) ov.measure(this.sql, id, changed, Date.now());
     const measured =
@@ -1589,7 +1592,7 @@ export class Repo extends DurableObject<Env> {
       await this.ctx.storage.setAlarm(Date.now() + 60_000);
   }
 
-  async alarm(): Promise<void> {
+  override async alarm(): Promise<void> {
     // The record summary's compute gets a turn of its own (repo/record.ts): this invocation is then
     // engine 1 + D1 ≤ 1 and nothing else, and everything below runs on the next turn, at once. So
     // the record adds nothing to the other turns' subrequests, whatever else is due.
@@ -1935,7 +1938,11 @@ export class Repo extends DurableObject<Env> {
     const plan = repackPlan(packs, undefined, repackMax(this.env));
     const repo = this.meta("key");
     if (plan === null || !repo) return;
-    const merge = plan.map((i) => packs[i].key);
+    const merge = plan.map((i) => {
+      const p = packs[i];
+      if (!p) throw new Error(`repack plan names pack ${i} of ${packs.length}`);
+      return p.key;
+    });
     const key = `${repo}/${Date.now()}-${crypto.randomUUID()}.pack`;
     const res = await engineFetch(
       this.env,
@@ -2365,7 +2372,8 @@ export class Repo extends DurableObject<Env> {
                     last,
                   });
             first = false;
-            if (refs.length) after = refs[refs.length - 1].name;
+            const lastRef = refs.at(-1);
+            if (lastRef) after = lastRef.name;
             if (page.length) ctl.enqueue(page);
             if (last) return ctl.close();
             if (page.length) return;
@@ -2449,7 +2457,7 @@ export class Repo extends DurableObject<Env> {
         repo: this.meta("name") ?? "",
         name: p.name,
         kind: p.kind as Kind,
-        id: p.id || undefined,
+        ...(p.id ? { id: p.id } : {}),
         owner: p.owner ?? null,
       },
       type,
@@ -2662,19 +2670,25 @@ export class Repo extends DurableObject<Env> {
     const overlaps: ov.PushOverlap[] = [];
     let recorded = false;
     const out = this.ctx.storage.transactionSync(() => {
-      const results = updates.map((u) => {
+      const checked = updates.map((u) => {
         const cur = this.cur(u.ref);
         if (cur !== u.old) {
           return {
-            ref: u.ref,
-            error:
-              cur === ZERO_ID
-                ? "stale info (ref was deleted)"
-                : "stale info (fetch first)",
+            u,
+            result: {
+              ref: u.ref,
+              error:
+                cur === ZERO_ID
+                  ? "stale info (ref was deleted)"
+                  : "stale info (fetch first)",
+            },
           };
         }
-        return { ref: u.ref, error: null as string | null };
+        return { u, result: { ref: u.ref, error: null as string | null } };
       });
+      const results = checked.map((c) => c.result);
+      // The updates that go ahead, in their order.
+      const applied = checked.filter((c) => !c.result.error).map((c) => c.u);
       if (atomic && results.some((r) => r.error)) {
         return results.map((r) => ({
           ref: r.ref,
@@ -2694,14 +2708,9 @@ export class Repo extends DurableObject<Env> {
           pack.known,
         );
       }
-      const quiet = quietRefs(
-        updates.filter((_, i) => !results[i].error),
-        this.headRef(),
-      );
-      updates.forEach((u, i) => {
-        if (!results[i].error)
-          this.apply(a, u, u.reason ?? "push", now, quiet.has(u.ref));
-      });
+      const quiet = quietRefs(applied, this.headRef());
+      for (const u of applied)
+        this.apply(a, u, u.reason ?? "push", now, quiet.has(u.ref));
       if (within && results.every((r) => !r.error)) within();
       if (pack?.commits?.length && results.some((r) => !r.error)) {
         const seq = this.sql
@@ -2718,16 +2727,13 @@ export class Repo extends DurableObject<Env> {
       }
       // Pull requests following a pushed branch keep the push's sessions (their summary).
       if (pushed)
-        updates.forEach(
-          (u, i) =>
-            !results[i].error &&
-            prov.recordPullSessions(this.sql, u.ref, a, pushed, now),
-        );
+        for (const u of applied)
+          prov.recordPullSessions(this.sql, u.ref, a, pushed, now);
       // Overlap: the pushed paths, looked up for the pusher's `remote:` lines and left for the
       // alarm's index step (one row per ref; the engine answers ≤ 21 refs per push).
       const head = this.headRef();
-      updates.forEach((u, i) => {
-        if (results[i].error || !u.paths) return;
+      applied.forEach((u) => {
+        if (!u.paths) return;
         const kind = ov.wantsPaths(u.ref, head, u.new);
         if (!kind) return;
         ov.record(
@@ -2838,7 +2844,10 @@ export class Repo extends DurableObject<Env> {
         // A large directory read as rows is spliced from now on: encode it once, and its new
         // bytes are stored with the commit.
         for (const d of r.cache) {
-          raw[d] = this.committer.encode(dirs[d]);
+          const rows = dirs[d];
+          if (rows === undefined)
+            throw new Error(`tree mirror cached ${d} without its rows`);
+          raw[d] = this.committer.encode(rows);
           delete dirs[d];
         }
       } else if (parent !== null) {
@@ -2932,6 +2941,7 @@ export class Repo extends DurableObject<Env> {
           },
         )
       ).results;
+      if (!r) throw new Error("push answered no result for its one update");
       if (!r.error) {
         return {
           ok: {
@@ -3256,7 +3266,9 @@ export class Repo extends DurableObject<Env> {
           topic: p.topic,
           head: p.head,
           reason: p.reason,
-          association: p.association,
+          ...(p.association !== undefined
+            ? { association: p.association }
+            : {}),
         },
         now,
       ),
@@ -3295,7 +3307,9 @@ export class Repo extends DurableObject<Env> {
             topic: p.topic,
             head: p.head,
             reason: p.reason,
-            association: p.association,
+            ...(p.association !== undefined
+              ? { association: p.association }
+              : {}),
           },
           now,
         );
@@ -3860,13 +3874,11 @@ export class Repo extends DurableObject<Env> {
         );
         return false;
       }
-      queue.enqueue(
-        db,
-        { ...a, name: am.by, kind: am.byKind, id: am.id ?? undefined },
-        n,
-        { admin: am.admin, id: am.id },
-        now,
-      );
+      // As the enabler: their id, or none (the site admin's), never the caller's.
+      const by: Actor = { ...a, name: am.by, kind: am.byKind };
+      if (am.id !== null) by.id = am.id;
+      else delete by.id;
+      queue.enqueue(db, by, n, { admin: am.admin, id: am.id }, now);
       return true;
     });
   }
@@ -5071,6 +5083,8 @@ export class Repo extends DurableObject<Env> {
       const [owner, name] = repo.full_name.includes("/")
         ? repo.full_name.split("/", 2)
         : ["acceptance", repo.full_name];
+      if (owner === undefined || name === undefined)
+        throw new Error(`repository name ${repo.full_name}`);
       body = JSON.stringify({
         zen: "Keep it logically awesome.",
         hook_id: h.id,

@@ -54,6 +54,13 @@ export const MAX_PLAN = 10;
 /** Repositories one request may touch (authorize: 1 + repos + owners Durable Object calls). */
 export const MAX_REPOS = 3;
 
+/** A source CALLS and CALLS_AFTER name: sources.ts defines every one, so a missing one is a table bug. */
+const sourceOf = (name: string): Source => {
+  const src = SOURCE[name];
+  if (!src) throw new Error(`sources.ts has no source ${name}`);
+  return src;
+};
+
 /**
  * createPullRequest's input names another repository's branch (a fork's): by headRepositoryId,
  * or by an "owner:branch" headRefName (planned as a fork whatever the owner: the dearer path).
@@ -196,6 +203,7 @@ export function planOf(
       );
       if (!owner || !(isObjectType(owner) || isInterfaceType(owner))) continue; // validation reports it
       const def = owner.getFields()[name];
+      if (!def) continue; // found by this field above
       const a = args(f);
       // A fork's head (createPullRequest's headRepositoryId) is the REST route's to authorize, not ours.
       const fork =
@@ -220,8 +228,8 @@ export function planOf(
         name === "search" &&
         typeof a.query === "string"
       )
-        for (const m of a.query.matchAll(/(?:^|\s)repo:(\S+)/g))
-          addRepo(parseRepo(m[1]));
+        for (const [, repo] of a.query.matchAll(/(?:^|\s)repo:(\S+)/g))
+          if (repo !== undefined) addRepo(parseRepo(repo));
 
       // The calls this field makes: its own (CALLS), and loading a level its object lacks (NEEDS).
       const key = `${owner.name}.${name}`;
@@ -250,12 +258,12 @@ export function planOf(
       const free = !!FREE_WITH[key] && have.has(FREE_WITH[key]);
       if (call && !free)
         charge(
-          SOURCE[fork ? "createForkPullRequest" : call],
+          sourceOf(fork ? "createForkPullRequest" : call),
           `/${f.alias?.value ?? name}${JSON.stringify(a)}`,
         );
       if (CALLS_AFTER[key] && (!call || free) && (a.after || a.before))
         charge(
-          SOURCE[CALLS_AFTER[key]],
+          sourceOf(CALLS_AFTER[key]),
           `/${f.alias?.value ?? name}${JSON.stringify(a)}`,
         );
       const need = NEEDS[key];

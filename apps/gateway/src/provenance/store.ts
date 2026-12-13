@@ -456,7 +456,13 @@ export function attachSessions(
   session: string,
 ): AttachResult {
   const rows = provenanceRows(sql, oids);
-  const unknown = oids.filter((o) => !rows[o]);
+  const known: [string, ProvRow][] = [];
+  const unknown: string[] = [];
+  for (const o of oids) {
+    const r = rows[o];
+    if (r) known.push([o, r]);
+    else unknown.push(o);
+  }
   if (unknown.length)
     return {
       ok: false,
@@ -467,7 +473,7 @@ export function attachSessions(
   const mine = (r: ProvRow) =>
     who.admin ||
     (who.id !== null && (r.agent_id === who.id || r.owner_id === who.id));
-  const forbidden = oids.filter((o) => !mine(rows[o]));
+  const forbidden = known.filter(([, r]) => !mine(r)).map(([o]) => o);
   if (forbidden.length)
     return {
       ok: false,
@@ -476,7 +482,7 @@ export function attachSessions(
         "only the commit's pusher, its owner or a repository admin may attach a session",
       commits: forbidden,
     };
-  const taken = oids.filter((o) => rows[o].session !== null);
+  const taken = known.filter(([, r]) => r.session !== null).map(([o]) => o);
   if (taken.length)
     return {
       ok: false,
@@ -484,8 +490,7 @@ export function attachSessions(
       message: "these commits already have a session (sessions are write-once)",
       commits: taken,
     };
-  for (const oid of oids) {
-    const r = rows[oid];
+  for (const [oid, r] of known) {
     // A commit known only from the ref log gets its own row, as its first push recorded it.
     sql.exec(
       "INSERT OR IGNORE INTO commit_pushes (oid, agent, seq, at, agent_id, kind, owner, owner_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",

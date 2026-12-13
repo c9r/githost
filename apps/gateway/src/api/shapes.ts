@@ -22,7 +22,7 @@ export const nodeId = (prefix: string, id: number) =>
   btoa(`${prefix}_${id}`).replace(/=+$/, "");
 
 export interface AccountLike {
-  id?: number;
+  id?: number | undefined;
   login: string;
   type: "User" | "Bot" | "Organization";
   siteAdmin?: boolean;
@@ -104,7 +104,7 @@ export function fullUser(origin: string, a: AccountLike) {
 }
 
 export interface RepoLike {
-  id?: number;
+  id?: number | undefined;
   owner: AccountLike;
   name: string;
   visibility: "private" | "public";

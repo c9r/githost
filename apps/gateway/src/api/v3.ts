@@ -341,16 +341,18 @@ export function matchRoute(
     // after it from the end.
     const at = (i: number) =>
       w >= 0 && i > w ? segs.length - (ps.length - i) : i;
-    for (let i = 0; i < ps.length && ok; i++) {
+    for (const [i, p] of ps.entries()) {
+      if (!ok) break;
+      const seg = segs[at(i)];
       if (i === w) {
         const v = decode(segs.slice(w, segs.length - tail).join("/"));
         if (v === null || (tail && !v)) ok = false;
-        else params[ps[i].slice(1)] = v;
-      } else if (ps[i].startsWith(":")) {
-        const v = segs[at(i)] ? decode(segs[at(i)]) : null;
+        else params[p.slice(1)] = v;
+      } else if (p.startsWith(":")) {
+        const v = seg ? decode(seg) : null;
         if (v === null) ok = false;
-        else params[ps[i].slice(1)] = v;
-      } else ok = ps[i] === segs[at(i)];
+        else params[p.slice(1)] = v;
+      } else ok = p === seg;
     }
     if (!ok) continue;
     if (
@@ -675,7 +677,7 @@ async function dispatch(req: Request, env: Env, url: URL): Promise<Response> {
         : ghError(404, "Not Found");
     const auth = await authorize(env, req, rn, {
       action: route.action,
-      fresh: route.fresh,
+      ...(route.fresh !== undefined ? { fresh: route.fresh } : {}),
     });
     if (auth.badCredentials) return ghError(401, "Bad credentials");
     if (auth.viaCookie && write && crossSite(req, url))

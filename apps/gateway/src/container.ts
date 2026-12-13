@@ -45,9 +45,11 @@ export class Engine extends DurableObject<Env> {
       ).EngineEgress;
       const egress =
         typeof loopback === "function" ? loopback({ props: {} }) : loopback;
+      if (!egress) throw new Error("Engine: no EngineEgress in ctx.exports");
       await c.interceptOutboundHttp(EGRESS_HOST, egress);
+      const image = c.images.engine;
       c.start({
-        image: c.images.engine,
+        ...(image !== undefined ? { image } : {}),
         instance: INSTANCE,
         enableInternet: false,
         env: { GITHOST_INTERNAL_SECRET: this.env.INTERNAL_SECRET ?? "" },
@@ -67,7 +69,7 @@ export class Engine extends DurableObject<Env> {
     throw new Error("Engine: container did not become healthy");
   }
 
-  async fetch(req: Request): Promise<Response> {
+  override async fetch(req: Request): Promise<Response> {
     if (!this.container().running) this.starting = null;
     this.starting ??= this.start().catch((e) => {
       this.starting = null;
@@ -80,7 +82,7 @@ export class Engine extends DurableObject<Env> {
 
 /** The container's egress: the gateway's /internal/packs routes, with this Worker's R2. */
 export class EngineEgress extends WorkerEntrypoint<Env> {
-  async fetch(req: Request): Promise<Response> {
+  override async fetch(req: Request): Promise<Response> {
     return internal(req, this.env, new URL(req.url));
   }
 }

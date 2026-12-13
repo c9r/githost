@@ -11,6 +11,7 @@ import { accountStub } from "../env";
 import type { UsageView } from "../plans/plans";
 import { plansOn } from "../plans/plans-config";
 import { ghBody, ghFail, ghJson, type Route, type V3Ctx } from "./v3";
+import { param } from "./param";
 
 const iso = (t: number) => new Date(t).toISOString();
 
@@ -80,7 +81,7 @@ async function orgPlan(c: V3Ctx): Promise<Response> {
   off(c);
   const viewer = c.subject.siteAdmin ? "admin" : c.subject.login;
   const u = viewer
-    ? await accountStub(c.env, c.params.org).planUsage(viewer)
+    ? await accountStub(c.env, param(c, "org")).planUsage(viewer)
     : null;
   return u ? ghJson(planShape(u)) : ghFail(404, "Not Found");
 }
@@ -88,16 +89,19 @@ async function orgPlan(c: V3Ctx): Promise<Response> {
 async function adminPlan(c: V3Ctx): Promise<Response> {
   off(c);
   if (!c.subject.siteAdmin) ghFail(404, "Not Found");
-  const u = await accountStub(c.env, c.params.login).planUsage("admin");
+  const u = await accountStub(c.env, param(c, "login")).planUsage("admin");
   return u ? ghJson(planShape(u)) : ghFail(404, "Not Found");
 }
 
 async function setPlan(c: V3Ctx): Promise<Response> {
   off(c);
   if (!c.subject.siteAdmin) ghFail(404, "Not Found");
+  const login = param(c, "login");
   const b = await ghBody(c.req);
-  if (typeof b.plan !== "string")
-    ghFail(422, "plan must be the name of a configured plan");
+  const plan =
+    typeof b.plan === "string"
+      ? b.plan
+      : ghFail(422, "plan must be the name of a configured plan");
   const reason =
     typeof b.reason === "string" ? b.reason.slice(0, 500) : undefined;
   // A restore (scripts/backup.ts) gives the assignment as it was: who set it, and when.
@@ -114,18 +118,18 @@ async function setPlan(c: V3Ctx): Promise<Response> {
           !Number.isNaN(Date.parse(b.changed_at))
         ? Date.parse(b.changed_at)
         : ghFail(422, "changed_at must be an ISO 8601 time");
-  const r = await accountStub(c.env, c.params.login).setPlan({
-    plan: b.plan as string,
+  const r = await accountStub(c.env, login).setPlan({
+    plan,
     source,
-    reason,
+    ...(reason !== undefined ? { reason } : {}),
     at,
   });
   if (!r.ok)
     ghFail(
       422,
-      `no plan ${JSON.stringify(b.plan)} is configured, or ${c.params.login} has no plan`,
+      `no plan ${JSON.stringify(plan)} is configured, or ${login} has no plan`,
     );
-  return ghJson({ account: c.params.login, plan: r.ok ? r.plan : null });
+  return ghJson({ account: login, plan: r.ok ? r.plan : null });
 }
 
 export const routes: Route[] = [

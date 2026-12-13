@@ -194,12 +194,11 @@ export const CALLS: Record<string, string> = {
 };
 
 /** The source that loads `level` on an object of `type` (a pull request loads every level from its page). */
-export const levelSource = (type: string, level: string): Source | null =>
-  type === "PullRequest" && level !== "repo"
-    ? SOURCE.pull
-    : LEVEL_SOURCE[level]
-      ? SOURCE[LEVEL_SOURCE[level]]
-      : null;
+export const levelSource = (type: string, level: string): Source | null => {
+  const name =
+    type === "PullRequest" && level !== "repo" ? "pull" : LEVEL_SOURCE[level];
+  return name === undefined ? null : (SOURCE[name] ?? null);
+};
 
 /** Fields that make a call of their own only when given `after` (past what their level carries). */
 export const CALLS_AFTER: Record<string, string> = {

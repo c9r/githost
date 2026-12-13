@@ -150,8 +150,9 @@ export async function tokenRoutes(
     if (!out) fail(404, "not found");
     return json(tokenJson(out!.row, out!.token), 201);
   }
-  if (rest.length === 1 && m === "DELETE") {
-    return (await stub.revokeToken(rest[0]))
+  const [tokenId] = rest;
+  if (rest.length === 1 && tokenId !== undefined && m === "DELETE") {
+    return (await stub.revokeToken(tokenId))
       ? new Response(null, { status: 204 })
       : fail(404, "no such token");
   }

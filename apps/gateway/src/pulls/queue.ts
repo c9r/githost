@@ -150,7 +150,7 @@ export function enqueuerOf(sql: SqlStorage, e: Entry): Actor {
     repo: repoName(sql),
     name: e.enqueuer,
     kind: e.enqueuer_kind as Kind,
-    id: e.enqueuer_id ?? undefined,
+    ...(e.enqueuer_id !== null ? { id: e.enqueuer_id } : {}),
   };
 }
 
@@ -225,7 +225,7 @@ export function enqueue(
       n,
     )
     .toArray()[0];
-  if (!issue.pull || !r) refuse(404, "pull request not found");
+  if (!issue.pull || !r) return refuse(404, "pull request not found");
   if (r.state === "merged") refuse(422, "Pull request is already merged");
   if (issue.state === "closed") refuse(422, "Pull request is closed");
   if (o.expected && o.expected !== r.head)
@@ -412,10 +412,10 @@ export function schedule(sql: SqlStorage, base: string, now: number): void {
   const q = queueOf(sql, base);
   if (!q) return;
   const rows = entriesOf(sql, base);
-  if (!rows.length) return;
+  const [first] = rows;
+  if (!first) return;
   // A failed entry leaves at its tick (it needs ref writes); nothing starts until then.
   if (rows.some((e) => e.state === "failed")) return;
-  const first = rows[0];
   if (first.state === "mergeable") {
     sql.exec(
       "UPDATE queue_entries SET state = 'locked', step_at = ? WHERE pull = ?",
@@ -433,7 +433,9 @@ export function schedule(sql: SqlStorage, base: string, now: number): void {
   const built = rows.filter((e) => e.state !== "queued").length;
   if (built >= Math.max(1, q.config.maxBuild)) return;
   const i = rows.findIndex((e) => e.state === "queued");
-  if (i < 0) return;
+  // (rows[-1] is undefined: none queued.)
+  const e = rows[i];
+  if (e === undefined) return;
   const prev = i > 0 ? rows[i - 1] : null;
   if (prev && !prev.group_head) return;
   // min_entries_to_merge: the first group waits for that many entries, or the wait to run out
@@ -442,12 +444,11 @@ export function schedule(sql: SqlStorage, base: string, now: number): void {
     !prev &&
     q.config.minMerge > 1 &&
     rows.length < q.config.minMerge &&
-    rows[0].enqueued_at + q.config.minWait * 60_000 > now
+    first.enqueued_at + q.config.minWait * 60_000 > now
   )
     return;
   const onto = prev?.group_head ?? cur(sql, base);
   if (onto === ZERO_ID) return;
-  const e = rows[i];
   sql.exec(
     "UPDATE queue_entries SET state = 'building', group_base = ?, step_at = ? WHERE pull = ?",
     onto,
@@ -751,14 +752,15 @@ export function nextDeadline(sql: SqlStorage): number | null {
       )
         next = Math.min(next ?? Infinity, e.step_at + STEP_STALL_MS);
     }
+    const head = rows[0];
     if (
       q.config.minMerge > 1 &&
-      rows.length &&
+      head &&
       rows.every((e) => e.state === "queued")
     )
       next = Math.min(
         next ?? Infinity,
-        rows[0].enqueued_at + q.config.minWait * 60_000,
+        head.enqueued_at + q.config.minWait * 60_000,
       );
   }
   return next;

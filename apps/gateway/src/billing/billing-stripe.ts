@@ -92,7 +92,7 @@ export async function stripe<T>(
     "stripe-version": STRIPE_API_VERSION,
   };
   let url = `${cfg.apiBase}${path}`;
-  let body: string | undefined;
+  let body: string | null = null;
   if (method === "POST") {
     headers["content-type"] = "application/x-www-form-urlencoded";
     if (idempotencyKey) headers["idempotency-key"] = idempotencyKey;

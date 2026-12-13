@@ -153,11 +153,16 @@ export async function verifyIdToken(
     now?: number;
   },
 ): Promise<Record<string, unknown>> {
-  const parts = idToken.split(".");
-  if (parts.length !== 3)
+  const [head, body, signature, ...more] = idToken.split(".");
+  if (
+    head === undefined ||
+    body === undefined ||
+    signature === undefined ||
+    more.length
+  )
     throw new SignInError("token", "ID token isn't a JWS");
-  const header = decodePart(parts[0]);
-  const claims = decodePart(parts[1]);
+  const header = decodePart(head);
+  const claims = decodePart(body);
   // A critical extension we don't understand means the token mustn't be accepted (RFC 7515 §4.1.11).
   if (header.crit !== undefined)
     throw new SignInError("token", "ID token has critical header extensions");
@@ -167,7 +172,7 @@ export async function verifyIdToken(
       "token",
       `ID token algorithm ${String(header.alg)} isn't accepted`,
     );
-  const sig = unb64url(parts[2]);
+  const sig = unb64url(signature);
   if (!sig)
     throw new SignInError("token", "ID token signature isn't base64url");
   const kid = typeof header.kid === "string" ? header.kid : null;
@@ -186,18 +191,23 @@ export async function verifyIdToken(
       "token",
       "no key in the issuer's JWKS matches the ID token",
     );
-  const data = new TextEncoder().encode(`${parts[0]}.${parts[1]}`);
+  const data = new TextEncoder().encode(`${head}.${body}`);
   let ok = false;
   for (const jwk of candidates.slice(0, 5)) {
     try {
       const { kty, n, e, crv, x, y } = jwk;
-      const key = await crypto.subtle.importKey(
-        "jwk",
-        { kty, n, e, crv, x, y, ext: true },
-        alg.import,
-        false,
-        ["verify"],
-      );
+      const pub: JsonWebKey = {
+        kty,
+        ...(n !== undefined ? { n } : {}),
+        ...(e !== undefined ? { e } : {}),
+        ...(crv !== undefined ? { crv } : {}),
+        ...(x !== undefined ? { x } : {}),
+        ...(y !== undefined ? { y } : {}),
+        ext: true,
+      };
+      const key = await crypto.subtle.importKey("jwk", pub, alg.import, false, [
+        "verify",
+      ]);
       if (await crypto.subtle.verify(alg.verify, key, sig, data)) {
         ok = true;
         break;

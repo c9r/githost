@@ -15,10 +15,10 @@ export const fullName = (owner: string, name: string) => `${owner}/${name}`;
 export function splitRepo(
   repo: string,
 ): { owner: string; name: string } | null {
-  const parts = repo.split("/");
-  if (parts.length === 1) return { owner: "acceptance", name: parts[0] };
-  if (parts.length === 2 && parts[0] && parts[1])
-    return { owner: parts[0], name: parts[1] };
+  const [first, second, ...rest] = repo.split("/");
+  if (first !== undefined && second === undefined)
+    return { owner: "acceptance", name: first };
+  if (!rest.length && first && second) return { owner: first, name: second };
   return null;
 }
 

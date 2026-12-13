@@ -9,6 +9,11 @@ type C = Pick<CollabCtx, "origin" | "apiBase" | "htmlBase" | "repo" | "node">;
 import { nodeId } from "../api/graphql/ids";
 
 const short = (ref: string) => ref.replace(/^refs\/heads\//, "");
+/** `owner/name`'s owner: what comes before the first slash (all of it, without one). */
+const ownerOf = (full: string) => {
+  const i = full.indexOf("/");
+  return i < 0 ? full : full.slice(0, i);
+};
 
 function repoJson(c: C) {
   return {
@@ -155,10 +160,10 @@ export function pullJson(
     requested_teams: [],
     head: p.headRepo
       ? {
-          label: `${p.headRepo.split("/")[0]}:${headRef}`,
+          label: `${ownerOf(p.headRepo)}:${headRef}`,
           ref: headRef,
           sha: p.head,
-          user: user(c, p.headRepo.split("/")[0], null),
+          user: user(c, ownerOf(p.headRepo), null),
           repo: p.headGone ? null : forkJson(c, p.headRepo),
         }
       : {

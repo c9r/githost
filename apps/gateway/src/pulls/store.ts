@@ -554,8 +554,10 @@ export function getPull(sql: SqlStorage, n: number): PullData | null {
   // for owners only then, or when they aren't known yet for this head and tip).
   // Ours: the pull's sessions and pushing agents (provenance/store.ts); single-pull reads only,
   // not lists, so a page of 100 pulls does no provenance reads.
+  const [d] = pullData(sql, [p], [i]);
+  if (!d) throw new Error(`pullData gave nothing for pull ${n}`);
   return {
-    ...pullData(sql, [p], [i])[0],
+    ...d,
     codeOwnersRequired: !!ruleFor(sql, p.target)?.rule.reviews?.codeOwners,
     provenance: pullProvenance(sql, p),
   };

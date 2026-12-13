@@ -1099,13 +1099,14 @@ export class CiStore {
             now,
           );
         }
-        jobIds[j.key] = this.sql
+        const jobId = this.sql
           .exec<{ id: number }>("SELECT last_insert_rowid() AS id")
           .one().id;
+        jobIds[j.key] = jobId;
         this.sql.exec(
           "UPDATE ci_checks SET perms = ? WHERE id = ?",
           JSON.stringify(capPerms(j.permissions ?? DEFAULT_JOB_PERMS)),
-          jobIds[j.key],
+          jobId,
         );
         if (!c)
           emit(
@@ -1114,9 +1115,7 @@ export class CiStore {
               type: "workflow_job",
               action: "queued",
               actor: this.actorOf(r),
-              payload: {
-                workflow_job: job(this.b, this.checkRow(jobIds[j.key])!),
-              },
+              payload: { workflow_job: job(this.b, this.checkRow(jobId)!) },
             },
             now,
           );
@@ -1515,6 +1514,7 @@ export class CiStore {
     );
     const nr = this.runRow(runId)!;
     if (status !== r.status && status !== "queued") {
+      const notify = this.failedNotify(nr);
       emit(
         this.sql,
         {
@@ -1522,7 +1522,7 @@ export class CiStore {
           action: status,
           actor: this.actorOf(nr),
           payload: this.runPayload(nr),
-          notify: this.failedNotify(nr),
+          ...(notify ? { notify } : {}),
         },
         now,
       );
@@ -2052,6 +2052,7 @@ export class CiStore {
       r.suite_id,
     );
     const nr = this.runRow(r.id)!;
+    const notify = this.failedNotify(nr);
     emit(
       this.sql,
       {
@@ -2059,7 +2060,7 @@ export class CiStore {
         action: "completed",
         actor: this.actorOf(nr),
         payload: this.runPayload(nr),
-        notify: this.failedNotify(nr),
+        ...(notify ? { notify } : {}),
       },
       now,
     );

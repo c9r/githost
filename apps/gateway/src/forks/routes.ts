@@ -23,6 +23,15 @@ import { adopt } from "./adopt";
 import { ghRefusal } from "../plans/plans-refusal";
 import { ledgerName } from "./store";
 import { nodeId } from "../api/graphql/ids";
+import type { Actor } from "../repo";
+
+/** The caller as `repo`'s Repo DO names its actor. */
+const actorIn = (c: V3Ctx, repo: string): Actor => ({
+  repo,
+  name: c.auth.actor.name,
+  kind: c.auth.actor.kind,
+  ...(c.auth.actor.id !== undefined ? { id: c.auth.actor.id } : {}),
+});
 
 /**
  * A repository in GitHub's shape. `id`, when known, gives its node_id (GraphQL's, api/graphql/ids.ts);
@@ -37,6 +46,9 @@ function repoOut(
 ) {
   const origin = publicOrigin(env, url);
   const [owner, name] = full.split("/");
+  // Every caller passes a full owner/name.
+  if (owner === undefined || name === undefined)
+    throw new Error(`not an owner/name: ${full}`);
   return {
     ...(id !== null
       ? { id, node_id: nodeId("Repository", { id, owner, name }) }
@@ -138,12 +150,7 @@ async function createFork(c: V3Ctx): Promise<Response> {
     source: parent,
   });
   // The parent records the fork and emits GitHub's `fork` event (payload `forkee`) at once.
-  const byParent = {
-    repo: c.repo.handle,
-    name: c.auth.actor.name,
-    kind: c.auth.actor.kind,
-    id: c.auth.actor.id,
-  };
+  const byParent = actorIn(c, c.repo.handle);
   const snap = await c.stub.forkSnapshot(
     byParent,
     forkee,
@@ -152,12 +159,7 @@ async function createFork(c: V3Ctx): Promise<Response> {
   const keys = snap.packs.map((p) => p.key);
   const ledger = repoStub(c.env, ledgerName(snap.network));
   await ledger.borrowPacks(c.repo.key, fork.key, keys);
-  const actor = {
-    repo: fork.handle,
-    name: c.auth.actor.name,
-    kind: c.auth.actor.kind,
-    id: c.auth.actor.id,
-  };
+  const actor = actorIn(c, fork.handle);
   if (
     !(await repoStub(c.env, fork.full).initFork(actor, {
       parent: c.repo.full,
@@ -265,7 +267,7 @@ async function mergeUpstream(c: V3Ctx): Promise<Response> {
     have: fs.refs
       .filter((r) => !r.name.startsWith("refs/reviews/"))
       .map((r) => r.oid),
-    ancestor: cur ?? undefined,
+    ...(cur !== null ? { ancestor: cur } : {}),
     agent: c.auth.actor.name,
   });
   if (!a.fastForward)
@@ -273,18 +275,13 @@ async function mergeUpstream(c: V3Ctx): Promise<Response> {
       409,
       `${branch} has diverged from the upstream; merge it locally and push`,
     );
-  const actor = {
-    repo: c.repo.handle,
-    name: c.auth.actor.name,
-    kind: c.auth.actor.kind,
-    id: c.auth.actor.id,
-  };
   const [r] = await c.stub.update(
-    actor,
+    actorIn(c, c.repo.handle),
     [{ ref, old: cur ?? "0".repeat(40), new: up }],
     true,
     a.pack ?? undefined,
   );
+  if (!r) throw new Error("update answers each ref it is given");
   if (r.error) {
     // Keep the engine's cache and the pack list in step (forks/adopt.ts).
     if (a.pack)

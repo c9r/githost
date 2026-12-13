@@ -42,12 +42,12 @@ const HEX40 = /^[0-9a-f]{40}$/;
 
 /** Session ids carry the R2 upload id, so parts need no lookup: `<uuid>.<base64url(uploadId)>`. */
 function parseId(id: string): { uuid: string; uploadId: string } | null {
-  const m = /^([0-9a-f-]{36})\.([A-Za-z0-9_-]+)$/.exec(id);
-  if (!m) return null;
+  const [, uuid, upload] = /^([0-9a-f-]{36})\.([A-Za-z0-9_-]+)$/.exec(id) ?? [];
+  if (uuid === undefined || upload === undefined) return null;
   try {
     return {
-      uuid: m[1],
-      uploadId: atob(m[2].replace(/-/g, "+").replace(/_/g, "/")),
+      uuid,
+      uploadId: atob(upload.replace(/-/g, "+").replace(/_/g, "/")),
     };
   } catch {
     return null;

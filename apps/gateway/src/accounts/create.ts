@@ -39,7 +39,7 @@ export async function createAccount(
       login: a.login,
       type: a.type,
       owner: a.owner ?? null,
-      siteAdmin: a.siteAdmin,
+      ...(a.siteAdmin !== undefined ? { siteAdmin: a.siteAdmin } : {}),
       creatorId: a.creator?.id ?? null,
     }),
   );

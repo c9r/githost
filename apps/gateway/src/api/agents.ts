@@ -33,6 +33,7 @@ import {
   type Route,
   type V3Ctx,
 } from "./v3";
+import { param } from "./param";
 import { registryWrite } from "../registry-client";
 import { query } from "../d1";
 import { tenantStub } from "../env";
@@ -261,12 +262,13 @@ async function listAgents(c: V3Ctx): Promise<Response> {
   );
   // `next` continues after the page's last login, so every page costs one bounded call.
   const link = res.headers.get("link");
-  if (more && link && page.length)
+  const last = page.at(-1);
+  if (more && link && last)
     res.headers.set(
       "link",
       link.replace(/<([^>]*)>; rel="next"/, (_m, u: string) => {
         const n = new URL(u);
-        n.searchParams.set("after", page[page.length - 1].login);
+        n.searchParams.set("after", last.login);
         n.searchParams.delete("page");
         return `<${n.href}>; rel="next"`;
       }),
@@ -417,7 +419,7 @@ async function createAgent(c: V3Ctx): Promise<Response> {
 async function revokeAgent(c: V3Ctx): Promise<Response> {
   fullCredential(c);
   const owner = await ownerOf(c, true);
-  const login = c.params.login;
+  const login = param(c, "login");
   const list = accountStub(c.env, owner.login);
   if (!(await list.ownsAgent(login))) ghFail(404, "Not Found");
   // The security-critical step first: the agent's credentials end before any list says so; with
@@ -440,7 +442,7 @@ async function revokeAgent(c: V3Ctx): Promise<Response> {
  */
 async function retireAgent(c: V3Ctx): Promise<Response> {
   fullCredential(c);
-  const login = c.params.login;
+  const login = param(c, "login");
   if (!validLogin(login)) ghFail(404, "Not Found");
   const stub = accountStub(c.env, login);
   const who = {
@@ -504,7 +506,7 @@ async function adoptAgent(c: V3Ctx): Promise<Response> {
       403,
       "a person adopts an agent: its owner, or an owner of the org that owns it",
     );
-  const login = c.params.login;
+  const login = param(c, "login");
   if (!validLogin(login)) ghFail(404, "Not Found");
   const stub = accountStub(c.env, login);
   const a = await stub.profile();
@@ -556,7 +558,7 @@ async function adoptAgent(c: V3Ctx): Promise<Response> {
 async function restoreAgent(c: V3Ctx): Promise<Response> {
   fullCredential(c);
   const owner = await ownerOf(c, true);
-  const login = c.params.login;
+  const login = param(c, "login");
   const list = accountStub(c.env, owner.login);
   if (!(await list.ownsAgent(login))) ghFail(404, "Not Found");
   const a =
@@ -592,7 +594,7 @@ async function setAgentLimit(c: V3Ctx): Promise<Response> {
   // A site administrator's person form has no owner to check (the admin token has no account).
   const owner =
     c.params.org !== undefined ? (await ownerOf(c, true)).login : me(c).login;
-  const r = await accountStub(c.env, c.params.login).setRateLimit(
+  const r = await accountStub(c.env, param(c, "login")).setRateLimit(
     owner,
     caps as Exclude<typeof caps, string>,
   );
@@ -615,7 +617,7 @@ async function adminSetLimit(c: V3Ctx): Promise<Response> {
     ghFail(422, "rate_limit is required: an object or null");
   const caps = validCaps(v.rate_limit, limitsOf(c.env), true);
   if (typeof caps === "string") ghFail(422, caps);
-  const r = await accountStub(c.env, c.params.login).setRateLimit(
+  const r = await accountStub(c.env, param(c, "login")).setRateLimit(
     null,
     caps as Exclude<typeof caps, string>,
   );

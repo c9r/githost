@@ -185,9 +185,10 @@ export function involveBackfill(
     )
     .toArray()
     .map((r) => r.number);
+  const last = open.at(-1);
   return {
     items: involvedOf(sql, open),
-    through: open.length < BACKFILL_PAGE ? ALL : open[open.length - 1],
+    through: last === undefined || open.length < BACKFILL_PAGE ? ALL : last,
   };
 }
 
@@ -293,7 +294,10 @@ function personSql(
         `EXISTS (SELECT 1 FROM json_each(v.${col}) WHERE lower(value) = lower(?))`,
       ),
         args.push(login));
-  return parts.length === 1 ? parts[0] : `(${parts.join(" OR ")})`;
+  const [only, ...others] = parts;
+  return only !== undefined && !others.length
+    ? only
+    : `(${parts.join(" OR ")})`;
 }
 
 /**

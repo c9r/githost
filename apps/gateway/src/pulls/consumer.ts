@@ -54,7 +54,7 @@ const actorOf = (e: RepoEvent, repo: string) => ({
   repo,
   name: e.actor.login,
   kind: e.actor.kind as Kind,
-  id: e.actor.id || undefined,
+  ...(e.actor.id ? { id: e.actor.id } : {}),
 });
 
 export async function collabConsumer(
@@ -355,7 +355,7 @@ async function autoMerge(env: Env, e: RepoEvent): Promise<void> {
     repo: rn.handle,
     name: job.auto.by,
     kind: job.auto.byKind,
-    id: job.auto.id ?? undefined,
+    ...(job.auto.id != null ? { id: job.auto.id } : {}),
   };
   if (!auth.can("pulls:merge", job.pull.target).ok) {
     await stub.collab(actor, {

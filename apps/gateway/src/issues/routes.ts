@@ -2,6 +2,7 @@
 // milestones, reactions and issue events (docs/API.md "Issues"). Each handler makes one or two
 // Repo DO calls (plus, when assigning, one collaborator lookup): bounded by construction.
 import type { CollabOp } from "../repo";
+import { param } from "../api/param";
 import {
   type CollabCtx,
   type Route,
@@ -422,7 +423,7 @@ export const issueRoutes: Route[] = [
     pattern: "/issues/:number/page",
     action: "issues:read",
     handler: (c) => {
-      const n = encodeURIComponent(c.params.number);
+      const n = encodeURIComponent(param(c, "number"));
       const all = { per_page: "100" };
       const pg = c.url.searchParams.get("page");
       return bundle(c, [
@@ -634,7 +635,7 @@ export const issueRoutes: Route[] = [
         await write(c, {
           op: "labels",
           n,
-          names: [c.params.name],
+          names: [param(c, "name")],
           mode: "remove",
         }),
       );
@@ -692,7 +693,7 @@ export const issueRoutes: Route[] = [
     async handler(c) {
       const all = await c.collaborators();
       return all.some(
-        (w) => w.login.toLowerCase() === c.params.login.toLowerCase(),
+        (w) => w.login.toLowerCase() === param(c, "login").toLowerCase(),
       )
         ? reply(null, 204)
         : reply({ message: "Not Found" }, 404);
@@ -770,13 +771,16 @@ export const issueRoutes: Route[] = [
     action: "issues:triage",
     async handler(c) {
       const v = await body(c.req);
+      const name = str(v.name, "name", 100);
+      const color = optStr(v.color, "color", 7);
+      const description = nullStr(v.description, "description", 100);
       const l = unwrap<Parameters<typeof labelJson>[1]>(
         await write(c, {
           op: "saveLabel",
           old: null,
-          name: str(v.name, "name", 100),
-          color: optStr(v.color, "color", 7),
-          description: nullStr(v.description, "description", 100),
+          name,
+          ...(color !== undefined ? { color } : {}),
+          ...(description !== undefined ? { description } : {}),
         }),
       );
       return reply(labelJson(c, l), 201);
@@ -788,7 +792,7 @@ export const issueRoutes: Route[] = [
     action: "issues:read",
     async handler(c) {
       const l =
-        (await c.stub.label(c.params.name)) ?? fail(404, "label not found");
+        (await c.stub.label(param(c, "name"))) ?? fail(404, "label not found");
       return reply(labelJson(c, l));
     },
   },
@@ -798,13 +802,16 @@ export const issueRoutes: Route[] = [
     action: "issues:triage",
     async handler(c) {
       const v = await body(c.req);
+      const name = optStr(v.new_name ?? v.name, "new_name", 100);
+      const color = optStr(v.color, "color", 7);
+      const description = nullStr(v.description, "description", 100);
       const l = unwrap<Parameters<typeof labelJson>[1]>(
         await write(c, {
           op: "saveLabel",
-          old: c.params.name,
-          name: optStr(v.new_name ?? v.name, "new_name", 100),
-          color: optStr(v.color, "color", 7),
-          description: nullStr(v.description, "description", 100),
+          old: param(c, "name"),
+          ...(name !== undefined ? { name } : {}),
+          ...(color !== undefined ? { color } : {}),
+          ...(description !== undefined ? { description } : {}),
         }),
       );
       return reply(labelJson(c, l));
@@ -815,7 +822,7 @@ export const issueRoutes: Route[] = [
     pattern: "/labels/:name",
     action: "issues:triage",
     async handler(c) {
-      unwrap(await write(c, { op: "deleteLabel", name: c.params.name }));
+      unwrap(await write(c, { op: "deleteLabel", name: param(c, "name") }));
       return reply(null, 204);
     },
   },
@@ -859,25 +866,29 @@ export const issueRoutes: Route[] = [
     action: "issues:triage",
     async handler(c) {
       const v = await body(c.req);
+      const title = str(v.title, "title", 255);
+      const description = nullStr(v.description, "description") ?? null;
+      const state =
+        v.state === undefined
+          ? undefined
+          : oneOf(
+              v.state as string,
+              ["open", "closed"] as const,
+              "open",
+              "state",
+            );
+      const dueOn =
+        v.due_on === undefined || v.due_on === null
+          ? null
+          : isoParam(str(v.due_on, "due_on", 40), "due_on");
       const m = unwrap<Parameters<typeof milestoneJson>[1]>(
         await write(c, {
           op: "saveMilestone",
           n: null,
-          title: str(v.title, "title", 255),
-          description: nullStr(v.description, "description") ?? null,
-          state:
-            v.state === undefined
-              ? undefined
-              : oneOf(
-                  v.state as string,
-                  ["open", "closed"] as const,
-                  "open",
-                  "state",
-                ),
-          dueOn:
-            v.due_on === undefined || v.due_on === null
-              ? null
-              : isoParam(str(v.due_on, "due_on", 40), "due_on"),
+          title,
+          description,
+          ...(state !== undefined ? { state } : {}),
+          dueOn,
         }),
       );
       return reply(milestoneJson(c, m), 201);
@@ -900,27 +911,32 @@ export const issueRoutes: Route[] = [
     action: "issues:triage",
     async handler(c) {
       const v = await body(c.req);
+      const n = int(c.params.number, "milestone");
+      const title = optStr(v.title, "title", 255);
+      const description = nullStr(v.description, "description");
+      const state =
+        v.state === undefined
+          ? undefined
+          : oneOf(
+              v.state as string,
+              ["open", "closed"] as const,
+              "open",
+              "state",
+            );
+      const dueOn =
+        v.due_on === undefined
+          ? undefined
+          : v.due_on === null
+            ? null
+            : isoParam(str(v.due_on, "due_on", 40), "due_on");
       const m = unwrap<Parameters<typeof milestoneJson>[1]>(
         await write(c, {
           op: "saveMilestone",
-          n: int(c.params.number, "milestone"),
-          title: optStr(v.title, "title", 255),
-          description: nullStr(v.description, "description"),
-          state:
-            v.state === undefined
-              ? undefined
-              : oneOf(
-                  v.state as string,
-                  ["open", "closed"] as const,
-                  "open",
-                  "state",
-                ),
-          dueOn:
-            v.due_on === undefined
-              ? undefined
-              : v.due_on === null
-                ? null
-                : isoParam(str(v.due_on, "due_on", 40), "due_on"),
+          n,
+          ...(title !== undefined ? { title } : {}),
+          ...(description !== undefined ? { description } : {}),
+          ...(state !== undefined ? { state } : {}),
+          ...(dueOn !== undefined ? { dueOn } : {}),
         }),
       );
       return reply(milestoneJson(c, m));
