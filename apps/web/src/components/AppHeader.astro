@@ -109,10 +109,9 @@ const q = path === "/search" ? (Astro.url.searchParams.get("q") ?? "") : "";
     {!full && (
       <div class="app-header-tools">
         {repo && (
-          <form class="search" role="search" aria-label={`Search ${repo.full}`} method="get" action={searchPath()}>
+          <form class="search" role="search" aria-label={`Search ${repo.full}`} method="get" action={repoSearchPath(repo.name)}>
             <label for="global-search" class="sr-only">Search {repo.full}</label>
             <Icon name="search" class="search-icon" />
-            <input type="hidden" name="repo" value={repo.full} />
             <input id="global-search" name="q" type="search" value={q} placeholder={`Search ${scopeName}`} autocomplete="off" aria-keyshortcuts="/" />
             <kbd class="search-key" aria-hidden="true">/</kbd>
           </form>

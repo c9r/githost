@@ -33,17 +33,14 @@ const PUBLIC = new Set([
 
 /** First path segments that are pages of their own, never an owner (lib/nav.ts). */
 const TOP = new Set<string>(TOP_LEVEL);
-/** A repository's pages that stay behind sign-in: its people, its invitations, its settings, and search (a cost surface not sized for strangers). */
-const SIGNED_IN_REPO_PAGES = new Set([
-  "people",
-  "invitations",
-  "settings",
-  "search",
-]);
+/** A repository's pages that stay behind sign-in: its people, its invitations and its settings.
+ * Its search reads: scoped to one public repository it costs what its other pages do (the gateway
+ * answers a stranger only when every repo: is public, under the same per-address limit). */
+const SIGNED_IN_REPO_PAGES = new Set(["people", "invitations", "settings"]);
 
 /**
  * Whether a signed-out request may go on to the page: a GET or HEAD of a repository's page,
- * /<owner>/<repo>/…, but its people, invitations, settings and search. The page itself then asks
+ * /<owner>/<repo>/…, but its people, invitations and settings. The page itself then asks
  * the gateway, which serves a public repository to anyone and answers for a private one exactly
  * as for one that doesn't exist (lib/page.ts renders the not-found page).
  */
@@ -159,7 +156,21 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
     ctx.locals.me === null &&
     path === "/" &&
     (ctx.request.method === "GET" || ctx.request.method === "HEAD");
-  if (ctx.locals.me === null && !isPublic && !front && !read && !readerHeader) {
+  // Signed out, /search?repo=…: the header's scope, which only redirects to that repository's own
+  // search (no call), where the repository's read applies. Unscoped search stays behind sign-in.
+  const scopedSearch =
+    ctx.locals.me === null &&
+    path === "/search" &&
+    ctx.url.searchParams.has("repo") &&
+    (ctx.request.method === "GET" || ctx.request.method === "HEAD");
+  if (
+    ctx.locals.me === null &&
+    !isPublic &&
+    !front &&
+    !read &&
+    !readerHeader &&
+    !scopedSearch
+  ) {
     const back = path + ctx.url.search;
     const res = ctx.redirect(
       `/signin${back === "/" ? "" : `?next=${encodeURIComponent(back)}`}`,

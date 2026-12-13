@@ -6001,11 +6001,61 @@ try {
       ])
         await b.get(path);
 
-      // People, settings, search, the Overview, notifications and every write ask for sign-in.
+      // A public repository's search reads too, at no more than it costs a signed-in reader; the
+      // header's scoped form lands there; a private one reads as missing. Indexing is async: wait
+      // signed in, since polling signed out would spend the per-client page-view limit below.
+      const found = `${R}/search?q=${encodeURIComponent("Plaza begins")}&type=commits`;
+      await until(
+        () => b.get(found),
+        (r) => r.status === 200 && r.html.includes("Plaza begins"),
+        "commit search",
+      );
+      const hit = await out.get(found);
+      expect(
+        hit.status === 200 && hit.html.includes("Plaza begins"),
+        `${found}, signed out: ${hit.status} ${hit.location ?? ""}`,
+      );
+      for (const t of VIEWER)
+        expect(!hit.html.includes(t), `${found}: a stranger sees ${t}`);
+      const sn = async (cookie: string) =>
+        Number(
+          (
+            await fetch(BASE + found, {
+              headers: cookie !== "" ? { cookie } : {},
+              redirect: "manual",
+            })
+          ).headers.get("x-githost-web-subrequests"),
+        );
+      const [sAnon, sSigned] = [await sn(""), await sn(b.cookie)];
+      expect(
+        sAnon <= sSigned,
+        `${found}: ${sAnon} signed out > ${sSigned} signed in`,
+      );
+      const via = await out.get(
+        `/search?q=plaza&repo=${encodeURIComponent("ada/plaza")}`,
+      );
+      expect(
+        via.status === 303 && via.location === `${R}/search?q=plaza`,
+        `the header's scoped search: ${via.status} ${via.location ?? ""}`,
+      );
+      const privSearch = await out.get("/acceptance/atlas/search?q=x");
+      expect(
+        privSearch.status === 404 && !privSearch.html.includes("atlas"),
+        `a private repository's search, signed out: ${privSearch.status} ${privSearch.location ?? ""}`,
+      );
+      // The budget's signed-in baseline, as above.
+      for (const path of [
+        found,
+        "/acceptance/atlas/search?q=x",
+        `/search?q=plaza&repo=${encodeURIComponent("ada/plaza")}`,
+      ])
+        await b.get(path);
+
+      // People, settings, search across githost, the Overview, notifications and every write ask for sign-in.
       for (const path of [
         `${R}/people`,
         `${R}/settings`,
-        `${R}/search?q=plaza`,
+        "/search?q=plaza",
         `${R}/issues/new`,
         "/notifications",
         "/repos",
