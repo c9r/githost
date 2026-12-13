@@ -85,7 +85,7 @@ export async function startFakeRunner<
         return res.end("{}");
       }
       res.statusCode = 404;
-      res.end();
+      return res.end();
     });
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));

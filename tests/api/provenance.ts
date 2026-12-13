@@ -6,7 +6,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { receiver } from "./hookserver.ts";
 import type { Delivery } from "./hookserver.ts";
-import type { Helpers, Resp } from "./types.ts";
+import { must, type Helpers, type Resp } from "./types.ts";
 
 interface Session {
   url: string;
@@ -450,12 +450,20 @@ export async function run(t: Helpers) {
         list.map((c): [string, Provenance] => [c.sha, c.provenance]),
       );
       eq(
-        by[cTrailer].sessions,
+        must(by[cTrailer], "the trailer commit in the list").sessions,
         [{ url: S("trailer"), via: "trailer" }],
         "trailer",
       );
-      eq(by[cPush].sessions, [{ url: S("push"), via: "push" }], "push");
-      eq(by[cApi].sessions, [{ url: S("api"), via: "api" }], "api");
+      eq(
+        must(by[cPush], "the pushed commit in the list").sessions,
+        [{ url: S("push"), via: "push" }],
+        "push",
+      );
+      eq(
+        must(by[cApi], "the api commit in the list").sessions,
+        [{ url: S("api"), via: "api" }],
+        "api",
+      );
       const apiList = await ok<ApiCommit[]>(
         "GET",
         `${A}/commits?ref=main&limit=10`,
@@ -466,30 +474,38 @@ export async function run(t: Helpers) {
         [{ url: S("push"), via: "push" }],
         "/api commits",
       );
-      for (const [f, c, via, s] of [
+      const blamed: [
+        file: string,
+        commit: string,
+        via: string,
+        session: string,
+      ][] = [
         ["a.txt", cTrailer, "trailer", "trailer"],
         ["b.txt", cPush, "push", "push"],
         ["c.txt", cApi, "api", "api"],
-      ]) {
+      ];
+      for (const [f, c, via, s] of blamed) {
         const v3 = await ok<Blame>(
           "GET",
           `${V}/blame/${f}?ref=main&ranges=1-1`,
           as(rdr),
         );
-        eq(v3.ranges[0].commit, c, `${f} blamed`);
         eq(
-          v3.commits[c].provenance.sessions,
-          [{ url: S(s), via }],
-          `v3 blame ${f}`,
+          must(v3.ranges[0], `${f}'s first v3 blame range`).commit,
+          c,
+          `${f} blamed`,
         );
-        eq(v3.commits[c].provenance.pushed_by.id, made.id, "pusher id");
+        const v3c = must(v3.commits[c], `${f}'s commit in v3 blame`);
+        eq(v3c.provenance.sessions, [{ url: S(s), via }], `v3 blame ${f}`);
+        eq(v3c.provenance.pushed_by.id, made.id, "pusher id");
         const api = await ok<Blame>(
           "GET",
           `${A}/blame?ref=main&path=${f}`,
           as(rdr),
         );
         eq(
-          api.commits[c].provenance.sessions,
+          must(api.commits[c], `${f}'s commit in /api blame`).provenance
+            .sessions,
           [{ url: S(s), via }],
           `/api blame ${f}`,
         );
@@ -935,9 +951,16 @@ export async function run(t: Helpers) {
       });
       eq(m.status, 200, m.text);
       const b = await ok<Blame>("GET", `${V}/blame/mc.txt?ref=main`, as(rdr));
-      eq(b.ranges[0].commit, mc1, "blamed on the original");
       eq(
-        b.commits[mc1].provenance.sessions,
+        must(b.ranges[0], "mc.txt's first blame range").commit,
+        mc1,
+        "blamed on the original",
+      );
+      eq(
+        must(
+          b.commits[must(mc1, "mc's commit")],
+          "the original commit in blame",
+        ).provenance.sessions,
         [{ url: S("mc-push"), via: "push" }],
         "its session",
       );

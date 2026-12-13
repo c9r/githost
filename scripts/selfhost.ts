@@ -254,9 +254,11 @@ say(
 
 step("Cloudflare account");
 const givenAccount = cfg.accountId;
+const givenAccountOpt =
+  givenAccount !== undefined ? { accountId: givenAccount } : {};
 const wr = dryRun
-  ? recordingWrangler({ stateFile: flags.state, accountId: cfg.accountId })
-  : realWrangler({ accountId: cfg.accountId });
+  ? recordingWrangler({ stateFile: flags.state, ...givenAccountOpt })
+  : realWrangler(givenAccountOpt);
 if (dryRun) mkdirSync(join(flags.state, ".."), { recursive: true });
 const who = await wr.run(["whoami", "--json"]);
 if (who.code !== 0)
@@ -270,7 +272,8 @@ if (cfg.accountId && !accounts.some((a) => a.id === cfg.accountId))
     `account ${cfg.accountId} (githost.config.jsonc) isn't one this login can use.`,
   );
 if (!cfg.accountId) {
-  if (accounts.length === 1) cfg.accountId = accounts[0].id;
+  const [only] = accounts;
+  if (only && accounts.length === 1) cfg.accountId = only.id;
   else if (accounts.length === 0)
     fail("this login has no Cloudflare accounts.");
   else {
@@ -280,8 +283,9 @@ if (!cfg.accountId) {
       );
     accounts.forEach((a, i) => say(`  ${i + 1}. ${a.name} (${a.id})`));
     const pick = Number(await ask("Which account?"));
-    if (!accounts[pick - 1]) fail("no such account.");
-    cfg.accountId = accounts[pick - 1].id;
+    const picked = accounts[pick - 1];
+    if (!picked) fail("no such account.");
+    cfg.accountId = picked.id;
   }
 }
 wr.setAccount(cfg.accountId!);
@@ -289,10 +293,15 @@ say(
   `  ${accounts.find((a) => a.id === cfg.accountId)?.name ?? ""} (${cfg.accountId})`,
 );
 // A dry run's account is pretend: it never saves one, so the real run that follows asks the real login.
-if (
-  saveConfig(flags.config, dryRun ? { ...cfg, accountId: givenAccount } : cfg)
-)
+if (saveConfig(flags.config, dryRun ? withAccount(cfg, givenAccount) : cfg))
   say(`  saved ${relative(process.cwd(), flags.config) || flags.config}`);
+
+/** `c` with `accountId` as given: left off when none was given. */
+function withAccount(c: Config, accountId: string | undefined): Config {
+  if (accountId !== undefined) return { ...c, accountId };
+  const { accountId: _, ...rest } = c;
+  return rest;
+}
 
 // Stops the dry run's registries and removes the secrets file whatever happens next.
 const cleanup: { (): unknown; sync?: boolean }[] = [];
@@ -333,7 +342,12 @@ try {
     fail(
       "this isn't a git checkout of githost: the version it deploys comes from git.",
     );
-  const bucket = rn(res.r2[0]);
+  const [r2] = res.r2;
+  if (r2 === undefined)
+    fail(
+      `${relative(root, flags.template)} declares no R2 bucket: the deploy record lives in one.`,
+    );
+  const bucket = rn(r2);
   const gatewayName = rn(template.name);
   const recordPath = `${bucket}/${RECORD_KEY}`;
   let deployed: DeployedRecord | null = null;
@@ -561,7 +575,7 @@ try {
       // Stand-ins for the source registry (GHCR) and the account's registry.
       src = await startRegistry({
         auth: "bearer",
-        tokenBasic: sourceAuth?.token,
+        ...(sourceAuth ? { tokenBasic: sourceAuth.token } : {}),
       });
       dst = await startRegistry({
         auth: { basic: `${creds.username ?? "v1"}:${creds.password}` },
@@ -570,7 +584,7 @@ try {
       sourceBase = src.base;
       dstBase = dst.base;
     }
-    const from = registry(sourceBase, { auth: sourceAuth });
+    const from = registry(sourceBase, sourceAuth ? { auth: sourceAuth } : {});
     const to = registry(dstBase, {
       auth: { basic: `${creds.username ?? "v1"}:${creds.password}` },
     });

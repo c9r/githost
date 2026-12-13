@@ -119,6 +119,11 @@ export function num(v: unknown, what = "value"): number {
     );
   return v;
 }
+/** `v`, which the test needs to be there (a list's first item, a regex capture, a map's entry): missing fails the test. */
+export function must<T>(v: T | undefined, what: string): T {
+  if (v === undefined) throw new Error(`${what}: missing`);
+  return v;
+}
 
 /** What collab() leaves for the parts after it (protection, the pulls engine): its repository and principals. */
 export interface CollabRepo {

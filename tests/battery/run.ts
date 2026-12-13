@@ -264,7 +264,8 @@ async function lsRemote(url: string): Promise<Record<string, string>> {
   const refs: Record<string, string> = {};
   for (const line of out.split("\n")) {
     const m = /^([0-9a-f]{40,64})\t(refs\/\S+)$/.exec(line.trim());
-    if (m) refs[m[2]] = m[1];
+    const [, sha, ref] = m ?? [];
+    if (sha !== undefined && ref !== undefined) refs[ref] = sha;
   }
   return refs;
 }
@@ -293,7 +294,7 @@ async function admin(method: string, p: string, body?: unknown, token = TOKEN) {
       authorization: `Bearer ${token}`,
       "content-type": "application/json",
     },
-    body: body === undefined ? undefined : JSON.stringify(body),
+    body: body === undefined ? null : JSON.stringify(body),
   });
   const text = await res.text();
   let json: unknown;
@@ -602,10 +603,11 @@ async function writerPhase(S: State, tmp: string) {
     await gitOk(["clone", "-q", wUrl, B]);
     expectEq(await rev(B, "origin/main"), sh.main1, "clone of main");
     expectEq(await rev(B, "origin/feature"), sh.feature1, "clone of feature");
-    for (const [ref, sha] of [
+    const trees: [string, string][] = [
       ["main", sh.main1],
       ["feature", sh.feature1],
-    ]) {
+    ];
+    for (const [ref, sha] of trees) {
       const want = await gitOk(["ls-tree", "-r", sha], { cwd: A });
       const got = await gitOk(["ls-tree", "-r", `origin/${ref}`], { cwd: B });
       expectEq(got, want, `tree of ${ref}`);
@@ -808,20 +810,21 @@ async function concurrencyPhase(S: State, tmp: string) {
   const agents = S.conc;
   const n = agents.length;
   const repo = need(S.repos.conc, "conc repo");
-  const urlOf = (i: number) =>
-    authUrl(repo.url, agents[i].name, agents[i].token);
+  const agent = (i: number) => need(agents[i], `concurrency agent ${i}`);
+  const urlOf = (i: number) => authUrl(repo.url, agent(i).name, agent(i).token);
   const dirs = agents.map((_, i) => path.join(tmp, "conc", `a${i}`));
+  const dir = (i: number) => need(dirs[i], `concurrency clone ${i}`);
   mkdirSync(path.join(tmp, "conc"), { recursive: true });
-  const expectedRace: string[][] = [];
-  const lanes: string[][] = [];
+  const expectedRace: [string, string, string, string][] = [];
+  const lanes: [string, string, string, string][] = [];
   let baseSha: string | undefined;
 
   await check(`concurrency: ${n} writers, first agent seeds main`, async () => {
-    await gitOk(["clone", "-q", urlOf(0), dirs[0]]);
-    await gitOk(["symbolic-ref", "HEAD", "refs/heads/main"], { cwd: dirs[0] });
-    baseSha = await commitFile(dirs[0], "base.txt", "base\n", "base");
+    await gitOk(["clone", "-q", urlOf(0), dir(0)]);
+    await gitOk(["symbolic-ref", "HEAD", "refs/heads/main"], { cwd: dir(0) });
+    baseSha = await commitFile(dir(0), "base.txt", "base\n", "base");
     await gitOk(["push", "-q", "origin", "HEAD:refs/heads/main"], {
-      cwd: dirs[0],
+      cwd: dir(0),
     });
     expectEq(
       (await lsRemote(urlOf(0)))["refs/heads/main"],
@@ -835,7 +838,7 @@ async function concurrencyPhase(S: State, tmp: string) {
     `concurrency: ${n - 1} more clones of the seeded repo`,
     async () => {
       for (let i = 1; i < n; i++)
-        await gitOk(["clone", "-q", urlOf(i), dirs[i]]);
+        await gitOk(["clone", "-q", urlOf(i), dir(i)]);
     },
   );
 
@@ -859,7 +862,7 @@ async function concurrencyPhase(S: State, tmp: string) {
               d,
               `rounds/r${r}-a${i}.txt`,
               `round ${r} agent ${i}\n`,
-              `round ${r} from ${agents[i].name}`,
+              `round ${r} from ${agent(i).name}`,
             );
           }),
         );
@@ -874,17 +877,18 @@ async function concurrencyPhase(S: State, tmp: string) {
         results.forEach((res, i) => (res.code === 0 ? won : lost).push(i));
         expect(
           won.length === 1,
-          `expected exactly one winner, got ${won.length}; ${lost.map((i) => `${agents[i].name}: ${oneLine(results[i].stderr, 120)}`).join("; ")}`,
+          `expected exactly one winner, got ${won.length}; ${lost.map((i) => `${agent(i).name}: ${oneLine(need(results[i], `push ${i}'s result`).stderr, 120)}`).join("; ")}`,
         );
         for (const i of lost) {
+          const res = need(results[i], `push ${i}'s result`);
           expect(
-            /rejected/.test(results[i].stderr),
-            `${agents[i].name} lost without a clean rejection: ${oneLine(results[i].stderr)}`,
+            /rejected/.test(res.stderr),
+            `${agent(i).name} lost without a clean rejection: ${oneLine(res.stderr)}`,
           );
         }
-        const w = won[0];
-        const sha = await rev(dirs[w], "HEAD");
-        expectedRace.push([agents[w].name, "refs/heads/race", old ?? Z, sha]);
+        const w = need(won[0], "the winner");
+        const sha = await rev(dir(w), "HEAD");
+        expectedRace.push([agent(w).name, "refs/heads/race", old ?? Z, sha]);
         expectEq(
           (await lsRemote(urlOf(0)))["refs/heads/race"],
           sha,
@@ -905,15 +909,15 @@ async function concurrencyPhase(S: State, tmp: string) {
       results.forEach((res, i) =>
         expect(
           res.code === 0,
-          `${agents[i].name} lane push exited ${res.code}: ${oneLine(res.stderr)}`,
+          `${agent(i).name} lane push exited ${res.code}: ${oneLine(res.stderr)}`,
         ),
       );
       for (let i = 0; i < n; i++)
         lanes.push([
-          agents[i].name,
+          agent(i).name,
           `refs/heads/lane-${i}`,
           Z,
-          await rev(dirs[i], "HEAD"),
+          await rev(dir(i), "HEAD"),
         ]);
       const refs = await lsRemote(urlOf(0));
       for (const [, ref, , sha] of lanes) expectEq(refs[ref], sha, ref);
@@ -927,7 +931,7 @@ async function concurrencyPhase(S: State, tmp: string) {
       expectEq(log.length, 1 + ROUNDS + n, "log length");
       expectJson(
         normLog(log.filter((e) => e.ref === "refs/heads/main")),
-        [[agents[0].name, "refs/heads/main", Z, baseSha]],
+        [[agent(0).name, "refs/heads/main", Z, baseSha]],
         "main entries",
       );
       expectJson(
@@ -1253,14 +1257,15 @@ async function generateLarge(dir: string): Promise<Gen> {
   for (let c = 0; c < COMMITS; c++) {
     const files: [string, Buffer][] = [];
     if (c === 0) {
-      for (let i = 0; i < TEXTS; i++)
-        files.push([tpath(i), Buffer.from(`${texts[i].join("\n")}\n`)]);
+      for (const [i, t] of texts.entries())
+        files.push([tpath(i), Buffer.from(`${t.join("\n")}\n`)]);
       for (let i = 0; i < BINS; i++)
         files.push([bpath(i), randomBuf(BIN_SIZE)]);
     } else {
       for (let k = 0; k < EDITS; k++) {
         const i = rnd() % TEXTS;
         const t = texts[i];
+        if (t === undefined) throw new Error(`no text file ${i} of ${TEXTS}`);
         const j = rnd() % t.length;
         if (rnd() % 3 === 0) t.splice(j, 0, line());
         else t[j] = line();

@@ -1,19 +1,16 @@
 {
   // Scripts and tests: run by Node directly (type stripping), so erasable syntax only and .ts
   // import extensions. apps/* keep their own configs; `pnpm typecheck` runs this one, then theirs.
+  "extends": "./tsconfig.base.json",
   "compilerOptions": {
     "target": "es2024",
     "lib": ["es2024", "esnext.disposable"],
     "module": "nodenext",
     "moduleResolution": "nodenext",
     "types": ["node"],
-    "strict": true,
     "noEmit": true,
-    "skipLibCheck": true,
     "erasableSyntaxOnly": true,
-    "verbatimModuleSyntax": true,
-    "allowImportingTsExtensions": true,
-    "isolatedModules": true
+    "allowImportingTsExtensions": true
   },
   "include": ["scripts", "tests"]
 }

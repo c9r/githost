@@ -159,6 +159,15 @@ const notFound = (what: string, code: number): WranglerResult => ({
   stderr: `✘ [ERROR] A request to the Cloudflare API (${what}) failed.\n\n  ${code === 10007 ? "This Worker does not exist on your account." : code === 10006 ? "The specified bucket does not exist." : "Queue does not exist."} [code: ${code}]\n`,
 });
 const ok = (stdout = ""): WranglerResult => ({ code: 0, stdout, stderr: "" });
+/** `args[i]`, or a throw naming what the command left out. */
+function arg(args: string[], i: number, what: string): string {
+  const v = args[i];
+  if (v === undefined)
+    throw new Error(
+      `the dry run's wrangler stand-in: ${what} missing from ${args.join(" ")}`,
+    );
+  return v;
+}
 
 /** The pretend account: what exists, kept in `stateFile` so a second run sees the first's. */
 function loadState(stateFile: string | undefined): DryState {
@@ -198,9 +207,9 @@ export function recordingWrangler({
   const workerName = (args: string[], cwd: string): string => {
     const i = args.findIndex((a) => a === "-c" || a === "--config");
     const n = args.indexOf("--name");
-    if (n >= 0) return args[n + 1];
+    if (n >= 0) return arg(args, n + 1, "the --name value");
     return parseJsonc<{ name: string }>(
-      readFileSync(join(cwd, args[i + 1]), "utf8"),
+      readFileSync(join(cwd, arg(args, i + 1, "the config path")), "utf8"),
     ).name;
   };
 
@@ -243,7 +252,7 @@ export function recordingWrangler({
       rec("create");
       const d = {
         uuid: randomUUID(),
-        name: c2,
+        name: arg(a, 2, "the database name"),
         created: new Date().toISOString(),
       };
       state.d1.push(d);
@@ -274,7 +283,7 @@ export function recordingWrangler({
     }
     if (c0 === "r2" && c1 === "bucket" && c2 === "info") {
       rec("read");
-      const b = state.r2[a[3]];
+      const b = state.r2[arg(a, 3, "the bucket name")];
       if (!b)
         return notFound(
           `/accounts/${state.account.id}/r2/buckets/${a[3]}`,
@@ -299,7 +308,7 @@ export function recordingWrangler({
     if (c0 === "r2" && c1 === "bucket" && c2 === "create") {
       rec("create");
       // A new bucket carries R2's default rule that aborts incomplete multipart uploads after 7 days.
-      state.r2[a[3]] = {
+      state.r2[arg(a, 3, "the bucket name")] = {
         created: new Date().toISOString(),
         lifecycle: [
           {
@@ -321,7 +330,7 @@ export function recordingWrangler({
       a[3] === "list"
     ) {
       rec("read");
-      const b = state.r2[a[4]];
+      const b = state.r2[arg(a, 4, "the bucket name")];
       if (!b)
         return notFound(
           `/accounts/${state.account.id}/r2/buckets/${a[4]}/lifecycle`,
@@ -346,9 +355,16 @@ export function recordingWrangler({
       a[3] === "add"
     ) {
       rec("create");
-      const [bucket, id, prefix] = a.slice(4);
+      const [bucket, id, prefix] = [
+        arg(a, 4, "the bucket name"),
+        arg(a, 5, "the rule name"),
+        arg(a, 6, "the prefix"),
+      ];
       const days = a[a.indexOf("--expire-days") + 1];
-      state.r2[bucket].lifecycle.push({
+      const b = state.r2[bucket];
+      if (!b)
+        throw new Error(`the dry run's wrangler stand-in: no bucket ${bucket}`);
+      b.lifecycle.push({
         id,
         prefix,
         action: `Expire objects after ${days} days`,
@@ -357,7 +373,9 @@ export function recordingWrangler({
       return ok(`✨ Added lifecycle rule '${id}' to bucket '${bucket}'.\n`);
     }
     if (c0 === "r2" && c1 === "object" && (c2 === "get" || c2 === "put")) {
-      const [bucket, ...rest] = a[3].split("/");
+      const [bucket = "", ...rest] = arg(a, 3, "the bucket/key path").split(
+        "/",
+      );
       const key = rest.join("/");
       const b = state.r2[bucket];
       if (!b)
@@ -376,7 +394,10 @@ export function recordingWrangler({
         return ok(b.objects[key]);
       }
       rec("write");
-      b.objects[key] = readFileSync(a[a.indexOf("--file") + 1], "utf8");
+      b.objects[key] = readFileSync(
+        arg(a, a.indexOf("--file") + 1, "the --file value"),
+        "utf8",
+      );
       save();
       return ok(
         `Creating object "${key}" in bucket "${bucket}".\nUpload complete.\n`,
@@ -395,7 +416,7 @@ export function recordingWrangler({
     }
     if (c0 === "queues" && c1 === "delete") {
       rec("delete");
-      if (!state.queues.includes(c2))
+      if (!state.queues.includes(arg(a, 2, "the queue name")))
         return notFound(
           `/accounts/${state.account.id}/queues?name=${c2}`,
           11000,
@@ -406,7 +427,7 @@ export function recordingWrangler({
     }
     if (c0 === "queues" && c1 === "info") {
       rec("read");
-      if (!state.queues.includes(c2))
+      if (!state.queues.includes(arg(a, 2, "the queue name")))
         return notFound(
           `/accounts/${state.account.id}/queues?name=${c2}`,
           11000,
@@ -417,7 +438,7 @@ export function recordingWrangler({
     }
     if (c0 === "queues" && c1 === "create") {
       rec("create");
-      state.queues.push(c2);
+      state.queues.push(arg(a, 2, "the queue name"));
       save();
       return ok(`🌀 Creating queue '${c2}'\n✅ Created queue '${c2}'.\n`);
     }
@@ -460,7 +481,12 @@ export function recordingWrangler({
         const sf = args.indexOf("--secrets-file");
         if (sf >= 0)
           for (const k of Object.keys(
-            JSON.parse(readFileSync(args[sf + 1], "utf8")),
+            JSON.parse(
+              readFileSync(
+                arg(args, sf + 1, "the --secrets-file value"),
+                "utf8",
+              ),
+            ),
           ))
             if (!w.secrets.includes(k)) w.secrets.push(k);
         w.deploys = (w.deploys ?? 0) + 1;

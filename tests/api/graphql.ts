@@ -9,7 +9,7 @@
 import { unthrottle } from "./unthrottle.ts";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Helpers, Principal, Resp } from "./types.ts";
+import { must, type Helpers, type Principal, type Resp } from "./types.ts";
 
 /** Each operation's worst-case subrequests: authorize (3 for one repository) + its sources (api/graphql/sources.ts). */
 export const GRAPHQL_CEILINGS: Record<string, number> = {
@@ -190,7 +190,7 @@ export async function graphqlChecks(t: Helpers) {
     name: string | null = null,
   ) {
     const r = await call<Gql<D>>("POST", "/api/graphql", {
-      auth: a ? token(a) : undefined,
+      ...(a ? { auth: token(a) } : {}),
       body: { query, variables },
     });
     const op = name ?? OP.exec(query)?.[1] ?? "(anonymous)";
@@ -501,7 +501,11 @@ export async function graphqlChecks(t: Helpers) {
         [101, 100, true],
         "issue list page 1",
       );
-      eq(list.nodes[1].labels.totalCount, 3, "labels");
+      eq(
+        must(list.nodes[1], "issue list node 2").labels.totalCount,
+        3,
+        "labels",
+      );
       const page2 = data(
         await gql<{ repository: { issues: Page<{ number: number }> } }>(
           alice,
@@ -511,7 +515,11 @@ export async function graphqlChecks(t: Helpers) {
         "list 2",
       ).repository.issues;
       eq(
-        [page2.nodes.length, page2.nodes[0].number, page2.pageInfo.hasNextPage],
+        [
+          page2.nodes.length,
+          must(page2.nodes[0], "issue list page 2 node").number,
+          page2.pageInfo.hasNextPage,
+        ],
         [1, 1, false],
         "issue list page 2",
       );
@@ -527,7 +535,7 @@ export async function graphqlChecks(t: Helpers) {
           view.__typename,
           view.comments.totalCount,
           view.comments.nodes.length,
-          view.comments.nodes[0].body,
+          must(view.comments.nodes[0], "issue view comment").body,
           view.subIssues.totalCount,
         ],
         ["Issue", 100, 1, "c99", 0],
@@ -543,7 +551,7 @@ export async function graphqlChecks(t: Helpers) {
       eq(
         [
           all.comments.nodes.length,
-          all.comments.nodes[0].body,
+          must(all.comments.nodes[0], "issue view --comments comment").body,
           all.comments.pageInfo.hasNextPage,
         ],
         [100, "c0", false],
@@ -703,13 +711,14 @@ export async function graphqlChecks(t: Helpers) {
         }>(alice, Q.prList, { ...V, limit: 30 }),
         "pr list",
       ).repository.pullRequests;
+      const pr0 = must(list.nodes[0], "pr list node");
       eq(
         [
           list.totalCount,
-          list.nodes[0].number,
-          list.nodes[0].headRefName,
-          list.nodes[0].isCrossRepository,
-          list.nodes[0].headRepositoryOwner.login,
+          pr0.number,
+          pr0.headRefName,
+          pr0.isCrossRepository,
+          pr0.headRepositoryOwner.login,
         ],
         [1, feat, "feat", false, alice.name],
         "pr list",
@@ -728,8 +737,8 @@ export async function graphqlChecks(t: Helpers) {
         await gql<PrView>(rita, Q.prView, { ...V, pr_number: feat }),
         "pr view",
       ).repository.pullRequest;
-      const ctx =
-        pr.statusCheckRollup.nodes[0].commit.statusCheckRollup.contexts.nodes;
+      const ctx = must(pr.statusCheckRollup.nodes[0], "pr view rollup node")
+        .commit.statusCheckRollup.contexts.nodes;
       eq(
         [
           pr.state,
@@ -816,7 +825,7 @@ export async function graphqlChecks(t: Helpers) {
           ce.last.totalCount,
           ce.last.nodes.map((c) => c.body),
           ce.first.nodes.length,
-          ce.first.nodes[99].body,
+          must(ce.first.nodes[99], "comment 100").body,
           ce.first.pageInfo.hasNextPage,
         ],
         [105, ["p104"], 100, "p99", true],
@@ -825,8 +834,8 @@ export async function graphqlChecks(t: Helpers) {
       eq(
         [
           ce.last50.nodes.length,
-          ce.last50.nodes[0].body,
-          ce.last50.nodes[49].body,
+          must(ce.last50.nodes[0], "last50 first comment").body,
+          must(ce.last50.nodes[49], "last50 last comment").body,
           ce.last50.pageInfo.hasPreviousPage,
         ],
         [50, "p55", "p104", true],
@@ -870,13 +879,16 @@ export async function graphqlChecks(t: Helpers) {
         ).WorkflowRun.fields.some((f) => f.name === "event"),
         "introspection lists event",
       );
-      const checks = data(
-        await gql<{ node: { statusCheckRollup: Rollup } }>(alice, Q.checks, {
-          id: ref.id,
-          endCursor: null,
-        }),
-        "pr checks",
-      ).node.statusCheckRollup.nodes[0].commit.statusCheckRollup.contexts.nodes;
+      const checks = must(
+        data(
+          await gql<{ node: { statusCheckRollup: Rollup } }>(alice, Q.checks, {
+            id: ref.id,
+            endCursor: null,
+          }),
+          "pr checks",
+        ).node.statusCheckRollup.nodes[0],
+        "pr checks rollup node",
+      ).commit.statusCheckRollup.contexts.nodes;
       eq(
         checks.filter((c) => c.isRequired).map((c) => c.name ?? c.context),
         ["build"],
@@ -929,7 +941,11 @@ export async function graphqlChecks(t: Helpers) {
         "merge ref",
       ).repository.pullRequest;
       eq(
-        [m.mergeStateStatus, m.headRefOid, m.commits.nodes[0].commit.oid],
+        [
+          m.mergeStateStatus,
+          m.headRefOid,
+          must(m.commits.nodes[0], "merge ref commit").commit.oid,
+        ],
         ["CLEAN", heads.feat, heads.feat],
         "merge lookup",
       );
@@ -1121,7 +1137,8 @@ export async function graphqlChecks(t: Helpers) {
         ),
         "pr ids",
       ).repository.pullRequest;
-      const ctx = g.commits.nodes[0].commit.statusCheckRollup.contexts.nodes;
+      const ctx = must(g.commits.nodes[0], "pr ids commit").commit
+        .statusCheckRollup.contexts.nodes;
       const cr = ctx.find(
         (x) => x.__typename === "CheckRun" && x.name === "build",
       );
@@ -1338,15 +1355,18 @@ export async function graphqlChecks(t: Helpers) {
       const rows = Object.entries(measured).sort();
       const bad = [
         ...missing,
-        ...rows.flatMap(([op, m]) => [
-          ...m.over.map((o) => `${op}: measured ${o}`),
-          ...(!(op in GRAPHQL_CEILINGS)
-            ? [`${op}: no ceiling: audit it`]
-            : m.plan > GRAPHQL_CEILINGS[op]
-              ? [`${op}: plan ${m.plan} > ceiling ${GRAPHQL_CEILINGS[op]}`]
-              : []),
-          ...(m.plan > 10 ? [`${op}: plan ${m.plan} > 10`] : []),
-        ]),
+        ...rows.flatMap(([op, m]) => {
+          const ceiling = GRAPHQL_CEILINGS[op];
+          return [
+            ...m.over.map((o) => `${op}: measured ${o}`),
+            ...(ceiling === undefined
+              ? [`${op}: no ceiling: audit it`]
+              : m.plan > ceiling
+                ? [`${op}: plan ${m.plan} > ceiling ${ceiling}`]
+                : []),
+            ...(m.plan > 10 ? [`${op}: plan ${m.plan} > 10`] : []),
+          ];
+        }),
       ];
       writeFileSync(
         join(tmp, "graphql-audit.txt"),

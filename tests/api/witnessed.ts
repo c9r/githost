@@ -6,7 +6,7 @@
 // /internal/ci/* (fake-runner.ts), so it runs in the "ci" part while the fake runner is up.
 import { writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import type { Helpers, Resp } from "./types.ts";
+import { must, type Helpers, type Resp } from "./types.ts";
 
 interface Dispatch extends Record<string, unknown> {
   dispatchId: string;
@@ -310,7 +310,7 @@ export async function witnessedChecks(t: Helpers) {
       eq(blocked.json.mergeable_state, "blocked", "blocked");
       const v = await view(p.number);
       eq(v.status, 200, `view ${v.text}`);
-      const rc = v.json.required_checks[0];
+      const rc = must(v.json.required_checks[0], "the view's required check");
       eq(
         [
           rc.context,
@@ -338,7 +338,7 @@ export async function witnessedChecks(t: Helpers) {
         "clean after the job",
       );
       const v2 = await view(p.number);
-      const s = v2.json.required_checks[0];
+      const s = must(v2.json.required_checks[0], "the view's required check");
       eq(
         [
           s.state,
@@ -371,7 +371,10 @@ export async function witnessedChecks(t: Helpers) {
         (r) => r.json.mergeable_state === "clean",
         "a report passes under null",
       );
-      const v3r = (await view(q.number)).json.required_checks[0];
+      const v3r = must(
+        (await view(q.number)).json.required_checks[0],
+        "the view's required check",
+      );
       eq(
         [
           v3r.app_id,

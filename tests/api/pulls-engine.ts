@@ -3,7 +3,7 @@
 // after collab.ts, on its repository (main protected; alice and walt write, rita reads).
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { CollabRepo, Helpers, Resp } from "./types.ts";
+import { must, type CollabRepo, type Helpers, type Resp } from "./types.ts";
 
 // The API shapes this file reads (only the fields it reads).
 interface Account {
@@ -90,9 +90,14 @@ export async function pullsEngine(t: Helpers, c: CollabRepo) {
         "mergeability",
       );
       // Remembered for list views.
-      const [listed] = await ok<Pull[]>("GET", api("/pulls?head=sugg"), {
-        auth: bearer(rita),
-      });
+      const listed = must(
+        (
+          await ok<Pull[]>("GET", api("/pulls?head=sugg"), {
+            auth: bearer(rita),
+          })
+        )[0],
+        "the pull listed by head",
+      );
       eq(
         listed.mergeability?.rebase.state,
         "fast-forward",

@@ -7,6 +7,10 @@ import { join } from "node:path";
 import { cachedBuild } from "../../scripts/bin-cache.ts";
 
 const [dir, counter, i] = process.argv.slice(2);
+if (dir === undefined || counter === undefined || i === undefined)
+  throw new Error(
+    "usage: node bin-cache-child.ts <cache dir> <counter file> <i>",
+  );
 const out = join(dir, "..", `concurrent-out-${i}`);
 mkdirSync(out, { recursive: true });
 const r = await cachedBuild(

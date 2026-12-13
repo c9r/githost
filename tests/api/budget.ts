@@ -12,7 +12,7 @@ import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { unthrottle } from "./unthrottle.ts";
 import { join } from "node:path";
-import type { CallOpts, Helpers } from "./types.ts";
+import { must, type CallOpts, type Helpers } from "./types.ts";
 
 /** A principal as the tests read it: its name and token. */
 interface Account {
@@ -231,7 +231,7 @@ const missing: string[] = []; // platform requests that came back without the he
 
 /** The platform route of a request path (no query), or null when it isn't platform's. */
 export function routeOf(method: string, path: string): string | null {
-  let p = path.split("?")[0].replace(/\/+$/, "") || "/";
+  let p = must(path.split("?")[0], "the path").replace(/\/+$/, "") || "/";
   const v3 = /^\/api\/v3(\/.*)?$/.exec(p);
   if (v3) {
     let s = v3[1] ?? "/";
@@ -268,7 +268,7 @@ export function routeOf(method: string, path: string): string | null {
     return `${method} ${p.replace(/^\/acceptance\/repos\/[^/]+\/log$/, "/acceptance/repos/{n}/log")}`;
   const api = /^\/api(\/.*)$/.exec(p);
   if (api) {
-    let s = api[1]
+    let s = must(api[1], "the path under /api")
       .replace(
         /^\/admin\/(orgs|repos)\/[^/]+/,
         (_, k) => `/admin/${k}/${k === "orgs" ? "{org}" : "{r}"}`,
@@ -406,6 +406,9 @@ export async function budgetChecks(h: Helpers) {
   const V = "/api/v3";
   let people: Account[] = [];
   let agents: Account[] = [];
+  /** people[i] and agents[i], once setup has made them: missing fails the test. */
+  const person = (i: number) => must(people[i], `person ${i}`);
+  const agent = (i: number) => must(agents[i], `agent ${i}`);
   const TEAMS = 50;
   const big = `${org}/big`;
 
@@ -470,7 +473,7 @@ export async function budgetChecks(h: Helpers) {
       await par(range(TEAMS), (i) =>
         ok(
           "PUT",
-          `${V}/orgs/${org}/teams/t${String(i).padStart(2, "0")}/memberships/${people[0].name}`,
+          `${V}/orgs/${org}/teams/t${String(i).padStart(2, "0")}/memberships/${person(0).name}`,
           bearer(owner),
         ),
       );
@@ -562,57 +565,57 @@ export async function budgetChecks(h: Helpers) {
       )?.[1];
       expect(next, "a next link");
       await get(new URL(next).pathname + new URL(next).search);
-      await get(`${V}/user/orgs?per_page=100`, people[0]);
+      await get(`${V}/user/orgs?per_page=100`, person(0));
       await get(`${V}/users/${owner.name}`, null);
-      await get(`${V}/users/${owner.name}/repos?per_page=100`, people[0]);
+      await get(`${V}/users/${owner.name}/repos?per_page=100`, person(0));
       await get(`${V}/users/${owner.name}/repos?per_page=100`, null);
-      await get(`${V}/orgs/${org}`, people[0]);
-      await get(`${V}/orgs/${org}/repos?per_page=100`, people[0]);
-      await get(`${V}/orgs/${org}/members?per_page=100`, people[0]);
-      await get(`${V}/orgs/${org}/members?per_page=100&page=2`, people[0]);
-      await get(`${V}/orgs/${org}/teams?per_page=100`, people[0]);
-      await get(`${V}/orgs/${org}/teams/t49`, people[0]);
-      await get(`${V}/orgs/${org}/teams/t00/members?per_page=100`, people[0]);
-      await get(`${V}/orgs/${org}/teams/t00/repos?per_page=100`, people[0]);
+      await get(`${V}/orgs/${org}`, person(0));
+      await get(`${V}/orgs/${org}/repos?per_page=100`, person(0));
+      await get(`${V}/orgs/${org}/members?per_page=100`, person(0));
+      await get(`${V}/orgs/${org}/members?per_page=100&page=2`, person(0));
+      await get(`${V}/orgs/${org}/teams?per_page=100`, person(0));
+      await get(`${V}/orgs/${org}/teams/t49`, person(0));
+      await get(`${V}/orgs/${org}/teams/t00/members?per_page=100`, person(0));
+      await get(`${V}/orgs/${org}/teams/t00/repos?per_page=100`, person(0));
       await get(
-        `${V}/orgs/${org}/teams/t49/memberships/${people[0].name}`,
-        people[0],
+        `${V}/orgs/${org}/teams/t49/memberships/${person(0).name}`,
+        person(0),
       );
-      await get(`${V}/orgs/${org}/memberships/${people[44].name}`);
+      await get(`${V}/orgs/${org}/memberships/${person(44).name}`);
       expect(
         (
           await call(
             "GET",
-            `${V}/orgs/${org}/members/${people[44].name}`,
-            bearer(people[0]),
+            `${V}/orgs/${org}/members/${person(44).name}`,
+            bearer(person(0)),
           )
         ).status === 204,
         "is a member",
       );
       // The member on 50 teams, reading the repository 50 teams and 100 collaborators reach.
-      await get(`${V}/repos/${big}`, people[0]);
-      await get(`${V}/repos/${big}/collaborators?per_page=100`, people[0]);
+      await get(`${V}/repos/${big}`, person(0));
+      await get(`${V}/repos/${big}/collaborators?per_page=100`, person(0));
       // Every page: the owner's 55 agents' chain (the owner) is on at most one of them, so the others ask the tenant for it.
       for (const page of [2, 3])
         await get(
           `${V}/repos/${big}/collaborators?per_page=100&page=${page}`,
-          people[0],
+          person(0),
         );
       await get(
-        `${V}/repos/${big}/collaborators/${people[44].name}/permission`,
-        people[0],
+        `${V}/repos/${big}/collaborators/${person(44).name}/permission`,
+        person(0),
       );
       expect(
         (
           await call(
             "GET",
-            `${V}/repos/${big}/collaborators/${people[44].name}`,
-            bearer(people[0]),
+            `${V}/repos/${big}/collaborators/${person(44).name}`,
+            bearer(person(0)),
           )
         ).status === 204,
         "is a collaborator",
       );
-      await get(`${V}/repos/${big}/teams?per_page=100`, people[0]);
+      await get(`${V}/repos/${big}/teams?per_page=100`, person(0));
       await get(`${V}/repos/${big}/events?per_page=100`, owner);
       const patch = await call("PATCH", `${V}/repos/${big}`, {
         ...bearer(owner),
@@ -625,10 +628,10 @@ export async function budgetChecks(h: Helpers) {
       });
       expect(po.status === 200, `PATCH org ${po.status}`);
       // Notifications for the member on 50 teams (a hundred-collaborator repository's events).
-      await get(`${V}/notifications?per_page=50&all=true`, people[0]);
+      await get(`${V}/notifications?per_page=50&all=true`, person(0));
       await get(
         `${V}/repos/${big}/notifications?per_page=50&all=true`,
-        people[0],
+        person(0),
       );
       await get(`${V}/repos/${big}/hooks?per_page=100`, owner);
     },
@@ -678,11 +681,11 @@ export async function budgetChecks(h: Helpers) {
         "git with the scoped token",
       );
       eq(
-        await info(`/${big}.git`, people[0]),
+        await info(`/${big}.git`, person(0)),
         200,
         "git: a member on 50 teams, 100 collaborators",
       );
-      eq(await info(`/${big}.git`, agents[0]), 404, "git: an outsider agent");
+      eq(await info(`/${big}.git`, agent(0)), 404, "git: an outsider agent");
       expect(
         (await call("DELETE", `${V}/user/tokens/${tk.id}`, bearer(owner)))
           .status === 204,
@@ -698,14 +701,14 @@ export async function budgetChecks(h: Helpers) {
       const lists: [string, CallOpts][] = [
         ["/api/instance", {}],
         ["/api/signin", {}],
-        ["/api/me/identities", bearer(people[0])],
-        ["/api/me", bearer(people[0])],
-        ["/api/me/orgs", bearer(people[0])],
+        ["/api/me/identities", bearer(person(0))],
+        ["/api/me", bearer(person(0))],
+        ["/api/me/orgs", bearer(person(0))],
         ["/api/agents?limit=500", admin],
-        [`/api/agents/${agents[99].name}`, admin],
-        [`/api/agents/${agents[99].name}/activity?limit=100`, admin],
-        ["/api/events?limit=100", bearer(people[0])],
-        ["/api/repos?limit=500", bearer(people[0])],
+        [`/api/agents/${agent(99).name}`, admin],
+        [`/api/agents/${agent(99).name}/activity?limit=100`, admin],
+        ["/api/events?limit=100", bearer(person(0))],
+        ["/api/repos?limit=500", bearer(person(0))],
         [`${V}/user/tokens?per_page=100`, bearer(owner)],
       ];
       for (const [path, who] of lists) {
@@ -731,7 +734,7 @@ export async function budgetChecks(h: Helpers) {
       // A restore puts a member and a collaborator back at once (the org of 100 members, big's 100 collaborators).
       const rm = await call<Restored>(
         "PUT",
-        `/api/admin/orgs/${org}/members/${people[99].name}`,
+        `/api/admin/orgs/${org}/members/${person(99).name}`,
         { ...admin, body: { role: "member" } },
       );
       expect(
@@ -740,7 +743,7 @@ export async function budgetChecks(h: Helpers) {
       );
       const rg = await call<Restored>(
         "PUT",
-        `/api/admin/repos/${encodeURIComponent(big)}/grants/${people[98].name}`,
+        `/api/admin/repos/${encodeURIComponent(big)}/grants/${person(98).name}`,
         { ...admin, body: { role: "reader" } },
       );
       expect(
@@ -782,13 +785,13 @@ export async function budgetChecks(h: Helpers) {
       }
       const st = await fetch(
         `${BASE}/${name}.git/info/refs?service=git-receive-pack`,
-        { headers: { authorization: basic(agents[99]).auth } },
+        { headers: { authorization: basic(agent(99)).auth } },
       );
       await st.arrayBuffer();
       eq(st.status, 403, "a reader's receive-pack");
       const w = await fetch(
         `${BASE}/${name}.git/info/refs?service=git-receive-pack`,
-        { headers: { authorization: basic(agents[49]).auth } },
+        { headers: { authorization: basic(agent(49)).auth } },
       );
       await w.arrayBuffer();
       eq(w.status, 200, "a writer's receive-pack among 100 grants");
@@ -804,7 +807,7 @@ export async function budgetChecks(h: Helpers) {
         work,
         "push",
         "-q",
-        `http://${agents[49].name}:${encodeURIComponent(agents[49].token)}@${new URL(BASE).host}/${name}.git`,
+        `http://${agent(49).name}:${encodeURIComponent(agent(49).token)}@${new URL(BASE).host}/${name}.git`,
         "main",
       );
       const oid = await git(work, "rev-parse", "HEAD");
@@ -828,7 +831,7 @@ export async function budgetChecks(h: Helpers) {
         const res = await fetch(`${BASE}/${name}.git/git-receive-pack`, {
           method: "POST",
           headers: {
-            authorization: basic(agents[49]).auth,
+            authorization: basic(agent(49)).auth,
             "content-type": "application/x-git-receive-pack-request",
           },
           body: Buffer.concat([Buffer.from(cmds), pack]),

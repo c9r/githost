@@ -125,16 +125,19 @@ export function pageRoutes(pagesDir: string) {
   });
   // Astro's priority: more segments first, then static before dynamic segment by segment.
   routes.sort((a, b) => {
-    for (let i = 0; i < Math.min(a.rank.length, b.rank.length); i++)
-      if (a.rank[i] !== b.rank[i]) return a.rank[i] - b.rank[i];
+    for (const [i, ra] of a.rank.entries()) {
+      const rb = b.rank[i];
+      if (rb === undefined) break;
+      if (ra !== rb) return ra - rb;
+    }
     return b.rank.length - a.rank.length;
   });
-  return {
-    files,
-    match: (path: string) =>
-      routes.find((r) => r.re.test(decodeURI(path.split("?")[0])))?.file ??
-      null,
+  const match = (path: string): string | null => {
+    // split always yields a first element; the default is never taken.
+    const [beforeQuery = ""] = path.split("?");
+    return routes.find((r) => r.re.test(decodeURI(beforeQuery)))?.file ?? null;
   };
+  return { files, match };
 }
 
 /** The recorder run.ts feeds every UI response to. */

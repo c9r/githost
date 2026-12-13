@@ -200,7 +200,7 @@ async function mock(
 ) {
   const res = await fetch(`${MOCK}${path}`, {
     method,
-    body: method === "POST" ? body : undefined,
+    body: method === "POST" ? body : null,
     headers,
   });
   return { status: res.status, json: (await res.json()) as MockJson };
@@ -241,40 +241,42 @@ const proxy = createServer(async (req, res) => {
     );
     call.mockStatus = m.status;
     if (m.status >= 400) return send(m.status, m.json);
-    const sub = /^\/v1\/subscriptions\/([^/]+)$/.exec(url.pathname);
-    if (req.method === "GET" && sub) {
-      const left = failReads.get(sub[1]) ?? 0;
+    const sub = /^\/v1\/subscriptions\/([^/]+)$/.exec(url.pathname)?.[1];
+    if (req.method === "GET" && sub !== undefined) {
+      const left = failReads.get(sub) ?? 0;
       if (left > 0) {
-        failReads.set(sub[1], left - 1);
+        failReads.set(sub, left - 1);
         return send(503, {
           error: { message: "Stripe is having a moment", type: "api_error" },
         });
       }
-      const s = subs.get(sub[1]);
+      const s = subs.get(sub);
       if (!s)
         return send(404, {
           error: {
-            message: `No such subscription: '${sub[1]}'`,
+            message: `No such subscription: '${sub}'`,
             type: "invalid_request_error",
             code: "resource_missing",
           },
         });
       // The fixture's shape, this subscription's values.
       const v = m.json;
-      v.id = sub[1];
+      v.id = sub;
       v.customer = s.customer;
       v.status = s.status;
       v.metadata = s.metadata ?? {};
       v.cancel_at_period_end = !!s.cancelAtPeriodEnd;
       v.created = s.created ?? 1_700_000_000;
-      v.items.data[0].price.id = s.price;
-      v.items.data[0].current_period_end = s.periodEnd ?? 1_900_000_000;
+      const item = v.items.data[0];
+      if (!item) throw new Error("stripe-mock's subscription has no item");
+      item.price.id = s.price;
+      item.current_period_end = s.periodEnd ?? 1_900_000_000;
       return send(200, v);
     }
-    if (req.method === "DELETE" && sub) {
-      const s = subs.get(sub[1]);
+    if (req.method === "DELETE" && sub !== undefined) {
+      const s = subs.get(sub);
       if (s) s.status = "canceled";
-      return send(200, { ...m.json, id: sub[1], status: "canceled" });
+      return send(200, { ...m.json, id: sub, status: "canceled" });
     }
     if (req.method === "POST" && url.pathname === "/v1/customers") {
       // stripe-mock gives every customer the same id; Stripe gives each its own (and the same
@@ -374,7 +376,7 @@ async function http(
   const res = await fetch(`${BASE}${path}`, {
     method,
     headers: h,
-    body: raw ?? (body !== undefined ? JSON.stringify(body) : undefined),
+    body: raw ?? (body !== undefined ? JSON.stringify(body) : null),
   });
   const text = await res.text();
   let json: Json | null = null;
@@ -584,8 +586,12 @@ await check(
     eq(c.headers.authorization, `Bearer ${SECRET_KEY}`, "authorization");
     const s = lastCall("POST", "/v1/checkout/sessions");
     expect(s && s.mockStatus === 200, "stripe-mock accepted the session");
-    aliceCustomer = s.form.customer;
-    expect(/^cus_t\d+$/.test(aliceCustomer), `customer ${aliceCustomer}`);
+    const customer = s.form.customer;
+    aliceCustomer = customer ?? null;
+    expect(
+      customer !== undefined && /^cus_t\d+$/.test(customer),
+      `customer ${customer}`,
+    );
     eq(
       [
         s.form.mode,
@@ -1245,6 +1251,10 @@ await check(
           c.form.client_reference_id === org,
       );
     const orgCustomer = s!.form.customer;
+    expect(
+      orgCustomer !== undefined,
+      "the org's checkout session names its customer",
+    );
     const S4 = `sub_${R}_org`;
     subs.set(S4, {
       customer: orgCustomer,
@@ -1288,6 +1298,7 @@ await check(
       "dave checkout",
     );
     const cus = lastCall("POST", "/v1/checkout/sessions")!.form.customer;
+    expect(cus !== undefined, "dave's checkout session names its customer");
     subs.set(S5, {
       customer: cus,
       status: "active",
@@ -1340,7 +1351,7 @@ async function page(
       origin: BASE,
       ...(form ? { "content-type": "application/x-www-form-urlencoded" } : {}),
     },
-    body: form ? new URLSearchParams(form).toString() : undefined,
+    body: form ? new URLSearchParams(form).toString() : null,
   });
   const html = await res.text();
   // The page's words, without markup (Astro separates interpolations with comments).

@@ -98,6 +98,7 @@ export function schemaDrift(wrangler: string): string[] {
     }
     for (const objs of groups.values()) {
       const [first, ...rest] = objs;
+      if (first === undefined) continue;
       for (const o of rest) {
         const a = new Set(first.schema),
           b = new Set(o.schema);
@@ -116,6 +117,11 @@ export function schemaDrift(wrangler: string): string[] {
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const d = schemaDrift(process.argv[2]);
+  const wrangler = process.argv[2];
+  if (!wrangler) {
+    console.error("usage: node tests/upgrade/schema.ts <wrangler state dir>");
+    process.exit(2);
+  }
+  const d = schemaDrift(wrangler);
   console.log(d.length ? d.join("\n") : "no drift");
 }

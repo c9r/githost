@@ -166,7 +166,7 @@ front = await startFront({
   ready: gatewayReady,
   spoolDir: state,
   log,
-  maxBody,
+  ...(maxBody !== undefined ? { maxBody } : {}),
 }).catch((e) => {
   console.error(
     `error: 127.0.0.1:${port} is not available (${(e as NodeJS.ErrnoException).code ?? (e as Error).message})`,
@@ -201,6 +201,12 @@ const freePorts = async (n: number): Promise<number[]> => {
 // gateway treats a runner it can't reach as unavailable. Its failing doesn't stop serve.
 const ownRunner = !process.env.RUNNER_URL;
 const [enginePort, runnerPort, wranglerPort] = await freePorts(3);
+if (
+  enginePort === undefined ||
+  runnerPort === undefined ||
+  wranglerPort === undefined
+)
+  throw new Error("freePorts(3) gave fewer than 3 ports");
 gatewayPort = wranglerPort;
 const engineAddr = `127.0.0.1:${enginePort}`;
 const runnerAddr = ownRunner ? `127.0.0.1:${runnerPort}` : "";
@@ -253,7 +259,11 @@ function startNative(
     c.on("exit", (code, sig) => {
       const why = `${name} exited (${sig ?? code})${listening ? "" : ` before listening on ${addr}`}`;
       if (stopping) return;
-      if (critical) return (log(why), shutdown(1));
+      if (critical) {
+        log(why);
+        void shutdown(1);
+        return;
+      }
       log(`${why}; serving on without it`);
       reject(new Error(why));
     });
@@ -314,7 +324,13 @@ if (prebuilt) {
       new Promise<string>((r) => (built[n] = r)),
     ]),
   );
-  native = buildNative({ onBinary: (name, path) => built[name](path) });
+  native = buildNative({
+    onBinary: (name, path) => {
+      const done = built[name];
+      if (!done) throw new Error(`cargo built an unexpected binary ${name}`);
+      done(path);
+    },
+  });
   workers = all([buildWasm(), buildWeb()]);
   // The lock is held until every build ends, which for the runner can be after "ready".
   all([native, workers])
@@ -323,11 +339,14 @@ if (prebuilt) {
 }
 // A binary, or the native build's failure if that comes first. Once the engine is built, a
 // failure is the runner's alone.
-const nativeBinary = (name: string): Promise<string> =>
-  Promise.race([
-    binary[name],
+const nativeBinary = (name: string): Promise<string> => {
+  const bin = binary[name];
+  if (!bin) return Promise.reject(new Error(`no native binary ${name}`));
+  return Promise.race([
+    bin,
     native.then(() => Promise.reject(new Error(`cargo built no ${name}`))),
   ]);
+};
 try {
   await all([
     nativeBinary("githost-engine").then(async (bin) => {
