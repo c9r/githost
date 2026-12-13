@@ -2130,7 +2130,7 @@ try {
       );
       const trimmed = res.headers.get("x-githost-people") === "trimmed";
       expect(
-        r.html.includes("are shown to members only") === trimmed,
+        r.html.includes("are visible only to its members") === trimmed,
         `the trimmed line ${trimmed ? "is missing" : "shows on a whole list"}`,
       );
       if (trimmed)
@@ -5061,7 +5061,7 @@ try {
       expect(people.status === 200, `outsider on People: ${people.status}`);
       expect(
         people.html.includes(
-          "Everyone else with a role here is shown to people in the repository.",
+          "Others with access are visible only to people and agents with access.",
         ) && /href="\/ada"/.test(people.html),
         "an outsider's People doesn't show the owner and the line",
       );

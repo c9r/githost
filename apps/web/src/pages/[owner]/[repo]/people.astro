@@ -33,8 +33,8 @@ const whole = !after && !page.next && !page.trimmed && !page.hidden;
     <Blankslate icon="people" title={after ? "No one further" : "No one yet"}>{after ? <a href={peoplePath(name)}>Back to the first page</a> : "Only administrators of the owner have access."}</Blankslate>
   ) : (
     <PeopleSheet owner={owner} groups={page.groups} counted={whole}>
-      {page.trimmed && <p slot="foot" class="pp-foot">Members of {owner} and its teams are shown to members only.</p>}
-      {page.hidden && <p slot="foot" class="pp-foot">Everyone else with a role here is shown to people in the repository.</p>}
+      {page.trimmed && <p slot="foot" class="pp-foot">Members of {owner} and its teams are visible only to its members.</p>}
+      {page.hidden && <p slot="foot" class="pp-foot">Others with access are visible only to people and agents with access.</p>}
     </PeopleSheet>
   )}
   {(after || page.next) && (
