@@ -5,6 +5,8 @@
 // - each tool is its route: the same answers, refusals and limits, acting as the calling agent,
 //   and the same subrequests (an MCP call costs exactly the route it wraps);
 // - commit_files commits as the agent, refuses readers, and reports a stale base with what's there;
+// - project, board and decision are their record routes; ask_decision and record_reported_decision
+//   write decision files as the agent, and the record says who decided (the agent) and that it was reported;
 // - the transport refuses what the spec says to: no token (401 with WWW-Authenticate), a foreign
 //   Origin, batches, GET, mismatched headers, unsupported versions, unknown tools.
 import {
@@ -23,6 +25,9 @@ const MODERN = "2026-07-28";
 const TOOLS = [
   "repos",
   "record",
+  "project",
+  "board",
+  "decision",
   "read_file",
   "list_tree",
   "log",
@@ -32,7 +37,10 @@ const TOOLS = [
   "overlaps",
   "search",
   "commit_files",
+  "ask_decision",
+  "record_reported_decision",
 ];
+const WRITES = ["commit_files", "ask_decision", "record_reported_decision"];
 
 export async function run(t: Helpers): Promise<void> {
   const {
@@ -185,8 +193,8 @@ export async function run(t: Helpers): Promise<void> {
           listed.tools
             .filter((x) => !x.annotations?.readOnlyHint)
             .map((x) => x.name),
-          ["commit_files"],
-          "the only write",
+          WRITES,
+          "the writes",
         );
         const f = (await c.callTool({
           name: "read_file",
@@ -323,6 +331,252 @@ export async function run(t: Helpers): Promise<void> {
         `${V}/overlaps?path=STATUS.md&per_page=50`,
         (o) => o.overlaps,
         (j) => j,
+      );
+    },
+  );
+
+  await check(
+    "mcp: project, board and decision are their routes; ask_decision and record_reported_decision commit as the agent",
+    async () => {
+      const poll = async <T>(
+        f: () => Promise<T>,
+        okf: (v: T) => boolean,
+        what: string,
+      ): Promise<T> => {
+        for (let i = 0; ; i++) {
+          const v = await f();
+          if (okf(v)) return v;
+          if (i > 200)
+            throw new Error(
+              `${what}: not after 20 s: ${JSON.stringify(v).slice(0, 400)}`,
+            );
+          await new Promise((r) => setTimeout(r, 100));
+        }
+      };
+      // Places for issues, a board and decisions, and an issue: every edit based, so no `expect`.
+      const config = (
+        await tool(w, "read_file", { repo, path: ".githost/config" })
+      ).out.structuredContent.sha;
+      const { out: c0 } = await tool(w, "commit_files", {
+        repo,
+        message: "a board and decisions",
+        edits: [
+          {
+            path: ".githost/config",
+            base: config,
+            content:
+              "status: STATUS.md\nissues: issues/\ndecisions: decisions/\nboard:\n  column: state\n  order: rank\n  columns: [todo, done]\n",
+          },
+          {
+            path: "projects/alpha/issues/first.md",
+            base: null,
+            content: "---\ntitle: The first card\nstate: todo\nrank: a0\n---\n",
+          },
+        ],
+      });
+      expect(!c0.isError, `config: ${c0.content[0]?.text}`);
+
+      // Ask: a decision file written as the agent, read back as the record reads it.
+      const { out: asked } = await tool(w, "ask_decision", {
+        repo,
+        path: "decisions/ship.md",
+        title: "Ship on Friday?",
+        question:
+          "The MCP tools are ready. Friday gives a weekend of use; Monday gives a review first.",
+        options: ["friday", "monday: after review"],
+        recommend: "friday",
+        for: [rd.name],
+        means: { friday: "Sooner." },
+      });
+      expect(!asked.isError, `ask_decision: ${asked.content[0]?.text}`);
+      const askSha: string = asked.structuredContent.commit;
+      expect(
+        asked.structuredContent.page.endsWith(
+          `/acceptance/${name}/decisions/decisions/ship.md`,
+        ),
+        `page ${asked.structuredContent.page}`,
+      );
+      const file = (
+        await tool(w, "read_file", { repo, path: "decisions/ship.md" })
+      ).out.structuredContent.content;
+      eq(
+        file,
+        `---\noptions:\n  - friday\n  - monday: after review\nrecommend: friday\nfor:\n  - ${rd.name}\n---\n# Ship on Friday?\n\nThe MCP tools are ready. Friday gives a weekend of use; Monday gives a review first.\n\n## friday\n\nSooner.\n`,
+        "the file asked",
+      );
+      await poll(
+        () => call<any>("GET", `${R}/record`, { auth: bearer(rd) }),
+        (r) =>
+          r.status === 200 &&
+          r.json.built_from === askSha &&
+          r.json.decisions?.open_total === 1,
+        "the record holds the decision",
+      );
+      await poll(
+        () => call<any>("GET", `${R}/record/board`, { auth: bearer(rd) }),
+        (r) =>
+          r.status === 200 &&
+          !r.json.pending &&
+          r.json.columns.some((c: any) => c.count),
+        "the board",
+      );
+
+      await same(
+        "project",
+        { repo, path: "projects/alpha" },
+        `${R}/record?project=projects/alpha`,
+        (o) => [o.project.path, o.status?.markdown],
+        (j) => [j.project.path, j.status?.markdown],
+      );
+      await same(
+        "board",
+        { repo },
+        `${R}/record/board`,
+        (o) => o.columns,
+        (j) => j.columns,
+      );
+      await same(
+        "board",
+        { repo, path: "projects/alpha" },
+        `${R}/record/board?project=projects/alpha`,
+        (o) => o.columns.flatMap((c: any) => c.cards.map((k: any) => k.title)),
+        (j) => j.columns.flatMap((c: any) => c.cards.map((k: any) => k.title)),
+      );
+      await same(
+        "decision",
+        { repo, path: "decisions/ship.md" },
+        `${R}/decisions/decisions/ship.md`,
+        (o) => [o.oid, o.viewer],
+        (j) => [j.oid, j.viewer],
+      );
+      const open = (
+        await tool(rd, "decision", { repo, path: "decisions/ship.md" })
+      ).out.structuredContent;
+      eq(
+        [open.title, open.options, open.recommend, open.for, open.decided],
+        [
+          "Ship on Friday?",
+          ["friday", "monday: after review"],
+          "friday",
+          [rd.name],
+          null,
+        ],
+        "as the record reads it",
+      );
+      const pj = (await tool(rd, "project", { repo, path: "" })).out
+        .structuredContent;
+      expect(
+        pj.page.endsWith(`/acceptance/${name}/record`),
+        `the root's page ${pj.page}`,
+      );
+
+      // Refusals: the path taken, an answer that isn't an option, a reader.
+      const { out: again } = await tool(w, "ask_decision", {
+        repo,
+        path: "decisions/ship.md",
+        title: "Again?",
+        question: "x",
+        options: ["a", "b"],
+      });
+      eq(
+        [again.isError, again.structuredContent.status],
+        [true, 409],
+        "a file is already there",
+      );
+      const { out: notOption } = await tool(w, "record_reported_decision", {
+        repo,
+        path: "decisions/ship.md",
+        decided: "tuesday",
+      });
+      eq(
+        [notOption.isError, notOption.structuredContent.options],
+        [true, ["friday", "monday: after review"]],
+        "not an option",
+      );
+      const { out: byReader } = await tool(rd, "record_reported_decision", {
+        repo,
+        path: "decisions/ship.md",
+        decided: "friday",
+      });
+      eq(
+        [byReader.isError, byReader.structuredContent.status],
+        [true, 403],
+        "a reader can't record it",
+      );
+      const { out: badRec } = await tool(w, "ask_decision", {
+        repo,
+        path: "decisions/x.md",
+        title: "x",
+        question: "x",
+        options: ["a", "b"],
+        recommend: "c",
+      });
+      eq(
+        [badRec.isError, badRec.structuredContent.error],
+        [true, "recommend must be one of the options: a, b"],
+        "a recommendation that isn't an option",
+      );
+      const { out: badPath } = await tool(w, "ask_decision", {
+        repo,
+        path: "decisions/x.txt",
+        title: "x",
+        question: "x",
+        options: ["a", "b"],
+      });
+      eq(badPath.isError, true, "not a .md file");
+
+      // Reported: the agent records the answer it was told; the record says the agent set it.
+      const { out: rep, cost } = await tool(w, "record_reported_decision", {
+        repo,
+        path: "decisions/ship.md",
+        decided: "monday: after review",
+      });
+      expect(!rep.isError, `record_reported_decision: ${rep.content[0]?.text}`);
+      expect(cost > 0, "a read and a write");
+      const repSha: string = rep.structuredContent.commit;
+      const done = (
+        await poll(
+          () =>
+            call<any>("GET", `${R}/decisions/decisions/ship.md`, {
+              auth: bearer(rd),
+            }),
+          (r) => r.json?.decided === "monday: after review",
+          "decided",
+        )
+      ).json;
+      eq(
+        [
+          done.reported,
+          done.decided_by?.sha,
+          done.decided_by?.pusher?.login,
+          done.known,
+        ],
+        [true, repSha, w.name, true],
+        "reported, set by the agent's commit, pushed by the agent",
+      );
+      const log = await ok<any>("GET", `${R}/log?limit=1`);
+      eq(
+        [log[0].agent, log[0].new],
+        [w.name, repSha],
+        "the log's agent is the caller",
+      );
+      const after = (
+        await tool(w, "read_file", { repo, path: "decisions/ship.md" })
+      ).out.structuredContent.content;
+      eq(
+        after,
+        `---\noptions:\n  - friday\n  - monday: after review\nrecommend: friday\nfor:\n  - ${rd.name}\ndecided: monday: after review\nreported: true\n---\n# Ship on Friday?\n\nThe MCP tools are ready. Friday gives a weekend of use; Monday gives a review first.\n\n## friday\n\nSooner.\n`,
+        "the file recorded",
+      );
+      const { out: same2 } = await tool(w, "record_reported_decision", {
+        repo,
+        path: "decisions/ship.md",
+        decided: "monday: after review",
+      });
+      eq(
+        [same2.isError ?? false, same2.structuredContent.unchanged],
+        [false, true],
+        "recording it again changes nothing",
       );
     },
   );

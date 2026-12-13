@@ -12,7 +12,13 @@
 
 import { authenticate } from "../auth/authorize";
 import { type Env, publicOrigin } from "../env";
-import { AGENT_TOOLS, type Tool, type ToolCtx, toolResult } from "./tools";
+import {
+  AGENT_TOOLS,
+  type Plan,
+  type Tool,
+  type ToolCtx,
+  toolResult,
+} from "./tools";
 
 /** The 2026 revision, and the 2025 ones githost answers with the handshake. */
 export const MODERN = "2026-07-28";
@@ -27,8 +33,9 @@ const MAX_BODY = 4 * 1024 * 1024;
 export const INSTRUCTIONS = [
   "GitHost hosts git repositories for people and the agents working for them.",
   "A program's repository is its memory: status, plans and notes are ordinary files.",
-  "Start with `record` for where a repository stands, then read files, history and changes.",
+  "Start with `record` for where a repository stands (`project` and `board` for one project), then read files, history and changes.",
   "Write with `commit_files`, which commits as you: give `expect` (the tip you read) and each edit's `base` (the blob you read), so nobody's work is overwritten.",
+  "Ask a person to decide with `ask_decision`, and send them the page it returns; if they answer you in words instead, record it with `record_reported_decision`.",
   "Repositories are named `owner/name`; `repos` lists the ones you can reach.",
 ].join(" ");
 
@@ -277,10 +284,9 @@ export async function mcp(
         origin: url.origin,
         links: publicOrigin(env, url),
       };
-      return deps.limited(tool.write, false, async () => {
-        const plan = tool.plan(args, ctx);
-        if (typeof plan === "string")
-          return ok(toolResult(true, { error: plan }, plan));
+      // One route, or two for a tool with `next` (a read, then the write it decides): a fixed
+      // count either way, charged once.
+      const call = async (plan: Plan) => {
         const inner = new Request(`${ctx.origin}${plan.path}`, {
           method: plan.method,
           headers: {
@@ -296,7 +302,7 @@ export async function mcp(
         const res = await deps.route(inner);
         if (res.status === 401) {
           await res.body?.cancel();
-          return unauthorized(id, "bad credentials");
+          return null;
         }
         const body = await res.text();
         let data: unknown = null;
@@ -305,7 +311,21 @@ export async function mcp(
         } catch {
           data = { message: body.slice(0, 2000) };
         }
-        return ok(tool.shape(res.status, data, args, ctx, res.headers));
+        return { status: res.status, data, headers: res.headers };
+      };
+      return deps.limited(tool.write, false, async () => {
+        const plan = tool.plan(args, ctx);
+        if (typeof plan === "string")
+          return ok(toolResult(true, { error: plan }, plan));
+        let r = await call(plan);
+        if (!r) return unauthorized(id, "bad credentials");
+        if (tool.next) {
+          const next = tool.next(r.status, r.data, args, ctx);
+          if (!("method" in next)) return ok(next);
+          r = await call(next);
+          if (!r) return unauthorized(id, "bad credentials");
+        }
+        return ok(tool.shape(r.status, r.data, args, ctx, r.headers));
       });
     }
     default:
