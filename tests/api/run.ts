@@ -286,6 +286,7 @@ const PARTS = [
   "conversations",
   "files",
   "mcp",
+  "plugin",
   "oauth",
   "hooks",
 ];
@@ -2553,6 +2554,8 @@ async function main() {
     });
   // githost's MCP server for agents (tests/api/mcp.ts).
   if (part("mcp")) await (await import("./mcp.ts")).run(helpers);
+  // githost's Claude Code plugin against the real take_delivery (tests/api/plugin.ts).
+  if (part("plugin")) await (await import("./plugin.ts")).run(helpers);
   // githost as the OAuth authorization server for /mcp: the owner's connector (tests/api/oauth.ts).
   if (part("oauth")) await (await import("./oauth.ts")).run(helpers);
   if (part("forks")) {
