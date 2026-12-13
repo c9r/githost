@@ -43,23 +43,29 @@ export function longDate(ms: number): string {
 const NBSP = "\u00a0";
 
 export function relative(ms: number, now = Date.now()): string {
-  const s = Math.round((now - ms) / 1000);
-  if (s < 45) return "just now";
+  const ahead = ms > now;
+  const s = Math.round(Math.abs(now - ms) / 1000);
+  if (s < 45) return "just now"; // either way: a few seconds ahead is clock skew, not a future
+  const say = (n: number, unit: string) =>
+    ahead ? `in${NBSP}${n}${NBSP}${unit}` : `${n}${NBSP}${unit} ago`;
   const m = Math.round(s / 60);
-  if (m < 60) return `${m}${NBSP}min ago`;
+  if (m < 60) return say(m, "min");
   const h = Math.round(m / 60);
-  if (h < 24) return `${h}${NBSP}h ago`;
+  if (h < 24) return say(h, "h");
   const d = Math.round(h / 24);
-  if (d < 30) return `${d}${NBSP}d ago`;
+  if (d < 30) return say(d, "d");
   return new Date(ms).toISOString().slice(0, 10);
 }
 
 /** relative(), in words ("10 days ago", "3 hours ago"): beside a written-out date, where "10 d ago" looks clipped. */
 export function relativeWords(ms: number, now = Date.now()): string {
-  const s = Math.round((now - ms) / 1000);
-  if (s < 45) return "just now";
-  const n = (k: number, unit: string) =>
-    `${k}${NBSP}${unit}${k === 1 ? "" : "s"} ago`;
+  const ahead = ms > now;
+  const s = Math.round(Math.abs(now - ms) / 1000);
+  if (s < 45) return "just now"; // either way: a few seconds ahead is clock skew, not a future
+  const n = (k: number, unit: string) => {
+    const words = `${k}${NBSP}${unit}${k === 1 ? "" : "s"}`;
+    return ahead ? `in${NBSP}${words}` : `${words} ago`;
+  };
   const m = Math.round(s / 60);
   if (m < 60) return n(m, "minute");
   const h = Math.round(m / 60);

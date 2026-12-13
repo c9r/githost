@@ -28,3 +28,14 @@ void test("a relative time's number and unit never part at a line's end", () => 
   assert.equal(relative(dec3 - 10 * 60_000, dec3), "10 min ago");
   assert.equal(relativeWords(dec3 - 24 * hour, dec3), "1 day ago");
 });
+
+void test("a future time reads forward, not as just now", () => {
+  const dec3 = Date.UTC(2026, 11, 3);
+  const hour = 3_600_000;
+  assert.equal(relative(dec3 + 30 * 1000, dec3), "just now");
+  assert.equal(relative(dec3 + 10 * 60_000, dec3), "in 10 min");
+  assert.equal(relative(dec3 + 5 * 24 * hour, dec3), "in 5 d");
+  assert.equal(relativeWords(dec3 + 29 * 24 * hour, dec3), "in 29 days");
+  assert.equal(relativeWords(dec3 + 24 * hour, dec3), "in 1 day");
+  assert.equal(relative(dec3 + 40 * 24 * hour, dec3), "2027-01-12");
+});
