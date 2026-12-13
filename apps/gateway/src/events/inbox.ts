@@ -12,6 +12,7 @@ import inbox0006 from "../../migrations/inbox/0006-retired-mention.sql";
 import inbox0007 from "../../migrations/inbox/0007-watches.sql";
 import inbox0008 from "../../migrations/inbox/0008-decisions.sql";
 import notify0001 from "../../migrations/notify/0001-slots.sql";
+import notify0002 from "../../migrations/notify/0002-rings.sql";
 import { handleOf } from "./emit";
 import { tenantStub } from "../env";
 import { ACCEPTANCE_TENANT } from "../tenant";
@@ -246,6 +247,7 @@ export const INBOX_MIGRATIONS: readonly Migration[] = [
   { aspect: "push", version: 2, name: "mutes", sql: push0002 },
   { aspect: "push", version: 3, name: "viewing", sql: push0003 },
   { aspect: "notify", version: 1, name: "slots", sql: notify0001 },
+  { aspect: "notify", version: 2, name: "rings", sql: notify0002 },
 ];
 
 /** How long a decision's removal is remembered (events/inbox.ts feed): far past any queue's retries. */

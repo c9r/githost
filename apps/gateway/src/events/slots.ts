@@ -553,7 +553,7 @@ export function fireSlot(
       match.id,
     );
   sql.exec(
-    `UPDATE slots SET ${settled}, fired = ?, change = ? WHERE key = ?`,
+    `UPDATE slots SET ${settled}, rings = rings + 1, fired = (rings + 1) || ':' || ?, change = ? WHERE key = ?`,
     t,
     tokenOf(now),
     JSON.stringify(change),
@@ -785,7 +785,15 @@ export function readyLines(
         repo: repo.full_name,
         ...(subject.number !== undefined ? { number: subject.number } : {}),
         title: subject.title,
-        url: subject.url,
+        // The page to open (the route makes it absolute).
+        url:
+          subject.number === undefined
+            ? subject.url
+            : subject.type === "PullRequest"
+              ? `/${repo.full_name}/pull/${subject.number}`
+              : subject.type === "Issue"
+                ? `/${repo.full_name}/issues/${subject.number}`
+                : subject.url,
       },
       change:
         change !== undefined && change.text !== ""

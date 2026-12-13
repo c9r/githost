@@ -779,6 +779,35 @@ describe("the agents' channel: take, lease, ack", () => {
     expect(await stub.ack("0123456789abcdef")).toEqual({ acked: true });
   });
 
+  it("a subject back at a state told before is a new delivery, with a new id", async () => {
+    const { login, stub } = inbox();
+    const assign = (v: number, on: string): Delivery => ({
+      ...comment(login, v),
+      reason: "assign",
+      state: {
+        v,
+        now: { assigned: on },
+        was: { assigned: on === "1" ? "0" : "1" },
+      },
+    });
+    await stub.deliver(assign(1, "1"));
+    const first = (await stub.take(0)).delivery;
+    expect(first?.lines[0]?.subject.url).toBe("/acme/web/issues/12");
+    await stub.ack(first!.id);
+    await stub.markRead(Number(first!.lines[0]!.thread));
+    await stub.deliver(assign(2, "0"));
+    const second = (await stub.take(0)).delivery;
+    await stub.ack(second!.id);
+    await stub.markRead(Number(second!.lines[0]!.thread));
+    // Assigned again: the same state as the first delivery, a different ring.
+    await stub.deliver(assign(3, "1"));
+    const third = (await stub.take(0)).delivery;
+    expect(third?.lines.map((l) => l.change)).toEqual([
+      "assigned to you by bo",
+    ]);
+    expect(third?.id).not.toBe(first?.id);
+  });
+
   it("a waiting take answers when a slot settles", async () => {
     const { login, stub } = inbox();
     const waiting = stub.take(30);
