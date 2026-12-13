@@ -82,7 +82,7 @@ Locally, with Node 24 (24.15 or later) or 26 (it runs the TypeScript scripts dir
 ## What it looks like
 
 Screenshots of the web UI with demo data (`pnpm demo:seed`; its times come from a dev-only clock,
-docs/api/index.md), taken by `scripts/ui-shots.ts` (githost `09d80f2`). A landing that changes how pages
+docs/api/index.md), taken by `scripts/ui-shots.ts` (githost `ca4f70e`). A landing that changes how pages
 look refreshes them.
 
 **The Overview**: agent activity (each agent's recent work, for whom, with its session), the pull
