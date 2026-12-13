@@ -380,6 +380,10 @@ function startWrangler(): ChildProcess {
   const wrangler = spawn(
     process.execPath,
     [
+      // Watching nothing: a reload mid-run answers a request in flight with 503
+      // (scripts/wrangler-nowatch.ts). wrangler's bin passes this on to its CLI process.
+      "--import",
+      join(root, "scripts/wrangler-nowatch.ts"),
       join(root, "apps/gateway/node_modules/wrangler/bin/wrangler.js"),
       "dev",
       // The gateway is the primary Worker; the web UI runs beside it, reached by service binding.
@@ -469,6 +473,9 @@ function startWrangler(): ChildProcess {
         // `Request.cf` object from workers.cloudflare.com are both off (a placeholder cf is used).
         WRANGLER_HIDE_BANNER: "true",
         CLOUDFLARE_CF_FETCH_ENABLED: "false",
+        // The config files' watcher off (wrangler's own switch); scripts/wrangler-nowatch.ts, above,
+        // turns off the rest.
+        WRANGLER_CI_DISABLE_CONFIG_WATCHING: "true",
       },
       stdio: ["ignore", "pipe", "pipe"],
       detached: true,
