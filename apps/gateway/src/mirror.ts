@@ -438,7 +438,11 @@ export class Mirror {
       JSON.stringify(sent),
     );
     return {
-      empty: sent.length === page.length && page.length < MIRROR_KEYS,
+      // A page of the `first` tables' keys is never the last: everyone else's may wait behind it.
+      empty:
+        ahead.length === 0 &&
+        sent.length === page.length &&
+        page.length < MIRROR_KEYS,
       bookmark: db.getBookmark(),
     };
   }
