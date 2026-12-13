@@ -107,6 +107,16 @@ impl Rec<'_> {
                     None => json!({"path": path, "project": project, "kind": kind.name(), "deleted": true}),
                 };
                 f["changed_keys"] = json!(changed_keys(f["front"].as_object(), old_front.as_ref().map(|f| &f.1)));
+                // A changed decision: did this change add text under "## Feedback"? One more read
+                // of the old blob, for decisions only.
+                if kind == Kind::Decision && f.get("deleted").is_none() {
+                    let before = match old {
+                        Some(id) => self.blob(id)?.map(|b| feedback(front_matter(&String::from_utf8_lossy(&b)).1)).unwrap_or_default(),
+                        None => String::new(),
+                    };
+                    let now = feedback(f["body"].as_str().unwrap_or_default());
+                    f["feedback_added"] = json!(now.len() > before.len());
+                }
                 out.push(f);
             }
             self.decided_by(head, Some(old), &mut out)?;
@@ -320,6 +330,25 @@ impl Rec<'_> {
     }
 }
 
+/// The text under a decision's "## Feedback" heading (to the next heading of that level or above),
+/// trimmed; empty without one.
+fn feedback(body: &str) -> String {
+    let mut out = String::new();
+    let mut inside = false;
+    for line in body.lines() {
+        let t = line.trim_end();
+        if let Some(h) = t.strip_prefix("## ").or_else(|| t.strip_prefix("# ")) {
+            inside = t.starts_with("## ") && h.trim().eq_ignore_ascii_case("feedback");
+            continue;
+        }
+        if inside {
+            out.push_str(t);
+            out.push('\n');
+        }
+    }
+    out.trim().to_string()
+}
+
 /// A decision's answer: `decided` as a string (a list's first item), if any and not empty.
 fn decided_value(front: &Value) -> Option<String> {
     let v = &front["decided"];
@@ -397,6 +426,14 @@ fn unquote(s: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn feedback_is_the_text_under_its_heading() {
+        assert_eq!(feedback("# Q\n\n## a\nA.\n## Feedback\nNot yet: what about b?\n\nAnd c.\n## b\nB.\n"), "Not yet: what about b?\n\nAnd c.");
+        assert_eq!(feedback("## Feedback\n\n"), "");
+        assert_eq!(feedback("# Q\n## feedback\nx\n# Next\ny\n"), "x");
+        assert_eq!(feedback("No heading.\n"), "");
+    }
 
     #[test]
     fn reads_front_matter_leniently() {
