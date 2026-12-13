@@ -102,7 +102,11 @@ export function stored(d: PullData): Live {
   const methods = fresh?.methods ?? null;
   return {
     mergeable: fresh === undefined ? null : fresh.mergeable !== "conflict",
-    rebaseable: methods === null ? null : methods.rebase.state !== "conflict",
+    rebaseable:
+      methods === null
+        ? null
+        : methods.rebase.state !== "conflict" &&
+          methods.rebase.state !== "unavailable",
     mergeability: methods,
     mergeableState:
       d.pull.draft === 1

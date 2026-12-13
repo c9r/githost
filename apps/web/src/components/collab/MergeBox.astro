@@ -86,7 +86,8 @@ const alsoRest = overlaps.length - alsoShown.length;
 const clean = pull.mergeable === true;
 // Per method, when the engine says (a rebase can conflict where a merge doesn't).
 type M = "merge" | "squash" | "rebase";
-const conflictIn = (m: M) => pull.mergeability?.[m]?.state === "conflict";
+// "unavailable": a rebase past the engine's cap (merge and squash still answer); not offered first.
+const conflictIn = (m: M) => pull.mergeability?.[m]?.state === "conflict" || pull.mergeability?.[m]?.state === "unavailable";
 const preferred: M = pull.merge_method === "squash" || pull.merge_method === "rebase" ? pull.merge_method : "merge";
 const method: M = !conflictIn(preferred) ? preferred : ((["merge", "squash", "rebase"] as M[]).find((m) => !conflictIn(m)) ?? preferred);
 const methods: { m: M; label: string; hint: string }[] = [
@@ -96,7 +97,7 @@ const methods: { m: M; label: string; hint: string }[] = [
 ];
 const why = (m: M) => {
   const c = pull.mergeability?.[m];
-  return c?.state === "conflict" ? `conflicts${c.conflicts?.length ? ` in ${c.conflicts.join(", ")}` : ""}` : c?.state === "fast-forward" && m === "rebase" ? "a fast-forward: the base moves to the head" : null;
+  return c?.state === "conflict" ? `conflicts${c.conflicts?.length ? ` in ${c.conflicts.join(", ")}` : ""}` : c?.state === "unavailable" ? "too many commits to replay one by one" : c?.state === "fast-forward" && m === "rebase" ? "a fast-forward: the base moves to the head" : null;
 };
 const rebaseNote = `This conflicts with ${pull.base.ref}${pull.conflicts?.length ? ` in ${pull.conflicts.join(", ")}` : ""}. Please rebase onto ${pull.base.ref} and push.`;
 // The headline's tone and how many requirements are not met (rows not yet ok).

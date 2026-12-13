@@ -187,7 +187,9 @@ type Checked = {
   paths?: { paths: string[]; truncated: boolean } | undefined;
 };
 type MethodState = {
-  state: "up-to-date" | "fast-forward" | "clean" | "conflict";
+  /** "unavailable": rebase only, past the engine's REBASE_LIMIT (merge and squash still answer). */
+  state: "up-to-date" | "fast-forward" | "clean" | "conflict" | "unavailable";
+  reason?: string | undefined;
   conflicts: string[];
   conflictCommit?: string | null | undefined;
 };
@@ -205,8 +207,9 @@ export async function check(
   paths: boolean,
   last: boolean,
 ): Promise<void> {
-  const failed = async (why: string) => {
-    if (!last) throw new Error(why);
+  // `final`: the engine's clear answer past its caps (a 422), which a retry can't change.
+  const failed = async (why: string, final = false) => {
+    if (!last && !final) throw new Error(why);
     // The queue's last delivery: say so on the pull request (its page checks again when opened).
     console.error(`mergeability ${n}: ${why}; noted as failed`);
     await stub.noteCheck(n, {
@@ -249,7 +252,7 @@ export async function check(
     return;
   }
   if (!res.ok) {
-    await failed(`engine mergeability: ${res.status}`);
+    await failed(`engine mergeability: ${res.status}`, res.status === 422);
     return;
   }
   const out = await res.json<Checked>();
