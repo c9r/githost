@@ -11,12 +11,12 @@ import type { RepoEvent } from "./emit";
 export interface Reader {
   name: string;
   admin: boolean;
-  /** A fine-grained token's repository list (lowercased handles): nothing outside it, whatever the reach. */
-  repos?: string[] | null;
-  /** An agent's grant's repositories, by id (V2): nothing outside them either. Null or absent: no such limit. */
-  grant?: number[] | null;
-  /** The reader's home tenant (src/events/tenant-reads.ts homeOf): null when the credential doesn't say. */
-  home?: number | null;
+  /** A fine-grained token's repository list (lowercased handles): nothing outside it, whatever the reach. `[]` reads nothing. */
+  repos: string[] | "all";
+  /** An agent's grant's repositories, by id (V2): nothing outside them either. `[]` reads nothing. */
+  grant: number[] | "all";
+  /** The reader's home tenant (src/events/tenant-reads.ts homeOf): undefined when the credential doesn't say. */
+  home: number | undefined;
 }
 
 export interface RepoSummaryRow {
@@ -62,8 +62,9 @@ export interface EventQuery {
   limit: number;
   repo?: string | undefined;
   agent?: string | undefined;
+  /** Undefined: every type; never empty. */
   types?: string[] | undefined;
-  /** The newest `last` matching events (oldest first) instead of paging from `after`. */
+  /** The newest `last` matching events (oldest first) instead of paging from `after`; never 0. */
   last?: number | undefined;
   /** Long-poll: seconds to hold the request if nothing matches yet. */
   wait?: number | undefined;
@@ -75,8 +76,8 @@ export interface OutEvent {
   at: number;
   repo: string;
   agent: string;
-  /** The actor's account id (null on rows from before it was kept). */
-  agent_id?: number | null;
+  /** The actor's account id (null on rows from before it was kept, and for the built-in administrator). */
+  agent_id: number | null;
   kind: string;
   type: string;
   /** The row's data (feedRow, slimmed in the tenant's index): JSON, so the Tenant DO can return it. */

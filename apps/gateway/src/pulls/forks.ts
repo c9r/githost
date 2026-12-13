@@ -145,7 +145,7 @@ export async function syncForkPulls(env: Env, m: ForkPush): Promise<void> {
   const repo = m.fork; // tenants key repositories by handle too, as forkPushOf names the fork
   const t = await tenantOfRepo(env, repo);
   const readers =
-    t === null
+    t === undefined
       ? {}
       : await tenantStub(env, t).readersOf([
           { repo, logins: due.map((d) => d.info.author) },
