@@ -77,6 +77,8 @@ export const NOT_EXPORTED: Record<string, string> = {
   overlap_seen:
     "derived: overlap notices already sent; at worst one is sent again",
   watch_pages: "watch notices in flight: a restore must not send them again",
+  // Watches (src/watches/store.ts): the watches are exported; pushes in flight are not.
+  watch_pending: "watch notices in flight: a restore must not send them again",
   // The record summary (src/repo/record.ts): derived from git, computed again after the restore.
   record_summary: "derived: computed again from git after the restore",
   record_projects: "derived: computed again from git after the restore",

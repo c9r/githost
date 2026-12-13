@@ -117,6 +117,9 @@ export const CEILINGS: Record<string, number> = {
   "GET /api/v3/user/plan": 2,
   // Account notices (events/notifications.ts): authenticate 1 + the Inbox DO 1.
   "GET /api/v3/user/notices": 2,
+  // Watches and read markers (api/v3-watches.ts, events/notifications.ts): authenticate 1 + the Inbox DO 1.
+  "GET /api/v3/user/watches": 2,
+  "PUT /api/v3/user/marks/{thing}": 2,
   "GET /api/v3/orgs/{org}/plan": 2,
   "GET /api/v3/user/agents": 3,
   "GET /api/v3/user/orgs": 3,
@@ -214,6 +217,11 @@ export const CEILINGS: Record<string, number> = {
   "MCP tools/call ask_decision": 5, // POST …/files, one new file
   "MCP tools/call decide": 12, // GET …/decisions/<path> (may the caller decide?), GET …/blob, then POST …/files
   "MCP tools/call record_reported_decision": 9, // GET /api/repos/{r}/blob, then POST …/files: the two routes' sum
+  "MCP tools/call watch": 5, // PUT /api/v3/repos/{o}/{r}/watches/{id}
+  "MCP tools/call unwatch": 5, // DELETE …/watches/{id}
+  "MCP tools/call watches": 2, // GET /api/v3/user/watches
+  "MCP tools/call notifications": 2, // GET /api/v3/notifications
+  "MCP tools/call read_notification": 2, // PATCH /api/v3/notifications/threads/{id}
   "PUT /api/orgs/{org}/teams/{t}/members/{u}": 3,
   "PUT /api/repos/{r}/protected": 2,
   "PUT /api/v3/notifications": 2,
@@ -260,6 +268,7 @@ export function routeOf(method: string, path: string): string | null {
       .replace(/\/tokens\/[^/]+/, "/tokens/{id}")
       .replace(/\/agents\/[^/]+/, "/agents/{a}")
       .replace(/\/threads\/[^/]+/, "/threads/{id}")
+      .replace(/^\/user\/marks\/.+$/, "/user/marks/{thing}")
       .replace(/\/(hooks|deliveries)\/\d+/g, "/$1/{n}")
       .replace(/\/provenance\/(?!sessions$).+$/, "/provenance/{sha}")
       .replace(/\/decisions\/[^/]+$/, "/decisions/{id}")

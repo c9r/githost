@@ -3746,14 +3746,12 @@ try {
         missing.status === 404,
         `a path that isn't a project: ${missing.status}`,
       );
-      // Since you last looked: the first view remembers the newest change (a cookie); a change
-      // pushed after it comes back above "Earlier".
-      const seenCookie = /githost_record_seen=[^;]*/.exec(
-        r.setCookie ?? "",
-      )?.[0];
+      // Since you last looked: the first view moves ada's read marker (server-side, kept with her
+      // notifications: no cookie) to the newest change; a change pushed after it comes back above
+      // "Earlier", and once seen, it isn't new on her other device either.
       expect(
-        !!seenCookie,
-        `the Record home remembers the visit: ${r.setCookie}`,
+        !/githost_record_seen=/.test(r.setCookie ?? ""),
+        `no cookie: the marker is the server's: ${r.setCookie}`,
       );
       await new Promise((ok) => setTimeout(ok, 1500));
       await git(rw, "checkout", "-q", "main");
@@ -3776,15 +3774,22 @@ try {
           break;
         await new Promise((ok) => setTimeout(ok, 250));
       }
-      const again = await fetch(BASE + "/acceptance/rec/record", {
-        headers: { cookie: `${b.cookie}; ${seenCookie}` },
-      }).then((x) => x.text());
+      const again = (await b.get("/acceptance/rec/record")).html;
       const since = again.indexOf("New since your last visit");
       expect(
         since > 0 &&
           again.indexOf("status: tiles warm") > since &&
           again.indexOf("Earlier") > again.indexOf("status: tiles warm"),
         "the change since the last visit, above the earlier ones",
+      );
+      // Another device: a second session of ada's has the same marker, already past that change.
+      const other = browser();
+      await other.post("/signin", { name: "ada", token: ada.token });
+      const there = await other.get("/acceptance/rec/record");
+      expect(
+        there.status === 200 &&
+          !there.html.includes("New since your last visit"),
+        "the other device: nothing new, the marker is one place",
       );
       const plain = await b.get("/acceptance/wide/record");
       expect(

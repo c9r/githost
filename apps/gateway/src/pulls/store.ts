@@ -7,6 +7,7 @@
 // events were removed in v0.3.0; repo_events rows from before keep them, and every reader leaves
 // them out.)
 import { forgetPull, watchMerge } from "../overlap/store";
+import { pendMerge } from "../watches/store";
 import { type PullProvenance, pullProvenance } from "../provenance/store";
 import type { Kind } from "../registry";
 import type { Association } from "../auth/can";
@@ -1630,6 +1631,18 @@ export function mergePull(
   // default branch; then it is no longer active work, and its overlap rows go (overlap/store.ts).
   if (m.merged !== m.old && m.intoDefault === true)
     watchMerge(db.sql, a, n, r.target, m.old, m.merged, now);
+  // And to the watches on its base (watches/store.ts), from the same rows.
+  if (m.merged !== m.old)
+    pendMerge(
+      db.sql,
+      a,
+      n,
+      r.target,
+      m.intoDefault === true ? r.target : null,
+      m.old,
+      m.merged,
+      now,
+    );
   forgetPull(db.sql, n);
   withdrawReview(db, a, n, null, now);
   // GitHub's timeline shows `merged` and then `closed`; the event stream gets the one pull_request.closed{merged:true}.

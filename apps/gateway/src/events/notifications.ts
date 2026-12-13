@@ -49,6 +49,8 @@ function threadOut(c: V3Ctx, t: Thread) {
     subscription_url: `${url}/subscription`,
     /** githost's addition: who caused the latest update. */
     actor: t.actor ?? null,
+    /** githost's addition: a watch's thread names the watch and what it covers since it rang. */
+    ...(t.watch !== undefined ? { watch: t.watch } : {}),
     /** githost's addition (V2-3): the retired agent a mention named; it reached you as its nearest active ancestor. */
     ...(t.retired_mention !== undefined
       ? { retired_mention: { login: t.retired_mention } }
@@ -101,6 +103,8 @@ async function list(c: V3Ctx, repo: string | undefined): Promise<Response> {
     repo,
     perPage: n,
     page,
+    // githost's addition: one reason's threads (`reason=watch`: what an agent's watches rang).
+    reason: q.get("reason") ?? undefined,
   });
   // Every change to the inbox moves changedAt: it is the version (GitHub's Last-Modified,
   // If-Modified-Since and X-Poll-Interval; docs/api/v3.md, "Conditional requests").
@@ -145,7 +149,44 @@ function signedIn(c: V3Ctx): void {
     ghFail(401, "Requires authentication");
 }
 
+/**
+ * githost's own: a read marker, one per person per thing that isn't a thread (the Record home of
+ * a project: `record:<repo id>/<project>`). PUT `{at?}` (ms or ISO; default now) moves it
+ * forward, never back, and answers the one before, so a page can show what's new since then.
+ */
+async function putMark(c: V3Ctx): Promise<Response> {
+  const thing = c.params.thing ?? "";
+  if (thing === "" || thing.length > 300)
+    ghFail(422, "a marker's thing is 1 to 300 characters");
+  let v: Record<string, unknown> = {};
+  if (c.req.headers.get("content-length") !== "0") {
+    try {
+      v = (await c.req.json<Record<string, unknown> | null>()) ?? {};
+    } catch {
+      v = {};
+    }
+  }
+  const at =
+    typeof v.at === "number" && Number.isFinite(v.at)
+      ? Math.min(v.at, Date.now())
+      : typeof v.at === "string"
+        ? Math.min(time(v.at, "at")!, Date.now())
+        : Date.now();
+  const before = await inboxStub(c.env, c.subject.login).mark(thing, at);
+  return ghJson({
+    thing,
+    at: iso(Math.max(at, before ?? 0)),
+    previous: iso(before),
+  });
+}
+
 export const routes: Route[] = [
+  {
+    method: "PUT",
+    pattern: "/user/marks/*thing",
+    action: "user",
+    handler: putMark,
+  },
   {
     method: "GET",
     pattern: "/notifications",

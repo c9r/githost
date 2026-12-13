@@ -12,6 +12,8 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 ## Unreleased
 
 - **API:** `GET /api/v3/repos/{owner}/{repo}/commits/{commit_sha}/pulls` lists the pull requests associated with a commit, as GitHub does: those that landed as it (`merge_commit_sha`, so a merge, a squash or a rebase) and the open ones whose head it is; a branch name stands for its tip. **Migrations:** Repo migration core/4 (an index on the merged commit). No action needed.
+- **API:** watches. `PUT`/`DELETE /api/v3/repos/{owner}/{repo}/watches/{id}` with `{paths, ref?}` (up to 10 path globs on one branch, the default branch unless named), and `GET /api/v3/user/watches` with each one's `last_rang_at`. When someone else's push, server-side commit or merge changes a watched path, the watcher gets one notification (reason `watch`, one thread per watch, with githost's `watch` naming the range and paths); later changes only widen the unread thread, and reading it re-arms the watch. Your own commits never ring. `GET /notifications` takes `reason=` (ours). Read markers: `PUT /api/v3/user/marks/{thing}` keeps one marker per person per thing, forward only. **Migrations:** Repo migration watches/1, Inbox migration inbox/7. No action needed.
+- **API — MCP:** `watch`, `unwatch`, `watches`, `notifications` and `read_notification`, each its route. No action needed.
 
 ## v0.7.2 (2026-12-13, 8ac1cb41)
 
