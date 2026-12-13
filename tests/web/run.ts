@@ -2867,8 +2867,9 @@ try {
         const blocked = (h: Page) =>
           section(h.html, "author-h").includes("Turn lint on");
         let home = await homeWhen(blocked);
-        // The merge box, for a reviewer the rule binds (admins enforced): blocked on the check alone,
-        // it asks for an approval only when the rule asks for reviews.
+        // The merge box, for a reviewer the rule binds (admins enforced): failing checks lead it, and
+        // it never asks for an approval under them, with a review rule or without one (the approval
+        // isn't what's blocking; design's review of 0040148).
         const nLint = (
           await api<Pull[]>("GET", `${A}/pulls?state=open&per_page=100`)
         ).find((p) => p.title === "Turn lint on")?.number;
@@ -2901,8 +2902,9 @@ try {
         expect(
           bare.includes("Required checks are failing") &&
             !bare.includes("Your approval would count") &&
-            reviewed.includes("Your approval would count"),
-          `"Your approval would count" only under a review rule: without one "${bare}", with one "${reviewed}"`,
+            reviewed.includes("Required checks are failing") &&
+            !reviewed.includes("Your approval would count"),
+          `"Your approval would count" never under failing checks: without a review rule "${bare}", with one "${reviewed}"`,
         );
         const why = section(home.html, "author-h");
         expect(
