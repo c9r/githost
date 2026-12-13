@@ -249,7 +249,9 @@ const ROW_TARGETS = [
 ];
 const ROWS_PER_TARGET = 6;
 const THEMES: ("light" | "dark")[] = ["light", "dark"];
-const WIDTHS = [1440, 390];
+// The README's hero is the Overview at 1024 wide: its two columns reflow to a width that reads in
+// GitHub's 880px README column, where a 1440 page would be shrunk to illegible.
+const WIDTHS = README ? [1440, 1024, 390] : [1440, 390];
 // Interaction-state targets (see stateShots below).
 const STATE_TARGETS = [
   {
@@ -419,20 +421,21 @@ const README_SHOTS: {
   clip?: Clip | undefined;
   thumb?: string | undefined;
 }[] = [
-  // The hero: the project page's content column, its head through Status and Latest changes.
+  // The hero: the Overview's head, its counts line, and Agent activity beside Open questions, at 1024
+  // wide (it follows the reader's theme in the README).
   {
-    id: "project",
+    id: "needs-you",
     theme: "light",
-    width: 1440,
-    to: "project.light.1440.webp",
-    clip: { x: 92, y: 170, w: 1256, h: 670 },
+    width: 1024,
+    to: "hero.light.webp",
+    clip: { x: 0, y: 0, w: 1024, h: 640 },
   },
   {
-    id: "project",
+    id: "needs-you",
     theme: "dark",
-    width: 1440,
-    to: "project.dark.1440.webp",
-    clip: { x: 92, y: 170, w: 1256, h: 670 },
+    width: 1024,
+    to: "hero.dark.webp",
+    clip: { x: 0, y: 0, w: 1024, h: 640 },
   },
   // The grid, in the README's order, each clip what its caption says.
   // Agent activity: what each agent did and for whom.
