@@ -28,6 +28,10 @@ properties:
     type: array
     items:
       type: string
+  parent:
+    # The issue this one is part of: a path resolved like a Markdown link from this file
+    # (a leading / is the repository's root). Its children's states roll up to it.
+    type: string
 `;
 
 /** The schema file names, in the order one is chosen when a folder holds several. */
@@ -48,6 +52,8 @@ export type IssueSchema = {
   state: { key: string; values: string[]; closed: string | null };
   /** The key cards are ordered by, compared as numbers, lower first. */
   rank: string;
+  /** The key naming an issue's parent (`x-githost: {parent}`, else `parent`). */
+  parent: string;
   /** Files that didn't read, or more than one file in a folder. */
   warnings: string[];
 };
@@ -71,10 +77,11 @@ export function parseSchema(
   return isObject(v) ? { schema: v } : { error: "not a mapping of keywords" };
 }
 
-/** The state and rank keys (`x-githost: {state, rank}`, else `state` and `rank`) and the state's values. */
+/** The state, rank and parent keys (`x-githost: {state, rank, parent}`, else their own names) and the state's values. */
 function keysOf(schema: JsonObject): {
   state: string;
   rank: string;
+  parent: string;
   values: string[] | undefined;
 } {
   const x = isObject(schema["x-githost"]) ? schema["x-githost"] : {};
@@ -93,7 +100,12 @@ function keysOf(schema: JsonObject): {
         ),
       ].filter((v) => v !== "")
     : undefined;
-  return { state, rank: name(x["rank"], "rank"), values };
+  return {
+    state,
+    rank: name(x["rank"], "rank"),
+    parent: name(x["parent"], "parent"),
+    values,
+  };
 }
 
 const DEFAULT = parseSchema("schema.yaml", DEFAULT_SCHEMA_TEXT) as {
@@ -178,6 +190,7 @@ export function effectiveSchema(
       write_to,
       state: { key: k.state, values, closed: values.at(-1) ?? null },
       rank: k.rank,
+      parent: k.parent,
       warnings,
     };
   }
@@ -208,6 +221,7 @@ export function effectiveSchema(
         closed: columns.at(-1) ?? null,
       },
       rank: board.order,
+      parent: k.parent,
       warnings,
     };
   }
@@ -219,6 +233,28 @@ export function effectiveSchema(
     write_to,
     state: { key: k.state, values, closed: values.at(-1) ?? null },
     rank: k.rank,
+    parent: k.parent,
     warnings,
   };
+}
+
+/**
+ * A `parent:` value resolved like a Markdown link from the issue file at `from`: relative to its
+ * folder, a leading `/` from the repository's root, `.` and `..` followed, a `#fragment` dropped.
+ * Undefined when it leaves the repository or names no Markdown file.
+ */
+export function resolveParent(from: string, value: string): string | undefined {
+  const v = value.trim().replace(/#.*$/, "");
+  if (v === "" || /^[a-z][a-z0-9+.-]*:/i.test(v)) return undefined;
+  const base = v.startsWith("/") ? [] : from.split("/").slice(0, -1);
+  const out = [...base];
+  for (const seg of v.replace(/^\/+/, "").split("/")) {
+    if (seg === "" || seg === ".") continue;
+    if (seg === "..") {
+      if (out.length === 0) return undefined;
+      out.pop();
+    } else out.push(seg);
+  }
+  const path = out.join("/");
+  return path.endsWith(".md") ? path : undefined;
 }

@@ -78,6 +78,38 @@ export type Event = {
   assignee?: string | undefined;
 };
 
+/** The issue a file subject names as its parent. */
+export type ParentRef = {
+  /** The parent key's value, resolved like a Markdown link from the file. */
+  path: string;
+  /** Whether the index holds an issue there; when it doesn't, the link dangles. */
+  found: boolean;
+  title: string | null;
+  state: "open" | "closed" | null;
+  /** A dangling link: where an issue at `path` was renamed to, when a push's rename says so. */
+  moved_to: string | null;
+};
+
+/** A file subject's children: the issues whose parent is it, and its whole subtree's states. */
+export type Children = {
+  /** Issues in the subtree, at any depth. */
+  total: number;
+  /** The subtree by state value (`""`: none), and how many of them are closed. */
+  counts: Record<string, number>;
+  closed: number;
+  /** Its direct children, ≤ 50 by path; `more` past them. */
+  items: {
+    id: string;
+    title: string;
+    state: "open" | "closed";
+    column: string | null;
+    assignees: string[];
+  }[];
+  more: boolean;
+  /** Children whose parent names a path this issue was renamed from: "update N links". */
+  stale: { count: number; paths: string[] };
+};
+
 export type Viewer = { write: boolean; comment: boolean; triage: boolean };
 
 export type Conversation = {
@@ -87,6 +119,10 @@ export type Conversation = {
   };
   /** The opening entry first (on the first page only), then comments in order. */
   entries: Entry[];
+  /** File subjects: the parent it names, or null without one. */
+  parent: ParentRef | null;
+  /** File subjects: its children and subtree; null for database subjects. */
+  children: Children | null;
   /** Derived events on this page's span: database issues' timeline; [] for files until the index keeps file history. */
   events: Event[];
   /** All the comments, past this page too. */

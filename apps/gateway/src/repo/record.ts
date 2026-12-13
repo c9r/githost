@@ -15,7 +15,11 @@ import { codeJson } from "../code/engine";
 import { syncDecisionFeed } from "./record-feed";
 import { configuredOrigin, type Env } from "../env";
 import { emailLogin } from "../pulls/people";
-import { effectiveSchema, type IssueSchema } from "./issue-schema";
+import {
+  effectiveSchema,
+  type IssueSchema,
+  resolveParent,
+} from "./issue-schema";
 import type { AccountRef } from "../registry";
 import { lookupAccounts } from "../registry-client";
 
@@ -980,8 +984,8 @@ function putIssueFile(
         : // Not looked for, or not found: the adding commit it was indexed with.
           keptAdder(sql, f.path);
   sql.exec(
-    `INSERT OR REPLACE INTO ${table} (path, project, title, front, at, sha, changed_keys, kind, blob_oid, body, decided_sha, decided_at, decided_author, known, asked_sha, asked_at, asked_author, feedback_sha, feedback_at, feedback_author, branch, issue, sort)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT OR REPLACE INTO ${table} (path, project, title, front, at, sha, changed_keys, kind, blob_oid, body, decided_sha, decided_at, decided_author, known, asked_sha, asked_at, asked_author, feedback_sha, feedback_at, feedback_author, branch, issue, sort, parent)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     f.path,
     f.project,
     f.title,
@@ -1006,7 +1010,38 @@ function putIssueFile(
     f.kind === "decision" ? null : (f.branch ?? null),
     f.kind === "comment" ? f.issue : null,
     f.kind === "comment" ? commentSort(f.path, asks.asked?.at ?? at) : null,
+    f.kind === "issue" ? parentOf(sql, f.path, f.project, f.front) : null,
   );
+}
+
+/** What makes two issue rows the same file for rename detection: title, front matter (as stored) and body. */
+const renameKey = (title: string, front: string, body: string): string =>
+  JSON.stringify([title, front, body]);
+
+/** Each project's parent key, per pass (cleared as one starts): a schema read once per project, not per file. */
+const parentKeys = new WeakMap<SqlStorage, Map<string, string>>();
+
+/**
+ * An issue's parent, resolved (issue-schema.ts resolveParent) from its project's parent key; null
+ * without one. The key is the project's schema's (x-githost), read once per project and SqlStorage.
+ */
+function parentOf(
+  sql: SqlStorage,
+  path: string,
+  project: string,
+  front: Front,
+): string | null {
+  let keys = parentKeys.get(sql);
+  if (keys === undefined)
+    parentKeys.set(sql, (keys = new Map<string, string>()));
+  let key = keys.get(project);
+  if (key === undefined) {
+    key = issueKeys(sql, project)?.parent ?? "parent";
+    keys.set(project, key);
+  }
+  const v = front[key];
+  const value = typeof v === "string" ? v : v?.[0];
+  return value === undefined ? null : (resolveParent(path, value) ?? null);
 }
 
 /** Folds the engine's answer into the index (inside the compute's transaction). Exported for test/record-counts.test.ts. */
@@ -1016,6 +1051,7 @@ export function applyIssues(
   i: RawIssues | null,
   who: (a: RawAuthor) => Who,
 ): void {
+  parentKeys.delete(sql);
   if (i === null) {
     clearIssues(sql);
     feedDecisions(sql, "all");
@@ -1025,22 +1061,59 @@ export function applyIssues(
     putIssueFile(sql, table, f, i.at, i.built_from, who);
   const sources = JSON.stringify(i.sources);
   if (i.mode === "diff") {
+    // Renames (git's exact case): a gone issue and a new one with the same title, front matter and body.
+    const gone = new Map<string, string>();
+    const added: Extract<RawIssueFile, { kind: "issue"; title: string }>[] = [];
     for (const f of i.files) {
       // The value counts follow each issue: its old front matter out, its new one in.
       const was = sql
-        .exec<{ project: string; front: string }>(
-          "SELECT project, front FROM record_issues WHERE path = ? AND kind = 'issue'",
+        .exec<{
+          project: string;
+          front: string;
+          title: string;
+          body: string | null;
+        }>(
+          "SELECT project, front, title, body FROM record_issues WHERE path = ? AND kind = 'issue'",
           f.path,
         )
         .toArray()[0];
       if (was !== undefined)
         countsAdjust(sql, was.project, JSON.parse(was.front) as Front, -1);
-      if ("deleted" in f)
+      if ("deleted" in f) {
+        if (was !== undefined)
+          gone.set(renameKey(was.title, was.front, was.body ?? ""), f.path);
         sql.exec("DELETE FROM record_issues WHERE path = ?", f.path);
-      else {
+      } else {
         put("record_issues", f);
-        if (f.kind === "issue") countsAdjust(sql, f.project, f.front, 1);
+        if (f.kind === "issue") {
+          countsAdjust(sql, f.project, f.front, 1);
+          if (was === undefined) added.push(f);
+          // A path back in use is no longer a rename's old name.
+          sql.exec("DELETE FROM record_renames WHERE from_path = ?", f.path);
+        }
       }
+    }
+    for (const f of added) {
+      const from = gone.get(
+        renameKey(
+          f.title,
+          JSON.stringify(f.front),
+          f.body + (f.body_truncated ? "\u0000" : ""),
+        ),
+      );
+      if (from === undefined) continue;
+      // Earlier renames to the old path now lead here too.
+      sql.exec(
+        "UPDATE record_renames SET to_path = ? WHERE to_path = ?",
+        f.path,
+        from,
+      );
+      sql.exec(
+        "INSERT OR REPLACE INTO record_renames (from_path, to_path, at) VALUES (?, ?, ?)",
+        from,
+        f.path,
+        i.at,
+      );
     }
     metaSet(sql, "issues_from", i.built_from);
     metaSet(sql, "issues_sig", i.sig);
@@ -2373,6 +2446,8 @@ export type IssueKeys = {
   closed: string | null;
   /** A new issue's: the state's first value; null when the schema lists none. */
   opened: string | null;
+  /** The key naming an issue's parent: the schema's parent key. */
+  parent: string;
 };
 
 /**
@@ -2395,6 +2470,7 @@ export function issueKeys(sql: SqlStorage, project = ""): IssueKeys | null {
     order: s?.rank ?? "rank",
     closed: s?.state.closed ?? null,
     opened: values[0] ?? null,
+    parent: s?.parent ?? "parent",
   };
 }
 
@@ -2535,6 +2611,7 @@ export type Noted = {
  * file that isn't an issue or a comment on an indexed issue is left for that pass.
  */
 export function noteCommitted(sql: SqlStorage, n: Noted): void {
+  parentKeys.delete(sql);
   const keys = issueKeys(sql);
   if (keys === null || keys.folder === null) return;
   const folder = keys.folder;

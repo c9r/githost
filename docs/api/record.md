@@ -289,11 +289,16 @@ properties:
     type: array
     items:
       type: string
+  parent:
+    # The issue this one is part of: a path resolved like a Markdown link from this file
+    # (a leading / is the repository's root). Its children's states roll up to it.
+    type: string
 ```
 
-**Which key is which.** `state` is the key a board groups by, and `rank` the key it orders by.
-A schema that names them otherwise says so at its top: `x-githost: {state: status, rank: priority}`
-(JSON Schema ignores `x-` keywords). The state's `enum` is the board's columns, in order, and its
+**Which key is which.** `state` is the key a board groups by, `rank` the key it orders by, and
+`parent` the key naming the issue an issue is part of. A schema that names them otherwise says so
+at its top: `x-githost: {state: status, rank: priority, parent: epic}` (JSON Schema ignores `x-`
+keywords). The state's `enum` is the board's columns, in order, and its
 last value is closed. A schema without an enum for the state key has only the "No state" column.
 
 **Loose.** Front matter outside the schema is never refused: a push with any keys and values is
@@ -513,6 +518,35 @@ type Event = { kind: "closed" | "reopened" | "labeled" | "unlabeled" | "assigned
   database issue's timeline over this page's span; a file's are empty until the index keeps file
   history. `viewer` says what the caller may do: for a file, writing to its branch is all three.
   404 for an unknown subject, a comment file, or a pull request.
+
+**Parents and children.** An issue names the issue it's part of with `parent:` (the schema's
+parent key; `x-githost: {parent: …}` renames it), resolved like a Markdown link from its file: from
+its folder, a leading `/` from the repository's root, `.` and `..` followed, a `#fragment`
+dropped. One parent, any depth; a child may live in any project's issue folder. Progress is
+computed from the children, never written. A file subject's conversation also answers:
+
+```ts
+type Family = {
+  parent: { path: string; found: boolean;          // found: the index holds an issue there
+            title: string | null; state: "open" | "closed" | null;
+            moved_to: string | null }               // dangling, and a push renamed that issue here
+        | null;                                     // no parent named
+  children: {
+    total: number;                                  // its subtree, at any depth (≤ 1000 issues, 32 levels)
+    counts: Record<string, number>;                 // the subtree by state value ("" for none)
+    closed: number;
+    items: { id: string; title: string; state: "open" | "closed"; column: string | null;
+             assignees: string[] }[];               // direct children, ≤ 50 by path
+    more: boolean;
+    stale: { count: number; paths: string[] };      // children naming a path this issue was renamed from
+  };
+};
+```
+
+A rename is git's exact case: in one push, an issue file gone and one added with the same title,
+front matter and body (a body past 16 KiB never pairs). The children's links then dangle: each
+child reads `found: false` with `moved_to`, and the renamed issue offers them as `stale`, the
+"update N links" a page commits. A cycle (a names b, b names a) counts each issue once.
 
 **Writing a conversation.** Writes on a file subject are commits as the caller (author,
 committer and pusher), on the issue's branch, through the same commit path as `POST …/files`:
