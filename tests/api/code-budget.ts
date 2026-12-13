@@ -307,29 +307,77 @@ export async function run(t: Helpers) {
     Array.from({ length: 300 }, (_, i) => `line ${i}`).join("\n") + "\n",
   );
   const base = await commit("wide and deep");
+  // The 600 commits below go in through one `git fast-import`: committed one at a time (add, commit,
+  // rev-parse) they took about 4 minutes, most of the forks part
+  // (program projects/platform/issues/ci-test-times-out-under-load.md).
+  const ident = /^(.*) (\d+) ([+-]\d{4})$/.exec(
+    (await git(w, "var", "GIT_COMMITTER_IDENT")).trim(),
+  );
+  if (ident === null)
+    throw new Error("git var GIT_COMMITTER_IDENT: no identity");
+  const [, me = "", at0 = "0", tz = "+0000"] = ident;
+  const byDefault = (await git(w, "var", "GIT_AUTHOR_IDENT"))
+    .trim()
+    .replace(/ \d+ [+-]\d{4}$/, "");
+  let at = Number(at0);
+  const stream: string[] = [];
+  const data = (s: string) => `data ${Buffer.byteLength(s)}\n${s}\n`;
+  /** One commit on `ref`; `from` only for a branch's first commit in the stream. */
+  const add = (
+    ref: string,
+    msg: string,
+    files: [string, string][],
+    author?: string,
+    from?: string,
+  ) => {
+    at++;
+    const who = author !== undefined ? `T <${author}>` : byDefault;
+    stream.push(
+      `commit ${ref}\n`,
+      `author ${who} ${at} ${tz}\n`,
+      `committer ${me} ${at} ${tz}\n`,
+      data(`${msg}\n`),
+      from !== undefined ? `from ${from}\n` : "",
+      ...files.map(([p, c]) => `M 100644 inline ${p}\n${data(c)}`),
+      "\n",
+    );
+  };
   // History: 300 commits, each changing a different line of h.txt (a long blame and history).
+  let h = readFileSync(join(w, "h.txt"), "utf8");
   for (let i = 0; i < 300; i++) {
-    const lines = readFileSync(join(w, "h.txt"), "utf8").split("\n");
+    const lines = h.split("\n");
     lines[i] = `line ${i} changed in commit ${i}`;
-    writeFileSync(join(w, "h.txt"), lines.join("\n"));
+    h = lines.join("\n");
     // Half the authors are githost's own address for alice: blame and branches look up accounts.
-    await commit(
+    add(
+      "refs/heads/main",
       `h: change line ${i}`,
+      [["h.txt", h]],
       i % 2 !== 0 ? `${alice.name}@githost` : undefined,
+      i === 0 ? base : undefined,
     );
   }
   // A branch 300 commits ahead with 400 files changed (past compare's 250 commits and 300 files).
-  await git(w, "checkout", "-qb", "wide-change", base);
-  for (let i = 0; i < 300; i++) {
-    for (let j = 0; j < (i < 100 ? 4 : 0); j++)
-      put(
-        `wide/f${String(i * 4 + j).padStart(4, "0")}.txt`,
-        `changed ${i}.${j}\n`,
-      );
-    if (i >= 100) put("progress.txt", `${i}\n`);
-    await commit(`wide-change ${i}`, `${alice.name}@githost`);
-  }
-  await git(w, "checkout", "-q", "main");
+  for (let i = 0; i < 300; i++)
+    add(
+      "refs/heads/wide-change",
+      `wide-change ${i}`,
+      i < 100
+        ? Array.from({ length: 4 }, (_, j): [string, string] => [
+            `wide/f${String(i * 4 + j).padStart(4, "0")}.txt`,
+            `changed ${i}.${j}\n`,
+          ])
+        : [["progress.txt", `${i}\n`]],
+      `${alice.name}@githost`,
+      i === 0 ? base : undefined,
+    );
+  await new Promise<void>((resolve, reject) => {
+    const p = execFile("git", ["fast-import", "--quiet"], { cwd: w }, (e) =>
+      e !== null ? reject(e) : resolve(),
+    );
+    p.stdin!.end(stream.join(""));
+  });
+  await git(w, "reset", "-q", "--hard", "main");
   // 1000 branches and 1000 tags (many refs for info/refs, ls-refs and the tag lists).
   const refLines: string[] = [];
   for (let i = 0; i < 1000; i++)
