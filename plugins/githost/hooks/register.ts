@@ -42,13 +42,16 @@ export type Reason =
   | "comment"
   | "decision"
   | "watch"
-  | "next";
+  | "next"
+  | "goal_closed";
 
 export interface Subject {
   type: "issue" | "pull_request" | "decision" | "watch";
   /** owner/name */
   repo: string;
   number: number | undefined;
+  /** An issue file's path, where there's no number. */
+  path?: string | undefined;
   title: string;
   url: string;
 }
@@ -84,6 +87,7 @@ const REASONS: readonly Reason[] = [
   "decision",
   "watch",
   "next",
+  "goal_closed",
 ];
 const TYPES: readonly Subject["type"][] = [
   "issue",
@@ -131,6 +135,7 @@ function parseLine(x: unknown): Line | undefined {
       type,
       repo,
       number: typeof s.number === "number" ? s.number : undefined,
+      path: str(s, "path"),
       title,
       url,
     },
@@ -188,6 +193,7 @@ const WHY: Record<Reason, string> = {
   decision: "asks you to decide",
   watch: "your watch",
   next: "you're next",
+  goal_closed: "a goal you set was closed: confirm it",
 };
 
 function subjectRef(s: Subject): string {
@@ -197,7 +203,9 @@ function subjectRef(s: Subject): string {
   switch (s.type) {
     case "issue":
     case "pull_request":
-      return `${repo}#${s.number ?? "?"}${quoted}`;
+      return s.number === undefined && s.path !== undefined
+        ? `${repo} ${flat(s.path, 100)}${quoted}`
+        : `${repo}#${s.number ?? "?"}${quoted}`;
     case "decision":
       return `${repo} decision${quoted}`;
     case "watch":

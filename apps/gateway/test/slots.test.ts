@@ -35,6 +35,13 @@ const ISSUE: NotifySpec["subject"] = {
   url: "/acme/web/issues/12",
 };
 const KEY = slotKey(REPO, ISSUE, undefined);
+/** An issue file: the record pass's subject (repo/record.ts), its thread keyed by path. */
+const CARD: NotifySpec["subject"] = {
+  type: "File",
+  path: "issues/tabs.md",
+  title: "Tabs",
+  url: "/acme/web/blob?path=issues%2Ftabs.md",
+};
 const T = 1_000_000_000_000;
 
 let inboxes = 0;
@@ -89,12 +96,18 @@ describe("settling", () => {
   it("a card dragged and dragged back delivers nothing, and appears in no Inbox", async () => {
     const { login, run } = inbox();
     await run((sql) => {
-      // "you're next": the recipient's column's top card. ana drags kit's card to the top, then back.
+      // "you're next": the card on top of the recipient's column (facet `top`, 0/1). ana drags
+      // kit's card to the top, then back.
       const board = (v: number, top: string, was: string, t: number) =>
-        deliverSlot(sql, d(login, "next", v, { top }, { top: was }), t, SETTLE);
-      expect(board(1, "web#12", "web#3", T)).toBe(T + 60_000);
+        deliverSlot(
+          sql,
+          { ...d(login, "next", v, { top }, { top: was }), subject: CARD },
+          t,
+          SETTLE,
+        );
+      expect(board(1, "1", "0", T)).toBe(T + 60_000);
       // Each drag pushes the wait out.
-      expect(board(2, "web#3", "web#12", T + 20_000)).toBe(T + 80_000);
+      expect(board(2, "0", "1", T + 20_000)).toBe(T + 80_000);
       expect(fireDue(sql, T + 79_999)).toEqual([]);
       expect(fireDue(sql, T + 80_000)).toEqual([]);
       expect(threads(sql)).toEqual([]);
@@ -867,5 +880,98 @@ describe("the agents' channel: take, lease, ack", () => {
     await stub.ack(d!.id);
     const rest = (await stub.take(0)).delivery;
     expect([rest?.lines.length, rest?.more]).toEqual([3, 0]);
+  });
+});
+
+describe("the record pass's reasons: issue files, you're next, a goal closed", () => {
+  const file = (
+    login: string,
+    reason: Delivery["reason"],
+    v: number,
+    now: Record<string, string>,
+    was: Record<string, string>,
+  ): Delivery => ({
+    login,
+    event: `r:${login}:${v}`,
+    repo: REPO,
+    subject: CARD,
+    reason,
+    actor: by("ana"),
+    state: { v, now, was },
+    at: Date.now(),
+  });
+
+  it("an issue file's slot and thread are keyed by its path", () => {
+    expect(slotKey(REPO, CARD, undefined)).toBe("acme/web|File|issues/tabs.md");
+  });
+
+  it('your card reaching the top rings once, "you\'re next", and its line names the file', async () => {
+    const { login, stub, run } = inbox();
+    await stub.deliver(file(login, "next", 1, { top: "1" }, { top: "0" }));
+    await run((sql) =>
+      expect(threads(sql)).toEqual([
+        { key: "acme/web|File|issues/tabs.md", reason: "next", unread: 1 },
+      ]),
+    );
+    expect((await stub.take(0)).delivery?.lines).toMatchObject([
+      {
+        reason: "next",
+        subject: { type: "issue", repo: "acme/web", path: "issues/tabs.md" },
+        change: "you're next by ana",
+      },
+    ]);
+  });
+
+  it("a goal closed outranks a comment on the same file, and says it closed", async () => {
+    const { login, run } = inbox();
+    await run((sql) => {
+      deliverSlot(
+        sql,
+        {
+          ...d(login, "comment", 1, { comments: "1" }, { comments: "0" }),
+          subject: CARD,
+        },
+        T,
+        SETTLE,
+      );
+      deliverSlot(
+        sql,
+        {
+          ...d(login, "goal_closed", 2, { state: "closed" }, { state: "open" }),
+          subject: CARD,
+        },
+        T + 1,
+        SETTLE,
+      );
+      const [s] = fireDue(sql, T + 30_001);
+      expect([s?.reason, s?.change.text]).toEqual([
+        "goal_closed",
+        "1 comment, closed by ana",
+      ]);
+    });
+    // Reopened before it settles: nothing to confirm.
+    const { login: lee, run: runLee } = inbox();
+    await runLee((sql) => {
+      deliverSlot(
+        sql,
+        {
+          ...d(lee, "goal_closed", 1, { state: "closed" }, { state: "open" }),
+          subject: CARD,
+        },
+        T,
+        SETTLE,
+      );
+      deliverSlot(
+        sql,
+        {
+          ...d(lee, "goal_closed", 2, { state: "open" }, { state: "closed" }),
+          subject: CARD,
+        },
+        T + 1,
+        SETTLE,
+      );
+      expect(fireDue(sql, T + 30_001)).toEqual([]);
+      expect(threads(sql)).toEqual([]);
+    });
   });
 });
