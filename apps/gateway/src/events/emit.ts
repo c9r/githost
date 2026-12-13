@@ -317,6 +317,11 @@ type Row = {
   notify: string | null;
 };
 
+// A row's JSON columns hold what `emit` wrote from typed values, so each reads back as its type.
+const rowActor = (r: Row) => JSON.parse(r.actor) as EventActor;
+const rowPayload = (r: Row) => JSON.parse(r.payload) as JsonObject;
+const rowNotify = (text: string) => JSON.parse(text) as NotifySpec;
+
 // A DO from before ids were stored has none: its name stands in.
 const eventId = (src: Source, seq: number) =>
   "repo" in src
@@ -332,9 +337,9 @@ function envelope(src: Source, r: Row): RepoEvent | OrgEvent {
       organization: src.org,
       type: r.type,
       action: r.action,
-      actor: JSON.parse(r.actor),
+      actor: rowActor(r),
       at: new Date(r.at).toISOString(),
-      payload: JSON.parse(r.payload),
+      payload: rowPayload(r),
     };
   const ev: RepoEvent = {
     seq: r.seq,
@@ -342,11 +347,11 @@ function envelope(src: Source, r: Row): RepoEvent | OrgEvent {
     repo: src.repo,
     type: r.type,
     action: r.action,
-    actor: JSON.parse(r.actor),
+    actor: rowActor(r),
     at: new Date(r.at).toISOString(),
-    payload: JSON.parse(r.payload),
+    payload: rowPayload(r),
   };
-  if (r.notify !== null) ev.notify = JSON.parse(r.notify);
+  if (r.notify !== null) ev.notify = rowNotify(r.notify);
   return ev;
 }
 
@@ -593,7 +598,7 @@ export class Outbox {
           rows
             .map((r) =>
               r.notify !== null
-                ? itemOf({ type: r.type, notify: JSON.parse(r.notify) })
+                ? itemOf({ type: r.type, notify: rowNotify(r.notify) })
                 : undefined,
             )
             .filter((n): n is number => n !== undefined),

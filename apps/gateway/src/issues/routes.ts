@@ -589,11 +589,14 @@ export const issueRoutes: Route[] = [
     async handler(c) {
       const n = int(c.params.number, "issue");
       const raw = await c.req
-        .json()
+        .json<unknown>()
         .catch(() => fail(400, "Problems parsing JSON"));
+      // A list of names, or `{labels: [...]}`.
       const list = Array.isArray(raw)
         ? raw
-        : (raw as { labels?: unknown })?.labels;
+        : typeof raw === "object" && raw !== null && "labels" in raw
+          ? raw.labels
+          : undefined;
       const names = (
         Array.isArray(list) ? list : fail(422, "labels must be a list")
       ).map(labelName);

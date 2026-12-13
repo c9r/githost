@@ -48,7 +48,7 @@ import { viewer } from "./viewer";
 import type { Owners } from "./owners";
 import { mergePullNow } from "./merge";
 import type { pullOverlaps } from "../overlap/store";
-import type { LineComment, PullData, ReviewEvent } from "./store";
+import type { LineComment, PullData } from "./store";
 
 const write = (c: CollabCtx, op: CollabOp) => c.stub.collab(c.actor, op);
 
@@ -190,10 +190,11 @@ async function engine<T>(
       body: JSON.stringify({ ...payload, packs }),
     },
   );
-  const v = (await res.json()) as T & { error?: string };
+  const v = await res.json<
+    T & { error?: string | undefined; reason?: string | undefined }
+  >();
   if (res.status === 404) fail(404, v.error ?? "not found");
-  if (res.status === 409)
-    fail(409, (v as { reason?: string }).reason ?? v.error ?? "conflict", v);
+  if (res.status === 409) fail(409, v.reason ?? v.error ?? "conflict", v);
   if (!res.ok) fail(502, `engine: ${v.error ?? res.status}`);
   return v;
 }
@@ -246,7 +247,7 @@ async function pullText(
     },
   );
   if (res.status === 406) {
-    const v = (await res.json()) as { files?: number };
+    const v = await res.json<{ files?: number | undefined }>();
     const files = (v.files ?? 0) > TEXT_MAX_FILES;
     fail(
       406,
@@ -678,7 +679,7 @@ async function merge(
   if (d.issue.state === "closed") fail(405, "Pull Request is closed");
   if (p.draft === 1) fail(405, "Pull Request is still a draft");
   const method = oneOf(
-    (v.merge_method as string) ?? null,
+    nullStr(v.merge_method, "merge_method") ?? null,
     ["merge", "squash", "rebase"] as const,
     "merge",
     "merge_method",
@@ -1366,7 +1367,7 @@ export const pullRoutes: Route[] = [
       const v =
         c.req.headers.get("content-length") === "0" ? {} : await body(c.req);
       const method = oneOf(
-        (v.merge_method as string) ?? null,
+        nullStr(v.merge_method, "merge_method") ?? null,
         ["merge", "squash", "rebase"] as const,
         "merge",
         "merge_method",
@@ -1536,7 +1537,7 @@ export const pullRoutes: Route[] = [
         ["APPROVE", "REQUEST_CHANGES", "COMMENT"] as const,
         "COMMENT",
         "event",
-      ) as ReviewEvent;
+      );
       const text = nullStr(v.body, "body") ?? "";
       if (event !== "COMMENT") {
         // The author rule (the author and the author's own Bots) is checked in the store

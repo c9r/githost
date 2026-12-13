@@ -24,6 +24,7 @@ import {
   type Migration,
 } from "../migrate";
 import { r2Layout } from "../layout";
+import { isJsonObject, type Json, type JsonObject } from "../json";
 
 /** The export format (docs/selfhost/backup.md). Bumped only for a change old readers can't follow. */
 export const EXPORT_FORMAT = 1;
@@ -132,6 +133,74 @@ export type ExportManifest = {
   prefixes: string[];
   not_exported: Record<string, string>;
 };
+
+/**
+ * What a restore reads of an export's manifest. The client sends the manifest, so restoreStart
+ * checks this much of it (restorable) and keeps only this.
+ */
+export type RestoreManifest = {
+  format: number;
+  migrations: string[];
+  r2_layout: number;
+  tables: { name: string }[];
+  repo: { full_name: string };
+  packs: { key: string }[];
+  prefixes: string[];
+};
+
+const stringsOf = (v: Json | undefined): string[] | undefined =>
+  Array.isArray(v) && v.every((x) => typeof x === "string") ? v : undefined;
+
+/** Each object's string `k` (each table's name, each pack's key); undefined if one has none. */
+function fieldsOf(v: Json | undefined, k: string): string[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const out: string[] = [];
+  for (const x of v) {
+    const f = isJsonObject(x) ? x[k] : undefined;
+    if (typeof f !== "string") return undefined;
+    out.push(f);
+  }
+  return out;
+}
+
+/** `v` as a manifest this version restores from: its format first, then its shape. */
+function restorable(v: JsonObject): RestoreManifest {
+  if (v.format !== EXPORT_FORMAT)
+    throw new RestoreError(
+      `not a githost export this version reads (format ${typeof v.format === "number" ? v.format : "?"}; this reads ${EXPORT_FORMAT})`,
+    );
+  const migrations = stringsOf(v.migrations);
+  const prefixes = stringsOf(v.prefixes);
+  const tables = fieldsOf(v.tables, "name");
+  const packs = fieldsOf(v.packs, "key");
+  const fullName = isJsonObject(v.repo) ? v.repo.full_name : undefined;
+  if (
+    migrations === undefined ||
+    prefixes === undefined ||
+    tables === undefined ||
+    packs === undefined ||
+    typeof v.r2_layout !== "number" ||
+    typeof fullName !== "string"
+  )
+    throw new RestoreError(
+      "not a githost export's manifest: migrations, r2_layout, tables, repo, packs and prefixes are as an export writes them",
+    );
+  return {
+    format: EXPORT_FORMAT,
+    migrations,
+    r2_layout: v.r2_layout,
+    tables: tables.map((name) => ({ name })),
+    repo: { full_name: fullName },
+    packs: packs.map((key) => ({ key })),
+    prefixes,
+  };
+}
+
+/** A staged row's columns and values, as restoreRows stored them. */
+const stagedRow = (r: { cols: string; row: string }) => ({
+  cols: JSON.parse(r.cols) as string[],
+  vals: JSON.parse(r.row) as unknown[],
+});
 
 const q = (name: string) => `"${name.replace(/"/g, '""')}"`;
 type Row = Record<string, SqlStorageValue>;
@@ -474,17 +543,14 @@ const RROWS =
 
 export class RestoreError extends Error {}
 
-/** Begin a restore of `m` into this (empty) repository. Returns the restore's id. */
+/** Begin a restore of `manifest` (the client's) into this (empty) repository. Returns the restore's id. */
 export function restoreStart(
   storage: DurableObjectStorage,
-  m: ExportManifest,
+  manifest: JsonObject,
   list: readonly Migration[],
 ): string {
   const sql = storage.sql;
-  if (m?.format !== EXPORT_FORMAT)
-    throw new RestoreError(
-      `not a githost export this version reads (format ${m?.format ?? "?"}; this reads ${EXPORT_FORMAT})`,
-    );
+  const m = restorable(manifest);
   const known = new Set(list.map((x) => `${x.aspect}/${x.version}`));
   const unknown = m.migrations.filter((k) => !known.has(k));
   if (unknown.length > 0)
@@ -511,7 +577,7 @@ export function restoreStart(
   return id;
 }
 
-function restoreState(sql: SqlStorage, id: string): ExportManifest {
+function restoreState(sql: SqlStorage, id: string): RestoreManifest {
   sql.exec(RSTATE);
   const got = Object.fromEntries(
     sql
@@ -523,11 +589,12 @@ function restoreState(sql: SqlStorage, id: string): ExportManifest {
     throw new RestoreError(
       "no such restore (it may have expired: start again)",
     );
-  return JSON.parse(got.manifest) as ExportManifest;
+  // restoreStart stored it, checked.
+  return JSON.parse(got.manifest) as RestoreManifest;
 }
 
 /** The manifest of restore `id` (for the routes: its packs and prefixes). */
-export function restoreManifest(sql: SqlStorage, id: string): ExportManifest {
+export function restoreManifest(sql: SqlStorage, id: string): RestoreManifest {
   return restoreState(sql, id);
 }
 
@@ -605,8 +672,7 @@ export function restoreCommit(
         "SELECT tbl, cols, row FROM _r_rows ORDER BY seq",
       )
       .toArray()) {
-      const cols: string[] = JSON.parse(r.cols);
-      const vals: unknown[] = JSON.parse(r.row);
+      const { cols, vals } = stagedRow(r);
       if (r.tbl === "sqlite_sequence") {
         sql.exec(
           "INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)",
@@ -681,8 +747,7 @@ export function restoreCommit(
         )
         .toArray()[0];
       if (r !== undefined) {
-        const cols: string[] = JSON.parse(r.cols),
-          vals: unknown[] = JSON.parse(r.row);
+        const { cols, vals } = stagedRow(r);
         for (const c of ["visibility", "protected", "created_at"])
           if (cols.includes(c))
             sql.exec(

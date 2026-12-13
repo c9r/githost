@@ -7,6 +7,7 @@ import { linkNext, pageOf, perPage } from "./paging";
 import { repositoryObject } from "../hooks/store";
 import type { Thread } from "./inbox";
 import { inboxStub } from "./notify";
+import { isJsonObject, type Json, type JsonObject } from "../json";
 
 /** A time as GitHub writes it: ISO 8601, or null where there's none. */
 const iso = (ms: number | undefined) =>
@@ -122,10 +123,12 @@ async function list(c: V3Ctx, repo: string | undefined): Promise<Response> {
 }
 
 async function markAll(c: V3Ctx, repo: string | undefined): Promise<Response> {
-  let v: Record<string, unknown> = {};
+  // No body, bad JSON or anything but an object reads as `{}`: now.
+  let v: JsonObject = {};
   if (c.req.headers.get("content-length") !== "0") {
     try {
-      v = (await c.req.json()) ?? {};
+      const raw = await c.req.json<Json>();
+      if (isJsonObject(raw)) v = raw;
     } catch {
       v = {};
     }

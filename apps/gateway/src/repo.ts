@@ -1,4 +1,4 @@
-import { isJsonObject, type Json, parseJson } from "./json";
+import { isJsonObject, type Json, type JsonObject, parseJson } from "./json";
 import * as prov from "./provenance/store";
 import { pitrPrepare, type PitrResult, type PitrTarget } from "./pitr";
 import type { OwnerView } from "./accounts/account";
@@ -1949,7 +1949,7 @@ export class Repo extends DurableObject<Env> {
       throw e;
     }
   }
-  async restoreStart(m: exp.ExportManifest): Promise<Result<string>> {
+  async restoreStart(m: JsonObject): Promise<Result<string>> {
     exp.expireExportState(this.sql, Date.now());
     const r = this.restoring(() =>
       exp.restoreStart(this.ctx.storage, m, REPO_MIGRATIONS),
@@ -1957,7 +1957,7 @@ export class Repo extends DurableObject<Env> {
     await this.alarmBy(Date.now() + exp.KEEP_MS + 1); // drops a restore abandoned half way
     return r;
   }
-  restoreManifest(id: string): Result<exp.ExportManifest> {
+  restoreManifest(id: string): Result<exp.RestoreManifest> {
     return this.restoring(() => exp.restoreManifest(this.sql, id));
   }
   restoreRows(

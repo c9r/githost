@@ -1373,8 +1373,8 @@ export function lineComment(
       line: top.line,
       startLine: top.startLine,
     });
-    side = (top.side as "LEFT" | "RIGHT") ?? "RIGHT";
-    startSide = top.startSide as typeof startSide;
+    side = top.side ?? "RIGHT";
+    startSide = top.startSide;
     commitId = top.commitId;
     diffHunk = top.diffHunk;
     c = { ...c, inReplyTo: root };
