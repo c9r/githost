@@ -1,15 +1,16 @@
 // GitHub v3 JSON for issues, comments, labels, milestones, reactions and issue events.
 import { repoHtmlUrl } from "../accounts/names";
 import { authorUser, type CollabCtx, iso, user } from "./http";
+import { nodeId } from "../api/graphql/ids";
 import type { Kind } from "../registry";
 import type { CommentData, IssueData, IssueEventRow, LabelRow, MilestoneRow, ReactionCounts, ReactionRow } from "./store";
 
-type C = Pick<CollabCtx, "origin" | "apiBase" | "htmlBase">;
+type C = Pick<CollabCtx, "origin" | "apiBase" | "htmlBase" | "node">;
 
 export function labelJson(c: C, l: LabelRow) {
   return {
     id: l.id,
-    node_id: btoa(`LA_${l.id}`),
+    node_id: nodeId("Label", c.node, l.name),
     url: `${c.apiBase}/labels/${encodeURIComponent(l.name)}`,
     name: l.name,
     color: l.color,
@@ -24,7 +25,7 @@ export function milestoneJson(c: C, m: MilestoneRow) {
     html_url: `${c.htmlBase}/milestone/${m.number}`,
     labels_url: `${c.apiBase}/milestones/${m.number}/labels`,
     id: m.number,
-    node_id: btoa(`MI_${m.number}`),
+    node_id: nodeId("Milestone", c.node, m.number),
     number: m.number,
     state: m.state,
     title: m.title,
@@ -48,7 +49,7 @@ export function issueJson(c: C, i: IssueData) {
   const assignees = i.assignees.map((a) => user(c, a.login, a.kind));
   return {
     id: i.number,
-    node_id: btoa(`I_${i.number}`),
+    node_id: nodeId(i.pull ? "PullRequest" : "Issue", c.node, i.number),
     url,
     repository_url: c.apiBase,
     labels_url: `${url}/labels{/name}`,
@@ -92,7 +93,7 @@ export function commentJson(c: C, m: CommentData) {
   const url = `${c.apiBase}/issues/comments/${m.id}`;
   return {
     id: m.id,
-    node_id: btoa(`IC_${m.id}`),
+    node_id: nodeId("IssueComment", c.node, m.id),
     url,
     html_url: `${c.htmlBase}/issues/${m.issue}#issuecomment-${m.id}`,
     issue_url: `${c.apiBase}/issues/${m.issue}`,

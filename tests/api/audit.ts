@@ -1,0 +1,227 @@
+// Collab's subrequest audit (charter: every Worker invocation makes a small, fixed number of
+// subrequests). Every API response test:api sees goes through record() (run.ts's call()); for a
+// collab route (issues, pulls, reviews, threads, labels, milestones, assignees, protection, and
+// the cross-repository /api/pulls; the old /api/repos/:repo/reviews routes and /api/reviews were
+// removed in v0.3.0 and answer 404, so they aren't audited) it keeps the most subrequests seen,
+// read from x-githost-subrequests (a missing header fails). collabAudit() then drives the routes
+// at their worst cases, and collabAuditCheck() holds each route to its ceiling below: a route not
+// listed fails until it's audited. Queue invocations of the collab consumer are read from serve's
+// log (`audit queue <queue> <kinds> <n>`, printed when serve runs with GITHOST_AUDIT=1); their
+// ceilings are per job because githost-collab runs one message per invocation, which the check
+// reads from both wrangler configs (a larger max_batch_size fails it).
+// Why each ceiling is fixed: the table in the program repo, projects/collab/notebooks/model.md.
+
+import { readFileSync } from "node:fs";
+import type { Helpers } from "./types.ts";
+
+const costs = new Map(); // route -> most seen
+const missing: string[] = []; // collab responses without the header
+
+/** `METHOD {repo}/…` for a collab API path, or null if it isn't one. */
+export function routeOf(method: string, path: string): string | null {
+  let p = path.split("?")[0];
+  let base: string;
+  let m: RegExpExecArray | null;
+  if ((m = /^\/api\/v3\/repos\/[^/]+\/[^/]+(\/.*)?$/.exec(p))) (base = "v3"), (p = m[1] ?? "");
+  else if ((m = /^\/api\/repos\/[^/]+(\/.*)?$/.exec(p))) (base = "api"), (p = m[1] ?? "");
+  else if (/^\/api\/pulls\/?$/.test(p)) return `${method} /api/pulls`;
+  else return null;
+  if (!/^\/(issues|pulls|labels|milestones|assignees|branches\/.+\/protection|rules\/branches|protected|merge-queue|overlaps)(\/|$)/.test(p)) return null;
+  p = p
+    .replace(/^\/branches\/.+\/protection/, "/branches/{branch}/protection")
+    .replace(/^\/rules\/branches\/.+$/, "/rules/branches/{branch}")
+    .replace(/\/labels\/[^/]+$/, "/labels/{name}")
+    .replace(/^\/assignees\/[^/]+$/, "/assignees/{login}")
+    .replace(/\/reactions\/[^/]+$/, "/reactions/{id}")
+    .replace(/\/\d+(?=\/|$)/g, "/{n}");
+  return `${method} ${base === "v3" ? "{v3}" : "{repo}"}${p}`;
+}
+
+/** Called for every response test:api gets. */
+export function record(method: string, path: string, headers: Headers, status = 200, conditional = false) {
+  const route = routeOf(method, path);
+  if (!route) return;
+  // A 304 (an early conditional answer) is its own row: it should cost less than the 200.
+  // GET pull as text (Accept: …diff/…patch, its 406 included) is its own row too: it reads the engine's text.
+  const text = route.endsWith("/pulls/{n}") && ((headers.get("content-type") ?? "").startsWith("text/plain") || status === 406);
+  // A conditional request that answered 200 pays its rate limit after the answer: one more call,
+  // its own row, held to the route's ceiling + 1 (docs/API.md "Rate limits").
+  const k = status === 304 ? `${route} (304)` : text ? `${route} (text)` : conditional && status === 200 ? `${route} (conditional 200)` : route;
+  const h = headers.get("x-githost-subrequests");
+  if (h === null || !/^\d+$/.test(h)) return void missing.push(`${method} ${path}`);
+  costs.set(k, Math.max(costs.get(k) ?? 0, Number(h)));
+}
+
+/** The collab queue's invocations, from serve's log: kind -> most subrequests. */
+export function queueCosts(log: string) {
+  const q = new Map<string, number>();
+  for (const m of log.matchAll(/audit queue githost-collab(?:-preview)? (\S+) (\d+)/g)) q.set(m[1], Math.max(q.get(m[1]) ?? 0, Number(m[2])));
+  return q;
+}
+
+// Each route's ceiling: the most it can make at the worst cases collabAudit() drives (the table
+// in model.md says why each is fixed). v3 and legacy share handlers; both are listed.
+export const CEILINGS: Record<string, number> = {
+  // Early 304s (v3; api/v3.ts conditional with the Repo DO's version from the read the route
+  // makes anyway): auth 3 + that read. GET pull's skips the engine and settle (8–10 → 4).
+  "GET {v3}/pulls (304)": 4, "GET {v3}/pulls/{n} (304)": 4, "GET {v3}/pulls/{n}/view (304)": 4, "GET {v3}/pulls/{n}/reviews (304)": 4,
+  "GET {v3}/pulls/{n}/comments (304)": 4, "GET {v3}/pulls/{n}/threads (304)": 4,
+  // GET pull as .diff or .patch: auth 3, the pull, the state, the engine's text (streamed; 406 past 300 files or 3 MB).
+  "GET {v3}/pulls/{n} (text)": 6, "GET {repo}/pulls/{n} (text)": 6,
+  "GET {v3}/issues (304)": 4, "GET {v3}/issues/{n} (304)": 4, "GET {v3}/issues/{n}/comments (304)": 4,
+  // platform's automatic ETag over a built body (conditionalize): no saving, same count.
+  "GET {v3}/labels (304)": 4,
+  // GET pull (legacy and v3, both driven through a deleted fork): 8 from a branch (pullView, engine ×3, settlePull); a fork's pull adds its
+  // fork check (1, and 1 more on the first read after the fork is deleted): 10.
+  // Auto-merge (collab-engine's #35): enable/disable, one Repo DO call each plus pullOr404 and auth.
+  "PUT {repo}/pulls/{n}/auto-merge": 7, "DELETE {repo}/pulls/{n}/auto-merge": 5,
+  "PUT {v3}/pulls/{n}/auto-merge": 7, "DELETE {v3}/pulls/{n}/auto-merge": 5,
+  // The merge queue (pulls/queue.ts): enter and leave are auth 3, the pull 1, the Repo DO 1; the
+  // queue is auth 3 and one Repo DO read, however many entries it has.
+  "PUT {v3}/pulls/{n}/queue": 5, "DELETE {v3}/pulls/{n}/queue": 5, "GET {v3}/merge-queue": 4,
+  // Overlap (V3; api/v3-overlaps.ts): authorize ≤ 3 + one Repo DO read (≤ 50 rows). The pull page
+  // bundle's "Also changing these files" comes with its pullView read: +0.
+  "GET {v3}/overlaps": 4,
+  // POST pulls: 6 from a branch here; 10 from a fork (auth 3, the fork's auth, its source, the base's state,
+  // the engine's adopt, the open; the base DO links the fork and returns the pull: was 12).
+  "DELETE {repo}/branches/{branch}/protection": 2, "DELETE {repo}/issues/{n}/assignees": 5,
+  "DELETE {repo}/issues/{n}/labels/{name}": 5, "DELETE {repo}/issues/{n}/reactions/{id}": 4,
+  "DELETE {repo}/issues/comments/{n}": 5, "DELETE {repo}/pulls/{n}/threads/{n}/resolution": 6,
+  "DELETE {v3}/branches/{branch}/protection": 2, "DELETE {v3}/issues/{n}": 1, // a 405: the router authenticates it (rate limits)
+  "DELETE {v3}/pulls/{n}/requested_reviewers": 6, "DELETE {v3}/pulls/{n}/threads/{n}/resolution": 6,
+  // The same handlers as their {repo} forms, audited there at the worst case (tests/api/conversation.ts calls these).
+  "DELETE {v3}/issues/comments/{n}": 5, "PATCH {v3}/issues/comments/{n}": 6, "POST {v3}/pulls/{n}/comments": 8,
+  "GET {repo}/assignees": 4, "GET {repo}/assignees/{login}": 4, "GET {repo}/branches/{branch}/protection": 3,
+  "GET {repo}/issues": 4, "GET {repo}/issues/{n}": 4, "GET {repo}/issues/{n}/comments": 4,
+  "GET {repo}/issues/{n}/events": 5, "GET {repo}/issues/{n}/timeline": 5, "GET {repo}/issues/comments": 4,
+  "GET {repo}/issues/comments/{n}": 4, "GET {repo}/labels": 4, "GET {repo}/labels/{name}": 4,
+  "GET {repo}/milestones": 4, "GET {repo}/milestones/{n}": 4, "GET {repo}/pulls": 4,
+  "GET {repo}/pulls/{n}": 10, "GET {repo}/pulls/{n}/page": 10, "GET {repo}/pulls/{n}/view": 10, "GET {repo}/issues/{n}/page": 8, "GET {repo}/issues/{n}/lists": 6, "GET {repo}/pulls/{n}/comments": 4, "GET {repo}/pulls/{n}/commits": 7,
+  "GET {repo}/pulls/{n}/files": 6, "GET {repo}/pulls/{n}/merge": 4,
+  "GET {repo}/pulls/{n}/requested_reviewers": 5, "GET {repo}/pulls/{n}/reviews": 4,
+  "GET {repo}/pulls/{n}/reviews/{n}/comments": 4, "GET {repo}/pulls/{n}/threads": 4,
+  "GET {repo}/pulls/{n}/threads/{n}": 5, "GET {repo}/pulls/comments": 4,
+  "GET {repo}/rules/branches/{branch}": 4, "GET {v3}/assignees": 4,
+  "GET {v3}/branches/{branch}/protection": 2, "GET {v3}/issues": 4, "GET {v3}/issues/{n}": 4,
+  "GET {v3}/issues/{n}/comments": 4, "GET {v3}/issues/{n}/events": 5, "GET {v3}/issues/{n}/timeline": 5,
+  "GET {v3}/issues/comments": 4, "GET {v3}/labels": 4, "GET {v3}/labels/{name}": 4, "GET {v3}/milestones": 4,
+  "GET {v3}/pulls": 4, "GET {v3}/pulls/{n}": 10, "GET {v3}/pulls/{n}/page": 10, "GET {v3}/pulls/{n}/view": 10, "GET {v3}/issues/{n}/page": 8, "GET {v3}/issues/{n}/lists": 6, "GET {v3}/pulls/{n}/comments": 4,
+  "GET {v3}/pulls/{n}/commits": 8, "GET {v3}/pulls/{n}/files": 6, "GET {v3}/pulls/{n}/requested_reviewers": 5,
+  "GET {v3}/pulls/{n}/reviews": 4, "GET {v3}/pulls/{n}/reviews/{n}/comments": 4,
+  "GET {v3}/pulls/{n}/threads": 4, "GET {v3}/pulls/{n}/threads/{n}": 5, "GET {v3}/pulls/comments": 4,
+  "GET {v3}/rules/branches/{branch}": 4, "GET /api/pulls": 2, "PATCH {repo}/issues/{n}": 6,
+  "PATCH {repo}/issues/comments/{n}": 6, "PATCH {repo}/labels/{name}": 4, "PATCH {repo}/pulls/{n}": 7,
+  "PATCH {v3}/issues/{n}": 7, "PATCH {v3}/pulls/{n}": 7, "POST {repo}/issues": 6,
+  "POST {repo}/issues/{n}/assignees": 6, "POST {repo}/issues/{n}/comments": 5,
+  "POST {repo}/issues/{n}/labels": 5, "POST {repo}/issues/{n}/reactions": 6,
+  "POST {repo}/issues/comments/{n}/reactions": 6, "POST {repo}/labels": 4, "POST {repo}/milestones": 4,
+  "POST {repo}/pulls": 10, "POST {repo}/pulls/{n}/comments": 8, "POST {repo}/pulls/{n}/comments/{n}/replies": 5,
+  "POST {repo}/pulls/{n}/requested_reviewers": 7, "POST {repo}/pulls/{n}/reviews": 8,
+  "POST {repo}/pulls/{n}/suggestions": 9, "POST {v3}/issues": 6,
+  "POST {v3}/issues/{n}/comments": 5, "POST {v3}/issues/{n}/labels": 5, "POST {v3}/labels": 4,
+  "POST {v3}/milestones": 4, "POST {v3}/pulls": 10, "POST {v3}/pulls/{n}/comments/{n}/replies": 5,
+  "POST {v3}/pulls/{n}/requested_reviewers": 7, "POST {v3}/pulls/{n}/reviews": 8,
+  "PUT {repo}/branches/{branch}/protection": 3, "PUT {repo}/issues/{n}/lock": 4, "PUT {repo}/protected": 2,
+  "PUT {repo}/pulls/{n}/merge": 10, "PUT {repo}/pulls/{n}/reviews/{n}/dismissals": 6,
+  "PUT {repo}/pulls/{n}/threads/{n}/resolution": 6, "PUT {v3}/branches/{branch}/protection": 4,
+  "PUT {v3}/issues/{n}/lock": 4, "PUT {v3}/pulls/{n}/merge": 8, "PUT {v3}/pulls/{n}/threads/{n}/resolution": 6,
+  // Measured once each (their cost doesn't depend on size):
+  "DELETE {v3}/issues/{n}/labels": 4, "DELETE {v3}/issues/{n}/lock": 4,
+  "DELETE {v3}/issues/comments/{n}/reactions/{id}": 4, "DELETE {v3}/labels/{name}": 4,
+  "DELETE {v3}/milestones/{n}": 4, "DELETE {v3}/pulls/comments/{n}": 5, "GET {v3}/issues/{n}/labels": 4,
+  "GET {v3}/issues/{n}/reactions": 5, "GET {v3}/issues/comments/{n}/reactions": 5,
+  "GET {v3}/pulls/{n}/reviews/{n}": 4, "GET {v3}/pulls/comments/{n}": 4,
+  "GET {v3}/pulls/comments/{n}/reactions": 6, "PATCH {v3}/milestones/{n}": 4,
+  "PATCH {v3}/pulls/comments/{n}": 6, "POST {v3}/issues/comments/{n}/reactions": 6,
+  "POST {v3}/pulls/comments/{n}/reactions": 7, "PUT {v3}/issues/{n}/labels": 5,
+  "PUT {v3}/pulls/{n}/reviews/{n}": 5,
+};
+export const QUEUE_CEILINGS: Record<string, number> = {
+  // pull_request opened/reopened/synchronize: code owners (state, engine, Repo DO).
+  "pull_request.opened": 3,
+  "pull_request.reopened": 3,
+  "pull_request.synchronize": 3,
+  // push: commit refs (closing keywords, 3), and a fork's branch with outgoing pull requests
+  // re-syncs them: its state 1, its readers 1 (pulls/forks.ts), 3 per pull request. test:api
+  // measures 8 (a default branch with one outgoing pull request); the code's bound is 15
+  // (FORK_PULLS_FOLLOWED 3), the ceiling.
+  "push": 15,
+  // A deleted repository (pulls/forks.ts forkDeleted): one Repo DO call per outgoing pull request
+  // and per incoming fork, FORK_LINKS_ON_DELETE (5) each: 10 by construction. test:api measures 5
+  // (one of each kind, three repositories); the ceiling is the code's bound, not driven.
+  "repository.deleted": 10,
+  // One due pull per message: job 1 + authorizeAs 3 + mergePullNow ≤ 8 + autoMergeMissed ≤ 1 (collab-engine);
+  // test:api measures 9. #51 lowers mergePullNow to ≤ 6 and this to 10.
+  "collab.auto_merge": 10,
+  // A public repository's issue naming others: one Repo DO call per target, at most MAX_FOREIGN_REFS (3).
+  "collab.cross_reference_out": 3,
+  // The merge queue's steps (pulls/queue.ts), one entry each: build = queueBuildJob, engine merge,
+  // queueBuilt; land = queueLandJob ‖ authorizeAs (3), queueLand; enqueue and tick one Repo DO call.
+  "collab.queue.build": 3,
+  "collab.queue.land": 5,
+  "collab.queue.enqueue": 1,
+  "collab.queue.tick": 1,
+};
+
+// Every collab route (issues/routes.ts, pulls/routes.ts, pulls/protection.ts, issues
+// timeline/events): each must be measured, under /api/repos or /api/v3.
+export const ROUTES = [
+  "PUT /pulls/{n}/auto-merge", "DELETE /pulls/{n}/auto-merge",
+  "PUT /pulls/{n}/queue", "DELETE /pulls/{n}/queue", "GET /merge-queue",
+  "GET /assignees", "GET /assignees/{login}",
+  "GET /branches/{branch}/protection", "PUT /branches/{branch}/protection", "DELETE /branches/{branch}/protection", "GET /rules/branches/{branch}", "PUT /protected",
+  "GET /issues", "POST /issues", "GET /issues/{n}", "PATCH /issues/{n}",
+  "POST /issues/{n}/assignees", "DELETE /issues/{n}/assignees",
+  "GET /issues/{n}/comments", "POST /issues/{n}/comments", "GET /issues/{n}/timeline", "GET /issues/{n}/events",
+  "GET /issues/{n}/labels", "POST /issues/{n}/labels", "PUT /issues/{n}/labels", "DELETE /issues/{n}/labels", "DELETE /issues/{n}/labels/{name}",
+  "PUT /issues/{n}/lock", "DELETE /issues/{n}/lock",
+  // Ours: the pages' bundles, each a fixed set of parts (pull page: GET pull's calls exactly, fork check included; conversation; menus;
+  // the pull's view for GraphQL: the page's calls, with comments, head checks and required contexts from the same Repo DO read).
+  "GET /issues/{n}/page", "GET /issues/{n}/lists", "GET /pulls/{n}/page", "GET /pulls/{n}/view",
+  "GET /issues/{n}/reactions", "POST /issues/{n}/reactions", "DELETE /issues/{n}/reactions/{id}",
+  "GET /issues/comments", "GET /issues/comments/{n}", "PATCH /issues/comments/{n}", "DELETE /issues/comments/{n}",
+  "GET /issues/comments/{n}/reactions", "POST /issues/comments/{n}/reactions", "DELETE /issues/comments/{n}/reactions/{id}",
+  "GET /labels", "POST /labels", "GET /labels/{name}", "PATCH /labels/{name}", "DELETE /labels/{name}",
+  "GET /milestones", "POST /milestones", "GET /milestones/{n}", "PATCH /milestones/{n}", "DELETE /milestones/{n}",
+  "GET /pulls", "POST /pulls", "GET /pulls/{n}", "PATCH /pulls/{n}",
+  "GET /pulls/{n}/comments", "POST /pulls/{n}/comments", "POST /pulls/{n}/comments/{n}/replies",
+  "GET /pulls/{n}/commits", "GET /pulls/{n}/files", "GET /pulls/{n}/merge", "PUT /pulls/{n}/merge",
+  "GET /pulls/{n}/requested_reviewers", "POST /pulls/{n}/requested_reviewers", "DELETE /pulls/{n}/requested_reviewers",
+  "GET /pulls/{n}/reviews", "POST /pulls/{n}/reviews", "GET /pulls/{n}/reviews/{n}", "PUT /pulls/{n}/reviews/{n}",
+  "GET /pulls/{n}/reviews/{n}/comments", "PUT /pulls/{n}/reviews/{n}/dismissals", "POST /pulls/{n}/suggestions",
+  "GET /pulls/{n}/threads", "GET /pulls/{n}/threads/{n}", "PUT /pulls/{n}/threads/{n}/resolution", "DELETE /pulls/{n}/threads/{n}/resolution",
+  "GET /pulls/comments", "GET /pulls/comments/{n}", "PATCH /pulls/comments/{n}", "DELETE /pulls/comments/{n}",
+  "GET /pulls/comments/{n}/reactions", "POST /pulls/comments/{n}/reactions",
+  // Overlap (V3, overlap/store.ts): who else is changing these files.
+  "GET /overlaps",
+];
+
+export function collabAuditCheck(t: Helpers, log: string) {
+  const check: Helpers["check"] = t.check;
+  const expect: Helpers["expect"] = t.expect;
+  return check("collab: subrequests per route at the worst cases, each within its ceiling (an unaudited route fails)", async () => {
+    expect(missing.length === 0, `collab responses without x-githost-subrequests: ${missing.slice(0, 5).join(", ")}`);
+    const table = [...costs].sort(([a], [b]) => a.localeCompare(b));
+    const queue = [...queueCosts(log)].sort(([a], [b]) => a.localeCompare(b));
+    console.log(`collab subrequests (most seen per route):\n${table.map(([k, n]) => `  ${String(n).padStart(2)}  ${k}`).join("\n")}`);
+    console.log(`collab queue (most seen per job kind):\n${queue.map(([k, n]) => `  ${String(n).padStart(2)}  ${k}`).join("\n")}`);
+    const ceiling = (k: string): number | undefined => {
+      const c = CEILINGS[k.replace(/ \(conditional 200\)$/, "")];
+      return c === undefined ? undefined : / \(conditional 200\)$/.test(k) ? c + 1 : c;
+    };
+    const over = table.filter(([k, n]) => ceiling(k) === undefined || n > ceiling(k)!).map(([k, n]) => `${k}: ${n}, ceiling ${ceiling(k) ?? "none: audit the route"}`);
+    const qover = queue.filter(([k, n]) => !(k in QUEUE_CEILINGS) || n > QUEUE_CEILINGS[k]!).map(([k, n]) => `queue ${k}: ${n}, ceiling ${QUEUE_CEILINGS[k] ?? "none: audit the job"}`);
+    const seen = new Set(table.map(([k]) => k.replace(/ \{(repo|v3)\}/, " ")));
+    const unmeasured = ROUTES.filter((r) => !seen.has(r));
+    expect(unmeasured.length === 0, `collab routes never measured: ${unmeasured.join(", ")}`);
+    expect(queue.length > 0, "no collab queue invocations in serve's log (serve without GITHOST_AUDIT=1?)");
+    // The queue ceilings are per job: hold githost-collab to one message per invocation.
+    for (const f of ["wrangler.jsonc", "wrangler.production.jsonc"]) {
+      const text = readFileSync(new URL(`../../apps/gateway/${f}`, import.meta.url), "utf8");
+      const sizes = [...text.matchAll(/\{\s*"queue":\s*"githost-collab",[^}]*"max_batch_size":\s*(\d+)/g)].map((m) => Number(m[1]));
+      expect(sizes.length === 1 && sizes[0] === 1, `${f}: githost-collab's consumer must have max_batch_size 1 (the queue ceilings are per job), found ${JSON.stringify(sizes)}`);
+    }
+    expect(queue.every(([k]) => !k.includes("+")), "a collab queue invocation carried more than one job kind");
+    expect(over.length + qover.length === 0, [...over, ...qover].join("; "));
+  });
+}

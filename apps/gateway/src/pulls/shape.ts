@@ -4,7 +4,9 @@ import { labelJson, milestoneJson, reactionsJson } from "../issues/shape";
 import type { CommentData } from "../issues/store";
 import type { PullData, VerdictRow } from "./store";
 
-type C = Pick<CollabCtx, "origin" | "apiBase" | "htmlBase" | "repo">;
+type C = Pick<CollabCtx, "origin" | "apiBase" | "htmlBase" | "repo" | "node">;
+
+import { nodeId } from "../api/graphql/ids";
 
 const short = (ref: string) => ref.replace(/^refs\/heads\//, "");
 
@@ -72,7 +74,7 @@ export function pullJson(c: C, d: PullData, live: Live = stored(d), reviewers: {
   return {
     url,
     id: p.id,
-    node_id: btoa(`PR_${p.id}`),
+    node_id: nodeId("PullRequest", c.node, p.id),
     html_url: `${c.htmlBase}/pull/${p.id}`,
     diff_url: `${c.htmlBase}/pull/${p.id}.diff`,
     patch_url: `${c.htmlBase}/pull/${p.id}.patch`,
@@ -168,7 +170,7 @@ export function queueEntryJson(c: C, e: Entry & { position: number; pr?: ListedE
 export function reviewJson(c: C, n: number, v: VerdictRow) {
   return {
     id: v.id,
-    node_id: btoa(`PRR_${v.id}`),
+    node_id: nodeId("PullRequestReview", c.node, v.id),
     user: authorUser(c, v.by, v.byKind, { id: v.byId, owner: v.byOwner, ownerType: v.byOwnerType }),
     body: v.body,
     state: v.state,
@@ -189,7 +191,7 @@ export function reviewCommentJson(c: C, m: CommentData) {
   return {
     url,
     id: m.id,
-    node_id: btoa(`PRRC_${m.id}`),
+    node_id: nodeId("PullRequestReviewComment", c.node, m.id),
     pull_request_review_id: m.pullReview,
     diff_hunk: m.diffHunk ?? "",
     path: m.path,

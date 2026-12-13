@@ -1,5 +1,5 @@
 //! Measurement of the code search index on a repository shaped like the battery's large one
-//! (tests/battery/run.mjs `generateLarge`: 1,200 text files of 200–600 lines from a
+//! (tests/battery/run.ts `generateLarge`: 1,200 text files of 200–600 lines from a
 //! 2,000-word vocabulary, 80 binary blobs of 2.5–4.5 MB, 121 commits of 6-line edits), with
 //! the text scaled by `SEARCH_BENCH_SCALE` (default 1; 10 gives 12,000 text files).
 //!

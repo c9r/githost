@@ -13,6 +13,8 @@ import { agentOwner } from "../api/shapes";
 /** Platform's actions (auth/actions.ts); these handlers use issues:* and pulls:*. */
 export type { Action };
 
+export type NodeRepo = { id: number; owner: string; name: string };
+
 export interface CollabCtx {
   env: Env;
   req: Request;
@@ -46,6 +48,8 @@ export interface CollabCtx {
   conditional(version: string): Promise<{ notModified: Response | null; headers: Record<string, string> }>;
   /** Logins that may be assigned or requested as reviewers (one lookup, cached per request). */
   collaborators(): Promise<{ login: string; kind: Kind }[]>;
+  /** The repository as GraphQL's node ids name it (api/graphql/ids.ts): REST node_ids are the same ids. */
+  node: NodeRepo;
   /** `<origin>/api/repos/<repo>` today; `<origin>/api/v3/repos/<owner>/<name>` under v3. */
   apiBase: string;
   /** `<origin>/<owner>/<name>`: the repository in the UI (repoHtmlUrl). */
@@ -144,7 +148,7 @@ export async function part(res: Response) {
  * through the same routes, checks and shapes as its own GET, in this invocation, and answers
  * `{<key>: {status, body, link}}`, `link` being the part's Link header (lists). The parts are the
  * route's fixed list, all of them every time: a caller can't pick or repeat any, so the bundle's
- * subrequests are the sum of its parts' fixed counts (tests/api/audit.mjs holds each bundle to a
+ * subrequests are the sum of its parts' fixed counts (tests/api/audit.ts holds each bundle to a
  * ceiling of 10). The UI spends one subrequest where it spent one per part. The parts run
  * concurrently: with 3 parts, a few subrequests are in flight at once, within a Worker's 6
  * simultaneous connections; a bundle that grows past that would queue (keep bundles small).

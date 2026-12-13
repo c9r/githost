@@ -81,7 +81,7 @@ Pass `repo` to Layout:
    A tab whose page doesn't exist must stay disabled: nothing in the shell may lead to a 404.
 3. For a count, add the field to `RepoTabContext` and pass it from the page (or teach RepoHeader to
    load it in a single bounded call).
-4. Add the page to `scripts/ui-shots.ts` and to the page list in `tests/web/run.mjs` (axe).
+4. Add the page to `scripts/ui-shots.ts` and to the page list in `tests/web/run.ts` (axe).
 
 ## Permissions: `lib/can.ts`
 
@@ -200,7 +200,7 @@ other way. The old `/r/<name>/…` answers 301 to `/acceptance/<name>/…`, keep
 
 **The root is shared**: `/<login>` (people, agents, orgs) and `/<owner>/<repo>` sit beside the
 UI's own top-level pages, and static routes win. So every top-level page is a reserved login:
-`TOP_LEVEL` in `lib/nav.ts` lists them, `apps/web/test/routes.test.mjs` checks each is a page
+`TOP_LEVEL` in `lib/nav.ts` lists them, `apps/web/test/routes.test.ts` checks each is a page
 and is in the gateway's `RESERVED` (`apps/gateway/src/accounts/names.ts`). A new top-level page
 goes in `TOP_LEVEL`, and plat-accounts adds it to `RESERVED`. One known shadow: an acceptance
 repository named `repos` loses `/acceptance/repos/<x>/log` to the acceptance log endpoint.
@@ -545,7 +545,7 @@ A run, job or check canceled before it began reads "Canceled · didn't start" (`
 
 ## Accessibility rules
 
-Every page is checked with axe (WCAG 2.2 A/AA + best practice) in `tests/web/run.mjs`; add yours
+Every page is checked with axe (WCAG 2.2 A/AA + best practice) in `tests/web/run.ts`; add yours
 to its page list. Beyond what axe catches:
 
 - **Contrast:** text ≥ 4.5:1, large text and UI boundaries (inputs, buttons, focus ring, the
@@ -605,7 +605,7 @@ on every response, redirects included. The `Budget` it uses enforces the gateway
 - **No count may grow with data.** Pages read one API page of a list (the API's own cap), never
   a loop over repositories, items or pages. Data a page needs per item comes batched in the
   list's answer, or isn't shown.
-- **The audit** (`tests/web/budget.mjs`, run by test:web) reads the header on every request
+- **The audit** (`tests/web/budget.ts`, run by test:web) reads the header on every request
   tests/web makes and fails when a response lacks it, a page file has no ceiling (an unaudited
   page), a page is never requested, a request exceeds its page's ceiling, or a URL costs more
   after the worst-case seeding (105 repositories, more than a page lists; 105 issues; a 60-comment
@@ -677,7 +677,7 @@ Each page's ceiling (the shell's 2 included), measured at the worst case:
 The issue and pull request pages read their collab data in bundles: fixed gateway routes that
 run existing GETs in one invocation (`…/pulls/:n/page`: the pull, its reviews and review comments
 from one Repo DO call; `…/issues/:n/page`: issue, comments, events; `…/issues/:n/lists`: labels,
-open milestones, assignees; their gateway ceilings are in tests/api/audit.mjs). The pull request
+open milestones, assignees; their gateway ceilings are in tests/api/audit.ts). The pull request
 page went from 15 to 9 (repo + those three, where it made ten calls), the issue page from 10 to 6
 (repo + the last two, where it made seven), and the Files tab from 8 to 6 (repo, `…/pulls/:n/page`
 and the files with highlighting); the rest is the shell's and the page's fixed calls.
@@ -703,9 +703,9 @@ What is checked, and where:
 - **Visual regressions:** every key page, light and dark, 1440 and 390, against its committed
   baseline (`pnpm test:ui`, below). Intended change means new baselines in the same commit.
 - **Accessibility:** axe (WCAG 2.2 A and AA) on every listed page in jsdom (`pnpm test:web`,
-  `apps/web/test/ui.test.mjs`) and, with `$PROGRAM_BROWSER` set, in real Chrome, where contrast,
+  `apps/web/test/ui.test.ts`) and, with `$PROGRAM_BROWSER` set, in real Chrome, where contrast,
   target size, link-in-text-block and scrollable-region-focusable can be computed; the design
-  tokens' contrast pairs (text 4.5:1, controls and focus ring 3:1, `apps/web/test/contrast.test.mjs`);
+  tokens' contrast pairs (text 4.5:1, controls and focus ring 3:1, `apps/web/test/contrast.test.ts`);
   a visible focus indicator on every stop of the first 30 Tabs and on the skip link; pressed
   buttons keep 4.5:1 text. Run `pnpm test:web` with `$PROGRAM_BROWSER` set before landing UI changes.
 - **No sideways scrolling:** no page is wider than its viewport, on the gate's pages at both widths
@@ -797,7 +797,7 @@ viewport, and `capture(page, { clip })` a crop (CSS px relative to the viewport,
 gives), both at the page's devicePixelRatio. `fullShot(page)` is the whole page, in strips. Each returns
 a PNG Buffer, or throws when no usable frame comes (never a screenshot); `captures.n` counts them. Close the browser on every exit
 path. No `screenshot()` anywhere in tests/web, apps/web/test or scripts:
-`apps/web/test/no-capture.test.mjs`.
+`apps/web/test/no-capture.test.ts`.
 
 **When your change should move no pixels** (a component factored out of page styles, a
 stylesheet split): `pnpm ui:same <base>` (scripts/ui-same.ts) proves it on every page, not only

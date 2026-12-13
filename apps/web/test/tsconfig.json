@@ -1,0 +1,19 @@
+{
+  // apps/web's tests: run by Node directly (node --test, type stripping), so node types, not the
+  // app's workers types. They import the app's own modules, which resolve as the app's bundler
+  // does (extensionless), so resolution is "bundler", not the root config's "nodenext".
+  "compilerOptions": {
+    "target": "es2024",
+    "lib": ["es2024"],
+    "module": "preserve",
+    "moduleResolution": "bundler",
+    "types": ["node"],
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "verbatimModuleSyntax": true,
+    "allowImportingTsExtensions": true,
+    "isolatedModules": true
+  },
+  "include": ["."]
+}
