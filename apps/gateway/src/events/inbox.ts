@@ -50,8 +50,8 @@ import push0001 from "../../migrations/push/0001-devices.sql";
 import push0002 from "../../migrations/push/0002-mutes.sql";
 import push0003 from "../../migrations/push/0003-viewing.sql";
 import { markViewing, viewingKeys } from "../push/presence";
-import { getMute, mute, mutes, unmute, type Mute } from "./mutes";
-import { drainPushes } from "./channels";
+import { getMute, isMuted, mute, mutes, unmute, type Mute } from "./mutes";
+import { drainPushes, queuePushes } from "./channels";
 import {
   CHANNELS,
   type Address,
@@ -370,6 +370,10 @@ export class Inbox extends CountedDurableObject<Env> {
     const due = this.ctx.storage.transactionSync(() => {
       this.sql.exec("INSERT INTO seen VALUES (?, ?)", d.event, t);
       this.forgetSeen();
+      const key = slotKey(repo, d.subject, d.watch);
+      // Muted (events/mutes.ts): nothing waits, nothing is told. A look still counts.
+      if (d.look !== true && isMuted(this.sql, key, repo.full_name))
+        return undefined;
       return d.look === true
         ? lookSlot(this.sql, slotKey(repo, d.subject, undefined), stateOf(d), t)
         : deliverSlot(
@@ -451,10 +455,19 @@ export class Inbox extends CountedDurableObject<Env> {
           dropSlot(this.sql, s.key);
           continue;
         }
+        // Muted while it waited (a mute set by any path): dropped, as unreadable is.
+        if (isMuted(this.sql, s.key, s.repo.full_name)) {
+          dropSlot(this.sql, s.key);
+          continue;
+        }
         const out = fireSlot(this.sql, s.key, t);
         if (out !== undefined) fired.push(out);
       }
+      // The people channels (events/channels.ts): one queued push per device and subject, DO-local.
+      if (fired.length > 0) queuePushes(this.sql, fired, t);
     });
+    // The push pass sends them, at most PUSH_PER_TURN fetches an alarm turn.
+    if (fired.length > 0) await retainBy(this.ctx.storage, "push", t);
     if (fired.length > 0)
       await retainBy(
         this.ctx.storage,

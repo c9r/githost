@@ -169,7 +169,11 @@ describe("mutes", () => {
         url: "/acme/hush/issues/1",
       },
       reason: "comment",
-      change: { by: ["bo"], items: [{ kind: "comments", count: 1 }] },
+      change: {
+        by: ["bo"],
+        items: [{ kind: "comments", count: 1 }],
+        text: "1 comment by bo",
+      },
       actor: undefined,
       at: Date.now(),
     };
