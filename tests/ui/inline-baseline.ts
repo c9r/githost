@@ -13,9 +13,14 @@
 // It reads one rule at a time: a display and an overflow set by two different rules on one element
 // aren't seen.
 import { readFileSync, readdirSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
+import { join, relative, resolve } from "node:path";
 
-const ROOT = new URL("../../", import.meta.url).pathname;
+// The tree whose CSS is read: $UI_ROOT when the gate serves another tree (ui-same runs this harness
+// from a copy beside an older githost), else the one this file is in.
+const ROOT =
+  process.env.UI_ROOT !== undefined && process.env.UI_ROOT !== ""
+    ? resolve(process.env.UI_ROOT)
+    : new URL("../../", import.meta.url).pathname;
 const SRC = join(ROOT, "apps/web/src");
 
 function* files(dir: string): Generator<string> {
