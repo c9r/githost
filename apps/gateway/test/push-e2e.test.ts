@@ -103,7 +103,11 @@ function settled(t: number, n: number, title: string, count = 3): Settled {
       url: `/acme/atlas/issues/${n}`,
     },
     reason: "mention",
-    change: { by: ["ana", "bo"], items: [{ kind: "comments", count }] },
+    change: {
+      by: ["ana", "bo"],
+      items: [{ kind: "comments", count }],
+      text: `${count} comments by ana, bo`,
+    },
     actor: { login: "ana", type: "User" },
     at: Date.now(),
   };

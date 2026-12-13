@@ -6,6 +6,8 @@
 // calls `clearMuted`, which drops what was already waiting (the slot, through slots.ts, and the
 // pushes queued for every device).
 
+import { dropSlot, dropSlotsOfRepo } from "./slots";
+
 export type MuteKind = "thread" | "repo";
 
 export interface Mute {
@@ -88,14 +90,16 @@ export function unmute(
 }
 
 /**
- * Drop what a new mute covers that was already on its way: the pushes queued for every device.
- * notify-core's pending slots are dropped beside this, by slots.ts's dropSlot, once both land.
+ * Drop what a new mute covers that was already on its way: the subject's pending slot, or every
+ * slot in the repository (events/slots.ts), and the pushes queued for every device.
  */
 export function clearMuted(
   sql: SqlStorage,
   kind: MuteKind,
   target: string,
 ): void {
+  if (kind === "thread") dropSlot(sql, target);
+  else dropSlotsOfRepo(sql, target);
   if (kind === "thread")
     sql.exec("DELETE FROM push_queue WHERE key = ?", target);
   else

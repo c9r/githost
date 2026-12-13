@@ -628,3 +628,101 @@ describe("the consumer's state tokens", () => {
     });
   });
 });
+
+describe("slots with mutes and the people channels (events/mutes.ts, channels.ts)", () => {
+  const comment = (login: string, n: number, number = 12): Delivery => ({
+    login,
+    event: `mu:${login}:${n}:${number}`,
+    repo: REPO,
+    subject: { ...ISSUE, number },
+    reason: "comment",
+    actor: by("bo"),
+    state: {
+      v: n,
+      now: { comments: String(n) },
+      was: { comments: String(n - 1) },
+    },
+    at: Date.now(),
+  });
+
+  it("a muted subject or repository gets no slot; muting drops what waits", async () => {
+    const { login, stub, run } = inbox();
+    await stub.setRepoMute("acme/web", true);
+    await stub.deliver(comment(login, 1));
+    await run((sql) =>
+      expect(sql.exec("SELECT 1 FROM slots").toArray()).toEqual([]),
+    );
+    await stub.setRepoMute("acme/web", false);
+    // Pending slots (settling for real here), then the repository is muted: they go.
+    await run((sql) => {
+      deliverSlot(
+        sql,
+        d(login, "comment", 2, { comments: "2" }, { comments: "1" }),
+        Date.now(),
+        SETTLE,
+      );
+      deliverSlot(
+        sql,
+        {
+          ...d(login, "comment", 2, { comments: "2" }, { comments: "1" }),
+          subject: { ...ISSUE, number: 13 },
+        },
+        Date.now(),
+        SETTLE,
+      );
+    });
+    await stub.setRepoMute("acme/web", true);
+    await run((sql) =>
+      expect(sql.exec("SELECT 1 FROM slots").toArray()).toEqual([]),
+    );
+  });
+
+  it("a slot muted while it waits is dropped when it settles", async () => {
+    const { login, stub, run } = inbox();
+    await run(async (sql, storage) => {
+      deliverSlot(
+        sql,
+        {
+          ...d(login, "comment", 1, { comments: "1" }, { comments: "0" }),
+          at: Date.now(),
+        },
+        Date.now() - 10_000,
+        SETTLE,
+      );
+      // A mute written straight into the table: settle checks, whatever path set it.
+      sql.exec(
+        "INSERT INTO mutes (kind, target, repo_name, label, created_at) VALUES ('thread', ?, 'acme/web', 't', 0)",
+        KEY,
+      );
+      await retainBy(storage, "settle", Date.now() - 5_000);
+    });
+    expect(await runDurableObjectAlarm(stub)).toBe(true);
+    await run((sql) => {
+      expect(threads(sql)).toEqual([]);
+      expect(sql.exec("SELECT 1 FROM slots").toArray()).toEqual([]);
+    });
+  });
+
+  it("a fired slot queues one push per device, keyed by its subject", async () => {
+    const { login, stub, run } = inbox();
+    const dev = await stub.putDevice(
+      {
+        kind: "webpush",
+        subscription: {
+          endpoint: "https://push.test/x",
+          p256dh: "p",
+          auth: "a",
+        },
+      },
+      "phone",
+      undefined,
+    );
+    expect(dev).not.toBe("full");
+    await stub.deliver(comment(login, 1));
+    await run((sql) =>
+      expect(
+        sql.exec<{ key: string }>("SELECT key FROM push_queue").toArray(),
+      ).toEqual([{ key: KEY }]),
+    );
+  });
+});

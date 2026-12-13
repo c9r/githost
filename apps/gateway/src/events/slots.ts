@@ -70,7 +70,7 @@ export type Change =
   | { kind: "comments"; count: number }
   | { kind: "mentioned" }
   | { kind: "edited"; field: "title" | "body" | "labels" | "milestone" }
-  | { kind: "state"; to: string }
+  | { kind: "state"; to: "open" | "closed" }
   | {
       kind: "head";
       from: string;
@@ -624,7 +624,7 @@ function changeOf(
     case "milestone":
       return { kind: "edited", field: k };
     case "state":
-      return { kind: "state", to };
+      return { kind: "state", to: to === "closed" ? "closed" : "open" };
     case "head":
       return { kind: "head", from, to };
     case "range":
