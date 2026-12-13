@@ -153,7 +153,7 @@ const mk = async (
 // Provenance (docs/api/record.md "Provenance"): ines runs planner and builder-7, so their pushes read
 // "builder-7 for ines". rhea reviews and merges; she doesn't own them (the author rule would stop
 // her approving her own agents' work).
-await mk("ines", "human");
+const ines = await mk("ines", "human");
 const planner = await mk("planner", "agent", false, "ines"),
   builder = await mk("builder-7", "agent", false, "ines"),
   docs = await mk("docs-writer");
@@ -624,6 +624,16 @@ commit(
         "---\ntitle: Tiles for negative longitudes are off by one\nstate: todo\nrank: a1\nassignees: [ines]\nlabels: [bug]\n---\n\n# Tiles for negative longitudes are off by one\n\nWest of Greenwich the tile index rounds toward zero, so lookups near a tile's edge miss.\n",
       "projects/geocoding/issues/street-labels.md":
         "---\ntitle: Document street labels in the API guide\nstate: todo\nrank: a2\nassignees: [docs-writer]\nlabels: [docs]\n---\n\n# Document street labels in the API guide\n\nThe labels the tiles draw are in the response; the guide doesn't say how to read them.\n",
+      "projects/geocoding/issues/warm-tiles.md":
+        "---\ntitle: Keep the last 4,000 tiles warm\nstate: done\nrank: a1\nassignees: [builder-7]\nlabels: [latency]\n---\n\n# Keep the last 4,000 tiles warm\n\nBrought the cached reverse p95 to 22 ms and the uncached p95 from 96 ms to 74 ms.\n",
+      "projects/geocoding/issues/reverse-shape.md":
+        "---\ntitle: Settle the reverse lookup response\nstate: done\nrank: a2\nassignees: [rhea]\nlabels: [api]\n---\n\n# Settle the reverse lookup response\n\nOne place, its distance in meters, and the street when there is one.\n",
+      "projects/geocoding/issues/prefetch-measure.md":
+        "---\ntitle: Measure prefetch on the staging fleet\nstate: doing\nrank: a2\nassignees: [builder-7]\nlabels: [latency]\n---\n\n# Measure prefetch on the staging fleet\n\nThree regions, 2,000 lookups an hour, cold tiles counted apart.\n",
+      "projects/geocoding/issues/cold-start.md":
+        "---\ntitle: Cold starts miss the tile cache\nstate: todo\nrank: a3\nassignees: [builder-7]\nlabels: [bug]\n---\n\n# Cold starts miss the tile cache\n\nThe first minute after a deploy reads every tile from storage. Warm the busiest 500 first.\n",
+      "projects/geocoding/issues/rate-limit.md":
+        "---\ntitle: Limit reverse lookups per agent\nstate: todo\nrank: a4\nassignees: [planner]\nlabels: [api]\n---\n\n# Limit reverse lookups per agent\n\nOne routing agent in a retry loop took a third of the capacity on Tuesday.\n",
       "projects/geocoding/issues/forward-lookups.md":
         "---\ntitle: Forward lookups under 50 ms\nstate: done\nrank: a0\nassignees: [builder-7]\nlabels: [latency]\n---\n\n# Forward lookups under 50 ms\n\nLive at 38 ms p95 since November 30.\n",
       "projects/billing/issues/region-mapping.md":
@@ -636,6 +646,48 @@ commit(
         "---\ntitle: Write the cutover runbook\nstate: done\nrank: a0\nassignees: [ines]\nlabels: [migration]\n---\n\n# Write the cutover runbook\n\nSteps, rollback and who's on call, in projects/billing/runbook.md.\n",
     },
     ago(3 * D),
+  );
+  // More hands on geocoding, for the project page: rhea's review notes, docs-writer's guide, ines's
+  // plan, and a decision builder-7 asks rhea.
+  commit(
+    O,
+    human,
+    "geocoding: antimeridian cases for reverse lookups",
+    {
+      "projects/geocoding/notebooks/antimeridian.md":
+        "# Reverse lookups across the antimeridian\n\n*rhea, reviewing builder-7's change.*\n\nA point at 179.99 east and one at 179.99 west are 2 km apart. The nearest-place search should find the same town from either side.\n\n| From | Expected | Found |\n| --- | --- | --- |\n| 179.99 E | Levuka | Levuka |\n| 179.99 W | Levuka | none |\n\nThe west side misses: the search window doesn't wrap.\n",
+    },
+    ago(D + 6 * H),
+  );
+  commit(
+    O,
+    docs,
+    "geocoding: a guide to reverse lookups",
+    {
+      "projects/geocoding/notebooks/reverse-guide.md":
+        "# Reverse lookups, for routing agents\n\nAsk with a point; get back the nearest named place within 2 km, its distance in meters, and the street when there is one. Nothing within 2 km answers 404.\n",
+    },
+    ago(20 * H),
+  );
+  commit(
+    O,
+    ines,
+    "geocoding: cold starts before diacritics",
+    {
+      "projects/geocoding/PLAN.md":
+        "# Geocoding: the plan\n\nOne geocoder the whole fleet trusts, under 50 ms at p95.\n\n## Forward lookups\n\nLive since November 30, at 38 ms p95.\n\n## Reverse lookups\n\nNearest named place within 2 km. In review.\n\n## Cold tiles\n\nPrefetch the tiles along a planned route, and warm the busiest after a deploy, so the first lookup in a tile is rarely cold.\n\n## Diacritics\n\nFold them in queries and in the index, so Zürich finds Zurich.\n",
+    },
+    ago(14 * H),
+  );
+  commit(
+    O,
+    builder,
+    "geocoding: ask rhea how far reverse lookups reach",
+    {
+      "projects/geocoding/decisions/reverse-radius.md":
+        "---\noptions: [2-km, 5-km]\nrecommend: 2-km\nfor: [rhea]\n---\n# Reverse lookups: answer within 2 km, or 5?\n\nOut at sea and in the desert, nothing is named within 2 km, and the routing agents get a 404.\n\n## 2-km\n\nKeep 2 km. A 404 says plainly that nothing is near, and the p95 stays at 74 ms.\n\n## 5-km\n\nReach 5 km. Fewer 404s, but the search reads about six times the index and the p95 nears the budget.\n",
+    },
+    ago(10 * H),
   );
   // Its pushes at their commits' times.
   await clock(9 * H);
