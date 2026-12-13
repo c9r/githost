@@ -263,6 +263,20 @@ rolls up its issues and those of every project below it. Card fields have fixed 
 names: `title` (else the file's first heading, else its name), `assignees` and `labels` (a string
 or a list). 404 without `issues:` and `board: {column, order}`, or when `project` names no project.
 
+**Where a project's issues are read.** A project's issues are read from its branch
+(`project/{name}`, or what `branch:` names) whenever that branch exists, the way its status is.
+Otherwise they're read from the default branch. An agent that files or moves an issue on its
+project's branch puts it on the board with that push, with no merge needed. Each card names the
+branch it was read from (`branch`; null for the default branch). The root's issues, and every
+decision, are always read from the default branch: a decision is answered there, so that's where
+it's asked. While a project's branch exists, the default branch's copy of that project's issue
+folder doesn't count, and when the branch is deleted the board goes back to it.
+
+**A folder's README.** A `README.md` (any case) in an issue folder, or a decision folder, describes
+the folder. It's never a card or a decision. The board's `description` is the page's own issue
+folder's README, and the record's `decisions.description` is its decision folder's: its markdown
+(at most 16 KiB), the file's path, and the branch it was read from.
+
 **Assigned to you.** The record's `issues.for_you` lists the viewer's open issues in the page's
 project and below: `assignees` names them (case aside, and a leading `@` allowed), and the
 board's column key (`state` without a board) isn't `done`. At most 20, newest first, as cards.
@@ -271,12 +285,15 @@ leaves the list when its column becomes `done` or it's reassigned, on the next p
 
 ```ts
 type Card = { path: string; project: string; title: string; column: string | null; rank: string | null;
-              assignees: string[]; labels: string[]; updated: string /* when the index last saw it change */ };
+              assignees: string[]; labels: string[]; updated: string /* when the index last saw it change */;
+              branch: string | null /* read from its project's branch; null: the default branch */ };
+type Description = { path: string; markdown: string; truncated: boolean; branch: string | null };
 type Board = {
   project: string; column: string; order: string;
   pending: boolean;            // the index is being rebuilt: the cards are its last complete build
-  built_from: string | null;   // the commit the index was built from
+  built_from: string | null;   // the default branch's commit the index was built from
   columns: { value: string | null; count: number; cards: Card[] /* ≤ 50 */ }[];
+  description: Description | null;   // the page's issue folder's README
 };
 ```
 
@@ -288,8 +305,10 @@ belongs reads as its first item.
 **The issue index.** The record pass keeps an index of every issue file's front matter in the
 Repo DO, with no engine call of its own: each push's diff updates it (at most 500 issue files,
 each with the front-matter keys it changed, so a watch can tell a reorder from a move), and a
-larger push, a new `issues:` folder or a change in the projects rebuilds it in pages of 500 files,
-one alarm turn each (`pending` meanwhile). Issue files aren't notes.
+larger push, a new `issues:` folder, a change in the projects, or a project gaining or losing its
+branch rebuilds it in pages of 500 files, one alarm turn each (`pending` meanwhile). A push to a
+project's branch updates the index the same way, by a diff of that project's folder from the
+branch's last tip. Issue files aren't notes.
 
 ### Decisions: `GET /api/repos/:repo/decisions/<path>`
 Readers of the repository. The repository's `authorize` plus one Repo DO read (4 subrequests at
@@ -352,6 +371,7 @@ type Decisions = {   // on the record summary's pages
   open: Decision[]; open_total: number;   // ≤ 20, newest first
   for_you: Decision[];                     // of those, the ones waiting on this viewer: asking them, or their own with feedback
   decided: Decision[];                     // ≤ 10, most recently decided first
+  description: Description | null;         // the page's decision folder's README (see the board)
 };
 // GET /api/repos/:repo/decisions/<path>: 404 when the index has no decision at <path>.
 type DecisionPage = Decision & {

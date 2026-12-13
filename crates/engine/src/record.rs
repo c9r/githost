@@ -158,8 +158,23 @@ pub fn record(g: &gix::Repository, o: &Value) -> Res<Value> {
     } else {
         let ask = o.get("issues").cloned().unwrap_or(Value::Null);
         let from = ask.get("from").and_then(Value::as_str).and_then(|h| ObjectId::from_hex(h.as_bytes()).ok());
+        // A project's issues are read from its branch when it has one, as its status is.
+        let sources: issues::Sources = detected
+            .iter()
+            .filter(|p| !p.is_empty())
+            .filter_map(|p| {
+                let b = branch_pattern.as_ref()?.replace("{name}", p.rsplit('/').next().unwrap_or(""));
+                let tip = tips.iter().find(|t| t.0 == format!("refs/heads/{b}"))?.1;
+                Some((p.clone(), (b, tip)))
+            })
+            .collect();
+        let prev_sources: HashMap<String, ObjectId> = ask
+            .get("sources")
+            .and_then(Value::as_object)
+            .map(|m| m.iter().filter_map(|(b, v)| Some((b.clone(), ObjectId::from_hex(v.as_str()?.as_bytes()).ok()?))).collect())
+            .unwrap_or_default();
         r.limits(TREE_BUDGET, ENTRY_BUDGET);
-        r.issues(head, &index, &detected, from, ask.get("sig").and_then(Value::as_str), ask.get("cursor").and_then(Value::as_str))?
+        r.issues(head, &index, &detected, &sources, from, ask.get("sig").and_then(Value::as_str), &prev_sources, ask.get("cursor").and_then(Value::as_str))?
     };
     if o.get("summary") == Some(&Value::Bool(false)) {
         return Ok(json!({"githost": true, "built_from": head.to_string(), "issues": issues}));
@@ -1190,6 +1205,72 @@ mod tests {
         let budget = file(&i, "decisions/budget.md");
         assert_eq!((budget.get("asked_by"), budget.get("feedback_by"), budget["feedback_added"].clone()), (None, None, json!(false)));
         assert_eq!(budget["changed_by"]["subject"], "recommend c");
+    }
+
+    #[test]
+    fn a_projects_issues_come_from_its_branch_and_readmes_describe_folders() {
+        let r = Repo::new("record-issue-branches");
+        r.write(".githost/config", "status: STATUS.md\nissues: issues/\ndecisions: decisions/\n");
+        r.write("STATUS.md", "# Root\n");
+        r.write("issues/README.md", "# How we file\n\nOne file per issue.\n");
+        r.write("issues/a.md", "---\nstate: todo\n---\n# Root issue\n");
+        r.write("projects/web/decisions/readme.md", "# Web decisions\n");
+        r.write("projects/web/issues/b.md", "---\nstate: todo\n---\n# On main\n");
+        r.commit("projects/web/STATUS.md", "# Web\n", "one");
+        // The web project's branch files an issue and moves one; main doesn't see either.
+        r.git(&["checkout", "-q", "-b", "project/web"]);
+        r.write("projects/web/issues/b.md", "---\nstate: doing\n---\n# On main\n");
+        r.commit("projects/web/issues/c.md", "---\nstate: todo\n---\n# Filed on the branch\n", "file c");
+        r.git(&["checkout", "-q", "main"]);
+        let ask = |v: Value| {
+            let g = open(&r);
+            let tips: Vec<Value> = r
+                .git(&["for-each-ref", "--format=%(refname) %(objectname)", "refs/heads"])
+                .lines()
+                .map(|l| {
+                    let (n, o) = l.split_once(' ').unwrap();
+                    json!([n, o])
+                })
+                .collect();
+            record(&g, &json!({"head": "refs/heads/main", "tips": tips, "issues": v, "summary": false})).unwrap()["issues"].clone()
+        };
+        let rows = |i: &Value| -> Vec<(String, String, String, Value)> {
+            i["files"].as_array().unwrap().iter().map(|f| (f["path"].as_str().unwrap().into(), f["kind"].as_str().unwrap().into(), f["front"]["state"].as_str().unwrap_or("").into(), f.get("branch").cloned().unwrap_or(Value::Null))).collect()
+        };
+        let i = ask(Value::Null);
+        assert_eq!(i["mode"], "page");
+        assert_eq!(
+            rows(&i),
+            vec![
+                ("issues/README.md".into(), "issue_readme".into(), "".into(), Value::Null),
+                ("issues/a.md".into(), "issue".into(), "todo".into(), Value::Null),
+                ("projects/web/decisions/readme.md".into(), "decision_readme".into(), "".into(), Value::Null),
+                ("projects/web/issues/b.md".into(), "issue".into(), "doing".into(), json!("project/web")),
+                ("projects/web/issues/c.md".into(), "issue".into(), "todo".into(), json!("project/web")),
+            ]
+        );
+        assert_eq!(i["files"][0]["body"], "# How we file\n\nOne file per issue.\n");
+        let web = r.git(&["rev-parse", "project/web"]).trim().to_string();
+        assert_eq!(i["sources"], json!({"project/web": web}));
+        // A push to the branch alone: a diff of the branch's folder, from its last tip.
+        let (from, sig, sources) = (i["built_from"].clone(), i["sig"].clone(), i["sources"].clone());
+        r.git(&["checkout", "-q", "project/web"]);
+        r.commit("projects/web/issues/c.md", "---\nstate: done\n---\n# Filed on the branch\n", "close c");
+        r.git(&["checkout", "-q", "main"]);
+        let i = ask(json!({"from": from, "sig": sig, "sources": sources}));
+        assert_eq!(i["mode"], "diff");
+        assert_eq!(rows(&i), vec![("projects/web/issues/c.md".into(), "issue".into(), "done".into(), json!("project/web"))]);
+        // Main's copy of the project's folder no longer counts while the branch exists.
+        let (from, sources) = (i["built_from"].clone(), i["sources"].clone());
+        r.commit("projects/web/issues/d.md", "---\nstate: todo\n---\n# Only on main\n", "d on main");
+        let i = ask(json!({"from": from, "sig": sig, "sources": sources}));
+        assert_eq!((i["mode"].clone(), rows(&i)), (json!("diff"), vec![]));
+        // The branch goes away: the project reads from main again, by a rebuild.
+        r.git(&["branch", "-q", "-D", "project/web"]);
+        let i = ask(json!({"from": i["built_from"], "sig": sig, "sources": i["sources"]}));
+        assert_eq!(i["mode"], "page");
+        assert!(rows(&i).iter().any(|f| f.0 == "projects/web/issues/d.md" && f.3.is_null()));
+        assert_eq!(i["sources"], json!({}));
     }
 
     #[test]
