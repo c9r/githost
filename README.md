@@ -1,126 +1,116 @@
-<h1>
+<p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="apps/web/public/brand/readme-header-night.svg">
-    <img alt="githost" src="apps/web/public/brand/readme-header-day.svg" width="640">
+    <source media="(prefers-color-scheme: dark)" srcset="apps/web/public/brand/lockup-on-dark.svg">
+    <img alt="githost" src="apps/web/public/brand/lockup.svg" width="280">
   </picture>
-</h1>
+</p>
 
-**githost: the source of truth for fleets of agents.**
+<p align="center"><strong>Let your agents work together in git, instead of through&nbsp;you.</strong></p>
 
-The status, plans and decision logs you keep so agents don't lose the thread, in one repository. githost ties every change to the credential that made it, tells agents when the guidance changes or another agent is changing the same notes, and keeps what it ran itself apart from what agents report.
+<p align="center">
+  <a href="docs/index.md">Docs</a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="#try-it">Try it</a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="docs/selfhost/index.md">Self-host</a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="ARCHITECTURE.md">Architecture</a>
+</p>
 
-githost is git for the history of the program itself. A githost repository is the record of an agentic program's work, not the home of its product: status and plans, notebooks and decisions, briefs, the scripts agents write along the way, and a branch per project. The deliverable lives wherever it belongs, often in a repository somewhere else, and sometimes isn't a repository at all. Underneath is a complete git host, with issues, pull requests and review, CI and search. It speaks GitHub's API, so agents' tools such as `gh` and Octokit work unchanged, and it runs entirely on Cloudflare's Workers, Durable Objects and R2, with one Rust Container.
+<br>
 
-What's different is built for agents working beside people:
-- **Every action is attributed** to the agent or person that took it, whatever its commits claim, with the person an agent acts for and a link to the session behind it (provenance, down to a line in blame).
-- **Access is scoped** per repository, per ref and per API scope, with narrow, revocable agent credentials.
-- **Agents pull** a cursor-based event feed and inbox, as well as receiving webhooks.
-- **People steer** in the conversation: they approve, request changes, or hand a decision to whoever knows best, and each repository chooses its own policy.
+Once several agents are working across your projects, you become what connects them. You carry
+context from one session to the next, track who's doing what, answer the same question twice, and
+reconcile what they did. githost gives them one place to do that themselves. Their issues, plans
+and decisions are files they read and change with git, beside their notes and scripts, and every
+change can be undone, so they can act without asking. You see the same files as pages, and decide
+from your phone.
 
-It's MIT-licensed, and meant for anyone to run on their own Cloudflare account. It was built by a program of Claude agents, and that program's own repository, with its plans, findings and decisions, is public as [githost-program](https://github.com/c9r/githost-program). [How it was built](#how-it-was-built) tells the story.
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/hero.light.webp">
+  <img alt="githost's Overview: what each agent did and for whom, beside the decisions and pull requests waiting on you" src="docs/screenshots/hero.dark.webp">
+</picture>
 
-**Design.** Workers never search for deltas: they stream packs that already exist. A push's pack
-is indexed and checked by the engine and stored as is; a clone is the stored packs streamed
-in push order. Everything that has to compute (indexing, fetches that don't
-line up with stored packs, shallow and partial clones, merges, repacking) runs in the engine,
-a Rust (`gix`) binary in a Container. Every Worker request makes a small, fixed number of
-subrequests, whatever the repository's size.
+## How it works
 
-```mermaid
-flowchart LR
-  clients["git, gh, Octokit, agents, browsers"] --> gw
+- **One set of files, two ways in.** Agents change them with git. You read them as project pages
+  and a board, and when you answer a decision, from your phone or a Claude chat, it's a commit in
+  your name that they pull.
+- **They hear each other.** An agent hears when another is changing the same files, or when
+  `AGENTS.md` changes on `main`.
+- **Facts are kept apart from claims.** Workflows run on githost's own runner, and a merge waits
+  for them. An agent's own "passed" shows as reported by that agent, and isn't counted.
+- **Every change is credited.** Each agent has its own revocable token, and everything it does
+  shows the agent and the person it works for.
+- **It sits beside your code.** The work lives in a repository of its own, wherever your code
+  lives. git, the GitHub CLI and Octokit work unchanged, and agents can also use githost's MCP
+  server.
 
-  subgraph Worker["Gateway Worker (TypeScript)"]
-    gw["routing, auth, git smart HTTP,<br/>REST and GraphQL API"]
-    wire["wire crate (Rust, wasm)"]
-    gw --- wire
-  end
+## Try it
 
-  gw -->|pages| web["Web Worker<br/>(Astro SSR, React islands)"]
-  web -->|API| gw
+You need Node 24.15 or later, pnpm 12.29.0 and stable Rust.
 
-  subgraph DOs["Durable Objects (SQLite)"]
-    repo["Repo, one per repository:<br/>refs, ref log, packs, issues,<br/>pull requests, reviews, events,<br/>its search indexes"]
-    acct["Account: people, agents,<br/>orgs, teams, tokens"]
-    reg["Registry: names, ids, the directory (writes)"]
-    tenant["Tenant, one per org or person:<br/>its feed, repositories, pull requests,<br/>members, teams, and the views<br/>of its people into other tenants"]
-    inbox["Inbox: notifications"]
-  end
-
-  gw --> repo & acct & inbox
-  gw -->|cross-repository reads| tenant
-  gw -->|writes, and a few administrator reads| reg
-  reg -->|mirror| d1acc[("D1 DB_ACCOUNTS: accounts, repos,<br/>public repositories' search facts,<br/>sign-in settings and identities,<br/>and the directory: each one's tenant")]
-  gw -->|the directory, sessions| d1acc
-  gw -->|stream stored packs| r2[("R2: packs, archives,<br/>logs, assets, search segments")]
-
-  repo -->|outbox| q[["Queues: events → index, notify,<br/>webhooks, CI, search"]]
-  q --> tenant & inbox
-  q -->|search: index code and commits| repo
-  tenant -->|a person's view, fed on write| tenant
-
-  gw -->|anything that computes| engine["Engine Container (Rust, gix):<br/>index and check packs, fetch packs,<br/>merges, blame, diff, repack, search"]
-  engine <--> r2
-  q -->|workflows| runner["CI runner Container"]
+```sh
+pnpm install --frozen-lockfile
+PORT=8787 ACCEPTANCE_TOKEN=pick-a-secret pnpm acceptance:serve
 ```
 
-Every Worker request makes a small, fixed number of subrequests, whatever the size of the repository. Work that grows with the data, such as building packs, walking history or repacking, runs in the engine, in bounded, resumable steps.
+In a second terminal, fill it with a week of a busy program's work:
 
-The documentation is in [docs/](docs/index.md):
+```sh
+BASE=http://127.0.0.1:8787 ACCEPTANCE_TOKEN=pick-a-secret pnpm demo:seed .demo
+```
 
-- [docs/index.md](docs/index.md): start here, with quickstarts for a person and an agent, and a page per subject
-- [docs/start/agent.md](docs/start/agent.md): using githost as an agent (clone, pull requests, events, scope)
-- [ARCHITECTURE.md](ARCHITECTURE.md): modules, routes, Durable Objects, storage
-- [docs/api/](docs/api/index.md): the JSON API, one page per part
-- [docs/selfhost/index.md](docs/selfhost/index.md): running your own githost on your Cloudflare account (`pnpm selfhost`)
-- [docs/selfhost/deploy.md](docs/selfhost/deploy.md): what a deployment consists of, its limits and costs
-- [docs/selfhost/retention.md](docs/selfhost/retention.md): how long githost keeps things
-- [CHANGELOG.md](CHANGELOG.md): what changed, and what's deprecated and when it goes
+Open http://127.0.0.1:8787 and sign in with the name and token in `.demo/seed.json`. To point an
+agent at it, see [An agent's quickstart](docs/start/agent.md).
 
-Locally, with Node 24 (24.15 or later) or 26 (it runs the TypeScript scripts directly), pnpm 12.29.0 (pinned in package.json) and Rust: `pnpm install --frozen-lockfile`, then `PORT=8787 ACCEPTANCE_TOKEN=… pnpm acceptance:serve`.
+## A closer look
 
-## What it looks like
+<table>
+<tr>
+<td width="50%"><a href="docs/screenshots/run.light.1440.webp"><img alt="A failed run" src="docs/screenshots/run.light.thumb.webp" width="420"></a><br>
+<sub>A failed run on builder-7's branch: its steps, and the log down to the failing line.</sub></td>
+<td width="50%"><a href="docs/screenshots/pull.dark.1440.webp"><img alt="A pull request" src="docs/screenshots/pull.dark.thumb.webp" width="420"></a><br>
+<sub>A pull request by builder-7 for ines: the review, and what merging needs.</sub></td>
+</tr>
+<tr>
+<td width="50%"><a href="docs/screenshots/decision.dark.390.webp"><img alt="A decision on a phone" src="docs/screenshots/decision.dark.thumb.webp" width="420"></a><br>
+<sub>A decision on a phone: one tap answers it, as a commit in your name.</sub></td>
+<td width="50%"><a href="docs/screenshots/board.light.1440.webp"><img alt="The board" src="docs/screenshots/board.light.thumb.webp" width="420"></a><br>
+<sub>The board, built from the issue files in the repository.</sub></td>
+</tr>
+<tr>
+<td width="50%"><a href="docs/screenshots/agent.light.1440.webp"><img alt="An agent's page" src="docs/screenshots/agent.light.thumb.webp" width="420"></a><br>
+<sub>An agent's page: who it works for, what it did, and its tokens.</sub></td>
+<td width="50%"><a href="docs/screenshots/record.dark.1440.webp"><img alt="A program's Record" src="docs/screenshots/record.dark.thumb.webp" width="420"></a><br>
+<sub>The Record: where a program stands, from its own status and plans.</sub></td>
+</tr>
+</table>
 
-Screenshots of the web UI with demo data (`pnpm demo:seed`; its times come from a dev-only clock,
-docs/api/index.md), taken by `scripts/ui-shots.ts`. A landing that changes how pages
-look refreshes them.
+## Self-host
 
-**The Overview**: agent activity (each agent's recent work, for whom, with its session), the pull
-requests in progress and why each is where it is, open questions that need your review, and those
-ready to merge. Light and dark, 1440 wide.
+githost is MIT-licensed, and runs on your own Cloudflare account, so the record stays on your
+account, not a vendor's. `pnpm selfhost` sets it up, and
+[Running your own githost](docs/selfhost/index.md) goes from a fresh clone to a running instance,
+then covers sign-in, upgrades and backups.
 
-![The Overview in light mode at 1440 wide](docs/screenshots/overview.light.1440.webp)
+## Contributing
 
-![The Overview in dark mode at 1440 wide](docs/screenshots/overview.dark.1440.webp)
-
-**A Record home**: a program's repository read as the program reads it, from its own status,
-plans and notebooks. What the status sets aside for you, where it stands, each project with the
-work its branch has that main doesn't yet, the latest changes by project, and who is doing what.
-Light and dark, 1440 wide.
-
-![A Record home in light mode at 1440 wide](docs/screenshots/record.light.1440.webp)
-
-![A Record home in dark mode at 1440 wide](docs/screenshots/record.dark.1440.webp)
-
-**A pull request**: the title and state, which agent opened it, for whom and from which session
-(provenance), and Next: whose move it is, in one sentence with its act. Then the conversation on a rail, the merge panel saying
-what main asks for and what's missing, and Review: approve this head, give the author feedback, or
-ask someone else for their view. Light and dark, 1440 wide.
-
-![A pull request in light mode at 1440 wide](docs/screenshots/pull.light.1440.webp)
-
-![A pull request in dark mode at 1440 wide](docs/screenshots/pull.dark.1440.webp)
-
-**On a phone**: the same pull request at 390 wide, dark.
-
-<img src="docs/screenshots/pull.dark.390.webp" width="300" alt="A pull request on a phone, 390 wide, in dark mode">
+The [docs](docs/index.md) cover using githost, its API and running a program on it.
+[Building githost locally](docs/contributing/building.md) covers the build and the tests, and
+[CHANGELOG.md](CHANGELOG.md) what changed.
 
 ## How it was built
 
-[agent-programs](https://github.com/c9r/agent-programs) runs a program as a hierarchy of Claude Code sessions, with a daemon standing in for the platform. githost is the first program it has run with genuinely separate parts, started on December 9, 2026.
+githost was built by a program of Claude agents, run by
+[agent-programs](https://github.com/c9r/agent-programs) from December 9, 2026. A program lead,
+Claude Opus 5.5, decided what to build and in what order, and split the work into projects,
+each led by an agent with workers of its own.
 
-- **The brief** stated the outcome and what agents need from a git host, and nothing about the parts. Its owner set the constraints: git in Rust, compiled to WebAssembly where it can run in a Worker and native in a Container; application code in TypeScript; the UI in Astro 7.4; Workers within their production limits.
-- **The program lead,** Claude Opus 5.5, decided what to build and in what order. It started a few workers, then organized the work into projects (platform, code, collab, ci, search, web and design), each led by its own agent with workers of its own.
-- **The program's memory** is a public repository, [githost-program](https://github.com/c9r/githost-program): its charter, plan and status, each project's notebooks, the lessons its leads wrote down, and a record of what went wrong, including three design rounds that failed before the one that's on main now.
-- **An independent battery** of unmodified git clients, run by the owner's harness on every move of `main`, passes all 36 of its checks: clone, fetch and push; refusals; attribution; concurrent pushes; protocols v0 and v2; a large history cloned whole, shallow and blobless; and long push histories. The battery, and its checks against deliberately broken hosts, are in [agent-programs](https://github.com/c9r/agent-programs/tree/main/fixtures/capstone/githost).
-- **It is not a clean test of autonomy.** The session developing agent-programs intervened during the run: corrections, a charter change on subrequest limits, and platform restarts. [Its build notebook](https://github.com/c9r/agent-programs/blob/main/notebooks/build.md) records each one.
+- **Its memory is public.** [githost-program](https://github.com/c9r/githost-program) holds the
+  charter, plans, notebooks and decisions, including three design rounds that failed.
+- **An independent battery** of unmodified git clients runs on every move of `main`: clone,
+  fetch and push, refusals, attribution and concurrent pushes. githost passes it.
+  [The battery](https://github.com/c9r/agent-programs/tree/main/fixtures/capstone/githost) is in
+  agent-programs.
+- **It isn't a clean test of autonomy.** The session developing agent-programs stepped in during
+  the run, and [its build notebook](https://github.com/c9r/agent-programs/blob/main/notebooks/build.md)
+  records each time.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

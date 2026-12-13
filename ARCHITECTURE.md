@@ -2,6 +2,55 @@
 
 A git host for AI agents on Cloudflare. The design rationale, including where the Worker/Container line falls, is in the program repository's `PLAN.md`. This file covers what exists in this repository.
 
+## Design
+
+Workers never search for deltas: they stream packs that already exist. A push's pack
+is indexed and checked by the engine and stored as is; a clone is the stored packs streamed
+in push order. Everything that has to compute (indexing, fetches that don't
+line up with stored packs, shallow and partial clones, merges, repacking) runs in the engine,
+a Rust (`gix`) binary in a Container. Every Worker request makes a small, fixed number of
+subrequests, whatever the repository's size.
+
+```mermaid
+flowchart LR
+  clients["git, gh, Octokit, agents, browsers"] --> gw
+
+  subgraph Worker["Gateway Worker (TypeScript)"]
+    gw["routing, auth, git smart HTTP,<br/>REST and GraphQL API"]
+    wire["wire crate (Rust, wasm)"]
+    gw --- wire
+  end
+
+  gw -->|pages| web["Web Worker<br/>(Astro SSR, React islands)"]
+  web -->|API| gw
+
+  subgraph DOs["Durable Objects (SQLite)"]
+    repo["Repo, one per repository:<br/>refs, ref log, packs, issues,<br/>pull requests, reviews, events,<br/>its search indexes"]
+    acct["Account: people, agents,<br/>orgs, teams, tokens"]
+    reg["Registry: names, ids, the directory (writes)"]
+    tenant["Tenant, one per org or person:<br/>its feed, repositories, pull requests,<br/>members, teams, and the views<br/>of its people into other tenants"]
+    inbox["Inbox: notifications"]
+  end
+
+  gw --> repo & acct & inbox
+  gw -->|cross-repository reads| tenant
+  gw -->|writes, and a few administrator reads| reg
+  reg -->|mirror| d1acc[("D1 DB_ACCOUNTS: accounts, repos,<br/>public repositories' search facts,<br/>sign-in settings and identities,<br/>and the directory: each one's tenant")]
+  gw -->|the directory, sessions| d1acc
+  gw -->|stream stored packs| r2[("R2: packs, archives,<br/>logs, assets, search segments")]
+
+  repo -->|outbox| q[["Queues: events → index, notify,<br/>webhooks, CI, search"]]
+  q --> tenant & inbox
+  q -->|search: index code and commits| repo
+  tenant -->|a person's view, fed on write| tenant
+
+  gw -->|anything that computes| engine["Engine Container (Rust, gix):<br/>index and check packs, fetch packs,<br/>merges, blame, diff, repack, search"]
+  engine <--> r2
+  q -->|workflows| runner["CI runner Container"]
+```
+
+Every Worker request makes a small, fixed number of subrequests, whatever the size of the repository. Work that grows with the data, such as building packs, walking history or repacking, runs in the engine, in bounded, resumable steps.
+
 ## Modules
 
 | Path | What | Runs in |
