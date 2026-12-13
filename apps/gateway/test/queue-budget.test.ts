@@ -11,7 +11,13 @@ import { Budget, BUDGET, budgeted, runWith } from "../src/budget";
 import { BINDINGS, CONSUMERS } from "../src/index";
 import { repoStub, tenantStub } from "../src/env";
 import type { Env } from "../src/env";
-import type { NotifySpec, QueueBody, RepoEvent } from "../src/events/emit";
+import type {
+  NotifyMessage,
+  NotifySpec,
+  QueueBody,
+  RepoEvent,
+} from "../src/events/emit";
+import type { Involved } from "../src/search/involve";
 import type { Repo } from "../src/repo";
 import { Q, ROUTES } from "../src/events/queue";
 import { deliveryConsumer } from "../src/hooks/deliver";
@@ -28,8 +34,8 @@ const CEILINGS: Record<string, { max: number; why: string }> = {
     why: "4 truncated payloads fetched back + 1 directory query (tenants not carried) + 6 Tenant ingests (the rest retried) + 1 Registry grants",
   },
   [Q.notify]: {
-    max: 14,
-    why: "1 directory batch (tenants, site admins) + ≤ 6 Tenant readersOf (other tenants' events retried) + ≤ 7 sendBatches (DELIVER_BYTES: involvement snapshots make deliveries larger)",
+    max: 15,
+    why: "1 directory batch (tenants, site admins) + ≤ 6 Tenant readersOf (other tenants' events retried) + ≤ MAX_SENDS (7) sendBatches + 1 send of an event delivered in part (resume_after)",
   },
   [Q.notifyDeliver]: { max: 10, why: "1 Inbox call each, 10 per invocation" },
   [Q.hooks]: {
@@ -215,6 +221,73 @@ describe("queue consumers: worst-case subrequests per invocation, held to fixed 
         ),
       ),
     );
+  });
+
+  it("notify: an event whose snapshot rides in 50 deliveries goes out in bounded invocations, each resuming where the last left off", async () => {
+    await made((i) => QA + 200 + i, 1);
+    const people = Array.from({ length: 50 }, (_, i) => `qa-s${i}`);
+    // A snapshot near a message's size: two deliveries fill a sendBatch, so 50 need 25.
+    const involved: Involved = {
+      number: 1,
+      pull: 1,
+      title: "t".repeat(100_000),
+      author: "qa-s0",
+      author_kind: "human",
+      author_id: null,
+      author_owner: null,
+      state: "open",
+      state_reason: null,
+      merged: 0,
+      draft: 0,
+      labels: [],
+      assignees: [],
+      comments: 0,
+      created_at: 0,
+      updated_at: 0,
+      closed_at: null,
+      merged_at: null,
+      reviewers: [],
+      commenters: [],
+      mentions: people,
+    };
+    let body: NotifyMessage = ev(0, {
+      repo: {
+        id: 900_000,
+        full_name: "qa-org/r0",
+        visibility: "public",
+        tenant: QA + 200,
+      },
+      notify: undefined,
+      involved,
+    });
+    const delivered: string[] = [];
+    for (let round = 0; round < 10; round++) {
+      const again: NotifyMessage[] = [];
+      const deliver: {
+        sendBatch(ms: { body: unknown }[]): Promise<unknown>;
+      } = {
+        sendBatch: async (ms) =>
+          void delivered.push(...ms.map((m) => (m.body as Delivery).login)),
+      };
+      const notify: { send(body: NotifyMessage): Promise<unknown> } = {
+        send: async (b) => void again.push(b),
+      };
+      const e = envWith({ NOTIFY_DELIVER: deliver, NOTIFY_QUEUE: notify });
+      const budget = new Budget(1000);
+      await runWith(budget, () =>
+        consumerOf(Q.notify)(
+          batchOf(Q.notify, [body]) as MessageBatch<QueueBody>,
+          budgeted(e, budget, BINDINGS),
+        ),
+      );
+      hold(Q.notify, budget.used);
+      const next = again[0];
+      if (next === undefined) break;
+      expect(again.length).toBe(1);
+      body = next;
+    }
+    // Everyone once, in recipient order, across the rounds.
+    expect(delivered).toEqual([...people].sort());
   });
 
   it("notify-deliver: 100 deliveries to 100 inboxes", async () => {

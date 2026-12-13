@@ -3,7 +3,7 @@ import type { Repo } from "./repo";
 import type { Account } from "./accounts/account";
 import type { Inbox } from "./events/inbox";
 import type { Tenant } from "./tenant";
-import type { QueueBody } from "./events/emit";
+import type { NotifyMessage, QueueBody } from "./events/emit";
 import type { Engine } from "./container";
 import type { Runner } from "./ci/runner";
 
@@ -23,7 +23,7 @@ export interface Env {
   INDEX_QUEUE?: Queue<QueueBody>;
   CI_QUEUE?: Queue<QueueBody>;
   COLLAB_QUEUE?: Queue<QueueBody>;
-  NOTIFY_QUEUE?: Queue<QueueBody>;
+  NOTIFY_QUEUE?: Queue<NotifyMessage>;
   NOTIFY_DELIVER?: Queue<unknown>;
   HOOKS_QUEUE?: Queue<QueueBody>;
   HOOK_DELIVERIES?: Queue<unknown>;
