@@ -103,10 +103,11 @@ const SHOWN = "Test chat Co-authored-by: Mallory <m@example.com> evil";
  */
 const HOST_SCRIPT = `
 import { AppBridge, PostMessageTransport } from "@modelcontextprotocol/ext-apps/app-bridge";
-const w = window as unknown as { hostState: string; opened: string[]; calls: string[] };
-w.hostState = "starting";
-w.opened = [];
-w.calls = [];
+const w = Object.assign(window, {
+  hostState: "starting",
+  opened: [] as string[],
+  calls: [] as string[],
+});
 const q = new URLSearchParams(location.search);
 const repo = q.get("repo") ?? "";
 const item = q.get("item") ?? "";
@@ -1365,10 +1366,10 @@ export async function run(t: Helpers): Promise<void> {
             await page.goto(
               `${hostUrl}/?${new URLSearchParams({ repo, item }).toString()}`,
             );
+            // Expressions the page evaluates: this suite's types have no DOM, and the host page's state
+            // lives on its window (HOST_SCRIPT).
             await page.waitForFunction(
-              () =>
-                (globalThis as unknown as { hostState?: string }).hostState ===
-                "ready",
+              'globalThis.hostState === "ready"',
               undefined,
               { timeout: 15_000 },
             );
@@ -1411,9 +1412,7 @@ export async function run(t: Helpers): Promise<void> {
             // What the view did, said if the tap didn't decide.
             const seen = async () =>
               JSON.stringify({
-                calls: await page.evaluate(
-                  () => (globalThis as unknown as { calls: string[] }).calls,
-                ),
+                calls: await page.evaluate<string[]>("globalThis.calls"),
                 view: (
                   await page.frameLocator("iframe").locator("body").innerText()
                 ).slice(0, 400),
