@@ -156,6 +156,12 @@ export async function run(t: Helpers): Promise<void> {
     await same("pull_request", { repo, number: pull.number }, `${R}/pulls/${pull.number}`, (o) => [o.number, o.title, o.head.ref], (j) => [j.number, j.title, j.head.ref]);
     await same("pull_files", { repo, number: pull.number }, `${R}/pulls/${pull.number}/files?per_page=30`, (o) => o.files.map((f: any) => f.filename), (j) => j.map((f: any) => f.filename));
     const q = encodeURIComponent(`mcp repo:${repo}`);
+    // The search index catches up after the push: compare once it has.
+    for (let i = 0; i < 100; i++) {
+      const r = await call("GET", `/api/v3/search/code?q=${q}&per_page=30`, { auth: bearer(rd) });
+      if (r.status === 200 && r.json.total_count > 0 && !r.json.incomplete_results) break;
+      await new Promise((f) => setTimeout(f, 100));
+    }
     await same("search", { repo, query: "mcp" }, `/api/v3/search/code?q=${q}&per_page=30`, (o) => o.total_count, (j) => j.total_count);
   });
 
