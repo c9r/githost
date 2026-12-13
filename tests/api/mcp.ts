@@ -367,6 +367,34 @@ export async function run(t: Helpers): Promise<void> {
   await check(
     "mcp: project, board and decision are their routes; ask_decision and record_reported_decision commit as the agent",
     async () => {
+      // The shapes this check reads (docs/api/record.md, docs/api/mcp.md).
+      type Read = { sha: string; content: string };
+      type Asked = { path: string; commit: string; page: string };
+      type Card = { title: string };
+      type Board = {
+        pending: boolean;
+        columns: { count: number; cards: Card[] }[];
+      };
+      type Page = {
+        built_from: string | null;
+        project: { path: string } | null;
+        status: { markdown: string | null } | null;
+        decisions: { open_total: number } | null;
+        page: string;
+      };
+      type Decision = {
+        oid: string;
+        title: string;
+        options: string[];
+        recommend: string | null;
+        for: string[];
+        decided: string | null;
+        reported: boolean;
+        known: boolean;
+        decided_by: { sha: string; pusher: { login: string } | null } | null;
+        viewer: { can_decide: boolean; reason: string | null };
+      };
+      type Refused = ToolError & { options?: string[] };
       const poll = async <T>(
         f: () => Promise<T>,
         okf: (v: T) => boolean,
@@ -384,9 +412,9 @@ export async function run(t: Helpers): Promise<void> {
       };
       // Places for issues, a board and decisions, and an issue: every edit based, so no `expect`.
       const config = (
-        await tool(w, "read_file", { repo, path: ".githost/config" })
+        await tool<Read>(w, "read_file", { repo, path: ".githost/config" })
       ).out.structuredContent.sha;
-      const { out: c0 } = await tool(w, "commit_files", {
+      const { out: c0 } = await tool<Committed>(w, "commit_files", {
         repo,
         message: "a board and decisions",
         edits: [
@@ -403,10 +431,10 @@ export async function run(t: Helpers): Promise<void> {
           },
         ],
       });
-      expect(!c0.isError, `config: ${c0.content[0]?.text}`);
+      expect(c0.isError !== true, `config: ${c0.content[0]?.text}`);
 
       // Ask: a decision file written as the agent, read back as the record reads it.
-      const { out: asked } = await tool(w, "ask_decision", {
+      const { out: asked } = await tool<Asked>(w, "ask_decision", {
         repo,
         path: "decisions/ship.md",
         title: "Ship on Friday?",
@@ -417,8 +445,8 @@ export async function run(t: Helpers): Promise<void> {
         for: [rd.name],
         means: { friday: "Sooner." },
       });
-      expect(!asked.isError, `ask_decision: ${asked.content[0]?.text}`);
-      const askSha: string = asked.structuredContent.commit;
+      expect(asked.isError !== true, `ask_decision: ${asked.content[0]?.text}`);
+      const askSha = asked.structuredContent.commit;
       expect(
         asked.structuredContent.page.endsWith(
           `/acceptance/${name}/decisions/decisions/ship.md`,
@@ -426,7 +454,7 @@ export async function run(t: Helpers): Promise<void> {
         `page ${asked.structuredContent.page}`,
       );
       const file = (
-        await tool(w, "read_file", { repo, path: "decisions/ship.md" })
+        await tool<Read>(w, "read_file", { repo, path: "decisions/ship.md" })
       ).out.structuredContent.content;
       eq(
         file,
@@ -434,19 +462,20 @@ export async function run(t: Helpers): Promise<void> {
         "the file asked",
       );
       await poll(
-        () => call<any>("GET", `${R}/record`, { auth: bearer(rd) }),
+        () => call<Page | null>("GET", `${R}/record`, { auth: bearer(rd) }),
         (r) =>
           r.status === 200 &&
-          r.json.built_from === askSha &&
+          r.json?.built_from === askSha &&
           r.json.decisions?.open_total === 1,
         "the record holds the decision",
       );
       await poll(
-        () => call<any>("GET", `${R}/record/board`, { auth: bearer(rd) }),
+        () =>
+          call<Board | null>("GET", `${R}/record/board`, { auth: bearer(rd) }),
         (r) =>
           r.status === 200 &&
-          !r.json.pending &&
-          r.json.columns.some((c: any) => c.count),
+          r.json?.pending === false &&
+          r.json.columns.some((c) => c.count > 0),
         "the board",
       );
 
@@ -454,32 +483,37 @@ export async function run(t: Helpers): Promise<void> {
         "project",
         { repo, path: "projects/alpha" },
         `${R}/record?project=projects/alpha`,
-        (o) => [o.project.path, o.status?.markdown],
-        (j) => [j.project.path, j.status?.markdown],
+        (o: Page) => [o.project?.path, o.status?.markdown],
+        (j: Page) => [j.project?.path, j.status?.markdown],
       );
       await same(
         "board",
         { repo },
         `${R}/record/board`,
-        (o) => o.columns,
-        (j) => j.columns,
+        (o: Board) => o.columns,
+        (j: Board) => j.columns,
       );
+      const titles = (b: Board) =>
+        b.columns.flatMap((c) => c.cards.map((k) => k.title));
       await same(
         "board",
         { repo, path: "projects/alpha" },
         `${R}/record/board?project=projects/alpha`,
-        (o) => o.columns.flatMap((c: any) => c.cards.map((k: any) => k.title)),
-        (j) => j.columns.flatMap((c: any) => c.cards.map((k: any) => k.title)),
+        titles,
+        titles,
       );
       await same(
         "decision",
         { repo, path: "decisions/ship.md" },
         `${R}/decisions/decisions/ship.md`,
-        (o) => [o.oid, o.viewer],
-        (j) => [j.oid, j.viewer],
+        (o: Decision) => [o.oid, o.viewer],
+        (j: Decision) => [j.oid, j.viewer],
       );
       const open = (
-        await tool(rd, "decision", { repo, path: "decisions/ship.md" })
+        await tool<Decision>(rd, "decision", {
+          repo,
+          path: "decisions/ship.md",
+        })
       ).out.structuredContent;
       eq(
         [open.title, open.options, open.recommend, open.for, open.decided],
@@ -492,7 +526,7 @@ export async function run(t: Helpers): Promise<void> {
         ],
         "as the record reads it",
       );
-      const pj = (await tool(rd, "project", { repo, path: "" })).out
+      const pj = (await tool<Page>(rd, "project", { repo, path: "" })).out
         .structuredContent;
       expect(
         pj.page.endsWith(`/acceptance/${name}/record`),
@@ -500,7 +534,7 @@ export async function run(t: Helpers): Promise<void> {
       );
 
       // Refusals: the path taken, an answer that isn't an option, a reader.
-      const { out: again } = await tool(w, "ask_decision", {
+      const { out: again } = await tool<Refused>(w, "ask_decision", {
         repo,
         path: "decisions/ship.md",
         title: "Again?",
@@ -512,27 +546,27 @@ export async function run(t: Helpers): Promise<void> {
         [true, 409],
         "a file is already there",
       );
-      const { out: notOption } = await tool(w, "record_reported_decision", {
-        repo,
-        path: "decisions/ship.md",
-        decided: "tuesday",
-      });
+      const { out: notOption } = await tool<Refused>(
+        w,
+        "record_reported_decision",
+        { repo, path: "decisions/ship.md", decided: "tuesday" },
+      );
       eq(
         [notOption.isError, notOption.structuredContent.options],
         [true, ["friday", "monday: after review"]],
         "not an option",
       );
-      const { out: byReader } = await tool(rd, "record_reported_decision", {
-        repo,
-        path: "decisions/ship.md",
-        decided: "friday",
-      });
+      const { out: byReader } = await tool<Refused>(
+        rd,
+        "record_reported_decision",
+        { repo, path: "decisions/ship.md", decided: "friday" },
+      );
       eq(
         [byReader.isError, byReader.structuredContent.status],
         [true, 403],
         "a reader can't record it",
       );
-      const { out: badRec } = await tool(w, "ask_decision", {
+      const { out: badRec } = await tool<Refused>(w, "ask_decision", {
         repo,
         path: "decisions/x.md",
         title: "x",
@@ -545,7 +579,7 @@ export async function run(t: Helpers): Promise<void> {
         [true, "recommend must be one of the options: a, b"],
         "a recommendation that isn't an option",
       );
-      const { out: badPath } = await tool(w, "ask_decision", {
+      const { out: badPath } = await tool<Refused>(w, "ask_decision", {
         repo,
         path: "decisions/x.txt",
         title: "x",
@@ -555,24 +589,30 @@ export async function run(t: Helpers): Promise<void> {
       eq(badPath.isError, true, "not a .md file");
 
       // Reported: the agent records the answer it was told; the record says the agent set it.
-      const { out: rep, cost } = await tool(w, "record_reported_decision", {
-        repo,
-        path: "decisions/ship.md",
-        decided: "monday: after review",
-      });
-      expect(!rep.isError, `record_reported_decision: ${rep.content[0]?.text}`);
+      const { out: rep, cost } = await tool<Asked>(
+        w,
+        "record_reported_decision",
+        { repo, path: "decisions/ship.md", decided: "monday: after review" },
+      );
+      expect(
+        rep.isError !== true,
+        `record_reported_decision: ${rep.content[0]?.text}`,
+      );
       expect(cost > 0, "a read and a write");
-      const repSha: string = rep.structuredContent.commit;
-      const done = (
-        await poll(
-          () =>
-            call<any>("GET", `${R}/decisions/decisions/ship.md`, {
-              auth: bearer(rd),
-            }),
-          (r) => r.json?.decided === "monday: after review",
-          "decided",
-        )
-      ).json;
+      const repSha = rep.structuredContent.commit;
+      const done = must(
+        (
+          await poll(
+            () =>
+              call<Decision | null>("GET", `${R}/decisions/decisions/ship.md`, {
+                auth: bearer(rd),
+              }),
+            (r) => r.json?.decided === "monday: after review",
+            "decided",
+          )
+        ).json ?? undefined,
+        "the decision",
+      );
       eq(
         [
           done.reported,
@@ -583,25 +623,28 @@ export async function run(t: Helpers): Promise<void> {
         [true, repSha, w.name, true],
         "reported, set by the agent's commit, pushed by the agent",
       );
-      const log = await ok<any>("GET", `${R}/log?limit=1`);
+      const log = await ok<{ agent: string; new: string }[]>(
+        "GET",
+        `${R}/log?limit=1`,
+      );
       eq(
-        [log[0].agent, log[0].new],
+        [log[0]?.agent, log[0]?.new],
         [w.name, repSha],
         "the log's agent is the caller",
       );
       const after = (
-        await tool(w, "read_file", { repo, path: "decisions/ship.md" })
+        await tool<Read>(w, "read_file", { repo, path: "decisions/ship.md" })
       ).out.structuredContent.content;
       eq(
         after,
         `---\noptions:\n  - friday\n  - monday: after review\nrecommend: friday\nfor:\n  - ${rd.name}\ndecided: monday: after review\nreported: true\n---\n# Ship on Friday?\n\nThe MCP tools are ready. Friday gives a weekend of use; Monday gives a review first.\n\n## friday\n\nSooner.\n`,
         "the file recorded",
       );
-      const { out: same2 } = await tool(w, "record_reported_decision", {
-        repo,
-        path: "decisions/ship.md",
-        decided: "monday: after review",
-      });
+      const { out: same2 } = await tool<{ unchanged: boolean }>(
+        w,
+        "record_reported_decision",
+        { repo, path: "decisions/ship.md", decided: "monday: after review" },
+      );
       eq(
         [same2.isError ?? false, same2.structuredContent.unchanged],
         [false, true],
