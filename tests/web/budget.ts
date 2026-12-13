@@ -111,18 +111,27 @@ export function pageRoutes(pagesDir: string) {
   const routes = files.map((file) => {
     const segs = file.replace(/\.(astro|ts)$/, "").split("/");
     if (segs.at(-1) === "index") segs.pop();
-    // A rest parameter matches nothing too, as Astro's does (`record/[...path]` serves `/record`).
-    const parts = segs.map((s) =>
-      s.startsWith("[...")
-        ? "(?:/.+)?"
-        : s.startsWith("[")
-          ? "/[^/]+"
-          : "/" + s.replace(/[.*+?^${}()|[\]\\-]/g, "\\$&"),
-    );
+    const parts = (rest: string) =>
+      segs
+        .map((s) =>
+          s.startsWith("[...")
+            ? rest
+            : s.startsWith("[")
+              ? "/[^/]+"
+              : "/" + s.replace(/[.*+?^${}()|[\]\\-]/g, "\\$&"),
+        )
+        .join("") || "/";
     const rank = segs.map((s) =>
       s.startsWith("[...") ? 2 : s.startsWith("[") ? 1 : 0,
     );
-    return { file, re: new RegExp(`^${parts.join("") || "/"}/?$`), rank };
+    return {
+      file,
+      re: new RegExp(`^${parts("/.+")}/?$`),
+      // A rest parameter matches nothing too, as Astro's does (`record/[...path]` serves
+      // `/record`), but only where no other route matches the path.
+      empty: new RegExp(`^${parts("")}/?$`),
+      rank,
+    };
   });
   // Astro's priority: more segments first, then static before dynamic segment by segment.
   routes.sort((a, b) => {
@@ -136,7 +145,12 @@ export function pageRoutes(pagesDir: string) {
   const match = (path: string): string | null => {
     // split always yields a first element; the default is never taken.
     const [beforeQuery = ""] = path.split("?");
-    return routes.find((r) => r.re.test(decodeURI(beforeQuery)))?.file ?? null;
+    const p = decodeURI(beforeQuery);
+    return (
+      routes.find((r) => r.re.test(p))?.file ??
+      routes.find((r) => r.empty.test(p))?.file ??
+      null
+    );
   };
   return { files, match };
 }
