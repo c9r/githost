@@ -40,6 +40,12 @@ export interface SeedCiArgs {
   admin: string;
   human: Who;
   runner: Runner;
+  /**
+   * Leave the host's clock at SEED_NOW when done, not back on the real clock, so what finishes
+   * after the seed (a run's last notifications) is dated in its story: the docs' shots, read at
+   * SEED_NOW, would otherwise say "in 12 d" for it.
+   */
+  holdClock?: boolean | undefined;
 }
 /** What a run registration answers: the run and its jobs' ids by key. */
 interface Run {
@@ -103,6 +109,7 @@ export async function seedCi({
   admin,
   human,
   runner,
+  holdClock = false,
 }: SeedCiArgs): Promise<SeedCiIds> {
   const seedNow = process.env.SEED_NOW ?? ""; // "" reads as unset
   const T0 = seedNow !== "" ? Date.parse(seedNow) : Date.now();
@@ -819,7 +826,7 @@ export async function seedCi({
     );
     return r;
   });
-  await clock(null);
+  await clock(holdClock ? 0 : null);
   return {
     runs: {
       ok: ok?.runId,
