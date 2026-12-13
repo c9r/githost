@@ -109,13 +109,13 @@ fn front_matter(yaml: &str) -> Option<String> {
         match line.split_once(':') {
             Some((k, v)) if top && !k.is_empty() && !k.contains(' ') => rows.push((k.to_owned(), v.trim().to_owned())),
             _ => {
-                if let Some(last) = rows.last_mut() {
-                    if !line.trim().is_empty() {
-                        if !last.1.is_empty() {
-                            last.1.push('\n');
-                        }
-                        last.1.push_str(line.trim());
+                if let Some(last) = rows.last_mut()
+                    && !line.trim().is_empty()
+                {
+                    if !last.1.is_empty() {
+                        last.1.push('\n');
                     }
+                    last.1.push_str(line.trim());
                 }
             }
         }
