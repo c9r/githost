@@ -97,13 +97,14 @@ const cache = new Map<string, Limits>();
 
 /** The limits in force: DEFAULTS, or RATE_LIMITS' overrides (tests only). */
 export function limitsOf(env: { RATE_LIMITS?: string }): Limits {
-  const raw = env.RATE_LIMITS ?? "";
-  if (!raw) return DEFAULTS;
+  // Unset and empty both mean no overrides.
+  const raw = env.RATE_LIMITS === "" ? undefined : env.RATE_LIMITS;
+  if (raw === undefined) return DEFAULTS;
   let l = cache.get(raw);
-  if (!l) {
+  if (l === undefined) {
     let o: Record<string, unknown> = {};
     try {
-      o = JSON.parse(raw);
+      o = JSON.parse(raw) as Record<string, unknown>;
     } catch {}
     l = { ...DEFAULTS };
     for (const k of Object.keys(DEFAULTS) as (keyof Limits)[]) {
@@ -141,7 +142,7 @@ function read(
       k,
     )
     .toArray()[0];
-  const live = r && r.reset > sec(now);
+  const live = r !== undefined && r.reset > sec(now);
   const used = live ? r.used : 0;
   return {
     limit,
@@ -249,7 +250,7 @@ export function charge(
       b,
       meter.cost,
     );
-    if (o.tokenId) {
+    if (o.tokenId !== null) {
       const k = `${prefix}${meter.resource}:t:${o.tokenId}`;
       add(sql, k, read(sql, k, b.limit, now, limits.windowS), meter.cost);
     }
@@ -282,7 +283,7 @@ export function chargeLate(
     read(sql, `${prefix}${o.resource}`, limit, now, o.limits.windowS),
     o.cost,
   );
-  if (o.tokenId) {
+  if (o.tokenId !== null) {
     const k = `${prefix}${o.resource}:t:${o.tokenId}`;
     add(sql, k, read(sql, k, limit, now, o.limits.windowS), o.cost);
   }
@@ -364,12 +365,17 @@ export function validCaps(
   admin: boolean,
 ): Caps | null | string {
   if (v === null) return null;
-  if (!v || typeof v !== "object" || Array.isArray(v))
+  if (typeof v !== "object" || Array.isArray(v))
     return "rate_limit must be an object {core, graphql} or null";
   const out: Caps = {};
   for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
-    const field = CAP_FIELDS[k as keyof typeof CAP_FIELDS];
-    if (!field || (!admin && field !== "core" && field !== "graphql"))
+    const field = Object.hasOwn(CAP_FIELDS, k)
+      ? CAP_FIELDS[k as keyof typeof CAP_FIELDS]
+      : undefined;
+    if (
+      field === undefined ||
+      (!admin && field !== "core" && field !== "graphql")
+    )
       return `rate_limit has no field ${k}; use ${admin ? Object.keys(CAP_FIELDS).join(", ") : "core and graphql"}`;
     if (x === null || x === undefined) continue;
     if (typeof x !== "number" || !Number.isInteger(x) || x < 1)
@@ -378,5 +384,5 @@ export function validCaps(
       return `rate_limit.${k} can't exceed ${limits[field]} (the default); only a site administrator may raise it`;
     out[k as keyof Caps] = x;
   }
-  return Object.keys(out).length ? out : null;
+  return Object.keys(out).length > 0 ? out : null;
 }

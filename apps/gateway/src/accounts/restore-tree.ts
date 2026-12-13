@@ -21,7 +21,7 @@ export const EMPTY_GRANT: AgentGrant = {
 /** For the accounts export: an agent's creator (login) and grant (repositories by name). ≤ 1 D1 query. */
 export async function agentTreeExport(env: object, a: AccountInfo) {
   const names =
-    a.grant && a.grant.repositories !== "all"
+    a.grant !== null && a.grant.repositories !== "all"
       ? await repoNames(env, a.grant.repositories)
       : new Map<number, string>();
   return {
@@ -29,6 +29,10 @@ export async function agentTreeExport(env: object, a: AccountInfo) {
     grant: grantJson(a.grant ?? null, names),
   };
 }
+
+/** Whether the backup says anything of a grant: a null, absent, false, 0 or "" says none (a backup's own are objects, null or "empty"). */
+const grantGiven = (g: unknown): boolean =>
+  g !== undefined && g !== null && g !== false && g !== 0 && g !== "";
 
 /**
  * `restore`: {creator: login | null, grant: object | null | "empty"} from the backup. The creator
@@ -40,31 +44,33 @@ export async function restoreTree(
   env: Env,
   v: unknown,
   owner: string,
-  ownerAccount: { id: number; login: string; type: string } | null,
+  ownerAccount: { id: number; login: string; type: string } | undefined,
 ): Promise<{
-  creator: { id: number; login: string } | null;
+  creator: { id: number; login: string } | undefined;
   chain: ChainLink[];
-  grant: AgentGrant | null;
+  grant: AgentGrant | undefined;
   report: {
     creator: "ok" | "none" | "unresolved";
     grant: "none" | "pending" | "empty";
   };
 }> {
-  const r = (v && typeof v === "object" ? v : {}) as {
+  const r = (typeof v === "object" && v !== null ? v : {}) as {
     creator?: unknown;
     grant?: unknown;
   };
-  const personOwner = ownerAccount?.type === "User" ? ownerAccount : null;
-  const fallback: ChainLink[] = personOwner
-    ? [{ id: personOwner.id, login: personOwner.login, type: "User" }]
-    : [];
-  const fallbackCreator = personOwner
-    ? { id: personOwner.id, login: personOwner.login }
-    : null;
-  let creator: { id: number; login: string } | null = null;
+  const personOwner = ownerAccount?.type === "User" ? ownerAccount : undefined;
+  const fallback: ChainLink[] =
+    personOwner !== undefined
+      ? [{ id: personOwner.id, login: personOwner.login, type: "User" }]
+      : [];
+  const fallbackCreator =
+    personOwner !== undefined
+      ? { id: personOwner.id, login: personOwner.login }
+      : undefined;
+  let creator: { id: number; login: string } | undefined;
   let chain: ChainLink[] = [];
   let resolved: "ok" | "none" | "unresolved" = "none";
-  if (typeof r.creator === "string" && r.creator) {
+  if (typeof r.creator === "string" && r.creator !== "") {
     const [c] = await accountsForWrite(env, [r.creator]);
     const sameOwner =
       c?.type === "Bot" &&
@@ -73,7 +79,7 @@ export async function restoreTree(
       c?.type === "User" &&
       (c.login.toLowerCase() === owner.toLowerCase() ||
         ownerAccount?.type === "Organization");
-    if (c && (okPerson || sameOwner)) {
+    if (c !== undefined && (okPerson || sameOwner)) {
       const up =
         c.type === "Bot"
           ? ((await accountStub(env, c.login).profile())?.chain ?? null)
@@ -96,13 +102,13 @@ export async function restoreTree(
   const grant: "none" | "pending" | "empty" =
     r.grant === "empty" || resolved === "unresolved"
       ? "empty"
-      : r.grant
+      : grantGiven(r.grant)
         ? "pending"
         : "none";
   return {
     creator,
     chain,
-    grant: grant === "none" ? null : EMPTY_GRANT,
+    grant: grant === "none" ? undefined : EMPTY_GRANT,
     report: { creator: resolved, grant },
   };
 }
@@ -123,7 +129,8 @@ export async function resolveGrant(
     input.repositories === "all"
       ? undefined
       : input.repositories.find((n) => !ids.has(n));
-  if (missing) return `grant.repositories: no repository ${missing}`;
+  if (missing !== undefined)
+    return `grant.repositories: no repository ${missing}`;
   const grant: AgentGrant = {
     permissions: input.permissions,
     repositories:

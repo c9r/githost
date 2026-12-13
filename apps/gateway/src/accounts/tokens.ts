@@ -27,7 +27,7 @@ export function parseToken(
   token: string,
 ): { kind: TokenKind; login: string } | null {
   const m = FORMAT.exec(token);
-  if (!m) return null;
+  if (m === null) return null;
   const [, k, , login] = m;
   return login === undefined ? null : { kind: k === "o" ? "s" : "p", login };
 }

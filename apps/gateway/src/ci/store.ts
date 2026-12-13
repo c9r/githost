@@ -3435,16 +3435,12 @@ export function dispatchScope(
     .toArray()[0];
   if (row === undefined) return "this token's dispatch isn't known here";
   const runs = sql
-    .exec<{ n: number; live: number | null; last: number | null }>(
-      "SELECT COUNT(*) AS n, SUM(status != 'completed') AS live, MAX(updated_at) AS last FROM ci_runs WHERE dispatch_id = ?",
+    .exec<{ n: number; live: number; last: number }>(
+      "SELECT COUNT(*) AS n, COALESCE(SUM(status != 'completed'), 0) AS live, COALESCE(MAX(updated_at), 0) AS last FROM ci_runs WHERE dispatch_id = ?",
       d,
     )
     .one();
-  if (
-    runs.n > 0 &&
-    (runs.live ?? 0) === 0 &&
-    (runs.last ?? 0) < now - SCOPE_GRACE_MS
-  )
+  if (runs.n > 0 && runs.live === 0 && runs.last < now - SCOPE_GRACE_MS)
     return "this token's dispatch has ended";
   const dispatchOf = (q: string, id: unknown) =>
     Number.isSafeInteger(Number(id))
