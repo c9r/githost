@@ -419,11 +419,15 @@ async function cleanup() {
   );
 }
 for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"])
-  process.on(sig, async () => {
-    log(`${sig}: stopping`);
-    await cleanup();
-    process.exit(130);
-  });
+  process.on(
+    sig,
+    () =>
+      void (async () => {
+        log(`${sig}: stopping`);
+        await cleanup();
+        process.exit(130);
+      })(),
+  );
 
 try {
   await main();

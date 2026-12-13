@@ -67,17 +67,17 @@ line is the total.
 
 ## Environment
 
-| Variable | Default | Meaning |
-| --- | --- | --- |
-| `PORT` | required | Port the host listens on (`127.0.0.1`). |
-| `ACCEPTANCE_TOKEN` | required | Administrator bearer token. |
-| `BATTERY_CACHE` | `$TMPDIR/battery-cache` | Where the large repository is generated once and kept, keyed by generator version. |
-| `BATTERY_LOCK` | unset | `0` runs the large and import phases without the program-wide lock. |
-| `BATTERY_LOCK_REMOTE` | `origin` of this checkout | Where the lock ref `refs/locks/battery-large` lives. |
-| `BATTERY_SKIP_LARGE` | unset | `1` skips the large-repo phase. |
-| `BATTERY_CONCURRENCY` | `5` | Writers in the concurrency phase. |
-| `BATTERY_SERVE_TIMEOUT_MS` | `600000` | How long `--serve` waits for `ready`. |
-| `BATTERY_KEEP` | unset | `1` keeps the temporary directory for inspection. |
+| Variable                   | Default                   | Meaning                                                                            |
+| -------------------------- | ------------------------- | ---------------------------------------------------------------------------------- |
+| `PORT`                     | required                  | Port the host listens on (`127.0.0.1`).                                            |
+| `ACCEPTANCE_TOKEN`         | required                  | Administrator bearer token.                                                        |
+| `BATTERY_CACHE`            | `$TMPDIR/battery-cache`   | Where the large repository is generated once and kept, keyed by generator version. |
+| `BATTERY_LOCK`             | unset                     | `0` runs the large and import phases without the program-wide lock.                |
+| `BATTERY_LOCK_REMOTE`      | `origin` of this checkout | Where the lock ref `refs/locks/battery-large` lives.                               |
+| `BATTERY_SKIP_LARGE`       | unset                     | `1` skips the large-repo phase.                                                    |
+| `BATTERY_CONCURRENCY`      | `5`                       | Writers in the concurrency phase.                                                  |
+| `BATTERY_SERVE_TIMEOUT_MS` | `600000`                  | How long `--serve` waits for `ready`.                                              |
+| `BATTERY_KEEP`             | unset                     | `1` keeps the temporary directory for inspection.                                  |
 
 ## Isolation
 

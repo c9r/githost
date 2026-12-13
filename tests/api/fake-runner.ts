@@ -66,7 +66,8 @@ export async function startFakeRunner<
           : null;
       if (to !== null) {
         if (req.url === "/dispatch") state.dispatches.push(v as D);
-        return fetch(to + req.url, {
+        // Handled to the end here (502 on failure): nothing awaits the forward.
+        void fetch(to + req.url, {
           method: "POST",
           headers: {
             "content-type": "application/json",
@@ -78,6 +79,7 @@ export async function startFakeRunner<
             async (r) => ((res.statusCode = r.status), res.end(await r.text())),
           )
           .catch(() => ((res.statusCode = 502), res.end()));
+        return;
       }
       if (req.method === "POST" && req.url === "/dispatch") {
         state.dispatches.push(v as D);

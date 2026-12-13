@@ -283,78 +283,81 @@ export async function startMockIdp(config: MockConfig) {
     return send(res, 404, { message: "Not Found" });
   }
 
-  const server = createServer(async (req, res) => {
-    const url = new URL(req.url!, base);
-    const p = url.pathname;
-    const m = /^\/(google|oidc)(\/.*)$/.exec(p);
-    try {
-      if (m !== null) {
-        const area = m[1] as "google" | "oidc";
-        const rest = m[2];
-        const iss = issuers[area]();
-        if (
-          rest === "/.well-known/openid-configuration" &&
-          req.method === "GET"
-        )
-          return send(res, 200, {
-            issuer: iss,
-            authorization_endpoint: `${iss}/authorize`,
-            token_endpoint: `${iss}/token`,
-            jwks_uri: `${iss}/jwks`,
-            response_types_supported: ["code"],
-            subject_types_supported: ["public"],
-            id_token_signing_alg_values_supported: ["RS256"],
-            code_challenge_methods_supported: ["S256"],
-          });
-        if (rest === "/jwks") return send(res, 200, { keys: [jwk] });
-        if (rest === "/authorize" && req.method === "GET")
-          return authorize(
-            res,
-            area,
-            url.searchParams,
-            url.searchParams.get("mock_user") ?? "",
-          );
-        if (rest === "/authorize" && req.method === "POST") {
-          const f = await readForm(req);
-          return authorize(res, area, f, f.get("mock_user") ?? "");
+  const server = createServer(
+    (req, res) =>
+      void (async () => {
+        const url = new URL(req.url!, base);
+        const p = url.pathname;
+        const m = /^\/(google|oidc)(\/.*)$/.exec(p);
+        try {
+          if (m !== null) {
+            const area = m[1] as "google" | "oidc";
+            const rest = m[2];
+            const iss = issuers[area]();
+            if (
+              rest === "/.well-known/openid-configuration" &&
+              req.method === "GET"
+            )
+              return send(res, 200, {
+                issuer: iss,
+                authorization_endpoint: `${iss}/authorize`,
+                token_endpoint: `${iss}/token`,
+                jwks_uri: `${iss}/jwks`,
+                response_types_supported: ["code"],
+                subject_types_supported: ["public"],
+                id_token_signing_alg_values_supported: ["RS256"],
+                code_challenge_methods_supported: ["S256"],
+              });
+            if (rest === "/jwks") return send(res, 200, { keys: [jwk] });
+            if (rest === "/authorize" && req.method === "GET")
+              return authorize(
+                res,
+                area,
+                url.searchParams,
+                url.searchParams.get("mock_user") ?? "",
+              );
+            if (rest === "/authorize" && req.method === "POST") {
+              const f = await readForm(req);
+              return authorize(res, area, f, f.get("mock_user") ?? "");
+            }
+            if (rest === "/token" && req.method === "POST")
+              return token(
+                res,
+                area,
+                await readForm(req),
+                req.headers.authorization,
+              );
+          }
+          if (p === "/github/login/oauth/authorize" && req.method === "GET")
+            return authorize(
+              res,
+              "github",
+              url.searchParams,
+              url.searchParams.get("mock_user") ?? "",
+            );
+          if (p === "/github/login/oauth/authorize" && req.method === "POST") {
+            const f = await readForm(req);
+            return authorize(res, "github", f, f.get("mock_user") ?? "");
+          }
+          if (p === "/github/login/oauth/access_token" && req.method === "POST")
+            return token(
+              res,
+              "github",
+              await readForm(req),
+              req.headers.authorization,
+            );
+          if (p.startsWith("/github/api/"))
+            return githubApi(
+              res,
+              p.slice("/github/api".length),
+              req.headers.authorization,
+            );
+          send(res, 404, { error: "not found" });
+        } catch (e) {
+          send(res, 500, { error: String(e) });
         }
-        if (rest === "/token" && req.method === "POST")
-          return token(
-            res,
-            area,
-            await readForm(req),
-            req.headers.authorization,
-          );
-      }
-      if (p === "/github/login/oauth/authorize" && req.method === "GET")
-        return authorize(
-          res,
-          "github",
-          url.searchParams,
-          url.searchParams.get("mock_user") ?? "",
-        );
-      if (p === "/github/login/oauth/authorize" && req.method === "POST") {
-        const f = await readForm(req);
-        return authorize(res, "github", f, f.get("mock_user") ?? "");
-      }
-      if (p === "/github/login/oauth/access_token" && req.method === "POST")
-        return token(
-          res,
-          "github",
-          await readForm(req),
-          req.headers.authorization,
-        );
-      if (p.startsWith("/github/api/"))
-        return githubApi(
-          res,
-          p.slice("/github/api".length),
-          req.headers.authorization,
-        );
-      send(res, 404, { error: "not found" });
-    } catch (e) {
-      send(res, 500, { error: String(e) });
-    }
-  });
+      })(),
+  );
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   return {

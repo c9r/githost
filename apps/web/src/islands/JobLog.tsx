@@ -307,9 +307,9 @@ export default function JobLog({
       } catch {
         // Offline for a moment: try again on the next tick.
       }
-      if (!stop) timer = setTimeout(poll, POLL_MS);
+      if (!stop) timer = setTimeout(() => void poll(), POLL_MS);
     };
-    timer = setTimeout(poll, POLL_MS);
+    timer = setTimeout(() => void poll(), POLL_MS);
     return () => {
       stop = true;
       clearTimeout(timer);

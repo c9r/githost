@@ -36,99 +36,110 @@ export async function startRegistry({
   const uploads = new Map<string, boolean>();
   const counts = { blobPuts: 0, manifestPuts: 0 };
   let n = 0;
-  const server = createServer(async (req, res) => {
-    const url = new URL(req.url!, "http://x");
-    const send = (
-      status: number,
-      body: string | Buffer = "",
-      headers: OutgoingHttpHeaders = {},
-    ) => {
-      res.writeHead(status, headers);
-      res.end(body);
-    };
-    if (
-      url.pathname === "/token" &&
-      tokenBasic !== undefined &&
-      req.headers.authorization !==
-        `Basic ${Buffer.from(tokenBasic).toString("base64")}`
-    )
-      return send(401, "unauthorized");
-    if (url.pathname === "/token")
-      return send(200, JSON.stringify({ token: "dry-run-token" }), {
-        "content-type": "application/json",
-      });
-    const h = req.headers.authorization ?? "";
-    const okAuth =
-      auth === "bearer"
-        ? h === "Bearer dry-run-token"
-        : h === `Basic ${Buffer.from(auth.basic).toString("base64")}`;
-    if (!okAuth) {
-      const repo =
-        /^\/v2\/(.+?)\/(manifests|blobs)\//.exec(url.pathname)?.[1] ?? "";
-      return send(
-        401,
-        "unauthorized",
-        auth === "bearer"
-          ? {
-              "www-authenticate": `Bearer realm="http://${req.headers.host}/token",service="dry",scope="repository:${repo}:pull"`,
-            }
-          : { "www-authenticate": 'Basic realm="dry"' },
-      );
-    }
-    const body = await new Promise<Buffer>((r) => {
-      const parts: Buffer[] = [];
-      req.on("data", (d) => parts.push(d));
-      req.on("end", () => r(Buffer.concat(parts)));
-    });
-    let m: RegExpExecArray | null;
-    if ((m = /^\/v2\/(.+)\/manifests\/(.+)$/.exec(url.pathname)) !== null) {
-      const key = `${m[1]}@${m[2]}`;
-      if (req.method === "PUT") {
-        const v = { bytes: body, type: req.headers["content-type"] };
-        manifests.set(key, v);
-        manifests.set(`${m[1]}@${sha(body)}`, v);
-        counts.manifestPuts++;
-        return send(201, "", { "docker-content-digest": sha(body) });
-      }
-      const v = manifests.get(key);
-      if (v === undefined) return send(404);
-      return send(200, req.method === "HEAD" ? "" : v.bytes, {
-        "content-type": v.type,
-        "docker-content-digest": sha(v.bytes),
-      });
-    }
-    if (
-      (m = /^\/v2\/(.+)\/blobs\/uploads\/(\d*)$/.exec(url.pathname)) !== null
-    ) {
-      if (req.method === "POST") {
-        const id = String(++n);
-        uploads.set(id, true);
-        return send(202, "", { location: `/v2/${m[1]}/blobs/uploads/${id}` });
-      }
-      const upload = m[2];
-      if (req.method === "PUT" && upload !== undefined && uploads.has(upload)) {
-        const digest = url.searchParams.get("digest");
-        if (sha(body) !== digest) return send(400, "digest mismatch");
-        uploads.delete(upload);
-        blobs.set(digest, body);
-        counts.blobPuts++;
-        return send(201, "", { "docker-content-digest": digest });
-      }
-      return send(404);
-    }
-    if (
-      (m = /^\/v2\/(.+)\/blobs\/(sha256:[a-f0-9]{64})$/.exec(url.pathname)) !==
-      null
-    ) {
-      const digest = m[2];
-      const b = digest === undefined ? undefined : blobs.get(digest);
-      if (b === undefined) return send(404);
-      return send(200, req.method === "HEAD" ? "" : b, {
-        "content-length": String(b.length),
-      });
-    }
-    send(404);
-  });
+  const server = createServer(
+    (req, res) =>
+      void (async () => {
+        const url = new URL(req.url!, "http://x");
+        const send = (
+          status: number,
+          body: string | Buffer = "",
+          headers: OutgoingHttpHeaders = {},
+        ) => {
+          res.writeHead(status, headers);
+          res.end(body);
+        };
+        if (
+          url.pathname === "/token" &&
+          tokenBasic !== undefined &&
+          req.headers.authorization !==
+            `Basic ${Buffer.from(tokenBasic).toString("base64")}`
+        )
+          return send(401, "unauthorized");
+        if (url.pathname === "/token")
+          return send(200, JSON.stringify({ token: "dry-run-token" }), {
+            "content-type": "application/json",
+          });
+        const h = req.headers.authorization ?? "";
+        const okAuth =
+          auth === "bearer"
+            ? h === "Bearer dry-run-token"
+            : h === `Basic ${Buffer.from(auth.basic).toString("base64")}`;
+        if (!okAuth) {
+          const repo =
+            /^\/v2\/(.+?)\/(manifests|blobs)\//.exec(url.pathname)?.[1] ?? "";
+          return send(
+            401,
+            "unauthorized",
+            auth === "bearer"
+              ? {
+                  "www-authenticate": `Bearer realm="http://${req.headers.host}/token",service="dry",scope="repository:${repo}:pull"`,
+                }
+              : { "www-authenticate": 'Basic realm="dry"' },
+          );
+        }
+        const body = await new Promise<Buffer>((r) => {
+          const parts: Buffer[] = [];
+          req.on("data", (d) => parts.push(d));
+          req.on("end", () => r(Buffer.concat(parts)));
+        });
+        let m: RegExpExecArray | null;
+        if ((m = /^\/v2\/(.+)\/manifests\/(.+)$/.exec(url.pathname)) !== null) {
+          const key = `${m[1]}@${m[2]}`;
+          if (req.method === "PUT") {
+            const v = { bytes: body, type: req.headers["content-type"] };
+            manifests.set(key, v);
+            manifests.set(`${m[1]}@${sha(body)}`, v);
+            counts.manifestPuts++;
+            return send(201, "", { "docker-content-digest": sha(body) });
+          }
+          const v = manifests.get(key);
+          if (v === undefined) return send(404);
+          return send(200, req.method === "HEAD" ? "" : v.bytes, {
+            "content-type": v.type,
+            "docker-content-digest": sha(v.bytes),
+          });
+        }
+        if (
+          (m = /^\/v2\/(.+)\/blobs\/uploads\/(\d*)$/.exec(url.pathname)) !==
+          null
+        ) {
+          if (req.method === "POST") {
+            const id = String(++n);
+            uploads.set(id, true);
+            return send(202, "", {
+              location: `/v2/${m[1]}/blobs/uploads/${id}`,
+            });
+          }
+          const upload = m[2];
+          if (
+            req.method === "PUT" &&
+            upload !== undefined &&
+            uploads.has(upload)
+          ) {
+            const digest = url.searchParams.get("digest");
+            if (sha(body) !== digest) return send(400, "digest mismatch");
+            uploads.delete(upload);
+            blobs.set(digest, body);
+            counts.blobPuts++;
+            return send(201, "", { "docker-content-digest": digest });
+          }
+          return send(404);
+        }
+        if (
+          (m = /^\/v2\/(.+)\/blobs\/(sha256:[a-f0-9]{64})$/.exec(
+            url.pathname,
+          )) !== null
+        ) {
+          const digest = m[2];
+          const b = digest === undefined ? undefined : blobs.get(digest);
+          if (b === undefined) return send(404);
+          return send(200, req.method === "HEAD" ? "" : b, {
+            "content-length": String(b.length),
+          });
+        }
+        send(404);
+      })(),
+  );
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   return {

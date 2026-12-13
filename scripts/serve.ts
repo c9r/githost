@@ -135,9 +135,9 @@ async function shutdown(code: number): Promise<void> {
   removeState();
   process.exit(code);
 }
-process.on("SIGINT", () => shutdown(130));
-process.on("SIGTERM", () => shutdown(143));
-process.on("SIGHUP", () => shutdown(129));
+process.on("SIGINT", () => void shutdown(130));
+process.on("SIGTERM", () => void shutdown(143));
+process.on("SIGHUP", () => void shutdown(129));
 // Last resort (an uncaught error, process.exit elsewhere): no group outlives serve.
 // Removing the state here too, not only at the end of shutdown(): a caller that stops serve and
 // exits closes our stderr, the next log line throws EPIPE, and serve exits mid-shutdown; every
@@ -475,7 +475,7 @@ function startWrangler(): ChildProcess {
     },
   );
   children.push(wrangler);
-  wrangler.on("exit", (c) => (log(`wrangler exited (${c})`), shutdown(1)));
+  wrangler.on("exit", (c) => (log(`wrangler exited (${c})`), void shutdown(1)));
   forward(wrangler.stdout, "[gateway]");
   forward(wrangler.stderr, "[gateway]");
   return wrangler;

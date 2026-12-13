@@ -14,6 +14,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
+import type * as Playwright from "playwright-core";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
@@ -1705,7 +1706,7 @@ try {
         );
       const { chromium } = createRequire(join(root, "package.json"))(
         "playwright-core",
-      ) as typeof import("playwright-core");
+      ) as typeof Playwright;
       const chrome = await chromium.connectOverCDP(programBrowser);
       const bad: string[] = [];
       const schemes: [number, "light" | "dark"][] = [
