@@ -183,6 +183,8 @@ export type Decisions = {
   for_you: Decision[];
   /** Decided, most recently first, at most DECISIONS_DECIDED. */
   decided: Decision[];
+  /** The page's own decision folder's README; null without one. */
+  description: Description | null;
 };
 /** GET /api/repos/:repo/decisions/<path>: one decision, its file's blob and body, and whether this viewer may decide it. */
 export type DecisionPage = Decision & {
@@ -291,6 +293,20 @@ type RawIssueFile =
       front: Front;
       /** A diff's files only. */
       changed_keys?: string[] | undefined;
+      /** Read from its project's branch, not the default branch. */
+      branch?: string | undefined;
+    }
+  | {
+      path: string;
+      project: string;
+      /** A README in an issue or decision folder: the folder's description. */
+      kind: "issue_readme" | "decision_readme";
+      title: string;
+      front: Front;
+      changed_keys?: string[] | undefined;
+      branch?: string | undefined;
+      body: string;
+      body_truncated: boolean;
     }
   | {
       path: string;
@@ -317,6 +333,8 @@ type RawIssueFile =
 type RawIssues = {
   sig: string;
   built_from: string;
+  /** The project branches read, and their tips: the next diff starts from them. */
+  sources: Record<string, string>;
   at: number;
   files: RawIssueFile[];
 } & (
@@ -717,6 +735,8 @@ function clearIssues(sql: SqlStorage): void {
     "issues_sig",
     "issues_cursor",
     "issues_build",
+    "issues_sources",
+    "issues_build_sources",
   ])
     metaSet(sql, k, undefined);
 }
@@ -725,7 +745,7 @@ function clearIssues(sql: SqlStorage): void {
 type IssuesAsk =
   | Record<string, never>
   | { cursor: string }
-  | { from: string; sig: string };
+  | { from: string; sig: string; sources: Record<string, string> };
 
 /**
  * What to ask the engine for: the next page while a rebuild of this tip runs (a moved tip starts
@@ -748,7 +768,17 @@ function issuesAsk(
   }
   const from = metaGet(sql, "issues_from");
   const sig = metaGet(sql, "issues_sig");
-  return from !== undefined && sig !== undefined ? { from, sig } : {};
+  const sources = metaGet(sql, "issues_sources");
+  return from !== undefined && sig !== undefined
+    ? {
+        from,
+        sig,
+        sources:
+          sources === undefined
+            ? {}
+            : (JSON.parse(sources) as Record<string, string>),
+      }
+    : {};
 }
 
 /** A decision's asker or feedback as the index stores it: the commit, its time, and its author. */
@@ -841,11 +871,12 @@ function applyIssues(
   }
   const put = (table: string, f: Exclude<RawIssueFile, { deleted: true }>) => {
     const d = f.kind === "decision" ? f : undefined;
+    const text = f.kind === "issue" ? undefined : f;
     const by = d?.decided_by ?? undefined;
     const asks = d === undefined ? undefined : asksOf(sql, d, who);
     sql.exec(
-      `INSERT OR REPLACE INTO ${table} (path, project, title, front, at, sha, changed_keys, kind, blob_oid, body, decided_sha, decided_at, decided_author, known, asked_sha, asked_at, asked_author, feedback_sha, feedback_at, feedback_author)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT OR REPLACE INTO ${table} (path, project, title, front, at, sha, changed_keys, kind, blob_oid, body, decided_sha, decided_at, decided_author, known, asked_sha, asked_at, asked_author, feedback_sha, feedback_at, feedback_author, branch)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       f.path,
       f.project,
       f.title,
@@ -856,7 +887,9 @@ function applyIssues(
       f.kind,
       d?.oid ?? null,
       // A body cut at its cap ends with U+0000, which the read strips (`body_truncated`).
-      d === undefined ? null : d.body + (d.body_truncated ? "\u0000" : ""),
+      text === undefined
+        ? null
+        : text.body + (text.body_truncated ? "\u0000" : ""),
       by?.sha ?? null,
       by?.at ?? null,
       by === undefined ? null : JSON.stringify(who(by.author)),
@@ -869,8 +902,10 @@ function applyIssues(
       asks?.feedback === undefined
         ? null
         : JSON.stringify(asks.feedback.author),
+      f.kind === "decision" ? null : (f.branch ?? null),
     );
   };
+  const sources = JSON.stringify(i.sources);
   if (i.mode === "diff") {
     for (const f of i.files) {
       if ("deleted" in f)
@@ -879,14 +914,25 @@ function applyIssues(
     }
     metaSet(sql, "issues_from", i.built_from);
     metaSet(sql, "issues_sig", i.sig);
+    metaSet(sql, "issues_sources", sources);
     return;
   }
-  // A rebuild's page: the first starts the staging table over. A page holds no gone files.
+  // A rebuild's page: the first starts the staging table over. A page holds no gone files. A
+  // later page that read other project branches than the first (one moved, or appeared) would
+  // mix two states: the rebuild starts over from its first path ("" sorts before every path).
+  if ("cursor" in ask && metaGet(sql, "issues_build_sources") !== sources) {
+    sql.exec("DELETE FROM record_issues_next");
+    metaSet(sql, "issues_cursor", "");
+    metaSet(sql, "issues_build", i.built_from);
+    metaSet(sql, "issues_build_sources", sources);
+    return;
+  }
   if (!("cursor" in ask)) sql.exec("DELETE FROM record_issues_next");
   for (const f of i.files) if (!("deleted" in f)) put("record_issues_next", f);
   if (i.next !== null) {
     metaSet(sql, "issues_cursor", i.next);
     metaSet(sql, "issues_build", i.built_from);
+    metaSet(sql, "issues_build_sources", sources);
     return;
   }
   sql.exec("DELETE FROM record_issues");
@@ -894,8 +940,10 @@ function applyIssues(
   sql.exec("DELETE FROM record_issues_next");
   metaSet(sql, "issues_cursor", undefined);
   metaSet(sql, "issues_build", undefined);
+  metaSet(sql, "issues_build_sources", undefined);
   metaSet(sql, "issues_from", i.built_from);
   metaSet(sql, "issues_sig", i.sig);
+  metaSet(sql, "issues_sources", sources);
 }
 
 /** True while a rebuild of the index has pages to go (the alarm comes back for them). */
@@ -1129,6 +1177,15 @@ export type Card = {
   labels: string[];
   /** When the index last saw the file change (ISO 8601). */
   updated: string;
+  /** The branch the card is read from: its project's branch (`project/{name}`) when it has one; null for the default branch. */
+  branch: string | null;
+};
+/** A folder's README (`README.md`, any case): its description, never a card or a decision. */
+export type Description = {
+  path: string;
+  markdown: string;
+  truncated: boolean;
+  branch: string | null;
 };
 export type Board = {
   /** The page's project ("" for the root); the board rolls up its issues and those of the projects below it. */
@@ -1142,6 +1199,8 @@ export type Board = {
   built_from: string | null;
   /** Listed columns first (even empty), then other values in use; "No state" (value null) leads when any issue has none. */
   columns: { value: string | null; count: number; cards: Card[] }[];
+  /** The page's own issue folder's README; null without one. */
+  description: Description | null;
 };
 
 const KEY = /^[A-Za-z0-9_-]{1,64}$/;
@@ -1197,16 +1256,17 @@ export function readBoard(
       col: string | null;
       rnk: string | null;
       total: number;
+      branch: string | null;
     }>(
       `WITH b AS (
-         SELECT path, project, title, front, at,
+         SELECT path, project, title, front, at, branch,
            COALESCE(json_extract(front, ? || '[0]'), json_extract(front, ?)) AS col,
            COALESCE(json_extract(front, ? || '[0]'), json_extract(front, ?)) AS rnk
          FROM record_issues WHERE kind = 'issue' AND (project = ? OR (${range.where}))
        ), n AS (
          SELECT *, ROW_NUMBER() OVER (PARTITION BY col ORDER BY rnk IS NULL, rnk, at DESC, path) AS rn, COUNT(*) OVER (PARTITION BY col) AS total FROM b
        )
-       SELECT path, project, title, front, at, col, rnk, total FROM n WHERE rn <= ? ORDER BY rn`,
+       SELECT path, project, title, front, at, col, rnk, total, branch FROM n WHERE rn <= ? ORDER BY rn`,
       `$."${column}"`,
       `$."${column}"`,
       `$."${order}"`,
@@ -1242,6 +1302,7 @@ export function readBoard(
       assignees: strings(front["assignees"]),
       labels: strings(front["labels"]),
       updated: new Date(r.at).toISOString(),
+      branch: r.branch,
     });
   }
   const columns: Board["columns"] = [];
@@ -1263,6 +1324,34 @@ export function readBoard(
     pending: issuesBuilding(sql),
     built_from: metaGet(sql, "issues_from") ?? null,
     columns,
+    description: readDescription(sql, "issue_readme", page),
+  };
+}
+
+/**
+ * A page's own folder's README: the shallowest one the index holds for the project itself (a
+ * project below has its own). One indexed read.
+ */
+function readDescription(
+  sql: SqlStorage,
+  kind: "issue_readme" | "decision_readme",
+  page: string,
+): Description | null {
+  const r = sql
+    .exec<{ path: string; body: string | null; branch: string | null }>(
+      "SELECT path, body, branch FROM record_issues WHERE kind = ? AND project = ? ORDER BY length(path), path LIMIT 1",
+      kind,
+      page,
+    )
+    .toArray()[0];
+  if (r === undefined) return null;
+  const body = r.body ?? "";
+  const truncated = body.endsWith("\u0000");
+  return {
+    path: r.path,
+    markdown: truncated ? body.slice(0, -1) : body,
+    truncated,
+    branch: r.branch,
   };
 }
 
@@ -1297,8 +1386,9 @@ function readAssigned(
       title: string;
       front: string;
       at: number;
+      branch: string | null;
     }>(
-      `SELECT path, project, title, front, at FROM record_issues
+      `SELECT path, project, title, front, at, branch FROM record_issues
        WHERE kind = 'issue' AND (project = ? OR (${range.where}))
          AND COALESCE(${first("front", column)}, '') != 'done'
          AND EXISTS (SELECT 1 FROM json_each(front, '$.assignees') a WHERE lower(ltrim(a.value, '@')) = ?)
@@ -1322,6 +1412,7 @@ function readAssigned(
         assignees: strings(front["assignees"]),
         labels: strings(front["labels"]),
         updated: new Date(r.at).toISOString(),
+        branch: r.branch,
       };
     });
 }
@@ -1495,6 +1586,7 @@ function readDecisions(
       "d.decided_at IS NULL, d.decided_at DESC, d.path",
       DECISIONS_DECIDED,
     ),
+    description: readDescription(sql, "decision_readme", page),
   };
 }
 
