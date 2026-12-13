@@ -4541,7 +4541,7 @@ try {
                   )
                 : !line.includes("changed since"))
           : line === "",
-        `the status's facts (${since} changed since): ${line.replace(/<[^>]*>/g, "") || "none"}`,
+        `the status's facts (${since} changed since): ${line !== "" ? line.replace(/<[^>]*>/g, "") : "none"}`,
       );
 
       // An issue file's page: the issue it's part of, its children by state with how many are
@@ -4589,10 +4589,10 @@ try {
         "/acceptance/brd/record/launch/issues/stray.md",
       );
       expect(
-        /Part of\s*<a href="\/acceptance\/brd\/record\/launch\/issues\/goal\.md">Ship the docs<\/a>/.test(
+        /Part of\s*<a href="\/acceptance\/brd\/record\/launch\/issues\/goal\.md"[^>]*>Ship the docs<\/a>/.test(
           kid.html,
         ) &&
-          /launch\/issues\/gone\.md<\/code>\s*<span>\(not found\)/.test(
+          /launch\/issues\/gone\.md<\/code>\s*<span[^>]*>\(not found\)/.test(
             stray.html,
           ),
         "a child names the issue it's part of; a parent that isn't there reads as its path, not found",
