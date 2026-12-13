@@ -47,8 +47,8 @@ const Chip = ({ name, full }: { name: string; full: string }) => <span className
 function Change({ repo, old, now }: { repo: string; old: string; now: string }) {
   const how = describeUpdate(old, now);
   if (how === "created") return <span>at <Oid repo={repo} oid={now} /></span>;
-  if (how === "deleted") return <span>was <span className="mono" title={old}>{short(old)}</span></span>;
-  return <span><span className="mono" title={old}>{short(old)}</span> → <Oid repo={repo} oid={now} /></span>;
+  if (how === "deleted") return <span>{"was "}<span className="mono" title={old}>{short(old)}</span></span>;
+  return <span><span className="mono" title={old}>{short(old)}</span>{" → "}<Oid repo={repo} oid={now} /></span>;
 }
 
 /** What a ref update did, as a verb and the ref. */
@@ -70,7 +70,9 @@ const pr = (e: { repo: string; number: number }) => <a href={pullPath(e.repo, e.
 interface RowProps { e: GitEvent; run?: RefUpdate[]; at?: string; fresh: boolean; showWho: boolean; showRepo: boolean; owner?: string }
 
 function Row({ e, run, at, fresh, showWho, showRepo, owner }: RowProps) {
-  const inRepo = showRepo ? <> in <a href={repoPath(e.repo)}>{e.repo}</a></> : null;
+  // Words that run into an element are written as strings ({"opened "}): a formatter that wraps
+  // the line keeps them one text node, so the server's markup stays as it was.
+  const inRepo = showRepo ? <>{" in "}<a href={repoPath(e.repo)}>{e.repo}</a></> : null;
   let what: React.ReactNode;
   let quote: React.ReactNode = null;
   let meta: React.ReactNode[] = [];
@@ -86,7 +88,7 @@ function Row({ e, run, at, fresh, showWho, showRepo, owner }: RowProps) {
     }
     case "pull_request": {
       if (e.action === "opened") {
-        what = <>opened <a className="fe-title" href={pullPath(e.repo, e.number)}>{e.title}</a> <span className="fe-num">#{e.number}</span>{inRepo}</>;
+        what = <>{"opened "}<a className="fe-title" href={pullPath(e.repo, e.number)}>{e.title}</a> <span className="fe-num">#{e.number}</span>{inRepo}</>;
         const base = e.pull_request?.base?.ref;
         if (base || at) meta.push(<span key="t">{base && <>into <Chip name={refWords(base).name} full={base} /></>}{at && <>{base ? " " : ""}at <Oid repo={e.repo} oid={at} /></>}</span>);
       } else if (e.action === "synchronize") {
@@ -94,7 +96,7 @@ function Row({ e, run, at, fresh, showWho, showRepo, owner }: RowProps) {
         if (at) meta.push(<span key="a">at <Oid repo={e.repo} oid={at} /></span>);
       } else if (e.action === "closed" && e.merged) {
         const base = e.pull_request?.base?.ref;
-        what = <>merged {pr(e)}{base && <> into <Chip name={refWords(base).name} full={base} /></>}{inRepo}</>;
+        what = <>merged {pr(e)}{base && <>{" into "}<Chip name={refWords(base).name} full={base} /></>}{inRepo}</>;
         if (e.merge_commit_sha) meta.push(<span key="m">{e.merge_method === "fast-forward" ? "fast-forward to" : `${e.merge_method ?? "merge"} as`} <Oid repo={e.repo} oid={e.merge_commit_sha} /></span>);
       } else what = <>{e.action} {pr(e)}{inRepo}</>;
       break;
@@ -108,7 +110,7 @@ function Row({ e, run, at, fresh, showWho, showRepo, owner }: RowProps) {
       if (e.body) quote = <>{e.path && <span className="mono fe-path">{e.path}{e.line ? `:${e.line}` : ""}</span>}{excerpt(e.body)}</>;
       break;
     case "issue_comment":
-      what = <>commented on {e.pull ? pr(e) : <a href={issuePath(e.repo, e.number)}>issue #{e.number}</a>}{inRepo}</>;
+      what = <>{"commented on "}{e.pull ? pr(e) : <a href={issuePath(e.repo, e.number)}>issue #{e.number}</a>}{inRepo}</>;
       if (e.body) quote = excerpt(e.body);
       break;
     default:
@@ -125,7 +127,7 @@ function Row({ e, run, at, fresh, showWho, showRepo, owner }: RowProps) {
       {showWho && <span className="fe-mark"><Mark name={e.agent} kind={e.kind} /></span>}
       <div className="fe-main">
         <p className="fe-line">
-          {showWho && <><a className="fe-name" href={agentPath(e.agent)}>{e.agent}</a>{e.kind === "agent" && <span className="sr-only"> (agent)</span>}{owner && <span className="fe-for"> for <a href={orgPath(owner)}>{owner}</a></span>}{" "}</>}
+          {showWho && <><a className="fe-name" href={agentPath(e.agent)}>{e.agent}</a>{e.kind === "agent" && <span className="sr-only"> (agent)</span>}{owner && <span className="fe-for">{" for "}<a href={orgPath(owner)}>{owner}</a></span>}{" "}</>}
           {what}
         </p>
         {quote && <p className="fe-quote">{quote}</p>}
