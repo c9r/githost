@@ -1187,7 +1187,7 @@ dl.facts dd {
    neutral for what's undoable), what happens in reading-size words, then the act and Cancel.
    The sheet's own edge is the plain border in both themes; the head alone says danger. */
 .confirm {
-  border: 1px solid var(--border-default);
+  border: 1px solid var(--border-surface); border-radius: var(--radius-container);
   background: var(--bg-canvas);
   box-shadow: var(--shadow-card);
 }
@@ -1511,7 +1511,7 @@ a.set-name:hover {
   flex-direction: column;
   gap: var(--space-4);
   padding: var(--space-6) var(--space-5);
-  border: 1px solid var(--border-default);
+  border: 1px solid var(--border-surface); border-radius: var(--radius-container);
   background: var(--bg-canvas);
   box-shadow: var(--shadow-card);
 }
@@ -1595,4 +1595,20 @@ a.set-name:hover {
 .auth-as {
   font-weight: var(--fw-medium);
   color: var(--fg-default);
+}
+
+/* ---- Sheet corners. A sheet takes the container radius; the parts that paint at its corners (a
+   head band, a gray foot, the last row's hover) round with it, the radius less its 1px border, so
+   nothing pokes past the curve. Nothing is clipped, so a menu inside still opens out of it. */
+:where(.lsheet, .sr-sheet, .nt-group, .feed, .pf-stats, .pf-creds, .ag-sheet, .auth-sheet, .err, .confirm, .oi-sheet, .rp-sheet, .op-sheet, .nr-sheet, .profile-card)
+  > :where(:first-child, .sr-only:first-child + *) {
+  border-start-start-radius: calc(var(--radius-container) - 1px);
+  border-start-end-radius: calc(var(--radius-container) - 1px);
+}
+:where(.lsheet, .sr-sheet, .nt-group, .feed, .pf-stats, .pf-creds, .ag-sheet, .auth-sheet, .err, .confirm, .oi-sheet, .rp-sheet, .op-sheet, .nr-sheet, .profile-card) > :last-child,
+:where(.lsheet, .sr-sheet, .nt-group, .feed, .pf-stats, .pf-creds, .ag-sheet, .auth-sheet, .err, .confirm, .oi-sheet, .rp-sheet, .op-sheet, .nr-sheet, .profile-card)
+  > :where(ul, ol):last-child
+  > li:last-child {
+  border-end-start-radius: calc(var(--radius-container) - 1px);
+  border-end-end-radius: calc(var(--radius-container) - 1px);
 }

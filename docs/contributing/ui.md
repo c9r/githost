@@ -382,6 +382,12 @@ first mark (a disc, a pill, a callout, an icon) starts on the inset, centered on
 line; no row hangs its mark in a gutter. A strip of tabs hangs its padding outside the inset, so the
 first tab's icon or word is on it.
 
+A sheet on the ground is an object: the surface stroke (`--border-surface`) and the container radius,
+with the parts that paint at its corners (a head band, the last row) rounded to match rather than
+clipped, so its menus still open out. The gate's `squareRule` flags any sheet that isn't, except
+the parts of a whole (steps joined edge to edge, a full-bleed bar) and controls, which keep their
+own radius.
+
 **Spacing.** Every padding, margin and gap is one of the levels in `tokens.css`: `--space-pair` (an
 icon and its own word), `--space-inline` (between things in a line), `--pad-row` (inside a row, which
 centers its content), `--pad-sheet` (a sheet's head, body and foot), `--gap-rows` (between items in a

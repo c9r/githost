@@ -31,7 +31,7 @@ const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: 
   )}
 </ProfileLayout>
 <style>
-  .op-sheet { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border-default); background: var(--bg-canvas); box-shadow: var(--shadow-card); }
+  .op-sheet { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border-surface); border-radius: var(--radius-container); background: var(--bg-canvas); box-shadow: var(--shadow-card); }
   .op-row { display: grid; grid-template-columns: 2rem minmax(0, 1fr) auto; gap: var(--space-4); align-items: baseline; padding: var(--space-3) var(--card-pad); }
   .op-row > :global(.mark) { align-self: center; } /* a box among words: centered on them */
   .op-row + .op-row { border-top: 1px solid var(--border-muted); }

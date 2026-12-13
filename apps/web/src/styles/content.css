@@ -77,7 +77,7 @@
    Overview's "Agent activity": the mark in a gutter, the name and whom it acts for, the act
    as a sentence at UI size, what someone wrote at reading color, then the commit and session. */
 .feed {
-  border: 1px solid var(--border-surface);
+  border: 1px solid var(--border-surface); border-radius: var(--radius-container);
   background: var(--bg-canvas);
   box-shadow: var(--shadow-card);
   min-width: 0;
