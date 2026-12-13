@@ -436,14 +436,14 @@ const README_SHOTS: {
     theme: "light",
     width: 1024,
     to: "hero.light.webp",
-    clip: { x: 0, y: 0, w: 1024, h: 640 },
+    clip: { x: 0, y: 0, w: 1024, h: 590 },
   },
   {
     id: "needs-you",
     theme: "dark",
     width: 1024,
     to: "hero.dark.webp",
-    clip: { x: 0, y: 0, w: 1024, h: 640 },
+    clip: { x: 0, y: 0, w: 1024, h: 590 },
   },
   // The grid, in the README's order, each clip what its caption says.
   // Agent activity: what each agent did and for whom.
