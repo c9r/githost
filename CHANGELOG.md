@@ -11,6 +11,7 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
+- **Scale — sign-in:** a returning sign-in reads its identity from the directory database and writes to the Registry only when something changed: a new identity, a claim, a new email, or a day since the identity was last stamped. So an identity's `lastUsedAt` is now to the day. Identity changes reach the database ahead of any other pending directory writes, so an unlinked identity can't sign in from a stale copy. No action needed.
 ## v0.7.10 (2026-12-13, e0476c7c)
 
 - **Fix — record:** in a repository with `.githost/`, the root is always a project. A config naming `issues:` and `board:` but no `status:` or `plan:` made no project at all, so its issues read as notes, `conversation` found no issue and the schema was empty, with no warning. Below the root, a status or plan file still marks a project, and `projects.include`/`exclude` never remove the root. An issue's `front` keeps empty values as written: `assignees: []`, or a bare `assignees:`, is an empty list, not left out. The issue index rebuilds once. No action needed.

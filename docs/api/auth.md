@@ -164,7 +164,8 @@ which end in the same `githost_session` cookie as `POST /api/session`. The API a
   {"ciMinutes", "storage", "repositories", "agents"}}]` in the operator's order (a missing limit is
   unlimited; Stripe ids never appear). Limited per address like any anonymous call.
 - `GET /api/me/identities` (people) → `[{"provider", "providerName", "issuer", "subject", "email",
-  "createdAt", "lastUsedAt", "enabled"}]`: the signed-in person's linked identities.
+  "createdAt", "lastUsedAt", "enabled"}]`: the signed-in person's linked identities. `lastUsedAt`
+  is to the day: a sign-in within a day of the last one, with the same email, records nothing.
 - `DELETE /api/me/identities/:provider/:subject` → `204`; `409` for the last one still usable.
 - `GET /api/admin/signin` (admin) → `{"name", "join", "domains", "verifiedEmail", "claimed",
   "invites": [{"email", "invitedBy", "createdAt", "usedBy", "usedAt"}], "providers"}`.

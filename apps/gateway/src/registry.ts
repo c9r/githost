@@ -77,6 +77,8 @@ export const REGISTRY_MIRROR: readonly MirrorTable[] = [
       "createdAt",
       "lastUsedAt",
     ],
+    // Sign-in reads identities from D1 (signinUnchanged): an unlink reaches it ahead of any backlog.
+    first: true,
   },
   // How many repositories each account reaches (migrations/registry/0009-reach.sql): a site
   // administrator's GET /api/agents reads it from D1.
