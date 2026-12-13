@@ -1,4 +1,4 @@
-// Brand trial (stones): the error and empty states' words, in one place so brand can swap them.
+// Brand: the error and empty states' words, in one place so brand can swap them.
 // From program project/brand projects/brand/strategy/platform.md (v2): the first sentence says what's
 // true, the second what would change it or what's safe, and nobody is blamed.
 export const COPY = {

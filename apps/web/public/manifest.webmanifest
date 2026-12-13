@@ -1,0 +1,12 @@
+{
+  "name": "githost",
+  "short_name": "githost",
+  "start_url": "/",
+  "display": "browser",
+  "background_color": "#fbfaf7",
+  "icons": [
+    { "src": "/app-icon-day.svg", "type": "image/svg+xml", "sizes": "any" },
+    { "src": "/icon-day-512.png", "type": "image/png", "sizes": "512x512" },
+    { "src": "/icon-day-180.png", "type": "image/png", "sizes": "180x180" }
+  ]
+}

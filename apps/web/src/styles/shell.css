@@ -40,9 +40,8 @@
 .brand-name {
   letter-spacing: -0.01em;
 }
-/* The identity's lockup: lockup-small (F8: the stones' gap drawn open for small sizes), the mark 20px
-   high (brand-lead), 18px on phones (in the drawer); the dark drawing in dark. The drawing's height is 1.817 × the mark
-   (id-symbol). Its viewBox keeps the g's descender, so a centered box puts the word's baseline below the
+/* The identity's lockup: the curl-G and the wordmark, its ascender 20px high (brand-lead), 18px on phones
+   (in the drawer); the dark drawing in dark. The drawing's height is 1.817 × the ascender (133 of 73.2 units). Its viewBox keeps the g's descender, so a centered box puts the word's baseline below the
    nav's: it is lifted onto that baseline (measured with Red Hat Text beside it: 4.5px at 20px, 3.5px at
    18px). No settle: the brand's motion waits for an arrival to tie it to. */
 .brand-lockup { display: block; line-height: 0; }
