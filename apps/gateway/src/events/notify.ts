@@ -303,8 +303,9 @@ export async function notifyConsumer(
     // The actor's own change is a look at the subject (events/slots.ts): it closes the actor's
     // pending slot, so the net change it hears of later is only what others did. It rides on the
     // actor's snapshot delivery when there is one, and is keyed by the event like every delivery,
-    // so a redelivery is one look. None when the actor is told of its own change (ci_activity).
-    if ("notify" in ev && ev.notify !== undefined) {
+    // so a redelivery is one look. None when the actor is told of its own change (ci_activity),
+    // and none for an app (`githost` when the record pass can't tell who pushed): it has no Inbox.
+    if ("notify" in ev && ev.notify !== undefined && ev.actor.kind !== "app") {
       const actor = ev.actor.login;
       const look = {
         look: true,
