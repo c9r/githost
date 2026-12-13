@@ -98,6 +98,7 @@ void describe("the message", () => {
       type: "watch",
       repo: "acme/web",
       number: undefined,
+      path: undefined,
       title: "docs/**",
       url: "https://git.example.com/acme/web/compare/a...b",
     },
@@ -189,14 +190,61 @@ void describe("the message", () => {
     assert.equal(flat("x".repeat(100), 10), `${"x".repeat(9)}…`);
   });
 
-  void test("an answer in an unknown shape is no delivery; an unknown line is counted, not guessed", () => {
+  void test("an issue file by its path; a reason or type this version doesn't know, in githost's word", () => {
+    const d = parseDelivery({
+      delivery: {
+        id: "f",
+        lines: [
+          {
+            thread: "9",
+            reason: "assign",
+            subject: {
+              type: "issue",
+              repo: "githost/program",
+              path: "projects/notify/issues/plugin-in-use.md",
+              title: "Agents receive notifications",
+              url: "https://g.example/githost/program/blob/main/projects/notify/issues/plugin-in-use.md",
+            },
+            change: "assigned to you by notify-lead",
+          },
+          {
+            thread: "10",
+            reason: "goal_closed",
+            subject: {
+              type: "goal",
+              repo: "a/b",
+              title: "Ship it",
+              url: "https://g.example/a/b",
+            },
+            change: "",
+          },
+        ],
+        more: 0,
+      },
+    });
+    assert.ok(d !== null && d !== undefined);
+    const lines = render(d).split("\n");
+    assert.equal(
+      lines[1],
+      '- githost/program:projects/notify/issues/plugin-in-use.md "Agents receive notifications": assigned to you by notify-lead. Read: https://g.example/githost/program/blob/main/projects/notify/issues/plugin-in-use.md',
+    );
+    assert.equal(
+      lines[2],
+      '- a/b goal "Ship it": goal closed. Read: https://g.example/a/b',
+    );
+  });
+
+  void test("an answer in an unknown shape is no delivery; a line without a reason is counted, not guessed", () => {
     assert.equal(parseDelivery({ delivery: null }), null);
     assert.equal(parseDelivery({ items: [] }), undefined);
     assert.equal(parseDelivery({ delivery: { lines: [] } }), undefined);
     const d = parseDelivery({
       delivery: {
         id: "z",
-        lines: [issue(1), { thread: "2", reason: "poke" }],
+        lines: [
+          issue(1),
+          { thread: "2", subject: { type: "issue", repo: "a/b" } },
+        ],
         more: 1,
       },
     });

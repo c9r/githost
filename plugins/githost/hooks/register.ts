@@ -37,20 +37,21 @@ const MAX_BACKOFF_TICKS = 60;
 
 // ---- the wire (githost's take_delivery / ack_delivery) ----
 
-export type Reason =
-  | "assign"
-  | "review_requested"
-  | "mention"
-  | "comment"
-  | "decision"
-  | "watch"
-  | "next";
+/**
+ * Why a subject is the agent's, in githost's words (GitHub's reasons, plus
+ * githost's own: watch, next, decision). Any string: a reason this version
+ * doesn't know is still delivered, in githost's word for it.
+ */
+export type Reason = string;
 
 export interface Subject {
-  type: "issue" | "pull_request" | "decision" | "watch";
+  /** issue, pull_request, watch, decision; any other is shown by its name. */
+  type: string;
   /** owner/name */
   repo: string;
   number: number | undefined;
+  /** An issue kept as a file: its path, where it has no number. */
+  path: string | undefined;
   title: string;
   url: string;
 }
@@ -78,22 +79,6 @@ export interface Delivery {
   more: number;
 }
 
-const REASONS: readonly Reason[] = [
-  "assign",
-  "review_requested",
-  "mention",
-  "comment",
-  "decision",
-  "watch",
-  "next",
-];
-const TYPES: readonly Subject["type"][] = [
-  "issue",
-  "pull_request",
-  "decision",
-  "watch",
-];
-
 type Obj = Record<string, unknown>;
 const isObj = (x: unknown): x is Obj =>
   typeof x === "object" && x !== null && !Array.isArray(x);
@@ -105,8 +90,8 @@ function parseLine(x: unknown): Line | undefined {
   const s = x.subject;
   const thread =
     typeof x.thread === "number" ? String(x.thread) : str(x, "thread");
-  const reason = REASONS.find((r) => r === x.reason);
-  const type = TYPES.find((t) => t === s.type);
+  const reason = str(x, "reason");
+  const type = str(s, "type");
   const repo = str(s, "repo");
   const title = str(s, "title") ?? "";
   const url = str(s, "url") ?? "";
@@ -133,6 +118,7 @@ function parseLine(x: unknown): Line | undefined {
       type,
       repo,
       number: typeof s.number === "number" ? s.number : undefined,
+      path: str(s, "path"),
       title,
       url,
     },
@@ -143,8 +129,9 @@ function parseLine(x: unknown): Line | undefined {
 
 /**
  * Reads take_delivery's answer: a delivery, `null` (nothing settled in the
- * wait), or `undefined` when the answer isn't githost's shape. A line githost
- * sends in a shape this version doesn't know is left out, not guessed at.
+ * wait), or `undefined` when the answer isn't githost's shape. A line without
+ * a thread, a reason, a subject's type or its repository can't be pointed at:
+ * it's counted with `more`, not guessed at.
  */
 export function parseDelivery(x: unknown): Delivery | null | undefined {
   if (!isObj(x) || !("delivery" in x)) return undefined;
@@ -182,29 +169,35 @@ export function flat(text: string, max: number): string {
   return one.length > max ? `${one.slice(0, max - 1)}…` : one;
 }
 
-const WHY: Record<Reason, string> = {
+const WHY: Record<string, string> = {
   assign: "assigned to you",
   review_requested: "your review is requested",
   mention: "you're mentioned",
+  team_mention: "your team is mentioned",
   comment: "you're in it",
+  author: "yours",
+  state_change: "its state changed",
+  ci_activity: "your CI run",
   decision: "asks you to decide",
   watch: "your watch",
   next: "you're next",
 };
 
+/** Why it's yours: githost's reason in words, or its own name for one this version doesn't know. */
+const why = (reason: string): string =>
+  WHY[reason] ?? flat(reason.replace(/_/g, " "), 40);
+
 function subjectRef(s: Subject): string {
   const repo = flat(s.repo, 80);
   const title = flat(s.title, 72);
   const quoted = title === "" ? "" : ` "${title}"`;
-  switch (s.type) {
-    case "issue":
-    case "pull_request":
-      return `${repo}#${s.number ?? "?"}${quoted}`;
-    case "decision":
-      return `${repo} decision${quoted}`;
-    case "watch":
-      return `${repo} watch${quoted}`;
-  }
+  if (s.number !== undefined) return `${repo}#${s.number}${quoted}`;
+  if (s.path !== undefined) return `${repo}:${flat(s.path, 120)}${quoted}`;
+  const kind =
+    s.type === "pull_request"
+      ? "pull request"
+      : flat(s.type.replace(/_/g, " "), 30);
+  return `${repo} ${kind}${quoted}`;
 }
 
 const short = (oid: string): string =>
@@ -225,13 +218,13 @@ function readAt(l: Line): string {
 /** One line per subject: what, why it's yours, what changed, where to read. */
 export function renderLine(l: Line): string {
   const change = flat(l.change, 120);
-  const why = WHY[l.reason];
+  const reason = why(l.reason);
   // githost's change may already say why ("assigned to you by ana"): say it once.
-  const said = change.toLowerCase().startsWith(why.toLowerCase())
+  const said = change.toLowerCase().startsWith(reason.toLowerCase())
     ? change
     : change === ""
-      ? why
-      : `${why}; ${change}`;
+      ? reason
+      : `${reason}; ${change}`;
   return `- ${subjectRef(l.subject)}: ${said}. Read: ${readAt(l)}`;
 }
 
