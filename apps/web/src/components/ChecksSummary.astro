@@ -40,8 +40,10 @@ interface Props {
   required?: RequiredCheck[];
   /** Whom each agent acts for (lib/collab.ts ownersOf): "reported by builder-7 for ines". */
   owners?: Map<string, string>;
+  /** Link each check to its job or target. Off for fixed example data (the front page). Default true. */
+  link?: boolean | undefined;
 }
-const { repo, checks, statuses, level = 2, canApprove = false, row = false, required = [], owners = new Map() } = Astro.props;
+const { repo, checks, statuses, level = 2, canApprove = false, row = false, required = [], owners = new Map(), link = true } = Astro.props;
 const requiredNames = new Set(required.map((x) => x.context));
 // Required checks githost must run (app_id 15368): a report of one is shown, and never counts.
 const runnerOnly = new Set(required.filter((x) => x.app_id === RUNNER_APP_ID).map((x) => x.context));
@@ -111,7 +113,7 @@ const safe = (u: string | null) => (u && (u.startsWith("/") || /^https?:\/\//.te
       <p class="checks-req-d">{roll}</p>
     <ul class="checks-req-list">
       {rows.map((r) => {
-        const href = safe(r.href);
+        const href = link ? safe(r.href) : null;
         return (
           <li class="check-row">
             <StateLabel kind="run" state={r.void ? "waiting" : r.state} label={r.void ? `${ciWord(r.state)} · not counted` : ciWord(r.state)} size="sm" />
@@ -133,7 +135,7 @@ const safe = (u: string | null) => (u && (u.startsWith("/") || /^https?:\/\//.te
     <p class="checks-roll"><StateLabel kind="run" state={overall} label={overall === "failure" ? "failing" : overall === CANCELED ? "canceled" : overall === "in_progress" ? (waiting ? "running" : "waiting") : overall === "success" ? "passing" : "neutral"} size="sm" /> <span>{roll}</span></p>
     <ul class="box-rows">
       {rows.map((r) => {
-        const href = safe(r.href);
+        const href = link ? safe(r.href) : null;
         return (
           <li class="box-row check-row">
             <StateLabel kind="run" state={r.void ? "waiting" : r.state} label={r.void ? `${ciWord(r.state)} · not counted` : ciWord(r.state)} size="sm" />
