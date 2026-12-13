@@ -11,10 +11,14 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
+## v0.7.4 (2026-12-13, e39dbdf6)
+
 - **Security — MCP:** a connecting app's `client_name`, from its own metadata document, is one plain line wherever githost shows or writes it (the consent page, Settings → Connections, a commit's `Via-Client:` trailer): runs of whitespace, control, line-separator and format characters, bidi overrides included, become one space. A name can no longer add a trailer to your commit or reorder what the consent page shows. No action needed.
 - **API — MCP:** a connection has its own tools, acting as you: `repos`, `program_status`, `record` (files, directories, history and diffs, by `read`), `project`, `board`, `decision`, `search`, and `decide(repo, item, choice)`, whose commit is yours and ends with `Via: claude-chat` and `Via-Client: <the app>`. `serverInfo` adds a description, the website and icons. Authorize sends a browser only to an https redirect, or http on loopback, with no fragment; a client document's other `redirect_uris` are left out. No action needed.
 - **API:** a branch's `ahead` and `behind` (the record's branches and project branches), and the commits counted as a branch's own, no longer trust commit dates: shared commits no longer count as a branch's own when the default branch's commits are dated older than the branch's. No action needed.
 
+- **Security — access:** a collaborator whose login is `constructor` (or another name an object inherits) is checked against its own grant; it used to read the object's prototype, which happened to come out right. No action needed.
+- **API — MCP:** `show_decision`, for hosts that show MCP Apps (such as Claude chats): the question with each option as a button, the recommendation marked as on the web, a tap that decides in place, in the host's theme. Relative times read forward for future moments ("in 30 d"). No action needed.
 ## v0.7.3 (2026-12-13, 967274e9)
 
 - **API — MCP:** connect an app such as a Claude chat to githost's MCP server as yourself. githost is its own OAuth 2.1 authorization server: discovery metadata, clients identified by their metadata documents, a consent page, PKCE codes, rotating refresh tokens. A connection's tokens work only at `/mcp`, and you end one under Settings → Connections. **Migrations:** Account migration 9 (connections, their codes and tokens). Nothing else to do: `AUTH_SECRET`, which `pnpm selfhost` already sets, signs the consent request.
