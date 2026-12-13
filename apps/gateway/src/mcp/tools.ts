@@ -932,7 +932,7 @@ const askDecision: Tool = {
   name: "ask_decision",
   title: "Ask for a decision",
   description:
-    "Writes a new decision file on the default branch as you: front matter `options`, `recommend` and `for` (whom it asks; nobody named asks the repository's administrators), and a body of the title, the question with your reasons, and what each option means. Give a path in the folder `decisions:` names in .githost/config (the record lists it in `places`); a file elsewhere isn't a decision. Returns the decision's page, the link to send whoever decides.",
+    "Writes a new decision file on the default branch as you: front matter `options`, `recommend` and `for` (whom it asks; nobody named asks the repository's administrators), and a body of the title, the question with your reasons, and what each option means. Give a path in the folder `decisions:` names in .githost/config (the record lists it in `config.decisions`); a file elsewhere isn't a decision. Returns the decision's page, the link to send whoever decides.",
   inputSchema: object(
     {
       repo: S.repo,
