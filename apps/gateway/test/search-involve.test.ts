@@ -134,7 +134,7 @@ describe("the Repo DO's snapshots", () => {
             type: "workflow_run",
             notify: { subject: { type: "CheckSuite" } },
           }),
-        ).toBeNull();
+        ).toBeUndefined();
         // The backfill sends open items only, a page at a time, and ends at ALL.
         sql.exec(
           "UPDATE meta SET v = '0' WHERE k = 'involve_backfill_through'",
