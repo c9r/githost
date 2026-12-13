@@ -182,9 +182,10 @@ describe("queues", () => {
       fakeBatch("githost-notify", [fakeMessage(ev(true), 1)]),
       e,
     );
+    // Deliveries go out in recipient order (events/notify.ts keyOf).
     expect(out.map((d) => [d.login, d.reason])).toEqual([
-      ["trig", "ci_activity"],
       ["other", "author"],
+      ["trig", "ci_activity"],
     ]);
   });
 

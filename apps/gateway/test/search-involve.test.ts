@@ -398,8 +398,9 @@ describe("the notify consumer, decision events", () => {
     expect(
       out.map((d) => [d.login, d.reason ?? null, d.involved?.number ?? null]),
     ).toEqual([
-      ["kim", "delegated", 4],
+      // Each event's deliveries in recipient order (events/notify.ts keyOf).
       ["bot1", null, 4],
+      ["kim", "delegated", 4],
       ["kim", "delegated", null],
     ]);
   });

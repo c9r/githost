@@ -2020,7 +2020,7 @@ export class Repo extends DurableObject<Env> {
       const handle = this.meta("name") ?? handleOf(repo.full_name);
       await this.env.NOTIFY_QUEUE.sendBatch(
         involveMessages(repo, handle, page.items, now).map((body) => ({
-          body: body as never,
+          body,
           contentType: "json" as const,
         })),
       );
