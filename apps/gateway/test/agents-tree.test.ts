@@ -36,7 +36,7 @@ async function call(
   const text = await r.text();
   let json: unknown = null;
   try {
-    json = text ? JSON.parse(text) : null;
+    json = text !== "" ? JSON.parse(text) : null;
   } catch {
     json = text;
   }
@@ -68,16 +68,22 @@ async function grant(
   by: H,
   acceptor: H,
 ) {
-  const r = await ok(
+  // An invitation (with an id) when the grantee has to accept; nothing when it's applied at once.
+  const r: unknown = await ok(
     "PUT",
     `/api/v3/repos/${repo}/collaborators/${login}`,
     { permission },
     by,
   );
-  if (r && typeof r === "object" && typeof (r as J).id === "number")
+  if (
+    typeof r === "object" &&
+    r !== null &&
+    "id" in r &&
+    typeof r.id === "number"
+  )
     await ok(
       "PATCH",
-      `/api/v3/users/${login}/repository_invitations/${(r as J).id as number}`,
+      `/api/v3/users/${login}/repository_invitations/${r.id}`,
       undefined,
       acceptor,
     );

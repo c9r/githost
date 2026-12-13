@@ -151,7 +151,7 @@ describe("DO schema migrations", () => {
         c.stub() as DurableObjectStub,
         (_: unknown, s) => {
           const sql = s.storage.sql;
-          if (c.apply) applyAspectMigrations(s.storage, c.list);
+          if (c.apply === true) applyAspectMigrations(s.storage, c.list);
           const after = schemaOf(sql);
           expect(after.length).toBeGreaterThan(1);
           // Records of the class's own list; a D1 writer also records its D1 files there (aspect "d1:…", src/d1migrate.ts).

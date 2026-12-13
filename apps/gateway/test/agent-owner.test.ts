@@ -33,7 +33,7 @@ async function call(
   const text = await r.text();
   return {
     status: r.status,
-    json: (text ? JSON.parse(text) : null) as J & J[],
+    json: (text !== "" ? JSON.parse(text) : null) as J & J[],
   };
 }
 const ok = async (
@@ -123,7 +123,7 @@ describe("agent_owner", () => {
       ina,
     )) as J[];
     const [first] = listed;
-    assert(first, "no comments listed");
+    assert(first !== undefined, "no comments listed");
     expect((first.user as J).agent_owner).toEqual(O);
 
     const people = (await ok(

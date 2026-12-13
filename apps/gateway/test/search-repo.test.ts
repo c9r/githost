@@ -41,7 +41,7 @@ function issue(
   sql.exec(
     "INSERT INTO issues (number, pull, title, body, author, author_kind, state, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'human', ?, ?, ?)",
     n,
-    o.pull ? 1 : 0,
+    o.pull === true ? 1 : 0,
     title,
     body,
     o.author ?? "ann",

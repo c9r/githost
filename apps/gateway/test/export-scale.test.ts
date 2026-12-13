@@ -11,9 +11,9 @@ const scale =
   "GITHOST_SCALE" in env && typeof env.GITHOST_SCALE === "string"
     ? env.GITHOST_SCALE
     : "";
-const N = Number(scale || 0);
+const N = Number(scale);
 
-it.skipIf(!N)(
+it.skipIf(!(N > 0))(
   `snapshots ${N} issues and ${N * 10} comments`,
   { timeout: 3_600_000 },
   async () => {

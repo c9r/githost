@@ -92,7 +92,7 @@ describe("repackPlan with a merge cap (LANDING #124)", () => {
       packs.push(p(1));
       for (
         let plan = repackPlan(packs, MAX_STREAM_PACKS, CAP);
-        plan;
+        plan !== null;
         plan = repackPlan(packs, MAX_STREAM_PACKS, CAP)
       ) {
         expect(plan).not.toContain(0);

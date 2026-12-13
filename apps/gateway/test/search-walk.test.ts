@@ -36,15 +36,15 @@ function history() {
   let n = 0;
   const extend = (
     k: number,
-    base: string | null = n ? hex(n - 1) : null,
+    base: string | null = n > 0 ? hex(n - 1) : null,
     prefix = "",
   ) => {
     let prev = base;
     let last = "";
     for (let j = 0; j < k; j++, n++) {
       const id = hex(n, prefix);
-      const parents = prev ? [prev] : [];
-      if (!prefix && n > 100 && n % 97 === 0) {
+      const parents = prev !== null ? [prev] : [];
+      if (prefix === "" && n > 100 && n % 97 === 0) {
         let s = hex(n - 20);
         for (let m = 0; m < 3; m++) {
           const sid = hex(n * 4 + m, "e");
@@ -76,7 +76,7 @@ function engine(g: Map<string, Node>, calls: number[]) {
       if (c === undefined) throw new Error(`no commit ${id} in the history`);
       return c;
     };
-    while (heap.length && out.length < limit) {
+    while (heap.length > 0 && out.length < limit) {
       let bi = 0;
       let bt = -Infinity;
       for (const [i, h] of heap.entries()) {
@@ -205,7 +205,7 @@ describe("search commit walk (#102)", () => {
       h.setTip(extend(N / PUSHES));
       let steps = 0,
         maxSub = 0;
-      for (let p = 1; h.queue.length;) {
+      for (let p = 1; h.queue.length > 0;) {
         maxSub = Math.max(maxSub, await h.step());
         steps++;
         // The next push lands mid-walk, every 7 invocations, as pushes arrive during a long index.
@@ -236,10 +236,10 @@ describe("search commit walk (#102)", () => {
     const { g, extend } = history();
     const h = harness("walk-incr", g);
     h.setTip(extend(3000));
-    while (h.queue.length) await h.step();
+    while (h.queue.length > 0) await h.step();
     h.calls.length = 0;
     h.setTip(extend(10));
-    while (h.queue.length) await h.step();
+    while (h.queue.length > 0) await h.step();
     expect(h.calls).toHaveLength(1);
     expect(h.calls[0]).toBeLessThanOrEqual(LOG_PAGE);
     expect(await h.indexed()).toBe(g.size);
@@ -250,11 +250,11 @@ describe("search commit walk (#102)", () => {
     const h = harness("walk-force", g);
     const old = extend(2000);
     h.setTip(old);
-    while (h.queue.length) await h.step();
+    while (h.queue.length > 0) await h.step();
     // Rewrite: 700 new commits on top of commit 1500 (the old tip's last 500 leave the branch).
     const forced = extend(700, hex(1500), "f");
     h.setTip(forced);
-    while (h.queue.length) await h.step();
+    while (h.queue.length > 0) await h.step();
     expect((await h.walk()).indexedTip).toBe(forced);
     expect(await h.indexed()).toBe(g.size);
     expect(await h.has(old)).toBe(true);
@@ -265,8 +265,8 @@ describe("search commit walk (#102)", () => {
     const h = harness("walk-race", g);
     h.setTip(extend(5000));
     h.queue.push("walk-race");
-    while (h.queue.length)
-      await Promise.all([h.step(), h.queue.length ? h.step() : null]);
+    while (h.queue.length > 0)
+      await Promise.all([h.step(), h.queue.length > 0 ? h.step() : null]);
     expect(await h.indexed()).toBe(g.size);
     expect((await h.walk()).walkTip).toBeNull();
   });

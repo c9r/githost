@@ -30,7 +30,10 @@ async function call(
     status: r.status,
     link: r.headers.get("link"),
     people: r.headers.get("x-githost-people"),
-    json: (text ? JSON.parse(text) : null) as never as Record<string, unknown> &
+    json: (text !== "" ? JSON.parse(text) : null) as never as Record<
+      string,
+      unknown
+    > &
       Person[],
   };
 }
@@ -71,7 +74,7 @@ interface Person {
   type: string;
   role_name: string;
   permissions: Record<string, boolean>;
-  sources: { kind: string; team?: string; role_name: string }[];
+  sources: { kind: string; team?: string | undefined; role_name: string }[];
   agent_owner?: { login: string; type: string | null } | null;
   ref_patterns: string[] | null;
 }
@@ -86,7 +89,10 @@ const brief = (ps: Person[]) =>
     p.login,
     p.role_name,
     p.sources
-      .map((s) => `${s.team ? `${s.kind}:${s.team}` : s.kind}=${s.role_name}`)
+      .map(
+        (s) =>
+          `${s.team !== undefined ? `${s.kind}:${s.team}` : s.kind}=${s.role_name}`,
+      )
       .join(","),
   ]);
 
@@ -189,7 +195,7 @@ describe("GET /repos/:o/:r/collaborators", () => {
     ]);
     const person = (login: string) => {
       const p = all.json.find((x) => x.login === login);
-      assert(p, `${login} not listed`);
+      assert(p !== undefined, `${login} not listed`);
       return p;
     };
     expect(person("pp-bob").permissions).toEqual({
@@ -220,7 +226,7 @@ describe("GET /repos/:o/:r/collaborators", () => {
     const seen: string[] = [];
     let next: string | null =
       "/api/v3/repos/pp-org/app/collaborators?per_page=1";
-    for (let i = 0; next && i < 10; i++) {
+    for (let i = 0; next !== null && i < 10; i++) {
       const pg = await call(
         "GET",
         next.replace(/^https?:\/\/[^/]+/, ""),
@@ -349,11 +355,11 @@ describe("GET /repos/:o/:r/collaborators", () => {
       await collaborator("pp-qorg/big", own.h, g, "pull", u);
     }
     const [out] = grantees;
-    assert(out, "no grantee");
+    assert(out !== undefined, "no grantee");
     const pages: string[][] = [];
     let next: string | null =
       "/api/v3/repos/pp-qorg/big/collaborators?per_page=2";
-    for (let i = 0; next && i < 10; i++) {
+    for (let i = 0; next !== null && i < 10; i++) {
       const pg = await call(
         "GET",
         next.replace(/^https?:\/\/[^/]+/, ""),

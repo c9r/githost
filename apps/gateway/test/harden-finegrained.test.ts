@@ -28,7 +28,7 @@ async function call<T = JsonObject>(
   const text = await r.text();
   let json: unknown = null;
   try {
-    json = text ? JSON.parse(text) : null;
+    json = text !== "" ? JSON.parse(text) : null;
   } catch {
     json = { text };
   }
@@ -59,7 +59,7 @@ async function mint(
   const r = await call("POST", "/api/v3/user/tokens", owner, {
     name: "t",
     permissions,
-    ...(repositories ? { repositories } : {}),
+    ...(repositories !== undefined ? { repositories } : {}),
   });
   expect(r.status, JSON.stringify(r.json)).toBe(201);
   return bearer(r.json);

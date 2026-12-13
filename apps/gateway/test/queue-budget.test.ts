@@ -55,7 +55,7 @@ const N = 100;
 /** `queue`'s consumer (src/index.ts CONSUMERS); a queue without one fails the test. */
 function consumerOf(queue: string) {
   const consumer = CONSUMERS[queue];
-  assert(consumer, `${queue}: no consumer`);
+  assert(consumer !== undefined, `${queue}: no consumer`);
   return consumer;
 }
 
@@ -71,7 +71,7 @@ async function count<T>(
   // As src/index.ts hands a queue's batch to its consumer: the consumer checks what its bodies are.
   const raw: MessageBatch<unknown> = batch;
   await runWith(budget, () =>
-    run
+    run !== undefined
       ? run(batch, e, budget)
       : consumerOf(queue)(raw as MessageBatch<QueueBody>, e),
   );
@@ -82,7 +82,7 @@ const seen: Record<string, number> = {};
 function hold(queue: string, used: number) {
   seen[queue] = used;
   const ceiling = CEILINGS[queue];
-  assert(ceiling, `${queue}: no ceiling`);
+  assert(ceiling !== undefined, `${queue}: no ceiling`);
   expect(ceiling.max).toBeLessThanOrEqual(BUDGET);
   expect(
     used,
@@ -295,7 +295,7 @@ describe("queue consumers: worst-case subrequests per invocation, held to fixed 
       },
     })) as { id: number };
     const first = await runInDurableObject(stub, (r: Repo) => r.event(1));
-    assert(first, "the push emitted no event 1");
+    assert(first !== undefined, "the push emitted no event 1");
     const seq = first.type === "push" ? 1 : 2;
     const msgs: DeliveryMessage[] = Array.from({ length: N }, (_, i) => ({
       repo: "acceptance/qa-hd",
@@ -330,12 +330,12 @@ describe("queue consumers: worst-case subrequests per invocation, held to fixed 
       const e = withSink(sink);
       let left = bodies;
       let runs = 0;
-      while (left.length) {
+      while (left.length > 0) {
         if (++runs > 100) throw new Error(`${queue}: never drains`);
         const messages = left.map((body) => fakeMessage(body, 99));
         await consumerOf(queue)(fakeBatch(queue, messages), e);
         expect(messages.filter((m) => m.acked)).toEqual([]);
-        left = messages.filter((m) => m.retried).map((m) => m.body);
+        left = messages.filter((m) => m.retried !== null).map((m) => m.body);
       }
       return { sent, runs };
     }
