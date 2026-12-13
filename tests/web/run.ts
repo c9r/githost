@@ -4549,7 +4549,7 @@ try {
       await git(bw, "pull", "-q", "--rebase", bremote, "main");
       writeFileSync(
         join(bw, "launch", "issues", "goal.md"),
-        "---\nstate: doing\nassignees: [builder]\n---\n# Ship the docs\n\nA newcomer starts from them.\n\n## Done when\n\n- the start page exists\n",
+        "---\nstate: doing\nassignees: [ada]\n---\n# Ship the docs\n\nA newcomer starts from them.\n\n## Done when\n\n- the start page exists\n",
       );
       writeFileSync(
         join(bw, "launch", "issues", "start.md"),
