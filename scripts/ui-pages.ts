@@ -92,6 +92,17 @@ export function shots(s: Seed): Shot[] {
       title: "A decision asking the viewer: the options as buttons (orbit)",
       path: "/acceptance/orbit/decisions/decisions/billing-cutover.md",
     },
+    {
+      id: "project",
+      title: "A project's page: geocoding in orbit (status, plan, its board)",
+      path: "/acceptance/orbit/record/projects/geocoding",
+    },
+    {
+      id: "board",
+      title:
+        "The board: orbit's issue files by state, rolled up from its projects",
+      path: "/acceptance/orbit/board",
+    },
     { id: "branches", title: "Branches", path: "/acceptance/atlas/branches" },
     { id: "tags", title: "Tags", path: "/acceptance/atlas/tags" },
     { id: "releases", title: "Releases", path: "/acceptance/atlas/releases" },
