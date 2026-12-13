@@ -28,8 +28,8 @@ const CEILINGS: Record<string, { max: number; why: string }> = {
     why: "4 truncated payloads fetched back + 1 directory query (tenants not carried) + 6 Tenant ingests (the rest retried) + 1 Registry grants",
   },
   [Q.notify]: {
-    max: 12,
-    why: "1 directory batch (tenants, site admins) + ≤ 6 Tenant readersOf (other tenants' events retried) + ⌈10 events × 50 recipients / 100⌉ sendBatches",
+    max: 14,
+    why: "1 directory batch (tenants, site admins) + ≤ 6 Tenant readersOf (other tenants' events retried) + ≤ 7 sendBatches (DELIVER_BYTES: involvement snapshots make deliveries larger)",
   },
   [Q.notifyDeliver]: { max: 10, why: "1 Inbox call each, 10 per invocation" },
   [Q.hooks]: {
