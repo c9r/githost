@@ -202,16 +202,18 @@ export const routes: Route[] = [
         ghFail(422, "subject must be an issue or pull request number");
       const askedOf =
         str(b.asked_of, "asked_of", 100) ?? ghFail(422, "asked_of is required");
-      const question = str(b.question, "question", 2000);
-      // An empty question is none.
-      if (kind === "ask" && (question ?? "") === "")
+      // The question as asked: missing, null and empty are all none.
+      const asked = str(b.question, "question", 2000);
+      const question = asked === null || asked === "" ? undefined : asked;
+      if (kind === "ask" && question === undefined)
         ghFail(422, "an ask needs a question");
       const out = unwrap(
         await c.repo.decisionAsk(actorOf(c), deciderOf(c), {
           kind,
           subject,
           asked_of: askedOf,
-          question,
+          // repo/decisions still spells none null (its family converts it).
+          question: question ?? null,
         }),
       );
       return ghJson(decisionOut(c, out.decision), 201, {

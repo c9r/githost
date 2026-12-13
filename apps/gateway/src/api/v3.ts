@@ -315,11 +315,11 @@ export function matchRoute(
   | null {
   const segs = path.split("/");
   const allowed: string[] = [];
-  const decode = (s: string): string | null => {
+  const decode = (s: string): string | undefined => {
     try {
       return decodeURIComponent(s);
     } catch {
-      return null;
+      return undefined;
     }
   };
   for (const route of routes) {
@@ -346,12 +346,12 @@ export function matchRoute(
       const seg = segs[at(i)];
       if (i === w) {
         const v = decode(segs.slice(w, segs.length - tail).join("/"));
-        if (v === null || (tail > 0 && v === "")) ok = false;
+        if (v === undefined || (tail > 0 && v === "")) ok = false;
         else params[p.slice(1)] = v;
       } else if (p.startsWith(":")) {
         // An empty segment (`//`) fills no parameter.
-        const v = seg === undefined || seg === "" ? null : decode(seg);
-        if (v === null) ok = false;
+        const v = seg === undefined || seg === "" ? undefined : decode(seg);
+        if (v === undefined) ok = false;
         else params[p.slice(1)] = v;
       } else ok = p === seg;
     }
