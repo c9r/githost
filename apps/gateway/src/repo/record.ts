@@ -961,6 +961,11 @@ function putIssueFile(
   at: number,
   builtFrom: string,
   who: (a: RawAuthor) => Who,
+  /**
+   * Who pushed the change this row comes from, on the file's branch (null: not known), for
+   * assigned_by; undefined where no change is being read (a rebuild): a new assignee is unknown.
+   */
+  pusher: ((branch: string | null) => string | null) | undefined,
 ): void {
   const d = f.kind === "decision" ? f : undefined;
   const by = d?.decided_by ?? undefined;
@@ -984,8 +989,8 @@ function putIssueFile(
         : // Not looked for, or not found: the adding commit it was indexed with.
           keptAdder(sql, f.path);
   sql.exec(
-    `INSERT OR REPLACE INTO ${table} (path, project, title, front, at, sha, changed_keys, kind, blob_oid, body, decided_sha, decided_at, decided_author, known, asked_sha, asked_at, asked_author, feedback_sha, feedback_at, feedback_author, branch, issue, sort, parent)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT OR REPLACE INTO ${table} (path, project, title, front, at, sha, changed_keys, kind, blob_oid, body, decided_sha, decided_at, decided_author, known, asked_sha, asked_at, asked_author, feedback_sha, feedback_at, feedback_author, branch, issue, sort, parent, assigned_by)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     f.path,
     f.project,
     f.title,
@@ -1012,7 +1017,109 @@ function putIssueFile(
     f.kind === "comment" ? f.issue : null,
     f.kind === "comment" ? commentSort(f.path, asks.asked?.at ?? at) : null,
     f.kind === "issue" ? parentOf(sql, f.path, f.project, f.front) : null,
+    f.kind === "issue"
+      ? JSON.stringify(
+          assignedBy(
+            sql,
+            f.path,
+            f.front,
+            added?.sha,
+            pusher === undefined ? undefined : () => pusher(f.branch ?? null),
+          ),
+        )
+      : null,
   );
+}
+
+/** An assignee as front matter names one: case aside, a leading "@" allowed. */
+const assigneeKey = (a: string): string => a.replace(/^@/, "").toLowerCase();
+
+/**
+ * Who assigned each of an issue's assignees ({login: pusher | null}), from the row the index held
+ * against the new front matter: a login it had keeps its pusher. A new one on a new file gets the
+ * pusher of the commit that added it (`addedSha`, commit_pushes), else this change's; a new one on
+ * a file the index held gets this change's (`pusher`). Null is unknown, never guessed: always so
+ * in a rebuild (`pusher` undefined), and for every login a row from before migration 13 held.
+ */
+function assignedBy(
+  sql: SqlStorage,
+  path: string,
+  front: Front,
+  addedSha: string | undefined,
+  pusher: (() => string | null) | undefined,
+): Record<string, string | null> {
+  const v = front["assignees"];
+  const now = (v === undefined ? [] : typeof v === "string" ? [v] : v).map(
+    assigneeKey,
+  );
+  if (now.length === 0) return {};
+  const old = sql
+    .exec<{ front: string; assigned_by: string | null }>(
+      "SELECT front, assigned_by FROM record_issues WHERE path = ? AND kind = 'issue'",
+      path,
+    )
+    .toArray()[0];
+  const had = new Set(
+    old === undefined
+      ? []
+      : (() => {
+          const w = (JSON.parse(old.front) as Front)["assignees"];
+          return (w === undefined ? [] : typeof w === "string" ? [w] : w).map(
+            assigneeKey,
+          );
+        })(),
+  );
+  const by =
+    old?.assigned_by === null || old === undefined
+      ? {}
+      : (JSON.parse(old.assigned_by) as Record<string, string | null>);
+  let fresh: string | null | undefined;
+  const added = (): string | null => {
+    if (fresh !== undefined) return fresh;
+    if (pusher === undefined) return (fresh = null);
+    const adder =
+      old !== undefined || addedSha === undefined
+        ? undefined
+        : sql
+            .exec<{ agent: string }>(
+              "SELECT agent FROM commit_pushes WHERE oid = ? LIMIT 1",
+              addedSha,
+            )
+            .toArray()[0]?.agent;
+    fresh = adder ?? pusher();
+    return fresh;
+  };
+  const out: Record<string, string | null> = {};
+  for (const login of now)
+    out[login] = had.has(login) ? (by[login] ?? null) : added();
+  return out;
+}
+
+/**
+ * The one agent that moved `ref` from `from` to `to` (ref_log), or null when it was several, or
+ * the log doesn't hold both ends: who pushed a diff's changes, when that's known.
+ */
+function soloPusher(
+  sql: SqlStorage,
+  ref: string,
+  from: string | undefined,
+  to: string,
+): string | null {
+  if (from === undefined) return null;
+  const agents = sql
+    .exec<{ agent: string }>(
+      `SELECT DISTINCT agent FROM ref_log WHERE ref = ?
+         AND seq > (SELECT MAX(seq) FROM ref_log WHERE ref = ? AND new = ?)
+         AND seq <= (SELECT MAX(seq) FROM ref_log WHERE ref = ? AND new = ?)
+       LIMIT 2`,
+      ref,
+      ref,
+      from,
+      ref,
+      to,
+    )
+    .toArray();
+  return agents.length === 1 ? (agents[0]?.agent ?? null) : null;
 }
 
 /** What makes two issue rows the same file for rename detection: title, front matter (as stored) and body. */
@@ -1058,8 +1165,39 @@ export function applyIssues(
     feedDecisions(sql, "all");
     return;
   }
+  // A diff's pusher on each branch it read, from the index's last tips (read before they move).
+  const pushers = new Map<string | null, string | null>();
+  const pusher = (branch: string | null): string | null => {
+    let p = pushers.get(branch);
+    if (p === undefined) {
+      const to = branch === null ? i.built_from : i.sources[branch];
+      const ref =
+        branch === null
+          ? sql
+              .exec<{ ref: string }>(
+                "SELECT ref FROM ref_log WHERE new = ? AND ref LIKE 'refs/heads/%' ORDER BY seq DESC LIMIT 1",
+                i.built_from,
+              )
+              .toArray()[0]?.ref
+          : `refs/heads/${branch}`;
+      p =
+        to === undefined || ref === undefined
+          ? null
+          : soloPusher(sql, ref, issuesTip(sql, branch), to);
+      pushers.set(branch, p);
+    }
+    return p;
+  };
   const put = (table: string, f: Exclude<RawIssueFile, { deleted: true }>) =>
-    putIssueFile(sql, table, f, i.at, i.built_from, who);
+    putIssueFile(
+      sql,
+      table,
+      f,
+      i.at,
+      i.built_from,
+      who,
+      i.mode === "diff" ? pusher : undefined,
+    );
   const sources = JSON.stringify(i.sources);
   if (i.mode === "diff") {
     // Renames (git's exact case): a gone issue and a new one with the same title, front matter and body.
@@ -2682,6 +2820,8 @@ export function noteCommitted(sql: SqlStorage, n: Noted): void {
   if (keys === null || keys.folder === null) return;
   const folder = keys.folder;
   const who = () => n.author;
+  // The caller pushed this commit: whoever it newly assigns, it assigned.
+  const pusher = () => n.author.login;
   const added = {
     sha: n.sha,
     subject: "",
@@ -2722,6 +2862,7 @@ export function noteCommitted(sql: SqlStorage, n: Noted): void {
         n.at,
         n.sha,
         who,
+        pusher,
       );
       continue;
     }
@@ -2773,6 +2914,7 @@ export function noteCommitted(sql: SqlStorage, n: Noted): void {
       n.at,
       n.sha,
       who,
+      pusher,
     );
     countsAdjust(sql, project, front, 1);
   }
