@@ -212,11 +212,18 @@ describe("GET /repos/:o/:r/collaborators", () => {
     expect(person("pp-cy").ref_patterns).toEqual(["refs/heads/feature/*"]);
     expect(person("pp-ann").agent_owner).toBeUndefined();
 
-    expect(brief((await list("?affiliation=direct")).json)).toEqual([
+    expect(brief((await list("?affiliation=direct")).json), "direct").toEqual([
       ["pp-bot", "read", "direct=read"],
       ["pp-cy", "write", "direct=write"],
     ]);
-    expect(brief((await list("?affiliation=outside")).json)).toEqual([
+    // Outside collaborators come from the tenant, which has each grant once the index delivers it
+    // (the Repo DO's direct grants, above, are there at once).
+    const outside = await until(
+      () => list("?affiliation=outside"),
+      (x) => x.status === 200 && x.json.length === 2,
+      "both outside collaborators in the tenant",
+    );
+    expect(brief(outside.json)).toEqual([
       ["pp-bot", "read", "direct=read"],
       ["pp-cy", "write", "direct=write"],
     ]);

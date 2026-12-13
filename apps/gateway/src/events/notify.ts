@@ -1,11 +1,11 @@
 // Notifications (MODEL.md §5, `notify`).
 //
-// `notify` consumer (batch ≤ 10 events): recipients = `notify.participants` (≤ 50 per event),
+// `notify` consumer (batch ≤ NOTIFY_BATCH events): recipients = `notify.participants` (≤ 50 per event),
 // then the members of `@org/team` mentions (expanded by the repository's tenant in the same call),
 // minus the actor, and, for involvement search (search/involve.ts), everyone the item's snapshot
 // involves and the owners of the agents among them, minus anyone who can't read the repository
 // (one directory batch for tenants, site admins and agents' owners, then one Tenant DO call per
-// tenant, ≤ NOTIFY_TENANTS; events of other tenants come back), → one `notify-deliver` message
+// tenant, ≤ NOTIFY_TENANTS, one per event of a batch), → one `notify-deliver` message
 // each (notification, snapshot or both), in sendBatches of ≤ 100 and ≤ 240 KB, at most MAX_SENDS an
 // invocation; an event that doesn't fit whole goes on after its last recipient delivered
 // (resume_after, 1 send): at most 1 + 6 + 4 + 1 = 12 subrequests.
@@ -37,10 +37,12 @@ type Participant = NotifySpec["participants"][number];
 
 const PER_EVENT = 50;
 const SEND = 100;
-/** Events per invocation, whatever the batch size: 10 × 50 recipients, in sendBatches of ≤100 and ≤240 KB. */
-export const NOTIFY_EVENTS = 10;
-/** Tenants per invocation (one readersOf each). */
-export const NOTIFY_TENANTS = 6;
+/** Events per invocation (its max_batch_size): each in its own tenant at worst, one readersOf each. */
+export const NOTIFY_BATCH = 6;
+/** Events per invocation; past it (a batch larger than configured), the rest come back. */
+export const NOTIFY_EVENTS = NOTIFY_BATCH;
+/** Tenants per invocation (one readersOf each): one per event of a batch, so none comes back. */
+export const NOTIFY_TENANTS = NOTIFY_BATCH;
 /**
  * sendBatches one invocation makes, whatever its deliveries' sizes. Involvement snapshots make a
  * delivery up to a message's size, so one event alone can need more: what doesn't fit goes on as
@@ -407,17 +409,20 @@ export type DeliverBody = Delivery | FeedMessageIn;
 export const isDeliverBody = (b: unknown): b is DeliverBody =>
   isFeedMessage(b) || isDelivery(b);
 
+/** Deliveries per invocation (its max_batch_size): one Inbox call each. */
+export const NOTIFY_DELIVER_BATCH = 10;
+
 export async function notifyDeliverConsumer(
   batch: MessageBatch<DeliverBody>,
   env: Env,
 ): Promise<void> {
-  for (const m of batch.messages.slice(0, 10)) {
+  for (const m of batch.messages.slice(0, NOTIFY_DELIVER_BATCH)) {
     const b = m.body;
     const inbox = inboxStub(env, b.login);
     if (isFeedMessage(b)) await inbox.feed(b);
     else await inbox.deliver(b);
   }
-  for (const m of batch.messages.slice(10)) m.retry();
+  for (const m of batch.messages.slice(NOTIFY_DELIVER_BATCH)) m.retry();
 }
 
 /** The most recipients one account notice reaches (one sendBatch). */

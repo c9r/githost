@@ -1,5 +1,6 @@
 // The queue consumers' subrequest audit (charter: every invocation makes a small, fixed number of
-// subrequests). Each platform consumer gets its worst-case batch, 100 messages, each in a
+// subrequests). Each platform consumer gets a batch past its configured size (BATCHES in
+// src/index.ts), 100 messages, each in a
 // different repository, with the most recipients and hooks there can be, and runs under the
 // same counting Env as production (src/index.ts: budgeted(env, budget, BINDINGS)). Its count is
 // held to a fixed ceiling, so a change that makes it grow with the batch fails here. The table
@@ -21,7 +22,7 @@ import type { Involved } from "../src/search/involve";
 import type { Repo } from "../src/repo";
 import { Q, ROUTES } from "../src/events/queue";
 import { MAX_SENDS } from "../src/events/notify";
-import { deliveryConsumer } from "../src/hooks/deliver";
+import { deliveryConsumer, HOOK_EVENTS } from "../src/hooks/deliver";
 import { MAX_HOOKS, type DeliveryMessage } from "../src/hooks/store";
 import type { Delivery } from "../src/events/inbox";
 import { batchOf, fakeBatch, fakeMessage } from "./batch";
@@ -29,14 +30,17 @@ import { envWith } from "./env-with";
 
 /** Each consumer's ceiling, and why it can't grow. */
 const CEILINGS: Record<string, { max: number; why: string }> = {
-  [Q.events]: { max: ROUTES.length, why: "one sendBatch per downstream queue" },
+  [Q.events]: {
+    max: 2 * ROUTES.length,
+    why: "≤ 2 sendBatches per downstream queue (ROUTER_BATCH events of ≤ 120 KB)",
+  },
   [Q.index]: {
-    max: 12,
-    why: "4 truncated payloads fetched back + 1 directory query (tenants not carried) + 6 Tenant ingests (the rest retried) + 1 Registry grants",
+    max: 15,
+    why: "6 truncated payloads fetched back + 1 directory query (tenants not carried) + 7 Tenant ingests + 1 Registry grants",
   },
   [Q.notify]: {
     max: 12,
-    why: "1 directory batch (tenants, site admins) + ≤ 6 Tenant readersOf (other tenants' events retried) + ≤ MAX_SENDS (4) sendBatches + 1 send of an event delivered in part (resume_after)",
+    why: "1 directory batch (tenants, site admins) + ≤ 6 Tenant readersOf (one per event of a batch) + ≤ MAX_SENDS (4) sendBatches + 1 send of an event delivered in part (resume_after)",
   },
   [Q.notifyDeliver]: { max: 10, why: "1 Inbox call each, 10 per invocation" },
   [Q.hooks]: {
@@ -458,7 +462,7 @@ describe("queue consumers: worst-case subrequests per invocation, held to fixed 
         ),
       ).size,
     ).toBe(N * 51); // and each event's actor's look (events/slots.ts)
-    // hooks: 100 events in the 5 repositories with MAX_HOOKS hooks = 2000 deliveries, 5 events a run.
+    // hooks: 100 events in the 5 repositories with MAX_HOOKS hooks = 2000 deliveries, HOOK_EVENTS events a run.
     const h = await drain(
       Q.hooks,
       Array.from({ length: N }, (_, i) =>
@@ -466,7 +470,7 @@ describe("queue consumers: worst-case subrequests per invocation, held to fixed 
       ),
       (sink) => envWith({ HOOK_DELIVERIES: sink }),
     );
-    expect(h.runs).toBe(N / 5);
+    expect(h.runs).toBe(Math.ceil(N / HOOK_EVENTS));
     expect(
       new Set((h.sent as DeliveryMessage[]).map((d) => `${d.seq} ${d.hook}`))
         .size,

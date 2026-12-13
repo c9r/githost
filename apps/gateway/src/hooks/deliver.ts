@@ -227,13 +227,16 @@ async function excerpt(res: Response): Promise<string> {
     : text;
 }
 
+/** Deliveries per invocation (its max_batch_size): prepare + POST + record each. */
+export const HOOK_DELIVERY_BATCH = 4;
+
 export async function deliveryConsumer(
   batch: MessageBatch<DeliveryMessage>,
   env: Env,
   send?: typeof fetch,
 ): Promise<void> {
   const delays = backoff(env);
-  for (const msg of batch.messages.slice(0, 4)) {
+  for (const msg of batch.messages.slice(0, HOOK_DELIVERY_BATCH)) {
     const r = await deliverOne(env, msg.body, msg.attempts, send);
     // attempts counts from 1, so it indexes the delay for this retry.
     const delay = delays[msg.attempts - 1];
@@ -242,5 +245,5 @@ export async function deliveryConsumer(
     else msg.ack();
   }
   // Past the cap (a misconfigured batch size): come back for the rest.
-  for (const msg of batch.messages.slice(4)) msg.retry();
+  for (const msg of batch.messages.slice(HOOK_DELIVERY_BATCH)) msg.retry();
 }
