@@ -6,8 +6,8 @@
 //! ref, status, projects, notes, branches, branches_total, activity, for_you}`. Only a repository
 //! with a `.githost/` folder on its default branch has a record: without one the answer is
 //! `{githost: false}`. Its places come from `.githost/config` (config.rs): `status:` and `plan:`
-//! (a file name, or names tried in order). Any directory holding one is a project, at any depth,
-//! the root included; `projects: {include, exclude}` globs narrow which count, and the old
+//! (a file name, or names tried in order). The root is always a project; below it, any directory
+//! holding one is a project, at any depth; `projects: {include, exclude}` globs narrow which count, and the old
 //! `projects: [folder/]` is ignored with a warning. A project's branch is `branch:`, by default
 //! `project/{name}`. Any other missing key, or a config that doesn't parse, leaves that section
 //! out (null), with no guessing. `tips` are the branches
@@ -132,8 +132,8 @@ pub fn record(g: &gix::Repository, o: &Value) -> Res<Value> {
         None => json!({"keys": {}, "builtins": {}, "warnings": []}),
     };
     let names = |key: &str| -> Vec<String> { config::list(&parsed, key).unwrap_or_default().into_iter().map(|p| p.trim_matches('/').to_string()).filter(|p| !p.is_empty()).collect() };
-    // `status:` and `plan:` are file names (or lists, tried in order). Any directory holding one is
-    // a project, the root included; `projects: {include, exclude}` are globs from the root.
+    // `status:` and `plan:` are file names (or lists, tried in order). The root is a project; any
+    // directory below holding one is too; `projects: {include, exclude}` are globs from the root.
     let status_names = names("status");
     let plan_names = names("plan");
     let globs = (names("projects.include"), names("projects.exclude"));
@@ -795,11 +795,12 @@ impl Rec<'_> {
         Ok(out)
     }
 
-    /// The project directories at a commit: those holding a file named in `markers`, the root
-    /// included, dot-directories skipped, narrowed by `projects.include` / `projects.exclude`
-    /// globs. Breadth first within the tree budget; `true` when it ran out or past MAX_PROJECTS.
+    /// The project directories at a commit: the root always (a repository with `.githost/` is a
+    /// program, whatever its config names), and below it those holding a file named in `markers`,
+    /// dot-directories skipped, narrowed by `projects.include` / `projects.exclude` globs. Breadth
+    /// first within the tree budget; `true` when it ran out or past MAX_PROJECTS.
     fn detect(&mut self, commit: ObjectId, markers: &[String], globs: &(Vec<String>, Vec<String>)) -> Res<(Vec<String>, bool)> {
-        let mut out = Vec::new();
+        let mut out = vec![String::new()];
         if markers.is_empty() {
             return Ok((out, false));
         }
@@ -813,7 +814,7 @@ impl Rec<'_> {
             let holds = es.iter().any(|e| !e.1.is_tree() && markers.iter().any(|m| e.0 == m.as_str()));
             let (include, exclude) = globs;
             let wanted = (include.is_empty() || include.iter().any(|g| glob(g, &dir))) && !exclude.iter().any(|g| glob(g, &dir));
-            if holds && wanted {
+            if holds && wanted && !dir.is_empty() {
                 if out.len() >= MAX_PROJECTS {
                     truncated = true;
                     break;
@@ -1117,6 +1118,27 @@ mod tests {
         assert_eq!(api["status"]["markdown"], "# API\n\nOn the branch.\n", "its status document, from its branch");
         assert_eq!((api["status"]["branch"].clone(), api["status"]["path"].clone()), (json!("project/api"), json!("projects/api/STATUS.md")));
         assert_eq!(v["status"], Value::Null, "no root status file");
+    }
+
+    #[test]
+    fn the_root_is_a_project_without_a_marker() {
+        // `.githost/` with issues and a board but no `status:` or `plan:`: the root is still the
+        // program's project, so its issues are issues, not notes.
+        let r = Repo::new("record-root-project");
+        r.write(".githost/config", "issues: issues/\nboard:\n  column: state\n");
+        r.commit("issues/a.md", "---\nstate: todo\nassignees: []\n---\n# Fix the header\n", "one");
+        let v = run(&r, "refs/heads/main", &[]);
+        let paths: Vec<&str> = v["projects"].as_array().unwrap().iter().map(|p| p["path"].as_str().unwrap()).collect();
+        assert_eq!(paths, vec![""], "{v}");
+        let files = v["issues"]["files"].as_array().unwrap_or_else(|| panic!("no index: {v}"));
+        let a = files.iter().find(|f| f["path"] == "issues/a.md").unwrap_or_else(|| panic!("{files:?}"));
+        assert_eq!((a["kind"].clone(), a["project"].clone()), (json!("issue"), json!("")));
+        assert_eq!(a["front"], json!({"state": "todo", "assignees": []}), "front matter whole, the empty list kept");
+        assert!(v["notes"].as_array().unwrap().iter().all(|n| n["path"] != "issues/a.md"), "an issue, not a note: {}", v["notes"]);
+        // Globs narrow the directories below; they never remove the root.
+        r.commit(".githost/config", "status: STATUS.md\nissues: issues/\nprojects:\n  include: [\"projects/**\"]\n", "globs");
+        let v = run(&r, "refs/heads/main", &[]);
+        assert!(v["projects"].as_array().unwrap().iter().any(|p| p["path"] == ""), "{}", v["projects"]);
     }
 
     #[test]
@@ -1566,7 +1588,7 @@ mod tests {
         let v = run(&r, "refs/heads/main", &[]);
         let mut rows: Vec<(String, Value)> = v["projects"].as_array().unwrap().iter().map(|p| (p["path"].as_str().unwrap().to_string(), p["parent"].clone())).collect();
         rows.sort_by(|a, b| a.0.cmp(&b.0));
-        assert_eq!(rows, vec![("design".into(), Value::Null), ("design/notes/system".into(), json!("design"))], "the nearest project above; no dot-directories; excluded");
+        assert_eq!(rows, vec![("".into(), Value::Null), ("design".into(), json!("")), ("design/notes/system".into(), json!("design"))], "the root; the nearest project above; no dot-directories; excluded");
         assert_eq!(project(&v, "design/notes/system")["plan"]["heading"], "System");
         assert_eq!(v["status"], Value::Null);
         assert_eq!(v["notes"][0]["project"], "design", "a plain directory belongs to the project above it");
@@ -1574,7 +1596,7 @@ mod tests {
         r.commit(".githost/config", "plan: PLAN.md\nprojects:\n  include: [\"design/*/*\"]\n", "two");
         let v = run(&r, "refs/heads/main", &[]);
         let rows: Vec<&str> = v["projects"].as_array().unwrap().iter().map(|p| p["path"].as_str().unwrap()).collect();
-        assert_eq!(rows, vec!["design/notes/system"]);
+        assert_eq!(rows, vec!["", "design/notes/system"], "the root, and what the globs include below it");
         assert!(glob("**", "a/b") && glob("a/*", "a/b") && !glob("a/*", "a/b/c") && glob("**/vendor/**", "lib/vendor/z") && glob("**/vendor/**", "vendor"));
     }
 
@@ -1628,10 +1650,11 @@ mod tests {
         r.commit("projects/p/STATUS.md", "# P\n\np\n", "one");
         // No .githost/: no record.
         assert_eq!(run(&r, "refs/heads/main", &[])["githost"], false);
-        // No keys: no status, no projects, still notes and branches.
+        // No keys: no status, and the root the only project; still notes and branches.
         r.commit(".githost/config", "# nothing yet\n", "config");
         let v = run(&r, "refs/heads/main", &[]);
-        assert_eq!((v["githost"].clone(), v["status"].clone(), v["projects"].clone()), (json!(true), Value::Null, json!([])));
+        let paths = |v: &Value| v["projects"].as_array().unwrap().iter().map(|p| p["path"].clone()).collect::<Vec<_>>();
+        assert_eq!((v["githost"].clone(), v["status"].clone(), paths(&v)), (json!(true), Value::Null, vec![json!("")]));
         assert_eq!(v["branches"].as_array().unwrap().len(), 1);
         // Another folder, and a status list whose first file is missing.
         r.write("work/teams/a/NOW.md", "# A now\n\nnow a\n");
@@ -1639,16 +1662,16 @@ mod tests {
         let v = run(&r, "refs/heads/main", &[]);
         assert_eq!(v["status"]["path"], "STATUS.md");
         let ps = v["projects"].as_array().unwrap();
-        assert_eq!(ps.len(), 1, "{ps:?}");
+        assert_eq!(ps.len(), 2, "the root and work/teams/a: {ps:?}");
         assert_eq!(
-            (ps[0]["name"].clone(), ps[0]["path"].clone(), ps[0]["status_line"].clone()),
+            (ps[1]["name"].clone(), ps[1]["path"].clone(), ps[1]["status_line"].clone()),
             (json!("a"), json!("work/teams/a"), json!("now a")),
             "a project's status file is the first status name it has"
         );
         // A config that doesn't parse: the places are absent.
         r.commit(".githost/config", "status: *x\n", "config 3");
         let v = run(&r, "refs/heads/main", &[]);
-        assert_eq!((v["status"].clone(), v["projects"].clone()), (Value::Null, json!([])));
+        assert_eq!((v["status"].clone(), paths(&v)), (Value::Null, vec![json!("")]), "the places are absent; the root is still a project");
         assert_eq!(v["config"]["parsed"]["error"], "line 1: a value can't start with * (quote it)");
     }
 
