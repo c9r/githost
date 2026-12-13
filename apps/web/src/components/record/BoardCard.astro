@@ -61,7 +61,7 @@ const at = Date.parse(card.updated);
   {card.labels.length > 0 && <p class="board-card-l">{card.labels.map((l) => <Label size="sm">{l}</Label>)}</p>}
   {steer !== undefined && (
     <details class="board-move">
-      <summary class="btn btn-sm board-move-b" aria-label={`Move “${card.title}”`} {...(steer.focus ? { "data-focus-on-load": "" } : {})}><Icon name="kebab-horizontal" /></summary>
+      <summary class="btn btn-sm btn-invisible board-move-b" aria-label={`Move “${card.title}”`} {...(steer.focus ? { "data-focus-on-load": "" } : {})}><Icon name="kebab-horizontal" /></summary>
       <form method="post" action={steer.action} class="board-move-menu">
         <input type="hidden" name="path" value={card.path} />
         <button type="submit" name="to" value="top" disabled={!steer.can.top}>Move to top</button>
@@ -93,7 +93,8 @@ const at = Date.parse(card.updated);
   .board-move { position: absolute; top: calc(var(--space-2)); right: var(--space-2); z-index: 2; }
   .board-move-b { list-style: none; padding-inline: var(--space-1); color: var(--fg-muted); }
   .board-move-b::-webkit-details-marker { display: none; }
-  /* Open, it stands over the cards after it and their menus. */
+  /* Open, it stands over the cards after it and their menus, its button pressed. */
+  .board-move[open] > .board-move-b { background: var(--bg-hover); }
   .board-move[open] { z-index: 4; }
   @media (pointer: fine) {
     .board-move:not([open]) { opacity: 0; }

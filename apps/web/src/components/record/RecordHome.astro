@@ -9,6 +9,8 @@
 import { nested } from "../../lib/nest";
 import Blankslate from "../Blankslate.astro";
 import Breadcrumbs from "../Breadcrumbs.astro";
+import Button from "../Button.astro";
+import PageHeader from "../PageHeader.astro";
 import ChangePeople from "./ChangePeople.astro";
 import Box from "../Box.astro";
 import Icon from "../Icon.astro";
@@ -19,10 +21,11 @@ import WatchButton from "../WatchButton.astro";
 import ForYou from "./ForYou.astro";
 import Changes from "./Changes.astro";
 import ProjectRow from "./ProjectRow.astro";
+import BoardColumns from "./BoardColumns.astro";
 import type { Readme, Watch } from "../../lib/api";
 import { findWatch, folderGlob } from "../../lib/watch";
-import { blobPath, branchesPath, treePath } from "../../lib/format";
-import { boardPath, docName, plain, recordPath, shortRef, whoName, type Record } from "../../lib/record";
+import { blobPath, branchesPath } from "../../lib/format";
+import { boardPath, docName, plain, recordPath, shortRef, whoName, type Board, type Record } from "../../lib/record";
 
 interface Props {
   /** The repository ("owner/name"). */
@@ -34,8 +37,13 @@ interface Props {
   seenAt?: number | null;
   /** The viewer's watches in this repository (signed in), for Watch on the project. */
   watches?: Watch[];
+  /** A project page: its plan as the engine renders it, and its board (what's being worked). */
+  planHtml?: Readme | null;
+  board?: Board | null;
+  /** The viewer may write here, so may reorder what's being worked. */
+  canWrite?: boolean;
 }
-const { repo: name, record, statusHtml, seenAt = null, watches = [] } = Astro.props;
+const { repo: name, record, statusHtml, seenAt = null, watches = [], planHtml = null, board = null, canWrite = false } = Astro.props;
 // Open decisions asking this viewer, at the top of For you.
 const asks = record.decisions?.for_you ?? [];
 // Open issues assigned to this viewer, after the decisions.
@@ -85,6 +93,23 @@ const allOn = path && shownOn.length === 1 ? shownOn[0] : null;
 const watchGlob = folderGlob(path);
 const watchOn = project?.branch ? shortRef(project.branch.name) : undefined;
 const watching = findWatch(watches, watchGlob, watchOn, ref) !== undefined;
+// A project that keeps issues reads as a project: where it stands, where it's going, what's being
+// worked, in that order. The status stays short: the issues carry the detail.
+const steering = path !== "" && board !== null;
+// The plan's frame: its first paragraph, and its sections as an outline into the file.
+const planText = planHtml?.html ?? "";
+const planLede = /<p>[\s\S]*?<\/p>/.exec(planText.split(/<h2[\s>]/)[0] ?? "")?.[0] ?? null;
+const planParts = [...planText.matchAll(/<h2 id="([^"]+)">([\s\S]*?)<\/h2>/g)].map((m) => ({ id: m[1] ?? "", text: (m[2] ?? "").replace(/<[^>]*>/g, "") }));
+// The head's one line: how many are open, how many wait in the last open column (review, say), and
+// when anything on the board last changed. The last listed column is done.
+const openCols = board?.columns.filter((c) => c.value !== null).slice(0, -1) ?? [];
+const open = (board?.columns.filter((c) => c.value === null).reduce((n, c) => n + c.count, 0) ?? 0) + openCols.reduce((n, c) => n + c.count, 0);
+const waiting = openCols.length > 1 ? openCols.at(-1) : undefined;
+const changed = Math.max(0, ...(board?.columns.flatMap((c) => c.cards.map((k) => Date.parse(k.updated) || 0)) ?? []));
+const me = Astro.locals.me?.name;
+// Reordering, here as on the board: its Move menu posts to the board page, which comes back there.
+const steer = steering && me !== undefined && canWrite ? { action: boardPath(name, path) } : undefined;
+const title = project?.name || path.split("/").at(-1) || path;
 const crumbs = path
   ? [
       { label: rootName, href: recordPath(name) },
@@ -99,9 +124,17 @@ const crumbs = path
   <>
   {record.config_error && <p class="flash flash-attention small" role="status">.githost/config didn't parse, so the record reads none of it: {record.config_error}</p>}
   {path && (
-    <div class="project-bar">
+    <div class="project-head stack-sm">
       <Breadcrumbs items={crumbs} />
-      <span class="project-links small">{record.issues !== null && <a href={boardPath(name, path)}>Board</a>}<a href={treePath(name, ref, path)}>Files in {path}</a><WatchButton repo={name} glob={watchGlob} ref={watchOn} base={ref} watching={watching} what={path} /></span>
+      <PageHeader title={title}>
+        {board !== null && (
+          <Fragment slot="description">{open} open{waiting !== undefined && waiting.count > 0 && ` · ${waiting.count} in ${waiting.value}`}{changed > 0 && <> · updated <Time at={changed} /></>}</Fragment>
+        )}
+        <Fragment slot="actions">
+          {record.issues !== null && <Button size="sm" href={boardPath(name, path)}>Board</Button>}
+          <WatchButton repo={name} glob={watchGlob} ref={watchOn} base={ref} watching={watching} what={path} />
+        </Fragment>
+      </PageHeader>
     </div>
   )}
   <div class:list={["cols", { solo: !side }]}>
@@ -117,12 +150,31 @@ const crumbs = path
           <Box title={record.status.path} id="status" flush>
             <Fragment slot="actions"><a class="small" href={blobPath(name, shortRef(record.status.branch), record.status.path)}>View file</a></Fragment>
             {record.status.last && <p class="small muted pad">Written by <Who name={whoName(record.status.last.author)} kind={record.status.last.author.kind === "unknown" ? null : record.status.last.author.kind} forWhom={record.status.last.author.owner} link={false} size={16} />{elsewhere(record.status.branch) && <> on {elsewhere(record.status.branch)}</>} · changed <Time at={at(record.status.last)} /></p>}
-                        {statusHtml ? <article class:list={["markdown status-body", { long }]} set:html={nested(statusHtml.html, 2)} /> : record.status.markdown != null ? <pre class:list={["status-body", { long }]}>{record.status.markdown}</pre> : <p class="small muted pad">Too long to show here.</p>}
-            {record.plan && <p class="small status-more"><span class="muted">Plan:</span> <a href={blobPath(name, ref, record.plan.path)}>{docName(record.plan.heading, record.plan.path)}</a></p>}
-            {(long || record.status.markdown == null) && <p class="small status-more"><a href={blobPath(name, shortRef(record.status.branch), record.status.path)}>Read the whole status</a></p>}
+                        {statusHtml ? <article class:list={["markdown status-body", { long: long || steering, thin: steering }]} set:html={nested(statusHtml.html, 2)} /> : record.status.markdown != null ? <pre class:list={["status-body", { long }]}>{record.status.markdown}</pre> : <p class="small muted pad">Too long to show here.</p>}
+            {record.plan && !steering && <p class="small status-more"><span class="muted">Plan:</span> <a href={blobPath(name, ref, record.plan.path)}>{docName(record.plan.heading, record.plan.path)}</a></p>}
+            {(long || steering || record.status.markdown == null) && <p class="small status-more"><a href={blobPath(name, shortRef(record.status.branch), record.status.path)}>Read the whole status</a></p>}
           </Box>
         )}
       </section>) : <Unset key="status" example="STATUS.md" what="Status: the file that says where the work stands" />}
+
+      {steering && record.plan && (
+        <section class="stack" aria-labelledby="plan-h">
+          <div class="section-head"><h2 id="plan-h">Plan</h2><a class="see-all" href={blobPath(name, ref, record.plan.path)}>Read the plan</a></div>
+          <div class="box box-pad plan">
+            <p class="plan-name">{docName(record.plan.heading, record.plan.path)}</p>
+            {planLede !== null && <div class="markdown plan-lede" set:html={planLede} />}
+            {planParts.length > 0 && <ol class="plan-parts small">{planParts.map((p) => <li><a href={`${blobPath(name, ref, record.plan!.path)}#${p.id}`}>{p.text}</a></li>)}</ol>}
+          </div>
+        </section>
+      )}
+
+      {steering && board !== null && (
+        <section class="stack" aria-labelledby="work-h">
+          <div class="section-head inset"><h2 id="work-h">Being worked</h2><a class="see-all" href={boardPath(name, path)}>Open the board</a></div>
+          <p class="muted small lede inset">In board order: the top of each column is next.{steer !== undefined && " Each card's menu changes the order."}</p>
+          <BoardColumns repo={name} board={board} base={ref} me={me} max={3} level={3} steer={steer} />
+        </section>
+      )}
 
       {record.for_you.length === 0 && asks.length === 0 && assigned.length === 0 && !path && <p class="small muted nothing">Nothing for you in the status or plans.</p>}
 
@@ -198,12 +250,18 @@ const crumbs = path
   /* New since your last visit: a quiet label over the new changes, and a rule above the earlier ones. */
   .since { margin: 0 0 var(--space-2); font-size: var(--text-sm); font-weight: var(--fw-semibold); color: var(--fg-default); }
   .since.earlier { margin-top: var(--space-4); padding-top: var(--space-3); border-top: 1px solid var(--border-muted); color: var(--fg-muted); }
-  .project-bar { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--space-2) var(--space-4); margin-bottom: var(--space-4); }
   .project-links { display: inline-flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--space-3); row-gap: var(--space-1); }
   .section-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); }
   .pad { padding: var(--space-3) var(--sheet-inset) 0; margin: 0; }
   .status-body { padding: var(--space-4) var(--sheet-inset); overflow-wrap: anywhere; margin: 0; white-space: normal; }
   pre.status-body { white-space: pre-wrap; }
+  .status-body.thin { max-height: 14rem !important; }
+  .plan { display: grid; gap: var(--space-2); }
+  .plan-name { margin: 0; font-weight: var(--fw-semibold); }
+  .plan-lede :global(p) { margin: 0; color: var(--fg-muted); }
+  .plan-parts { margin: 0; padding-left: var(--space-5); display: grid; gap: var(--space-2); }
+  .plan-parts li { min-height: 24px; }
+  .inset { padding-inline: var(--head-inset); }
   .status-body.long { max-height: 30rem; overflow: hidden; mask-image: linear-gradient(to bottom, #000 80%, transparent); }
   .status-more { margin: 0; padding: 0 var(--sheet-inset) var(--space-4); }
   @media (max-width: 47.99rem) { .status-body.long { max-height: 24rem; } }

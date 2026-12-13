@@ -6,10 +6,11 @@
  */
 import Layout from "../../../../layouts/Layout.astro";
 import RecordHome from "../../../../components/record/RecordHome.astro";
-import type { Readme, Watch } from "../../../../lib/api";
+import { ApiError, type Readme, type Watch } from "../../../../lib/api";
 import { repoPath, repoParam } from "../../../../lib/format";
+import { viewerCan } from "../../../../lib/can";
 import { load } from "../../../../lib/page";
-import { loadRecord, shortRef, type Record } from "../../../../lib/record";
+import { loadRecord, shortRef, type Board, type Record } from "../../../../lib/record";
 
 const name = repoParam(Astro.params);
 const project = (Astro.params.path ?? "").replace(/^\/+|\/+$/g, "");
@@ -26,7 +27,9 @@ const ref = shortRef(record.status?.branch ?? record.ref ?? repo.defaultBranch ?
 // moves to the newest change shown, never back. Signed out: no marker, nothing set apart.
 const newest = Math.max(0, ...record.activity.map((r) => Date.parse(r.date) || 0));
 const thing = repo.id !== undefined ? `record:${repo.id}/${project}` : null;
-const [statusHtml, seenAt, watches] = await Promise.all([
+// A project page: its plan's outline and what's being worked (its board), read beside the status.
+const steering = project !== "" && record.issues !== null;
+const [statusHtml, seenAt, watches, planHtml, board] = await Promise.all([
   record.status
     ? api.readme(name, { ref, path: record.status.path }).catch((e): Readme | null => (console.warn("record status readme:", e instanceof Error ? e.message : e), null))
     : Promise.resolve<Readme | null>(null),
@@ -38,8 +41,15 @@ const [statusHtml, seenAt, watches] = await Promise.all([
     : Promise.resolve<number | null>(null),
   // The viewer's watches here, so Watch on the project shows whether they already do.
   Astro.locals.me !== null ? api.watches(name).catch((): Watch[] => []) : Promise.resolve<Watch[]>([]),
+  project !== "" && record.plan !== null ? api.readme(name, { ref, path: record.plan.path }).catch((): Readme | null => null) : Promise.resolve<Readme | null>(null),
+  steering
+    ? api.board(name, project).catch((e: unknown): Board | null => {
+        if (e instanceof ApiError && e.status === 404) return null;
+        throw e;
+      })
+    : Promise.resolve<Board | null>(null),
 ]);
 ---
-<Layout title={`${project ? `${record.project?.name || project} · ` : ""}Record · ${repo.name}`} repo={{ name, tab: "record", detail: { ...repo, record: true }, primary: true }}>
-  <RecordHome repo={name} record={record} statusHtml={statusHtml} seenAt={seenAt} watches={watches} />
+<Layout title={`${project ? `${record.project?.name || project} · ` : ""}Record · ${repo.name}`} repo={{ name, tab: "record", detail: { ...repo, record: true }, primary: project === "" }}>
+  <RecordHome repo={name} record={record} statusHtml={statusHtml} seenAt={seenAt} watches={watches} planHtml={planHtml} board={board} canWrite={viewerCan(repo, "contents:write")} />
 </Layout>
