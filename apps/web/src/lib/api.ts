@@ -811,6 +811,8 @@ export function api(
   budget?: Budget,
   bookmarks?: Bookmarks,
 ) {
+  // The instance's sign-in settings, asked once a request: the page and the header both read them.
+  let signIn: Promise<SignInInfo> | undefined;
   async function call<T>(
     method: string,
     path: string,
@@ -1070,7 +1072,7 @@ export function api(
     signIn: (name: string, token: string) =>
       call<Session>("POST", "/session", undefined, { name, token }),
     signOut: () => call<void>("DELETE", "/session"),
-    signInInfo: () => call<SignInInfo>("GET", "/signin"),
+    signInInfo: () => (signIn ??= call<SignInInfo>("GET", "/signin")),
     identities: () => call<LinkedIdentity[]>("GET", "/me/identities"),
     unlinkIdentity: (provider: string, subject: string) =>
       call<void>("DELETE", `/me/identities/${seg(provider)}/${seg(subject)}`),
