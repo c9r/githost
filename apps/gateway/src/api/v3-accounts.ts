@@ -114,11 +114,8 @@ export function teamShape(
   t: { id: number; slug: string; name: string; members: number },
 ) {
   const api = `${origin}/api/v3/orgs/${encodeURIComponent(org.login)}/teams/${encodeURIComponent(t.slug)}`;
-  // Teams made before ids were counted have none: theirs stays derived from the name.
-  const id =
-    t.id != null
-      ? teamId(org.id, t.id)
-      : provisionalId(`${org.login}/${t.slug}`);
+  // Every team has its tid: the Account DO's migration numbered the teams made before tids were.
+  const id = teamId(org.id, t.id);
   return {
     id,
     node_id: nodeId("T", id),
@@ -365,7 +362,7 @@ async function agentTree(
   a: AccountInfo & { narrowed?: Narrowed[]; cascade?: unknown },
 ) {
   const s = c.subject;
-  const chain = (a.chain ?? []).map((l) => ({
+  const chain = a.chain.map((l) => ({
     login: l.login,
     id: l.id,
     type: l.type,

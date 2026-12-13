@@ -562,7 +562,7 @@ async function adoptAgent(c: V3Ctx): Promise<Response> {
       revoked: a.revokedAt !== null,
       creator,
     });
-  if (a.creator?.id === me.id && a.chain?.length === 1)
+  if (a.creator?.id === me.id && a.chain.length === 1)
     return ghJson(shape(me.login));
   const to = { id: me.id, login: me.login, type: "User" as const };
   if (!(await stub.reparent(to, []))) ghFail(404, "Not Found");

@@ -318,7 +318,7 @@ export function planOf(
         const first = a.first ?? null;
         const last = a.last ?? null;
         const n = (first ?? last) as number | null;
-        if (n === null || n === undefined) {
+        if (n === null) {
           plan.errors.push(
             err(
               "MISSING_PAGINATION_BOUNDARIES",
@@ -333,11 +333,7 @@ export function planOf(
           ["first", first],
           ["last", last],
         ] as const)
-          if (
-            v !== null &&
-            v !== undefined &&
-            (typeof v !== "number" || v < 0 || v > MAX_PAGE)
-          )
+          if (v !== null && (typeof v !== "number" || v < 0 || v > MAX_PAGE))
             plan.errors.push(
               err(
                 "EXCESSIVE_PAGINATION",
