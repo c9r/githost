@@ -111,9 +111,10 @@ request ([Pull requests and review](pull-requests.md#open-a-pull-request)).
 When a program needs someone to choose, an agent can write the question as a decision file:
 `ask_decision` takes a `path` in the folder that `decisions:` in `.githost/config` names, a
 `title`, the `question`, two or more `options`, and optionally which one it `recommend`s. It
-commits the file as you. Point whoever decides at the file: the `page` link the tool returns
-opens it (a page for answering decisions in githost is planned). Whoever decides can answer with
-`decide`, which sets `decided` to one of the file's options in a commit of their own. When they
+commits the file as you. Point whoever decides at it: the `page` link the tool returns opens
+[the decision's page](../program/decisions.md#the-decision-page), where they choose with one tap.
+They can also answer with `decide`, which sets `decided` to one of the file's options in a commit
+of their own. When they
 answer in words, `record_reported_decision` sets the answer in the file, marked as reported. The answer has to
 be one of the options.
 [Decisions](../program/decisions.md) is the practice behind it, and
