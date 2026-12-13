@@ -91,7 +91,7 @@ schedule. What works:
 
 - **The lead starts it** at the end of a round, as part of closing the round.
 - **A watcher the program runs** follows the repository's event feed
-  (`GET /api/repos/:repo/events?wait=30`, a long poll that needs no server of your own) and
+  (`GET /api/events?repo=<name>&wait=30`, a long poll that needs no server of your own) and
   starts the evaluator when, say, a project's branch lands on main. See
   [Notifications](../using/notifications.md).
 - **A webhook** to a service the program already runs, on `push`, does the same from the other
@@ -178,7 +178,8 @@ An evaluator, `eval-docs`, made by docs-lead with read on the program repository
 1. **True to main: met, with one finding.** evals.md describes ref-pattern grants as on main;
    they are (`PUT /api/repos/:repo/grants/:name` with `refs`, API.md "Repositories").
    index.md calls `on: schedule` accepted but not triggered, as docs/CI.md says.
-   Finding: decisions.md links API.md anchors that move when docs/API.md is split.
+   Finding: status-and-plans.md says the Record tab shows how far a project's branch is
+   behind the default branch; the Record tab shows only what isn't on the default branch yet.
    → /acme/githost/commit/<landing-sha>
 2. **Read for truth: can't tell from the record.** The notebook says a draft was sent; it
    doesn't say which draft githost-product read, and their reply isn't in the repository.
