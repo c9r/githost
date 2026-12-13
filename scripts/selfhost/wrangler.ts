@@ -93,11 +93,11 @@ function spawnWrangler(
     let stderr = "";
     c.stdout.on(
       "data",
-      (d) => ((stdout += d), show && process.stdout.write(d)),
+      (d: Buffer) => ((stdout += d), show && process.stdout.write(d)),
     );
     c.stderr.on(
       "data",
-      (d) => ((stderr += d), show && process.stderr.write(d)),
+      (d: Buffer) => ((stderr += d), show && process.stderr.write(d)),
     );
     c.on("error", reject);
     c.on("close", (code) => resolve({ code, stdout, stderr }));
@@ -527,7 +527,7 @@ export function recordingWrangler({
                 arg(args, sf + 1, "the --secrets-file value"),
                 "utf8",
               ),
-            ),
+            ) as object,
           ))
             if (!w.secrets.includes(k)) w.secrets.push(k);
         w.deploys = (w.deploys ?? 0) + 1;

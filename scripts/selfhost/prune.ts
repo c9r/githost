@@ -62,7 +62,7 @@ export function unused(
   carried: Names = { d1: [], queues: [] },
 ): Names {
   const pick = (k: keyof Names): string[] =>
-    [...new Set([...before[k], ...(carried[k] ?? [])])]
+    [...new Set([...before[k], ...carried[k]])]
       .filter((n) => !now[k].includes(n))
       .sort();
   return { d1: pick("d1"), queues: pick("queues") };

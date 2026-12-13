@@ -324,11 +324,12 @@ async function main() {
         "documentation_url",
       );
       expect(Number(r.headers.get("retry-after")) >= 1, "retry-after");
-      const rl = await call<RateLimitBody>("GET", v3("/rate_limit"), {
+      // A refusal (not the 200 this expects) has no `rate`.
+      const rl = await call<Partial<RateLimitBody>>("GET", v3("/rate_limit"), {
         auth: bearer(a),
       });
       eq(
-        [rl.status, rl.json?.rate?.remaining],
+        [rl.status, rl.json.rate?.remaining],
         [200, 0],
         "GET /rate_limit answers at 0",
       );
@@ -350,7 +351,7 @@ async function main() {
         { auth: bearer(a), body: { query: "query { viewer { login } }" } },
       );
       eq(
-        [g.status, g.json?.data?.viewer?.login, g.rate.resource, g.rate.used],
+        [g.status, g.json.data?.viewer?.login, g.rate.resource, g.rate.used],
         [200, a.name, "graphql", "1"],
         "graphql still answers",
       );
@@ -547,7 +548,7 @@ async function main() {
         v3(`/orgs/acceptance/agents/${acc.name}`),
         { body: { rate_limit: { graphql: 1 } } },
       );
-      eq([org.status, org.json?.rate_limit], [200, { graphql: 1 }], "org form");
+      eq([org.status, org.json.rate_limit], [200, { graphql: 1 }], "org form");
       eq(
         (
           await call("PATCH", v3(`/orgs/acceptance/agents/${acc.name}`), {
@@ -584,7 +585,7 @@ async function main() {
         { body: { rate_limit: { core: 100, writes_per_minute: 1 } } },
       );
       eq(
-        [adm.status, adm.json?.rate_limit],
+        [adm.status, adm.json.rate_limit],
         [200, { core: 100, writes_per_minute: 1 }],
         "admin form sets more",
       );
@@ -914,8 +915,10 @@ async function main() {
       });
       for (let i = 0; i < LIMITS.core; i++)
         await octo.rest.users.getAuthenticated();
-      const err = await octo.rest.users.getAuthenticated().catch((e) => e);
-      eq(err?.status, 403, "refused");
+      const err = await octo.rest.users
+        .getAuthenticated()
+        .catch((e: { status: number }) => e);
+      eq(err.status, 403, "refused");
       eq(seen.primary.length, 1, "onRateLimit called once");
       const primary = must(seen.primary[0], "onRateLimit call");
       expect(primary.after >= 0, `retry after ${primary.after}`);
@@ -935,8 +938,8 @@ async function main() {
         await octo2.request("PATCH /user", { bio: `o${i}` });
       const e2 = await octo2
         .request("PATCH /user", { bio: "again" })
-        .catch((e) => e);
-      eq(e2?.status, 429, "secondary");
+        .catch((e: { status: number }) => e);
+      eq(e2.status, 429, "secondary");
       eq(seen.secondary.length, 1, "onSecondaryRateLimit called once");
       const secondary = must(seen.secondary[0], "onSecondaryRateLimit call");
       expect(secondary.after >= 1, `retry after ${secondary.after}`);

@@ -89,6 +89,8 @@ interface TagRow {
   author: { name: string };
 }
 const hook = (d: Delivery) => d.payload as ReleaseHook | null;
+/** A delivery of any event, which has the fields of its own event only: whatever it lacks is absent. */
+const peek = (d: Delivery): Partial<ReleaseHook> | null => d.payload;
 
 export async function run(t: Helpers) {
   const expect: Helpers["expect"] = t.expect;
@@ -413,8 +415,8 @@ export async function run(t: Helpers) {
       const d = await hooks.next(
         (g) =>
           g.event === "release" &&
-          hook(g)?.action === "published" &&
-          hook(g)?.release?.tag_name === "v2.0",
+          peek(g)?.action === "published" &&
+          peek(g)?.release?.tag_name === "v2.0",
         "release published",
       );
       eq(
@@ -430,23 +432,23 @@ export async function run(t: Helpers) {
       );
       const e = await hooks.next(
         (g) =>
-          hook(g)?.action === "edited" && hook(g)?.release?.tag_name === "v2.0",
+          peek(g)?.action === "edited" && peek(g)?.release?.tag_name === "v2.0",
         "release edited",
       );
       eq(hook(e)!.changes, { name: { from: null } }, "edited changes");
       await hooks.next(
         (g) =>
-          hook(g)?.action === "released" &&
-          hook(g)?.release?.tag_name === "v2.0",
+          peek(g)?.action === "released" &&
+          peek(g)?.release?.tag_name === "v2.0",
         "release released",
       );
       // A draft is nobody's business: creating one delivers `created` only (no published).
       expect(
         !hooks.got.some(
           (g) =>
-            hook(g)?.action === "published" &&
-            hook(g)?.release?.tag_name === "v2.0" &&
-            hook(g)?.release.draft === true,
+            peek(g)?.action === "published" &&
+            peek(g)?.release?.tag_name === "v2.0" &&
+            peek(g)?.release?.draft === true,
         ),
         "no published draft",
       );
@@ -666,7 +668,7 @@ export async function run(t: Helpers) {
       "tag kept",
     );
     const d = await hooks.next(
-      (g) => hook(g)?.action === "deleted" && hook(g)?.release?.id === rel.id,
+      (g) => peek(g)?.action === "deleted" && peek(g)?.release?.id === rel.id,
       "release deleted",
     );
     eq(

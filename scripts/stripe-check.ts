@@ -114,8 +114,12 @@ async function stripeApi(
   const walk = (k: string, v: unknown): unknown =>
     v !== null && typeof v === "object"
       ? Object.entries(v).forEach(([kk, vv]) => walk(`${k}[${kk}]`, vv))
-      : v !== undefined &&
-        body.append(k, String(v as string | number | boolean | null));
+      : v === null
+        ? body.append(k, "null")
+        : (typeof v === "string" ||
+            typeof v === "number" ||
+            typeof v === "boolean") &&
+          body.append(k, String(v));
   Object.entries(params).forEach(([k, v]) => walk(k, v));
   const url = `https://api.stripe.com${path}${method === "GET" && body.size > 0 ? `?${body.toString()}` : ""}`;
   const res = await fetch(url, {
@@ -296,7 +300,7 @@ async function http(
   const text = await res.text();
   let json: Reply | null = null;
   try {
-    json = JSON.parse(text);
+    json = JSON.parse(text) as Reply;
   } catch {}
   return { status: res.status, json, text };
 }

@@ -113,7 +113,7 @@ export async function exercise({
       new?: string;
     } | null;
     expect(
-      last?.agent === "bot-a" && last?.new === pushed,
+      last?.agent === "bot-a" && last.new === pushed,
       `the log's last entry is ${JSON.stringify(last)}`,
     );
   });

@@ -79,7 +79,7 @@ export async function startRegistry({
         }
         const body = await new Promise<Buffer>((r) => {
           const parts: Buffer[] = [];
-          req.on("data", (d) => parts.push(d));
+          req.on("data", (d: Buffer) => parts.push(d));
           req.on("end", () => r(Buffer.concat(parts)));
         });
         let m: RegExpExecArray | null;

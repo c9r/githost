@@ -159,7 +159,7 @@ function selfhost(
   }
   built = true;
   return {
-    ...JSON.parse(readFileSync(logFile, "utf8")),
+    ...(JSON.parse(readFileSync(logFile, "utf8")) as Omit<DryRun, "stdout">),
     stdout: String(stdout),
   };
 }
@@ -973,17 +973,17 @@ await check(
     // A backfill longer than the token: 10 s a page, 30 minutes of token, 10,000 pages.
     clock = 0;
     f = route(10_000);
-    let e = await migrate("https://h", "t", {
+    let e: unknown = await migrate("https://h", "t", {
       expiresAt: 30 * 60_000,
       fetch: tick(f, 10_000),
       now,
       sleep,
-    }).catch((x) => x);
+    }).catch((x: unknown) => x);
     assert(
       e instanceof StillFilling &&
         /still filling its indexes/.test(e.message) &&
         /rerun `pnpm selfhost` to continue/.test(e.message),
-      `token expiry: ${e?.message}`,
+      `token expiry: ${e instanceof Error ? e.message : String(e)}`,
     );
     assert(
       f.calls() < 180 && e.pending! > 0,
@@ -997,10 +997,10 @@ await check(
       fetch: f,
       now,
       sleep,
-    }).catch((x) => x);
+    }).catch((x: unknown) => x);
     assert(
       e instanceof StillFilling && e.pending === 44,
-      `404 after progress: ${e?.message}`,
+      `404 after progress: ${e instanceof Error ? e.message : String(e)}`,
     );
     // Before the first page, 404 and unreachable are the deploy settling: wait, then carry on.
     clock = 0;
@@ -1026,16 +1026,21 @@ await check(
       expiresAt: 30 * 60_000,
       fetch: route(
         3,
-        Object.fromEntries([...Array(100)].map((_, i) => [i + 1, "down"])),
+        Object.fromEntries(
+          Array.from({ length: 100 }, (_, i): [number, string] => [
+            i + 1,
+            "down",
+          ]),
+        ),
       ),
       now,
       sleep,
-    }).catch((x) => x);
+    }).catch((x: unknown) => x);
     assert(
       e instanceof Error &&
         !(e instanceof StillFilling) &&
         /for 5 minutes/.test(e.message),
-      `never answering: ${e?.message}`,
+      `never answering: ${e instanceof Error ? e.message : String(e)}`,
     );
   },
 );

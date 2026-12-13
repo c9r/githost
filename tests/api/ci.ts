@@ -331,13 +331,17 @@ interface Nacl {
   };
 }
 
+interface Blake2 {
+  blake2b: (msg: Uint8Array, opts: { dkLen: number }) => Uint8Array;
+}
+
 // crypto_box_seal, as `gh secret set` does it, from the gateway's own dependencies.
 const gw = join(dirname(fileURLToPath(import.meta.url)), "../../apps/gateway");
-const nacl: Nacl = createRequire(join(gw, "package.json"))("tweetnacl");
+const nacl = createRequire(join(gw, "package.json"))("tweetnacl") as Nacl;
 async function seal(text: string, keyB64: string) {
-  const { blake2b } = await import(
+  const { blake2b } = (await import(
     pathToFileURL(join(gw, "node_modules/@noble/hashes/blake2.js")).href
-  );
+  )) as Blake2;
   const pk = Buffer.from(keyB64, "base64");
   const e = nacl.box.keyPair();
   const nonce = blake2b(Buffer.concat([e.publicKey, pk]), { dkLen: 24 });
@@ -541,7 +545,7 @@ export async function ciChecks(t: Helpers) {
     const res = await fetch(BASE + path, {
       method,
       headers: {
-        "x-githost-secret": runner.secret ?? "",
+        "x-githost-secret": runner.secret,
         ...(raw === undefined ? { "content-type": "application/json" } : {}),
       },
       body: raw ?? (body === undefined ? null : JSON.stringify(body)),
@@ -557,7 +561,7 @@ export async function ciChecks(t: Helpers) {
       `${path}: ${res.headers.get("x-githost-subrequests")} subrequests (contract: ≤ 4)`,
     );
     try {
-      return JSON.parse(text);
+      return JSON.parse(text) as T;
     } catch {
       return text as T;
     }
@@ -1185,10 +1189,10 @@ export async function ciChecks(t: Helpers) {
       // Its own dispatch registers, and again gets the same run back.
       const first = await as(tok, "POST", "/internal/ci/runs", regBody(mine));
       eq(first.status, 201, `its own dispatch registers: ${first.text}`);
-      const own = JSON.parse(first.text);
+      const own = JSON.parse(first.text) as Registration;
       const again = await as(tok, "POST", "/internal/ci/runs", regBody(mine));
       eq(
-        [again.status, JSON.parse(again.text).runId],
+        [again.status, (JSON.parse(again.text) as Registration).runId],
         [201, own.runId],
         "again: the same run",
       );
@@ -1266,7 +1270,7 @@ export async function ciChecks(t: Helpers) {
         201,
         `the other dispatch registers with its own token: ${theirsRes.text}`,
       );
-      const theirs = JSON.parse(theirsRes.text);
+      const theirs = JSON.parse(theirsRes.text) as Registration;
       eq(
         (
           await as(
@@ -4103,7 +4107,7 @@ export async function ciChecks(t: Helpers) {
       const bJob = await get<CheckRun>(`/check-runs/${b.jobIds.a}`);
       expect(
         /higher priority waiting request for 'deploy-MAIN'/.test(
-          bJob.output?.summary ?? "",
+          bJob.output.summary ?? "",
         ),
         `replaced job says why: ${JSON.stringify(bJob.output)}`,
       );
@@ -4247,7 +4251,7 @@ export async function ciChecks(t: Helpers) {
         "deadlocked job ended",
       );
       expect(
-        /deadlock/.test(z.output?.summary ?? ""),
+        /deadlock/.test(z.output.summary ?? ""),
         `deadlock says why: ${JSON.stringify(z.output)}`,
       );
       await finish(jobOf(f, "w"));
@@ -4349,7 +4353,7 @@ export async function ciChecks(t: Helpers) {
       const claims = (t: string): Claims =>
         JSON.parse(
           Buffer.from(t.slice(4, t.indexOf(".")), "base64url").toString(),
-        );
+        ) as Claims;
       const a = await internal<JobUpdate>(
         "POST",
         JT(jobOf(r, "a")),
@@ -5623,7 +5627,7 @@ export async function ciChecks(t: Helpers) {
           });
           eq(m1.status, 405, `merge refused ${m1.text}`);
           expect(
-            /checks failing/.test(m1.json?.message ?? "") &&
+            /checks failing/.test(m1.json.message ?? "") &&
               /gate/.test(JSON.stringify(m1.json)),
             `the refusal names the check: ${m1.text}`,
           );
@@ -5646,7 +5650,7 @@ export async function ciChecks(t: Helpers) {
             auth: bearer(alice),
             body: {},
           });
-          eq([m2.status, m2.json?.merged], [200, true], `merged ${m2.text}`);
+          eq([m2.status, m2.json.merged], [200, true], `merged ${m2.text}`);
         } finally {
           await git(w, "checkout", "-q", "main");
           await call("DELETE", `${A}/branches/main/protection`);

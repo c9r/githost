@@ -837,7 +837,10 @@ export async function regrant(
         {
           body: {
             role: g.role,
-            refs: g.refs !== null && g.refs !== "" ? JSON.parse(g.refs) : null,
+            refs:
+              g.refs !== null && g.refs !== ""
+                ? (JSON.parse(g.refs) as unknown)
+                : null,
           },
         },
       )
@@ -988,7 +991,10 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   try {
     if (cmd === "export" && a !== undefined && b !== undefined)
       log(
-        `exported ${a}: ${JSON.stringify(await exportRepo(need(), a, resolve(b)), (k, v) => (k === "objects" ? v.length : v))}`,
+        `exported ${a}: ${JSON.stringify(
+          await exportRepo(need(), a, resolve(b)),
+          (k, v: unknown) => (k === "objects" ? (v as unknown[]).length : v),
+        )}`,
       );
     else if (cmd === "restore" && a !== undefined && b !== undefined)
       log(

@@ -980,7 +980,7 @@ export async function run(t: Helpers) {
       );
       eq(await logLen(), before + 1, "only the allowed deletion was logged");
       eq(
-        kept.json?.message,
+        kept.json.message,
         "Cannot delete this protected branch",
         `protected delete (as git push :keep is refused): ${kept.text}`,
       );

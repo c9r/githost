@@ -354,10 +354,13 @@ export function routeOf(method: string, path: string): string | null {
  * method, and a tool call's is its tool: `MCP tools/call <name>`, `MCP <method>`.
  */
 function mcpRouteOf(body: unknown): string {
-  let m: { method?: unknown; params?: { name?: string } } | null = null;
+  type Req = { method?: unknown; params?: { name?: string } };
+  let m: Req | null;
   try {
-    m = typeof body === "string" ? JSON.parse(body) : null;
-  } catch {}
+    m = typeof body === "string" ? (JSON.parse(body) as Req | null) : null;
+  } catch {
+    m = null;
+  }
   if (m === null || Array.isArray(m) || typeof m.method !== "string")
     return "MCP (not a request)";
   const method = m.method;
@@ -791,7 +794,7 @@ export async function budgetChecks(h: Helpers) {
         { ...admin, body: { role: "member" } },
       );
       expect(
-        rm.status === 200 && rm.json?.restore === true,
+        rm.status === 200 && rm.json.restore === true,
         `restore member: ${rm.status} ${rm.text}`,
       );
       const rg = await call<Restored>(
@@ -800,7 +803,7 @@ export async function budgetChecks(h: Helpers) {
         { ...admin, body: { role: "reader" } },
       );
       expect(
-        rg.status === 200 && rg.json?.restore === true,
+        rg.status === 200 && rg.json.restore === true,
         `restore grant: ${rg.status} ${rg.text}`,
       );
       const name = `bw-acc-${R}`;

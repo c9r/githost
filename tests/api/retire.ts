@@ -309,7 +309,7 @@ export async function run(t: Helpers) {
         as(lead),
       );
       eq(
-        [again.status, again.json?.retired_at],
+        [again.status, again.json.retired_at],
         [200, retired.retired_at],
         "retiring again (by an ancestor) changes nothing",
       );

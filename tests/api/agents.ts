@@ -152,7 +152,7 @@ export async function agentsChecks(h: Helpers) {
         body: { login: "github-actions" },
       });
       eq(
-        [rsv.status, rsv.json?.message],
+        [rsv.status, rsv.json.message],
         [422, 'invalid login: "github-actions" is reserved'],
         "reserved login",
       );
@@ -254,7 +254,7 @@ export async function agentsChecks(h: Helpers) {
       );
       const again = await mint();
       eq(
-        [again.status, again.json?.message],
+        [again.status, again.json.message],
         [409, "agent revoked"],
         "mint on a revoked agent",
       );
@@ -286,7 +286,7 @@ export async function agentsChecks(h: Helpers) {
         { auth: bearer(ana) },
       );
       eq(
-        [back.status, back.json?.revoked],
+        [back.status, back.json.revoked],
         [200, false],
         `restore: ${back.text}`,
       );
@@ -446,7 +446,7 @@ export async function agentsChecks(h: Helpers) {
         body: { login: bot },
       });
       eq(
-        [made.status, made.json?.agent_owner],
+        [made.status, made.json.agent_owner],
         [201, { login: org, type: "Organization" }],
         `org agent: ${made.text}`,
       );
@@ -507,7 +507,7 @@ export async function agentsChecks(h: Helpers) {
           await call<Agent>("POST", v3(`/orgs/${org}/agents/${bot}/restore`), {
             auth: bearer(own),
           })
-        ).json?.revoked,
+        ).json.revoked,
         false,
         "owner restores",
       );

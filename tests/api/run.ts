@@ -110,6 +110,8 @@ interface Search {
   queued: string[];
   indexed?: string;
 }
+/** What a poll reads while the thing isn't there yet: an error body, or no JSON at all. */
+type Polled<T> = Partial<T> | null;
 interface IndexStatus {
   indexed: string;
   segments: number;
@@ -153,6 +155,13 @@ interface Feed {
 interface Blocker {
   rule: string;
   hint: string;
+}
+/** A webhook's push payload: the fields the delivery check reads. */
+interface PushPayload {
+  ref: string;
+  created: boolean;
+  sender: { login: string };
+  repository: { full_name: string; html_url: string };
 }
 interface MergeBody {
   merged: boolean;
@@ -702,7 +711,7 @@ async function main() {
             ok<PullsPage>("GET", `/api/pulls?state=open&repo=${R}`, {
               auth: bearer(rita),
             }),
-          (p) => p.pulls?.length === 1,
+          (p) => p.pulls.length === 1,
         );
         const listed = must(page.pulls[0], "pulls page row");
         eq(
@@ -932,7 +941,7 @@ async function main() {
         eq(
           [
             early.status,
-            (early.json?.merge_blockers ?? []).some(
+            (early.json.merge_blockers ?? []).some(
               (b) => b.rule === "required_pull_request_reviews",
             ),
           ],
@@ -1241,12 +1250,12 @@ async function main() {
       );
       // Refused as not mergeable: the gate's conflict blocker (it names the files), or the engine's conflicts.
       const named =
-        m.json?.conflicts ??
-        (m.json?.merge_blockers ?? [])
+        m.json.conflicts ??
+        (m.json.merge_blockers ?? [])
           .filter((b) => b.rule === "conflict")
           .map((b) => b.hint);
       expect(
-        m.status === 405 && JSON.stringify(named ?? []).includes("a.txt"),
+        m.status === 405 && JSON.stringify(named).includes("a.txt"),
         `merge conflict: ${m.status} ${m.text.slice(0, 300)}`,
       );
     });
@@ -1430,7 +1439,7 @@ async function main() {
           eq(
             [
               ping.headers["x-hub-signature-256"],
-              JSON.parse(ping.body).hook_id,
+              (JSON.parse(ping.body) as { hook_id: number }).hook_id,
             ],
             [sig(ping.body), hook.id],
             "ping",
@@ -1451,7 +1460,7 @@ async function main() {
           );
           const first = must(pushes[0], "first push delivery");
           const second = must(pushes[1], "second push delivery");
-          const p = JSON.parse(second.body);
+          const p = JSON.parse(second.body) as PushPayload;
           eq(
             [
               first.status,
@@ -2938,8 +2947,13 @@ async function main() {
     await commitAs("Bo", "bo@example.org", `Fix a ${word} crash`);
     await git(mw, "push", "-q", remote(M, alice), "main");
     const fixSha = await git(mw, "rev-parse", "HEAD");
-    const msearch = (kind: string, q: string, who: Principal, extra = "") =>
-      call<Search>(
+    const msearch = <T = Search>(
+      kind: string,
+      q: string,
+      who: Principal,
+      extra = "",
+    ) =>
+      call<T>(
         "GET",
         `/api/v3/search/${kind}?q=${encodeURIComponent(q)}${extra}`,
         { auth: bearer(who) },
@@ -2958,8 +2972,13 @@ async function main() {
       async () => {
         await eventually(
           async () =>
-            (await msearch("commits", `${word} repo:${M}`, alice)).json
-              ?.total_count === 3,
+            (
+              await msearch<Polled<Search>>(
+                "commits",
+                `${word} repo:${M}`,
+                alice,
+              )
+            ).json?.total_count === 3,
           "3 commits indexed",
         );
       },
@@ -2971,8 +2990,12 @@ async function main() {
         await eventually(
           async () =>
             (
-              await msearch("repositories", `${M} in:name`, rita)
-            ).json?.items?.some((i) => i.name === M),
+              await msearch<Polled<Search>>(
+                "repositories",
+                `${M} in:name`,
+                rita,
+              )
+            ).json?.items?.some((i) => i.name === M) === true,
           "repository row indexed",
         );
         const r = await msearch("repositories", `${M} in:name`, rita);
@@ -3023,8 +3046,13 @@ async function main() {
         // The snapshot goes through the events, notify and notify-deliver queues to rita's Inbox DO.
         await eventually(
           async () =>
-            (await msearch("issues", `${word} mentions:@me is:open`, rita)).json
-              ?.total_count === 1,
+            (
+              await msearch<Polled<Search>>(
+                "issues",
+                `${word} mentions:@me is:open`,
+                rita,
+              )
+            ).json?.total_count === 1,
           "rita's involvement",
         );
         const r = await msearch("issues", `${word} involves:@me`, rita);
@@ -3037,8 +3065,13 @@ async function main() {
         );
         await eventually(
           async () =>
-            (await msearch("issues", `${word} author:@me`, alice)).json
-              ?.total_count === 1,
+            (
+              await msearch<Polled<Search>>(
+                "issues",
+                `${word} author:@me`,
+                alice,
+              )
+            ).json?.total_count === 1,
           "alice's own",
         );
         eq(
@@ -3065,8 +3098,13 @@ async function main() {
         await eventually(
           async () =>
             (
-              await msearch("repositories", `${E} in:name`, rita)
-            ).json?.items?.some((i) => i.name === E && i.pushed_at === null),
+              await msearch<Polled<Search>>(
+                "repositories",
+                `${E} in:name`,
+                rita,
+              )
+            ).json?.items?.some((i) => i.name === E && i.pushed_at === null) ===
+            true,
           "empty repository indexed",
         );
       },
@@ -3230,21 +3268,28 @@ async function main() {
       auth: bearer(alice),
       body: { merge_method: "merge" },
     });
-    const isearch = (q: string, who: Principal, extra = "") =>
-      msearch("issues", q, who, extra);
+    const isearch = <T = Search>(q: string, who: Principal, extra = "") =>
+      msearch<T>("issues", q, who, extra);
     const nums = (r: Resp<Search>) =>
       r.json.items.map((i) => i.number).sort((a, b) => a - b);
     await check(
       "search: issues and pull requests are searchable as they're written and updated (the Repo DO's own index)",
       async () => {
         await eventually(async () => {
-          const r = await isearch(`${iw} is:pr is:merged repo:${I}`, alice);
+          const r = await isearch<Polled<Search>>(
+            `${iw} is:pr is:merged repo:${I}`,
+            alice,
+          );
           return r.json?.total_count === 1;
         }, "merged pull request indexed");
         await eventually(
           async () =>
-            (await isearch(`zc${R} in:comments repo:${I}`, alice)).json
-              ?.total_count === 1,
+            (
+              await isearch<Polled<Search>>(
+                `zc${R} in:comments repo:${I}`,
+                alice,
+              )
+            ).json?.total_count === 1,
           "comment indexed",
         );
         const r = await isearch(`${iw} repo:${I}`, alice);
@@ -3279,8 +3324,12 @@ async function main() {
         });
         await eventually(
           async () =>
-            (await isearch(`${iw} is:issue is:closed repo:${I}`, alice)).json
-              ?.total_count === 1,
+            (
+              await isearch<Polled<Search>>(
+                `${iw} is:issue is:closed repo:${I}`,
+                alice,
+              )
+            ).json?.total_count === 1,
           "closed issue reindexed",
         );
       },
@@ -3399,7 +3448,8 @@ async function main() {
         );
         await eventually(
           async () =>
-            (await isearch(`${bw} repo:${I}`, alice)).json?.total_count === 30,
+            (await isearch<Polled<Search>>(`${bw} repo:${I}`, alice)).json
+              ?.total_count === 30,
           "30 burst issues indexed",
         );
         console.log(
@@ -3438,9 +3488,13 @@ async function main() {
         await eventually(
           async () =>
             (
-              await call<Search>("GET", `/api/v3/search/index/${full}`, {
-                auth: bearer(una),
-              })
+              await call<Polled<Search>>(
+                "GET",
+                `/api/v3/search/index/${full}`,
+                {
+                  auth: bearer(una),
+                },
+              )
             ).json?.indexed === head,
           "user repo indexed",
         );
@@ -3477,7 +3531,7 @@ async function main() {
           422,
           "user: alone is no scope for code",
         );
-        const rs = await call<Search>(
+        const rs = await call<Partial<Search>>(
           "GET",
           `/api/v3/search/repositories?q=${encodeURIComponent(`lib user:${una.name}`)}`,
           { auth: bearer(una) },
@@ -3490,7 +3544,7 @@ async function main() {
         await eventually(
           async () =>
             (
-              await call<Search>(
+              await call<Polled<Search>>(
                 "GET",
                 `/api/v3/search/commits?q=${encodeURIComponent(`${uword} repo:${full}`)}`,
                 { auth: bearer(una) },
@@ -3536,8 +3590,8 @@ async function main() {
           auth: bearer(una),
           body: { owner: una.name, name: "lib" },
         });
-        const q = (kind: string, text: string) =>
-          call<Search>(
+        const q = <T = Search>(kind: string, text: string) =>
+          call<T>(
             "GET",
             `/api/v3/search/${kind}?q=${encodeURIComponent(text)}`,
             { auth: bearer(una) },
@@ -3545,8 +3599,8 @@ async function main() {
         // The deleted repository's Repo DO was wiped with its index: the recreated one starts empty.
         await eventually(
           async () =>
-            (await q("commits", `${uword} repo:${full}`)).json?.total_count ===
-            0,
+            (await q<Polled<Search>>("commits", `${uword} repo:${full}`)).json
+              ?.total_count === 0,
           "deleted repository's commits dropped",
         );
         eq(
@@ -3556,8 +3610,8 @@ async function main() {
         );
         await eventually(
           async () =>
-            (await q("repositories", `lib user:${una.name}`)).json?.items?.[0]
-              ?.pushed_at === null,
+            (await q<Polled<Search>>("repositories", `lib user:${una.name}`))
+              .json?.items?.[0]?.pushed_at === null,
           "recreated repository listed, never pushed",
         );
       },
@@ -3613,8 +3667,8 @@ async function main() {
           `/api/v3/orgs/${org}/teams/searchers/repos/${org}/teamonly`,
           { ...as(owner), body: { permission: "pull" } },
         );
-        const rq = (who: Account, text: string) =>
-          call<Search>(
+        const rq = <T = Search>(who: Account, text: string) =>
+          call<T>(
             "GET",
             `/api/v3/search/repositories?q=${encodeURIComponent(text)}`,
             as(who),
@@ -3626,7 +3680,7 @@ async function main() {
         );
         await eventually(
           async () =>
-            (await rq(tm, `teamonly org:${org}`)).json?.items
+            (await rq<Polled<Search>>(tm, `teamonly org:${org}`)).json?.items
               ?.map((i) => i.full_name)
               .join() === `${org}/teamonly`,
           "team member finds it",
@@ -4180,8 +4234,13 @@ async function codeReads({
       });
       eq([...Buffer.from(raw.text, "latin1")], [0, 1, 2, 3], "raw");
       eq(
-        (await call<{ message: string }>("GET", `${V}/contents/nope`, as)).json
-          ?.message,
+        (
+          await call<{ message: string } | null>(
+            "GET",
+            `${V}/contents/nope`,
+            as,
+          )
+        ).json?.message,
         "Not Found",
         "missing path",
       );
@@ -4212,7 +4271,7 @@ async function codeReads({
       }
       eq(
         (
-          await call<{ message: string }>(
+          await call<{ message: string } | null>(
             "GET",
             `${V}/git/trees/${"0".repeat(40)}`,
             as,
@@ -4253,7 +4312,7 @@ async function codeReads({
       });
       await git(bw, "push", "-q", remote(big, alice), "main");
       const BV = `/api/v3/repos/acceptance/${big}`;
-      const bt = await call<V3Tree>(
+      const bt = await call<V3Tree | null>(
         "GET",
         `${BV}/git/trees/main?recursive=1`,
         as,

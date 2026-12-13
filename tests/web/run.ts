@@ -625,7 +625,8 @@ try {
       );
       const j = await b.get("/docs/search.json?q=token");
       expect(
-        j.status === 200 && JSON.parse(j.html).hits.length > 0,
+        j.status === 200 &&
+          (JSON.parse(j.html) as { hits: unknown[] }).hits.length > 0,
         `search.json: ${j.status}`,
       );
       // The header, a server island the static page asks for: signed out, Sign in, and Get started
@@ -1084,7 +1085,7 @@ try {
     const res = await fetch(BASE + path, {
       method,
       headers: {
-        "x-githost-secret": runner.secret ?? "",
+        "x-githost-secret": runner.secret,
         ...(raw === undefined ? { "content-type": "application/json" } : {}),
       },
       body: raw ?? JSON.stringify(body),
@@ -2717,7 +2718,7 @@ try {
       const home = await b.get("/");
       const at = /name="at" value="(\d+)"/.exec(home.html)?.[1];
       expect(at !== undefined, "no mark-as-seen form");
-      const r = await b.post("/seen", { at: at ?? "" });
+      const r = await b.post("/seen", { at });
       expect(r.status === 303, `mark as seen: ${r.status}`);
       expect(
         (await b.get("/")).html.includes("Nothing new since your last visit"),
@@ -4868,7 +4869,7 @@ try {
       );
       const list = await b.get("/settings/tokens");
       expect(
-        list.html.includes("e2e-reader") && !list.html.includes(tok!),
+        list.html.includes("e2e-reader") && !list.html.includes(tok),
         "the token isn't listed, or its secret is shown again",
       );
       const id = /confirm=revoke&amp;id=([^"&]+)/.exec(

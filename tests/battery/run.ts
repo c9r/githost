@@ -246,8 +246,8 @@ function git(
         const extra = typeof err.code === "number" ? "" : err.message;
         resolve({
           code,
-          stdout: stdout ?? "",
-          stderr: `${stderr ?? ""}${extra}`,
+          stdout,
+          stderr: `${stderr}${extra}`,
         });
       },
     );

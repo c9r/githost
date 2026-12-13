@@ -124,7 +124,11 @@ export async function witnessedChecks(t: Helpers) {
   };
   const subrequests = (r: Resp) =>
     Number(r.headers.get("x-githost-subrequests"));
-  const internal = async (path: string, body: unknown, status = 200) => {
+  const internal = async <T = unknown>(
+    path: string,
+    body: unknown,
+    status = 200,
+  ): Promise<T> => {
     const res = await fetch(BASE + path, {
       method: "POST",
       headers: {
@@ -138,7 +142,7 @@ export async function witnessedChecks(t: Helpers) {
       res.status === status,
       `POST ${path} → ${res.status} ${text}, want ${status}`,
     );
-    return text !== "" ? JSON.parse(text) : null;
+    return (text !== "" ? JSON.parse(text) : null) as T;
   };
   /** Play githost's runner: the dispatch for `sha` registers a run with one job, `gate`, which passes. */
   const runGate = async (sha: string) => {
@@ -150,7 +154,7 @@ export async function witnessedChecks(t: Helpers) {
       (x) => x !== undefined,
       `dispatch for ${sha.slice(0, 7)}`,
     ))! as Dispatch;
-    const reg = await internal(
+    const reg = await internal<{ jobIds: Record<string, string> }>(
       "/internal/ci/runs",
       {
         dispatchId: d.dispatchId,

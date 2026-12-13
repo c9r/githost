@@ -54,7 +54,7 @@ const { commit, back } = JSON.parse(
 ) as { commit: string; back?: { for?: string; skip?: string } };
 // A contract release's pin may skip the rollback check (step 3), with its reason, for exactly that
 // baseline: a re-pin that forgets to remove it fails rather than skipping for ever.
-if (back !== undefined && back?.for !== commit) {
+if (back !== undefined && back.for !== commit) {
   console.error(
     "upgrade: back.skip belongs to another baseline: remove it from tests/upgrade/baseline.json",
   );

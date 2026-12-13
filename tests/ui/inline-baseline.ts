@@ -36,7 +36,7 @@ function css(path: string, text: string): { code: string; offset: number }[] {
   if (path.endsWith(".css")) return [{ code: text, offset: 0 }];
   return [...text.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map((m) => ({
     code: m[1] ?? "",
-    offset: (m.index ?? 0) + m[0].indexOf(">") + 1,
+    offset: m.index + m[0].indexOf(">") + 1,
   }));
 }
 
@@ -59,7 +59,7 @@ export function scan(): Flag[] {
       // the length, so offsets stay true.
       let src = code;
       for (let pass = 0; pass < 6; pass++) {
-        let found = false;
+        let found = false as boolean;
         src = src.replace(
           /([^{};]*)\{([^{}]*)\}/g,
           (all: string, prelude: string, body: string, at: number) => {

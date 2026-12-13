@@ -252,7 +252,10 @@ const api = async (
 ): Promise<{ status: number; body: ApiBody }> => {
   const res = await req(method, path, { json: body, auth });
   const text = await res.text();
-  return { status: res.status, body: text !== "" ? JSON.parse(text) : null };
+  return {
+    status: res.status,
+    body: (text !== "" ? JSON.parse(text) : null) as ApiBody,
+  };
 };
 
 /** Start a flow, consent as `user` at the mock IdP; returns the callback URL and the jar. */

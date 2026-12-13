@@ -872,7 +872,7 @@ export async function run(t: Helpers) {
         "nor cards",
       );
       const page = (await one("projects/beta/decisions/name.md", bearer(sync)))
-        .json!;
+        .json;
       eq(
         [
           page.title,
@@ -898,13 +898,12 @@ export async function run(t: Helpers) {
         "its blob and body",
       );
       eq(
-        (await one("projects/beta/decisions/name.md", bearer(ana))).json!
-          .viewer,
+        (await one("projects/beta/decisions/name.md", bearer(ana))).json.viewer,
         { can_decide: false, reason: "not_asked" },
         "a reader can't decide it",
       );
       eq(
-        (await one("decisions/ship.md", bearer(ana))).json!.viewer,
+        (await one("decisions/ship.md", bearer(ana))).json.viewer,
         { can_decide: false, reason: "no_write" },
         "nor one asking them: they can't write",
       );
@@ -933,14 +932,14 @@ export async function run(t: Helpers) {
         },
       );
       eq(r.status, 201, `the tap (${r.text})`);
-      const tap = r.json!.commit.sha;
+      const tap = r.json.commit.sha;
       const done = (
         await poll(
           () => one("projects/beta/decisions/name.md", bearer(sync)),
-          (x) => x.json?.decided === "gauge",
+          (x) => x.json.decided === "gauge",
           "decided",
         )
-      ).json!;
+      ).json;
       eq(
         [
           done.decided_by?.sha,
@@ -1009,7 +1008,7 @@ export async function run(t: Helpers) {
           },
         );
         eq(w.status, 201, `a /files commit (${w.text})`);
-        return w.json!.commit.sha;
+        return w.json.commit.sha;
       };
       const asked = await files(
         bearer(sync),
@@ -1033,7 +1032,7 @@ export async function run(t: Helpers) {
           (x) => x.status === 200 && x.json.feedback !== null,
           "feedback",
         )
-      ).json!;
+      ).json;
       eq(
         [
           withFeedback.asked_by?.login,
@@ -1051,11 +1050,11 @@ export async function run(t: Helpers) {
       );
       await poll(
         () => one(owner, bearer(sync)),
-        (x) => x.json?.options.length === 3,
+        (x) => x.json.options.length === 3,
         "revised",
       );
       eq(
-        [(await one(owner, bearer(sync))).json!.feedback, await mine()],
+        [(await one(owner, bearer(sync))).json.feedback, await mine()],
         [null, []],
         "the asker's revision answers it",
       );
@@ -1076,7 +1075,7 @@ export async function run(t: Helpers) {
           (x) => x.status === 200,
           "mirrored ask",
         )
-      ).json!;
+      ).json;
       eq(
         [
           askedM.asked_by?.login,
@@ -1099,7 +1098,7 @@ export async function run(t: Helpers) {
           (x) => x.status === 200 && x.json.feedback !== null,
           "mirrored feedback",
         )
-      ).json!;
+      ).json;
       eq(
         [fedM.asked_by?.login, fedM.feedback?.login, fedM.feedback?.pushed_by],
         [botLogin, anaLogin, sync.name],
@@ -1114,10 +1113,10 @@ export async function run(t: Helpers) {
       const revisedM = (
         await poll(
           () => one(mirrored, bearer(sync)),
-          (x) => x.json?.options.length === 3,
+          (x) => x.json.options.length === 3,
           "mirrored revision",
         )
-      ).json!;
+      ).json;
       eq(
         [revisedM.asked_by?.login, revisedM.feedback],
         [botLogin, null],

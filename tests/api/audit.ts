@@ -14,7 +14,7 @@
 import { readFileSync } from "node:fs";
 import type { Helpers } from "./types.ts";
 
-const costs = new Map(); // route -> most seen
+const costs = new Map<string, number>(); // route -> most seen
 const missing: string[] = []; // collab responses without the header
 
 /** `METHOD {repo}/…` for a collab API path, or null if it isn't one. */
