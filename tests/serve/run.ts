@@ -30,7 +30,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { targetDir } from "../../scripts/build.ts";
+import { lock, targetDir } from "../../scripts/build.ts";
 import { servePort } from "../port.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -304,10 +304,18 @@ await check(
     const clients = Array.from({ length: 8 }, client);
     // esbuild's watcher polls (a change is seen in about 2 s); each phase waits well past that.
     const phase = () => new Promise((r) => setTimeout(r, 8_000));
-    writeFileSync(watchedSource, `${sourceWas}\n// tests/serve: no reload\n`);
-    writeFileSync(assetProbe, "tests/serve: no reload\n");
-    await phase();
-    putBack();
+    // The gateway's sources are also the web UI's build inputs (scripts/build.ts webInputs): a
+    // build that hashed them now would rebuild apps/web/dist under the suites reading it. The
+    // checkout's build lock keeps every build waiting until the source is back.
+    const unlock = await lock();
+    try {
+      writeFileSync(watchedSource, `${sourceWas}\n// tests/serve: no reload\n`);
+      writeFileSync(assetProbe, "tests/serve: no reload\n");
+      await phase();
+      putBack();
+    } finally {
+      unlock();
+    }
     await phase();
     writing = false;
     await Promise.all(clients);
