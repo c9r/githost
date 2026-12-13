@@ -187,7 +187,7 @@ const crumbs = [
       </section>
     )}
 
-    <section class:list={["dc-options", { "dc-choices-on": canDecide && d.options.length > 0 }]} aria-labelledby="options-h">
+    <section class="dc-options" aria-labelledby="options-h">
       <h2 id="options-h" class="dc-h">{open ? "Options" : "The options"}</h2>
       {d.recommend !== null && <p class="dc-why">Recommended: <strong>{d.recommend}</strong></p>}
       {canDecide && d.options.length > 0 ? (
@@ -267,8 +267,6 @@ const crumbs = [
   /* What's past the button's paragraph reads at the button's size, as more of the same. */
   .dc-about > .markdown { padding: var(--space-2) var(--head-inset) 0; font-size: var(--text-sm); }
   .dc-about > .markdown :global(> :last-child) { margin-bottom: 0; }
-  /* Over the choices' sheets, the head and the recommendation stand on their inset (tests/ui/rule.ts). */
-  .dc-choices-on > .dc-h, .dc-choices-on > .dc-why { padding-inline: var(--head-inset); }
   .dc-list-d { display: block; }
   .dc-choices { display: flex; flex-direction: column; gap: var(--space-2); }
   .dc-list { margin: 0; padding-left: var(--space-4); }
