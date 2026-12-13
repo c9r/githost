@@ -40,6 +40,8 @@ export function conversationPayload(
   };
   if (typeof p.comment !== "number" || typeof p.number !== "number")
     return null;
+  // Node ids carry the repository's id: a DO from before stored ids sends the event's own payload.
+  if (ev.repo.id === undefined) return null;
   const enc = encodeURIComponent;
   const c = {
     origin,

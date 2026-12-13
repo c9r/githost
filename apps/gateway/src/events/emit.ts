@@ -65,7 +65,8 @@ export type NotifySpec = {
 };
 
 export interface RepoRef {
-  id: number;
+  /** Absent from DOs made before ids were stored: the name stands in where an id is wanted. */
+  id: number | undefined;
   full_name: string;
   visibility: "private" | "public";
   /** Its tenant's id (program reads.md "Tenants"): the owner's root account. Absent from DOs made before tenants; consumers then ask the directory. */
@@ -132,7 +133,8 @@ export interface RepoFacts {
 
 /** An organization, as org events (from its Account DO) name it. */
 export interface OrgRef {
-  id: number;
+  /** Absent from Account DOs made before ids were stored. */
+  id: number | undefined;
   login: string;
   /** The account's tenant: its own id, or a Bot's owner's. Absent from DOs made before tenants. */
   tenant?: number | undefined;
@@ -220,7 +222,7 @@ export function repoIdentity(sql: SqlStorage): RepoRef | undefined {
   const full_name = named.includes("/") ? named : `acceptance/${named}`;
   const tenant = metaNumber(sql, "tenant_id");
   return {
-    id: metaNumber(sql, "repo_id") ?? 0,
+    id: metaNumber(sql, "repo_id"),
     full_name,
     visibility:
       (getMeta(sql, "visibility") as RepoRef["visibility"] | undefined) ??
@@ -237,7 +239,7 @@ export const handleOf = (fullName: string): string =>
 
 /** The organization an Account DO's events come from (instead of a repository). Set once. */
 export function setOrgIdentity(sql: SqlStorage, o: OrgRef): void {
-  setMeta(sql, "org_id", String(o.id));
+  if (o.id !== undefined) setMeta(sql, "org_id", String(o.id));
   setMeta(sql, "org_login", o.login);
   if (o.tenant !== undefined) setMeta(sql, "org_tenant", String(o.tenant));
 }
@@ -248,7 +250,7 @@ export function orgIdentity(sql: SqlStorage): OrgRef | undefined {
   if (login === undefined) return undefined;
   const tenant = metaNumber(sql, "org_tenant");
   return {
-    id: metaNumber(sql, "org_id") ?? 0,
+    id: metaNumber(sql, "org_id"),
     login,
     ...(tenant !== undefined ? { tenant } : {}),
   };
@@ -297,11 +299,11 @@ type Row = {
   notify: string | null;
 };
 
-// An id of 0 is a DO from before ids were stored: its name stands in.
+// A DO from before ids were stored has none: its name stands in.
 const eventId = (src: Source, seq: number) =>
   "repo" in src
-    ? `${src.repo.id !== 0 ? src.repo.id : src.repo.full_name}:${seq}`
-    : `org:${src.org.id !== 0 ? src.org.id : src.org.login}:${seq}`;
+    ? `${src.repo.id ?? src.repo.full_name}:${seq}`
+    : `org:${src.org.id ?? src.org.login}:${seq}`;
 
 function envelope(src: Source, r: Row): RepoEvent | OrgEvent {
   if ("org" in src)
