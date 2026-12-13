@@ -446,14 +446,14 @@ const README_SHOTS: {
     clip: { x: 0, y: 0, w: 1024, h: 590 },
   },
   // The grid, in the README's order, each clip what its caption says.
-  // Agent activity: what each agent did and for whom.
+  // A run: the checks on an agent's push, and their log (the hero is already the Overview).
   {
-    id: "needs-you",
+    id: "job-failed",
     theme: "light",
     width: 1440,
-    to: "overview.light.1440.webp",
-    thumb: "overview.light.thumb.webp",
-    clip: { x: 92, y: 80, w: 820, h: 448 },
+    to: "run.light.1440.webp",
+    thumb: "run.light.thumb.webp",
+    clip: { x: 92, y: 160, w: 820, h: 512 },
   },
   // The pull request's head, builder-7 for ines, through the start of rhea's review.
   {
