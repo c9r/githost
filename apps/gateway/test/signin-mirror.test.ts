@@ -88,6 +88,8 @@ describe("sign-in settings and identities from D1", () => {
       body: JSON.stringify({ login: "sm-ida" }),
     });
     expect(u.status).toBe(201);
+    // A write says it called the Registry (tests/api's audit holds every GET to none).
+    expect(Number(u.headers.get("x-githost-registry"))).toBeGreaterThan(0);
     const reg = registry(e);
     expect(
       (
