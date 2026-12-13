@@ -156,6 +156,22 @@ Per path:
 
 No git path calls the Registry: the credential is the caller's Account DO, and an anonymous reader of a public repository makes no Account call. Measured on a local serve (2026-12-12): `x-githost-subrequests` reads 3 for `ls-refs` and for a streamed clone, and 4 for an engine fetch; the R2 calls made while the body streams come after the header.
 
+### Durable Objects and entrypoints (`src/counted.ts`)
+
+Every Durable Object and container egress is its own invocation, with its own subrequest limit. Each one extends `CountedDurableObject` or `CountedEntrypoint` and names its ceiling in its class header with `static { budgetEntryPoints(this, CEILINGS.<Class>) }` (`src/ceilings.ts`). The base hands `super` an Env whose bindings charge whichever invocation is running when the call is made, so a helper that kept a binding from the constructor (the Repo's outbox queue, the Registry's mirror) is counted too. `budgetEntryPoints` gives each method (`fetch`, `alarm`, every RPC method) a new budget for each call from outside the instance. Calls the instance makes to its own methods share the caller's budget. A class that extends the base without the static block fails at its first construction. `test/entry-budgets.test.ts` checks that every class `index.ts` exports is covered, method by method. `UiApi` is the one exemption: it runs the Worker's own handler, which budgets each request.
+
+The budget is enforced where `SUBREQUEST_BUDGET` is `enforce`: in serve and in unit tests. In production it only counts, and logs an invocation that crosses its ceiling, because an alarm that throws is only retried. With `GITHOST_AUDIT=1`, serve logs `audit do <Class>.<method> <n>` as each invocation ends. test:api's audit (`tests/api/do-audit.ts`) holds every invocation the run made to its ceiling. `test/alarm-budgets.test.ts` drives the alarms' largest steps a full page at a time.
+
+| Class | Ceiling | Worst case, and what bounds it |
+|---|---|---|
+| Repo | 32 | Alarm, in three kinds of turn. The record turn makes ≤ 2 (engine 1, D1 1). The check archive turn makes ≤ 20 (`ARCHIVE_PAGE` R2 puts; its next page waits a second, so the other turn runs between pages). The other turn makes ≤ 27: CI's dispatch retries 8 (`DISPATCH_RETRY_BATCH` 4 × the Account's admission and the dispatch), artifacts 1, the outbox ≤ 4 twice (3 rounds and a storage report), tree mirror 1, repack 1, pack collection 1, sweep 3, storage report 1, CI charges 1, CI logs 1, the involvement backfill 1. RPC: `commitFiles` ≤ 28 (`COMMIT_TRIES` 4 × 7); `restoreCommit` ≤ 6; anything else ≤ 8. |
+| Account | 32 | Alarm ≤ 26: an owner lookup 1, one page of paged work (the first of: revocation cascade ≤ 9, the V2 walk ≤ 10, an orphan job ≤ 10, a retirement ≤ 12 or a chain re-stored ≤ 9, each `RETIRE_PAGE`/`CASCADE_PAGE` 8), the outbox ≤ 3, billing's drain ≤ 10 (`DRAIN_BATCH` 5 × 2). RPC: `revokeTree` ≤ 14. |
+| Registry | 32 | Alarm ≤ 16: `MIRROR_PAGES_PER_ALARM` 8 rounds of a drain batch and, once the outbox is empty, a prune query; + ≤ 9 once, for D1 migrations not yet applied. RPC: `sync` ≤ 17 (the same catch-up, then `MIRROR_PAGES_PER_FLUSH` 8); each write ≤ 8. |
+| Tenant | 16 | Alarm ≤ 11: `DELIVER_HOMES` 8 receives, the facts query, `forgetFacts`, the reach page. RPC: local storage. |
+| Inbox | 16 | Local storage only. |
+| Engine, Runner | 16 | No binding calls: each starts its container and forwards to it. |
+| EngineEgress, RunnerEgress | 16 | One `/internal` route each, bounded as the Worker's are. |
+
 ## Fetch (upload-pack)
 
 Both protocol v0/v1 and v2 are served. With `Git-Protocol: version=2`, `info/refs` returns the v2 capability advertisement: `ls-refs` and `fetch=shallow filter`. The gateway answers `ls-refs` itself, from the Repo DO, through wire. A v2 `fetch` takes the same paths as a v0 request. v0 advertises `multi_ack_detailed side-band-64k side-band ofs-delta no-progress shallow deepen-since deepen-relative filter include-tag allow-tip-sha1-in-want allow-reachable-sha1-in-want`. Responses carry `x-githost-path: stream|engine|ls-refs`.

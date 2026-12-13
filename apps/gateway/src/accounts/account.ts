@@ -1920,17 +1920,31 @@ export class Account extends CountedDurableObject<Env> {
   }
 
   /** One page of this agent's own agents' chains following its own (the alarm's): D1 1 + ≤ RETIRE_PAGE Account. */
+  /** Where a chain re-stored goes on (accounts/rechain), or null when there's none. */
+  private rechainAfter(): string | null {
+    return (
+      this.sql
+        .exec<{ rechain_after: string | null }>(
+          "SELECT rechain_after FROM account LIMIT 1",
+        )
+        .toArray()[0]?.rechain_after ?? null
+    );
+  }
+
+  /** Whether an orphan job (accounts/retire.ts) waits. */
+  private orphanJob(): boolean {
+    return (
+      this.sql.exec("SELECT 1 FROM orphan_jobs LIMIT 1").toArray().length > 0
+    );
+  }
+
   private async rechainWork(): Promise<void> {
-    const r = this.sql
-      .exec<{ rechain_after: string | null }>(
-        "SELECT rechain_after FROM account LIMIT 1",
-      )
-      .toArray()[0];
-    if (r === undefined || r.rechain_after === null) return;
+    const after = this.rechainAfter();
+    if (after === null) return;
     const a = this.info()!;
     try {
-      const next = await rechainPage(this.env, a, r.rechain_after, (after) =>
-        this.childPage(after),
+      const next = await rechainPage(this.env, a, after, (from) =>
+        this.childPage(from),
       );
       this.sql.exec("UPDATE account SET rechain_after = ?", next);
       if (next !== null) await this.ctx.storage.setAlarm(Date.now() + 1000);
@@ -2539,15 +2553,39 @@ export class Account extends CountedDurableObject<Env> {
    */
   override async alarm(): Promise<void> {
     await this.backfillOwner();
-    await this.backfillTree();
-    await this.cascadeWork();
-    await this.orphanWork();
-    // One page of work per alarm: a retirement waits while the walk above still has pages.
-    // A chain re-stored waits for a retirement's page, so one alarm never runs both.
-    if (this.needsOwner() === undefined && this.treeWork() === undefined) {
-      const s = this.retireState();
-      if (s !== undefined && s.phase !== "done") await this.retireWork();
-      else await this.rechainWork();
+    // One page of paged work per alarm (≤ 12 subrequests; CEILINGS.Account), the first that has
+    // any: a revocation's cascade, the V2 walk, an orphan job, then a retirement (which waits for
+    // the walk) or else a chain re-stored.
+    const settled = this.needsOwner() === undefined;
+    const works: { pending: () => boolean; run: () => Promise<void> }[] = [
+      {
+        pending: () => this.cascadeState() !== undefined,
+        run: () => this.cascadeWork(),
+      },
+      {
+        pending: () => this.treeWork() !== undefined,
+        run: () => this.backfillTree(),
+      },
+      { pending: () => this.orphanJob(), run: () => this.orphanWork() },
+      {
+        pending: () => {
+          const s = this.retireState();
+          return settled && s !== undefined && s.phase !== "done";
+        },
+        run: () => this.retireWork(),
+      },
+      {
+        pending: () => settled && this.rechainAfter() !== null,
+        run: () => this.rechainWork(),
+      },
+    ];
+    const work = works.find((w) => w.pending());
+    if (work !== undefined) {
+      await work.run();
+      // Work with pages left re-arms for its next page itself (or backs off after a failure, and
+      // what waits behind it waits too); once it's done, what waited gets the next alarm.
+      if (!work.pending() && works.some((w) => w.pending()))
+        await alarmBy(this.ctx.storage, Date.now() + 1000);
     }
     await this.outbox.flush();
     const now = Date.now();
