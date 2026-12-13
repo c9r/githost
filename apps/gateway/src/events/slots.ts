@@ -110,8 +110,14 @@ export interface Settled {
   at: number;
 }
 
-/** Which reason names a thread when several facets changed: what's asked of you first. */
+/**
+ * Which reason names a thread when several facets changed, and whether an unread thread rings
+ * again: what's asked of you (a decision delegated to you or asked `for:` you, a review, an
+ * assignment) above what's said to you, so an ask never folds silently under a comment.
+ */
 const PRIORITY = [
+  "delegated",
+  "decision",
   "review_requested",
   "assign",
   "mention",
