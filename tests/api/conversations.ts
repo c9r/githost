@@ -1,0 +1,575 @@
+// The conversations layer (docs/API.md "Conversations"): issue files (shape C, from the record
+// index) and database issues read through one model, listed together, and written as the caller.
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type { Helpers } from "./types.ts";
+
+interface Who {
+  login: string | null;
+  name: string;
+  kind: "human" | "agent" | null;
+  pushed_by: string | null;
+}
+interface Entry {
+  id: string;
+  author: Who | null;
+  at: string | null;
+  markdown: string;
+  truncated: boolean;
+}
+interface Subject {
+  id: string;
+  kind: "file" | "issue";
+  title: string;
+  state: "open" | "closed";
+  column: string | null;
+  rank: string | null;
+  assignees: string[];
+  labels: string[];
+  author: Who | null;
+  comments: number;
+  path: string | null;
+  branch: string | null;
+  number: number | null;
+}
+interface Conversation {
+  subject: Subject & { front: Record<string, string | string[]> };
+  entries: Entry[];
+  events: {
+    kind: string;
+    who: Who | null;
+    at: string;
+    label?: string | undefined;
+  }[];
+  count: number;
+  next: string | null;
+  pending: boolean;
+  viewer: { write: boolean; comment: boolean; triage: boolean };
+}
+interface SubjectPage {
+  subjects: Subject[];
+  next: string | null;
+  pending: boolean;
+}
+
+export async function run(t: Helpers) {
+  const {
+    check,
+    eq,
+    ok,
+    call,
+    git,
+    tmp,
+    mk,
+    bearer,
+    remote,
+    until,
+    R: base,
+  } = t;
+  const R = `conv-${base}`;
+  const writer = await mk("conv-writer");
+  const other = await mk("conv-other");
+  const reader = await mk("conv-reader");
+  const out = await mk("conv-out");
+  await ok("POST", "/api/repos", {
+    body: {
+      name: R,
+      writers: [writer.name, other.name],
+      readers: [reader.name],
+    },
+  });
+  const api = `/api/repos/${R}/conversations`;
+  const enc = encodeURIComponent;
+  const read = (subject: string, cursor?: string, auth?: string) =>
+    call<Conversation>(
+      "GET",
+      `${api}/${enc(subject)}${cursor === undefined ? "" : `?cursor=${enc(cursor)}`}`,
+      auth !== undefined ? { auth } : undefined,
+    );
+  const list = (q: string, auth?: string) =>
+    call<SubjectPage>(
+      "GET",
+      `${api}${q}`,
+      auth !== undefined ? { auth } : undefined,
+    );
+
+  const work = join(tmp, "conversations");
+  await git(tmp, "init", "-q", "-b", "main", work);
+  const put = (p: string, s: string) => {
+    mkdirSync(join(work, p, ".."), { recursive: true });
+    writeFileSync(join(work, p), s);
+  };
+  const commit = async (msg: string, who: string) => {
+    await git(work, "add", ".");
+    await git(
+      work,
+      "commit",
+      "-qm",
+      msg,
+      `--author=${who} <${who}@agents.invalid>`,
+    );
+  };
+  put(
+    ".githost/config",
+    "status: STATUS.md\nissues: issues/\nboard:\n  column: state\n  order: rank\n  columns: [todo, doing, done]\n",
+  );
+  put("STATUS.md", "# Conversations\n");
+  put(
+    "issues/cache-miss.md",
+    "---\nstate: doing\nrank: a1\nassignees: [ana]\nlabels: [bug]\ndue: 2026-12-20\n---\n# Cache misses on cold start\n\nThe first request is slow.\n",
+  );
+  put("issues/old-thing.md", "---\nstate: done\n---\n# An old thing\n");
+  await commit("Issue: Cache misses on cold start", writer.name);
+  put("issues/cache-miss/2026-12-10-ana.md", "Seen it twice.\n");
+  await commit("Comment on Cache misses on cold start", other.name);
+  await git(work, "push", "-q", remote(R, writer), "main");
+  const db = await ok<{ number: number }>("POST", `/api/repos/${R}/issues`, {
+    auth: bearer(writer),
+    body: { title: "A database issue", body: "Kept in rows." },
+  });
+  await ok("POST", `/api/repos/${R}/issues/${db.number}/comments`, {
+    auth: bearer(other),
+    body: { body: "And a reply." },
+  });
+
+  await check(
+    "conversations: an issue file reads as its opening and its comments, who wrote each from the commit",
+    async () => {
+      const v = (
+        await until(
+          () => read("file:issues/cache-miss.md"),
+          (x) => x.status === 200 && x.json.count === 1,
+          "the file conversation",
+        )
+      ).json;
+      eq(
+        [
+          v.subject.id,
+          v.subject.title,
+          v.subject.state,
+          v.subject.column,
+          v.subject.rank,
+        ],
+        [
+          "file:issues/cache-miss.md",
+          "Cache misses on cold start",
+          "open",
+          "doing",
+          "a1",
+        ],
+        "the subject",
+      );
+      eq(
+        [v.subject.assignees, v.subject.labels],
+        [["ana"], ["bug"]],
+        "assignees and labels",
+      );
+      eq(
+        v.subject.front["due"],
+        "2026-12-20",
+        "other front matter passes through whole",
+      );
+      eq(
+        v.entries.map((e) => [e.id, e.author?.login, e.markdown]),
+        [
+          [
+            "issues/cache-miss.md",
+            writer.name,
+            "# Cache misses on cold start\n\nThe first request is slow.\n",
+          ],
+          [
+            "issues/cache-miss/2026-12-10-ana.md",
+            other.name,
+            "Seen it twice.\n",
+          ],
+        ],
+        "the opening entry, then the comment, each by its commit's author",
+      );
+      eq(v.events, [], "no derived events for files yet");
+      eq(
+        v.viewer,
+        { write: true, comment: true, triage: true },
+        "the writer may write",
+      );
+      const closed = (await read("file:issues/old-thing.md")).json;
+      eq(closed.subject.state, "closed", "the board's last column is closed");
+      eq(
+        (await read("file:issues/cache-miss.md", undefined, bearer(reader)))
+          .json.viewer,
+        { write: false, comment: false, triage: false },
+        "a reader reads, and may not write",
+      );
+      // The raw path, slashes and all, names the same subject.
+      const raw = await call<Conversation>(
+        "GET",
+        `${api}/file:issues/cache-miss.md`,
+      );
+      eq(
+        raw.json.subject.id,
+        "file:issues/cache-miss.md",
+        "a raw file subject",
+      );
+    },
+  );
+
+  await check(
+    "conversations: a database issue reads through the same model, with its timeline's events",
+    async () => {
+      await ok("PATCH", `/api/repos/${R}/issues/${db.number}`, {
+        auth: bearer(writer),
+        body: { state: "closed" },
+      });
+      const v = (await read(`issue:${db.number}`)).json;
+      eq(
+        [v.subject.kind, v.subject.title, v.subject.state, v.count],
+        ["issue", "A database issue", "closed", 1],
+        "the subject",
+      );
+      eq(
+        v.entries.map((e) => [e.author?.login, e.markdown]),
+        [
+          [writer.name, "Kept in rows."],
+          [other.name, "And a reply."],
+        ],
+        "the opening and the reply",
+      );
+      eq(
+        v.events.map((e) => e.kind),
+        ["closed"],
+        "closing is an event",
+      );
+      await ok("PATCH", `/api/repos/${R}/issues/${db.number}`, {
+        auth: bearer(writer),
+        body: { state: "open" },
+      });
+    },
+  );
+
+  await check(
+    "conversations: pages of 50 comments, the cursor from the last",
+    async () => {
+      for (let n = 0; n < 51; n++)
+        put(
+          `issues/cache-miss/2026-12-11-${String(n).padStart(2, "0")}.md`,
+          `Comment ${n}.\n`,
+        );
+      await commit("many comments", other.name);
+      await git(work, "push", "-q", remote(R, writer), "main");
+      const p1 = (
+        await until(
+          () => read("file:issues/cache-miss.md"),
+          (x) => x.status === 200 && x.json.count === 52,
+          "52 comments",
+        )
+      ).json;
+      eq(
+        [p1.entries.length, p1.next !== null],
+        [51, true],
+        "the opening and 50 comments, and a cursor",
+      );
+      const p2 = (await read("file:issues/cache-miss.md", p1.next ?? "")).json;
+      eq(
+        [p2.entries.map((e) => e.id), p2.next],
+        [
+          [
+            "issues/cache-miss/2026-12-11-49.md",
+            "issues/cache-miss/2026-12-11-50.md",
+          ],
+          null,
+        ],
+        "the rest, without the opening",
+      );
+    },
+  );
+
+  await check(
+    "conversations: issue files and database issues listed together",
+    async () => {
+      const open = (await list("")).json;
+      eq(
+        open.subjects.map((s) => s.id).sort(),
+        ["file:issues/cache-miss.md", `issue:${db.number}`].sort(),
+        "open ones of both kinds",
+      );
+      eq(
+        (await list("?state=closed")).json.subjects.map((s) => s.id),
+        ["file:issues/old-thing.md"],
+        "closed",
+      );
+      eq(
+        (await list("?kind=file&state=all&sort=board")).json.subjects.map(
+          (s) => s.id,
+        ),
+        ["file:issues/cache-miss.md", "file:issues/old-thing.md"],
+        "by the board's order",
+      );
+      eq(
+        (await list("?assignee=ana")).json.subjects.map((s) => s.id),
+        ["file:issues/cache-miss.md"],
+        "assigned",
+      );
+      const card = open.subjects.find((s) => s.kind === "file");
+      eq(
+        [card?.comments, card?.branch, card?.author?.login],
+        [52, null, writer.name],
+        "a file subject's card",
+      );
+    },
+  );
+
+  const post = (
+    path: string,
+    body: Record<string, unknown>,
+    who: { token: string },
+  ) =>
+    call<{
+      subject?: string | undefined;
+      entry?: string | undefined;
+      commit: string | null;
+      message?: string | undefined;
+    }>("POST", `${api}${path}`, { auth: bearer(who), body });
+  const patch = (
+    subject: string,
+    body: Record<string, unknown>,
+    who: { token: string },
+  ) =>
+    call<{
+      subject: string;
+      commit: string | null;
+      message?: string | undefined;
+    }>("PATCH", `${api}/${enc(subject)}`, { auth: bearer(who), body });
+  const show = (p: string) => git(work, "show", `origin/main:${p}`);
+
+  await check(
+    "conversations: a comment is a file beside the issue, committed as its writer",
+    async () => {
+      const r = await post(
+        `/${enc("file:issues/cache-miss.md")}/entries`,
+        { markdown: "Fixed by warming the cache.\n" },
+        writer,
+      );
+      eq(r.status, 201, `comment: ${r.text}`);
+      const day = new Date().toISOString().slice(0, 10);
+      eq(
+        r.json.entry,
+        `issues/cache-miss/${day}-${writer.name}.md`,
+        "named <date>-<login>.md, as a hand-written one",
+      );
+      await git(
+        work,
+        "fetch",
+        "-q",
+        remote(R, writer),
+        "main:refs/remotes/origin/main",
+      );
+      eq(
+        await show(r.json.entry ?? ""),
+        "Fixed by warming the cache.",
+        "plain Markdown, no front matter",
+      );
+      eq(
+        await git(work, "log", "-1", "--format=%an|%cn|%s", "origin/main"),
+        `${writer.name}|${writer.name}|Comment on Cache misses on cold start`,
+        "authored and committed as the caller",
+      );
+      const v = (
+        await until(
+          () =>
+            read(
+              "file:issues/cache-miss.md",
+              "issues/cache-miss/2026-12-11-50.md",
+            ),
+          (x) => x.status === 200 && x.json.count === 53,
+          "the comment indexed",
+        )
+      ).json;
+      eq(v.count, 53, "53 comments");
+      const again = await post(
+        `/${enc("file:issues/cache-miss.md")}/entries`,
+        { markdown: "And again." },
+        writer,
+      );
+      eq(
+        again.json.entry,
+        `issues/cache-miss/${day}-${writer.name}-2.md`,
+        "a second the same day takes the next name",
+      );
+    },
+  );
+
+  await check("conversations: two comments at once both survive", async () => {
+    const [a, b] = await Promise.all([
+      post(
+        `/${enc("file:issues/old-thing.md")}/entries`,
+        { markdown: "From the writer." },
+        writer,
+      ),
+      post(
+        `/${enc("file:issues/old-thing.md")}/entries`,
+        { markdown: "From the other." },
+        other,
+      ),
+    ]);
+    eq([a.status, b.status], [201, 201], `both: ${a.text} ${b.text}`);
+    const v = (
+      await until(
+        () => read("file:issues/old-thing.md"),
+        (x) => x.status === 200 && x.json.count === 2,
+        "both indexed",
+      )
+    ).json;
+    eq(
+      v.entries
+        .slice(1)
+        .map((e) => e.markdown)
+        .sort(),
+      ["From the other.\n", "From the writer.\n"],
+      "both comments are there",
+    );
+  });
+
+  await check(
+    "conversations: open, close and reopen an issue file; other front matter kept",
+    async () => {
+      const r = await post(
+        "",
+        {
+          title: "Slow page loads",
+          markdown: "The board is slow.",
+          assignees: [other.name],
+          labels: ["perf"],
+        },
+        writer,
+      );
+      eq(
+        [r.status, r.json.subject],
+        [201, "file:issues/slow-page-loads.md"],
+        `open: ${r.text}`,
+      );
+      await git(
+        work,
+        "fetch",
+        "-q",
+        remote(R, writer),
+        "main:refs/remotes/origin/main",
+      );
+      eq(
+        await show("issues/slow-page-loads.md"),
+        `---\nstate: todo\nassignees: [${other.name}]\nlabels: [perf]\n---\n# Slow page loads\n\nThe board is slow.`,
+        "the file, in the shape the others are",
+      );
+      const c1 = await patch(
+        "file:issues/cache-miss.md",
+        { state: "closed", labels: ["bug", "fixed"] },
+        writer,
+      );
+      eq(c1.status, 200, `close: ${c1.text}`);
+      await git(
+        work,
+        "fetch",
+        "-q",
+        remote(R, writer),
+        "main:refs/remotes/origin/main",
+      );
+      eq(
+        await show("issues/cache-miss.md"),
+        "---\nstate: done\nrank: a1\nassignees: [ana]\nlabels: [bug, fixed]\ndue: 2026-12-20\n---\n# Cache misses on cold start\n\nThe first request is slow.",
+        "closing sets the board's last column in place; other keys pass through",
+      );
+      eq(
+        (
+          await until(
+            () => read("file:issues/cache-miss.md"),
+            (x) => x.json.subject.state === "closed",
+            "closed",
+          )
+        ).json.subject.labels,
+        ["bug", "fixed"],
+        "read back closed, with its labels",
+      );
+      const same = await patch(
+        "file:issues/cache-miss.md",
+        { state: "closed" },
+        writer,
+      );
+      eq(same.json.commit, null, "no change, no commit");
+      const c2 = await patch(
+        "file:issues/cache-miss.md",
+        { state: "open" },
+        writer,
+      );
+      eq(c2.status, 200, `reopen: ${c2.text}`);
+      await until(
+        () => read("file:issues/cache-miss.md"),
+        (x) => x.json.subject.state === "open",
+        "reopened",
+      );
+      const d = await patch(
+        `issue:${db.number}`,
+        { state: "closed", labels: ["triaged"] },
+        writer,
+      );
+      eq(d.status, 200, `a database issue: ${d.text}`);
+      eq(
+        (await read(`issue:${db.number}`)).json.subject.state,
+        "closed",
+        "closed in its rows",
+      );
+    },
+  );
+
+  await check(
+    "conversations: a reader and an outsider may not write",
+    async () => {
+      const c = await post(
+        `/${enc("file:issues/cache-miss.md")}/entries`,
+        { markdown: "No." },
+        reader,
+      );
+      eq(c.status, 403, `a reader's comment: ${c.text}`);
+      eq(
+        (await patch("file:issues/cache-miss.md", { state: "closed" }, reader))
+          .status,
+        403,
+        "a reader's close",
+      );
+      eq(
+        (await post("", { title: "Nope", project: "" }, reader)).status,
+        403,
+        "a reader's new issue",
+      );
+      eq(
+        (
+          await post(
+            `/${enc("file:issues/cache-miss.md")}/entries`,
+            { markdown: "No." },
+            out,
+          )
+        ).status,
+        404,
+        "an outsider",
+      );
+    },
+  );
+
+  await check(
+    "conversations: an outsider reads nothing; unknown subjects are 404",
+    async () => {
+      eq(
+        (await read("file:issues/cache-miss.md", undefined, bearer(out)))
+          .status,
+        404,
+        "an outsider",
+      );
+      eq((await list("", bearer(out))).status, 404, "an outsider's list");
+      eq((await read("file:issues/nope.md")).status, 404, "no such file");
+      eq((await read("issue:9999")).status, 404, "no such issue");
+      eq(
+        (await read("pull:1")).status,
+        404,
+        "pull requests keep their own reads",
+      );
+      eq((await list("?state=nope")).status, 422, "a bad filter");
+    },
+  );
+}

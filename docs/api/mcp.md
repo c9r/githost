@@ -45,6 +45,10 @@ of their own.
 | `pull_files` (`repo`, `number`, `page`, `per_page`) | `GET /api/repos/:repo/pulls/:number/files` |
 | `overlaps` (`repo`, `ref`, `path`) | `GET /api/v3/repos/{owner}/{repo}/overlaps` |
 | `search` (`repo`, `query`, `page`, `per_page`) | `GET /api/v3/search/code` with `repo:` added, as `text-match`: each file's `text_matches` (`fragment`, `line`, `matches`), at most 5 a file and 100 a result, fragments cut at 300 characters |
+| `issues` (`repo`, `state`, `project`, `assignee`, `sort`, `cursor`) | `GET /api/repos/:repo/conversations` ([Conversations, one model](record.md#conversations-one-model-get-apireposrepoconversationssubject)) |
+| `issue` (`repo`, `subject`, `cursor`) | `GET /api/repos/:repo/conversations/<subject>` |
+| `open_issue` (`repo`, `title`, `markdown`, `project`, `assignees`, `labels`) | `POST /api/repos/:repo/conversations`: an issue file committed as you, or a database issue where the repository has no `issues:` |
+| `comment` (`repo`, `subject`, `markdown`) | `POST /api/repos/:repo/conversations/<subject>/entries`: a comment file committed as you, or a database comment |
 | `commit_files` (`repo`, `branch`, `expect`, `from`, `message`, `edits`) | `POST /api/v3/repos/{owner}/{repo}/files` |
 | `ask_decision` (`repo`, `path`, `title`, `question`, `options`, `recommend`, `for`, `means`, `message`) | `POST …/files`: a new decision file on the default branch (below) |
 | `decide` (`repo`, `path`, `option`, `message`) | `GET /api/repos/:repo/decisions/<path>` (refused unless `viewer.can_decide`), `GET /api/repos/:repo/blob`, then `POST …/files` against the blob read: `decided` set, `reported` removed |

@@ -34,7 +34,7 @@ export function routeOf(method: string, path: string): string | null {
     return `${method} /api/user/decisions`;
   else return null;
   if (
-    !/^\/(issues|pulls|labels|milestones|assignees|branches\/.+\/protection|rules\/branches|protected|merge-queue|overlaps|commits\/[^/]+\/pulls$|watches)(\/|$)/.test(
+    !/^\/(conversations|issues|pulls|labels|milestones|assignees|branches\/.+\/protection|rules\/branches|protected|merge-queue|overlaps|commits\/[^/]+\/pulls$|watches)(\/|$)/.test(
       p,
     )
   )
@@ -47,6 +47,10 @@ export function routeOf(method: string, path: string): string | null {
     .replace(/^\/assignees\/[^/]+$/, "/assignees/{login}")
     .replace(/\/reactions\/[^/]+$/, "/reactions/{id}")
     .replace(/^\/watches\/[^/]+$/, "/watches/{id}")
+    .replace(
+      /^\/conversations\/(?:file:.+\.md|[^/]+)(?=\/entries$|$)/,
+      "/conversations/{subject}",
+    )
     .replace(/\/\d+(?=\/|$)/g, "/{n}");
   return `${method} ${base === "v3" ? "{v3}" : "{repo}"}${p}`;
 }
@@ -217,6 +221,14 @@ export const CEILINGS: Record<string, number> = {
   "GET {v3}/pulls/comments": 4,
   "GET {v3}/rules/branches/{branch}": 4,
   "GET /api/pulls": 2,
+  // Conversations (conversations/routes.ts): authorize ≤3 + one Repo DO read, both kinds of subject.
+  "GET {repo}/conversations": 4,
+  "GET {repo}/conversations/{subject}": 4,
+  // Writes: authorize ≤3 + the target (1) + a file's commits (≤ 3, a taken name the next), or its
+  // blob and commit twice (a moved file re-read once); a database subject's is its issue route's.
+  "POST {repo}/conversations": 7,
+  "POST {repo}/conversations/{subject}/entries": 7,
+  "PATCH {repo}/conversations/{subject}": 8,
   "PATCH {repo}/issues/{n}": 6,
   "PATCH {repo}/issues/comments/{n}": 6,
   "PATCH {repo}/labels/{name}": 4,
@@ -396,6 +408,11 @@ export const ROUTES = [
   "POST /pulls/comments/{n}/reactions",
   // Overlap (V3, overlap/store.ts): who else is changing these files.
   "GET /overlaps",
+  "GET /conversations",
+  "GET /conversations/{subject}",
+  "POST /conversations",
+  "POST /conversations/{subject}/entries",
+  "PATCH /conversations/{subject}",
 ];
 
 export function collabAuditCheck(t: Helpers, log: string) {

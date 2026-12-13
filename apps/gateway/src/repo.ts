@@ -53,6 +53,8 @@ import { applyAspectMigrations } from "./migrate";
 import { REPO_MIGRATIONS } from "./repo/schema";
 import * as record from "./repo/record";
 import { feedDrop, feedPage, feedSent } from "./repo/record-feed";
+import type * as conv from "./conversations/model";
+import * as convRead from "./conversations/read";
 import * as exp from "./repo/export";
 import {
   charge,
@@ -1908,6 +1910,49 @@ export class Repo extends DurableObject<Env> {
         Date.now() + record.RECORD_DELAY_MS,
       );
     return record.readConversation(this.sql, path, cursor);
+  }
+
+  /** GET …/conversations/<subject> (conversations/read.ts readConversation): DO SQL only. */
+  async conversation(
+    id: conv.SubjectId,
+    cursor: string,
+  ): Promise<conv.Conversation | null> {
+    record.recordFirst(this.sql);
+    return convRead.readConversation(this.sql, id, cursor);
+  }
+
+  /** GET …/conversations (conversations/read.ts listSubjects): one query, DO SQL only. */
+  async subjects(filter: conv.SubjectFilter): Promise<conv.SubjectPage> {
+    record.recordFirst(this.sql);
+    return convRead.listSubjects(this.sql, filter);
+  }
+
+  /**
+   * Where a write to a file subject goes (conversations/write.ts): the issue file (`path`) or a new
+   * issue's folder (`project`), its branch resolved, that branch's tip, and the packs to read it
+   * from. Null when the index doesn't hold the issue, or the repository has no `issues:` there.
+   */
+  conversationTarget(to: { path: string } | { project: string }):
+    | (Omit<convRead.FileTarget, "ref"> & {
+        ref: string;
+        tip: string | null;
+        packs: string[];
+      })
+    | null {
+    const t =
+      "path" in to
+        ? convRead.issueTarget(this.sql, to.path)
+        : convRead.newIssueTarget(this.sql, to.project);
+    if (t === null) return null;
+    const s = this.stateFor([t.ref]);
+    const ref = t.ref ?? s.head;
+    if (ref === null) return null;
+    return {
+      ...t,
+      ref,
+      tip: s.refs.find((r) => r.name === ref)?.oid ?? null,
+      packs: s.packs,
+    };
   }
 
   /** GET /api/repos/:repo/decisions/<path> (repo/record.ts readDecision): one decision from the index. DO SQL only. */

@@ -1,0 +1,108 @@
+// Shape C, written: the one place githost composes issue files and their comments (docs/api/
+// record.md "Conversations"). An agent writing these by hand with git gets the same files:
+//
+//   issues/<slug>.md                    ---\nassignees: [ana]\nlabels: [bug]\n---\n# Title\n\nBody
+//   issues/<slug>/<date>-<login>.md     plain Markdown; who and when come from the commit
+//
+// Front matter beyond the keys a write sets passes through untouched, line for line.
+import { frontOf, frontValue, yamlValue } from "../repo/front-matter";
+
+/** A file name's slug for a title: lowercase words joined by hyphens, at most 60 characters. */
+export function slugOf(title: string): string {
+  const s = title
+    .normalize("NFKD")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 60)
+    .replace(/-+$/, "");
+  return s === "" ? "issue" : s;
+}
+
+/** The `n`th name tried for a new file (`-2`, `-3` … when the plain one is taken). */
+const nth = (stem: string, n: number) => `${n > 1 ? `${stem}-${n}` : stem}.md`;
+
+/** A new issue's path in `dir`, the `n`th try. */
+export const issuePath = (dir: string, title: string, n: number): string =>
+  `${dir}/${nth(slugOf(title), n)}`;
+
+/** A comment's path beside `issue` (`issues/x.md` → `issues/x/<date>-<login>.md`), the `n`th try. */
+export function commentPath(
+  issue: string,
+  login: string,
+  at: Date,
+  n: number,
+): string {
+  const date = at.toISOString().slice(0, 10);
+  const clean = login
+    .replace(/[^A-Za-z0-9_.-]+/g, "-")
+    .replace(/^[-.]+|[-.]+$/g, "");
+  const who = clean !== "" ? clean : "someone";
+  return `${issue.replace(/\.md$/, "")}/${nth(`${date}-${who}`, n)}`;
+}
+
+/** A list or a value as a front-matter line's value, as the engine reads it back. */
+const valueOf = (v: string | string[]): string =>
+  typeof v === "string" ? yamlValue(v) : `[${v.map(yamlValue).join(", ")}]`;
+
+const ensureNewline = (s: string) => (s.endsWith("\n") ? s : `${s}\n`);
+
+/** A comment file: the Markdown as written, no front matter (who and when are the commit's). */
+export const commentText = (markdown: string): string =>
+  ensureNewline(markdown.trim());
+
+/** A new issue file: front matter for the keys given (none when all are empty), the title, the body. */
+export function issueText(
+  title: string,
+  markdown: string,
+  front: Record<string, string | string[] | undefined>,
+): string {
+  const lines = Object.entries(front)
+    .filter(
+      (e): e is [string, string | string[]] =>
+        e[1] !== undefined && e[1].length > 0,
+    )
+    .map(([k, v]) => `${k}: ${valueOf(v)}`);
+  const head = lines.length > 0 ? `---\n${lines.join("\n")}\n---\n` : "";
+  const body = markdown.trim();
+  return `${head}# ${title.trim()}\n${body !== "" ? `\n${body}\n` : ""}`;
+}
+
+/**
+ * `text` with front-matter keys set (a value) or removed (undefined), each in place where it was,
+ * new ones at the end; every other line as it was. Adds front matter to a file without any.
+ */
+export function withFront(
+  text: string,
+  set: Record<string, string | string[] | undefined>,
+): string {
+  const front = frontOf(text);
+  const lines = front?.lines ?? [];
+  const out: string[] = [];
+  const done = new Set<string>();
+  let skipping = false;
+  for (const l of lines) {
+    const top = !/^\s/.test(l) && !l.startsWith("- ");
+    if (top) {
+      const k = l.includes(":") ? l.slice(0, l.indexOf(":")).trim() : undefined;
+      skipping = k !== undefined && k in set;
+      if (skipping && k !== undefined && !done.has(k)) {
+        done.add(k);
+        const v = set[k];
+        if (v !== undefined) out.push(`${k}: ${valueOf(v)}`);
+      }
+    }
+    if (!skipping) out.push(l);
+  }
+  for (const [k, v] of Object.entries(set))
+    if (!done.has(k) && v !== undefined) out.push(`${k}: ${valueOf(v)}`);
+  if (front === null)
+    return out.length > 0 ? `---\n${out.join("\n")}\n---\n${text}` : text;
+  return `${text.slice(0, front.open)}${out.length > 0 ? `${out.join("\n")}\n` : ""}${text.slice(front.end)}`;
+}
+
+/** A front-matter key's value as the board reads it: a list's first item; undefined without it. */
+export function frontFirst(text: string, key: string): string | undefined {
+  const v = frontValue(frontOf(text)?.lines ?? [], key);
+  return typeof v === "string" ? v : v?.[0];
+}

@@ -38,6 +38,10 @@ type RpcAnswer<Res> = {
 
 const MODERN = "2026-07-28";
 const TOOLS = [
+  "issues",
+  "issue",
+  "open_issue",
+  "comment",
   "repos",
   "record",
   "project",
@@ -62,6 +66,8 @@ const TOOLS = [
   "read_notification",
 ];
 const WRITES = [
+  "open_issue",
+  "comment",
   "commit_files",
   "ask_decision",
   "decide",
@@ -508,6 +514,59 @@ export async function run(t: Helpers): Promise<void> {
           r.json?.pending === false &&
           r.json.columns.some((c) => c.count > 0),
         "the board",
+      );
+
+      // Conversations: list, comment as the agent (a file beside the issue), read it back; a reader can't.
+      const first = "file:projects/alpha/issues/first.md";
+      const { out: listed } = await tool<{ subjects: { id: string }[] }>(
+        w,
+        "issues",
+        { repo, state: "all" },
+      );
+      expect(
+        listed.isError !== true &&
+          listed.structuredContent.subjects.some((x) => x.id === first),
+        `issues: ${listed.content[0]?.text}`,
+      );
+      const { out: said } = await tool<{ entry: string }>(w, "comment", {
+        repo,
+        subject: first,
+        markdown: "On it.",
+      });
+      expect(said.isError !== true, `comment: ${said.content[0]?.text}`);
+      expect(
+        /^projects\/alpha\/issues\/first\/\d{4}-\d{2}-\d{2}-/.test(
+          said.structuredContent.entry,
+        ),
+        `comment file ${said.structuredContent.entry}`,
+      );
+      await poll(
+        async () =>
+          (
+            await tool<{ count: number }>(rd, "issue", {
+              repo,
+              subject: first,
+            })
+          ).out,
+        (o) => o.isError !== true && o.structuredContent.count === 1,
+        "the comment read back",
+      );
+      const { out: refused } = await tool(rd, "comment", {
+        repo,
+        subject: first,
+        markdown: "Me too.",
+      });
+      expect(refused.isError === true, "a reader may not comment on a file");
+      const { out: opened } = await tool<{ subject: string }>(w, "open_issue", {
+        repo,
+        title: "Second card",
+        project: "projects/alpha",
+      });
+      expect(
+        opened.isError !== true &&
+          opened.structuredContent.subject ===
+            "file:projects/alpha/issues/second-card.md",
+        `open_issue: ${opened.content[0]?.text}`,
       );
 
       await same(
