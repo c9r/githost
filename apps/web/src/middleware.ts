@@ -134,6 +134,10 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
     !isPublic &&
     repositoryRead(ctx.request.method, path);
   if (read) {
+    // The header asks whether a stranger can join (AppHeader's "Get started"): start that now, beside
+    // the page-view charge, so it's answered by the time the header renders instead of after the
+    // page's own calls (signInInfo is memoized per request; the header awaits the same promise).
+    ctx.locals.api.signInInfo().catch(() => undefined);
     try {
       await ctx.locals.api.anonymousPageView(
         ctx.request.headers.get("cf-connecting-ip"),
