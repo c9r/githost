@@ -503,6 +503,9 @@ type Event = { kind: "closed" | "reopened" | "labeled" | "unlabeled" | "assigned
   database issues together, newest activity first. `sort=board` is the board's order (ranks as
   numbers, lower first; a missing or non-numeric rank after, by path), issue files only; `project` is that project's issue files and those below it (database
   issues have no project). `state` defaults to `open`; `next` is the next page's `cursor`.
+  A page reads every issue file by one schema, the `project` filter's (the root's without one):
+  an issue below it in a subproject with a schema of its own is open, closed and ranked here by
+  that page's keys. Its own project's page and board use its own.
 - `GET …/conversations/<subject>[?cursor=]` answers `{subject: Subject & {front}, entries: Entry[],
   events: Event[], count, next, pending, viewer: {write, comment, triage}}`. `front` is a file's
   front matter, whole: keys beyond state, assignees, labels and rank pass through. `entries` is
