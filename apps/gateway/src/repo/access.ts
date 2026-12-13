@@ -183,7 +183,10 @@ export function policyFor(
 ): RepoPolicyPart | null {
   const m = readMeta(sql);
   if (m === undefined) return null;
-  const collaborators: RepoPolicy["collaborators"] = {};
+  const collaborators = new Map<
+    string,
+    { role: Role; refs: string[] | undefined }
+  >();
   // Anonymous callers come as null, or as the anonymous subject's login, "".
   const logins =
     login === null || login === ""
@@ -198,10 +201,10 @@ export function policyFor(
       "SELECT login_lc, role, refs FROM collaborators WHERE login_lc IN (SELECT value FROM json_each(?))",
       JSON.stringify(logins),
     ))
-      collaborators[c.login_lc] = {
+      collaborators.set(c.login_lc, {
         role: c.role,
         refs: refsOf(c.refs) ?? undefined,
-      };
+      });
   const teams: Record<string, Role> = {};
   for (const t of sql.exec<{ team_id: number; role: Role }>(
     "SELECT team_id, role FROM team_grants WHERE team_id IS NOT NULL LIMIT 500",
