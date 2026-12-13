@@ -120,7 +120,7 @@ const commitOut = (c: V3Ctx, oid: string, tree: string, msg: string) => ({
 /**
  * `POST /repos/{o}/{r}/files`: `{branch?, expect, message, edits: [{path, content | content_base64
  * | delete: true, mode?, base?}]}`. `expect` is the branch tip the caller read (null for the first
- * commit of an empty repository). `base` is the blob the caller read at that path, null if it
+ * commit of an empty repository), optional when every edit gives its base. `base` is the blob the caller read at that path, null if it
  * didn't exist. With every edit's base given, the commit goes on whatever the tip is now, as long
  * as those files are unchanged. 201 `{commit, old, files: {path: blob}}`; 409 `{tip, conflicts:
  * [{path, sha}]}` with nothing written.
@@ -164,12 +164,20 @@ async function postFiles(c: V3Ctx): Promise<Response> {
       ...(base !== undefined ? { base } : {}),
     };
   });
-  const { ref } = await branchOf(c, b.branch);
-  const expect = sha(b.expect, "expect");
+  const { ref, tip } = await branchOf(c, b.branch);
+  // With every edit's base given, the tip doesn't matter, so `expect` may be left out: the commit
+  // goes on the tip now (the bases are checked against it).
+  const based = edits.every((e) => e.base !== undefined);
+  const expect =
+    b.expect === undefined && based
+      ? tip === ZERO_ID
+        ? null
+        : tip
+      : sha(b.expect, "expect");
   if (expect === undefined)
     return ghError(
       422,
-      "expect must be the branch tip you read (null for an empty repository)",
+      "expect must be the branch tip you read (null for an empty repository), or give every edit's base",
     );
   const [only] = edits;
   const msg = message(

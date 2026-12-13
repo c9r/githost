@@ -208,6 +208,11 @@ export const CEILINGS: Record<string, number> = {
   "MCP tools/call overlaps": 3, // GET /api/v3/repos/{o}/{r}/overlaps
   "MCP tools/call search": 3, // GET /api/v3/search/code, one repository
   "MCP tools/call commit_files": 5, // POST …/files: ≤ 5 with a stale tree mirror (tests/api/files.ts)
+  "MCP tools/call project": 4, // GET /api/repos/{r}/record?project=
+  "MCP tools/call board": 4, // GET /api/repos/{r}/record/board
+  "MCP tools/call decision": 4, // GET /api/repos/{r}/decisions/{path}
+  "MCP tools/call ask_decision": 5, // POST …/files, one new file
+  "MCP tools/call record_reported_decision": 9, // GET /api/repos/{r}/blob, then POST …/files: the two routes' sum
   "PUT /api/orgs/{org}/teams/{t}/members/{u}": 3,
   "PUT /api/repos/{r}/protected": 2,
   "PUT /api/v3/notifications": 2,
