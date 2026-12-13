@@ -87,7 +87,7 @@ export type RecordBranch = {
   last: Commit;
 };
 export type RecordActivity = Commit & { branch: string };
-/** The record summary of the root (`GET …/record`) or of a project (`?project=<path>`): docs/API.md "The record summary". */
+/** The record summary of the root (`GET …/record`) or of a project (`?project=<path>`): docs/api/record.md "The record summary". */
 export type Record = {
   places: Places;
   config_error: string | null;
