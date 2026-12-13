@@ -31,5 +31,6 @@ export function flash(url: URL): { kind: "ok" | "bad"; text: string } | null {
   return null;
 }
 
-/** Remembers, per browser, the event cursor up to which the person has looked. */
-export const SEEN_COOKIE = "githost_seen";
+/** The Overview's read marker (PUT /api/v3/user/marks/{thing}): where the person has caught up to
+ *  in the feed, kept server-side so a phone and a laptop share it, as the Record home's does. */
+export const FEED_MARK = "feed:home";
