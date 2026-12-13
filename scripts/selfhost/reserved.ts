@@ -6,10 +6,11 @@
 // has decided and passes --accept-reserved.
 import { RESERVED } from "../../apps/gateway/src/accounts/names.ts";
 
-/** An account row from the accounts database (DB_ACCOUNTS, the Registry's read copy). */
+/** An account row from the accounts database (DB_ACCOUNTS, the Registry's read copy): both
+ * columns are NOT NULL there. */
 export interface AccountRow {
   login: string;
-  type?: string;
+  type: string;
 }
 
 /** The query: accounts whose login is reserved. One D1 query, bounded by the reserved list. */
@@ -22,7 +23,8 @@ export function reservedQuery(
   return `SELECT login, type FROM accounts WHERE login_lc IN (${list}) ORDER BY login_lc`;
 }
 
-/** The rows of `wrangler d1 execute --json` output: [{ results: [...] }, …]. */
+/** The rows of `wrangler d1 execute --json` output: [{ results: [...] }, …]. The query names
+ * both columns, so each row has them. */
 export function rowsOf(stdout: string): AccountRow[] {
   const out = JSON.parse(stdout) as { results?: AccountRow[] }[];
   return out.flatMap((r) => r.results ?? []);
@@ -33,15 +35,13 @@ export function reservedTaken(
   rows: AccountRow[],
   reserved: ReadonlySet<string> = RESERVED,
 ): AccountRow[] {
-  return rows.filter(
-    (r) => typeof r.login === "string" && reserved.has(r.login.toLowerCase()),
-  );
+  return rows.filter((r) => reserved.has(r.login.toLowerCase()));
 }
 
 /** The refusal: nothing when no account holds a reserved login. */
-export function reservedRefusal(taken: AccountRow[]): string | null {
-  if (taken.length === 0) return null;
-  const kind = (t?: string) =>
+export function reservedRefusal(taken: AccountRow[]): string | undefined {
+  if (taken.length === 0) return undefined;
+  const kind = (t: string) =>
     t === "Organization"
       ? "an organization"
       : t === "Bot"

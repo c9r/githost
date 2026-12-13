@@ -434,8 +434,9 @@ try {
     ]);
     if (q.code === 0) {
       const refusal = reservedRefusal(reservedTaken(rowsOf(q.stdout)));
-      if (refusal !== null && !flags["accept-reserved"]) fail(refusal);
-      if (refusal !== null)
+      if (refusal !== undefined && flags["accept-reserved"] !== true)
+        fail(refusal);
+      if (refusal !== undefined)
         say(`  ⚠ --accept-reserved: ${refusal.split("\n")[0]}`);
     } else if (!isNotFound(q))
       fail(
