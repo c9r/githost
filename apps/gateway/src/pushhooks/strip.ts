@@ -16,6 +16,14 @@ export function strip(source: string): { code: string } | { error: string } {
       }).code,
     };
   } catch (e) {
-    return { error: `register.ts: ${(e as Error).message}` };
+    // sucrase: "Error transforming register.ts: <what> (line:column)" → "register.ts:line:column: <what>".
+    const m = (e as Error).message.replace(/^Error transforming [^:]*: /, "");
+    const at = /^(.*) \((\d+):(\d+)\)$/.exec(m);
+    return {
+      error:
+        at === null
+          ? `register.ts: ${m}`
+          : `register.ts:${at[2]}:${at[3]}: ${at[1]}`,
+    };
   }
 }

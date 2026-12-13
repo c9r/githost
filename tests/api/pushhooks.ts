@@ -148,7 +148,7 @@ export async function pushHooks(t: Helpers) {
       write(ad, ".githost/register.ts", "export function register(on {\n");
       const r = await push(ad, "broken hooks");
       expect(!r.ok, "refused");
-      expect(/register\.ts:1: /.test(r.err), r.err);
+      expect(/register\.ts:1:\d+: /.test(r.err), r.err);
     },
   );
 
