@@ -3290,7 +3290,7 @@ export class Repo extends DurableObject<Env> {
 
   // ---- reviews: the pull requests refs/for pushes open (pulls/store.ts) ----
 
-  private review(id: number): ReviewRow | null {
+  private review(id: number): ReviewRow | undefined {
     return pulls.review(this.sql, id);
   }
 
@@ -3495,7 +3495,7 @@ export class Repo extends DurableObject<Env> {
     },
   ): Promise<{
     error: "stale" | "not approved" | "changed" | "blocked" | null;
-    review: ReviewRow | null;
+    review: ReviewRow | undefined;
     blockers?: Blocker[];
   }> {
     const intoDefault = pulls.review(this.sql, id)?.target === this.headRef();

@@ -586,7 +586,7 @@ const kindOf = (pull: 0 | 1) => (pull === 1 ? "pull_request" : "issues");
  * The author columns kept at write: author_id, author_owner and author_owner_type. An Actor's
  * optional owner fields may be absent or null; both are NULL here, and only an agent keeps them.
  */
-function authorCols(
+export function authorCols(
   a: Actor,
 ): [id: number | null, owner: string | null, ownerType: string | null] {
   const owner = a.kind === "agent" ? (a.owner ?? null) : null;

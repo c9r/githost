@@ -64,11 +64,11 @@ export interface Live {
     | "draft";
   conflicts: string[] | null;
   /** What stands between the pull request and its merge, for this caller (pulls/gate.ts). */
-  blockers?: Blocker[];
+  blockers?: Blocker[] | undefined;
   /** Approvals given under delegation: approver → delegators (pulls/gate.ts; githost). */
-  delegated?: Record<string, string[]>;
+  delegated?: Record<string, string[]> | undefined;
   /** Code owners of the change, when computed now (pulls/owners.ts). */
-  codeOwners?: Owners | null;
+  codeOwners?: Owners | undefined;
   /** Per merge method, from the engine's dry run: {merge, squash, rebase}. */
   mergeability: {
     merge: MethodState;
@@ -81,34 +81,38 @@ export interface Live {
 
 /** What's known without the engine: the last check, if it was for this head. */
 export function stored(d: PullData): Live {
-  const ch = d.checked
-    ? (JSON.parse(d.checked) as {
-        head: string;
-        mergeable: string;
-        conflicts: string[] | null;
-        size: Live["size"];
-        commits?: number;
-        methods?: Live["mergeability"];
-      })
-    : null;
-  const fresh = ch && ch.head === d.pull.head && d.pull.state !== "merged";
+  // Checks from before a key was kept lack it (commits, methods).
+  const ch =
+    d.checked === null
+      ? undefined
+      : (JSON.parse(d.checked) as {
+          head: string;
+          mergeable: string;
+          conflicts: string[] | null;
+          size: Live["size"];
+          commits?: number | undefined;
+          methods?: Live["mergeability"] | undefined;
+        });
+  const atHead = ch?.head === d.pull.head ? ch : undefined;
+  const fresh = d.pull.state === "merged" ? undefined : atHead;
+  const methods = fresh?.methods ?? null;
   return {
-    mergeable: fresh ? ch.mergeable !== "conflict" : null,
-    rebaseable:
-      fresh && ch.methods ? ch.methods.rebase.state !== "conflict" : null,
-    mergeability: fresh ? (ch.methods ?? null) : null,
-    mergeableState: d.pull.draft
-      ? "draft"
-      : fresh
-        ? ch.mergeable === "conflict"
-          ? "dirty"
-          : "clean"
-        : "unknown",
-    conflicts: fresh ? ch.conflicts : null,
+    mergeable: fresh === undefined ? null : fresh.mergeable !== "conflict",
+    rebaseable: methods === null ? null : methods.rebase.state !== "conflict",
+    mergeability: methods,
+    mergeableState:
+      d.pull.draft === 1
+        ? "draft"
+        : fresh === undefined
+          ? "unknown"
+          : fresh.mergeable === "conflict"
+            ? "dirty"
+            : "clean",
+    conflicts: fresh === undefined ? null : fresh.conflicts,
     // A merged pull request keeps the count its last check saw (its head is in the base by now, so
     // a fresh count would be 0); checks from before the count was kept say nothing.
-    commits: ch && ch.head === d.pull.head ? (ch.commits ?? null) : null,
-    size: ch && ch.head === d.pull.head ? ch.size : null,
+    commits: atHead?.commits ?? null,
+    size: atHead === undefined ? null : atHead.size,
   };
 }
 
@@ -121,7 +125,7 @@ export function pullJson(
   const p = d.pull;
   const i = d.issue;
   const url = `${c.apiBase}/pulls/${p.id}`;
-  const headRef = p.headRef ? short(p.headRef) : `pull/${p.id}/head`; // fetchable as refs/pull/<n>/head
+  const headRef = p.headRef === null ? `pull/${p.id}/head` : short(p.headRef); // fetchable as refs/pull/<n>/head
   const assignees = i.assignees.map((a) => user(c, a.login, a.kind));
   const merged = p.state === "merged";
   return {
@@ -145,9 +149,10 @@ export function pullJson(
       owner: p.authorOwner,
       ownerType: p.authorOwnerType,
     }),
-    body: i.body || null,
+    body: i.body === "" ? null : i.body,
     labels: i.labels.map((l) => labelJson(c, l)),
-    milestone: i.milestoneRow ? milestoneJson(c, i.milestoneRow) : null,
+    milestone:
+      i.milestoneRow === null ? null : milestoneJson(c, i.milestoneRow),
     active_lock_reason: null,
     created_at: iso(i.createdAt),
     updated_at: iso(i.updatedAt),
@@ -158,21 +163,22 @@ export function pullJson(
     assignees,
     requested_reviewers: reviewers.map((r) => user(c, r.login, r.kind)),
     requested_teams: [],
-    head: p.headRepo
-      ? {
-          label: `${ownerOf(p.headRepo)}:${headRef}`,
-          ref: headRef,
-          sha: p.head,
-          user: user(c, ownerOf(p.headRepo), null),
-          repo: p.headGone ? null : forkJson(c, p.headRepo),
-        }
-      : {
-          label: headRef,
-          ref: headRef,
-          sha: p.head,
-          user: user(c, p.author, p.authorKind),
-          repo: repoJson(c),
-        },
+    head:
+      p.headRepo === null
+        ? {
+            label: headRef,
+            ref: headRef,
+            sha: p.head,
+            user: user(c, p.author, p.authorKind),
+            repo: repoJson(c),
+          }
+        : {
+            label: `${ownerOf(p.headRepo)}:${headRef}`,
+            ref: headRef,
+            sha: p.head,
+            user: user(c, ownerOf(p.headRepo), null),
+            repo: p.headGone === null ? forkJson(c, p.headRepo) : null,
+          },
     base: {
       label: short(p.target),
       ref: short(p.target),
@@ -186,9 +192,11 @@ export function pullJson(
     mergeable: merged ? null : live.mergeable,
     rebaseable: merged ? null : live.rebaseable,
     mergeable_state: merged ? "unknown" : live.mergeableState,
-    ...(live.blockers && !merged ? { merge_blockers: live.blockers } : {}),
+    ...(live.blockers !== undefined && !merged
+      ? { merge_blockers: live.blockers }
+      : {}),
     // githost (delegation): approvals the gate counts that were given under delegation, with the chain.
-    ...(live.delegated && Object.keys(live.delegated).length
+    ...(live.delegated !== undefined && Object.keys(live.delegated).length > 0
       ? {
           delegated_approvals: Object.entries(live.delegated).map(
             ([by, via]) => ({
@@ -198,9 +206,9 @@ export function pullJson(
           ),
         }
       : {}),
-    ...(live.codeOwners
-      ? { code_owners: codeOwnersJson(live.codeOwners) }
-      : {}),
+    ...(live.codeOwners === undefined
+      ? {}
+      : { code_owners: codeOwnersJson(live.codeOwners) }),
     merged_by: merged ? user(c, p.mergedBy, null) : null,
     comments: i.comments,
     review_comments: d.reviewComments,
@@ -220,25 +228,19 @@ export function pullJson(
     mergeability: merged ? null : live.mergeability,
     waiting_on: p.waitingOn,
     // The head's checks, as the review index has them: {state, failing: [{name, required, url}]} | null.
-    checks: p.checks ? (JSON.parse(p.checks) as HeadChecks) : null,
+    checks: p.checks === null ? null : (JSON.parse(p.checks) as HeadChecks),
     // GitHub's auto_merge: who enabled it and how (pulls/automerge.ts), or null.
     // Ours: provenance (docs/api/record.md "Provenance"): the pull's sessions and the agents that pushed it.
-    ...(d.provenance ? { provenance: d.provenance } : {}),
+    ...(d.provenance === undefined ? {} : { provenance: d.provenance }),
     auto_merge: autoMergeJson(
-      p.autoMerge ? (JSON.parse(p.autoMerge) as AutoMerge) : null,
+      p.autoMerge === null ? null : (JSON.parse(p.autoMerge) as AutoMerge),
       (login, kind) => user(c, login, kind),
     ),
     // githost (docs/api/pulls.md "Merge queue"; GitHub has these in GraphQL only): whether the base
     // merges through a queue (isMergeQueueEnabled), and this pull request's entry, or null.
-    ...(d.queueRequired !== undefined
-      ? { merge_queue_required: d.queueRequired }
-      : {}),
-    ...(d.queue !== undefined
-      ? {
-          merge_queue_entry:
-            d.queue && !merged ? queueEntryJson(c, d.queue) : null,
-        }
-      : {}),
+    merge_queue_required: d.queueRequired,
+    merge_queue_entry:
+      d.queue !== null && !merged ? queueEntryJson(c, d.queue) : null,
   };
 }
 
@@ -257,13 +259,14 @@ export function queueEntryJson(
     ...(e.pr !== undefined
       ? {
           title: e.pr?.title ?? null,
-          user: e.pr
-            ? authorUser(c, e.pr.author, e.pr.authorKind, {
-                id: e.pr.authorId,
-                owner: e.pr.owner,
-                ownerType: e.pr.ownerType,
-              })
-            : null,
+          user:
+            e.pr === null
+              ? null
+              : authorUser(c, e.pr.author, e.pr.authorKind, {
+                  id: e.pr.authorId,
+                  owner: e.pr.owner,
+                  ownerType: e.pr.ownerType,
+                }),
         }
       : {}),
     ...(e.checks !== undefined ? { checks: e.checks } : {}),
@@ -277,13 +280,14 @@ export function queueEntryJson(
     base_ref: short(e.base),
     head_sha: e.head,
     // The group: what will land, on its temporary branch, and what it was built on.
-    merge_group: e.group_head
-      ? {
-          head_sha: e.group_head,
-          head_ref: e.group_ref,
-          base_sha: e.group_base,
-        }
-      : null,
+    merge_group:
+      e.group_head === null
+        ? null
+        : {
+            head_sha: e.group_head,
+            head_ref: e.group_ref,
+            base_sha: e.group_base,
+          },
   };
 }
 
@@ -306,9 +310,10 @@ export function reviewJson(c: C, n: number, v: VerdictRow) {
     // githost: the revision it judged (a later push dismisses approvals).
     revision: v.revision,
     // githost (delegation): who delegated the decision this review answered, in order.
-    delegated_by: v.delegatedBy
-      ? (JSON.parse(v.delegatedBy) as string[]).map((l) => user(c, l, null))
-      : [],
+    delegated_by:
+      v.delegatedBy === null
+        ? []
+        : (JSON.parse(v.delegatedBy) as string[]).map((l) => user(c, l, null)),
   };
 }
 
@@ -364,10 +369,12 @@ export function threadJson(c: C, n: number, t: ThreadData, head: string) {
     original_commit_id: r.originalCommitId,
     commit_id: r.commitId,
     // As the pull request page decides it (apps/web/src/lib/threads.ts).
-    is_outdated: r.line === null || (!!r.commitId && r.commitId !== head),
+    is_outdated:
+      r.line === null || (r.commitId !== null && r.commitId !== head),
     is_resolved: r.resolvedAt !== null,
-    resolved_by: r.resolvedBy ? user(c, r.resolvedBy, r.resolvedByKind) : null,
-    resolved_at: r.resolvedAt ? iso(r.resolvedAt) : null,
+    resolved_by:
+      r.resolvedBy === null ? null : user(c, r.resolvedBy, r.resolvedByKind),
+    resolved_at: r.resolvedAt === null ? null : iso(r.resolvedAt),
     comments: t.comments.map((m) => reviewCommentJson(c, m)),
     total_comments: t.comments.length + t.more,
   };

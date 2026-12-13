@@ -461,8 +461,8 @@ async function route(
       heads.length > 1
         ? c.stub.pulls({
             state: "open",
-            head: null,
-            base: null,
+            head: undefined,
+            base: undefined,
             sort: "updated",
             direction: "desc",
             page: 1,
