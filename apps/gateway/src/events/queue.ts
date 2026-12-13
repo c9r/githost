@@ -158,61 +158,74 @@ export const ROUTES: Route[] = [
   },
 ];
 
-/** Events per router invocation (its max_batch_size): a route's share of ≤ 4 messages of ≤ 120 KB fits ≤ 2 sendBatches, so ≤ 2 × ROUTES subrequests. */
+/** sendBatches the router makes per downstream queue in one invocation: ≤ ROUTE_SENDS × ROUTES subrequests. */
+export const ROUTE_SENDS = 2;
+/**
+ * Events per router invocation in production (its max_batch_size). Any ROUTER_BATCH messages of
+ * ≤ MAX_MESSAGE fit ROUTE_SENDS sendBatches for every route (any two fit one), so none is retried.
+ */
 export const ROUTER_BATCH = 4;
 
-/** Bodies in sendBatch-sized chunks: ≤ 100 messages and ≤ MAX_BATCH_BYTES each, in order. */
-export function chunks<T>(
-  bodies: readonly T[],
-  limit = MAX_BATCH_MESSAGES,
-  bytes = MAX_BATCH_BYTES,
-): T[][] {
-  const out: T[][] = [];
-  let cur: T[] = [];
-  let total = 0;
-  for (const b of bodies) {
-    const n = byteSize(b);
-    if (cur.length > 0 && (cur.length >= limit || total + n > bytes)) {
-      out.push(cur);
-      cur = [];
-      total = 0;
-    }
-    cur.push(b);
-    total += n;
+/** A downstream queue's sendBatches as the router fills them: ≤ 100 messages and ≤ MAX_BATCH_BYTES each, in order. */
+class Sends {
+  readonly parts: QueueBody[][] = [];
+  private bytes = 0;
+  /** Whether `n` more bytes would open another sendBatch. */
+  opens(n: number): boolean {
+    const last = this.parts.at(-1);
+    return (
+      last === undefined ||
+      last.length >= MAX_BATCH_MESSAGES ||
+      this.bytes + n > MAX_BATCH_BYTES
+    );
   }
-  if (cur.length > 0) out.push(cur);
-  return out;
+  add(b: QueueBody, n: number): void {
+    const last = this.parts.at(-1);
+    if (last === undefined || this.opens(n)) {
+      this.parts.push([b]);
+      this.bytes = n;
+    } else {
+      last.push(b);
+      this.bytes += n;
+    }
+  }
 }
 
 /**
- * `events`: each downstream queue gets the batch's messages it wants, in as few sendBatches as fit
- * them (≤ 2 for ROUTER_BATCH events). A batch larger than ROUTER_BATCH (not as configured) has the
- * rest retried.
+ * `events`: each downstream queue gets the batch's messages it wants, in at most ROUTE_SENDS
+ * sendBatches. The router takes the longest prefix that fits them for every route and retries the
+ * rest: never for production's batches (ROUTER_BATCH), and locally, where batches are larger
+ * (wrangler.jsonc), only past what fits.
  */
 export async function router(
   batch: MessageBatch<QueueBody>,
   env: SearchEnv,
 ): Promise<void> {
-  for (const m of batch.messages.slice(ROUTER_BATCH))
-    m.retry({ delaySeconds: 1 });
-  const msgs = batch.messages.slice(0, ROUTER_BATCH);
-  for (const r of ROUTES) {
+  const routes = ROUTES.flatMap((r) => {
     const q = queueOf(env, r.binding);
-    if (q === undefined) continue;
-    // Org events (membership, teams, base role) are the index's alone.
-    const bodies = msgs
-      .map((m) => m.body)
-      .filter(
-        (b) => (r.binding === "INDEX_QUEUE" || !isOrgEvent(b)) && r.wants(b),
-      );
-    for (const part of chunks(bodies))
+    return q === undefined ? [] : [{ r, q, sends: new Sends() }];
+  });
+  // Org events (membership, teams, base role) are the index's alone.
+  const wants = (r: Route, b: QueueBody) =>
+    (r.binding === "INDEX_QUEUE" || !isOrgEvent(b)) && r.wants(b);
+  let taken = 0;
+  for (const m of batch.messages) {
+    const n = byteSize(m.body);
+    const to = routes.filter((x) => wants(x.r, m.body));
+    if (to.some((x) => x.sends.opens(n) && x.sends.parts.length >= ROUTE_SENDS))
+      break;
+    for (const x of to) x.sends.add(m.body, n);
+    taken++;
+  }
+  for (const m of batch.messages.slice(taken)) m.retry({ delaySeconds: 1 });
+  for (const { r, q, sends } of routes)
+    for (const part of sends.parts)
       await q.sendBatch(
         part.map((body) => ({ body, contentType: "json" as const })),
         r.delaySeconds !== undefined
           ? { delaySeconds: r.delaySeconds }
           : undefined,
       );
-  }
 }
 
 /** Index messages per invocation (its max_batch_size): 6 refetched + 1 directory query + 7 Tenant ingests + 1 Registry write = 15 subrequests. */

@@ -37,11 +37,11 @@ type Participant = NotifySpec["participants"][number];
 
 const PER_EVENT = 50;
 const SEND = 100;
-/** Events per invocation (its max_batch_size): each in its own tenant at worst, one readersOf each. */
+/** Events per invocation in production (its max_batch_size): each in its own tenant at worst, so ≤ NOTIFY_TENANTS and none comes back. */
 export const NOTIFY_BATCH = 6;
-/** Events per invocation; past it (a batch larger than configured), the rest come back. */
-export const NOTIFY_EVENTS = NOTIFY_BATCH;
-/** Tenants per invocation (one readersOf each): one per event of a batch, so none comes back. */
+/** Events per invocation, whatever the batch size (local development's are larger): past it, the rest come back. */
+export const NOTIFY_EVENTS = 10;
+/** Tenants per invocation (one readersOf each); events of others come back. */
 export const NOTIFY_TENANTS = NOTIFY_BATCH;
 /**
  * sendBatches one invocation makes, whatever its deliveries' sizes. Involvement snapshots make a
