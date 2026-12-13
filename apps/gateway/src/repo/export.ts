@@ -161,14 +161,14 @@ const columnsOf = (sql: SqlStorage, t: string) =>
     .exec<{ name: string }>("SELECT name FROM pragma_table_info(?)", t)
     .toArray()
     .map((c) => c.name);
-const meta = (sql: SqlStorage, k: string) => {
+/** A meta key's value; undefined when it's unset (or there's no meta table). */
+const meta = (sql: SqlStorage, k: string): string | undefined => {
   try {
-    return (
-      sql.exec<{ v: string }>("SELECT v FROM meta WHERE k = ?", k).toArray()[0]
-        ?.v ?? null
-    );
+    return sql
+      .exec<{ v: string }>("SELECT v FROM meta WHERE k = ?", k)
+      .toArray()[0]?.v;
   } catch {
-    return null;
+    return undefined;
   }
 };
 
@@ -201,7 +201,8 @@ export function exportDrop(sql: SqlStorage): void {
  * unique index: the rows a REPLACE deletes without firing delete triggers. "0" when none.
  */
 function collisions(sql: SqlStorage, t: string): string {
-  const keys: string[][] = [];
+  // An index column's name is null where it indexes an expression: NEW can't be matched on it.
+  const keys: (string | null)[][] = [];
   const pk = sql
     .exec<{ name: string; pk: number }>(
       "SELECT name, pk FROM pragma_table_info(?) WHERE pk > 0 ORDER BY pk",
@@ -209,7 +210,7 @@ function collisions(sql: SqlStorage, t: string): string {
     )
     .toArray()
     .map((c) => c.name);
-  if (pk.length) keys.push(pk);
+  if (pk.length > 0) keys.push(pk);
   for (const ix of sql
     .exec<{ name: string }>(
       "SELECT name FROM pragma_index_list(?) WHERE \"unique\" = 1 AND origin != 'pk'",
@@ -223,10 +224,12 @@ function collisions(sql: SqlStorage, t: string): string {
           ix.name,
         )
         .toArray()
-        .map((c) => c.name ?? ""),
+        .map((c) => c.name),
     );
-  const usable = keys.filter((k) => k.length && k.every((c) => c));
-  return usable.length
+  const usable = keys.filter(
+    (k): k is string[] => k.length > 0 && k.every((c) => c !== null),
+  );
+  return usable.length > 0
     ? usable
         .map(
           (k) =>
@@ -347,17 +350,18 @@ export function exportStart(
   });
 }
 
-/** The current snapshot's manifest, if `id` names it. */
+/** The current snapshot's manifest, if `id` names it; undefined if not (or there's none). */
 export function exportManifest(
   sql: SqlStorage,
   id: string,
-): ExportManifest | null {
+): ExportManifest | undefined {
   sql.exec(STATE);
   const v = sql
     .exec<{ v: string }>("SELECT v FROM _x_state WHERE k = 'manifest'")
     .toArray()[0]?.v;
-  const m = v ? (JSON.parse(v) as ExportManifest) : null;
-  return m && m.id === id ? m : null;
+  if (v === undefined) return undefined;
+  const m = JSON.parse(v) as ExportManifest;
+  return m.id === id ? m : undefined;
 }
 
 /** A value as JSON: blobs as {"$base64"}; a column the row lacks as undefined (null in the JSON array). */
@@ -372,11 +376,9 @@ function enc(v: SqlStorageValue | undefined): unknown {
   return v;
 }
 function dec(v: unknown): SqlStorageValue {
-  if (v && typeof v === "object" && "$base64" in v)
-    return Uint8Array.from(
-      atob(String((v as { $base64: string }).$base64)),
-      (c) => c.charCodeAt(0),
-    ).buffer;
+  if (typeof v === "object" && v !== null && "$base64" in v)
+    return Uint8Array.from(atob(String(v.$base64)), (c) => c.charCodeAt(0))
+      .buffer;
   return v as SqlStorageValue;
 }
 
@@ -384,11 +386,12 @@ function dec(v: unknown): SqlStorageValue {
 function scrub(table: string, cols: string[], row: unknown[]): unknown[] {
   if (table !== "hooks") return row;
   const i = cols.indexOf("config");
-  if (i < 0 || typeof row[i] !== "string") return row;
+  const config = row[i];
+  if (i < 0 || typeof config !== "string") return row;
   try {
-    const c = JSON.parse(row[i]);
-    if (c && typeof c === "object" && "secret" in c) {
-      delete c.secret;
+    const c: unknown = JSON.parse(config);
+    if (typeof c === "object" && c !== null && "secret" in c) {
+      Reflect.deleteProperty(c, "secret");
       row[i] = JSON.stringify(c);
     }
   } catch {
@@ -408,12 +411,13 @@ export function exportRows(
   id: string,
   table: string,
   after: number,
-): { columns: string[]; rows: unknown[][]; next: number | null } | null {
+): { columns: string[]; rows: unknown[][]; next: number | null } | undefined {
   const m = exportManifest(sql, id);
-  const t = m?.tables.find((x) => x.name === table);
-  if (!t) return null;
+  if (m === undefined) return undefined;
+  const t = m.tables.find((x) => x.name === table);
+  if (t === undefined) return undefined;
   // An upgrade in the middle may have changed tables under the triggers: the moment is lost.
-  if ([...appliedMigrations(sql)].sort().join() !== m!.migrations.join())
+  if ([...appliedMigrations(sql)].sort().join() !== m.migrations.join())
     throw new ExportGone(
       "githost was upgraded during this export; start it again",
     );
@@ -446,7 +450,7 @@ export function exportRows(
       t.columns.map((c) => enc(r[c])),
     );
     const n = JSON.stringify(row).length;
-    if (rows.length && bytes + n > PAGE_BYTES) {
+    if (rows.length > 0 && bytes + n > PAGE_BYTES) {
       more = true;
       break;
     }
@@ -481,12 +485,12 @@ export function restoreStart(
     );
   const known = new Set(list.map((x) => `${x.aspect}/${x.version}`));
   const unknown = m.migrations.filter((k) => !known.has(k));
-  if (unknown.length)
+  if (unknown.length > 0)
     throw new RestoreError(
       `the export comes from a newer githost (migrations ${unknown.slice(0, 5).join(", ")}): upgrade this instance first`,
     );
   for (const t of ["refs", "packs", "issues", "releases"])
-    if (sql.exec(`SELECT 1 FROM ${q(t)} LIMIT 1`).toArray().length)
+    if (sql.exec(`SELECT 1 FROM ${q(t)} LIMIT 1`).toArray().length > 0)
       throw new RestoreError(
         "restore needs an empty repository: this one already has " + t,
       );
@@ -614,7 +618,7 @@ export function restoreCommit(
         const have = columnsOf(sql, r.tbl);
         // Migrations only add (expand, then contract), so a table the export had is here unless a
         // later release dropped it on purpose; anything else is a bug, and losing rows quietly is worse.
-        if (!have.length)
+        if (have.length === 0)
           throw new RestoreError(
             `table ${r.tbl} doesn't exist after the export's migrations: not restoring`,
           );
@@ -624,7 +628,7 @@ export function restoreCommit(
       const use = cols
         .map((c, i) => [c, i] as const)
         .filter(([c]) => have.has(c));
-      if (!use.length) continue;
+      if (use.length === 0) continue;
       // OR REPLACE: a row an applied migration seeded (meta defaults) gives way to the exported one.
       sql.exec(
         `INSERT OR REPLACE INTO ${q(r.tbl)} (${use.map(([c]) => q(c)).join(", ")}) VALUES (${use.map(() => "?").join(", ")})`,
@@ -668,13 +672,13 @@ export function restoreCommit(
     }
     // The exported visibility and protected patterns are the repository's settings.
     const access = m.tables.find((t) => t.name === "access_meta");
-    if (access) {
+    if (access !== undefined) {
       const r = sql
         .exec<{ row: string; cols: string }>(
           "SELECT row, cols FROM _r_rows WHERE tbl = 'access_meta' LIMIT 1",
         )
         .toArray()[0];
-      if (r) {
+      if (r !== undefined) {
         const cols: string[] = JSON.parse(r.cols),
           vals: unknown[] = JSON.parse(r.row);
         for (const c of ["visibility", "protected", "created_at"])
@@ -689,10 +693,13 @@ export function restoreCommit(
     // and the index hears every pull request afresh.
     sql.exec("UPDATE packs SET key = ? || substr(key, instr(key, '/'))", key);
     // History keeps the names it recorded, but a reference within the repository follows it to its new name.
-    const full = sql
-      .exec<{ v: string }>("SELECT v FROM meta WHERE k = 'full_name'")
-      .toArray()[0]?.v;
-    if (full && m.repo.full_name && full !== m.repo.full_name)
+    // An export's full_name is "" where its repository had none recorded (exportedRepo).
+    const full = meta(sql, "full_name");
+    if (
+      full !== undefined &&
+      m.repo.full_name !== "" &&
+      full !== m.repo.full_name
+    )
       sql.exec(
         "UPDATE issue_events SET data = json_set(data, '$.source.repo', ?) WHERE event = 'cross-referenced' AND json_extract(data, '$.source.repo') = ?",
         full,
@@ -740,8 +747,8 @@ export function expireExportState(sql: SqlStorage, now: number): void {
     ["_r_state", () => restoreDrop(sql)],
   ] as const) {
     if (
-      !sql.exec("SELECT 1 FROM sqlite_master WHERE name = ?", t).toArray()
-        .length
+      sql.exec("SELECT 1 FROM sqlite_master WHERE name = ?", t).toArray()
+        .length === 0
     )
       continue;
     const until = Number(
@@ -749,7 +756,8 @@ export function expireExportState(sql: SqlStorage, now: number): void {
         .exec<{ v: string }>(`SELECT v FROM ${t} WHERE k = 'until'`)
         .toArray()[0]?.v ?? 0,
     );
-    if (until && until < now) drop();
+    // 0: no `until` recorded.
+    if (until > 0 && until < now) drop();
   }
 }
 
