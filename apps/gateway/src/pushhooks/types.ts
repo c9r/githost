@@ -40,7 +40,10 @@ export interface Registration {
   builtins: Builtins;
 }
 
-/** A registration the push makes, written with its CAS (null: `.githost/` removed). */
+/**
+ * A registration the push makes, written with its CAS (null: `.githost/` removed). `code` null with
+ * the stored bundle unchanged keeps the stored code (a config-only change).
+ */
 export interface RegistrationWrite {
   ref: string;
   registration: Registration | null;

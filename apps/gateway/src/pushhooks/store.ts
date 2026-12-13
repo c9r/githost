@@ -60,7 +60,8 @@ export function writePushHooks(
     `INSERT INTO push_hook_registration (id, tree, bundle, code, hooks, builtins, agent, at)
      VALUES (1, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (id) DO UPDATE SET tree = excluded.tree, bundle = excluded.bundle,
-       code = excluded.code, hooks = excluded.hooks, builtins = excluded.builtins,
+       code = CASE WHEN excluded.code IS NULL AND excluded.bundle = push_hook_registration.bundle
+         THEN push_hook_registration.code ELSE excluded.code END, hooks = excluded.hooks, builtins = excluded.builtins,
        agent = excluded.agent, at = excluded.at`,
     r.tree,
     r.bundle,
