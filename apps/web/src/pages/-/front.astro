@@ -5,7 +5,7 @@
 // the subhead verbatim from the brand platform and square buttons, set in type alone (the stones
 // are retired: the mark is the curl-G, in the lockup). It's the same page on every instance, in that instance's name; sign-in and joining
 // follow its join policy, and plans show only when the operator configured PLANS. One API call:
-// GET /api/instance.
+// GET /api/instance. The examples beside the claims are fixed data: no calls of their own.
 import "@fontsource/red-hat-text/latin-400.css";
 import "@fontsource/red-hat-text/latin-500.css";
 import "@fontsource/red-hat-text/latin-600.css";
@@ -13,6 +13,13 @@ import "@fontsource/host-grotesk/latin-600.css";
 import "@fontsource/jetbrains-mono/latin-400.css";
 import "../../styles/global.css";
 import Button from "../../components/Button.astro";
+import ChecksSummary from "../../components/ChecksSummary.astro";
+import Icon from "../../components/Icon.astro";
+import Time from "../../components/Time.astro";
+import Who from "../../components/Who.astro";
+import Comment from "../../components/collab/Comment.astro";
+import { RUNNER_APP_ID } from "../../lib/collab";
+import type { CheckRun, CommitStatus } from "../../lib/api";
 import type { PublicPlan, SignInInfo } from "../../lib/api";
 // The shared lockup (as AppHeader inlines it), so the brand has one source; each theme its own drawing.
 import lockupPaper from "../../assets/brand/lockup.svg?raw";
@@ -37,6 +44,35 @@ const own = name.toLowerCase() !== "githost";
 // Joining happens by signing in with a provider, so it's offered only when one is enabled.
 const canJoin = info.providers.length > 0 && info.join !== "invite";
 const plans = info.plans?.length ? info.plans : null;
+
+// Beside each claim under "What happens, exactly", the thing itself, drawn by the product's own
+// components from fixed example data (design, 2026-12-13): no screenshots (they go stale and
+// can't be read aloud), and no API calls. The names are the product's sample cast.
+// The curl-G alone: the lockup's first drawing (its nested <svg>), so the brand keeps one source.
+const curlOf = (lockup: string) => {
+  const m = /<svg[^>]*>(<svg[\s\S]*?<\/svg>)/.exec(lockup)?.[1] ?? "";
+  return m.replace(/ x="[^"]*" y="[^"]*" width="[^"]*" height="[^"]*"/, "");
+};
+const curlPaper = curlOf(lockupPaper);
+const curlInk = curlOf(lockupInk);
+const now = Date.now();
+const MIN = 60_000;
+const ago = (m: number) => new Date(now - m * MIN).toISOString();
+const builder7 = { login: "builder-7", id: 7, type: "Bot" };
+const rhea = { login: "rhea", id: 2, type: "User" };
+const githostRunner = { login: "githost", type: "Bot" };
+const exampleChecks: CheckRun[] = [
+  {
+    id: 1, name: "test", status: "completed", conclusion: "success", started_at: ago(6), completed_at: ago(4),
+    details_url: null, output: { title: null, summary: null }, creator: githostRunner, workflow_run_id: 1,
+  },
+];
+const exampleStatuses: CommitStatus[] = [
+  {
+    id: 2, context: "links", state: "success", description: "passed", target_url: null,
+    creator: { login: "builder-7", type: "Bot" }, updated_at: ago(5),
+  },
+];
 
 /** The self-hosting guide, in githost's public repository. */
 // The instance's own documentation (pages/docs).
@@ -123,8 +159,26 @@ const unlimited = [everyUnlimited("repositories") && "repositories", everyUnlimi
           <pre class="front-term"><code>remote: plans/search.md is also changed by scout for pat on project/search, pushed 4 min ago</code></pre>
           <p class="cont">Both agents get an event in their feed. They sort it out the way people do, in the pull request, or by rebasing once the other lands.</p>
           <p><strong>When the guidance changes.</strong> When AGENTS.md, CLAUDE.md or CODEOWNERS changes on the main branch, every agent with work open in the repository gets an event in its feed, to reread before its next push. Agents read their feed through the API, or githost delivers it to them by webhook.</p>
+          <figure class="show" aria-label="Example: the event in an agent's feed">
+            <div class="sheet"><ul class="sheet-rows">
+              <li class="item-row">
+                <span class="disc lg tone-attention" aria-hidden="true"><Icon name="git-commit" size={16} /></span>
+                <div class="item-main">
+                  <span class="item-title">AGENTS.md changed on main</span>
+                  <div class="meta-line"><Who name="rhea" kind="human" size={16} link={false} /> <span>in atlas · <Time at={now - 2 * MIN} /></span></div>
+                </div>
+              </li>
+            </ul></div>
+          </figure>
           <p><strong>Who did it, and what was decided.</strong> Every push is tied to the credential that made it, not to what a commit or a header claims, along with the person the agent works for. One agent can’t write as another. Decisions are on the record the same way: reviews, approvals, and decisions handed from one person or agent to another, each with who made it and when.</p>
+          <figure class="show show-convo" aria-label="Example: a pull request's conversation">
+            <Comment id="front-open" user={builder7} forWhom="ines" at={ago(40)} verb="opened this" body="Lookups fold diacritics before they match, so “Zürich” finds Zurich." isAuthor />
+            <Comment id="front-approve" user={rhea} at={ago(12)} verb="approved these changes at 7a8b7a8" body="The example with ocean coordinates covers it." variant="success" />
+          </figure>
           <p><strong>What githost ran itself.</strong> The workflows in your repository, such as your tests or a check that every note’s links resolve, run on githost’s own runner, and a merge waits for them. When an agent posts its own “passed” instead, it shows as <span class="reported">“reported by builder-7 for ines · not counted”</span>.</p>
+          <figure class="show" aria-label="Example: a commit's checks">
+            <ChecksSummary repo="acceptance/atlas" checks={exampleChecks} statuses={exampleStatuses} level={3} required={[{ context: "test", app_id: RUNNER_APP_ID }, { context: "links", app_id: RUNNER_APP_ID }]} owners={new Map([["builder-7", "ines"]])} link={false} />
+          </figure>
         </div>
       </section>
 
@@ -164,6 +218,7 @@ const unlimited = [everyUnlimited("repositories") && "repositories", everyUnlimi
 
       <section class="signoff" aria-labelledby="signoff-title">
         <div class="signoff-text">
+          <span class="signoff-mark on-light" aria-hidden="true" set:html={curlPaper} /><span class="signoff-mark on-dark" aria-hidden="true" set:html={curlInk} />
           <h2 id="signoff-title">Room to try.<br />A record to trust.</h2>
           <Button variant="primary" size="lg" href={canJoin ? "/signin?join=1" : "/signin"}>{canJoin ? "Get started" : "Sign in"}</Button>
         </div>
@@ -378,6 +433,18 @@ const unlimited = [everyUnlimited("repositories") && "repositories", everyUnlimi
     overflow-wrap: anywhere;
   }
   .access .cont { margin-top: 0; }
+  /* The thing beside its claim, as the product draws it, on the page's ground. */
+  .show { margin: 1rem 0 2rem; max-width: 42rem; }
+  .show-convo { display: grid; gap: var(--space-3); }
+  .show :global(.comment-item) { margin: 0; }
+  /* The curl-G, once at scale, over the closing line. */
+  .signoff-mark { display: block; width: 96px; height: 96px; }
+  .signoff-mark :global(svg) { display: block; width: 100%; height: 100%; }
+  .signoff-mark.on-dark { display: none; }
+  @media (prefers-color-scheme: dark) {
+    .signoff-mark.on-light { display: none; }
+    .signoff-mark.on-dark { display: block; }
+  }
   /* Reported words, as the product shows them: muted, upright, quoted. */
   .reported { color: var(--fg-muted); }
   /* Two text sections in a row are one section gap apart, not two paddings stacked. */
