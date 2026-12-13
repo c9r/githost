@@ -35,6 +35,8 @@ const COMPATIBILITY_DATE = "2026-12-01";
 /** The push option an admin skips the program's hooks with. */
 export const SKIP_OPTION = "githost.hooks";
 const MODULE = "register.ts";
+/** githost itself, for its own refusals (who may change the hooks). */
+const HOST = "githost";
 const BUILTIN = "keep-comments";
 
 // ---- the matchers sent to the engine ----
@@ -108,8 +110,10 @@ export function keepComments(
 
 // ---- registering ----
 
+const NO_BUILTINS: Builtins = { [BUILTIN]: null };
+
 function builtinsOf(config: EngineConfig | undefined): Builtins | string {
-  const none: Builtins = { [BUILTIN]: null };
+  const none = NO_BUILTINS;
   if (config === undefined) return none;
   if ("error" in config) return `.githost/config: ${config.error}`;
   const b = config.builtins?.[BUILTIN];
@@ -135,6 +139,7 @@ export async function register(
   env: Env,
   repoKey: string,
   g: EngineGithost,
+  current: Registration | null = null,
 ): Promise<Registered | string> {
   if (g.tree === undefined)
     return {
@@ -150,7 +155,15 @@ export async function register(
   let hooks: Registration["hooks"] = [];
   let code: string | null = null;
   let bundle: string | null = null;
-  if (g.register !== undefined) {
+  if (
+    g.register !== undefined &&
+    current !== null &&
+    g.register.oid === current.bundle
+  ) {
+    // register.ts unchanged (a config edit): its hooks stand, no Loader call; the stored code is kept.
+    hooks = current.hooks;
+    bundle = current.bundle;
+  } else if (g.register !== undefined) {
     if (g.register.source === undefined)
       return g.register.error ?? "register.ts couldn't be read";
     // Only a registering push evaluates the stripper (platform-lead: no cost to other requests).
@@ -262,20 +275,24 @@ export interface JudgeInput {
 
 const refusalLine = (ref: string, v: { refuse: string; by: string }) => {
   const who =
-    v.by === BUILTIN
-      ? `githost's ${BUILTIN} (built in)`
-      : v.by === MODULE
-        ? MODULE
-        : `${MODULE}'s hook ${v.by}`;
+    v.by === HOST
+      ? HOST
+      : v.by === BUILTIN
+        ? `githost's ${BUILTIN} (built in)`
+        : v.by === MODULE
+          ? MODULE
+          : `${MODULE}'s hook ${v.by}`;
   return `${who} refused ${ref}:\n  ${v.refuse.split("\n").join("\n  ")}`;
 };
 
 const ngOf = (v: { by: string }) =>
-  v.by === BUILTIN
-    ? `refused by ${BUILTIN}`
-    : v.by === MODULE
-      ? `refused: ${MODULE} failed`
-      : `refused by hook ${v.by}`;
+  v.by === HOST
+    ? "refused: only an admin can change the hooks"
+    : v.by === BUILTIN
+      ? `refused by ${BUILTIN}`
+      : v.by === MODULE
+        ? `refused: ${MODULE} failed`
+        : `refused by hook ${v.by}`;
 
 export async function judge(x: JudgeInput): Promise<Judged> {
   const out: Judged = { refused: new Map(), lines: [], runs: [] };
@@ -286,15 +303,23 @@ export async function judge(x: JudgeInput): Promise<Judged> {
   const g = x.engine?.githost;
   // The registration this push makes, if it changes .githost/ on the default branch: an admin's.
   if (g !== undefined && x.updates.some((u) => u.ref === g.ref)) {
-    if (!x.admin) {
+    // What judges pushes (register.ts, config's built-ins) is an admin's to change; the record's
+    // places in .githost/config (status:, issues:, …) stay any writer's, as before hooks.
+    const next = g.tree === undefined ? undefined : builtinsOf(g.config);
+    const judging =
+      (g.register?.oid ?? null) !== (x.reg?.bundle ?? null) ||
+      (typeof next !== "string" &&
+        JSON.stringify(next ?? NO_BUILTINS) !==
+          JSON.stringify(x.reg?.builtins ?? NO_BUILTINS));
+    if (judging && !x.admin) {
       refuse(g.ref, {
-        refuse: `only a repository admin can change .githost/ on ${g.ref.replace(/^refs\/heads\//, "")}. Put the change on a branch and ask an admin to land it.`,
-        by: MODULE,
+        refuse: `only a repository admin can change the hooks (.githost/register.ts, or builtins: in .githost/config) on ${g.ref.replace(/^refs\/heads\//, "")}. Put the change on a branch and ask an admin to land it.`,
+        by: HOST,
       });
     } else {
       let made: Registered | string;
       try {
-        made = await register(x.env, x.repoKey, g);
+        made = await register(x.env, x.repoKey, g, x.reg);
       } catch (e) {
         made = `register.ts couldn't run: ${(e as Error).message}`;
       }

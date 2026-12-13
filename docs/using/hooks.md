@@ -79,8 +79,10 @@ returns a pass. To turn one off, change `.githost/config`.
 
 ## Who may change hooks
 
-- **Only a repository admin can change `.githost/` on the default branch.** Anyone else's push that
-  does is refused; put the change on a branch and ask an admin to land it.
+- **Only a repository admin can change the hooks on the default branch:** `.githost/register.ts`,
+  and `builtins:` in `.githost/config`. Anyone else's push that does is refused; put the change on a
+  branch and ask an admin to land it. The record's places in `.githost/config` (`status:`,
+  `issues:`, …) stay any writer's.
 - **The default branch's current hooks judge every push**, never the pushed commits' own: a push
   can't switch a hook off and get past it at once.
 - **A push that brings a new `register.ts` must compile and register** (and `.githost/config` must

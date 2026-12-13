@@ -428,11 +428,34 @@ describe("push hooks", () => {
     expect(c.calls()).toBe(1); // registering the new register.ts only
     const nonAdmin = await judge(input(r, { githost: g }));
     expect(nonAdmin.refused.get("refs/heads/main")).toBe(
-      "refused: register.ts failed",
+      "refused: only an admin can change the hooks",
     );
     expect(nonAdmin.lines[0]).toMatch(
-      /only a repository admin can change \.githost\/ on main/,
+      /^githost refused refs\/heads\/main:\n {2}only a repository admin can change the hooks/,
     );
+    // A writer's change to the record's places alone (register.ts and built-ins as they are): theirs.
+    const places = await judge(
+      input(
+        r,
+        {
+          githost: {
+            ...g,
+            register: { oid: r.reg.bundle ?? "", source: r.code },
+            config: {
+              keys: { status: "STATUS.md" },
+              builtins: { "keep-comments": ["**/issues/**"] },
+            },
+          },
+        },
+        { env: c.env },
+      ),
+    );
+    // Not githost's refusal: today's hook judges the push, as any writer's (it refuses everything).
+    expect(places.refused.get("refs/heads/main")).toBe("refused by hook no");
+    expect(places.registration?.code).toBeNull();
+    expect(places.registration?.registration?.hooks).toEqual(r.reg.hooks);
+    // One more Loader call: today's hook ran; none to register the unchanged register.ts.
+    expect(c.calls()).toBe(2);
     const skipped = await judge(input(r, {}, { admin: true, skip: true }));
     expect(skipped.refused.size).toBe(0);
     expect(skipped.runs[0]?.outcome).toBe("skipped");
