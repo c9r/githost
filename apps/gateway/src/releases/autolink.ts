@@ -77,25 +77,25 @@ function linkText(t: string, r: Resolved): string {
   for (;;) {
     ref.lastIndex = sha.lastIndex = men.lastIndex = at;
     const hits = [ref.exec(t), sha.exec(t), men.exec(t)]
-      .map((m, k) => (m ? { m, k } : null))
+      .map((m, k) => (m !== null ? { m, k } : null))
       .filter((x) => x !== null);
-    if (!hits.length) break;
+    if (hits.length === 0) break;
     hits.sort((x, y) => x.m.index - y.m.index);
     const { m, k } = hits[0]!;
     let link: string | null = null;
     if (k === 0) {
       const [, repo, n] = m;
-      if (repo && repo.toLowerCase() !== r.full.toLowerCase())
+      if (repo !== undefined && repo.toLowerCase() !== r.full.toLowerCase())
         link = a(`${r.origin}/${enc(repo)}/issues/${n}`, m[0], "issue-link");
       else if (r.issues.has(Number(n)))
         link = a(
-          `${repoUrl}/${r.issues.get(Number(n)) ? "pull" : "issues"}/${n}`,
+          `${repoUrl}/${r.issues.get(Number(n)) === true ? "pull" : "issues"}/${n}`,
           m[0],
           "issue-link",
         );
     } else if (k === 1) {
       const full = r.commits.get(m[1]!);
-      if (full)
+      if (full !== undefined)
         link = a(
           `${repoUrl}/commit/${full}`,
           `<code>${m[1]!.slice(0, 7)}</code>`,
@@ -104,7 +104,7 @@ function linkText(t: string, r: Resolved): string {
     } else {
       const login = m[1]!.replace(/[._-]+$/, "");
       const type = r.accounts.get(login.toLowerCase());
-      if (type)
+      if (type !== undefined)
         link =
           a(
             `${r.origin}/${type === "Organization" ? "orgs/" : ""}${encodeURIComponent(login)}`,
@@ -128,10 +128,10 @@ export function link(html: string, r: Resolved): string {
       .map((part) => {
         if (part.startsWith("<")) {
           const m = /^<(\/?)(a|code|pre|kbd|samp)\b/i.exec(part);
-          if (m) skip = Math.max(0, skip + (m[1] ? -1 : 1));
+          if (m !== null) skip = Math.max(0, skip + (m[1] === "/" ? -1 : 1));
           return part;
         }
-        return skip || !part ? part : linkText(part, r);
+        return skip > 0 || part === "" ? part : linkText(part, r);
       })
       .join("")
   );
