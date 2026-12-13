@@ -35,7 +35,6 @@ import { fileURLToPath } from "node:url";
 import { performance } from "node:perf_hooks";
 import { randomBytes } from "node:crypto";
 import { servePort } from "../port.ts";
-import { waitForLoad } from "../load.ts";
 
 const SERVE = process.argv.includes("--serve");
 // --serve: PORT if given (and free; taken stops the run), else a free port, and a fresh token
@@ -47,8 +46,6 @@ if (!SERVE && (!(process.env.PORT || URL_) || !process.env.ACCEPTANCE_TOKEN)) {
   );
   process.exit(2);
 }
-// A quieter machine first: timings under heavy load mean nothing (tests/load.ts).
-await waitForLoad();
 const PORT = SERVE ? await servePort() : Number(process.env.PORT);
 const TOKEN = process.env.ACCEPTANCE_TOKEN || randomBytes(16).toString("hex");
 
