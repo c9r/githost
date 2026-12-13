@@ -246,10 +246,10 @@ export class Registry extends DurableObject<Env> {
    * moment); returns at once, and mirrorStatus() says when it's done.
    */
   async remirror(
-    arg?: string | { login?: string; prune?: boolean },
+    arg?: string | { login?: string | undefined; prune?: boolean | undefined },
   ): Promise<{ queued: number }> {
     const o = typeof arg === "string" ? { login: arg } : (arg ?? {});
-    if (o.prune) return this.mirror.prune();
+    if (o.prune === true) return this.mirror.prune();
     if (o.login === undefined) return { queued: await this.mirror.remirror() };
     const lc = o.login.toLowerCase();
     return {
@@ -297,8 +297,8 @@ export class Registry extends DurableObject<Env> {
         id: a.id,
         type: a.type,
         owner: a.owner,
-        siteAdmin: !!a.site_admin,
-        revoked: !!a.revoked,
+        siteAdmin: a.site_admin !== 0,
+        revoked: a.revoked !== 0,
         createdAt: a.created_at,
       }));
   }
@@ -318,26 +318,26 @@ export class Registry extends DurableObject<Env> {
   // ---- writes: each returns once its changes are mirrored, with DB_ACCOUNTS's bookmark ----
 
   /**
-   * Claim a login (case-insensitive): its numeric id and tenant, or null if taken. Users and
+   * Claim a login (case-insensitive): its numeric id and tenant, or undefined if taken. Users and
    * organizations are tenants of their own; a Bot belongs to its owner's tenant (its own if the
    * owner is unknown).
    */
   private createAccount(a: {
     login: string;
     type: "User" | "Bot" | "Organization";
-    owner?: string | null;
-    siteAdmin?: boolean;
-    creatorId?: number | null;
-  }): { id: number; tenant: number } | null {
+    owner?: string | undefined;
+    siteAdmin?: boolean | undefined;
+    creatorId?: number | undefined;
+  }): { id: number; tenant: number } | undefined {
     if (
       this.sql
         .exec(
           "SELECT 1 FROM accounts WHERE login_lc = ?",
           a.login.toLowerCase(),
         )
-        .toArray().length
+        .toArray().length > 0
     )
-      return null;
+      return undefined;
     return this.ctx.storage.transactionSync(() => {
       const id = this.sql
         .exec<{ id: number }>(
@@ -346,14 +346,15 @@ export class Registry extends DurableObject<Env> {
           a.login,
           a.type,
           a.owner ?? null,
-          a.siteAdmin ? 1 : 0,
+          a.siteAdmin === true ? 1 : 0,
           Date.now(),
           a.type === "Bot" ? (a.creatorId ?? null) : null,
         )
         .one().id;
       const tenant =
-        (a.type === "Bot" && a.owner ? this.tenantOfLogin(a.owner) : null) ??
-        id;
+        (a.type === "Bot" && a.owner !== undefined
+          ? this.tenantOfLogin(a.owner)
+          : undefined) ?? id;
       this.sql.exec(
         "INSERT OR REPLACE INTO account_tenants (id, tenant) VALUES (?, ?)",
         id,
@@ -369,41 +370,42 @@ export class Registry extends DurableObject<Env> {
     });
   }
 
-  /** The tenant of the account `login` (any case), or null if there's none. */
-  private tenantOfLogin(login: string): number | null {
-    return (
-      this.sql
-        .exec<{ tenant: number }>(
-          "SELECT t.tenant FROM accounts a JOIN account_tenants t ON t.id = a.id WHERE a.login_lc = ?",
-          login.toLowerCase(),
-        )
-        .toArray()[0]?.tenant ?? null
-    );
+  /** The tenant of the account `login` (any case), or undefined if there's none. */
+  private tenantOfLogin(login: string): number | undefined {
+    return this.sql
+      .exec<{ tenant: number }>(
+        "SELECT t.tenant FROM accounts a JOIN account_tenants t ON t.id = a.id WHERE a.login_lc = ?",
+        login.toLowerCase(),
+      )
+      .toArray()[0]?.tenant;
   }
 
-  /** Claim a login, with the owner's id (provenance's on_behalf_of) read in the same call; null if taken. */
+  /** Claim a login, with the owner's id (provenance's on_behalf_of) read in the same call; undefined if taken. */
   async createAccountWithOwner(a: {
     login: string;
     type: "User" | "Bot" | "Organization";
-    owner?: string | null;
-    siteAdmin?: boolean;
-    /** V2: an agent's creator (null: a root). */
-    creatorId?: number | null;
+    owner?: string | undefined;
+    siteAdmin?: boolean | undefined;
+    /** V2: an agent's creator (undefined: a root). */
+    creatorId?: number | undefined;
   }): Promise<
-    Written<{
-      id: number;
-      ownerId: number | null;
-      ownerType: AccountRef["type"] | null;
-      tenant: number;
-    } | null>
+    Written<
+      | {
+          id: number;
+          ownerId: number | undefined;
+          ownerType: AccountRef["type"] | undefined;
+          tenant: number;
+        }
+      | undefined
+    >
   > {
     const made = this.createAccount(a);
-    if (made === null) return { value: null, bookmark: null };
-    const o = a.owner ? (this.accounts([a.owner])[0] ?? null) : null;
+    if (made === undefined) return { value: undefined, bookmark: null };
+    const o = a.owner !== undefined ? this.accounts([a.owner])[0] : undefined;
     return this.written({
       id: made.id,
-      ownerId: o?.id ?? null,
-      ownerType: o?.type ?? null,
+      ownerId: o?.id,
+      ownerType: o?.type,
       tenant: made.tenant,
     });
   }
@@ -454,12 +456,13 @@ export class Registry extends DurableObject<Env> {
     >
   > {
     const [o] = this.accounts([owner]);
-    if (!o) return { value: { error: "no owner" }, bookmark: null };
+    if (o === undefined)
+      return { value: { error: "no owner" }, bookmark: null };
     // Threat review H6: `ownedBy` given, the grants may name only agents those accounts own (the
     // creator and the owner); anyone else is invited once the repository exists.
     // By login: the accounts row keeps the owner's login, not its id (the direct add of PUT
     // collaborator compares ids, from the agent's Account DO, which keeps both).
-    if (ownedBy) {
+    if (ownedBy !== undefined) {
       const own = new Set(ownedBy.logins.map((l) => l.toLowerCase()));
       const by = new Map(
         this.accounts(grants.map((g) => g.login)).map((a) => [
@@ -470,12 +473,15 @@ export class Registry extends DurableObject<Env> {
       const bad = grants.filter((g) => {
         const a = by.get(g.login.toLowerCase());
         // An agent with no owner (only administrators make them, POST /api/principals) is the site's: its keeper, a site admin, may add it.
-        if (a?.type === "Bot" && !a.owner) return !ownedBy.ownerless;
+        if (a?.type === "Bot" && a.owner === null) return !ownedBy.ownerless;
         return (
-          !a || a.type !== "Bot" || !a.owner || !own.has(a.owner.toLowerCase())
+          a === undefined ||
+          a.type !== "Bot" ||
+          a.owner === null ||
+          !own.has(a.owner.toLowerCase())
         );
       });
-      if (bad.length)
+      if (bad.length > 0)
         return {
           value: { error: "not owned", logins: bad.map((g) => g.login) },
           bookmark: null,
@@ -489,7 +495,7 @@ export class Registry extends DurableObject<Env> {
           full,
           handle,
         )
-        .toArray().length
+        .toArray().length > 0
     )
       return { value: { error: "exists" }, bookmark: null };
     // Counted here, where repositories are created: exact, whatever happened before plans were on.
@@ -565,8 +571,8 @@ export class Registry extends DurableObject<Env> {
             .toArray()[0]?.seq ?? -1;
         if (
           c.seq <= last ||
-          !this.sql.exec("SELECT 1 FROM repos WHERE id = ?", c.id).toArray()
-            .length
+          this.sql.exec("SELECT 1 FROM repos WHERE id = ?", c.id).toArray()
+            .length === 0
         )
           continue;
         this.sql.exec(
@@ -633,7 +639,7 @@ export class Registry extends DurableObject<Env> {
           fullLc,
         )
         .toArray()[0];
-      if (!r) return null;
+      if (r === undefined) return null;
       this.sql.exec("DELETE FROM repo_facts WHERE id = ?", r.id);
       this.sql.exec("DELETE FROM repo_tenants WHERE id = ?", r.id);
       this.sql.exec("DELETE FROM repo_vis WHERE id = ?", r.id);
@@ -656,8 +662,9 @@ export class Registry extends DurableObject<Env> {
   ): Promise<Written<SignInResolved>> {
     const r = this.ctx.storage.transactionSync((): SignInResolved => {
       const login = SignInOps.lookup(this.sql, ext);
-      const claimable = o.claim && !SignInOps.settings(this.sql).claimed;
-      if (login) {
+      const claimable =
+        o.claim && SignInOps.settings(this.sql).claimed === null;
+      if (login !== null) {
         const claimed = claimable && SignInOps.claim(this.sql, login);
         if (claimed)
           this.sql.exec(
@@ -692,18 +699,18 @@ export class Registry extends DurableObject<Env> {
     >
   > {
     const r = this.ctx.storage.transactionSync(() => {
-      if (o.claim && SignInOps.settings(this.sql).claimed)
+      if (o.claim && SignInOps.settings(this.sql).claimed !== null)
         return { error: "claimed" as const };
       const a = SignInOps.admit(this.sql, ext, o.claim);
       if (!a.ok) return { error: a.reason };
-      if (SignInSql.selectIdentity(this.sql, ext))
+      if (SignInSql.selectIdentity(this.sql, ext) !== undefined)
         return { error: "linked" as const };
       const made = this.createAccount({
         login,
         type: "User",
         siteAdmin: o.claim,
       });
-      if (made === null) return { error: "taken" as const };
+      if (made === undefined) return { error: "taken" as const };
       SignInOps.link(this.sql, login, ext, a.email);
       if (o.claim) SignInOps.claim(this.sql, login);
       return { id: made.id, admin: o.claim };
@@ -824,7 +831,7 @@ export class Registry extends DurableObject<Env> {
       creatorId,
       JSON.stringify(logins.map((l) => l.toLowerCase())),
     ).rowsWritten;
-    return n ? this.written(n) : { value: 0, bookmark: null };
+    return n > 0 ? this.written(n) : { value: 0, bookmark: null };
   }
 
   /** Mark an agent retired (V2-3): revoked for listings, and retired_at for mentions. Never undone. */

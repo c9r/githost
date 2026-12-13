@@ -352,6 +352,8 @@ describe("handBack (the Repo DO's side of retiring)", () => {
       children: 1,
       handed: 2,
       seen: 2,
+      unreached: 0,
+      listed: false,
     };
     expect(cascadeOf(s)).toEqual({
       kind: "retire",

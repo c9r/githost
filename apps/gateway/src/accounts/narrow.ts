@@ -34,7 +34,8 @@ export async function narrowPage(
   after: string,
 ): Promise<{ rows: NarrowRow[]; next: string | null }> {
   const lastLink = a.chain.at(-1);
-  if (!a.ownerId || !lastLink) return { rows: [], next: null };
+  if (a.ownerId === null || lastLink === undefined)
+    return { rows: [], next: null };
   const page = await tenantStub(env, a.ownerId).repoPage(
     { name: a.login, admin: false, home: a.ownerId },
     after,
@@ -62,11 +63,11 @@ export async function narrowPage(
       links,
     );
     const { policy, orgs } = withOwner(part, owner, links);
-    if (!policy) continue;
+    if (policy === null) continue;
     const me: Subject = { ...base, orgs: orgs ?? {} };
     const was = roleOf(me, policy);
     const now = roleOf({ ...me, chain: a.chain }, policy);
-    if (!was || rank(now) >= rank(was)) continue;
+    if (was === null || rank(now) >= rank(was)) continue;
     // Who caps it: the nearest link whose own role is the capped one.
     const by =
       a.chain.find(
@@ -79,7 +80,10 @@ export async function narrowPage(
   const lastMine = mine.at(-1);
   return {
     rows,
-    next: page.length > NARROW_PAGE && lastMine ? lastMine.name : null,
+    next:
+      page.length > NARROW_PAGE && lastMine !== undefined
+        ? lastMine.name
+        : null,
   };
 }
 
