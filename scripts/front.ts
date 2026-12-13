@@ -121,71 +121,84 @@ export function startFront({
       Number(req.headers["content-length"] ?? 0) > 0;
     if (Number(req.headers["content-length"] ?? 0) > maxBody)
       return fail(413, `request body exceeds ${maxBody} bytes\n`);
-    receive(req, spoolDir, maxBody, async (err, body) => {
-      if (err !== null) return fail(err.status ?? 400, err.message + "\n");
-      if (!(await whenReady()))
-        return (body!.done(), fail(503, "gateway not up yet\n"));
-      if (hasBody) headers["content-length"] = String(body!.size);
-      const up = http.request(
-        {
-          host: "127.0.0.1",
-          port: upstream(),
-          method: req.method,
-          path,
-          headers,
-          agent,
-        },
-        (r) => {
-          const out: http.OutgoingHttpHeaders = {};
-          for (const [k, v] of Object.entries(r.headers))
-            if (!HOP.has(k) || k === "content-length") out[k] = v;
-          res.writeHead(r.statusCode!, r.statusMessage, out);
-          r.pipe(res);
-          r.on("error", () => res.destroy());
-        },
-      );
-      up.on(
-        "error",
-        (e) => (body!.done(), fail(502, `gateway unavailable: ${e.message}\n`)),
-      );
-      up.on("close", body!.done);
-      res.on("close", () => (res.writableFinished ? null : up.destroy()));
-      if (!hasBody) {
-        up.end();
-        return;
-      }
-      if (body!.file !== undefined)
-        createReadStream(body!.file, { highWaterMark: 1 << 20 })
-          .on("error", () => up.destroy())
-          .pipe(up);
-      else up.end(body!.buf);
-    });
+    receive(
+      req,
+      spoolDir,
+      maxBody,
+      (err, body) =>
+        void (async () => {
+          if (err !== null) return fail(err.status ?? 400, err.message + "\n");
+          if (!(await whenReady()))
+            return (body!.done(), fail(503, "gateway not up yet\n"));
+          if (hasBody) headers["content-length"] = String(body!.size);
+          const up = http.request(
+            {
+              host: "127.0.0.1",
+              port: upstream(),
+              method: req.method,
+              path,
+              headers,
+              agent,
+            },
+            (r) => {
+              const out: http.OutgoingHttpHeaders = {};
+              for (const [k, v] of Object.entries(r.headers))
+                if (!HOP.has(k) || k === "content-length") out[k] = v;
+              res.writeHead(r.statusCode!, r.statusMessage, out);
+              r.pipe(res);
+              r.on("error", () => res.destroy());
+            },
+          );
+          up.on(
+            "error",
+            (e) => (
+              body!.done(),
+              fail(502, `gateway unavailable: ${e.message}\n`)
+            ),
+          );
+          up.on("close", body!.done);
+          res.on("close", () => (res.writableFinished ? null : up.destroy()));
+          if (!hasBody) {
+            up.end();
+            return;
+          }
+          if (body!.file !== undefined)
+            createReadStream(body!.file, { highWaterMark: 1 << 20 })
+              .on("error", () => up.destroy())
+              .pipe(up);
+          else up.end(body!.buf);
+        })(),
+    );
   });
   // WebSocket and other upgrades: a plain tunnel.
-  server.on("upgrade", async (req, socket, head) => {
-    const path = ghLocalPath(req.url!);
-    if (path === null) {
-      refused(`${req.method} ${req.url} (upgrade)`);
-      socket.end(
-        "HTTP/1.1 403 Forbidden\r\nconnection: close\r\ncontent-length: 0\r\n\r\n",
-      );
-      return;
-    }
-    if (!(await whenReady())) {
-      socket.destroy();
-      return;
-    }
-    const s = net.connect(upstream(), "127.0.0.1", () => {
-      const lines = [`${req.method} ${path} HTTP/1.1`];
-      for (let i = 0; i < req.rawHeaders.length; i += 2)
-        lines.push(`${req.rawHeaders[i]}: ${req.rawHeaders[i + 1]}`);
-      s.write(lines.join("\r\n") + "\r\n\r\n");
-      if (head.length > 0) s.write(head);
-      s.pipe(socket).pipe(s);
-    });
-    s.on("error", () => socket.destroy());
-    socket.on("error", () => s.destroy());
-  });
+  server.on(
+    "upgrade",
+    (req, socket, head) =>
+      void (async () => {
+        const path = ghLocalPath(req.url!);
+        if (path === null) {
+          refused(`${req.method} ${req.url} (upgrade)`);
+          socket.end(
+            "HTTP/1.1 403 Forbidden\r\nconnection: close\r\ncontent-length: 0\r\n\r\n",
+          );
+          return;
+        }
+        if (!(await whenReady())) {
+          socket.destroy();
+          return;
+        }
+        const s = net.connect(upstream(), "127.0.0.1", () => {
+          const lines = [`${req.method} ${path} HTTP/1.1`];
+          for (let i = 0; i < req.rawHeaders.length; i += 2)
+            lines.push(`${req.rawHeaders[i]}: ${req.rawHeaders[i + 1]}`);
+          s.write(lines.join("\r\n") + "\r\n\r\n");
+          if (head.length > 0) s.write(head);
+          s.pipe(socket).pipe(s);
+        });
+        s.on("error", () => socket.destroy());
+        socket.on("error", () => s.destroy());
+      })(),
+  );
   // CONNECT (an https tunnel) is refused: gh reaches github.localhost over plain http, and the
   // front is no proxy to anywhere else.
   server.on("connect", (req, socket) => {

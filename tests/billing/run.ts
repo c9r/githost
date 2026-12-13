@@ -209,119 +209,127 @@ async function mock(
   return { status: res.status, json: (await res.json()) as MockJson };
 }
 
-const proxy = createServer(async (req, res) => {
-  const chunks: Buffer[] = [];
-  for await (const c of req) chunks.push(c);
-  const body = Buffer.concat(chunks).toString();
-  const url = new URL(req.url!, "http://x");
-  const form = Object.fromEntries(
-    new URLSearchParams(req.method === "POST" ? body : url.search),
-  );
-  const call: Call = {
-    method: req.method,
-    path: url.pathname,
-    form,
-    headers: { ...req.headers },
-  };
-  calls.push(call);
-  const fwd = {
-    authorization: req.headers.authorization ?? "",
-    "content-type": "application/x-www-form-urlencoded",
-    "stripe-version":
-      (req.headers["stripe-version"] as string | undefined) ?? "",
-  };
-  const send = (status: number, v: unknown) => {
-    res.writeHead(status, { "content-type": "application/json" });
-    res.end(JSON.stringify(v));
-  };
-  try {
-    // Every call is validated by stripe-mock first; a refusal there is the test's answer.
-    const m = await mock(
-      req.method!,
-      url.pathname + (req.method === "GET" ? url.search : ""),
-      body,
-      fwd,
-    );
-    call.mockStatus = m.status;
-    if (m.status >= 400) return send(m.status, m.json);
-    const sub = /^\/v1\/subscriptions\/([^/]+)$/.exec(url.pathname)?.[1];
-    if (req.method === "GET" && sub !== undefined) {
-      const left = failReads.get(sub) ?? 0;
-      if (left > 0) {
-        failReads.set(sub, left - 1);
-        return send(503, {
-          error: { message: "Stripe is having a moment", type: "api_error" },
-        });
+const proxy = createServer(
+  (req, res) =>
+    void (async () => {
+      const chunks: Buffer[] = [];
+      for await (const c of req) chunks.push(c);
+      const body = Buffer.concat(chunks).toString();
+      const url = new URL(req.url!, "http://x");
+      const form = Object.fromEntries(
+        new URLSearchParams(req.method === "POST" ? body : url.search),
+      );
+      const call: Call = {
+        method: req.method,
+        path: url.pathname,
+        form,
+        headers: { ...req.headers },
+      };
+      calls.push(call);
+      const fwd = {
+        authorization: req.headers.authorization ?? "",
+        "content-type": "application/x-www-form-urlencoded",
+        "stripe-version":
+          (req.headers["stripe-version"] as string | undefined) ?? "",
+      };
+      const send = (status: number, v: unknown) => {
+        res.writeHead(status, { "content-type": "application/json" });
+        res.end(JSON.stringify(v));
+      };
+      try {
+        // Every call is validated by stripe-mock first; a refusal there is the test's answer.
+        const m = await mock(
+          req.method!,
+          url.pathname + (req.method === "GET" ? url.search : ""),
+          body,
+          fwd,
+        );
+        call.mockStatus = m.status;
+        if (m.status >= 400) return send(m.status, m.json);
+        const sub = /^\/v1\/subscriptions\/([^/]+)$/.exec(url.pathname)?.[1];
+        if (req.method === "GET" && sub !== undefined) {
+          const left = failReads.get(sub) ?? 0;
+          if (left > 0) {
+            failReads.set(sub, left - 1);
+            return send(503, {
+              error: {
+                message: "Stripe is having a moment",
+                type: "api_error",
+              },
+            });
+          }
+          const s = subs.get(sub);
+          if (s === undefined)
+            return send(404, {
+              error: {
+                message: `No such subscription: '${sub}'`,
+                type: "invalid_request_error",
+                code: "resource_missing",
+              },
+            });
+          // The fixture's shape, this subscription's values.
+          const v = m.json;
+          v.id = sub;
+          v.customer = s.customer;
+          v.status = s.status;
+          v.metadata = s.metadata ?? {};
+          v.cancel_at_period_end = s.cancelAtPeriodEnd === true;
+          v.created = s.created ?? 1_700_000_000;
+          const item = v.items.data[0];
+          if (item === undefined)
+            throw new Error("stripe-mock's subscription has no item");
+          item.price.id = s.price;
+          item.current_period_end = s.periodEnd ?? 1_900_000_000;
+          return send(200, v);
+        }
+        if (req.method === "DELETE" && sub !== undefined) {
+          const s = subs.get(sub);
+          if (s !== undefined) s.status = "canceled";
+          return send(200, { ...m.json, id: sub, status: "canceled" });
+        }
+        if (req.method === "POST" && url.pathname === "/v1/customers") {
+          // stripe-mock gives every customer the same id; Stripe gives each its own (and the same
+          // one again for a repeated Idempotency-Key).
+          // An empty Idempotency-Key is none.
+          const key =
+            (req.headers["idempotency-key"] as string | undefined) ?? "";
+          const id =
+            (key !== "" ? customersByKey.get(key) : undefined) ??
+            `cus_t${++seq}`;
+          if (key !== "") customersByKey.set(key, id);
+          return send(200, {
+            ...m.json,
+            id,
+            metadata: Object.fromEntries(
+              Object.entries(form)
+                .filter(([k]) => k.startsWith("metadata["))
+                .map(([k, v]) => [k.slice(9, -1), v]),
+            ),
+          });
+        }
+        if (req.method === "POST" && url.pathname === "/v1/checkout/sessions") {
+          const id = `cs_test_${++seq}`;
+          return send(200, {
+            ...m.json,
+            id,
+            url: `https://checkout.stripe.com/c/pay/${id}`,
+          });
+        }
+        if (
+          req.method === "POST" &&
+          url.pathname === "/v1/billing_portal/sessions"
+        ) {
+          return send(200, {
+            ...m.json,
+            url: `https://billing.stripe.com/p/session/test_${++seq}`,
+          });
+        }
+        return send(m.status, m.json);
+      } catch (e) {
+        send(500, { error: { message: `proxy: ${(e as Error).message}` } });
       }
-      const s = subs.get(sub);
-      if (s === undefined)
-        return send(404, {
-          error: {
-            message: `No such subscription: '${sub}'`,
-            type: "invalid_request_error",
-            code: "resource_missing",
-          },
-        });
-      // The fixture's shape, this subscription's values.
-      const v = m.json;
-      v.id = sub;
-      v.customer = s.customer;
-      v.status = s.status;
-      v.metadata = s.metadata ?? {};
-      v.cancel_at_period_end = s.cancelAtPeriodEnd === true;
-      v.created = s.created ?? 1_700_000_000;
-      const item = v.items.data[0];
-      if (item === undefined)
-        throw new Error("stripe-mock's subscription has no item");
-      item.price.id = s.price;
-      item.current_period_end = s.periodEnd ?? 1_900_000_000;
-      return send(200, v);
-    }
-    if (req.method === "DELETE" && sub !== undefined) {
-      const s = subs.get(sub);
-      if (s !== undefined) s.status = "canceled";
-      return send(200, { ...m.json, id: sub, status: "canceled" });
-    }
-    if (req.method === "POST" && url.pathname === "/v1/customers") {
-      // stripe-mock gives every customer the same id; Stripe gives each its own (and the same
-      // one again for a repeated Idempotency-Key).
-      // An empty Idempotency-Key is none.
-      const key = (req.headers["idempotency-key"] as string | undefined) ?? "";
-      const id =
-        (key !== "" ? customersByKey.get(key) : undefined) ?? `cus_t${++seq}`;
-      if (key !== "") customersByKey.set(key, id);
-      return send(200, {
-        ...m.json,
-        id,
-        metadata: Object.fromEntries(
-          Object.entries(form)
-            .filter(([k]) => k.startsWith("metadata["))
-            .map(([k, v]) => [k.slice(9, -1), v]),
-        ),
-      });
-    }
-    if (req.method === "POST" && url.pathname === "/v1/checkout/sessions") {
-      const id = `cs_test_${++seq}`;
-      return send(200, {
-        ...m.json,
-        id,
-        url: `https://checkout.stripe.com/c/pay/${id}`,
-      });
-    }
-    if (
-      req.method === "POST" &&
-      url.pathname === "/v1/billing_portal/sessions"
-    ) {
-      return send(200, {
-        ...m.json,
-        url: `https://billing.stripe.com/p/session/test_${++seq}`,
-      });
-    }
-    return send(m.status, m.json);
-  } catch (e) {
-    send(500, { error: { message: `proxy: ${(e as Error).message}` } });
-  }
-});
+    })(),
+);
 await new Promise<void>((r) => proxy.listen(0, "127.0.0.1", r));
 const PROXY = `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`;
 

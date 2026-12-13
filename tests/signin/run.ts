@@ -13,6 +13,7 @@ import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { createWriteStream, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
+import type * as Playwright from "playwright-core";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
@@ -890,7 +891,7 @@ declare const document: unknown;
 async function browserFlows(cdp: string) {
   const { chromium } = createRequire(join(root, "package.json"))(
     "playwright-core",
-  ) as typeof import("playwright-core");
+  ) as typeof Playwright;
   const axeSource = readFileSync(
     require.resolve("axe-core/axe.min.js"),
     "utf8",

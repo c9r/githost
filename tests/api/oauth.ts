@@ -26,6 +26,7 @@ import { createServer, type Server } from "node:http";
 import { createHash, randomBytes } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { createRequire } from "node:module";
+import type * as Playwright from "playwright-core";
 import type { Helpers } from "./types.ts";
 
 type Tokens = {
@@ -1466,7 +1467,7 @@ export async function run(t: Helpers): Promise<void> {
     async () => {
       const pw = createRequire(import.meta.url)(
         "playwright-core",
-      ) as typeof import("playwright-core");
+      ) as typeof Playwright;
       const engines = [
         [
           "Chromium",
