@@ -23,7 +23,7 @@ import { actorOf, type EventActor } from "../events/emit";
 import { csrf, HttpError } from "./http";
 import { ghRefusal } from "../plans/plans-refusal";
 import { limitsOf, validCaps } from "../accounts/ratelimit";
-import { fullUser, iso } from "./shapes";
+import { fullUser, iso, textOrNull } from "./shapes";
 import { grantJson } from "../accounts/grant";
 import {
   ghFail,
@@ -69,11 +69,11 @@ function agentShape(
     login: a.login,
     id: a.id,
     type: "Bot",
-    name: a.name || null,
+    name: textOrNull(a.name),
     agent_owner: { login: owner.login, type: owner.type },
     // V2: who made it, a person or an agent (null: a root, or made before V2 by an org's owner).
     creator: a.creator ?? null,
-    ...(tree
+    ...(tree !== undefined
       ? {
           chain: tree.chain.map((l) => ({
             login: l.login,
@@ -87,7 +87,7 @@ function agentShape(
     revoked: a.revoked,
     html_url: `${origin}/${encodeURIComponent(a.login)}`,
     // Lists only: what it reaches and when it last pushed, from the index.
-    ...(st
+    ...(st !== undefined
       ? {
           repos_count: st.repos,
           pushed_at: iso(st.pushedAt),
@@ -100,7 +100,7 @@ function agentShape(
 /** Writes refuse fine-grained tokens (they act for repositories, not for the account). */
 function fullCredential(c: V3Ctx): void {
   csrf(c.req, c.url, c.auth!);
-  if (c.subject.token)
+  if (c.subject.token !== null)
     ghFail(
       403,
       "fine-grained tokens can't manage the account; use a session or a full-access token",
@@ -109,8 +109,8 @@ function fullCredential(c: V3Ctx): void {
 
 async function jsonBody(c: V3Ctx): Promise<Record<string, unknown>> {
   try {
-    const v = await c.req.json();
-    return v && typeof v === "object" && !Array.isArray(v)
+    const v: unknown = await c.req.json();
+    return typeof v === "object" && v !== null && !Array.isArray(v)
       ? (v as Record<string, unknown>)
       : ghFail(400, "Problems parsing JSON");
   } catch {
@@ -121,7 +121,7 @@ async function jsonBody(c: V3Ctx): Promise<Record<string, unknown>> {
 /** The caller as an owner of agents: a person (the administrator token has no account). */
 function me(c: V3Ctx): AccountInfo {
   const a = c.auth?.account ?? null;
-  if (!a)
+  if (a === null)
     return ghFail(422, "the administrator token has no account of its own");
   return a;
 }
@@ -159,8 +159,8 @@ async function patchUser(c: V3Ctx): Promise<Response> {
       siteAdmin: out.siteAdmin,
       owner: out.owner,
       ownerType: out.ownerType,
-      name: out.name || null,
-      bio: out.bio || null,
+      name: textOrNull(out.name),
+      bio: textOrNull(out.bio),
       createdAt: out.createdAt,
     }),
   );
@@ -178,14 +178,18 @@ async function ownerOf(c: V3Ctx, write: boolean): Promise<Owner> {
   }
   if (org.toLowerCase() === ACCEPTANCE_ORG && !c.subject.siteAdmin)
     ghFail(404, "Not Found");
-  const view = await accountStub(c.env, org).ownerView(c.subject.login || null);
-  if (!view || view.type !== "Organization") ghFail(404, "Not Found");
-  const role = view!.membership?.role ?? null;
+  // The anonymous subject's login is empty: it asks as no one.
+  const view = await accountStub(c.env, org).ownerView(
+    c.subject.login === "" ? null : c.subject.login,
+  );
+  if (view === null || view.type !== "Organization")
+    return ghFail(404, "Not Found");
+  const role = view.membership?.role ?? null;
   if (!c.subject.siteAdmin) {
-    if (!role) ghFail(404, "Not Found");
+    if (role === null) ghFail(404, "Not Found");
     if (write && role !== "owner") ghFail(403, "organization owners only");
   }
-  return { login: view!.login, type: "Organization", id: view!.id };
+  return { login: view.login, type: "Organization", id: view.id };
 }
 
 /**
@@ -206,7 +210,7 @@ async function listMade(c: V3Ctx, me: AccountInfo): Promise<Response> {
       me.id,
       after,
       pg.perPage + 1,
-      after ? 0 : Math.min((pg.page - 1) * pg.perPage, MAX_AGENTS),
+      after === "" ? Math.min((pg.page - 1) * pg.perPage, MAX_AGENTS) : 0,
     ],
   });
   const owner: Owner = {
@@ -219,7 +223,7 @@ async function listMade(c: V3Ctx, me: AccountInfo): Promise<Response> {
       id: r.id,
       name: "",
       createdAt: r.created_at,
-      revoked: !!r.revoked,
+      revoked: r.revoked !== 0,
       creator: me.login,
     }),
   );
@@ -233,7 +237,7 @@ async function listAgents(c: V3Ctx): Promise<Response> {
   const owner = await ownerOf(c, false);
   const pg = paging(c.url);
   const after = c.url.searchParams.get("after") ?? "";
-  const skip = after ? 0 : (pg.page - 1) * pg.perPage;
+  const skip = after === "" ? (pg.page - 1) * pg.perPage : 0;
   if (skip >= MAX_AGENTS) return pageResponse(c, pg, [], false);
   const rows = await accountStub(c.env, owner.login).agents(
     after,
@@ -244,12 +248,14 @@ async function listAgents(c: V3Ctx): Promise<Response> {
   const more = rows.length > pg.perPage;
   // What each can reach and when it last pushed: one call to the owner's tenant (every agent of
   // one owner lives there): an org's id, or the caller's for a person's.
-  const t = page.length ? (owner.id ?? c.subject.id) : null;
-  const stats: Record<string, Stats> = t
-    ? await tenantStub(c.env, t).agentStats(
-        page.map((a) => ({ login: a.login, id: a.id })),
-      )
-    : {};
+  // An id of 0 is none (a deferred item: 0 should not mean absent): no stats then.
+  const t = owner.id ?? c.subject.id;
+  const stats: Record<string, Stats> =
+    page.length > 0 && t !== 0
+      ? await tenantStub(c.env, t).agentStats(
+          page.map((a) => ({ login: a.login, id: a.id })),
+        )
+      : {};
   const res = pageResponse(
     c,
     pg,
@@ -266,7 +272,7 @@ async function listAgents(c: V3Ctx): Promise<Response> {
   // `next` continues after the page's last login, so every page costs one bounded call.
   const link = res.headers.get("link");
   const last = page.at(-1);
-  if (more && link && last)
+  if (more && link !== null && last !== undefined)
     res.headers.set(
       "link",
       link.replace(/<([^>]*)>; rel="next"/, (_m, u: string) => {
@@ -298,12 +304,15 @@ async function treeOf(
   const asAgent = c.params.org === undefined && caller?.type === "Bot";
   let owner: Owner;
   if (asAgent) {
-    if (!caller.owner)
-      ghFail(403, "this agent has no owner to make agents for");
+    if (caller.owner === null)
+      return ghFail(403, "this agent has no owner to make agents for");
     owner = {
-      login: caller.owner!,
+      login: caller.owner,
       type: caller.ownerType === "Organization" ? "Organization" : "User",
-      ...(caller.ownerId ? { id: caller.ownerId } : {}),
+      // An owner id of 0 is none, as null is (a deferred item: 0 should not mean absent).
+      ...(caller.ownerId === null || caller.ownerId === 0
+        ? {}
+        : { id: caller.ownerId }),
     };
   } else {
     if (c.params.org !== undefined && caller?.type === "Bot")
@@ -311,17 +320,19 @@ async function treeOf(
     owner = await ownerOf(c, true);
   }
   // The creator: the caller (a person, an org's owner, an agent); the administrator token makes roots.
-  const creator = caller ? { id: caller.id, login: caller.login } : null;
-  const chain: ChainLink[] = caller
-    ? [
-        {
-          id: caller.id,
-          login: caller.login,
-          type: caller.type === "Bot" ? "Bot" : "User",
-        },
-        ...(asAgent ? caller.chain : []),
-      ]
-    : [];
+  const creator =
+    caller === null ? null : { id: caller.id, login: caller.login };
+  const chain: ChainLink[] =
+    caller === null
+      ? []
+      : [
+          {
+            id: caller.id,
+            login: caller.login,
+            type: caller.type === "Bot" ? "Bot" : "User",
+          },
+          ...(asAgent ? caller.chain : []),
+        ];
   if (chain.length > MAX_CHAIN)
     ghFail(
       422,
@@ -345,7 +356,8 @@ async function treeOf(
     input.repositories === "all"
       ? undefined
       : input.repositories.find((n) => !ids.has(n));
-  if (missing) ghFail(422, `grant.repositories: no repository ${missing}`);
+  if (missing !== undefined)
+    ghFail(422, `grant.repositories: no repository ${missing}`);
   const grant: AgentGrant = {
     permissions: input.permissions,
     repositories:
@@ -359,7 +371,8 @@ async function treeOf(
   const excess = asAgent
     ? exceeds(grant, caller.grant, (id) => names.get(id) ?? `repository ${id}`)
     : null;
-  if (excess) ghFail(422, `the grant exceeds this agent's own: ${excess}`);
+  if (excess !== null)
+    ghFail(422, `the grant exceeds this agent's own: ${excess}`);
   return { owner, creator, chain, grant, names };
 }
 
@@ -456,7 +469,7 @@ async function retireAgent(c: V3Ctx): Promise<Response> {
   let r = await stub.retire(by(c), who);
   if ("check" in r) {
     const view = await accountStub(c.env, r.check).ownerView(
-      c.subject.login || null,
+      c.subject.login === "" ? null : c.subject.login,
     );
     const owner =
       view?.type === "Organization" && view.membership?.role === "owner";
@@ -504,8 +517,8 @@ async function retireAgent(c: V3Ctx): Promise<Response> {
 async function adoptAgent(c: V3Ctx): Promise<Response> {
   fullCredential(c);
   const me = c.auth?.account ?? null;
-  if (!me || me.type !== "User")
-    ghFail(
+  if (me === null || me.type !== "User")
+    return ghFail(
       403,
       "a person adopts an agent: its owner, or an owner of the org that owns it",
     );
@@ -513,19 +526,20 @@ async function adoptAgent(c: V3Ctx): Promise<Response> {
   if (!validLogin(login)) ghFail(404, "Not Found");
   const stub = accountStub(c.env, login);
   const a = await stub.profile();
-  if (!a || a.type !== "Bot") ghFail(404, "Not Found");
-  if (a!.retiredAt !== null)
+  if (a === null || a.type !== "Bot") return ghFail(404, "Not Found");
+  if (a.retiredAt !== null)
     ghFail(
       409,
       "a retired agent can't be adopted; its agents moved up to its creator",
     );
-  const ownerLc = (a!.owner ?? "").toLowerCase();
-  if (!ownerLc || ownerLc === ACCEPTANCE_ORG)
+  const ownerLogin = a.owner ?? "";
+  const ownerLc = ownerLogin.toLowerCase();
+  if (ownerLc === "" || ownerLc === ACCEPTANCE_ORG)
     ghFail(403, "this agent has no owner who could adopt it");
   let may =
-    a!.ownerType !== "Organization" && ownerLc === me!.login.toLowerCase();
-  if (!may && a!.ownerType === "Organization") {
-    const view = await accountStub(c.env, a!.owner!).ownerView(me!.login);
+    a.ownerType !== "Organization" && ownerLc === me.login.toLowerCase();
+  if (!may && a.ownerType === "Organization") {
+    const view = await accountStub(c.env, ownerLogin).ownerView(me.login);
     may = view?.type === "Organization" && view.membership?.role === "owner";
   }
   if (!may)
@@ -534,28 +548,29 @@ async function adoptAgent(c: V3Ctx): Promise<Response> {
       "only its owner, or an owner of the org that owns it, may adopt an agent",
     );
   const owner: Owner = {
-    login: a!.owner!,
-    type: a!.ownerType === "Organization" ? "Organization" : "User",
-    ...(a!.ownerId ? { id: a!.ownerId } : {}),
+    login: ownerLogin,
+    type: a.ownerType === "Organization" ? "Organization" : "User",
+    // An owner id of 0 is none, as null is (a deferred item: 0 should not mean absent).
+    ...(a.ownerId === null || a.ownerId === 0 ? {} : { id: a.ownerId }),
   };
   const shape = (creator: string) =>
     agentShape(c.origin, owner, {
-      login: a!.login,
-      id: a!.id,
-      name: a!.name,
-      createdAt: a!.createdAt,
-      revoked: a!.revokedAt !== null,
+      login: a.login,
+      id: a.id,
+      name: a.name,
+      createdAt: a.createdAt,
+      revoked: a.revokedAt !== null,
       creator,
     });
-  if (a!.creator?.id === me!.id && a!.chain?.length === 1)
-    return ghJson(shape(me!.login));
-  const to = { id: me!.id, login: me!.login, type: "User" as const };
+  if (a.creator?.id === me.id && a.chain?.length === 1)
+    return ghJson(shape(me.login));
+  const to = { id: me.id, login: me.login, type: "User" as const };
   if (!(await stub.reparent(to, []))) ghFail(404, "Not Found");
   await Promise.all([
-    registryWrite(c.env, (r) => r.setCreator([a!.login], me!.id)),
-    accountStub(c.env, a!.owner!).setAgentsCreator([a!.login], me!.login),
+    registryWrite(c.env, (r) => r.setCreator([a.login], me.id)),
+    accountStub(c.env, ownerLogin).setAgentsCreator([a.login], me.login),
   ]);
-  return ghJson({ ...shape(me!.login), chain: [to] });
+  return ghJson({ ...shape(me.login), chain: [to] });
 }
 
 async function restoreAgent(c: V3Ctx): Promise<Response> {

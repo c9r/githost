@@ -8,6 +8,9 @@ import { nodeId as gqlNodeId } from "./graphql/ids";
 export const iso = (ms: number | null | undefined): string | null =>
   ms == null ? null : new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
 
+/** A text (a name, a bio, a description) on GitHub's wire: an empty one is null. */
+export const textOrNull = (s: string): string | null => (s === "" ? null : s);
+
 /** A stable numeric id for accounts that don't have one yet (today's Registry principals). */
 export function provisionalId(login: string): number {
   let h = 0x811c9dc5;
@@ -15,7 +18,9 @@ export function provisionalId(login: string): number {
     h ^= ch.charCodeAt(0);
     h = Math.imul(h, 0x01000193) >>> 0;
   }
-  return h & 0x3fffffff || 1;
+  // 0 is no id (simpleUser and repoShape read it so), so a hash of 0 becomes 1.
+  const id = h & 0x3fffffff;
+  return id === 0 ? 1 : id;
 }
 
 export const nodeId = (prefix: string, id: number) =>
@@ -25,14 +30,14 @@ export interface AccountLike {
   id?: number | undefined;
   login: string;
   type: "User" | "Bot" | "Organization";
-  siteAdmin?: boolean;
-  name?: string | null;
-  createdAt?: number | null;
+  siteAdmin?: boolean | undefined;
+  name?: string | null | undefined;
+  createdAt?: number | null | undefined;
   /** A Bot's owner (our addition: `agent_owner`). */
-  owner?: string | null;
+  owner?: string | null | undefined;
   /** That owner's type: null when not known (kept before v0.3.1, or the owner renamed or deleted). */
-  ownerType?: "User" | "Bot" | "Organization" | null;
-  bio?: string | null;
+  ownerType?: "User" | "Bot" | "Organization" | null | undefined;
+  bio?: string | null | undefined;
 }
 
 /** Our `agent_owner`: a Bot's owner, {login, type} (type null when not known), or null. */
@@ -45,12 +50,16 @@ export function agentOwner(
   owner: string | null | undefined,
   type?: "User" | "Bot" | "Organization" | null,
 ): AgentOwner | null {
-  return owner ? { login: owner, type: type ?? null } : null;
+  // SQL rows spell no owner null; accounts, undefined.
+  return owner === null || owner === undefined
+    ? null
+    : { login: owner, type: type ?? null };
 }
 
 /** GitHub's "simple user" (owner, actor, collaborator...). */
 export function simpleUser(origin: string, a: AccountLike) {
-  const id = a.id || provisionalId(a.login);
+  // An id of 0 is no id yet, as undefined is (a deferred item: 0 should not mean absent).
+  const id = a.id === undefined || a.id === 0 ? provisionalId(a.login) : a.id;
   const api = `${origin}/api/v3/${a.type === "Organization" ? "orgs" : "users"}/${encodeURIComponent(a.login)}`;
   const users = `${origin}/api/v3/users/${encodeURIComponent(a.login)}`;
   return {
@@ -74,7 +83,7 @@ export function simpleUser(origin: string, a: AccountLike) {
     events_url: `${users}/events{/privacy}`,
     received_events_url: `${users}/received_events`,
     type: a.type,
-    site_admin: !!a.siteAdmin,
+    site_admin: a.siteAdmin === true,
     ...(a.type === "Bot"
       ? { agent_owner: agentOwner(a.owner, a.ownerType) }
       : {}),
@@ -108,15 +117,15 @@ export interface RepoLike {
   owner: AccountLike;
   name: string;
   visibility: "private" | "public";
-  description?: string | null;
+  description?: string | null | undefined;
   defaultBranch: string | null;
   createdAt: number | null;
-  updatedAt?: number | null;
-  pushedAt?: number | null;
+  updatedAt?: number | null | undefined;
+  pushedAt?: number | null | undefined;
   /** The viewer's role (roleOf()), for `permissions` and our `role_name`. */
   role: Role | null;
   /** Our addition: protected ref patterns. */
-  protected?: string[];
+  protected?: string[] | undefined;
   /** Today's clone URL (acceptance repositories keep `/<name>.git`). */
   cloneUrl: string;
 }
@@ -125,7 +134,8 @@ export interface RepoLike {
 export function repoShape(origin: string, r: RepoLike) {
   const full = `${r.owner.login}/${r.name}`;
   const api = `${origin}/api/v3/repos/${full}`;
-  const id = r.id || provisionalId(full);
+  // An id of 0 is no id yet, as in simpleUser.
+  const id = r.id === undefined || r.id === 0 ? provisionalId(full) : r.id;
   const branch = r.defaultBranch?.replace(/^refs\/heads\//, "") ?? "main";
   return {
     id,
@@ -179,6 +189,6 @@ export function repoShape(origin: string, r: RepoLike) {
     permissions: permissionsOf(r.role),
     // Ours.
     role_name: r.role,
-    ...(r.protected ? { protected_refs: r.protected } : {}),
+    ...(r.protected === undefined ? {} : { protected_refs: r.protected }),
   };
 }

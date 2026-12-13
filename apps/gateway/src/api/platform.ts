@@ -7,7 +7,7 @@ import { repoNow } from "./v3-repos";
 import { csrf, HttpError } from "./http";
 import { agentRoutes } from "./agents";
 import { tokenRoutes } from "./tokens";
-import { fullUser } from "./shapes";
+import { fullUser, textOrNull } from "./shapes";
 import { ghFail, ghJson, type Route, type V3Ctx } from "./v3";
 
 /** `GET /user`: the caller. No calls beyond authentication. */
@@ -16,14 +16,15 @@ async function getUser(c: V3Ctx): Promise<Response> {
   const a = c.auth?.account ?? null;
   return ghJson(
     fullUser(c.origin, {
-      id: s.id || undefined,
+      // An id of 0 is none (the anonymous subject's; a deferred item: 0 should not mean absent).
+      id: s.id === 0 ? undefined : s.id,
       login: s.login,
       type: s.type === "Bot" ? "Bot" : "User",
       siteAdmin: s.siteAdmin,
       owner: s.owner,
       ownerType: s.ownerType ?? null,
-      name: a?.name || null,
-      bio: a?.bio || null,
+      name: a === null ? null : textOrNull(a.name),
+      bio: a === null ? null : textOrNull(a.bio),
       createdAt: a?.createdAt ?? null,
     }),
   );
@@ -32,7 +33,7 @@ async function getUser(c: V3Ctx): Promise<Response> {
 /** `GET /repos/:owner/:repo` (api/v3-repos.ts repoNow: the Repo DO, 2 calls). */
 async function getRepo(c: V3Ctx): Promise<Response> {
   // Reading the repository: start its engine (prewarm.ts).
-  if (c.key) prewarm(c.env, c.key, c.subject);
+  if (c.key !== null) prewarm(c.env, c.key, c.subject);
   return ghJson(await repoNow(c));
 }
 

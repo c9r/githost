@@ -18,8 +18,8 @@ export const routes: Route[] = [
     pattern: "/rate_limit",
     action: "any",
     handler: async () => {
-      const r = currentMeter()?.rate;
-      if (!r)
+      const r = currentMeter()?.rate ?? null;
+      if (r === null)
         return ghJson(
           {
             message: "rate limit state unavailable",

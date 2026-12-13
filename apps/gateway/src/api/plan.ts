@@ -52,15 +52,18 @@ export function planShape(u: UsageView) {
       : {}),
     ...(u.assignment !== undefined
       ? {
-          assignment: u.assignment && {
-            plan: u.assignment.plan,
-            source: u.assignment.source,
-            reason: u.assignment.reason,
-            changed_at:
-              u.assignment.changedAt === null
-                ? null
-                : iso(u.assignment.changedAt),
-          },
+          assignment:
+            u.assignment === null
+              ? null
+              : {
+                  plan: u.assignment.plan,
+                  source: u.assignment.source,
+                  reason: u.assignment.reason,
+                  changed_at:
+                    u.assignment.changedAt === null
+                      ? null
+                      : iso(u.assignment.changedAt),
+                },
         }
       : {}),
   };
@@ -74,23 +77,22 @@ async function myPlan(c: V3Ctx): Promise<Response> {
   off(c);
   const me = c.auth?.account ?? ghFail(404, "Not Found");
   const u = await accountStub(c.env, me.login).planUsage(me.login);
-  return u ? ghJson(planShape(u)) : ghFail(404, "Not Found");
+  return u === null ? ghFail(404, "Not Found") : ghJson(planShape(u));
 }
 
 async function orgPlan(c: V3Ctx): Promise<Response> {
   off(c);
+  // A "user" route: the caller is signed in, so their login is never empty.
   const viewer = c.subject.siteAdmin ? "admin" : c.subject.login;
-  const u = viewer
-    ? await accountStub(c.env, param(c, "org")).planUsage(viewer)
-    : null;
-  return u ? ghJson(planShape(u)) : ghFail(404, "Not Found");
+  const u = await accountStub(c.env, param(c, "org")).planUsage(viewer);
+  return u === null ? ghFail(404, "Not Found") : ghJson(planShape(u));
 }
 
 async function adminPlan(c: V3Ctx): Promise<Response> {
   off(c);
   if (!c.subject.siteAdmin) ghFail(404, "Not Found");
   const u = await accountStub(c.env, param(c, "login")).planUsage("admin");
-  return u ? ghJson(planShape(u)) : ghFail(404, "Not Found");
+  return u === null ? ghFail(404, "Not Found") : ghJson(planShape(u));
 }
 
 async function setPlan(c: V3Ctx): Promise<Response> {
