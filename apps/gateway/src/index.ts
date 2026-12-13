@@ -571,7 +571,7 @@ async function anonymousPageView(
   ip: string | null,
 ): Promise<Response> {
   const ok =
-    ip === null || ip === "" || !env.ANON_LIMITER
+    ip === null || ip === "" || env.ANON_LIMITER === undefined
       ? true
       : await env.ANON_LIMITER.limit({ key: `page:${clientKey(ip)}` }).then(
           (r) => r.success,
