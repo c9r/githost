@@ -4194,16 +4194,17 @@ export class Repo extends DurableObject<Env> {
   /** List decisions (≤100 a page), with what the caller may do on each. */
   decisionsList(
     who: Decider,
-    f: Omit<dec.ListFilter, "holder"> & { forLogin?: string | null },
+    f: Omit<dec.ListFilter, "holder"> & { forLogin: string | undefined },
   ) {
-    const holder = f.forLogin
-      ? f.forLogin.toLowerCase() === who.login.toLowerCase()
-        ? { id: who.id, login: who.login }
-        : {
-            id: collaboratorId(this.sql, f.forLogin)?.id ?? -1,
-            login: f.forLogin,
-          }
-      : null;
+    const holder =
+      f.forLogin === undefined
+        ? undefined
+        : f.forLogin.toLowerCase() === who.login.toLowerCase()
+          ? { id: who.id, login: who.login }
+          : {
+              id: collaboratorId(this.sql, f.forLogin)?.id ?? -1,
+              login: f.forLogin,
+            };
     const out = dec.listDecisions(this.sql, { ...f, holder });
     return {
       items: out.items.map((d) => this.decisionJson(d, who)),
