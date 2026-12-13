@@ -6,6 +6,7 @@
 // internal; each act's event is the pull_request family's, from record(). (The old `review.*`
 // events were removed in v0.3.0; repo_events rows from before keep them, and every reader leaves
 // them out.)
+import { retargeted } from "./mergeable";
 import { forgetPull, watchMerge } from "../overlap/store";
 import { pendMerge } from "../watches/store";
 import { type PullProvenance, pullProvenance } from "../provenance/store";
@@ -1077,6 +1078,8 @@ export function updatePull(
       { changes: { base: { ref: { from: r.target } } } },
       now,
     );
+    // Its mergeability against the new base, computed on write (pulls/mergeable.ts).
+    retargeted(db.sql, a, n, now);
   }
   if (patch.state === "closed") {
     disableAutoMerge(db, a, n, "the pull request was closed", now);

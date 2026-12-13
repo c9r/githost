@@ -1,7 +1,10 @@
 // The `collab` queue's consumer (events router, src/events/queue.ts collabWants). One envelope per
 // invocation (max_batch_size 1), each a fixed number of subrequests:
-// - a pull request opened, reopened or given a new head: its code owners, so they're asked for a
-//   review without anyone opening the pull request (state 1, engine 1, Repo DO 1);
+// - a pull request opened, reopened or given a new head: its mergeability, size, code owners and
+//   paths, so the review index has them and its owners are asked for a review without anyone
+//   opening the pull request (state 1, engine 1, Repo DO 1);
+// - `collab.mergeable` (pulls/mergeable.ts), after its base moved: a page of checks to queue
+//   (Repo DO 1), or one pull request's check (Repo DO 1, engine 1, Repo DO 1);
 // - a push that moves the default branch: its new commits' messages close ("Fixes #n") and
 //   reference issues (state 1, merged pull request? 1, engine log 1, Repo DO 1). When the push
 //   is a pull request's merge, its head's commits count too (squash and rebase merges) and
@@ -30,6 +33,7 @@ import { forkDeleted, forkPushOf, syncForkPulls } from "./forks";
 import type { Owners } from "./owners";
 import { REF_PATHS } from "../overlap/store";
 import { type BuildResult, headCommit, type QueueStep } from "./queue";
+import type { MergeableStep } from "./mergeable";
 
 /** Commits read per default-branch push (the newest first); more are left unreferenced. */
 export const MAX_PUSH_COMMITS = 100;
@@ -100,7 +104,9 @@ async function handle(env: Env, b: QueueBody): Promise<void> {
     const fork = forkPushOf({ ...e, type: "push" });
     if (fork !== undefined) await syncForkPulls(env, fork);
   } else if (e.type === "pull_request") {
-    await codeOwners(env, e);
+    await headCheck(env, e);
+  } else if (e.type === "collab.mergeable") {
+    await mergeableStep(env, e);
   } else if (e.type === "collab.auto_merge") {
     await autoMerge(env, e);
   } else if (e.type === "collab.queue") {
@@ -157,8 +163,84 @@ async function commitRefs(
     console.error(`commit references in ${rn.full}: ${r.error}`);
 }
 
-/** A pull request's head is new: compute its code owners and its paths (no merge dry run) and note them. 2 subrequests (DO state, engine) + 1 DO note. */
-async function codeOwners(env: Env, e: RepoEvent): Promise<void> {
+/** The engine's mergeability answer, asked for every method, code owners and size (engine api.rs). */
+type Checked = {
+  merge: MethodState;
+  squash: MethodState;
+  rebase: MethodState;
+  owners: Owners;
+  size: { files: number; additions: number; deletions: number };
+  paths?: { paths: string[]; truncated: boolean } | undefined;
+};
+type MethodState = {
+  state: "up-to-date" | "fast-forward" | "clean" | "conflict";
+  conflicts: string[];
+  conflictCommit?: string | null | undefined;
+};
+
+/**
+ * Pull request `n` at `head` against its base's `tip`: mergeability per method, size and code
+ * owners in one engine call, noted for the review index (Repo DO noteCheck). With `paths`, also
+ * its paths for overlap. Engine 1 + Repo DO 1.
+ */
+async function check(
+  env: Env,
+  stub: ReturnType<typeof repoStub>,
+  job: { key: string; packs: string[]; head: string; tip: string },
+  n: number,
+  paths: boolean,
+): Promise<void> {
+  const res = await engineFetch(
+    env,
+    `${env.ENGINE_URL}/repos/${job.key}/mergeability`,
+    {
+      method: "POST",
+      headers: {
+        "x-githost-secret": env.INTERNAL_SECRET ?? "",
+        "content-type": "application/json",
+      },
+      // Every method (the gate and the pull request's own page read them from the note), its
+      // size, merge-base(base, head)..head as its diff counts it, and its code owners. `paths`:
+      // the pull request's own paths for overlap, measured against the base it states, in the
+      // same tree diff as its code owners (overlap/store.ts measure).
+      body: JSON.stringify({
+        packs: job.packs,
+        ours: job.tip,
+        theirs: job.head,
+        owners: true,
+        size: true,
+        ...(paths ? { paths: REF_PATHS } : {}),
+      }),
+    },
+  );
+  if (!res.ok) throw new Error(`engine mergeability: ${res.status}`);
+  const out = await res.json<Checked>();
+  const methods = { merge: out.merge, squash: out.squash, rebase: out.rebase };
+  const conflict = out.merge.state === "conflict";
+  await stub.noteCheck(
+    n,
+    {
+      head: job.head,
+      tip: job.tip,
+      mergeable: conflict
+        ? "conflict"
+        : out.merge.state === "clean"
+          ? "clean"
+          : "fast-forward",
+      conflicts: conflict ? out.merge.conflicts : null,
+      size: out.size,
+      methods,
+      owners: out.owners,
+    },
+    out.paths?.paths,
+  );
+}
+
+/**
+ * A pull request's head is new: its mergeability, size, code owners and paths, noted so the review
+ * index has them without anyone opening it. 3 subrequests: DO state, engine, DO note.
+ */
+async function headCheck(env: Env, e: RepoEvent): Promise<void> {
   // issues/store.ts record: pull_request is null only when the pull request's row is gone.
   const p = e.payload as {
     number: number;
@@ -172,45 +254,40 @@ async function codeOwners(env: Env, e: RepoEvent): Promise<void> {
   const s = await stub.stateFor([`refs/heads/${base}`]);
   const tip = s.refs.find((r) => r.name === `refs/heads/${base}`)?.oid;
   if (s.key === null || tip === undefined) return;
-  const res = await engineFetch(
+  await check(
     env,
-    `${env.ENGINE_URL}/repos/${s.key}/mergeability`,
-    {
-      method: "POST",
-      headers: {
-        "x-githost-secret": env.INTERNAL_SECRET ?? "",
-        "content-type": "application/json",
-      },
-      // `paths`: the pull request's own paths, merge-base(base, head)..head, for overlap: measured
-      // against the base it states, in the same tree diff as its code owners (overlap/store.ts measure).
-      body: JSON.stringify({
-        packs: s.packs,
-        ours: tip,
-        theirs: head,
-        methods: [],
-        owners: true,
-        paths: REF_PATHS,
-      }),
-    },
-  );
-  if (!res.ok) throw new Error(`engine mergeability: ${res.status}`);
-  // Asked for `owners` and `paths`, the engine answers both (engine api.rs mergeability).
-  const out = await res.json<{
-    owners: Owners;
-    paths: { paths: string[]; truncated: boolean };
-  }>();
-  await stub.noteCheck(
+    stub,
+    { key: s.key, packs: s.packs, head, tip },
     p.number,
-    {
-      head,
-      tip,
-      mergeable: "unknown",
-      conflicts: null,
-      size: null,
-      owners: out.owners,
-    },
-    out.paths.paths,
+    true,
   );
+}
+
+/**
+ * `collab.mergeable` (pulls/mergeable.ts), after a base moved or a pull request was retargeted.
+ * - page: queue the next page's checks, Repo DO 1.
+ * - pull: the job 1, then check's engine 1 and note 1 = 3 (1 when already checked or stale).
+ */
+async function mergeableStep(env: Env, e: RepoEvent): Promise<void> {
+  const step = e.payload as MergeableStep;
+  const rn = parseRepo(e.repo.full_name);
+  if (rn === null) return;
+  const stub = repoStub(env, rn.full);
+  if (step.op === "page") {
+    await stub.mergeablePage(
+      {
+        name: e.actor.login,
+        kind: e.actor.kind as Kind,
+        ...(e.actor.id !== 0 ? { id: e.actor.id } : {}),
+      },
+      step,
+    );
+    return;
+  }
+  const job = await stub.mergeableJob(step.number);
+  if (job === undefined) return;
+  // Its paths are its head's, measured when the head moved: a base move doesn't change them.
+  await check(env, stub, job, step.number, false);
 }
 
 /**

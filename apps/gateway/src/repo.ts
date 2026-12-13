@@ -69,6 +69,7 @@ import * as pulls from "./pulls/store";
 import * as threads from "./pulls/threads";
 import * as automerge from "./pulls/automerge";
 import * as queue from "./pulls/queue";
+import * as mergeable from "./pulls/mergeable";
 import {
   type Blocker,
   type Gate,
@@ -355,7 +356,11 @@ export type Check = {
   /** Per merge method (pulls/routes.ts live()): {merge, squash, rebase}: {state, conflicts}. */
   methods?: Record<
     string,
-    { state: string; conflicts: string[]; conflictCommit?: string | null }
+    {
+      state: string;
+      conflicts: string[];
+      conflictCommit?: string | null | undefined;
+    }
   > | null;
   /** Code owners for (head, tip) (pulls/owners.ts), when the engine was asked. */
   owners?: Owners | null;
@@ -1644,6 +1649,10 @@ export class Repo extends DurableObject<Env> {
     // An owners-only note keeps the mergeability already known for this (head, tip), and the other way round.
     const ownersOnly = c.methods === undefined && same;
     const next: Check = ownersOnly ? { ...prev } : { ...c };
+    // A check made on write (pulls/consumer.ts) doesn't count commits: the page's count for this head stays.
+    if (!ownersOnly && c.commits === undefined && prev?.head === c.head) {
+      if (prev.commits !== undefined) next.commits = prev.commits;
+    }
     const owners = ownersOnly
       ? c.owners
       : (c.owners ?? (same ? prev.owners : undefined));
@@ -2860,11 +2869,13 @@ export class Repo extends DurableObject<Env> {
     );
     // A push of very many refs emits events for a bounded few (quietRefs): the rest update, logged.
     if (!quiet) this.emitRefUpdate(a, u, reason, now);
-    // Their mergeability was computed against the old tip.
+    // Their mergeability was computed against the old tip: it's computed again, in bounded
+    // pages through the collab queue (pulls/mergeable.ts), and the index says "unknown" meanwhile.
     this.sql.exec(
       "UPDATE reviews SET dirty = dirty + 1 WHERE target = ? AND state != 'merged'",
       u.ref,
     );
+    mergeable.baseMoved(this.sql, a, u.ref, u.new, now);
     // Pull requests opened from this branch follow it.
     pulls.trackBranch(this.db, a, u.ref, u.new, now);
     // The record summary is computed again (repo/record.ts; armed by the next flush).
@@ -4368,6 +4379,59 @@ export class Repo extends DurableObject<Env> {
       queue.enqueue(db, by, n, { admin: am.admin, id: am.id }, now);
       return true;
     });
+  }
+
+  /** `collab.mergeable` `page` (pulls/mergeable.ts): queue the next page of a base's checks. */
+  async mergeablePage(
+    a: Pick<Actor, "name" | "kind" | "id">,
+    step: Extract<mergeable.MergeableStep, { op: "page" }>,
+  ): Promise<number> {
+    const r = await this.tx((db, now) =>
+      mergeable.mergeablePage(db.sql, a, step, now),
+    );
+    return "ok" in r ? r.ok : 0;
+  }
+
+  /**
+   * `collab.mergeable` `pull`: what the engine needs to check pull request `n` against its base's
+   * tip now, or undefined when there's nothing to check: it's gone, merged or closed, its base is
+   * gone, or a check for this (head, tip) is already noted (the head check may have run first).
+   */
+  mergeableJob(
+    n: number,
+  ): { key: string; packs: string[]; head: string; tip: string } | undefined {
+    const r = this.review(n);
+    const key = this.meta("key");
+    if (
+      r === undefined ||
+      key === undefined ||
+      r.state === "merged" ||
+      r.state === "closed"
+    )
+      return undefined;
+    const tip = this.cur(r.target);
+    if (tip === ZERO_ID) return undefined;
+    const c = checkOf(
+      this.sql
+        .exec<{ checked: string | null }>(
+          "SELECT checked FROM reviews WHERE id = ?",
+          n,
+        )
+        .one().checked,
+    );
+    if (
+      c !== undefined &&
+      c.head === r.head &&
+      c.tip === tip &&
+      c.mergeable !== "unknown"
+    )
+      return undefined;
+    return {
+      key,
+      packs: this.packList().map((p) => p.key),
+      head: r.head,
+      tip,
+    };
   }
 
   /** Step `tick`: failed and timed-out entries leave, a queue its rule dropped is cleared. */

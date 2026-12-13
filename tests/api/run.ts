@@ -2513,6 +2513,11 @@ async function main() {
       failures++;
       console.log(`FAIL decisions feed setup: ${(e as Error).message}`);
     });
+    // Mergeability and size kept current on write (tests/api/mergeable.ts).
+    await (await import("./mergeable.ts")).run(t).catch((e) => {
+      failures++;
+      console.log(`FAIL mergeable setup: ${(e as Error).message}`);
+    });
     await collabAudit(t);
   } // part "collab"
   // /api/graphql: gh's operations end to end and their subrequest audit (tests/api/graphql.ts).

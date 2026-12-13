@@ -97,6 +97,8 @@ export const NOT_IN_FEED = new Set([
   "check_run",
   "check_suite",
   "status",
+  // A mergeability check's step (pulls/mergeable.ts): the host's own bookkeeping.
+  "collab.mergeable",
 ]);
 
 /**
