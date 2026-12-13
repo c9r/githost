@@ -105,3 +105,32 @@ An Inbox alarm turn sends at most 8 pushes, one subrequest each, whatever the nu
 or subjects; a backlog drains over the following turns. A device whose push service answers 404
 or 410 is removed. A push refused with 429 or 5xx is tried again after the service's
 `Retry-After` (or a minute), up to five times.
+
+## How much reaches someone: `GET /api/v3/admin/users/:login/notification-stats?hours=24`
+
+Site administrators only. A principal's Inbox counts, by the hour, what reached it, and keeps a
+week (`hours` is 1 to 168; default 24). Only hours that counted something are listed, oldest
+first:
+
+```json
+{ "login": "scout", "hours": [
+  { "hour": "2026-12-13T10:00:00.000Z",
+    "deliveries": { "inbox": 3, "push": 1 }, "lines": { "inbox": 3, "push": 1 },
+    "nil": 2, "fold": 1 } ] }
+```
+
+- `deliveries`, by channel:
+  - `inbox`: a subject that rang in the Inbox.
+  - `push`: one push to one device (a summary is one).
+  - `plugin`: an agent's session took a delivery.
+- `lines`: the subjects those deliveries carried (a summary push carries several).
+- `nil`: changes that settled to nothing.
+- `fold`: changes folded into a thread that was already unread, without ringing.
+
+Counting writes nothing outside the Inbox: no subrequests. One Inbox call to read.
+
+`node scripts/notify-stats.ts --origin <url> [--hours 24] [--humans] [--json]`, with
+`GITHOST_ADMIN_TOKEN`, reports across an instance. For each agent (or person) it takes the hours
+that counted anything, and reports the median deliveries in such an hour, by channel, with lines
+per delivery and nil per hour, and the busiest five. The aim is a working agent's median under 6
+deliveries an hour.

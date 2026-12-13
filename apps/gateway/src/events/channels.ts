@@ -21,6 +21,7 @@ import { pushOf, summaryOf } from "../push/copy";
 import { getDevice, listDevices, touchDevice } from "../push/devices";
 import { quietUntil } from "../push/quiet";
 import { dropMutedPushes } from "./mutes";
+import { count } from "./stats";
 
 // What a fired slot says (events/slots.ts owns these types).
 export type { Change, NetChange, Settled } from "./slots";
@@ -84,6 +85,12 @@ export type Send = (
 const channelSend: Send = (env, d, p, now) =>
   CHANNELS[d.address.kind].send(env, d.address, p, now);
 
+/** A push a device was sent: one delivery, of `lines` subjects (events/stats.ts). */
+function counted(sql: SqlStorage, lines: number, now: number): void {
+  count(sql, "delivery:push", 1, now);
+  count(sql, "lines:push", lines, now);
+}
+
 /**
  * One turn of the "push" pass: drop what was read meanwhile, then send what's due, at most
  * PUSH_PER_TURN pushes. Returns when it's next due (`now` while due rows remain), or null when
@@ -140,6 +147,7 @@ export async function drainPushes(
         .map((r) => (JSON.parse(r.push) as Push).title);
       sends++;
       const out = await send(env, d, summaryOf(n, top), now);
+      if (out.kind === "sent") counted(sql, n, now);
       if (outcome(sql, d, out, now, "due <= ?", now) === "gone") continue;
       if (out.kind !== "retry")
         sql.exec(
@@ -161,6 +169,7 @@ export async function drainPushes(
       if (sends >= PUSH_PER_TURN) break;
       sends++;
       const out = await send(env, d, JSON.parse(r.push) as Push, now);
+      if (out.kind === "sent") counted(sql, 1, now);
       if (outcome(sql, d, out, now, "key = ?", r.key) === "gone") break;
       if (out.kind !== "retry")
         sql.exec(
