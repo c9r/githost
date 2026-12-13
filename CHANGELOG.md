@@ -11,6 +11,8 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
+## v0.7.12 (2026-12-13, 1e58a52e)
+
 - **Performance — code reads:** a code read by someone not signed in, about a fixed commit (a tree, file, README, blame, history, comparison, archive or v3 contents), is kept in Cloudflare's cache after the first, so the next stranger's same read wakes no engine container. A crawler of public repositories now wakes each repository's engine once per Cloudflare location instead of on every visit. A repository made private is refused on the next request, as before; signed-in reads are unchanged ([ARCHITECTURE.md](ARCHITECTURE.md) "Engine sizing and the awake set"). No action needed.
 - **Notifications:** every tab of a pull request (Conversation, Commits, Files) now holds its pushes while you're looking, not only the conversation. Each tab still tells your Inbox once, in the read it makes anyway ([docs/api/push.md](docs/api/push.md) "Looking at it already"). No action needed.
 - **API:** `GET /api/v3/admin/users/:login/notification-stats` gives a site administrator a principal's notifications by the hour, for the last week: deliveries and lines by channel (Inbox, push, an agent's plugin), and what settled to nothing. Each Inbox keeps its own counters, so counting makes no subrequests. `scripts/notify-stats.ts` reports the medians across an instance ([docs/api/push.md](docs/api/push.md)). **Migrations:** Inbox migration stats/1. No action needed.
