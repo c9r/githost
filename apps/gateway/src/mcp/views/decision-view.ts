@@ -36,12 +36,20 @@ export interface ViewDecision {
 
 /** What deciding from the view came back with: the answer committed, or what went wrong, as is. */
 export type Decided =
-  | { ok: true; decided: string; commit: string | undefined }
+  /** `binding`: view_decide's binding for the file as it now stands, so the answer can be changed
+   * from here; undefined if the server gave none (then changing it happens in githost). */
+  | {
+      ok: true;
+      decided: string;
+      commit: string | undefined;
+      binding: string | undefined;
+    }
   | { ok: false; error: string };
 
 /** What the page asks of its host. */
 export interface ViewHost {
-  decide(option: string): Promise<Decided>;
+  /** Decide through view_decide with this binding (each one is for the file as it was shown). */
+  decide(option: string, binding: string): Promise<Decided>;
   open(url: string): void;
 }
 
@@ -130,6 +138,9 @@ export function render(
   host: ViewHost,
 ): void {
   let decided = d.decided;
+  // A binding is for the file as it was read: after deciding here, only the one view_decide hands
+  // back can change the answer; without one, the other answers aren't offered (they'd be refused).
+  let binding: string | undefined = d.binding;
   let note: { ok: boolean; text: string } | undefined;
   let busy: string | undefined;
   let at = 0;
@@ -173,13 +184,15 @@ export function render(
     busy = o;
     note = undefined;
     draw();
-    const r = await host.decide(o).catch((e: unknown): Decided => ({
+    if (binding === undefined) return;
+    const r = await host.decide(o, binding).catch((e: unknown): Decided => ({
       ok: false,
       error: e instanceof Error ? e.message : String(e),
     }));
     busy = undefined;
     if (r.ok) {
       decided = r.decided;
+      binding = r.binding;
       note = {
         ok: true,
         text: `${r.decided}, committed as you${r.commit !== undefined ? ` (${r.commit.slice(0, 7)})` : ""}`,
@@ -235,11 +248,13 @@ export function render(
     );
     if (d.viewer.can_decide && d.options.length > 0) {
       // Up to four fit, two to a row; past four, the recommended one (and the answer) and "Other options…".
-      const shown =
-        d.options.length <= 4 || unfolded
+      const changeable = decided === null || binding !== undefined;
+      const shown = !changeable
+        ? d.options.filter((o) => o === decided)
+        : d.options.length <= 4 || unfolded
           ? d.options
           : d.options.filter((o) => o === d.recommend || o === decided);
-      const more = d.options.length - shown.length;
+      const more = changeable ? d.options.length - shown.length : 0;
       const box = el("div", { class: "dc-choices" }, ...shown.map(choice));
       if (more > 0) {
         const b = el(
@@ -254,6 +269,14 @@ export function render(
         box.append(b);
       }
       page.append(box);
+      if (!changeable)
+        page.append(
+          el(
+            "p",
+            { class: "small muted" },
+            "To change it, open it in githost.",
+          ),
+        );
     } else if (d.viewer.can_decide) {
       page.append(
         el(
