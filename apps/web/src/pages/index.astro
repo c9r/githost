@@ -139,7 +139,7 @@ const lede = [
     <div class="ov-main">
       <section aria-labelledby="since-h" class="ov-sec">
         <div class="sec-head">
-          <h2 id="since-h">{seen ? "Since you last looked" : "What the agents did"}</h2>
+          <h2 id="since-h">{seen ? "Since you last looked" : "Agent activity"}</h2>
           <div class="sec-acts">
             <a class="see-all" href="/activity">Full activity</a>
             {feed.cursor && byAgent.size > 0 && (
@@ -227,9 +227,9 @@ const lede = [
 
     <aside class="ov-side" aria-label="For you">
       <section aria-labelledby="await-h" class="ov-sec">
-        <div class="sec-head"><h2 id="await-h">Your view is wanted</h2><a class="see-all" href={pullsPath()}>All pull requests</a></div>
+        <div class="sec-head"><h2 id="await-h">Open questions</h2><a class="see-all" href={pullsPath()}>All pull requests</a></div>
         {awaiting.length === 0 ? (
-          <p class="blankslate inline">{rows.length === 0 ? <>No open pull requests. Agents open them with <code>git push origin HEAD:refs/for/&lt;branch&gt;</code>.</> : "Nothing waits on your view; the open pull requests are in motion."}</p>
+          <p class="blankslate inline">{rows.length === 0 ? <>No open pull requests. Agents open them with <code>git push origin HEAD:refs/for/&lt;branch&gt;</code>.</> : "None right now."}</p>
         ) : (
           <ul class="sheet-stack">
             {awaiting.map((r) => { const sz = size(r); return (
@@ -253,8 +253,8 @@ const lede = [
 
       {ready.length > 0 && (
         <section aria-labelledby="ready-h" class="ov-sec">
-          <div class="sec-head"><h2 id="ready-h">Yours to merge</h2></div>
-          <p class="sec-sub">You approved these and nothing else stands in the way.</p>
+          <div class="sec-head"><h2 id="ready-h">Ready to merge</h2></div>
+          <p class="sec-sub">Approved by you, with no conflicts or failing checks.</p>
           <ul class="sheet-stack">
             {ready.map((r) => { const sz = size(r); return (
               <li class="sheet padded tone-success ov-card">
