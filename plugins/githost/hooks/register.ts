@@ -1,0 +1,430 @@
+// githost's plugin for Claude Code: githost inside an agent's session.
+//
+// It long-polls githost for what has settled for this agent (asked of you, said
+// to you, watched, you're next) through the session's own `githost` MCP
+// connection, and submits each delivery into the session as one message. The
+// engine labels it "The githost plugin sent a message", so it never reads as the
+// person's words. Each line is a pointer: the subject, why it's yours, the net
+// change, and where to read it. The agent pulls the rest with git or MCP.
+//
+// githost knows the agent from the connection, so the plugin holds no
+// credential and opens no port. githost leases each delivery to one caller and
+// keeps it until the plugin acknowledges that the session took it in; a
+// delivery's id is derived from its content, and the message carries it, so a
+// copy that restarts before acknowledging finds it in the transcript and only
+// acknowledges. Nothing is lost, and nothing arrives twice.
+//
+// The module imports nothing: Claude Code loads it in an environment of its
+// own, and the engine's API changes with its version. It states the few shapes
+// it uses and narrows what comes back. The design, with what it leaves for
+// later (goals, messages, metering), is in the program repository,
+// projects/notify/notebooks/plugin.md on project/notify.
+
+/** The MCP server's name, as the session's `.mcp.json` names githost (docs/start/agent.md). */
+export const SERVER = "githost";
+const TAKE = "take_delivery";
+const ACK = "ack_delivery";
+/** The plugin's own tools, hidden from the model: they are the plugin's, not the agent's. */
+export const HIDDEN = [TAKE, ACK].map((t) => `mcp__${SERVER}__${t}`);
+/** How long one long-poll waits for something to settle, in seconds. */
+export const WAIT_S = 25;
+/** The loop's tick: a new long-poll starts within this of the last one ending. */
+const TICK_MS = 1000;
+/** The longest pause after failures (githost unreachable, not connected yet), in ticks. */
+const MAX_BACKOFF_TICKS = 60;
+
+// ---- the wire (githost's take_delivery / ack_delivery) ----
+
+export type Reason =
+  | "assign"
+  | "review_requested"
+  | "mention"
+  | "comment"
+  | "decision"
+  | "watch"
+  | "next";
+
+export interface Subject {
+  type: "issue" | "pull_request" | "decision" | "watch";
+  /** owner/name */
+  repo: string;
+  number: number | undefined;
+  title: string;
+  url: string;
+}
+
+export interface Range {
+  seen: string;
+  now: string;
+  paths: string[];
+}
+
+export interface Line {
+  thread: string;
+  reason: Reason;
+  subject: Subject;
+  /** githost's words for the net change since the agent last looked. */
+  change: string;
+  range: Range | undefined;
+}
+
+export interface Delivery {
+  /** Derived from the delivery's content: a re-offer of the same content has the same id. */
+  id: string;
+  lines: Line[];
+  /** Subjects settled beyond this delivery's lines; they come in the next one. */
+  more: number;
+}
+
+const REASONS: readonly Reason[] = [
+  "assign",
+  "review_requested",
+  "mention",
+  "comment",
+  "decision",
+  "watch",
+  "next",
+];
+const TYPES: readonly Subject["type"][] = [
+  "issue",
+  "pull_request",
+  "decision",
+  "watch",
+];
+
+type Obj = Record<string, unknown>;
+const isObj = (x: unknown): x is Obj =>
+  typeof x === "object" && x !== null && !Array.isArray(x);
+const str = (o: Obj, k: string): string | undefined =>
+  typeof o[k] === "string" ? o[k] : undefined;
+
+function parseLine(x: unknown): Line | undefined {
+  if (!isObj(x) || !isObj(x.subject)) return undefined;
+  const s = x.subject;
+  const thread =
+    typeof x.thread === "number" ? String(x.thread) : str(x, "thread");
+  const reason = REASONS.find((r) => r === x.reason);
+  const type = TYPES.find((t) => t === s.type);
+  const repo = str(s, "repo");
+  const title = str(s, "title") ?? "";
+  const url = str(s, "url") ?? "";
+  if (
+    thread === undefined ||
+    reason === undefined ||
+    type === undefined ||
+    repo === undefined
+  )
+    return undefined;
+  let range: Range | undefined;
+  if (isObj(x.range)) {
+    const seen = str(x.range, "seen");
+    const now = str(x.range, "now");
+    const paths = Array.isArray(x.range.paths)
+      ? x.range.paths.filter((p): p is string => typeof p === "string")
+      : [];
+    if (seen !== undefined && now !== undefined) range = { seen, now, paths };
+  }
+  return {
+    thread,
+    reason,
+    subject: {
+      type,
+      repo,
+      number: typeof s.number === "number" ? s.number : undefined,
+      title,
+      url,
+    },
+    change: str(x, "change") ?? "",
+    range,
+  };
+}
+
+/**
+ * Reads take_delivery's answer: a delivery, `null` (nothing settled in the
+ * wait), or `undefined` when the answer isn't githost's shape. A line githost
+ * sends in a shape this version doesn't know is left out, not guessed at.
+ */
+export function parseDelivery(x: unknown): Delivery | null | undefined {
+  if (!isObj(x) || !("delivery" in x)) return undefined;
+  const d = x.delivery;
+  if (d === null) return null;
+  if (!isObj(d)) return undefined;
+  const id = str(d, "id");
+  if (id === undefined || id === "" || !Array.isArray(d.lines))
+    return undefined;
+  const lines = d.lines.flatMap((l) => parseLine(l) ?? []);
+  const dropped = d.lines.length - lines.length;
+  const more = typeof d.more === "number" && d.more > 0 ? d.more : 0;
+  return { id, lines, more: more + dropped };
+}
+
+// ---- the message ----
+
+/** What marks a delivery in the transcript, so a restarted copy finds it there. */
+export const mark = (id: string): string => `githost delivery ${id}`;
+
+/**
+ * One line of text from githost's (and its users') words: no newlines or
+ * control characters, so nothing a title says can start a line of its own and
+ * pass for the plugin's or the person's words.
+ */
+export function flat(text: string, max: number): string {
+  let spaced = "";
+  for (const ch of text) {
+    const c = ch.codePointAt(0) ?? 0;
+    const breaks =
+      c < 0x20 || (c >= 0x7f && c <= 0x9f) || c === 0x2028 || c === 0x2029;
+    spaced += breaks ? " " : ch;
+  }
+  const one = spaced.replace(/\s+/g, " ").trim();
+  return one.length > max ? `${one.slice(0, max - 1)}…` : one;
+}
+
+const WHY: Record<Reason, string> = {
+  assign: "assigned to you",
+  review_requested: "your review is requested",
+  mention: "you're mentioned",
+  comment: "you're in it",
+  decision: "asks you to decide",
+  watch: "your watch",
+  next: "you're next",
+};
+
+function subjectRef(s: Subject): string {
+  const repo = flat(s.repo, 80);
+  const title = flat(s.title, 72);
+  const quoted = title === "" ? "" : ` "${title}"`;
+  switch (s.type) {
+    case "issue":
+    case "pull_request":
+      return `${repo}#${s.number ?? "?"}${quoted}`;
+    case "decision":
+      return `${repo} decision${quoted}`;
+    case "watch":
+      return `${repo} watch${quoted}`;
+  }
+}
+
+const short = (oid: string): string =>
+  /^[0-9a-f]{40,64}$/.test(oid) ? oid.slice(0, 12) : flat(oid, 64);
+
+function readAt(l: Line): string {
+  if (l.range === undefined) return flat(l.subject.url, 200);
+  const r = l.range;
+  const shown = r.paths.slice(0, 3).map((p) => flat(p, 100));
+  const rest = r.paths.length - shown.length;
+  const paths =
+    shown.length === 0
+      ? ""
+      : ` -- ${shown.join(" ")}${rest > 0 ? ` (+${rest} more)` : ""}`;
+  return `git diff ${short(r.seen)}..${short(r.now)}${paths}`;
+}
+
+/** One line per subject: what, why it's yours, what changed, where to read. */
+export function renderLine(l: Line): string {
+  const change = flat(l.change, 120);
+  return `- ${subjectRef(l.subject)}: ${WHY[l.reason]}${change === "" ? "" : `; ${change}`}. Read: ${readAt(l)}`;
+}
+
+/** The message a delivery becomes: a header naming githost and the delivery, then its lines. */
+export function render(d: Delivery): string {
+  const n = d.lines.length + d.more;
+  const head = `${mark(d.id)}: ${n} ${n === 1 ? "subject" : "subjects"} settled for you since you last looked. Opening one (MCP issue, pull_request or decision) marks it read.`;
+  const more =
+    d.more > 0 ? [`- and ${d.more} more, in the next delivery.`] : [];
+  return [head, ...d.lines.map(renderLine), ...more].join("\n");
+}
+
+// ---- the courier: one long-poll at a time, each delivery into the session once ----
+
+/** What the courier needs from the session; register() makes it from Claude Code's `$`. */
+export interface Port {
+  /** take_delivery's decoded answer; rejects when githost can't be reached. */
+  take(wait: number): Promise<unknown>;
+  ack(id: string): Promise<void>;
+  /** Submits a message; resolves to why it was dropped, or undefined once it entered. */
+  submit(text: string): Promise<string | undefined>;
+  /** Whether the transcript already holds this text. */
+  holds(text: string): Promise<boolean>;
+  log(text: string): void;
+}
+
+export class Courier {
+  /** A delivery the session refused (a Stop stands): offered again when a turn ends. */
+  held: Delivery | undefined;
+  /** Delivered ids whose ack hasn't reached githost yet. */
+  readonly unacked = new Set<string>();
+  private busy = false;
+  private failures = 0;
+  private skip = 0;
+  private warned = false;
+
+  private readonly port: Port;
+
+  constructor(port: Port) {
+    this.port = port;
+  }
+
+  /** One tick of the loop: settle owed acks, then one long-poll and its delivery. */
+  async tick(): Promise<void> {
+    if (this.busy) return;
+    if (this.skip > 0) {
+      this.skip--;
+      return;
+    }
+    this.busy = true;
+    try {
+      await this.settleAcks();
+      const d = parseDelivery(await this.port.take(WAIT_S));
+      this.failures = 0;
+      if (d === undefined)
+        this.warn("take_delivery answered in a shape this plugin doesn't know");
+      else if (d !== null) await this.deliver(d);
+    } catch (err) {
+      // githost isn't reachable, or the session hasn't connected it yet: back
+      // off, doubling to a minute, and try again.
+      this.failures++;
+      this.skip = Math.min(MAX_BACKOFF_TICKS, 2 ** this.failures);
+      if (this.failures === 3) this.warn(`githost unreachable: ${String(err)}`);
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  /** When a turn ends: offer a held delivery again. */
+  async retry(): Promise<void> {
+    const d = this.held;
+    if (d === undefined || this.busy) return;
+    this.busy = true;
+    try {
+      await this.deliver(d);
+    } catch {
+      // Still held, or re-offered by githost once the lease runs out.
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  private async deliver(d: Delivery): Promise<void> {
+    if (this.held !== undefined && this.held.id !== d.id) this.held = undefined;
+    // A copy that restarted after submitting, or a re-offer githost made when
+    // an ack was lost: the session has it already, so only acknowledge it.
+    if (await this.port.holds(mark(d.id))) {
+      this.held = undefined;
+      await this.acknowledge(d.id);
+      return;
+    }
+    const drop = await this.port.submit(render(d));
+    if (drop !== undefined) {
+      // Not acknowledged: githost keeps it, and this copy offers it again when
+      // a turn ends (or a later copy takes it when the lease runs out).
+      this.held = d;
+      return;
+    }
+    this.held = undefined;
+    await this.acknowledge(d.id);
+  }
+
+  private async acknowledge(id: string): Promise<void> {
+    this.unacked.add(id);
+    await this.settleAcks();
+  }
+
+  private async settleAcks(): Promise<void> {
+    for (const id of [...this.unacked]) {
+      try {
+        await this.port.ack(id);
+        this.unacked.delete(id);
+      } catch {
+        // Kept: the next tick sends it again. If the lease runs out first,
+        // githost re-offers the delivery, and the transcript check catches it.
+        return;
+      }
+    }
+  }
+
+  private warn(text: string): void {
+    if (this.warned) return;
+    this.warned = true;
+    this.port.log(`githost plugin: ${text}`);
+  }
+}
+
+// ---- Claude Code ----
+
+/** The part of Claude Code's `$` this plugin uses. */
+export interface Host {
+  mcp: {
+    call(
+      server: string,
+      tool: string,
+      args?: Record<string, unknown>,
+    ): Promise<{
+      content: readonly { type: string; text?: string }[];
+      isError: boolean;
+    }>;
+  };
+  prompt: {
+    submit(args: {
+      text: string;
+      wait?: boolean;
+    }): Promise<{ drop?: string | undefined }>;
+  };
+  session: { messages(): Promise<readonly { text: string }[]> };
+  clock: { every(ms: number, fn: () => unknown): unknown };
+  ui: { log(text: string): unknown };
+}
+
+export type Next = (e: unknown) => Promise<unknown>;
+export type Hook = ($: Host, e: unknown, next: Next) => Promise<unknown>;
+/** Claude Code's `on`, in the two forms the plugin calls. */
+export interface On {
+  (event: string, hook: Hook): unknown;
+  (event: string, matcher: Obj, hook: Hook): unknown;
+}
+
+async function call($: Host, tool: string, args: Obj): Promise<unknown> {
+  const r = await $.mcp.call(SERVER, tool, args);
+  const text = r.content.find((c) => c.type === "text")?.text ?? "";
+  if (r.isError) throw new Error(`${tool}: ${text}`);
+  return JSON.parse(text) as unknown;
+}
+
+export function port($: Host): Port {
+  return {
+    take: (wait) => call($, TAKE, { wait }),
+    ack: async (id) => {
+      await call($, ACK, { id });
+    },
+    // wait: false enters a running turn at its next step; an idle session
+    // starts a turn of its own.
+    submit: async (text) => (await $.prompt.submit({ text, wait: false })).drop,
+    holds: async (text) =>
+      (await $.session.messages()).some((m) => m.text.includes(text)),
+    log: (text) => void $.ui.log(text),
+  };
+}
+
+let courier: Courier | undefined;
+
+export function register(on: On): void {
+  on("session.start", async ($, e, next) => {
+    // A reload runs register and session.start again with fresh module state;
+    // `every` stops at the reload, so the new copy's loop is the only one.
+    if (courier === undefined) {
+      const c = new Courier(port($));
+      courier = c;
+      $.clock.every(TICK_MS, () => c.tick());
+    }
+    return next(e);
+  });
+
+  on("turn.complete", async (_$, e, next) => {
+    const main = !isObj(e) || e.agentId === undefined;
+    if (main && courier !== undefined) void courier.retry();
+    return next(e);
+  });
+
+  // take_delivery and ack_delivery are the plugin's, not the agent's.
+  on("tool.offer", { tool: HIDDEN }, async () => ({ isOffered: false }));
+}
