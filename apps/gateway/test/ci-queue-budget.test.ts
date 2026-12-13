@@ -42,7 +42,7 @@ describe("ci queue consumer: worst-case subrequests per invocation", () => {
     let left = Array.from({ length: N }, (_, i) => push(i));
     const acked = new Set<string>();
     const per: number[] = [];
-    for (let runs = 0; left.length; runs++) {
+    for (let runs = 0; left.length > 0; runs++) {
       if (runs > 20) throw new Error("never drains");
       const retried: typeof left = [];
       const batch = fakeBatch(

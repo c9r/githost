@@ -41,7 +41,7 @@ function issue(
   sql.exec(
     "INSERT INTO issues (number, pull, title, body, author, author_kind, state, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'human', ?, ?, ?)",
     n,
-    o.pull ? 1 : 0,
+    o.pull === true ? 1 : 0,
     title,
     o.body ?? "",
     o.author ?? "ann",
@@ -110,7 +110,7 @@ describe("the Repo DO's snapshots", () => {
           "INSERT INTO pull_reviewers (pull, login, kind) VALUES (2, 'ann', 'human'), (2, 'acme/docs', 'team')",
         );
         const [one, two] = involvedOf(sql, [1, 2]);
-        assert(one, "issue 1 not involved");
+        assert(one !== undefined, "issue 1 not involved");
         expect(one).toMatchObject({
           number: 1,
           author: "ann",
@@ -395,7 +395,7 @@ describe("the notify consumer, decision events", () => {
     ];
     const msgs = evs.map((body) => fakeMessage(body));
     await notifyConsumer(fakeBatch("githost-notify", msgs), fake);
-    expect(msgs.filter((m) => m.retried)).toEqual([]);
+    expect(msgs.filter((m) => m.retried !== null)).toEqual([]);
     expect(
       out.map((d) => [d.login, d.reason ?? null, d.involved?.number ?? null]),
     ).toEqual([
@@ -510,7 +510,7 @@ describe("the Inbox DO and GET /search/issues without repo:", () => {
 
     const get = (q: string, t: string | null = tok) =>
       SELF.fetch(`http://h/api/v3/search/issues?q=${encodeURIComponent(q)}`, {
-        headers: t ? { authorization: `Bearer ${t}` } : {},
+        headers: t !== null ? { authorization: `Bearer ${t}` } : {},
       });
     const titles = async (q: string) => {
       const r = await get(q);
@@ -527,7 +527,7 @@ describe("the Inbox DO and GET /search/issues without repo:", () => {
       Date.now() - t < 20_000;
       await new Promise((r) => setTimeout(r, 200))
     )
-      if ((await titles("involves:@me")).length) break;
+      if ((await titles("involves:@me")).length > 0) break;
     expect(await titles("involves:@me")).toEqual(["Quokka sighting"]);
     expect(await titles("quokka author:@me is:open label:bug")).toEqual([
       "Quokka sighting",
@@ -553,7 +553,7 @@ describe("the Inbox DO and GET /search/issues without repo:", () => {
         items: { user: Record<string, unknown> }[];
       }
     ).items;
-    assert(mineItem, "involves:@me author:@me found nothing");
+    assert(mineItem !== undefined, "involves:@me author:@me found nothing");
     const mine = mineItem.user;
     expect([mine.type, "agent_owner" in mine]).toEqual(["User", false]);
     // Someone else's login, no person at all, or no credential.

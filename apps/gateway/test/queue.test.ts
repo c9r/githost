@@ -77,7 +77,7 @@ async function seed(
       lock: false,
       conversationResolution: false,
       bypass: [],
-      mergeQueue: queue ? parseQueue(queue) : null,
+      mergeQueue: queue !== null ? parseQueue(queue) : null,
     };
     const out = await r.setProtectionRule(alice(repo), "main", rule);
     if ("error" in out) throw new Error(out.error);

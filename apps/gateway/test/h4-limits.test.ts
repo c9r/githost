@@ -106,7 +106,7 @@ describe("H4: rate limits everywhere", () => {
       const r = await SELF.fetch("http://h/api/repos/h4-repo", {
         headers: {
           ...ip,
-          authorization: `Bearer ${i % 2 ? bad : "not-a-token"}`,
+          authorization: `Bearer ${i % 2 === 1 ? bad : "not-a-token"}`,
         },
       });
       status = r.status;

@@ -25,7 +25,7 @@ async function git(stub: Stub, branches: string[], defaultBranch?: string) {
       "CREATE TABLE IF NOT EXISTS refs (name TEXT PRIMARY KEY, oid TEXT NOT NULL, peeled TEXT)",
     );
     sql.exec("INSERT OR REPLACE INTO meta VALUES ('key', 'r42')");
-    if (defaultBranch)
+    if (defaultBranch !== undefined)
       sql.exec(
         "INSERT OR REPLACE INTO meta VALUES ('default_branch', ?)",
         defaultBranch,
@@ -41,8 +41,8 @@ async function job(
   ref: string,
   pr?: { number: number; baseRef: string; fork?: boolean },
 ): Promise<number> {
-  const event = pr ? "pull_request" : "push";
-  const at = pr ? `refs/pull/${pr.number}/head` : ref;
+  const event = pr !== undefined ? "pull_request" : "push";
+  const at = pr !== undefined ? `refs/pull/${pr.number}/head` : ref;
   const dispatchId = await runInDurableObject(
     stub,
     (_: Repo, state) =>
@@ -52,7 +52,7 @@ async function job(
         ref: at,
         actor: "bob",
         event,
-        ...(pr
+        ...(pr !== undefined
           ? {
               pr: {
                 number: pr.number,
@@ -71,7 +71,7 @@ async function job(
       .ci("register", {
         repo: REPO,
         dispatchId: id,
-        ...(runId ? { runId } : {}),
+        ...(runId !== undefined ? { runId } : {}),
         workflowPath: ".github/workflows/ci.yml",
         workflowName: "CI",
         sha: SHA,
@@ -138,7 +138,7 @@ async function save(
   version = V,
 ) {
   const r = await ci(stub, "cacheReserve", { jobId, key, version, size });
-  if (r.$error) return r;
+  if (r.$error !== undefined) return r;
   const d = await ci(stub, "cacheDone", { id: r.id, jobId, size });
   return { ...r, ...d };
 }

@@ -58,7 +58,7 @@ async function seeded(
         "INSERT INTO reviews (title, target, author, author_kind, state, head, revision, created_at, updated_at) VALUES ('t', 'refs/heads/b000000', 'a', 'agent', 'open', ?, 1, 0, 0)",
         hex(0xfff00 + p),
       );
-    if (defaultBranch)
+    if (defaultBranch !== undefined)
       sql.exec(
         "INSERT OR REPLACE INTO meta (k, v) VALUES ('default_branch', ?)",
         defaultBranch,

@@ -77,7 +77,8 @@ describe("repository export and restore (DO side)", () => {
       const start = await r.restoreStart(m);
       if (!("ok" in start)) throw new Error(start.error);
       for (const p of pages)
-        if (p.rows.length) r.restoreRows(start.ok, p.name, p.columns, p.rows);
+        if (p.rows.length > 0)
+          r.restoreRows(start.ok, p.name, p.columns, p.rows);
       const done = await r.restoreCommit(start.ok);
       const sql = s.storage.sql;
       return {

@@ -34,7 +34,7 @@ async function call(
   const text = await res.text();
   return {
     status: res.status,
-    json: text ? JSON.parse(text) : null,
+    json: text !== "" ? JSON.parse(text) : null,
     headers: res.headers,
   };
 }

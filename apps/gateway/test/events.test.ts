@@ -60,7 +60,7 @@ async function call(
   const text = await res.text();
   return {
     status: res.status,
-    json: text ? JSON.parse(text) : null,
+    json: text !== "" ? JSON.parse(text) : null,
     headers: res.headers,
   };
 }
@@ -237,7 +237,7 @@ describe("queues", () => {
         for (const x of xs)
           if (x.seq !== undefined && applied < x.seq - 1)
             (r.behind ??= []).push(x.repo);
-          else r[x.repo] = applied ? x.logins : [];
+          else r[x.repo] = applied > 0 ? x.logins : [];
         return r;
       }),
       NOTIFY_DELIVER: sink(out),
@@ -493,8 +493,10 @@ describe("queues", () => {
       expect(
         list.filter((x) => x.type.startsWith("Review")).map((x) => x.type),
       ).toEqual([]);
-      const whole = list.find((x) =>
-        (x.payload.comment?.body ?? x.payload.body)?.startsWith("yyy"),
+      const whole = list.find(
+        (x) =>
+          (x.payload.comment?.body ?? x.payload.body)?.startsWith("yyy") ===
+          true,
       );
       expect(
         (whole?.payload.comment?.body ?? whole?.payload.body)?.length,
@@ -515,7 +517,7 @@ describe("queues", () => {
       );
       const { indexConsumer, REFETCH } = await import("../src/events/queue");
       await indexConsumer(fakeBatch("githost-index", ms), env);
-      expect(ms.filter((m) => m.retried).length).toBe(12 - REFETCH);
+      expect(ms.filter((m) => m.retried !== null).length).toBe(12 - REFETCH);
     },
     UNTIL_MS + 10_000,
   );
@@ -753,7 +755,7 @@ describe("webhooks", () => {
       false,
     );
     const first = await runInDurableObject(stub, (r: Repo) => r.event(1));
-    assert(first, "the push emitted no event 1");
+    assert(first !== undefined, "the push emitted no event 1");
     const seq = first.type === "push" ? 1 : 2;
     // Saved before this check existed (straight through the DO): refused at delivery, not retried.
     const inside = (await stub.createHook("acceptance/inside", {
@@ -868,7 +870,7 @@ describe("webhooks", () => {
       },
     })) as { id: number };
     const first = await runInDurableObject(stub, (r: Repo) => r.event(1));
-    assert(first, "the push emitted no event 1");
+    assert(first !== undefined, "the push emitted no event 1");
     const seq = first.type === "push" ? 1 : 2;
     const msg: DeliveryMessage = {
       repo: "acceptance/deliv",
@@ -890,7 +892,7 @@ describe("webhooks", () => {
     await deliveryConsumer(fakeBatch("githost-hook-deliveries", [m1]), e, send);
     expect(m1.retried).toEqual({ delaySeconds: 60 });
     const [req] = seen;
-    assert(req, "no request sent");
+    assert(req !== undefined, "no request sent");
     const body = await req.clone().text();
     expect(req.headers.get("x-github-event")).toBe("push");
     expect(req.headers.get("x-github-delivery")).toBe(msg.guid);
@@ -1126,7 +1128,7 @@ describe("events from a DO with no identity", () => {
         visibility: "private",
       });
       const e = storedEvent(sql, seq);
-      assert(e, "no event once the repository has an identity");
+      assert(e !== undefined, "no event once the repository has an identity");
       expect(e.repo.full_name).toBe("acceptance/nameless-events");
       // As the queue delivers them: JSON, where an org event's repo is null.
       const wire = (b: RepoEvent | OrgEvent) =>

@@ -4,6 +4,13 @@ import { isAction } from "../src/auth/actions";
 import { permissionsOf } from "../src/api/permissions";
 import { linkHeader, matchRoute, paging, ROUTES } from "../src/api/v3";
 
+/** The route `matchRoute` found, failing the test when the path matched none (or only other methods). */
+function routeOf(m: ReturnType<typeof matchRoute>) {
+  if (m === null || !("route" in m))
+    throw new Error(`no route matched: ${JSON.stringify(m)}`);
+  return m;
+}
+
 describe("/api/v3 router", () => {
   it("every route names a known action, or user/public", () => {
     for (const r of ROUTES)
@@ -22,7 +29,7 @@ describe("/api/v3 router", () => {
 
   it("matches in order, decodes params, maps HEAD to GET, and reports allowed methods", () => {
     const m = matchRoute(ROUTES, "GET", "/repos/acceptance/a%20b");
-    expect(m && "route" in m && m.params).toEqual({
+    expect(routeOf(m).params).toEqual({
       owner: "acceptance",
       repo: "a b",
     });
@@ -37,13 +44,13 @@ describe("/api/v3 router", () => {
       "GET",
       "/repos/o/r/actions/secrets/public-key",
     );
-    expect(k && "route" in k && k.params.secret_name).toBeUndefined();
+    expect(routeOf(k).params.secret_name).toBeUndefined();
   });
 
   it("a `*name` before literal segments captures what lies between (branches and their protection)", () => {
     const at = (method: string, path: string) => {
       const m = matchRoute(ROUTES, method, path);
-      return m && "route" in m ? [m.route.pattern, m.params] : m;
+      return m !== null && "route" in m ? [m.route.pattern, m.params] : m;
     };
     expect(at("GET", "/repos/o/r/branches/feat/x/protection")).toEqual([
       "/repos/:owner/:repo/branches/*rest/protection",
@@ -82,13 +89,13 @@ describe("/api/v3 router", () => {
 
   it("a last `*name` segment captures the rest of the path (code's tags and releases)", () => {
     const t = matchRoute(ROUTES, "GET", "/repos/o/r/git/ref/tags/v1/rc%2F2");
-    expect(t && "route" in t && t.params).toEqual({
+    expect(routeOf(t).params).toEqual({
       owner: "o",
       repo: "r",
       rest: "v1/rc/2",
     });
     const e = matchRoute(ROUTES, "GET", "/repos/o/r/git/matching-refs/tags");
-    expect(e && "route" in e && e.route.pattern).toBe(
+    expect(routeOf(e).route.pattern).toBe(
       "/repos/:owner/:repo/git/matching-refs/tags",
     );
     expect(matchRoute(ROUTES, "POST", "/repos/o/r/forks")).toMatchObject({

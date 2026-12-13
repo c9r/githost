@@ -118,7 +118,7 @@ it("runs in flight at the export end cancelled by the restore; their jobs say wh
         ["(runner)", "cancelled"],
       ]);
       const [runner] = stand;
-      assert(runner, "no (runner) job");
+      assert(runner !== undefined, "no (runner) job");
       expect(JSON.parse(runner.output).summary).toMatch(
         /A restore doesn't start runs: re-run it/,
       );
