@@ -188,7 +188,7 @@ export function parseMeta(
     }
   }
   out.words = words;
-  out.cols = cols ? [...new Set(cols as string[])] : null;
+  out.cols = cols ? [...new Set(cols)] : null;
   if (words.length) {
     const scope = cols ? `{${[...new Set(cols)].join(" ")}} : ` : "";
     out.match = words.map((w) => `${scope}${quote(w)}*`).join(" AND ");

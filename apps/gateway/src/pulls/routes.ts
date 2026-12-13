@@ -184,11 +184,7 @@ async function engine<T>(
   const v = (await res.json()) as T & { error?: string };
   if (res.status === 404) fail(404, v.error ?? "not found");
   if (res.status === 409)
-    fail(
-      409,
-      (v as { reason?: string }).reason ?? v.error ?? "conflict",
-      v as Record<string, unknown>,
-    );
+    fail(409, (v as { reason?: string }).reason ?? v.error ?? "conflict", v);
   if (!res.ok) fail(502, `engine: ${v.error ?? res.status}`);
   return v;
 }
@@ -427,7 +423,7 @@ async function live(c: CollabCtx, v: View): Promise<Settled> {
   const methods: Mergeability | null = !tip
     ? { merge: ff, squash: { state: "clean", conflicts: [] }, rebase: ff }
     : (m?.methods ?? null);
-  const owners = m?.owners ?? (known ? prev!.owners! : null);
+  const owners = m?.owners ?? (known ? prev.owners! : null);
   const mergeable = !methods
     ? "unknown"
     : methods.merge.state === "conflict"

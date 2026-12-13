@@ -137,10 +137,10 @@ async function serve(): Promise<ChildProcess> {
     stdio: ["ignore", "pipe", "pipe"],
     detached: true,
   });
-  child.stderr!.pipe(log);
+  child.stderr.pipe(log);
   await new Promise<void>((resolve, reject) => {
     const t = setTimeout(() => reject(new Error("no ready line")), 600_000);
-    createInterface({ input: child.stdout! }).on("line", (l) => {
+    createInterface({ input: child.stdout }).on("line", (l) => {
       log.write(l + "\n");
       if (l.includes("ready")) {
         clearTimeout(t);

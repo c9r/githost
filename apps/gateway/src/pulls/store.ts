@@ -519,8 +519,8 @@ export function pullData(
           checks: groupChecks(
             sql,
             e,
-            queueAt(p.target)!.contexts,
-            queueAt(p.target)!.runner,
+            queueAt(p.target).contexts,
+            queueAt(p.target).runner,
           ),
         }
       : null;

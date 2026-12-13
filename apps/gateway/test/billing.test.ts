@@ -115,7 +115,7 @@ describe("configuration", () => {
           default: "free",
           plans: { free: { label: "Free", limits: {} } },
         }),
-      } as typeof env),
+      }),
     ).toBeNull();
     expect(stripeConfig(onEnv)?.apiBase).toBe("http://stripe.test");
     const { STRIPE_API_BASE: _base, ...noBase } = onEnv;

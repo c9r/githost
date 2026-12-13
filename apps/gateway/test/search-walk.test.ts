@@ -96,7 +96,7 @@ function engine(g: Map<string, Node>, calls: number[]) {
         author: sig,
         committer: sig,
         message: `commit ${id.slice(-6)}`,
-      } as EngineCommit);
+      });
       for (const p of c.parents)
         if (!seen.has(p)) {
           seen.add(p);

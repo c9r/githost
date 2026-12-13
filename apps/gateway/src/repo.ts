@@ -1465,7 +1465,7 @@ export class Repo extends DurableObject<Env> {
     const same = prev?.head === c.head && prev?.tip === c.tip;
     // An owners-only note keeps the mergeability already known for this (head, tip), and the other way round.
     const ownersOnly = c.methods === undefined && same;
-    const next: Check = ownersOnly ? { ...prev! } : { ...c };
+    const next: Check = ownersOnly ? { ...prev } : { ...c };
     const owners = ownersOnly
       ? c.owners
       : (c.owners ?? (same ? prev?.owners : undefined));

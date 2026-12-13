@@ -192,7 +192,7 @@ export const routes: Route[] = [
         await c.repo.decisionAsk(actorOf(c), deciderOf(c), {
           kind,
           subject,
-          asked_of: askedOf!,
+          asked_of: askedOf,
           question,
         }),
       );

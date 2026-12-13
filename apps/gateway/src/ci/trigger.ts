@@ -144,7 +144,7 @@ export function dispatchFor(ev: Envelope): NewDispatch | null {
       pr: {
         number,
         baseRef: short(base.ref),
-        baseSha: (base.sha as string | null) ?? ZERO,
+        baseSha: base.sha ?? ZERO,
         headRef: short(head.ref),
         action: ev.action,
         ...(typeof pr?.title === "string" && pr.title

@@ -253,7 +253,7 @@ function startNative(
     },
   );
   children.push(c);
-  forward(c.stderr!, `[${name}]`);
+  forward(c.stderr, `[${name}]`);
   let listening = false;
   return new Promise((resolve, reject) => {
     c.on("exit", (code, sig) => {
@@ -267,11 +267,11 @@ function startNative(
       log(`${why}; serving on without it`);
       reject(new Error(why));
     });
-    createInterface({ input: c.stdout! }).once("line", (l) => {
+    createInterface({ input: c.stdout }).once("line", (l) => {
       listening = /listening on (\S+)/.test(l);
       if (listening) resolve();
       else reject(new Error(`${name}: ${l}`));
-      forward(c.stdout!, `[${name}]`);
+      forward(c.stdout, `[${name}]`);
     });
   });
 }
@@ -486,8 +486,8 @@ function startWrangler(): ChildProcess {
   );
   children.push(wrangler);
   wrangler.on("exit", (c) => (log(`wrangler exited (${c})`), shutdown(1)));
-  forward(wrangler.stdout!, "[gateway]");
-  forward(wrangler.stderr!, "[gateway]");
+  forward(wrangler.stdout, "[gateway]");
+  forward(wrangler.stderr, "[gateway]");
   return wrangler;
 }
 

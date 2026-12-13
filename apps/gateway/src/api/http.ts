@@ -75,5 +75,5 @@ export const intParam = (
 };
 export const patterns = (v: unknown, field: string): string[] =>
   Array.isArray(v) && v.every(validPattern)
-    ? (v as string[]).map(normalizePattern)
+    ? v.map(normalizePattern)
     : fail(400, `${field} must be a list of ref patterns`);

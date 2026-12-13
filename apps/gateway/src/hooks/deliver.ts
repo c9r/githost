@@ -117,7 +117,7 @@ export async function deliverOne(
   send: typeof fetch = (i, o) => fetch(i, o),
 ): Promise<"done" | "retry"> {
   const stub = repoStub(env, m.repo);
-  const p = (await stub.prepareDelivery(m)) as PreparedDelivery | null;
+  const p = await stub.prepareDelivery(m);
   if (!p) return "done"; // hook deleted or deactivated, or event gone
   const headers: Record<string, string> = {
     "content-type":

@@ -563,7 +563,7 @@ async function authorizeJob(
   return repos.map((_, i) => {
     const part = parts[i];
     const own = !!c && !!part && `r${part.id}` === c.r;
-    const auth = c && (!own || part!.jobLive) ? jobAuth(c) : finish(p, null);
+    const auth = c && (!own || part.jobLive) ? jobAuth(c) : finish(p, null);
     const policy: RepoPolicy | null = part
       ? { ...part, baseRole: null, botOwner: null }
       : null;
@@ -700,7 +700,7 @@ export async function subjectHere(
 ): Promise<{ subject: Subject; policy: RepoPolicy | null; cached: boolean }> {
   if (a.job) {
     const own = !!part && `r${part.id}` === a.job.r;
-    const subject = own && part!.jobLive ? jobAuth(a.job).subject : ANONYMOUS;
+    const subject = own && part.jobLive ? jobAuth(a.job).subject : ANONYMOUS;
     return {
       subject,
       policy: part ? { ...part, baseRole: null, botOwner: null } : null,

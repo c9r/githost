@@ -1763,7 +1763,7 @@ export class Account extends DurableObject<Env> {
   /** `r` with the page that shows this (paying) account's plan. */
   private paged<T extends Refusal | null>(r: T): T {
     const page = this.planPage();
-    return r && page ? ({ ...r, page } as T) : r;
+    return r && page ? { ...r, page } : r;
   }
 
   /**

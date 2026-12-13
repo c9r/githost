@@ -16,7 +16,6 @@ import { accountStub, type Env, repoStub } from "../env";
 import { registryWrite } from "../registry-client";
 import type { EventActor } from "../events/emit";
 import { inboxStub } from "../events/notify";
-import type { HandedBack } from "../pulls/store";
 import type { Kind } from "../registry";
 import type { OpenWork } from "../search/involve";
 import { parseRepo } from "./names";
@@ -126,12 +125,12 @@ export async function handPage(
       ...(s.by.id ? { id: s.by.id } : {}),
     };
     try {
-      const r = (await repoStub(env, rn.full).handBack(
+      const r = await repoStub(env, rn.full).handBack(
         actor,
         it.number,
         { login: agent.login, kind: "agent" },
         to,
-      )) as { ok: HandedBack } | { error: string; status: number };
+      );
       const v = "ok" in r ? r.ok : undefined;
       if (!v)
         console.error(

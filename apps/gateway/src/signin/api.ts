@@ -125,7 +125,7 @@ export async function signInRoutes(
     const name =
       normalizeName(str(v.name, "name", 1000)) ??
       fail(400, "name must be 1 to 60 characters");
-    const s = await registryWrite(env, (g) => g.setInstanceName(name!));
+    const s = await registryWrite(env, (g) => g.setInstanceName(name));
     return json({ name: s.name });
   }
   if (parts[0] === "admin" && parts[1] === "signin") {
@@ -196,7 +196,7 @@ export async function signInRoutes(
           : str(v.usedBy, "usedBy", 100);
       const createdAt = time(v.createdAt, "createdAt");
       const r = await registry(env).signinInvite({
-        email: email!,
+        email: email,
         invitedBy,
         ...(createdAt !== undefined ? { createdAt } : {}),
         usedBy,
@@ -213,7 +213,7 @@ export async function signInRoutes(
       m === "DELETE"
     ) {
       const email = normalizeEmail(parts[3]) ?? fail(404, "no such invite");
-      if (!(await registry(env).signinUninvite({ email: email! })))
+      if (!(await registry(env).signinUninvite({ email: email })))
         fail(404, "no such invite");
       return new Response(null, { status: 204 });
     }

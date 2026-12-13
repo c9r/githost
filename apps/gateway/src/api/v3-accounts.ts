@@ -279,7 +279,7 @@ function repoItem(
       : {
           id: o?.id,
           login: o?.login ?? rn.owner,
-          type: (o?.type as AccountInfo["type"] | undefined) ?? ownerType,
+          type: o?.type ?? ownerType,
         },
     name: rn.name,
     // `/user/repos` rows don't carry visibility; those are repositories granted to the caller.
@@ -345,12 +345,7 @@ async function getUserByLogin(c: V3Ctx): Promise<Response> {
     return ghJson(orgShape(c.origin, a, { member: false, role: null }));
   return ghJson({
     ...fullUser(c.origin, userOf(a)),
-    ...(a.type === "Bot"
-      ? await agentTree(
-          c,
-          a as AccountInfo & { narrowed?: Narrowed[]; cascade?: unknown },
-        )
-      : {}),
+    ...(a.type === "Bot" ? await agentTree(c, a) : {}),
   });
 }
 

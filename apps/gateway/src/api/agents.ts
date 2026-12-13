@@ -298,12 +298,12 @@ async function treeOf(
   const asAgent = c.params.org === undefined && caller?.type === "Bot";
   let owner: Owner;
   if (asAgent) {
-    if (!caller!.owner)
+    if (!caller.owner)
       ghFail(403, "this agent has no owner to make agents for");
     owner = {
-      login: caller!.owner!,
-      type: caller!.ownerType === "Organization" ? "Organization" : "User",
-      ...(caller!.ownerId ? { id: caller!.ownerId } : {}),
+      login: caller.owner!,
+      type: caller.ownerType === "Organization" ? "Organization" : "User",
+      ...(caller.ownerId ? { id: caller.ownerId } : {}),
     };
   } else {
     if (c.params.org !== undefined && caller?.type === "Bot")
@@ -357,7 +357,7 @@ async function treeOf(
   };
   const names = new Map([...ids].map(([n, id]) => [id, n] as [number, string]));
   const excess = asAgent
-    ? exceeds(grant, caller!.grant, (id) => names.get(id) ?? `repository ${id}`)
+    ? exceeds(grant, caller.grant, (id) => names.get(id) ?? `repository ${id}`)
     : null;
   if (excess) ghFail(422, `the grant exceeds this agent's own: ${excess}`);
   return { owner, creator, chain, grant, names };
