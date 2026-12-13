@@ -10,6 +10,7 @@ import type { Actor } from "../repo";
 import { ZERO_ID } from "../wire";
 import type { Blocker, Methods, Who } from "./gate";
 import type { Owners } from "./owners";
+import type { EngineCommit } from "./queue";
 import type { MergeMethod } from "./store";
 
 export type Stub = ReturnType<typeof repoStub>;
@@ -35,6 +36,34 @@ export type MergeOutcome =
       message: string;
       blockers?: Blocker[];
       conflicts?: string[];
+    };
+
+/**
+ * The engine's merge answer (engine api.rs `merge`), not a dry run: a conflict (no commit), the
+ * base already holding the head or moving to it, or a new commit with its pack and, for a rebase,
+ * each replayed commit's new oid.
+ */
+export type EngineMerge =
+  | {
+      method: "conflict";
+      oid: null;
+      conflicts: string[];
+      conflictCommit: string | null;
+    }
+  | {
+      method: "up-to-date" | "fast-forward";
+      oid: string;
+      conflicts: string[];
+      commit: EngineCommit;
+    }
+  | {
+      method: "merge" | "squash" | "rebase";
+      oid: string;
+      conflicts: string[];
+      commits: number;
+      pack: { key: string; objects: number; bytes: number };
+      commit: EngineCommit;
+      rewritten: [string, string][];
     };
 
 type MethodState = {
@@ -84,14 +113,14 @@ export async function mergePullNow(
 ): Promise<MergeOutcome> {
   const p = m.pull;
   let pre = await stub.prepareMerge(p.id, who, p.head);
-  if (!pre)
+  if (pre === null)
     return {
       ok: false,
       status: 409,
       message: "Head branch was modified. Review and try the merge again.",
     };
   let methods: Methods | null = null;
-  if (pre.needEngine && pre.tip) {
+  if (pre.needEngine !== null && pre.tip !== null) {
     // Strict checks or code owners not yet known for this head and tip: one dry run for both,
     // then the Repo DO notes the owners and evaluates the gate again.
     const tip = pre.tip;
@@ -114,14 +143,14 @@ export async function mergePullNow(
       methods,
       owners: owners ?? null,
     });
-    if (!pre)
+    if (pre === null)
       return {
         ok: false,
         status: 409,
         message: "Head branch was modified. Review and try the merge again.",
       };
   }
-  if (pre.gate.blockers.length)
+  if (pre.gate.blockers.length > 0)
     return {
       ok: false,
       status: 405,
@@ -133,7 +162,7 @@ export async function mergePullNow(
   let merged: string;
   let done: MergeMethod;
   let rewritten: [string, string][] = [];
-  if (!tip) {
+  if (tip === null) {
     merged = p.head;
     done = "fast-forward";
   } else {
@@ -142,13 +171,7 @@ export async function mergePullNow(
         ? `${m.title ?? `${p.title} (#${p.id})`}\n\n${m.message ?? ""}`.trimEnd() +
           "\n"
         : `${m.title ?? `Merge pull request #${p.id}: ${p.title}`}\n\n${m.message ?? `Into ${p.target.replace(/^refs\/heads\//, "")}, merged by ${actor.name}.`}\n`;
-    const r = await engine<{
-      method: string;
-      oid: string | null;
-      conflicts: string[];
-      pack?: { key: string; objects: number; bytes: number } | null;
-      rewritten?: [string, string][];
-    }>(env, key, "merge", {
+    const r = await engine<EngineMerge>(env, key, "merge", {
       packs: s.packs,
       key: `${key}/${Date.now()}-${crypto.randomUUID()}.pack`,
       ours: tip,
@@ -179,7 +202,7 @@ export async function mergePullNow(
         message: `merge_method ${m.method} is not supported by this engine yet`,
       };
     // A rebase's new commits are recorded by stub.merge below, with their originals (provenance).
-    if (out.pack?.objects)
+    if ("pack" in out && out.pack.objects > 0)
       await stub.addPack(
         out.pack.key,
         out.pack.objects,
@@ -187,12 +210,12 @@ export async function mergePullNow(
         1,
         actor.name,
         undefined,
-        out.oid && out.method !== "rebase" ? [out.oid] : [],
+        out.method !== "rebase" ? [out.oid] : [],
         actor,
       );
-    rewritten = out.method === "rebase" ? (out.rewritten ?? []) : [];
-    merged = out.oid!;
-    done = out.method as MergeMethod;
+    rewritten = out.method === "rebase" ? out.rewritten : [];
+    merged = out.oid;
+    done = out.method;
   }
   const res = await stub.merge(actor, p.id, {
     head: p.head,
@@ -217,7 +240,7 @@ export async function mergePullNow(
       message: "protected branch",
       blockers: res.blockers ?? [],
     };
-  if (res.error)
+  if (res.error !== null)
     return {
       ok: false,
       status: 409,

@@ -22,7 +22,7 @@ import { engineFetch } from "../budget";
 import type { Env } from "../env";
 import { repoStub } from "../env";
 import { authorizeAs } from "../auth/authorize";
-import { mergePullNow } from "./merge";
+import { type EngineMerge, mergePullNow } from "./merge";
 import type { QueueBody, RepoEvent } from "../events/emit";
 import { MAX_FOREIGN_REFS } from "../issues/store";
 import type { Kind } from "../registry";
@@ -34,13 +34,15 @@ import { type BuildResult, headCommit, type QueueStep } from "./queue";
 /** Commits read per default-branch push (the newest first); more are left unreferenced. */
 export const MAX_PUSH_COMMITS = 100;
 
+/** The push payload's fields read here (repo.ts emitRefUpdate sets each). */
 type PushPayload = {
-  ref?: string;
-  before?: string;
-  after?: string;
-  created?: boolean;
-  deleted?: boolean;
-  default_branch?: string | null;
+  ref: string;
+  before: string;
+  after: string;
+  created: boolean;
+  deleted: boolean;
+  /** The repository's default branch after the update, null for one without. */
+  default_branch: string | null;
 };
 type Source = {
   type: string;
@@ -54,7 +56,7 @@ const actorOf = (e: RepoEvent, repo: string) => ({
   repo,
   name: e.actor.login,
   kind: e.actor.kind as Kind,
-  ...(e.actor.id ? { id: e.actor.id } : {}),
+  ...(e.actor.id !== 0 ? { id: e.actor.id } : {}),
 });
 
 export async function collabConsumer(
@@ -80,12 +82,12 @@ async function handle(env: Env, b: QueueBody): Promise<void> {
     if (
       !p.created &&
       !p.deleted &&
-      p.default_branch &&
+      p.default_branch !== null &&
       p.ref === `refs/heads/${p.default_branch}`
     )
       await commitRefs(env, e, p);
     const fork = forkPushOf(e);
-    if (fork) await syncForkPulls(env, fork);
+    if (fork !== undefined) await syncForkPulls(env, fork);
   } else if (e.type === "pull_request") {
     await codeOwners(env, e);
   } else if (e.type === "collab.auto_merge") {
@@ -109,10 +111,10 @@ async function commitRefs(
   p: PushPayload,
 ): Promise<void> {
   const rn = parseRepo(e.repo.full_name);
-  if (!rn || !p.before || !p.after) return;
+  if (rn === null) return;
   const stub = repoStub(env, rn.full);
   const s = await stub.stateFor([]); // key and packs only
-  if (!s.key) return;
+  if (s.key === null) return;
   const pr = await stub.mergedPullAt(p.after);
   const res = await engineFetch(env, `${env.ENGINE_URL}/repos/${s.key}/log`, {
     method: "POST",
@@ -122,7 +124,7 @@ async function commitRefs(
     },
     body: JSON.stringify({
       packs: s.packs,
-      start: pr ? [p.after, pr.head] : [p.after],
+      start: pr !== null ? [p.after, pr.head] : [p.after],
       hide: [p.before],
       limit: MAX_PUSH_COMMITS,
     }),
@@ -134,11 +136,11 @@ async function commitRefs(
     .filter((c) => c.message.includes("#"))
     .reverse()
     .map((c) => ({ oid: c.oid, message: c.message.slice(0, 4000) }));
-  if (!commits.length) return;
+  if (commits.length === 0) return;
   const r = await stub.collab(actorOf(e, rn.handle), {
     op: "commitRefs",
     commits,
-    ...(pr ? { via: { pull: pr.number, commit: p.after } } : {}),
+    ...(pr !== null ? { via: { pull: pr.number, commit: p.after } } : {}),
   });
   if ("error" in r)
     console.error(`commit references in ${rn.full}: ${r.error}`);
@@ -146,18 +148,19 @@ async function commitRefs(
 
 /** A pull request's head is new: compute its code owners and its paths (no merge dry run) and note them. 2 subrequests (DO state, engine) + 1 DO note. */
 async function codeOwners(env: Env, e: RepoEvent): Promise<void> {
+  // issues/store.ts record: pull_request is null only when the pull request's row is gone.
   const p = e.payload as {
-    number?: number;
-    pull_request?: { head?: { sha?: string }; base?: { ref?: string } };
+    number: number;
+    pull_request: { head: { sha: string }; base: { ref: string } } | null;
   };
   const rn = parseRepo(e.repo.full_name);
-  const head = p.pull_request?.head?.sha;
-  const base = p.pull_request?.base?.ref;
-  if (!rn || !p.number || !head || !base) return;
+  if (rn === null || p.pull_request === null) return;
+  const head = p.pull_request.head.sha;
+  const base = p.pull_request.base.ref;
   const stub = repoStub(env, rn.full);
   const s = await stub.stateFor([`refs/heads/${base}`]);
   const tip = s.refs.find((r) => r.name === `refs/heads/${base}`)?.oid;
-  if (!s.key || !tip) return;
+  if (s.key === null || tip === undefined) return;
   const res = await engineFetch(
     env,
     `${env.ENGINE_URL}/repos/${s.key}/mergeability`,
@@ -180,23 +183,23 @@ async function codeOwners(env: Env, e: RepoEvent): Promise<void> {
     },
   );
   if (!res.ok) throw new Error(`engine mergeability: ${res.status}`);
+  // Asked for `owners` and `paths`, the engine answers both (engine api.rs mergeability).
   const out = (await res.json()) as {
-    owners?: Owners;
-    paths?: { paths: string[]; truncated: boolean };
+    owners: Owners;
+    paths: { paths: string[]; truncated: boolean };
   };
-  if (out.owners || out.paths)
-    await stub.noteCheck(
-      p.number,
-      {
-        head,
-        tip,
-        mergeable: "unknown",
-        conflicts: null,
-        size: null,
-        ...(out.owners ? { owners: out.owners } : {}),
-      },
-      out.paths?.paths,
-    );
+  await stub.noteCheck(
+    p.number,
+    {
+      head,
+      tip,
+      mergeable: "unknown",
+      conflicts: null,
+      size: null,
+      owners: out.owners,
+    },
+    out.paths.paths,
+  );
 }
 
 /**
@@ -210,7 +213,7 @@ async function codeOwners(env: Env, e: RepoEvent): Promise<void> {
 async function queueStep(env: Env, e: RepoEvent): Promise<void> {
   const p = e.payload as QueueStep;
   const rn = parseRepo(e.repo.full_name);
-  if (!rn) return;
+  if (rn === null) return;
   const stub = repoStub(env, rn.full);
   const actor = actorOf(e, rn.handle);
   if (p.op === "tick") {
@@ -228,9 +231,13 @@ async function queueStep(env: Env, e: RepoEvent): Promise<void> {
   if (p.op === "land") {
     const [job, auth] = await Promise.all([
       stub.queueLandJob(p.number, p.gen),
-      authorizeAs(env, { login: e.actor.login, id: e.actor.id || null }, rn),
+      authorizeAs(
+        env,
+        { login: e.actor.login, id: e.actor.id !== 0 ? e.actor.id : null },
+        rn,
+      ),
     ]);
-    if (!job) return;
+    if (job === null) return;
     const r = await stub.queueLand(
       p.number,
       p.gen,
@@ -241,7 +248,7 @@ async function queueStep(env: Env, e: RepoEvent): Promise<void> {
     return;
   }
   const job = await stub.queueBuildJob(p.number, p.gen);
-  if (!job) return;
+  if (job === null) return;
   let result: BuildResult;
   let pack: { key: string; objects: number; bytes: number } | null = null;
   try {
@@ -271,26 +278,23 @@ async function queueStep(env: Env, e: RepoEvent): Promise<void> {
         }),
       },
     );
-    const v = (await res.json()) as {
-      method?: string;
-      oid?: string | null;
-      conflicts?: string[];
-      pack?: typeof pack;
-      commit?: Parameters<typeof headCommit>[0];
-      error?: string;
-      reason?: string;
-    };
-    if (!res.ok)
+    if (!res.ok) {
+      const v = (await res.json()) as {
+        error?: string | undefined;
+        reason?: string | undefined;
+      };
       result = {
         ok: false,
         error: v.reason ?? v.error ?? `engine: ${res.status}`,
       };
-    else if (v.method === "conflict")
-      result = { ok: false, conflicts: v.conflicts ?? [] };
-    else if (!v.oid) result = { ok: false, error: "engine: no commit" };
-    else {
-      result = { ok: true, oid: v.oid, commit: headCommit(v.commit, v.oid) };
-      pack = v.pack ?? null;
+    } else {
+      const v = (await res.json()) as EngineMerge;
+      if (v.method === "conflict")
+        result = { ok: false, conflicts: v.conflicts };
+      else {
+        result = { ok: true, oid: v.oid, commit: headCommit(v.commit, v.oid) };
+        if ("pack" in v) pack = v.pack;
+      }
     }
   } catch (err) {
     result = { ok: false, error: (err as Error).message };
@@ -307,14 +311,14 @@ async function queueStep(env: Env, e: RepoEvent): Promise<void> {
 
 /** A public repository's issue named issues elsewhere: record it on each. */
 async function foreignRefs(env: Env, e: RepoEvent): Promise<void> {
+  // issues/store.ts crossReferences: refs naming other repositories, so each has `repo`.
   const p = e.payload as {
-    source?: Source;
-    refs?: { repo: string | null; number: number }[];
+    source: Source;
+    refs: { repo: string | null; number: number }[];
   };
-  if (!p.source) return;
-  for (const ref of (p.refs ?? []).slice(0, MAX_FOREIGN_REFS)) {
-    const rn = ref.repo ? parseRepo(ref.repo) : null;
-    if (!rn) continue;
+  for (const ref of p.refs.slice(0, MAX_FOREIGN_REFS)) {
+    const rn = ref.repo !== null ? parseRepo(ref.repo) : null;
+    if (rn === null) continue;
     const r = await repoStub(env, rn.full).collab(actorOf(e, rn.handle), {
       op: "crossReferencedFrom",
       n: ref.number,
@@ -332,25 +336,26 @@ async function foreignRefs(env: Env, e: RepoEvent): Promise<void> {
  * an engine failure (so no addPack or merge) ≤1 to say it didn't merge. At most 10, fixed.
  */
 async function autoMerge(env: Env, e: RepoEvent): Promise<void> {
+  // automerge.ts autoMergeDue sets each.
   const p = e.payload as {
-    number?: number;
-    head?: string;
-    tip?: string;
-    id?: number | null;
+    number: number;
+    head: string;
+    tip: string;
+    id: number | null;
   };
   const rn = parseRepo(e.repo.full_name);
-  if (!rn || !p.number || !p.head) return;
+  if (rn === null) return;
   const stub = repoStub(env, rn.full);
   const login = e.actor.login;
   const [job, auth] = await Promise.all([
     stub.autoMergeJob(p.number),
-    authorizeAs(env, { login, id: p.id ?? null }, rn),
+    authorizeAs(env, { login, id: p.id }, rn),
   ]);
   // Gone, merged, closed, disabled, re-enabled by someone else, or a newer head: nothing to do.
   if (
-    !job ||
+    job === null ||
     job.auto.by.toLowerCase() !== login.toLowerCase() ||
-    (job.auto.id ?? null) !== (p.id ?? null) ||
+    job.auto.id !== p.id ||
     job.pull.head !== p.head
   )
     return;
@@ -358,7 +363,7 @@ async function autoMerge(env: Env, e: RepoEvent): Promise<void> {
     repo: rn.handle,
     name: job.auto.by,
     kind: job.auto.byKind,
-    ...(job.auto.id != null ? { id: job.auto.id } : {}),
+    ...(job.auto.id !== null ? { id: job.auto.id } : {}),
   };
   if (!auth.can("pulls:merge", job.pull.target).ok) {
     await stub.collab(actor, {
