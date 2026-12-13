@@ -190,8 +190,12 @@
   --radius-md: var(--radius-control);
   --radius-lg: var(--radius-container);
   --radius-card: var(--radius-container);
-  /* A card's inner margin, the same for every sheet on a page. */
-  --card-pad: 1.25rem;
+  /* The sheet inset: where every sheet's content starts (its head row, body, rows and foot), the
+     same for every sheet on a page. A head over a sheet (its h2, description and actions) is inset
+     by it too, plus the sheet's 1px border, so words line up with words (tests/ui/rule.ts). */
+  --sheet-inset: 1.25rem;
+  --head-inset: calc(var(--sheet-inset) + 1px);
+  --card-pad: var(--sheet-inset);
   --radius-full: 9999px;
 
   /* ---- Elevation. In dark, overlays rely on a lighter surface and a border, not on shadow. */
@@ -221,7 +225,7 @@
      of; components use the levels. tests/ui/spacing.ts lists what doesn't. */
   --space-pair: var(--space-1); /* an icon or mark and its own word: one thing */
   --space-inline: var(--space-2); /* between things in a line; a label over its field */
-  --pad-inline: var(--card-pad); /* the one inset: text in rows and sheet heads lines up */
+  --pad-inline: var(--sheet-inset); /* the one inset: text in rows and sheet heads lines up */
   --pad-row: var(--space-3) var(--pad-inline); /* inside a row; rows center their content */
   --pad-sheet: var(--space-4) var(--pad-inline); /* a sheet's head, body and foot */
   --gap-rows: var(--space-4); /* between items in a stack (0 when the rows are ruled) */
@@ -257,5 +261,11 @@
 @media (max-width: 47.99rem) {
   :root {
     --page-pad: var(--space-4);
+  }
+}
+/* On a phone the inset is a step smaller: the sheets run edge to edge, with no gutter to spare. */
+@media (max-width: 33.99rem) {
+  :root {
+    --sheet-inset: var(--space-4);
   }
 }

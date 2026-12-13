@@ -587,3 +587,107 @@ export function marginsRule(): Margin[] {
   }
   return out;
 }
+
+// The inset rule (the owner's, 2026-12-12): a head over a sheet starts where the sheet's content
+// starts. A sheet is a box with the container radius on the canvas; its heads are the SectionHead,
+// description, h2 or h3 run right before it. Each side's start is its first content: a lead box (an
+// icon, a mark, a control) if one comes before the first words, else the words. `tolerance` px.
+export interface Inset {
+  selector: string;
+  text: string;
+  offset: number;
+}
+export function insetRule({ tolerance = 0.5 } = {}): Inset[] {
+  const out: Inset[] = [];
+  const probe = document.createElement("div");
+  probe.style.background = "var(--bg-canvas)";
+  document.body.append(probe);
+  const canvas = getComputedStyle(probe).backgroundColor;
+  probe.remove();
+  const HEADS =
+    ".sec-head, .section-head, .set-head, .sec-sub, .set-sub, .lede, .ct-h, h2, h3";
+  const LEADS =
+    ".set-icon, .mark, svg, img, input, select, button, .disc, .avatar";
+  const describe = (e: Element): string => {
+    const parts: string[] = [];
+    for (
+      let n: Element | null = e;
+      n !== null && n !== document.body && parts.length < 3;
+      n = n.parentElement
+    ) {
+      const cls = [...n.classList].slice(0, 2).join(".");
+      parts.unshift(n.tagName.toLowerCase() + (cls !== "" ? `.${cls}` : ""));
+    }
+    return parts.join(" > ");
+  };
+  const start = (root: Element): { left: number; text: string } | undefined => {
+    const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+      acceptNode: (t) =>
+        (t.nodeValue ?? "").trim() !== "" &&
+        t.parentElement !== null &&
+        !t.parentElement.closest(
+          ".sr-only, svg, .mark, [aria-hidden='true'], .swatch",
+        )
+          ? NodeFilter.FILTER_ACCEPT
+          : NodeFilter.FILTER_REJECT,
+    });
+    let first: { left: number; text: string } | undefined;
+    for (
+      let t = w.nextNode();
+      t !== null && first === undefined;
+      t = w.nextNode()
+    ) {
+      const r = document.createRange();
+      r.selectNodeContents(t);
+      const q = [...r.getClientRects()].find(
+        (x) => x.width > 0 && x.height > 0,
+      );
+      if (q !== undefined)
+        first = { left: q.left, text: (t.nodeValue ?? "").trim() };
+    }
+    if (first === undefined) return undefined;
+    for (const b of root.querySelectorAll(LEADS)) {
+      const q = b.getBoundingClientRect();
+      if (q.width > 0 && q.height > 0 && q.left < first.left) {
+        first = {
+          left: q.left,
+          text: `${first.text} (its ${b.tagName.toLowerCase()})`,
+        };
+        break;
+      }
+    }
+    return first;
+  };
+  const sheets = [...document.querySelectorAll("main *")].filter((e) => {
+    const s = getComputedStyle(e);
+    return (
+      s.display !== "inline" &&
+      s.backgroundColor === canvas &&
+      parseFloat(s.borderTopLeftRadius) >= 11.5 &&
+      e.getBoundingClientRect().width > 120 &&
+      !e.matches(".blankslate")
+    );
+  });
+  for (const s of sheets) {
+    if (sheets.some((o) => o !== s && o.contains(s))) continue;
+    const inner = start(s);
+    if (inner === undefined) continue;
+    for (
+      let p = s.previousElementSibling;
+      p !== null;
+      p = p.previousElementSibling
+    ) {
+      if (!p.matches(HEADS)) break;
+      const h = start(p);
+      if (h === undefined) continue;
+      const offset = Math.round((h.left - inner.left) * 100) / 100;
+      if (Math.abs(offset) > tolerance)
+        out.push({
+          selector: `${describe(p)} over ${describe(s)}`,
+          text: `"${h.text.slice(0, 24)}" over "${inner.text.slice(0, 24)}"`,
+          offset,
+        });
+    }
+  }
+  return out;
+}

@@ -54,7 +54,7 @@ import type { FakeRunner } from "../api/fake-runner.ts";
 import { seedCi } from "../../scripts/seed-ci.ts";
 import type { Dispatch } from "../../scripts/seed-ci.ts";
 import { servePort } from "../port.ts";
-import { baselineRule, marginsRule, overflowRule } from "./rule.ts";
+import { baselineRule, insetRule, marginsRule, overflowRule } from "./rule.ts";
 import type { Overflow } from "./rule.ts";
 import {
   captures,
@@ -489,6 +489,11 @@ try {
                       baselines.push(
                         `${p.id} (${p.path}) ${theme} ${width}: ${v.offset > 0 ? "+" : ""}${v.offset}px ${v.mark === true ? "off the name's middle" : v.row === true ? "off the row's baseline" : "off the line's baseline"}: ${v.selector} "${v.text}"`,
                       );
+                if (RULE !== "overflow")
+                  for (const v of await page.evaluate(insetRule, {}))
+                    baselines.push(
+                      `${p.id} (${p.path}) ${theme} ${width}: ${v.offset > 0 ? "+" : ""}${v.offset}px a head off its sheet's inset: ${v.selector} ${v.text}`,
+                    );
                 continue;
               }
               const shot = await fullShot(page);
@@ -565,6 +570,10 @@ try {
               for (const v of await page.evaluate(baselineRule, {}))
                 baselines.push(
                   `${p.id} (${p.path}) ${theme} ${width}: ${v.offset > 0 ? "+" : ""}${v.offset}px ${v.mark === true ? "off the name's middle" : v.row === true ? "off the row's baseline" : "off the line's baseline"}: ${v.selector} "${v.text}"`,
+                );
+              for (const v of await page.evaluate(insetRule, {}))
+                baselines.push(
+                  `${p.id} (${p.path}) ${theme} ${width}: ${v.offset > 0 ? "+" : ""}${v.offset}px a head off its sheet's inset: ${v.selector} ${v.text}`,
                 );
             } finally {
               await page.close();
