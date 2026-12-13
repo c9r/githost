@@ -6,6 +6,7 @@ import { conditional, ghFail, ghJson, type Route, type V3Ctx } from "../api/v3";
 import { linkNext, pageOf, perPage } from "./paging";
 import { repositoryObject } from "../hooks/store";
 import type { Thread } from "./inbox";
+import type { Scope } from "./slots";
 import { inboxStub } from "./notify";
 import { isJsonObject, type Json, type JsonObject } from "../json";
 
@@ -106,6 +107,7 @@ async function list(c: V3Ctx, repo: string | undefined): Promise<Response> {
     page,
     // githost's addition: one reason's threads (`reason=watch`: what an agent's watches rang).
     reason: q.get("reason") ?? undefined,
+    scope: scopeOf(c),
   });
   // Every change to the inbox moves changedAt: it is the version (GitHub's Last-Modified,
   // If-Modified-Since and X-Poll-Interval; docs/api/v3.md, "Conditional requests").
@@ -120,6 +122,19 @@ async function list(c: V3Ctx, repo: string | undefined): Promise<Response> {
   );
   for (const [k, v] of Object.entries(cond.headers)) res.headers.set(k, v);
   return res;
+}
+
+/**
+ * The repositories the caller may see of its own inbox: a fine-grained token narrowed to some
+ * repositories sees, counts, takes, reads and marks only their threads; anything else (a session,
+ * a full-access token, a token for "all") the whole inbox. A slot elsewhere stays pending for the
+ * owner's other credentials. Passed in the one Inbox call: no subrequest.
+ */
+function scopeOf(c: V3Ctx): Scope {
+  const t = c.subject.token;
+  return t === null || t.repositories === "all"
+    ? undefined
+    : t.repositories.map((r) => r.toLowerCase());
 }
 
 async function markAll(c: V3Ctx, repo: string | undefined): Promise<Response> {
@@ -137,7 +152,7 @@ async function markAll(c: V3Ctx, repo: string | undefined): Promise<Response> {
     typeof v.last_read_at === "string"
       ? time(v.last_read_at, "last_read_at")!
       : Date.now();
-  await inboxStub(c.env, c.subject.login).markAllRead(at, repo);
+  await inboxStub(c.env, c.subject.login).markAllRead(at, repo, scopeOf(c));
   return ghJson({ message: "Notifications marked as read." }, 202);
 }
 
@@ -150,7 +165,10 @@ async function take(c: V3Ctx): Promise<Response> {
   const w = Number(c.url.searchParams.get("wait"));
   if (!Number.isFinite(w) || w < 0)
     return ghFail(422, "wait must be a number of seconds, 0 to 50");
-  const { delivery } = await inboxStub(c.env, c.subject.login).take(w);
+  const { delivery } = await inboxStub(c.env, c.subject.login).take(
+    w,
+    scopeOf(c),
+  );
   return ghJson({
     delivery:
       delivery === null
@@ -204,7 +222,14 @@ async function readSubject(c: V3Ctx): Promise<Response> {
       422,
       'body must be {"repo": "owner/name", "type": "Issue" | "PullRequest", "number"} or {"repo", "type": "File", "path"}',
     );
-  await inboxStub(c.env, c.subject.login).readSubject(`${repo}|${type}|${at}`);
+  // Outside a narrowed token's repositories: as for no such subject.
+  if (
+    !(await inboxStub(c.env, c.subject.login).readSubject(
+      `${repo}|${type}|${at}`,
+      scopeOf(c),
+    ))
+  )
+    return ghFail(404, "Not Found");
   return new Response(null, { status: 204 });
 }
 
@@ -275,6 +300,7 @@ export const routes: Route[] = [
       ghJson(
         await inboxStub(c.env, c.subject.login).ack(
           deliveryId(c.params.delivery_id),
+          scopeOf(c),
         ),
       ),
   },
@@ -300,14 +326,17 @@ export const routes: Route[] = [
     pattern: "/notifications/count",
     action: "user",
     handler: async (c) =>
-      ghJson(await inboxStub(c.env, c.subject.login).count()),
+      ghJson(await inboxStub(c.env, c.subject.login).count(scopeOf(c))),
   },
   {
     method: "GET",
     pattern: "/notifications/threads/:thread_id",
     action: "user",
     handler: async (c) => {
-      const t = await inboxStub(c.env, c.subject.login).get(threadId(c));
+      const t = await inboxStub(c.env, c.subject.login).get(
+        threadId(c),
+        scopeOf(c),
+      );
       return t !== undefined
         ? ghJson(threadOut(c, t))
         : ghFail(404, "Not Found");
@@ -320,7 +349,12 @@ export const routes: Route[] = [
     // Only the caller's own read state: a fine-grained token may (auth/can.ts FineGrainedOptIn).
     fineGrained: "own-inbox",
     handler: async (c) => {
-      if (!(await inboxStub(c.env, c.subject.login).markRead(threadId(c))))
+      if (
+        !(await inboxStub(c.env, c.subject.login).markRead(
+          threadId(c),
+          scopeOf(c),
+        ))
+      )
         ghFail(404, "Not Found");
       return new Response(null, { status: 205 });
     },
@@ -332,7 +366,13 @@ export const routes: Route[] = [
     // Only the caller's own read state: a fine-grained token may (auth/can.ts FineGrainedOptIn).
     fineGrained: "own-inbox",
     handler: async (c) => {
-      await inboxStub(c.env, c.subject.login).done(threadId(c));
+      const scope = scopeOf(c);
+      // A narrowed token: a thread outside its repositories is as no thread (404, not 403).
+      if (
+        !(await inboxStub(c.env, c.subject.login).done(threadId(c), scope)) &&
+        scope !== undefined
+      )
+        ghFail(404, "Not Found");
       return new Response(null, { status: 204 });
     },
   },

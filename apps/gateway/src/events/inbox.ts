@@ -33,6 +33,8 @@ import {
   readSlot,
   readSlots,
   readyLines,
+  inScope,
+  type Scope,
   type Settled,
   WAIT_MAX_S,
   settleOf,
@@ -844,6 +846,8 @@ export class Inbox extends CountedDurableObject<Env> {
     page: number;
     notices?: boolean | undefined;
     reason?: string | undefined;
+    /** A fine-grained token's repositories (events/slots.ts Scope): only their threads. */
+    scope?: Scope;
   }): Thread[] {
     // GitHub's list has repository threads only; `notices` lists the account notices instead.
     const where = [
@@ -872,6 +876,11 @@ export class Inbox extends CountedDurableObject<Env> {
       where.push("reason = ?");
       args.push(q.reason);
     }
+    if (q.scope !== undefined) {
+      const [w, wa] = inScope("repo_name", q.scope);
+      where.push(w);
+      args.push(...wa);
+    }
     return this.sql
       .exec<Raw>(
         `SELECT ${COLS} FROM threads WHERE ${where.join(" AND ")} ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?`,
@@ -883,18 +892,25 @@ export class Inbox extends CountedDurableObject<Env> {
       .map(threadOf);
   }
 
-  get(id: number): Thread | undefined {
+  get(id: number, scope?: Scope): Thread | undefined {
+    const [w, wa] = inScope("repo_name", scope);
     const r = this.sql
-      .exec<Raw>(`SELECT ${COLS} FROM threads WHERE id = ? AND done = 0`, id)
+      .exec<Raw>(
+        `SELECT ${COLS} FROM threads WHERE id = ? AND done = 0 AND ${w}`,
+        id,
+        ...wa,
+      )
       .toArray()[0];
     return r !== undefined ? threadOf(r) : undefined;
   }
 
-  count(): { unread: number } {
+  count(scope?: Scope): { unread: number } {
+    const [w, wa] = inScope("repo_name", scope);
     return {
       unread: this.sql
         .exec<{ n: number }>(
-          "SELECT COUNT(*) AS n FROM threads WHERE unread = 1 AND done = 0",
+          `SELECT COUNT(*) AS n FROM threads WHERE unread = 1 AND done = 0 AND ${w}`,
+          ...wa,
         )
         .one().n,
     };
@@ -916,12 +932,15 @@ export class Inbox extends CountedDurableObject<Env> {
    * leased for LEASE_MS, or null. With nothing ready it waits up to `waitS` (≤ WAIT_MAX_S) for a
    * slot to settle or a lease to lapse, in this one call. No subrequests.
    */
-  async take(waitS: number): Promise<{ delivery: AgentDelivery | null }> {
+  async take(
+    waitS: number,
+    scope?: Scope,
+  ): Promise<{ delivery: AgentDelivery | null }> {
     const deadline =
       Date.now() + Math.min(Math.max(waitS, 0), WAIT_MAX_S) * 1000;
     for (;;) {
       const t = Date.now();
-      const ready = readyLines(this.sql, t);
+      const ready = readyLines(this.sql, t, scope);
       if (ready.lines.length > 0) {
         const pairs = ready.lines
           .map((l): [string, string] => [l.thread, l.token])
@@ -934,7 +953,7 @@ export class Inbox extends CountedDurableObject<Env> {
           .map((b) => b.toString(16).padStart(2, "0"))
           .join("");
         // Looked again after the await: another take may have leased them meanwhile.
-        const now = readyLines(this.sql, Date.now());
+        const now = readyLines(this.sql, Date.now(), scope);
         if (
           now.lines.length === ready.lines.length &&
           now.lines.every((l, i) => l.token === ready.lines[i]?.token)
@@ -967,8 +986,8 @@ export class Inbox extends CountedDurableObject<Env> {
   }
 
   /** The agent took delivery `id` in: its slots still at the tokens it carried are delivered. */
-  ack(id: string): { acked: true } {
-    ackDelivery(this.sql, id);
+  ack(id: string, scope?: Scope): { acked: true } {
+    ackDelivery(this.sql, id, scope);
     return { acked: true };
   }
 
@@ -976,8 +995,14 @@ export class Inbox extends CountedDurableObject<Env> {
    * The recipient opened the subject itself (MCP issue or pull_request): its slot's `seen` moves
    * to `now`, nothing is pending, and its thread is read.
    */
-  readSubject(key: string): void {
-    this.ctx.storage.transactionSync(() => {
+  readSubject(key: string, scope?: Scope): boolean {
+    // `repo|Type|n`: outside the caller's scope, nothing (and the route answers as for no thread).
+    if (
+      scope !== undefined &&
+      !scope.includes((key.split("|")[0] ?? "").toLowerCase())
+    )
+      return false;
+    return this.ctx.storage.transactionSync(() => {
       // The caller names the repository as it typed it: keys match without case.
       readSlot(this.sql, key);
       if (
@@ -988,6 +1013,7 @@ export class Inbox extends CountedDurableObject<Env> {
         ).rowsWritten > 0
       )
         this.touch();
+      return true;
     });
   }
 
@@ -997,41 +1023,48 @@ export class Inbox extends CountedDurableObject<Env> {
   }
 
   /** Read: the thread, and its slot's `seen` moves to `now` (events/slots.ts). */
-  markRead(id: number): boolean {
-    readSlots(this.sql, "id = ? AND done = 0", id);
+  markRead(id: number, scope?: Scope): boolean {
+    const [w, wa] = inScope("repo_name", scope);
+    readSlots(this.sql, `id = ? AND done = 0 AND ${w}`, id, ...wa);
     const ok =
       this.sql.exec(
-        "UPDATE threads SET unread = 0, last_read_at = ? WHERE id = ? AND done = 0",
+        `UPDATE threads SET unread = 0, last_read_at = ? WHERE id = ? AND done = 0 AND ${w}`,
         Date.now(),
         id,
+        ...wa,
       ).rowsWritten > 0;
     if (ok) this.touch();
     return ok;
   }
 
   /** Mark everything updated up to `lastReadAt` read (optionally in one repository). */
-  markAllRead(lastReadAt: number, repo: string | undefined): number {
-    readSlots(
-      this.sql,
-      `unread = 1 AND updated_at <= ? ${repo !== undefined ? "AND repo_name = ?" : ""}`,
-      lastReadAt,
-      ...(repo !== undefined ? [repo] : []),
-    );
+  markAllRead(
+    lastReadAt: number,
+    repo: string | undefined,
+    scope?: Scope,
+  ): number {
+    const [w, wa] = inScope("repo_name", scope);
+    const where = `unread = 1 AND updated_at <= ? ${repo !== undefined ? "AND repo_name = ?" : ""} AND ${w}`;
+    const args = [lastReadAt, ...(repo !== undefined ? [repo] : []), ...wa];
+    readSlots(this.sql, where, ...args);
     const n = this.sql.exec(
-      `UPDATE threads SET unread = 0, last_read_at = ? WHERE unread = 1 AND updated_at <= ? ${repo !== undefined ? "AND repo_name = ?" : ""}`,
+      `UPDATE threads SET unread = 0, last_read_at = ? WHERE ${where}`,
       Date.now(),
-      lastReadAt,
-      ...(repo !== undefined ? [repo] : []),
+      ...args,
     ).rowsWritten;
     if (n > 0) this.touch();
     return n;
   }
 
-  done(id: number): boolean {
-    readSlots(this.sql, "id = ?", id);
+  done(id: number, scope?: Scope): boolean {
+    const [w, wa] = inScope("repo_name", scope);
+    readSlots(this.sql, `id = ? AND ${w}`, id, ...wa);
     const ok =
-      this.sql.exec("UPDATE threads SET done = 1, unread = 0 WHERE id = ?", id)
-        .rowsWritten > 0;
+      this.sql.exec(
+        `UPDATE threads SET done = 1, unread = 0 WHERE id = ? AND ${w}`,
+        id,
+        ...wa,
+      ).rowsWritten > 0;
     if (ok) this.touch();
     return ok;
   }

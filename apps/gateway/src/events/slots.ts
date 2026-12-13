@@ -761,11 +761,30 @@ const LINE_TYPES: Record<string, string> = {
   Commit: "watch",
 };
 
-/** The ready slots as lines (at most DELIVERY_LINES), and how many more are ready. */
+/**
+ * The repositories a caller may see of its own inbox (lowercased `owner/name`), or undefined for
+ * all of it: a fine-grained token narrowed to some repositories sees only theirs (auth/can.ts
+ * tokenHandles' caller, events/notifications.ts scopeOf).
+ */
+export type Scope = string[] | undefined;
+
+/** `col` (a repository's `owner/name`) within `scope`: a WHERE clause ("1" for no scope) and its args. */
+export function inScope(col: string, scope: Scope): [string, string[]] {
+  return scope === undefined
+    ? ["1", []]
+    : [
+        `lower(${col}) IN (SELECT value FROM json_each(?))`,
+        [JSON.stringify(scope)],
+      ];
+}
+
+/** The ready slots as lines (at most DELIVERY_LINES), and how many more are ready, within `scope`. */
 export function readyLines(
   sql: SqlStorage,
   t: number,
+  scope?: Scope,
 ): { lines: (Line & { key: string; token: string })[]; more: number } {
+  const [w, wa] = inScope("th.repo_name", scope);
   const rows = sql
     .exec<{
       key: string;
@@ -777,14 +796,15 @@ export function readyLines(
       repo: string;
       watch: string | null;
     }>(
-      `SELECT s.key, s.fired, s.change, th.id, th.reason, th.subject, th.repo, th.watch ${READY}
+      `SELECT s.key, s.fired, s.change, th.id, th.reason, th.subject, th.repo, th.watch ${READY} AND ${w}
        ORDER BY th.updated_at, th.id LIMIT ?`,
       t,
+      ...wa,
       DELIVERY_LINES,
     )
     .toArray();
   const all = sql
-    .exec<{ n: number }>(`SELECT COUNT(*) AS n ${READY}`, t)
+    .exec<{ n: number }>(`SELECT COUNT(*) AS n ${READY} AND ${w}`, t, ...wa)
     .one().n;
   const lines = rows.map((r) => {
     const subject = JSON.parse(r.subject) as NotifySpec["subject"];
@@ -843,12 +863,15 @@ export function leaseLines(
 }
 
 /** The delivery `id` reached the agent: each of its slots still at the token it carried is delivered. */
-export function ackDelivery(sql: SqlStorage, id: string): void {
+export function ackDelivery(sql: SqlStorage, id: string, scope?: Scope): void {
+  const [w, wa] = inScope("th.repo_name", scope);
   const rows = sql
     .exec<{ key: string; lease: string; fired: string | null }>(
-      "SELECT key, lease, fired FROM slots WHERE substr(lease, 1, ?) = ?",
+      `SELECT s.key, s.lease, s.fired FROM slots s JOIN threads th ON th.key = s.key
+       WHERE substr(s.lease, 1, ?) = ? AND ${w}`,
       id.length + 1,
       `${id}\t`,
+      ...wa,
     )
     .toArray();
   for (const r of rows) {

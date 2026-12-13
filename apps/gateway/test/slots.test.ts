@@ -893,6 +893,32 @@ describe("the agents' channel: take, lease, ack", () => {
     ]);
   });
 
+  it("a narrowed take offers only its repositories; the rest stay pending for a wider one", async () => {
+    const { login, stub } = inbox();
+    const other: RepoRef = {
+      id: 8,
+      full_name: "acme/api",
+      visibility: "private",
+    };
+    await stub.deliver(comment(login, 1));
+    await stub.deliver({
+      ...comment(login, 1),
+      event: `c:${login}:api`,
+      repo: other,
+      subject: { ...ISSUE, url: "/acme/api/issues/12" },
+    });
+    const narrow = (await stub.take(0, ["acme/web"])).delivery;
+    expect(narrow?.lines.map((l) => l.subject.repo)).toEqual(["acme/web"]);
+    expect(narrow?.more).toBe(0);
+    await stub.ack(narrow!.id, ["acme/web"]);
+    // The whole inbox still has acme/api's, unacknowledged.
+    expect(
+      (await stub.take(0)).delivery?.lines.map((l) => l.subject.repo),
+    ).toEqual(["acme/api"]);
+    expect(await stub.count(["acme/web"])).toEqual({ unread: 1 });
+    expect(await stub.count()).toEqual({ unread: 2 });
+  });
+
   it("at most 20 lines a delivery; `more` counts the rest", async () => {
     const { login, stub } = inbox();
     for (let n = 1; n <= 23; n++)
