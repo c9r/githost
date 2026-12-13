@@ -52,27 +52,30 @@ export async function adopt(
       }),
     },
   );
-  const v = (await res.json()) as {
-    error?: string;
+  // The engine's answer (serde JSON): `error` on a refusal, the counts otherwise.
+  const v = await res.json<{
+    error?: string | undefined;
     objects: number;
     bytes: number;
     duplicates: number;
     commits: string[];
     fastForward: boolean;
-  };
-  if (!res.ok || v.error) throw new Error(`adopt: ${v.error ?? res.status}`);
+  }>();
+  if (!res.ok || v.error !== undefined)
+    throw new Error(`adopt: ${v.error ?? res.status}`);
   return {
     fastForward: v.fastForward,
-    pack: v.objects
-      ? {
-          key,
-          objects: v.objects,
-          bytes: v.bytes,
-          duplicates: v.duplicates,
-          agent: a.agent,
-          known: a.targetPacks,
-          commits: v.commits,
-        }
-      : null,
+    pack:
+      v.objects > 0
+        ? {
+            key,
+            objects: v.objects,
+            bytes: v.bytes,
+            duplicates: v.duplicates,
+            agent: a.agent,
+            known: a.targetPacks,
+            commits: v.commits,
+          }
+        : null,
   };
 }
