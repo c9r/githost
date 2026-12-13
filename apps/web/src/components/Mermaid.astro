@@ -86,7 +86,16 @@
     if (codes.length === 0) return;
     // Busy until drawn (or left as code): assistive tech and the UI gate's shots wait for it.
     for (const code of codes) code.parentElement?.setAttribute("aria-busy", "true");
-    const { default: mermaid } = await import("mermaid");
+    // Never left busy: if mermaid's chunk doesn't load (offline, a failed fetch) the code stays as written.
+    const done = () => {
+      for (const code of codes) code.parentElement?.removeAttribute("aria-busy");
+    };
+    const loaded = await import("mermaid").catch(() => null);
+    if (loaded === null) {
+      done();
+      return;
+    }
+    const mermaid = loaded.default;
     const items = codes.map((code) => {
       const pre = code.parentElement as HTMLElement;
       const fig = document.createElement("div");
@@ -133,10 +142,13 @@
         }
       }
     };
-    await draw();
-    mark();
+    try {
+      await draw();
+      mark();
+    } finally {
+      done();
+    }
     addEventListener("resize", mark);
-    for (const it of items) it.pre.removeAttribute("aria-busy");
     matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => void draw().then(mark));
   }
   void start();
