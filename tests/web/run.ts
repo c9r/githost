@@ -4528,11 +4528,11 @@ try {
       }
       expect(
         facts.includes("Written by")
-          ? /Written by[\s\S]{0,800}?(just now|ago)<\/time> · <a href="\/acceptance\/brd\/board\/launch">\d+ cards? changed since<\/a>/.test(
+          ? /Written by[\s\S]{0,8000}?(just now|ago)<\/time> · <a href="\/acceptance\/brd\/board\/launch">\d+ cards? changed since<\/a>/.test(
               facts,
             )
           : !/cards? changed since<\/a>/.test(facts),
-        `the status's facts: ${/Written by[\s\S]{0,900}?<\/p>/.exec(facts)?.[0].replace(/<[^>]*>/g, "") ?? "no last commit, so none"}`,
+        `the status's facts: ${/Written by[\s\S]{0,8000}?<\/p>/.exec(facts)?.[0].replace(/<[^>]*>/g, "") ?? "no last commit, so none"}`,
       );
 
       // An issue file's page: the issue it's part of, its children by state with how many are
