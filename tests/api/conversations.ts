@@ -641,10 +641,28 @@ export async function run(t: Helpers) {
               path: "issues/slow-page-loads.md",
               title: "Slow page loads",
               state: "open",
+              project: "",
             },
           ],
         ],
         `filed anyway, with its likely duplicate: ${one.text}`,
+      );
+      // The same, while a title is being typed: GET ?similar=, one read.
+      const typing = await call<{ similar: { path: string }[] }>(
+        "GET",
+        `${api}?similar=${encodeURIComponent("slow loads")}`,
+        { auth: bearer(reader) },
+      );
+      eq(
+        [typing.status, typing.json.similar.map((x) => x.path)],
+        [
+          200,
+          [
+            "issues/page-loads-are-slow-on-mobile.md",
+            "issues/slow-page-loads.md",
+          ],
+        ],
+        "a reader's hint while typing",
       );
       const many = await open({
         issues: [

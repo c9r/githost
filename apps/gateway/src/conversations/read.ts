@@ -608,7 +608,12 @@ function childrenOf(
 }
 
 /** An open issue whose title shares words with a new one: a hint that it may be a duplicate. */
-export type Similar = { path: string; title: string; state: "open" };
+export type Similar = {
+  path: string;
+  title: string;
+  state: "open";
+  project: string;
+};
 
 /** Similar issues a new one lists, at most; and the open issues a check reads, at most. */
 export const SIMILAR = 5;
@@ -678,6 +683,11 @@ export function similarIssues(sql: SqlStorage, titles: string[]): Similar[][] {
         b.n !== a.n ? b.n - a.n : a.r.path.localeCompare(b.r.path),
       )
       .slice(0, SIMILAR)
-      .map(({ r }) => ({ path: r.path, title: r.title, state: "open" }));
+      .map(({ r }) => ({
+        path: r.path,
+        title: r.title,
+        state: "open",
+        project: r.project,
+      }));
   });
 }

@@ -634,6 +634,9 @@ subrequests at most).
   (`page loads are slow on mobile` finds `Slow page loads`). It's read from the index in the same
   Repo DO call the open already makes, so it costs nothing, and it's a hint: the issue is opened
   either way. Check it, and close yours as a duplicate if one is. A database issue's is `[]`.
+  `GET …/conversations?similar=<title>` answers `{similar}` for a title being typed, before
+  anything is filed (the New issue form's hint): the same rows, `{path, title, state, project}`, in
+  the same one read, for anyone who can read the repository.
 - `POST …/conversations/<subject>/entries` with `{markdown}` comments: the file
   `issues/<slug>/<yyyy-mm-dd>-<login>.md`, plain Markdown, with the message `Comment on <title>`.
   A second comment the same day, or two at once, takes the next name (`-2`): both land. 201
