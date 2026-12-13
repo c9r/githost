@@ -36,15 +36,15 @@ import type { Dispatch } from "./seed-ci.ts";
 import { startFakeRunner } from "../tests/api/fake-runner.ts";
 import type { FakeRunner } from "../tests/api/fake-runner.ts";
 
-// tests/ui/shoot.mjs is still JavaScript (being converted: scripts/sources.ts), so it is imported
-// by a name tsc does not resolve and given the shape of what is used here. A plain static import
-// once it is .ts.
+// tests/ui/shoot.ts is checked under tests/ui/tsconfig.json, with the DOM lib its page.evaluate
+// functions need and this program leaves out: a static import would pull it in here without that
+// lib. So it is imported by a name tsc does not follow, and given the shape of what is used here.
 interface Shoot {
   capture(page: Page, opts?: { clip?: { x: number; y: number; width: number; height: number } }): Promise<Buffer>;
   captures: { n: number };
   fullShot(page: Page): Promise<Buffer>;
 }
-const shootModule = "../tests/ui/shoot.mjs";
+const shootModule = "../tests/ui/shoot.ts";
 const { capture, captures, fullShot: fullPng }: Shoot = await import(shootModule);
 
 // What page.evaluate() callbacks run against: the page's own globals (this tsconfig has no DOM lib).
@@ -222,7 +222,7 @@ try {
     browser = process.env.PROGRAM_BROWSER && !EXECUTABLE
       ? await chromium.connectOverCDP(process.env.PROGRAM_BROWSER) // the platform's headless Chrome, outside the sandbox
       : await chromium.launch(EXECUTABLE ? { executablePath: EXECUTABLE } : { channel: "chrome" });
-    // Every image is a screencast frame (tests/ui/shoot.mjs capture()), never a screenshot: a
+    // Every image is a screencast frame (tests/ui/shoot.ts capture()), never a screenshot: a
     // screenshot holds a display-sleep assertion that keeps the owner's display awake. Pages taller
     // than the viewport are strips, one frame per window-height, stitched.
     const fullShot = async (page: Page, path: string) => {

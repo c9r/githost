@@ -28,7 +28,7 @@ function commit(dir: string, who: Who, msg: string, files: Record<string, string
   execFileSync("git", ["commit", "-qm", msg], { cwd: dir, env: { ...env, GIT_AUTHOR_NAME: who.name, GIT_AUTHOR_EMAIL: `${who.name}@githost`, GIT_COMMITTER_NAME: who.name, GIT_COMMITTER_EMAIL: `${who.name}@githost`, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date } });
 }
 // SEED_NOW (ISO) fixes "now" for the whole story, so commit ids and every recorded time repeat run to run
-// (scripts/ui-gate.mjs sets it); unset, the story ends at the real now.
+// (tests/ui/run.ts sets it); unset, the story ends at the real now.
 const T0 = process.env.SEED_NOW ? Date.parse(process.env.SEED_NOW) : Date.now(), H = 60, D = 24 * H;
 /** `m` minutes before the seed started, as ISO. */
 const ago = (m: number) => new Date(T0 - m * 60_000).toISOString();

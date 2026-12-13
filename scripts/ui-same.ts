@@ -5,8 +5,8 @@
 // stylesheet split) has to show it changes nothing on all of them. This shoots every page and
 // state in scripts/ui-pages.ts (focus shots aside), light and dark, 1440 and 390, at <base>
 // (a commit: main, a merge-base, a SHA) and then at the working tree, and compares them pixel for
-// pixel with the gate's own capture, normalization and comparison (tests/ui/run.mjs --every-page,
-// tests/ui/shoot.mjs). Nothing is committed: the base's shots live in .ui-same/ and go when it
+// pixel with the gate's own capture, normalization and comparison (tests/ui/run.ts --every-page,
+// tests/ui/shoot.ts). Nothing is committed: the base's shots live in .ui-same/ and go when it
 // passes (--keep keeps them).
 //
 // How: the base's tree is checked out in place (detached), served and seeded at the gate's
@@ -45,7 +45,7 @@ const work = join(root, ".ui-same");
 const harness = join(work, "harness"), shots = join(work, `base-${baseSha}`);
 rmSync(harness, { recursive: true, force: true });
 mkdirSync(harness, { recursive: true });
-// The harness: run.mjs and what it imports, at this tree's version. Under the checkout, so its
+// The harness: run.ts and what it imports, at this tree's version. Under the checkout, so its
 // packages (playwright-core, pngjs, pixelmatch) resolve from the checkout's node_modules.
 for (const f of ["tests/ui", "tests/api/fake-runner.ts", "tests/port.ts", "scripts/ui-pages.ts", "scripts/seed-ci.ts"])
   cpSync(join(root, f), join(harness, f), { recursive: true });
@@ -64,12 +64,12 @@ try {
   say(`shooting the base, ${baseSha}, into ${shots}`);
   rmSync(shots, { recursive: true, force: true });
   git("checkout", "-q", "--detach", baseSha);
-  const shot = run(join(harness, "tests/ui/run.mjs"), ["--update", "--no-selftest"]);
+  const shot = run(join(harness, "tests/ui/run.ts"), ["--update", "--no-selftest"]);
   goBack();
   if (shot !== 0) throw new Error(`shooting ${baseSha} failed (exit ${shot})`);
   say(`checking ${headSha} (${back}) against it`);
   rmSync(join(work, "diff"), { recursive: true, force: true });
-  status = run(join(root, "tests/ui/run.mjs"), ["--no-selftest"]);
+  status = run(join(root, "tests/ui/run.ts"), ["--no-selftest"]);
   say(status === null ? "interrupted: no verdict" : status === 0
     ? `same: every page view at ${headSha} matches ${baseSha} pixel for pixel`
     : `DIFFERENT: ${headSha} moves pixels against ${baseSha} (above; images in ${join(work, "diff")})`);
