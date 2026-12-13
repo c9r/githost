@@ -19,11 +19,11 @@ import { loadPeople } from "../../../lib/people";
 const name = repoParam(Astro.params);
 const owner = name.includes("/") ? name.split("/")[0]! : "acceptance";
 const after = Astro.url.searchParams.get("after");
-const page = await load(Astro, () => loadPeople(Astro.locals.api, name, after));
+const page = await load(Astro, () => loadPeople(Astro.locals.api, name, owner, after));
 if (page instanceof Response) return page;
 // Totals only when everyone is on this page (a count past it would cost a read that grows with the
 // org), and never for a trimmed list: the people it leaves out aren't counted.
-const whole = !after && !page.next && !page.trimmed;
+const whole = !after && !page.next && !page.trimmed && !page.hidden;
 ---
 <Layout title={`People · ${name}`} repo={{ name, tab: "code" }}>
   <PageHeader title="People">
@@ -34,6 +34,7 @@ const whole = !after && !page.next && !page.trimmed;
   ) : (
     <PeopleSheet owner={owner} groups={page.groups} counted={whole}>
       {page.trimmed && <p slot="foot" class="pp-foot">Members of {owner} and its teams are shown to members only.</p>}
+      {page.hidden && <p slot="foot" class="pp-foot">Everyone else with a role here is shown to people in the repository.</p>}
     </PeopleSheet>
   )}
   {(after || page.next) && (
