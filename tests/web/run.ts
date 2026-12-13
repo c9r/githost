@@ -6118,6 +6118,91 @@ try {
   );
 
   await check(
+    "signed out: a public repository's page comes from the edge cache for a few seconds, still charged; never for a signed-in reader; made private, it stops within the TTL",
+    async () => {
+      const asAda = `Bearer ${ada.token}`;
+      await api("POST", "/api/repos", {
+        auth: asAda,
+        body: { owner: "ada", name: "kiosk", visibility: "public" },
+      });
+      const kw = join(tmp, "kiosk");
+      await git(tmp, "init", "-q", "-b", "main", kw);
+      writeFileSync(join(kw, "README.md"), "# kiosk\n\nOpen hours.\n");
+      await git(kw, "add", ".");
+      await git(kw, "commit", "-qm", "Kiosk opens");
+      await git(
+        kw,
+        "push",
+        "-q",
+        `${BASE}/ada/kiosk.git`.replace(
+          "://",
+          `://ada:${encodeURIComponent(ada.token)}@`,
+        ),
+        "main",
+      );
+      // apps/web/src/middleware.ts STRANGER_TTL_S (an Astro module: not importable here).
+      const STRANGER_TTL_S = 5;
+      let ip = 0;
+      const stranger = async () => {
+        const r = await fetch(`${BASE}/ada/kiosk`, {
+          headers: { "cf-connecting-ip": `198.51.100.${++ip}` },
+          redirect: "manual",
+        });
+        const html = await r.text();
+        return {
+          status: r.status,
+          cache: r.headers.get("x-githost-cache"),
+          subrequests: Number(r.headers.get("x-githost-web-subrequests")),
+          html,
+        };
+      };
+      const first = await stranger();
+      expect(
+        first.status === 200 && first.cache === "miss",
+        `first: ${first.status} ${first.cache}`,
+      );
+      const second = await stranger();
+      expect(
+        second.status === 200 &&
+          second.cache === "hit" &&
+          second.html.includes("Open hours."),
+        `second: ${second.status} ${second.cache}`,
+      );
+      // A hit is the page-view charge and the cache: no call reaches the gateway's reads.
+      expect(
+        second.subrequests === 2,
+        `a hit made ${second.subrequests} subrequests, not 2`,
+      );
+      // A signed-in reader is never served a stranger's copy, nor fills it.
+      const own = await fetch(`${BASE}/ada/kiosk`, {
+        headers: { cookie: b.cookie },
+        redirect: "manual",
+      });
+      await own.text();
+      expect(
+        own.status === 200 && own.headers.get("x-githost-cache") === null,
+        `signed in: ${own.status} ${own.headers.get("x-githost-cache")}`,
+      );
+      // Made private, strangers stop reading it within the TTL.
+      await api("PATCH", `/api/repos/${encodeURIComponent("ada/kiosk")}`, {
+        auth: asAda,
+        body: { visibility: "private" },
+      });
+      const t0 = Date.now();
+      let gone = await stranger();
+      while (gone.status === 200 && Date.now() - t0 < 15_000) {
+        await new Promise((r) => setTimeout(r, 250));
+        gone = await stranger();
+      }
+      expect(gone.status === 404, `still ${gone.status} after 15 s`);
+      expect(
+        Date.now() - t0 <= STRANGER_TTL_S * 1000 + 2000,
+        `private after ${Date.now() - t0} ms (TTL ${STRANGER_TTL_S} s)`,
+      );
+    },
+  );
+
+  await check(
     "subrequests: every page under a fixed ceiling, the shell's calls included, and no page's count grows with data",
     async () => {
       // The worst case: more repositories than a page lists, many issues, a long pull request

@@ -55,6 +55,15 @@ export function repositoryRead(method: string, path: string): boolean {
   return page === undefined || !SIGNED_IN_REPO_PAGES.has(page);
 }
 
+/**
+ * How long the edge cache serves a stranger's copy of a public repository's page (seconds): also
+ * how long a repository just made private can still be read by strangers from it (docs/api/
+ * rate-limits.md "Pages of the web UI"). Seconds, never more.
+ */
+export const STRANGER_TTL_S = 5;
+/** The edge cache strangers' pages go in (a named cache: opening it is local, no subrequest). */
+const STRANGER_CACHE = "strangers";
+
 /** A 429's `retry_after`, in seconds: 60 when it's missing, zero or not a number. */
 function retryAfter(v: unknown): number {
   const n = Number(v);
@@ -133,11 +142,16 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
     ctx.locals.me === null &&
     !isPublic &&
     repositoryRead(ctx.request.method, path);
+  // A truly anonymous GET of a repository's page (no session cookie, no Authorization) may be
+  // served from, and fill, the edge cache: keyed by the URL alone, so it never carries one
+  // visitor's page to another, and only such requests ever touch it.
+  const cacheable =
+    read &&
+    ctx.request.method === "GET" &&
+    session === null &&
+    !ctx.request.headers.has("authorization");
+  const cacheKey = new Request(ctx.url.origin + path + ctx.url.search);
   if (read) {
-    // The header asks whether a stranger can join (AppHeader's "Get started"): start that now, beside
-    // the page-view charge, so it's answered by the time the header renders instead of after the
-    // page's own calls (signInInfo is memoized per request; the header awaits the same promise).
-    ctx.locals.api.signInInfo().catch(() => undefined);
     try {
       await ctx.locals.api.anonymousPageView(
         ctx.request.headers.get("cf-connecting-ip"),
@@ -154,6 +168,26 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
         return res;
       }
     }
+    // Charged; a stranger's copy rendered in the last STRANGER_TTL_S seconds answers without
+    // reaching the gateway (one cache call). A failing cache is a miss.
+    if (cacheable) {
+      budget.spend("cache.match");
+      const hit = await caches
+        .open(STRANGER_CACHE)
+        .then((c) => c.match(cacheKey))
+        .catch(() => undefined);
+      if (hit !== undefined) {
+        const out = new Response(hit.body, hit);
+        out.headers.set("cache-control", "private, no-store");
+        out.headers.set("x-githost-cache", "hit");
+        out.headers.set("x-githost-web-subrequests", String(budget.used));
+        return out;
+      }
+    }
+    // The header asks whether a stranger can join (AppHeader's "Get started"): start that now, so
+    // it's answered by the time the header renders instead of after the page's own calls
+    // (signInInfo is memoized per request; the header awaits the same promise).
+    ctx.locals.api.signInInfo().catch(() => undefined);
   }
   // Signed out at /: the instance's public front page (pages/-/front.astro, under "-", which no login can be), served at / itself.
   const front =
@@ -200,5 +234,26 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
   res.headers.set("x-frame-options", "DENY");
   if (!res.headers.has("cache-control"))
     res.headers.set("cache-control", "private, no-store");
+  // A stranger's 200 page of a repository (public: a private one is a 404 to them) that sets no
+  // cookie goes into the edge cache for STRANGER_TTL_S; a 404, a redirect or a cookie never does.
+  if (
+    cacheable &&
+    res.status === 200 &&
+    !res.headers.has("set-cookie") &&
+    (res.headers.get("content-type") ?? "").startsWith("text/html")
+  ) {
+    const stored = new Response(res.clone().body, res);
+    stored.headers.set(
+      "cache-control",
+      `public, max-age=0, s-maxage=${STRANGER_TTL_S}`,
+    );
+    budget.spend("cache.put");
+    await caches
+      .open(STRANGER_CACHE)
+      .then((c) => c.put(cacheKey, stored))
+      .catch(() => undefined);
+    res.headers.set("x-githost-cache", "miss");
+    res.headers.set("x-githost-web-subrequests", String(budget.used));
+  }
   return res;
 });
