@@ -204,8 +204,7 @@ chosen = chosen.filter((s) => {
     console.error(`error: machine paths (use a placeholder such as <checkout> or $ROOT, or mark a line that must show one with paths-ok):\n  ${paths.slice(0, 50).join("\n  ")}`);
     process.exit(1);
   }
-  // TypeScript only (scripts/sources.ts): no .js, .mjs, .cjs, .mts or .cts outside node_modules,
-  // apart from the files on its list that are still being converted.
+  // TypeScript only (scripts/sources.ts): no .js, .mjs, .cjs, .jsx, .mts or .cts outside node_modules.
   const sources = checkSources(root);
   if (sources.length) {
     console.error(`error: not TypeScript (Node runs .ts directly; see scripts/sources.ts):\n  ${sources.slice(0, 50).join("\n  ")}`);
