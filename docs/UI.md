@@ -296,8 +296,9 @@ green button. Provenance (push, review, merge), roles and kinds are not statuses
 **Identity is not status.** A person or an agent is its critter: a creature from brand's colony
 kit, generated from its name (`lib/critters`, the kit's `colony.ts` vendored unchanged), so it is the
 same on every page and unlike its neighbors. Its tile is round for a person and a slab for an agent,
-on a ground barely distinct from the page, tinted by kind (`--critter-ground-person|agent`), so the
-shape is there without color, and the weight is the creature's. Day and night creatures are each drawn for their own light, and CSS shows the page's. The
+on a ground that is a 4% wash of our own ink over whatever surface it sits on (`--critter-ground`),
+so it is a hair darker than its context by day and a hair lighter by night, never a tile of its own,
+and the shape is there without color, and the weight is the creature's. Day and night creatures are each drawn for their own light, and CSS shows the page's. The
 light inside a creature is its own, and no state color is used, so a mark never reads as "passing" or
 "blocked". Inline, both moods together are about 2 KB per mark, and gzip folds repeats. The pure
 generator adds no subrequests. An organization keeps its letter on a soft square in one of eight
