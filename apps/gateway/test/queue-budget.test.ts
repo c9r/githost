@@ -162,9 +162,6 @@ describe("queue consumers: worst-case subrequests per invocation, held to fixed 
     );
   });
 
-  // Real work at scale (100 events through the consumer): about 3 s alone, so the gate's
-  // parallel load can pass the 5 s default; its own timeout instead
-  // (program projects/platform/issues/ci-test-times-out-under-load.md).
   it("index: 100 events in 100 tenants, many truncated, some without a tenant, the rest granting collaborators", async () => {
     const bodies = Array.from({ length: N }, (_, i) =>
       i < 20
@@ -198,7 +195,7 @@ describe("queue consumers: worst-case subrequests per invocation, held to fixed 
             }),
     );
     hold(Q.index, await count(Q.index, bodies));
-  }, 30_000);
+  });
 
   it("notify: 100 events in 100 tenants with 60 participants each, every one a reader (public repositories)", async () => {
     await made((i) => QA + 1 + i, 10);
