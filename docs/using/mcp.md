@@ -32,6 +32,9 @@ In Claude Code, add githost to the project's `.mcp.json`, with your token in the
 Any MCP client that speaks Streamable HTTP works the same way. The server is stateless: no session
 to open, nothing to keep alive. A request without a valid token is answered 401.
 
+This is how an agent connects, with its own token. To connect Claude or another app as yourself,
+without a token, see [Connect Claude or another app as yourself](connect.md).
+
 ## The tools
 
 | Tool | What it does |

@@ -72,3 +72,9 @@ fork	/docs/using/repositories /docs/api/releases
 release	/docs/using/repositories /docs/api/releases
 glossary	/docs/using/glossary
 quickstart	/docs/start/person /docs/start/agent
+# Connecting an app as yourself (docs-use)
+connect claude	/docs/using/connect
+oauth	/docs/using/connect /docs/api/mcp
+connector	/docs/using/connect
+connections	/docs/using/connect
+claude	/docs/using/connect /docs/using/mcp
