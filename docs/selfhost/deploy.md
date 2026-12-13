@@ -24,6 +24,20 @@ The engine container has no internet access (`enableInternet: false`). Its only 
 
 Instance type: chosen per repository at each start, by its object count and pack bytes. `basic` (1 GiB, 4 GB disk) for up to 2M objects and 1.5 GB of packs, `standard-1` (4 GiB, 8 GB) for up to 12M objects and 3.5 GB, and `standard-2` (1 vCPU, 6 GiB, 12 GB) for anything larger, for an empty repository, and for one whose size isn't known yet (ARCHITECTURE.md, "Engine sizing and the awake set"). A push that outgrows its engine's class is refused with "push again", and the retry starts the larger class. `ENGINE_CLASS_OBJECTS` ("<basic limit>,<standard-1 limit>") replaces the two object limits.
 
+**How many containers can be awake at once.** Nothing in githost caps it. Containers under the Durable Object scheduling policy, which both the engine and the runner use, can't set `max_instances`. Cloudflare counts every running instance against the account's limits instead: by default 60 TiB of memory, 15,000 vCPU and 300 TB of disk at once ([Containers limits](https://developers.cloudflare.com/containers/platform/limits/)). Whichever runs out first sets the ceiling:
+
+| Instance | Memory, vCPU, disk | Awake at once if all were this type | What binds |
+|---|---|---|---|
+| `basic` | 1 GiB, 1/4, 4 GB | 60,000 | vCPU (memory alone would allow 61,440) |
+| `standard-1` | 4 GiB, 1/2, 8 GB | 15,360 | memory |
+| `standard-2` | 6 GiB, 1, 12 GB | 10,240 | memory |
+
+A real instance mixes types, so add the instances up: each engine awake uses its class, and each CI run's runner is a `standard-2` until `RUNNER_IDLE_MS` after its last job. An engine stays awake `ENGINE_IDLE_MS` (2 minutes) after its last call, so the awake set is the number of distinct repositories called in any 2 minutes. Most repositories wake a `basic` engine, so a ceiling of 60,000 means 60,000 repositories touched in 2 minutes. Strangers' code reads of a commit already read come from Cloudflare's cache without waking one (ARCHITECTURE.md, "Engine sizing and the awake set").
+
+**Past the limit,** a container doesn't start: `start()` fails, or the engine never answers its health check within 30 s. The call that needed it fails. A push gets git's own "RPC failed" or "the remote end hung up", an API read answers 500, and a CI run's job fails to start. Nothing queues or degrades in between, and repositories whose engines are already awake keep working. The failures stop as engines go idle.
+
+**What to watch:** running container instances and their memory in the Cloudflare dashboard (Workers & Pages → Containers), against the account's limits, and 500s from the gateway on code reads and pushes. When peak use approaches the limit, ask Cloudflare to raise it. The limits "can be increased", but that's a request to Cloudflare, not a setting. A shorter `ENGINE_IDLE_MS` is the lever on your side: halving it halves the awake set for the same traffic.
+
 Secrets (`pnpm selfhost` generates each one that the Worker doesn't have yet, and uploads it with the deploy):
 
 - `INTERNAL_SECRET`: gateway ↔ engine. A random 32 bytes. The CI runner never gets it: its containers get `GITHOST_RUNNER_SECRET`, derived from it, and each dispatch's own token ([CI and workflows](../using/ci.md), *Isolation*). Rotating it rotates both (`pnpm selfhost --rotate INTERNAL_SECRET`).

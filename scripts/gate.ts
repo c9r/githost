@@ -42,8 +42,8 @@ import { env } from "./env.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const node = process.execPath;
-// test:api in two shards, each on its own host: tests/api/run.ts --shard accounts,search, and
-// --skip accounts,search (every other part of its PARTS, including any added later). search waits
+// test:api in two shards, each on its own host: tests/api/run.ts --shard API_FIRST, and
+// --skip API_FIRST (every other part of its PARTS, including any added later). search waits
 // ~90 s on its queue whatever the load and needs accounts (run.ts's NEEDS); the rest is CPU-bound.
 // Two hosts, not more: with four, every CPU-bound part slowed 3-7x and test:api took longer than
 // whole (projects/code/notebooks/gate-speed.md on the program repository). `--no-api-shards` runs
