@@ -51,7 +51,7 @@ if (!owners.includes(owner)) owner = me.name;
   </PageHeader>
   <div class="nr">
     <form method="post" action={newRepoPath()} class="nr-sheet">
-      {formError && <Flash variant="danger" title="Not yet." focus>{formError}</Flash>}
+      {formError && <Flash variant="danger" title="Couldn't create it." focus>{formError}</Flash>}
       <div class="nr-name">
         <div class="field">
           <label for="repo-owner">Owner</label>

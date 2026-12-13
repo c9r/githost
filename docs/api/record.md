@@ -427,8 +427,8 @@ starting work: "who else is on src/geocode.ts?"
 
 The pull request page bundle (`GET …/pulls/{n}/page`) carries the same facts for the pull request's
 own paths as `overlaps`, grouped by branch (`{ref, branch, pull_request, agent, on_behalf_of,
-pushed_at, paths}`), from the read it makes anyway. The page shows them as "Also changing these
-files".
+pushed_at, paths}`), from the read it makes anyway. The page shows them as "Other branches
+changing these files".
 
 ## Delegation (`/api/v3/repos/{owner}/{repo}/decisions`, a githost extension)
 

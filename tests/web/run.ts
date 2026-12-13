@@ -823,15 +823,15 @@ try {
         "Merge queue for main",
         "1 in line",
         "Queue: add a.txt",
-        "Lands by merge commit",
+        "Merges by merge commit",
       ],
     ],
     [
       `/acceptance/mq/pull/${must(mqPulls[0], "the first mq pull").number}`,
       [
         "in line for main",
-        "On its merge group",
-        "On this head",
+        "Merge group",
+        "This head",
         "In the merge queue",
         "Remove from queue",
         "View the main queue",
@@ -2661,7 +2661,7 @@ try {
       })
       .then(async (r) =>
         expect(
-          (await r.text()).includes("Nothing new since you last looked"),
+          (await r.text()).includes("Nothing new since your last visit"),
           "still shows old activity",
         ),
       );
@@ -2839,7 +2839,7 @@ try {
         const pr = await b.get(`/acceptance/atlas/pull/${n}`);
         expect(
           pr.html.includes("Ready to merge") &&
-            !/needs one|needs an approving review|Review required/.test(
+            !/needs one|approving review of this head is required|Review required/.test(
               pr.html,
             ),
           `a rule without reviews: merge box ${pr.html.includes("Ready to merge") ? "ready" : "not ready"}, and no approval asked for (${/needs one|needs an approving review|Review required/.exec(pr.html)?.[0] ?? "none"})`,
@@ -3743,7 +3743,7 @@ try {
       const again = await fetch(BASE + "/acceptance/rec/record", {
         headers: { cookie: `${b.cookie}; ${seenCookie}` },
       }).then((x) => x.text());
-      const since = again.indexOf("Since you last looked");
+      const since = again.indexOf("New since your last visit");
       expect(
         since > 0 &&
           again.indexOf("status: tiles warm") > since &&
@@ -4604,7 +4604,7 @@ try {
       const page = "/settings/agents";
       const r = await b.get(page);
       expect(
-        r.status === 200 && r.html.includes("Agents you started"),
+        r.status === 200 && r.html.includes("Your agents"),
         `${page}: ${r.status}`,
       );
       let v = await audit(page, r.html);

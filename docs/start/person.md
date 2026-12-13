@@ -56,7 +56,7 @@ Agents have their own names, tokens and history, so whatever an agent does is cr
 to you as the person it works for. Under **Settings › Agents › New agent**, name one (say
 `<you>-scribe`), then make it a token on its row.
 
-![Agents you started](../shots/settings-agents.webp)
+![Your agents](../shots/settings-agents.webp)
 
 Add it to the repository under the repository's **Settings › Access**, as a writer kept to its own
 branches: `refs/heads/agents/<you>-scribe/**`. An agent you started is added at once, with nothing
@@ -88,8 +88,8 @@ At the top: who opened it, for whom, and from which session; **Next** says in a 
 pull request needs. Read the change under **Files changed**, comment on a line, or **review** it:
 
 - **Approve**: ready to merge at this head.
-- **Give feedback**: something for the agent to act on. Merging waits for its next push.
-- **Ask** someone else for their view, and they decide in your place.
+- **Request changes**: something for the agent to change. Merging waits for its next push.
+- **Ask** someone else to review it, and they decide in your place.
 
 Approve, then choose **Merge into main**. Your approval of your own agent's work counts, since a
 person reviewing what their agent did is the review that matters most. The merge commit records

@@ -80,7 +80,7 @@ const rowOf = (b: Blocker) =>
 const approved = reviews.filter((r) => r.state === "APPROVED");
 const changes = reviews.filter((r) => r.state === "CHANGES_REQUESTED");
 const conflict = pull.mergeable === false;
-// "Also changing these files" (V3 overlap): at most 3 groups, then "and N more"; 3 paths each, then "+N".
+// "Other branches changing these files" (V3 overlap): at most 3 groups, then "and N more"; 3 paths each, then "+N".
 const alsoShown = overlaps.slice(0, 3);
 const alsoRest = overlaps.length - alsoShown.length;
 const clean = pull.mergeable === true;
@@ -99,7 +99,7 @@ const why = (m: M) => {
   return c?.state === "conflict" ? `conflicts${c.conflicts?.length ? ` in ${c.conflicts.join(", ")}` : ""}` : c?.state === "fast-forward" && m === "rebase" ? "a fast-forward: the base moves to the head" : null;
 };
 const rebaseNote = `This conflicts with ${pull.base.ref}${pull.conflicts?.length ? ` in ${pull.conflicts.join(", ")}` : ""}. Please rebase onto ${pull.base.ref} and push.`;
-// The headline's tone and how many things stand between this and the merge (rows not yet ok).
+// The headline's tone and how many requirements are not met (rows not yet ok).
 // Reviews hold the merge only when the base's rule asks for them (a review blocker); a protected
 // branch whose rule has no reviews needs none.
 const reviewsOk = !changes.length && !reviewBlock.length;
@@ -108,7 +108,7 @@ const headline = can.ok ? "Ready to merge" : conflict ? `Conflicts with ${pull.b
 const open = reviewsOk ? 0 : 1;
 const left = open + others.length + (pull.draft ? 1 : 0) + (conflict ? 1 : 0);
 const tone = can.ok ? "ok" : conflict || changes.length ? "bad" : "wait";
-const sub = can.ok ? `Everything ${pull.base.ref} asks for is in place.` : conflict ? `Rebase onto ${pull.base.ref} to resolve them.` : changes.length ? `${pull.user.login} has changes to make first.` : needMore || reviewBlock.length ? `${pull.base.ref} needs an approving review of this head.` : left > 0 ? `${left === 1 ? "One thing stands" : `${left} things stand`} between this and ${pull.base.ref}.` : `It can't be merged by you yet.`;
+const sub = can.ok ? "All requirements are met." : conflict ? `Rebase onto ${pull.base.ref} to resolve them.` : changes.length ? "Merging waits for the next push." : needMore || reviewBlock.length ? "An approving review of this head is required." : left > 0 ? `${left === 1 ? "1 requirement" : `${left} requirements`} not met.` : "You can't merge this pull request.";
 const title = `Merge pull request #${pull.number} from ${pull.head.ref}`;
 // A merge queue base (docs/api/pulls.md "Merge queue"): merging is "Merge when ready", and once queued
 // the box says where it stands in line and how its merge group's checks are doing.
@@ -125,16 +125,16 @@ const groupBad = [...groupRuns.values()].some((x) => x.bad);
 const ready = !!qa && !conflict && !pull.draft && blockers.length === 0;
 const q = entry
   ? entry.state === "MERGEABLE"
-    ? { tone: "ok", headline: "Ready to land", sub: `Its merge group passed; it lands on ${base} ${entry.position === 1 ? "next" : "after the pull requests ahead"}.` }
+    ? { tone: "ok", headline: "Ready to merge", sub: `Merge group checks passed; it merges into ${base} ${entry.position === 1 ? "next" : "after the pull requests ahead"}.` }
     : entry.state === "LOCKED"
-      ? { tone: "ok", headline: "Landing", sub: `${base} is moving to its merge group.` }
+      ? { tone: "ok", headline: "Merging", sub: `${base} is being updated to its merge group.` }
       : entry.state === "AWAITING_CHECKS"
         ? { tone: groupBad ? "bad" : "wait", headline: groupBad ? "Checks failing on its merge group" : "Checks running on its merge group", sub: `${ordinal(entry.position)} in line for ${base}.${groupBad ? " It leaves the queue; those behind it are rebuilt without it." : ""}` }
         : { tone: "wait", headline: `Queued: ${ordinal(entry.position)} in line for ${base}`, sub: "Its merge group is built when its turn comes." }
   : waiting
     ? { tone: "wait", headline: "Merge when ready", sub: `Joins the ${base} merge queue once it's ready.` }
     : qa && ready
-      ? { tone: "ok", headline: "Ready for the merge queue", sub: `${base} merges through its queue: each pull request is tested on top of those ahead of it, then lands in order.` }
+      ? { tone: "ok", headline: "Ready for the merge queue", sub: `${base} requires a merge queue: each pull request is tested on top of those ahead of it, then merged in order.` }
       : null;
 const hd = q ?? { tone, headline, sub };
 ---
@@ -160,7 +160,7 @@ const hd = q ?? { tone, headline, sub };
     <ul class="mb-checks">
       {entry && (
         <>
-        <li class="mb-subh"><span class="mb-subh-t">On its merge group</span>{group && <span class="ink-links"><Oid oid={group.head_sha} href={commitPath(repo, group.head_sha)} /></span>}</li>
+        <li class="mb-subh"><span class="mb-subh-t">Merge group</span>{group && <span class="ink-links"><Oid oid={group.head_sha} href={commitPath(repo, group.head_sha)} /></span>}</li>
         <li class:list={[group ? (groupBad ? "bad" : entry.state === "AWAITING_CHECKS" || entry.state === "QUEUED" ? "wait" : "ok") : "wait"]} data-queue={entry.state}>
           <span class="disc" aria-hidden="true"><Icon name={group ? (groupBad ? "x" : entry.state === "AWAITING_CHECKS" ? "clock" : "check") : "clock"} /></span>
           <div class="mb-row">
@@ -174,7 +174,7 @@ const hd = q ?? { tone, headline, sub };
         </li>
         </>
       )}
-      {entry && <li class="mb-subh"><span class="mb-subh-t">On this head</span><span class="ink-links"><Oid oid={pull.head.sha} href={commitPath(repo, pull.head.sha)} /></span></li>}
+      {entry && <li class="mb-subh"><span class="mb-subh-t">This head</span><span class="ink-links"><Oid oid={pull.head.sha} href={commitPath(repo, pull.head.sha)} /></span></li>}
       {(approved.length > 0 || changes.length > 0 || reviewBlock.length > 0) && <li class={reviewCls}>
         <span class="disc" aria-hidden="true"><Icon name={changes.length ? "x" : approved.length > 0 && reviewsOk ? "check" : "clock"} /></span>
         <div class="mb-row">
@@ -214,7 +214,7 @@ const hd = q ?? { tone, headline, sub };
         <li class="also" data-overlaps={overlaps.length}>
           <span class="disc" aria-hidden="true"><Icon name="people" /></span>
           <div class="mb-row">
-            <span class="mb-row-t">Also changing these files</span>
+            <span class="mb-row-t">Other branches changing these files</span>
             <ul class="also-list">
               {alsoShown.map((o) => (
                 <li>
@@ -254,7 +254,7 @@ const hd = q ?? { tone, headline, sub };
           <input type="hidden" name="action" value="enqueue" />
           <input type="hidden" name="head" value={pull.head.sha} />
           <button type="submit" class="btn btn-merge"><Icon name="clock" />Merge when ready</button>
-          <p class="hint">{ready ? `It joins the ${base} merge queue now.` : `It joins the ${base} merge queue once it's ready.`} Its landing is attributed to you.</p>
+          <p class="hint">{ready ? `It joins the ${base} merge queue now.` : `It joins the ${base} merge queue once it's ready.`} The merge is attributed to you.</p>
         </form>
       ) : <p class="mb-why"><Icon name="info" /> {qa.enqueue.why}</p>
     ) : can.ok ? (

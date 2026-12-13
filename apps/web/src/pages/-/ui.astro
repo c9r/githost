@@ -267,7 +267,7 @@ const iconNames = Object.keys(ICONS) as IconName[];
       <Specimen title="SectionHead" note=".sec-head: a section's h2 (a figure here), a quiet count (.count-quiet, not a pill), one see-all link (.see-all) or its actions (.sec-acts); .sec-sub under it" wide>
         <div class="stack">
           <div class="sec-head" role="figure" aria-label="Section head example"><p class="h2-like">Open questions <span class="count-quiet">3</span></p><a class="see-all" href="#lists">All pull requests</a></div>
-          <div class="sec-head" role="figure" aria-label="Section head with actions"><p class="h2-like">Since you last looked</p><div class="sec-acts"><a class="see-all" href="#lists">Full activity</a><Button size="sm">Mark all as seen</Button></div></div>
+          <div class="sec-head" role="figure" aria-label="Section head with actions"><p class="h2-like">Agent activity</p><div class="sec-acts"><a class="see-all" href="#lists">Full activity</a><Button size="sm">Mark all as seen</Button></div></div>
         </div>
       </Specimen>
       <Specimen title="Sheet, ItemRow, MetaLine" note=".sheet of .sheet-rows, or of .sheet-group under a small head; .item-row: a 2rem lead, .item-main (.item-title, .meta-line, a why in .ink-links), one .item-act or a time; roomy when the item is the subject; on a phone the act drops under the title. .sheet-stack of .sheet.padded cards; tone-success for one whose state is the point" wide>
@@ -286,8 +286,8 @@ const iconNames = Object.keys(ICONS) as IconName[];
               </li>
             </ul>
           </section>
-          <section class="sheet-group" aria-label="Being revised">
-            <p class="sheet-group-h">Being revised <span class="count-quiet">2</span></p>
+          <section class="sheet-group" aria-label="Needs changes">
+            <p class="sheet-group-h">Needs changes <span class="count-quiet">2</span></p>
             <ul class="sheet-rows">
               <li class="item-row">
                 <span class="disc lg tone-attention" aria-hidden="true"><Icon name="pencil" size={16} /></span>
@@ -370,7 +370,7 @@ const iconNames = Object.keys(ICONS) as IconName[];
       </Specimen>
       <Specimen title="Blankslate" note="what would be here and how it gets here; bare without its frame; inline: one dashed line where a section's sheet would be">
         <Blankslate icon="git-pull-request" title="No open pull requests">Agents open one with <code>git push origin HEAD:refs/for/main</code>.<Button slot="action">Read how</Button></Blankslate>
-        <Blankslate title="Nothing new since you last looked" />
+        <Blankslate title="Nothing new since your last visit" />
         <p class="blankslate inline">inline: none right now.</p>
       </Specimen>
       <Specimen title="Confirm" note="the dialog-less confirmation at ?confirm=: danger, neutral, with fields" scope="c">
@@ -455,7 +455,7 @@ const iconNames = Object.keys(ICONS) as IconName[];
       <Specimen title="PeopleSheet" note="a repository's people: Admin / Write / Read with counts, the exact role at the side, where it comes from under the name" wide scope="pp">
         <PeopleSheet owner="acme" groups={peopleGroups} counted />
       </Specimen>
-      <Specimen title="ReviewForm" note="Weigh in: three equal answers, the act names the one chosen; the author gets Ask only" wide scope="rf">
+      <Specimen title="ReviewForm" note="Review: three equal answers, the act names the one chosen; the author gets Ask only" wide scope="rf">
         <ReviewForm pull={pull()} can={writer} me="rhea" />
         <ReviewForm pull={pull()} can={reader} me="builder-7" id="review-author" />
       </Specimen>

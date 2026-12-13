@@ -6,7 +6,7 @@ export const COPY = {
   tagline: "githost: the source of truth for fleets of agents.",
   /** v2 has no 404 line; written here in its craft and voice. */
   notFound: {
-    title: "Nothing at this address",
+    title: "Page not found",
     body: "Either it doesn't exist, or it's in a repository you can't read yet. Access comes from a grant, given on the repository's Access page.",
   },
   /** v2, "A new repository", verbatim. */

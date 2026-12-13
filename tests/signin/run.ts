@@ -991,7 +991,7 @@ async function browserFlows() {
         );
         await page.getByRole("button", { name: /claim this instance/ }).click();
         await waitUrl(page, /\/settings\/instance\/sign-in\?claimed=1/);
-        await page.getByText("This instance is yours.").waitFor();
+        await page.getByText("Instance claimed.").waitFor();
         await axe(page, "sign-in settings");
         await page.getByLabel(/Email domains/).check();
         await page

@@ -86,7 +86,7 @@ const crumbs = path
 const moreBranches = record.branches_total - record.branches.length;
 ---
   {record.pending ? (
-    <Blankslate icon="book" title="Putting the record together" level={2}>Back in a moment.</Blankslate>
+    <Blankslate icon="book" title="Reading the record" level={2}>Reload in a moment.</Blankslate>
   ) : (
   <>
   {record.config_error && <p class="flash flash-attention small" role="status">.githost/config didn't parse, so the record shows no places: {record.config_error}</p>}
@@ -116,7 +116,7 @@ const moreBranches = record.branches_total - record.branches.length;
         )}
       </section>) : <Unset key="status" example="STATUS.md" what="Status: the file that says where the work stands" />}
 
-      {record.for_you.length === 0 && !path && <p class="small muted nothing">Nothing in the status or plans is set aside for you.</p>}
+      {record.for_you.length === 0 && !path && <p class="small muted nothing">Nothing for you in the status or plans.</p>}
 
       {(projects.length > 0 || !path) && (<section class="stack" aria-labelledby="projects-h">
         <div class="section-head"><h2 id="projects-h">{path ? "Sub-projects" : "Projects"}</h2>{!path && <a class="small" href={branchesPath(name)}>Branches</a>}</div>
@@ -140,11 +140,11 @@ const moreBranches = record.branches_total - record.branches.length;
       {record.activity.length > 0 && (
         <section class="stack" aria-labelledby="changes-h">
           <h2 id="changes-h">Latest changes</h2>
-          <p class="muted small lede">{path ? <>What changed lately, newest first{allOn && <>, all on <span class="ref"><span class="ref-t">{allOn}</span></span></>}.</> : "What changed lately, by project and who wrote it, newest first."}</p>
+          <p class="muted small lede">{path ? <>Newest first{allOn && <>, all on <span class="ref"><span class="ref-t">{allOn}</span></span></>}.</> : "By project and author, newest first."}</p>
           <div class="box box-pad">
             {split ? (
               <>
-                <h3 class="since">Since you last looked</h3>
+                <h3 class="since">New since your last visit</h3>
                 {path ? <ChangePeople repo={name} rows={fresh.slice(0, 10)} where={allOn ? () => null : elsewhere} /> : <Changes repo={name} rows={fresh} base={ref} root={rootName} />}
                 <h3 class="since earlier">Earlier</h3>
                 {path ? <ChangePeople repo={name} rows={earlier.slice(0, Math.max(3, 10 - fresh.length))} where={allOn ? () => null : elsewhere} /> : <Changes repo={name} rows={earlier} base={ref} root={rootName} />}
@@ -159,7 +159,7 @@ const moreBranches = record.branches_total - record.branches.length;
         <h2 id="notes-h">Recent notes</h2>
         <p class="muted small lede">Notes and decisions changed lately, newest first.</p>
         {notes.length === 0 ? (
-          <Blankslate icon="file" title="No notes changed lately" level={3}>When a Markdown file changes on the default branch, it appears here.</Blankslate>
+          <Blankslate icon="file" title="No recent notes" level={3}>Markdown files changed on the default branch appear here.</Blankslate>
         ) : (
           <ul class="box box-rows notes" aria-labelledby="notes-h">
             {notes.map((n) => (
@@ -180,7 +180,7 @@ const moreBranches = record.branches_total - record.branches.length;
       {record.for_you.length > 0 && <ForYou repo={name} rows={record.for_you} id="foryou-h" class="wide-only" />}
       <section class="panel panel-pad stack" aria-labelledby="doing-h">
         <h2 id="doing-h">Recent work</h2>
-        {doing.length === 0 ? <p class="muted small">No pushes lately. When a person or agent pushes, they appear here with where they're working.</p> : (
+        {doing.length === 0 ? <p class="muted small">No recent pushes.</p> : (
           <ul class="rec-list">
             {doing.map((a) => (
               <li class="feed-row">
@@ -202,7 +202,7 @@ const moreBranches = record.branches_total - record.branches.length;
 
 <style>
   .lede { margin: 0; }
-  /* Since you last looked: a quiet label over the new changes, and a rule above the earlier ones. */
+  /* New since your last visit: a quiet label over the new changes, and a rule above the earlier ones. */
   .since { margin: 0 0 var(--space-2); font-size: var(--text-sm); font-weight: var(--fw-semibold); color: var(--fg-default); }
   .since.earlier { margin-top: var(--space-4); padding-top: var(--space-3); border-top: 1px solid var(--border-muted); color: var(--fg-muted); }
   .project-bar { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--space-2) var(--space-4); margin-bottom: var(--space-4); }

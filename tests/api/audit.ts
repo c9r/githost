@@ -124,7 +124,7 @@ export const CEILINGS: Record<string, number> = {
   "DELETE {v3}/pulls/{n}/queue": 5,
   "GET {v3}/merge-queue": 4,
   // Overlap (V3; api/v3-overlaps.ts): authorize ≤ 3 + one Repo DO read (≤ 50 rows). The pull page
-  // bundle's "Also changing these files" comes with its pullView read: +0.
+  // bundle's "Other branches changing these files" comes with its pullView read: +0.
   "GET {v3}/overlaps": 4,
   // POST pulls: 6 from a branch here; 10 from a fork (auth 3, the fork's auth, its source, the base's state,
   // the engine's adopt, the open; the base DO links the fork and returns the pull: was 12).

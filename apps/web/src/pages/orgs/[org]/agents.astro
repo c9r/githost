@@ -57,7 +57,7 @@ const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: 
       formError={formError}
       confirm={q.get("confirm")}
       confirmLogin={q.get("login")}
-      empty={owner ? `Create one for each job ${o.login} runs (reviewing, deploying, triage), so each has its own tokens and its own trail.` : `${o.login} has no agents yet.`}
+      empty={owner ? `No agents yet. Create one per job ${o.login} runs (reviewing, deploying, triage), so each has its own tokens and history.` : `${o.login} has no agents yet.`}
     />
   </div>
 </ProfileLayout>

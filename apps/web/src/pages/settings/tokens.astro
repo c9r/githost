@@ -97,7 +97,7 @@ const isAgent = !!agent || me?.kind === "agent";
         <h2 id="new-h">New token</h2>
         <form method="post" action={here} class="set-sheet">
           <div class="set-body">
-            {formError && <Flash variant="danger" title="Not yet." focus>{formError}</Flash>}
+            {formError && <Flash variant="danger" title="Couldn't save." focus>{formError}</Flash>}
             <div class="token-two">
               <div class="field">
                 <label for="token-name">Name</label>

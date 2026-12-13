@@ -303,7 +303,7 @@ export async function overlap(t: Helpers) {
   );
 
   await check(
-    'overlap: the pull request page bundle has "Also changing these files" from its one Repo DO read',
+    'overlap: the pull request page bundle has "Other branches changing these files" from its one Repo DO read',
     async () => {
       const page = await ok<Page>(
         "GET",

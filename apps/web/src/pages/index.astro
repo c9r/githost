@@ -125,9 +125,9 @@ const pushes = feed.events.filter((e) => e.type === "ref.updated" && e.agent !==
 // The lede says the page in the headings' own words: "7 agents active, 39 pushes. 5 open questions, 2 ready to merge."
 const activity =
   summary.length > 0
-    ? `${plural(summary.length, "agent")} active${seen !== undefined ? " since you last looked" : ""}${pushes > 0 ? `, ${plural(pushes, "push", "pushes")}` : ""}`
+    ? `${plural(summary.length, "agent")} active${seen !== undefined ? " since your last visit" : ""}${pushes > 0 ? `, ${plural(pushes, "push", "pushes")}` : ""}`
     : seen !== undefined
-      ? "Nothing new since you last looked"
+      ? "Nothing new since your last visit"
       : "No activity yet";
 const asks = [awaiting.length > 0 ? plural(awaiting.length, "open question") : "", ready.length > 0 ? `${ready.length} ready to merge` : ""].filter((x) => x !== "");
 const lede = [activity, ...(asks.length > 0 ? [asks.join(", ")] : [])].join(". ") + ".";
@@ -142,18 +142,18 @@ const lede = [activity, ...(asks.length > 0 ? [asks.join(", ")] : [])].join(". "
     <div class="ov-main">
       <section aria-labelledby="since-h" class="ov-sec">
         <div class="sec-head">
-          <h2 id="since-h">{seen ? "Since you last looked" : "Agent activity"}</h2>
+          <h2 id="since-h">Agent activity</h2>
           <div class="sec-acts">
-            <a class="see-all" href="/activity">Full activity</a>
+            <a class="see-all" href="/activity">All activity</a>
             {feed.cursor && byAgent.size > 0 && (
               <form method="post" action="/seen">
                 <input type="hidden" name="cursor" value={feed.cursor} />
-                <button class="btn btn-sm" type="submit">Mark all as seen</button>
+                <button class="btn btn-sm" type="submit">Mark all as read</button>
               </form>
             )}
           </div>
         </div>
-        {summary.length === 0 ? <p class="blankslate inline">{seen ? "Nothing new since you last looked." : "No activity yet."}</p> : (
+        {summary.length === 0 ? <p class="blankslate inline">{seen ? "Nothing new since your last visit." : "No activity yet."}</p> : (
           <ul class="sheet">
             {summary.map((a) => (
               <li class="event item-row roomy ov-agent">
@@ -203,7 +203,7 @@ const lede = [activity, ...(asks.length > 0 ? [asks.join(", ")] : [])].join(". "
             )}
             {onAuthor.length > 0 && (
               <section aria-labelledby="author-h" class="sheet-group">
-                <h3 id="author-h" class="sheet-group-h">Being revised</h3>
+                <h3 id="author-h" class="sheet-group-h">Needs changes</h3>
                 <ul class="sheet-rows">
                   {onAuthor.map((r) => (
                     <li class="item-row">

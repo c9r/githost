@@ -84,7 +84,7 @@ const unused = jobs.filter((j) => !rows.some((r) => r.context === j));
   </PageHeader>
   <div class="stack-lg">
     {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
-    {formError && <Flash variant="danger" title="Not yet." focus>{formError}</Flash>}
+    {formError && <Flash variant="danger" title="Couldn't save." focus>{formError}</Flash>}
 
     <section class="set-sec" aria-labelledby="req-h">
       <div class="set-head">
