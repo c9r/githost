@@ -42,8 +42,10 @@ const CHROME = 160;
 /** Quick deflate: pngjs defaults to the slowest level, a second or two on a tall page, for a few percent. */
 const FAST = { deflateLevel: 3 };
 /** The tallest frame asked for, in device pixels: a much taller window gets no frame at all (the
- *  component gallery, /-/ui, is one such page). */
-const MAX_FRAME = 8000;
+ *  component gallery, /-/ui, is one such page), and the platform browser's window tops out near
+ *  5,580 device px, so a band asked for at 8000 came back short at 2x ("smaller than it should
+ *  hold"). 5000 leaves room for the window's chrome. */
+const MAX_FRAME = 5000;
 /** How long to wait for a frame: QUICK before asking for the window's size again, WAIT at most. */
 const QUICK = 4_000;
 const WAIT = 15_000;
