@@ -964,10 +964,10 @@ impl Rec<'_> {
     }
 }
 
-/// Whether an index file is its folder's README (`README.md`, any case).
 /// Paths a push's notes name at most (the rest are counted).
 const NOTE_PATHS: usize = 5;
 
+/// Whether an index file is its folder's README (`README.md`, any case).
 fn is_readme(path: &str) -> bool {
     path.rsplit('/').next().is_some_and(|n| n.eq_ignore_ascii_case("readme.md"))
 }
