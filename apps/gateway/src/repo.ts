@@ -1016,21 +1016,44 @@ export class Repo extends DurableObject<Env> {
 
   /** One record compute; due again shortly if refs moved while it ran, else done (null). */
   private async recordPass(now: number): Promise<number | null> {
-    if (!record.recordStale(this.sql)) return null;
+    const stale = record.recordStale(this.sql);
+    if (!stale && !record.issuesBuilding(this.sql)) return null;
     const s = this.state();
     if (!s.key) return null;
-    const moved = await record.computeRecord(this.env, this.sql, (fn) => this.ctx.storage.transactionSync(fn), { key: s.key, packs: s.packs, head: s.head, refs: s.refs });
-    return moved ? now + record.RECORD_DELAY_MS : null;
+    const tx = <T>(fn: () => T) => this.ctx.storage.transactionSync(fn);
+    const st = { key: s.key, packs: s.packs, head: s.head, refs: s.refs };
+    // Refs moved: the summary and the index together. Else the issue index's next rebuild page alone.
+    if (stale) {
+      const moved = await record.computeRecord(this.env, this.sql, tx, st);
+      if (moved) return now + record.RECORD_DELAY_MS;
+      return record.issuesBuilding(this.sql) ? now + record.ISSUES_PAGE_DELAY_MS : null;
+    }
+    return (await record.issuesPage(this.env, this.sql, tx, st)) ? now + record.ISSUES_PAGE_DELAY_MS : null;
+  }
+
+  /** GET /api/repos/:repo/record/board[?project=] (repo/record.ts readBoard): DO SQL only. */
+  async recordBoard(project = ""): Promise<record.Board | null | "no-project" | "no-board"> {
+    record.recordFirst(this.sql);
+    if (record.recordStale(this.sql)) await retainBy(this.ctx.storage, "record", Date.now() + record.RECORD_DELAY_MS);
+    return record.readBoard(this.sql, project);
+  }
+
+  /** GET /api/repos/:repo/decisions/<path> (repo/record.ts readDecision): one decision from the index. DO SQL only. */
+  async recordDecision(viewer: { login: string | null; owner: boolean; write: boolean }, path: string): Promise<record.DecisionPage | null> {
+    record.recordFirst(this.sql);
+    if (record.recordStale(this.sql)) await retainBy(this.ctx.storage, "record", Date.now() + record.RECORD_DELAY_MS);
+    return record.readDecision(this.sql, viewer, path);
   }
 
   /**
-   * GET /api/repos/:repo/record (repo/record.ts): the stored summary, its for_you lines for this
-   * viewer. DO SQL only; a summary older than the refs is left as it is while its compute is due.
+   * GET /api/repos/:repo/record[?project=] (repo/record.ts): a page of the stored record, its
+   * for_you lines for this viewer. DO SQL only; a record older than the refs is left as it is while
+   * its compute is due.
    */
-  async recordSummary(viewer: { login: string | null; owner: boolean }): Promise<record.RecordSummary | null> {
+  async recordSummary(viewer: { login: string | null; owner: boolean }, project = ""): Promise<record.RecordSummary | null | "no-project"> {
     record.recordFirst(this.sql);
     if (record.recordStale(this.sql)) await retainBy(this.ctx.storage, "record", Date.now() + record.RECORD_DELAY_MS);
-    return record.readRecord(this.sql, viewer);
+    return record.readRecord(this.sql, viewer, project);
   }
 
   /** What this repository keeps only for a while (src/retention.ts, docs/RETENTION.md): one bounded page of each, when due. */

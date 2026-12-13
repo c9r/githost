@@ -358,13 +358,38 @@ async function repoRoutes(req: Request, env: Env, url: URL, name: string, rest: 
     const before = q.get("before");
     return json((await c.stub.history(intParam(q.get("limit"), 50, 1000), before ? intParam(before, 0, Number.MAX_SAFE_INTEGER) : null)).map(shownLogRow));
   }
-  if (a === "record" && !b && m === "GET") {
-    // The record summary (repo/record.ts, docs/API.md "Record"): one Repo DO read, computed after
-    // ref updates, never here. for_you: lines naming the viewer, and the owner phrases for admins.
+  if (a === "record" && b === "board" && m === "GET") {
+    // A board (repo/record.ts readBoard, docs/API.md "The board"): one Repo DO read of the issue
+    // index, a project's issues and those below it, in columns of at most 50 cards.
+    need(c, "contents:read");
+    const project = (q.get("project") ?? "").replace(/^\/+|\/+$/g, "");
+    const r = await c.stub.recordBoard(project);
+    if (!r) fail(404, "this repository has no record: add .githost/config to its default branch");
+    if (r === "no-project") fail(404, `no project at ${project}: a project is a directory holding a status or plan file (.githost/config)`);
+    if (r === "no-board") fail(404, "no board: add `issues:` and `board: {column, order}` to .githost/config");
+    return json(r);
+  }
+  if (a === "decisions" && rest.length >= 2 && m === "GET") {
+    // One decision (repo/record.ts readDecision, docs/API.md "Decisions"): one Repo DO read of the
+    // index: its keys, who decided (the commit, and its pusher where githost witnessed it), its
+    // blob and body, and whether this viewer may decide it.
     need(c, "contents:read");
     const anonymous = c.auth.subject.type === "Anonymous";
-    const r = await c.stub.recordSummary({ login: anonymous ? null : c.auth.subject.login || null, owner: c.auth.role() === "admin" });
+    const path = rest.slice(1).join("/");
+    const r = await c.stub.recordDecision({ login: anonymous ? null : c.auth.subject.login || null, owner: c.auth.role() === "admin", write: canWrite(c) }, path);
+    if (!r) fail(404, `no decision at ${path}: a decision is a Markdown file in a folder \`decisions:\` names in .githost/config`);
+    return json(r);
+  }
+  if (a === "record" && !b && m === "GET") {
+    // The record (repo/record.ts, docs/API.md "Record"): one Repo DO read, computed after ref
+    // updates, never here. The root's page, or `?project=<path>`'s. for_you: the "For the owner"
+    // lines, for the repository's administrators only.
+    need(c, "contents:read");
+    const anonymous = c.auth.subject.type === "Anonymous";
+    const project = (q.get("project") ?? "").replace(/^\/+|\/+$/g, "");
+    const r = await c.stub.recordSummary({ login: anonymous ? null : c.auth.subject.login || null, owner: c.auth.role() === "admin" }, project);
     if (!r) fail(404, "this repository has no record: add .githost/config to its default branch");
+    if (r === "no-project") fail(404, `no project at ${project}: a project is a directory holding a status or plan file (.githost/config)`);
     return json(r);
   }
   if (CODE_AREAS.has(a)) {

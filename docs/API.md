@@ -1015,30 +1015,41 @@ the latest review of each reviewer on the current revision (`{"by", "byKind", "v
 
 ## The record summary (ours; GitHub has none)
 
-A program's repository says where it stands in ordinary files: a status document, a folder per
-project, notes. The record summary reads them in one bounded request, for the Record home and for
-agents. Only a repository with a `.githost/` folder on its default branch has one. Its places come
-from `.githost/config`, a strict subset of YAML:
+A program's repository says where it stands in ordinary files: status documents, plans, notes.
+The record summary reads them in one bounded request, for the Record home and for agents. Only a
+repository with a `.githost/` folder on its default branch has one. Its places come from
+`.githost/config`, a strict subset of YAML:
 
 ```yaml
-status: STATUS.md        # the status file name (or a list, tried in order), at the root and in each project
+status: STATUS.md        # the status file name (or a list, tried in order)
 plan: PLAN.md            # the plan file name (or a list), the same way
-projects: [projects/]    # folders whose subfolders are projects
+branch: project/{name}   # a project's branch; {name} is its directory's name
+projects:                # optional globs from the root, narrowing which directories count
+  include: ["projects/**"]
+  exclude: ["**/vendor/**"]
 ```
 
-A missing key leaves its section out (`null`), with no defaults and no guessing. A config that
-doesn't parse leaves every place out, and `config_error` names the line. Unknown keys are kept.
+**Projects are directories.** Any directory holding a `status:` or `plan:` file name is a
+project, at any depth, the root included (its path is `""`). A project's `parent` is the nearest
+project above it, skipping plain directories, so projects nest the way the files do. A commit
+counts toward the deepest project holding each path it changes. Detection reads at most 500
+projects (`projects_truncated`). The old form, `projects: [folder/]`, is ignored with a warning in
+`config_warnings`.
 
-**When it's computed.** The engine computes the summary after ref updates, never on a read. The
-first update arms a pass 1.5 s ahead, and later updates in that window ride along. The summary
-trails a push by a second or two, and `computed_at` says when it was built. A repository that had branches before
-records existed (an upgrade, a restore) is computed on its first read, which answers `pending`. Every walk is capped,
+A missing key leaves its place out, with no defaults and no guessing. A config that doesn't parse
+leaves every place out, and `config_error` names the line. Unknown keys are kept.
+
+**When it's computed.** The engine computes the record after ref updates, never on a read. The
+first update arms a pass 1.5 s ahead, and later updates in that window ride along. The record
+trails a push by a second or two, and `computed_at` says when it was built. A repository that
+had branches before records existed (an upgrade, a restore) is computed on its first read, which
+answers `pending`. Every walk is capped,
 so a large repository gets a partial answer (`capped`, `branches_truncated`, a null `last`), never
 a slow one.
 
 **Dot-directories never show.** Nothing under a directory whose name starts with `.` (`.claude/`,
-`.githost/`) is a note, and a commit that changes only such directories at the root isn't
-activity: a program keeps private files there.
+`.githost/`) is a project or a note, and a commit that changes only such directories at the root
+isn't activity: a program keeps private files there.
 
 **Who.** Authors are commit authors, never the pusher: on a mirror the pusher is the sync
 identity. An author is `{"login", "name", "email", "kind", "owner"}`. `login` is the account the
@@ -1050,53 +1061,174 @@ verified record of who pushed).
 Merge commits are left out of `last` and `authors` (the work is the merged commits'), but are
 activity, with `"merge": true`.
 
-### `GET /api/repos/:repo/record`
+### `GET /api/repos/:repo/record[?project=<path>]`
 Readers of the repository. The repository's `authorize` plus one Repo DO read (4 subrequests at
-most), whatever the repository's size. 404 when the default branch has no `.githost/`.
+most), whatever the repository's size. Without `project`, the root's page; with it, that
+project's (a trailing slash is ignored). 404 when the default branch has no `.githost/`, or when
+`project` names no project.
 
 ```ts
 type Who = { login: string | null; name: string; email: string; kind: "agent" | "human" | "unknown"; owner: string | null };
 type Commit = { sha: string; subject: string; date: string /* ISO 8601, author date */; author: Who; merge?: true };
+type Project = {
+  path: string; name: string;                     // "projects/platform", "platform"; the root: "", ""
+  parent: string | null;                          // the nearest project above ("" at the top); null for the root
+  status_path: string | null;                     // its status file, the first `status:` name it has
+  status_line: string | null;                     // ≤ 200 chars: the first line of it that isn't empty, a heading or a byline (*…*, (…))
+  plan: { path: string; heading: string } | null; // its plan file, if it has one
+  last: Commit | null;                            // its newest non-merge commit, on any branch
+  authors: Who[];                                 // distinct authors of those commits (its last 20 on each), ≤ 5, newest first
+  branch: { name: string; sha: string; ahead: number; behind: number; capped: boolean;   // from `branch:`, against the default branch
+            last: Commit;                         // the branch's newest non-merge commit of its own (else its tip)
+            status_line: string | null } | null;  // its status line from the branch
+  below: number;                                  // projects below it, at any depth
+};
 type Record = {
-  places: { status: string | null; plan: string | null; projects: string[] };   // as .githost/config gives them (the first name of a list)
+  places: { status: string[]; plan: string[]; include: string[]; exclude: string[]; branch: string | null };  // as .githost/config gives them
   config_error: string | null;
+  config_warnings: string[];
   pending: boolean;            // true until the first compute: everything else is empty
   computed_at: number | null;  // ms
   ref: string | null;          // the default branch, "refs/heads/main"
   built_from: string | null;   // the commit the views were computed at
-  status: { path: string; markdown: string /* ≤ 64 KiB */; truncated: boolean; last: Commit | null } | null;
-  plan: { path: string; heading: string } | null;            // the root's plan file and its first heading
-  projects: {                  // ≤ 12, most recently active first (its last, below); null without `projects:`
-    name: string; path: string;                     // "platform", "projects/platform"
-    status_line: string | null;                     // ≤ 200 chars: the first line of its status file that isn't empty, a heading or a byline (*…*, (…))
-    plan: { path: string; heading: string } | null; // its plan file, if it has one
-    last: Commit | null;                            // its newest non-merge commit touching <path>, on the default branch or project/<name>
-    authors: Who[];                                 // distinct authors of those commits (its last 20 on each), ≤ 5, newest first
-    branch: { name: string; sha: string; ahead: number; behind: number; capped: boolean;   // project/<name>, against the default branch
-              last: Commit;                         // the branch's newest non-merge commit of its own (else its tip)
-              status_line: string | null } | null;  // its status line from the branch
-  }[] | null;
-  notes: { path: string; project: string | null; heading: string; last: Commit }[];   // ≤ 20 *.md changed in the default branch's last 20 commits, status files left out
+  project: Project | null;     // the page's project: the root's (null when the root holds no status or plan file), or `project`'s
+  projects: Project[];         // its sub-projects (the nearest below), ≤ 100, most recently active first
+  projects_total: number;      // all its sub-projects
+  projects_truncated: boolean; // detection stopped at 500 projects
+  // The page's own documents: the root's, or the project's (its status from its branch when it has one):
+  status: { path: string; branch: string; markdown: string | null /* ≤ 64 KiB at the root, 16 KiB in a project; null past 2 MiB for all projects */;
+            truncated: boolean; last: Commit | null } | null;
+  plan: { path: string; heading: string } | null;            // its plan file and its first heading
+  // The root's page only (empty on a project's):
   branches: { name: string; sha: string; ahead: number; behind: number; capped: boolean; last: Commit }[];  // ≤ 100: the default first, then the newest
   branches_total: number;
   branches_truncated: boolean;
-  activity: (Commit & { branch: string })[];   // ≤ 30, newest first, across branches (gh-readonly-queue/* left out)
+  // Both pages, for the page's project and everything below it:
+  notes: { path: string; project: string | null; heading: string; last: Commit }[];   // ≤ 20 *.md changed in the default branch's last 20 commits, status files left out
+  activity: (Commit & { branch: string })[];   // ≤ 30, newest first. The root: across branches (gh-readonly-queue/* left out). A project: its commits and its sub-projects', on any branch
   for_you: { path: string; branch: string; project: string | null; line: number; text: string;
              last: Commit | null }[];   // ≤ 50, the repository's administrators only (others: [])
+  decisions: Decisions | null;   // the page's project and below; null without `decisions:` (see "Decisions")
 };
 ```
 
 `ahead` and `behind` count non-merge commits (merging the default branch into a branch is not
-the branch's work), walking at most 1000 each way (`capped`). An activity row's `branch` is the default
-branch for its recent history, else the first branch whose walk reached the commit.
+the branch's work), walking at most 1000 each way (`capped`). On the root's page, an activity
+row's `branch` is the default branch for its recent history, else the first branch whose walk
+reached the commit. A project's page lists the commits counted toward it and its sub-projects
+(each project keeps its newest 20), each once, labeled with their branch. A commit counts on the
+default branch's recent history (3000 commits), or on another branch when it isn't on the default
+branch (2000 such commits in all, newest branches first): work on `project/x` shows on x's page
+before it merges. Every walk is bounded in trees and in entries read, so a repository with a
+million files costs no more than a smaller one; detection that stops early sets
+`projects_truncated`.
 
 **For you.** The owner's list is written, not guessed: the lines under a heading "For the owner"
 (any level, any case), up to the next heading of the same or a higher level, in the status and
-plan files at the root and in each project. A project's files are read from `project/<name>`
-when that branch exists, since that's where its status is fresh. List markers are dropped, and
-blank lines and fenced code are skipped. An answered ask leaves when its line does. `last` is the
-file's last change where the summary knows it (the root's status document, the project's last),
-else null.
+plan files of every project, the root included. A project's files are read from its branch when
+that branch exists, since that's where its status is fresh. List markers are dropped, and blank
+lines and fenced code are skipped. An answered ask leaves when its line does. `last` is the
+file's last change where the record knows it (the root's status document, the project's last),
+else null. A project's page shows the lines of it and the projects below it.
+
+### `GET /api/repos/:repo/record/board[?project=<path>]`
+Readers of the repository. The repository's `authorize` plus one Repo DO read (4 subrequests at
+most). A board is a view over issue files: nothing is stored but the files. It needs two keys in
+`.githost/config`:
+
+```yaml
+issues: issues/          # each project's issue folder: any *.md under <project>/issues/ is an issue
+board:
+  column: state          # the front-matter key a board groups by
+  order: rank            # the front-matter key it orders by: a fractional-index string, compared as a string
+  columns: [todo, doing, review, done]   # listed first, in order, even when empty
+```
+
+An issue's project is the project whose issue folder holds the file, so a board for a project
+rolls up its issues and those of every project below it. Card fields have fixed front-matter
+names: `title` (else the file's first heading, else its name), `assignees` and `labels` (a string
+or a list). 404 without `issues:` and `board: {column, order}`, or when `project` names no project.
+
+```ts
+type Card = { path: string; project: string; title: string; column: string | null; rank: string | null;
+              assignees: string[]; labels: string[]; updated: string /* when the index last saw it change */ };
+type Board = {
+  project: string; column: string; order: string;
+  pending: boolean;            // the index is being rebuilt: the cards are its last complete build
+  built_from: string | null;   // the commit the index was built from
+  columns: { value: string | null; count: number; cards: Card[] /* ≤ 50 */ }[];
+};
+```
+
+Columns: "No state" (`value: null`) first when any issue lacks the column key, then the listed
+columns in order, then other values in use, sorted. Within a column, cards come by `order`,
+then unranked ones newest first; `count` is the column's full size. A list where a single value
+belongs reads as its first item.
+
+**The issue index.** The record pass keeps an index of every issue file's front matter in the
+Repo DO, with no engine call of its own: each push's diff updates it (at most 500 issue files,
+each with the front-matter keys it changed, so a watch can tell a reorder from a move), and a
+larger push, a new `issues:` folder or a change in the projects rebuilds it in pages of 500 files,
+one alarm turn each (`pending` meanwhile). Issue files aren't notes.
+
+### Decisions: `GET /api/repos/:repo/decisions/<path>`
+Readers of the repository. The repository's `authorize` plus one Repo DO read (4 subrequests at
+most). A decision is a Markdown file in a folder `.githost/config` names, per project like
+`issues:`:
+
+```yaml
+decisions: decisions/    # any *.md under <project>/decisions/ is a decision
+```
+
+```markdown
+---
+options: [friday, monday]   # at most 20 kept
+recommend: friday           # optional: the asker's recommendation
+for: [ana]                  # optional: whom it asks (logins); nobody named: the repository's administrators
+decided: friday             # the answer, written by whoever decides (a /files commit from its page)
+reported: true              # optional: the answer was given in words and recorded by someone else
+---
+# Ship on Friday?
+
+## friday
+What choosing it means.
+```
+
+A file without `decided` is open. Who decided and when are never front-matter keys: they are the
+commit that set `decided` (the commit whose file says it while none of its parents' does, so a
+merge that only carries the answer in isn't it), and who pushed that commit as githost witnessed
+it: the push, or a `/files` commit's caller (`pusher`, null where githost has no record of it, as
+for history from before). Removing `decided` reopens a decision. The engine finds that commit in
+each push's range, else in history from the tip, walking at most 500 and 2000 commits; when
+neither reaches it, `decided_by` is null and `known` false. Decision files go into the issue
+index (above) with its caps, aren't notes and aren't cards.
+
+```ts
+type DecidedBy = { sha: string; at: string; author: Who; pusher: { login: string; kind: string; at: string } | null };
+type Decision = {
+  path: string; project: string; title: string;          // title: `title:`, else the first heading
+  options: string[]; recommend: string | null; for: string[];
+  decided: string | null; reported: boolean; updated: string;
+  decided_by: DecidedBy | null;   // null while open, or when the walks didn't reach the commit
+  known: boolean;
+};
+type Decisions = {   // on the record summary's pages
+  open: Decision[]; open_total: number;   // ≤ 20, newest first
+  for_you: Decision[];                     // of those, the ones asking this viewer
+  decided: Decision[];                     // ≤ 10, most recently decided first
+};
+// GET /api/repos/:repo/decisions/<path>: 404 when the index has no decision at <path>.
+type DecisionPage = Decision & {
+  oid: string;                    // the file's blob: `base` for the /files commit that decides
+  body: string; body_truncated: boolean;   // after the front matter, ≤ 16 KiB
+  built_from: string | null;      // the default branch's commit the index was read at
+  viewer: {
+    can_decide: boolean;   // is asked (named in `for`, or an administrator when it names nobody) and may write;
+                           // decided ones too: a later commit that changes `decided` re-decides, and becomes decided_by
+    reason: "not_asked" | "no_write" | null;   // why not: a page can say "asked of you, but you can't write here"
+  };
+};
+```
 
 ## Overlaps: who else is changing these files (ours; GitHub has none)
 

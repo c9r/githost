@@ -5,7 +5,8 @@
 // document, projects with their branch's ahead/behind, notes, every branch, activity across
 // branches (the merge queue's left out), and "for you" lines filtered for each viewer. A later
 // push shows within seconds. Only a repository with .githost/ has a record; its places come from
-// .githost/config (the program repository's own is the fixture).
+// .githost/config: every directory holding a status file is a project, nested, the root
+// included, and `?project=` reads one project's page.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Helpers, Principal } from "./types.ts";
@@ -14,7 +15,35 @@ import type { Helpers, Principal } from "./types.ts";
 interface Author { login: string | null; name: string; email: string; kind: string; owner?: string }
 interface Last { sha: string; author: Author }
 interface ProjectBranch { name: string; sha: string; ahead: number; behind: number; capped: boolean; last: Last; status_line: string }
-interface Project { name: string; plan: string | null; status_line: string; last: Last; authors: Author[]; branch: ProjectBranch | null }
+interface Project {
+  name: string;
+  path: string;
+  parent: string | null;
+  below: number;
+  status_path: string | null;
+  plan: string | null;
+  status_line: string;
+  last: Last;
+  authors: Author[];
+  branch: ProjectBranch | null;
+}
+/** GET /api/repos/:repo/record/board (docs/API.md "The board"). */
+interface Card { path: string; project: string; title: string; rank: string | null; assignees: string[]; labels: string[] }
+interface Board { column: string; order: string; pending: boolean; built_from: string | null; columns: { value: string | null; count: number; cards: Card[] }[] }
+/** Decisions (docs/API.md "Decisions"): on the record's pages, and one by path. */
+interface Decision {
+  path: string;
+  title: string;
+  options: string[];
+  recommend: string | null;
+  for: string[];
+  decided: string | null;
+  reported: boolean;
+  known: boolean;
+  decided_by: { sha: string; author: Author; pusher: { login: string } | null } | null;
+}
+interface Decisions { open: Decision[]; open_total: number; for_you: Decision[]; decided: Decision[] }
+interface DecisionPage extends Decision { oid: string; body: string; viewer: { can_decide: boolean; reason: string | null } }
 interface ForYou { path: string; branch: string; project: string | null; line: number; text: string; last: Last }
 /** GET /api/repos/:repo/record (docs/API.md "Record"). */
 interface Record_ {
@@ -22,17 +51,22 @@ interface Record_ {
   built_from: string;
   branches_total: number;
   ref: string;
-  places: { status: string; plan: string | null; projects: string[] };
+  places: { status: string[]; plan: string[]; include: string[]; exclude: string[]; branch: string | null };
   config_error: string | null;
+  config_warnings: string[];
+  project: Project;
+  projects_total: number;
+  projects_truncated: boolean;
   plan: string | null;
   computed_at: number;
-  status: { path: string; markdown: string; last: Last };
+  status: { path: string; branch: string; markdown: string; last: Last };
   projects: Project[];
   notes: { path: string; project: string | null; heading: string; last: Last }[];
   branches: { name: string; sha: string; ahead: number; behind: number }[];
   branches_truncated: boolean;
   activity: { sha: string; branch: string; author: Author; date: string }[];
   for_you: ForYou[];
+  decisions: Decisions | null;
 }
 
 export async function run(t: Helpers) {
@@ -81,11 +115,12 @@ export async function run(t: Helpers) {
     await poll(() => call("GET", path), (r) => r.status === 404, "404 without .githost/");
     eq((await ok<{ record: boolean }>("GET", `/api/repos/${R}`)).record, false, "GET repo: record");
   });
-  // The program repository's .githost/config (program main b97ad954).
-  put(".githost/config", "status: STATUS.md\nprojects: [projects/]\n");
+  // Status files make projects; project/<name> is a project's branch.
+  put(".githost/config", "status: STATUS.md\nbranch: project/{name}\n");
   put("STATUS.md", "# The program\n\nEverything is green.\n\n## For the owner\n\n- Name the host.\n");
   put("projects/alpha/STATUS.md", "# Alpha\n\nAlpha builds the page.\n");
   put("projects/beta/STATUS.md", "# Beta\n\nBeta measures.\n");
+  put("projects/beta/parts/gauge/STATUS.md", "# Gauge\n\nThe gauge reads.\n");
   const c1 = await commit("start the record", bot);
   put("projects/beta/notebooks/plan.md", "# Beta's plan\n\nMeasure first.\n");
   const c2 = await commit("beta: a plan", stranger);
@@ -104,8 +139,11 @@ export async function run(t: Helpers) {
     // Until the compute after the push, the last one's answer stands (404: no .githost/ yet).
     const r = await poll(() => call<Record_ | null>("GET", path).then((x) => x.json ?? ({} as Record_)), (v) => !v.pending && v.built_from === c2 && v.branches_total === 3, "summary");
     eq(r.ref, "refs/heads/main", "ref");
-    eq([r.places, r.config_error], [{ status: "STATUS.md", plan: null, projects: ["projects/"] }, null], "places from .githost/config");
+    eq([r.places, r.config_error, r.config_warnings], [{ status: ["STATUS.md"], plan: [], include: [], exclude: [], branch: "project/{name}" }, null, []], "places from .githost/config");
     eq([r.plan, r.projects[0].plan], [null, null], "no plan: key, no plans");
+    // The root holds a status file, so it is a project; its sub-projects are the top ones.
+    eq([r.project.path, r.project.parent, r.project.status_path, r.project.below, r.project.branch], ["", null, "STATUS.md", 3, null], "the root's project");
+    eq([r.projects_total, r.projects_truncated], [2, false], "two top projects (the nested one is beta's)");
     eq((await ok<{ record: boolean }>("GET", `/api/repos/${R}`)).record, true, "GET repo: record");
     expect(typeof r.computed_at === "number" && r.computed_at > 0, `computed_at ${r.computed_at}`);
     eq(r.status.path, "STATUS.md", "status path");
@@ -114,7 +152,7 @@ export async function run(t: Helpers) {
     // Attributed to the author, mapped to the agent and the person it works for; never the pusher.
     eq(r.status.last.author, { login: botLogin, name: "Bot", email: `${botLogin}@agents.invalid`, kind: "agent", owner: ana.login ?? ana.name }, "status author");
     // Active first: alpha's own work on project/alpha is the newest.
-    eq(r.projects.map((p) => p.name), ["alpha", "beta"], "projects, most recently active first");
+    eq(r.projects.map((p) => [p.name, p.path, p.parent, p.below]), [["alpha", "projects/alpha", "", 0], ["beta", "projects/beta", "", 1]], "projects, most recently active first");
     const [alpha, beta] = r.projects;
     eq([alpha.last.sha, alpha.authors.map((a) => a.login)], [a1, [botLogin]], "alpha's last is its branch's work");
     eq(beta.status_line, "Beta measures.", "beta status line");
@@ -122,7 +160,7 @@ export async function run(t: Helpers) {
     eq(beta.authors.map((a) => [a.login, a.kind, a.name]), [[null, "unknown", "Pat Doe"], [botLogin, "agent", "Bot"]], "beta authors");
     eq(alpha.status_line, "Alpha builds the page.", "alpha status line (default branch)");
     eq(alpha.branch && { ...alpha.branch, last: alpha.branch.last.sha }, { name: "project/alpha", sha: a1, ahead: 1, behind: 0, capped: false, last: a1, status_line: "Alpha is waiting on review." }, "alpha's project branch");
-    eq(r.notes.map((n) => [n.path, n.project, n.heading, n.last.sha]), [["projects/beta/notebooks/plan.md", "beta", "Beta's plan", c2], ["README.md", null, "hello", p0]], "notes (status files left out)");
+    eq(r.notes.map((n) => [n.path, n.project, n.heading, n.last.sha]), [["projects/beta/notebooks/plan.md", "projects/beta", "Beta's plan", c2], ["README.md", null, "hello", p0]], "notes (status files left out)");
     eq(r.branches.map((b) => [b.name, b.sha, b.ahead, b.behind]), [["main", c2, 0, 0], ["fix/typo", f1, 1, 0], ["project/alpha", a1, 1, 0]], "branches: the default first, then the newest");
     expect(r.branches_truncated === false, "not truncated");
     const act = new Map(r.activity.map((a) => [a.sha, a.branch]));
@@ -131,11 +169,29 @@ export async function run(t: Helpers) {
     for (const a of r.activity) expect(a.author.email !== `${sync.name}@agents.invalid` && typeof a.date === "string", `activity row ${JSON.stringify(a)}`);
   });
 
+  await check("record: a project's page: its sub-projects, and its work and theirs", async () => {
+    const page = (p: string, auth?: string) => call<Record_>("GET", `${path}?project=${encodeURIComponent(p)}`, auth ? { auth } : undefined);
+    const beta = (await page("projects/beta")).json!;
+    eq([beta.project.path, beta.project.status_line, beta.project.below], ["projects/beta", "Beta measures.", 1], "beta");
+    eq(beta.projects.map((p) => [p.path, p.parent, p.name, p.status_line]), [["projects/beta/parts/gauge", "projects/beta", "gauge", "The gauge reads."]], "the nearest project below, past a plain directory");
+    eq(beta.activity.map((a) => [a.sha, a.branch]), [[c2, "main"], [c1, "main"]], "beta's work and the gauge's, newest first, once each");
+    eq([beta.notes.map((n) => n.path), beta.branches], [["projects/beta/notebooks/plan.md"], []], "its notes; branches are the root's");
+    eq([beta.status.path, beta.status.branch, beta.status.markdown, beta.plan], ["projects/beta/STATUS.md", "main", "# Beta\n\nBeta measures.\n", null], "its own status document");
+    const alpha = (await page("projects/alpha")).json!;
+    eq([alpha.status.branch, alpha.status.markdown.split("\n")[2]], ["project/alpha", "Alpha is waiting on review."], "a project's status from its branch");
+    eq(alpha.activity.map((a) => [a.sha, a.branch]), [[a1, "project/alpha"], [c1, "main"]], "its work on any branch");
+    const gauge = (await page("projects/beta/parts/gauge/")).json!;
+    eq([gauge.project.parent, gauge.projects, gauge.activity.map((a) => a.sha)], ["projects/beta", [], [c1]], "a leaf (a trailing slash is the same project)");
+    eq((await page("projects/beta/parts")).status, 404, "a plain directory is no project");
+    eq((await page("projects/alpha", bearer(kim))).json!.for_you, [], "a reader sees no for_you on a page");
+    eq((await page("projects/alpha")).json!.for_you.map((f) => f.text), ["Approve alpha's spend."], "an admin sees the page's");
+  });
+
   await check("record: for_you is the lines under \"For the owner\", for the repository's administrators", async () => {
     const asAdmin = await rec();
     eq(asAdmin.for_you.map((f) => [f.path, f.branch, f.project, f.line, f.text]), [
       ["STATUS.md", "main", null, 7, "Name the host."],
-      ["projects/alpha/STATUS.md", "project/alpha", "alpha", 7, "Approve alpha's spend."],
+      ["projects/alpha/STATUS.md", "project/alpha", "projects/alpha", 7, "Approve alpha's spend."],
     ], "the root's, then each project's from its branch");
     eq([asAdmin.for_you[0].last.sha, asAdmin.for_you[1].last.sha], [c1, a1], "each line's last change");
     eq((await rec(bearer(kim))).for_you, [], "a reader sees none");
@@ -166,7 +222,96 @@ export async function run(t: Helpers) {
     put("projects/alpha/STATUS.md", "# Alpha\n\nAlpha is reviewed.\n\n## For the owner\n\nNothing.\n");
     const a2 = await commit("alpha: reviewed", bot);
     await git(work, "push", "-q", remote(R, sync), "project/alpha");
-    await poll(() => rec(), (v) => v.projects?.find((p) => p.name === "alpha")?.branch?.sha === a2, "after the answer");
+    await poll(() => rec(), (v) => v.projects.find((p) => p.name === "alpha")?.branch?.sha === a2, "after the answer");
     eq((await rec()).for_you.map((f) => f.text), ["Nothing."], "the answered ask is gone (and the root's, rewritten without the section)");
+  });
+
+  await check("record: a board reads the issue index, by column and rank, rolled up from the projects below", async () => {
+    const board = (p?: string, auth?: string) => call<Board>("GET", `${path}/board${p === undefined ? "" : `?project=${encodeURIComponent(p)}`}`, auth ? { auth } : undefined);
+    eq((await board()).status, 404, "no board: without `issues:` and `board:`");
+    await git(work, "checkout", "-q", "main");
+    put(".githost/config", "status: STATUS.md\nbranch: project/{name}\nissues: issues/\nboard:\n  column: state\n  order: rank\n  columns: [todo, doing, review, done]\n");
+    const issue = (p: string, front: string, body = "") => put(p, `---\n${front}\n---\n${body}`);
+    issue("issues/root-1.md", "title: Name the host\nstate: todo\nrank: a1", "# ignored: the title wins\n");
+    issue("issues/root-2.md", "state: todo\nrank: a0\nassignees: [ana]\nlabels: ui", "# Pick the palette\n");
+    issue("projects/beta/issues/b-1.md", "state: doing\nrank: a0", "# Measure the gauge\n");
+    issue("projects/beta/parts/gauge/issues/g-1.md", "state: blocked", "# Calibrate\n");
+    issue("projects/beta/issues/b-2.md", "rank: a0", "# No state yet\n");
+    const i1 = await commit("issues", stranger);
+    await git(work, "push", "-q", remote(R, sync), "main");
+    const b = (await poll(() => board(), (x) => x.status === 200 && x.json!.built_from === i1, "the board")).json!;
+    eq([b.column, b.order, b.pending], ["state", "rank", false], "its keys");
+    const cols = (x: Board) => x.columns.map((c) => [c.value, c.count, c.cards.map((k) => k.title)]);
+    eq(cols(b), [
+      [null, 1, ["No state yet"]],
+      ["todo", 2, ["Pick the palette", "Name the host"]],
+      ["doing", 1, ["Measure the gauge"]],
+      ["review", 0, []],
+      ["done", 0, []],
+      ["blocked", 1, ["Calibrate"]],
+    ], "No state first, the listed columns in order (even empty), then values in use; cards by rank");
+    const card = b.columns[1].cards[0];
+    eq([card.path, card.project, card.rank, card.assignees, card.labels], ["issues/root-2.md", "", "a0", ["ana"], ["ui"]], "a card");
+    const beta = (await board("projects/beta")).json!;
+    eq(cols(beta).filter((c) => c[1]).map((c) => c[2]), [["No state yet"], ["Measure the gauge"], ["Calibrate"]], "beta's board rolls up the gauge's issues, not the root's");
+    eq((await board("projects/nope")).status, 404, "no such project");
+    eq((await board(undefined, bearer(kim))).status, 200, "a reader reads it");
+    eq((await board(undefined, bearer(out))).status, 404, "an outsider doesn't");
+    // A drag: one issue's rank and column change; the next push's diff moves it.
+    issue("issues/root-1.md", "title: Name the host\nstate: doing\nrank: Zz");
+    const i2 = await commit("move: name the host", bot);
+    await git(work, "push", "-q", remote(R, sync), "main");
+    const b2 = (await poll(() => board(), (x) => x.status === 200 && x.json!.built_from === i2, "after the drag")).json!;
+    eq(b2.columns.find((c) => c.value === "doing")!.cards.map((k) => k.title), ["Name the host", "Measure the gauge"], "moved, and ranked first (Zz < a0)");
+    eq(b2.columns.find((c) => c.value === "todo")!.cards.map((k) => k.title), ["Pick the palette"], "gone from todo");
+    expect(!(await rec()).notes.some((n) => n.path.includes("/issues/") || n.path.startsWith("issues/")), "issues aren't notes");
+  });
+
+  await check("record: decisions: open ones, whom they ask, and who decided (the commit, and its witnessed pusher)", async () => {
+    const one = (p: string, auth?: string) => call<DecisionPage>("GET", `/api/repos/${R}/decisions/${p}`, auth ? { auth } : undefined);
+    eq((await rec()).decisions, null, "no `decisions:`, no decisions");
+    await git(work, "checkout", "-q", "main");
+    put(".githost/config", "status: STATUS.md\nbranch: project/{name}\nissues: issues/\ndecisions: decisions/\nboard:\n  column: state\n  order: rank\n");
+    put("decisions/ship.md", `---\noptions: [friday, monday]\nrecommend: friday\nfor: ${ana.login ?? ana.name}\n---\n# Ship on Friday?\n\n## friday\nSooner.\n`);
+    put("projects/beta/decisions/name.md", `---\noptions: [gauge, meter]\nfor: [${sync.name}]\n---\n# Name the part\n`);
+    put("projects/beta/decisions/owner.md", "---\noptions: [yes, no]\n---\n# Anyone's call\n");
+    const d1 = await commit("decisions", stranger);
+    await git(work, "push", "-q", remote(R, sync), "main");
+    const r1 = await poll(rec, (x) => x.decisions?.open_total === 3 && x.built_from === d1, "three open decisions");
+    eq(r1.decisions!.decided, [], "none decided");
+    eq(r1.decisions!.for_you.map((d) => d.path), ["projects/beta/decisions/owner.md"], "an administrator is asked what names nobody");
+    eq((await rec(bearer(ana))).decisions!.for_you.map((d) => d.title), ["Ship on Friday?"], "a reader is asked what names them");
+    eq((await ok<Record_>("GET", `${path}?project=projects/beta`)).decisions!.open.map((d) => d.path).sort(), ["projects/beta/decisions/name.md", "projects/beta/decisions/owner.md"], "a project's page: its own");
+    expect(!r1.notes.some((n) => n.path.includes("decisions/")), "decisions aren't notes");
+    eq((await ok<Board>("GET", `${path}/board`)).columns.flatMap((c) => c.cards).some((k) => k.path.includes("decisions/")), false, "nor cards");
+    const page = (await one("projects/beta/decisions/name.md", bearer(sync))).json!;
+    eq([page.title, page.options, page.recommend, page.for, page.decided, page.viewer], ["Name the part", ["gauge", "meter"], null, [sync.name], null, { can_decide: true, reason: null }], "its page, for whom it asks");
+    eq([page.oid.length, page.body], [40, "# Name the part\n"], "its blob and body");
+    eq((await one("projects/beta/decisions/name.md", bearer(ana))).json!.viewer, { can_decide: false, reason: "not_asked" }, "a reader can't decide it");
+    eq((await one("decisions/ship.md", bearer(ana))).json!.viewer, { can_decide: false, reason: "no_write" }, "nor one asking them: they can't write");
+    eq((await one("decisions/nope.md")).status, 404, "no such decision");
+    eq((await one("decisions/ship.md", bearer(out))).status, 404, "an outsider sees none");
+    // The tap: a /files commit by the one asked, setting `decided`, on the page's blob.
+    const r = await call<{ commit: { sha: string } }>("POST", `/api/v3/repos/acceptance/${R}/files`, {
+      auth: bearer(sync),
+      body: { expect: d1, message: "Decide: gauge", edits: [{ path: "projects/beta/decisions/name.md", content: `---\noptions: [gauge, meter]\nfor: [${sync.name}]\ndecided: gauge\n---\n# Name the part\n\n## Decision\nShort.\n` }] },
+    });
+    eq(r.status, 201, `the tap (${r.text})`);
+    const tap = r.json!.commit.sha;
+    const done = (await poll(() => one("projects/beta/decisions/name.md", bearer(sync)), (x) => x.json?.decided === "gauge", "decided")).json!;
+    eq([done.decided_by?.sha, done.decided_by?.author.login, done.decided_by?.pusher?.login, done.known, done.reported], [tap, sync.name, sync.name, true, false], "who decided: the commit, its author and its witnessed pusher");
+    // A reported answer, pushed with other work: the setter is the commit that set it.
+    await git(work, "pull", "-q", remote(R, sync), "main");
+    put("decisions/ship.md", `---\noptions: [friday, monday]\nrecommend: friday\nfor: ${ana.login ?? ana.name}\ndecided: friday\nreported: true\n---\n# Ship on Friday?\n`);
+    const set = await commit("Record the owner's answer: friday", bot);
+    put("STATUS.md", "# The program\n\nShipping Friday.\n");
+    const after = await commit("status", stranger);
+    await git(work, "push", "-q", remote(R, sync), "main");
+    const r2 = await poll(rec, (x) => x.built_from === after && x.decisions?.decided.length === 2, "two decided");
+    eq(r2.decisions!.decided.map((d) => [d.path, d.decided, d.reported, d.decided_by?.sha, d.decided_by?.pusher?.login]), [
+      ["decisions/ship.md", "friday", true, set, sync.name],
+      ["projects/beta/decisions/name.md", "gauge", false, tap, sync.name],
+    ], "most recently decided first");
+    eq([r2.decisions!.open_total, r2.decisions!.for_you.length], [1, 1], "one still open");
   });
 }
