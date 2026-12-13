@@ -276,6 +276,7 @@ const PARTS = [
   "forks",
   "limits",
   "plans",
+  "engine-size",
   "search",
   "delegation",
   "provenance",
@@ -2755,6 +2756,41 @@ async function main() {
         expect(
           r.code === 0,
           `plans.ts exited ${r.code}:\n${r.out
+            .split("\n")
+            .filter((l) => /FAIL|Error/.test(l))
+            .join("\n")}`,
+        );
+      },
+    );
+
+  // ---- part "engine-size": the engine sized by object count, on a host of its own with tiny
+  // classes (tests/api/engine-size.ts). ----
+  if (part("engine-size") && server !== null)
+    await check(
+      "engine-size: end to end (own host, tiny classes): an empty repository's first push fits; past its class a push is refused with push again, and the same push again lands",
+      async () => {
+        const r = await new Promise<{ code: number | null; out: string }>(
+          (resolve) => {
+            const c = spawn(
+              process.execPath,
+              [join(root, "tests/api/engine-size.ts"), "--serve"],
+              {
+                cwd: root,
+                env: { ...process.env, PORT: "", ACCEPTANCE_TOKEN: TOKEN },
+                stdio: ["ignore", "pipe", "pipe"],
+              },
+            );
+            let out = "";
+            c.stdout.on("data", (d: Buffer) => (out += d));
+            c.stderr.on("data", (d: Buffer) => (out += d));
+            c.on("exit", (code) => resolve({ code, out }));
+          },
+        );
+        for (const l of r.out.split("\n"))
+          if (/^(PASS|FAIL) /.test(l)) console.log(`  engine-size: ${l}`);
+        expect(
+          r.code === 0,
+          `engine-size.ts exited ${r.code}:\n${r.out
             .split("\n")
             .filter((l) => /FAIL|Error/.test(l))
             .join("\n")}`,

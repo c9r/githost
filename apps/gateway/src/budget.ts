@@ -8,6 +8,7 @@
 // counted too, through AsyncLocalStorage.
 
 import { AsyncLocalStorage } from "node:async_hooks";
+import { localSized } from "./engine-size";
 import { BodyTooLarge, isStrict, MAX_OUTGOING_BODY } from "./limits";
 
 export const BUDGET = 16;
@@ -104,7 +105,12 @@ export async function engineFetch(
   } else {
     const b = budgets.get(env) ?? als.getStore();
     b?.spend(`engine ${new URL(url).pathname}`);
-    res = await rawFetch(url, init);
+    // No Engine DO: the same sizing by object count, kept here (engine-size.ts).
+    const repo = /^\/repos\/([^/]+)\//.exec(new URL(url).pathname)?.[1];
+    res =
+      repo === undefined
+        ? await rawFetch(url, init)
+        : await localSized(env, repo, url, init, rawFetch);
   }
   // Strict mode: a Container's outgoing body is capped (bounded bodies).
   const len = Number(res.headers.get("content-length") ?? 0);

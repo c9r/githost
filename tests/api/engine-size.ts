@@ -1,0 +1,219 @@
+#!/usr/bin/env node
+// The engine's size by object count, end to end (apps/gateway/src/engine-size.ts; ARCHITECTURE.md
+// "Engine sizing and the awake set"): an empty repository's first push fits whatever its size; a
+// push that would take a small repository past its engine's class is refused in git's own terms
+// ("push again"), and the same push again lands on the larger class, attributed in the log.
+//
+// It serves its own host with tiny classes (GITHOST_ENGINE_CLASS_OBJECTS=20,100000: "basic"
+// holds 20 objects), so other parts' pushes never meet them.
+//   node tests/api/engine-size.ts --serve        (or PORT=… against a host served with that setting)
+import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { createWriteStream, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
+import { servePort } from "../port.ts";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
+const tmp = mkdtempSync(join(tmpdir(), "githost-engine-size-"));
+const TOKEN = process.env.ACCEPTANCE_TOKEN ?? `es-${Date.now()}`;
+const PORT = await servePort();
+const BASE = `http://127.0.0.1:${PORT}`;
+let server: ChildProcess | null = null;
+let failed = 0;
+
+async function serve(): Promise<ChildProcess> {
+  const log = createWriteStream(join(tmp, "serve.log"));
+  const child = spawn("pnpm", ["acceptance:serve"], {
+    cwd: root,
+    env: {
+      ...process.env,
+      PORT: String(PORT),
+      ACCEPTANCE_TOKEN: TOKEN,
+      GITHOST_ENGINE_CLASS_OBJECTS: "20,100000",
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+    detached: true,
+  });
+  child.stderr.pipe(log);
+  await new Promise<void>((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error("no ready line")), 600_000);
+    createInterface({ input: child.stdout }).on("line", (l) => {
+      log.write(l + "\n");
+      if (l.includes("ready")) {
+        clearTimeout(t);
+        resolve();
+      }
+    });
+    child.on("exit", (c) =>
+      reject(new Error(`serve exited ${c}; see ${join(tmp, "serve.log")}`)),
+    );
+  });
+  return child;
+}
+
+async function admin<T>(path: string, body: unknown): Promise<T> {
+  const r = await fetch(`${BASE}${path}`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${TOKEN}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+  if (!r.ok) throw new Error(`${path}: ${r.status} ${await r.text()}`);
+  return (await r.json()) as T;
+}
+
+/** Run git; never throws: its exit code and both streams. */
+function git(
+  cwd: string,
+  ...args: string[]
+): Promise<{ code: number; out: string }> {
+  return new Promise((resolve) => {
+    execFile(
+      "git",
+      args,
+      { cwd, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } },
+      (e, stdout, stderr) =>
+        resolve({
+          code: e === null ? 0 : typeof e.code === "number" ? e.code : 1,
+          out: `${stdout}${stderr}`,
+        }),
+    );
+  });
+}
+
+async function check(name: string, f: () => Promise<void>): Promise<void> {
+  const t = Date.now();
+  try {
+    await f();
+    console.log(`PASS ${name} (${Date.now() - t} ms)`);
+  } catch (e) {
+    failed++;
+    console.log(`FAIL ${name}: ${(e as Error).message}`);
+  }
+}
+
+function expect(ok: boolean, why: string): void {
+  if (!ok) throw new Error(why);
+}
+
+/** Commit `n` new files of distinct content (a blob each, one tree, one commit). */
+async function commitFiles(dir: string, tag: string, n: number): Promise<void> {
+  for (let i = 0; i < n; i++)
+    writeFileSync(join(dir, `${tag}-${i}.txt`), `${tag} ${i} ${Date.now()}\n`);
+  await git(dir, "add", "-A");
+  const c = await git(
+    dir,
+    "-c",
+    "user.name=es",
+    "-c",
+    "user.email=es@example.com",
+    "commit",
+    "-qm",
+    tag,
+  );
+  expect(c.code === 0, `commit ${tag}: ${c.out}`);
+}
+
+async function main(): Promise<void> {
+  if (process.argv.includes("--serve")) server = await serve();
+  const R = `es${Date.now().toString(36)}`;
+  const a = await admin<{ name: string; token: string }>("/acceptance/agents", {
+    name: `pusher-${R}`,
+  });
+  const repo = await admin<{ url: string }>("/acceptance/repos", {
+    name: `sized-${R}`,
+    writers: [a.name],
+    readers: [],
+  });
+  const url = repo.url.replace("://", `://${a.name}:${a.token}@`);
+  const dir = join(tmp, "work");
+  await git(tmp, "init", "-q", "-b", "main", dir);
+  await git(dir, "remote", "add", "origin", url);
+
+  await check(
+    "engine size: an empty repository's first push fits whatever its size (it starts the largest class)",
+    async () => {
+      // 30 files: 32 objects, past "basic"'s 20.
+      await commitFiles(dir, "first", 30);
+      const p = await git(dir, "push", "-q", "origin", "main");
+      expect(p.code === 0, `first push refused: ${p.out}`);
+    },
+  );
+
+  await check(
+    "engine size: past its class, a push is refused in git's terms, says push again, and the same push again lands",
+    async () => {
+      // A second repository, small (3 objects), so its engine starts as "basic".
+      const small = await admin<{ url: string }>("/acceptance/repos", {
+        name: `small-${R}`,
+        writers: [a.name],
+        readers: [],
+      });
+      const s = join(tmp, "small");
+      await git(tmp, "init", "-q", "-b", "main", s);
+      await git(
+        s,
+        "remote",
+        "add",
+        "origin",
+        small.url.replace("://", `://${a.name}:${a.token}@`),
+      );
+      await commitFiles(s, "seed", 1);
+      const seed = await git(s, "push", "-q", "origin", "main");
+      expect(seed.code === 0, `seed push: ${seed.out}`);
+      // Another small push: the repository's count (3) is now known, and 3 + 3 fits "basic".
+      await commitFiles(s, "small", 1);
+      const fits = await git(s, "push", "-q", "origin", "main");
+      expect(
+        fits.code === 0,
+        `a push within the class was refused: ${fits.out}`,
+      );
+      // 25 files: 27 objects on top of 6, past 20.
+      await commitFiles(s, "big", 25);
+      const refused = await git(s, "push", "origin", "main");
+      expect(
+        refused.code !== 0,
+        `the push past the class landed: ${refused.out}`,
+      );
+      expect(
+        /push again/.test(refused.out),
+        `the refusal doesn't say to push again: ${refused.out}`,
+      );
+      const again = await git(s, "push", "-q", "origin", "main");
+      expect(again.code === 0, `pushing again was refused too: ${again.out}`);
+      const log = (await (
+        await fetch(`${BASE}/acceptance/repos/small-${R}/log`, {
+          headers: { authorization: `Bearer ${TOKEN}` },
+        })
+      ).json()) as { agent: string; ref: string; new: string }[];
+      const tip = (await git(s, "rev-parse", "HEAD")).out.trim();
+      expect(
+        log.length === 3 &&
+          log.at(-1)?.new === tip &&
+          log.every((e) => e.agent === a.name),
+        `the log should hold 3 updates by ${a.name}, the last to ${tip}: ${JSON.stringify(log)}`,
+      );
+    },
+  );
+}
+
+try {
+  await main();
+} catch (e) {
+  failed++;
+  console.log(`FAIL engine size: ${(e as Error).message}`);
+} finally {
+  if (server?.pid !== undefined) {
+    try {
+      process.kill(-server.pid, "SIGTERM");
+    } catch {
+      // already gone
+    }
+  }
+  rmSync(tmp, { recursive: true, force: true });
+}
+process.exit(failed === 0 ? 0 : 1);

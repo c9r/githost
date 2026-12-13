@@ -1,4 +1,5 @@
 import { engineFetch } from "./budget";
+import { BYTES, OBJECTS } from "./engine-size";
 import { capped, isStrict, MAX_REQUEST_BODY, PUSH_TOO_LARGE } from "./limits";
 // Git smart HTTP (protocol v0/v1): info/refs, git-upload-pack, git-receive-pack.
 import { accountStub, type Env, publicOrigin, repoStub, json } from "./env";
@@ -360,6 +361,10 @@ export async function receivePack(
           "x-githost-key": key,
           "x-githost-parse": "1",
           "x-githost-packs": state.packs.join(","),
+          // The repository's objects and bytes: they size its engine, and a push's objects are checked
+          // against them (engine-size.ts).
+          [OBJECTS]: String(live.reduce((a, p) => a + p.objects, 0)),
+          [BYTES]: String(live.reduce((a, p) => a + p.bytes, 0)),
           // What new branches' changed paths are compared against (overlap.rs).
           ...(start.head !== null && start.head.oid !== ZERO_ID
             ? { "x-githost-head": `${start.head.ref} ${start.head.oid}` }

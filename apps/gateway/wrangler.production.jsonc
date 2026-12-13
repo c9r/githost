@@ -36,8 +36,8 @@
     "Account": { "type": "durable-object", "storage": "sqlite" }
   },
   // The engine: one container per repository, started by the Engine Durable Object
-  // (src/container.ts) as instance type standard-2 (1 vCPU, 6 GiB, 12 GB disk): enough for
-  // delta resolution and repacks.
+  // (src/container.ts) as the instance type that fits the repository: basic, standard-1 or
+  // standard-2, by its object count and pack bytes (src/engine-size.ts).
   "containers": [
     {
       "class_name": "Engine",

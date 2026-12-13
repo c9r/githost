@@ -6,7 +6,7 @@
 // container if it sleeps (container.ts); locally the engine is a native process and answers at once.
 //
 // Only on a push. A read of the repository used to prewarm too, but a page that needs the engine
-// calls it anyway, and one that doesn't kept a 6 GiB container up for ENGINE_IDLE_MS for nothing
+// calls it anyway, and one that doesn't kept a container up for ENGINE_IDLE_MS for nothing
 // (engine-ceiling). Signed-in callers only, and a budget: an up-to-date `git push` asks for
 // info/refs and sends nothing, so without one a loop of no-op pushes over many repositories could
 // start a container per repository.
