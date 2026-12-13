@@ -133,8 +133,10 @@ const refsOf = (json: string | null): string[] | null =>
 const refsJson = (refs: string[] | null): string | null =>
   refs === null ? null : JSON.stringify(refs);
 
-/** The repository's meta row; undefined before initAccess. */
-export function readMeta(sql: SqlStorage): RepoMeta | undefined {
+/** The repository's meta row; undefined before initAccess. Its ownerId is always read (null: not kept yet). */
+export function readMeta(
+  sql: SqlStorage,
+): (RepoMeta & { ownerId: number | null }) | undefined {
   const r = sql.exec<MetaRow>("SELECT * FROM access_meta LIMIT 1").toArray()[0];
   if (r === undefined) return undefined;
   return {
