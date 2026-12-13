@@ -89,10 +89,10 @@ const count = (n: number, capped: boolean) => `${n}${capped ? "+" : ""}`;
 <style>
   .ab { font-variant-numeric: tabular-nums; }
   /* The tip, its author and age on one line: a long author name ends in an ellipsis, the age stays. */
-  .last { display: flex; align-items: center; gap: var(--space-2, 0.5rem); min-width: 0; max-width: 100%; }
+  .last { display: flex; align-items: baseline; gap: var(--space-2, 0.5rem); min-width: 0; max-width: 100%; }
   .last > .by { display: flex; min-width: 0; flex: 0 1 auto; }
   .last > .by :global(.who) { min-width: 0; }
   .last > .by :global(.who > span:not(.mark)) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; overflow-wrap: normal; }
   .last > .when, .last > :not(.by) { flex: none; white-space: nowrap; }
-  .pr { display: inline-flex; align-items: center; gap: var(--space-1, 0.25rem); }
+  .pr { display: inline-flex; align-items: baseline; gap: var(--space-1, 0.25rem); }
 </style>

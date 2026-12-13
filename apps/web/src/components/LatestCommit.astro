@@ -27,12 +27,13 @@ const msg = subject(c.message);
 <style>
   .lc :global(a.oid) { color: var(--fg-muted); text-decoration: none; font-size: var(--text-meta); }
   .lc :global(a.oid:hover) { color: var(--fg-default); text-decoration: underline; }
-  .lc { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); padding: var(--space-3) var(--card-pad); background: var(--bg-subtle); border-bottom: 1px solid var(--border-default); }
+  .lc { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-4); padding: var(--space-3) var(--card-pad); background: var(--bg-subtle); border-bottom: 1px solid var(--border-default); }
   .lc-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
   .lc-subj { color: var(--fg-default); font-weight: var(--fw-medium); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-height: 24px; line-height: 24px; }
   .lc-subj:hover { color: var(--fg-accent); text-decoration: underline; }
-  .lc-side { display: flex; align-items: center; gap: var(--space-3); flex: none; font-size: var(--text-sm); }
-  .lc-hist { display: inline-flex; align-items: center; gap: var(--space-1); min-height: 24px; color: var(--fg-default); text-decoration: none; }
+  .lc-side { display: flex; align-items: baseline; gap: var(--space-3); flex: none; font-size: var(--text-sm); }
+  .lc-hist { display: inline-flex; align-items: baseline; gap: var(--space-1); min-height: 24px; color: var(--fg-default); text-decoration: none; }
+  .lc-hist > :global(svg) { align-self: baseline; position: relative; top: calc((16px - 1cap) / 2); margin-block-start: calc(1cap - 16px); flex-shrink: 0; } /* an icon among words: on their baseline, dropped so its middle is their cap height's; its margin keeps it from making the line taller */
   .lc-hist:hover { color: var(--fg-accent); }
   .lc-hist :global(svg) { color: var(--fg-muted); }
   @media (max-width: 40rem) { .lc { flex-direction: column; align-items: stretch; gap: var(--space-2); } .lc-side { justify-content: space-between; } }

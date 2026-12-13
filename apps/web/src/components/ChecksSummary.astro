@@ -161,13 +161,13 @@ const safe = (u: string | null) => (u && (u.startsWith("/") || /^https?:\/\//.te
   .checks-req-list :global(.state-sm) { background: none; border: 0; padding: 0; min-height: 0; }
   :global(.checks .box-header) { background: transparent; border-bottom: 0; padding: var(--space-4) var(--card-pad) 0; }
   :global(.checks .box-title) { font-size: var(--text-sm); font-weight: var(--fw-semibold); }
-  .checks-roll { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: 0; padding: var(--space-1) var(--card-pad) var(--space-3); color: var(--fg-muted); font-size: var(--text-meta); }
+  .checks-roll { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2); margin: 0; padding: var(--space-1) var(--card-pad) var(--space-3); color: var(--fg-muted); font-size: var(--text-meta); }
   :global(.checks .box-row) { padding: var(--space-2) var(--card-pad); }
-  .check-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); }
+  .check-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-3); }
   /* One column of names: every state cell at least as wide as the widest word, "in progress". */
   .check-row > :global(.state:first-child) { min-width: 6.75rem; }
   .check-name { flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; font-weight: var(--fw-medium); }
-  .check-side { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); }
+  .check-side { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-2); }
   .check-void { color: var(--fg-attention); font-weight: var(--fw-normal); }
-  .check-by { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); }
+  .check-by { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1); }
 </style>
