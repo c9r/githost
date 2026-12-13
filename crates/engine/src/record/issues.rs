@@ -76,11 +76,19 @@ impl Kind {
 /// name, tip). Projects without one, the root and every decision are read at the default branch.
 pub(super) type Sources = BTreeMap<String, (String, ObjectId)>;
 
+/// How index files are read: change it when a file reads differently (2: empty front-matter lists kept).
+const READING: &str = "2\0";
+
 /// The places an index is built for, and which projects read their issues from a branch: a change
 /// makes the next pass a rebuild.
 pub(super) fn sig(places: &[(Kind, String)], projects: &[String], sources: &Sources) -> String {
-    // FNV-1a, 64 bits: a fingerprint, not a secret. An issues-only index keeps its old fingerprint.
+    // FNV-1a, 64 bits: a fingerprint, not a secret. READING goes in first, so changing how files
+    // are read rebuilds every index once.
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in READING.bytes() {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
     let names = places.iter().flat_map(|(k, d)| (if *k == Kind::Decision { "decisions:" } else { "" }).bytes().chain(d.bytes()).chain([0]));
     // Without branches, the fingerprint is what it was before them.
     let branched = sources.iter().flat_map(|(p, (b, _))| p.bytes().chain([b'=']).chain(b.bytes()).chain([0]));
@@ -648,10 +656,14 @@ pub(super) fn front_matter(text: &str) -> (Map<String, Value>, &str) {
             }
             continue;
         }
-        list_key = None;
         if l.starts_with(' ') || l.starts_with('\t') {
-            continue; // nested: not ours
+            // Nested: not ours, and a bare key above it opened a map, not an empty list.
+            if let Some(k) = list_key.take().filter(|k| matches!(out.get(k), Some(Value::Array(a)) if a.is_empty())) {
+                out.remove(&k);
+            }
+            continue;
         }
+        list_key = None;
         let Some((k, v)) = l.split_once(':') else { continue };
         let (k, v) = (k.trim(), v.trim());
         if k.is_empty() || out.len() >= FRONT_KEYS {
@@ -668,8 +680,8 @@ pub(super) fn front_matter(text: &str) -> (Map<String, Value>, &str) {
             out.insert(k.to_string(), Value::String(truncate(unquote(v), VALUE_CHARS)));
         }
     }
-    // A key with no value and no list items under it is absent.
-    out.retain(|_, v| !matches!(v, Value::Array(a) if a.is_empty()));
+    // A key with no value and no list items under it is kept, as an empty list: front matter is
+    // whole, and `assignees:` and `assignees: []` both say "none" the one way.
     (out, &rest[body_at.min(rest.len())..])
 }
 
@@ -694,7 +706,9 @@ mod tests {
     fn reads_front_matter_leniently() {
         let t = "---\ntitle: \"Fix: the board\"\nstate: doing\nrank: a0V\nassignees: [ana, 'bo']\nlabels:\n  - ui\n  - a11y\nmeta:\n  nested: skipped\nowner: {name: ana}\nnotes: |\n  block\nempty:\n---\n# Heading\n\nBody.\n";
         let (f, body) = front_matter(t);
-        assert_eq!(Value::Object(f), json!({"title": "Fix: the board", "state": "doing", "rank": "a0V", "assignees": ["ana", "bo"], "labels": ["ui", "a11y"]}));
+        assert_eq!(Value::Object(f), json!({"title": "Fix: the board", "state": "doing", "rank": "a0V", "assignees": ["ana", "bo"], "labels": ["ui", "a11y"], "empty": []}));
+        let (f, _) = front_matter("---\nassignees: []\nlabels: [ ]\nstate: todo\n---\n");
+        assert_eq!(Value::Object(f), json!({"assignees": [], "labels": [], "state": "todo"}), "empty lists are kept, as written");
         assert_eq!(body, "# Heading\n\nBody.\n");
         assert_eq!(front_matter("# No front matter\n").0.len(), 0);
         assert_eq!(front_matter("---\nstate: x\n").0.len(), 0, "unclosed: not front matter");

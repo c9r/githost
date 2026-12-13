@@ -128,15 +128,17 @@ projects:                # optional globs from the root, narrowing which directo
   exclude: ["**/vendor/**"]
 ```
 
-**Projects are directories.** Any directory holding a `status:` or `plan:` file name is a
-project, at any depth, the root included (its path is `""`). A project's `parent` is the nearest
+**Projects are directories.** The root is always a project (its path is `""`): a repository with
+`.githost/` is a program, so a config that names only `issues:` (say) still has one project, and
+its issues are the root's. Below the root, any directory holding a `status:` or `plan:` file name
+is a project, at any depth. A project's `parent` is the nearest
 project above it, skipping plain directories, so projects nest the way the files do. A commit
 counts toward the deepest project holding each path it changes. Detection reads at most 500
 projects (`projects_truncated`). `projects.include` and `projects.exclude` are globs matched
 against a directory's path from the root (`projects/docs`; the root is `""`): `*` within one
 segment, `**` across any number of segments, zero included, so `archive/**` matches `archive` and
-everything under it. A directory counts when it holds a marker file, matches `include` (or
-`include` is absent) and matches no `exclude`. Dot-directories are always skipped. The old form,
+everything under it. A directory below the root counts when it holds a marker file, matches `include` (or
+`include` is absent) and matches no `exclude`; the globs never remove the root. Dot-directories are always skipped. The old form,
 `projects: [folder/]`, is ignored with a warning in `config_warnings`.
 
 A missing key leaves that part out, with no guessing, except `branch:`, which defaults to
@@ -315,7 +317,10 @@ matter changed too, so a watch can tell a reorder from a move or an edit), and a
 larger push, a new `issues:` folder, a change in the projects, or a project gaining or losing its
 branch rebuilds it in pages of 500 files, one alarm turn each (`pending` meanwhile). A push to a
 project's branch updates the index the same way, by a diff of that project's folder from the
-branch's last tip. Issue files aren't notes.
+branch's last tip. Issue files aren't notes. Front matter is read leniently, as top-level
+`key: value` strings and lists (`[a, b]` or `- item` lines); nested maps and block scalars are
+skipped. What it holds is kept whole, empty values included: `assignees: []`, and a bare
+`assignees:` with no items, are both an empty list.
 
 ### Schema: `GET /api/repos/:repo/record/schema[?project=<path>]`
 Readers of the repository. The repository's `authorize` plus one Repo DO read (4 subrequests at
