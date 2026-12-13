@@ -3,9 +3,11 @@ import CloneMenu from "../../../components/CloneMenu.astro";
 import Flash from "../../../components/Flash.astro";
 import Icon from "../../../components/Icon.astro";
 import PageHeader from "../../../components/PageHeader.astro";
+import WatchButton from "../../../components/WatchButton.astro";
 import Oid from "../../../components/Oid.astro";
 import Layout from "../../../layouts/Layout.astro";
-import type { Tree } from "../../../lib/api";
+import type { Tree, Watch } from "../../../lib/api";
+import { findWatch, folderGlob, watchable, watchRef } from "../../../lib/watch";
 import { ApiError } from "../../../lib/api";
 import { archivePath, blobPath, bytes, cloneUrl, commitPath, commitsPath, refName, treeApiPath, treePath, repoParam } from "../../../lib/format";
 import { load } from "../../../lib/page";
@@ -17,6 +19,9 @@ const path = (Astro.url.searchParams.get("path") ?? "").replace(/^\/+|\/+$/g, ""
 const repo = await load(Astro, () => Astro.locals.api.repo(name));
 if (repo instanceof Response) return repo;
 const ref = Astro.url.searchParams.get("ref") ?? repo.defaultBranch ?? "";
+// The viewer's watches here, beside the tree: Watch on this folder shows whether they already do.
+const canWatch = Astro.locals.me !== null && ref !== "" && watchable(ref);
+const watches = canWatch ? Astro.locals.api.watches(name).catch((): Watch[] => []) : Promise.resolve<Watch[]>([]);
 let tree: Tree | null = null;
 if (ref) {
   try {
@@ -34,6 +39,9 @@ const parent = parts.slice(0, -1).join("/");
 const kindOf = (e: { type: string; mode: string }) => (e.type === "commit" ? "submodule" : e.mode === "120000" ? "symlink" : e.mode === "100755" ? "executable" : undefined);
 const more = tree?.truncated ? (tree.total ?? 0) - tree.entries.length : 0;
 const n = (x: number) => x.toLocaleString("en");
+const glob = folderGlob(path);
+const on = watchRef(ref, repo.defaultBranch);
+const watching = findWatch(await watches, glob, on) !== undefined;
 ---
 <Layout title={`${path || "Files"} · ${name}`} repo={{ name, tab: "code", code: "files" }}>
   <PageHeader title="Files">{tree && <Fragment slot="description">at <span class="ref"><span class="ref-t">{refName(ref)}</span></span> · <Oid oid={tree.commit} href={commitPath(name, tree.commit)} /></Fragment>}</PageHeader>
@@ -41,7 +49,10 @@ const n = (x: number) => x.toLocaleString("en");
     <div class="stack">
       <div class="row small treebar">
         <a href={commitsPath(name, { ref, path: path || null })}>History{path ? " of this directory" : ""}</a>
-        <CloneMenu url={cloneUrl(repo.url, Astro.url.origin)} tarGz={archivePath(name, ref, "tar.gz")} zip={archivePath(name, ref, "zip")} />
+        <span class="treebar-act">
+          {canWatch && <WatchButton repo={name} glob={glob} ref={on} watching={watching} what={path !== "" ? path : "everything here"} />}
+          <CloneMenu url={cloneUrl(repo.url, Astro.url.origin)} tarGz={archivePath(name, ref, "tar.gz")} zip={archivePath(name, ref, "zip")} />
+        </span>
       </div>
       <nav aria-label="Path" class="pathnav mono">
         <a href={treePath(name, ref)}>{name}</a>
@@ -81,6 +92,7 @@ const n = (x: number) => x.toLocaleString("en");
 <style>
   .pathnav { font-size: 0.95rem; }
   .treebar { justify-content: space-between; flex-wrap: wrap; }
+  .treebar-act { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2); }
   .more { margin-top: 0.75rem; }
   .entry { display: flex; align-items: baseline; gap: var(--space-2); }
   .entry :global(svg) { flex: none; align-self: center; color: var(--fg-muted); }

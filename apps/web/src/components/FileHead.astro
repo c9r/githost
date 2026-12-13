@@ -44,6 +44,7 @@ const file = parts.at(-1)!;
     </nav>
     <a class="btn" href={commitsPath(repo, { ref: ref || null, path })}>History</a>
     <a class="btn" href={rawPath(repo, ref, path)}>Raw</a>
+    <slot name="actions" />
   </div>
 </header>
 <style>

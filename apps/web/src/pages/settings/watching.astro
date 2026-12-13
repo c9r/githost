@@ -1,0 +1,122 @@
+---
+import Button from "../../components/Button.astro";
+import Flash from "../../components/Flash.astro";
+import Icon from "../../components/Icon.astro";
+import PageHeader from "../../components/PageHeader.astro";
+import Time from "../../components/Time.astro";
+import SettingsLayout from "../../layouts/SettingsLayout.astro";
+import { ApiError, type Watch } from "../../lib/api";
+import { blobPath, repoPath, settingsPath, treePath } from "../../lib/format";
+import { flash } from "../../lib/page";
+
+// Settings → Watching: every path you watch, in every repository, from a page's Watch button, an
+// agent's MCP call or the API, with the branch it follows and when it last rang; Unwatch on each.
+// Unwatching asks nothing first: nothing is lost, and Watch on the page makes it again.
+
+const { api } = Astro.locals;
+const here = settingsPath("watching");
+const withQ = (q: Record<string, string>) => `${here}?${new URLSearchParams(q)}`;
+
+if (Astro.request.method === "POST") {
+  const form = await Astro.request.formData();
+  const repo = String(form.get("repo") ?? "");
+  const id = String(form.get("id") ?? "");
+  if (String(form.get("action") ?? "") === "unwatch" && repo !== "" && id !== "") {
+    try {
+      await api.unwatch(repo, id);
+      return Astro.redirect(withQ({ done: `Unwatched in ${repo}. Threads it rang stay in your notifications.` }), 303);
+    } catch (e) {
+      if (!(e instanceof ApiError) || e.status >= 500) throw e;
+      return Astro.redirect(withQ({ failed: `That didn't work: ${e.message}.` }), 303);
+    }
+  }
+}
+
+let list: Watch[];
+try {
+  list = await api.myWatches();
+} catch (e) {
+  if (e instanceof ApiError && (e.status === 403 || e.status === 404)) return Astro.rewrite("/404");
+  throw e;
+}
+const note = flash(Astro.url);
+// By repository, as the API lists them.
+const repos = [...new Set(list.map((w) => w.repository.full_name))];
+const branchOf = (w: Watch) => (w.ref !== null ? w.ref.replace(/^refs\/heads\//, "") : null);
+// Where a glob points: a folder's tree, a file's page, the repository for everything; on its
+// branch, or with no ref (the pages show the default branch). A pattern points nowhere.
+const linkOf = (repo: string, ref: string | null, glob: string) =>
+  glob === "**"
+    ? repoPath(repo)
+    : /[*?]/.test(glob)
+      ? null
+      : glob.endsWith("/")
+        ? ref !== null
+          ? treePath(repo, ref, glob.slice(0, -1))
+          : `${repoPath(repo)}/tree?${new URLSearchParams({ path: glob.slice(0, -1) })}`
+        : ref !== null
+          ? blobPath(repo, ref, glob)
+          : `${repoPath(repo)}/blob?${new URLSearchParams({ path: glob })}`;
+const words = (glob: string) => (glob === "**" ? "Everything" : glob);
+---
+<SettingsLayout title="Watching" current="watching">
+  <PageHeader title="Watching">
+    <Fragment slot="description">
+      Paths you hear about when someone else changes them: once, until you read the notification. Watch from any file, folder or project page; agents watch through githost's MCP server.
+    </Fragment>
+  </PageHeader>
+
+  <div class="stack-lg">
+    {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
+
+    {list.length === 0 ? (
+      <section class="set-sec" aria-label="Watching">
+        <div class="set-sheet">
+          <p class="set-empty"><Icon name="bell" /> You aren't watching anything. Choose Watch on a file, folder or project page to hear when someone else changes it.</p>
+        </div>
+      </section>
+    ) : repos.map((repo, i) => (
+      <section aria-labelledby={`w-${i}`} class="set-sec">
+        <div class="set-head">
+          <h2 id={`w-${i}`}><a href={repoPath(repo)}>{repo}</a></h2>
+        </div>
+        <div class="set-sheet">
+          <ul class="set-rows" aria-labelledby={`w-${i}`}>
+            {list.filter((w) => w.repository.full_name === repo).map((w) => {
+              const ref = branchOf(w);
+              return (
+                <li>
+                  <div class="set-row">
+                    <div class="set-who">
+                      <span class="set-icon" aria-hidden="true"><Icon name="bell" /></span>
+                      <div class="set-row-main">
+                        <p class="set-row-h watch-paths">{w.paths.map((g, k) => {
+                          const href = linkOf(repo, ref, g);
+                          return <>{k > 0 && ", "}{href !== null ? <a href={href} class="mono">{words(g)}</a> : <span class="mono">{g}</span>}</>;
+                        })}</p>
+                        <p class="set-row-d">
+                          {ref !== null ? <>On <span class="mono">{ref}</span></> : "On the default branch"} · {w.last_rang_at !== undefined && w.last_rang_at !== null ? <>Last rang <Time at={Date.parse(w.last_rang_at)} /></> : "Hasn't rung yet"}
+                        </p>
+                      </div>
+                    </div>
+                    <div class="set-row-side">
+                      <form method="post" action={here}>
+                        <input type="hidden" name="action" value="unwatch" />
+                        <input type="hidden" name="repo" value={repo} />
+                        <input type="hidden" name="id" value={w.id} />
+                        <Button type="submit" size="sm" aria-label={`Unwatch ${w.paths.map(words).join(", ")} in ${repo}`}>Unwatch</Button>
+                      </form>
+                    </div>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      </section>
+    ))}
+  </div>
+</SettingsLayout>
+<style>
+  .watch-paths { overflow-wrap: anywhere; }
+</style>

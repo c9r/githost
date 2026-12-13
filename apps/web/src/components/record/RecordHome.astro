@@ -14,10 +14,12 @@ import Icon from "../Icon.astro";
 import Time from "../Time.astro";
 import Who from "../Who.astro";
 import Unset from "./Unset.astro";
+import WatchButton from "../WatchButton.astro";
 import ForYou from "./ForYou.astro";
 import Changes from "./Changes.astro";
 import ProjectRow from "./ProjectRow.astro";
-import type { Readme } from "../../lib/api";
+import type { Readme, Watch } from "../../lib/api";
+import { findWatch, folderGlob } from "../../lib/watch";
 import { blobPath, branchesPath, treePath } from "../../lib/format";
 import { boardPath, docName, plain, recordPath, shortRef, whoName, type Record } from "../../lib/record";
 
@@ -29,8 +31,10 @@ interface Props {
   statusHtml: Readme | null;
   /** When the viewer last looked at this page (ms), or null: changes since then are set apart. */
   seenAt?: number | null;
+  /** The viewer's watches in this repository (signed in), for Watch on the project. */
+  watches?: Watch[];
 }
-const { repo: name, record, statusHtml, seenAt = null } = Astro.props;
+const { repo: name, record, statusHtml, seenAt = null, watches = [] } = Astro.props;
 // Open decisions asking this viewer, at the top of For you.
 const asks = record.decisions?.for_you ?? [];
 // Open issues assigned to this viewer, after the decisions.
@@ -75,6 +79,11 @@ const shown = record.activity.slice(0, 10);
 const shownOn = [...new Set(shown.map((r) => elsewhere(r.branch)))];
 const allOn = path && shownOn.length === 1 ? shownOn[0] : null;
 // The trail: the root, the nearest project above (when it isn't the root), then this one.
+// Watch the project: everything under its folder (the root: everything), on its own branch when it
+// has one, since that's where its work is pushed.
+const watchGlob = folderGlob(path);
+const watchOn = project?.branch ? shortRef(project.branch.name) : undefined;
+const watching = findWatch(watches, watchGlob, watchOn) !== undefined;
 const crumbs = path
   ? [
       { label: rootName, href: recordPath(name) },
@@ -91,7 +100,7 @@ const crumbs = path
   {path && (
     <div class="project-bar">
       <Breadcrumbs items={crumbs} />
-      <span class="project-links small">{record.issues !== null && <a href={boardPath(name, path)}>Board</a>}<a href={treePath(name, ref, path)}>Files in {path}</a></span>
+      <span class="project-links small">{record.issues !== null && <a href={boardPath(name, path)}>Board</a>}<a href={treePath(name, ref, path)}>Files in {path}</a><WatchButton repo={name} glob={watchGlob} ref={watchOn} watching={watching} what={path} /></span>
     </div>
   )}
   <div class:list={["cols", { solo: !side }]}>
@@ -117,7 +126,7 @@ const crumbs = path
       {record.for_you.length === 0 && asks.length === 0 && assigned.length === 0 && !path && <p class="small muted nothing">Nothing for you in the status or plans.</p>}
 
       {(projects.length > 0 || !path) && (<section class="stack" aria-labelledby="projects-h">
-        <div class="section-head"><h2 id="projects-h">{path ? "Sub-projects" : "Projects"}</h2>{!path && <span class="project-links small">{record.issues !== null && <a href={boardPath(name)}>Board</a>}<a href={branchesPath(name)}>Branches</a></span>}</div>
+        <div class="section-head"><h2 id="projects-h">{path ? "Sub-projects" : "Projects"}</h2>{!path && <span class="project-links small">{record.issues !== null && <a href={boardPath(name)}>Board</a>}<a href={branchesPath(name)}>Branches</a><WatchButton repo={name} glob={watchGlob} watching={watching} what="everything in this repository" /></span>}</div>
         <p class="muted small lede">{path ? "The projects inside this one, most recently active first." : "Every folder with a status or plan, most recently active first."}</p>
         {projects.length === 0 ? (
           <Blankslate icon="file-directory-fill" title="No projects yet" level={3}>A folder with a {config.status[0] ?? "STATUS.md"} or {config.plan[0] ?? "PLAN.md"} appears here as a project, with who's working in it.</Blankslate>
@@ -189,7 +198,7 @@ const crumbs = path
   .since { margin: 0 0 var(--space-2); font-size: var(--text-sm); font-weight: var(--fw-semibold); color: var(--fg-default); }
   .since.earlier { margin-top: var(--space-4); padding-top: var(--space-3); border-top: 1px solid var(--border-muted); color: var(--fg-muted); }
   .project-bar { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--space-2) var(--space-4); margin-bottom: var(--space-4); }
-  .project-links { display: inline-flex; flex-wrap: wrap; column-gap: var(--space-3); }
+  .project-links { display: inline-flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--space-3); row-gap: var(--space-1); }
   .section-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); }
   .pad { padding: var(--space-3) var(--sheet-inset) 0; margin: 0; }
   .status-body { padding: var(--space-4) var(--sheet-inset); overflow-wrap: anywhere; margin: 0; white-space: normal; }

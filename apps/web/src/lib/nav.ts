@@ -388,6 +388,13 @@ export function userSettingsNav(
       enabled: true,
     },
     {
+      key: "watching",
+      label: "Watching",
+      icon: "bell",
+      href: settingsPath("watching"),
+      enabled: true,
+    },
+    {
       key: "sign-in",
       label: "Sign-in methods",
       icon: "shield-lock",

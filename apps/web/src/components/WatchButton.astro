@@ -1,0 +1,45 @@
+---
+/**
+ * Watch, on a page showing a file, folder, project or board: hear when someone else changes what
+ * it shows, once, until you read it (docs/api/record.md "Watches"). The glob comes from the page,
+ * so nobody types one. The bell, since what it gives is a notification (the eye is a file's Preview). A toggle: "Watch" when you aren't, "Watching" (pressed) when you are, with
+ * what it covers in its title. Signed in only. Settings › Watching lists every watch.
+ *
+ * @example <WatchButton repo="acme/app" glob="projects/web/" watching={false} what="projects/web" />
+ */
+import Button from "./Button.astro";
+import { repoPath } from "../lib/format";
+
+interface Props {
+  repo: string;
+  /** The path glob the page shows: a file's path, a folder's `dir/`, `**` for everything. */
+  glob: string;
+  /** The branch, when the page shows one that isn't the default. */
+  ref?: string | undefined;
+  watching: boolean;
+  /** What it covers, in words for the title: "projects/web", "AGENTS.md". */
+  what: string;
+  /** The size of the buttons beside it. Default sm. */
+  size?: "sm" | "md";
+}
+const { repo, glob, ref, watching, what, size = "sm" } = Astro.props;
+const back = Astro.url.pathname + Astro.url.search.replace(/([?&])watch_error=[^&]*&?/, "$1").replace(/[?&]$/, "");
+const on = ref !== undefined ? ` on ${ref}` : "";
+// A refusal from the watch route (a full repository, a path it won't take), said beside the button.
+const error = Astro.url.searchParams.get("watch_error");
+---
+{Astro.locals.me !== null && (
+  <form method="post" action={`${repoPath(repo)}/watch`} class="watch-form">
+    <input type="hidden" name="glob" value={glob} />
+    {ref !== undefined && <input type="hidden" name="ref" value={ref} />}
+    <input type="hidden" name="back" value={back} />
+    <input type="hidden" name="action" value={watching ? "unwatch" : "watch"} />
+    <Button type="submit" size={size} icon="bell" aria-pressed={watching ? "true" : "false"} title={watching ? `Watching ${what}${on}: you hear when someone else changes it. Unwatch.` : `Hear when someone else changes ${what}${on}`} class="watch-btn">{watching ? "Watching" : "Watch"}</Button>
+  </form>
+)}
+{Astro.locals.me !== null && error !== null && <span class="watch-err small" role="alert">Not watched: {error}</span>}
+<style>
+  .watch-form { display: inline; }
+  .watch-err { color: var(--fg-danger); }
+  .watch-form :global(.watch-btn[aria-pressed="true"]) { background: var(--bg-accent-subtle); border-color: var(--fg-accent); color: var(--fg-accent); }
+</style>
