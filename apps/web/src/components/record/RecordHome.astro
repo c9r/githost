@@ -140,7 +140,8 @@ const moreBranches = record.branches_total - record.branches.length;
         </section>
       )}
 
-      <section class="stack" aria-labelledby="notes-h">
+      {/* A project page leaves the section out when it has no notes; the root says how they come. */}
+      {(notes.length > 0 || !path) && <section class="stack" aria-labelledby="notes-h">
         <h2 id="notes-h">Recent notes</h2>
         <p class="muted small lede">Notes and decisions changed lately, newest first.</p>
         {notes.length === 0 ? (
@@ -158,7 +159,7 @@ const moreBranches = record.branches_total - record.branches.length;
             ))}
           </ul>
         )}
-      </section>
+      </section>}
     </div>
 
     <aside class="stack-lg" aria-label="For you, and who's doing what">
