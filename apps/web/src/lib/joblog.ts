@@ -36,7 +36,7 @@ const STAMP = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z ?/;
 
 // ---- ANSI ----
 // Tools write color under FORCE_COLOR (vitest, cargo, pnpm). SGR colors map to the theme's
-// text tokens (held at 4.5:1 or more in both themes by test/contrast.test.mjs), not xterm's
+// text tokens (held at 4.5:1 or more in both themes by test/contrast.test.ts), not xterm's
 // palette: red → danger, green → success, yellow → attention, blue and cyan → accent,
 // magenta → done, black and dim → muted, white → default. Backgrounds and 256/true colors
 // other than the basic 16 are dropped; every other escape sequence and control byte is removed.

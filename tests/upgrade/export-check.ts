@@ -1,14 +1,14 @@
-// Export and restore (docs/BACKUP.md), on the upgrade test's seeded state (tests/upgrade/run.mjs):
+// Export and restore (docs/BACKUP.md), on the upgrade test's seeded state (tests/upgrade/run.ts):
 // export the seeded repository `upa` with scripts/backup.ts, verify the files, restore them into a
 // new repository on the same instance, back up the whole instance (accounts too), and restore the
-// backup onto a second, empty instance; then read each copy as the original was read (snapshot.mjs)
+// backup onto a second, empty instance; then read each copy as the original was read (snapshot.ts)
 // and compare, and compare the accounts. Returns problems as readable lines.
 import { join } from "node:path";
 import { readFileSync } from "node:fs";
 import { backupAll, client, exportAccounts, exportRepo, restoreAll, restoreRepo, verifyExport } from "../../scripts/backup.ts";
-import { compare, snapshot } from "./snapshot.mjs";
+import { compare, snapshot } from "./snapshot.ts";
 
-/** The seed's grants on upa (seed.mjs): a restore keeps the target's access, so they're granted again. */
+/** The seed's grants on upa (seed.ts): a restore keeps the target's access, so they're granted again. */
 const GRANTS = { "bot-a": "write", "bot-b": "write", hal: "write", rot: "read" };
 
 /**
@@ -18,7 +18,7 @@ const GRANTS = { "bot-a": "write", "bot-b": "write", hal: "write", rot: "read" }
  * ci_dispatches), so one that was queued or in progress comes back completed and `cancelled`,
  * saying so (CiStore.restored; apps/gateway/test/ci-restored.test.ts), and its waiting_for_runner
  * goes from an object to null. The seed's run always completes before a seed is cached
- * (run.mjs), so this compare never meets one; if it does, the difference should show.
+ * (run.ts), so this compare never meets one; if it does, the difference should show.
  */
 // Ids name the repository by its id (node ids too, api/graphql/ids.ts, as GraphQL's always did), so
 // a repository restored as a new one answers new ids: they differ, the rest must not.

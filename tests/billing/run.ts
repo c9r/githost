@@ -2,7 +2,7 @@
 // Billing end to end (docs/DEPLOY.md "Billing with Stripe"): githost with plans and Stripe
 // configured, against Stripe's official API mock, with webhook fixtures signed as Stripe signs them.
 //
-//   node tests/billing/run.mjs --serve
+//   node tests/billing/run.ts --serve
 //
 // What runs:
 // - stripe-mock (tests/billing/fetch-pinned.ts; pinned, verified), which answers every call
@@ -32,7 +32,7 @@ import { toolPath } from "./fetch-pinned.ts";
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const SERVE = process.argv.includes("--serve");
 if (!SERVE) {
-  console.error("usage: node tests/billing/run.mjs --serve (it needs its own host, configured for billing)");
+  console.error("usage: node tests/billing/run.ts --serve (it needs its own host, configured for billing)");
   process.exit(2);
 }
 const tmp = mkdtempSync(join(tmpdir(), "githost-billing-"));

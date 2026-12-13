@@ -1,5 +1,5 @@
 // Mock of the issues and pull requests API (docs/API.md, "Issues and pull requests"): GitHub's
-// v3 shapes for the fixtures in api.js. Pull requests are the reviews; issues are fixed.
+// v3 shapes for the fixtures in api.ts. Pull requests are the reviews; issues are fixed.
 const H = 3600_000;
 const iso = (ms) => (ms ? new Date(ms).toISOString() : null);
 const user = (login, kind) => ({ login, type: kind === "agent" ? "Bot" : "User", site_admin: false });

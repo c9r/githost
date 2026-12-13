@@ -206,7 +206,7 @@ const since = () => `${((performance.now() - t0) / 1000).toFixed(1)}s`;
 // UI is <dir>/web (a copy of apps/web/dist), and the gateway uses apps/gateway/build/wire.wasm as
 // last built. scripts/gate.ts builds once and starts every suite's serves this way, so parallel
 // serves in one checkout neither queue on the build lock nor see another suite rebuild the web UI
-// (apps/web's ui.test.mjs runs `astro build` into apps/web/dist).
+// (apps/web's ui.test.ts runs `astro build` into apps/web/dist).
 const prebuilt = process.env.GITHOST_PREBUILT;
 const webDist = prebuilt ? join(prebuilt, "web") : join(root, "apps/web/dist");
 let binary: Record<string, Promise<string>>, native: Promise<void>, workers: Promise<void>;

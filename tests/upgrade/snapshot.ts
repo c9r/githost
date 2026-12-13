@@ -1,12 +1,12 @@
-// The upgrade test's reader (tests/upgrade/run.mjs): read back everything seed.mjs made, as a plain
+// The upgrade test's reader (tests/upgrade/run.ts): read back everything seed.ts made, as a plain
 // object, so two serves of the same state (old code, new code) can be compared.
 //
 //   snapshot({ base, admin, manifest, work }) → object
 //   compare(before, after) → [difference] (human-readable strings; [] when nothing seeded was lost)
 //
 // CLI (debugging):
-//   node tests/upgrade/snapshot.mjs <base> <admin> <manifest.json> <work>   → the snapshot on stdout
-//   node tests/upgrade/snapshot.mjs --compare <before.json> <after.json>    → differences, exit 1 if any
+//   node tests/upgrade/snapshot.ts <base> <admin> <manifest.json> <work>   → the snapshot on stdout
+//   node tests/upgrade/snapshot.ts --compare <before.json> <after.json>    → differences, exit 1 if any
 //
 // What differs legitimately between two serves is normalized here: the origin inside URLs is
 // replaced with <BASE> (and host:port with <HOST>), arrays of objects are sorted (and compared) by
@@ -333,7 +333,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     process.exit(d.length ? 1 : 0);
   }
   const [base, admin, manifestPath, work] = args;
-  if (!base || !admin || !manifestPath || !work) { console.error("usage: node tests/upgrade/snapshot.mjs <base> <admin> <manifest.json> <work> | --compare <a.json> <b.json>"); process.exit(2); }
+  if (!base || !admin || !manifestPath || !work) { console.error("usage: node tests/upgrade/snapshot.ts <base> <admin> <manifest.json> <work> | --compare <a.json> <b.json>"); process.exit(2); }
   mkdirSync(work, { recursive: true });
   const t = Date.now();
   const snap = await snapshot({ base, admin, manifest: JSON.parse(readFileSync(manifestPath, "utf8")), work });

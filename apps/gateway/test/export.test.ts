@@ -1,5 +1,5 @@
 // Export and restore, the Repo DO's side (src/repo/export.ts, docs/BACKUP.md). The whole path, through
-// the API and git on seeded state, is tests/upgrade (export-check.mjs).
+// the API and git on seeded state, is tests/upgrade (export-check.ts).
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { repoStub } from "../src/env";

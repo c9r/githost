@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // The real GitHub CLI against githost (docs/API.md, "gh"): a pinned gh release
-// (tests/gh/fetch-gh.mjs) drives the host as an agent, the way it would drive GitHub.
+// (tests/gh/fetch-gh.ts) drives the host as an agent, the way it would drive GitHub.
 //
-//   node tests/gh/run.mjs --serve [--only api,repo,issue,pr,run] [--record]
+//   node tests/gh/run.ts --serve [--only api,repo,issue,pr,run] [--record]
 //
 // Transport: GH_HOST=github.localhost, with HTTP_PROXY/HTTPS_PROXY at the serve port. gh sends REST
 // to http://api.github.localhost/…, GraphQL to http://api.github.localhost/graphql, and git to
@@ -26,7 +26,7 @@ import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { servePort } from "../port.ts";
-import { ghPath, VERSION } from "./fetch-gh.mjs";
+import { ghPath, VERSION } from "./fetch-gh.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "../..");
@@ -54,7 +54,7 @@ let GH;
 try {
   GH = ghPath();
 } catch (e) {
-  console.error(`FAIL gh ${VERSION} not cached and couldn't be fetched: run node tests/gh/fetch-gh.mjs once with network (${String(e.message).split("\n")[0]})`);
+  console.error(`FAIL gh ${VERSION} not cached and couldn't be fetched: run node tests/gh/fetch-gh.ts once with network (${String(e.message).split("\n")[0]})`);
   process.exit(1);
 }
 
@@ -344,6 +344,6 @@ if (RECORD) {
   console.log(`recorded: catalog now has ${catalog.graphql.length} GraphQL operations and ${catalog.rest.length} REST calls`);
 }
 console.log(`INFO operations seen: ${seen.graphql.size} GraphQL, ${seen.rest.size} REST`);
-if (pendings) console.log(`INFO ${pendings} pending (not run): see PENDING in tests/gh/run.mjs`);
+if (pendings) console.log(`INFO ${pendings} pending (not run): see PENDING in tests/gh/run.ts`);
 console.log(failures ? `${failures} failed` : "all passed");
 process.exit(failures ? 1 : 0);
