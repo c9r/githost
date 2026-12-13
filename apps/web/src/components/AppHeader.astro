@@ -3,17 +3,19 @@
  * The global header. Wide (≥ 1012px): brand, the sections inline, search, create, notifications,
  * avatar. Narrow: the sections move into a navigation drawer behind the ☰ button, and search
  * becomes an icon. Every menu is a native <details>: keyboard-operable with no JavaScript.
- * Signed out (a public repository's pages): the brand, then Sign in (back to this page) and Get
- * started; no search, create, notifications or avatar, which all need an account. On phones,
- * signed in, the bar has no brand (the owner): menu, the section's name, then the controls; home
- * and the brand are the drawer's first item.
+ * Signed out, only what works for someone without an account (design, 2026-12-13): the brand (to
+ * the front page), Docs, and on the right Sign in (back to this page) and Get started where joining
+ * is open; inside a public repository, search scoped to it (elsewhere search finds nothing signed
+ * out, so it isn't offered). No sections, create, notifications or avatar: each asks for an account.
+ * On phones, signed in, the bar has no brand (the owner): menu, the section's name, then the
+ * controls; home and the brand are the drawer's first item.
  *
  * The unread dot reads `Astro.locals.unread` (set by middleware from platform's notifications
  * count; absent means no dot).
  *
- * `reader`: a page anyone may read (the docs). Signed out, it shows the sections and search too,
- * with Sign in and Get started where the create menu, bell and avatar go, in the same width, so the signed-in
- * header (the docs' server island) replaces it without moving anything.
+ * `reader`: a prerendered page anyone may read (the docs). It can't ask the join policy (it makes no
+ * subrequests), so signed out it offers Get started; the signed-in header (the docs' server island)
+ * replaces it at the same height.
  */
 import { avatarMenu, createMenu, SECTIONS, type SectionKey } from "../lib/nav";
 import { dashboardPath, notificationsPath, repoSearchPath, searchPath } from "../lib/format";
@@ -29,7 +31,7 @@ interface Props {
   section?: SectionKey | null;
   /** On a repository's pages: search scopes to it (a chip in the field, removable). */
   repo?: { name: string; full: string } | null;
-  /** A public page: signed out, the sections, search and Sign in show (see above). */
+  /** A prerendered public page (the docs): signed out, Get started without asking (see above). */
   reader?: boolean | undefined;
   /** Narrow screens' title when the page is in no section ("Docs"). */
   label?: string | undefined;
@@ -40,8 +42,8 @@ const { section = null, repo = null, reader = false, label, path = Astro.url.pat
 /** The scope chip's words: the repository's own name. */
 const scopeName = repo ? repo.full.split("/").at(-1)! : "";
 const me = Astro.locals.me;
-/** The sections, search and tools show: signed in, or on a page a reader may see signed out. */
-const full = me !== null || reader;
+/** The sections, search and account tools show only signed in. */
+const full = me !== null;
 /** Signed out, both ways in come back to this page (inside the island, Astro.url is the island's). */
 const back = encodeURIComponent(path === Astro.url.pathname ? path + Astro.url.search : path);
 const unread = Astro.locals.unread ?? 0;
@@ -49,8 +51,9 @@ const unread = Astro.locals.unread ?? 0;
 // rule); on an invitation-only instance the header says Sign in alone. A page anyone may read (the
 // docs, prerendered and making no subrequests) can't ask, and keeps its own account group; the
 // sign-in pages are the way in already, and offer joining themselves where it's open.
-const canJoin =
-  !full && path !== "/signin" && !path.startsWith("/signin/")
+const canJoin = reader
+  ? true
+  : !full && path !== "/signin" && !path.startsWith("/signin/")
     ? await Astro.locals.api.signInInfo().then(
         (i) => i.providers.length > 0 && i.join !== undefined && i.join !== "invite",
         () => false,
@@ -95,12 +98,31 @@ const q = path === "/search" ? (Astro.url.searchParams.get("q") ?? "") : "";
       </nav>
     )}
     {!full && (
-      <div class="app-header-tools signed-out">
-        <a class="signin-link" href={`/signin?next=${back}`}>Sign in</a>
-        {canJoin && <Button variant="primary" size="sm" href={`/signin?join=1&next=${back}`}>Get started</Button>}
+      <nav class="sections sections-out" aria-label="Main">
+        <ul>
+          <li><a href="/docs" aria-current={path === "/docs" || path.startsWith("/docs/") ? "page" : undefined}><span class="section-label" data-text="Docs">Docs</span></a></li>
+        </ul>
+      </nav>
+    )}
+    {!full && (
+      <div class="app-header-tools">
+        {repo && (
+          <form class="search" role="search" aria-label={`Search ${repo.full}`} method="get" action={searchPath()}>
+            <label for="global-search" class="sr-only">Search {repo.full}</label>
+            <Icon name="search" class="search-icon" />
+            <input type="hidden" name="repo" value={repo.full} />
+            <input id="global-search" name="q" type="search" value={q} placeholder={`Search ${scopeName}`} autocomplete="off" aria-keyshortcuts="/" />
+            <kbd class="search-key" aria-hidden="true">/</kbd>
+          </form>
+        )}
+        {repo && <a class="icon-btn search-link" href={repoSearchPath(repo.name)} aria-label={`Search ${repo.full}`}><Icon name="search" /></a>}
+        <div class="signed-out">
+          <a class="signin-link" href={`/signin?next=${back}`}>Sign in</a>
+          {canJoin && <Button variant="primary" size="sm" href={`/signin?join=1&next=${back}`}>Get started</Button>}
+        </div>
       </div>
     )}
-    {full && (
+    {me !== null && (
       <div class="app-header-tools">
         <form class:list={["search", { scoped: !!repo }]} role="search" aria-label="Site" method="get" action={searchPath()} style={repo ? `--scope-ch:${Math.min(scopeName.length, 14)}` : undefined}>
           <label for="global-search" class="sr-only">Search</label>
@@ -116,12 +138,6 @@ const q = path === "/search" ? (Astro.url.searchParams.get("q") ?? "") : "";
           <kbd class="search-key" aria-hidden="true">/</kbd>
         </form>
         <a class="icon-btn search-link" href={repo ? repoSearchPath(repo.name) : searchPath()} aria-label={repo ? `Search ${repo.full}` : "Search"}><Icon name="search" /></a>
-        {me === null ? (
-          <div class="header-account signed-out">
-            <a class="signin-link" href={`/signin?next=${back}`}>Sign in</a>
-            <Button variant="primary" size="sm" href={`/signin?join=1&next=${back}`}>Get started</Button>
-          </div>
-        ) : (
         <div class="header-account">
         <Menu label="Create new…" icon="plus" caret align="end" class="create-menu">
           {create.length > 0 ? (
@@ -154,7 +170,6 @@ const q = path === "/search" ? (Astro.url.searchParams.get("q") ?? "") : "";
           </form>
         </Menu>
         </div>
-        )}
       </div>
     )}
   </div>
