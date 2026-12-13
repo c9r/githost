@@ -1,66 +1,47 @@
 ---
 /**
- * An issue file's page: /<owner>/<repo>/issues/file/<path>. The issue as its conversation reads it
- * (docs/api/record.md "Conversations, one model"): the issue it's part of above its title, its
- * state, whose it is and who opened it, its text, its children by state with how many are done,
- * then its comments. When it's closed, the newest comment by an assignee is how it closed, and it
- * says so: that's the assignee's account, not a check githost ran. Whoever may write to its branch
- * comments, closes and reopens it here, each a commit as them.
+ * An issue file's page, at the file's own path under the record (/<owner>/<repo>/record/<path>.md):
+ * the issue as its conversation reads it (docs/api/record.md "Conversations, one model"). The issue
+ * it's part of above its title; its state, whose it is and who opened it; its text; its children
+ * by state with how many are done; then its comments. When it's closed, the newest comment by an
+ * assignee is how it closed, and it says so: that's the assignee's account, not a check githost
+ * ran. Whoever may comment gets a form that posts back to the page (the record page commits it).
+ *
+ * @example <IssueFile name="acme/plans" repo={repo} conv={conv} doc={doc} note={note} />
  */
-import Layout from "../../../../../layouts/Layout.astro";
-import Breadcrumbs from "../../../../../components/Breadcrumbs.astro";
-import Button from "../../../../../components/Button.astro";
-import Flash from "../../../../../components/Flash.astro";
-import Icon from "../../../../../components/Icon.astro";
-import Label from "../../../../../components/Label.astro";
-import PageHeader from "../../../../../components/PageHeader.astro";
-import StateLabel from "../../../../../components/StateLabel.astro";
-import Time from "../../../../../components/Time.astro";
-import Who from "../../../../../components/Who.astro";
-import Comment from "../../../../../components/collab/Comment.astro";
-import Body from "../../../../../components/collab/Body.astro";
-import type { User } from "../../../../../lib/collab";
-import { after, failure } from "../../../../../lib/collab-forms";
-import { titleOf } from "../../../../../lib/board-order";
-import { blobPath, plural, repoParam } from "../../../../../lib/format";
-import { nested } from "../../../../../lib/nest";
-import { flash, load } from "../../../../../lib/page";
-import { boardPath, issueFilePath, recordPath, shortRef, type ConversationWho, type FileConversation } from "../../../../../lib/record";
+import Breadcrumbs from "../Breadcrumbs.astro";
+import Button from "../Button.astro";
+import Flash from "../Flash.astro";
+import Icon from "../Icon.astro";
+import Label from "../Label.astro";
+import PageHeader from "../PageHeader.astro";
+import StateLabel from "../StateLabel.astro";
+import Time from "../Time.astro";
+import Who from "../Who.astro";
+import Comment from "../collab/Comment.astro";
+import type { Readme } from "../../lib/api";
+import type { User } from "../../lib/collab";
+import { titleOf } from "../../lib/board-order";
+import { blobPath, plural } from "../../lib/format";
+import { nested } from "../../lib/nest";
+import { boardPath, issueFilePath, recordPath, shortRef, type ConversationWho, type FileConversation } from "../../lib/record";
 
-const name = repoParam(Astro.params);
-const path = (Astro.params.path ?? "").replace(/^\/+/, "");
-const { api } = Astro.locals;
-const here = issueFilePath(name, path);
-if (!path.endsWith(".md")) return Astro.rewrite("/404");
-
-// Comment, close or reopen: a commit as the caller on the issue's branch. A comment goes first, so
-// "Close with comment" reads as the comment, then the close.
-if (Astro.request.method === "POST") {
-  const form = await Astro.request.formData().catch(() => null);
-  const text = String(form?.get("markdown") ?? "").trim();
-  const act = String(form?.get("action") ?? "");
-  const state = act === "close" ? "closed" : act === "reopen" ? "open" : undefined;
-  if (form === null || (text === "" && state === undefined)) return Astro.redirect(after(here, { failed: "Write a comment, or close or reopen the issue." }), 303);
-  try {
-    if (text !== "") await api.commentOnFile(name, path, text);
-    if (state !== undefined) await api.setFileState(name, path, state);
-    return Astro.redirect(after(here, { done: state === "closed" ? "Closed." : state === "open" ? "Reopened." : "Commented." }), 303);
-  } catch (e) {
-    return Astro.redirect(after(here, { failed: failure(e) }), 303);
-  }
+interface Props {
+  name: string;
+  repo: { defaultBranch?: string | null | undefined };
+  conv: FileConversation;
+  /** The issue file rendered, or null to show its text as written. */
+  doc: Readme | null;
+  /** What the last post did, from the redirect. */
+  note: { kind: "ok" | "bad"; text: string } | null;
 }
-
-const data = await load(Astro, () => Promise.all([api.repo(name), api.fileConversation(name, path)]));
-if (data instanceof Response) return data;
-const [repo, conv] = data as [Awaited<ReturnType<typeof api.repo>>, FileConversation];
+const { name, repo, conv, doc, note } = Astro.props;
+const path = conv.subject.path ?? "";
 const { subject, parent, children, viewer } = conv;
 const base = shortRef(repo.defaultBranch ?? "main");
 const branch = subject.branch !== null ? shortRef(subject.branch) : base;
 const project = subject.project ?? "";
-// The issue's text as the file renders (headings and lists, its own title left to the page's h1).
-const doc = await api.readme(name, { ref: branch, path }).catch(() => null);
 const [opening, ...comments] = conv.entries;
-const note = flash(Astro.url);
 
 const login = (a: string) => a.replace(/^@/, "");
 const same = (a: string, b: string) => login(a).toLowerCase() === login(b).toLowerCase();
@@ -82,7 +63,6 @@ const crumbs = [
 ];
 const created = subject.created !== null ? Date.parse(subject.created) : NaN;
 ---
-<Layout title={`${subject.title} · ${repo.name}`} repo={{ name, tab: "record", detail: { ...repo, record: true } }}>
   <article class="issue stack-lg">
     <div class="stack-sm">
       <Breadcrumbs items={crumbs} />
@@ -171,7 +151,6 @@ const created = subject.created !== null ? Date.parse(subject.created) : NaN;
       </aside>
     </div>
   </article>
-</Layout>
 <style>
   .issue :global(.page-header h1) { font-size: var(--text-2xl); line-height: 1.2; }
   .issue-parent { margin: 0; color: var(--fg-muted); }

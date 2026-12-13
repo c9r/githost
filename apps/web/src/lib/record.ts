@@ -256,9 +256,9 @@ export type FileConversation = {
   pending: boolean;
   viewer: { write: boolean; comment: boolean; triage: boolean };
 };
-/** An issue file's page: /<owner>/<repo>/issues/file/<path>. */
+/** An issue file's page: the file's own path under the record, /<owner>/<repo>/record/<path>.md. */
 export const issueFilePath = (repo: string, path: string) =>
-  `${repoPath(repo)}/issues/file/${path.split("/").map(encodeURIComponent).join("/")}`;
+  `${repoPath(repo)}/record/${path.split("/").map(encodeURIComponent).join("/")}`;
 /** A project's board: /<owner>/<repo>/board, or /board/<project>. */
 export const boardPath = (repo: string, project = "") =>
   `${repoPath(repo)}/board${project !== "" ? `/${project.split("/").map(encodeURIComponent).join("/")}` : ""}`;

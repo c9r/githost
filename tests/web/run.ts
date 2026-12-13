@@ -4350,7 +4350,7 @@ try {
         "done folds to its count",
       );
       expect(
-        /href="\/acceptance\/brd\/issues\/file\/launch\/issues\/tiles\.md"/.test(
+        /href="\/acceptance\/brd\/record\/launch\/issues\/tiles\.md"/.test(
           r.html,
         ) && /· web\s*<\/span>/.test(r.html),
         `a card opens its issue page, and one from below names its project: ${/href="[^"]*tiles[^"]*"/.exec(r.html)?.[0] ?? "no link"} ${/<span[^>]*>· [^<]*<\/span>/.exec(r.html)?.[0] ?? "no project"}`,
@@ -4553,7 +4553,7 @@ try {
       await git(bw, "add", ".");
       await git(bw, "commit", "-qm", "A goal and its children");
       await git(bw, "push", "-q", bremote, "main");
-      const issue = "/acceptance/brd/issues/file/launch/issues/goal.md";
+      const issue = "/acceptance/brd/record/launch/issues/goal.md";
       let g = await b.get(issue);
       for (let i = 0; i < 40 && !g.html.includes("1 of 2 done"); i++) {
         await new Promise((ok) => setTimeout(ok, 250));
@@ -4564,21 +4564,19 @@ try {
           /<h1[^>]*>Ship the docs<\/h1>/.test(g.html) &&
           g.html.includes("1 of 2 done") &&
           g.html.includes(
-            'href="/acceptance/brd/issues/file/launch/issues/shots.md"',
+            'href="/acceptance/brd/record/launch/issues/shots.md"',
           ) &&
           g.html.indexOf("Take the screenshots") <
             g.html.indexOf("Write the start page") &&
           />Done when</.test(g.html),
         `the issue page: its title, its text, its children open first with how many are done: ${g.status}`,
       );
-      const kid = await b.get(
-        "/acceptance/brd/issues/file/launch/issues/shots.md",
-      );
+      const kid = await b.get("/acceptance/brd/record/launch/issues/shots.md");
       const stray = await b.get(
-        "/acceptance/brd/issues/file/launch/issues/stray.md",
+        "/acceptance/brd/record/launch/issues/stray.md",
       );
       expect(
-        /Part of\s*<a href="\/acceptance\/brd\/issues\/file\/launch\/issues\/goal\.md">Ship the docs<\/a>/.test(
+        /Part of\s*<a href="\/acceptance\/brd\/record\/launch\/issues\/goal\.md">Ship the docs<\/a>/.test(
           kid.html,
         ) &&
           /launch\/issues\/gone\.md<\/code>\s*<span>\(not found\)/.test(
@@ -4610,7 +4608,7 @@ try {
       const fromBoard = await b.get(page);
       expect(
         fromBoard.html.includes(
-          'href="/acceptance/brd/issues/file/launch/issues/tiles.md"',
+          'href="/acceptance/brd/record/launch/issues/tiles.md"',
         ),
         "a card on the board opens its issue page",
       );
@@ -4625,7 +4623,7 @@ try {
           /Part of <code[^>]*>launch\/issues\/gone\.md<\/code> \(not found\)/.test(
             fromBoard.html,
           ),
-        `cards name their parent and a goal its progress: ${/<p class="board-progress[^]*?<\/p>/.exec(fromBoard.html)?.[0].replace(/<[^>]*>/g, "") ?? "no progress"}`,
+        `cards name their parent and a goal its progress: ${/<p class="board-progress[\s\S]*?<\/p>/.exec(fromBoard.html)?.[0].replace(/<[^>]*>/g, "") ?? "no progress"}`,
       );
     },
   );
