@@ -83,6 +83,10 @@ export const CEILINGS: Record<string, number> = {
   "search/index.astro": 4,
   "seen.ts": 2,
   "settings/agents.astro": 3,
+  // The owner's connector: the shell's 2, then one call (the list, or a revoke that redirects).
+  "settings/connections.astro": 3,
+  // The shell's 2, then the sealed request's view, or the consent's one POST (which redirects).
+  "oauth/consent.astro": 3,
   // Sign-in (src/signin/): the shell's 2, then the instance's settings (and a form's one write).
   "settings/instance/sign-in.astro": 4,
   // The shell's 2, the person's identities, the enabled providers.

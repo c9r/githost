@@ -3,14 +3,32 @@
 // token routes straight to its Account DO with no lookup. Stored as SHA-256 hex: 256-bit
 // secrets need no KDF.
 
-export type TokenKind = "p" | "s";
+/**
+ * p: a personal access token; s: a session; and the owner's connector (accounts/connector.ts):
+ * u, an access token (GitHub's `ghu_`, a user-to-server token); r, its refresh token (`ghr_`);
+ * c, an authorization code. Only p and s are rows of the tokens table.
+ */
+export type TokenKind = "p" | "s" | "u" | "r" | "c";
 
 const SECRET = 43;
-const FORMAT = /^gh([po])_([A-Za-z0-9_-]{43})(.+)$/;
+const FORMAT = /^gh([pourc])_([A-Za-z0-9_-]{43})(.+)$/;
 
 // Sessions are `gho_` (GitHub's prefix for OAuth user tokens); `ghs_` is a job's GITHUB_TOKEN
 // (auth/jobtoken.ts), as on GitHub. The stored kind stays "s".
-const PREFIX: Record<TokenKind, string> = { p: "ghp_", s: "gho_" };
+const PREFIX: Record<TokenKind, string> = {
+  p: "ghp_",
+  s: "gho_",
+  u: "ghu_",
+  r: "ghr_",
+  c: "ghc_",
+};
+const KIND: Record<string, TokenKind> = {
+  p: "p",
+  o: "s",
+  u: "u",
+  r: "r",
+  c: "c",
+};
 
 export function mintToken(kind: TokenKind, login: string): string {
   const b = crypto.getRandomValues(new Uint8Array(32));
@@ -29,7 +47,8 @@ export function parseToken(
   const m = FORMAT.exec(token);
   if (m === null) return null;
   const [, k, , login] = m;
-  return login === undefined ? null : { kind: k === "o" ? "s" : "p", login };
+  const kind = k === undefined ? undefined : KIND[k];
+  return login === undefined || kind === undefined ? null : { kind, login };
 }
 
 /** Most a token may live: a year. People's default: 90 days. */

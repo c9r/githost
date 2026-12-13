@@ -83,3 +83,48 @@ someone else. All three return the decision's link, the one to send whoever deci
 `repo` is `owner/name`. A result's text is at most 90,000 characters; past it the tool asks for
 less. A Claude Code session reaches it with `.mcp.json`:
 `{"mcpServers": {"githost": {"type": "http", "url": "https://<host>/mcp", "headers": {"Authorization": "Bearer ${GITHOST_TOKEN}"}}}}`.
+
+## Connecting as yourself: githost as an OAuth authorization server
+
+A person connects an app, such as a Claude chat, to githost's MCP server as themselves, with OAuth
+2.1 (the MCP authorization spec). githost is its own authorization server: what it grants lives
+in your account, and you can end it under Settings → Connections.
+
+- **Discovery.** `/mcp` without a token answers 401 with
+  `WWW-Authenticate: Bearer resource_metadata="<origin>/.well-known/oauth-protected-resource/mcp", scope="mcp"`.
+  That document (RFC 9728) names the resource, `<origin>/mcp`, and githost as its authorization
+  server. `GET /.well-known/oauth-authorization-server` (RFC 8414) gives `authorization_endpoint`
+  (`/oauth/authorize`), `token_endpoint` (`/oauth/token`), `code_challenge_methods_supported: ["S256"]`,
+  `token_endpoint_auth_methods_supported: ["none"]` and `client_id_metadata_document_supported: true`.
+  There is no registration endpoint.
+- **The client is its metadata document.** `client_id` is the https URL of a JSON document with
+  that same `client_id`, its `redirect_uris` and, optionally, `client_name`. githost fetches it
+  once (no redirects followed, at most 16 KiB, 5 s) and reuses it for a few minutes. The
+  `redirect_uri` must be one it lists exactly; a loopback one may differ in port. Only public
+  clients (`token_endpoint_auth_method: none`).
+- **Authorize.** `GET /oauth/authorize` with `response_type=code`, `client_id`, `redirect_uri`,
+  `code_challenge` and `code_challenge_method=S256`, `state`, `scope` (`mcp`, `offline_access`)
+  and `resource` (`<origin>/mcp`; nothing else is granted). A client or redirect githost can't
+  trust is an error page, with no redirect. Any other error goes back to the redirect with `error`,
+  `state` and `iss`. Otherwise the browser goes to the consent page, which signs you in first and
+  names the app from its own document, marked unverified. Approving redirects with `code`, `state`
+  and `iss`. A code lasts 60 seconds.
+- **Token.** `POST /oauth/token` (form-encoded): `grant_type=authorization_code` with `code`,
+  `code_verifier`, `client_id` and `redirect_uri`; or `grant_type=refresh_token` with
+  `refresh_token` and `client_id`. It answers `{access_token, refresh_token, token_type: "Bearer",
+  expires_in: 3600, scope}`. Errors are OAuth's (`invalid_grant`, `invalid_target`, …).
+  - A code is single use, and using one twice ends the connection it made.
+  - A refresh token is used once. The one just replaced may be used once more within 60 seconds
+    (a retry after a lost answer). That gives a fresh pair and ends the pair its first use gave.
+    Any other reuse ends the connection.
+  - A connection ends after 30 days unused, or a year after you made it, however it's used.
+- **What the token reaches.** An access token (`ghu_…`) works at `/mcp` only, as you, and for
+  exactly `<origin>/mcp`. The API and git refuse it, and so does everything outside `/mcp`. For now
+  it sees the read tools. The connector's own tools, whose acts are labeled with how they came,
+  come next. Each call asks your account whether the connection still stands, so ending one stops
+  its tokens on their next request.
+- **Rate limits.** `/oauth/authorize` and `/oauth/token` are limited per address, because both
+  make githost fetch a URL the client names.
+- **Connections** (a session only): `GET /api/user/connections` lists yours
+  (`id`, `client_id`, `client_name`, `redirect_uri`, `resource`, `scope`, `created_at`,
+  `last_used_at`, `ends_at`, in milliseconds), and `DELETE /api/user/connections/<id>` ends one.

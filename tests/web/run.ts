@@ -4354,6 +4354,35 @@ try {
     },
   );
 
+  // The owner's connector pages (tests/api/oauth.ts drives the whole flow, a real app's request
+  // included): here, each page as it stands without one, audited like the rest.
+  await check(
+    "connections: Settings → Connections lists none and is axe-clean; a consent page without a request says so",
+    async () => {
+      const list = await b.get("/settings/connections");
+      expect(list.status === 200, `/settings/connections: ${list.status}`);
+      expect(
+        list.html.includes(">Connections<"),
+        "/settings/connections: no Connections entry in the settings nav",
+      );
+      const v = await audit("/settings/connections", list.html);
+      expect(v.length === 0, `/settings/connections: ${v.join("\n    ")}`);
+      const none = await b.get("/oauth/consent");
+      expect(
+        none.html.includes("Can&#39;t connect") ||
+          none.html.includes("Can't connect"),
+        `/oauth/consent without a request: ${none.status}`,
+      );
+      const forged = await b.get("/oauth/consent?req=forged");
+      expect(
+        forged.status >= 400 && forged.status < 500,
+        `/oauth/consent with a forged request: ${forged.status}`,
+      );
+      const w = await audit("/oauth/consent?req=forged", forged.html);
+      expect(w.length === 0, `/oauth/consent: ${w.join("\n    ")}`);
+    },
+  );
+
   await check(
     "settings: create a token, see it once, use it, revoke it; profile and tokens axe-clean",
     async () => {

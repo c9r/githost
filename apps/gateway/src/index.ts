@@ -68,6 +68,7 @@ import { collabConsumer } from "./pulls/consumer";
 import type { QueueBody } from "./events/emit";
 import { BOOKMARK_HEADER, bookmark, withReads } from "./d1";
 import { mcp } from "./mcp/mcp";
+import { isOAuthPath, oauth } from "./oauth/oauth";
 export { Engine, EngineEgress } from "./container";
 export { Runner, RunnerEgress } from "./ci/runner";
 
@@ -328,6 +329,8 @@ async function route(req: Request, env: Env): Promise<Response> {
     return devClock(req, env, isAdminRequest(req, env));
   if (path === "/api/dev/r2" && req.method === "GET")
     return devR2(url, env, isAdminRequest(req, env));
+  // githost as the OAuth authorization server for /mcp (oauth/oauth.ts): metadata, authorize, token, connections.
+  if (isOAuthPath(path)) return oauth(req, env, url);
   // githost's MCP server (mcp/mcp.ts): each tool is a route here, called in-process, inside one meter.
   if (path === "/mcp")
     return mcp(req, env, url, { route: (r) => route(r, env), limited });
