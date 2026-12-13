@@ -1497,6 +1497,17 @@ mod tests {
         r.commit("issues/a.md", "---\nstate: todo\nrank: a2\n---\n# Fix the header\n\nAnd the footer.\n", "reorder and edit");
         let i = ask(json!({"from": from, "sig": sig}));
         assert_eq!(i["files"][0]["changed_keys"], json!(["#body", "rank"]));
+        assert_eq!(i["notes"], json!({"count": 0, "paths": [], "truncated": false}), "an issue edit is no note");
+        // Notes: Markdown written outside the issue folders; configuration and other files aren't.
+        let from = i["built_from"].as_str().unwrap().to_string();
+        r.write("docs/plan.md", "# Plan\n");
+        r.write("projects/web/README.md", "# Web\n");
+        r.write(".githost/notes.md", "# Config\n");
+        r.write("docs/plan.txt", "plan\n");
+        r.git(&["add", "."]);
+        r.git(&["commit", "-q", "-m", "notes"]);
+        let i = ask(json!({"from": from, "sig": sig}));
+        assert_eq!((i["mode"].clone(), i["notes"].clone()), (json!("diff"), json!({"count": 2, "paths": ["docs/plan.md", "projects/web/README.md"], "truncated": false})));
         // A deletion.
         let from = i["built_from"].as_str().unwrap().to_string();
         r.git(&["rm", "-q", "projects/web/issues/b.md"]);
