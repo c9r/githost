@@ -681,7 +681,8 @@ function announce(
         OVERLAP_PATHS,
       )
       .toArray();
-    if (!shared.length) continue;
+    const [first] = shared;
+    if (first === undefined) continue;
     // One agent's (or person's) own branches overlapping: nobody else to tell. The pusher saw the
     // `remote:` line; an event would only be noise in their own inbox.
     if (shared.every((s) => s.agent === p.name)) continue;
@@ -707,7 +708,6 @@ function announce(
     );
     const pr = prOf(sql, ref);
     const otherPr = prOf(sql, other);
-    const first = shared[0];
     const lead = `${first.path}${shared.length > 1 ? ` and ${shared.length - 1} more` : ""}`;
     const body = {
       paths: shared.slice(0, EVENT_PATHS).map((s) => s.path),

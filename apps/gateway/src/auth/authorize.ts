@@ -378,7 +378,10 @@ export async function authorize(
   repo: RepoName,
   want?: Want,
 ): Promise<Authorized> {
-  return (await authorizeAll(env, req, [repo], want))[0];
+  const [a] = await authorizeAll(env, req, [repo], want);
+  if (a === undefined)
+    throw new Error("authorizeAll answers once per repository");
+  return a;
 }
 
 /**
@@ -446,28 +449,37 @@ export async function authorizeAll(
     };
   };
   // The extras come from the first answer: they don't depend on the owner's view, so a fresh re-ask needn't repeat them.
-  const out = answers.map((a) => ({
-    ...build(a),
-    also: { push: a.push, advertisement: a.advertisement },
-  }));
+  const alsoOf = ({
+    push,
+    advertisement,
+  }: Access): NonNullable<Authorized["also"]> => ({
+    ...(push !== undefined ? { push } : {}),
+    ...(advertisement !== undefined ? { advertisement } : {}),
+  });
+  const out = answers.map((a) => ({ ...build(a), also: alsoOf(a) }));
   if (!want || !v || !login) return out;
   // A refusal on cached owner facts is asked again, fresh, once: a member added within the
   // cache's minute isn't refused. Only refusals pay for it.
-  const again = repos.map(
-    (_, i) =>
-      answers[i].cached &&
-      (!out[i].can(want.action, want.ref).ok ||
-        (!!want.write && out[i].role() !== "admin")),
-  );
+  const again = answers.map((a, i) => {
+    const o = out[i];
+    if (o === undefined)
+      throw new Error("authorizeAll: one answer per repository");
+    return (
+      a.cached &&
+      (!o.can(want.action, want.ref).ok ||
+        (!!want.write && o.role() !== "admin"))
+    );
+  });
   if (!again.some(Boolean)) return out;
   const fresh = await Promise.all(
     repos.map((r, i) =>
       again[i] ? repoStub(env, r.full).access(login, true, {}, chain) : null,
     ),
   );
-  return out.map((a, i) =>
-    fresh[i] ? { ...build(fresh[i]), also: a.also } : a,
-  );
+  return out.map((a, i) => {
+    const f = fresh[i];
+    return f ? { ...build(f), also: a.also } : a;
+  });
 }
 
 type Access = AccessAnswer;

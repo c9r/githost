@@ -21,7 +21,11 @@ import {
   OverlappingFieldsCanBeMergedRule,
 } from "graphql";
 import { type Env, publicOrigin } from "../../env";
-import { authenticate, authorizeAll } from "../../auth/authorize";
+import {
+  type Authenticated,
+  authenticate,
+  authorizeAll,
+} from "../../auth/authorize";
 import type { Meter } from "../../accounts/ratelimit";
 import { metered, RateLimited, rateHeaders } from "../../auth/meter";
 import { Dispatcher, type RepoScope } from "./dispatch";
@@ -178,13 +182,19 @@ async function graphqlRun(
   meter.cost = plan.cost;
   meter.write = op.operation === "mutation";
   const scopes = new Map<string, RepoScope>();
-  let auth;
+  let auth: Authenticated;
   if (plan.repos.length) {
     const all = await authorizeAll(env, req, plan.repos);
-    plan.repos.forEach((rn, i) =>
-      scopes.set(rn.full.toLowerCase(), { rn, auth: all[i] }),
-    );
-    auth = all[0];
+    for (const [i, rn] of plan.repos.entries()) {
+      const a = all[i];
+      if (a === undefined)
+        throw new Error("authorizeAll answers once per repository");
+      scopes.set(rn.full.toLowerCase(), { rn, auth: a });
+    }
+    const [first] = all;
+    if (first === undefined)
+      throw new Error("authorizeAll answers once per repository");
+    auth = first;
   } else auth = await authenticate(env, req);
   if (auth.badCredentials)
     return json({ message: "Bad credentials", documentation_url: DOCS }, 401);

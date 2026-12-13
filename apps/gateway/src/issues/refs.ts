@@ -49,9 +49,10 @@ export function references(text: string | null | undefined): Ref[] {
 /** The references a closing keyword names ("Fixes #3, closes #4" → 3, 4). */
 export function closingReferences(text: string | null | undefined): Ref[] {
   return collect(
-    [...prose(text).matchAll(CLOSING)].map((m) => {
-      const [repo, n] = m[1].split("#");
-      return { repo: repo || null, number: Number(n) };
+    [...prose(text).matchAll(CLOSING)].flatMap(([, ref]) => {
+      if (ref === undefined) return [];
+      const [repo, n] = ref.split("#");
+      return [{ repo: repo || null, number: Number(n) }];
     }),
   );
 }

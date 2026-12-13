@@ -45,9 +45,9 @@ export async function searchApi(
   url: URL,
 ): Promise<Response> {
   const path = url.pathname.replace(/\/+$/, "");
-  const ix = /^\/api\/v3\/search\/index\/([^/]+(?:\/[^/]+)?)$/.exec(path);
-  if (ix && req.method === "GET")
-    return indexStatus(req, env, decodeURIComponent(ix[1]));
+  const ix = /^\/api\/v3\/search\/index\/([^/]+(?:\/[^/]+)?)$/.exec(path)?.[1];
+  if (ix !== undefined && req.method === "GET")
+    return indexStatus(req, env, decodeURIComponent(ix));
   if (
     [
       "/api/v3/search/repositories",
@@ -126,7 +126,9 @@ export async function searchApi(
   };
   {
     // Always asked, even with nothing indexed, so an unreadable query is a 422 either way.
-    const at = manifests.length ? engineKey(manifests[0])! : "r0";
+    // Every indexed manifest has an engine key.
+    const [first] = manifests;
+    const at = (first ? engineKey(first) : null) ?? "r0";
     const res = await engineFetch(
       env,
       `${env.ENGINE_URL}/repos/${encodeURIComponent(at)}/search/query`,
@@ -258,7 +260,9 @@ async function indexStatus(
   const asked = await askRepos(env, req, [name], () => ({ kind: "index" }));
   if (asked instanceof Response)
     return asked.status === 422 ? json({ message: "Not Found" }, 404) : asked;
-  const m = asked.results[0].manifest ?? null;
+  const [r] = asked.results;
+  if (!r) throw new Error("askRepos answers each repository asked");
+  const m = r.manifest ?? null;
   return json({
     repository: fullOf(name),
     indexed: m?.indexed ?? null,

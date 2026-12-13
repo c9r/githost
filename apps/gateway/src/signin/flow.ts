@@ -22,13 +22,7 @@ import {
   HOST_SESSION_COOKIE,
   SESSION_COOKIE,
 } from "../auth/credentials";
-import {
-  accountStub,
-  type Env,
-  publicOrigin,
-  registry,
-  timingSafeEqual,
-} from "../env";
+import { accountStub, type Env, publicOrigin, timingSafeEqual } from "../env";
 import {
   type External,
   authorizeUrl,

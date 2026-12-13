@@ -219,7 +219,10 @@ function personSql(
     );
     args.push(at, at);
   }
-  return parts.length === 1 ? parts[0] : `(${parts.join(" OR ")})`;
+  const [only] = parts;
+  return parts.length === 1 && only !== undefined
+    ? only
+    : `(${parts.join(" OR ")})`;
 }
 
 function rangeSql(expr: string, r: Range, w: string[], args: unknown[]): void {
@@ -283,7 +286,12 @@ export function searchIssues(
     unmerged: `(i.pull = 1 AND NOT ${MERGED} AND ${STATE} = 'closed')`,
     draft: "coalesce(r.draft, 0) = 1",
   };
-  for (const v of q.is) w.push(IS[v]);
+  for (const v of q.is) {
+    const cond = IS[v];
+    // parseMeta lets through only the is:, state: and type: values IS has.
+    if (cond === undefined) throw new Error(`no condition for is:${v}`);
+    w.push(cond);
+  }
   for (const v of q.no)
     w.push(
       v === "label"

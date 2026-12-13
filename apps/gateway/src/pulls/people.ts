@@ -22,13 +22,17 @@ export function emailLogin(
   const e = email.trim().toLowerCase();
   const m = NOREPLY.exec(e);
   if (m) {
+    const [, id, login, host] = m;
+    if (login === undefined || host === undefined) return null;
     const u = new URL(origin);
-    return m[3] === u.host.toLowerCase() || m[3] === u.hostname.toLowerCase()
-      ? { login: m[2], id: m[1] ? Number(m[1]) : null }
+    return host === u.host.toLowerCase() || host === u.hostname.toLowerCase()
+      ? { login, id: id ? Number(id) : null }
       : null;
   }
-  const o = OWN.exec(e);
-  return o && o[1] !== "githost" ? { login: o[1], id: null } : null;
+  const own = OWN.exec(e)?.[1];
+  return own !== undefined && own !== "githost"
+    ? { login: own, id: null }
+    : null;
 }
 
 export type Person = ReturnType<typeof simpleUser> | null;
@@ -67,7 +71,7 @@ export async function commitPeople(
       login: a.login,
       type: a.type,
       owner: a.owner,
-      ownerType: a.ownerType,
+      ...(a.ownerType !== undefined ? { ownerType: a.ownerType } : {}),
     });
   };
 }

@@ -368,14 +368,15 @@ function accountBaseline(sql: SqlStorage): void {
     );
   `);
   ensureRateTables(sql);
-  for (const [col, ddl] of [
+  const added: readonly (readonly [col: string, ddl: string])[] = [
     ["bio", "ALTER TABLE account ADD COLUMN bio TEXT NOT NULL DEFAULT ''"],
     ["revoked_at", "ALTER TABLE account ADD COLUMN revoked_at INTEGER"],
     // An owner's caps on this agent's rate limits (JSON Caps), or null: the defaults.
     ["rate_limit", "ALTER TABLE account ADD COLUMN rate_limit TEXT"],
     // A Bot's owner's account id (provenance). Set at creation; older Bots get it from alarm().
     ["owner_id", "ALTER TABLE account ADD COLUMN owner_id INTEGER"],
-  ]) {
+  ];
+  for (const [col, ddl] of added) {
     try {
       sql.exec(`SELECT ${col} FROM account LIMIT 0`);
     } catch {
@@ -982,22 +983,25 @@ export class Account extends DurableObject<Env> {
       );
     const kind = t.kind as TokenKind;
     const tokenId = t.id as string;
-    const rate = meter
-      ? charge(this.sql, {
-          limits: limitsOf(this.env),
-          caps: this.caps(),
-          tokenId,
-          meter,
-          now,
-        })
-      : undefined;
+    // Without a meter, no rate key.
+    const rated = meter
+      ? {
+          rate: charge(this.sql, {
+            limits: limitsOf(this.env),
+            caps: this.caps(),
+            tokenId,
+            meter,
+            now,
+          }),
+        }
+      : {};
     if (kind === "s" || t.full)
-      return { account, kind, token: null, tokenId, rate };
+      return { account, kind, token: null, tokenId, ...rated };
     return {
       account,
       kind,
       tokenId,
-      rate,
+      ...rated,
       token: {
         id: t.id as string,
         permissions: JSON.parse(t.permissions as string),
@@ -1356,15 +1360,19 @@ export class Account extends DurableObject<Env> {
     // The cursor stops before the first that failed: the alarm tries it again (revoking twice is harmless).
     let after = s.after;
     let reached = 0;
-    for (let i = 0; i < rows.length; i++) {
+    for (const [i, c] of rows.entries()) {
       const o = out[i];
+      if (o === undefined)
+        throw new Error(
+          "revoke cascade: allSettled gave fewer results than calls",
+        );
       if (o.status === "rejected") {
         console.error(
-          `revoke cascade ${this.info()?.login} → ${rows[i].login}: ${(o.reason as Error)?.message}`,
+          `revoke cascade ${this.info()?.login} → ${c.login}: ${(o.reason as Error)?.message}`,
         );
         break;
       }
-      after = rows[i].id;
+      after = c.id;
       reached += 1 + (o.value ? o.value.reached : 0);
     }
     const more =
@@ -1395,9 +1403,10 @@ export class Account extends DurableObject<Env> {
         c.login,
       );
     const done = rows.length < CHILDREN_FILL_PAGE;
+    const last = rows.at(-1);
     this.sql.exec(
       "UPDATE account SET children_filled = ?",
-      done ? "done" : String(rows[rows.length - 1].id),
+      done || !last ? "done" : String(last.id),
     );
     return done;
   }
@@ -1415,12 +1424,10 @@ export class Account extends DurableObject<Env> {
       )
       .toArray();
     const page = rows.slice(0, RETIRE_PAGE);
+    const last = page.at(-1);
     return {
       logins: page.map((r) => r.login),
-      next:
-        rows.length > RETIRE_PAGE
-          ? page[page.length - 1].login.toLowerCase()
-          : null,
+      next: rows.length > RETIRE_PAGE && last ? last.login.toLowerCase() : null,
     };
   }
 
@@ -1868,9 +1875,9 @@ export class Account extends DurableObject<Env> {
     const p = this.payer();
     if (p) return p.admitPush(repo);
     const r = PlansOps.admitPush(this.env, this.sql, a.login, repo, Date.now());
-    return r.ok
-      ? { ...r, page: this.planPage() }
-      : { ok: false, refusal: this.paged(r.refusal) };
+    if (!r.ok) return { ok: false, refusal: this.paged(r.refusal) };
+    const page = this.planPage();
+    return page !== undefined ? { ...r, page } : r;
   }
 
   /** Would a push be refused now? Records nothing (a push's discovery, git.ts infoRefs). */
@@ -2223,7 +2230,7 @@ export class Account extends DurableObject<Env> {
    * and tokens 90 days after they ended (a page of each, docs/RETENTION.md), and fills a Bot's owner id and type when
    * it was made before ids were kept: one Registry lookup, once per account, never on a request.
    */
-  async alarm(): Promise<void> {
+  override async alarm(): Promise<void> {
     await this.backfillOwner();
     await this.backfillTree();
     await this.cascadeWork();
@@ -2375,7 +2382,10 @@ export class Account extends DurableObject<Env> {
         "SELECT repo, was, now FROM narrowed ORDER BY repo LIMIT 3",
       )
       .toArray();
-    const person = a.chain![a.chain!.length - 1].login;
+    // Rows were narrowed, so the walk had a chain (narrowPage answers none without one).
+    const person = a.chain?.at(-1)?.login;
+    if (person === undefined)
+      throw new Error(`narrow ${a.login}: narrowed rows but no chain`);
     try {
       await notifyAccount(
         this.env,

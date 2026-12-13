@@ -5,14 +5,7 @@
 // that names a new principal (a delegate, an ask's addressee) makes at most one Account DO call
 // of its own, reported in `x-githost-do-subrequests` (tests/api/budget.ts holds both).
 
-import {
-  ghBody,
-  ghFail,
-  ghJson,
-  noContent,
-  type Route,
-  type V3Ctx,
-} from "./v3";
+import { ghBody, ghFail, ghJson, type Route, type V3Ctx } from "./v3";
 import { perPage } from "../events/paging";
 import {
   roleOf,
@@ -44,8 +37,8 @@ const actorOf = (c: V3Ctx) => ({
   repo: c.full!.handle,
   name: c.actor.name,
   kind: c.actor.kind,
-  id: c.actor.id,
-  owner: c.actor.owner,
+  ...(c.actor.id !== undefined ? { id: c.actor.id } : {}),
+  ...(c.actor.owner !== undefined ? { owner: c.actor.owner } : {}),
   ownerId: c.actor.ownerId ?? null,
   ownerType: c.actor.ownerType ?? null,
   ...(c.actor.chain?.length ? { chain: c.actor.chain } : {}),

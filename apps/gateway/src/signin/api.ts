@@ -90,11 +90,17 @@ export async function signInRoutes(
         })),
       );
     }
-    if (parts.length === 4 && m === "DELETE") {
+    const [, , provider, subject] = parts;
+    if (
+      provider !== undefined &&
+      subject !== undefined &&
+      parts.length === 4 &&
+      m === "DELETE"
+    ) {
       const r = await registryWrite(env, (g) =>
         g.signinUnlink(
           a!.login,
-          { provider: parts[2], subject: parts[3] },
+          { provider, subject },
           providers(env).map((p) => ({ provider: p.id, issuer: issuerOf(p) })),
         ),
       );
@@ -162,7 +168,11 @@ export async function signInRoutes(
             : fail(400, "verifiedEmail must be true or false");
       return json(
         await registryWrite(env, (g) =>
-          g.setSigninPolicy({ join, domains, verifiedEmail }),
+          g.setSigninPolicy({
+            join,
+            domains,
+            ...(verifiedEmail !== undefined ? { verifiedEmail } : {}),
+          }),
         ),
       );
     }
@@ -184,10 +194,11 @@ export async function signInRoutes(
         v.usedBy === undefined || v.usedBy === null
           ? null
           : str(v.usedBy, "usedBy", 100);
+      const createdAt = time(v.createdAt, "createdAt");
       const r = await registry(env).signinInvite({
         email: email!,
         invitedBy,
-        createdAt: time(v.createdAt, "createdAt"),
+        ...(createdAt !== undefined ? { createdAt } : {}),
         usedBy,
         usedAt: usedBy ? (time(v.usedAt, "usedAt") ?? null) : null,
       });
@@ -195,7 +206,12 @@ export async function signInRoutes(
         fail(422, "the invite list is full: remove used or old invites first");
       return json({ email, invitedBy }, r === "ok" ? 201 : 200);
     }
-    if (parts[2] === "invites" && parts.length === 4 && m === "DELETE") {
+    if (
+      parts[2] === "invites" &&
+      parts[3] !== undefined &&
+      parts.length === 4 &&
+      m === "DELETE"
+    ) {
       const email = normalizeEmail(parts[3]) ?? fail(404, "no such invite");
       if (!(await registry(env).signinUninvite({ email: email! })))
         fail(404, "no such invite");

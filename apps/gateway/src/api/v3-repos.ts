@@ -4,7 +4,7 @@
 // through the Repo DO with the caller as the actor, so its events (`member`, `repository`) feed
 // the index and webhooks. Subrequests per handler: at most 4 beyond authorize(), named on each.
 import { deleteRepo } from "../accounts/create";
-import { ACCEPTANCE_ORG, repoHtmlUrl, validLogin } from "../accounts/names";
+import { ACCEPTANCE_ORG, validLogin } from "../accounts/names";
 import { rank, type Role } from "../auth/actions";
 import {
   chainCap,
@@ -19,7 +19,6 @@ import { REPO_EVENTS_MAX, type recentEvents } from "../events/emit";
 import { normalizePattern, validPattern } from "../patterns";
 import type { AccountRef } from "../registry";
 import type { Actor } from "../repo";
-import type { Collaborator } from "../repo/access";
 import { permissionsOf } from "./permissions";
 import { iso, repoShape, simpleUser } from "./shapes";
 import { teamId } from "./v3-accounts";
@@ -35,6 +34,7 @@ import {
   type Route,
   type V3Ctx,
 } from "./v3";
+import { param } from "./param";
 import {
   accountsForWrite,
   lookupAccounts,
@@ -78,8 +78,17 @@ const actor = (c: V3Ctx): Actor => ({
   repo: c.full!.handle,
   name: c.actor.name,
   kind: c.actor.kind,
-  id: c.actor.id,
+  ...(c.actor.id !== undefined ? { id: c.actor.id } : {}),
 });
+
+/** A page's last login, where more follow it: per_page ≥ 1, so such a page is never empty. */
+const lastLogin = (page: string[]): string => {
+  const last = page.at(-1);
+  if (last === undefined) throw new Error("a page with more after it is empty");
+  return last;
+};
+
+const username = (c: V3Ctx): string => param(c, "username");
 
 const userOf = (
   c: V3Ctx,
@@ -95,7 +104,7 @@ const userOf = (
           ? "Organization"
           : "User",
     owner: a.owner,
-    ownerType: a.ownerType,
+    ...(a.ownerType !== undefined ? { ownerType: a.ownerType } : {}),
   });
 
 const gitUrl = (c: V3Ctx) =>
@@ -214,19 +223,27 @@ async function patchRepo(c: V3Ctx): Promise<Response> {
     }
   }
   const description = descriptionOf(b.description);
-  const branch = b.default_branch;
-  if (
-    branch !== undefined &&
-    (typeof branch !== "string" || !branch || branch.startsWith("refs/"))
-  )
-    ghFail(422, "default_branch must be a branch name", {
-      errors: [
-        { resource: "Repository", field: "default_branch", code: "invalid" },
-      ],
-    });
+  const db = b.default_branch;
+  const branch =
+    db === undefined
+      ? undefined
+      : typeof db === "string" && db && !db.startsWith("refs/")
+        ? db
+        : ghFail(422, "default_branch must be a branch name", {
+            errors: [
+              {
+                resource: "Repository",
+                field: "default_branch",
+                code: "invalid",
+              },
+            ],
+          });
   if (description !== undefined || branch !== undefined) {
     const r = await c.repo.editRepo(
-      { description, defaultBranch: branch as string | undefined },
+      {
+        ...(description !== undefined ? { description } : {}),
+        ...(branch !== undefined ? { defaultBranch: branch } : {}),
+      },
       actor(c),
     );
     if (r === "no branch")
@@ -431,19 +448,16 @@ async function listCollaborators(c: V3Ctx): Promise<Response> {
       const seen = x.sources.filter(
         (src) => src.kind === "direct" || src.kind === "owner",
       );
-      if (!seen.length) merged.delete(l);
+      const [top] = seen;
+      if (!top) merged.delete(l);
       // The role these sources give (they're highest first), so a hidden team's grant doesn't show through.
-      else Object.assign(x, { sources: seen, role: seen[0].role_name });
+      else Object.assign(x, { sources: seen, role: top.role_name });
     }
   const logins = [...merged.keys()].sort();
   if (aff === "direct" && logins.length > 500) logins.length = 500;
   const page = logins.slice(skip, n);
   const nextAfter =
-    logins.length > n
-      ? page[page.length - 1]
-      : aff !== "direct"
-        ? through
-        : null;
+    logins.length > n ? lastLogin(page) : aff !== "direct" ? through : null;
   const accounts = new Map(
     (page.length ? await lookupAccountsWithChain(c.env, page) : []).map((a) => [
       a.login.toLowerCase(),
@@ -551,14 +565,14 @@ async function roleOfLogin(
 
 /** `GET /repos/:owner/:repo/collaborators/:username`: 204 if they can read it, else 404. 3 calls. */
 async function isCollaborator(c: V3Ctx): Promise<Response> {
-  return (await roleOfLogin(c, c.params.username)).role
+  return (await roleOfLogin(c, username(c))).role
     ? noContent()
     : ghFail(404, "Not Found");
 }
 
 /** `GET /repos/:owner/:repo/collaborators/:username/permission`: their role from every source. 3 calls. */
 async function collaboratorPermission(c: V3Ctx): Promise<Response> {
-  const r = await roleOfLogin(c, c.params.username);
+  const r = await roleOfLogin(c, username(c));
   const a = r.account ?? ghFail(404, "Not Found");
   return ghJson({
     permission: legacyPermission(r.role),
@@ -594,8 +608,9 @@ async function putCollaborator(c: V3Ctx): Promise<Response> {
             422,
             "ref_patterns must be a non-empty list of ref patterns, or null",
           );
-  if (!validLogin(c.params.username)) ghFail(404, "Not Found");
-  const [a] = await accountsForWrite(c.env, [c.params.username]);
+  const name = username(c);
+  if (!validLogin(name)) ghFail(404, "Not Found");
+  const [a] = await accountsForWrite(c.env, [name]);
   if (!a || a.type === "Organization") ghFail(404, "Not Found");
   const out = await inviteOrAdd(c, a!, { role, refs }, actor(c));
   if ("added" in out) return noContent();
@@ -620,11 +635,12 @@ async function putCollaborator(c: V3Ctx): Promise<Response> {
  * 1 call, and their home tenant drops its copies in the same request (2 more, when one was removed).
  */
 async function deleteCollaborator(c: V3Ctx): Promise<Response> {
+  const name = username(c);
   if (
-    validLogin(c.params.username) &&
-    (await c.repo.removeCollaborator(c.params.username, actor(c))) !== null
+    validLogin(name) &&
+    (await c.repo.removeCollaborator(name, actor(c))) !== null
   )
-    await hideRemoved(c.env, c.params.username, c.full!.owner, c.policy!.id);
+    await hideRemoved(c.env, name, c.full!.owner, c.policy!.id);
   return noContent();
 }
 

@@ -67,7 +67,7 @@ export async function forkDeleted(env: Env, e: RepoEvent): Promise<void> {
   const a = {
     name: e.actor.login,
     kind: e.actor.kind as Kind,
-    id: e.actor.id || undefined,
+    ...(e.actor.id ? { id: e.actor.id } : {}),
   };
   for (const o of l.outgoing_pulls.slice(0, FORK_LINKS_ON_DELETE)) {
     const r = await stubOf(env, o.base).collab(
@@ -97,7 +97,7 @@ export function forkPushOf(e: RepoEvent): ForkPush | null {
     head: p.after,
     agent: e.actor.login,
     agentKind: e.actor.kind as Kind,
-    agentId: e.actor.id || undefined,
+    ...(e.actor.id ? { agentId: e.actor.id } : {}),
     pulls: p.outgoing_pulls,
   };
 }
@@ -160,7 +160,12 @@ export async function syncForkPulls(env: Env, m: ForkPush): Promise<void> {
       agent: m.agent,
     });
     const r = await base.syncForkPull(
-      { repo: p.base, name: m.agent, kind: m.agentKind, id: m.agentId },
+      {
+        repo: p.base,
+        name: m.agent,
+        kind: m.agentKind,
+        ...(m.agentId !== undefined ? { id: m.agentId } : {}),
+      },
       p.number,
       m.fork,
       m.head,

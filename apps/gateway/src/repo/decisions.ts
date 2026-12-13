@@ -608,7 +608,7 @@ function emitDecision(
       action,
       decision: withDelegators(d),
       actor_id: a.id ?? 0,
-      on_behalf_of: d.chain.length ? d.chain[0].from : null,
+      on_behalf_of: d.chain[0]?.from ?? null,
       chain: d.chain,
       note: d.note,
       ...extra,
@@ -801,9 +801,13 @@ export function actOn(
       );
     d = getDecision(db.sql, d.id)!;
   }
-  const res = canDecide(facts(d), who, input.action, {
-    to: input.to ?? undefined,
-  });
+  const to = input.to ?? undefined;
+  const res = canDecide(
+    facts(d),
+    who,
+    input.action,
+    to !== undefined ? { to } : {},
+  );
   if (!res.ok) refuse(res.status, res.reason);
   const ok = res as Extract<DecideResult, { ok: true }>;
   const note = input.note?.slice(0, 2000) ?? null;
@@ -1162,7 +1166,7 @@ export function approveRun(
     repo: "",
     name: approver.login,
     kind: who.type === "Bot" ? "agent" : "human",
-    id: approver.id,
+    ...(approver.id !== undefined ? { id: approver.id } : {}),
     owner: approver.owner ?? null,
     ownerId: who.ownerId ?? null,
   };

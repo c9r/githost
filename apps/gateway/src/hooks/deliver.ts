@@ -221,8 +221,10 @@ export async function deliveryConsumer(
   const delays = backoff(env);
   for (const msg of batch.messages.slice(0, 4)) {
     const r = await deliverOne(env, msg.body, msg.attempts, send);
+    // attempts counts from 1, so it indexes the delay for this retry.
+    const delay = delays[msg.attempts - 1];
     if (r === "retry" && msg.attempts <= delays.length)
-      msg.retry({ delaySeconds: delays[msg.attempts - 1] });
+      msg.retry(delay !== undefined ? { delaySeconds: delay } : {});
     else msg.ack();
   }
   // Past the cap (a misconfigured batch size): come back for the rest.

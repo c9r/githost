@@ -15,8 +15,11 @@ const CRC_TABLE = (() => {
 
 function crc32(crc: number, b: Uint8Array): number {
   let c = ~crc >>> 0;
-  for (let i = 0; i < b.length; i++)
-    c = CRC_TABLE[(c ^ b[i]) & 0xff] ^ (c >>> 8);
+  for (const x of b) {
+    const t = CRC_TABLE[(c ^ x) & 0xff];
+    if (t === undefined) throw new Error("crc32: table index out of range");
+    c = t ^ (c >>> 8);
+  }
   return ~c >>> 0;
 }
 

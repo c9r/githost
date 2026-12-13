@@ -23,9 +23,8 @@ import {
 import { matchesAny } from "./patterns";
 import type { Kind, Principal } from "./registry";
 import type { EventQuery, Reader } from "./events/feed";
-import { type Action, isRole, type Role, ROLES } from "./auth/actions";
+import type { Action } from "./auth/actions";
 import {
-  type Authenticated,
   type Authorized,
   authenticate,
   authorize,
@@ -66,7 +65,6 @@ import {
   repoName,
   type RepoRef,
   repoRef,
-  slugify,
   invalidLogin,
   validAcceptanceLogin,
   validLogin,
@@ -97,7 +95,6 @@ import {
   accountPage,
   accountsForWrite,
   directoryRepoPage,
-  lookupAccounts,
   registryWrite,
 } from "./registry-client";
 import * as TenantReads from "./events/tenant-reads";
@@ -248,7 +245,7 @@ async function commitSubject(c: Ctx, oid: string): Promise<string | null> {
       (c.state ?? (await c.stub.stateFor([]))).packs,
       { oids: [oid] },
     );
-    return commit?.message.split("\n")[0].slice(0, 200) || null;
+    return commit?.message.split("\n")[0]?.slice(0, 200) || null;
   } catch {
     return null;
   }
@@ -274,10 +271,11 @@ export async function commitSubjects(
       packs,
       { oids },
     );
-    commits.forEach((c, i) => {
-      const s = c?.message.split("\n")[0].slice(0, 200);
-      if (s) out.set(oids[i], s);
-    });
+    for (const [i, c] of commits.entries()) {
+      const oid = oids[i];
+      const s = c?.message.split("\n")[0]?.slice(0, 200);
+      if (oid !== undefined && s) out.set(oid, s);
+    }
   } catch {
     // default titles
   }
@@ -411,8 +409,6 @@ async function repoRoutes(
     !rest[0] && req.method === "GET",
   );
   const p = c.p;
-  // Engine calls name the repository by its storage key.
-  const repo = c.key;
   const q = url.searchParams;
   const m = req.method;
   const [a, b, d] = rest;
@@ -646,7 +642,7 @@ async function repoRoutes(
       );
     return json(r);
   }
-  if (CODE_AREAS.has(a)) {
+  if (a !== undefined && CODE_AREAS.has(a)) {
     const d = c.auth.can("contents:read");
     if (!d.ok) fail(d.status, d.reason);
   }
@@ -758,9 +754,10 @@ function namePage<T extends { name: string }>(
   limit: number,
 ): Response {
   const res = json(rows);
-  if (rows.length === limit) {
+  const last = rows.at(-1);
+  if (rows.length === limit && last) {
     const next = new URL(url);
-    next.searchParams.set("after", rows[rows.length - 1].name);
+    next.searchParams.set("after", last.name);
     res.headers.set("link", `<${next.pathname}${next.search}>; rel="next"`);
   }
   return res;
@@ -824,7 +821,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     return signInInfo(env, req);
 
   // Per-repository routes authorize themselves (one round of at most 3 DO calls).
-  if (parts[0] === "repos" && parts.length >= 2)
+  if (parts[0] === "repos" && parts[1] !== undefined)
     return repoRoutes(req, env, url, parts[1], parts.slice(2));
 
   const auth = await authenticate(env, req);
@@ -998,6 +995,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
   if (
     parts[0] === "admin" &&
     parts[1] === "accounts" &&
+    parts[2] !== undefined &&
     parts[3] === "grant" &&
     parts.length === 4 &&
     m === "PUT"
@@ -1042,7 +1040,12 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     return json({ login: a!.login, grant: grantJson(g!.grant, g!.names) });
   }
 
-  if (parts[0] === "principals" && parts.length === 3 && parts[2] === "token") {
+  if (
+    parts[0] === "principals" &&
+    parts[1] !== undefined &&
+    parts.length === 3 &&
+    parts[2] === "token"
+  ) {
     const name = parts[1];
     if (m === "POST") {
       if (!p.admin && p.name.toLowerCase() !== name.toLowerCase())
@@ -1145,7 +1148,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
         limit,
       );
     }
-    if (parts.length === 3) {
+    if (parts[2] !== undefined && parts.length === 3) {
       if (parts[2].toLowerCase() === ACCEPTANCE_ORG)
         await ensureAcceptanceOrg(env);
       const stub = accountStub(env, parts[2]);
@@ -1186,11 +1189,13 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
   if (
     parts[0] === "admin" &&
     parts[1] === "accounts" &&
+    parts[2] !== undefined &&
     parts[3] === "identities" &&
     parts.length === 4 &&
     m === "POST"
   ) {
     if (!p.admin) fail(403, "administrators only");
+    const login = parts[2];
     const v = await body(req);
     const time = (x: unknown, what: string) =>
       x === undefined || x === null
@@ -1203,17 +1208,22 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
         ? null
         : (normalizeEmail(str(v.email, "email", 254)) ??
           fail(400, "not an email address"));
-    const r = await registryWrite(env, (g) =>
-      g.signinRestoreIdentity(parts[2], {
-        provider: str(v.provider, "provider", 40),
-        issuer: str(v.issuer, "issuer", 500),
-        subject: str(v.subject, "subject", 255),
-        login: parts[2],
+    const r = await registryWrite(env, (g) => {
+      const provider = str(v.provider, "provider", 40);
+      const issuer = str(v.issuer, "issuer", 500);
+      const subject = str(v.subject, "subject", 255);
+      const createdAt = time(v.createdAt, "createdAt");
+      const lastUsedAt = time(v.lastUsedAt, "lastUsedAt");
+      return g.signinRestoreIdentity(login, {
+        provider,
+        issuer,
+        subject,
+        login,
         email,
-        createdAt: time(v.createdAt, "createdAt"),
-        lastUsedAt: time(v.lastUsedAt, "lastUsedAt"),
-      }),
-    );
+        ...(createdAt !== undefined ? { createdAt } : {}),
+        ...(lastUsedAt !== undefined ? { lastUsedAt } : {}),
+      });
+    });
     if (r === "missing") fail(404, "no person has that login here");
     if (r === "other")
       fail(409, "that identity signs in as another account here");
@@ -1235,25 +1245,29 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
   if (
     parts[0] === "admin" &&
     parts[1] === "orgs" &&
+    parts[2] !== undefined &&
     parts[3] === "members" &&
+    parts[4] !== undefined &&
     parts.length === 5 &&
     m === "PUT"
   ) {
     if (!p.admin) fail(403, "administrators only");
+    const orgLogin = parts[2];
+    const memberLogin = parts[4];
     const v = await body(req);
     const role =
       v.role === "member" || v.role === "owner"
         ? v.role
         : fail(400, "role must be member or owner");
-    const both = await accountsForWrite(env, [parts[2], parts[4]]);
+    const both = await accountsForWrite(env, [orgLogin, memberLogin]);
     const org = both.find(
       (a) =>
-        a.login.toLowerCase() === parts[2].toLowerCase() &&
+        a.login.toLowerCase() === orgLogin.toLowerCase() &&
         a.type === "Organization",
     );
     const acct = both.find(
       (a) =>
-        a.login.toLowerCase() === parts[4].toLowerCase() &&
+        a.login.toLowerCase() === memberLogin.toLowerCase() &&
         a.type !== "Organization",
     );
     if (!org) fail(404, "no such organization");
@@ -1271,7 +1285,9 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
   if (
     parts[0] === "admin" &&
     parts[1] === "repos" &&
+    parts[2] !== undefined &&
     parts[3] === "grants" &&
+    parts[4] !== undefined &&
     parts.length === 5 &&
     m === "PUT"
   ) {
@@ -1302,6 +1318,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
   if (
     parts[0] === "admin" &&
     parts[1] === "repos" &&
+    parts[2] !== undefined &&
     parts[3] === "tree-mirror" &&
     parts.length === 4 &&
     m === "GET"
@@ -1465,9 +1482,9 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
         grants: [...grants.values()],
         visibility: visibility as "private" | "public",
         protected: prot,
-        ownedBy: acceptancePath
-          ? undefined
-          : { logins: [p.name, owner], ownerless: !!p.admin },
+        ...(acceptancePath
+          ? {}
+          : { ownedBy: { logins: [p.name, owner], ownerless: !!p.admin } }),
       });
       if (typeof r === "object" && "notOwned" in r)
         fail(
@@ -1551,7 +1568,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     }
     // Activity is the feed filtered by agent: visibility comes from the repositories, so an
     // unknown or invisible name just has no events.
-    if (parts[2] === "activity" && parts.length === 3)
+    if (parts[1] !== undefined && parts[2] === "activity" && parts.length === 3)
       return events(env, url, reader, null, parts[1]);
     const one = (await TenantReads.principalsPage(env, reader, "", 1, parts[1]))
       ?.items[0];

@@ -31,7 +31,7 @@ export function collabCtxV3(c: V3Ctx): CollabCtx {
       repo: ref.handle,
       name: c.actor.name,
       kind: c.actor.kind,
-      id: c.actor.id,
+      ...(c.actor.id !== undefined ? { id: c.actor.id } : {}),
       owner: c.actor.owner ?? null,
       ownerId: c.actor.ownerId ?? null,
       ownerType: c.actor.ownerType ?? null,

@@ -52,11 +52,11 @@ export async function internal(
   // handler as the site administrator's POST /api/admin/mirror/sync, which production uses.
   if (url.pathname === "/internal/mirror/sync" && req.method === "POST")
     return mirrorSync(env);
-  const imp = /^\/internal\/imports\/(.+)$/.exec(url.pathname);
-  if (imp && req.method === "GET") {
-    if (!validImportObject(imp[1]))
+  const imp = /^\/internal\/imports\/(.+)$/.exec(url.pathname)?.[1];
+  if (imp !== undefined && req.method === "GET") {
+    if (!validImportObject(imp))
       return new Response("not found\n", { status: 404 });
-    const obj = await env.PACKS.get(importKey(imp[1]));
+    const obj = await env.PACKS.get(importKey(imp));
     if (!obj) return new Response("not found\n", { status: 404 });
     return new Response(sliced(obj.body), {
       headers: {
@@ -71,6 +71,7 @@ export async function internal(
     );
   if (!m) return new Response("not found\n", { status: 404 });
   const [, kind, key, uploadId, part] = m;
+  if (key === undefined) return new Response("not found\n", { status: 404 });
   if (kind === "packs" ? !validPackKey(key) : !validSegmentKey(key))
     return new Response("not found\n", { status: 404 });
   const packKey =

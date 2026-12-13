@@ -355,8 +355,8 @@ export function exportManifest(
   return m && m.id === id ? m : null;
 }
 
-/** A value as JSON: blobs as {"$base64"}. */
-function enc(v: SqlStorageValue): unknown {
+/** A value as JSON: blobs as {"$base64"}; a column the row lacks as undefined (null in the JSON array). */
+function enc(v: SqlStorageValue | undefined): unknown {
   if (v instanceof ArrayBuffer) {
     const b = new Uint8Array(v);
     let s = "";
@@ -508,7 +508,7 @@ function restoreState(sql: SqlStorage, id: string): ExportManifest {
       .toArray()
       .map((r) => [r.k, r.v]),
   );
-  if (got.id !== id)
+  if (got.id !== id || got.manifest === undefined)
     throw new RestoreError(
       "no such restore (it may have expired: start again)",
     );
@@ -572,15 +572,11 @@ export function restoreCommit(
       sql
         .exec<{ s: number | null }>("SELECT MAX(seq) AS s FROM repo_events")
         .one().s ?? 0;
-    const keep = Object.fromEntries(
-      ACCESS_TABLES.map((t) => [
-        t,
-        {
-          cols: columnsOf(sql, t),
-          rows: sql.exec<Row>(`SELECT * FROM ${q(t)}`).toArray(),
-        },
-      ]),
-    );
+    const keep = ACCESS_TABLES.map((t) => ({
+      table: t,
+      cols: columnsOf(sql, t),
+      rows: sql.exec<Row>(`SELECT * FROM ${q(t)}`).toArray(),
+    }));
     // An empty schema at the export's migrations.
     for (const t of userTables(sql)) sql.exec(`DROP TABLE ${q(t)}`);
     sql.exec("DROP TABLE IF EXISTS _migrations");
@@ -654,11 +650,11 @@ export function restoreCommit(
       "INSERT INTO sqlite_sequence (name, seq) SELECT 'repo_events', ? WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'repo_events')",
       lastEvent,
     );
-    for (const t of ACCESS_TABLES) {
+    for (const { table: t, cols: kept, rows } of keep) {
       sql.exec(`DELETE FROM ${q(t)}`);
       const have = new Set(columnsOf(sql, t));
-      for (const row of keep[t].rows) {
-        const cols = keep[t].cols.filter((c) => have.has(c));
+      for (const row of rows) {
+        const cols = kept.filter((c) => have.has(c));
         sql.exec(
           `INSERT INTO ${q(t)} (${cols.map(q).join(", ")}) VALUES (${cols.map(() => "?").join(", ")})`,
           ...cols.map((c) => row[c]),

@@ -145,11 +145,12 @@ export async function handPage(
       );
     }
   }
+  const last = page.at(-1);
   return {
     handed,
     unreached,
     seen: page.length,
-    next: items.length > RETIRE_PAGE ? page[page.length - 1].id : null,
+    next: items.length > RETIRE_PAGE && last ? last.id : null,
   };
 }
 

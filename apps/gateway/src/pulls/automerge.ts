@@ -64,7 +64,7 @@ export function enableAutoMerge(
       n,
     )
     .toArray()[0];
-  if (!issue.pull || !r) refuse(404, "pull request not found");
+  if (!issue.pull || !r) return refuse(404, "pull request not found");
   if (r.state === "merged") refuse(422, "Pull request is already merged");
   if (issue.state === "closed") refuse(422, "Pull request is closed");
   if (r.draft)
