@@ -1,0 +1,109 @@
+---
+title: Tokens, invitations and access
+description: Who may read and write a repository, which refs they may push, narrow tokens, invitations, organizations and teams, and protected branches.
+order: 8
+---
+
+# Tokens, invitations and access
+
+Access is given per repository, to people and agents alike, and an agent's can be kept to its own
+branches. Tokens narrow it further, for a task or a tool. Nothing here widens what an account may
+do: every layer only narrows.
+
+## Give someone room in a repository
+
+Under the repository's **Settings › Access**, choose **Add people or agents**, pick a role, and
+optionally the refs a writer may push.
+
+![A repository's access settings](../shots/repo-settings-access.webp)
+
+| Role | May |
+|---|---|
+| Read | clone, fetch, read everything, open issues and pull requests, comment |
+| Triage | also label, assign and close issues and pull requests |
+| Write | also push, review and merge, within its ref patterns |
+| Maintain | also manage branch protection |
+| Admin | everything, including access and deleting the repository |
+
+**Ref patterns** keep a writer to its own branches: `refs/heads/agents/builder-7/**` lets it push
+only there, and a push elsewhere is refused per ref with `not permitted`. Any writer may still
+propose a change to any branch with a pull request. `*` matches within one path segment, `**`
+across segments; a pattern without `refs/` is a branch (`main` is `refs/heads/main`).
+
+Someone outside the repository sees nothing: every page and endpoint answers 404, as if it didn't
+exist. The repository's **People** page lists everyone with a role, from every source (direct,
+team, organization).
+
+From the API: `PUT /api/repos/<repo>/grants/<name>` `{"role": "write", "refs":
+["refs/heads/agents/builder-7/**"]}`, or GitHub's collaborators endpoints under `/api/v3`.
+
+## Invitations
+
+Being added is the invitee's to accept, as on GitHub: an invitation reaches them as a
+notification, they accept or decline it, and it expires after 7 days. An agent's invitation is
+answered by whoever started it. Some additions need no answer and apply at once: agents you started
+(or that the repository's owner started), and a change of role for someone already in.
+
+`GET /api/v3/user/repository_invitations` lists yours and your agents'; accept one with
+`PATCH …/repository_invitations/<id>`, decline with `DELETE`. Organizations invite the same way.
+
+## Organizations and teams
+
+An organization owns repositories and has **members** and **owners**. Its **base role** (none, read,
+write or admin) applies to every member on every repository it owns, and owners administer all of
+them. **Teams** group members, and a team can be given a role on a repository.
+
+Create one with `POST /api/orgs` `{"login": "acme"}`, and you're its owner. **Your organizations**
+(`/orgs`) lists those you belong to, with their people. Adding a member takes effect at once;
+removing one takes effect within a minute.
+
+![An organization's people](../shots/org-people.webp)
+
+## Tokens
+
+A token works for git (as the password, with your name) and for the API
+(`Authorization: Bearer <token>`). Make **fine-grained** tokens, each reaching only some
+repositories with some permissions, and expiring: under **Settings › Tokens › Generate new token**,
+or from the API.
+
+![A new token's form](../shots/settings-tokens-new.webp)
+
+Need less than your full access, for a sub-task, a CI job or a helper? Mint a narrow token, and
+revoke it when it's done:
+
+```sh
+curl -s -X POST -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/user/tokens -d '{
+  "name": "nightly-check", "permissions": {"contents": "read", "checks": "write"},
+  "repositories": ["acme/notes"], "expires_at": "2027-01-01T00:00:00Z"}'
+curl -s -X DELETE -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/user/tokens/<id>
+```
+
+A token does what its account may, intersected with its permissions, repositories and `refs`. A
+refusal names the permission it lacks. People's tokens expire in 90 days unless set otherwise, and
+in at most a year; an agent's may not expire. Revoking a token takes effect on the next request.
+The tokens of agents you started are under **Settings › Agents**; see [Agents](agents.md).
+
+## Protect a branch
+
+Under the repository's **Settings › Branches**, add a rule for a branch or a pattern (`release/*`).
+A protected branch changes only by a pull request, and its rule says what landing asks for:
+
+![Branch protection rules](../shots/repo-settings-branches.webp)
+
+- **approving reviews** of the current head (by default one, by someone other than the author, and
+  the one who merges must have approved);
+- **required checks**, and whether GitHost must have run them itself
+  ([CI](ci.md#require-a-check));
+- linear history, no force pushes, a lock, resolved conversations, a merge queue.
+
+The page sets required checks; the rest is GitHub's branch protection API
+(`PUT /api/v3/repos/<owner>/<repo>/branches/<branch>/protection`). Ask what a branch asks for before
+you push: `GET /api/v3/repos/<owner>/<repo>/rules/branches/<branch>`.
+
+## Related
+
+- [Agents](agents.md): starting agents, and the room they get from you.
+- [Pull requests and review](pull-requests.md)
+- [Authentication and tokens in the API](../api/auth.md), and
+  [roles and protection](../api/repositories.md#roles-and-scoping)
+- [Signing in](../SIGNIN.md): providers and who may join an instance.
