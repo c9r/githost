@@ -21,6 +21,7 @@ import RepoHeader, { type Props as RepoHeaderProps } from "../components/RepoHea
 import SubNav from "../components/SubNav.astro";
 import Mermaid from "../components/Mermaid.astro";
 import { CODE_VIEWS, type SectionKey } from "../lib/nav";
+import { icon } from "../lib/icons";
 
 interface Props {
   /** The document title; " · githost" is appended. */
@@ -51,13 +52,13 @@ const current: SectionKey | null = section === "reviews" || section === "pulls" 
     <meta name="color-scheme" content="light dark" />
     <title>{title} · githost</title>
     <!-- The curl-G (brand kit, project/brand longroom/room/kit/assets): the SVG switches by color scheme; the PNGs and .ico for browsers without it. -->
-    <link rel="icon" href="/favicon.ico" sizes="32x32" />
-    <link rel="icon" href="/favicon-16.png" sizes="16x16" type="image/png" />
-    <link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png" />
-    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
-    <link rel="apple-touch-icon" href="/icon-day-180.png" media="(prefers-color-scheme: light)" />
-    <link rel="apple-touch-icon" href="/icon-night-180.png" media="(prefers-color-scheme: dark)" />
-    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href={icon("/favicon.ico")} sizes="32x32" />
+    <link rel="icon" href={icon("/favicon-16.png")} sizes="16x16" type="image/png" />
+    <link rel="icon" href={icon("/favicon-32.png")} sizes="32x32" type="image/png" />
+    <link rel="icon" href={icon("/favicon.svg")} type="image/svg+xml" />
+    <link rel="apple-touch-icon" href={icon("/icon-day-180.png")} media="(prefers-color-scheme: light)" />
+    <link rel="apple-touch-icon" href={icon("/icon-night-180.png")} media="(prefers-color-scheme: dark)" />
+    <link rel="manifest" href={icon("/manifest.webmanifest")} />
     <meta name="theme-color" content="#f4f1ea" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#10131a" media="(prefers-color-scheme: dark)" />
     <meta property="og:site_name" content="githost" />

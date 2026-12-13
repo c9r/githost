@@ -28,3 +28,9 @@ declare module "virtual:docs-search" {
   const index: import("./lib/docs/index-build").SearchIndex;
   export default index;
 }
+
+declare module "virtual:icons" {
+  /** Each icon file in public/ by a hash of its bytes (astro.config.ts, icons()). */
+  const versions: Record<string, string>;
+  export default versions;
+}
