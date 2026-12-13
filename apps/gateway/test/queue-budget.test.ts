@@ -5,13 +5,14 @@
 // held to a fixed ceiling, so a change that makes it grow with the batch fails here. The table
 // is in program projects/platform/notebooks/events.md. CI, collab and search consumers are their
 // streams' (ci-gateway's ci/budget-audit pattern); the HTTP routes are plat-api's (tests/api/budget.ts).
-import { env } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { env, runInDurableObject } from "cloudflare:test";
+import { assert, describe, expect, it } from "vitest";
 import { Budget, BUDGET, budgeted, runWith } from "../src/budget";
 import { BINDINGS, CONSUMERS } from "../src/index";
 import { repoStub, tenantStub } from "../src/env";
 import type { Env } from "../src/env";
 import type { QueueBody, RepoEvent } from "../src/events/emit";
+import type { Repo } from "../src/repo";
 import { Q, ROUTES } from "../src/events/queue";
 import { deliveryConsumer } from "../src/hooks/deliver";
 import { MAX_HOOKS, type DeliveryMessage } from "../src/hooks/store";
@@ -61,6 +62,13 @@ const batchOf = <T>(queue: string, bodies: T[]) =>
     retryAll() {},
   }) as unknown as MessageBatch<T>;
 
+/** `queue`'s consumer (src/index.ts CONSUMERS); a queue without one fails the test. */
+function consumerOf(queue: string) {
+  const consumer = CONSUMERS[queue];
+  assert(consumer, `${queue}: no consumer`);
+  return consumer;
+}
+
 /** Run `queue`'s consumer as production does, counting; returns the count. */
 async function count<T>(
   queue: string,
@@ -73,7 +81,7 @@ async function count<T>(
   await runWith(budget, () =>
     run
       ? run(batch, e, budget)
-      : CONSUMERS[queue](batch as unknown as MessageBatch<QueueBody>, e),
+      : consumerOf(queue)(batch as unknown as MessageBatch<QueueBody>, e),
   );
   return budget.used;
 }
@@ -81,11 +89,13 @@ async function count<T>(
 const seen: Record<string, number> = {};
 function hold(queue: string, used: number) {
   seen[queue] = used;
-  expect(CEILINGS[queue].max).toBeLessThanOrEqual(BUDGET);
+  const ceiling = CEILINGS[queue];
+  assert(ceiling, `${queue}: no ceiling`);
+  expect(ceiling.max).toBeLessThanOrEqual(BUDGET);
   expect(
     used,
-    `${queue}: ${used} subrequests, ceiling ${CEILINGS[queue].max} (${CEILINGS[queue].why})`,
-  ).toBeLessThanOrEqual(CEILINGS[queue].max);
+    `${queue}: ${used} subrequests, ceiling ${ceiling.max} (${ceiling.why})`,
+  ).toBeLessThanOrEqual(ceiling.max);
 }
 
 /** The qa repositories' tenant (stamped on their envelopes, as Repo DOs do). */
@@ -252,6 +262,7 @@ describe("queue consumers: worst-case subrequests per invocation, held to fixed 
             url: `http://hooks.test/${i}/${h}`,
             content_type: "json",
             insecure_ssl: "0",
+            secret: null,
           },
         });
     }
@@ -293,7 +304,9 @@ describe("queue consumers: worst-case subrequests per invocation, held to fixed 
         secret: "s",
       },
     })) as { id: number };
-    const seq = ((await stub.event(1)) as RepoEvent).type === "push" ? 1 : 2;
+    const first = await runInDurableObject(stub, (r: Repo) => r.event(1));
+    assert(first, "the push emitted no event 1");
+    const seq = first.type === "push" ? 1 : 2;
     const msgs: DeliveryMessage[] = Array.from({ length: N }, (_, i) => ({
       repo: "acceptance/qa-hd",
       hook: h.id,
@@ -347,7 +360,7 @@ describe("queue consumers: worst-case subrequests per invocation, held to fixed 
             send: async () => {},
           },
         };
-        await CONSUMERS[queue](batch, e as unknown as Env);
+        await consumerOf(queue)(batch, e as unknown as Env);
         expect(acked).toEqual([]);
         left = retried;
       }
@@ -368,6 +381,7 @@ describe("queue consumers: worst-case subrequests per invocation, held to fixed 
               url: `http://hooks.test/${i}/${k}`,
               content_type: "json",
               insecure_ssl: "0",
+              secret: null,
             },
           },
         );

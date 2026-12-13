@@ -29,7 +29,7 @@ async function call(
       ...headers,
       ...(body !== undefined ? { "content-type": "application/json" } : {}),
     },
-    body: body !== undefined ? JSON.stringify(body) : undefined,
+    body: body !== undefined ? JSON.stringify(body) : null,
   });
   const text = await res.text();
   return { status: res.status, json: text ? JSON.parse(text) : null };
@@ -641,7 +641,10 @@ describe("memberships, team repositories, deletion", () => {
       );
     const before = await events();
     expect(before.length).toBeGreaterThan(0);
-    const last = before[before.length - 1].seq;
+    const lastEvent = before.at(-1);
+    if (lastEvent === undefined)
+      throw new Error("no repo_events before the delete");
+    const last = lastEvent.seq;
     expect(
       (
         await call(
@@ -668,8 +671,11 @@ describe("memberships, team repositories, deletion", () => {
       ).status,
     ).toBe(201);
     const after = (await events()).filter((e) => e.type !== "githost.wiped");
-    expect(after[0]).toMatchObject({ type: "repository", action: "created" });
-    expect(after[0].seq).toBeGreaterThan(last + 1);
+    const [created] = after;
+    if (created === undefined)
+      throw new Error("no event after re-creating the repository");
+    expect(created).toMatchObject({ type: "repository", action: "created" });
+    expect(created.seq).toBeGreaterThan(last + 1);
   });
 
   it("sweeps a deleted repository's R2 objects under its id, after the grace period", async () => {
@@ -700,7 +706,7 @@ describe("memberships, team repositories, deletion", () => {
       null,
     ))!.id;
     const R2 = (env as unknown as { PACKS: R2Bucket }).PACKS;
-    const mine = [
+    const mine: readonly [string, ...string[]] = [
       packKey(`r${id}/1-test.pack`),
       `search/r${id}/seg-1.seg`,
       `ci/r${id}/logs/1`,

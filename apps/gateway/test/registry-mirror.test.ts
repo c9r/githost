@@ -42,6 +42,11 @@ const ORDER: Record<string, string> = {
   SignInSetting: "key",
   SignInIdentity: "provider, issuer, subject",
 };
+const orderOf = (t: string) => {
+  const o = ORDER[t];
+  if (o === undefined) throw new Error(`no ORDER for the mirrored table ${t}`);
+  return o;
+};
 // The tables still mirrored (grants retired in v0.3.0, its slot kept).
 const LIVE = REGISTRY_MIRROR.filter((t) => !t.retired);
 const tenantRowOf = (handle: string) =>
@@ -105,8 +110,8 @@ describe("Registry → DB_ACCOUNTS", () => {
 
   it("D1 matches the DO, table by table", async () => {
     for (const t of LIVE)
-      expect(await d1Rows(t.name, ORDER[t.name])).toEqual(
-        await doRows(t.name, t.cols, ORDER[t.name]),
+      expect(await d1Rows(t.name, orderOf(t.name))).toEqual(
+        await doRows(t.name, t.cols, orderOf(t.name)),
       );
   });
 
@@ -154,8 +159,8 @@ describe("Registry → DB_ACCOUNTS", () => {
     expect((await reg().remirror()).queued).toBeGreaterThan(0);
     while (await runDurableObjectAlarm(reg()));
     for (const t of LIVE)
-      expect(await d1Rows(t.name, ORDER[t.name])).toEqual(
-        await doRows(t.name, t.cols, ORDER[t.name]),
+      expect(await d1Rows(t.name, orderOf(t.name))).toEqual(
+        await doRows(t.name, t.cols, orderOf(t.name)),
       );
   });
 
@@ -204,8 +209,8 @@ describe("Registry → DB_ACCOUNTS", () => {
       ).first("n"),
     ).toBe(0);
     for (const t of LIVE)
-      expect(await d1Rows(t.name, ORDER[t.name])).toEqual(
-        await doRows(t.name, t.cols, ORDER[t.name]),
+      expect(await d1Rows(t.name, orderOf(t.name))).toEqual(
+        await doRows(t.name, t.cols, orderOf(t.name)),
       );
   });
 
@@ -279,8 +284,8 @@ describe("Registry → DB_ACCOUNTS", () => {
       ).first(),
     ).toBeNull();
     for (const t of LIVE)
-      expect(await d1Rows(t.name, ORDER[t.name])).toEqual(
-        await doRows(t.name, t.cols, ORDER[t.name]),
+      expect(await d1Rows(t.name, orderOf(t.name))).toEqual(
+        await doRows(t.name, t.cols, orderOf(t.name)),
       );
   });
 

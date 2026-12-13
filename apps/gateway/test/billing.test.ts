@@ -104,12 +104,10 @@ describe("configuration", () => {
 
   it("is on only with both secrets and a plan that has a Stripe price", () => {
     expect(stripeConfig(env)).toBeNull();
-    expect(
-      stripeConfig({ ...onEnv, STRIPE_WEBHOOK_SECRET: undefined }),
-    ).toBeNull();
-    expect(
-      stripeConfig({ ...onEnv, PLANS: undefined } as typeof env),
-    ).toBeNull();
+    const { STRIPE_WEBHOOK_SECRET: _secret, ...noSecret } = onEnv;
+    expect(stripeConfig(noSecret)).toBeNull();
+    const { PLANS: _plans, ...noPlans } = onEnv;
+    expect(stripeConfig(noPlans)).toBeNull();
     expect(
       stripeConfig({
         ...onEnv,
@@ -120,18 +118,18 @@ describe("configuration", () => {
       } as typeof env),
     ).toBeNull();
     expect(stripeConfig(onEnv)?.apiBase).toBe("http://stripe.test");
-    expect(
-      stripeConfig({ ...onEnv, STRIPE_API_BASE: undefined })?.apiBase,
-    ).toBe("https://api.stripe.com");
+    const { STRIPE_API_BASE: _base, ...noBase } = onEnv;
+    expect(stripeConfig(noBase)?.apiBase).toBe("https://api.stripe.com");
   });
 
   it("without Stripe configured, every billing route is 404 and the Account DO has no billing", async () => {
-    for (const [m, p] of [
+    const routes: [string, string][] = [
       ["POST", "/api/billing/webhook"],
       ["GET", "/api/billing/accounts/x"],
       ["POST", "/api/billing/accounts/x/checkout"],
       ["POST", "/api/billing/accounts/x/portal"],
-    ]) {
+    ];
+    for (const [m, p] of routes) {
       const url = new URL(`http://h${p}`);
       expect(
         (await billingRoutes(new Request(url, { method: m }), env, url)).status,
@@ -272,14 +270,14 @@ describe("the account's side", () => {
               : input.url,
         );
         calls.push(`${init?.method ?? "GET"} ${url.pathname}`);
-        const m = /^\/v1\/subscriptions\/([^/]+)$/.exec(url.pathname);
-        const s = m && subs[m[1]];
+        const id = /^\/v1\/subscriptions\/([^/]+)$/.exec(url.pathname)?.[1];
+        const s = id === undefined ? undefined : subs[id];
         if (!s)
           return new Response(JSON.stringify({ error: { message: "nope" } }), {
-            status: m ? 404 : 503,
+            status: id !== undefined ? 404 : 503,
           });
         return Response.json({
-          id: m![1],
+          id,
           customer: s.customer,
           status: s.status,
           metadata: s.metadata ?? {},

@@ -52,13 +52,21 @@ describe("repository export and restore (DO side)", () => {
       { key: "{key}/abc.pack", r2: "r101/abc.pack", bytes: 100, objects: 3 },
     ]);
     const pages = await runInDurableObject(a, (r: Repo) =>
-      m.tables.map((t) => ({
-        name: t.name,
-        ...r.exportRows(m.id, t.name, 0)!,
-      })),
+      m.tables.map((t) => {
+        const page = r.exportRows(m.id, t.name, 0);
+        if (page === null || "gone" in page)
+          throw new Error(
+            `no export page for ${t.name}: ${JSON.stringify(page)}`,
+          );
+        return { name: t.name, ...page };
+      }),
     );
-    const hooks = pages.find((p) => p.name === "hooks")!;
-    expect(hooks.rows[0][hooks.columns.indexOf("config")]).toBe(
+    const hooks = pages.find((p) => p.name === "hooks");
+    if (hooks === undefined) throw new Error("no hooks table in the export");
+    const [hook] = hooks.rows;
+    if (hook === undefined)
+      throw new Error("no row in the exported hooks table");
+    expect(hook[hooks.columns.indexOf("config")]).toBe(
       JSON.stringify({ url: "https://example.com/h" }),
     );
 

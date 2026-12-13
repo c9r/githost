@@ -11,8 +11,15 @@ type P = { bytes: number; duplicates: number };
 const p = (bytes: number, duplicates = 0): P => ({ bytes, duplicates });
 const range = (from: number, to: number) =>
   Array.from({ length: to - from }, (_, i) => from + i);
+/** xs[i], failing the test when the index is out of range. */
+const at = <T>(xs: readonly T[], i: number): T => {
+  const x = xs[i];
+  if (x === undefined)
+    throw new Error(`no element ${i} in a list of ${xs.length}`);
+  return x;
+};
 const sum = (packs: P[], idx: number[]) =>
-  idx.reduce((a, i) => a + packs[i].bytes, 0);
+  idx.reduce((a, i) => a + at(packs, i).bytes, 0);
 
 /** Apply a plan as the Repo DO does: drop the merged packs, append their merge (no overlaps). */
 function apply(packs: P[], plan: number[]): P[] {
@@ -31,8 +38,8 @@ describe("repackPlan", () => {
   it("merges past the limit, leaving at most the limit", () => {
     const packs = Array.from({ length: 20 }, () => p(10));
     const plan = repackPlan(packs)!;
-    expect(plan).toEqual(range(plan[0], 20));
-    expect(plan[0] + 1).toBeLessThanOrEqual(MAX_STREAM_PACKS);
+    expect(plan).toEqual(range(at(plan, 0), 20));
+    expect(at(plan, 0) + 1).toBeLessThanOrEqual(MAX_STREAM_PACKS);
   });
 
   it("keeps a big old pack and merges the small new ones", () => {
@@ -49,7 +56,7 @@ describe("repackPlan", () => {
     ];
     const plan = repackPlan(packs)!;
     expect(plan).toEqual(range(3, 11));
-    expect(packs[2].bytes).toBeGreaterThanOrEqual(2 * sum(packs, plan));
+    expect(at(packs, 2).bytes).toBeGreaterThanOrEqual(2 * sum(packs, plan));
   });
 
   it("takes in overlapping packs, even under the limit", () => {
@@ -93,7 +100,7 @@ describe("repackPlan with a merge cap (LANDING #124)", () => {
         packs = apply(packs, plan);
         merges++;
       }
-      expect(packs[0].bytes).toBe(1000);
+      expect(at(packs, 0).bytes).toBe(1000);
       expect(
         packs.filter((x) => x.bytes <= CAP / 2).length,
       ).toBeLessThanOrEqual(MAX_STREAM_PACKS - 1);
@@ -122,7 +129,7 @@ describe("repackPlan with a merge cap (LANDING #124)", () => {
     expect(plan).not.toContain(5);
     // The plan is a suffix of the unfrozen packs, wherever they sit.
     const unfrozen = [0, 1, 3, 4, 6, 7, 8, 9];
-    expect(unfrozen.slice(unfrozen.indexOf(plan[0]))).toEqual(plan);
+    expect(unfrozen.slice(unfrozen.indexOf(at(plan, 0)))).toEqual(plan);
   });
 
   it("stops (null) when frozen packs alone pass the stream limit and the unfrozen are within their share", () => {

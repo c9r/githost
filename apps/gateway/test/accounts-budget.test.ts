@@ -26,7 +26,7 @@ it("accounts endpoints stay within their measured subrequest counts", async () =
     const r = await SELF.fetch(`http://h${path}`, {
       method,
       headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: body === undefined ? null : JSON.stringify(body),
     });
     expect(r.status, `${k}: ${r.status}`).toBeLessThan(300);
     seen[k] = Number(r.headers.get("x-githost-subrequests"));
@@ -59,7 +59,9 @@ it("accounts endpoints stay within their measured subrequest counts", async () =
     }),
   });
   expect(three.status, "a 3rd owner is refused").toBe(400);
-  const me = as(users[0].token);
+  const [first] = users;
+  if (first === undefined) throw new Error("no user was created");
+  const me = as(first.token);
   await call("org create by a person", "POST", "/api/orgs", me, {
     login: "bud-orgp",
   });
