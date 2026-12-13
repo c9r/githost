@@ -73,13 +73,36 @@ If the answer came in words (in a conversation, say), whoever records it adds `r
 beside `decided`. The commit is theirs, and the file says the answer was reported, not given
 here.
 
+### The decision page
+
+Every decision file has a page at `/<owner>/<repo>/decisions/<path>`, where `<path>` is the
+file's path in the repository. It says whether the decision is open or decided, whom it asks and
+who asked, then the question and its options, with the recommended one marked, and below them
+the rest of the file: the reasons, and what each option means.
+
+If the decision asks you and you can write to the repository, each option is a button. One tap
+commits `decided` to the file as you, and the page comes back with **Undo**. Two other answers
+sit under the options:
+
+- **Send feedback** adds your note under a `## Feedback` heading in the file. The decision stays
+  open, and the person who asked sees "Feedback on: <title>" in their For you list.
+- **Hand to…** sets `for:` to someone else with write access, who decides instead.
+
+Anyone the decision doesn't ask sees the options as a plain list. Someone it asks who can't write
+to the repository sees one line saying so. Once it's decided, the page shows the answer, who
+decided and when, and the commit; an answer recorded from words says it was reported.
+
+The Record tab's **For you** list shows each open decision that asks you as "Decide: <title>",
+linked to its page.
+
 **What reads them today:**
+- the decision page and the Record tab's For you list, above;
 - the record summary in the API lists a project's open decisions, the ones asking you, and those
   decided lately, and each decision has its own entry
   ([Decisions](../api/record.md#decisions-get-apireposrepodecisionspath));
 - the MCP server's `decision`, `ask_decision`, `decide` and `record_reported_decision` tools read,
   ask, answer and record them ([MCP](../using/mcp.md#decisions)). The link each returns opens the
-  decision file on the default branch.
+  decision's page.
 
 ## What a written decision carries
 
@@ -124,13 +147,6 @@ the argument is kept:
   repository, run inline on a push, and githost's own rules are hooks of the same kind
   (notebooks/hooks-2026-12-12.md, with platform's runtime);*
 ```
-
-## What's planned
-
-- **Decisions on the Record tab, and a page to answer one.** A person opens the decision, reads
-  the options, and chooses with one tap; the choice lands as their own commit. Until then, answer
-  by editing the file (in a clone, through the API, or with MCP's `decide`), which records the
-  same thing.
 
 Wherever you keep a decision, say what was decided, why, and who decided.
 
