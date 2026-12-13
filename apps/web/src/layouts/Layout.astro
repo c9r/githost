@@ -74,7 +74,7 @@ const current: SectionKey | null = section === "reviews" || section === "pulls" 
     <a class="skip" href="#main">Skip to content</a>
     {readerHeader !== undefined ? (
       <DocsHeader server:defer path={Astro.url.pathname.replace(/\.html$/, "")} label={readerHeader}>
-        <AppHeader slot="fallback" reader label={readerHeader} path={Astro.url.pathname.replace(/\.html$/, "")} />
+        <AppHeader slot="fallback" reader fallback label={readerHeader} path={Astro.url.pathname.replace(/\.html$/, "")} />
       </DocsHeader>
     ) : <AppHeader section={repo ? "repos" : current} repo={repo ? { name: repo.name, full: repo.detail?.full_name ?? (repo.name.includes("/") ? repo.name : `acceptance/${repo.name}`) } : null} />}
     <main id="main" tabindex="-1">
