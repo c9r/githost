@@ -145,8 +145,10 @@ export const routes: Route[] = [
       const state = (q.get("state") ?? "open") as "open" | "closed" | "all";
       if (!["open", "closed", "all"].includes(state))
         ghFail(422, "state must be open, closed or all");
-      const kind = q.get("kind") as DecisionKind | null;
-      if (kind && !KINDS.includes(kind))
+      // `?kind=` (empty) filters nothing, as an absent kind.
+      const k = q.get("kind");
+      const kind = k === null || k === "" ? null : (k as DecisionKind);
+      if (kind !== null && !KINDS.includes(kind))
         ghFail(422, `kind must be one of ${KINDS.join(", ")}`);
       const f = q.get("for");
       const forLogin = f === "@me" ? (needUser(c), c.subject.login) : f;

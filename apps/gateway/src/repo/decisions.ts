@@ -121,10 +121,53 @@ export interface DecisionDb {
   ): void;
 }
 
-type Row = Record<string, SqlStorageValue>;
-const p = (id: unknown, login: unknown, type: unknown): PrincipalRef => ({
-  id: Number(id),
-  login: String(login),
+/** A decisions row as SQL gives it (migrateDecisions has added every column): absence is null. */
+type DecisionRow = {
+  id: number;
+  kind: DecisionKind;
+  subject: number;
+  ref: string | null;
+  title: string;
+  question: string | null;
+  state: DecisionRecord["state"];
+  asked_by_id: number;
+  asked_by_login: string;
+  asked_by_type: string;
+  asked_of_id: number;
+  asked_of_login: string;
+  asked_of_type: string;
+  holder_id: number;
+  holder_login: string;
+  holder_type: string;
+  author_login: string | null;
+  author_id: number | null;
+  author_owner: string | null;
+  author_kind: Kind | null;
+  decided_by_id: number | null;
+  decided_by_login: string | null;
+  decided_by_type: string | null;
+  decided_by_owner: string | null;
+  decided_by_owner_id: number | null;
+  decided_at: number | null;
+  note: string | null;
+  counts: number | null;
+  head: string | null;
+  created_at: number;
+  updated_at: number;
+};
+type HopRow = {
+  from_id: number;
+  from_login: string;
+  from_type: string;
+  to_id: number;
+  to_login: string;
+  to_type: string;
+  note: string | null;
+  at: number;
+};
+const p = (id: number, login: string, type: string | null): PrincipalRef => ({
+  id,
+  login,
   type: type === "Bot" ? "Bot" : "User",
 });
 const kindToType = (k: string | undefined) => (k === "agent" ? "Bot" : "User");
@@ -156,17 +199,19 @@ export function migrateDecisions(sql: SqlStorage): void {
   }
 }
 
-/** A pull request's author as the author rule needs it (id and Bot owner kept at open; null on older rows). */
+/** A pull request's author as the author rule needs it (id and Bot owner kept at open; null on older rows); undefined: no such pull request. */
 export function pullAuthor(
   sql: SqlStorage,
   n: number,
-): {
-  login: string;
-  id: number | null;
-  owner: string | null;
-  kind: Kind;
-  target: string;
-} | null {
+):
+  | {
+      login: string;
+      id: number | null;
+      owner: string | null;
+      kind: Kind;
+      target: string;
+    }
+  | undefined {
   const r = sql
     .exec<{
       author: string;
@@ -179,15 +224,15 @@ export function pullAuthor(
       n,
     )
     .toArray()[0];
-  return r
-    ? {
+  return r === undefined
+    ? undefined
+    : {
         login: r.author,
-        id: r.author_id ?? null,
-        owner: r.author_owner ?? null,
+        id: r.author_id,
+        owner: r.author_owner,
         kind: r.author_kind,
         target: r.target,
-      }
-    : null;
+      };
 }
 
 /**
@@ -208,18 +253,34 @@ export function legacyVerdictCounts(
   );
 }
 
+/**
+ * A Decider's id: an actor whose id isn't known (absent, or 0) is -1, which matches no principal
+ * (a principal's 0 means "match by login", which a decider without an id mustn't get).
+ */
+const deciderId = (id: number | undefined): number =>
+  id === undefined || id === 0 ? -1 : id;
+
+/** A Decider's owner (a Bot's), and the owner's id only alongside it. */
+function deciderOwner(
+  owner: string | null | undefined,
+  ownerId: number | null | undefined,
+): Pick<Decider, "owner" | "ownerId"> {
+  const o = owner ?? null;
+  return { owner: o, ownerId: o === null ? null : (ownerId ?? null) };
+}
+
 /** The actor of a store write as canDecide's Decider. `role` is what the route already checked. */
 export function actorDecider(
   a: Actor,
   role: Decider["role"] = "write",
 ): Decider {
+  const chain = a.chain ?? [];
   return {
-    id: a.id || -1,
+    id: deciderId(a.id),
     login: a.name,
     type: a.kind === "agent" ? "Bot" : "User",
-    owner: a.owner ?? null,
-    ownerId: a.owner ? (a.ownerId ?? null) : null,
-    ...(a.chain?.length ? { chainIds: a.chain.map((l) => l.id) } : {}),
+    ...deciderOwner(a.owner, a.ownerId),
+    ...(chain.length > 0 ? { chainIds: chain.map((l) => l.id) } : {}),
     role,
   };
 }
@@ -235,7 +296,8 @@ export function reviewCheck(
   who: Decider,
 ): DecideResult {
   const au = pullAuthor(sql, n);
-  if (!au) return { ok: false, status: 422, reason: "pull request not found" };
+  if (au === undefined)
+    return { ok: false, status: 422, reason: "pull request not found" };
   const me: PrincipalRef = { id: who.id, login: who.login };
   const facts: DecisionFacts = {
     kind: "review",
@@ -327,18 +389,18 @@ export function withdrawReview(
   login: string | null,
   now: number,
 ): void {
-  let rows: Row[];
+  let rows: { id: number }[];
   try {
     rows =
       login === null
         ? db.sql
-            .exec<Row>(
+            .exec<{ id: number }>(
               "SELECT * FROM decisions WHERE subject = ? AND kind != 'run_approval' AND state = 'open' ORDER BY id LIMIT 50",
               n,
             )
             .toArray()
         : db.sql
-            .exec<Row>(
+            .exec<{ id: number }>(
               "SELECT * FROM decisions WHERE kind = 'review' AND subject = ? AND state = 'open' AND lower(holder_login) = ? LIMIT 10",
               n,
               login.toLowerCase(),
@@ -353,7 +415,7 @@ export function withdrawReview(
       now,
       r.id,
     );
-    const d = getDecision(db.sql, r.id as number)!;
+    const d = getDecision(db.sql, r.id)!;
     emitDecision(
       decisionDbOf(db),
       a,
@@ -377,10 +439,15 @@ export function mergeDecisionHolds(
   head: string,
 ): boolean {
   const d = getDecision(sql, decision);
-  if (!d || d.state !== "approved" || !d.decided_by || d.head !== head)
+  if (
+    d === undefined ||
+    d.state !== "approved" ||
+    d.decided_by === null ||
+    d.head !== head
+  )
     return false;
   const au = pullAuthor(sql, d.subject);
-  if (!au) return false;
+  if (au === undefined) return false;
   const who: Decider = {
     id: d.decided_by.id,
     login: d.decided_by.login,
@@ -413,7 +480,7 @@ export function reopenMerge(
     decision,
   );
   const d = getDecision(db.sql, decision);
-  if (d)
+  if (d !== undefined)
     emitDecision(decisionDbOf(db), a, "reopened", d, now, { reason }, [
       [d.holder.login, "state_change"],
     ]);
@@ -425,15 +492,16 @@ export type Actor = {
   repo: string;
   name: string;
   kind: Kind;
+  // id, owner and ownerId as the stores' actors (and authorize.ts's) say them.
   id?: number;
   owner?: string | null;
   ownerId?: number | null;
-  chain?: { id: number; login: string; type: "User" | "Bot" }[];
+  chain?: { id: number; login: string; type: "User" | "Bot" }[] | undefined;
 };
 
 function hops(sql: SqlStorage, id: number): Hop[] {
   return sql
-    .exec<Row>(
+    .exec<HopRow>(
       "SELECT * FROM decision_hops WHERE decision = ? ORDER BY seq LIMIT ?",
       id,
       MAX_CHAIN,
@@ -442,55 +510,58 @@ function hops(sql: SqlStorage, id: number): Hop[] {
     .map((h) => ({
       from: p(h.from_id, h.from_login, h.from_type),
       to: p(h.to_id, h.to_login, h.to_type),
-      note: (h.note as string) ?? null,
-      at: h.at as number,
+      note: h.note,
+      at: h.at,
     }));
 }
 
-function fromRow(sql: SqlStorage, r: Row): DecisionRecord {
+function fromRow(sql: SqlStorage, r: DecisionRow): DecisionRecord {
   return {
-    id: r.id as number,
-    kind: r.kind as DecisionKind,
-    subject: r.subject as number,
-    ref: (r.ref as string) ?? null,
-    title: r.title as string,
-    question: (r.question as string) ?? null,
-    state: r.state as DecisionRecord["state"],
+    id: r.id,
+    kind: r.kind,
+    subject: r.subject,
+    ref: r.ref,
+    title: r.title,
+    question: r.question,
+    state: r.state,
     asked_by: p(r.asked_by_id, r.asked_by_login, r.asked_by_type),
     asked_of: p(r.asked_of_id, r.asked_of_login, r.asked_of_type),
     holder: p(r.holder_id, r.holder_login, r.holder_type),
-    chain: hops(sql, r.id as number),
-    author: r.author_login
-      ? {
-          login: r.author_login as string,
-          id: (r.author_id as number) ?? null,
-          owner: (r.author_owner as string) ?? null,
-          kind: (r.author_kind as Kind) ?? "human",
-        }
-      : null,
+    chain: hops(sql, r.id),
+    author:
+      r.author_login === null
+        ? null
+        : {
+            login: r.author_login,
+            id: r.author_id,
+            owner: r.author_owner,
+            kind: r.author_kind ?? "human",
+          },
+    // decided_by_login is set wherever decided_by_id is (actOn, settleBy, approveRun).
     decided_by:
-      r.decided_by_id != null
-        ? p(r.decided_by_id, r.decided_by_login, r.decided_by_type ?? "User")
-        : null,
-    decided_by_owner: (r.decided_by_owner as string) ?? null,
-    decided_by_owner_id: (r.decided_by_owner_id as number) ?? null,
-    decided_at: (r.decided_at as number) ?? null,
-    note: (r.note as string) ?? null,
-    counts: r.counts == null ? null : r.counts === 1,
-    head: (r.head as string) ?? null,
-    created_at: r.created_at as number,
-    updated_at: r.updated_at as number,
+      r.decided_by_id === null
+        ? null
+        : p(r.decided_by_id, String(r.decided_by_login), r.decided_by_type),
+    decided_by_owner: r.decided_by_owner,
+    decided_by_owner_id: r.decided_by_owner_id,
+    decided_at: r.decided_at,
+    note: r.note,
+    counts: r.counts === null ? null : r.counts === 1,
+    head: r.head,
+    created_at: r.created_at,
+    updated_at: r.updated_at,
   };
 }
 
+/** Decision `id`; undefined if there's none. */
 export function getDecision(
   sql: SqlStorage,
   id: number,
-): DecisionRecord | null {
+): DecisionRecord | undefined {
   const r = sql
-    .exec<Row>("SELECT * FROM decisions WHERE id = ?", id)
+    .exec<DecisionRow>("SELECT * FROM decisions WHERE id = ?", id)
     .toArray()[0];
-  return r ? fromRow(sql, r) : null;
+  return r === undefined ? undefined : fromRow(sql, r);
 }
 
 export function facts(d: DecisionRecord): DecisionFacts {
@@ -501,7 +572,8 @@ export function facts(d: DecisionRecord): DecisionFacts {
     asked_of: d.asked_of,
     holder: d.holder,
     chain: d.chain.map((h) => ({ from: h.from, to: h.to })),
-    author: d.author ? { login: d.author.login, id: d.author.id } : null,
+    author:
+      d.author === null ? null : { login: d.author.login, id: d.author.id },
   };
 }
 
@@ -510,12 +582,13 @@ export function withDelegators(d: DecisionRecord) {
   return { ...d, delegated_by: d.chain.map((h) => h.from) };
 }
 
+/** A list's filters; null: not filtered by it. */
 export interface ListFilter {
   state: "open" | "closed" | "all";
   /** The holder: by id (0: match by login only). */
-  holder?: PrincipalRef | null;
-  kind?: DecisionKind | null;
-  subject?: number | null;
+  holder: PrincipalRef | null;
+  kind: DecisionKind | null;
+  subject: number | null;
   page: number;
   perPage: number;
 }
@@ -528,21 +601,21 @@ export function listDecisions(
   const args: SqlStorageValue[] = [];
   if (f.state === "open") where.push("state = 'open'");
   else if (f.state === "closed") where.push("state != 'open'");
-  if (f.holder) {
+  if (f.holder !== null) {
     where.push(
       "(holder_id = ? OR (holder_id = 0 AND lower(holder_login) = ?))",
     );
     args.push(f.holder.id, f.holder.login.toLowerCase());
   }
-  if (f.kind) {
+  if (f.kind !== null) {
     where.push("kind = ?");
     args.push(f.kind);
   }
-  if (f.subject != null) {
+  if (f.subject !== null) {
     where.push("subject = ?");
     args.push(f.subject);
   }
-  const w = where.length ? `WHERE ${where.join(" AND ")}` : "";
+  const w = where.length > 0 ? `WHERE ${where.join(" AND ")}` : "";
   const per = Math.min(Math.max(f.perPage, 1), PAGE_MAX);
   const head = sql
     .exec<{ n: number; at: number | null }>(
@@ -551,7 +624,7 @@ export function listDecisions(
     )
     .one();
   const rows = sql
-    .exec<Row>(
+    .exec<DecisionRow>(
       `SELECT * FROM decisions ${w} ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?`,
       ...args,
       per,
@@ -592,7 +665,8 @@ function emitDecision(
     subjectType === "CheckSuite"
       ? {
           type: "CheckSuite" as const,
-          title: d.title || `run ${d.subject}`,
+          // A run's decision is asked with a title; "" is the column's default.
+          title: d.title !== "" ? d.title : `run ${d.subject}`,
           url: `/api/v3/repos/${a.repo}/actions/runs/${d.subject}`,
         }
       : {
@@ -601,10 +675,14 @@ function emitDecision(
           title: d.title,
         };
   const seen = new Set<string>();
+  // Each login once; "" (an actor without one) is nobody to tell.
   const participants = notify
-    .filter(
-      ([l]) => l && !seen.has(l.toLowerCase()) && seen.add(l.toLowerCase()),
-    )
+    .filter(([l]) => {
+      const k = l.toLowerCase();
+      if (l === "" || seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    })
     .map(([login, reason]) => ({ login, reason }));
   db.emit(
     a,
@@ -617,7 +695,7 @@ function emitDecision(
       chain: d.chain,
       note: d.note,
       ...extra,
-      ...(participants.length ? { notify: { subject, participants } } : {}),
+      ...(participants.length > 0 ? { notify: { subject, participants } } : {}),
     },
     now,
   );
@@ -637,8 +715,12 @@ function timelineOf(d: DecisionRecord) {
   return {
     holder: u(d.holder),
     chain: d.chain.map((h) => ({ from: u(h.from), to: u(h.to), note: h.note })),
-    ...(last ? { delegated_to: u(last.to), delegate_note: last.note } : {}),
-    ...(d.decided_by ? { decided_by: u(d.decided_by), outcome: d.state } : {}),
+    ...(last !== undefined
+      ? { delegated_to: u(last.to), delegate_note: last.note }
+      : {}),
+    ...(d.decided_by !== null
+      ? { decided_by: u(d.decided_by), outcome: d.state }
+      : {}),
     note: d.note,
   };
 }
@@ -669,7 +751,7 @@ export function askDecision(
   now: number,
 ): { decision: DecisionRecord; created: boolean } {
   const dup = db.sql
-    .exec<Row>(
+    .exec<DecisionRow>(
       "SELECT * FROM decisions WHERE kind = ? AND subject = ? AND state = 'open' AND (asked_of_id = ? AND asked_of_id != 0 OR lower(asked_of_login) = ?) AND (question IS ? OR question = ?) LIMIT 1",
       q.kind,
       q.subject,
@@ -679,7 +761,8 @@ export function askDecision(
       q.question ?? null,
     )
     .toArray()[0];
-  if (dup) return { decision: fromRow(db.sql, dup), created: false };
+  if (dup !== undefined)
+    return { decision: fromRow(db.sql, dup), created: false };
   const open = db.sql
     .exec<{ n: number }>(
       "SELECT COUNT(*) AS n FROM decisions WHERE subject = ? AND state = 'open'",
@@ -993,7 +1076,7 @@ export function viewerOf(
       ? {
           allowed: true,
           counts: approve.counts,
-          ...(approve.reason ? { reason: approve.reason } : {}),
+          ...(approve.reason !== undefined ? { reason: approve.reason } : {}),
         }
       : { allowed: false, reason: approve.reason },
     feedback: feedback.ok
@@ -1042,8 +1125,8 @@ export function rawDecisionDb(sql: SqlStorage): DecisionDb {
     sql,
     emit: (a, type, data, at) => {
       const { action, notify, ...payload } = data as Record<string, unknown> & {
-        action?: string;
-        notify?: NotifySpec;
+        action?: string | undefined;
+        notify?: NotifySpec | undefined;
       };
       emitRepoEvent(sql, {
         type,
@@ -1051,7 +1134,7 @@ export function rawDecisionDb(sql: SqlStorage): DecisionDb {
         actor: eventActor(a.name, a.kind, a.id ?? 0),
         payload,
         at: at ?? Date.now(),
-        ...(notify ? { notify } : {}),
+        ...(notify !== undefined ? { notify } : {}),
       });
     },
     timeline: () => {},
@@ -1060,13 +1143,14 @@ export function rawDecisionDb(sql: SqlStorage): DecisionDb {
 
 /**
  * Whom a fork run's approval is asked of: a personal repository's owner, else its first admin,
- * else its first writer (direct grants with a kept id; one bounded SELECT). Null: nobody known
- * here, and the run waits for any writer, as before.
+ * else its first writer (direct grants with a kept id; one bounded SELECT). Undefined: nobody
+ * known here, and the run waits for any writer, as before.
  */
-function approverHere(sql: SqlStorage): PrincipalRef | null {
+function approverHere(sql: SqlStorage): PrincipalRef | undefined {
   const m = readMeta(sql);
-  if (!m) return null;
-  if (m.ownerType !== "Organization" && m.ownerId)
+  if (m === undefined) return undefined;
+  // ownerId: null on a row from before it was kept.
+  if (m.ownerType !== "Organization" && m.ownerId !== null)
     return {
       id: m.ownerId,
       login: m.owner,
@@ -1077,9 +1161,9 @@ function approverHere(sql: SqlStorage): PrincipalRef | null {
       "SELECT login, type, account_id AS id FROM collaborators WHERE role IN ('admin', 'maintain', 'write') AND account_id IS NOT NULL ORDER BY CASE role WHEN 'admin' THEN 0 WHEN 'maintain' THEN 1 ELSE 2 END, login_lc LIMIT 1",
     )
     .toArray()[0];
-  return c
-    ? { id: c.id, login: c.login, type: c.type === "Bot" ? "Bot" : "User" }
-    : null;
+  return c === undefined
+    ? undefined
+    : { id: c.id, login: c.login, type: c.type === "Bot" ? "Bot" : "User" };
 }
 
 /** A fork's run is held for approval: ask it as a run_approval decision. */
@@ -1090,7 +1174,7 @@ export function askRunApproval(
   now: number,
 ): void {
   const of = approverHere(sql);
-  if (!of || !pr.author) return;
+  if (of === undefined || pr.author === null) return;
   const au = pullAuthor(sql, pr.number);
   const full =
     sql.exec<{ v: string }>("SELECT v FROM meta WHERE k = 'name'").toArray()[0]
@@ -1137,7 +1221,7 @@ export function approveRun(
   runId: number,
   prNumber: number | null,
   approver: {
-    id?: number;
+    id?: number | undefined;
     login: string;
     type: string;
     owner?: string | null;
@@ -1146,17 +1230,16 @@ export function approveRun(
   now: number,
 ): string | null {
   const who: Decider = {
-    id: approver.id || -1,
+    id: deciderId(approver.id),
     login: approver.login,
     type: approver.type === "Bot" ? "Bot" : "User",
-    owner: approver.owner ?? null,
-    ownerId: approver.owner ? (approver.ownerId ?? null) : null,
+    ...deciderOwner(approver.owner, approver.ownerId),
     role: "write",
   };
   // The author rule by canDecide itself (one entry point, as reviewCheck): the approver as a
   // synthetic holder of a run_approval on the PR's base.
-  const au = prNumber ? pullAuthor(sql, prNumber) : null;
-  if (au) {
+  const au = prNumber === null ? undefined : pullAuthor(sql, prNumber);
+  if (au !== undefined) {
     const me: PrincipalRef = { id: who.id, login: who.login };
     const f: DecisionFacts = {
       kind: "run_approval",
@@ -1172,10 +1255,10 @@ export function approveRun(
     if (!c.ok)
       return "the pull request's author (or its own agent) can't approve its own run";
   }
-  let rows: Row[];
+  let rows: { id: number }[];
   try {
     rows = sql
-      .exec<Row>(
+      .exec<{ id: number }>(
         "SELECT * FROM decisions WHERE kind = 'run_approval' AND subject = ? AND state = 'open' LIMIT 1",
         runId,
       )
@@ -1193,7 +1276,7 @@ export function approveRun(
     ownerId: who.ownerId ?? null,
   };
   for (const r of rows) {
-    const d = getDecision(sql, r.id as number)!;
+    const d = getDecision(sql, r.id)!;
     // The holder decides as itself (its chain recorded); anyone else with write answers it directly.
     const asHolder =
       d.holder.id === who.id ||

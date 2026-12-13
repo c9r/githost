@@ -4194,7 +4194,7 @@ export class Repo extends DurableObject<Env> {
   /** List decisions (≤100 a page), with what the caller may do on each. */
   decisionsList(
     who: Decider,
-    f: dec.ListFilter & { forLogin?: string | null },
+    f: Omit<dec.ListFilter, "holder"> & { forLogin?: string | null },
   ) {
     const holder = f.forLogin
       ? f.forLogin.toLowerCase() === who.login.toLowerCase()
