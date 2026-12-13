@@ -3599,7 +3599,7 @@ export class Repo extends DurableObject<Env> {
 
   issue(n: number) {
     const d = issues.getIssue(this.sql, n);
-    return d ? { ...d, version: this.version() } : null;
+    return d === undefined ? null : { ...d, version: this.version() };
   }
   issues(q: issues.IssueQuery) {
     return { ...issues.listIssues(this.sql, q), version: this.version() };
@@ -3611,7 +3611,7 @@ export class Repo extends DurableObject<Env> {
     page: number,
     perPage: number,
   ) {
-    if (n !== null && !issues.issueRow(this.sql, n)) return null;
+    if (n !== null && issues.issueRow(this.sql, n) === undefined) return null;
     return {
       ...issues.issueComments(this.sql, n, since, page, perPage),
       version: this.version(),
@@ -4233,7 +4233,7 @@ export class Repo extends DurableObject<Env> {
   ): Promise<Result<{ decision: dec.DecisionJson; calls: number }>> {
     const calls = { n: 0 };
     const issue = issues.issueRow(this.sql, q.subject);
-    if (!issue)
+    if (issue === undefined)
       return { error: "issue or pull request not found", status: 404 };
     const pull = issue.pull ? pulls.pullRow(this.sql, q.subject) : null;
     if (
