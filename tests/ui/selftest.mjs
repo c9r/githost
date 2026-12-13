@@ -22,7 +22,7 @@ const CSS = `
   .card { border: 1px solid #ccc; border-radius: 8px; padding: 12px; }
   /* the baseline rule: a name and a ref in running text, on the line's baseline */
   .who { display: inline-flex; align-items: baseline; gap: 4px; max-width: 100%; }
-  .who > .mark { align-self: center; display: inline-grid; place-items: center; width: 20px; height: 20px; font-size: 10px; line-height: 1; background: #446; color: #fff; }
+  .who > .mark { align-self: baseline; display: inline-grid; place-items: center; width: 20px; height: 20px; font-size: 10px; line-height: 1; background: #446; color: #fff; }
   .who > a { min-width: 0; overflow: clip; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
   .ref { display: inline-block; max-width: 100%; overflow: clip; text-overflow: ellipsis; white-space: nowrap; font: 12px/18px ui-monospace, monospace; padding: 0 4px; background: #eef; }
   /* planted: the name 3px low */
@@ -96,7 +96,7 @@ export async function selfTest(browser) {
     for (const [cls, name, want] of [
       ["low", "a name 3px low", ".who"],
       ["hidden", "a ref with overflow: hidden", ".ref"],
-      ["sunk", "a mark 3px below its name's middle", ".mark"],
+      ["sunk", "a mark whose letter is 3px below its name's baseline", ".mark"],
       ["countlow", "a count 3px below its line's baseline", ".count"],
       ["iconlow", "an icon 3px below its line's cap-height middle", "svg"],
       ["rowcenter", "a label centered on the chip beside it in a row", ".chip"],
