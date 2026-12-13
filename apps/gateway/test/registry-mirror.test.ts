@@ -40,6 +40,7 @@ const ORDER: Record<string, string> = {
   repo_tenants: "id",
   SignInSetting: "key",
   SignInIdentity: "provider, issuer, subject",
+  account_reach: "id",
 };
 const orderOf = (t: string) => {
   const o = ORDER[t];

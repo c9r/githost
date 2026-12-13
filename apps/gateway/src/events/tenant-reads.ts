@@ -152,7 +152,8 @@ const principalItem = (
 /**
  * `GET /api/agents[?org=]` and `/api/agents/:name` (step 4b): the principals `p` works with, one
  * page by login (lowercased cursor), with the repositories shared with `p` (Tenant.principals).
- * A site administrator's list is the directory's: every principal by name, without repositories;
+ * A site administrator's list is the directory's: every principal by name, with how many
+ * repositories each reaches (`reposCount`, its home's count: Tenant.sendReach) and no list of them;
  * one principal (`only`) has theirs, from their home. Everyone else's is one tenant's: `p`'s home,
  * or with `org` the org's (null when `p` isn't its member), plus every site administrator.
  * Subrequests: ≤ 2 D1 queries and one Tenant call (≤ 1 query more for a home the credential
@@ -174,9 +175,24 @@ export async function principalsPage(
       sql: `SELECT ${PRINCIPAL_COLS} FROM agents a WHERE lower(a.name) > ? ORDER BY lower(a.name) LIMIT ?`,
       params: [cursor, lim],
     });
+    // How many repositories each reaches, as its home last counted (a second query, so a D1
+    // without account_reach yet lists everyone, without counts).
+    const reach = new Map(
+      rows.length === 0
+        ? []
+        : (
+            await query<{ login: string; repos: number }>(env, "accounts", {
+              sql: "SELECT ac.login_lc AS login, r.repos FROM account_reach r JOIN accounts ac ON ac.id = r.id WHERE ac.login_lc IN (SELECT value FROM json_each(?))",
+              params: [JSON.stringify(rows.map((a) => a.name.toLowerCase()))],
+            })
+          ).map((r) => [r.login, r.repos]),
+    );
     const last = rows.at(-1);
     return {
-      items: rows.map((a) => principalItem(a)),
+      items: rows.map((a) => ({
+        ...principalItem(a),
+        reposCount: reach.get(a.name.toLowerCase()),
+      })),
       next:
         rows.length === lim && last !== undefined
           ? last.name.toLowerCase()

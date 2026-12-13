@@ -664,7 +664,11 @@ describe("reads from tenants", () => {
 
 // Step 4b: GET /api/agents reads one tenant, not the Registry's grants.
 describe("principals from tenants (GET /api/agents)", () => {
-  type P = { name: string; repos?: { name: string; role: string }[] };
+  type P = {
+    name: string;
+    repos?: { name: string; role: string }[];
+    reposCount?: number;
+  };
   const list = async (path: string, h: Record<string, string>) => {
     const r = await get(path, h);
     if (!Array.isArray(r.json))
@@ -757,6 +761,26 @@ describe("principals from tenants (GET /api/agents)", () => {
     expect(one.repos?.map((r) => `${r.name}:${r.role}`)).toEqual([
       "pr-cy/notes:writer",
     ]);
+    // …with how many repositories each reaches, as its home counted (Tenant.sendReach): cy owns
+    // notes, dee reads it from cy's tenant (a view in dee's home).
+    const count = (ps: P[], who: string) =>
+      ps.find((x) => x.name === who)?.reposCount;
+    await until(
+      () => list("/api/agents?limit=100", ADMIN),
+      (ps) => count(ps, "pr-cy") === 1 && count(ps, "pr-dee") === 1,
+      "the administrator sees each one's count",
+    );
+    // The count follows a change: dee's grant goes, and dee's home counts again.
+    const del = await SELF.fetch(
+      "http://h/api/v3/repos/pr-cy/notes/collaborators/pr-dee",
+      { method: "DELETE", headers: C },
+    );
+    expect(del.status).toBe(204);
+    await until(
+      () => list("/api/agents?limit=100", ADMIN),
+      (ps) => count(ps, "pr-dee") === 0 && count(ps, "pr-cy") === 1,
+      "dee's count drops to 0",
+    );
   }, 30_000);
 
   it("?org= lists an org's people and agents for its members only; pages are bounded and resume", async () => {
