@@ -1,8 +1,11 @@
 // tests/gh: gh repo view / clone / create, as a writer, a reader and an outsider.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { GhCtx } from "./types.ts";
 
-export default async function repo({ R, tmp, admin, mkAgent, ghUser, check, expect, eq }) {
+export default async function repo(t: GhCtx) {
+  const { R, tmp, admin, mkAgent, ghUser, check, eq } = t;
+  const expect: GhCtx["expect"] = t.expect; // an assertion function must be called through an annotated name
   const gina = ghUser(await mkAgent("rgina"));
   const rita = ghUser(await mkAgent("rrita"));
   const olga = ghUser(await mkAgent("rolga"));
@@ -24,7 +27,7 @@ export default async function repo({ R, tmp, admin, mkAgent, ghUser, check, expe
   });
   await check("gh repo view --json: fields from GraphQL", async () => {
     const r = await gina.gh(["repo", "view", full, "--json", "name,owner,isPrivate,defaultBranchRef,viewerPermission"]);
-    const j = JSON.parse(r.stdout);
+    const j = JSON.parse(r.stdout) as { name: string; owner: { login: string }; isPrivate: boolean; defaultBranchRef: { name: string }; viewerPermission: string };
     eq([j.name, j.owner.login, j.isPrivate, j.defaultBranchRef.name, j.viewerPermission], [name, "acceptance", true, "main", "WRITE"], "json");
   });
   await check("gh repo clone: a writer clones and pushes back", async () => {
@@ -36,8 +39,8 @@ export default async function repo({ R, tmp, admin, mkAgent, ghUser, check, expe
     gina.git(["add", "."], dir);
     gina.git(["commit", "-qm", "second"], dir);
     gina.git(["push", "-q", "origin", "main"], dir);
-    const log = await admin("GET", `/acceptance/repos/${name}/log`);
-    eq(log.at(-1).agent, gina.agent.name, "push attributed");
+    const log = await admin<{ agent: string }[]>("GET", `/acceptance/repos/${name}/log`);
+    eq(log.at(-1)!.agent, gina.agent.name, "push attributed");
   });
   await check("gh repo clone: a reader clones; its push is refused", async () => {
     const dir = join(tmp, `clone-reader-${name}`);
@@ -64,7 +67,7 @@ export default async function repo({ R, tmp, admin, mkAgent, ghUser, check, expe
     const made = `made-${R}`;
     const r = await gina.gh(["repo", "create", made, "--private", "--description", "from gh"]);
     expect(r.stdout.includes(`${gina.agent.name}/${made}`), `create: ${r.stdout}`);
-    const j = JSON.parse((await gina.gh(["api", `repos/${gina.agent.name}/${made}`])).stdout);
+    const j = JSON.parse((await gina.gh(["api", `repos/${gina.agent.name}/${made}`])).stdout) as { full_name: string; private: boolean; description: string };
     eq([j.full_name, j.private, j.description], [`${gina.agent.name}/${made}`, true, "from gh"], "created");
     const dir = join(tmp, `made-${made}`);
     mkdirSync(dir);

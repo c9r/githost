@@ -11,7 +11,7 @@ import assert from "node:assert/strict";
 const root = join(dirname(fileURLToPath(import.meta.url)), "../../..");
 // Spelled in pieces, so this file doesn't match itself.
 const CAPTURE = new RegExp(["screen", "shot\\s*\\(", "|", "Page\\.capture", "Screenshot", "|", "startScreen", "cast"].join(""));
-const files = (dir) => readdirSync(dir).flatMap((n) => {
+const files = (dir: string): string[] => readdirSync(dir).flatMap((n) => {
   const p = join(dir, n);
   if (n === "node_modules") return [];
   return statSync(p).isDirectory() ? files(p) : /\.(mjs|js|ts|tsx)$/.test(n) ? [p] : [];

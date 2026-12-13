@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { BOOKMARK_COOKIE, BOOKMARK_HEADER, Bookmarks } from "../src/lib/bookmark.ts";
 
-const answer = (b) => new Response(null, { headers: b ? { [BOOKMARK_HEADER]: b } : {} });
+const answer = (b: string | null) => new Response(null, { headers: b ? { [BOOKMARK_HEADER]: b } : {} });
 
 test("a write's bookmark becomes the cookie, HttpOnly, Lax, 60 s, Path=/", () => {
   const bm = new Bookmarks(null);
@@ -16,7 +16,7 @@ test("a write's bookmark becomes the cookie, HttpOnly, Lax, 60 s, Path=/", () =>
     bm.cookie(false),
     `${BOOKMARK_COOKIE}=accounts%3D0000001a%2Cindex%3D00000002; HttpOnly; SameSite=Lax; Path=/; Max-Age=60`,
   );
-  assert.match(bm.cookie(true), /; Secure$/);
+  assert.match(bm.cookie(true)!, /; Secure$/);
 });
 
 test("the browser's cookie goes on the next render's calls, and reads don't reset it", () => {
