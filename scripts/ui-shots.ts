@@ -12,7 +12,8 @@
 // first screen fingerprinted into <out>/fingerprints.json, keyed "<id>.<theme>.<width>" (what was
 // hashed beside each PNG, as <id>.<theme>.<width>.fp.txt).
 // --readme: just the README's seven images (docs/screenshots/*.webp), with no caption band (they
-// are the product shown to the world), and the commit the README's text names. Nothing else is shot.
+// are the product shown to the world). The README names no commit: it would only go stale. Nothing
+// else is shot.
 //
 // It serves githost (scripts/serve.ts on a free port), seeds it (scripts/seed-demo.ts),
 // signs the seeded human admin in through POST /api/session, and drives Chrome through
@@ -768,7 +769,7 @@ try {
         join(out, "fingerprints.json"),
         `${JSON.stringify(prints, null, 2)}\n`,
       );
-    if (README) await readmeImages(out, sha);
+    if (README) await readmeImages(out);
     else if (taken > 0) {
       writeReadme(out, list, sha, dirty);
       console.error(
@@ -1076,8 +1077,8 @@ async function rowShots(
   return bad;
 }
 
-/** The README's seven images, as WebP (Chrome's canvas encodes them; no image library needed), and their captions' SHAs. */
-async function readmeImages(dir: string, sha: string) {
+/** The README's seven images, as WebP (Chrome's canvas encodes them; no image library needed). */
+async function readmeImages(dir: string) {
   const page = await browser!.newPage();
   const webp = async (
     from: string,
@@ -1121,10 +1122,9 @@ async function readmeImages(dir: string, sha: string) {
   const end = rest.indexOf("\n## ", 1);
   const section = rest
     .slice(0, end)
-    .replace(/\n> \*\*Earlier build\.\*\*[^]*?\n\n/, "\n")
-    .replace(/githost `[0-9a-f]{7,12}`/g, `githost \`${sha.slice(0, 7)}\``);
+    .replace(/\n> \*\*Earlier build\.\*\*[^]*?\n\n/, "\n");
   writeFileSync(readme, before + section + rest.slice(end));
-  console.error("README images and captions refreshed");
+  console.error("README images refreshed");
 }
 
 /**
