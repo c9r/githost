@@ -154,7 +154,8 @@ const content = (v: unknown): Reaction =>
     ? (v as Reaction)
     : fail(422, `content must be one of ${REACTIONS.join(", ")}`);
 
-async function reactionRoutes(
+/** GET and POST of an issue's or a comment's reactions (pulls/routes.ts serves review comments' with it). */
+export async function reactionRoutes(
   c: CollabCtx,
   subject: "issue" | "comment",
   id: number,
@@ -198,12 +199,11 @@ export const issueRoutes: Route[] = [
     action: "issues:read",
     async handler(c) {
       const p = paging(c.url);
-      const r = (await c.stub.issueComments(
-        null,
+      const r = await c.stub.allIssueComments(
         isoParam(c.url, "since"),
         p.page,
         p.perPage,
-      ))!;
+      );
       return page(
         c.url,
         r.items.map((m) => commentJson(c, m)),
@@ -236,7 +236,9 @@ export const issueRoutes: Route[] = [
         fail(403, "only the comment's author or someone with triage access");
       const text = str((await body(c.req)).body, "body");
       unwrap(await write(c, { op: "editComment", id, body: text }));
-      return reply(commentJson(c, (await c.stub.commentById(id))!));
+      const edited =
+        (await c.stub.commentById(id)) ?? fail(404, "comment not found");
+      return reply(commentJson(c, edited));
     },
   },
   {
@@ -373,7 +375,7 @@ export const issueRoutes: Route[] = [
           milestone: p.milestone ?? null,
         }),
       );
-      const issue = (await c.stub.issue(n))!;
+      const issue = (await c.stub.issue(n)) ?? fail(404, "issue not found");
       return reply(issueJson(c, issue), 201, {
         location: `${c.apiBase}/issues/${n}`,
       });
@@ -418,7 +420,8 @@ export const issueRoutes: Route[] = [
       const issue = await issueOr404(c, n);
       const patch = await patchFrom(c, await body(c.req), issue);
       unwrap(await write(c, { op: "updateIssue", n, patch }));
-      return reply(issueJson(c, (await c.stub.issue(n))!));
+      const updated = (await c.stub.issue(n)) ?? fail(404, "issue not found");
+      return reply(issueJson(c, updated));
     },
   },
   {
@@ -553,7 +556,9 @@ export const issueRoutes: Route[] = [
       const id = unwrap<number>(
         await write(c, { op: "comment", n, body: text }),
       );
-      return reply(commentJson(c, (await c.stub.commentById(id))!), 201, {
+      const made =
+        (await c.stub.commentById(id)) ?? fail(404, "comment not found");
+      return reply(commentJson(c, made), 201, {
         location: `${c.apiBase}/issues/comments/${id}`,
       });
     },

@@ -240,7 +240,7 @@ export function pullJson(
     // merges through a queue (isMergeQueueEnabled), and this pull request's entry, or null.
     merge_queue_required: d.queueRequired,
     merge_queue_entry:
-      d.queue !== null && !merged ? queueEntryJson(c, d.queue) : null,
+      d.queue !== undefined && !merged ? queueEntryJson(c, d.queue) : null,
   };
 }
 

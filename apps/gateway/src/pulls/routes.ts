@@ -28,7 +28,7 @@ import {
   user,
   withHeaders,
 } from "../issues/http";
-import { collaborators, issueRoutes } from "../issues/routes";
+import { collaborators, reactionRoutes } from "../issues/routes";
 import { commentJson } from "../issues/shape";
 import type { IssuePatch } from "../issues/store";
 import type { CollabOp } from "../repo";
@@ -381,7 +381,7 @@ function withViewer(
             queue: {
               draft: p.draft === 1,
               conflict: l.mergeable === false,
-              entry: cur.queue ?? undefined,
+              entry: cur.queue,
               autoMergeBy: autoMergeBy(p.autoMerge),
             },
           }
@@ -848,7 +848,7 @@ export const pullRoutes: Route[] = [
     action: "pulls:read",
     async handler(c) {
       const pg = paging(c.url);
-      const r = (await c.stub.reviewComments(null, null, pg.page, pg.perPage))!;
+      const r = await c.stub.allReviewComments(pg.page, pg.perPage);
       return page(
         c.url,
         r.items.map((m) => reviewCommentJson(c, m)),
@@ -890,7 +890,9 @@ export const pullRoutes: Route[] = [
           body: str((await body(c.req)).body, "body"),
         }),
       );
-      return reply(reviewCommentJson(c, (await c.stub.commentById(id))!));
+      const edited =
+        (await c.stub.commentById(id)) ?? fail(404, "comment not found");
+      return reply(reviewCommentJson(c, edited));
     },
   })),
   ...(["GET", "POST"] as const).map((method): Route => ({
@@ -902,11 +904,7 @@ export const pullRoutes: Route[] = [
       const m = await c.stub.commentById(id);
       if (m === undefined || m.path === null)
         return fail(404, "comment not found");
-      const r = issueRoutes.find(
-        (x) =>
-          x.pattern === "/issues/comments/:id/reactions" && x.method === method,
-      )!;
-      return r.handler(c);
+      return reactionRoutes(c, "comment", id);
     },
   })),
 
@@ -1037,7 +1035,8 @@ export const pullRoutes: Route[] = [
           },
         }),
       );
-      return reply(pullJson(c, (await c.stub.pull(n))!), 201, {
+      const pr = (await c.stub.pull(n)) ?? fail(404, "pull request not found");
+      return reply(pullJson(c, pr), 201, {
         location: `${c.apiBase}/pulls/${n}`,
       });
     },
@@ -1243,9 +1242,8 @@ export const pullRoutes: Route[] = [
       const base =
         v.base === undefined ? null : branch(str(v.base, "base", 1000));
       unwrap(await write(c, { op: "updatePull", n, patch, base }));
-      return reply(
-        pullJson(c, (await c.stub.pull(n))!, undefined, await requested(c, n)),
-      );
+      const pr = (await c.stub.pull(n)) ?? fail(404, "pull request not found");
+      return reply(pullJson(c, pr, undefined, await requested(c, n)));
     },
   },
   {
@@ -1384,9 +1382,8 @@ export const pullRoutes: Route[] = [
           id: c.actorId,
         }),
       );
-      return reply(
-        pullJson(c, (await c.stub.pull(n))!, undefined, await requested(c, n)),
-      );
+      const pr = (await c.stub.pull(n)) ?? fail(404, "pull request not found");
+      return reply(pullJson(c, pr, undefined, await requested(c, n)));
     },
   },
   {
@@ -1424,8 +1421,9 @@ export const pullRoutes: Route[] = [
         fail(403, "not permitted to merge into this branch");
       const v =
         c.req.headers.get("content-length") === "0" ? {} : await body(c.req);
-      const expected =
-        optStr(v.expected_head_sha, "expected_head_sha", 40) ?? null;
+      // An empty expected_head_sha expects nothing, as an absent one does.
+      const sha = optStr(v.expected_head_sha, "expected_head_sha", 40);
+      const expected = sha === "" ? undefined : sha;
       if (v.jump !== undefined && typeof v.jump !== "boolean")
         fail(422, "jump must be a boolean");
       const e = unwrap<Parameters<typeof queueEntryJson>[1]>(
@@ -1476,7 +1474,7 @@ export const pullRoutes: Route[] = [
       if (q.base === null)
         return fail(404, "the default branch has no merge queue");
       const branchName = q.base.replace(/^refs\/heads\//, "");
-      if (q.config === null)
+      if (q.config === undefined)
         return fail(404, `${branchName} has no merge queue`);
       return reply({
         branch: branchName,
@@ -1572,7 +1570,9 @@ export const pullRoutes: Route[] = [
           teams: c.teams,
         }),
       );
-      return reply(reviewJson(c, n, (await c.stub.pullReview(n, id))!));
+      const rv =
+        (await c.stub.pullReview(n, id)) ?? fail(404, "review not found");
+      return reply(reviewJson(c, n, rv));
     },
   },
   {
@@ -1602,7 +1602,9 @@ export const pullRoutes: Route[] = [
           body: str((await body(c.req)).body, "body"),
         }),
       );
-      return reply(reviewJson(c, n, (await c.stub.pullReview(n, id))!));
+      const rv =
+        (await c.stub.pullReview(n, id)) ?? fail(404, "review not found");
+      return reply(reviewJson(c, n, rv));
     },
   },
   {
@@ -1623,7 +1625,9 @@ export const pullRoutes: Route[] = [
           message: str((await body(c.req)).message, "message"),
         }),
       );
-      return reply(reviewJson(c, n, (await c.stub.pullReview(n, id))!));
+      const rv =
+        (await c.stub.pullReview(n, id)) ?? fail(404, "review not found");
+      return reply(reviewJson(c, n, rv));
     },
   },
   {
@@ -1701,7 +1705,9 @@ export const pullRoutes: Route[] = [
       const id = unwrap<number>(
         await write(c, { op: "lineComment", n, comment: withHunk }),
       );
-      return reply(reviewCommentJson(c, (await c.stub.commentById(id))!), 201, {
+      const made =
+        (await c.stub.commentById(id)) ?? fail(404, "comment not found");
+      return reply(reviewCommentJson(c, made), 201, {
         location: `${c.apiBase}/pulls/comments/${id}`,
       });
     },
@@ -1719,7 +1725,9 @@ export const pullRoutes: Route[] = [
           comment: lineComment(await body(c.req), int(c.params.id, "comment")),
         }),
       );
-      return reply(reviewCommentJson(c, (await c.stub.commentById(id))!), 201);
+      const made =
+        (await c.stub.commentById(id)) ?? fail(404, "comment not found");
+      return reply(reviewCommentJson(c, made), 201);
     },
   },
 
@@ -1777,9 +1785,10 @@ export const pullRoutes: Route[] = [
           triage: c.can("pulls:triage"),
         }),
       );
-      return reply(
-        threadJson(c, n, (await c.stub.reviewThread(n, id))!, d.pull.head),
-      );
+      const t =
+        (await c.stub.reviewThread(n, id)) ??
+        fail(404, "review thread not found");
+      return reply(threadJson(c, n, t, d.pull.head));
     },
   })),
 
@@ -1830,8 +1839,9 @@ export const pullRoutes: Route[] = [
           remove: method === "DELETE",
         }),
       );
+      const pr = (await c.stub.pull(n)) ?? fail(404, "pull request not found");
       return reply(
-        pullJson(c, (await c.stub.pull(n))!, undefined, await requested(c, n)),
+        pullJson(c, pr, undefined, await requested(c, n)),
         method === "POST" ? 201 : 200,
       );
     },

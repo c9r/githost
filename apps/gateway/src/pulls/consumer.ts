@@ -237,7 +237,7 @@ async function queueStep(env: Env, e: RepoEvent): Promise<void> {
         rn,
       ),
     ]);
-    if (job === null) return;
+    if (job === undefined) return;
     const r = await stub.queueLand(
       p.number,
       p.gen,
@@ -248,7 +248,7 @@ async function queueStep(env: Env, e: RepoEvent): Promise<void> {
     return;
   }
   const job = await stub.queueBuildJob(p.number, p.gen);
-  if (job === null) return;
+  if (job === undefined) return;
   let result: BuildResult;
   let pack: { key: string; objects: number; bytes: number } | null = null;
   try {

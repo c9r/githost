@@ -92,17 +92,19 @@ export type QueueStep =
 
 const branch = (ref: string) => ref.replace(/^refs\/heads\//, "");
 
-/** The merge queue configured for `base`, with the rule's required checks, or null. */
+/** The merge queue configured for `base`, with the rule's required checks, or undefined. */
 export function queueOf(
   sql: SqlStorage,
   base: string,
-): {
-  config: QueueConfig;
-  contexts: string[];
-  runner: ReadonlySet<string>;
-} | null {
+):
+  | {
+      config: QueueConfig;
+      contexts: string[];
+      runner: ReadonlySet<string>;
+    }
+  | undefined {
   const r = ruleFor(sql, base)?.rule;
-  if (r === undefined || r.mergeQueue === null) return null;
+  if (r === undefined || r.mergeQueue === null) return undefined;
   return {
     config: r.mergeQueue,
     contexts: r.checks?.contexts ?? [],
@@ -113,15 +115,14 @@ export function queueOf(
 const COLS =
   "pull, base, seq, head, state, enqueuer, enqueuer_kind, enqueuer_id, admin, jump, enqueued_at, gen, attempts, group_base, group_head, group_ref, group_commit, checks_at, step_at";
 
-export function entryOf(sql: SqlStorage, n: number): Entry | null {
+/** Pull request `n`'s entry, or undefined when it isn't queued. */
+export function entryOf(sql: SqlStorage, n: number): Entry | undefined {
   try {
-    return (
-      sql
-        .exec<Entry>(`SELECT ${COLS} FROM queue_entries WHERE pull = ?`, n)
-        .toArray()[0] ?? null
-    );
+    return sql
+      .exec<Entry>(`SELECT ${COLS} FROM queue_entries WHERE pull = ?`, n)
+      .toArray()[0];
   } catch {
-    return null; // no queue table (a DO before the migration ran: never in practice)
+    return undefined; // no queue table (a DO before the migration ran: never in practice)
   }
 }
 
@@ -206,21 +207,21 @@ export function enqueueBlockers(
 // ---- entering and leaving ----
 
 export interface EnqueueOpts {
-  /** expectedHeadOid: refuse when the head has moved on. Absent, null or "": no expectation. */
-  expected?: string | null | undefined;
+  /** expectedHeadOid: refuse when the head has moved on. Undefined: no expectation. */
+  expected?: string | undefined;
   jump?: boolean | undefined;
   admin: boolean;
   id: number | null;
 }
 
-/** Add pull request `n` to its base's queue as `a` (who may merge into it). Idempotent. */
+/** Add pull request `n` to its base's queue as `a` (who may merge into it). Idempotent: its entry, with its position. */
 export function enqueue(
   db: PullDb,
   a: Actor,
   n: number,
   o: EnqueueOpts,
   now: number,
-): Entry {
+): Entry & { position: number } {
   const issue = mustIssue(db.sql, n);
   const r = db.sql
     .exec<{ state: string; draft: number; head: string; target: string }>(
@@ -232,16 +233,15 @@ export function enqueue(
     return refuse(404, "pull request not found");
   if (r.state === "merged") refuse(422, "Pull request is already merged");
   if (issue.state === "closed") refuse(422, "Pull request is closed");
-  const expected = o.expected ?? "";
-  if (expected !== "" && expected !== r.head)
+  if (o.expected !== undefined && o.expected !== r.head)
     refuse(
       409,
-      `Head branch was modified: the head is ${r.head}, not ${expected}`,
+      `Head branch was modified: the head is ${r.head}, not ${o.expected}`,
     );
   const existing = entryOf(db.sql, n);
-  if (existing !== null) return existing;
+  if (existing !== undefined) return positioned(db.sql, existing);
   const q = queueOf(db.sql, r.target);
-  if (q === null)
+  if (q === undefined)
     refuse(
       422,
       `${branch(r.target)} has no merge queue: merge the pull request instead`,
@@ -288,7 +288,11 @@ export function enqueue(
   // Jumping the queue puts it ahead of every group: those are rebuilt on top of it.
   if (jump) invalidateFrom(db, r.target, seq, now);
   schedule(db.sql, r.target, now);
-  return entryOf(db.sql, n)!;
+  // Read back: schedule may have started its build.
+  return (
+    entryWithPosition(db.sql, n) ??
+    refuse(404, "pull request is not in a merge queue")
+  );
 }
 
 /**
@@ -306,7 +310,7 @@ export function dequeue(
   keepAuto = false,
 ): boolean {
   const e = entryOf(db.sql, n);
-  if (e === null) return false;
+  if (e === undefined) return false;
   remove(db, a, e, reason, now, detail, keepAuto);
   schedule(db.sql, e.base, now);
   return true;
@@ -421,7 +425,7 @@ function invalidateFrom(
  */
 export function schedule(sql: SqlStorage, base: string, now: number): void {
   const q = queueOf(sql, base);
-  if (q === null) return;
+  if (q === undefined) return;
   const rows = entriesOf(sql, base);
   const [first] = rows;
   if (first === undefined) return;
@@ -626,7 +630,7 @@ export function queueChecksChanged(
 
 function settleChecks(sql: SqlStorage, e: Entry, now: number): void {
   const q = queueOf(sql, e.base);
-  if (q === null) return;
+  if (q === undefined) return;
   const v = groupVerdict(sql, e, q.contexts, q.runner);
   if (v === "success") {
     sql.exec(
@@ -654,7 +658,7 @@ export function tick(db: PullDb, base: string, now: number): void {
   for (let k = 0; k < MAX_ENTRIES; k++) {
     const rows = entriesOf(db.sql, base);
     const e =
-      q === null
+      q === undefined
         ? rows[0]
         : rows.find(
             (x) =>
@@ -664,7 +668,7 @@ export function tick(db: PullDb, base: string, now: number): void {
                 x.checks_at + q.config.timeout * 60_000 <= now),
           );
     if (e === undefined) break;
-    if (q === null)
+    if (q === undefined)
       remove(
         db,
         null,
@@ -693,7 +697,7 @@ export function tick(db: PullDb, base: string, now: number): void {
       );
   }
   // A step not heard back from (its event lost, or dead-lettered after its retries): send it again.
-  if (q !== null)
+  if (q !== undefined)
     for (const e of entriesOf(db.sql, base))
       if (
         (e.state === "building" || e.state === "locked") &&
@@ -752,7 +756,7 @@ export function nextDeadline(sql: SqlStorage): number | null {
   let next: number | null = null;
   for (const base of queuedBases(sql)) {
     const q = queueOf(sql, base);
-    if (q === null) return Date.now();
+    if (q === undefined) return Date.now();
     const rows = entriesOf(sql, base);
     for (const e of rows) {
       if (e.state === "awaiting_checks" && e.checks_at !== null)
@@ -793,29 +797,29 @@ export interface BuildJob {
   enqueuer: Actor;
 }
 
-/** What the engine needs to build entry `n`'s group at generation `gen`, or null when stale. */
+/** What the engine needs to build entry `n`'s group at generation `gen`, or undefined when stale. */
 export function buildJob(
   sql: SqlStorage,
   n: number,
   gen: number,
-): BuildJob | null {
+): BuildJob | undefined {
   const e = entryOf(sql, n);
   if (
-    e === null ||
+    e === undefined ||
     e.gen !== gen ||
     e.state !== "building" ||
     e.group_base === null
   )
-    return null;
+    return undefined;
   const q = queueOf(sql, e.base);
-  if (q === null) return null;
+  if (q === undefined) return undefined;
   const p = sql
     .exec<{ title: string; author: string; head_ref: string | null }>(
       "SELECT i.title, r.author, r.head_ref FROM reviews r JOIN issues i ON i.number = r.id WHERE r.id = ?",
       n,
     )
     .toArray()[0];
-  if (p === undefined) return null;
+  if (p === undefined) return undefined;
   const method = q.config.method.toLowerCase() as BuildJob["method"];
   const from = p.head_ref !== null ? branch(p.head_ref) : `pull/${n}/head`;
   const message =
@@ -877,7 +881,7 @@ export function built(
 ): "built" | "stale" | "removed" | "retry" {
   const e = entryOf(db.sql, n);
   if (
-    e === null ||
+    e === undefined ||
     e.gen !== gen ||
     e.state !== "building" ||
     e.group_base === null
@@ -929,7 +933,14 @@ export function built(
     now,
     n,
   );
-  const fresh = entryOf(db.sql, n)!;
+  const fresh: Entry = {
+    ...e,
+    state: "awaiting_checks",
+    group_head: r.oid,
+    group_ref: ref,
+    group_commit: JSON.stringify(r.commit),
+    checks_at: now,
+  };
   db.emit(
     a,
     "merge_group",
@@ -951,13 +962,15 @@ export interface LandJob {
   enqueuer: Actor;
 }
 
+/** Whose authorization landing entry `n` at generation `gen` needs, or undefined when stale. */
 export function landJob(
   sql: SqlStorage,
   n: number,
   gen: number,
-): LandJob | null {
+): LandJob | undefined {
   const e = entryOf(sql, n);
-  if (e === null || e.gen !== gen || e.state !== "locked") return null;
+  if (e === undefined || e.gen !== gen || e.state !== "locked")
+    return undefined;
   return { number: n, gen, base: e.base, enqueuer: enqueuerOf(sql, e) };
 }
 
@@ -983,7 +996,7 @@ export function land(
       merged: string;
       method: MergeMethod;
       requireApproval: boolean;
-      intoDefault?: boolean;
+      intoDefault: boolean;
     },
     now: number,
   ) => { error: string | null },
@@ -991,7 +1004,7 @@ export function land(
 ): "merged" | "stale" | "removed" | "rebuilt" {
   const e = entryOf(db.sql, n);
   if (
-    e === null ||
+    e === undefined ||
     e.gen !== gen ||
     e.state !== "locked" ||
     e.group_head === null ||
@@ -999,7 +1012,7 @@ export function land(
   )
     return "stale";
   const q = queueOf(db.sql, e.base);
-  if (q === null) {
+  if (q === undefined) {
     tick(db, e.base, now);
     return "removed";
   }
@@ -1135,7 +1148,7 @@ export function enqueueDue(
   token: string,
   now: number,
 ): boolean {
-  if (entryOf(sql, n) !== null) return false;
+  if (entryOf(sql, n) !== undefined) return false;
   const b = enqueueBlockers(sql, n, { name: am.by, admin: am.admin }, base);
   if (b === undefined || b.length > 0) return false;
   sql.exec("UPDATE reviews SET auto_merge_due = ? WHERE id = ?", token, n);
@@ -1165,13 +1178,17 @@ export function entryState(
           : "LOCKED";
 }
 
-/** An entry with its position (1-based) in its base's queue. */
+/** Pull request `n`'s entry with its position (1-based) in its base's queue, or undefined when it isn't queued. */
 export function entryWithPosition(
   sql: SqlStorage,
   n: number,
-): (Entry & { position: number }) | null {
+): (Entry & { position: number }) | undefined {
   const e = entryOf(sql, n);
-  if (e === null) return null;
+  return e === undefined ? undefined : positioned(sql, e);
+}
+
+/** An entry with its position (1-based) in its base's queue. */
+function positioned(sql: SqlStorage, e: Entry): Entry & { position: number } {
   const ahead = sql
     .exec<{ c: number }>(
       "SELECT COUNT(*) AS c FROM queue_entries WHERE base = ? AND seq < ?",

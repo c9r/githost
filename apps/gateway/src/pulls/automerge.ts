@@ -185,10 +185,10 @@ export function autoMergeDue(sql: SqlStorage, n: number, now: number): boolean {
     if (r.due === token) return false;
     // A merge queue on the base: "merge when ready" means enter the queue when ready (gh pr merge
     // --auto on a queue base). One `enqueue` step, which the collab consumer applies.
-    if (queueOf(sql, r.target) !== null)
+    if (queueOf(sql, r.target) !== undefined)
       return enqueueDue(sql, n, am, r.head, r.target, token, now);
     const g = gate(sql, n, { name: am.by, admin: am.admin }, tip);
-    if (g === null || g.blockers.length > 0) return false;
+    if (g === undefined || g.blockers.length > 0) return false;
     sql.exec("UPDATE reviews SET auto_merge_due = ? WHERE id = ?", token, n);
     emitRaw(sql, {
       type: "collab.auto_merge",
