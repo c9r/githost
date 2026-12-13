@@ -2,7 +2,8 @@ import cloudflare from "@astrojs/cloudflare";
 import react from "@astrojs/react";
 import { defineConfig } from "astro/config";
 import type { AstroIntegration } from "astro";
-import { cpSync, existsSync, readFileSync } from "node:fs";
+import { cpSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { stripTypeScriptTypes } from "node:module";
 import { fileURLToPath } from "node:url";
 import { buildIndex } from "./src/lib/docs/index-build";
 
@@ -56,6 +57,40 @@ const docs = (): AstroIntegration => ({
   },
 });
 
+/** /sw.js, the service worker (src/sw/sw.ts): its types stripped, at the root so its scope is the
+ * whole site; in `astro dev`, served the same way from the source. */
+const serviceWorker = (): AstroIntegration => {
+  const src = fileURLToPath(new URL("./src/sw/sw.ts", import.meta.url));
+  const js = () => stripTypeScriptTypes(readFileSync(src, "utf8"));
+  return {
+    name: "githost-sw",
+    hooks: {
+      "astro:config:setup": ({ updateConfig }) => {
+        updateConfig({
+          vite: {
+            plugins: [
+              {
+                name: "githost-sw",
+                configureServer: (server) => {
+                  server.middlewares.use((req, res, next) => {
+                    if (req.url !== "/sw.js") return next();
+                    res.setHeader("content-type", "text/javascript");
+                    res.setHeader("cache-control", "no-cache");
+                    res.end(js());
+                  });
+                },
+              },
+            ],
+          },
+        });
+      },
+      "astro:build:done": ({ dir }) => {
+        writeFileSync(fileURLToPath(new URL("sw.js", dir)), js());
+      },
+    },
+  };
+};
+
 export default defineConfig({
   output: "server",
   // Prerender in Node: /docs pages are built from files, and workerd's prerender server can't
@@ -64,7 +99,7 @@ export default defineConfig({
     imageService: "passthrough",
     prerenderEnvironment: "node",
   }),
-  integrations: [react(), docs()],
+  integrations: [react(), docs(), serviceWorker()],
   // ELK (elkjs, 1.5 MB) in a chunk of its own, loaded only by mermaid's ELK layout (which
   // components/Mermaid.astro doesn't choose). Left to itself, the bundler put code a flowchart
   // shares into the chunk that carries ELK.

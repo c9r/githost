@@ -116,10 +116,16 @@ export const routes: Route[] = [
           "subscription must be a browser's PushSubscription (endpoint at a known push service, keys.p256dh, keys.auth)",
         );
       const quiet = b.quiet_hours !== undefined ? quietOf(b.quiet_hours) : null;
+      // A renewed subscription (the service worker's pushsubscriptionchange) names the endpoint
+      // it replaces, and keeps that device's name and quiet hours.
+      const renews = typeof b.renews === "string" ? b.renews : undefined;
       const d = await inboxStub(c.env, login(c)).putDevice(
         { kind: "webpush", subscription: sub },
-        nameOf(b.name),
+        b.name !== undefined || renews === undefined
+          ? nameOf(b.name)
+          : undefined,
         quiet ?? undefined,
+        renews,
       );
       if (d === "full")
         return ghFail(

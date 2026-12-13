@@ -269,3 +269,17 @@ describe("VAPID (RFC 8292)", () => {
     expect(r.headers.get("authorization")).toMatch(/^vapid t=.+, k=/);
   });
 });
+
+describe("VAPID config", () => {
+  it("defaults the contact to an https origin, or a mailto: at an http one (push services refuse http:)", async () => {
+    const { env } = await import("cloudflare:test");
+    const { vapidOf } = await import("../src/push/channel");
+    expect(
+      vapidOf({ ...env, VAPID_SUBJECT: "", PUBLIC_ORIGIN: "https://git.example.com" })?.subject,
+    ).toBe("https://git.example.com/");
+    expect(
+      vapidOf({ ...env, VAPID_SUBJECT: "", PUBLIC_ORIGIN: "http://127.0.0.1:8787" })?.subject,
+    ).toBe("mailto:githost@127.0.0.1");
+    expect(vapidOf({ ...env, VAPID_KEYS: "" })).toBeUndefined();
+  });
+});
