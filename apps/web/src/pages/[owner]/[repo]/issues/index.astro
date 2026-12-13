@@ -132,7 +132,8 @@ const caption = `${f.state === "all" ? "All" : f.state === "open" ? "Open" : "Cl
 <style>
   .filter-menus { display: flex; flex-wrap: wrap; gap: var(--space-2); }
   .people { display: inline-flex; gap: 2px; }
-  .comments { display: inline-flex; align-items: center; gap: var(--space-1); color: var(--fg-muted); min-height: 24px; font-size: var(--text-sm); text-decoration: none; }
+  .comments { display: inline-flex; align-items: baseline; gap: var(--space-1); color: var(--fg-muted); min-height: 24px; font-size: var(--text-sm); text-decoration: none; }
+  .comments > :global(svg) { align-self: baseline; position: relative; top: calc((16px - 1cap) / 2); margin-block-start: calc(1cap - 16px); flex-shrink: 0; } /* an icon among words: on their baseline, dropped so its middle is their cap height's; its margin keeps it from making the line taller */
   .comments:hover { color: var(--fg-default); }
   .menu-list .kind { margin-left: auto; }
 </style>

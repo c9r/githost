@@ -94,9 +94,10 @@ const repos = [...where].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
     display: grid;
     grid-template-columns: 1.5rem minmax(0, 1fr) auto;
     gap: var(--space-3);
-    align-items: center;
+    align-items: baseline;
     padding: var(--space-1) 0;
   }
+  .act-who li > :global(.mark) { align-self: center; } /* a box among words: centered on them */
   .act-name {
     display: flex;
     align-items: baseline;

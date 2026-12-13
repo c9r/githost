@@ -57,7 +57,7 @@ const s: { icon: IconName; tone: string; word: string } =
 <style>
   /* Each row is a subgrid of the sheet's list (ListSheet), so the "why" and side columns line up
      from row to row and scan as columns: state, what and who, whose move, people and talk. */
-  .lr { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; column-gap: var(--space-4); align-items: center; padding: var(--space-3) 0; border-top: 1px solid var(--border-muted); }
+  .lr { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; column-gap: var(--space-4); align-items: baseline; padding: var(--space-3) 0; border-top: 1px solid var(--border-muted); }
   .lr:first-child { border-top: 0; }
   .lr:hover { background: color-mix(in oklab, var(--bg-subtle) 70%, transparent); }
   /* The disc is the library's (Disc lg); only its place in the row is here, and the queue page's
@@ -66,7 +66,7 @@ const s: { icon: IconName; tone: string; word: string } =
   .lr-pos { --tint: var(--bg-subtle); --tone: var(--fg-default); border: 1px solid var(--border-default); font-weight: var(--fw-semibold); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
   .lr-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
   .lr p { margin: 0; }
-  .lr-title { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); font-size: var(--text-body); line-height: 1.4; }
+  .lr-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-2); font-size: var(--text-body); line-height: 1.4; }
   .lr-title > a { font-weight: var(--fw-medium); color: var(--fg-default); text-decoration: none; overflow-wrap: anywhere; min-height: 24px; display: inline-flex; align-items: center; }
   .lr-title > a:hover { text-decoration: underline; }
   /* Separators (`<span class="sep" aria-hidden="true">·</span>`) are drawn by the item after them,
@@ -78,17 +78,20 @@ const s: { icon: IconName; tone: string; word: string } =
   .lr-meta > :global(.sep + *)::before { content: "·"; position: absolute; right: 100%; width: var(--sep-gap); text-align: center; color: var(--fg-subtle); text-decoration: none; }
   /* The meta line and its ink links are the library's (MetaLine); a link with an icon (a milestone)
      sets the icon beside its words. */
-  .lr-meta.meta-line > :global(a) { display: inline-flex; align-items: center; gap: var(--space-1); }
+  .lr-meta.meta-line > :global(a) { display: inline-flex; align-items: baseline; gap: var(--space-1); }
+  .lr-meta.meta-line > :global(a) > :global(svg) { align-self: baseline; position: relative; top: calc((16px - 1cap) / 2); margin-block-start: calc(1cap - 16px); flex-shrink: 0; } /* an icon among words: on their baseline, dropped so its middle is their cap height's; its margin keeps it from making the line taller */
   /* Why: whose move, or what stands in the way, as a short sentence with its toned icon (the pull
      request page's Next band, in a row). */
-  .lr-why { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-sm); color: var(--fg-default); min-width: 0; }
+  .lr-why { display: flex; align-items: baseline; gap: var(--space-2); font-size: var(--text-sm); color: var(--fg-default); min-width: 0; }
+  .lr-why > :global(svg) { align-self: baseline; position: relative; top: calc((16px - 1cap) / 2); margin-block-start: calc(1cap - 16px); flex-shrink: 0; } /* an icon among words: on their baseline, dropped so its middle is their cap height's; its margin keeps it from making the line taller */
   .lr-why > :global(svg) { flex: none; color: var(--fg-muted); }
   .lr-why-author > :global(svg) { color: var(--fg-attention); }
   .lr-why-reviewers > :global(svg) { color: var(--fg-accent); }
   .lr-why-merger > :global(svg), .lr-why-ok > :global(svg) { color: var(--fg-success); }
   .lr-why-bad > :global(svg) { color: var(--fg-danger); }
   .lr-why-mine { font-weight: var(--fw-medium); }
-  .lr-side { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-3); padding-right: var(--card-pad); }
+  .lr-side { display: flex; align-items: baseline; justify-content: flex-end; gap: var(--space-3); padding-right: var(--card-pad); }
+  .lr-side > :global(.people) { align-self: center; } /* a box among words: centered on them */
   .lr-why { grid-column: 3; }
   .lr-side { grid-column: 4; }
   .lr-why:empty, .lr-side:empty { visibility: hidden; }
