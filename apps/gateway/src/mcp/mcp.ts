@@ -78,11 +78,11 @@ const isObj = (v: unknown): v is Record<string, unknown> =>
 
 /** `=?base64?…?=` header values (2026-07-28: non-ASCII names) decoded; others as sent. */
 function headerValue(v: string | null): string | null {
-  const m = v === null ? null : /^=\?base64\?(.*)\?=$/.exec(v);
-  if (!m) return v;
+  const b64 = v === null ? undefined : /^=\?base64\?(.*)\?=$/.exec(v)?.[1];
+  if (b64 === undefined) return v;
   try {
     return new TextDecoder().decode(
-      Uint8Array.from(atob(m[1]), (c) => c.charCodeAt(0)),
+      Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)),
     );
   } catch {
     return null;
@@ -291,7 +291,7 @@ export async function mcp(
               ? {}
               : { "content-type": "application/json" }),
           },
-          body: plan.body === undefined ? undefined : JSON.stringify(plan.body),
+          body: plan.body === undefined ? null : JSON.stringify(plan.body),
         });
         const res = await deps.route(inner);
         if (res.status === 401) {
