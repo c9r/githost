@@ -86,7 +86,10 @@ const doneCount = board.columns.find((c) => folded(c.value))?.count ?? 0;
   .board-col { display: grid; gap: var(--space-2); align-content: start; padding: var(--space-3); background: var(--bg-subtle); border-radius: var(--radius-container); }
   .board-col-h { display: flex; align-items: baseline; gap: var(--space-2); margin: 0; font-size: var(--text-md); font-weight: var(--fw-semibold); }
   .board-col-h .count { font-size: var(--text-sm); font-weight: var(--fw-normal); color: var(--fg-muted); }
-  details.board-col > summary { cursor: pointer; }
+  /* Heads, and the notes under the cards, start where a card's words do (the card is the sheet:
+     its border, then --sheet-inset). A folded column's marker hangs in that inset. */
+  section.board-col > .board-col-h, .board-col p.small { padding-inline: var(--head-inset); }
+  details.board-col > summary { cursor: pointer; padding-inline-start: var(--head-inset); list-style-position: outside; }
   details.board-col > summary .board-col-h { display: inline; }
   details.board-col[open] > summary { margin-bottom: var(--space-2); }
   .board-list { display: grid; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }

@@ -127,7 +127,7 @@ const crumbs = [
   { label: "Board" },
 ];
 ---
-<Layout title={`Board · ${project !== "" ? `${projectName} · ` : ""}${repo.name}`} repo={{ name, tab: "record", detail: { ...repo, record: true }, primary: true }}>
+<Layout title={`Board · ${project !== "" ? `${projectName} · ` : ""}${repo.name}`} repo={{ name, tab: "record", detail: { ...repo, record: true } }}>
   <div class="board stack-lg">
     <header class="stack-sm">
       <Breadcrumbs items={crumbs} />
