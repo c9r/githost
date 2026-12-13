@@ -65,6 +65,25 @@ export default defineConfig({
     prerenderEnvironment: "node",
   }),
   integrations: [react(), docs()],
+  // ELK (elkjs, 1.5 MB) in a chunk of its own, loaded only by mermaid's ELK layout (which
+  // components/Mermaid.astro doesn't choose). Left to itself, the bundler put code a flowchart
+  // shares into the chunk that carries ELK.
+  vite: {
+    build: {
+      rolldownOptions: {
+        output: {
+          codeSplitting: {
+            groups: [
+              {
+                name: "elkjs",
+                test: /node_modules[\\/](?:\.pnpm[\\/][^\\/]+[\\/]node_modules[\\/])?elkjs[\\/]/,
+              },
+            ],
+          },
+        },
+      },
+    },
+  },
   // Code in the docs looks as code does in the file view: githost's own styling, no theme.
   markdown: { syntaxHighlight: false },
   // Prerendered pages as files (docs/api/auth.html), so /docs/api/auth is served without a redirect.
