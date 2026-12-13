@@ -42,6 +42,8 @@ const base = shortRef(repo.defaultBranch ?? "main");
 const branch = subject.branch !== null ? shortRef(subject.branch) : base;
 const project = subject.project ?? "";
 const [opening, ...comments] = conv.entries;
+// The file's own title is the page's h1: its text starts after that heading, its sections as h2s.
+const docBody = doc !== null ? doc.html.replace(/^\s*<h1[\s\S]*?<\/h1>/, "") : "";
 
 const login = (a: string) => a.replace(/^@/, "");
 const same = (a: string, b: string) => login(a).toLowerCase() === login(b).toLowerCase();
@@ -94,7 +96,7 @@ const created = subject.created !== null ? Date.parse(subject.created) : NaN;
       <div class="stack-lg issue-main">
         {opening !== undefined && (
           <Comment id="issue-body" user={userOf(opening.author)} at={opening.at} verb="opened this" body={doc === null ? opening.markdown : null} empty="">
-            {doc !== null && <div class="markdown issue-doc" set:html={nested(doc.html, 2)} />}
+            {doc !== null && <div class="markdown issue-doc" set:html={nested(docBody, 1)} />}
           </Comment>
         )}
 
@@ -158,8 +160,6 @@ const created = subject.created !== null ? Date.parse(subject.created) : NaN;
   .issue-cols { display: grid; gap: var(--space-6); }
   @media (min-width: 64rem) { .issue-cols { grid-template-columns: minmax(0, 1fr) 16rem; } }
   .issue-main { min-width: 0; }
-  /* The file's own title is the page's h1. */
-  .issue-doc :global(> h1:first-child), .issue-doc :global(> h2:first-child) { display: none; }
   .issue-doc :global(> :last-child) { margin-bottom: 0; }
   .kids-head { display: flex; align-items: baseline; gap: var(--space-2); }
   .kids-head h2 { margin: 0; font-size: var(--text-lg); }
