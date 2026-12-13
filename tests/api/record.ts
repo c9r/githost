@@ -5,7 +5,8 @@
 // document, projects with their branch's ahead/behind, notes, every branch, activity across
 // branches (the merge queue's left out), and "for you" lines filtered for each viewer. A later
 // push shows within seconds. Only a repository with .githost/ has a record; its places come from
-// .githost/config (the program repository's own is the fixture).
+// .githost/config: every directory holding a status file is a project, nested, the root
+// included, and `?project=` reads one project's page.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { must, type Helpers, type Principal } from "./types.ts";
@@ -33,6 +34,10 @@ interface ProjectBranch {
 }
 interface Project {
   name: string;
+  path: string;
+  parent: string | null;
+  below: number;
+  status_path: string | null;
   plan: string | null;
   status_line: string;
   last: Last;
@@ -53,11 +58,21 @@ interface Record_ {
   built_from: string;
   branches_total: number;
   ref: string;
-  places: { status: string; plan: string | null; projects: string[] };
+  places: {
+    status: string[];
+    plan: string[];
+    include: string[];
+    exclude: string[];
+    branch: string | null;
+  };
   config_error: string | null;
+  config_warnings: string[];
+  project: Project;
+  projects_total: number;
+  projects_truncated: boolean;
   plan: string | null;
   computed_at: number;
-  status: { path: string; markdown: string; last: Last };
+  status: { path: string; branch: string; markdown: string; last: Last };
   projects: Project[];
   notes: {
     path: string;
@@ -141,14 +156,15 @@ export async function run(t: Helpers) {
       "GET repo: record",
     );
   });
-  // The program repository's .githost/config (program main b97ad954).
-  put(".githost/config", "status: STATUS.md\nprojects: [projects/]\n");
+  // Status files make projects; project/<name> is a project's branch.
+  put(".githost/config", "status: STATUS.md\nbranch: project/{name}\n");
   put(
     "STATUS.md",
     "# The program\n\nEverything is green.\n\n## For you\n\n- Name the host.\n",
   );
   put("projects/alpha/STATUS.md", "# Alpha\n\nAlpha builds the page.\n");
   put("projects/beta/STATUS.md", "# Beta\n\nBeta measures.\n");
+  put("projects/beta/parts/gauge/STATUS.md", "# Gauge\n\nThe gauge reads.\n");
   const c1 = await commit("start the record", bot);
   put("projects/beta/notebooks/plan.md", "# Beta's plan\n\nMeasure first.\n");
   const c2 = await commit("beta: a plan", stranger);
@@ -187,14 +203,41 @@ export async function run(t: Helpers) {
       );
       eq(r.ref, "refs/heads/main", "ref");
       eq(
-        [r.places, r.config_error],
-        [{ status: "STATUS.md", plan: null, projects: ["projects/"] }, null],
+        [r.places, r.config_error, r.config_warnings],
+        [
+          {
+            status: ["STATUS.md"],
+            plan: [],
+            include: [],
+            exclude: [],
+            branch: "project/{name}",
+          },
+          null,
+          [],
+        ],
         "places from .githost/config",
       );
       eq(
         [r.plan, must(r.projects[0], "the first project").plan],
         [null, null],
         "no plan: key, no plans",
+      );
+      // The root holds a status file, so it is a project; its sub-projects are the top ones.
+      eq(
+        [
+          r.project.path,
+          r.project.parent,
+          r.project.status_path,
+          r.project.below,
+          r.project.branch,
+        ],
+        ["", null, "STATUS.md", 3, null],
+        "the root's project",
+      );
+      eq(
+        [r.projects_total, r.projects_truncated],
+        [2, false],
+        "two top projects (the nested one is beta's)",
       );
       eq(
         (await ok<{ record: boolean }>("GET", `/api/repos/${R}`)).record,
@@ -226,8 +269,11 @@ export async function run(t: Helpers) {
       );
       // Active first: alpha's own work on project/alpha is the newest.
       eq(
-        r.projects.map((p) => p.name),
-        ["alpha", "beta"],
+        r.projects.map((p) => [p.name, p.path, p.parent, p.below]),
+        [
+          ["alpha", "projects/alpha", "", 0],
+          ["beta", "projects/beta", "", 1],
+        ],
         "projects, most recently active first",
       );
       const alpha = must(r.projects[0], "project alpha");
@@ -268,7 +314,12 @@ export async function run(t: Helpers) {
       eq(
         r.notes.map((n) => [n.path, n.project, n.heading, n.last.sha]),
         [
-          ["projects/beta/notebooks/plan.md", "beta", "Beta's plan", c2],
+          [
+            "projects/beta/notebooks/plan.md",
+            "projects/beta",
+            "Beta's plan",
+            c2,
+          ],
           ["README.md", null, "hello", p0],
         ],
         "notes (status files left out)",
@@ -304,6 +355,93 @@ export async function run(t: Helpers) {
   );
 
   await check(
+    "record: a project's page: its sub-projects, and its work and theirs",
+    async () => {
+      const page = (p: string, auth?: string) =>
+        call<Record_>(
+          "GET",
+          `${path}?project=${encodeURIComponent(p)}`,
+          auth ? { auth } : undefined,
+        );
+      const beta = (await page("projects/beta")).json!;
+      eq(
+        [beta.project.path, beta.project.status_line, beta.project.below],
+        ["projects/beta", "Beta measures.", 1],
+        "beta",
+      );
+      eq(
+        beta.projects.map((p) => [p.path, p.parent, p.name, p.status_line]),
+        [
+          [
+            "projects/beta/parts/gauge",
+            "projects/beta",
+            "gauge",
+            "The gauge reads.",
+          ],
+        ],
+        "the nearest project below, past a plain directory",
+      );
+      eq(
+        beta.activity.map((a) => [a.sha, a.branch]),
+        [
+          [c2, "main"],
+          [c1, "main"],
+        ],
+        "beta's work and the gauge's, newest first, once each",
+      );
+      eq(
+        [beta.notes.map((n) => n.path), beta.branches],
+        [["projects/beta/notebooks/plan.md"], []],
+        "its notes; branches are the root's",
+      );
+      eq(
+        [beta.status.path, beta.status.branch, beta.status.markdown, beta.plan],
+        ["projects/beta/STATUS.md", "main", "# Beta\n\nBeta measures.\n", null],
+        "its own status document",
+      );
+      const alpha = (await page("projects/alpha")).json!;
+      eq(
+        [alpha.status.branch, alpha.status.markdown.split("\n")[2]],
+        ["project/alpha", "Alpha is waiting on review."],
+        "a project's status from its branch",
+      );
+      eq(
+        alpha.activity.map((a) => [a.sha, a.branch]),
+        [
+          [a1, "project/alpha"],
+          [c1, "main"],
+        ],
+        "its work on any branch",
+      );
+      const gauge = (await page("projects/beta/parts/gauge/")).json!;
+      eq(
+        [
+          gauge.project.parent,
+          gauge.projects,
+          gauge.activity.map((a) => a.sha),
+        ],
+        ["projects/beta", [], [c1]],
+        "a leaf (a trailing slash is the same project)",
+      );
+      eq(
+        (await page("projects/beta/parts")).status,
+        404,
+        "a plain directory is no project",
+      );
+      eq(
+        (await page("projects/alpha", bearer(kim))).json!.for_you,
+        [],
+        "a reader sees no for_you on a page",
+      );
+      eq(
+        (await page("projects/alpha")).json!.for_you.map((f) => f.text),
+        ["Approve alpha's spend."],
+        "an admin sees the page's",
+      );
+    },
+  );
+
+  await check(
     'record: for_you is the lines under "For you", for the repository\'s administrators',
     async () => {
       const asAdmin = await rec();
@@ -320,7 +458,7 @@ export async function run(t: Helpers) {
           [
             "projects/alpha/STATUS.md",
             "project/alpha",
-            "alpha",
+            "projects/alpha",
             7,
             "Approve alpha's spend.",
           ],
@@ -395,7 +533,7 @@ export async function run(t: Helpers) {
     await git(work, "push", "-q", remote(R, sync), "project/alpha");
     await poll(
       () => rec(),
-      (v) => v.projects?.find((p) => p.name === "alpha")?.branch?.sha === a2,
+      (v) => v.projects.find((p) => p.name === "alpha")?.branch?.sha === a2,
       "after the answer",
     );
     eq(
