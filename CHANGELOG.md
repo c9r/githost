@@ -11,6 +11,9 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
+## v0.7.2 (2026-12-13, 8ac1cb41)
+
+- **UI:** a decision has its own page, `/<owner>/<repo>/decisions/<path>`, made for a phone first: the question, each option to choose, the recommendation, who asked and any feedback. Docs pages carry githost's own header, signed in or out, and stay prerendered. Signed out, an issue list offers no New issue button. No action needed.
 - **API:** a project's issues are read from its branch (`project/{name}`) whenever it exists, as its status is, so an issue filed or moved on a project's branch is on the board with that push. Cards gain `branch` (null for the default branch). The root's issues and every decision stay on the default branch. A `README.md` in an issue or decision folder describes the folder and is no longer a card: the board's `description` and the record's `decisions.description`. **Migrations:** Repo migration record/7; the first record pass after it rebuilds the issue index. No action needed.
 - **Security — agents:** a restore that gives an agent a grant it can't read (`false`, `0`, `""` or another malformed value) now leaves the agent with no access until an administrator sets its grant, as a grant to come does; it used to read as no grant, which left the agent limited only by its roles. A stored grant's empty `refs` list allows no ref, everywhere it's read. No action needed.
 
