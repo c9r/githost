@@ -258,7 +258,8 @@ pub fn for_merge(g: &gix::Repository, base: ObjectId, head: ObjectId, changed: O
 /// caller sees `len() > max` when there are more. The pull request's own paths, for code owners and
 /// for overlap (the gateway's branch_paths once a pull request states its base).
 pub fn changed_paths(g: &gix::Repository, base: ObjectId, head: ObjectId, max: usize) -> Res<Vec<String>> {
-    let from = g.merge_base(base, head).ok().flatten().map(|m| m.detach());
+    // Through compare's caps: past them, compare's message as the error.
+    let from = super::code::merge_base(g, base, head).map_err(|v| v["error"].as_str().unwrap_or("Timeout").to_owned())?;
     let old = match from {
         Some(c) => Some(g.find_commit(c)?.tree()?),
         None => None,

@@ -435,11 +435,21 @@ const MAX_DIFF_PAGE: u64 = 100;
 /// additions?, deletions?}`: `files` only the page asked for (perPage default and most 100), sums with `stats`. `hl` (default false): each file's `hl`, per-line
 /// highlighting tokens as compare's files[] carry them (code.rs DiffHl: its cache and budget).
 pub(crate) fn diff(cfg: &Cfg, g: &gix::Repository, o: &Value) -> Res<Out> {
+    diff_with(cfg, g, o, &|b, h| super::code::merge_base(g, b, h))
+}
+
+/// A merge base, or the 422 body past its caps (code.rs merge_base).
+pub(crate) type MergeBase<'a> = dyn Fn(ObjectId, ObjectId) -> Result<Option<ObjectId>, Value> + 'a;
+
+pub(crate) fn diff_with(cfg: &Cfg, g: &gix::Repository, o: &Value, merge_base: &MergeBase) -> Res<Out> {
     let head = oid(o, "head")?;
     let hc = g.find_commit(head)?;
     let (from, mb) = if o.get("base").is_some_and(|b| !b.is_null()) {
         let base = oid(o, "base")?;
-        let mb = g.merge_base(base, head).ok().flatten().map(|i| i.detach());
+        let mb = match merge_base(base, head) {
+            Ok(mb) => mb,
+            Err(v) => return Ok(Out::Json(422, v)),
+        };
         (mb, mb)
     } else {
         (hc.parent_ids().next().map(|p| p.detach()), None)
@@ -659,7 +669,10 @@ fn hunks(g: &gix::Repository, o: &Value) -> Res<Out> {
     let head = oid(o, "head")?;
     let mut base = if o.get("base").is_some_and(|b| !b.is_null()) { Some(oid(o, "base")?) } else { None };
     if let (Some(b), Some(true)) = (base, o.get("mergeBase").and_then(Value::as_bool)) {
-        base = g.merge_base(b, head).ok().flatten().map(|i| i.detach());
+        base = match super::code::merge_base(g, b, head) {
+            Ok(mb) => mb,
+            Err(v) => return Ok(Out::Json(422, v)),
+        };
     }
     let comments = o.get("comments").and_then(Value::as_array).ok_or("comments required")?;
     if comments.len() > 300 {

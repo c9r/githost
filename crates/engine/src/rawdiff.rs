@@ -207,7 +207,10 @@ pub(crate) fn rawdiff(g: &gix::Repository, o: &Value) -> Res<Out> {
     let tree_of = |c: ObjectId| -> Res<ObjectId> { Ok(g.find_commit(c)?.tree_id()?.detach()) };
     if o.get("format").and_then(Value::as_str) != Some("patch") {
         let from = match base {
-            Some(b) => g.merge_base(b, head).ok().flatten().map(|i| i.detach()),
+            Some(b) => match super::code::merge_base(g, b, head) {
+                Ok(mb) => mb,
+                Err(v) => return Ok(Out::Json(422, v)),
+            },
             None => g.find_commit(head)?.parent_ids().next().map(|p| p.detach()),
         };
         let old = from.map(tree_of).transpose()?;
