@@ -130,7 +130,7 @@ const PAGES: readonly (readonly [path: string, heading: string])[] = [
   ["/acceptance/atlas/issues/new", "New issue"],
   ["/acceptance/atlas/issues/5", "Empty input crashes parse()"],
   ["/acceptance/empty-repo/issues", "Issues"],
-  ["/acceptance/nope", "Nothing at this address"],
+  ["/acceptance/nope", "Page not found"],
   ["/docs", "Start here"],
   ["/docs/api/auth", "Authentication"],
   ["/docs/using/ci", "CI"],
