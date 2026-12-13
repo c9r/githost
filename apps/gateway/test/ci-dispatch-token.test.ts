@@ -3,6 +3,7 @@
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import {
+  claimsOf,
   mintDispatchToken,
   runnerSecret,
   verifyDispatchToken,
@@ -128,5 +129,27 @@ describe("dispatchScope", () => {
         s({ $dispatch: "mine", $job: 11 }, now + SCOPE_GRACE_MS + 1),
       ).toMatch(/ended/);
     });
+  });
+});
+
+describe("a dispatch token's claims", () => {
+  it("are read only from their own shape", () => {
+    const good = { v: 1, repo: "ana/app", d: "d1", exp: 5 };
+    expect(claimsOf(good)).toEqual(good);
+    expect(claimsOf({ ...good, extra: true })).toEqual(good);
+    for (const bad of [
+      null,
+      undefined,
+      "claims",
+      7,
+      [good],
+      { ...good, v: 2 },
+      { ...good, d: "" },
+      { ...good, repo: 1 },
+      { ...good, exp: "5" },
+      { ...good, exp: 1.5 },
+      { v: 1, repo: "ana/app", d: "d1" },
+    ])
+      expect(claimsOf(bad)).toBeUndefined();
   });
 });
