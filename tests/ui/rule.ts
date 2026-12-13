@@ -825,13 +825,21 @@ export function insetRule({ tolerance = 0.5 } = {}): Inset[] {
   const opens = (h: Element): Element | undefined => {
     const left = h.getBoundingClientRect().left;
     let n: Element | null = h.nextElementSibling;
+    // Beside the head (its siblings, through box-less wrappers) rather than inside what follows it.
+    let beside = true;
+    const PROSE = "p, pre, blockquote";
     for (let depth = 0; depth < 6; depth++) {
       // Past heads, and past a bar or note that holds no sheet (a log's status line), to the sheet.
+      // Inside what follows the head, a bar is passed (a job log's status line, a div) but prose
+      // isn't: prose before a sheet means the head titles the prose, not the sheet (the front
+      // page's claims and their examples).
       while (
         n !== null &&
         ((!shows(n) && !boxless(n)) ||
           isHead(n) ||
-          (!isSheet(n) && ![...n.querySelectorAll("*")].some(isSheet)))
+          (!isSheet(n) &&
+            ![...n.querySelectorAll("*")].some(isSheet) &&
+            (beside || !n.matches(PROSE))))
       )
         n = n.nextElementSibling;
       if (n === null) return undefined;
@@ -843,6 +851,7 @@ export function insetRule({ tolerance = 0.5 } = {}): Inset[] {
       if (Math.abs(n.getBoundingClientRect().left - left) > 1) return undefined;
       if (isSheet(n)) return n;
       n = n.firstElementChild;
+      beside = false;
     }
     return undefined;
   };
