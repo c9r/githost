@@ -61,6 +61,7 @@ export function shots(s: Seed): Shot[] {
       title: "A private repository, signed out (not found)",
       path: "/acceptance/atlas",
       auth: false,
+      status: 404,
     },
     { id: "docs", title: "Docs, signed in", path: "/docs" },
     { id: "docs-out", title: "Docs, signed out", path: "/docs", auth: false },
