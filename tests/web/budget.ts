@@ -15,7 +15,7 @@ import { join, relative } from "node:path";
 export const HEADER = "x-githost-web-subrequests";
 
 /** Each page's ceiling, by its file under apps/web/src/pages. A page not listed fails. */
-export const CEILINGS = {
+export const CEILINGS: Record<string, number> = {
   "-/ui.astro": 2,
   "404.astro": 2,
   "429.astro": 2, // the page-view limit's answer, a rewrite from the middleware; requested directly, a 404
@@ -97,9 +97,9 @@ export const CEILINGS = {
 
 /** Every page file, and a matcher from a URL path to it: static segments beat parameters, as
  *  Astro routes them. */
-export function pageRoutes(pagesDir) {
-  const files = [];
-  const walk = (d) => {
+export function pageRoutes(pagesDir: string) {
+  const files: string[] = [];
+  const walk = (d: string) => {
     for (const f of readdirSync(d)) {
       const p = join(d, f);
       if (statSync(p).isDirectory()) walk(p);
@@ -119,21 +119,21 @@ export function pageRoutes(pagesDir) {
     for (let i = 0; i < Math.min(a.rank.length, b.rank.length); i++) if (a.rank[i] !== b.rank[i]) return a.rank[i] - b.rank[i];
     return b.rank.length - a.rank.length;
   });
-  return { files, match: (path) => routes.find((r) => r.re.test(decodeURI(path.split("?")[0])))?.file ?? null };
+  return { files, match: (path: string) => routes.find((r) => r.re.test(decodeURI(path.split("?")[0])))?.file ?? null };
 }
 
 /** The recorder run.ts feeds every UI response to. */
-export function budgetRecorder(pagesDir) {
+export function budgetRecorder(pagesDir: string) {
   const { files, match } = pageRoutes(pagesDir);
-  const missing = []; // responses without the header
-  const over = []; // responses past their page's ceiling
-  const unknown = new Set(); // paths no page matches (404s from the catch-all are "404.astro")
-  const max = new Map(); // page file → most seen
-  const byUrl = new Map(); // "METHOD url" → most seen, before the worst case
+  const missing: string[] = []; // responses without the header
+  const over: string[] = []; // responses past their page's ceiling
+  const unknown = new Set<string>(); // paths no page matches (404s from the catch-all are "404.astro")
+  const max = new Map<string, number>(); // page file → most seen
+  const byUrl = new Map<string, number>(); // "METHOD url" → most seen, before the worst case
   let phase = "before";
-  const grew = [];
+  const grew: string[] = [];
   return {
-    record(method, url, res) {
+    record(method: string, url: string, res: { headers: Headers; status: number }) {
       if (url.startsWith("/_astro/") || url === "/favicon.svg" || url.startsWith("/api/") || url.startsWith("/acceptance/agents") || url === "/acceptance/repos") return;
       const h = res.headers.get(HEADER);
       if (h === null || !/^\d+$/.test(h)) {
@@ -151,7 +151,7 @@ export function budgetRecorder(pagesDir) {
       if (CEILINGS[file] !== undefined && n > CEILINGS[file]) over.push(`${method} ${url}: ${n} > ${CEILINGS[file]} (${file})`);
       const k = `${method} ${url}`;
       if (phase === "before") byUrl.set(k, Math.max(byUrl.get(k) ?? 0, n));
-      else if (byUrl.has(k) && n > byUrl.get(k)) grew.push(`${k}: ${byUrl.get(k)} → ${n} with more data (${file})`);
+      else if (byUrl.has(k) && n > byUrl.get(k)!) grew.push(`${k}: ${byUrl.get(k)} → ${n} with more data (${file})`);
     },
     /** GET URLs seen so far, to request again after the worst-case seeding. */
     urls() {
@@ -161,7 +161,7 @@ export function budgetRecorder(pagesDir) {
       phase = "after";
     },
     report() {
-      const problems = [];
+      const problems: string[] = [];
       for (const m of missing) problems.push(`no ${HEADER} header: ${m}`);
       for (const f of files) if (CEILINGS[f] === undefined) problems.push(`unaudited page: ${f} (add it to CEILINGS in tests/web/budget.ts)`);
       for (const f of Object.keys(CEILINGS)) if (!files.includes(f)) problems.push(`a ceiling for a page that doesn't exist: ${f}`);

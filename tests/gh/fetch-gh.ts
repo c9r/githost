@@ -28,13 +28,13 @@ export const SHA256 = {
 };
 
 function asset() {
-  const os = { darwin: "macOS", linux: "linux" }[process.platform];
-  const arch = { arm64: "arm64", x64: "amd64" }[process.arch];
+  const os = ({ darwin: "macOS", linux: "linux" } as Record<string, string>)[process.platform];
+  const arch = ({ arm64: "arm64", x64: "amd64" } as Record<string, string>)[process.arch];
   if (!os || !arch) throw new Error(`no pinned gh for ${process.platform}/${process.arch}`);
   return `${os}_${arch}.${os === "macOS" ? "zip" : "tar.gz"}`;
 }
 
-const sha256 = (file) => createHash("sha256").update(readFileSync(file)).digest("hex");
+const sha256 = (file: string) => createHash("sha256").update(readFileSync(file)).digest("hex");
 
 export function cacheDir() {
   if (process.env.GITHOST_GH_CACHE) return process.env.GITHOST_GH_CACHE;
@@ -45,7 +45,7 @@ export function cacheDir() {
 /** The path of the verified pinned `gh`, downloading it first if the cache lacks it. */
 export function ghPath() {
   const a = asset();
-  const want = SHA256[a];
+  const want = (SHA256 as Record<string, string>)[a];
   const name = `gh_${VERSION}_${a}`;
   const stem = name.replace(/\.(zip|tar\.gz)$/, "");
   const dir = join(cacheDir(), VERSION);
@@ -87,7 +87,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   try {
     console.log(ghPath());
   } catch (e) {
-    console.error(e.message);
+    console.error((e as Error).message);
     process.exit(1);
   }
 }

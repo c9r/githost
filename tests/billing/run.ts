@@ -22,6 +22,8 @@ import { spawn } from "node:child_process";
 import { createHmac, randomBytes } from "node:crypto";
 import { createWriteStream, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
+import type { IncomingHttpHeaders } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
@@ -37,30 +39,81 @@ if (!SERVE) {
 }
 const tmp = mkdtempSync(join(tmpdir(), "githost-billing-"));
 console.log(`scratch: ${tmp}`);
-const pids = [];
+const pids: [number, boolean][] = [];
 process.on("exit", () => {
   for (const [pid, group] of pids) try { process.kill(group ? -pid : pid, "SIGTERM"); } catch {}
   // BILLING_KEEP=1 keeps the scratch directory (serve and stripe-mock logs) for a look afterwards.
   if (process.env.BILLING_KEEP !== "1") rmSync(tmp, { recursive: true, force: true });
 });
-for (const [sig, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]]) process.once(sig, () => process.exit(code));
+const sigs: [NodeJS.Signals, number][] = [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]];
+for (const [sig, code] of sigs) process.once(sig, () => process.exit(code));
+
+// What the checks read: a request githost made to Stripe, a subscription in Stripe's memory,
+// a person, the JSON githost answers with, and stripe-mock's fixture.
+interface Call {
+  method: string | undefined;
+  path: string;
+  form: Record<string, string>;
+  headers: IncomingHttpHeaders;
+  mockStatus?: number;
+}
+interface Sub {
+  customer: string | null;
+  status: string;
+  price: string;
+  metadata?: Record<string, string>;
+  cancelAtPeriodEnd?: boolean;
+  created?: number;
+  periodEnd?: number;
+}
+interface User {
+  login: string;
+  token: string;
+  id: number;
+}
+interface Notice {
+  subject: { title: string };
+  repository: unknown;
+}
+interface Json {
+  name: string;
+  token: string;
+  id: number;
+  session: string;
+  url: string;
+  outcome: string;
+  plan: string;
+  hasCustomer: boolean;
+  subscription: { status: string; plan: string; currentPeriodEnd: number };
+  paymentFailedAt: number | null;
+  plans: { name: string; purchasable: boolean }[];
+}
+interface MockJson {
+  id: string;
+  customer: string | null;
+  status: string;
+  metadata: Record<string, string>;
+  cancel_at_period_end: boolean;
+  created: number;
+  items: { data: { price: { id: string }; current_period_end: number }[] };
+}
 
 let failures = 0;
-async function check(name, fn) {
+async function check(name: string, fn: () => Promise<void>) {
   const t = Date.now();
   try {
     await fn();
     console.log(`PASS ${name} (${Date.now() - t} ms)`);
   } catch (e) {
     failures++;
-    console.log(`FAIL ${name}: ${e.message}`);
+    console.log(`FAIL ${name}: ${(e as Error).message}`);
   }
 }
-const expect = (c, msg) => {
+function expect(c: unknown, msg: string): asserts c {
   if (!c) throw new Error(msg);
-};
-const eq = (a, b, what) => expect(JSON.stringify(a) === JSON.stringify(b), `${what}: got ${JSON.stringify(a)}, want ${JSON.stringify(b)}`);
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+}
+const eq = (a: unknown, b: unknown, what: string) => expect(JSON.stringify(a) === JSON.stringify(b), `${what}: got ${JSON.stringify(a)}, want ${JSON.stringify(b)}`);
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 // ---- configuration ----
 
@@ -84,10 +137,10 @@ const mockPort = await servePort();
 const mockHttpsPort = await servePort();
 {
   const child = spawn(toolPath("stripe-mock"), ["-http-port", String(mockPort), "-https-port", String(mockHttpsPort)], { stdio: ["ignore", "pipe", "pipe"] });
-  pids.push([child.pid, false]);
+  pids.push([child.pid!, false]);
   const log = createWriteStream(join(tmp, "stripe-mock.log"));
   child.stderr.pipe(log);
-  await new Promise((resolve, reject) => {
+  await new Promise<void>((resolve, reject) => {
     const t = setTimeout(() => reject(new Error("stripe-mock didn't start")), 30_000);
     createInterface({ input: child.stdout }).on("line", (l) => {
       log.write(l + "\n");
@@ -99,35 +152,35 @@ const mockHttpsPort = await servePort();
 const MOCK = `http://127.0.0.1:${mockPort}`;
 
 /** Stripe's memory: subscriptions by id, as the tests set them. */
-const subs = new Map();
+const subs = new Map<string, Sub>();
 /** Requests githost made: {method, path, form, headers}. */
-const calls = [];
+const calls: Call[] = [];
 /** Subscription ids whose next N reads fail (Stripe unreachable). */
-const failReads = new Map();
-const customersByKey = new Map();
+const failReads = new Map<string, number>();
+const customersByKey = new Map<string, string>();
 let seq = 0;
 
-async function mock(method, path, body, headers) {
+async function mock(method: string, path: string, body: string, headers: Record<string, string>) {
   const res = await fetch(`${MOCK}${path}`, { method, body: method === "POST" ? body : undefined, headers });
-  return { status: res.status, json: await res.json() };
+  return { status: res.status, json: (await res.json()) as MockJson };
 }
 
 const proxy = createServer(async (req, res) => {
-  const chunks = [];
+  const chunks: Buffer[] = [];
   for await (const c of req) chunks.push(c);
   const body = Buffer.concat(chunks).toString();
-  const url = new URL(req.url, "http://x");
+  const url = new URL(req.url!, "http://x");
   const form = Object.fromEntries(new URLSearchParams(req.method === "POST" ? body : url.search));
-  const call = { method: req.method, path: url.pathname, form, headers: { ...req.headers } };
+  const call: Call = { method: req.method, path: url.pathname, form, headers: { ...req.headers } };
   calls.push(call);
-  const fwd = { authorization: req.headers.authorization ?? "", "content-type": "application/x-www-form-urlencoded", "stripe-version": req.headers["stripe-version"] ?? "" };
-  const send = (status, v) => {
+  const fwd = { authorization: req.headers.authorization ?? "", "content-type": "application/x-www-form-urlencoded", "stripe-version": (req.headers["stripe-version"] as string | undefined) ?? "" };
+  const send = (status: number, v: unknown) => {
     res.writeHead(status, { "content-type": "application/json" });
     res.end(JSON.stringify(v));
   };
   try {
     // Every call is validated by stripe-mock first; a refusal there is the test's answer.
-    const m = await mock(req.method, url.pathname + (req.method === "GET" ? url.search : ""), body, fwd);
+    const m = await mock(req.method!, url.pathname + (req.method === "GET" ? url.search : ""), body, fwd);
     call.mockStatus = m.status;
     if (m.status >= 400) return send(m.status, m.json);
     const sub = /^\/v1\/subscriptions\/([^/]+)$/.exec(url.pathname);
@@ -159,7 +212,7 @@ const proxy = createServer(async (req, res) => {
     if (req.method === "POST" && url.pathname === "/v1/customers") {
       // stripe-mock gives every customer the same id; Stripe gives each its own (and the same
       // one again for a repeated Idempotency-Key).
-      const key = req.headers["idempotency-key"];
+      const key = req.headers["idempotency-key"] as string | undefined;
       const id = (key && customersByKey.get(key)) || `cus_t${++seq}`;
       if (key) customersByKey.set(key, id);
       return send(200, { ...m.json, id, metadata: Object.fromEntries(Object.entries(form).filter(([k]) => k.startsWith("metadata[")).map(([k, v]) => [k.slice(9, -1), v])) });
@@ -173,11 +226,11 @@ const proxy = createServer(async (req, res) => {
     }
     return send(m.status, m.json);
   } catch (e) {
-    send(500, { error: { message: `proxy: ${e.message}` } });
+    send(500, { error: { message: `proxy: ${(e as Error).message}` } });
   }
 });
-await new Promise((r) => proxy.listen(0, "127.0.0.1", r));
-const PROXY = `http://127.0.0.1:${proxy.address().port}`;
+await new Promise<void>((r) => proxy.listen(0, "127.0.0.1", r));
+const PROXY = `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`;
 
 // ---- the host ----
 
@@ -199,9 +252,9 @@ const BASE = `http://127.0.0.1:${PORT}`;
     stdio: ["ignore", "pipe", "pipe"],
     detached: true,
   });
-  pids.push([child.pid, true]);
+  pids.push([child.pid!, true]);
   child.stderr.pipe(log);
-  await new Promise((resolve, reject) => {
+  await new Promise<void>((resolve, reject) => {
     const t = setTimeout(() => reject(new Error("no ready line")), 600_000);
     createInterface({ input: child.stdout }).on("line", (l) => {
       log.write(l + "\n");
@@ -211,23 +264,30 @@ const BASE = `http://127.0.0.1:${PORT}`;
   });
 }
 
-async function http(method, path, { auth = null, body, headers = {}, raw } = {}) {
-  const h = { ...headers };
+interface HttpOpts {
+  auth?: string | null;
+  body?: unknown;
+  headers?: Record<string, string>;
+  raw?: string;
+}
+async function http(method: string, path: string, { auth = null, body, headers = {}, raw }: HttpOpts = {}) {
+  const h: Record<string, string> = { ...headers };
   if (auth) h.authorization = auth;
   if (body !== undefined) h["content-type"] = "application/json";
   const res = await fetch(`${BASE}${path}`, { method, headers: h, body: raw ?? (body !== undefined ? JSON.stringify(body) : undefined) });
   const text = await res.text();
-  let json = null;
+  let json: Json | null = null;
   try {
     json = JSON.parse(text);
   } catch {}
-  return { status: res.status, json, text, headers: res.headers };
+  return { status: res.status, json: json as Json, text, headers: res.headers };
 }
+type HttpResult = Awaited<ReturnType<typeof http>>;
 const admin = `Bearer ${TOKEN}`;
-const bearer = (t) => `Bearer ${t}`;
+const bearer = (t: string) => `Bearer ${t}`;
 const R = Date.now().toString(36);
 
-async function mkUser(name) {
+async function mkUser(name: string): Promise<User> {
   const r = await http("POST", "/api/users", { auth: admin, body: { login: `${name}-${R}` } });
   expect(r.status === 201, `create user ${name}: ${r.status} ${r.text}`);
   return { login: r.json.name, token: r.json.token, id: r.json.id };
@@ -235,30 +295,30 @@ async function mkUser(name) {
 
 // ---- webhook fixtures, signed as Stripe signs them ----
 
-const sign = (payload, t, secret = WHSEC) => `t=${t},v1=${createHmac("sha256", secret).update(`${t}.${payload}`).digest("hex")}`;
+const sign = (payload: string, t: number, secret = WHSEC) => `t=${t},v1=${createHmac("sha256", secret).update(`${t}.${payload}`).digest("hex")}`;
 const now = () => Math.floor(Date.now() / 1000);
 let evSeq = 0;
 
-function event(type, object, id = `evt_${R}_${++evSeq}`) {
+function event(type: string, object: unknown, id: string = `evt_${R}_${++evSeq}`) {
   return { id, object: "event", api_version: "2026-11-18.endive", created: now(), livemode: false, pending_webhooks: 1, request: { id: null, idempotency_key: null }, type, data: { object } };
 }
-const subObject = (id, customer, account, status, price, extra = {}) => ({
+const subObject = (id: string, customer: string | null, account: User, status: string, price: string, extra: Record<string, unknown> = {}): { metadata: Record<string, string>; [k: string]: unknown } => ({
   id, object: "subscription", customer, status, metadata: { githost_account: account.login, githost_account_id: String(account.id) },
   cancel_at_period_end: false, created: 1_700_000_000, items: { object: "list", data: [{ id: `si_${id}`, price: { id: price }, current_period_end: 1_900_000_000 }] }, ...extra,
 });
 
-async function deliver(ev, { signature, t = now(), raw } = {}) {
+async function deliver(ev: unknown, { signature, t = now(), raw }: { signature?: string; t?: number; raw?: string } = {}) {
   const payload = raw ?? JSON.stringify(ev);
   return http("POST", "/api/billing/webhook", { raw: payload, headers: { "content-type": "application/json", "stripe-signature": signature ?? sign(payload, t) } });
 }
 
 /** The account's billing view, as its owner sees it. */
-const viewOf = (who, login = who.login) => http("GET", `/api/billing/accounts/${login}`, { auth: bearer(who.token) });
+const viewOf = (who: User, login = who.login) => http("GET", `/api/billing/accounts/${login}`, { auth: bearer(who.token) });
 
 /** Wait for the account's queue to apply: poll its view until `pred` holds. */
-async function until(who, pred, what, login = who.login, ms = 15_000) {
+async function until(who: User, pred: (v: Json) => boolean, what: string, login = who.login, ms = 15_000): Promise<Json> {
   const t0 = Date.now();
-  let last = null;
+  let last: Json | null = null;
   while (Date.now() - t0 < ms) {
     const r = await viewOf(who, login);
     last = r.json;
@@ -269,9 +329,9 @@ async function until(who, pred, what, login = who.login, ms = 15_000) {
 }
 
 /** The account's inbox notices (GET /api/v3/user/notices), once `pred` holds. */
-async function noticesOf(who, pred, what, ms = 15_000) {
+async function noticesOf(who: User, pred: (n: Notice[]) => boolean, what: string, ms = 15_000): Promise<Notice[]> {
   const t0 = Date.now();
-  let last = null;
+  let last: Json | null = null;
   while (Date.now() - t0 < ms) {
     const r = await http("GET", "/api/v3/user/notices", { auth: bearer(who.token) });
     last = r.json;
@@ -281,14 +341,14 @@ async function noticesOf(who, pred, what, ms = 15_000) {
   throw new Error(`${what}: timed out; last ${JSON.stringify(last)}`);
 }
 
-const lastCall = (method, path) => [...calls].reverse().find((c) => c.method === method && (typeof path === "string" ? c.path === path : path.test(c.path)));
+const lastCall = (method: string, path: string | RegExp) => [...calls].reverse().find((c) => c.method === method && (typeof path === "string" ? c.path === path : path.test(c.path)));
 
 // ---- the checks ----
 
 const alice = await mkUser("alice");
 const bob = await mkUser("bob");
 const carol = await mkUser("carol");
-let aliceCustomer = null;
+let aliceCustomer: string | null = null;
 
 await check("billing view: the configured plans, the default plan, no customer yet", async () => {
   const r = await viewOf(alice);
@@ -329,7 +389,7 @@ await check("checkout again before paying reuses the recorded customer", async (
   const r = await http("POST", `/api/billing/accounts/${alice.login}/checkout`, { auth: bearer(alice.token), body: { plan: "team" } });
   eq(r.status, 201, `status (${r.text})`);
   eq(calls.filter((c) => c.path === "/v1/customers").length, before, "no second customer");
-  eq(lastCall("POST", "/v1/checkout/sessions").form.customer, aliceCustomer, "same customer");
+  eq(lastCall("POST", "/v1/checkout/sessions")!.form.customer, aliceCustomer, "same customer");
 });
 
 await check("checkout refuses a plan that isn't sold, and an unknown one", async () => {
@@ -355,8 +415,8 @@ await check("an org: its owner starts Checkout (success returns to the org's bil
   const r = await http("POST", `/api/billing/accounts/${org}/checkout`, { auth: bearer(carol.token), body: { plan: "team" } });
   eq(r.status, 201, `owner (${r.text})`);
   const s = lastCall("POST", "/v1/checkout/sessions");
-  eq(s.form.success_url, `${BASE}/orgs/${org}/settings?checkout=done`, "org success_url");
-  eq(s.form.client_reference_id, org, "client_reference_id");
+  eq(s!.form.success_url, `${BASE}/orgs/${org}/settings?checkout=done`, "org success_url");
+  eq(s!.form.client_reference_id, org, "client_reference_id");
 });
 
 await check("portal: refused before any checkout; a session for the recorded customer after", async () => {
@@ -365,7 +425,7 @@ await check("portal: refused before any checkout; a session for the recorded cus
   eq(r.status, 201, `status (${r.text})`);
   expect(/^https:\/\/billing\.stripe\.com\//.test(r.json.url), `url ${r.json.url}`);
   const p = lastCall("POST", "/v1/billing_portal/sessions");
-  eq([p.mockStatus, p.form.customer, p.form.return_url], [200, aliceCustomer, `${BASE}/settings/plan`], "portal params");
+  eq([p!.mockStatus, p!.form.customer, p!.form.return_url], [200, aliceCustomer, `${BASE}/settings/plan`], "portal params");
 });
 
 // -- signatures --
@@ -374,7 +434,7 @@ await check("webhook signatures: missing, wrong secret, tampered body, stale or 
   const ev = event("customer.subscription.updated", subObject("sub_sig", aliceCustomer, alice, "active", PRICE_PAID));
   subs.set("sub_sig", { customer: aliceCustomer, status: "active", price: PRICE_PAID, metadata: { githost_account: alice.login } });
   const payload = JSON.stringify(ev);
-  const bad = [
+  const bad: [string, HttpResult][] = [
     ["missing", await http("POST", "/api/billing/webhook", { raw: payload, headers: { "content-type": "application/json" } })],
     ["wrong secret", await deliver(ev, { signature: sign(payload, now(), "whsec_wrong") })],
     ["tampered", await deliver(ev, { raw: payload.replace("active", "trialing"), signature: sign(payload, now()) })],
@@ -419,7 +479,7 @@ await check("customer.subscription.created (active) → the paid plan; one subre
   const v = await until(alice, (v) => v.plan === "paid", "plan paid");
   eq([v.subscription.status, v.subscription.plan, v.subscription.currentPeriodEnd], ["active", "paid", 1_900_000_000], "subscription");
   const read = lastCall("GET", `/v1/subscriptions/${SUB}`);
-  eq([read.mockStatus, read.headers["stripe-version"]], [200, "2026-11-18.endive"], "the re-read went to stripe-mock, versioned");
+  eq([read!.mockStatus, read!.headers["stripe-version"]], [200, "2026-11-18.endive"], "the re-read went to stripe-mock, versioned");
 });
 
 await check("a repeated event id is a duplicate: no second read, nothing changes", async () => {
@@ -439,24 +499,24 @@ await check("checkout again while subscribed is refused (change plans in the por
 });
 
 await check("a plan change in the portal (customer.subscription.updated to another price) moves the plan", async () => {
-  subs.get(SUB).price = PRICE_TEAM;
+  subs.get(SUB)!.price = PRICE_TEAM;
   eq((await deliver(event("customer.subscription.updated", subObject(SUB, aliceCustomer, alice, "active", PRICE_TEAM)))).json.outcome, "queued", "queued");
   await until(alice, (v) => v.plan === "team", "plan team");
 });
 
 await check("invoice.payment_failed (past_due): the plan holds while Stripe retries, and the failure shows", async () => {
-  subs.get(SUB).status = "past_due";
+  subs.get(SUB)!.status = "past_due";
   const inv = { id: `in_${R}`, object: "invoice", customer: aliceCustomer, parent: { type: "subscription_details", subscription_details: { subscription: SUB, metadata: { githost_account: alice.login, githost_account_id: String(alice.id) } } } };
   eq((await deliver(event("invoice.payment_failed", inv))).json.outcome, "queued", "queued");
   const v = await until(alice, (v) => v.subscription?.status === "past_due", "past_due");
   eq(v.plan, "team", "plan holds");
   expect(typeof v.paymentFailedAt === "number", "paymentFailedAt set");
   const n = await noticesOf(alice, (n) => n.some((t) => /payment for Team failed/.test(t.subject.title)), "a failed-payment notice");
-  eq(n.find((t) => /failed/.test(t.subject.title)).repository, null, "an account notice, no repository");
+  eq(n.find((t) => /failed/.test(t.subject.title))!.repository, null, "an account notice, no repository");
 });
 
 await check("unpaid lapses to the free plan, deleting nothing", async () => {
-  subs.get(SUB).status = "unpaid";
+  subs.get(SUB)!.status = "unpaid";
   eq((await deliver(event("customer.subscription.updated", subObject(SUB, aliceCustomer, alice, "unpaid", PRICE_TEAM)))).json.outcome, "queued", "queued");
   const v = await until(alice, (v) => v.plan === "free", "plan free");
   eq([v.subscription.status, v.hasCustomer], ["unpaid", true], "the record stays");
@@ -464,7 +524,7 @@ await check("unpaid lapses to the free plan, deleting nothing", async () => {
 });
 
 await check("paying again (invoice.paid, active) restores the plan and clears the failure", async () => {
-  subs.get(SUB).status = "active";
+  subs.get(SUB)!.status = "active";
   const inv = { id: `in_${R}_2`, object: "invoice", customer: aliceCustomer, parent: { type: "subscription_details", subscription_details: { subscription: SUB, metadata: { githost_account: alice.login } } } };
   eq((await deliver(event("invoice.paid", inv))).json.outcome, "queued", "queued");
   const v = await until(alice, (v) => v.plan === "team", "plan team");
@@ -474,7 +534,7 @@ await check("paying again (invoice.paid, active) restores the plan and clears th
 await check("out of order: deleted arrives, then an older 'updated: active'; the re-read keeps it canceled and free", async () => {
   const older = event("customer.subscription.updated", subObject(SUB, aliceCustomer, alice, "active", PRICE_TEAM));
   older.created = now() - 60;
-  subs.get(SUB).status = "canceled";
+  subs.get(SUB)!.status = "canceled";
   eq((await deliver(event("customer.subscription.deleted", subObject(SUB, aliceCustomer, alice, "canceled", PRICE_TEAM)))).json.outcome, "queued", "deleted");
   await until(alice, (v) => v.plan === "free", "free after deleted");
   eq((await deliver(older)).json.outcome, "queued", "older update");
@@ -529,7 +589,7 @@ await check("an event for an account that recorded no customer is refused", asyn
 
 await check("checkout.session.completed for the org applies its subscription (re-read), to the org", async () => {
   const s = [...calls].reverse().find((c) => c.path === "/v1/checkout/sessions" && c.form.client_reference_id === org);
-  const orgCustomer = s.form.customer;
+  const orgCustomer = s!.form.customer;
   const S4 = `sub_${R}_org`;
   subs.set(S4, { customer: orgCustomer, status: "active", price: PRICE_TEAM, metadata: { githost_account: org } });
   const session = { id: "cs_test_org", object: "checkout.session", mode: "subscription", customer: orgCustomer, subscription: S4, client_reference_id: org, metadata: { githost_account: org } };
@@ -542,7 +602,7 @@ await check("Stripe unreachable at the re-read: the webhook still answers 200 at
   const S5 = `sub_${R}_retry`;
   const dave = await mkUser("dave");
   eq((await http("POST", `/api/billing/accounts/${dave.login}/checkout`, { auth: bearer(dave.token), body: { plan: "paid" } })).status, 201, "dave checkout");
-  const cus = lastCall("POST", "/v1/checkout/sessions").form.customer;
+  const cus = lastCall("POST", "/v1/checkout/sessions")!.form.customer;
   subs.set(S5, { customer: cus, status: "active", price: PRICE_PAID, metadata: { githost_account: dave.login } });
   failReads.set(S5, 1);
   const r = await deliver(event("customer.subscription.created", subObject(S5, cus, dave, "active", PRICE_PAID)));
@@ -553,12 +613,12 @@ await check("Stripe unreachable at the re-read: the webhook still answers 200 at
 
 // -- the pages (apps/web: Settings → Plan, and the org's settings) --
 
-async function signIn(who) {
+async function signIn(who: User) {
   const r = await http("POST", "/api/session", { body: { name: who.login, token: who.token } });
   expect(r.status === 201, `sign in ${who.login}: ${r.status}`);
   return `githost_session=${r.json.session}`;
 }
-async function page(cookie, method, path, form) {
+async function page(cookie: string, method: string, path: string, form?: Record<string, string>) {
   const res = await fetch(`${BASE}${path}`, {
     method,
     redirect: "manual",
@@ -593,7 +653,7 @@ await check("the org's settings: its owner sees what the org pays for, with Mana
 });
 
 await check("every Stripe call githost made was one stripe-mock accepts", async () => {
-  const refused = calls.filter((c) => c.mockStatus >= 400);
+  const refused = calls.filter((c) => c.mockStatus! >= 400);
   eq(refused.map((c) => `${c.method} ${c.path} ${c.mockStatus}`), [], "refused by stripe-mock");
 });
 
