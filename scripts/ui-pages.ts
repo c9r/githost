@@ -50,6 +50,20 @@ export function shots(s: Seed): Shot[] {
       path: "/signin?next=%2Facceptance%2Fatlas",
       auth: false,
     },
+    {
+      id: "public-repo-out",
+      title: "A public repository, signed out (search scoped to it)",
+      path: "/rhea/field-guide",
+      auth: false,
+    },
+    {
+      id: "private-repo-out",
+      title: "A private repository, signed out (not found)",
+      path: "/acceptance/atlas",
+      auth: false,
+    },
+    { id: "docs", title: "Docs, signed in", path: "/docs" },
+    { id: "docs-out", title: "Docs, signed out", path: "/docs", auth: false },
     { id: "needs-you", title: "Overview", path: "/" },
     {
       id: "needs-you-flash",
