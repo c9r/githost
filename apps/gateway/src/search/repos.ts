@@ -1,6 +1,7 @@
 // Repository search over DB_ACCOUNTS (projects/platform/notebooks/search.md, S2): the Registry's
 // repos and repo_facts, mirrored, with repos_fts over name and description
 // (migrations/d1-accounts/0002-repos-fts.sql). One batch (one subrequest): the total and a page.
+import { ownValue } from "../own";
 import { batch, type Query } from "../d1";
 import type { RepoRow, Search } from "./meta";
 
@@ -49,7 +50,7 @@ export function reposQueries(
   }
   const from = `FROM repo_facts f JOIN repos r ON r.id = f.id ${join} ${w.length > 0 ? `WHERE ${w.join(" AND ")}` : ""}`;
   const dir = s.order === "asc" ? "ASC" : "DESC";
-  const sorted = s.sort !== undefined ? SORTS[s.sort] : undefined;
+  const sorted = s.sort !== undefined ? ownValue(SORTS, s.sort) : undefined;
   const order =
     sorted !== undefined
       ? `${sorted} ${dir}`

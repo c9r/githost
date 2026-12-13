@@ -210,6 +210,21 @@ describe("repository search (S2)", () => {
     expect(page.params.slice(-2)).toEqual([30, 30]);
   });
 
+  it("sorts by an unknown sort, even one every object has, as by none", () => {
+    const q = parseMeta("atlas", REPO_FIELDS, ["name", "description"]);
+    for (const sort of ["constructor", "toString", "nope"]) {
+      const [, page] = reposQueries({
+        readable: "all",
+        q,
+        sort,
+        order: "desc",
+        offset: 0,
+        limit: 30,
+      });
+      expect(page.sql).toMatch(/ORDER BY x\.rank ASC, f\.id LIMIT/);
+    }
+  });
+
   it("a Repo DO's state message carries the facts only when they change, or pushed_at moves an hour", async () => {
     await runInDurableObject(
       repoStub(e, "acceptance/srs-gate"),

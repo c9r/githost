@@ -6,6 +6,7 @@
 // to the owners of the agents among them (events/notify.ts); each Inbox DO keeps one row per item
 // (migrations/inbox/0003-involve.sql) and answers author:, assignee:, mentions:, commenter:,
 // review-requested:, involves:, is:, label:, draft: and title words for its principal.
+import { ownValue } from "../own";
 import type { RepoRef } from "../events/emit";
 import type { MetaQuery } from "./metaquery";
 import { type IssueRow, issueRows, type Page } from "./repo";
@@ -395,7 +396,7 @@ export function searchInvolved(
     updated: "v.updated_at",
     comments: "v.comments",
   };
-  const sorted = p.sort !== undefined ? SORT[p.sort] : undefined;
+  const sorted = p.sort !== undefined ? ownValue(SORT, p.sort) : undefined;
   const order =
     sorted !== undefined
       ? `${sorted} ${dir}`
