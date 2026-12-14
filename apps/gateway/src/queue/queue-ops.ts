@@ -8,6 +8,7 @@
 //   released by its messageId.
 // - await getAlarm / setAlarm / deleteAlarm (scheduleNextAlarm): storage calls, which keep the input
 //   gate shut; nothing runs between them.
+import type { SqlStorage } from "@cloudflare/workers-types";
 import { budgetLeft } from "../budget";
 import { isNamed } from "../crossed";
 import { retryAfter } from "../retention";
@@ -24,7 +25,7 @@ interface QueueDrainParams<C extends Queue.Context, M extends Queue.Message> {
   readonly entity: string;
   /** The composing Domain's receiver: dispatch by prefix to the owning aspect. */
   readonly receive: (
-    access: { readonly context: C },
+    access: Queue.ReceiveAccess<C>,
     message: M,
   ) => Promise<void>;
   readonly policies: Queue.Policies<M>;
@@ -32,21 +33,24 @@ interface QueueDrainParams<C extends Queue.Context, M extends Queue.Message> {
   readonly now?: (() => number) | undefined;
 }
 
-/** How a drain ended. */
+/**
+ * How a drain ended. A head held by its backoff, or work scheduled later, is neither: the alarm says
+ * when the drain next has something to do (scheduleNextAlarm).
+ */
 interface QueueDrained {
   /** Messages done and deleted. */
   readonly done: number;
   /** Messages dropped at their last attempt, logged. */
   readonly dropped: number;
-  /** Whether a receiver threw with attempts left: its message holds the queue until its backoff ends. */
-  readonly held: boolean;
-  /** Whether it stopped with messages still due (its budget or its cap); the alarm fires again now. */
+  /** Whether it stopped with a message due now that it didn't run (its budget or its cap). */
   readonly more: boolean;
 }
 
 /** What failed, for the log line: the object, the message, its attempts, and the error. */
 interface QueueFailure {
   readonly entity: string;
+  /** Its type's kind; undefined for a type the running code doesn't know. */
+  readonly kind: Queue.Kind | undefined;
   readonly type: string;
   readonly messageId: number;
   readonly attempts: number;
@@ -55,7 +59,8 @@ interface QueueFailure {
 
 function describeQueueFailure(f: QueueFailure): string {
   return (
-    "queue " +
+    (f.kind ?? "unknown-type") +
+    " queue " +
     f.entity +
     ": " +
     f.type +
@@ -114,6 +119,7 @@ async function drainQueue<C extends Queue.Context, M extends Queue.Message>(
   for (const stale of QueueSql.staleClaims(context.sql)) {
     const failure: QueueFailure = {
       entity: params.entity,
+      kind: policyOf(stale.type)?.kind,
       type: stale.type,
       messageId: stale.messageId,
       attempts: stale.attempts,
@@ -133,8 +139,7 @@ async function drainQueue<C extends Queue.Context, M extends Queue.Message>(
   let done = 0;
   for (let i = 0; i < QUEUE_DRAIN_MAX; i++) {
     const message = QueueSql.claim<M>(context.sql, now());
-    if (message === undefined)
-      return { done, dropped, held: false, more: false };
+    if (message === undefined) return { done, dropped, more: false };
     // A stored type this code doesn't know (rolled back, or written by a newer version) has no
     // policy: it throws below, as the skill's dispatch does, and is bounded like any other.
     const policy = policyOf(message.type);
@@ -143,7 +148,7 @@ async function drainQueue<C extends Queue.Context, M extends Queue.Message>(
         heldUntil: undefined,
         ran: false,
       });
-      return { done, dropped, held: false, more: true };
+      return { done, dropped, more: true };
     }
     context.activeStream = new AbortController();
     try {
@@ -162,6 +167,7 @@ async function drainQueue<C extends Queue.Context, M extends Queue.Message>(
       }
       const failure: QueueFailure = {
         entity: params.entity,
+        kind: policy?.kind,
         type: message.type,
         messageId: message.messageId,
         attempts: message.attempts,
@@ -176,18 +182,15 @@ async function drainQueue<C extends Queue.Context, M extends Queue.Message>(
           now(),
         )
       )
-        return { done, dropped, held: true, more: false };
+        return { done, dropped, more: false };
       dropped++;
     } finally {
       context.activeStream = undefined;
     }
   }
-  return {
-    done,
-    dropped,
-    held: false,
-    more: QueueSql.nextDue(context.sql, now()) !== null,
-  };
+  // The cap: more only if the next message is due now (not held, not scheduled later).
+  const next = QueueSql.nextDue(context.sql, now());
+  return { done, dropped, more: next !== null && next <= now() };
 }
 
 /**

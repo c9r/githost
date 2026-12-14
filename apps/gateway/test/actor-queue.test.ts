@@ -38,9 +38,15 @@ const policies: Queue.Policies<TestMessage> = {
   "test/page": PAGE,
 };
 
-// A Domain that leaves a type out of its policies doesn't compile.
-// @ts-expect-error -- "test/page" has no policy
-export const missing: Queue.Policies<TestMessage> = { "test/ping": PING };
+// A Domain that leaves a type out of its policies doesn't compile: a map without "test/page" isn't
+// Policies (this line compiles only while that's so).
+type PartialIsPolicies =
+  {
+    readonly "test/ping": Queue.TypePolicy;
+  } extends Queue.Policies<TestMessage>
+    ? true
+    : false;
+export const partialIsPolicies: PartialIsPolicies = false;
 
 interface TestContext extends Queue.Context {
   readonly ran: string[];
@@ -73,7 +79,7 @@ const background = (scheduled = T0): Queue.EnqueueParams => ({
 /** A receiver that records each message, and throws for repo "bad" while `failing` holds. */
 function receiver(o: { failing: boolean }) {
   return (
-    access: { readonly context: TestContext },
+    access: Queue.ReceiveAccess<TestContext>,
     m: TestMessage,
   ): Promise<void> => {
     const what = m.type === "test/ping" ? m.repo : "page " + String(m.n);
@@ -124,7 +130,7 @@ describe("drain", () => {
           );
       });
       expect(c.ran).toEqual(["urgent", "x", "page 1", "page 2", "page 3"]);
-      expect(d).toEqual({ done: 5, dropped: 0, held: false, more: false });
+      expect(d).toEqual({ done: 5, dropped: 0, more: false });
       expect(c.activeStream).toBeUndefined();
       await drainAt(c, T0 + 5000, receiver({ failing: false }));
       expect(c.ran.at(-1)).toBe("later");
@@ -141,7 +147,6 @@ describe("drain", () => {
         expect(await drainAt(c, t, receiver({ failing: true }))).toEqual({
           done: 0,
           dropped: 0,
-          held: true,
           more: false,
         });
         const hold = 2_000 * 2 ** (attempt - 1);
@@ -150,7 +155,6 @@ describe("drain", () => {
         ).toEqual({
           done: 0,
           dropped: 0,
-          held: false,
           more: false,
         });
         t += hold;
@@ -160,7 +164,6 @@ describe("drain", () => {
       expect(await drainAt(c, t, receiver({ failing: true }))).toEqual({
         done: 2,
         dropped: 1,
-        held: false,
         more: false,
       });
       expect(c.ran).toEqual([
@@ -174,7 +177,24 @@ describe("drain", () => {
         "c",
       ]);
       expect(log.loud()).toEqual([
-        "DROPPED queue test: test/ping #1 (attempt 6): broken invariant",
+        "DROPPED may-be-dropped queue test: test/ping #1 (attempt 6): broken invariant",
+      ]);
+      log.restore();
+    }));
+
+  it("a must-not-be-lost message that throws to its bound is logged as the bug it is", () =>
+    inQueue(async (c) => {
+      const log = logs();
+      QueueSql.enqueue(c.sql, { type: "test/page", n: 1 }, background());
+      const receive = (): Promise<void> =>
+        Promise.reject(new Error("a throw it should have recorded"));
+      let t = T0;
+      for (let attempt = 1; attempt <= 6; attempt++) {
+        await drainAt(c, t, receive);
+        t += 2_000 * 2 ** (attempt - 1);
+      }
+      expect(log.loud()).toEqual([
+        "DROPPED must-not-be-lost queue test: test/page #1 (attempt 6): a throw it should have recorded",
       ]);
       log.restore();
     }));
@@ -192,14 +212,14 @@ describe("drain", () => {
         const d = await drainAt(c, t, receiver({ failing: false }));
         expect(d).toEqual(
           attempt < 6
-            ? { done: 0, dropped: 0, held: false, more: false }
-            : { done: 1, dropped: 1, held: false, more: false },
+            ? { done: 0, dropped: 0, more: false }
+            : { done: 1, dropped: 1, more: false },
         );
         t += 2_000 * 2 ** (attempt - 1);
       }
       expect(c.ran).toEqual(["next"]);
       expect(log.loud()).toEqual([
-        "DROPPED queue test: test/ping #1 (attempt 6): its invocation ended mid-message",
+        "DROPPED may-be-dropped queue test: test/ping #1 (attempt 6): its invocation ended mid-message",
       ]);
       log.restore();
     }));
@@ -210,7 +230,7 @@ describe("drain", () => {
       const failures: number[] = [];
       let engineUp = false;
       const receive = (
-        _a: { readonly context: TestContext },
+        _a: Queue.ReceiveAccess<TestContext>,
         m: TestMessage,
       ): Promise<void> => {
         if (m.type !== "test/page") {
@@ -236,7 +256,6 @@ describe("drain", () => {
       expect(await drainAt(c, T0, receive)).toEqual({
         done: 3,
         dropped: 0,
-        held: false,
         more: false,
       });
       // The engine's failure held up nothing behind it.
@@ -261,7 +280,7 @@ describe("drain", () => {
       let broken = true;
       let runs = 0;
       const receive = async (
-        _a: { readonly context: TestContext },
+        _a: Queue.ReceiveAccess<TestContext>,
         m: TestMessage,
       ): Promise<void> => {
         // First transaction, before any await that can fail.
@@ -279,7 +298,7 @@ describe("drain", () => {
       }
       expect(runs).toBe(6);
       expect(log.loud()).toEqual([
-        "DROPPED queue test: test/ping #1 (attempt 6): engine down: test/ping",
+        "DROPPED may-be-dropped queue test: test/ping #1 (attempt 6): engine down: test/ping",
       ]);
       // Dropped with its mark clear: the next cause re-arms it, once, and the work completes.
       broken = false;
@@ -288,7 +307,6 @@ describe("drain", () => {
       expect(await drainAt(c, t, receive)).toEqual({
         done: 1,
         dropped: 0,
-        held: false,
         more: false,
       });
       expect(runs).toBe(7);
@@ -309,14 +327,30 @@ describe("drain", () => {
       log.restore();
     }));
 
-  it("a type with no policy (written by another version) is bounded like a throw, not dropped at once", () =>
+  it("a type with no policy (a deploy-rule violation) is bounded like a throw, then dropped as unknown-type", () =>
     inQueue(async (c) => {
       const log = logs();
       QueueSql.enqueue(c.sql, { type: "gone/away" }, background());
       QueueSql.enqueue(c.sql, ping("behind"), background());
-      const d = await drainAt(c, T0, receiver({ failing: false }));
-      expect(d).toEqual({ done: 0, dropped: 0, held: true, more: false });
+      let t = T0;
+      for (let attempt = 1; attempt < 6; attempt++) {
+        expect(await drainAt(c, t, receiver({ failing: false }))).toEqual({
+          done: 0,
+          dropped: 0,
+          more: false,
+        });
+        t += 2_000 * 2 ** (attempt - 1);
+      }
       expect(c.ran).toEqual([]);
+      expect(await drainAt(c, t, receiver({ failing: false }))).toEqual({
+        done: 1,
+        dropped: 1,
+        more: false,
+      });
+      expect(c.ran).toEqual(["behind"]);
+      expect(log.loud()).toEqual([
+        "DROPPED unknown-type queue test: gone/away #1 (attempt 6): No policy for queue message type gone/away",
+      ]);
       log.restore();
     }));
 
@@ -340,7 +374,7 @@ describe("drain", () => {
           },
         }),
       );
-      expect(d).toEqual({ done: 2, dropped: 0, held: false, more: true });
+      expect(d).toEqual({ done: 2, dropped: 0, more: true });
       expect(budget.used).toBe(12);
       // The next invocation runs it, on its first attempt.
       const next = QueueSql.claim<TestMessage>(c.sql, T0);

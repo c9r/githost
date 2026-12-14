@@ -1,10 +1,12 @@
 // A Domain's actor queue: its DO SQL (the owner's backend-sql). Append, claim and ack: nothing reads
 // the queue for its contents, tests included. Where work must not pile up, the owning aspect keeps a
 // mark on its own row ("wake due at", or dirty beside its cursor): a cause sets it, and enqueues only
-// when it goes from unset to set, in the same transaction; the handler clears or advances it.
+// when it goes from unset to set, in the same transaction; the handler clears or advances it (a
+// may-be-dropped handler, before any await that can fail: queue.ts).
 //
 // Every statement is synchronous, so a producer enqueues inside the transaction of the change that
 // causes the work.
+import type { SqlStorage, SqlStorageValue } from "@cloudflare/workers-types";
 import migration0001 from "../../migrations/actor/0001-queue.sql";
 import type { Migration } from "../migrate";
 import type * as Queue from "./queue";
@@ -80,9 +82,10 @@ function claimQueueMessage<M extends Queue.Message>(
     .one();
   return {
     messageId: row.messageId,
-    type: row.type,
+    // Written by enqueueQueueMessage from a message of this Domain's union: taken back at its type
+    // (a type the running code doesn't know has no policy, and the drain bounds it: queue.ts).
+    type: row.type as M["type"],
     attempts: row.attempts,
-    // Written by enqueueQueueMessage from a message of this Domain's union: taken back at its type.
     payload: JSON.parse(row.payload) as M,
   };
 }

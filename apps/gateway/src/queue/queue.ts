@@ -27,6 +27,20 @@
 // A deterministic failure (a bad payload, a broken invariant, one bad item) is checked for or
 // recorded as refused, never thrown. Receivers re-read what they depend on rather than assuming an
 // earlier message ran.
+//
+// At least once: a receiver's writes commit at each of its awaits, and its message is deleted after
+// it returns, so an invocation that dies in between runs the message again. Every receiver reaches
+// the same end when run twice, and each Domain's tests show it.
+//
+// Versions (do-convention.md §2): a gradual deploy or a rollback runs old code on messages new code
+// enqueued. So a new type's receiver ships one deploy before anything produces it, and a type is
+// retired only after its producers have been gone a deploy. A type the running code doesn't know is
+// then a bug, and is bounded and dropped like any throw.
+
+import type {
+  DurableObjectStorage,
+  SqlStorage,
+} from "@cloudflare/workers-types";
 
 /** Lower runs first. */
 const QUEUE_PRIORITY_FOREGROUND = 0;
@@ -44,7 +58,7 @@ interface QueueMessageRef {
 
 /** A claimed message: its address, what it is, its attempts with this one, and its payload as enqueued. */
 interface QueueClaimed<M extends QueueMessage> extends QueueMessageRef {
-  readonly type: string;
+  readonly type: M["type"];
   readonly attempts: number;
   readonly payload: M;
 }
@@ -100,6 +114,11 @@ interface QueueContext {
   activeStream: AbortController | undefined;
 }
 
+/** What a receiver runs with: the Domain's Context (the Domain's own ContextAccess satisfies it). */
+interface QueueReceiveAccess<C extends QueueContext> {
+  readonly context: C;
+}
+
 export type {
   QueueMessage as Message,
   QueueMessageRef as MessageRef,
@@ -110,6 +129,7 @@ export type {
   QueueTypePolicy as TypePolicy,
   QueuePolicies as Policies,
   QueueContext as Context,
+  QueueReceiveAccess as ReceiveAccess,
 };
 export {
   QUEUE_PRIORITY_FOREGROUND as PRIORITY_FOREGROUND,
