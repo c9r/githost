@@ -2677,11 +2677,16 @@ export class Repo extends CountedDurableObject<Env> {
    * commit it prefixes (two at most: enough to tell unique from ambiguous). Indexed reads, so a
    * read costs the same at 100,000 refs as at 10. Pull heads (refs/pull/<n>/head) resolve too.
    */
-  stateFor(names: (string | null)[]): {
+  stateFor(
+    names: (string | null)[],
+    hooksFor?: string,
+  ): {
     refs: RefRow[];
     head: string | null;
     packs: string[];
     key: string | null;
+    /** Push hooks on a move of `hooksFor` (pushhooks/write.ts), when asked; null: none judge it. */
+    hooks?: MergeHooks | null;
   } {
     const head = this.headRef();
     const rows = new Map<string, RefRow>();
@@ -2738,6 +2743,7 @@ export class Repo extends CountedDurableObject<Env> {
       head: head ?? null,
       packs,
       key: this.meta("key") ?? null,
+      ...(hooksFor !== undefined ? { hooks: this.mergeHooks(hooksFor) } : {}),
     };
   }
 
@@ -3111,8 +3117,70 @@ export class Repo extends CountedDurableObject<Env> {
     atomic: boolean,
     pack?: NewPack,
     pushed?: prov.PushProvenance,
+    hooks?: { admin: boolean },
   ): Promise<{ ref: string; error: string | null }[]> {
-    return (await this.push(actor, updates, atomic, pack, pushed)).results;
+    // Push hooks (pushhooks/write.ts) on a write route's one ref (the API's branch deletion, a
+    // fork's sync): judged as a push of it would be. A deletion carries no changes, so no engine
+    // call; a move, one; a Loader call when a hook matches.
+    let pushHooks: PushHooksWrite | undefined;
+    const u = updates[0];
+    const reg = ph.readRegistration(this.sql);
+    const head = this.headRef();
+    if (
+      hooks !== undefined &&
+      updates.length === 1 &&
+      u !== undefined &&
+      writeJudged(reg, u.ref, head, u.new === ZERO_ID ? [] : [".githost"])
+    ) {
+      const key = this.meta("key");
+      if (key === undefined) throw new Error("repository not found");
+      const headTip = head === undefined ? undefined : this.cur(head);
+      const v = await judgeWrite(
+        {
+          env: this.env,
+          repoKey: key,
+          reg,
+          packs: [
+            ...this.packList().map((p) => p.key),
+            ...(pack !== undefined ? [pack.key] : []),
+          ],
+          update: { ref: u.ref, old: u.old, new: u.new },
+          head:
+            head === undefined || headTip === undefined
+              ? null
+              : { ref: head, oid: headTip },
+          pusher: {
+            name: typeof actor === "string" ? actor : actor.name,
+            kind: typeof actor === "string" ? "User" : actor.kind,
+          },
+          admin: hooks.admin,
+          bundleCode: (bundle) => {
+            const code = ph.readBundle(this.sql, bundle);
+            return code === null
+              ? Promise.reject(new Error("the registration changed meanwhile"))
+              : Promise.resolve(code);
+          },
+        },
+        u.new === ZERO_ID ? {} : undefined,
+      );
+      if (v.refused !== null) {
+        if (v.write !== undefined)
+          ph.recordRuns(this.sql, v.write.agent, v.write.runs, Date.now());
+        return [{ ref: u.ref, error: v.refused }];
+      }
+      pushHooks = v.write;
+    }
+    return (
+      await this.push(
+        actor,
+        updates,
+        atomic,
+        pack,
+        pushed,
+        undefined,
+        pushHooks,
+      )
+    ).results;
   }
 
   /**

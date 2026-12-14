@@ -50,6 +50,10 @@ import type { Owners } from "./owners";
 import { mergePullNow } from "./merge";
 import type { pullOverlaps } from "../overlap/store";
 import type { LineComment, PullData } from "./store";
+import { deletePacks } from "../packstore";
+import type { EngineHooks } from "../pushhooks/types";
+import { judgeWrite } from "../pushhooks/write";
+import { ZERO_ID } from "../wire";
 
 const write = (c: CollabCtx, op: CollabOp) => c.stub.collab(c.actor, op);
 
@@ -809,7 +813,8 @@ async function applySuggestions(
       expectedAt: m.commitId ?? m.originalCommitId ?? p.head,
     };
   });
-  const s = await c.stub.stateFor([]); // packs only
+  // Packs, and the push hooks on the head branch's move (pushhooks/write.ts).
+  const s = await c.stub.stateFor([], p.headRef ?? undefined);
   const authors = [...new Set(comments.map((m) => m.author))];
   const message =
     optStr(v.commit_message, "commit_message") ??
@@ -819,6 +824,7 @@ async function applySuggestions(
   const out = await engine<{
     oid: string;
     pack: { key: string; objects: number; bytes: number };
+    hooks?: EngineHooks & { error?: string | undefined };
   }>(c, "suggest", s.packs, {
     key: `${c.key}/${Date.now()}-${crypto.randomUUID()}.pack`,
     head: p.head,
@@ -829,7 +835,50 @@ async function applySuggestions(
     coAuthors: authors.map((a) => ({ name: a, email: `${a}@githost` })),
     // The host's clock (the ref log's and events'), not the engine machine's.
     now: Math.floor(Date.now() / 1000),
+    ...(s.hooks !== undefined && s.hooks !== null
+      ? {
+          hooks: {
+            ref: s.hooks.ref,
+            ...(s.hooks.spec !== undefined ? { spec: s.hooks.spec } : {}),
+            ...(s.hooks.head !== undefined ? { head: s.hooks.head } : {}),
+          },
+        }
+      : {}),
   });
+  // Push hooks judge the head branch's move as a push of the commit (as no admin: suggestions
+  // never change the hooks): a refusal leaves the pack unrecorded and deleted, the runs witnessed.
+  if (s.hooks !== undefined && s.hooks !== null && p.headRef !== null) {
+    const [headRef, headTip] = s.hooks.head ?? [];
+    const v = await judgeWrite(
+      {
+        env: c.env,
+        repoKey: c.key,
+        reg: s.hooks.reg,
+        packs: s.packs,
+        update: { ref: p.headRef, old: p.head, new: out.oid },
+        head:
+          headRef === undefined
+            ? null
+            : { ref: headRef, oid: headTip ?? ZERO_ID },
+        pusher: { name: c.actor.name, kind: c.actor.kind },
+        admin: false,
+        bundleCode: async (bundle) => {
+          const code = await c.stub.pushHookBundle(bundle);
+          if (code === null)
+            throw new Error("the registration changed meanwhile");
+          return code;
+        },
+      },
+      out.hooks ?? { error: "the engine's suggest didn't answer them" },
+    );
+    if (v.write !== undefined)
+      await c.stub.pushHookRuns(v.write.agent, v.write.runs);
+    if (v.refused !== null) {
+      if (out.pack.objects > 0)
+        await deletePacks(c.env, [out.pack.key]).catch(() => {});
+      fail(422, v.refused);
+    }
+  }
   if (out.pack.objects > 0)
     await c.stub.addPack(
       out.pack.key,

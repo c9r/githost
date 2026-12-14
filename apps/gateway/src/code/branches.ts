@@ -110,6 +110,10 @@ async function deleteRef(c: V3Ctx): Promise<Response> {
       },
     ],
     true,
+    undefined,
+    undefined,
+    // Push hooks judge the deletion as they would git's.
+    { admin: (c.auth as Authorized).role() === "admin" },
   );
   if (r !== undefined && r.error !== null) return ghError(422, r.error);
   return new Response(null, { status: 204 });
