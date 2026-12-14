@@ -2895,6 +2895,18 @@ export class Account extends CountedDurableObject<Env> {
     await retain(this.ctx.storage, "tokens", now, (t) =>
       pruneEndedTokens(this.sql, t),
     );
+    await retain(this.ctx.storage, "transcripts-age", now, async (t) => {
+      const login = this.info()?.login;
+      if (login === undefined) return null;
+      const r = TranscriptsSql.expire(this.sql, login, t);
+      if (r.dropped)
+        await retainBy(
+          this.ctx.storage,
+          "transcripts",
+          t + TranscriptsSql.GONE_GRACE_MS,
+        );
+      return r.next;
+    });
     await retain(this.ctx.storage, "transcripts", now, (t) =>
       TranscriptsSql.dropGone(this.sql, this.env.PACKS, t),
     );
@@ -3976,6 +3988,15 @@ export class Account extends CountedDurableObject<Env> {
     });
     const a = this.info();
     if (a !== undefined) await this.listCompact(a, c);
+    // Its transcript is kept its days from now, then the "transcripts-age" pass deletes it.
+    if (m.state === "ended") {
+      const now = Date.now();
+      await retainBy(
+        this.ctx.storage,
+        "transcripts-age",
+        TranscriptsSql.expiresAt(this.sql, m.session, now),
+      );
+    }
     return true;
   }
 
@@ -4075,7 +4096,20 @@ export class Account extends CountedDurableObject<Env> {
       return null;
     return {
       compact: SessionsSql.compact(this.sql),
-      sessions: SessionsSql.list(this.sql, limit, before),
+      sessions: SessionsSql.list(this.sql, limit, before).map((s) => {
+        const t = TranscriptsSql.get(this.sql, s.id);
+        return {
+          ...s,
+          transcript:
+            t.bytes > 0 || t.finalAt !== null
+              ? {
+                  bytes: t.bytes,
+                  keptFrom: t.keptFrom,
+                  final: t.finalAt !== null,
+                }
+              : null,
+        };
+      }),
     };
   }
 

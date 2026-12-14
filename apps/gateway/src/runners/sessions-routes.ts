@@ -53,6 +53,20 @@ export const sessionOut = (agent: string, s: SessionRow) => ({
   goal_version: s.goalVersion,
   // Who asked it to end (stop, renew): null when the runner ended it on its own.
   ended_by: s.endedBy,
+  // Listed: its transcript's length, the first byte still kept (past 512 MiB the oldest go), and
+  // whether it's closed; null when it has none.
+  ...(s.transcript !== undefined
+    ? {
+        transcript:
+          s.transcript === null
+            ? null
+            : {
+                bytes: s.transcript.bytes,
+                start: s.transcript.keptFrom,
+                complete: s.transcript.final,
+              },
+      }
+    : {}),
   renews: s.renews,
   native_id: s.nativeId,
   workdir: s.workdir,

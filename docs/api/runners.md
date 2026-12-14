@@ -225,7 +225,10 @@ and `X-Githost-Transcript-Start` is the first byte still kept (0 until it passes
 from before it starts there.
 A reader tailing a live session asks again from where it got to.
 
-A transcript goes when the agent's record lets its session go (it keeps the newest 200).
+A transcript is kept for 90 days after its session ends, then deleted, or sooner if the
+agent's record lets its session go (it keeps the newest 200). In the sessions list, each
+session's `transcript` is `{"bytes", "start", "complete"}`, or null when it has none. A `start`
+above 0 says the oldest bytes are gone.
 
 ## Related
 
