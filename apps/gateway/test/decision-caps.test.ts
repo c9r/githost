@@ -3,6 +3,7 @@
 // (pulls/protection.ts listRules), the reviewers whose verdicts the gate reads (pulls/gate.ts
 // MAX_REVIEWERS), the pull requests a push to their branch moves (issues/store.ts MAX_TRACKING),
 // and a holder's open review decisions (repo/decisions.ts withdrawReview).
+import type { SqlStorage } from "@cloudflare/workers-types";
 import { env, runInDurableObject, SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { repoStub } from "../src/env";

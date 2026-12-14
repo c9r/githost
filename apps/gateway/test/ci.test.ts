@@ -1,5 +1,9 @@
 // CI state in the Repo DO (src/ci/store.ts): the watchdog and the required-checks helper.
 // The API end to end is in tests/api/ci.ts.
+import type {
+  DurableObjectState,
+  SqlStorageValue,
+} from "@cloudflare/workers-types";
 import {
   env,
   runDurableObjectAlarm,

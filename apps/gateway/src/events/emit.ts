@@ -8,6 +8,11 @@
 // The outbox isn't a record: sent events go after 7 days (`pruneOutbox`, from the alarm), except
 // that a repository keeps its newest REPO_EVENTS_MAX for up to 90 days (GET /repos/:o/:r/events).
 
+import type {
+  DurableObjectStorage,
+  Queue,
+  SqlStorage,
+} from "@cloudflare/workers-types";
 import { prunePrefix, retain, retainBy } from "../retention";
 import { NOT_IN_FEED } from "./feed";
 import type { InvolveMessage } from "../search/involve";

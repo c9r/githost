@@ -1,6 +1,7 @@
 // A runner's queue, DO SQL (runners/runner-queue.ts): the runner, its jobs, its view of the
 // sessions on it, and the folders it last reported. Every function here is local storage: no
 // subrequests, and each reads at most a bounded number of rows (the caps in runners.ts).
+import type { SqlStorage, SqlStorageValue } from "@cloudflare/workers-types";
 import type { Migration } from "../migrate";
 import queue0001 from "../../migrations/runner-queue/0001-queue.sql";
 import queue0002 from "../../migrations/runner-queue/0002-outbox.sql";

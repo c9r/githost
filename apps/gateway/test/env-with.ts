@@ -5,6 +5,7 @@
 // code calls nothing more: TypeScript types a generic spread as an intersection, so the result
 // passes as a SearchEnv (an `Env` with search's one more optional queue). A call to a method the
 // fake leaves out fails the test at run time, which is where a test fake's gap belongs.
+import type { Queue } from "@cloudflare/workers-types";
 import { env } from "cloudflare:test";
 import type { Readers } from "../src/events/feed";
 import type { SearchEnv } from "../src/search/seam";

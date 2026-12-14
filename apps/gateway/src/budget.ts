@@ -7,6 +7,14 @@
 // D1 statements and batches, and engine fetches made through `engineFetch`. A stray global `fetch()` inside the request is
 // counted too, through AsyncLocalStorage.
 
+import type {
+  D1Database,
+  D1DatabaseSession,
+  D1PreparedStatement,
+  DurableObjectNamespace,
+  R2Bucket,
+  R2MultipartUpload,
+} from "@cloudflare/workers-types";
 import { AsyncLocalStorage } from "node:async_hooks";
 import {
   engineInbound,
@@ -17,49 +25,9 @@ import {
 import { localSized } from "./engine-size";
 import { BodyTooLarge, isStrict, MAX_OUTGOING_BODY } from "./limits";
 
-export const BUDGET = 16;
-
-export class SubrequestBudgetExceeded extends Error {
-  constructor(
-    readonly used: number,
-    readonly limit: number,
-    readonly what: string,
-  ) {
-    super(
-      `subrequest budget exceeded: ${what} would be subrequest ${used} of ${limit}`,
-    );
-    this.name = "SubrequestBudgetExceeded";
-  }
-}
-
-/** What a counting binding charges for each call: a Budget, or AMBIENT. */
-interface Spender {
-  spend(what: string): void;
-}
-
-export class Budget implements Spender {
-  used = 0;
-  /** The instance whose invocation this budget is (budgetEntryPoints), or null. */
-  scope: object | null = null;
-  readonly log: string[] = [];
-  /** What the budget is for, e.g. "GET /repo.git/info/refs", for messages. */
-  label = "";
-  constructor(
-    readonly limit = BUDGET,
-    readonly enforce = false,
-  ) {}
-  spend(what: string): void {
-    this.used++;
-    this.log.push(what);
-    if (this.used <= this.limit) return;
-    if (this.enforce)
-      throw new SubrequestBudgetExceeded(this.used, this.limit, what);
-    if (this.used === this.limit + 1)
-      console.warn(
-        `subrequests over budget (${this.limit}) at ${what} [${this.label}]: ${this.log.join(", ")}`,
-      );
-  }
-}
+export { BUDGET, Budget, SubrequestBudgetExceeded } from "./budget-count";
+import { BUDGET, Budget } from "./budget-count";
+import type { Spender } from "./budget-count";
 
 const als = new AsyncLocalStorage<Budget>();
 

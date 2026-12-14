@@ -6,6 +6,7 @@
 // internal; each act's event is the pull_request family's, from record(). (The old `review.*`
 // events were removed in v0.3.0; repo_events rows from before keep them, and every reader leaves
 // them out.)
+import type { SqlStorage } from "@cloudflare/workers-types";
 import { emitActorStep, retargeted } from "./mergeable";
 import { actorOf } from "../events/emit";
 import { forgetPull, watchMerge } from "../overlap/store";

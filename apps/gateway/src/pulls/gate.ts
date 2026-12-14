@@ -3,6 +3,7 @@
 // inside the Repo DO on rows it already holds (the rule, verdicts, revisions, CI checks, the
 // last mergeability check), so it costs no subrequests. GET /pulls/:n shows it (merge_blockers,
 // mergeable_state, viewer.can_merge), and the merge runs it again inside its transaction.
+import type { SqlStorage } from "@cloudflare/workers-types";
 import { legacyVerdictCounts, reviewCheck } from "../repo/decisions";
 import { requiredChecksState } from "../ci/store";
 import { readMeta } from "../repo/access";

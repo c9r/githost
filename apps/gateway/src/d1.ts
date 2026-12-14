@@ -7,6 +7,7 @@
 // wants to read its own writes sends it back. Writes never come here: they go to the writer DO,
 // which mirrors (src/mirror.ts) and returns its bookmark for `wrote()`.
 
+import type { D1Database, D1DatabaseSession } from "@cloudflare/workers-types";
 import { AsyncLocalStorage } from "node:async_hooks";
 
 /** A statement whose `results` are `T` (rows). */

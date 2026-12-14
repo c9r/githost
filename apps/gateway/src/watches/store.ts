@@ -26,6 +26,7 @@
 //   engine's overlap walk, or a server-side commit's directory rows), and each watcher's delivery
 //   carries them as facets (watchFacets). The Inbox's settle compare (events/slots.ts) then sees
 //   a file edited and edited back as it was, and names only the files that still differ.
+import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Emit, Pusher } from "../overlap/store";
 import { hasIssueFiles, issuesTip, reorderedOnly } from "../repo/record";
 import { ZERO_ID } from "../wire";

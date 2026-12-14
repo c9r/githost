@@ -3,6 +3,10 @@
 // with a trigger at 2 GB, so each SQLite-backed writer's alarm calls `warnIfLarge`: past 2 GB it logs
 // a warning at most once a day, naming its largest tables, so a store's approach is seen long
 // before the wall. Bounded and local: one size read, and past the threshold one probe per table.
+import type {
+  DurableObjectStorage,
+  SqlStorage,
+} from "@cloudflare/workers-types";
 
 /** The archive and split trigger (reads.md): warn from here. */
 export const SIZE_WARN_BYTES = 2 * 1024 ** 3;

@@ -4,6 +4,7 @@
 // that repository or org from its source on its next alarm, so every real loss is repaired at a
 // cost proportional to losses. Other bodies (deliveries, webhooks, CI) are only logged. The
 // messages are acked: the log line is what's kept of them.
+import type { MessageBatch } from "@cloudflare/workers-types";
 import type { Env } from "../env";
 import { tenantStub } from "../env";
 import {

@@ -13,11 +13,18 @@ import { repoStub } from "../src/env";
 import type { Repo } from "../src/repo";
 import { envWith } from "./env-with";
 
-declare global {
-  /** Vite's `import.meta.env` (vite/client's, not a dependency here): the scale knob below. */
-  interface ImportMeta {
-    readonly env: { readonly VITE_WALK_N?: string };
-  }
+/**
+ * The walk's scale: Vite's `import.meta.env.VITE_WALK_N` when set (vitest passes VITE_ variables
+ * through), else 100,000. Read through Reflect rather than typing `import.meta.env` globally, since
+ * vite/client's types aren't a dependency here.
+ */
+function walkScale(): number {
+  const meta: unknown = Reflect.get(import.meta, "env");
+  const n: unknown =
+    typeof meta === "object" && meta !== null
+      ? Reflect.get(meta, "VITE_WALK_N")
+      : undefined;
+  return typeof n === "string" ? Number(n) : 100_000;
 }
 
 interface Node {
@@ -201,7 +208,7 @@ describe("search commit walk (#102)", () => {
     "indexes 100k commits with merges in linear work: one page per step, fixed subrequests, pushes mid-walk",
     { timeout: 600_000 },
     async () => {
-      const N = Number(import.meta.env.VITE_WALK_N ?? 100_000),
+      const N = walkScale(),
         PUSHES = 10;
       const { g, extend } = history();
       const h = harness("walk-linear", g);

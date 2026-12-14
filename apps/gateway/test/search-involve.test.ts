@@ -1,6 +1,7 @@
 // Involvement search (S3, src/search/involve.ts): the Repo DO's snapshot of an item and its open
 // items' backfill; the notify consumer sending snapshots to the people involved and their agents'
 // owners; each Inbox DO's rows and queries; GET /search/issues without repo: for @me and own agents.
+import type { SqlStorage } from "@cloudflare/workers-types";
 import { env, runInDurableObject, SELF } from "cloudflare:test";
 import { assert, describe, expect, it } from "vitest";
 import { repoStub, tenantStub } from "../src/env";

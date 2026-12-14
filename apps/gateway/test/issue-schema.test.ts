@@ -1,5 +1,6 @@
 // An issue folder's schema (src/repo/issue-schema.ts): the nearest file up the project tree that
 // reads, else an old `board:`, else the default.
+import type { SqlStorage } from "@cloudflare/workers-types";
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { repoStub } from "../src/env";

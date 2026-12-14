@@ -1,3 +1,8 @@
+import type {
+  ExportedHandler,
+  Message,
+  MessageBatch,
+} from "@cloudflare/workers-types";
 import { BINDINGS } from "./bindings";
 import { DEAD_BATCH, deadConsumer } from "./events/dead";
 import { answerStranger } from "./auth/strangers";

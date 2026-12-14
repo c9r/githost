@@ -2,6 +2,7 @@
 // "History"): entries newest first, the last 50 kept, and never silent about what's missing.
 // "not_indexed" applies before the history index saw the file's first commit, and "dropped"
 // applies past 50 or after a cut walk. A rename carries the history, and a deletion drops it.
+import type { SqlStorage } from "@cloudflare/workers-types";
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { repoStub } from "../src/env";

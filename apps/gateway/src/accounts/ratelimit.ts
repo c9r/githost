@@ -14,6 +14,7 @@
 //
 // RATE_LIMITS (a JSON var) overrides the defaults for tests only (tests/api/limits.ts starts its
 // own serve with GITHOST_RATE_LIMITS); production config never sets it (docs/selfhost/deploy.md).
+import type { SqlStorage } from "@cloudflare/workers-types";
 
 /** "web": page views of the web UI (index.ts UiApi), charged once a page, never shown in the API's headers. */
 export type Resource = "core" | "graphql" | "web";

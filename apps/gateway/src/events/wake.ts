@@ -25,6 +25,7 @@
 // The first take after a wake was said puts { agent, took: true, at } on the same queue, so the
 // consumer can clear a running session's "unheard" mark as soon as the agent is listening again.
 
+import type { SqlStorage } from "@cloudflare/workers-types";
 import { HOOK_ACTOR } from "../pushhooks/types";
 
 /** A take within this long means the agent's session is taking: about two long-polls. */

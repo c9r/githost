@@ -1,6 +1,7 @@
 // The signin aspect's DO SQL (in the Registry DO): migrations and CRUD over SignInIdentity,
 // SignInSetting and SignInInvite. Every statement is indexed and touches a bounded number of rows.
 
+import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../migrations/signin/0001-initial.sql";
 import type { Migration } from "../migrate";
 import type * as SignIn from "./signin";

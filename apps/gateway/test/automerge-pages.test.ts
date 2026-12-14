@@ -2,6 +2,7 @@
 // auto-merge scan a change makes (AUTO_MERGE_SCAN) and the refresh CI's checks make on a head
 // (HEAD_CHECKS_PAGE) each work one page and queue the rest after its last id. tests/api's
 // protection check shows the 21st waiting pull request merging over HTTP.
+import type { SqlStorage } from "@cloudflare/workers-types";
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { repoStub } from "../src/env";

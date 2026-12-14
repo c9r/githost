@@ -4,6 +4,7 @@
 // recovery's `undo`) and has the next session start there; `restart` ends this session so the
 // next request opens the recovered one. Local development (workerd) has no history, so there the
 // first call fails, and the API says so.
+import type { DurableObjectStorage } from "@cloudflare/workers-types";
 
 /** Where to recover to: a time (ms since the epoch) or a bookmark. */
 export type PitrTarget = { at: number } | { bookmark: string };

@@ -15,6 +15,7 @@
 // or folds into it silently while it's unread, ringing again only when the reason rises. Reading the thread, or acting on the subject (the actor's `look`), moves `seen`
 // to `now`. Everything here is DO-local SQL: no subrequests.
 
+import type { SqlStorage } from "@cloudflare/workers-types";
 import { threadKey } from "../push/presence";
 import type { NotifySpec, RepoRef, WatchMatch } from "./emit";
 import { NAMED_PATHS, watchTitle, watchUrl } from "../watches/store";

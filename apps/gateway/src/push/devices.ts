@@ -1,6 +1,7 @@
 // A person's devices, in their Inbox DO (aspect "push", migrations/push/). DO-local SQL only:
 // nothing here makes a subrequest.
 
+import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Address, Device, Quiet } from "./channel";
 
 /** Devices per principal: a phone, a tablet, a few browsers, with room. A push turn's fan-out is bounded by it. */

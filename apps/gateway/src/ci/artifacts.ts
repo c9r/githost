@@ -1,3 +1,4 @@
+import type { R2UploadedPart } from "@cloudflare/workers-types";
 import type { Json } from "../json";
 // Artifacts (actions/upload-artifact, actions/download-artifact) and job summaries
 // (GITHUB_STEP_SUMMARY): the runner's door, the Repo DO's ops, and GitHub's artifacts API.

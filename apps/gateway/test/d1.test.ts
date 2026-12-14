@@ -1,5 +1,6 @@
 // D1 (program reads.md): the writer DOs migrate their databases on first use; local D1's sessions,
 // bookmarks and batch behave as the read paths rely on; every D1 run and batch is a subrequest.
+import type { D1Database } from "@cloudflare/workers-types";
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { Budget, budgeted } from "../src/budget";

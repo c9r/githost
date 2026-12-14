@@ -16,6 +16,7 @@
 // Watches (watches/store.ts) arrive as events of ≤ 50 participants, each with its own thread;
 // the Repo DO pages them, so a watch adds no call here.
 
+import type { Message, MessageBatch } from "@cloudflare/workers-types";
 import type { Env } from "../env";
 import { tenantStub } from "../env";
 import { ownersAndAdmins } from "../registry-client";

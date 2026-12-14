@@ -14,6 +14,10 @@
 // from outside the instance. A class that extends the base without it fails at its first
 // construction, and test/entry-budgets.test.ts holds every class index.ts exports to it.
 
+import type {
+  DurableObjectState,
+  ExecutionContext,
+} from "@cloudflare/workers-types";
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import { BINDINGS } from "./bindings";
 import { countedEnv, isBudgetedClass } from "./budget";

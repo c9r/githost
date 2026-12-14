@@ -21,6 +21,7 @@
 // - `collab.queue` (pulls/queue.ts), one merge queue entry per envelope: build its group (Repo DO
 //   1, engine 1, Repo DO 1 = 3), land it (Repo DO 1 ‖ authorizeAs 3, then Repo DO 1 = 5), enter
 //   it from auto-merge (Repo DO 1), or tick (Repo DO 1). See queueStep.
+import type { MessageBatch } from "@cloudflare/workers-types";
 import { gitIdentity, noreplyHost } from "../accounts/git-identity";
 import { parseRepo } from "../accounts/names";
 import { engineFetch } from "../budget";

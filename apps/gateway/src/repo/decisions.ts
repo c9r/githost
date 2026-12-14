@@ -10,6 +10,7 @@
 // Principals are (id, login): acts match by id; an id of 0 is "not yet known" (a review request
 // for a collaborator granted before ids were kept), pinned the first time that login acts.
 
+import type { SqlStorage, SqlStorageValue } from "@cloudflare/workers-types";
 import {
   canDecide,
   type DecideResult,

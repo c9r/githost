@@ -6,6 +6,7 @@
 // calls `clearMuted`, which drops what was already waiting (the slot, through slots.ts, and the
 // pushes queued for every device).
 
+import type { SqlStorage } from "@cloudflare/workers-types";
 import { dropSlot, dropSlotsOfRepo } from "./slots";
 
 export type MuteKind = "thread" | "repo";

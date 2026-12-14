@@ -10,6 +10,7 @@
 // session runs. Past MAX_BYTES the oldest parts go, so the newest are always kept. Parts that go
 // (merged, dropped, or their session pruned by the record) are deleted from R2 by a retention
 // pass a batch at a time, GONE_GRACE_MS later, so a read that listed them still finds them.
+import type { R2Bucket, SqlStorage } from "@cloudflare/workers-types";
 import transcripts0001 from "../../migrations/transcripts/0001-transcripts.sql";
 import transcripts0002 from "../../migrations/transcripts/0002-merge.sql";
 import transcripts0003 from "../../migrations/transcripts/0003-keep-days.sql";

@@ -11,6 +11,7 @@
 // owner: a message wakes it from anyone under the same root; then the runner's queue gets the
 // wake. ≤ 4 subrequests a message, WAKE_BATCH messages: ≤ 12 an invocation. A person's Inbox
 // sends one too: it isn't an agent, and is skipped after its one call.
+import type { MessageBatch } from "@cloudflare/workers-types";
 import { runnerQueueStub, type Env, accountStubByLogin } from "../env";
 import { WAKE_AUTHORS, type WakeMessage } from "../events/wake";
 

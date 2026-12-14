@@ -8,6 +8,7 @@
 // review made in one call: one event, one notification, the author rule, the gate. Their ids are
 // reserved in verdicts' and comments' AUTOINCREMENT sequences, so a review and its comments keep
 // their ids when submitted, as on GitHub. No subrequests here: the Repo DO's own tables.
+import type { SqlStorage } from "@cloudflare/workers-types";
 import { authorCols, commentById, type CommentRow } from "../issues/store";
 import { refuse } from "../issues/store";
 import type { Actor } from "../repo";

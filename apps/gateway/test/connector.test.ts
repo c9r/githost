@@ -2,6 +2,7 @@
 // the clock given: codes last 60 s, access tokens an hour; the replaced refresh token may be retried
 // once within 60 s, and not after; a grant ends after 30 days unused or a year after it was granted,
 // and refreshing never moves the year. tests/api/oauth.ts covers the flow over HTTP.
+import type { SqlStorage } from "@cloudflare/workers-types";
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { accountStubByLogin, sha256Hex } from "../src/env";

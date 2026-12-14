@@ -1,4 +1,5 @@
 // Durable Object schema migrations (src/migrate.ts, docs/selfhost/upgrading.md).
+import type { DurableObjectStub, SqlStorage } from "@cloudflare/workers-types";
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { repoStub } from "../src/env";

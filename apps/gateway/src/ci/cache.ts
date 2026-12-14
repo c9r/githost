@@ -1,3 +1,4 @@
+import type { R2UploadedPart, SqlStorage } from "@cloudflare/workers-types";
 import type { Json } from "../json";
 // The dependency cache (actions/cache): the runner's door, the Repo DO's ops, and GitHub's
 // caches API.

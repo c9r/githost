@@ -1,3 +1,4 @@
+import type { DurableObjectState, SqlStorage } from "@cloudflare/workers-types";
 import { isJsonObject, type Json, type JsonObject, parseJson } from "./json";
 import { gitIdentity, noreplyHost } from "./accounts/git-identity";
 import { CEILINGS } from "./ceilings";

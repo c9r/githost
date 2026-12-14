@@ -1,3 +1,12 @@
+import type {
+  D1Database,
+  DurableObjectNamespace,
+  Fetcher,
+  Queue,
+  R2Bucket,
+  RateLimit,
+  WorkerLoader,
+} from "@cloudflare/workers-types";
 import type { Registry } from "./registry";
 import type { Repo } from "./repo";
 import type { Account } from "./accounts/account";

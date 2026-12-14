@@ -4,6 +4,7 @@
 // a program hook matches (plus one Repo DO call for the code on a cold isolate); one Repo DO call
 // (the day's count) and one Loader call when the push registers a new register.ts. All fixed,
 // whatever the push carries.
+import type { Fetcher, Rpc } from "@cloudflare/workers-types";
 import type { Env } from "../env";
 import { ZERO_ID } from "../wire";
 import { mainModule, RUNTIME_VERSION } from "./sandbox";

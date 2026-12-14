@@ -7,6 +7,7 @@
 // network errors retry with backoff (1 m, 5 m, 30 m, 2 h, 6 h; HOOK_BACKOFF overrides), then
 // the delivery gives up; the log keeps every attempt.
 
+import type { MessageBatch } from "@cloudflare/workers-types";
 import { cutText } from "../text-cut";
 import type { Env } from "../env";
 import { repoStub } from "../env";

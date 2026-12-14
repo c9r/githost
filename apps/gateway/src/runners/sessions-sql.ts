@@ -5,6 +5,7 @@
 // runner): who started it, with what goal and words, on which runner, and how it ended. Session
 // tokens will hang off these rows, so the one verify() call can refuse a token the moment its
 // session ends. On a person's or org's Account DO: each agent's compact state in its list.
+import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "../migrate";
 import sessions0001 from "../../migrations/sessions/0001-sessions.sql";
 import sessions0002 from "../../migrations/sessions/0002-unheard.sql";

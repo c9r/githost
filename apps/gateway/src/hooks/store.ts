@@ -1,6 +1,7 @@
 // Repository webhooks, stored in the Repo DO (MODEL.md §5, `hooks`). Functions over the DO's
 // SQL, so the Repo DO class only forwards RPCs here. GitHub's REST shapes are built in api.ts.
 
+import type { SqlStorage } from "@cloudflare/workers-types";
 import type { RepoEvent } from "../events/emit";
 import { repoHtmlUrl } from "../accounts/names";
 import { handleOf, ownerTypeOf } from "../events/emit";

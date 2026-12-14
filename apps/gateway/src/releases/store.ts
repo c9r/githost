@@ -1,6 +1,7 @@
 // Releases and their assets, stored in the Repo DO (code-releases). The Repo class calls these
 // from inside its own transactions, so a release change, the tag it creates and its event
 // commit together (PLAN.md shared decision 5). Asset bytes live in R2 under assetKey().
+import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Kind } from "../registry";
 
 // Frozen: version 1 of the Repo DO's "releases" migrations (repo/schema.ts).

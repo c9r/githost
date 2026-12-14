@@ -1,4 +1,5 @@
 // Events, queues, webhooks and notifications (MODEL.md §5) in the Workers runtime.
+import type { QueueRetryOptions } from "@cloudflare/workers-types";
 import {
   SELF,
   createExecutionContext,

@@ -6,6 +6,7 @@
 // index and notify with no message retried, so none can reach the dead-letter queue however
 // Cloudflare counts a retry. Local development (wrangler.jsonc) keeps larger batches on purpose:
 // Miniflare drains one batch at a time per queue (program projects/platform/notebooks/events.md).
+import type { MessageBatch } from "@cloudflare/workers-types";
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { BATCHES, CONSUMERS } from "../src/index";

@@ -252,7 +252,7 @@ export default function JobLog({
           headers: { accept: "application/json" },
         });
         if (res.ok) {
-          const p = await res.json<CiLivePage>();
+          const p = (await res.json()) as CiLivePage;
           if (p.text !== "") {
             const got = split(rest.current + p.text, 0, sgr.current);
             rest.current = got.rest;
@@ -288,7 +288,7 @@ export default function JobLog({
             headers: { accept: "application/json" },
           });
           if (jr.ok) {
-            const j = await jr.json<CiJob>();
+            const j = (await jr.json()) as CiJob;
             setJob({
               id: j.id,
               status: j.status,

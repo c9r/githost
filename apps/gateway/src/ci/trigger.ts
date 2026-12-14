@@ -12,6 +12,7 @@
 // At-least-once end to end: a redelivered event gets its first dispatch (same dispatchId) back
 // from the DO, and a repeated registration of a dispatchId's workflow returns the same run.
 
+import type { Message, MessageBatch } from "@cloudflare/workers-types";
 import { cutText } from "../text-cut";
 import { JOB_ACTOR } from "../auth/jobtoken";
 import { type Env, repoStub } from "../env";

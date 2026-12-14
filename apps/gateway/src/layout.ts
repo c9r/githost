@@ -1,3 +1,4 @@
+import type { SqlStorage } from "@cloudflare/workers-types";
 /**
  * The R2 layout: where a repository's bytes live in the bucket (docs/selfhost/upgrading.md, "R2").
  * Each Repo DO records the layout its objects are in (meta `r2_layout`, set by the `core`

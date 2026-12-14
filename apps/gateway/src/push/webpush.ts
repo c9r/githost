@@ -5,6 +5,10 @@
 // AES-GCM): no Node crypto, nothing that grows with anything. Building a request makes no
 // subrequest; sending it is exactly one.
 
+import type {
+  CryptoKeyPair,
+  SubtleCryptoDeriveKeyAlgorithm,
+} from "@cloudflare/workers-types";
 import { b64url, unb64url } from "../signin/seal";
 
 /** A browser's PushSubscription, as `subscription.toJSON()` gives it. */

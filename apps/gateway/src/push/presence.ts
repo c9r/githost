@@ -6,6 +6,7 @@
 // is looking at it: a push for the subject in that window is dropped, not delayed. DO-local SQL
 // only; no subrequests but the one call.
 
+import type { SqlStorage } from "@cloudflare/workers-types";
 import { inboxStub } from "../events/notify";
 import type { CollabCtx } from "../issues/http";
 import { fullOf } from "../search/names";

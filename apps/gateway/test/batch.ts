@@ -1,6 +1,11 @@
 // A queue batch as the runtime hands one to a consumer, for tests that drive a consumer directly.
 // Each message records what the consumer did with it: `acked`, and `retried` (the options it
 // retried with, or null).
+import type {
+  Message,
+  MessageBatch,
+  QueueRetryOptions,
+} from "@cloudflare/workers-types";
 
 /** A message that remembers whether it was acked or retried. */
 export type FakeMessage<T> = Message<T> & {

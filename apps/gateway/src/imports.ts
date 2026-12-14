@@ -14,6 +14,7 @@
 // Each request makes a fixed number of subrequests. Uploads left incomplete expire under the
 // R2 lifecycle rule for tmp/ (docs/selfhost/deploy.md).
 
+import type { R2UploadedPart } from "@cloudflare/workers-types";
 import { engineFetch } from "./budget";
 import { type Env, json } from "./env";
 import { isJsonObject, type Json } from "./json";

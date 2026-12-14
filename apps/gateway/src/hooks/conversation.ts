@@ -7,6 +7,7 @@
 // comment, issue or pull request as it is when the delivery is prepared. A deleted comment is gone
 // from the table, so its event keeps the row (`removed`).
 
+import type { SqlStorage } from "@cloudflare/workers-types";
 import { repoHtmlUrl } from "../accounts/names";
 import type { RepoEvent } from "../events/emit";
 import { commentJson, issueJson } from "../issues/shape";

@@ -1,4 +1,8 @@
 // CI state, inside the Repo DO (shared decision 4: the Repo DO holds checks). The Repo DO's one
+import type {
+  DurableObjectStorage,
+  SqlStorage,
+} from "@cloudflare/workers-types";
 import { cutText } from "../text-cut";
 import { isJsonObject, type Json, type JsonObject } from "../json";
 // delegating method, `ci(op, args)`, lands in `ciOp` here, so repo.ts barely changes.

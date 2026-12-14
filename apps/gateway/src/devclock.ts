@@ -20,6 +20,11 @@
 // GET /api/dev/r2?key=<k> returns one object's bytes (404 when absent): one R2 get, so a test can
 // see what storage still holds (tests/api/run.ts, a force-pushed secret out of search segments).
 
+import type {
+  AlarmInvocationInfo,
+  DurableObjectSetAlarmOptions,
+  DurableObjectStorage,
+} from "@cloudflare/workers-types";
 import { type Env, json } from "./env";
 
 const realNow = Date.now.bind(Date);

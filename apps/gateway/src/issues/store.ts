@@ -1,5 +1,6 @@
 // Issue storage in the Repo DO: synchronous functions run inside the DO's transaction (one per
 // request), so each change and its event commit together. Tables: ./schema.ts.
+import type { SqlStorage } from "@cloudflare/workers-types";
 import { forgetPull } from "../overlap/store";
 import { withdrawReview } from "../repo/decisions";
 import {

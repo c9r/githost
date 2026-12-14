@@ -17,6 +17,7 @@
 // - tick: CI saw a group fail; the Repo DO removes it, which writes refs (Repo DO 1).
 // No step loops over the queue: each touches one entry, and the DO's bookkeeping is bounded by
 // MAX_ENTRIES rows.
+import type { SqlStorage } from "@cloudflare/workers-types";
 import type { ChainLink } from "../auth/can";
 import type { Actor } from "../repo";
 import type { Kind } from "../registry";

@@ -2,6 +2,7 @@
 // "kinds" migration, migrations/kinds/). Running a migration again on a started DO proves it names
 // only tables and columns that exist there (SQLite resolves them even when no row matches); rows
 // stored with "human", as columns and as JSON, read "user" after it.
+import type { SqlStorage } from "@cloudflare/workers-types";
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import kindsAccount from "../migrations/kinds/0001-account.sql";

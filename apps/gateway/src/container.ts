@@ -8,6 +8,7 @@
 // the runtime routes to EngineEgress below: the gateway's /internal/packs routes, served with
 // this Worker's R2 binding, one R2 call per request.
 
+import type { Container } from "@cloudflare/workers-types";
 import { CEILINGS } from "./ceilings";
 import { engineInbound, engineProxyKey } from "./engine-auth";
 import {

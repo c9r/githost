@@ -3,6 +3,7 @@
 // chain, and say so; the chain shows on the agent, in the collaborators list and in the author
 // rule; a person's agent from before V2 gets its person as chain, walks what that narrowed, and
 // its person hears once. The program's own four-level tree and the team case.
+import type { DurableObjectState } from "@cloudflare/workers-types";
 import {
   env,
   runDurableObjectAlarm,

@@ -5,6 +5,7 @@
 // in the same diff. A project without one uses its parent project's, up to the root's; without any,
 // the documented default. The nearest file that reads wins whole; one that doesn't read is a warning,
 // and the next one up applies. Loose: front matter outside the schema is surfaced, never refused.
+import type { SqlStorage } from "@cloudflare/workers-types";
 import { parse as parseYaml, parseDocument, stringify as yamlOf } from "yaml";
 
 /**

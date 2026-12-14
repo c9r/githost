@@ -3,6 +3,7 @@
 // from scratch whatever the history: random creates, edits, renames, deletes, moves between
 // projects, rewinds (a force push: one diff from wherever the index is to an earlier tip) and
 // rebuilds, checked at every step.
+import type { SqlStorage } from "@cloudflare/workers-types";
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { repoStub } from "../src/env";

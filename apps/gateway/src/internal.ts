@@ -1,3 +1,4 @@
+import type { R2ObjectBody, R2UploadedPart } from "@cloudflare/workers-types";
 import { type Env, json, timingSafeEqual } from "./env";
 import { mirrorSync } from "./mirror-sync";
 import { importKey, validImportObject } from "./imports";

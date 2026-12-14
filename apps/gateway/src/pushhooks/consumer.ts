@@ -6,6 +6,7 @@
 // record a failure: ≤ 4 + 3 + 6 = 13.
 // A job that throws is retried by the queue; on its last delivery the hooks' runs say it failed,
 // so the hook's owner sees it rather than a dead letter nobody reads.
+import type { MessageBatch } from "@cloudflare/workers-types";
 import { parseRepo } from "../accounts/names";
 import { authorizeAs } from "../auth/authorize";
 import type { Env } from "../env";

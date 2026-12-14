@@ -1,6 +1,7 @@
 // The conversations read layer, inside the Repo DO: DO SQL only, a fixed number of queries per call.
 // File subjects come from the record index (repo/record.ts readConversation, the one function that
 // knows where a shape C comment lives); database subjects from issues/store.ts.
+import type { SqlStorage } from "@cloudflare/workers-types";
 import * as record from "../repo/record";
 import {
   getIssue,

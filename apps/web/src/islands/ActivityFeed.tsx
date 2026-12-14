@@ -507,7 +507,7 @@ export default function ActivityFeed({
             }
           }
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          const page = await res.json<EventPage>();
+          const page = (await res.json()) as EventPage;
           cursor.current = page.cursor !== "" ? page.cursor : cursor.current;
           setStatus("live");
           delay = 1000;

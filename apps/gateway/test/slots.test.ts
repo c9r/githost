@@ -2,6 +2,10 @@
 // subject, the net change compared when it settles. Time is a parameter here: each case folds
 // deliveries in at the times it names and fires at the time it names, so nothing waits on a clock.
 
+import type {
+  DurableObjectStorage,
+  SqlStorage,
+} from "@cloudflare/workers-types";
 import {
   env,
   runDurableObjectAlarm,

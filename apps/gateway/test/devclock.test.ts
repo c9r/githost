@@ -4,6 +4,7 @@
 // once and set itself again, in a loop through every seed, and one set on a clock years ahead
 // never fired (projects/platform/issues/push-unpack-enoent.md).
 
+import type { DurableObjectStorage } from "@cloudflare/workers-types";
 import { env } from "cloudflare:test";
 import { afterEach, describe, expect, it } from "vitest";
 import { DEV_ALARM_POLL_MS, devAlarms, devClock } from "../src/devclock";
