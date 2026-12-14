@@ -11,6 +11,10 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
+## v0.7.17 (2026-12-14, 26699a35)
+
+- **Fix — files:** Raw opens a text file in the browser as plain text, as GitHub does, instead of downloading it. Binaries still download and images show as images; nothing in a raw file runs.
+
 - **Fix — auto-merge:** a rule change or a moved base re-checked only the 20 oldest pull requests set to auto-merge, and a head's changed checks only its first 20 pull requests; newer ones could wait forever. Each now re-checks 20 and queues the rest, a page at a time, until every one has been looked at. No action needed.
 - **Fix — notifications:** an event notifies everyone it names. Past 50 participants, or a mentioned team's first 50 members, the rest were dropped without a word; now the notify consumer delivers them in pages, in login order, each invocation still a fixed number of subrequests. No action needed.
 - **Fix — search:** a site administrator's `GET /search/repositories` no longer counts and sorts every public repository in D1. Each search walks an index, at most 5,000 rows (the most recently pushed; with words, the newest matches; with `user:`, the owner's), and counts at most 1,000 (GitHub's limit on results), with `incomplete_results: true` when either left something out. **Migrations:** DB_ACCOUNTS migration 10 adds `repo_recency` and its triggers, and fills it from `repo_facts` once. No action needed.
