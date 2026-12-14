@@ -434,11 +434,11 @@ async function listMembers(c: V3Ctx): Promise<Response> {
   if (!v.member) return pageResponse(c, p, [], false);
   const end = p.page * p.perPage;
   if (end > 1000) ghFail(422, "only the first 1000 members are listed");
-  // `role` filters in the read, so a page of owners holds owners however many members come first;
-  // one past the page says whether there are more.
+  // `role` filters in the read, so owners are counted and paged however many members come first;
+  // up to 1001 of them, so the total is exact through 1000.
   const rows = await accountStub(c.env, v.org.login).members(
     "",
-    end + 1,
+    1001,
     want === "all" ? undefined : want === "admin" ? "owner" : "member",
   );
   const slice = rows.slice((p.page - 1) * p.perPage, end);
@@ -461,14 +461,14 @@ async function listMembers(c: V3Ctx): Promise<Response> {
       ownerType: a?.ownerType ?? null,
     });
   });
-  // Every member read (up to 1000): the total is exact, so the Link has `last` and the answer
-  // x-total-count. Past 1000 it's unknown, and only `next` says there's more.
+  // Every member of the role read (up to 1000): the total is exact, so the Link has `last` and the
+  // answer x-total-count. Past 1000 it's unknown, and only `next` says there's more.
   return pageResponse(
     c,
     p,
     page,
     rows.length > end,
-    all.length <= 1000 ? rows.length : undefined,
+    rows.length <= 1000 ? rows.length : undefined,
   );
 }
 
