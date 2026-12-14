@@ -46,7 +46,7 @@ type Told = {
   actor: { login: string };
   payload: Record<string, unknown>;
   notify: {
-    subject: { type: string; path?: string };
+    subject: { type: string; path?: string; url?: string };
     participants: {
       login: string;
       reason: string;
@@ -152,6 +152,11 @@ describe("the record pass's notifications", () => {
         ),
       ]);
       const goal = out.find((e) => e.notify?.subject.path === "issues/goal.md");
+      // An issue file is an issue: its subject opens the issue page, by its number.
+      expect(
+        goal?.notify?.subject.url,
+        "an issue file opens as its issue",
+      ).toMatch(/\/issues\/\d+$/);
       expect(
         [
           goal?.type,
@@ -344,6 +349,10 @@ describe("the record pass's notifications", () => {
           asked_by: commit(`c${tip + 1}`),
         }),
       ]);
+      // A decision file has no number: it opens as the file.
+      expect(about(out)?.notify?.subject.url).toContain(
+        "/blob?path=decisions%2Fcache.md",
+      );
       expect(people(about(out)), "asked: bo, reason decision").toEqual([
         ["bo", "decision", { asked: "1" }],
       ]);

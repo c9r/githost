@@ -5,6 +5,7 @@
 // to a web app on the Home Screen: there, and only there, one line says how (design-director).
 
 import { useEffect, useRef, useState } from "react";
+import { deviceName } from "../lib/device";
 
 type State =
   | { kind: "checking" }
@@ -31,34 +32,6 @@ const isIOS = (): boolean =>
 const standalone = (): boolean =>
   matchMedia("(display-mode: standalone)").matches ||
   ("standalone" in navigator && navigator.standalone === true);
-
-/** A name the person will recognize in the list, editable before saving: "iPhone", "Mac · Safari". */
-export function deviceName(ua: string, touch: boolean): string {
-  const device = /iPhone/.test(ua)
-    ? "iPhone"
-    : /iPad/.test(ua) || (ua.includes("Macintosh") && touch)
-      ? "iPad"
-      : /Android/.test(ua)
-        ? "Android"
-        : ua.includes("Macintosh")
-          ? "Mac"
-          : ua.includes("Windows")
-            ? "Windows"
-            : ua.includes("CrOS")
-              ? "Chromebook"
-              : "Linux";
-  if (device === "iPhone" || device === "iPad") return device;
-  const browser = /Edg\//.test(ua)
-    ? "Edge"
-    : /Firefox\//.test(ua)
-      ? "Firefox"
-      : /Chrome\//.test(ua)
-        ? "Chrome"
-        : /Safari\//.test(ua)
-          ? "Safari"
-          : "";
-  return browser !== "" ? `${device} · ${browser}` : device;
-}
 
 function keyBytes(b64url: string): Uint8Array<ArrayBuffer> {
   const s = atob(
