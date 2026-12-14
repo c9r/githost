@@ -2,7 +2,15 @@
 // File subjects come from the record index (repo/record.ts readConversation, the one function that
 // knows where a shape C comment lives); database subjects from issues/store.ts.
 import * as record from "../repo/record";
-import { getIssue, issueComments } from "../issues/store";
+import {
+  getIssue,
+  type IssueData,
+  type IssueQuery,
+  issueComments,
+  issueFilter,
+  issuesNumbered,
+  listIssues,
+} from "../issues/store";
 import {
   type Children,
   type Conversation,
@@ -130,6 +138,7 @@ function fileConversation(
     subject: {
       id: `file:${c.path}`,
       kind: "file",
+      diverged: c.diverged,
       title: c.title,
       state: column !== null && column === keys?.closed ? "closed" : "open",
       column,
@@ -234,6 +243,7 @@ function issueConversation(
     subject: {
       id: `issue:${n}`,
       kind: "issue",
+      diverged: false,
       due: null,
       past_due: false,
       title: d.title,
@@ -295,7 +305,83 @@ type Row = {
   comments: number;
   /** File subjects: the due key's value as written (record.dueOf reads it); null otherwise. */
   due: string | null;
+  /** File subjects: both the project's branch and the default branch changed it since they met. */
+  diverged: number;
 };
+
+/** One part of a list over issue files and database issues: its rows, and its filter without the state. */
+type Part = {
+  select: string;
+  from: string;
+  /** Whether a row is closed, and what that expression binds. */
+  closed: string;
+  closedArgs: (string | null)[];
+  args: (string | number | null)[];
+};
+
+/**
+ * The issue files' part (listSubjects, listNumbered): every issue file under `project` (all without
+ * one), read by one schema's keys, with its number when it has one. Logins and labels lowercased.
+ */
+function filePart(
+  keys: NonNullable<ReturnType<typeof record.issueKeys>>,
+  f: {
+    project: string | undefined;
+    assignee: string | undefined;
+    labels: string[];
+    author: string | undefined;
+    mentioned: string | undefined;
+  },
+): Part {
+  const who = f.assignee;
+  const author = f.author;
+  // Keys go into JSON paths, so only record.ts's KEY-checked names are used.
+  const col = `COALESCE(json_extract(i.front, '$."${keys.column}"[0]'), json_extract(i.front, '$."${keys.column}"'))`;
+  const rnk = `COALESCE(json_extract(i.front, '$."${keys.order}"[0]'), json_extract(i.front, '$."${keys.order}"'))`;
+  // The due key goes into a JSON path too: the default's name when it isn't a plain one.
+  const dueKey = /^[A-Za-z0-9_-]{1,64}$/.test(keys.due) ? keys.due : "due";
+  const lists = (k: string) =>
+    `CASE json_type(i.front, '$.${k}') WHEN 'array' THEN json_extract(i.front, '$.${k}') WHEN 'text' THEN json_array(json_extract(i.front, '$.${k}')) ELSE '[]' END`;
+  let where = "i.kind = 'issue'";
+  const args: (string | number | null)[] = [];
+  if (f.project !== undefined && f.project !== "") {
+    where += " AND (i.project = ? OR (i.project > ? AND i.project < ?))";
+    args.push(f.project, `${f.project}/`, `${f.project}0`);
+  }
+  if (who === "none")
+    where += ` AND json_array_length(${lists("assignees")}) = 0`;
+  else if (who === "*")
+    where += ` AND json_array_length(${lists("assignees")}) > 0`;
+  else if (who !== undefined) {
+    where += ` AND EXISTS (SELECT 1 FROM json_each(${lists("assignees")}) a WHERE lower(ltrim(a.value, '@')) = ?)`;
+    args.push(who);
+  }
+  for (const label of f.labels) {
+    where += ` AND EXISTS (SELECT 1 FROM json_each(${lists("labels")}) l WHERE lower(l.value) = ?)`;
+    args.push(label);
+  }
+  if (f.mentioned !== undefined) {
+    where += " AND instr(lower(i.body), ?) > 0";
+    args.push(`@${f.mentioned.toLowerCase()}`);
+  }
+  if (author !== undefined) {
+    where += " AND lower(i.asked_author) = ?";
+    args.push(author);
+  }
+  // Without a closing value (a schema with no state enum) nothing is closed: x IS NULL is false.
+  return {
+    select: `SELECT 'file' AS kind, i.path, fn.number AS number, i.project, i.branch, i.title, ${col} AS col, ${rnk} AS rnk,
+       COALESCE(${col}, '') IS ? AS closed, ${lists("assignees")} AS assignees, ${lists("labels")} AS labels,
+       i.asked_author AS author, NULL AS author_kind, cp.agent AS pusher, i.asked_at AS created,
+       MAX(i.at, COALESCE((SELECT MAX(COALESCE(c.asked_at, c.at)) FROM record_issues c WHERE c.kind = 'comment' AND c.issue = i.path), 0)) AS updated,
+       (SELECT COUNT(*) FROM record_issues c WHERE c.kind = 'comment' AND c.issue = i.path) AS comments,
+       CAST(COALESCE(json_extract(i.front, '$."${dueKey}"[0]'), json_extract(i.front, '$."${dueKey}"')) AS TEXT) AS due, i.diverged AS diverged`,
+    from: `FROM record_issues i LEFT JOIN commit_pushes cp ON cp.oid = i.asked_sha LEFT JOIN file_numbers fn ON fn.path = i.path WHERE ${where}`,
+    closed: `COALESCE(${col}, '') IS ?`,
+    closedArgs: [keys.closed],
+    args,
+  };
+}
 
 /**
  * Issue files and database issues together, as one SQL query over both: the Issues tab, For you,
@@ -314,63 +400,20 @@ export function listSubjects(sql: SqlStorage, f: SubjectFilter): SubjectPage {
     f.kind !== "file" &&
     f.sort !== "board" &&
     (f.project === undefined || f.project === "");
-  // Each part's rows, and its filter without the state, so the same filter also counts both states.
-  type Part = {
-    select: string;
-    from: string;
-    /** Whether a row is closed, and what that expression binds. */
-    closed: string;
-    closedArgs: (string | null)[];
-    args: (string | number | null)[];
-  };
   const parts: Part[] = [];
   const who = f.assignee?.replace(/^@/, "").toLowerCase();
   const label = f.label?.toLowerCase();
   const author = f.author?.replace(/^@/, "").toLowerCase();
-  if (files) {
-    // Keys go into JSON paths, so only record.ts's KEY-checked names are used.
-    const col = `COALESCE(json_extract(i.front, '$."${keys.column}"[0]'), json_extract(i.front, '$."${keys.column}"'))`;
-    const rnk = `COALESCE(json_extract(i.front, '$."${keys.order}"[0]'), json_extract(i.front, '$."${keys.order}"'))`;
-    // The due key goes into a JSON path too: the default's name when it isn't a plain one.
-    const dueKey = /^[A-Za-z0-9_-]{1,64}$/.test(keys.due) ? keys.due : "due";
-    const lists = (k: string) =>
-      `CASE json_type(i.front, '$.${k}') WHEN 'array' THEN json_extract(i.front, '$.${k}') WHEN 'text' THEN json_array(json_extract(i.front, '$.${k}')) ELSE '[]' END`;
-    let where = "i.kind = 'issue'";
-    const args: (string | number | null)[] = [];
-    if (f.project !== undefined && f.project !== "") {
-      where += " AND (i.project = ? OR (i.project > ? AND i.project < ?))";
-      args.push(f.project, `${f.project}/`, `${f.project}0`);
-    }
-    if (who === "none")
-      where += ` AND json_array_length(${lists("assignees")}) = 0`;
-    else if (who === "*")
-      where += ` AND json_array_length(${lists("assignees")}) > 0`;
-    else if (who !== undefined) {
-      where += ` AND EXISTS (SELECT 1 FROM json_each(${lists("assignees")}) a WHERE lower(ltrim(a.value, '@')) = ?)`;
-      args.push(who);
-    }
-    if (label !== undefined) {
-      where += ` AND EXISTS (SELECT 1 FROM json_each(${lists("labels")}) l WHERE lower(l.value) = ?)`;
-      args.push(label);
-    }
-    if (author !== undefined) {
-      where += " AND lower(i.asked_author) = ?";
-      args.push(author);
-    }
-    // Without a closing value (a schema with no state enum) nothing is closed: x IS NULL is false.
-    parts.push({
-      select: `SELECT 'file' AS kind, i.path, NULL AS number, i.project, i.branch, i.title, ${col} AS col, ${rnk} AS rnk,
-         COALESCE(${col}, '') IS ? AS closed, ${lists("assignees")} AS assignees, ${lists("labels")} AS labels,
-         i.asked_author AS author, NULL AS author_kind, cp.agent AS pusher, i.asked_at AS created,
-         MAX(i.at, COALESCE((SELECT MAX(COALESCE(c.asked_at, c.at)) FROM record_issues c WHERE c.kind = 'comment' AND c.issue = i.path), 0)) AS updated,
-         (SELECT COUNT(*) FROM record_issues c WHERE c.kind = 'comment' AND c.issue = i.path) AS comments,
-         CAST(COALESCE(json_extract(i.front, '$."${dueKey}"[0]'), json_extract(i.front, '$."${dueKey}"')) AS TEXT) AS due`,
-      from: `FROM record_issues i LEFT JOIN commit_pushes cp ON cp.oid = i.asked_sha WHERE ${where}`,
-      closed: `COALESCE(${col}, '') IS ?`,
-      closedArgs: [keys.closed],
-      args,
-    });
-  }
+  if (files)
+    parts.push(
+      filePart(keys, {
+        project: f.project,
+        assignee: who,
+        labels: label === undefined ? [] : [label],
+        author,
+        mentioned: undefined,
+      }),
+    );
   if (issues) {
     let where = "n.pull = 0";
     const args: (string | number | null)[] = [];
@@ -407,7 +450,7 @@ export function listSubjects(sql: SqlStorage, f: SubjectFilter): SubjectPage {
          (SELECT json_group_array(name) FROM (SELECT l.name FROM issue_labels il JOIN labels l ON l.id = il.label WHERE il.issue = n.number ORDER BY l.name)) AS labels,
          n.author, n.author_kind, NULL AS pusher, n.created_at AS created, n.updated_at AS updated,
          (SELECT COUNT(*) FROM comments c WHERE c.review = n.number AND c.path IS NULL) AS comments,
-         NULL AS due`,
+         NULL AS due, 0 AS diverged`,
       from: `FROM issues n WHERE ${where}`,
       closed: "n.state = 'closed'",
       closedArgs: [],
@@ -468,6 +511,129 @@ export function listSubjects(sql: SqlStorage, f: SubjectFilter): SubjectPage {
   };
 }
 
+/** A numbered issue file in GET /issues: its subject, and its opening's text. */
+export type NumberedFile = {
+  number: number;
+  subject: Subject;
+  markdown: string;
+};
+/** A GET /issues item: a database issue or pull request, or a numbered issue file. */
+export type Listed =
+  | { kind: "issue"; issue: IssueData }
+  | ({ kind: "file" } & NumberedFile);
+
+/**
+ * GET /issues (issues/routes.ts): database issues and pull requests, and the numbered issue files
+ * beside them (docs/api/record.md "Numbers for issue files"), as one page in one sort. Files have
+ * no milestone, so a milestone filter other than `none`, or `pulls=true`, leaves them out; they're
+ * read by the root's schema, as the Issues tab reads them. Four queries.
+ */
+export function listNumbered(
+  sql: SqlStorage,
+  q: IssueQuery,
+): {
+  items: Listed[];
+  total: number;
+} {
+  const keys = record.issueKeys(sql, "");
+  if (
+    keys === null ||
+    q.pulls === true ||
+    (q.milestone !== undefined && q.milestone !== "none")
+  ) {
+    const r = listIssues(sql, q);
+    return {
+      items: r.items.map((issue): Listed => ({ kind: "issue", issue })),
+      total: r.total,
+    };
+  }
+  const db = issueFilter(q);
+  const fp = filePart(keys, {
+    project: undefined,
+    assignee: q.assignee?.replace(/^@/, "").toLowerCase(),
+    labels: (q.labels ?? []).map((l) => l.toLowerCase()),
+    author: q.creator?.replace(/^@/, "").toLowerCase(),
+    mentioned: q.mentioned,
+  });
+  const fileKey =
+    q.sort === "updated"
+      ? "updated"
+      : q.sort === "comments"
+        ? "comments"
+        : "number";
+  const fileWhere = [
+    "number IS NOT NULL",
+    ...(q.state === "open"
+      ? ["closed = 0"]
+      : q.state === "closed"
+        ? ["closed = 1"]
+        : []),
+    ...(q.since !== undefined ? ["updated >= ?"] : []),
+  ].join(" AND ");
+  const union = `SELECT 'issue' AS kind, i.number AS number, NULL AS path, ${db.key} AS k FROM issues i ${db.w}
+    UNION ALL
+    SELECT 'file' AS kind, number, path, ${fileKey} AS k FROM (${fp.select} ${fp.from}) WHERE ${fileWhere}`;
+  const bound = [
+    ...db.args,
+    ...fp.closedArgs,
+    ...fp.args,
+    ...(q.since !== undefined ? [q.since] : []),
+  ];
+  const dir = q.direction === "asc" ? "ASC" : "DESC";
+  const rows = sql
+    .exec<{ kind: "issue" | "file"; number: number; path: string | null }>(
+      `SELECT kind, number, path FROM (${union}) ORDER BY k ${dir}, number ${dir} LIMIT ? OFFSET ?`,
+      ...bound,
+      q.perPage,
+      (q.page - 1) * q.perPage,
+    )
+    .toArray();
+  const total = sql
+    .exec<{ n: number }>(`SELECT COUNT(*) AS n FROM (${union})`, ...bound)
+    .one().n;
+  const issues = new Map(
+    issuesNumbered(
+      sql,
+      rows.filter((r) => r.kind === "issue").map((r) => r.number),
+    ).map((i) => [i.number, i]),
+  );
+  const paths = rows.flatMap((r) =>
+    r.kind === "file" && r.path !== null ? [r.path] : [],
+  );
+  const files = new Map(
+    paths.length === 0
+      ? []
+      : sql
+          .exec<Row & { body: string }>(
+            `${fp.select}, i.body AS body ${fp.from.replace(/ WHERE .*$/s, "")} WHERE i.kind = 'issue' AND i.path IN (SELECT value FROM json_each(?))`,
+            ...fp.closedArgs,
+            JSON.stringify(paths),
+          )
+          .toArray()
+          .map((r) => [r.path ?? "", r]),
+  );
+  return {
+    items: rows.flatMap((r): Listed[] => {
+      if (r.kind === "issue") {
+        const issue = issues.get(r.number);
+        return issue === undefined ? [] : [{ kind: "issue", issue }];
+      }
+      const f = files.get(r.path ?? "");
+      return f === undefined
+        ? []
+        : [
+            {
+              kind: "file",
+              number: r.number,
+              subject: subjectOf(f),
+              markdown: f.body,
+            },
+          ];
+    }),
+    total,
+  };
+}
+
 function subjectOf(r: Row): Subject {
   const author =
     r.kind === "file"
@@ -479,6 +645,7 @@ function subjectOf(r: Row): Subject {
   return {
     id: r.kind === "file" ? `file:${r.path ?? ""}` : `issue:${r.number ?? 0}`,
     kind: r.kind,
+    diverged: r.diverged === 1,
     title: r.title,
     state: r.closed === 1 ? "closed" : "open",
     due,

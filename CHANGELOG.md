@@ -11,6 +11,7 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
+- **Feature — issues:** `GET /issues` lists the numbered issue files beside database issues and pull requests, in one sort with one page and one `Link`, so `gh issue list` shows them. State, labels, assignee, creator, mentioned and since filter the files too; a milestone (other than `none`) or `pulls=true` leaves them out ([docs/api/record.md](docs/api/record.md#numbers-for-issue-files)). A conversation's subject also says `diverged`, as the board's cards do.
 - **Feature — whoami:** `GET /api/me` tells an agent its `owner`, `creator` and `chain`, and MCP's `whoami` adds its live session: who started it, their first words, its goal and the goal's project status, read from the record each time.
 - **Feature — supervising over MCP:** an agent's MCP tools now include a supervisor's: `start_agent` (make a report with a grant and start it with a goal and first words, in one act), `agents` and `agent` (how reports stand), `set_goal`, `stop_agent`, `renew_agent`, `retire_agent` and `transcript` ([Supervising your reports](docs/api/mcp.md#supervising-your-reports)). A transcript read takes `limit`. No action needed.
 - **API — agents:** an agent's list of the agents it made (`GET /api/v3/user/agents`) shows each one's `session` state and name, as its owner's list does. **Migrations:** account migration sessions/8 indexes an owner's agents by creator. No action needed.

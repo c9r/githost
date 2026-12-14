@@ -2,7 +2,7 @@
 import { repoHtmlUrl } from "../accounts/names";
 import { authorUser, type CollabCtx, iso, user } from "./http";
 import { nodeId } from "../api/graphql/ids";
-import type { Conversation } from "../conversations/model";
+import type { Conversation, Subject } from "../conversations/model";
 import type { Kind } from "../registry";
 import type {
   CommentData,
@@ -339,11 +339,14 @@ function bodyOf(markdown: string): string | null {
  * title, text, state, labels and assignees from the file, `githost.path` naming it, and its page.
  * No milestone or reactions: a file has none.
  */
-export function fileIssueJson(c: C, n: number, v: Conversation) {
+export function fileIssueJson(
+  c: C,
+  n: number,
+  v: { subject: Conversation["subject"] | Subject; markdown: string },
+) {
   const url = `${c.apiBase}/issues/${n}`;
   const s = v.subject;
   const path = s.path ?? "";
-  const opening = v.entries[0];
   const assignees = s.assignees.map((a) => user(c, a, null));
   return {
     id: n,
@@ -358,7 +361,7 @@ export function fileIssueJson(c: C, n: number, v: Conversation) {
     state: s.state,
     state_reason: s.state === "closed" ? "completed" : null,
     title: s.title,
-    body: bodyOf(opening?.markdown ?? ""),
+    body: bodyOf(v.markdown),
     user: whoJson(c, s.author),
     labels: s.labels.map((name) => ({
       id: 0,

@@ -1467,6 +1467,39 @@ export async function run(t: Helpers) {
         404,
         "a number nothing holds is a 404",
       );
+      // GET /issues lists the files beside the database's issues, in one order, filtered and paged.
+      const nums = async (q: string) =>
+        (await ok<{ number: number }[]>("GET", `${issues}?${q}`, as)).map(
+          (i) => i.number,
+        );
+      const everyone = [first.number, n, two ?? 0, after.number].sort(
+        (x, y) => y - x,
+      );
+      eq(
+        [
+          await nums("state=all"),
+          await nums("state=all&direction=asc"),
+          await nums("state=closed"),
+          await nums("state=all&labels=slow"),
+          await nums("assignee=ana&state=all"),
+          await nums("state=all&milestone=*"),
+        ],
+        [everyone, [...everyone].reverse(), [n], [n], [n], []],
+        "GET /issues: both kinds, newest number first; state, labels and assignee reach the files; a milestone leaves them out",
+      );
+      const paged = await call<{ number: number }[]>(
+        "GET",
+        `${issues}?state=all&per_page=1&page=2`,
+        as,
+      );
+      eq(
+        [
+          paged.json.map((i) => i.number),
+          /[?&]page=4[^>]*>; rel="last"/.test(paged.headers.get("link") ?? ""),
+        ],
+        [[everyone[1]], true],
+        `paged across both, with Link's last: ${paged.headers.get("link") ?? "no Link"}`,
+      );
     },
   );
 }

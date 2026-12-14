@@ -618,6 +618,7 @@ type Who = { login: string | null; name: string; kind: "user" | "agent" | null; 
 type Subject = {
   id: string;                    // file:<path> | issue:<n>
   kind: "file" | "issue";
+  diverged: boolean;             // an issue file both its project's branch and the default branch changed since they met (Where a project's issues are read); false for a database issue
   title: string;
   state: "open" | "closed";      // a file is closed when its schema's state key holds the state's last value (`done` by default)
   column: string | null;         // the schema's state key's value
@@ -838,8 +839,15 @@ through them too), so a client can view, close, reopen and comment on one by its
 
 The database is asked first; only a number it doesn't hold costs one more Repo DO read, and a
 write by number costs that read again after its commit (ceilings: 5 for a read, 9 for a comment,
-11 for a `PATCH`). `GET /issues` lists database issues only, as before; `GET …/conversations`
-lists both.
+11 for a `PATCH`).
+
+`GET /issues` lists the numbered issue files beside the database's issues and pull requests, as
+one list: one sort (`created` is the number, `updated` the file's last change or comment,
+`comments` its comment count), one page, one `Link`. The filters reach the files: `state` (by the
+root's schema, as the Issues tab reads it), `labels` (all of them), `assignee` (a login, `none` or
+`*`), `creator` (the author of the commit that added the file), `mentioned` (in its text) and
+`since`. A file has no milestone, so `milestone` other than `none`, or `pulls=true`, leaves files
+out. Still one Repo DO read.
 
 ### Decisions: `GET /api/repos/:repo/decisions/<path>`
 Readers of the repository. The repository's `authorize` plus one Repo DO read (4 subrequests at
