@@ -1,4 +1,5 @@
 import { BINDINGS } from "./bindings";
+import { DEAD_BATCH, deadConsumer } from "./events/dead";
 import { answerStranger } from "./auth/strangers";
 import { CLIENT_IP_HEADER, clientKey } from "./auth/client";
 import { accountStub, type Env, json, publicOrigin, repoStub } from "./env";
@@ -496,6 +497,7 @@ export const BATCHES: Record<string, number> = {
   [Q.hooks]: HOOK_EVENTS,
   [Q.hookDeliveries]: HOOK_DELIVERY_BATCH,
   [Q.search]: SEARCH_BATCH,
+  [Q.dead]: DEAD_BATCH,
 };
 export const CONSUMERS: Record<string, Consumer> = {
   [Q.events]: router,
@@ -507,6 +509,7 @@ export const CONSUMERS: Record<string, Consumer> = {
   [Q.hooks]: hooksConsumer,
   [Q.hookDeliveries]: checked(isDeliveryMessage, deliveryConsumer),
   [Q.search]: searchConsumer,
+  [Q.dead]: deadConsumer,
 };
 
 /**

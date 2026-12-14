@@ -177,6 +177,8 @@ export interface OrgRef {
   login: string;
   /** The account's tenant: its own id, or a Bot's owner's. Absent from DOs made before tenants. */
   tenant?: number | undefined;
+  /** The account's type ("Organization", "User", "Bot"): an org's own events say so. Absent from envelopes sent before it was carried. */
+  type?: string | undefined;
 }
 
 /**
@@ -312,6 +314,7 @@ export function setOrgIdentity(sql: SqlStorage, o: OrgRef): void {
   if (o.id !== undefined) setMeta(sql, "org_id", String(o.id));
   setMeta(sql, "org_login", o.login);
   if (o.tenant !== undefined) setMeta(sql, "org_tenant", String(o.tenant));
+  if (o.type !== undefined) setMeta(sql, "org_type", o.type);
 }
 
 /** The organization this Account DO speaks for, once set (undefined for a person's account). */
@@ -319,10 +322,12 @@ export function orgIdentity(sql: SqlStorage): OrgRef | undefined {
   const login = getMeta(sql, "org_login");
   if (login === undefined) return undefined;
   const tenant = metaNumber(sql, "org_tenant");
+  const type = getMeta(sql, "org_type");
   return {
     id: metaNumber(sql, "org_id"),
     login,
     ...(tenant !== undefined ? { tenant } : {}),
+    ...(type !== undefined ? { type } : {}),
   };
 }
 

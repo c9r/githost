@@ -145,6 +145,14 @@
         "max_batch_timeout": 1,
         "max_retries": 10,
       },
+      // What every queue above gave up on (src/events/dead.ts): each lost event is marked in its
+      // tenant, which resyncs its source. No dead-letter queue of its own: past its retries, gone.
+      {
+        "queue": "githost-dead",
+        "max_batch_size": 8,
+        "max_batch_timeout": 1,
+        "max_retries": 10,
+      },
     ],
   },
   // The web UI (apps/web) serves every path that isn't git, /api, /acceptance or /internal.

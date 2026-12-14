@@ -39,6 +39,7 @@ import account0008 from "../../migrations/account/0008-children.sql";
 import account0009 from "../../migrations/account/0009-connectors.sql";
 import account0010 from "../../migrations/account/0010-teams-by-id.sql";
 import account0011 from "../../migrations/account/0011-token-paths.sql";
+import account0012 from "../../migrations/account/0012-org-type.sql";
 import {
   type CodeRequest,
   type Connection,
@@ -570,6 +571,8 @@ export const ACCOUNT_MIGRATIONS: readonly Migration[] = [
   // Teams by id, for a Tenant's resync to page memberships in index order (teamPage).
   { aspect: "account", version: 10, name: "teams-by-id", sql: account0010 },
   { aspect: "account", version: 11, name: "token-paths", sql: account0011 },
+  // The account's type in its events' identity, for a tenant to tell an org's own events (orgApplied).
+  { aspect: "account", version: 12, name: "org-type", sql: account0012 },
   // Billing (src/billing) and the actor queue its webhook events go through (accounts/queue).
   ...QueueSql.migrations,
   ...BillingSql.migrations,
@@ -752,6 +755,7 @@ export class Account extends CountedDurableObject<Env> {
       setOrgIdentity(this.sql, {
         id: a.id,
         login: a.login,
+        type: a.type,
         tenant:
           a.tenant ??
           tenantOf({
@@ -2108,11 +2112,12 @@ export class Account extends CountedDurableObject<Env> {
   /** Where this account's events come from, with its tenant (DOs from before tenants get theirs here). */
   private identify(a: AccountInfo): void {
     const o = orgIdentity(this.sql);
-    if (o === undefined || o.tenant === undefined)
+    if (o === undefined || o.tenant === undefined || o.type === undefined)
       setOrgIdentity(this.sql, {
         id: a.id,
         login: a.login,
-        tenant: tenantOf(a),
+        tenant: o?.tenant ?? tenantOf(a),
+        type: a.type,
       });
   }
 
