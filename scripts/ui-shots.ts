@@ -385,7 +385,7 @@ const STATE_TARGETS = [
     title: "Header drawer at 390, the current section",
     width: 390,
     path: "/acceptance/atlas",
-    open: "details.drawer > summary",
+    open: ".drawer-btn",
     frame: ".drawer .nav-list",
     el: '.drawer .nav-list a[aria-current="page"]',
     ref: "underline-nav-current",
