@@ -3,7 +3,7 @@
 
 import type { RepoEvent } from "../events/emit";
 import { repoHtmlUrl } from "../accounts/names";
-import { handleOf } from "../events/emit";
+import { handleOf, ownerTypeOf } from "../events/emit";
 import { CONVERSATION_EVENTS, conversationPayload } from "./conversation";
 import { prunePrefix } from "../retention";
 import { parseJson } from "../json";
@@ -458,6 +458,8 @@ export function deliveryBody(
       name,
       ev.repo.visibility,
       origin,
+      // Built in the Repo DO, which knows its owner even for an envelope from before it was carried.
+      ev.repo.owner_type ?? (sql !== undefined ? ownerTypeOf(sql) : undefined),
     ),
     sender: { login: ev.actor.login, id: ev.actor.id, type: ev.actor.type },
   };
@@ -470,6 +472,8 @@ export function repositoryObject(
   name: string,
   visibility: string,
   origin: string,
+  /** The owner's type (RepoRef.owner_type); absent from envelopes sent before it was carried, which read as before. */
+  ownerType: "User" | "Organization" = "Organization",
 ) {
   const full =
     owner === "acceptance" && !name.includes("/") ? name : `${owner}/${name}`;
@@ -479,7 +483,7 @@ export function repositoryObject(
     full_name: `${owner}/${name}`,
     private: visibility !== "public",
     visibility,
-    owner: { login: owner, type: "Organization" },
+    owner: { login: owner, type: ownerType },
     html_url: repoHtmlUrl(origin, { owner, name }),
     url: `${origin}/api/v3/repos/${owner}/${name}`,
     clone_url: `${origin}/${full}.git`,

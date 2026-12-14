@@ -107,6 +107,8 @@ export interface RepoRef {
   visibility: "private" | "public";
   /** Its tenant's id (program reads.md "Tenants"): the owner's root account. Absent from DOs made before tenants; consumers then ask the directory. */
   tenant?: number | undefined;
+  /** Its owner's type as GitHub's repository object gives it (repo/access.ts: a Bot's reads as a User's). Absent from envelopes sent before it was carried. */
+  owner_type?: "User" | "Organization" | undefined;
 }
 
 /** The envelope every queue carries (MODEL.md §5). */
@@ -264,12 +266,28 @@ export function setRepoIdentity(
   if (r.tenant !== undefined) setMeta(sql, "tenant_id", String(r.tenant));
 }
 
+/** The repository's owner type from its access row (repo/access.ts), as REST's repository object gives it; undefined in a DO without one. */
+export function ownerTypeOf(sql: SqlStorage): RepoRef["owner_type"] {
+  const has = sql
+    .exec<{ n: number }>(
+      "SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'access_meta'",
+    )
+    .one().n;
+  if (has === 0) return undefined;
+  const r = sql
+    .exec<{ t: string }>("SELECT owner_type AS t FROM access_meta LIMIT 1")
+    .toArray()[0];
+  if (r === undefined) return undefined;
+  return r.t === "Organization" ? "Organization" : "User";
+}
+
 /** The repository's identity, once it is known (undefined before: a DO not yet created). */
 export function repoIdentity(sql: SqlStorage): RepoRef | undefined {
   const named = getMeta(sql, "full_name") ?? getMeta(sql, "name");
   if (named === undefined) return undefined;
   const full_name = named.includes("/") ? named : `acceptance/${named}`;
   const tenant = metaNumber(sql, "tenant_id");
+  const owner_type = ownerTypeOf(sql);
   return {
     id: metaNumber(sql, "repo_id"),
     full_name,
@@ -277,6 +295,7 @@ export function repoIdentity(sql: SqlStorage): RepoRef | undefined {
       (getMeta(sql, "visibility") as RepoRef["visibility"] | undefined) ??
       "private",
     ...(tenant !== undefined ? { tenant } : {}),
+    ...(owner_type !== undefined ? { owner_type } : {}),
   };
 }
 
