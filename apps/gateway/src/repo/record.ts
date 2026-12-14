@@ -50,6 +50,11 @@ export type Commit = {
   author: Who;
   merge?: true;
 };
+/**
+ * An activity row: a commit, the branch it's labeled with, and the deepest project it counts
+ * toward ("" for the root; a merge: what it brought in). docs/api/record.md "Activity".
+ */
+export type Activity = Commit & { branch: string; project: string };
 export type Plan = { path: string; heading: string };
 /**
  * A project: a directory holding a `status:` or `plan:` file name (.githost/config), the root's
@@ -144,7 +149,7 @@ export type RecordSummary = {
   branches_total: number;
   branches_truncated: boolean;
   /** The root: recent commits across branches. A project: its work and its sub-projects', on any branch. */
-  activity: (Commit & { branch: string })[];
+  activity: Activity[];
   for_you: ForYou[];
   /** Decision files (`decisions:` in .githost/config; docs/API.md "Decisions"), in the page's project and below; null without `decisions:`. */
   decisions: Decisions | null;
@@ -253,7 +258,7 @@ type RawProject = Omit<
   last: RawCommit | null;
   authors: RawAuthor[];
   branch: RawBranch | null;
-  activity: (RawCommit & { branch: string })[];
+  activity: (RawCommit & { branch: string; project: string })[];
   status: RawDoc | null;
 };
 /** No .githost/ at the tip (or no branches to look at): nothing else is set. */
@@ -284,7 +289,7 @@ type RawRecord = {
     last: RawCommit;
   }[];
   branches_total: number;
-  activity: (RawCommit & { branch: string })[];
+  activity: (RawCommit & { branch: string; project: string })[];
   for_you: (Omit<ForYou, "last"> & { last: RawCommit | null })[];
   /** The issue index's part (record/issues.rs); null without an `issues:` or `decisions:` key. */
   issues: RawIssues | null;
@@ -605,7 +610,7 @@ type Stored = Omit<
 type Shaped = {
   body: Stored;
   projects: (Omit<Project, "below"> & {
-    activity: (Commit & { branch: string })[];
+    activity: Activity[];
     doc: StatusDoc | null;
   })[];
 };
@@ -641,7 +646,11 @@ function shape(raw: RawRecord, who: (a: RawAuthor) => Who): Shaped {
       branches: raw.branches.map((b) => ({ ...b, last: commit(b.last) })),
       branches_total: raw.branches_total,
       branches_truncated: raw.branches_total > raw.branches.length,
-      activity: raw.activity.map((a) => ({ ...commit(a), branch: a.branch })),
+      activity: raw.activity.map((a) => ({
+        ...commit(a),
+        branch: a.branch,
+        project: a.project,
+      })),
       for_you: raw.for_you.map((f) => ({
         ...f,
         project: project(f.project),
@@ -660,7 +669,11 @@ function shape(raw: RawRecord, who: (a: RawAuthor) => Who): Shaped {
       authors: p.authors.map(who),
       branch:
         p.branch === null ? null : { ...p.branch, last: commit(p.branch.last) },
-      activity: p.activity.map((a) => ({ ...commit(a), branch: a.branch })),
+      activity: p.activity.map((a) => ({
+        ...commit(a),
+        branch: a.branch,
+        project: a.project,
+      })),
       doc:
         p.status === null ? null : { ...p.status, last: maybe(p.status.last) },
     })),
@@ -2012,6 +2025,12 @@ export function readRecord(
   const { places: _places, ...body } = JSON.parse(row.body) as Stored & {
     places?: unknown;
   };
+  // A summary computed before activity rows had `project`: record migration 18 marked it stale,
+  // and this read armed its compute. Until it lands (seconds), rows read "" and the page is pending.
+  const unprojected = body.activity.some(
+    (a: Partial<Activity>) => a.project === undefined,
+  );
+  body.activity = body.activity.map(projected);
   const count = (p: string) => {
     const b = below(p, "path");
     return sql
@@ -2070,7 +2089,7 @@ export function readRecord(
         : { for_you: readAssigned(sql, viewer, page, config) },
     decisions: decisions === null ? null : readDecisions(sql, viewer, page),
     computed_at: row.computed_at,
-    pending: false,
+    pending: unprojected,
     project,
     projects: children,
     projects_total: total,
@@ -2087,7 +2106,7 @@ export function readRecord(
       PAGE_ACTIVITY,
     )
     .toArray()
-    .map((r) => JSON.parse(r.body) as Commit & { branch: string });
+    .map((r) => projected(JSON.parse(r.body) as Activity));
   return {
     ...common,
     status:
@@ -2101,6 +2120,13 @@ export function readRecord(
     branches_truncated: false,
     activity,
   };
+}
+
+/** An activity row stored before rows had `project` (record migration 18): "" until recomputed. */
+function projected(
+  a: Partial<Pick<Activity, "project">> & Omit<Activity, "project">,
+): Activity {
+  return { ...a, project: a.project ?? "" };
 }
 
 // ---- the board (docs/API.md "The board") ----

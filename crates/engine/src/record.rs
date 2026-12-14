@@ -103,7 +103,7 @@ pub fn record(g: &gix::Repository, o: &Value) -> Res<Value> {
             .collect()
     };
     let head_name = o.get("head").and_then(Value::as_str).map(str::to_string);
-    let mut r = Rec { g, commits: HashMap::new(), reaches: HashMap::new(), budget: TREE_BUDGET, entry_budget: ENTRY_BUDGET };
+    let mut r = Rec { g, commits: HashMap::new(), reaches: HashMap::new(), budget: TREE_BUDGET, entry_budget: ENTRY_BUDGET, attributed: HashMap::new() };
     // Tips with their commit times; ones that don't read as commits are left out.
     let mut tips: Vec<(String, ObjectId, i64)> = Vec::new();
     for (name, id) in pairs("tips") {
@@ -116,7 +116,7 @@ pub fn record(g: &gix::Repository, o: &Value) -> Res<Value> {
     let head = tips.iter().find(|t| is_head(&t.0)).map(|t| t.1);
     let Some(head) = head else {
         return Ok(json!({"built_from": null, "ref": head_name, "status": null, "projects": [], "notes": [], "branches": [],
-            "branches_total": tips.len(), "activity": r.activity(&tips, None, &HashSet::new())?, "for_you": []}));
+            "branches_total": tips.len(), "activity": r.activity(&tips, None, &HashSet::new(), None)?, "for_you": []}));
     };
 
     // The places, from .githost/config at the default branch's tip.
@@ -208,6 +208,7 @@ pub fn record(g: &gix::Repository, o: &Value) -> Res<Value> {
         for (id, b) in work {
             let mut v = r.commit(id)?;
             v["branch"] = json!(b);
+            v["project"] = json!(r.attributed.get(&id).cloned().unwrap_or_default());
             activity.push(v);
         }
         activity.sort_by_key(|v| std::cmp::Reverse(v["at"].as_i64().unwrap_or(0)));
@@ -282,7 +283,7 @@ pub fn record(g: &gix::Repository, o: &Value) -> Res<Value> {
         branches.push(json!({"name": name.trim_start_matches("refs/heads/"), "sha": tip.to_string(), "ahead": ahead, "behind": behind,
             "capped": ac || bc, "ahead_capped": ac, "behind_capped": bc, "last": r.commit(*tip)?}));
     }
-    let activity = r.activity(&tips, head_name.as_deref(), &walk.on_default)?;
+    let activity = r.activity(&tips, head_name.as_deref(), &walk.on_default, Some(&places))?;
     let mut notes = Vec::new();
     for (path, id) in walk.notes {
         notes.push(json!({"path": path, "project": places.project_of(&path), "heading": r.heading(head, &path)?, "last": r.commit(id)?}));
@@ -331,6 +332,13 @@ impl Places {
         out.sort_unstable();
         out.dedup();
         out
+    }
+
+    /// Of the projects a commit counts toward (`hit`'s indexes), the deepest: its path; the first by
+    /// path among equally deep ones. "" (the root) when it counts toward none.
+    fn deepest(&self, hit: &[usize]) -> String {
+        let depth = |i: &&usize| if self.projects[**i].is_empty() { 0 } else { self.projects[**i].matches('/').count() + 1 };
+        hit.iter().rev().max_by_key(depth).map(|i| self.projects[*i].clone()).unwrap_or_default()
     }
 
     /// The nearest project above a project (None for a top one).
@@ -422,6 +430,9 @@ struct Rec<'a> {
     /// Tree reads left, and tree entries left (`limits` sets both for each phase).
     budget: usize,
     entry_budget: usize,
+    /// The deepest project each attributed commit counts toward (`Places::hit`), as the walks find
+    /// them: activity rows read their `project` here before diffing again.
+    attributed: HashMap<ObjectId, String>,
 }
 
 /// What a base reaches (`Rec::reach`): its commits in the order reached, each with its parents.
@@ -701,7 +712,9 @@ impl Rec<'_> {
                     None => None,
                 };
                 let changed = self.diff(tree, parent_tree)?;
-                for i in places.hit(&changed) {
+                let hit = places.hit(&changed);
+                self.attributed.insert(id, places.deepest(&hit));
+                for i in hit {
                     if hits[i].len() < PROJECT_COMMITS {
                         hits[i].push((id, bi));
                     }
@@ -774,7 +787,9 @@ impl Rec<'_> {
                 out.status_last = Some(id);
             }
             let changed = self.diff(tree, parent_tree)?;
-            for i in places.hit(&changed) {
+            let hit = places.hit(&changed);
+            self.attributed.insert(id, places.deepest(&hit));
+            for i in hit {
                 if projects[i].hits.len() < PROJECT_COMMITS {
                     projects[i].hits.push(id);
                 }
@@ -907,7 +922,10 @@ impl Rec<'_> {
 
     /// The latest commits across all branches, newest first. A commit on the default branch's
     /// recent history is labeled with it; any other with the first branch whose walk reached it.
-    fn activity(&mut self, tips: &[(String, ObjectId, i64)], head: Option<&str>, on_default: &HashSet<ObjectId>) -> Res<Vec<Value>> {
+    /// Each row's `project` is the deepest project it counts toward ("" for the root): as the walks
+    /// attributed it, else from its diff against its first parent (a merge: what it brought in),
+    /// one diff for each of at most ACTIVITY rows.
+    fn activity(&mut self, tips: &[(String, ObjectId, i64)], head: Option<&str>, on_default: &HashSet<ObjectId>, places: Option<&Places>) -> Res<Vec<Value>> {
         let mut queue: BinaryHeap<(i64, Reverse<u64>, ObjectId)> = BinaryHeap::new();
         let mut label: HashMap<ObjectId, usize> = HashMap::new();
         let mut seq = 0u64;
@@ -946,6 +964,19 @@ impl Rec<'_> {
             }
             let mut v = self.commit(id)?;
             v["branch"] = json!(tips[i].0.trim_start_matches("refs/heads/"));
+            let project = match (self.attributed.get(&id), places) {
+                (Some(p), _) => p.clone(),
+                (None, Some(places)) => {
+                    let parent = match c.parent_ids().next() {
+                        Some(p) => Some(self.tree_of(p.detach())?),
+                        None => None,
+                    };
+                    let changed = self.diff(Some(c.tree_id()?.detach()), parent)?;
+                    places.deepest(&places.hit(&changed))
+                }
+                (None, None) => String::new(),
+            };
+            v["project"] = json!(project);
             out.push(v);
         }
         Ok(out)
@@ -1082,6 +1113,10 @@ mod tests {
         assert_eq!(act.len(), 3);
         assert!(act.iter().any(|a| a["subject"] == "web news" && a["branch"] == "project/web"));
         assert!(act.iter().any(|a| a["subject"] == "start" && a["branch"] == "main"));
+        // Each row's project: the deepest it counts toward ("start" counts toward all three).
+        let rows: Vec<(&str, &str)> = act.iter().map(|a| (a["subject"].as_str().unwrap(), a["project"].as_str().unwrap())).collect();
+        assert_eq!(rows, vec![("api design", "projects/api"), ("web news", "projects/web"), ("start", "projects/api")]);
+        assert!(api["activity"].as_array().unwrap().iter().all(|a| a["project"] == "projects/api"), "{api}");
         let fy: Vec<(String, String, String)> =
             v["for_you"].as_array().unwrap().iter().map(|f| (f["path"].as_str().unwrap().into(), f["branch"].as_str().unwrap().into(), f["text"].as_str().unwrap().into())).collect();
         assert_eq!(fy, vec![("STATUS.md".into(), "main".into(), "Name the host.".into()), ("projects/web/STATUS.md".into(), "project/web".into(), "Review the page.".into())]);
@@ -1200,7 +1235,7 @@ mod tests {
         r.commit("STATUS.md", "# root\n", "many");
         let g = open(&r);
         let head = g.head_id().unwrap().detach();
-        let mut rec = Rec { g: &g, commits: HashMap::new(), reaches: HashMap::new(), budget: 0, entry_budget: 0 };
+        let mut rec = Rec { g: &g, commits: HashMap::new(), reaches: HashMap::new(), budget: 0, entry_budget: 0, attributed: HashMap::new() };
         let markers = vec!["STATUS.md".to_string()];
         let none = (Vec::new(), Vec::new());
         rec.limits(1_000, 1_000);
@@ -1344,7 +1379,7 @@ mod tests {
             base = commit_at(&r, &format!("e{i}"), &format!("base {i}"), &format!("1999-0{}-01T00:00:00Z", i.min(9)));
         }
         let g = open(&r);
-        let mut rec = Rec { g: &g, commits: HashMap::new(), reaches: HashMap::new(), budget: TREE_BUDGET, entry_budget: ENTRY_BUDGET };
+        let mut rec = Rec { g: &g, commits: HashMap::new(), reaches: HashMap::new(), budget: TREE_BUDGET, entry_budget: ENTRY_BUDGET, attributed: HashMap::new() };
         assert_eq!(rec.ahead_behind(tip, base).unwrap(), (1, 8, false, false), "one commit ahead, eight behind");
         assert_eq!(rec.own_last(tip, base).unwrap(), Some(tip));
         // The other way round: the branch's clock behind.
@@ -1849,6 +1884,25 @@ mod tests {
         assert_eq!(project(&v, "projects/a")["last"]["subject"], "two");
         assert_eq!(v["activity"][0]["subject"], "Merge project/a");
         assert_eq!(v["activity"][0]["merge"], true);
+        assert_eq!(v["activity"][0]["project"], "projects/a", "a merge: what it brought in");
+    }
+
+    #[test]
+    fn an_activity_row_names_the_deepest_project_it_counts_toward() {
+        let r = Repo::new("record-activity-project");
+        r.write(".githost/config", "status: STATUS.md\n");
+        r.write("a/STATUS.md", "# A\n");
+        r.commit("a/b/STATUS.md", "# B\n", "start");
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        r.write("a/x.txt", "x\n");
+        r.commit("a/b/y.txt", "y\n", "both");
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        r.commit("a/x.txt", "x2\n", "a only");
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        r.commit("README.md", "hi\n", "the root");
+        let v = run(&r, "refs/heads/main", &[]);
+        let rows: Vec<(&str, &str)> = v["activity"].as_array().unwrap().iter().map(|a| (a["subject"].as_str().unwrap(), a["project"].as_str().unwrap())).collect();
+        assert_eq!(rows, vec![("the root", ""), ("a only", "a"), ("both", "a/b"), ("start", "a/b")]);
     }
 
     #[test]

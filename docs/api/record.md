@@ -199,7 +199,7 @@ type Record = {
             issues: string | null; decisions: string | null };  // as .githost/config gives them (issues, decisions: the folder, slashes trimmed)
   config_error: string | null;
   config_warnings: string[];
-  pending: boolean;            // true until the first compute: everything else is empty
+  pending: boolean;            // true until the first compute (everything else is empty), and while a summary from before activity rows had `project` is computed again
   computed_at: number | null;  // ms
   ref: string | null;          // the default branch, "refs/heads/main"
   built_from: string | null;   // the commit the views were computed at
@@ -218,7 +218,7 @@ type Record = {
   branches_truncated: boolean;
   // Both pages, for the page's project and everything below it:
   notes: { path: string; project: string | null; heading: string; last: Commit }[];   // ≤ 20 *.md changed in the default branch's last 20 commits, status files left out
-  activity: (Commit & { branch: string })[];   // ≤ 30, newest first. The root: across branches (gh-readonly-queue/* left out). A project: its commits and its sub-projects', on any branch
+  activity: (Commit & { branch: string; project: string })[];   // ≤ 30, newest first. `project`: the deepest project it counts toward, "" the root (Activity's project). The root: across branches (gh-readonly-queue/* left out). A project: its commits and its sub-projects', on any branch
   for_you: { path: string; branch: string; project: string | null; line: number; text: string;
              last: Commit | null }[];   // ≤ 50, the repository's administrators only (others: [])
   decisions: Decisions | null;   // the page's project and below; null without `decisions:` (see "Decisions")
@@ -241,6 +241,16 @@ branch (2000 such commits in all, newest branches first): work on `project/x` sh
 before it merges. Every walk is bounded in trees and in entries read, so a repository with a
 million files costs no more than a smaller one; detection that stops early sets
 `projects_truncated`.
+
+**Activity's project.** Every activity row, on the root's page and a project's, says in `project`
+the deepest project the commit counts toward: of the projects holding a path it changes, the one
+deepest down (the first by path among equally deep ones), and `""` for the root, including a commit
+that changes only files outside every other project. A merge counts toward what it brought in: its
+changes against its first parent. A commit the walks above attributed is read from them; another
+on the root's page (older than them, or a merge) is diffed for it, at most 30 rows, within the same
+tree and entry bounds, so a diff the bounds cut short can read shallower than it is. A summary
+computed before rows had `project` is computed again on its next read: until then (seconds) its
+rows read `""` and the page answers `pending: true`.
 
 **For you.** The owner's list is written, not guessed: the lines under a heading "For you" (any
 level, any case; "For the owner", as older files say, too; the text exactly, or followed by a
