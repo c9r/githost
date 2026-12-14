@@ -1023,7 +1023,9 @@ try {
   }
 } finally {
   if (browser !== undefined)
-    console.error(`ui-shots: ${captures.n} captures, all screencast frames`);
+    console.error(
+      `ui-shots: ${captures.n} captures, ${WEBKIT ? "Playwright screenshots in WebKit (no screencast there)" : "all screencast frames"}`,
+    );
   await browser?.close();
   server?.kill("SIGTERM");
   runner?.close();
