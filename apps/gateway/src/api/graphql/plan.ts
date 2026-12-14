@@ -145,16 +145,19 @@ export function planOf(
       (f.arguments ?? []).map((a) => [a.name.value, value(a)]),
     );
 
-  /** Repositories named anywhere in an argument value: our node ids. */
-  const scanIds = (v: unknown, depth = 0): void => {
-    if (depth > 6) return;
+  /**
+   * Repositories named anywhere in an argument value: our node ids, every one of them, however
+   * long the list or deep the input. It's work in memory over the request's own body, and what it
+   * finds is held to MAX_REPOS below: an id the scan skipped would reach a repository the plan
+   * never counted.
+   */
+  const scanIds = (v: unknown): void => {
     if (typeof v === "string") {
       const n = parseNodeId(v);
       if (n !== null) addRepo(parseRepo(`${n.owner}/${n.name}`));
-    } else if (Array.isArray(v))
-      v.slice(0, 50).forEach((x) => scanIds(x, depth + 1));
+    } else if (Array.isArray(v)) v.forEach(scanIds);
     else if (typeof v === "object" && v !== null)
-      Object.values(v).forEach((x) => scanIds(x, depth + 1));
+      Object.values(v).forEach(scanIds);
   };
 
   const walk = (

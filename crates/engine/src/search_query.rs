@@ -2,8 +2,13 @@
 //!
 //! `POST /repos/<repo>/search/query`
 //! `{repos: [{repo, commit, segments: [key]}], q, page, per_page ≤ 100}` →
-//! `{total_count, incomplete_results, items: [{repo, path, sha, language, score,
-//!   matches: [{line, text, ranges: [[start, end]]}]}]}`
+//! `{total_count, incomplete_results, path_only, items: [{repo, path, sha, language, score,
+//!   matches: [{line, text, ranges: [[start, end]]}], match_lines, content_indexed}]}`
+//!
+//! `matches` holds the first 5 matching lines; `match_lines` counts them all (among each term's
+//! first 1000 matches). `content_indexed` is false for a file indexed by path only (over
+//! [`super::search::MAX_TEXT`], binary or minified), and `path_only` counts those files among
+//! everything searched.
 //!
 //! Syntax: terms (AND), `"phrase"`, `/regex/`, `OR`, `NOT` (or `-qualifier:`), parentheses,
 //! `path:` (substring, `*`/`?` glob, or `/regex/`), `language:`, `extension:`, `case:yes`.
@@ -635,8 +640,9 @@ fn utf16_len(b: &[u8]) -> usize {
     String::from_utf8_lossy(b).encode_utf16().count()
 }
 
-/// Up to 5 matching lines with their ranges.
-fn line_matches(content: &[u8], res: &[&Regex]) -> Vec<Value> {
+/// Up to 5 matching lines with their ranges, and how many lines matched in all (of each term's
+/// first 1000 matches).
+fn line_matches(content: &[u8], res: &[&Regex]) -> (Vec<Value>, usize) {
     let mut spans: Vec<(usize, usize)> = Vec::new();
     for re in res {
         spans.extend(re.find_iter(content).filter(|m| m.end() > m.start()).take(1000).map(|m| (m.start(), m.end())));
@@ -685,7 +691,16 @@ fn line_matches(content: &[u8], res: &[&Regex]) -> Vec<Value> {
         }
         out.push(json!({"line": line_no, "text": String::from_utf8_lossy(&content[ws..we]), "ranges": ranges}));
     }
-    out
+    // The lines past MAX_LINES: counted, not shown.
+    let mut lines = out.len();
+    let mut line_end = 0;
+    for &(s, _) in &spans[i..] {
+        if s >= line_end {
+            lines += 1;
+            line_end = memchr::memchr(b'\n', &content[s..]).map_or(content.len(), |p| s + p + 1);
+        }
+    }
+    (out, lines)
 }
 
 struct Hit {
@@ -715,8 +730,14 @@ pub fn run(repos: &[(String, Vec<Arc<Segment>>)], q: &str, page: usize, per_page
     positives(&root, false, &mut shown);
     let mut hits = Vec::new();
     let mut incomplete = false;
+    // Files in what was searched whose content isn't indexed (over MAX_TEXT, binary or minified):
+    // a content query can't match them, only their paths.
+    let mut path_only = 0;
     'outer: for (ri, (_, segs)) in repos.iter().enumerate() {
         let live = liveness(segs);
+        for (si, seg) in segs.iter().enumerate() {
+            path_only += seg.docs.iter().enumerate().filter(|&(di, d)| live[si][di] && !d.text).count();
+        }
         for (si, seg) in segs.iter().enumerate() {
             let cand = candidates(seg, &root);
             for di in 0..seg.docs.len() {
@@ -763,17 +784,20 @@ pub fn run(repos: &[(String, Vec<Arc<Segment>>)], q: &str, page: usize, per_page
         .map(|h| {
             let seg = &repos[h.repo].1[h.seg];
             let d = &seg.docs[h.doc];
+            let (matches, match_lines) = line_matches(seg.content(h.doc), &shown);
             json!({
                 "repo": repos[h.repo].0,
                 "path": d.path,
                 "sha": d.oid.to_string(),
                 "language": language(&d.path),
                 "score": (h.score * 1000.0).round() / 1000.0,
-                "matches": line_matches(seg.content(h.doc), &shown),
+                "matches": matches,
+                "match_lines": match_lines,
+                "content_indexed": d.text,
             })
         })
         .collect();
-    Ok(json!({"total_count": hits.len(), "incomplete_results": incomplete, "items": items}))
+    Ok(json!({"total_count": hits.len(), "incomplete_results": incomplete, "path_only": path_only, "items": items}))
 }
 
 pub fn query(cfg: &Cfg, r: QueryReq) -> Result<Value, QueryError> {
@@ -923,6 +947,29 @@ mod tests {
         assert_eq!(m.len(), 5);
         assert_eq!(m[0], json!({"line": 1, "text": "é0 needle needle", "ranges": [[3, 9], [10, 16]]}));
         assert_eq!(m[4]["line"], 5);
+        // All 10 lines are counted, though 5 are shown; two matches on one line are one line.
+        assert_eq!(v["items"][0]["match_lines"], 10);
+        assert_eq!(v["items"][0]["content_indexed"], true);
+        assert_eq!(main["match_lines"], 1);
+    }
+
+    #[test]
+    fn path_only_files_are_said() {
+        // A file indexed by path only (too big, binary or minified): its path matches, its content
+        // can't, and the answer counts it among what was searched, matched or not.
+        let mut big = doc("assets/needle.min.js", "");
+        big.text = None;
+        let mut other = doc("vendor/blob.bin", "");
+        other.text = None;
+        let d = vec![doc("src/a.rs", "needle"), big, other];
+        let r = vec![("r".to_string(), vec![Arc::new(Segment::parse(write_segment(&d, &[])).unwrap())])];
+        let v = run(&r, "needle", 1, 10, DEADLINE).unwrap();
+        assert_eq!(v["path_only"], 2);
+        let min = v["items"].as_array().unwrap().iter().find(|i| i["path"] == "assets/needle.min.js").unwrap();
+        assert_eq!(min["content_indexed"], false);
+        assert_eq!(min["match_lines"], 0);
+        let a = v["items"].as_array().unwrap().iter().find(|i| i["path"] == "src/a.rs").unwrap();
+        assert_eq!(a["content_indexed"], true);
     }
 
     #[test]

@@ -101,6 +101,8 @@ interface SearchItem {
   user: { login: string };
   labels: { name: string }[];
   pull_request?: { merged_at: string | null } | undefined;
+  path_only?: true;
+  text_matches_omitted?: number;
   text_matches: {
     fragment: string;
     matches: { indices: [number, number] }[];
@@ -109,6 +111,7 @@ interface SearchItem {
 interface Search {
   total_count: number;
   incomplete_results: boolean;
+  path_only_files?: number;
   items: SearchItem[];
   errors?: { code: string; message: string }[];
   queued: string[];
@@ -3011,6 +3014,20 @@ async function main() {
       join(sw, "notes.md"),
       "zebra_unicorn is documented here too.\n",
     );
+    // What search leaves out, said (docs/api/code.md, "What's indexed"): 8 matching lines (5 shown),
+    // a binary file and a file over 1 MiB, both indexed by path only, the word in each.
+    writeFileSync(
+      join(sw, "many.txt"),
+      Array.from({ length: 8 }, (_, i) => `quokka_line ${i}`).join("\n"),
+    );
+    writeFileSync(
+      join(sw, "quokka_blob.bin"),
+      Buffer.concat([Buffer.from([0]), Buffer.from("quokka_line\n")]),
+    );
+    writeFileSync(
+      join(sw, "huge.txt"),
+      "quokka_line\n" + "x".repeat(80).concat("\n").repeat(14_000),
+    );
     await git(sw, "add", ".");
     await git(sw, "commit", "-qm", "search fixture");
     await git(sw, "push", "-q", remote(S, alice), "main");
@@ -3079,6 +3096,48 @@ async function main() {
         expect(
           plain.json.items.every((i) => !("text_matches" in i)),
           "no text_matches without the media type",
+        );
+      },
+    );
+    await check(
+      "search: what it leaves out is said: matching lines past 5 counted, files indexed by path only flagged and counted",
+      async () => {
+        const tm = { accept: "application/vnd.github.text-match+json" };
+        const r = await sq(`quokka_line repo:${S}`, alice, "", tm);
+        expect(r.status === 200, `status ${r.status} ${r.text}`);
+        // Only many.txt's content matches: the binary and the 1 MiB file can't.
+        eq(r.json.total_count, 1, "total_count");
+        const it = must(r.json.items[0], "many.txt");
+        eq(
+          [it.path, it.text_matches.length, it.text_matches_omitted],
+          ["many.txt", 5, 3],
+          "five lines shown, three counted",
+        );
+        eq(r.json.path_only_files, 2, "path_only_files");
+        const plain = await sq(`quokka_line repo:${S}`, alice);
+        expect(
+          plain.json.items.every((i) => !("text_matches_omitted" in i)),
+          "no text_matches_omitted without the media type",
+        );
+        // Its path still matches, flagged as indexed by path only.
+        const p = await sq(`quokka_blob repo:${S}`, alice);
+        eq(
+          p.json.items.map((i) => [i.path, i.path_only]),
+          [["quokka_blob.bin", true]],
+          "a path-only file matched by its path",
+        );
+        // A file with 5 matching lines or fewer has no count; the path-only count is about the
+        // repository searched, so it's there whatever matched.
+        const z = await sq(
+          `zebra_unicorn repo:${S} path:lib.rs`,
+          alice,
+          "",
+          tm,
+        );
+        expect(
+          !("text_matches_omitted" in must(z.json.items[0], "lib.rs")) &&
+            "path_only_files" in z.json,
+          `lib.rs: ${JSON.stringify(z.json.items[0])}`,
         );
       },
     );

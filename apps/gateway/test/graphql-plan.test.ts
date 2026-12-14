@@ -149,6 +149,21 @@ describe("refusals, before any call", () => {
       ).repos.map((r) => r.full),
     ).toEqual(["o/r"]);
   });
+  it("every id in a list counts, past the 50th too", () => {
+    const label = (i: number, repo: string) =>
+      nodeId("Label", { id: 1, owner: "o", name: repo }, `l${i}`);
+    const labelIds = Array.from({ length: 60 }, (_, i) =>
+      label(i, i < 55 ? "r" : `r${i}`),
+    );
+    const p = plan(
+      `mutation($i: CreateIssueInput!) { createIssue(input: $i) { clientMutationId } }`,
+      { i: { repositoryId: label(0, "r"), title: "x", labelIds } },
+    );
+    expect(p.repos.length).toBe(6);
+    expect(p.errors.map((e) => e.message).join()).toContain(
+      `at most ${MAX_REPOS} are allowed`,
+    );
+  });
 });
 
 describe("node ids", () => {

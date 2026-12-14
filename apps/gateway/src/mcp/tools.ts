@@ -1219,11 +1219,18 @@ const search: Tool = {
           sha: i.sha,
           html_url: i.html_url,
           text_matches: textMatches(i.text_matches, budget),
+          ...(i.path_only === true ? { path_only: true } : {}),
+          ...(typeof i.text_matches_omitted === "number"
+            ? { text_matches_omitted: i.text_matches_omitted }
+            : {}),
         }))
       : [];
     return toolResult(false, {
       total_count: d.total_count,
       incomplete_results: d.incomplete_results,
+      ...(typeof d.path_only_files === "number"
+        ? { path_only_files: d.path_only_files }
+        : {}),
       items,
       page: `${ctx.links}${r.page}/search${qs({ q: str(a, "query") })}`,
     });
