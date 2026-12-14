@@ -2199,8 +2199,7 @@ try {
       expect(
         revoked.location?.startsWith("/una?") === true &&
           (
-            new URL(revoked.location ?? "/", BASE).searchParams.get("done") ??
-            ""
+            new URL(revoked.location, BASE).searchParams.get("done") ?? ""
           ).includes("revoked"),
         `revoking at /una: ${revoked.status} ${revoked.location}`,
       );
