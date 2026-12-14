@@ -16,6 +16,7 @@ import {
 import { Octokit } from "@octokit/rest";
 import { findGh, run as runCmd } from "./v3.ts";
 import type { Helpers } from "./types.ts";
+import { NOTIFIED_MS } from "./waits.ts";
 
 interface Agent {
   login: string;
@@ -255,11 +256,20 @@ export async function run(t: Helpers): Promise<void> {
       } finally {
         await c.close();
       }
-      const issues = await ok<{ number: number; user: { login: string } }[]>(
-        "GET",
-        `/api/v3/repos/${repo}/issues`,
+      // An issue file: the record pass numbers it after the commit (docs/api/issues.md), as the
+      // pusher's, which is the agent that opened it.
+      const issues = await until(
+        () =>
+          ok<{ number: number; title: string; user: { login: string } }[]>(
+            "GET",
+            `/api/v3/repos/${repo}/issues`,
+          ),
+        (l) => l.some((i) => i.title === "Mentions"),
+        "the opened issue, numbered",
       );
-      const issue = issues.find((i) => i.user.login === rev);
+      const issue = issues.find(
+        (i) => i.title === "Mentions" && i.user.login === rev,
+      );
       expect(
         issue !== undefined,
         `opened as ${rev}: ${JSON.stringify(issues)}`,
@@ -278,6 +288,7 @@ export async function run(t: Helpers): Promise<void> {
           }),
         (l) => on(l) !== undefined,
         "the owner's agent of the bare name hears of it",
+        NOTIFIED_MS,
       );
       eq(on(kinInbox)?.reason, "mention", "as a mention");
       const person = await ok<Thread[]>(
@@ -307,6 +318,7 @@ export async function run(t: Helpers): Promise<void> {
               x.subject.url.endsWith(`/${byOwner.number}`),
           ),
         "@owner/name reaches the agent",
+        NOTIFIED_MS,
       );
       eq(
         revInbox.find((x) => x.subject.url.endsWith(`/${byOwner.number}`))

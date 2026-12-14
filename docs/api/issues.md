@@ -471,8 +471,7 @@ For an issue file, `by` is the agent that pushed the change adding that assignee
 index sees it appear: for a new file, the pusher of the commit that added it; otherwise the agent
 that pushed between the index's last pass and this one, when exactly one did; and for a write
 through this API, its caller. Otherwise it's `null`, unknown, and never guessed: when several agents
-pushed between two passes, when the index was rebuilt (including the first build after record
-migration 13), or for an assignee the index already held before then. An assignee that stays keeps
+pushed between two passes, or when the index was rebuilt. An assignee that stays keeps
 its `by`; one removed and added again takes the new one. For a database issue, `by` is the actor
 of the issue's latest `assigned` event for that login.
 
@@ -485,6 +484,7 @@ that pushed, or `githost` when several did between two passes:
 | --- | --- | --- | --- |
 | An assignee | added to the file's assignees, or removed | `assign` | their own `assigned`, 1 or 0 |
 | The assignees | the body changed, or a comment file was added | `assign`, `comment` | the subject's `body` (a digest) and `comments` (a count) |
+| Each login or `@org/team` the body or a comment file names | named there for the first time (an edit tells only whom it adds) | `mention`, `team_mention` | none |
 | Each assignee's confirmer | the state became the schema's closed value | `goal_closed` | their own `state`, closed |
 | Each assignee's confirmer | the state left it again (reopened) | `state_change` | their own `state`, open |
 | Each login a decision file's `for:` names | named while it's undecided, or no longer (dropped, or decided) | `decision` | their own `asked`, 1 or 0 |
@@ -493,6 +493,9 @@ that pushed, or `githost` when several did between two passes:
 | The decision's asker | someone else's feedback grew its "## Feedback" | `comment` | their own `feedback` (the commit) |
 | A card's assignees | the card became the top of its column, or stopped being it | `next` | their own `top`, 1 or 0 |
 
+Mentions are a database issue's: a bare `@name` in a repository whose owner has an agent of that
+name is that agent, `@owner/name` names the agent, a person already told for another reason keeps
+it, and at most 10 teams are told per issue a pass.
 A confirmer is whoever assigned that assignee (`assigned_by`), else whoever filed the issue (the
 pusher of the commit that added it), else the parent's first assignee, else no one; never the
 assignee themselves, and each confirmer is told once. Reopening before the notice settles tells no
