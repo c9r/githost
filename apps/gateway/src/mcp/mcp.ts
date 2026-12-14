@@ -251,7 +251,7 @@ export function mcp(
     : handle(req, env, url, deps, false);
 }
 
-/** What a client said it is and can do, logged verbatim on every request (mcp.md: log before reasoning about clients). */
+/** What a client said it is and can do, logged verbatim where it's used (mcp.md: log before reasoning about clients). */
 function logAdvertised(
   method: string,
   params: Record<string, unknown>,
@@ -340,7 +340,10 @@ async function handle(
     return rpcError(400, null, -32600, "id must be a string or a number");
   const params = isObj(msg.params) ? msg.params : {};
   const meta = isObj(params._meta) ? params._meta : {};
-  logAdvertised(method, params, meta);
+  // Where what a client advertised decides what it gets (the handshake, and the tool list, which
+  // has the view tools or not): not on every tool call.
+  if (method === "initialize" || method === "tools/list")
+    logAdvertised(method, params, meta);
 
   // The protocol revision: the handshake for 2025 clients; the header and _meta for 2026.
   const hv = req.headers.get("mcp-protocol-version");

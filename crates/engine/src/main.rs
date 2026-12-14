@@ -16,6 +16,24 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::thread;
 
+/// Whether the per-request timing lines are on: `GITHOST_ENGINE_TIMINGS=1`, read once.
+pub(crate) fn timings_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("GITHOST_ENGINE_TIMINGS").is_ok_and(|v| v == "1"))
+}
+
+/// A line timing one step of a request (a push's phases, an upload part, a search index run),
+/// printed only when `GITHOST_ENGINE_TIMINGS=1`. These are for measuring: a deployed Container's
+/// output is billed per line (Containers logs), and the steps already answer with their numbers
+/// where a caller needs them. Failures, refused work and maintenance jobs log with `eprintln!`.
+macro_rules! timing {
+    ($($arg:tt)*) => {
+        if crate::timings_on() {
+            eprintln!($($arg)*);
+        }
+    };
+}
+
 mod api;
 mod cut;
 mod filter;
@@ -675,7 +693,7 @@ impl<'a> Upload<'a> {
                 .body_mut()
                 .read_to_string()?,
         )?;
-        eprintln!("upload {}: part {n} ({} bytes) in {:?}", self.key, self.buf.len(), tp.elapsed());
+        timing!("upload {}: part {n} ({} bytes) in {:?}", self.key, self.buf.len(), tp.elapsed());
         self.parts.push(part);
         self.buf.clear();
         Ok(())
@@ -693,7 +711,7 @@ impl<'a> Upload<'a> {
                     self.send_part()?;
                 }
                 let tc = std::time::Instant::now();
-                let _done = RunOnDrop(move || eprintln!("upload: complete in {:?}", tc.elapsed()));
+                let _done = RunOnDrop(move || timing!("upload: complete in {:?}", tc.elapsed()));
                 ureq::post(format!("{up}/complete"))
                     .header("x-githost-egress", &self.cfg.egress)
                     .header("content-type", "application/json")
@@ -1278,7 +1296,7 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
     let t0 = std::time::Instant::now();
     let _using = ensure_packs(cfg, repo, &r.packs)?;
     sweep_staging(cfg, repo);
-    eprintln!("receive {repo}: ensure {:?}", t0.elapsed());
+    timing!("receive {repo}: ensure {:?}", t0.elapsed());
     let mut body = BufReader::with_capacity(1 << 20, body);
     std::io::copy(&mut (&mut body).take(r.skip), &mut std::io::sink())?;
     let mut header = Vec::with_capacity(12);
@@ -1344,7 +1362,7 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
                 return Err(e);
             }
         };
-        eprintln!("receive {repo}: received and indexed in {:?}", ti.elapsed());
+        timing!("receive {repo}: received and indexed in {:?}", ti.elapsed());
         res.objects = o.index.num_objects;
         new_pack = Some((r.key.clone(), o, put));
     }
@@ -1412,7 +1430,7 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
             if !live_idx.is_empty() {
                 duplicates = idx.iter().filter(|e| in_live(&e.oid)).count() as u32;
             }
-            eprintln!(
+            timing!(
                 "receive {repo}: traversed {} objects, {} references, in {:?}",
                 idx.num_objects(),
                 found.refs.len(),
@@ -1431,7 +1449,7 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
                 if let Some(c) = &mut cut {
                     c.heads = r.tips.iter().filter(|t| ObjectId::from_hex(t.as_bytes()).is_ok_and(|id| idx.lookup(&id).is_some())).cloned().collect();
                 }
-                eprintln!("receive {repo}: cut {} in {:?}", cut.as_ref().map_or("none".into(), |c| format!("on {} commits", c.bottom.len())), tc.elapsed());
+                timing!("receive {repo}: cut {} in {:?}", cut.as_ref().map_or("none".into(), |c| format!("on {} commits", c.bottom.len())), tc.elapsed());
             }
         }
         let mut buf = Vec::new();
@@ -1489,7 +1507,7 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
                 eprintln!("receive {repo}: push-hook changes panicked; every matcher cut");
                 names.into_iter().map(|name| pushhooks::RefChanges { name, changes: Vec::new(), cut: (0..n).collect() }).collect()
             });
-            eprintln!("receive {repo}: push-hook changes of {} refs in {:?}", hooks.refs.len(), th.elapsed());
+            timing!("receive {repo}: push-hook changes of {} refs in {:?}", hooks.refs.len(), th.elapsed());
         }
         // Path grants: a fault here refuses the push (every checked ref unknown), never passes it.
         if let Some((spec, w)) = r.grant.take() {
@@ -1499,7 +1517,7 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
                 eprintln!("receive {repo}: path grant check panicked; every ref unknown");
                 names.into_iter().map(|name| pathgrant::RefCheck { name, unknown: true, ..Default::default() }).collect()
             });
-            eprintln!("receive {repo}: path grant check of {} refs in {:?}", got.len(), tg.elapsed());
+            timing!("receive {repo}: path grant check of {} refs in {:?}", got.len(), tg.elapsed());
             paths_outside = Some(got);
         }
         if let Some((name, old, new)) = r.default_update.take() {
@@ -1513,12 +1531,12 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
                 eprintln!("receive {repo}: overlap paths panicked; none returned");
                 Vec::new()
             });
-            eprintln!("receive {repo}: paths of {} tips in {:?}", paths.len(), tp.elapsed());
+            timing!("receive {repo}: paths of {} tips in {:?}", paths.len(), tp.elapsed());
         }
         used = relied.take().into_iter().filter_map(|p| r.packs.get(p).cloned()).collect();
         Ok(tips)
     })();
-    eprintln!("receive {repo}: {} objects, index {:?}, check {:?}", res.objects, t1, t0.elapsed() - t1);
+    timing!("receive {repo}: {} objects, index {:?}, check {:?}", res.objects, t1, t0.elapsed() - t1);
     let stage = staging(cfg, repo, &r.key);
     // The upload, started while the pack arrived or during the check, finishes here. A streamed
     // put that failed is retried once from the staged file.
@@ -1553,7 +1571,7 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
                 delete_object(cfg, &key);
                 return Err(e);
             }
-            eprintln!("receive {repo}: stored {} bytes, {:?} after the check ({duplicates} duplicates)", res.bytes, t.elapsed());
+            timing!("receive {repo}: stored {} bytes, {:?} after the check ({duplicates} duplicates)", res.bytes, t.elapsed());
             res.stored = true;
             res.commits = std::mem::take(&mut commits);
             res.cut = cut.take();
