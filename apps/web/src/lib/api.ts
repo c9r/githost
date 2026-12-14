@@ -1675,9 +1675,9 @@ export function api(
         undefined,
         markdown === null ? undefined : { markdown },
       ),
-    /** An issue file's unticked checklist item made a child issue, the item a link to it, in one commit as the caller (docs/api/record.md). */
+    /** An issue file's unticked checklist item made a child issue, the item a link to it, in one commit as the caller (docs/api/record.md): the child's subject id, `file:<path>`. */
     promote: (r: string, path: string, item: string) =>
-      call<{ subject: { title: string; path: string | null } }>(
+      call<{ subject: string; commit: string }>(
         "POST",
         `${repo(r)}/conversations/${seg(`file:${path}`)}/promote`,
         undefined,

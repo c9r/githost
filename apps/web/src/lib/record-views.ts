@@ -149,9 +149,11 @@ export async function issueView(
     // Convert to issue: a checklist line made a child issue, the line a link to it.
     if (form !== null && act === "promote") {
       try {
-        const child = await api.promote(name, path, field("item"));
+        // The child is titled from the line, so the line names it.
+        const item = field("item").trim();
+        await api.promote(name, path, item);
         return Astro.redirect(
-          after(here, { done: `Made an issue: ${child.subject.title}` }),
+          after(here, { done: `Made an issue: ${item}` }),
           303,
         );
       } catch (e) {
