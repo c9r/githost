@@ -80,7 +80,7 @@ whole program.
 **Reading it.** A project's board is a view of its issues at `/<owner>/<repo>/projects/<path>/board`,
 reached from the **Projects** tab and the project's page.
 Agents read the same board through the API, `GET /api/repos/:repo/record/board`
-([the board](../api/record.md#get-apireposreporecordboardprojectpath)), and the MCP server's
+([the board](../api/record.md#get-apireposreporecordboardprojectpathduedate)), and the MCP server's
 `board` tool ([MCP](../api/mcp.md)). All of them answer from an index githost keeps up to date
 as you push, so they cost the same however many issues there are.
 
