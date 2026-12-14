@@ -25,7 +25,8 @@ import tenant0011 from "../migrations/tenant/0011-repo-seqs.sql";
 import tenant0012 from "../migrations/tenant/0012-access-login-case.sql";
 import tenant0013 from "../migrations/tenant/0013-member-left.sql";
 import tenant0014 from "../migrations/tenant/0014-applied-prefix.sql";
-import { registry, tenantStub } from "./env";
+import tenant0015 from "../migrations/tenant/0015-team-resync.sql";
+import { accountStub, registry, tenantStub } from "./env";
 import { REACH_PAGE, REACH_RESEND_MS } from "./registry";
 import type { RepoRow as SearchRepoRow, Search } from "./search/meta";
 import {
@@ -94,7 +95,18 @@ export const TENANT_MIGRATIONS: readonly Migration[] = [
   { aspect: "tenant", version: 13, name: "member-left", sql: tenant0013 },
   // How far each repository's events are applied without a gap, for notify's wait (readersOf).
   { aspect: "tenant", version: 14, name: "applied-prefix", sql: tenant0014 },
+  // One resync of the org's team memberships from its Account DO (resyncTeams).
+  { aspect: "tenant", version: 15, name: "team-resync", sql: tenant0015 },
 ];
+
+type TeamPage = {
+  seq: number;
+  rows: { tid: number; login: string }[];
+  done: boolean;
+};
+
+/** Team memberships one resync step asks the org's Account DO for (Account.teamPage). */
+export const TEAM_RESYNC_PAGE = 500;
 
 /**
  * How long a gap in a repository's applied events is waited for. An event the index never gets
@@ -438,11 +450,12 @@ export class Tenant extends CountedDurableObject<Env> {
   override async alarm(): Promise<void> {
     // Who reads what (bounded pages), then their homes' items (bounded rounds).
     for (let i = 0; i < RECHECK_PAGES && this.step(); i++);
+    const resynced = await this.resyncTeams();
     await this.fillFacts();
     await this.forgetPrivate();
     const delivered = await this.deliver();
     const sent = await this.sendReach();
-    const failed = !delivered || !sent;
+    const failed = !delivered || !sent || !resynced;
     const now = Date.now();
     this.sql.exec("DELETE FROM hides WHERE at < ?", now - HIDE_MS);
     if (this.busy()) await this.ctx.storage.setAlarm(now + (failed ? 5000 : 0));
@@ -807,11 +820,109 @@ export class Tenant extends CountedDurableObject<Env> {
     if (fresh) this.job("copy", `${rid}:${home}`);
   }
 
+  /**
+   * One page of an org resync (the `teams` job, tenant migration 15): the org's team memberships
+   * from its Account DO, which keeps the authoritative record, one call. The tenant's copy between
+   * the job's cursor and the page's last key (to the end, on the last page) is set to match as of
+   * the page's seq: listed memberships present, the rest absent, except rows an event newer than the
+   * page has written. A row is cleared only by a page whose range covers it, so a resync cut short
+   * leaves nothing wrong. Each team whose membership changed has its repositories rechecked. False
+   * when the call failed (the alarm retries).
+   */
+  private async resyncTeams(): Promise<boolean> {
+    const j = this.sql
+      .exec<{ after: string }>(
+        "SELECT after FROM jobs WHERE kind = 'teams' LIMIT 1",
+      )
+      .toArray()[0];
+    if (j === undefined) return true;
+    const org = this.sql
+      .exec<{ login: string }>(
+        "SELECT login FROM accounts WHERE type = 'Organization' ORDER BY id = ? DESC, login LIMIT 1",
+        this.self(),
+      )
+      .toArray()[0]?.login;
+    if (org === undefined) {
+      this.sql.exec("DELETE FROM jobs WHERE kind = 'teams'");
+      return true;
+    }
+    const after =
+      j.after === "" ? null : (JSON.parse(j.after) as [number, string]);
+    let page: TeamPage;
+    try {
+      page = await accountStub(this.env, org).teamPage(after, TEAM_RESYNC_PAGE);
+    } catch (e) {
+      console.error(`tenant: team resync from ${org}: ${(e as Error).message}`);
+      return false;
+    }
+    this.ctx.storage.transactionSync(() => this.applyTeamPage(after, page));
+    return true;
+  }
+
+  private applyTeamPage(after: [number, string] | null, page: TeamPage): void {
+    const end = page.done ? undefined : page.rows.at(-1);
+    const last: [number, string] | null =
+      end === undefined ? null : [end.tid, end.login];
+    // From past the cursor (the start: team ids are ≥ 0) to the page's last key (the end).
+    const range =
+      "(tid > ?2 OR (tid = ?2 AND login > ?3)) AND (tid < ?4 OR (tid = ?4 AND login <= ?5)) AND seq <= ?1";
+    const args = [
+      page.seq,
+      after?.[0] ?? -1,
+      after?.[1] ?? "",
+      last?.[0] ?? Number.MAX_SAFE_INTEGER,
+      last?.[1] ?? "",
+    ];
+    const was = new Map(
+      this.sql
+        .exec<{ tid: number; login: string; present: number }>(
+          `SELECT tid, login, present FROM team_members WHERE ${range}`,
+          ...args,
+        )
+        .toArray()
+        .map((r) => [`${r.tid}\n${r.login}`, r.present]),
+    );
+    this.sql.exec(
+      `UPDATE team_members SET present = 0, seq = ?1 WHERE ${range}`,
+      ...args,
+    );
+    for (const { tid, login } of page.rows)
+      this.sql.exec(
+        `INSERT INTO team_members (tid, login, present, seq) VALUES (?, ?, 1, ?)
+         ON CONFLICT (tid, login) DO UPDATE SET present = 1, seq = excluded.seq WHERE excluded.seq >= team_members.seq`,
+        tid,
+        login,
+        page.seq,
+      );
+    const listed = new Set(page.rows.map((r) => `${r.tid}\n${r.login}`));
+    const changed = new Set<number>();
+    for (const { tid, login } of page.rows)
+      if (was.get(`${tid}\n${login}`) !== 1) changed.add(tid);
+    for (const [k, present] of was)
+      if (present === 1 && !listed.has(k))
+        changed.add(Number(k.split("\n")[0]));
+    for (const tid of changed)
+      for (const g of this.sql
+        .exec<{ rid: number }>(
+          "SELECT rid FROM team_grants WHERE tid = ? AND role IS NOT NULL",
+          tid,
+        )
+        .toArray())
+        this.job("repo", g.rid);
+    if (last === null) this.sql.exec("DELETE FROM jobs WHERE kind = 'teams'");
+    else
+      this.sql.exec(
+        "UPDATE jobs SET after = ? WHERE kind = 'teams'",
+        JSON.stringify(last),
+      );
+  }
+
   /** One page of the oldest recheck. False when there's none. Local SQL only. */
   private step(): boolean {
     const j = this.sql
       .exec<{ id: number; kind: string; arg: string; after: string }>(
-        "SELECT id, kind, arg, after FROM jobs ORDER BY id LIMIT 1",
+        // A resync (`teams`) calls its source: resyncTeams runs it, a page an alarm.
+        "SELECT id, kind, arg, after FROM jobs WHERE kind <> 'teams' ORDER BY id LIMIT 1",
       )
       .toArray()[0];
     if (j === undefined) return false;
