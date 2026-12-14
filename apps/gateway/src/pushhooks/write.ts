@@ -41,7 +41,8 @@ export interface MergeHooks {
   reg: Registration | null;
   ref: string;
   spec?: string | undefined;
-  head?: [string] | [string, string] | undefined;
+  /** The default branch, and its tip when it has one: [ref] or [ref, tip]. */
+  head?: string[] | undefined;
 }
 
 export interface WriteInput {
