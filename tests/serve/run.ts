@@ -466,10 +466,14 @@ await check(
       `no workerd among the serve's processes' sockets (${[...before.commands].join(", ")}): the check would see nothing`,
     );
     // Each client socket has a front socket and the hops behind it; anything beyond that grew.
+    // Measured against the higher of the two earlier samples: each is a snapshot of the same
+    // steady state, and how many keep-alive sockets are open at an instant varies by a few dozen
+    // (251, then 142, then 256 under a loaded machine). A leak adds with every request, so 2N more
+    // would show as hundreds.
     const slack = 2 * CONCURRENCY;
     const [b, n, n3] = [before, afterN, after3N].map((s) => total(s.states));
     expect(
-      n3! <= b! + slack && n3! <= n! + slack / 2,
+      n3! <= Math.max(b!, n!) + slack,
       `the serve's sockets grew with requests: ${show(before.states)} before, ${show(afterN.states)} after ${N}, ${show(after3N.states)} after ${3 * N}`,
     );
     const waiting = (s: Map<string, number>) => s.get("CLOSE_WAIT") ?? 0;
