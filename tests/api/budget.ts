@@ -138,8 +138,12 @@ export const CEILINGS: Record<string, number> = {
   "POST /api/v3/users/{u}/sessions": 11,
   // verify, the old session's read, its role's guide (6), the goal's config, the start, the queue, an undo
   "POST /api/v3/users/{u}/sessions/{id}/renew": 12,
-  "POST /api/v3/users/{u}/sessions/{id}/usage": 3, // verify, the agent, its owner's list (runners/usage-sql.ts)
-  "POST /api/v3/user/sessions/{id}/usage": 3, // the same, the caller's own
+  "POST /api/v3/users/{u}/sessions/{id}/usage": 4, // verify, the agent, its owner's list (runners/usage-sql.ts), the turn that spent its budget tells its supervisor's Inbox
+  "POST /api/v3/user/sessions/{id}/usage": 4, // the same, the caller's own
+  // V9 (runners/budget-routes.ts): verify, the agent; funding: + the funder agent's allot, an org
+  // owner not in its chain's ownerView and the agent again, and the release when refused.
+  "GET /api/v3/users/{u}/budget": 2,
+  "POST /api/v3/users/{u}/budget": 6,
   "POST /api/v3/users/{u}/messages": 3, // verify, the recipient's Account (its root), its Inbox (events/messages.ts)
   "GET /api/v3/users/{u}/sessions": 2, // verify, the agent
   // A goal: verify, the agent, its Inbox (the goal line, events/goal.ts), an asleep one's runner
@@ -208,8 +212,9 @@ export const CEILINGS: Record<string, number> = {
   "POST /api/v3/repos/{o}/{r}/hooks/{n}/deliveries/{n}/attempts": 5,
   "POST /api/v3/repos/{o}/{r}/hooks/{n}/pings": 5,
   // Authentication, the owner's Account, the caller's list (add, made) and the Registry; an agent
-  // giving a grant with a repository list: + the directory's ids (one D1 query). Fixed: 6.
-  "POST /api/v3/user/agents": 6,
+  // giving a grant with a repository list: + the directory's ids (one D1 query); an agent: + its
+  // budget's allot (V9), and its release when the agent isn't made. Fixed: 8.
+  "POST /api/v3/user/agents": 8,
   "POST /api/v3/user/agents/{a}/restore": 5,
   "POST /api/v3/user/repos": 4,
   "POST /api/v3/user/tokens": 2,
@@ -266,7 +271,7 @@ export const CEILINGS: Record<string, number> = {
   "MCP tools/call ack_delivery": 2, // POST /api/v3/notifications/deliveries/{id}/ack
   // A supervisor's (src/mcp/supervise.ts; measured in apps/gateway/test/supervise.test.ts): the sum
   // of its routes. GET /api/v3/users/{u}/sessions is 2 (verify, the agent).
-  "MCP tools/call start_agent": 17, // POST /api/v3/user/agents (6), then POST …/sessions (11)
+  "MCP tools/call start_agent": 19, // POST /api/v3/user/agents (8), then POST …/sessions (11)
   "MCP tools/call agents": 3, // GET /api/v3/user/agents
   "MCP tools/call agent": 2, // GET …/sessions
   "MCP tools/call set_goal": 6, // GET …/sessions, then PATCH …/sessions/{id} (4)
@@ -274,7 +279,9 @@ export const CEILINGS: Record<string, number> = {
   "MCP tools/call renew_agent": 14, // GET …/sessions, then POST …/renew: verify, the agent's read, the goal's config, its role's guide (6), the start, the queue, an undo
   "MCP tools/call retire_agent": 6, // POST /api/v3/users/{u}/retire
   "MCP tools/call transcript": 12, // GET …/sessions, then GET …/transcript: verify, the agent, ≤ 8 R2 reads
-  "MCP tools/call report_usage": 3, // POST /api/v3/user/sessions/{id}/usage
+  "MCP tools/call report_usage": 4, // POST /api/v3/user/sessions/{id}/usage
+  "MCP tools/call budget": 2, // GET /api/v3/users/{u}/budget
+  "MCP tools/call fund": 6, // POST /api/v3/users/{u}/budget
   "MCP tools/call whoami": 13, // GET /api/me (2), GET …/sessions?per_page=1, the goal's conversation (5), then its project's GET /api/repos/{r}/record?project= (4)
   "MCP tools/call send": 15, // POST /api/v3/users/{u}/messages (3) for each recipient, at most 5
   "MCP tools/call session": 7, // GET /api/v3/user (2), GET /api/v3/users/{u}/sessions, then the goal's GET /api/repos/{r}/conversations/{s}

@@ -22,11 +22,33 @@ export type GrantInput = {
   /** undefined: every path (the API's null or absent paths); see auth/paths.ts. */
   paths: string[] | undefined;
   expiresAt: number | null;
+  /** V9: its budget in micro-dollars (the API's budget_usd); null: none given. Not part of what
+   *  authorizes (AgentGrant): it's kept on the agent (runners/budget-sql.ts). */
+  budget: number | null;
 };
+
+/** The largest budget one agent may be given, USD. */
+export const MAX_BUDGET_USD = 1_000_000;
+
+/** A budget_usd as the API takes it: micro-dollars, null when absent, or the refusal's words. */
+export function parseBudget(
+  v: unknown,
+  what = "budget_usd",
+): number | null | string {
+  if (v === undefined || v === null) return null;
+  if (
+    typeof v !== "number" ||
+    !Number.isFinite(v) ||
+    v < 0 ||
+    v > MAX_BUDGET_USD
+  )
+    return `${what} must be a number of US dollars from 0 to ${MAX_BUDGET_USD}`;
+  return Math.round(v * 1_000_000);
+}
 
 export function parseGrant(v: unknown, now = Date.now()): GrantInput | string {
   if (v === null || typeof v !== "object" || Array.isArray(v))
-    return 'grant must be an object: {"permissions", "repositories", "refs"?, "paths"?, "expires_at"?}';
+    return 'grant must be an object: {"permissions", "repositories", "refs"?, "paths"?, "expires_at"?, "budget_usd"?}';
   const g = v as Record<string, unknown>;
   const p = g.permissions;
   if (p === null || typeof p !== "object" || Array.isArray(p))
@@ -79,7 +101,9 @@ export function parseGrant(v: unknown, now = Date.now()): GrantInput | string {
     if (!Number.isFinite(expiresAt) || expiresAt <= now)
       return "grant.expires_at must be an ISO 8601 time in the future";
   }
-  return { permissions, repositories, refs, paths, expiresAt };
+  const budget = parseBudget(g.budget_usd, "grant.budget_usd");
+  if (typeof budget === "string") return budget;
+  return { permissions, repositories, refs, paths, expiresAt, budget };
 }
 
 /** Repository ids by owner/name (lower case), from the directory: one D1 query. */
