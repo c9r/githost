@@ -61,6 +61,14 @@ export const USER_ENDPOINTS = new Set(
  * unique lower-cased copy, holds the whole string, so the global uniqueness of `acme/reviewer` is
  * exactly per-owner uniqueness of `reviewer`.
  */
+/**
+ * An agent's page on the site, `/agents/<login>`: an owned agent's is `/agents/<owner>/<name>`,
+ * each segment encoded and the slash kept. The web builds the same path (apps/web/src/lib/format.ts
+ * agentPath); tests/paths/agent-urls.test.ts holds the two together. Every URL the gateway gives
+ * out to an agent's page or session (notifications, MCP, Agent-Session trailers) is built here.
+ */
+export const agentPage = (login: string): string =>
+  `/agents/${login.split("/").map(encodeURIComponent).join("/")}`;
 export const scopedLogin = (owner: string, name: string): string =>
   `${owner}/${name}`;
 

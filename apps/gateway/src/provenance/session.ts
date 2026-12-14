@@ -2,13 +2,15 @@
 // accepts as an agent session. The engine has the same rule (crates/engine/src/session.rs); both
 // run tests/vectors/session-urls.json. githost never fetches a session URL: it stores and shows
 // it, so the rule keeps credentials and secret-looking values out of logs and every reader's view.
+import { agentPage } from "../accounts/names";
 
 /** A githost session's own URL: its run page, where its transcript is. */
 export const githostSessionUrl = (
   origin: string,
   agent: string,
   session: string,
-): string => `${origin}/agents/${agent}/sessions/${session}`;
+): string =>
+  `${origin}${agentPage(agent)}/sessions/${encodeURIComponent(session)}`;
 
 /** Longest session URL accepted, in bytes (the input and its normalized form). */
 export const MAX_SESSION_URL = 2048;
