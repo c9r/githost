@@ -164,6 +164,40 @@ describe("session tokens", () => {
     );
   });
 
+  it("a retired agent's stopping session keeps its token for one last hour, then nothing", async () => {
+    const { person, agent, runner, session } = await running("st-ret");
+    expect(
+      (await call("POST", `/api/v3/users/${agent}/retire`, undefined, person))
+        .status,
+    ).toBe(202);
+    // Within the hour: a token to push its work home.
+    const m = await mint(runner, session);
+    expect(m.status).toBe(200);
+    const token = String(m.json.token);
+    expect((await call("GET", "/api/me", undefined, as(token))).status).toBe(
+      200,
+    );
+    // The hour is past (its runner never acked): no token, and the last one is refused.
+    await runInDurableObject(accountStub(env, agent), (_, state) => {
+      state.storage.sql.exec(
+        "UPDATE account SET retired_at = ?",
+        Date.now() - 3600_000 - 1,
+      );
+    });
+    expect(await mint(runner, session)).toMatchObject({ status: 409 });
+    expect((await call("GET", "/api/me", undefined, as(token))).status).toBe(
+      401,
+    );
+  });
+
+  it("a revoked agent's runner mints nothing", async () => {
+    const { agent, runner, session } = await running("st-rev");
+    await runInDurableObject(accountStub(env, agent), (_, state) => {
+      state.storage.sql.exec("UPDATE account SET revoked_at = ?", Date.now());
+    });
+    expect(await mint(runner, session)).toMatchObject({ status: 409 });
+  });
+
   it("only the session's runner mints, and only for a session it holds", async () => {
     const { runner, session } = await running("st-pia");
     const other = await running("st-quinn");
