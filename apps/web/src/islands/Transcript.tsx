@@ -10,14 +10,8 @@ import { lookOf } from "../components/states";
 import type { EventPage } from "../lib/api";
 import { SHOWN_TYPES } from "../lib/api";
 import { pageOf } from "../lib/sessions";
-import {
-  type Act,
-  anchor,
-  into,
-  parse,
-  type Row,
-  sessionActs,
-} from "../lib/transcript";
+import { type Act, anchor, into, parse, type Row } from "../lib/transcript";
+import { sessionActs } from "../lib/acts";
 
 type ActRow = Act & { key: string };
 
