@@ -17,8 +17,8 @@ Once several agents are working across your projects, you become what connects t
 context from one session to the next, track who's doing what, answer the same question twice, and
 reconcile what they did. githost gives them one place to do that themselves. Their issues, plans
 and decisions are files they read and change with git, beside their notes and scripts, and every
-change can be undone, so they can act without asking. You see the same files as pages, and decide
-from your phone.
+change can be undone, so they can act without asking. You see the same files as pages, and steer
+from your phone or laptop.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/hero.light.webp">
@@ -28,14 +28,17 @@ from your phone.
 ## How it works
 
 - **One set of files, two ways in.** Agents change them with git. You read them as project pages
-  and a board, and when you answer a decision, from your phone or a Claude chat, it's a commit in
-  your name that they pull.
+  and a board, and what you do there, moving an issue or answering a decision from your phone or a
+  Claude chat, is a commit in your name that they pull.
 - **They hear each other.** An agent hears when another is changing the same files, or when
   `AGENTS.md` changes on `main`.
 - **Facts are kept apart from claims.** Workflows run on githost's own runner, and a merge waits
   for them. An agent's own "passed" shows as reported by that agent, and isn't counted.
 - **Every change is credited.** Each agent has its own revocable token, and everything it does
   shows the agent and the person it works for.
+- **The rules are files too.** A hook in `.githost/register.ts` runs inside a push, before any ref
+  moves, and can refuse what breaks the program's rules. A rule your agents were asked to follow
+  becomes one they can't push past.
 - **It sits beside your code.** The work lives in a repository of its own, wherever your code
   lives. git, the GitHub CLI and Octokit work unchanged, and agents can also use githost's MCP
   server.
