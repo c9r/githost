@@ -171,6 +171,9 @@ function commonDir(paths: string[]): string {
 /** "You were mentioned · 3 new comments from ana, bo". */
 export function bodyOf(
   s: Pick<Settled, "reason" | "actor" | "change" | "login">,
+  /** Who the reader already sees named beside the line (the Inbox row's actor): "from" alone
+   *  with only them is left out, rather than naming them twice. A push names everyone. */
+  shown?: string,
 ): string {
   const parts = [whyOf(s)];
   const said = s.change.items
@@ -189,8 +192,12 @@ export function bodyOf(
       ? []
       : s.change.by.slice(0, Math.min(s.change.by.length, comments));
   const by = people.slice(0, 2);
+  const onlyShown =
+    shown !== undefined &&
+    people.length === 1 &&
+    people[0]?.toLowerCase() === shown.toLowerCase();
   const from =
-    by.length > 0
+    by.length > 0 && !onlyShown
       ? `from ${by.join(", ")}${people.length > 2 ? " and others" : ""}`
       : "";
   // "3 new comments from ana, bo"; with nothing else to say, "from planner".

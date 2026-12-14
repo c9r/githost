@@ -545,6 +545,8 @@ export interface NotificationThread {
     latest_comment_url: string | null;
     type:
       | "Issue"
+      // An issue file (issues/<slug>.md, the record pass): its thread is keyed by its path.
+      | "File"
       | "PullRequest"
       | "Commit"
       | "Release"

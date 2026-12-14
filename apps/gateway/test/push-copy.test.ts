@@ -50,6 +50,19 @@ describe("push copy", () => {
     ).toMatch(/^Goal closed: confirm it/);
   });
 
+  it("the Inbox row doesn't name its actor twice; a push still names them", () => {
+    const next = s({ reason: "next", by: ["Scout"] });
+    expect(bodyOf(next)).toBe("You're next · from Scout");
+    expect(bodyOf(next, "scout")).toBe("You're next");
+    // Someone besides the shown actor: the names stay.
+    const two = s({
+      reason: "comment",
+      by: ["ana", "bo"],
+      items: [{ kind: "comments", count: 2 }],
+    });
+    expect(bodyOf(two, "bo")).toBe(bodyOf(two));
+  });
+
   it("a message: its first line as the title, with no repository; the body names its sender", () => {
     const m = s({
       repo: { id: 0, full_name: "", visibility: "private" },

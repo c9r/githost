@@ -114,6 +114,7 @@ const handle = (full: string) => (full.startsWith("acceptance/") ? full.slice("a
 const ICON: Record<NotificationThread["subject"]["type"], IconName> = {
   PullRequest: "git-pull-request",
   Issue: "issue-opened",
+  File: "issue-opened",
   Commit: "git-commit",
   Release: "tag",
   CheckSuite: "play",
@@ -124,6 +125,7 @@ const ICON: Record<NotificationThread["subject"]["type"], IconName> = {
 const KIND: Record<NotificationThread["subject"]["type"], string> = {
   PullRequest: "Pull request",
   Issue: "Issue",
+  File: "Issue",
   Commit: "Commit",
   Release: "Release",
   CheckSuite: "Workflow run",

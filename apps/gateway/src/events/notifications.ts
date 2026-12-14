@@ -60,7 +60,10 @@ function threadOut(c: V3Ctx, t: Thread) {
      */
     summary:
       t.change !== undefined
-        ? bodyOf({ reason: t.reason, actor: t.actor, change: t.change })
+        ? bodyOf(
+            { reason: t.reason, actor: t.actor, change: t.change },
+            t.actor?.login,
+          )
         : null,
     /** githost's addition: a message's whole text (subject type Message); its sender is `actor`. */
     ...(t.text !== undefined ? { message: { text: t.text } } : {}),
