@@ -365,7 +365,9 @@ try {
     say(`webkit ${w.version()} beside chromium ${version}`);
   } else if (given(RULE))
     say(
-      "webkit: not run (no $PROGRAM_WEBKIT; --engines chromium,webkit runs a local Playwright WebKit)",
+      ENGINES_OPT !== undefined
+        ? "webkit: not run (--engines chromium)"
+        : "webkit: not run (no $PROGRAM_WEBKIT; --engines chromium,webkit runs a local Playwright WebKit)",
     );
 
   // 1. The gate's own proof (not in --rule: it captures).

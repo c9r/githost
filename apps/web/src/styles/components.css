@@ -1000,6 +1000,13 @@ select {
   min-height: var(--control-md);
   width: 100%;
 }
+/* A search field's clear button while the field is in use (hovered or focused), as Chrome shows it.
+   Safari drew its gray platform button in every search field holding text, idle too: on a results
+   page and beside the header's "/" hint. */
+input[type="search"]:not(:hover, :focus)::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
 /* Select: our own chevron, the octicon triangle-down's shape drawn in a token color, so it follows
    the theme. Its 16px box sits 12px in from the right edge, and the text keeps 8px clear of it
    (padding-right 36px). The same inset and gap as a menu trigger's caret (.has-caret). Under
