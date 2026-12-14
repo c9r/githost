@@ -495,7 +495,21 @@ if (chosen.some((s) => s.prebuilt === true)) {
 
 // 2. The suites, all at once, or GATE_JOBS at a time (function declarations: the early ones start before the build).
 function runSuite(s: Suite): Promise<Result> {
-  return slot().then((release) => runSuiteNow(s).finally(release));
+  return slot().then((release) =>
+    // A gate being stopped starts nothing more: a suite it started now would miss the SIGTERM
+    // stopAll already sent, and its serve (pnpm runs it in a process group of its own) would
+    // outlive the SIGKILL that follows.
+    (stopping
+      ? Promise.resolve({
+          name: s.name,
+          ok: false,
+          secs: "0",
+          log: "",
+          why: "the gate was stopped",
+        })
+      : runSuiteNow(s)
+    ).finally(release),
+  );
 }
 function runSuiteNow(s: Suite): Promise<Result> {
   return new Promise((resolve) => {
