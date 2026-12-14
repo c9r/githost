@@ -4861,9 +4861,46 @@ async function codeReads({
           img.headers.get("content-type"),
           img.headers.get("x-content-type-options"),
           img.headers.get("cross-origin-resource-policy"),
+          img.headers.get("content-security-policy"),
         ],
-        ["image/png", "nosniff", "same-origin"],
-        "raw image headers",
+        [
+          "image/png",
+          "nosniff",
+          "same-origin",
+          "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+        ],
+        "raw image headers: its own sandboxing policy, never the pages'",
+      );
+      // The image proxy's answers carry their own sandboxing policy too (an unsigned URL: no fetch).
+      const proxied = await fetch(
+        `${BASE}/-/img/AAAAAAAAAAAAAAAAAAAAAA/aHR0cHM6Ly94Lm9yZy9h`,
+      );
+      eq(
+        [proxied.status, proxied.headers.get("content-security-policy")],
+        [
+          403,
+          "default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox",
+        ],
+        "image proxy: its own sandboxing policy",
+      );
+      await proxied.arrayBuffer();
+      // A page: the site-wide policy (Astro's, with its script hashes) and the gateway's
+      // frame-ancestors, both in effect.
+      const home = await fetch(`${BASE}/`, { headers: { cookie: "" } });
+      const meta =
+        /<meta http-equiv="content-security-policy" content="([^"]*)"/.exec(
+          await home.text(),
+        );
+      const policy = `${home.headers.get("content-security-policy") ?? ""}; ${meta?.[1] ?? ""}`;
+      expect(
+        [
+          "frame-ancestors 'none'",
+          "object-src 'none'",
+          "base-uri 'none'",
+          "img-src 'self' data: blob:",
+        ].every((d) => policy.includes(d)) &&
+          /script-src 'self'( 'sha256-[^']+')*/.test(policy),
+        `a page's policy: ${policy}`,
       );
       const v = await call<Readme>("GET", `${V}/readme?ref=docs`, as);
       eq(
