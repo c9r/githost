@@ -3,10 +3,6 @@
 // used, with the tool's answer folded under it. Pure: the session page renders it on the server and
 // the Transcript island goes on from where that stopped.
 
-import type { GitEvent } from "./api";
-import { sessionOf, refWords } from "./feedrows";
-import { commitPath, issuePath, pullPath } from "./format";
-
 type Json = Record<string, unknown>;
 
 export type Row =
@@ -286,116 +282,30 @@ export function anchor<A extends Act>(
   return out;
 }
 
-/** An event of the agent's as an act of this session's, or null when it isn't one to show. */
-export function actOf(
-  e: GitEvent,
-): (Act & { key: string; session: string | null }) | null {
-  const key = `e${String(e.id)}`;
-  if (e.type === "ref.updated") {
-    if (/^0+$/.test(e.new)) return null;
-    const r = refWords(e.ref);
-    if (r.kind === "pull") return null;
-    const s = sessionOf(e) ?? null;
-    return {
-      key,
-      session: s,
-      at: e.at,
-      verb: r.kind === "tag" ? "tagged" : "pushed to",
-      what: `${r.name} in ${e.repo}`,
-      href: commitPath(e.repo, e.new),
-      code: e.new.slice(0, 7),
-      icon: "git-commit",
-    };
-  }
-  const where = `${e.repo}#${e.number}`;
-  const href = e.pull
-    ? pullPath(e.repo, e.number)
-    : issuePath(e.repo, e.number);
-  if (e.type === "issue_comment")
-    return {
-      key,
-      session: null,
-      at: e.at,
-      verb: "commented on",
-      what: where,
-      href,
-      icon: "comment",
-    };
-  if (e.type === "pull_request_review")
-    return {
-      key,
-      session: null,
-      at: e.at,
-      verb:
-        e.state === "APPROVED"
-          ? "approved"
-          : e.state === "CHANGES_REQUESTED"
-            ? "requested changes on"
-            : "reviewed",
-      what: where,
-      href,
-      icon: "check-circle",
-    };
-  if (e.type === "pull_request_review_comment")
-    return {
-      key,
-      session: null,
-      at: e.at,
-      verb: "commented on",
-      what: where,
-      href,
-      icon: "comment",
-    };
-  const verb =
-    e.merged === true
-      ? "merged"
-      : e.action === "opened"
-        ? "opened"
-        : e.action === "closed"
-          ? "closed"
-          : e.action === "reopened"
-            ? "reopened"
-            : null;
-  if (verb === null) return null;
-  return {
-    key,
-    session: null,
-    at: e.at,
-    verb,
-    what: where,
-    href,
-    icon: e.merged === true ? "git-merge" : "git-pull-request",
-  };
+/**
+ * Whether an act at `at` is this session's. A push made with a session token records its session
+ * page as its provenance (docs/api/record.md "Provenance"), and that decides, whenever it came.
+ * Anything else (a comment, a push naming no session or another kind of session) counts if it
+ * happened while this session ran, by githost's clock.
+ */
+export function ownAct(
+  at: number,
+  session: string | null,
+  s: { start: number; end: number | null; url: string },
+): boolean {
+  if (session !== null && SESSION_PAGE.test(pathOf(session)))
+    return sameSession(session, s.url);
+  return at >= s.start && (s.end === null || at <= s.end);
 }
 
-/**
- * The agent's acts that came from this session: what it did between the session's start and end,
- * by githost's clock. A push that names a session (its Agent-Session trailer) counts only for the
- * session it names.
- */
-export function sessionActs(
-  events: GitEvent[],
-  s: { id: string; start: number; end: number | null; url: string },
-): (Act & { key: string })[] {
-  const out: (Act & { key: string })[] = [];
-  for (const e of events) {
-    // An act made with a session token names its session (runner-server, coming): that decides.
-    const named = (e as { session?: unknown }).session;
-    if (typeof named === "string" && /^[0-9a-f]{20}$/.test(named)) {
-      if (named !== s.id) continue;
-    } else if (e.at < s.start || (s.end !== null && e.at > s.end)) continue;
-    const a = actOf(e);
-    if (a === null) continue;
-    if (
-      a.session !== null &&
-      !/^[0-9a-f]{20}$/.test(a.session) &&
-      !sameSession(a.session, s.url)
-    )
-      continue;
-    out.push(a);
+const SESSION_PAGE = /^\/agents\/[^/]+\/sessions\/[0-9a-f]{20}\/?$/;
+const pathOf = (url: string): string => {
+  try {
+    return new URL(url, "http://x").pathname;
+  } catch {
+    return "";
   }
-  return out.sort((x, y) => x.at - y.at);
-}
+};
 
 /** Whether a session URL names this session's page (on whatever host wrote it). */
 export function sameSession(url: string, page: string): boolean {

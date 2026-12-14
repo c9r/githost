@@ -17,7 +17,8 @@ import { agentPath, agentsPath, issuePath, runnersPath, sessionPath, sessionsPat
 import { flash, load } from "../../../../lib/page";
 import { issueFilePath } from "../../../../lib/record";
 import { endedWords, failedWhy, goalWords, listRunners, loadSessions, readTranscript, shownState, transcriptApi, type Runner } from "../../../../lib/sessions";
-import { anchor, parse, sessionActs } from "../../../../lib/transcript";
+import { anchor, parse } from "../../../../lib/transcript";
+import { sessionActs } from "../../../../lib/acts";
 import Icon from "../../../../components/Icon.astro";
 import { loadAccount } from "../../../../lib/users";
 
