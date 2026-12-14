@@ -155,6 +155,14 @@
   --lh-tight: 1.25;
   --lh-normal: 1.5;
   --lh-body: 1.6;
+  /* Prose by kind (design-head, 2026-12-13). A document (a file, a doc page, the Overview's status,
+     a plan, a decision) reads at 16 on 1.6, as GitHub reads a README; talk (a comment, a review, an
+     issue's or pull request's opening body, even one kept in a file) at 14 on 1.5, as GitHub reads
+     a conversation. Rendered Markdown is a document unless marked .talk (content.css). */
+  --text-doc: var(--text-md);
+  --lh-doc: var(--lh-body);
+  --text-talk: var(--text-sm);
+  --lh-talk: var(--lh-normal);
   --fw-normal: 400;
   --fw-medium: 500;
   --fw-semibold: 600;
