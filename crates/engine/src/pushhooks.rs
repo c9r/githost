@@ -36,9 +36,10 @@ pub const REFS: usize = 21;
 /// Matchers, and globs per matcher, at most (the gateway refuses a registration past these).
 pub const MATCHERS: usize = 64;
 pub const GLOBS: usize = 32;
-/// Steps of glob matching per matcher per push (owners.rs's budgeted matcher); past it that
-/// matcher is cut. Per matcher, so register.ts's globs can't spend a built-in's: keep-comments
-/// still sees an admin's .githost/-only push, the way out of a broken hook.
+/// Steps of glob matching per push (owners.rs's budgeted matcher) for register.ts's matchers
+/// together, and as many for each built-in on its own; past one, the matchers it served are cut.
+/// A built-in's own, so register.ts's globs can't spend it: keep-comments still sees an admin's
+/// .githost/-only push, the way out of a broken hook.
 const GLOB_STEPS: u64 = 2_000_000;
 /// `.githost/register.ts`'s size, at most.
 pub const REGISTER_MAX: u64 = 128 * 1024;
@@ -57,6 +58,9 @@ pub struct MatcherSpec {
     /// Wants the old and new text of the paths it covers.
     #[serde(default)]
     pub c: bool,
+    /// A built-in (keep-comments): its glob steps are its own, never register.ts's to spend.
+    #[serde(default)]
+    pub b: bool,
 }
 
 impl Spec {
@@ -205,7 +209,8 @@ pub fn wants(commands: &[(String, String, String)], head: Option<(&str, ObjectId
 
 /// The change lists for `wants`, under `spec`'s matchers.
 pub fn changes(db: impl Db, spec: &Spec, wants: Vec<Want>) -> Vec<RefChanges> {
-    let globs = (0..spec.m.len()).map(|_| Budget::new(GLOB_STEPS)).collect();
+    // Slot 0: register.ts's matchers, shared; slot 1 + i: built-in i's own.
+    let globs = (0..=spec.m.len()).map(|_| Budget::new(GLOB_STEPS)).collect();
     let mut st = State { budget: BUDGET, glob: globs, paths: 0, text: 0 };
     let all: Vec<u16> = (0..spec.m.len() as u16).collect();
     let mut out = Vec::new();
@@ -223,7 +228,8 @@ pub fn changes(db: impl Db, spec: &Spec, wants: Vec<Want>) -> Vec<RefChanges> {
         if ok.is_none() {
             cut = all.clone();
         }
-        cut.extend(walk.st.glob.iter().enumerate().filter(|(_, b)| b.spent()).map(|(i, _)| i as u16));
+        let spent = |i: usize| walk.st.glob[slot(spec, i)].spent();
+        cut.extend((0..spec.m.len()).filter(|&i| spent(i)).map(|i| i as u16));
         let mut list = renames(walk.out, &walk.added);
         content(db, spec, &mut list, walk.st);
         cut.sort_unstable();
@@ -237,7 +243,7 @@ pub fn changes(db: impl Db, spec: &Spec, wants: Vec<Want>) -> Vec<RefChanges> {
 
 struct State {
     budget: usize,
-    /// Per matcher, in the spec's order.
+    /// Glob budgets: [`slot`]'s.
     glob: Vec<Budget>,
     /// Changes reported so far, over every ref.
     paths: usize,
@@ -283,7 +289,7 @@ impl<D: Db> Walk<'_, D> {
     fn matchers(&mut self, path: &str) -> Vec<u16> {
         let mut out = Vec::new();
         for (i, m) in self.spec.m.iter().enumerate() {
-            let b = &mut self.st.glob[i];
+            let b = &mut self.st.glob[slot(self.spec, i)];
             if m.p.is_empty() || m.p.iter().any(|g| glob(g.trim_start_matches('/'), path, b)) {
                 out.push(i as u16);
             }
@@ -354,6 +360,11 @@ impl<D: Db> Walk<'_, D> {
         }
         Some(())
     }
+}
+
+/// Matcher `i`'s glob budget: its own for a built-in, else the one register.ts's matchers share.
+fn slot(spec: &Spec, i: usize) -> usize {
+    if spec.m[i].b { 1 + i } else { 0 }
 }
 
 /// A glob's literal start (up to its first wildcard segment) and a directory agree: one is a
@@ -537,7 +548,7 @@ mod tests {
     use crate::protect::Both;
 
     fn spec(m: &[(&[&str], bool)]) -> Spec {
-        Spec { m: m.iter().map(|(p, c)| MatcherSpec { p: p.iter().map(|s| s.to_string()).collect(), c: *c }).collect() }
+        Spec { m: m.iter().map(|(p, c)| MatcherSpec { p: p.iter().map(|s| s.to_string()).collect(), c: *c, b: false }).collect() }
     }
     fn run(r: &Repo, s: &Spec, name: &str, old: Option<ObjectId>, new: ObjectId) -> Vec<RefChanges> {
         let live = gix::odb::at(r.dir.join(".git/objects"), gix::hash::Kind::Sha1).unwrap();
@@ -624,9 +635,13 @@ mod tests {
         let fix = r.commit(".githost/register.ts", "export function register(on) {}", "fix");
         let hostile: Vec<String> = (0..GLOBS).map(|i| format!("{}Z{i}", "**?".repeat(10))).collect();
         let hostile: Vec<&str> = hostile.iter().map(|s| s.as_str()).collect();
-        let got = run(&r, &spec(&[(&hostile, false), (&["**/issues/**"], false)]), "refs/heads/main", Some(base), fix);
+        let mut s = spec(&[(&hostile, false), (&["**/issues/**"], false)]);
+        s.m[1].b = true;
+        let t = std::time::Instant::now();
+        let got = run(&r, &s, "refs/heads/main", Some(base), fix);
+        eprintln!("hostile globs: {:?}", t.elapsed());
         let cut = got.first().map(|g| g.cut.clone()).unwrap_or_default();
-        assert!(!cut.contains(&1), "keep-comments was cut by another matcher's globs: {cut:?}");
+        assert_eq!(cut, [0], "register.ts's matcher is cut, keep-comments isn't");
     }
 
     #[test]

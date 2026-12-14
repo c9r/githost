@@ -133,7 +133,7 @@ describe("push hooks", () => {
           { p: ["notes/**"], c: true },
           { p: [], c: false },
           { p: [], c: false },
-          { p: ["**/issues/**"], c: false },
+          { p: ["**/issues/**"], c: false, b: true },
         ],
       }),
     );

@@ -45,6 +45,8 @@ export const BUILTIN = "keep-comments";
 interface SpecMatcher {
   p: string[];
   c: boolean;
+  /** A built-in: the engine gives it a glob budget of its own (pushhooks.rs GLOB_STEPS). */
+  b?: true;
 }
 
 /** The engine's matchers for `reg`: its hooks in order, then keep-comments (paths only) if on. */
@@ -52,9 +54,12 @@ export function matchers(reg: Registration): SpecMatcher[] {
   // A registration that fails its checks (stored before them) sends none: judge() refuses for it,
   // and the engine still answers the .githost/ push that fixes it.
   if (registrationProblem(reg) !== null) return [];
-  const out = reg.hooks.map((h) => ({ p: h.paths ?? [], c: h.content }));
+  const out: SpecMatcher[] = reg.hooks.map((h) => ({
+    p: h.paths ?? [],
+    c: h.content,
+  }));
   const kept = reg.builtins[BUILTIN];
-  if (kept !== null) out.push({ p: kept, c: false });
+  if (kept !== null) out.push({ p: kept, c: false, b: true });
   return out;
 }
 
