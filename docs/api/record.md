@@ -220,7 +220,7 @@ type Record = {
   branches_truncated: boolean;
   // Both pages, for the page's project and everything below it:
   notes: { path: string; project: string | null; heading: string; last: Commit }[];   // ≤ 20 *.md changed in the default branch's last 20 commits, status files left out
-  activity: (Commit & { branch: string; project: string })[];   // ≤ 30, newest first; `activity_more` (a project page) says it has more, in its git log. `project`: the deepest project it counts toward, "" the root (Activity's project). The root: across branches (gh-readonly-queue/* left out). A project: its commits and its sub-projects', on any branch
+  activity: (Commit & { branch: string; project: string })[];   // ≤ 30, newest first; `activity_more` (a project page) says it has more, in its git log. `project`: the deepest project holding all its work, "" the root (Activity's project). The root: across branches (gh-readonly-queue/* left out). A project: its commits and its sub-projects', on any branch
   for_you: { path: string; branch: string; project: string | null; line: number; text: string;
              last: Commit | null }[];   // ≤ 50, the repository's administrators only (others: [])
   decisions: Decisions | null;   // the page's project and below; null without `decisions:` (see "Decisions")
@@ -245,9 +245,10 @@ million files costs no more than a smaller one; detection that stops early sets
 `projects_truncated`.
 
 **Activity's project.** Every activity row, on the root's page and a project's, says in `project`
-the deepest project the commit counts toward: of the projects holding a path it changes, the one
-deepest down (the first by path among equally deep ones), and `""` for the root, including a commit
-that changes only files outside every other project. A merge counts toward what it brought in: its
+the deepest project holding all the commit's work: one project's commit is that project's, and a
+commit across sibling projects is their nearest common project's, `""` when that's the root (as is a
+commit that changes files outside every other project). A project's page still lists every commit
+counted toward it or below, whatever its row's `project`. A merge's work is what it brought in: its
 changes against its first parent. A commit the walks above attributed is read from them; another
 on the root's page (older than them, or a merge) is diffed for it, at most 30 rows, within the same
 tree and entry bounds, so a diff the bounds cut short can read shallower than it is. A summary
