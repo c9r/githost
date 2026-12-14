@@ -1,7 +1,7 @@
 ---
 /**
  * Latest changes on the Record home: the record summary's activity, grouped by the project each
- * change counts toward (older summaries: by branch), newest project first. A change on a branch
+ * change counts toward, newest project first. A change on a branch
  * other than the default or the project's own says "on <branch>". Each project shows its 3 newest
  * changes, and the rest behind "n more in <project>", so every active project gets a line. Who is
  * the commit author.
@@ -12,28 +12,21 @@ import { shortRef, type RecordActivity } from "../../lib/record";
 interface Props {
   repo: string;
   rows: RecordActivity[];
-  /** The default branch's short name; its changes belong to the root project, `root`. */
+  /** The default branch's short name. */
   base: string;
+  /** The root project's name, heading its changes. */
   root: string;
 }
 const { repo, rows, base, root } = Astro.props;
 const PER_PROJECT = 3;
-const byBranch = (branch: string) => {
-  const b = shortRef(branch);
-  if (b === base) return root;
-  return b.startsWith("project/") ? b.slice("project/".length) : b;
-};
-const place = (r: RecordActivity) => (r.project === undefined ? byBranch(r.branch) : r.project === "" ? root : r.project);
 const groups = new Map<string, RecordActivity[]>();
-for (const r of rows) groups.set(place(r), [...(groups.get(place(r)) ?? []), r]);
-// Groups that are projects by path (the summary said so), not a branch's name.
-const projects = new Set(rows.flatMap((r) => (r.project !== undefined && r.project !== "" ? [r.project] : [])));
-/** A group's heading: a project's name (its path's last folder), or a branch. */
-const title = (where: string) => (projects.has(where) ? (where.split("/").at(-1) ?? where) : where);
-/** The branch to name beside a change in `where`'s group: not the default, nor the project's own. */
+for (const r of rows) groups.set(r.project, [...(groups.get(r.project) ?? []), r]);
+/** A group's heading: its project's name (its path's last folder), or the root's. */
+const title = (where: string) => (where === "" ? root : (where.split("/").at(-1) ?? where));
+/** The branch to name beside a change in `where`'s group: not the default, nor the project's own (`project/<name>`). */
 const elsewhere = (where: string) => (branch: string) => {
   const b = shortRef(branch);
-  return b === base || byBranch(b) === where || byBranch(b) === title(where) ? null : b;
+  return b === base || b === `project/${where}` || b === `project/${title(where)}` ? null : b;
 };
 ---
 <ul class="changes">
