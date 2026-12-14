@@ -159,7 +159,8 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
                         const at = js === "failure" || js === "timed_out" || js === "cancelled" ? settledSteps(j).find((x) => x.conclusion === "failure" || x.conclusion === "timed_out" || x.conclusion === "cancelled") : null;
                         return at ? <span class="small failed-at">{js === "cancelled" ? "stopped" : "failed"} at {at.name}</span> : null;
                       })()}
-                      {/* "after build" said what the arrow into the card says. */}
+                      {/* The arrow into the card shows what it waits on; words for assistive tech. */}
+                      {j.needs.length > 0 && <span class="sr-only">, after {j.needs.join(", ")}</span>}
                     </li>
                   );
                 })}
