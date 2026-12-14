@@ -478,7 +478,7 @@ function ghLocal(): WorkerOptions {
 /**
  * The gateway, with the web UI beside it on its service binding, in one Miniflare in this process
  * (scripts/workers.ts). State goes where `wrangler dev --persist-to <state>/wrangler` kept it
- * (its v3 directory), so a state directory from before the move opens as it was.
+ * before the move to cf (its v3 directory), so an older state directory opens as it was.
  */
 async function startGateway(): Promise<void> {
   miniflare = await startWorkers({

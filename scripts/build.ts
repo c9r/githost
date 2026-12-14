@@ -1,5 +1,5 @@
 // Build the native engine and CI runner, the wire crate for wasm (staged at
-// apps/gateway/build/wire.wasm), the web UI (apps/web, Astro, into apps/web/dist), and the MCP views
+// apps/gateway/build/wire.wasm), the web UI (apps/web, Astro, into apps/web/.cloudflare/output), and the MCP views
 // (apps/gateway/src/mcp/views/*.html, each one self-contained page).
 //
 // The four are independent and run in parallel. The wasm build has its own target directory

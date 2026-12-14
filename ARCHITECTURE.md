@@ -57,20 +57,20 @@ Every Worker request makes a small, fixed number of subrequests, whatever the si
 
 | Path | What | Runs in |
 |---|---|---|
-| `apps/gateway` | TS Worker `githost-gateway`: routing, auth, git smart HTTP, the REST, GraphQL and MCP APIs, `/acceptance/*`, every Durable Object and queue consumer | Worker (`wrangler dev` locally) |
+| `apps/gateway` | TS Worker `githost-gateway`: routing, auth, git smart HTTP, the REST, GraphQL and MCP APIs, `/acceptance/*`, every Durable Object and queue consumer | Worker (built by `cf build`; locally in one Miniflare with the web UI) |
 | `apps/web` | TS Worker `githost-web`: the UI, Astro SSR with React islands. It reaches the gateway only through the service binding `GatewayService` (entrypoint `UiApi`); the gateway hands it every non-API page through its binding `WebService`. Static files are its `ASSETS` | Worker |
 | `crates/wire` | Git wire format: pkt-line, ref advertisement, receive-pack commands, report-status, upload-pack request parsing. No I/O. | wasm in the gateway (`apps/gateway/src/wire.ts`); native in the engine |
 | `crates/engine` | Native `gix` engine: indexes and checks pushed packs, negotiates and generates fetch packs, and everything else that computes (code reads, merges, repacks, search) | Container in production; a native process locally |
 | `crates/commit` | Commits made on the server (`Repo.commitFiles`): new trees and the commit object from the tree mirror's rows, with no engine call | wasm in the gateway (`apps/gateway/src/commitwasm.ts`) |
 | `crates/runner` | The CI runner: checks out, runs workflow jobs, reports back | Container in production (one per dispatch, started by the `Runner` DO, `src/ci/runner.ts`); a native process locally |
-| `scripts/serve.ts` | `pnpm acceptance:serve`: builds, starts the engine on loopback, runs `wrangler dev` on `127.0.0.1:$PORT`, prints `ready` | Node |
-| `scripts/build.ts` | In parallel: `cargo build` of the engine and runner, of the wasm (own target dir, copied to `apps/gateway/build/wire.wasm`), and the Astro build of `apps/web`, which is skipped when a hash of its inputs is unchanged. Runs at `pnpm install` (postinstall, never failing it) and again, as a no-op when nothing changed, in serve | Node |
+| `scripts/serve.ts` | `pnpm acceptance:serve`: builds, starts the engine on loopback, runs both Workers' Build Output in one Miniflare on `127.0.0.1:$PORT` (`scripts/workers.ts`; why not `cf dev` or `wrangler dev`: program `projects/selfhost/notebooks/deps.md`), prints `ready` | Node |
+| `scripts/build.ts` | In parallel: `cargo build` of the engine and runner, of the wasm (own target dir, copied to `apps/gateway/build/wire.wasm`), the gateway's `cf build --mode local`, and the Astro build of `apps/web`, which is skipped when a hash of its inputs is unchanged. Runs at `pnpm install` (postinstall, never failing it) and again, as a no-op when nothing changed, in serve | Node |
 | `scripts/gate.ts` | `pnpm gate:quick`: the quick gate. Builds once, then runs every suite in parallel; see "Gates" below | Node |
 | `tests/battery` | Our stand-in for the owner's acceptance battery (owned by `battery`) | Node + git |
 
-## Bindings (`apps/gateway/wrangler.production.jsonc`, `apps/web/wrangler.jsonc`)
+## Bindings (`apps/gateway/cloudflare.config.ts` with `resources.ts`, `apps/web/cloudflare.config.ts`)
 
-Every binding a deployed instance has, and where this file describes it. `wrangler.jsonc` is the same for local development, with `HookLoader` added and no containers (the engine and runner are native processes).
+Every binding a deployed instance has, and where this file describes it. One config serves every mode: `--mode production` for a deploy, and any other mode for local development, with no containers (the engine and runner are native processes).
 
 **Naming** (the owner's backend conventions): a binding's case says what it is. Durable Object namespaces, services, queue producers and other bindings with methods are PascalCase and end in their kind: `EngineDomain`, `WebService`, `WakeQueue`, `AnonLimiter`. D1 databases, KV namespaces and R2 buckets are lowercase and named for what they hold: `accounts`, `packs` (and plat-fetch's `facts`, `facts_<i>` if it ever has more than one). Vars and secrets are SCREAMING_SNAKE (`ENGINE_URL`, `NOTIFY_SETTLE`), so a binding never reads as a setting. Queue names are prefixed kebab-case (`githost-notify-deliver`). Three exceptions: `ASSETS`, the name Astro's Cloudflare adapter reads; the queues and `REGISTRY` that the event-path steps remove (program `projects/architecture/events.md`), which keep their names until they go; and `REPO`, `ACCOUNT`, `TENANT`, `INBOX` and `RUNNER_QUEUE`, the Durable Objects being rebuilt as Domains, which keep their names until each is deleted at its cutover, because the new classes take the scheme's names (`RepoDomain`, `AccountDomain` and so on), and renaming the old ones first would move every caller twice. A binding's name is configuration, not stored data: renaming one moves no state, since queues and consumers are found by queue name, Durable Objects by class, and D1 and R2 by name.
 
