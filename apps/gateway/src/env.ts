@@ -30,6 +30,8 @@ export interface Env {
   COLLAB_QUEUE?: Queue<QueueBody>;
   NOTIFY_QUEUE?: Queue<NotifyMessage>;
   NOTIFY_DELIVER?: Queue<unknown>;
+  /** An agent has a delivery waiting and isn't taking (events/wake.ts); the runner consumes it. */
+  WAKE?: Queue<unknown>;
   HOOKS_QUEUE?: Queue<QueueBody>;
   HOOK_DELIVERIES?: Queue<unknown>;
   /** Webhook retry delays in seconds, comma-separated (default 60,300,1800,7200,21600). */

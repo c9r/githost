@@ -14,6 +14,8 @@ import inbox0008 from "../../migrations/inbox/0008-decisions.sql";
 import inbox0009 from "../../migrations/inbox/0009-watches-lowercase.sql";
 import notify0001 from "../../migrations/notify/0001-slots.sql";
 import notify0002 from "../../migrations/notify/0002-rings.sql";
+import notify0003 from "../../migrations/notify/0003-wake.sql";
+import { tookNow, wakeDue } from "./wake";
 import { handleOf } from "./emit";
 import { tenantStub } from "../env";
 import { ACCEPTANCE_TENANT } from "../tenant";
@@ -269,6 +271,7 @@ export const INBOX_MIGRATIONS: readonly Migration[] = [
   },
   { aspect: "notify", version: 1, name: "slots", sql: notify0001 },
   { aspect: "notify", version: 2, name: "rings", sql: notify0002 },
+  { aspect: "notify", version: 3, name: "wake", sql: notify0003 },
   { aspect: "stats", version: 1, name: "counts", sql: stats0001 },
   {
     aspect: "inbox",
@@ -508,7 +511,23 @@ export class Inbox extends CountedDurableObject<Env> {
     });
     // The push pass sends them, at most PUSH_PER_TURN fetches an alarm turn.
     if (fired.length > 0) await retainBy(this.ctx.storage, "push", t);
-    // Whoever is waiting for a delivery (take) looks again.
+    // Whoever is waiting for a delivery (take) looks again; if no one is, the wake queue hears
+    // of it once (events/wake.ts): 1 subrequest, at most once until the agent takes again.
+    const login = turn[0]?.login;
+    if (
+      fired.length > 0 &&
+      login !== undefined &&
+      this.env.WAKE !== undefined
+    ) {
+      const wake = wakeDue(
+        this.sql,
+        login,
+        this.waiters.size > 0,
+        fired.flatMap((f) => [f.actor?.login, ...f.change.by]),
+        t,
+      );
+      if (wake !== undefined) await this.env.WAKE.send(wake);
+    }
     if (fired.length > 0) for (const w of [...this.waiters]) w();
     if (fired.length > 0)
       await retainBy(
@@ -982,6 +1001,8 @@ export class Inbox extends CountedDurableObject<Env> {
   ): Promise<{ delivery: AgentDelivery | null }> {
     const deadline =
       Date.now() + Math.min(Math.max(waitS, 0), WAIT_MAX_S) * 1000;
+    // The agent is taking: no wake while it does (events/wake.ts).
+    tookNow(this.sql, Date.now());
     for (;;) {
       const t = Date.now();
       const ready = readyLines(this.sql, t, scope);

@@ -64,6 +64,8 @@
       { "binding": "COLLAB_QUEUE", "queue": "githost-collab" },
       { "binding": "NOTIFY_QUEUE", "queue": "githost-notify" },
       { "binding": "NOTIFY_DELIVER", "queue": "githost-notify-deliver" },
+      // An agent with a delivery waiting and no one taking (src/events/wake.ts): the runner consumes it.
+      { "binding": "WAKE", "queue": "githost-wake" },
       { "binding": "HOOKS_QUEUE", "queue": "githost-hooks" },
       { "binding": "HOOK_DELIVERIES", "queue": "githost-hook-deliveries" },
       { "binding": "SEARCH_INDEX", "queue": "githost-search" }
