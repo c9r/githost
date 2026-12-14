@@ -254,6 +254,25 @@ async function main(): Promise<void> {
       await commitFiles(g, "seed", 1);
       const seed = await git(g, "push", "-q", "origin", "main");
       expect(seed.code === 0, `seed push: ${seed.out}`);
+      // On basic, four clones the engine serves at once (shallow ones always are) each stream
+      // their pack in one 16 MiB part (the engine's UPLOAD_PART), and all four land.
+      const seedTip = (await git(g, "rev-parse", "HEAD")).out.trim();
+      const seedUrl = grow.url.replace("://", `://${a.name}:${a.token}@`);
+      const onBasic = await Promise.all(
+        [1, 2, 3, 4].map(async (i) => {
+          const dir = join(tmp, `basic-${i}`);
+          const c = await git(tmp, "clone", "-q", "--depth", "1", seedUrl, dir);
+          return {
+            ...c,
+            head: (await git(dir, "rev-parse", "HEAD")).out.trim(),
+          };
+        }),
+      );
+      for (const c of onBasic)
+        expect(
+          c.code === 0 && c.head === seedTip,
+          `a shallow clone on basic: ${c.out} ${c.head}`,
+        );
       // Few objects, many bytes: 64 KB that doesn't compress, past "basic"'s 20 KB of packs.
       writeFileSync(join(g, "blob.bin"), randomBytes(64 * 1024));
       await git(g, "add", "-A");

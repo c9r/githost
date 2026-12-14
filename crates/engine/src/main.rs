@@ -590,6 +590,13 @@ fn index_streamed(pack_dir: &Path, write: impl FnOnce(&mut dyn Write) -> Res<()>
 /// match the gateway's packstore PART.
 const PART: usize = 64 << 20;
 
+/// The part an `Upload` sends: 16 MiB. Each clone or archive the engine serves holds one in
+/// memory while it streams, so this is what concurrent clones add per clone (64 MiB parts made ten
+/// clones 640 MiB on basic's 1 GiB). R2 parts are 5 MiB at least and 10,000 at most, so 16 MiB
+/// parts still take an object of 160 GB; at most PART, the gateway's per-request body.
+const UPLOAD_PART: usize = 16 << 20;
+const _: () = assert!(UPLOAD_PART <= PART && UPLOAD_PART >= 5 << 20);
+
 /// Store a pack file in R2 as one object, `packs/<key>`, through the gateway: a single put if
 /// it fits in one request, otherwise a multipart upload this loop drives, one part per request.
 pub(crate) fn upload(cfg: &Cfg, key: &str, path: &Path) -> Res<()> {
@@ -599,14 +606,16 @@ pub(crate) fn upload(cfg: &Cfg, key: &str, path: &Path) -> Res<()> {
 /// Store a file as one R2 object through the internal route at `base` (the same single put or
 /// multipart protocol for every object kind).
 pub(crate) fn upload_to(cfg: &Cfg, base: &str, key: &str, path: &Path) -> Res<()> {
-    let mut up = Upload::new(cfg, base, key);
+    // A file already on disk goes up in the largest parts (PART): fewer requests, and a file upload
+    // (a push stored, a repack) isn't what runs many at once.
+    let mut up = Upload::with_part(cfg, base, key, PART);
     std::io::copy(&mut std::fs::File::open(path)?, &mut up)?;
     up.finish()?;
     Ok(())
 }
 
 /// An R2 object written as it is produced, through the internal route at `base`: bytes collect
-/// in memory up to one part (`PART`); the first full part starts a multipart upload, and each
+/// in memory up to one part (`UPLOAD_PART`); the first full part starts a multipart upload, and each
 /// later one is sent as it fills. What fits in one part is a single put at `finish`. So nothing
 /// is written to disk, and memory holds one part at most. Dropped unfinished, it aborts a
 /// multipart upload it started.
@@ -624,7 +633,7 @@ pub(crate) struct Upload<'a> {
 
 impl<'a> Upload<'a> {
     pub(crate) fn new(cfg: &'a Cfg, base: &str, key: &str) -> Self {
-        Self::with_part(cfg, base, key, PART)
+        Self::with_part(cfg, base, key, UPLOAD_PART)
     }
 
     fn with_part(cfg: &'a Cfg, base: &str, key: &str, part: usize) -> Self {
@@ -2531,6 +2540,37 @@ pub(crate) mod upload_tests {
                 ("POST", "/k/uploads/u1/complete", c[4].2),
             ]
         );
+    }
+
+    #[test]
+    fn concurrent_streams_each_hold_and_send_at_most_one_upload_part() {
+        // Ten clones streaming at once: each sends equal parts of UPLOAD_PART and the rest, so the
+        // memory each holds is one part (16 MiB), not one PART (64 MiB).
+        use super::UPLOAD_PART;
+        let (url, seen) = gateway();
+        let cfg = cfg(&url);
+        let n = UPLOAD_PART + UPLOAD_PART / 4;
+        std::thread::scope(|s| {
+            for i in 0..10 {
+                let (cfg, url) = (&cfg, &url);
+                s.spawn(move || {
+                    let mut up = Upload::new(cfg, &format!("{url}/k{i}"), "k");
+                    let chunk = vec![i as u8; 1 << 20];
+                    let mut left = n;
+                    while left > 0 {
+                        let k = left.min(chunk.len());
+                        up.write_all(&chunk[..k]).unwrap();
+                        assert!(up.buf.capacity() <= UPLOAD_PART, "{}", up.buf.capacity());
+                        left -= k;
+                    }
+                    assert_eq!(up.finish().unwrap(), n as u64);
+                });
+            }
+        });
+        let puts: Vec<usize> = calls(&seen).into_iter().filter(|(m, p, _)| m == "PUT" && p.contains("/uploads/")).map(|(_, _, n)| n).collect();
+        assert_eq!(puts.len(), 20, "two parts each: {puts:?}");
+        assert_eq!(puts.iter().filter(|&&b| b == UPLOAD_PART).count(), 10);
+        assert_eq!(puts.iter().filter(|&&b| b == UPLOAD_PART / 4).count(), 10);
     }
 
     #[test]
