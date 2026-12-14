@@ -156,7 +156,7 @@ export const NEEDS: Record<string, string> = {
   ...fields("PullRequest", `${SHARED} comments`, "issue"),
   ...fields(
     "PullRequest",
-    "merged mergedAt isDraft maintainerCanModify baseRefName headRefName headRefOid baseRefOid isCrossRepository headRepository headRepositoryOwner autoMergeRequest isInMergeQueue isMergeQueueEnabled mergeQueue mergeQueueEntry",
+    "merged mergedAt mergedBy isDraft maintainerCanModify baseRefName headRefName headRefOid baseRefOid isCrossRepository headRepository headRepositoryOwner autoMergeRequest isInMergeQueue isMergeQueueEnabled mergeQueue mergeQueueEntry",
     "pullBase",
   ),
   ...fields("MergeQueue", "configuration entries", "mergeQueue"),

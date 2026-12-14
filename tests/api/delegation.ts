@@ -570,6 +570,37 @@ export async function run(t: Helpers) {
         ["APPROVED", "LGTM", [lee.name]],
         "the review",
       );
+      // GraphQL says the same (gh reads reviews there).
+      const g = await call<{
+        data?: {
+          repository: {
+            pullRequest: {
+              reviews: {
+                nodes: {
+                  author: Login;
+                  state: string;
+                  delegatedBy: Login[];
+                }[];
+              };
+            };
+          };
+        };
+        errors?: unknown;
+      }>("POST", "/api/graphql", {
+        ...as(lee),
+        body: {
+          query: `query($o: String!, $r: String!, $n: Int!) { repository(owner: $o, name: $r) { pullRequest(number: $n) { reviews(first: 20) { nodes { author { login } state delegatedBy { login } } } } } }`,
+          variables: { o: "acceptance", r: repo, n: pr },
+        },
+      });
+      const gr = g.json.data?.repository.pullRequest.reviews.nodes.find(
+        (x) => x.author.login === kim.name,
+      );
+      eq(
+        [gr?.state, gr?.delegatedBy.map((u) => u.login), g.json.errors],
+        ["APPROVED", [lee.name], undefined],
+        `GraphQL review: ${g.text}`,
+      );
       const pull = await ok<Pull>("GET", `${V}/pulls/${pr}`, as(lee));
       eq(
         pull.delegated_approvals?.map((x) => [

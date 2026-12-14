@@ -97,7 +97,14 @@ export function issueJson(c: C, i: IssueData) {
     closed_at: iso(i.closedAt),
     created_at: iso(i.createdAt),
     updated_at: iso(i.updatedAt),
-    closed_by: user(c, i.closedBy, i.closedByKind),
+    closed_by:
+      i.closedBy === null
+        ? null
+        : authorUser(c, i.closedBy, i.closedByKind, {
+            id: i.closedById,
+            owner: i.closedByOwner,
+            ownerType: i.closedByOwnerType,
+          }),
     author_association: "COLLABORATOR",
     reactions: reactionsJson(c, url, i.reactions),
   };
@@ -154,7 +161,11 @@ export function issueEventJson(
     id: e.id,
     node_id: btoa(`IE_${e.id}`),
     url: `${c.apiBase}/issues/events/${e.id}`,
-    actor: user(c, e.actor, e.actorKind),
+    actor: authorUser(c, e.actor, e.actorKind, {
+      id: e.actorId,
+      owner: e.actorOwner,
+      ownerType: e.actorOwnerType,
+    }),
     event:
       e.event === "synchronize"
         ? "head_ref_force_pushed"

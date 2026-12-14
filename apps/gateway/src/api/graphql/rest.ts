@@ -37,13 +37,21 @@ export interface UserJson {
   name?: string | null;
   html_url?: string | null;
   avatar_url?: string | null;
+  /** Ours, on a Bot: who it acts for ({login, type}), as the REST answer kept it. */
+  agent_owner?: { login: string; type: string | null } | null;
 }
 export function userJson(v: unknown): UserJson | null {
   const o = obj(v);
   if (o === null) return null;
   const login = str(o.login);
   if (login === null || login === "") return null;
+  const owner = obj(o.agent_owner);
+  const ownerLogin = str(owner?.login);
   return {
+    agent_owner:
+      ownerLogin === null || ownerLogin === ""
+        ? null
+        : { login: ownerLogin, type: str(owner?.type) },
     login,
     id: num(o.id),
     node_id: str(o.node_id),
@@ -243,6 +251,7 @@ export interface PullJson extends ConversationJson {
   mergeable_state: string | null;
   merge_queue_entry: QueueEntryJson | null;
   merge_queue_required: boolean;
+  merged_by: UserJson | null;
   additions: number | null;
   deletions: number | null;
   changed_files: number | null;
@@ -287,6 +296,7 @@ export function pullJson(v: unknown): PullJson {
         : null,
     mergeable: typeof m === "boolean" ? m : null,
     mergeable_state: str(o?.mergeable_state),
+    merged_by: userJson(o?.merged_by),
     merge_queue_entry: qe !== null ? queueEntryJson(qe) : null,
     merge_queue_required: o?.merge_queue_required === true,
     additions: num(o?.additions),
@@ -333,6 +343,8 @@ export interface ReviewJson {
   commit_id: string | null;
   reactions: Obj | null;
   html_url: string | null;
+  /** Ours: who delegated the decision this review answered, in order. */
+  delegated_by: UserJson[];
 }
 export function reviewJson(v: unknown): ReviewJson {
   const o = obj(v);
@@ -347,6 +359,9 @@ export function reviewJson(v: unknown): ReviewJson {
     commit_id: str(o?.commit_id),
     reactions: obj(o?.reactions),
     html_url: str(o?.html_url),
+    delegated_by: list(o?.delegated_by, userJson).filter(
+      (u): u is UserJson => u !== null,
+    ),
   };
 }
 

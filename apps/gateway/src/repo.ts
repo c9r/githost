@@ -4521,9 +4521,13 @@ export class Repo extends CountedDurableObject<Env> {
         return false;
       }
       // As the enabler: their id, or none (the site admin's), never the caller's.
-      const by: Actor = { ...a, name: am.by, kind: am.byKind };
+      const by: Actor = {
+        repo: a.repo,
+        name: am.by,
+        kind: am.byKind,
+        ...am.for,
+      };
       if (am.id !== null) by.id = am.id;
-      else delete by.id;
       queue.enqueue(db, by, n, { admin: am.admin, id: am.id }, now);
       return true;
     });
@@ -4619,7 +4623,7 @@ export class Repo extends CountedDurableObject<Env> {
     const out = await this.tx((db, now) => {
       const j = r.ok ? queue.buildJob(this.sql, n, gen) : undefined;
       const packed = pack !== null && pack.objects > 0 && j !== undefined;
-      if (packed)
+      if (packed) {
         this.insertPack(
           pack.key,
           pack.objects,
@@ -4628,6 +4632,11 @@ export class Repo extends CountedDurableObject<Env> {
           j.enqueuer.name,
           undefined,
         );
+        // Provenance: the group's commits were made for the enqueuer (and whoever they act
+        // for), as a merge's are for the merger (pulls/merge.ts).
+        if (r.ok)
+          prov.recordCommits(this.sql, r.made, j.enqueuer, null, now, null);
+      }
       return { built: queue.built(db, n, gen, r, now), packed };
     });
     if ("ok" in out && out.ok.packed) await this.scheduleRepack();
