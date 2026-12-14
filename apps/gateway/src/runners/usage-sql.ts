@@ -7,6 +7,7 @@
 // On an agent's Account DO: each session's sums by model, its recent turns' ids (so a retry or a
 // late duplicate counts once, even from a plugin that restarted) and its activity; and the agent's sums across all its sessions, kept when
 // old sessions go. On a person's or org's: each agent's sums and activity in its list.
+import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "../migrate";
 import usage0001 from "../../migrations/usage/0001-usage.sql";
 

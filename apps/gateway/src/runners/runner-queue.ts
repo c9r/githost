@@ -8,6 +8,7 @@
 // The sessions' moves go on to each agent's Account DO, the record of what is, through an outbox:
 // the call that made them tells up to TELL_INLINE at once, so a start's answer reaches the agent's
 // page in the same request; the alarm tells the rest, TELL_PER_ALARM a turn, retrying on failure.
+import type { DurableObjectState, SqlStorage } from "@cloudflare/workers-types";
 import { CEILINGS } from "../ceilings";
 import { budgetEntryPoints, CountedDurableObject } from "../counted";
 import { type Env, accountStubByLogin } from "../env";

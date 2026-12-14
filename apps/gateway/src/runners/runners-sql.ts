@@ -1,6 +1,7 @@
 // Runners, an aspect of the Account DO: DO SQL. The runners an account (a person or an org)
 // registered, each with its credential's hash. Kept apart from `tokens`: a runner credential
 // authenticates as no account, so the Account's verify() must never find it.
+import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "../migrate";
 import runners0001 from "../../migrations/runners/0001-runners.sql";
 import {

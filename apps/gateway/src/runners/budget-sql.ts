@@ -10,6 +10,7 @@
 // A ledger row at each change keeps the state after it.
 //
 // On a person's or org's Account DO: each agent's state in its list (setListed).
+import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "../migrate";
 import budget0001 from "../../migrations/budget/0001-budget.sql";
 import { usd } from "./prices";
