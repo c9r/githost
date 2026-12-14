@@ -257,7 +257,7 @@ type U = { login: string; type: string };
 function decisionEventJson(c: C, d: Record<string, unknown>) {
   const u = (x: unknown) =>
     typeof x === "object" && x !== null
-      ? user(c, (x as U).login, (x as U).type === "Bot" ? "agent" : "human")
+      ? user(c, (x as U).login, (x as U).type === "Bot" ? "agent" : "user")
       : null;
   const chain = (Array.isArray(d.chain) ? d.chain : []) as {
     from: U;

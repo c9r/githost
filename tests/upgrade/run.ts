@@ -42,7 +42,7 @@ import type { Manifest } from "./seed.ts";
 import type { Snapshot } from "./snapshot.ts";
 import { servePort } from "../port.ts";
 import { seed } from "./seed.ts";
-import { snapshot, compare } from "./snapshot.ts";
+import { snapshot, compare, humanKinds } from "./snapshot.ts";
 import { exercise } from "./exercise.ts";
 import { schemaDrift } from "./schema.ts";
 import { exportRestoreCheck } from "./export-check.ts";
@@ -345,6 +345,10 @@ async function main() {
     check(
       "this code serves everything the baseline wrote",
       compare(before, now),
+    );
+    check(
+      'no kind this code serves says "human" (users-and-agents: a person is "user")',
+      humanKinds(now).map((p) => `${p}: still "human"`),
     );
   } finally {
     await cur.stop();

@@ -644,7 +644,7 @@ export async function restoreAccounts(
             })
           : await create(a, "/api/principals", {
               name: a.login,
-              kind: a.type === "Bot" ? "agent" : "human",
+              kind: a.type === "Bot" ? "agent" : "user",
               admin: a.siteAdmin,
               owner: a.owner ?? undefined,
               fullName: a.name,

@@ -104,7 +104,7 @@ async function main(): Promise<void> {
     };
   };
 
-  const want = values.humans ? "human" : "agent";
+  const want = values.humans ? "user" : "agent";
   const logins: string[] = [];
   for (
     let path: string | undefined = "/api/agents?limit=500";

@@ -13,7 +13,7 @@ For any commit, or any line through blame, githost says **who pushed it**, **for
 
 ```
 "provenance": {
-  "pushed_by": {"login", "id", "type": "Bot"|"User", "kind": "agent"|"human"|"admin"} | null,
+  "pushed_by": {"login", "id", "type": "Bot"|"User", "kind": "agent"|"user"|"admin"} | null,
   "on_behalf_of": {"login", "id"} | null,
   "chain": [{"login", "id", "type": "User"|"Bot"}],
   "sessions": [{"url", "via": "trailer"|"push"|"api"|"rebase"|"squash"}],
@@ -163,7 +163,7 @@ isn't activity: a program keeps private files there.
 **Who.** Authors are commit authors, never the pusher: on a mirror the pusher is the sync
 identity. An author is `{"login", "name", "email", "kind", "owner"}`. `login` is the account the
 email claims: `<name>@agents.invalid`, this host's noreply addresses, or `<login>@githost`, else
-null. `kind` is `"agent"`, `"human"` or `"unknown"`, and `owner` is the person an agent acts for.
+null. `kind` is `"agent"`, `"user"` or `"unknown"`, and `owner` is the person an agent acts for.
 The login is read from the commit's email, which anyone can write into a commit: like GitHub's
 author mapping, it is spoofable, for display only, and never used for access (provenance is the
 verified record of who pushed).
@@ -177,7 +177,7 @@ project's (a trailing slash is ignored). 404 when the default branch has no `.gi
 `project` names no project.
 
 ```ts
-type Who = { login: string | null; name: string; email: string; kind: "agent" | "human" | "unknown"; owner: string | null };
+type Who = { login: string | null; name: string; email: string; kind: "agent" | "user" | "unknown"; owner: string | null };
 type Commit = { sha: string; subject: string; date: string /* ISO 8601, author date */; author: Who; merge?: true };
 type Project = {
   path: string; name: string;                     // "projects/platform", "platform"; the root: "", ""
@@ -594,7 +594,7 @@ subrequests at most). A conversation's first page also marks the reader as viewi
 (presence, one call beside the read: 5 at most).
 
 ```ts
-type Who = { login: string | null; name: string; kind: "human" | "agent" | null; pushed_by: string | null };
+type Who = { login: string | null; name: string; kind: "user" | "agent" | null; pushed_by: string | null };
 type Subject = {
   id: string;                    // file:<path> | issue:<n>
   kind: "file" | "issue";

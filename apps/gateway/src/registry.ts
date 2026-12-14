@@ -18,6 +18,7 @@ import registry0006 from "../migrations/registry/0006-signin-mirror.sql";
 import registry0007 from "../migrations/registry/0007-creator.sql";
 import registry0008 from "../migrations/registry/0008-retired.sql";
 import registry0009 from "../migrations/registry/0009-reach.sql";
+import registry0010 from "../migrations/registry/0010-kinds.sql";
 import { PUSHED_AT_STEP_MS } from "./events/emit";
 
 /** What the Registry mirrors to DB_ACCOUNTS (migrations/accounts): every row of these tables. */
@@ -134,7 +135,7 @@ export type AccountRef = {
   /** That owner's type (from its row: null when the owner has been renamed or deleted). */
   ownerType?: "User" | "Bot" | "Organization" | null;
 };
-export type Kind = "agent" | "human" | "admin";
+export type Kind = "agent" | "user" | "admin";
 
 export interface Principal {
   name: string;
@@ -214,6 +215,8 @@ export const REGISTRY_MIGRATIONS: readonly Migration[] = [
   { aspect: "registry", version: 8, name: "retired", sql: registry0008 },
   // How many repositories each account reaches, by its home tenant, mirrored (GET /api/agents).
   { aspect: "registry", version: 9, name: "reach", sql: registry0009 },
+  // users-and-agents: a person's kind is "user" in its copy of the agents view.
+  { aspect: "registry", version: 10, name: "kinds", sql: registry0010 },
 ];
 
 /**

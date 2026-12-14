@@ -31,6 +31,7 @@ import tenant0016 from "../migrations/tenant/0016-seq-marks.sql";
 import tenant0017 from "../migrations/tenant/0017-feed-agent-nocase.sql";
 import tenant0018 from "../migrations/tenant/0018-org-first-seen.sql";
 import { accountStub, registry, repoStub, tenantStub } from "./env";
+import kinds0001 from "../migrations/kinds/0001-tenant.sql";
 import { REACH_PAGE, REACH_RESEND_MS } from "./registry";
 import type { RepoRow as SearchRepoRow, Search } from "./search/meta";
 import {
@@ -108,6 +109,8 @@ export const TENANT_MIGRATIONS: readonly Migration[] = [
   { aspect: "tenant", version: 17, name: "feed-agent-nocase", sql: tenant0017 },
   // Where org event tracking starts: 0 for a new tenant, the first seen for one from before (orgStart).
   { aspect: "tenant", version: 18, name: "org-first-seen", sql: tenant0018 },
+  // users-and-agents: a person's kind is "user" in rows stored as "human".
+  { aspect: "kinds", version: 1, name: "user", sql: kinds0001 },
 ];
 
 type TeamPage = {
@@ -374,7 +377,7 @@ const ownerOf = (handle: string) =>
 /** The actor's account id for the feed: null for one with none (the built-in administrator). */
 const agentId = (ev: RepoEvent) => actorId(ev.actor);
 const kindOf = (ev: RepoEvent) =>
-  ev.actor.kind ?? (ev.actor.type === "Bot" ? "agent" : "human");
+  ev.actor.kind ?? (ev.actor.type === "Bot" ? "agent" : "user");
 /** A login from an event's payload, lowercased; null when there isn't one. */
 const lc = (v: unknown) =>
   typeof v === "string" && v !== "" ? v.toLowerCase() : null;

@@ -37,7 +37,7 @@ interface Props {
   tabs: UnderlineItem[];
 }
 const { login, kind, name, owner, title, section = kind === "Organization" ? null : "agents", labels = [], tabs } = Astro.props;
-const kindWord = kind === "human" || kind === "User" ? "Person" : kind === "Organization" ? "Organization" : kind === "admin" ? "Administrator" : "Agent";
+const kindWord = kind === "user" || kind === "User" ? "Person" : kind === "Organization" ? "Organization" : kind === "admin" ? "Administrator" : "Agent";
 ---
 <Layout title={title ?? login} section={section}>
   <div class="profile">

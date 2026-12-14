@@ -459,7 +459,7 @@ try {
     async () => {
       const bobby = await api("POST", "/api/principals", {
         name: "tokenperson",
-        kind: "human",
+        kind: "user",
       });
       expect(bobby.status === 201, `create person: ${bobby.status}`);
       const t = await api(

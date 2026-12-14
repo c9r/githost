@@ -64,7 +64,7 @@ export function subjectOf(a: AccountInfo): Subject {
   };
 }
 
-export const kindOf = (t: string): Kind => (t === "Bot" ? "agent" : "human");
+export const kindOf = (t: string): Kind => (t === "Bot" ? "agent" : "user");
 
 /** What the agent's page shows while a retirement runs (agents-tree.md "A cascade in progress is visible"). */
 export function cascadeOf(s: RetireState | undefined): {

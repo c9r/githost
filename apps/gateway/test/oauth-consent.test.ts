@@ -8,7 +8,7 @@ it("answers 400 to a consent body that is JSON but not an object (null, a list)"
   const p = await SELF.fetch("http://h/api/principals", {
     method: "POST",
     headers: { ...ADMIN, "content-type": "application/json" },
-    body: JSON.stringify({ name: "oc-hana", kind: "human" }),
+    body: JSON.stringify({ name: "oc-hana", kind: "user" }),
   });
   expect(p.status).toBe(201);
   const { token } = await p.json<{ token: string }>();

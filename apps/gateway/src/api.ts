@@ -1192,12 +1192,12 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     const v = await body(req);
     const name = str(v.name ?? v.login, "name", 100);
     const kind =
-      parts[0] === "users" || v.kind === "human"
-        ? "human"
+      parts[0] === "users" || v.kind === "user"
+        ? "user"
         : v.kind === "agent" || v.kind === undefined
           ? "agent"
-          : fail(400, "kind must be agent or human");
-    if (kind === "human" ? !validLogin(name) : !validAcceptanceLogin(name))
+          : fail(400, "kind must be agent or user");
+    if (kind === "user" ? !validLogin(name) : !validAcceptanceLogin(name))
       fail(400, invalidLogin("invalid name", name));
     const owner =
       kind === "agent"
@@ -1237,9 +1237,9 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     }
     const id = await createAccount(env, {
       login: name,
-      type: kind === "human" ? "User" : "Bot",
+      type: kind === "user" ? "User" : "Bot",
       owner: owner ?? undefined,
-      siteAdmin: kind === "human" && v.admin === true,
+      siteAdmin: kind === "user" && v.admin === true,
       name: fullName,
       bio: optStr(v.bio, "bio", 160) ?? "",
       ...(restore !== null
@@ -1273,9 +1273,9 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
       {
         name,
         kind,
-        admin: kind === "human" && v.admin === true,
+        admin: kind === "user" && v.admin === true,
         id,
-        type: kind === "human" ? "User" : "Bot",
+        type: kind === "user" ? "User" : "Bot",
         owner,
         token: t?.token ?? null,
         ...(restore !== null ? { restore: restore.report } : {}),

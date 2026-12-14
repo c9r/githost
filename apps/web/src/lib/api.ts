@@ -18,7 +18,7 @@ import type {
   Record as RecordSummary,
 } from "./record";
 
-export type Kind = "agent" | "human" | "admin";
+export type Kind = "agent" | "user" | "admin";
 export type Role = "reader" | "writer" | "admin";
 
 export interface Me {

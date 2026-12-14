@@ -122,7 +122,7 @@ const folder = path.includes("/") ? `${path.slice(0, path.lastIndexOf("/") + 1)}
 const asked = handed !== undefined ? [handed] : d.for.length > 0 ? d.for : null;
 const by = d.decided_by;
 const decider = by ? (by.pusher?.login ?? by.author.login ?? by.author.name) : undefined;
-const deciderKind = by ? (by.pusher ? (by.pusher.kind === "agent" ? "agent" : "human") : by.author.kind === "unknown" ? null : by.author.kind) : null;
+const deciderKind = by ? (by.pusher ? (by.pusher.kind === "agent" ? "agent" : "user") : by.author.kind === "unknown" ? null : by.author.kind) : null;
 const isObject = (j: unknown): j is { [key: string]: unknown } => typeof j === "object" && j !== null;
 // The file's text, rendered; and for whoever can decide, who could take it instead (writers: "Hand to…").
 const [doc, writers] = await Promise.all([

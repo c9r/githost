@@ -31,7 +31,7 @@ it.skipIf(!(N > 0))(
           s.storage.transactionSync(() => {
             for (let n = i; n < i + 1000 && n <= N; n++) {
               sql.exec(
-                "INSERT INTO issues (number, title, body, author, author_kind, created_at, updated_at) VALUES (?, ?, ?, 'ada', 'human', ?, ?)",
+                "INSERT INTO issues (number, title, body, author, author_kind, created_at, updated_at) VALUES (?, ?, ?, 'ada', 'user', ?, ?)",
                 n,
                 `Issue ${n}`,
                 body(500),
@@ -40,7 +40,7 @@ it.skipIf(!(N > 0))(
               );
               for (let c = 0; c < 10; c++)
                 sql.exec(
-                  "INSERT INTO comments (review, author, author_kind, body, revision, at) VALUES (?, 'hal', 'human', ?, 0, ?)",
+                  "INSERT INTO comments (review, author, author_kind, body, revision, at) VALUES (?, 'hal', 'user', ?, 0, ?)",
                   n,
                   body(300),
                   n,

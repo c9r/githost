@@ -126,7 +126,7 @@ export async function run(t: Helpers) {
   const kai = await mk("pv-kai"); // writer, not the pusher
   const rdr = await mk("pv-rdr"); // reader
   const out = await mk("pv-out"); // outsider
-  const adm = await mk("pv-adm", "human", true); // site admin
+  const adm = await mk("pv-adm", "user", true); // site admin
   const repo = `pv-${R}`;
   await ok("POST", "/api/repos", {
     body: {

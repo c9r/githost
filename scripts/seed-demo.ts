@@ -161,10 +161,10 @@ const mk = async (
 // person the shots sign in as, a site administrator, and the one the decisions ask. rhea, a
 // teammate, approves ines's agents' work (the author rule stops ines approving her own agents) and
 // runs docs-writer; pat runs billing, with ledger-bot. So the Overview shows a team's agents.
-const human = await mk("ines", "human", true);
+const human = await mk("ines", "user", true);
 const ines = human;
-const rhea = await mk("rhea", "human");
-await mk("pat", "human");
+const rhea = await mk("rhea", "user");
+await mk("pat", "user");
 const planner = await mk("planner", "agent", false, "ines"),
   builder = await mk("builder-7", "agent", false, "ines"),
   scout = await mk("scout", "agent", false, "ines"),
@@ -484,7 +484,7 @@ await api(
   { role: "writer" },
 );
 await clock(D + H + 30);
-const sam = await mk("reviewer-sam", "human");
+const sam = await mk("reviewer-sam", "user");
 // A person is invited, and accepts (threat review H6).
 const samInv = await api("PUT", "/api/repos/atlas/grants/reviewer-sam", {
   role: "reader",

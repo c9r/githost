@@ -26,7 +26,7 @@ type Stub = ReturnType<typeof repoStub>;
 const alice = (repo: string) => ({
   repo,
   name: "alice",
-  kind: "human" as const,
+  kind: "user" as const,
   id: 11,
 });
 const bob = (repo: string) => ({

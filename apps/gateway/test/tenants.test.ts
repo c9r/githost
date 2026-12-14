@@ -514,7 +514,7 @@ describe("reads from tenants", () => {
       as(bob.token),
     );
     await repoStub(e, "vw-org/r1").update(
-      { repo: "vw-org/r1", name: "vw-ann", kind: "human" },
+      { repo: "vw-org/r1", name: "vw-ann", kind: "user" },
       [{ ref: "refs/heads/main", old: "0".repeat(40), new: A }],
       false,
     );

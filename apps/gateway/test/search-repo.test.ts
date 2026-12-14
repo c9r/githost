@@ -39,7 +39,7 @@ function issue(
   o: { author?: string; state?: string; pull?: boolean } = {},
 ) {
   sql.exec(
-    "INSERT INTO issues (number, pull, title, body, author, author_kind, state, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'human', ?, ?, ?)",
+    "INSERT INTO issues (number, pull, title, body, author, author_kind, state, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'user', ?, ?, ?)",
     n,
     o.pull === true ? 1 : 0,
     title,
@@ -57,7 +57,7 @@ function comment(
   author = "bob",
 ) {
   sql.exec(
-    "INSERT INTO comments (review, author, author_kind, body, revision, at) VALUES (?, ?, 'human', ?, 0, 0)",
+    "INSERT INTO comments (review, author, author_kind, body, revision, at) VALUES (?, ?, 'user', ?, 0, 0)",
     review,
     author,
     body,
@@ -164,13 +164,13 @@ describe("issue and comment text in the Repo DO", () => {
         issue(sql, 2, "closed issue", "", { author: "bob", state: "closed" });
         issue(sql, 3, "a pull request", "", { author: "ann", pull: true });
         sql.exec(
-          "INSERT INTO reviews (id, title, target, author, author_kind, state, head, revision, created_at, updated_at, draft) VALUES (3, 'a pull request', 'refs/heads/main', 'ann', 'human', 'open', 'x', 1, 3, 3, 1)",
+          "INSERT INTO reviews (id, title, target, author, author_kind, state, head, revision, created_at, updated_at, draft) VALUES (3, 'a pull request', 'refs/heads/main', 'ann', 'user', 'open', 'x', 1, 3, 3, 1)",
         );
         sql.exec(
-          "INSERT INTO pull_reviewers (pull, login, kind) VALUES (3, 'Cy', 'human')",
+          "INSERT INTO pull_reviewers (pull, login, kind) VALUES (3, 'Cy', 'user')",
         );
         sql.exec(
-          "INSERT INTO issue_assignees (issue, login, kind) VALUES (2, 'cy', 'human')",
+          "INSERT INTO issue_assignees (issue, login, kind) VALUES (2, 'cy', 'user')",
         );
         sql.exec(
           "INSERT INTO labels (name, color, created_at) VALUES ('bug', 'f00', 0)",

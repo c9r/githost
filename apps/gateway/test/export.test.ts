@@ -33,10 +33,10 @@ describe("repository export and restore (DO side)", () => {
       );
       // Searchable text: its indexes aren't exported, the restore rebuilds them from the rows.
       sql.exec(
-        "INSERT INTO issues (number, title, body, author, author_kind, created_at, updated_at) VALUES (1, 'Wombat burrow', '', 'ann', 'human', 1, 1)",
+        "INSERT INTO issues (number, title, body, author, author_kind, created_at, updated_at) VALUES (1, 'Wombat burrow', '', 'ann', 'user', 1, 1)",
       );
       sql.exec(
-        "INSERT INTO comments (review, author, author_kind, body, revision, at) VALUES (1, 'bob', 'human', 'echidna spotted', 0, 1)",
+        "INSERT INTO comments (review, author, author_kind, body, revision, at) VALUES (1, 'bob', 'user', 'echidna spotted', 0, 1)",
       );
       const man = await r.exportStart();
       // Writes after the snapshot aren't in it.

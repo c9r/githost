@@ -864,7 +864,7 @@ async function repoEvents(c: V3Ctx): Promise<Response> {
       repo: c.full!.handle,
       agent: ev.actor.login,
       agent_id: actorId(ev.actor),
-      kind: ev.actor.kind ?? (ev.actor.type === "Bot" ? "agent" : "human"),
+      kind: ev.actor.kind ?? (ev.actor.type === "Bot" ? "agent" : "user"),
       type: row.type,
     });
   }
