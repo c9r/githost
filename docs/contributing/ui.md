@@ -340,7 +340,7 @@ parts of a whole stay square: full-bleed bars, rules, tab underlines, the rail, 
 a container, the inner segments of a joined control. A container clips what lies flush inside it
 (`overflow: clip` on boxes and lists), so first and last rows need no corner rules. A nested corner is
 its container's less the inset, never more (`calc(var(--radius-container) - 1px)` for a box's head).
-Emphasize one side of a rounded box with an inset pill, not a thicker border: a thicker side changes width through the curve and pinches at the corners. Full round (`--radius-full`) only for a person, a state pill and a disc. Identity marks (agents'
+Don't emphasize one side of a box. A box that needs to stand out says why in words ("Recommended", "Unread") and, if that isn't enough, takes a uniform border all round; a heavier side on a rounded box changes width through the curve and pinches at the corners, and on any box it's a mark the reader has to decode. Rules that are lines in their own right (a quote's rule, a timeline's rail, the current page in a nav) stay, square. Full round (`--radius-full`) only for a person, a state pill and a disc. Identity marks (agents'
 slabs, orgs' tiles) keep their drawn shapes. 8 and 12 are fixed, never scaled by size ("Warmth": 3 and 6 still read sharp). Focus rings
 follow the element's radius (outline does). No `corner-shape: squircle` yet: it ships only in Chromium, and at 8 and 12px the
 difference is slight; revisit with brand if radii grow further.

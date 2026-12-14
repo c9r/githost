@@ -421,17 +421,8 @@ const unreadAll = recent.filter((t) => t.unread).length;
   .thread + .thread {
     border-top: 1px solid var(--border-muted);
   }
-  /* Unread: a clay pill at the row's edge (clear of the sheet's corners) and a clay icon; the title keeps its row weight. */
-  .thread.unread::before {
-    content: "";
-    position: absolute;
-    left: 2px;
-    top: var(--radius-container);
-    bottom: var(--radius-container);
-    width: 3px;
-    border-radius: var(--radius-full);
-    background: var(--border-current);
-  }
+  /* Unread: the title at full ink (read ones are muted) and a clay icon; no mark on the row's edge,
+     which would read as a heavier side on a rounded box and adds nothing the title doesn't say. */
   .nt-kind {
     color: var(--fg-subtle);
     padding-top: 3px;

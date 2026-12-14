@@ -19,12 +19,14 @@ interface Props {
    * stays for the outline and screen readers, but isn't shown a second time.
    */
   named?: boolean;
+  /** The h1's id, for a landmark that names itself by it (aria-labelledby). */
+  id?: string;
 }
-const { title, description, mono = false, named = false } = Astro.props;
+const { title, description, mono = false, named = false, id } = Astro.props;
 ---
 <div class="page-header">
   <div class="page-header-title">
-    <h1 class:list={{ mono, "sr-only": named }}>{title}</h1>
+    <h1 id={id} class:list={{ mono, "sr-only": named }}>{title}</h1>
     <slot name="status" />
   </div>
   {Astro.slots.has("actions") && <div class="page-header-actions"><slot name="actions" /></div>}
