@@ -49,6 +49,13 @@ export function register(on: (event: "push", m: object, hook: Function) => { cat
   on("push", { ref: ["refs/heads/release-*"] }, function keepReleases(_$: unknown, e: Push & { new: string }) {
     return /^0+$/.test(e.new) ? { refuse: \`\${e.ref} is a release: it stays\` } : undefined;
   });
+  // A new issue says when it's done (githost-product's use pass: MCP open_issue went around this).
+  on("push", { paths: ["issues/**"], content: true }, function doneWhen(_$: unknown, e: Push, next: Next) {
+    for (const c of e.changes)
+      if (c.status === "A" && c.new !== undefined && !c.new.includes("Done when"))
+        return { refuse: \`\${c.path}: say when it's done (a "Done when:" line)\` };
+    return next(e);
+  });
 }
 `;
 
@@ -171,7 +178,7 @@ export async function pushHooks(t: Helpers) {
       );
       eq(
         got.registration?.hooks.map((h) => h.name),
-        ["noteDated", "echo", "thrower", "keepReleases"],
+        ["noteDated", "echo", "thrower", "keepReleases", "doneWhen"],
         "registered hooks",
       );
       eq(
@@ -424,6 +431,44 @@ export async function pushHooks(t: Helpers) {
     },
   );
   await check(
+    "push hooks judge write routes: MCP open_issue is refused as git is, and lands once the issue says when it's done",
+    async () => {
+      const open = async (markdown: string) => {
+        const r = await call<{
+          result?: { isError?: boolean; content?: { text: string }[] };
+        }>("POST", "/mcp", {
+          auth: bearer(writer),
+          headers: { accept: "application/json, text/event-stream" },
+          body: {
+            jsonrpc: "2.0",
+            id: 2,
+            method: "tools/call",
+            params: {
+              name: "open_issue",
+              arguments: {
+                repo: `acceptance/${R}`,
+                title: `Filed ${Date.now()}`,
+                markdown,
+              },
+            },
+          },
+        });
+        return {
+          error: r.json.result?.isError === true,
+          text: r.json.result?.content?.map((c) => c.text).join("\n") ?? r.text,
+        };
+      };
+      const bare = await open("Something to do.\n");
+      expect(bare.error, bare.text);
+      expect(
+        /hook doneWhen refused refs\/heads\/main/.test(bare.text),
+        bare.text,
+      );
+      const done = await open("Something to do.\n\nDone when: it's done.\n");
+      expect(!done.error, done.text);
+    },
+  );
+  await check(
     "push hooks judge write routes: .githost/register.ts through the files API is an admin's",
     async () => {
       const w = await files(writer, [
@@ -445,7 +490,7 @@ export async function pushHooks(t: Helpers) {
       });
       eq(
         got.registration?.hooks.map((h) => h.name),
-        ["noteDated", "echo", "thrower", "keepReleases"],
+        ["noteDated", "echo", "thrower", "keepReleases", "doneWhen"],
         "registered from the API commit",
       );
       await git(wd, "pull", "-q", "--rebase", "origin", "main");
