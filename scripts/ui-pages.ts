@@ -693,6 +693,18 @@ export function shots(s: Seed): Shot[] {
           },
         ]
       : []),
+    { id: "settings-runners", title: "Settings: your runners", path: "/settings/runners" },
+    { id: "settings-runners-new", title: "Settings: register a runner (the form)", path: "/settings/runners?new=1" },
+    ...(s.runners?.runner
+      ? [
+          { id: "settings-runner", title: "Settings: one runner, online, with sessions, folders and jobs", path: `/settings/runners/${s.runners.runner}` },
+          { id: "settings-runner-remove", title: "Settings: remove a runner (the confirmation)", path: `/settings/runners/${s.runners.runner}?confirm=remove#danger` },
+        ]
+      : []),
+    ...(s.runners?.offline
+      ? [{ id: "settings-runner-offline", title: "Settings: a runner that has never reported", path: `/settings/runners/${s.runners.offline}` }]
+      : []),
+    { id: "org-runners", title: "An organization's runners (none yet)", path: "/orgs/routing/settings/runners" },
     {
       id: "me",
       title: "My own profile (a user, the administrator), at /<login>",

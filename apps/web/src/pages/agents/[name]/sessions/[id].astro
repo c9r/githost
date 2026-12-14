@@ -16,7 +16,7 @@ import { ApiError } from "../../../../lib/api";
 import { agentPath, agentsPath, issuePath, runnersPath, sessionPath, sessionsPath, span } from "../../../../lib/format";
 import { flash, load } from "../../../../lib/page";
 import { issueFilePath } from "../../../../lib/record";
-import { endedWords, goalWords, listRunners, loadSessions, readTranscript, shownState, transcriptApi, type Runner } from "../../../../lib/sessions";
+import { endedWords, failedWhy, goalWords, listRunners, loadSessions, readTranscript, shownState, transcriptApi, type Runner } from "../../../../lib/sessions";
 import { anchor, parse, sessionActs } from "../../../../lib/transcript";
 import Icon from "../../../../components/Icon.astro";
 import { loadAccount } from "../../../../lib/users";
@@ -70,7 +70,7 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
             {s.state !== "stopping" && <Button variant="outline-danger" href={sessionsPath(name, { confirm: "stop" })}>Stop…</Button>}
           </Fragment>
         )}
-        <Fragment slot="description">{name}'s session on {runner ?? <span class="mono">{s.runner.slice(0, 8)}</span>}, started by {s.startedBy}{" "}<Time at={s.startedAt} /></Fragment>
+        <Fragment slot="description">A session of <a href={agentPath(name)}>{name}</a>'s, on {runner ?? <span class="mono">{s.runner.slice(0, 8)}</span>}</Fragment>
       </PageHeader>
       {state === "unheard" && (
         <Flash variant="danger" title="Unreachable.">
@@ -78,13 +78,14 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
         </Flash>
       )}
       <dl class="summary panel ss-sum">
-        <div><dt>{isLive ? "State" : "Ended"}</dt><dd>{isLive ? <>{state === "unheard" ? "Unreachable" : state[0]!.toUpperCase() + state.slice(1)} since <Time at={s.since} /></> : <>{endedWords(s, newer?.startedBy ?? null)}{s.endedAt !== null && <> <Time at={s.endedAt} /></>}</>}</dd></div>
-        <div><dt>{isLive ? "Running for" : "Ran"}</dt><dd>{state === "failed" ? "didn't start" : span(iso(s.startedAt), iso(s.endedAt))}</dd></div>
+        <div><dt>{isLive ? "State" : "Ended"}</dt><dd>{isLive ? <>{state === "unheard" ? "Unreachable" : state[0]!.toUpperCase() + state.slice(1)} since <Time at={s.since} /></> : <>{endedWords(s, newer?.startedBy ?? null)}{failedWhy(s) !== null && <>: {failedWhy(s)}</>}{s.endedAt !== null && <> <Time at={s.endedAt} /></>}</>}</dd></div>
+        {!isLive && <div><dt>Ran</dt><dd>{state === "failed" ? "didn't start" : span(iso(s.startedAt), iso(s.endedAt))}</dd></div>}
+        <div><dt>Started</dt><dd><Time at={s.startedAt} /> by {s.startedBy}</dd></div>
         <div><dt>Goal</dt><dd>{s.goal !== null && goalHref !== null ? <><a href={goalHref}>{goalWords(s.goal)}</a>{s.goalSetBy !== null && s.goalSetAt !== null && s.goalSetAt > s.startedAt + 1000 && <span class="muted"> · set by {s.goalSetBy} <Time at={s.goalSetAt} /></span>}</> : <span class="muted">none</span>}</dd></div>
         <div><dt>Runner</dt><dd>{runner !== null ? <a href={runnersPath(owner === me?.name ? null : owner, s.runner)}>{runner}</a> : <span class="mono">{s.runner.slice(0, 8)}</span>}</dd></div>
         {older && <div><dt>Renews</dt><dd><a href={sessionPath(name, older.id)}>the session of <Time at={older.startedAt} /></a></dd></div>}
         {newer && <div><dt>Renewed as</dt><dd><a href={sessionPath(name, newer.id)}>the session of <Time at={newer.startedAt} /></a></dd></div>}
-        {s.workdir !== null && <div><dt>Folder</dt><dd class="mono ss-path" title={s.workdir}>{s.workdir}</dd></div>}
+        {s.workdir !== null && <div><dt>Folder</dt><dd><span class="mono ss-path" title={s.workdir}>{s.workdir}</span></dd></div>}
       </dl>
     </div>
 
@@ -116,7 +117,7 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
 </Layout>
 <style>
   .ss-sum { padding: var(--space-4) var(--card-pad); }
-  .ss-path { overflow: clip; text-overflow: ellipsis; white-space: nowrap; max-width: 28ch; }
+  .ss-path { min-width: 0; max-width: 36ch; overflow: clip; text-overflow: ellipsis; white-space: nowrap; }
   .ss-inline { display: contents; }
   /* The transcript's island sits between its head and its sheet: the head takes the sheet's inset itself. */
   .ss-tx-h { padding-inline: var(--head-inset); }

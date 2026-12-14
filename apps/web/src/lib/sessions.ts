@@ -201,10 +201,10 @@ export const online = (r: Pick<Runner, "seenAt" | "lastUsedAt">, now: number) =>
   return t !== null && now - t < ONLINE_MS;
 };
 
-/** The goal in words: `atlas#12`, or the issue file's path. */
+/** The goal in words: `atlas#12`, or the issue file's name (`atlas: duplicates.md`); goalInput has the whole path. */
 export function goalWords(g: Goal): string {
   const repo = g.repo.startsWith("acceptance/") ? g.repo.slice("acceptance/".length) : g.repo;
-  return "number" in g ? `${repo}#${g.number}` : `${repo}: ${g.path}`;
+  return "number" in g ? `${repo}#${g.number}` : `${repo}: ${g.path.split("/").at(-1) ?? g.path}`;
 }
 
 /**
@@ -239,7 +239,7 @@ export function endedWords(s: AgentSession, renewedBy: string | null): string {
   if (why === "stopped") return `Stopped${by(s.endedBy)}`;
   if (why === "renewed") return `Renewed${by(renewedBy ?? s.endedBy)}`;
   if (why === "retired") return `Retired${by(s.endedBy)}`;
-  if (why.startsWith("failed")) return `Failed to start${why.length > "failed".length ? `: ${why.replace(/^failed:?\s*/, "")}` : ""}`;
+  if (why.startsWith("failed")) return "Failed to start";
   if (why === "") return "Ended";
   return `Ended on the runner: ${why.replace(/^ended on the runner:?\s*/, "") || "no reason given"}`;
 }
@@ -295,4 +295,12 @@ export async function runnersPost(
     if (action === "register") return { formError: e.message };
     return back(list, { failed: `That didn't work: ${e.message}.` });
   }
+}
+
+/** Why a start failed, in the runner's words ("claude: not logged in on this machine"), or null. */
+export function failedWhy(s: AgentSession): string | null {
+  const why = s.endedWhy ?? "";
+  if (!why.startsWith("failed")) return null;
+  const rest = why.replace(/^failed:?\s*/, "");
+  return rest === "" ? null : rest;
 }

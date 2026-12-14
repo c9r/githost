@@ -36,7 +36,7 @@ const goal = live?.goal ?? null;
   </p>
   {!none && live && (
     <p class="sc-facts ink-links">
-      <a href={sessionPath(agent, live.id)}>{state === "starting" ? "Starting" : "Running"} on {runner ?? "its runner"}</a>
+      On <a href={sessionPath(agent, live.id)}>{runner ?? "its runner"}</a>
       {goal !== null && <>, working on <a href={"number" in goal ? issuePath(goal.repo, goal.number) : issueFilePath(goal.repo, goal.path)}>{goalWords(goal)}</a></>}
     </p>
   )}
