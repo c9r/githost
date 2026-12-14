@@ -8,6 +8,7 @@ import {
   Courier,
   Meter,
   goalSection,
+  guideSection,
   port,
   reporter,
 } from "../../plugins/githost/hooks/register.ts";
@@ -23,6 +24,8 @@ type Session = {
   goal_set_by: string;
   goal_version?: number;
   message: string;
+  role: string | null;
+  guide: { role: string; program: string; text: string } | null;
 };
 
 export async function run(t: Helpers): Promise<void> {
@@ -63,6 +66,29 @@ export async function run(t: Helpers): Promise<void> {
           body: { title: "Index the field notes" },
         },
       );
+      // The program is the goal's repository: a role's file and its CLAUDE.md, in one commit.
+      await ok("POST", `/api/v3/repos/${repo}/files`, {
+        auth: bearer(maya),
+        body: {
+          branch: "main",
+          expect: null,
+          message: "Roles",
+          edits: [
+            {
+              path: "roles/scribe.md",
+              content: "# Scribe\n\nIndex carefully; cite the page.\n",
+            },
+            {
+              path: "roles/editor.md",
+              content: "# Editor\n\nCut what repeats.\n",
+            },
+            {
+              path: "CLAUDE.md",
+              content: "# Field notes\n\nAmerican English.\n",
+            },
+          ],
+        },
+      });
       const runner = await ok<{ id: string; token: string }>(
         "POST",
         "/api/v3/user/runners",
@@ -110,6 +136,7 @@ export async function run(t: Helpers): Promise<void> {
               runner: runner.id,
               goal: { repo, number: issue.number },
               message: "Start with the index.",
+              role: "scribe",
             },
           },
         );
@@ -129,6 +156,16 @@ export async function run(t: Helpers): Promise<void> {
         );
         assert.equal(got.goal_set_at, got.started_at, "set when it started");
         assert.equal(got.message, "Start with the index.");
+        // The guide: the role's file, githost's section, the program's CLAUDE.md; its text in
+        // the structured content only.
+        assert.equal(got.role, "scribe");
+        assert.ok(got.guide !== null);
+        assert.equal(got.guide.program, repo);
+        const guided = got.guide.text;
+        assert.ok(guided.includes("Index carefully; cite the page."), guided);
+        assert.ok(guided.includes("American English."), guided);
+        const said = read.content as { type: string; text: string }[];
+        assert.ok(!(said[0]?.text ?? "").includes("Index carefully"));
 
         // The plugin keeps the goal in context, and says nothing: the runner's first prompt did.
         const c = new Courier(port(s.host));
@@ -138,6 +175,14 @@ export async function run(t: Helpers): Promise<void> {
           goalSection(c.session) ?? "",
           /your goal is acceptance\/pl-.+#\d+ "Index the field notes", set by pl-maya-/,
         );
+        const prompt = guideSection(c.session) ?? "";
+        assert.ok(
+          prompt.startsWith(
+            `githost: your role is scribe, set by ${maya.name}. Its guide, from ${repo} at `,
+          ),
+          prompt,
+        );
+        assert.ok(prompt.includes("Index carefully; cite the page."));
 
         // maya gives the session a new goal: the plugin, as it wakes, says it once, first. Where
         // githost doesn't count goals, only goal_set_at (whole seconds) tells a change: a second on.
@@ -180,6 +225,28 @@ export async function run(t: Helpers): Promise<void> {
           s.transcript[1] ?? "",
           new RegExp(`your session's goal was cleared by ${maya.name}$`),
         );
+
+        // A new role: said once as the session wakes, its guide in the system prompt. Its
+        // set_at is in whole seconds, like the start's: a second on, so the two differ.
+        await new Promise((r) => setTimeout(r, 1100));
+        await ok("PATCH", `/api/v3/users/${scribe}/sessions/${started.id}`, {
+          auth: bearer(maya),
+          body: { role: "editor" },
+        });
+        const recast = new Courier(port(s.host));
+        assert.equal(await recast.begin(), true);
+        assert.equal(s.transcript.length, 3, "the role, once");
+        assert.match(
+          s.transcript[2] ?? "",
+          new RegExp(
+            `githost role ${started.id}@\\S+:editor: your role is now editor, set by ${maya.name}\\. Its guide, from ${repo} at [0-9a-f]{12}, is in your system prompt`,
+          ),
+        );
+        assert.ok(
+          (guideSection(recast.session) ?? "").includes("Cut what repeats."),
+        );
+        assert.equal(await new Courier(port(s.host)).begin(), true);
+        assert.equal(s.transcript.length, 3, "a restart doesn't say it again");
 
         // Metering, as a runner's session does it: the runner takes the start, and the session's
         // own token (all a runner session's MCP connection holds) reports what each turn used.

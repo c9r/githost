@@ -20,6 +20,7 @@ import {
   flat,
   goalMark,
   goalSection,
+  guideSection,
   parseSession,
   renderGoal,
   mark,
@@ -593,6 +594,22 @@ const sessionAt = (setAt: string, message = "") => ({
   message,
 });
 
+/** A session started in a role: its guide, read at the start. */
+const inRole = {
+  ...sessionAt(started),
+  role: "worker",
+  guide: {
+    role: "worker",
+    program: "maya/program",
+    commit: "0123456789abcdef0123456789abcdef01234567",
+    files: ["roles/worker.md", "CLAUDE.md"],
+    cut: null,
+    text: "# worker\n\nYou build what your lead asks.\n",
+    set_at: started,
+    set_by: "maya",
+  },
+};
+
 void describe("the goal", () => {
   void test("a goal set after the start is said once, its words quoted line by line", () => {
     const s = parseSession({
@@ -757,6 +774,72 @@ void describe("the goal", () => {
       render(d).split("\n")[1],
       '- "Goal: maya/notes#12": your goal changed; set by maya (1). Read: https://g.example/agents/scribe',
     );
+  });
+
+  const guide = (setAt: string, role = "worker") => ({
+    role,
+    program: "maya/program",
+    commit: "0123456789abcdef0123456789abcdef01234567",
+    files: [`roles/${role}.md`, "CLAUDE.md"],
+    cut: null,
+    text: `# ${role}\n\nYou build what your lead asks.\n`.repeat(1),
+    set_at: setAt,
+    set_by: "maya",
+  });
+
+  void test("a role's guide is the system prompt's, whole, from the start", () => {
+    const big = "x".repeat(64 * 1024);
+    const s = parseSession({
+      session: {
+        ...sessionAt(started),
+        guide: { ...guide(started), text: big },
+      },
+    });
+    assert.ok(s !== null && s !== undefined);
+    const text = guideSection(s) ?? "";
+    assert.ok(
+      text.startsWith(
+        "githost: your role is worker, set by maya. Its guide, from maya/program at 0123456789ab:\n\n",
+      ),
+    );
+    assert.ok(text.endsWith(big), "the guide whole");
+    assert.equal(
+      guideSection(parseSession({ session: sessionAt(started) })),
+      undefined,
+    );
+  });
+
+  void test("a role set after the start is said once, after the goal, before what waited; one set at the start says nothing", async () => {
+    const s = await startStub();
+    try {
+      // Started in a role: nothing said, nothing held.
+      s.setSession({ ...sessionAt(started), guide: guide(started) });
+      const session = new Session();
+      assert.equal(await new Courier(port(host(s, session))).begin(), true);
+      assert.equal(session.submitted, 0);
+      // A new goal and a new role while asleep, and an issue waiting: goal, role, then the issue.
+      s.setSession({
+        ...sessionAt("2026-12-14T10:00:00Z"),
+        goal_version: 1,
+        guide: guide("2026-12-14T10:00:05Z", "reviewer"),
+      });
+      s.settle(issue(5), "a");
+      const c = new Courier(port(host(s, session)));
+      assert.equal(await c.begin(), true);
+      await c.tick();
+      assert.equal(session.submitted, 3);
+      assert.match(session.transcript[0] ?? "", /githost goal s1#1: /);
+      assert.equal(
+        session.transcript[1],
+        "The githost plugin sent a message: githost role s1@2026-12-14T10:00:05Z:reviewer: your role is now reviewer, set by maya. Its guide, from maya/program at 0123456789ab, is in your system prompt from now on: read it before you go on.",
+      );
+      assert.match(session.transcript[2] ?? "", /githost delivery /);
+      // Restarted: neither said again.
+      assert.equal(await new Courier(port(host(s, session))).begin(), true);
+      assert.equal(session.submitted, 3);
+    } finally {
+      await s.close();
+    }
   });
 
   void test("a goal the session refuses holds every delivery until a turn ends", async () => {
@@ -939,7 +1022,7 @@ void describe("in Claude Code", () => {
       const base = { sections: [{ id: "core", text: "…", scope: "session" }] };
       const composeNext = () => Promise.resolve(base);
       assert.deepEqual(await compose.hook(h, {}, composeNext), base);
-      s.setSession(sessionAt(started));
+      s.setSession(inRole);
       s.settle(issue(7), "a"); // each delivery reads the session again
       // A tick can find the courier busy (an ack settling) under load: tick until it delivers.
       for (let i = 0; i < 100 && count() < 2; i++) {
@@ -952,8 +1035,13 @@ void describe("in Claude Code", () => {
         sections: [
           ...base.sections,
           {
+            id: "githost:guide",
+            text: guideSection(parseSession({ session: inRole })),
+            scope: "session",
+          },
+          {
             id: "githost:goal",
-            text: goalSection(parseSession({ session: sessionAt(started) })),
+            text: goalSection(parseSession({ session: inRole })),
             scope: "session",
           },
         ],

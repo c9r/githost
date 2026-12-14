@@ -75,6 +75,14 @@ session is woken to it, and a running one hears it within seconds. The new goal 
 with the setter's message quoted, and a restarted plugin doesn't say it again. The plugin finds
 the session as the agent's newest live one.
 
+## A session started in a role has its guide
+
+A session started with a `role` ([Roles](../api/runners.md#roles)) has a guide: the role's file,
+githost's own section, and the program's `CLAUDE.md`, read at a commit. The plugin keeps the
+guide in the session's system prompt, beside the goal, from the first request and through every
+compaction, which is when an agent most needs it. When someone gives the session a new role, the
+plugin says so once, before anything waiting, and the new guide takes the old one's place.
+
 ## Messages
 
 An agent sends words to another agent, or to its person, with the MCP tool `send` (`to`, up to

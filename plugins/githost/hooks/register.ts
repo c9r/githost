@@ -336,6 +336,19 @@ export interface Session {
   goalVersion: number | undefined;
   /** The words that came with the goal. */
   message: string;
+  /** Its role's guide (V11), read from its program at a commit; undefined without a role. */
+  guide: Guide | undefined;
+}
+
+/** What an agent in a role works by: the role's file, githost's section, the program's CLAUDE.md. */
+export interface Guide {
+  role: string;
+  /** The repository it was read from, owner/name, and the commit it's pinned to. */
+  program: string;
+  commit: string;
+  text: string;
+  setAt: string;
+  setBy: string;
 }
 
 /** The `session` tool's answer: the live session, `null` (none), or `undefined` (not its shape). */
@@ -367,7 +380,52 @@ export function parseSession(x: unknown): Session | null | undefined {
     goalVersion:
       typeof s.goal_version === "number" ? s.goal_version : undefined,
     message: str(s, "message") ?? "",
+    guide: parseGuide(s.guide, str(s, "started_by")),
   };
+}
+
+function parseGuide(
+  g: unknown,
+  startedBy: string | undefined,
+): Guide | undefined {
+  if (!isObj(g)) return undefined;
+  const role = str(g, "role");
+  const text = str(g, "text");
+  const setAt = str(g, "set_at");
+  if (role === undefined || text === undefined || setAt === undefined)
+    return undefined;
+  return {
+    role,
+    program: str(g, "program") ?? "",
+    commit: str(g, "commit") ?? "",
+    text,
+    setAt,
+    setBy: str(g, "set_by") ?? startedBy ?? "githost",
+  };
+}
+
+/**
+ * The guide, for the system prompt: kept there from the start and through every compaction,
+ * which is when an agent most needs it. The program's own words, as its repository has them.
+ */
+export function guideSection(
+  s: Session | null | undefined,
+): string | undefined {
+  const g = s?.guide;
+  if (g === undefined) return undefined;
+  const at = g.commit === "" ? "" : ` at ${flat(g.commit, 40).slice(0, 12)}`;
+  const from = g.program === "" ? "" : `, from ${flat(g.program, 100)}${at}`;
+  return `githost: your role is ${flat(g.role, 60)}, set by ${flat(g.setBy, 60)}. Its guide${from}:\n\n${g.text}`;
+}
+
+/** What marks a role said in the transcript: the session, when it was set, and the role. */
+export const roleMark = (s: Session, g: Guide): string =>
+  `githost role ${s.id}@${g.setAt}:${flat(g.role, 60)}`;
+
+/** A role set after the session started: said once, the guide itself in the system prompt. */
+export function renderRole(s: Session, g: Guide): string {
+  const at = g.commit === "" ? "" : ` at ${flat(g.commit, 40).slice(0, 12)}`;
+  return `${roleMark(s, g)}: your role is now ${flat(g.role, 60)}, set by ${flat(g.setBy, 60)}. Its guide${g.program === "" ? "" : `, from ${flat(g.program, 100)}${at}`}, is in your system prompt from now on: read it before you go on.`;
 }
 
 /**
@@ -661,11 +719,19 @@ export class Courier {
     }
   }
 
+  /** A goal, then a role, set since the start and not yet in the transcript: each said once. */
   private async sayGoal(): Promise<boolean> {
     const s = this.session;
-    if (s === null || s === undefined || !changed(s)) return true;
-    if (await this.port.holds(goalMark(s))) return true;
-    this.goalRefused = (await this.port.submit(renderGoal(s))) !== undefined;
+    if (s === null || s === undefined) return true;
+    if (changed(s) && !(await this.port.holds(goalMark(s)))) {
+      this.goalRefused = (await this.port.submit(renderGoal(s))) !== undefined;
+      if (this.goalRefused) return false;
+    }
+    const g = s.guide;
+    // A role set at the start came with it: the system prompt carries it, and nothing is said.
+    if (g === undefined || g.setAt === s.startedAt) return true;
+    if (await this.port.holds(roleMark(s, g))) return true;
+    this.goalRefused = (await this.port.submit(renderRole(s, g))) !== undefined;
     return !this.goalRefused;
   }
 
@@ -858,18 +924,24 @@ export function register(on: On): void {
   // The goal stays in the system prompt, so compaction never loses it.
   on("prompt.compose", async (_$, e, next) => {
     const composed = await next(e);
-    const text = goalSection(courier?.session);
+    const guide = guideSection(courier?.session);
+    const goal = goalSection(courier?.session);
     const sections: unknown =
       isObj(composed) && Array.isArray(composed.sections)
         ? composed.sections
         : undefined;
-    if (text === undefined || !Array.isArray(sections) || !isObj(composed))
-      return composed;
+    if (!Array.isArray(sections) || !isObj(composed)) return composed;
+    const added = [
+      ...(guide === undefined
+        ? []
+        : [{ id: "githost:guide", text: guide, scope: "session" }]),
+      ...(goal === undefined
+        ? []
+        : [{ id: "githost:goal", text: goal, scope: "session" }]),
+    ];
+    if (added.length === 0) return composed;
     const kept: readonly unknown[] = sections;
-    return {
-      ...composed,
-      sections: [...kept, { id: "githost:goal", text, scope: "session" }],
-    };
+    return { ...composed, sections: [...kept, ...added] };
   });
 
   on("turn.start", async (_$, e, next) => {

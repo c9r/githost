@@ -1890,7 +1890,61 @@ type SessionRead = {
   /** Counts the goals set (0 at the start), where the session carries it. */
   goal_version?: number;
   message: string | null;
+  /** Its role (V11), and the guide read for it: the role's file, githost's section, CLAUDE.md. */
+  role: string | null;
+  guide: GuideRead | null;
 };
+type GuideRead = {
+  role: string;
+  program: string;
+  commit: string;
+  cut: unknown;
+  text: string;
+  set_at: string;
+  set_by: string | null;
+};
+function guideOf(v: unknown): GuideRead | null {
+  if (v === null || typeof v !== "object") return null;
+  const g = v as Args;
+  if (
+    typeof g.role !== "string" ||
+    typeof g.text !== "string" ||
+    typeof g.set_at !== "string"
+  )
+    return null;
+  return {
+    role: g.role,
+    program: typeof g.program === "string" ? g.program : "",
+    commit: typeof g.commit === "string" ? g.commit : "",
+    cut: g.cut ?? null,
+    text: g.text,
+    set_at: g.set_at,
+    set_by: typeof g.set_by === "string" ? g.set_by : null,
+  };
+}
+/**
+ * The session as the plugin reads it: whole in the structured content; in the text, the guide's
+ * length in place of its text, so a 64 KB guide (escaped as JSON) never meets the text's cap.
+ */
+function sessionResult(session: Record<string, unknown> | null): Result {
+  const guide = session?.guide as GuideRead | null | undefined;
+  const brief =
+    session === null || guide === null || guide === undefined
+      ? { session }
+      : {
+          session: {
+            ...session,
+            guide: {
+              ...guide,
+              text: `(${guide.text.length} characters, in the structured content)`,
+            },
+          },
+        };
+  return {
+    content: [{ type: "text", text: JSON.stringify(brief) }],
+    structuredContent: { session },
+  };
+}
 /** What one call of `session` read: the live session, between the step that reads it and `shape`. */
 type SessionState = { read: SessionRead | undefined };
 
@@ -1928,6 +1982,8 @@ function liveSession(data: unknown): SessionRead | null {
       ? { goal_version: t.goal_version }
       : {}),
     message: who(t.message),
+    role: who(t.role),
+    guide: guideOf(t.guide),
   };
 }
 
@@ -1938,7 +1994,7 @@ const session = stateful<SessionState>({
   name: "session",
   title: "Your session",
   description:
-    "For githost's plugin: your live session, if a runner started you: who started it, its goal (with the goal's title and page), and the goal's first words. `{session: null}` when none is live.",
+    "For githost's plugin: your live session, if a runner started you: who started it, its goal (with the goal's title and page), the goal's first words, and its role with the guide read for it (the guide's text in the structured content). `{session: null}` when none is live.",
   inputSchema: object({}, []),
   annotations: { title: "Your session", ...READ },
   write: false,
@@ -1961,10 +2017,10 @@ const session = stateful<SessionState>({
     (status, data, _a, _ctx, st) => {
       if (status !== 200) return failed(status, data, "session");
       const s = liveSession(data);
-      if (s === null) return toolResult(false, { session: null });
-      if (s.goal === null) return toolResult(false, { session: s });
+      if (s === null) return sessionResult(null);
+      if (s.goal === null) return sessionResult(s);
       const r = repoOf({ repo: s.goal.repo });
-      if (typeof r === "string") return toolResult(false, { session: s });
+      if (typeof r === "string") return sessionResult(s);
       st.read = s;
       return { method: "GET", path: conversationPath(r, goalSubject(s.goal)) };
     },
@@ -1982,14 +2038,12 @@ const session = stateful<SessionState>({
         ? (data as { subject?: { title?: unknown } }).subject?.title
         : undefined;
     // The goal can't be read (gone, or not the agent's to read): the session still says it.
-    return toolResult(false, {
-      session: {
-        ...s,
-        goal: {
-          ...s.goal,
-          title: typeof title === "string" ? title : "",
-          url: `${ctx.links}${subjectPage(r, goalSubject(s.goal))}`,
-        },
+    return sessionResult({
+      ...s,
+      goal: {
+        ...s.goal,
+        title: typeof title === "string" ? title : "",
+        url: `${ctx.links}${subjectPage(r, goalSubject(s.goal))}`,
       },
     });
   },
