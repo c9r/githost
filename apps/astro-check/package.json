@@ -7,8 +7,8 @@
     "typecheck": "node check.ts"
   },
   "devDependencies": {
-    "@astrojs/check": "0.9.12",
-    "astro": "~7.4.14",
-    "typescript": "~6.0.3"
+    "@astrojs/check": "catalog:",
+    "astro": "catalog:",
+    "typescript": "catalog:typescript6"
   }
 }

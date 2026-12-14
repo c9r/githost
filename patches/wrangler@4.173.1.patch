@@ -1,8 +1,8 @@
 diff --git a/wrangler-dist/cli.js b/wrangler-dist/cli.js
-index fb3eb0d46cc10dab370af789560f8f9e30b88b6e..48141e6cd16fd940b0e64dbbe1081b1c3643daeb 100644
+index fe29af92f9e981ff7bc5823c898c0fe9b3f5b9d6..71a58496223fc901cecc6cbc1819dc6582610c79 100644
 --- a/wrangler-dist/cli.js
 +++ b/wrangler-dist/cli.js
-@@ -97413,6 +97413,8 @@ var init_ProxyController = __esmMin((() => {
+@@ -98206,6 +98206,8 @@ var init_ProxyController = __esmMin((() => {
  				httpsCert: cert?.cert,
  				httpsKey: cert?.key,
  				stripDisablePrettyError: false,
