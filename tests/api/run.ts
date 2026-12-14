@@ -4781,6 +4781,9 @@ async function codeReads({
         "# Title\n\nSee [a](a.txt), [the dir](d), [top](#title) and [x](javascript:alert(1)).\n\n![logo](img.png)\n\n<script>alert(1)</script><img src=x onerror=alert(1)>\n\n- [x] done\n",
       );
       put("img.png", Buffer.from("89504e470d0a1a0a", "hex"));
+      put("run.sh", "#!/bin/sh\necho hi\n");
+      put("page.html", "<script>alert(1)</script>\n");
+      put("blob.dat", Buffer.from([0x61, 0x00, 0x62, 0x0a]));
       put("d/README.txt", "plain <b>text</b>\n");
       put(
         "d/guide.md",
@@ -4871,6 +4874,36 @@ async function codeReads({
         ],
         "raw image headers: its own sandboxing policy, never the pages'",
       );
+      // Text shows as text whatever its extension (never runs); a NUL in the first 8000 bytes
+      // makes a file binary, as git decides; every raw answer keeps the sandbox.
+      for (const [path, type, body] of [
+        ["run.sh", "text/plain; charset=utf-8", "#!/bin/sh\necho hi\n"],
+        [
+          "page.html",
+          "text/plain; charset=utf-8",
+          "<script>alert(1)</script>\n",
+        ],
+        ["blob.dat", "application/octet-stream", "a\0b\n"],
+      ] as const) {
+        const r = await call("GET", `${A}/raw?ref=docs&path=${path}`, as);
+        eq(
+          [
+            r.status,
+            r.headers.get("content-type"),
+            r.headers.get("x-content-type-options"),
+            r.headers.get("content-security-policy"),
+            r.text,
+          ],
+          [
+            200,
+            type,
+            "nosniff",
+            "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+            body,
+          ],
+          `raw ${path}`,
+        );
+      }
       // The image proxy's answers carry their own sandboxing policy too (an unsigned URL: no fetch).
       const proxied = await fetch(
         `${BASE}/-/img/AAAAAAAAAAAAAAAAAAAAAA/aHR0cHM6Ly94Lm9yZy9h`,

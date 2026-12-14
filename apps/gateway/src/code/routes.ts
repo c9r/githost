@@ -368,8 +368,7 @@ async function route(
     if (res.status === 404) fail(404, "file not found");
     if (!res.ok) fail(502, "engine error");
     const oidHdr = res.headers.get("x-githost-oid") ?? "";
-    if (a === "raw")
-      return new Response(res.body, { headers: rawHeaders(path, oidHdr) });
+    if (a === "raw") return rawResponse(res.body, path, oidHdr);
     // Past INLINE, content is null: the Worker never holds more than INLINE + 1 bytes of a blob.
     const { head, size } = await readCapped(res, INLINE);
     return json(blobOut(path, oidHdr, head, size));
@@ -631,15 +630,25 @@ const IMAGE_TYPES: Record<string, string> = {
   ico: "image/x-icon",
 };
 
+/** git's test for binary content: a NUL in the first 8000 bytes (xdiff's buffer_is_binary). */
+const BINARY_PEEK = 8000;
+
 /**
- * Raw bytes are served as what they are only for images (so a README's images render); anything
- * else is an octet stream. Nothing raw may run: no sniffing, and a sandboxing CSP (which also
- * keeps an SVG opened directly from running script).
+ * Raw bytes as GitHub serves them: images as what they are (so a README's images render), text as
+ * `text/plain; charset=utf-8` whatever its extension (an .html or a .sh shows, never runs), and
+ * other binaries as an octet stream. Nothing raw may run: no sniffing, and a sandboxing CSP (which
+ * also keeps an SVG opened directly from running script).
  */
-export function rawHeaders(path: string, oid: string): HeadersInit {
+export function rawHeaders(
+  path: string,
+  oid: string,
+  binary: boolean,
+): HeadersInit {
   const ext = path.slice(path.lastIndexOf(".") + 1).toLowerCase();
   return {
-    "content-type": IMAGE_TYPES[ext] ?? "application/octet-stream",
+    "content-type":
+      IMAGE_TYPES[ext] ??
+      (binary ? "application/octet-stream" : "text/plain; charset=utf-8"),
     "x-content-type-options": "nosniff",
     // Other sites can't embed a private file through a signed-in viewer's cookie.
     "cross-origin-resource-policy": "same-origin",
@@ -647,4 +656,47 @@ export function rawHeaders(path: string, oid: string): HeadersInit {
       "default-src 'none'; style-src 'unsafe-inline'; sandbox",
     etag: `"${oid}"`,
   };
+}
+
+/**
+ * A raw file's response: its first chunks are read until BINARY_PEEK bytes (or the end) to tell
+ * text from binary, then given back ahead of the rest, which streams as it comes. So the Worker
+ * holds at most BINARY_PEEK bytes plus one chunk, whatever the file's size. Images aren't peeked.
+ */
+export async function rawResponse(
+  body: ReadableStream<Uint8Array> | null,
+  path: string,
+  oid: string,
+): Promise<Response> {
+  const ext = path.slice(path.lastIndexOf(".") + 1).toLowerCase();
+  if (body === null || IMAGE_TYPES[ext] !== undefined)
+    return new Response(body, { headers: rawHeaders(path, oid, false) });
+  const reader = body.getReader();
+  const head: Uint8Array[] = [];
+  let seen = 0;
+  let binary = false;
+  let done = false;
+  while (seen < BINARY_PEEK && !binary) {
+    const r = await reader.read();
+    if (r.done) {
+      done = true;
+      break;
+    }
+    head.push(r.value);
+    binary = r.value.subarray(0, BINARY_PEEK - seen).includes(0);
+    seen += r.value.byteLength;
+  }
+  const rest = new ReadableStream<Uint8Array>({
+    start(ctl) {
+      for (const c of head) ctl.enqueue(c);
+      if (done) ctl.close();
+    },
+    async pull(ctl) {
+      const r = await reader.read();
+      if (r.done) ctl.close();
+      else ctl.enqueue(r.value);
+    },
+    cancel: (why) => reader.cancel(why),
+  });
+  return new Response(rest, { headers: rawHeaders(path, oid, binary) });
 }
