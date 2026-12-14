@@ -11,6 +11,7 @@ import inbox0005 from "../../migrations/inbox/0005-owner-type.sql";
 import inbox0006 from "../../migrations/inbox/0006-retired-mention.sql";
 import inbox0007 from "../../migrations/inbox/0007-watches.sql";
 import inbox0008 from "../../migrations/inbox/0008-decisions.sql";
+import inbox0009 from "../../migrations/inbox/0009-watches-lowercase.sql";
 import notify0001 from "../../migrations/notify/0001-slots.sql";
 import notify0002 from "../../migrations/notify/0002-rings.sql";
 import { handleOf } from "./emit";
@@ -269,6 +270,12 @@ export const INBOX_MIGRATIONS: readonly Migration[] = [
   { aspect: "notify", version: 1, name: "slots", sql: notify0001 },
   { aspect: "notify", version: 2, name: "rings", sql: notify0002 },
   { aspect: "stats", version: 1, name: "counts", sql: stats0001 },
+  {
+    aspect: "inbox",
+    version: 9,
+    name: "watches-lowercase",
+    sql: inbox0009,
+  },
 ];
 
 /** How long a decision's removal is remembered (events/inbox.ts feed): far past any queue's retries. */
@@ -519,7 +526,7 @@ export class Inbox extends CountedDurableObject<Env> {
     this.sql.exec(
       `INSERT INTO watches (repo_name, id, repo, ref, paths, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (repo_name, id) DO UPDATE SET repo = excluded.repo, ref = excluded.ref, paths = excluded.paths, updated_at = excluded.updated_at`,
-      w.repo.full_name,
+      w.repo.full_name.toLowerCase(),
       w.id,
       JSON.stringify(w.repo),
       w.ref ?? "",
@@ -534,7 +541,7 @@ export class Inbox extends CountedDurableObject<Env> {
   removeWatch(repo: string, id: string): void {
     this.sql.exec(
       "DELETE FROM watches WHERE repo_name = ? AND id = ?",
-      repo,
+      repo.toLowerCase(),
       id,
     );
   }
@@ -545,7 +552,7 @@ export class Inbox extends CountedDurableObject<Env> {
       this.sql
         .exec<{ t: number | null }>(
           "SELECT last_rang_at AS t FROM watches WHERE repo_name = ? AND id = ?",
-          repo,
+          repo.toLowerCase(),
           id,
         )
         .toArray()[0]?.t ?? undefined

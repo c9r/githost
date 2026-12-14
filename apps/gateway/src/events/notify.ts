@@ -195,7 +195,10 @@ export async function notifyConsumer(
     ];
     const notified = ps
       .filter(
-        (p) => !isTeam(p) && (p.self === true || recipientOf(p) !== actorOf(m)),
+        (p) =>
+          !isTeam(p) &&
+          (p.self === true ||
+            recipientOf(p).toLowerCase() !== actorOf(m)?.toLowerCase()),
       )
       .map(recipientOf);
     const involved = [
@@ -315,7 +318,10 @@ export async function notifyConsumer(
         const heir = heirOf(p);
         if (
           !isTeam(p) &&
-          !(to === ev.actor.login && p.self !== true) &&
+          // Logins match under any casing: `@alice` typed by `Alice` is her own act.
+          !(
+            to.toLowerCase() === ev.actor.login.toLowerCase() && p.self !== true
+          ) &&
           ok.has(to)
         )
           add(to, {

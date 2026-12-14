@@ -531,7 +531,7 @@ export function fireSlot(
       const globs = sql
         .exec<{ paths: string }>(
           "SELECT paths FROM watches WHERE repo_name = ? AND id = ?",
-          repo.full_name,
+          repo.full_name.toLowerCase(),
           match.id,
         )
         .toArray()[0]?.paths;
@@ -587,11 +587,13 @@ export function fireSlot(
       match !== undefined ? JSON.stringify(match) : null,
     )
     .one().id;
+  // The ring's repository is canonical: the watch's copy takes its name, however the PUT spelled it.
   if (match !== undefined && !open)
     sql.exec(
-      "UPDATE watches SET last_rang_at = ? WHERE repo_name = ? AND id = ?",
+      "UPDATE watches SET last_rang_at = ?, repo = ? WHERE repo_name = ? AND id = ?",
       row.at,
-      repo.full_name,
+      row.repo,
+      repo.full_name.toLowerCase(),
       match.id,
     );
   sql.exec(
