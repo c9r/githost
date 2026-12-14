@@ -305,9 +305,6 @@ catalogs:
       specifier: ~6.0.3
       version: 6.0.3
 
-patchedDependencies:
-  wrangler@4.173.1: 262726fb03a05231bd0cdea81265e8c6ab85109171f77b6d97303da22674a612
-
 importers:
 
   .:
@@ -405,7 +402,7 @@ importers:
         version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(jsdom@31.3.0(@noble/hashes@2.5.0))(vite@8.4.2(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))
       wrangler:
         specifier: 'catalog:'
-        version: 4.173.1(patch_hash=262726fb03a05231bd0cdea81265e8c6ab85109171f77b6d97303da22674a612)(@types/node@24.19.5)(vitest@5.1.2(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(jsdom@31.3.0(@noble/hashes@2.5.0))(vite@8.4.2(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1)))
+        version: 4.173.1(@types/node@24.19.5)(vitest@5.1.2(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(jsdom@31.3.0(@noble/hashes@2.5.0))(vite@8.4.2(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1)))
 
   apps/web:
     dependencies:
@@ -6986,7 +6983,7 @@ snapshots:
       '@cloudflare/workerd-linux-arm64': 1.20261208.1
       '@cloudflare/workerd-windows-64': 1.20261208.1
 
-  wrangler@4.173.1(patch_hash=262726fb03a05231bd0cdea81265e8c6ab85109171f77b6d97303da22674a612)(@types/node@24.19.5)(vitest@5.1.2(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(jsdom@31.3.0(@noble/hashes@2.5.0))(vite@8.4.2(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))):
+  wrangler@4.173.1(@types/node@24.19.5)(vitest@5.1.2(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(jsdom@31.3.0(@noble/hashes@2.5.0))(vite@8.4.2(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))):
     dependencies:
       '@cloudflare/kv-asset-handler': 0.5.1
       '@cloudflare/unenv-preset': 2.16.2(unenv@2.0.0-rc.24)(workerd@1.20261208.1)

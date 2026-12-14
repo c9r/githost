@@ -114,9 +114,12 @@ export async function startWorkers({
   projects,
   port,
   persist,
+  extra = [],
   onLog,
 }: {
   projects: readonly Project[];
+  /** Workers given as Miniflare takes them, after the projects' (a test's mock of another Worker). */
+  extra?: readonly WorkerOptions[] | undefined;
   port: number;
   persist: string;
   onLog: (line: string) => void;
@@ -129,7 +132,7 @@ export async function startWorkers({
   const mf = new Miniflare({
     host: "127.0.0.1",
     port,
-    workers,
+    workers: [...workers, ...extra],
     resourcePersistencePath: persist,
     // Nothing in another process to find, and no registry folder to watch.
     enableDevRegistry: false,

@@ -3,8 +3,6 @@ packages:
 allowBuilds:
   esbuild: true
   workerd: true
-patchedDependencies:
-  wrangler@4.173.1: patches/wrangler@4.173.1.patch
 minimumReleaseAgeExclude:
   - '@cloudflare/workers-types@5.20261211.1'
 # Every external dependency's version, in one place; packages name it as `catalog:`.
