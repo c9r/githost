@@ -1476,15 +1476,19 @@ a.set-name:hover {
 .set-empty {
   margin: 0;
   padding: var(--space-4) var(--card-pad);
-  display: flex;
-  gap: var(--space-2);
-  align-items: flex-start;
   font-size: var(--text-sm);
   color: var(--fg-muted);
 }
-.set-empty .octicon {
-  flex: none;
-  margin-top: 2px;
+/* The icon leads the sentence and the sentence wraps clear of it, by a hanging indent: one run of
+   text, so a link or an expression inside it stays part of the sentence (a flex row would make
+   each a column of its own). */
+.set-empty:has(> .octicon:first-child) {
+  padding-inline-start: calc(var(--card-pad) + 16px + var(--space-2));
+  text-indent: calc(-16px - var(--space-2));
+}
+.set-empty > .octicon:first-child {
+  margin-inline-end: var(--space-2);
+  vertical-align: -3px;
 }
 /* An inline add form at the foot of a sheet of rows (a login and a role, then Add). */
 .set-add {
@@ -1522,6 +1526,9 @@ a.set-name:hover {
   }
   .set-empty {
     padding-inline: var(--space-4);
+  }
+  .set-empty:has(> .octicon:first-child) {
+    padding-inline-start: calc(var(--space-4) + 16px + var(--space-2));
   }
   /* Controls line up under the name, not under the mark. */
   .set-row:has(> .set-who) > .set-row-side {

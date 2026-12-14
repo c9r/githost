@@ -235,7 +235,7 @@ const many = !within || /(^|\s)repo:/.test(q);
           return (
             <ListRow kind={pr ? "pull" : "issue"} state={i.state === "open" ? "open" : "closed"} reason={i.state_reason} merged={!!i.pull_request?.merged_at} draft={!!i.draft} href={href} title={i.title}>
               <Fragment slot="labels">{i.labels.map((l) => <Label size="sm">{l.name}</Label>)}</Fragment>
-              <Fragment slot="meta">{showRepo(i.repository) && <><a href={repoPath(repoOf(i.repository))}>{i.repository.full_name}</a> </>}#{i.number} · {pr ? "pull request" : "issue"}{i.user && <> · <Who name={i.user.login} kind={i.user.type} size={16} forWhom={i.user.agent_owner?.login} /></>} · updated <Time at={Date.parse(i.updated_at)} /></Fragment>
+              <Fragment slot="meta">{showRepo(i.repository) && <><a href={repoPath(repoOf(i.repository))}>{i.repository.full_name}</a><span class="sep" aria-hidden="true">·</span></>}<span>#{i.number}</span><span class="sep" aria-hidden="true">·</span><span>{pr ? "pull request" : "issue"}</span>{i.user && <><span class="sep" aria-hidden="true">·</span><Who name={i.user.login} kind={i.user.type} size={16} forWhom={i.user.agent_owner?.login} /></>}<span class="sep" aria-hidden="true">·</span><span>updated <Time at={Date.parse(i.updated_at)} /></span></Fragment>
               {i.comments > 0 && <span slot="side" class="sr-comments"><Icon name="comment" size={16} />{i.comments}<span class="sr-only"> {i.comments === 1 ? "comment" : "comments"}</span></span>}
             </ListRow>
           );
@@ -325,10 +325,12 @@ const many = !within || /(^|\s)repo:/.test(q);
   .sr-title a:is(:hover, :focus-visible) { color: var(--fg-accent); text-decoration: underline; }
   .sr-desc { font-size: var(--text-sm); color: var(--fg-default); white-space: pre-wrap; overflow-wrap: anywhere; }
   .sr-clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
-  .sr-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-2); min-height: 24px; font-size: var(--text-meta); color: var(--fg-muted); }
+  /* Each "·" sits in the gap before its item (CommitWho's way), clipped where the item starts a line. */
+  .sr-meta { --dot-gap: calc(var(--space-2) * 2 + 0.35em); display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--dot-gap); clip-path: inset(-3px); min-height: 24px; font-size: var(--text-meta); color: var(--fg-muted); }
   .sr-meta a { color: var(--fg-default); text-decoration: underline; text-decoration-color: var(--border-default); line-height: 24px; }
   .sr-meta a:is(:hover, :focus-visible) { color: var(--fg-accent); text-decoration-color: currentColor; }
-  .sr-dot::before { content: "·"; margin-right: var(--space-2); color: var(--fg-subtle); }
+  .sr-dot { position: relative; }
+  .sr-dot::before { content: "·"; position: absolute; right: 100%; width: var(--dot-gap); text-align: center; color: var(--fg-subtle); }
   .sr-side { padding-top: 3px; }
   /* Issues and pull requests: the lists' own rows (ListRow), state disc, title, meta. */
   .sr-list { display: grid; grid-template-columns: calc(2rem + var(--card-pad)) minmax(0, 1fr) minmax(0, max-content) max-content; padding-right: var(--card-pad); }

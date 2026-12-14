@@ -171,10 +171,15 @@ const access = (p: Principal) => VERB.map(([role, verb]) => ({ verb, repos: (p.r
     color: var(--fg-accent);
     text-decoration: underline;
   }
+  /* Each "·" belongs to the item after it and sits in the gap before it (CommitWho's way): an
+     item that starts a line has its dot left of the line's box, where clip-path clips it, so no
+     line starts or ends with a separator. */
   .ag-access {
+    --dot-gap: calc(var(--space-2) * 2 + 0.35em);
     display: flex;
     flex-wrap: wrap;
-    gap: 0 var(--space-2);
+    gap: 0 var(--dot-gap);
+    clip-path: inset(-3px);
     font-size: var(--text-sm);
     color: var(--fg-muted);
   }
@@ -191,9 +196,15 @@ const access = (p: Principal) => VERB.map(([role, verb]) => ({ verb, repos: (p.r
     color: var(--fg-accent);
     text-decoration-color: currentColor;
   }
+  .ag-dot {
+    position: relative;
+  }
   .ag-dot::before {
     content: "·";
-    margin-right: var(--space-2);
+    position: absolute;
+    right: 100%;
+    width: var(--dot-gap);
+    text-align: center;
     color: var(--fg-subtle);
   }
   .ag-for {

@@ -68,6 +68,21 @@ export function shots(s: Seed): Shot[] {
     { id: "docs", title: "Docs, signed in", path: "/docs" },
     { id: "docs-out", title: "Docs, signed out", path: "/docs", auth: false },
     {
+      id: "docs-page",
+      title: "A docs page with its outline",
+      path: "/docs/using/pull-requests",
+    },
+    {
+      id: "docs-search",
+      title: "Docs search",
+      path: "/docs/search?q=review",
+    },
+    {
+      id: "doc-outline",
+      title: "A Markdown document with its outline (orbit, a plan)",
+      path: "/acceptance/orbit/blob?ref=main&path=projects%2Fgeocoding%2FPLAN.md",
+    },
+    {
       id: "changelog",
       title: "Changelog, signed out",
       path: "/changelog",
@@ -743,6 +758,64 @@ export function shots(s: Seed): Shot[] {
         ]
       : []),
     { id: "new-repo", title: "New repository", path: "/new" },
+    {
+      id: "org-teams",
+      title: "An organization's teams",
+      path: "/orgs/routing/teams",
+    },
+    {
+      id: "settings-connections",
+      title: "Settings, connected apps",
+      path: "/settings/connections",
+    },
+    {
+      id: "settings-notifications",
+      title: "Settings, notifications",
+      path: "/settings/notifications",
+    },
+    {
+      id: "settings-watching",
+      title: "Settings, watching",
+      path: "/settings/watching",
+    },
+    {
+      id: "signin-username",
+      title: "Sign in, a new person chooses a username",
+      path: "/signin/username?login=sam-ortiz&provider=github&as=sam%40example.com",
+      auth: false,
+    },
+    {
+      id: "signin-refused",
+      title: "Sign in, refused (invite only)",
+      path: "/signin/refused?reason=invite&as=sam%40example.com",
+      auth: false,
+      status: 403,
+    },
+    {
+      id: "signin-claim",
+      title: "Claim this instance, already claimed",
+      path: "/signin/claim",
+      auth: false,
+      status: 410,
+    },
+    {
+      id: "consent-none",
+      title: "Connect an app, with no request",
+      path: "/oauth/consent",
+    },
+    {
+      id: "server-error",
+      title: "Something went wrong (500)",
+      path: "/500",
+      status: 500,
+    },
+    {
+      id: "not-found-out",
+      title: "Not found, signed out",
+      path: "/no-such-page/at-all",
+      auth: false,
+      status: 404,
+    },
     // The seed's invitations are all answered, so these show the empty state (a 404 that names the target).
     {
       id: "invitation-none",
