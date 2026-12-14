@@ -36,7 +36,9 @@ pub const REFS: usize = 21;
 /// Matchers, and globs per matcher, at most (the gateway refuses a registration past these).
 pub const MATCHERS: usize = 64;
 pub const GLOBS: usize = 32;
-/// Steps of glob matching per push (owners.rs's budgeted matcher); past it every matcher is cut.
+/// Steps of glob matching per matcher per push (owners.rs's budgeted matcher); past it that
+/// matcher is cut. Per matcher, so register.ts's globs can't spend a built-in's: keep-comments
+/// still sees an admin's .githost/-only push, the way out of a broken hook.
 const GLOB_STEPS: u64 = 2_000_000;
 /// `.githost/register.ts`'s size, at most.
 pub const REGISTER_MAX: u64 = 128 * 1024;
@@ -203,7 +205,8 @@ pub fn wants(commands: &[(String, String, String)], head: Option<(&str, ObjectId
 
 /// The change lists for `wants`, under `spec`'s matchers.
 pub fn changes(db: impl Db, spec: &Spec, wants: Vec<Want>) -> Vec<RefChanges> {
-    let mut st = State { budget: BUDGET, glob: Budget::new(GLOB_STEPS), paths: 0, text: 0 };
+    let globs = (0..spec.m.len()).map(|_| Budget::new(GLOB_STEPS)).collect();
+    let mut st = State { budget: BUDGET, glob: globs, paths: 0, text: 0 };
     let all: Vec<u16> = (0..spec.m.len() as u16).collect();
     let mut out = Vec::new();
     for w in wants {
@@ -217,9 +220,10 @@ pub fn changes(db: impl Db, spec: &Spec, wants: Vec<Want>) -> Vec<RefChanges> {
             walk.diff(&mut BString::default(), old, Some(new))
         })();
         let mut cut = walk.cut;
-        if ok.is_none() || walk.st.glob.spent() {
+        if ok.is_none() {
             cut = all.clone();
         }
+        cut.extend(walk.st.glob.iter().enumerate().filter(|(_, b)| b.spent()).map(|(i, _)| i as u16));
         let mut list = renames(walk.out, &walk.added);
         content(db, spec, &mut list, walk.st);
         cut.sort_unstable();
@@ -233,7 +237,8 @@ pub fn changes(db: impl Db, spec: &Spec, wants: Vec<Want>) -> Vec<RefChanges> {
 
 struct State {
     budget: usize,
-    glob: Budget,
+    /// Per matcher, in the spec's order.
+    glob: Vec<Budget>,
     /// Changes reported so far, over every ref.
     paths: usize,
     /// Text bytes included so far, over every ref.
@@ -278,7 +283,8 @@ impl<D: Db> Walk<'_, D> {
     fn matchers(&mut self, path: &str) -> Vec<u16> {
         let mut out = Vec::new();
         for (i, m) in self.spec.m.iter().enumerate() {
-            if m.p.is_empty() || m.p.iter().any(|g| glob(g.trim_start_matches('/'), path, &mut self.st.glob)) {
+            let b = &mut self.st.glob[i];
+            if m.p.is_empty() || m.p.iter().any(|g| glob(g.trim_start_matches('/'), path, b)) {
                 out.push(i as u16);
             }
         }
@@ -607,6 +613,20 @@ mod tests {
         assert_eq!(got[0].changes.len(), PATHS);
         assert_eq!(got[0].changes[0].path, "a");
         assert_eq!(got[0].cut, [0, 3], "d/** and x lost paths (walked after the cap); a was reported; e/** had none");
+    }
+
+    #[test]
+    fn a_hooks_globs_cannot_spend_a_builtins_budget() {
+        // register.ts's globs are a repository admin's; keep-comments (the gateway sends it last)
+        // must still see an admin's .githost/-only push, the way out of a broken hook.
+        let r = Repo::new("pushhooks-glob-budget");
+        let base = r.commit("README.md", "hi", "base");
+        let fix = r.commit(".githost/register.ts", "export function register(on) {}", "fix");
+        let hostile: Vec<String> = (0..GLOBS).map(|i| format!("{}Z{i}", "**?".repeat(10))).collect();
+        let hostile: Vec<&str> = hostile.iter().map(|s| s.as_str()).collect();
+        let got = run(&r, &spec(&[(&hostile, false), (&["**/issues/**"], false)]), "refs/heads/main", Some(base), fix);
+        let cut = got.first().map(|g| g.cut.clone()).unwrap_or_default();
+        assert!(!cut.contains(&1), "keep-comments was cut by another matcher's globs: {cut:?}");
     }
 
     #[test]
