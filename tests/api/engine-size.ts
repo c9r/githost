@@ -78,6 +78,11 @@ async function serve(): Promise<ChildProcess> {
     child.on("exit", (c) =>
       reject(new Error(`serve exited ${c}; see ${join(tmp, "serve.log")}`)),
     );
+  }).catch((e: unknown) => {
+    // A serve that never got ready is stopped here: nothing else holds it.
+    if (child.pid !== undefined && child.exitCode === null)
+      process.kill(-child.pid, "SIGTERM");
+    throw e;
   });
   return child;
 }
