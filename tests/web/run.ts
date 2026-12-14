@@ -7727,7 +7727,8 @@ try {
       );
       r = await b.get(tab);
       expect(
-        r.html.includes("$5.00 left of $5.00") &&
+        r.html.includes("$0.00 spent of $5.00") &&
+          r.html.includes("$5.00 left") &&
           r.html.includes('id="ledger-h"'),
         "the funded budget doesn't show",
       );
