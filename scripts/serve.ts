@@ -1,7 +1,8 @@
 // `pnpm acceptance:serve`: build, start the engine and the CI runner on loopback, start the gateway and
-// the web UI in one Miniflare (scripts/workers.ts) on an internal port behind the front on
-// 127.0.0.1:$PORT (scripts/front.ts, standing in for Cloudflare's edge), and print a line containing
-// "ready" once it accepts requests.
+// the web UI in one Miniflare (scripts/workers.ts) on 127.0.0.1:$PORT, and print a line containing
+// "ready" once it accepts requests. Nothing stands in front of workerd: the request-body cap is the
+// gateway's own (STRICT=1, apps/gateway/src/limits.ts), and gh's local hosts are a Worker of serve's
+// own beside it (scripts/gh-local.ts).
 //
 // Environment: PORT (default 8787), ACCEPTANCE_TOKEN (admin bearer token),
 // GITHOST_STATE_DIR (default: a fresh temporary directory per run), GITHOST_DEV_CLOCK=1 (demo
@@ -10,13 +11,13 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { createHmac, randomBytes } from "node:crypto";
 import { type AddressInfo, createServer, type Server } from "node:net";
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import type { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
-import type { Miniflare } from "miniflare";
+import type { Miniflare, WorkerOptions } from "miniflare";
 import {
   all,
   buildGatewayAll,
@@ -27,7 +28,7 @@ import {
   stopBuilds,
 } from "./build.ts";
 import { startWorkers } from "./workers.ts";
-import { startFront } from "./front.ts";
+import { stripTypeScriptTypes } from "node:module";
 import { env } from "./env.ts";
 import { vapidKeysIn } from "./vapid-keys.ts";
 
@@ -133,13 +134,10 @@ function groupsGoneSync(ms: number): void {
 }
 let stopping = false;
 let miniflare: Miniflare | undefined; // the gateway and web UI (scripts/workers.ts), once started
-let front: Awaited<ReturnType<typeof startFront>> | undefined; // scripts/front.ts's server on $PORT, once started
 async function shutdown(code: number): Promise<void> {
   if (stopping) return;
   stopping = true;
   // $PORT first: a caller may start the next serve on it as soon as it has stopped this one.
-  front?.close();
-  front?.closeAllConnections();
   stopBuilds();
   // Miniflare's workerd first, so nothing writes the Workers' state once it is gone; then whole
   // groups, not only the direct children. A caller that stops serve gives it ~10 s
@@ -177,26 +175,18 @@ function forward(stream: Readable, prefix: string): void {
   );
 }
 
-// The front takes $PORT first, and serve refuses to start if it can't: otherwise whatever holds
-// the port would answer our readiness probe and we would print "ready" for a host that isn't
-// ours. Until the gateway is up, the front holds requests (front.ts) rather than refusing them.
-let gatewayPort = 0;
-let gatewayUp!: () => void;
-const gatewayReady = new Promise<void>((r) => (gatewayUp = r));
-// STRICT=1: production's request-body cap, at the front as at Cloudflare's edge.
-const maxBody = process.env.STRICT === "1" ? 100_000_000 : undefined;
-front = await startFront({
-  port,
-  upstream: () => gatewayPort,
-  ready: gatewayReady,
-  spoolDir: state,
-  log,
-  ...(maxBody !== undefined ? { maxBody } : {}),
-}).catch((e) => {
-  console.error(
-    `error: 127.0.0.1:${port} is not available (${(e as NodeJS.ErrnoException).code ?? (e as Error).message})`,
-  );
-  process.exit(1);
+// $PORT is checked first, and serve refuses to start if it is taken: otherwise whatever holds it
+// would answer our readiness probe and we would print "ready" for a host that isn't ours. It stays
+// unbound until the Workers are up (Miniflare binds it), so a client that comes early is refused,
+// and waits for "ready".
+const gatewayPort = port;
+await new Promise<void>((resolve) => {
+  const probe = createServer();
+  probe.once("error", (e: NodeJS.ErrnoException) => {
+    console.error(`error: 127.0.0.1:${port} is not available (${e.code ?? e.message})`);
+    process.exit(1);
+  });
+  probe.listen(port, "127.0.0.1", () => probe.close(() => resolve()));
 });
 const runId = randomBytes(16).toString("hex");
 
@@ -225,14 +215,12 @@ const freePorts = async (n: number): Promise<number[]> => {
 // then none is started here. Ours starts only after "ready", and nothing else waits for it: the
 // gateway treats a runner it can't reach as unavailable. Its failing doesn't stop serve.
 const ownRunner = env("RUNNER_URL") === undefined;
-const [enginePort, runnerPort, workersPort] = await freePorts(3);
+const [enginePort, runnerPort] = await freePorts(2);
 if (
   enginePort === undefined ||
-  runnerPort === undefined ||
-  workersPort === undefined
+  runnerPort === undefined
 )
-  throw new Error("freePorts(3) gave fewer than 3 ports");
-gatewayPort = workersPort;
+  throw new Error("freePorts(2) gave fewer than 2 ports");
 const engineAddr = `127.0.0.1:${enginePort}`;
 const runnerAddr = ownRunner ? `127.0.0.1:${runnerPort}` : "";
 const runnerUrl = ownRunner ? `http://${runnerAddr}` : process.env.RUNNER_URL;
@@ -465,6 +453,28 @@ function gatewayText(): Record<string, string> {
   ]);
 }
 
+/** gh's local hosts (scripts/gh-local.ts): the only requests Miniflare routes past the gateway. */
+function ghLocal(): WorkerOptions {
+  const source = readFileSync(join(root, "scripts/gh-local.ts"), "utf8");
+  return {
+    config: {
+      name: "githost-gh-local",
+      compatibilityDate: "2026-12-01",
+      triggers: [
+        { type: "fetch", pattern: "github.localhost/*" },
+        { type: "fetch", pattern: "api.github.localhost/*" },
+      ],
+      env: { GATEWAY: { type: "worker", worker: "githost-gateway" } },
+      manifest: {
+        mainModule: "gh-local.js",
+        modules: {
+          "gh-local.js": { type: "esm", contents: stripTypeScriptTypes(source) },
+        },
+      },
+    },
+  };
+}
+
 /**
  * The gateway, with the web UI beside it on its service binding, in one Miniflare in this process
  * (scripts/workers.ts). State goes where `wrangler dev --persist-to <state>/wrangler` kept it
@@ -475,6 +485,7 @@ async function startGateway(): Promise<void> {
     workers: [
       { dir: gatewayDir, text: gatewayText() },
       { dir: webDir, text: {} },
+      ghLocal(),
     ],
     port: gatewayPort,
     persist: join(state, "wrangler", "v3"),
@@ -535,9 +546,6 @@ await until(async () => {
     await new Promise((r) => setTimeout(r, 200));
   }
 }
-// Requests the front has been holding go through now; then the front's own path is checked.
-gatewayUp();
-await until(async () => (await fetch(`http://127.0.0.1:${port}/healthz`)).ok);
 console.log(`githost ready on http://127.0.0.1:${port}`);
 
 // The runner, after "ready": its build may still be running (cargo builds it beside the engine).
