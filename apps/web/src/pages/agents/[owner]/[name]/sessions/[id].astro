@@ -1,8 +1,0 @@
----
-// `/agents/<owner>/<name>/sessions/<id>`: an owned agent's session (scoped agents). It is
-// pages/agents/[name]/sessions/[id].astro for the login `owner/name`, through a rewrite.
-const login = `${Astro.params.owner!}/${Astro.params.name!}`;
-return Astro.rewrite(
-  `/agents/${encodeURIComponent(login)}/sessions/${encodeURIComponent(Astro.params.id!)}${Astro.url.search}`,
-);
----

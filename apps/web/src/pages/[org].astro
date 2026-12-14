@@ -1,6 +1,6 @@
 ---
 // `/<login>`: users, agents and organizations share one namespace, as on GitHub. An
-// organization's profile renders here, and so does a user's: pages/agents/[name].astro, through a
+// organization's profile renders here, and so does a user's: pages/agents/[...name].astro, through a
 // rewrite that keeps a POST's body, so its forms post here. An agent's login goes to /agents/<login>.
 // With FEATURES.orgs off, every path here is a 404.
 import Blankslate from "../components/Blankslate.astro";

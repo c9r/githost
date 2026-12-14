@@ -164,7 +164,7 @@ export const repoParam = (p: Record<string, string | undefined>) =>
 export const profilePath = (login: string) => `/${seg(login)}`;
 /**
  * `/agents/<login>`: an agent's page; an owned agent's is `/agents/<owner>/<name>` (pages/agents/
- * [owner]/[name].astro). A user's login here answers 301 to profilePath.
+ * [...name].astro). A user's login here answers 301 to profilePath.
  */
 export const agentPath = (login: string) => `/agents/${repoSeg(login)}`;
 /** An agent's Sessions tab, with an optional form or confirmation (`start`, `goal`, `confirm=stop`). Target: `/agents/<name>?tab=sessions…`. */
