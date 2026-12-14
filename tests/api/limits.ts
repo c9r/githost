@@ -8,7 +8,7 @@
 //
 // Tiny limits keep it fast, so it serves its own host with GITHOST_RATE_LIMITS (scripts/serve.ts
 // passes it as RATE_LIMITS; tests only, never set in production): core 6, graphql 4, 3 writes a
-// minute, 20 page views, a 5-second window. run.ts runs this as a child on a free port of its own.
+// minute, 20 page views, a 30-second window. run.ts runs this as a child on a free port of its own.
 //   node tests/api/limits.ts --serve        (or PORT=… against a host served with those limits)
 import { execFile, spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
@@ -62,7 +62,10 @@ export const LIMITS = {
   graphql: 4,
   minute: 3,
   hour: 100,
-  windowS: 5,
+  // Long enough that a loaded gate's slow requests stay inside one window: at 5 s, a run at
+  // load saw counts start over mid-check ("used 0" after three counted calls). Only the primary
+  // check waits a window out.
+  windowS: 30,
   web: 20,
 };
 
@@ -682,7 +685,7 @@ async function main() {
           html: await r.text(),
         };
       };
-      // The bucket's window is LIMITS.windowS (5 s) from its first page. One page at a time, a loaded
+      // The bucket's window is LIMITS.windowS from its first page. One page at a time, a loaded
       // machine renders fewer than LIMITS.web pages in a window, which then rolls over and is never
       // filled (seen at load 100+). So ask in bursts of more than the limit, all in flight at
       // once: each is charged as it starts (the page's first call), so a burst fills one window
