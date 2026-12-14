@@ -12,6 +12,7 @@
 //   (or, with the `resumeCopy` knob, continues as a copy under a new id and prints a `note:` line).
 // - `claude stop <id>`: stops it (state `stopped`).
 // - `claude agents --json [--all]`: rows {id, sessionId, cwd, kind, state, status?, pid?, startedAt, name}.
+// - `claude reap` (the fake's own, for tests' teardown): kills every process group it started.
 //
 // A session process writes its transcript to $CLAUDE_CONFIG_DIR/projects/<cwd, non-alphanumerics
 // as '-'>/<sessionId>.jsonl, connects to its MCP server by running the config's headersHelper (as
@@ -102,6 +103,38 @@ if (home === "") {
 const dir = join(home, "fake");
 mkdirSync(dir, { recursive: true });
 const rosterPath = join(dir, "roster.json");
+/** Every process group the fake started (sessions, what they left running), one per line. */
+const groupsPath = join(dir, "groups");
+function recordGroup(pid: number | undefined): void {
+  if (pid !== undefined && pid > 0) appendFileSync(groupsPath, `${pid}\n`);
+}
+
+/**
+ * `claude reap`, for tests' teardown: kill every process group the fake started, whatever state a
+ * failed test left them in. Each leads its own group, so a pid reused since names no group, and
+ * signalling it as one reaches nothing else.
+ */
+function reap(): number {
+  let lines: string[] = [];
+  try {
+    lines = readFileSync(groupsPath, "utf8").split("\n");
+  } catch {
+    return 0;
+  }
+  let n = 0;
+  for (const l of new Set(lines)) {
+    const pid = Number(l);
+    if (!Number.isInteger(pid) || pid <= 1) continue;
+    try {
+      process.kill(-pid, "SIGKILL");
+      n++;
+    } catch {
+      // Gone already.
+    }
+  }
+  process.stdout.write(`reaped ${n} process group(s)\n`);
+  return 0;
+}
 
 function readJson<T>(path: string, fallback: T): T {
   return existsSync(path)
@@ -221,6 +254,7 @@ function launch(row: Row): number {
     },
   );
   child.unref();
+  recordGroup(child.pid);
   return child.pid ?? 0;
 }
 
@@ -482,6 +516,7 @@ async function session(id: string): Promise<void> {
       stdio: "ignore",
     });
     c.unref();
+    recordGroup(c.pid);
     line({ type: "tool", tool: "Bash", command: leave.join(" "), pid: c.pid });
   }
   if (script.busyMs !== undefined) sleepMs(script.busyMs);
@@ -656,6 +691,7 @@ function main(argv: string[]): number {
     return 0;
   }
   if (cmd === "agents") return agents(argv);
+  if (cmd === "reap") return reap();
   if (cmd === "stop" || cmd === "kill") return stop(arg ?? "");
   const a = parse(argv);
   if (a.bg && a.print) {

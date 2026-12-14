@@ -12,7 +12,12 @@
 // then mentions the agent and githost wakes it on its own; the person stops it, and the agent's
 // unpushed work is on ended/<agent>/<time> in its repository, the leftover process is gone, and
 // the transcript is closed. Exit 0 iff every check passes.
-import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import {
+  execFileSync,
+  spawn,
+  spawnSync,
+  type ChildProcess,
+} from "node:child_process";
 import {
   createWriteStream,
   mkdirSync,
@@ -31,6 +36,7 @@ import { servePort } from "../port.ts";
 import { serveSlot } from "../../scripts/serve-slots.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const fake = join(root, "crates", "githostd", "tests", "fake-claude.ts");
 const PORT = await servePort();
 const BASE = `http://127.0.0.1:${PORT}`;
 const ADMIN = process.env.ACCEPTANCE_TOKEN ?? randomBytes(16).toString("hex");
@@ -178,25 +184,66 @@ async function serve(): Promise<ChildProcess> {
   return child;
 }
 
-/** Stop a detached child and everything in its process group, with time to clean up. */
-async function stopGroup(c: ChildProcess): Promise<void> {
-  if (c.pid === undefined || c.exitCode !== null) return;
+/** Whether any process is left in the group `pid` leads. */
+function groupAlive(pid: number): boolean {
   try {
-    process.kill(-c.pid, "SIGTERM");
+    process.kill(-pid, 0);
+    return true;
   } catch {
-    c.kill("SIGTERM");
+    return false;
   }
-  const exited = await Promise.race([
-    new Promise<boolean>((r) => c.once("exit", () => r(true))),
-    sleep(20_000).then(() => false),
-  ]);
-  if (!exited) {
+}
+
+/**
+ * Stop a detached child and everything in its process group, with time to clean up. The group,
+ * not the child: pnpm can exit while the workerd it started is still running, so this waits for
+ * the whole group to go, and kills what's left after 20 s.
+ */
+async function stopGroup(c: ChildProcess): Promise<void> {
+  const pid = c.pid;
+  if (pid === undefined || !groupAlive(pid)) return;
+  try {
+    process.kill(-pid, "SIGTERM");
+  } catch {
+    // Gone between the check and the signal.
+  }
+  for (let i = 0; i < 40 && groupAlive(pid); i++) await sleep(500);
+  if (groupAlive(pid)) {
     try {
-      process.kill(-c.pid, "SIGKILL");
+      process.kill(-pid, "SIGKILL");
     } catch {
-      c.kill("SIGKILL");
+      // Gone.
     }
   }
+}
+
+/**
+ * The fake's sessions and what they left running lead groups of their own (as Claude Code's
+ * daemon's do, outliving githostd), so stopping githostd leaves them: the fake kills each.
+ */
+function reapFakes(): void {
+  spawnSync(process.execPath, [fake, "reap"], {
+    env: { ...process.env, CLAUDE_CONFIG_DIR: join(home, "claude") },
+    stdio: "ignore",
+    timeout: 10_000,
+  });
+}
+
+// Killed from outside (a timeout, Ctrl-C): nothing async runs, so kill every group at once.
+for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+  process.once(sig, () => {
+    for (const c of children) {
+      if (c.pid !== undefined) {
+        try {
+          process.kill(-c.pid, "SIGKILL");
+        } catch {
+          // Gone.
+        }
+      }
+    }
+    reapFakes();
+    process.exit(130);
+  });
 }
 
 interface Person {
@@ -238,7 +285,6 @@ async function main(): Promise<void> {
     stdio: "inherit",
   });
   const githostd = join(root, "target", "debug", "githostd");
-  const fake = join(root, "crates", "githostd", "tests", "fake-claude.ts");
 
   const person = await ok<Person>("POST", "/api/users", ADMIN, {
     login: `owner-${R}`,
@@ -736,6 +782,7 @@ try {
   );
 } finally {
   for (const c of children.reverse()) await stopGroup(c);
+  reapFakes();
   if (failed === 0) {
     rmSync(tmp, { recursive: true, force: true });
     rmSync(home, { recursive: true, force: true });
