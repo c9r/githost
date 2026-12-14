@@ -167,7 +167,7 @@ const commenters = [...new Map(reviews.items.filter((r) => r.state === "COMMENTE
                 </li>
               ) : it.k === "t" ? (
                 <li>
-                  <Comment id={`line-thread-${it.t.root.id}`} user={it.t.root.user} forWhom={owners.get(it.t.root.user.login)} at={it.t.root.created_at} verb="commented on a line" body={null} empty="" isAuthor={it.t.root.user.login === pull.user.login}>
+                  <Comment id={`line-thread-${it.t.root.id}`} user={it.t.root.user} forWhom={owners.get(it.t.root.user.login)} at={it.t.root.created_at} edited={ms(it.t.root.updated_at) > ms(it.t.root.created_at) ? it.t.root.updated_at : null} verb="commented on a line" body={null} empty="" isAuthor={it.t.root.user.login === pull.user.login}>
                     <ReviewThread thread={it.t} canReply={can.can_comment} canApply={can.can_apply_suggestion} context head={head} author={pull.user.login} owners={owners} rootNamed change={lineChange} />
                   </Comment>
                 </li>
