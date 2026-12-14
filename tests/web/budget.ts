@@ -141,7 +141,11 @@ export const CEILINGS: Record<string, number> = {
 
 /** Pages prerendered at build time: served as static assets, never invoking the Worker, so they
  *  make no subrequest and carry no header. */
-export const PRERENDERED = new Set(["docs/[...slug].astro", "changelog.astro", "manifest.webmanifest.ts"]);
+export const PRERENDERED = new Set([
+  "docs/[...slug].astro",
+  "changelog.astro",
+  "manifest.webmanifest.ts",
+]);
 /** A /docs address that isn't a page reaches the Worker only to be rewritten to the docs 404. */
 const docsMiss = (url: string, status: number): boolean =>
   status === 404 && /^\/docs\//.test(url);

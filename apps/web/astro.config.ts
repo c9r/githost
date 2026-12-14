@@ -3,7 +3,13 @@ import react from "@astrojs/react";
 import { defineConfig } from "astro/config";
 import type { AstroIntegration } from "astro";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import { fileURLToPath } from "node:url";
 import { buildIndex } from "./src/lib/docs/index-build";
@@ -64,7 +70,8 @@ const docs = (): AstroIntegration => ({
 const icons = (): AstroIntegration => {
   const dir = fileURLToPath(new URL("./public/", import.meta.url));
   const isIcon = (f: string) => /^(favicon|icon-|app-icon-|badge-)/.test(f);
-  const hash = (b: string | Buffer) => createHash("sha256").update(b).digest("hex").slice(0, 10);
+  const hash = (b: string | Buffer) =>
+    createHash("sha256").update(b).digest("hex").slice(0, 10);
   const versions = () => {
     const v: Record<string, string> = Object.fromEntries(
       readdirSync(dir)
@@ -88,7 +95,9 @@ const icons = (): AstroIntegration => {
                 name: "githost-icons",
                 resolveId: (s: string) => (s === id ? `\0${id}` : undefined),
                 load: (s: string) =>
-                  s === `\0${id}` ? `export default ${JSON.stringify(versions())};` : undefined,
+                  s === `\0${id}`
+                    ? `export default ${JSON.stringify(versions())};`
+                    : undefined,
               },
             ],
           },
