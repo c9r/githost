@@ -579,7 +579,9 @@ export const issueRoutes: Route[] = [
       const n = int(c.params.number, "issue");
       const text = str((await body(c.req)).body, "body");
       if (text.trim() === "") fail(422, "body cannot be blank");
-      if ((await c.stub.issue(n)) === null) {
+      // The database first: only a number it doesn't hold is tried as an issue file.
+      const r = await write(c, { op: "comment", n, body: text });
+      if ("error" in r && r.status === 404 && r.error === "issue not found") {
         // An issue file: a comment file beside it, through its conversation (one more read).
         const f = await fileOr404(c, n);
         const o = await viaConversations(
@@ -606,9 +608,7 @@ export const issueRoutes: Route[] = [
           201,
         );
       }
-      const id = unwrap<number>(
-        await write(c, { op: "comment", n, body: text }),
-      );
+      const id = unwrap<number>(r);
       const made =
         (await c.stub.commentById(id)) ?? fail(404, "comment not found");
       return reply(commentJson(c, made), 201, {
