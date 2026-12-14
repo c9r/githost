@@ -189,7 +189,8 @@ export type QueueBody = RepoEvent | OrgEvent | StateMessage;
 /**
  * What the notify queue carries: the router's envelopes, a Repo DO's involvement messages
  * (search/involve.ts), and an event the notify consumer delivered in part, which goes on after
- * `resume_after`, the last recipient key it delivered (events/notify.ts MAX_SENDS).
+ * `resume_after`, the last recipient key it delivered (events/notify.ts: past a page's
+ * PER_EVENT people or a team's TEAM_MEMBERS, or past MAX_SENDS).
  */
 export type NotifyMessage = (QueueBody | InvolveMessage) & {
   resume_after?: string | undefined;

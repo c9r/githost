@@ -46,6 +46,7 @@ import {
   type RepoSummaryRow,
   slimData,
   TEAM_MEMBERS,
+  teamKey,
 } from "./events/feed";
 
 /**
@@ -1868,11 +1869,14 @@ export class Tenant extends CountedDurableObject<Env> {
       seq?: number;
       teams?: string[];
       actor?: string;
+      /** A page of team members: those from this login on (lowercased), the notify consumer's resume_after. */
+      after?: string;
     }[],
     admins: string[] = [],
   ): Readers {
     const out: Record<string, string[]> & { behind?: string[] } = {};
     const teams: Record<string, Record<string, string[]>> = {};
+    const teamCuts: Record<string, Record<string, string>> = {};
     const isAdmin = new Set(admins.map((a) => a.toLowerCase()));
     for (const it of items.slice(0, 100)) {
       const r = this.sql
@@ -1916,15 +1920,21 @@ export class Tenant extends CountedDurableObject<Env> {
         if (!ours) continue;
         if (!isAdmin.has(actor) && this.memberRole(actor) === undefined)
           continue;
-        const members = this.sql
+        // One page of members from `after` on, and one more to say the team goes on past it.
+        const rows = this.sql
           .exec<{ login: string }>(
-            `SELECT tm.login FROM teams t JOIN team_members tm ON tm.tid = t.tid AND tm.present = 1 WHERE lower(t.slug) = ? AND t.deleted = 0 ORDER BY tm.login LIMIT ?`,
+            `SELECT tm.login FROM teams t JOIN team_members tm ON tm.tid = t.tid AND tm.present = 1 WHERE lower(t.slug) = ? AND t.deleted = 0 AND tm.login >= ? ORDER BY tm.login LIMIT ?`,
             slug,
-            TEAM_MEMBERS,
+            it.after ?? "",
+            TEAM_MEMBERS + 1,
           )
           .toArray()
           .map((m) => m.login);
-        const t = (teams[it.repo] ??= {});
+        const members = rows.slice(0, TEAM_MEMBERS);
+        const k = teamKey(it.repo, it.after);
+        if (rows.length > TEAM_MEMBERS)
+          (teamCuts[k] ??= {})[team] = members.at(-1) ?? "";
+        const t = (teams[k] ??= {});
         t[team] = [
           ...new Set([
             ...(t[team] ?? []),
@@ -1934,7 +1944,11 @@ export class Tenant extends CountedDurableObject<Env> {
       }
     }
     return Object.keys(teams).length > 0
-      ? (Object.assign(out, { teams }) as Readers)
+      ? (Object.assign(
+          out,
+          { teams },
+          Object.keys(teamCuts).length > 0 ? { teamCuts } : {},
+        ) as Readers)
       : out;
   }
 
