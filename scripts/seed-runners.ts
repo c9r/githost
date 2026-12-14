@@ -101,7 +101,7 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
     await clock(3 * 24 * 60 + 300);
     first = await start("builder-7", goal, "Start with the failing lookups in the issue.");
     await clock(3 * 24 * 60 + 299);
-    await answer({ native_id: "4c1d0e8a-0b7f-4a52-9a43-1e7f5c2b9d10", workdir: "/Users/ines/githost/agents/builder-7" });
+    await answer({ native_id: "4c1d0e8a-0b7f-4a52-9a43-1e7f5c2b9d10", workdir: "/srv/githostd/agents/builder-7" });
     await clock(3 * 24 * 60 + 120);
     await call("POST", `/api/v3/users/builder-7/sessions/${first}/stop`, undefined, ines);
     await clock(3 * 24 * 60 + 119);
@@ -110,7 +110,7 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
     await clock(26 * 60);
     second = await start("builder-7", goal, null);
     await clock(26 * 60 - 1);
-    await answer({ native_id: "9e2a7c41-55d3-4f0e-8b6a-2c8d4e1f7a39", workdir: "/Users/ines/githost/agents/builder-7" });
+    await answer({ native_id: "9e2a7c41-55d3-4f0e-8b6a-2c8d4e1f7a39", workdir: "/srv/githostd/agents/builder-7" });
   });
 
   // scout: a start that failed, then a session that ran a turn and went to sleep.
@@ -124,7 +124,7 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
     await clock(5 * 60);
     const s = await start("scout", { repo: "acceptance/atlas", path: "projects/geocoding/issues/duplicates.md" }, "Survey the open issues and say which are duplicates.");
     await clock(5 * 60 - 1);
-    await answer({ native_id: "5f8e1a2b-7c3d-4e6f-9a0b-1c2d3e4f5a6b", workdir: "/Users/ines/githost/agents/scout" });
+    await answer({ native_id: "5f8e1a2b-7c3d-4e6f-9a0b-1c2d3e4f5a6b", workdir: "/srv/githostd/agents/scout" });
     await clock(4 * 60);
     await R("POST", `/sessions/${s}/state`, { state: "asleep" });
     ids.sessions.asleep = s;
@@ -135,14 +135,14 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
     await clock(95);
     const live = String((await call("POST", `/api/v3/users/builder-7/sessions/${second}/renew`, { message: "Read the issue again: the fold has to happen before the index lookup, not after." }, ines)).id);
     await clock(94);
-    await answer({ native_id: "b7d3f2e0-1c4a-4e9b-a6f8-3d5e7c9a1b24", workdir: "/Users/ines/githost/agents/builder-7", kept: [] });
+    await answer({ native_id: "b7d3f2e0-1c4a-4e9b-a6f8-3d5e7c9a1b24", workdir: "/srv/githostd/agents/builder-7", kept: [] });
     ids.sessions.live = live;
     const page = `${a.base}/agents/builder-7/sessions/${live}`;
     let offset = 0;
     const lines: string[] = [];
     let uuid = 0;
     const at = (m: number, s = 0) => new Date(T0 - m * M + s * 1000).toISOString();
-    const base = (t: string) => ({ uuid: `00000000-0000-4000-8000-${String(++uuid).padStart(12, "0")}`, sessionId: "b7d3f2e0-1c4a-4e9b-a6f8-3d5e7c9a1b24", cwd: "/Users/ines/githost/agents/builder-7", timestamp: t });
+    const base = (t: string) => ({ uuid: `00000000-0000-4000-8000-${String(++uuid).padStart(12, "0")}`, sessionId: "b7d3f2e0-1c4a-4e9b-a6f8-3d5e7c9a1b24", cwd: "/srv/githostd/agents/builder-7", timestamp: t });
     const user = (t: string, text: string) => lines.push(JSON.stringify({ type: "user", ...base(t), message: { role: "user", content: text } }));
     const said = (t: string, text: string) => lines.push(JSON.stringify({ type: "assistant", ...base(t), message: { role: "assistant", model: "claude-opus-5-5", content: [{ type: "text", text }] } }));
     let tool = 0;
@@ -161,9 +161,9 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
     user(at(94), "Read the issue again: the fold has to happen before the index lookup, not after.");
     said(at(93, 0), "Starting fresh from the record. I'll read the issue and the current lookup path before changing anything.");
     run(at(93, 20), "Bash", { command: `gh issue view ${a.issue} --repo acceptance/atlas`, description: "Read the goal issue" }, "title:\tDiacritics break lookups\nstate:\tOPEN\n--\n`GET /?q=Zürich` returns 404 while `?q=Zurich` finds the place.\n\nSeen by the routing agents 41 times in the last day.", at(93, 25));
-    run(at(93, 40), "Read", { file_path: "/Users/ines/githost/agents/builder-7/atlas/src/lookup.ts" }, "  1\timport { index } from \"./index\";\n  2\t\n  3\texport function lookup(q: string) {\n  4\t  const hit = index.get(q);\n  5\t  return hit ?? index.get(fold(q));\n  6\t}");
+    run(at(93, 40), "Read", { file_path: "/srv/githostd/agents/builder-7/atlas/src/lookup.ts" }, "  1\timport { index } from \"./index\";\n  2\t\n  3\texport function lookup(q: string) {\n  4\t  const hit = index.get(q);\n  5\t  return hit ?? index.get(fold(q));\n  6\t}");
     said(at(92), "The fallback folds only after a miss, so a stored name with diacritics never matches a folded query. Folding both sides before the lookup fixes it; the index has to be built folded too.");
-    run(at(90), "Edit", { file_path: "/Users/ines/githost/agents/builder-7/atlas/src/lookup.ts", old_string: "  const hit = index.get(q);\n  return hit ?? index.get(fold(q));", new_string: "  return index.get(fold(q));" }, "The file /Users/ines/githost/agents/builder-7/atlas/src/lookup.ts has been updated.");
+    run(at(90), "Edit", { file_path: "/srv/githostd/agents/builder-7/atlas/src/lookup.ts", old_string: "  const hit = index.get(q);\n  return hit ?? index.get(fold(q));", new_string: "  return index.get(fold(q));" }, "The file /srv/githostd/agents/builder-7/atlas/src/lookup.ts has been updated.");
     run(at(88), "Bash", { command: "pnpm test lookup", description: "Run the lookup tests" }, " ✓ lookup › finds Zurich (2 ms)\n ✓ lookup › finds Zürich (1 ms)\n ✓ lookup › finds São Paulo (1 ms)\n\nTest Files  1 passed (1)\n     Tests  3 passed (3)", at(87, 30));
     await flush();
 
@@ -194,7 +194,7 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
       run(at(84, -3), "mcp__githost__comment", { repo: "acceptance/atlas", number: a.issue, body: "Lookups now fold the query before the index…" }, "Commented.", at(84, 1));
     });
     said(at(83), "Now the index. Its builder lives in scripts/build-index.ts; it needs the same fold.");
-    run(at(82), "Read", { file_path: "/Users/ines/githost/agents/builder-7/atlas/scripts/build-index.ts" }, "  1\tfor (const place of places) index.set(place.name, place);");
+    run(at(82), "Read", { file_path: "/srv/githostd/agents/builder-7/atlas/scripts/build-index.ts" }, "  1\tfor (const place of places) index.set(place.name, place);");
     await flush();
     await report([{ session: live, agent: "builder-7", state: "running", native_id: "b7d3f2e0-1c4a-4e9b-a6f8-3d5e7c9a1b24" }], [{ agent: "builder-7", bytes: 412_000_000 }, { agent: "scout", bytes: 38_000_000 }]);
   });

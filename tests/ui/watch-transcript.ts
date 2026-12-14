@@ -43,11 +43,11 @@ async function append(lines: object[]) {
   if (!r.ok) throw new Error(`append: ${r.status} ${await r.text()}`);
 }
 const now = () => new Date().toISOString();
-const said = (text: string) => ({ type: "assistant", uuid: `w-${++n}`, timestamp: now(), cwd: "/Users/ines/githost/agents/builder-7", message: { role: "assistant", content: [{ type: "text", text }] } });
+const said = (text: string) => ({ type: "assistant", uuid: `w-${++n}`, timestamp: now(), cwd: "/srv/githostd/agents/builder-7", message: { role: "assistant", content: [{ type: "text", text }] } });
 const tool = (name: string, input: object, result: string) => {
   const id = `toolu_w${++n}`;
   return [
-    { type: "assistant", uuid: `w-${n}a`, timestamp: now(), cwd: "/Users/ines/githost/agents/builder-7", message: { role: "assistant", content: [{ type: "tool_use", id, name, input }] } },
+    { type: "assistant", uuid: `w-${n}a`, timestamp: now(), cwd: "/srv/githostd/agents/builder-7", message: { role: "assistant", content: [{ type: "tool_use", id, name, input }] } },
     { type: "user", uuid: `w-${n}b`, timestamp: now(), message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: result }] } },
   ];
 };
@@ -71,7 +71,7 @@ try {
   await shot("0-start");
   const steps: [string, object[]][] = [
     ["1-said", [said("The index builder keys places by their stored name. Folding it there too, then rebuilding.")]],
-    ["2-tool", tool("Edit", { file_path: "/Users/ines/githost/agents/builder-7/atlas/scripts/build-index.ts", old_string: "index.set(place.name, place)", new_string: "index.set(fold(place.name), place)" }, "The file has been updated.")],
+    ["2-tool", tool("Edit", { file_path: "/srv/githostd/agents/builder-7/atlas/scripts/build-index.ts", old_string: "index.set(place.name, place)", new_string: "index.set(fold(place.name), place)" }, "The file has been updated.")],
     ["3-tool", tool("Bash", { command: "pnpm build-index && pnpm test" }, "built 48,211 places\n ✓ 14 tests passed")],
   ];
   for (const [name, lines] of steps) {
