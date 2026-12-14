@@ -1,0 +1,38 @@
+---
+/**
+ * A conversation's Side section of linked pull requests (Development, as GitHub names it): each
+ * with its state's icon, title, number, who named it and for whom, and its state in a word.
+ *
+ * @example <SideLinked repo={name} pulls={linkedPulls(name, events)} owners={owners} />
+ */
+import Icon from "../Icon.astro";
+import { pullPath } from "../../lib/format";
+import { pullWord, type Linked } from "../../lib/linked";
+interface Props {
+  repo: string;
+  pulls: Linked[];
+  /** Whom each agent acts for, by login. */
+  owners: Map<string, string>;
+}
+const { repo: name, pulls, owners } = Astro.props;
+---
+<section class="side-sec" aria-labelledby="side-dev">
+  <h2 id="side-dev" class="side-h">Development</h2>
+  {pulls.length === 0 ? <p class="muted small">No pull requests</p> : (
+    <ul class="side-list roomy">
+      {pulls.map(({ src, by }) => (
+        <li class:list={["dev", `dev-${pullWord(src) ?? "open"}`]}><Icon name={src.pull_request?.merged_at != null ? "git-merge" : src.state === "closed" ? "git-pull-request-closed" : "git-pull-request"} /><span class="dev-main"><a href={pullPath(name, src.number)}>{src.title}</a><span class="dev-meta">#{src.number} · {by}{owners.get(by) !== undefined ? ` for ${owners.get(by)}` : ""}{pullWord(src) !== null ? ` · ${pullWord(src)}` : ""}</span></span></li>
+      ))}
+    </ul>
+  )}
+</section>
+<style>
+  .dev { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: var(--space-2); align-items: start; }
+  .dev > :global(svg) { margin-top: 3px; color: var(--fg-success); }
+  .dev-merged > :global(svg) { color: var(--fg-done); }
+  .dev-closed > :global(svg) { color: var(--fg-danger); }
+  .dev-main { display: flex; flex-direction: column; min-width: 0; }
+  .dev-main a { color: var(--fg-default); font-weight: var(--fw-medium); overflow-wrap: anywhere; min-height: 24px; display: inline-flex; align-items: center; }
+  .dev-main a:hover { color: var(--fg-accent); }
+  .dev-meta { font-size: var(--text-meta); color: var(--fg-muted); }
+</style>

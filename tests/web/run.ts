@@ -3782,6 +3782,39 @@ try {
   );
 
   await check(
+    "a locked issue says so once, where the composer would be, and a reader gets no composer",
+    async () => {
+      const page = `/acceptance/atlas/issues/${issueN}`;
+      const lockLine =
+        "The conversation is locked: only people with write access can comment.";
+      await api("PUT", `/api/repos/atlas/issues/${issueN}/lock`);
+      try {
+        const rb = browser();
+        await rb.post("/signin", { name: "critic", token: critic.token });
+        const reader = await rb.get(page);
+        expect(
+          reader.html.split(lockLine).length === 2,
+          `reader sees the lock ${reader.html.split(lockLine).length - 1} times`,
+        );
+        expect(
+          !reader.html.includes("Add a comment"),
+          "reader gets a composer",
+        );
+        const writer = await b.get(page);
+        expect(
+          writer.html.split(lockLine).length === 2 &&
+            writer.html.includes("Add a comment"),
+          "a writer should see the lock once and still comment",
+        );
+        const v = await audit(page, reader.html);
+        expect(v.length === 0, v.join("\n    "));
+      } finally {
+        await api("DELETE", `/api/repos/atlas/issues/${issueN}/lock`);
+      }
+    },
+  );
+
+  await check(
     "a line comment from the files tab, a reply in its thread, and the conversation shows both",
     async () => {
       const files = `/acceptance/atlas/pull/${r2.number}/files`;

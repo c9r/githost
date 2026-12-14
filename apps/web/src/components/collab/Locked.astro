@@ -1,0 +1,14 @@
+---
+/**
+ * A locked conversation, said once, above the Composer: on an issue and a pull request alike
+ * (projects/design/conversation/COMPONENTS.md). The Composer says nothing more about it.
+ *
+ * @example <Locked locked={issue.locked} />
+ */
+import Flash from "../Flash.astro";
+interface Props {
+  locked: boolean;
+}
+const { locked } = Astro.props;
+---
+{locked && <Flash variant="attention" live={false}>The conversation is locked: only people with write access can comment.</Flash>}

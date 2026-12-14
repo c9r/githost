@@ -23,6 +23,8 @@ import ReviewForm from "../../../../../components/collab/ReviewForm.astro";
 import ReviewThread from "../../../../../components/collab/ReviewThread.astro";
 import { exactly, intParam, menuQuery, menusOf, withParam } from "../../../../../lib/paging";
 import Sidebar from "../../../../../components/collab/Sidebar.astro";
+import Locked from "../../../../../components/collab/Locked.astro";
+import SideParticipants from "../../../../../components/collab/SideParticipants.astro";
 import Icon from "../../../../../components/Icon.astro";
 import Layout from "../../../../../layouts/Layout.astro";
 import { abilities, checksFailing, kindOf, ms, ownersOf, type IssueEvent, type PullReview } from "../../../../../lib/collab";
@@ -141,7 +143,8 @@ const tone = pull.merged ? "done" : pull.state === "closed" ? "danger" : pull.dr
 // The merge station leads to the act: a reviewer who could unblock it is sent to the review form.
 const reviewAct = !!me && pull.state === "open" && !pull.merged && !can.can_merge.ok && (held?.viewer ? held.viewer.approve.allowed || held.viewer.feedback.allowed : can.can_review.ok);
 // Everyone who has spoken here, agents and people, in order of first appearance.
-const participants = [...new Map([pull.user, ...comments.map((c) => c.user), ...reviews.items.map((r) => r.user), ...reviewComments.items.map((c) => c.user)].map((u) => [u.login, u])).values()];
+// Locked to the viewer: the Locked line says why, and there's nothing to compose.
+const composes = !(pull.locked && !can.can_comment.ok);
 // The diffstat's five blocks, GitHub's way: added, deleted, and the rest unchanged.
 const changed = (pull.additions ?? 0) + (pull.deletions ?? 0);
 const addBlocks = changed ? Math.round((5 * (pull.additions ?? 0)) / Math.max(changed, 5)) : 0;
@@ -211,10 +214,12 @@ const commenters = [...new Map(reviews.items.filter((r) => r.state === "COMMENTE
           <span class="gutter-mark"><IdentityMark name={me.name} kind={me.kind} size={32} /></span>
           <div class="stack">
             <ReviewForm pull={pull} can={can} me={me?.name} decision={held} pending={pending === null ? null : { id: pending.review.id, comments: pending.comments.length }} approved={mine !== undefined && mine.state === "APPROVED" && mine.commit_id === head ? { at: ms(mine.submitted_at), href: commitPath(name, head) } : undefined} />
-            <Composer noun="pull request" state={pull.state} merged={pull.merged} can={can} quiet={pull.state === "open" && !pull.merged} />
+            <Locked locked={pull.locked} />
+            {composes && <Composer noun="pull request" state={pull.state} merged={pull.merged} can={can} quiet={pull.state === "open" && !pull.merged} />}
           </div>
         </div>}
-        {!me && <Composer noun="pull request" state={pull.state} merged={pull.merged} can={can} />}
+        {!me && <Locked locked={pull.locked} />}
+        {!me && composes && <Composer noun="pull request" state={pull.state} merged={pull.merged} can={can} />}
       </div>
       <Sidebar repo={name} issue={pull} labels={labels.items} milestones={milestones.items} assignees={people.items} can={can.can_label} menus={menusOf({ labels, milestones, assignees: people }, menuQ)} pull>
         {pull.additions != null && pull.deletions != null && (
@@ -255,12 +260,7 @@ const commenters = [...new Map(reviews.items.filter((r) => r.state === "COMMENTE
             </form>
           )}
         </section>
-        <section class="side-sec" aria-labelledby="side-people">
-          <h2 id="side-people" class="side-h">Participants <span class="count-quiet">{participants.length}</span></h2>
-          <ul class="people-list">
-            {participants.map((u) => <li><span class="people-who"><Who name={u.login} kind={kindOf(u)} size={24} />{owners.get(u.login) && <span class="people-for">for {owners.get(u.login)}</span>}</span><span class:list={["people-kind", kindOf(u) === "agent" ? "is-agent" : "is-human"]}>{kindOf(u) === "agent" ? "agent" : "user"}{u.login === pull.user.login ? " · author" : ""}</span></li>)}
-          </ul>
-        </section>
+        <SideParticipants people={[pull.user, ...comments.map((c) => c.user), ...reviews.items.map((r) => r.user), ...reviewComments.items.map((c) => c.user)]} author={pull.user.login} owners={owners} />
       </Sidebar>
     </div>
   </div>
