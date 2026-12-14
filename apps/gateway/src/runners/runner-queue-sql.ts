@@ -501,8 +501,11 @@ export function sessionState(
 
 /**
  * The runner's reconcile. What it holds is compared with what this queue holds: a session ended
- * here but live there is to stop; one unknown here is reported back; one live here that the
- * runner says ended, or doesn't hold at all, has ended ("lost"). Folders are replaced whole.
+ * here but live there is to stop; one unknown here is reported back; one the runner says ended
+ * has ended. Leaving a session out says only that it isn't running there: a running one is
+ * asleep, an asleep one stays so. An asleep session is an exited process a runner that restarted
+ * may not see, and ending it on an omission would lose the agent's memory (a fresh start replaces
+ * a resume); githost is the record of what's asleep. Folders are replaced whole.
  */
 export function reconcile(
   sql: SqlStorage,
@@ -549,9 +552,9 @@ export function reconcile(
           });
     if (m !== undefined) moved.push(m);
   }
-  // Live here, not held there, and no job in flight for it: lost.
+  // Running here, not held there, and no job in flight for it: asleep (its process exited).
   for (const s of liveSessions(sql)) {
-    if (s.state !== "running" && s.state !== "asleep") continue;
+    if (s.state !== "running") continue;
     if (held.has(s.id)) continue;
     const pending = sql
       .exec(
@@ -560,9 +563,7 @@ export function reconcile(
       )
       .toArray().length;
     if (pending > 0) continue;
-    const m = moveSession(sql, s.id, "ended", now, {
-      why: "lost: the runner no longer holds it",
-    });
+    const m = moveSession(sql, s.id, "asleep", now);
     if (m !== undefined) moved.push(m);
   }
   return { answer: { stop, unknown }, moved };

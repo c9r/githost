@@ -89,9 +89,14 @@ session that isn't ended.
 **The report.** At start and every few minutes the runner says what it holds: `sessions`
 (`{session, agent, state: running|asleep|ended, native_id?, why?}`, at most 200) and `folders`
 (`{agent, bytes}`, at most 500); more is 413. githost answers with the sessions to stop, `stop`
-(ended here but live there), and `unknown` (sessions githost has no record of on this runner). A
-session githost has running or asleep that the runner no longer holds, with no job in flight for
-it, has ended: lost.
+(ended here but live there), and `unknown` (sessions githost has no record of on this runner).
+
+Only a session the runner reports `ended` ends. Leaving one out says only that it isn't running
+there: a running one becomes asleep, and an asleep one stays asleep, since an asleep session is a
+process that exited, which a runner that restarted may not see. githost is the record of which
+sessions are asleep: a runner that starts with nothing builds its report from `GET /api/runner`'s
+sessions, checked against what it holds (the agent's folder, the harness's saved session), and
+reports `ended`, with why, those it can no longer resume.
 
 Each call is two subrequests inside githost (the owner's account, which checks the credential,
 and the runner's queue), whatever the runner holds.
