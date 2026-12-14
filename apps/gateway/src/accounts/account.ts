@@ -1,6 +1,7 @@
 import { CEILINGS } from "../ceilings";
 import { gitIdentity, noreplyHost } from "./git-identity";
 import type { JobAgent, KeptWork } from "../runners/runners";
+import type { Guide } from "../runners/guide";
 import { eventsFor } from "../events/shards";
 import { budgetEntryPoints, CountedDurableObject } from "../counted";
 import { storedGrant, type StoredGrant } from "./grant";
@@ -3810,6 +3811,8 @@ export class Account extends CountedDurableObject<Env> {
     transcripts?: { keep: boolean; days: number | null } | undefined;
     message: string | null;
     renews: string | null;
+    /** Its role's guide (runners/guide.ts), read by the caller at the program's tip. */
+    guide?: Guide | undefined;
   }): Promise<
     | {
         ok: true;
@@ -3875,6 +3878,8 @@ export class Account extends CountedDurableObject<Env> {
         renews: o.renews,
         now,
       });
+      if (o.guide !== undefined)
+        SessionsSql.setGuide(this.sql, o.id, o.guide, o.by.login, now);
       // Its transcript, kept as its program says: given at a start with a goal, else as the
       // session it renews was (0: none at all).
       TranscriptsSql.begin(
@@ -4002,6 +4007,35 @@ export class Account extends CountedDurableObject<Env> {
       owner: a.owner,
       agent: a.login,
       jobAgent: this.jobAgent(a),
+    };
+  }
+
+  /**
+   * A live session's role set anew (V11): its guide, read by the caller from the program at its
+   * tip, or null for none. The role before, for the line the agent hears.
+   */
+  setSessionRole(
+    id: string,
+    by: SessionCaller,
+    guide: Guide | null,
+  ):
+    | { session: SessionsSql.SessionRow; agent: string; was: string | null }
+    | { refused: SessionRefusal } {
+    const a = this.info();
+    if (a === undefined || a.type !== "Bot" || a.owner === null)
+      return { refused: "not-agent" };
+    if (!this.mayRun(a, by)) return { refused: "not-allowed" };
+    const s = SessionsSql.get(this.sql, id);
+    if (s === undefined || s.state === "ended" || s.state === "stopping")
+      return { refused: "no-session" };
+    const was = SessionsSql.guideOf(this.sql, id)?.role ?? null;
+    if (guide === null)
+      this.sql.exec("DELETE FROM session_guides WHERE session = ?", id);
+    else SessionsSql.setGuide(this.sql, id, guide, by.login, Date.now());
+    return {
+      session: { ...s, guide: SessionsSql.guideOf(this.sql, id) },
+      agent: a.login,
+      was,
     };
   }
 
@@ -4171,6 +4205,7 @@ export class Account extends CountedDurableObject<Env> {
         return {
           ...s,
           usage: UsageSql.ofSession(this.sql, s.id),
+          guide: SessionsSql.guideOf(this.sql, s.id),
           transcript:
             t.bytes > 0 || t.finalAt !== null
               ? {

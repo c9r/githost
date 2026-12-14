@@ -291,6 +291,7 @@ const PARTS = [
   "paths",
   "mcp",
   "plugin",
+  "roles",
   "messages",
   "oauth",
   "hooks",
@@ -2595,6 +2596,8 @@ async function main() {
   if (part("mcp")) await (await import("./mcp.ts")).run(helpers);
   // githost's Claude Code plugin against the real take_delivery (tests/api/plugin.ts).
   if (part("plugin")) await (await import("./plugin.ts")).run(helpers);
+  // A session's role and guide, read from its program (tests/api/roles.ts).
+  if (part("roles")) await (await import("./roles.ts")).run(helpers);
   // Messages between accounts under one root (tests/api/messages.ts).
   if (part("messages")) await (await import("./messages.ts")).run(helpers);
   // githost as the OAuth authorization server for /mcp: the owner's connector (tests/api/oauth.ts).

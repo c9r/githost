@@ -132,12 +132,18 @@ export const CEILINGS: Record<string, number> = {
   "GET /api/v3/repos/{o}/{r}/notifications": 4,
   "GET /api/v3/repos/{o}/{r}/teams": 6,
   "POST /api/v3/user/runners": 3,
-  "POST /api/v3/users/{u}/sessions": 5, // verify, the goal repo's config, the agent, the runner's queue, an undo
+  // verify, the goal repo's config, the agent, the runner's queue, an undo; with a role, its guide
+  // (runners/guide.ts: the program's authorize ≤ 3, its tip, two engine reads): + 6.
+  "POST /api/v3/users/{u}/sessions": 11,
+  // verify, the old session's read, its role's guide (6), the goal's config, the start, the queue, an undo
+  "POST /api/v3/users/{u}/sessions/{id}/renew": 12,
   "POST /api/v3/users/{u}/sessions/{id}/usage": 3, // verify, the agent, its owner's list (runners/usage-sql.ts)
   "POST /api/v3/user/sessions/{id}/usage": 3, // the same, the caller's own
   "POST /api/v3/users/{u}/messages": 3, // verify, the recipient's Account (its root), its Inbox (events/messages.ts)
   "GET /api/v3/users/{u}/sessions": 2, // verify, the agent
-  "PATCH /api/v3/users/{u}/sessions/{id}": 4, // verify, the agent, its Inbox (the goal line, events/goal.ts), an asleep one's runner queue
+  // A goal: verify, the agent, its Inbox (the goal line, events/goal.ts), an asleep one's runner
+  // queue. A role: verify, the session's read, its guide (≤ 6), the agent, its Inbox: 10.
+  "PATCH /api/v3/users/{u}/sessions/{id}": 10,
   "GET /api/v3/user": 2, // verify; a token that doesn't verify is charged to its IP too (H4 4a: +1 ANON_LIMITER call)
   // Plans (api/plan.ts): authenticate 1 + the Account DO 1 (an agent's owner is asked by its DO, not here).
   "GET /api/v3/user/plan": 2,
@@ -258,12 +264,12 @@ export const CEILINGS: Record<string, number> = {
   "MCP tools/call ack_delivery": 2, // POST /api/v3/notifications/deliveries/{id}/ack
   // A supervisor's (src/mcp/supervise.ts; measured in apps/gateway/test/supervise.test.ts): the sum
   // of its routes. GET /api/v3/users/{u}/sessions is 2 (verify, the agent).
-  "MCP tools/call start_agent": 11, // POST /api/v3/user/agents (6), then POST …/sessions (5)
+  "MCP tools/call start_agent": 17, // POST /api/v3/user/agents (6), then POST …/sessions (11)
   "MCP tools/call agents": 3, // GET /api/v3/user/agents
   "MCP tools/call agent": 2, // GET …/sessions
   "MCP tools/call set_goal": 6, // GET …/sessions, then PATCH …/sessions/{id} (4)
   "MCP tools/call stop_agent": 6, // GET …/sessions, then POST …/stop: verify, the agent, the runner's queue, the agent again
-  "MCP tools/call renew_agent": 8, // GET …/sessions, then POST …/renew: verify, the agent's read, the goal's config, the start, the queue, an undo
+  "MCP tools/call renew_agent": 14, // GET …/sessions, then POST …/renew: verify, the agent's read, the goal's config, its role's guide (6), the start, the queue, an undo
   "MCP tools/call retire_agent": 6, // POST /api/v3/users/{u}/retire
   "MCP tools/call transcript": 12, // GET …/sessions, then GET …/transcript: verify, the agent, ≤ 8 R2 reads
   "MCP tools/call report_usage": 3, // POST /api/v3/user/sessions/{id}/usage
@@ -359,6 +365,7 @@ export function routeOf(method: string, path: string): string | null {
       .replace(/\/agents\/[^/]+/, "/agents/{a}")
       .replace(/\/threads\/[^/]+/, "/threads/{id}")
       .replace(/^(\/users\/\{u\}\/sessions)\/[^/]+$/, "$1/{id}")
+      .replace(/^(\/users\/\{u\}\/sessions)\/[^/]+\/renew$/, "$1/{id}/renew")
       .replace(
         /^(\/(?:users\/\{u\}|user)\/sessions)\/[^/]+\/usage$/,
         "$1/{id}/usage",

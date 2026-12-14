@@ -14,6 +14,7 @@ import sessions0005 from "../../migrations/sessions/0005-session-tokens.sql";
 import sessions0006 from "../../migrations/sessions/0006-kept.sql";
 import sessions0007 from "../../migrations/sessions/0007-listed-runner.sql";
 import sessions0008 from "../../migrations/sessions/0008-agents-by-creator.sql";
+import sessions0009 from "../../migrations/sessions/0009-guides.sql";
 import type { Goal, KeptWork, SessionState } from "./runners";
 import type { SessionUsage } from "./usage-sql";
 
@@ -31,6 +32,7 @@ export const migrations: readonly Migration[] = [
     name: "agents-by-creator",
     sql: sessions0008,
   },
+  { aspect: "sessions", version: 9, name: "guides", sql: sessions0009 },
 ];
 
 /** Sessions an agent keeps (newest); older ended ones go as new ones start. */
@@ -73,6 +75,77 @@ export interface SessionRow {
   } | null;
   /** What its harness reported it used (usage-sql.ts), as a listing shows it; absent elsewhere. */
   readonly usage?: SessionUsage | null;
+  /** Its role and guide (guide.ts), as a listing shows it; absent elsewhere. */
+  readonly guide?: GuideRow | null;
+}
+
+/** A session's role and guide as kept: the text only while it lives. */
+export interface GuideRow {
+  readonly role: string;
+  readonly program: string;
+  readonly commit: string;
+  readonly files: readonly string[];
+  readonly cut: boolean;
+  /** Null once the session ended. */
+  readonly text: string | null;
+  readonly setAt: number;
+  readonly setBy: string;
+}
+
+/** Record (or set anew) a session's role and guide. */
+export function setGuide(
+  sql: SqlStorage,
+  session: string,
+  g: {
+    role: string;
+    program: string;
+    commit: string;
+    files: readonly string[];
+    cut: boolean;
+    text: string;
+  },
+  by: string,
+  now: number,
+): void {
+  sql.exec(
+    "INSERT INTO session_guides (session, role, program, commit_id, files, cut, text, set_at, set_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (session) DO UPDATE SET role = excluded.role, program = excluded.program, commit_id = excluded.commit_id, files = excluded.files, cut = excluded.cut, text = excluded.text, set_at = excluded.set_at, set_by = excluded.set_by",
+    session,
+    g.role,
+    g.program,
+    g.commit,
+    JSON.stringify(g.files),
+    g.cut ? 1 : 0,
+    g.text,
+    now,
+    by,
+  );
+}
+
+/** A session's role and guide, or null when it was started without a role. */
+export function guideOf(sql: SqlStorage, session: string): GuideRow | null {
+  const r = sql
+    .exec<{
+      role: string;
+      program: string;
+      commit_id: string;
+      files: string;
+      cut: number;
+      text: string | null;
+      set_at: number;
+      set_by: string;
+    }>("SELECT * FROM session_guides WHERE session = ?", session)
+    .toArray()[0];
+  if (r === undefined) return null;
+  return {
+    role: r.role,
+    program: r.program,
+    commit: r.commit_id,
+    files: JSON.parse(r.files) as string[],
+    cut: r.cut !== 0,
+    text: r.text,
+    setAt: r.set_at,
+    setBy: r.set_by,
+  };
 }
 
 /**
@@ -196,6 +269,9 @@ export function insert(
     "DELETE FROM sessions WHERE id IN (SELECT id FROM sessions WHERE state = 'ended' ORDER BY started_at DESC LIMIT 10 OFFSET ?)",
     KEEP_SESSIONS,
   );
+  sql.exec(
+    "DELETE FROM session_guides WHERE session IN (SELECT g.session FROM session_guides g WHERE NOT EXISTS (SELECT 1 FROM sessions s WHERE s.id = g.session) LIMIT 10)",
+  );
 }
 
 /**
@@ -254,6 +330,9 @@ export function move(
       : null,
     id,
   );
+  // Ended: its guide's text goes; which role, program and commit stay.
+  if (to === "ended")
+    sql.exec("UPDATE session_guides SET text = NULL WHERE session = ?", id);
   return get(sql, id);
 }
 

@@ -212,12 +212,12 @@ of their own.
 | `session` | `GET /api/v3/user`, `GET /api/v3/users/<you>/sessions?per_page=1`, then the goal's conversation: your live session on a runner, `{"session": null}` without one; its `goal` carries `title` and `url` ([Start an agent on a runner](runners.md)) |
 | `report_usage` (`session`, `turns`) | `POST /api/v3/user/sessions/<session>/usage`: githost's plugin's report of the session's turns ([Usage](runners.md#usage)) |
 | `whoami` | `GET /api/me`, then (an agent) `GET /api/v3/users/<you>/sessions?per_page=1`, the goal's conversation, and its project's `GET /api/repos/:repo/record?project=`: who you are (`login`, `git`, `owner`, `creator`, `chain`), and in a session a runner started, `session` with who started it, their first words (`brief`), the goal with its `title` and `state`, and `project` with its `status_line`. Read each time, never stored |
-| `start_agent` (`agent`, `grant`, `name`, `goal`, `message`, `repos`, `runner`) | With `grant`, `POST /api/v3/user/agents` first (the agent made under you); then `POST /api/v3/users/<agent>/sessions`. `standing` says whether it starts now or waits, and where |
+| `start_agent` (`agent`, `grant`, `name`, `goal`, `message`, `repos`, `runner`, `role`, `program`) | With `grant`, `POST /api/v3/user/agents` first (the agent made under you); then `POST /api/v3/users/<agent>/sessions`. `standing` says whether it starts now or waits, and where |
 | `agents` (`after`) | `GET /api/v3/user/agents?per_page=50`: the agents you made (a person: all of yours), each with its `state` and `since`; `next` continues |
 | `agent` (`agent`) | `GET /api/v3/users/<agent>/sessions?per_page=5`: its state and newest sessions, with `ended_why` and `kept` once ended |
 | `set_goal` (`agent`, `goal`, `message`) | `GET …/sessions?per_page=1` (its live session), then `PATCH …/sessions/<id>` |
 | `stop_agent` (`agent`) | The same read, then `POST …/sessions/<id>/stop` |
-| `renew_agent` (`agent`, `goal`, `message`) | The same read, then `POST …/sessions/<id>/renew` |
+| `renew_agent` (`agent`, `goal`, `message`, `role`, `program`) | The same read, then `POST …/sessions/<id>/renew` |
 | `retire_agent` (`agent`) | `POST /api/v3/users/<agent>/retire` |
 | `transcript` (`agent`, `session`, `offset`) | `GET …/sessions?per_page=1` (the newest, unless `session` names one), then `GET …/sessions/<id>/transcript?offset=&limit=40000`, cut to whole lines: `text`, `next`, `more`, `bytes`, `complete` |
 

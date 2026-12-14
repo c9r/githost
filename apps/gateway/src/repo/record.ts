@@ -561,6 +561,28 @@ export function transcriptsConfig(sql: SqlStorage): {
   };
 }
 
+/**
+ * Where `.githost/config` keeps its program's roles (`roles: <folder>`), each `<role>.md`: `roles`
+ * without one, or with one that isn't a plain relative folder. As the last record compute read it.
+ */
+export function rolesConfig(sql: SqlStorage): string {
+  const row = sql
+    .exec<{ config: string | null }>(
+      "SELECT config FROM record_summary WHERE id = 1",
+    )
+    .toArray()[0];
+  const p = storedConfig(row?.config ?? null);
+  const v = "error" in p ? undefined : p.keys["roles"];
+  if (typeof v !== "string") return "roles";
+  const dir = v.trim().replace(/^\.\//, "").replace(/\/+$/, "");
+  return dir !== "" &&
+    !dir.startsWith("/") &&
+    !dir.split("/").includes("..") &&
+    /^[\w./-]+$/.test(dir)
+    ? dir
+    : "roles";
+}
+
 /** The record's `config`: what githost read from .githost/config. */
 function configOf(
   p: Parsed,

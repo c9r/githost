@@ -2155,6 +2155,28 @@ export class Repo extends CountedDurableObject<Env> {
     return record.transcriptsConfig(this.sql);
   }
 
+  /**
+   * A session's guide (runners/guide.ts): the default branch's tip, the packs to read it from, the
+   * storage key, and `.githost/config`'s `roles:` folder (`roles` without one). Null: no commits.
+   * DO SQL only.
+   */
+  guideAt(): {
+    commit: string;
+    packs: string[];
+    key: string | null;
+    roles: string;
+  } | null {
+    const s = this.stateFor([null]);
+    const tip = s.refs.find((r) => r.name === s.head);
+    if (tip === undefined) return null;
+    return {
+      commit: tip.peeled ?? tip.oid,
+      packs: s.packs,
+      key: s.key,
+      roles: record.rolesConfig(this.sql),
+    };
+  }
+
   async recordCounts(
     project = "",
   ): Promise<record.ValueCounts | null | "no-project" | "no-issues"> {
