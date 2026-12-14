@@ -23,6 +23,7 @@ import tenant0009 from "../migrations/tenant/0009-reach.sql";
 import tenant0010 from "../migrations/tenant/0010-reach-sent.sql";
 import tenant0011 from "../migrations/tenant/0011-repo-seqs.sql";
 import tenant0012 from "../migrations/tenant/0012-access-login-case.sql";
+import tenant0013 from "../migrations/tenant/0013-member-left.sql";
 import { registry, tenantStub } from "./env";
 import { REACH_PAGE, REACH_RESEND_MS } from "./registry";
 import type { RepoRow as SearchRepoRow, Search } from "./search/meta";
@@ -88,6 +89,8 @@ export const TENANT_MIGRATIONS: readonly Migration[] = [
   { aspect: "tenant", version: 11, name: "repo-seqs", sql: tenant0011 },
   // Collaborators' logins lowercased, so a removal spelled differently from the grant removes it.
   { aspect: "tenant", version: 12, name: "access-login-case", sql: tenant0012 },
+  // Each login's latest removal from the org, which a re-add doesn't overwrite.
+  { aspect: "tenant", version: 13, name: "member-left", sql: tenant0013 },
 ];
 
 /**
@@ -2233,6 +2236,15 @@ export class Tenant extends CountedDurableObject<Env> {
   }
 
   private setMember(login: string, role: string | null, seq: number): void {
+    // A removal is remembered even when a newer re-add is already here: team memberships from
+    // before it (setTeamMember) must stay gone.
+    if (role === null)
+      this.sql.exec(
+        `INSERT INTO org_members (login, role, seq, left_seq) VALUES (?1, NULL, ?2, ?2)
+         ON CONFLICT (login) DO UPDATE SET left_seq = MAX(org_members.left_seq, excluded.left_seq)`,
+        login,
+        seq,
+      );
     this.sql.exec(
       `INSERT INTO org_members (login, role, seq) VALUES (?, ?, ?)
        ON CONFLICT (login) DO UPDATE SET role = excluded.role, seq = excluded.seq WHERE excluded.seq > org_members.seq`,
@@ -2304,7 +2316,7 @@ export class Tenant extends CountedDurableObject<Env> {
       const gone = this.sql
         .exec<{ n: number }>(
           `SELECT (SELECT COUNT(*) FROM teams WHERE tid = ? AND deleted = 1 AND seq > ?)
-              + (SELECT COUNT(*) FROM org_members WHERE login = ? AND role IS NULL AND seq > ?) AS n`,
+              + (SELECT COUNT(*) FROM org_members WHERE login = ? AND left_seq > ?) AS n`,
           tid,
           seq,
           login,

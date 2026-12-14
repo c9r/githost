@@ -11,6 +11,8 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
+- **Fix — security:** a person who left an organization and rejoined it could get back a team membership from before they left, in the organization's tenant index. That happened when the team membership's event reached the index after the leaving and rejoining, which queues allow, since they deliver in any order. Until a later change to that team, they could see the team's private repositories by name and summary in their repository lists and search, their activity in their feed, their pull requests in their reviews, and their notifications. Git, the repositories' contents and their API went by the organization's own record and refused them. The tenant now remembers each login's latest removal from the organization apart from its membership, so a re-add doesn't erase it. **Migrations:** tenant migration 13 adds `left_seq`. No action needed.
+
 ## v0.7.17 (2026-12-14, 58cf6988)
 
 - **Fix — files:** Raw opens a text file in the browser as plain text, as GitHub does, instead of downloading it. Binaries still download and images show as images; nothing in a raw file runs.
