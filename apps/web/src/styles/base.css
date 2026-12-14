@@ -108,6 +108,9 @@ h4 {
   line-height: var(--lh-tight);
   margin: 0;
   font-weight: var(--fw-semibold);
+  /* A heading that wraps shares its words between its lines, never leaving one alone on the last
+     ("answer within 2 / km, or 5?"). Every heading, so no page has to remember it. */
+  text-wrap: balance;
 }
 h1 {
   font-size: var(--text-xl);
