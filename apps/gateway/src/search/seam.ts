@@ -17,6 +17,7 @@ import type { Principal } from "../registry";
 import { handleOf } from "./names";
 import type { SearchMessage } from "./message";
 import type { QueueBody } from "../events/emit";
+import { keyedQueue } from "../events/shards";
 
 export type { IndexMessage, SearchMessage } from "./message";
 
@@ -54,6 +55,19 @@ export async function caller(
 ): Promise<Principal | null> {
   return (await authenticate(env, req)).principal;
 }
+
+/**
+ * A repository's `search` producer, by its owner's login (events/shards.ts): a send from outside
+ * the queues, which doesn't know the tenant, so it can land in a different shard from the
+ * router's; every shard's consumer indexes any repository, so only the spread matters.
+ */
+export const searchQueue = (
+  env: Env,
+  repo: string,
+): SearchEnv["SEARCH_INDEX"] =>
+  keyedQueue(env as SearchEnv, "SEARCH_INDEX", {
+    login: repoFullName(repo).split("/")[0]!,
+  });
 
 /** The Repo DO's name for a repository handle (`<name>` for acceptance, else `owner/name`). */
 export const repoFullName = (handle: string): string =>
@@ -150,7 +164,7 @@ export async function canReposEach(
  * index that lags is repaired by the next push.
  */
 export async function enqueueIndex(env: Env, repo: string): Promise<void> {
-  const q = (env as SearchEnv).SEARCH_INDEX;
+  const q = searchQueue(env, repo);
   if (q === undefined) return;
   const sent = q
     .send({ repo, at: Date.now() }, { delaySeconds: INDEX_DELAY_S })

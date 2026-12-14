@@ -1,11 +1,14 @@
-// The event path's shards (ARCHITECTURE.md "Queues"): N `events` queues and N `index` queues, a
-// tenant's events always in the same pair, so one queue's limit (5,000 messages a second) bounds a
-// shard rather than the instance, and a busy tenant fills its own shard, not everyone's.
+// The event path's shards (ARCHITECTURE.md "Queues"): N copies of every queue an event passes
+// through, a tenant's events always in the same copy of each, so one queue's limit (5,000 messages
+// a second) bounds a shard rather than the instance, and a busy tenant fills its own shard, not
+// everyone's.
 //
-// EVENT_SHARDS (a var, default 1) is N. Shard 0 is `EVENTS` / `INDEX_QUEUE` on `<prefix>-events` /
-// `<prefix>-index`; shard i > 0 is `EVENTS_i` / `INDEX_QUEUE_i` on `<prefix>-events-i` /
-// `<prefix>-index-i` (scripts/selfhost/render.ts shardTemplate writes them). Only the outbox
-// (events/emit.ts) and the router (events/queue.ts) choose a shard; every other queue is single.
+// EVENT_SHARDS (a var, default 1) is N. Shard 0 of each queue is its plain binding (`EVENTS` on
+// `<prefix>-events`, `NOTIFY_DELIVER` on `<prefix>-notify-deliver`, …); shard i > 0 is
+// `<BINDING>_i` on `<queue>-i` (scripts/selfhost/render.ts shardTemplate writes them for SHARDED).
+// The outbox (events/emit.ts) picks a tenant's shard; the router and every consumer after it send
+// on to their own shard's queues (shardOfQueue of the batch they're draining), and the Repo DO's
+// direct sends pick its tenant's. Only `wake` and `dead` are single.
 import type { Env } from "../env";
 import type { QueueBody } from "./emit";
 
@@ -39,30 +42,80 @@ export function shardOf(key: ShardKey, n: number): number {
     : hash(key.login.toLowerCase()) % n;
 }
 
+/** A repository's key: its tenant, and its owner's login. */
+export const repoKey = (r: {
+  tenant?: number | undefined;
+  full_name: string;
+}): ShardKey => ({ tenant: r.tenant, login: r.full_name.split("/")[0]! });
+
 /** A message's key: its repository's tenant and owner, or its organization's. */
 export function keyOf(b: QueueBody): ShardKey {
-  if (b.repo !== null)
-    return { tenant: b.repo.tenant, login: b.repo.full_name.split("/")[0]! };
+  if (b.repo !== null) return repoKey(b.repo);
   return { tenant: b.organization.tenant, login: b.organization.login };
 }
 
 type Producer = Queue<QueueBody> | undefined;
 
-/** A queue producer bound by a name Env doesn't list (`EVENTS_1`), if it's bound. */
-function producer(env: Env, name: string): Producer {
-  const q: unknown = Reflect.get(env, name);
-  return typeof q === "object" && q !== null && "sendBatch" in q
-    ? (q as Queue<QueueBody>)
-    : undefined;
-}
-
 /** Shard i's `events` producer. */
 export const eventsQueue = (env: Env, i: number): Producer =>
-  i === 0 ? env.EVENTS : producer(env, `EVENTS_${i}`);
+  shardQueue(env, "EVENTS", i);
 
 /** Shard i's `index` producer. */
 export const indexQueue = (env: Env, i: number): Producer =>
-  i === 0 ? env.INDEX_QUEUE : producer(env, `INDEX_QUEUE_${i}`);
+  shardQueue(env, "INDEX_QUEUE", i);
+
+/** The queues that are sharded, each with a copy per shard (scripts/selfhost/render.ts SHARDED). */
+export type Sharded =
+  | "EVENTS"
+  | "INDEX_QUEUE"
+  | "CI_QUEUE"
+  | "COLLAB_QUEUE"
+  | "NOTIFY_QUEUE"
+  | "NOTIFY_DELIVER"
+  | "HOOKS_QUEUE"
+  | "HOOK_DELIVERIES"
+  | "PUSHED_QUEUE"
+  | "SEARCH_INDEX";
+
+/**
+ * Shard i's producer for `binding`. Past the events and index pair (which must be bound), an
+ * unbound copy falls back to shard 0's: every consumer takes any tenant's messages, so a
+ * deployment that declares fewer copies loses throughput, never messages.
+ */
+export function shardQueue<
+  E extends Partial<Record<Sharded, unknown>>,
+  K extends Sharded,
+>(env: E, binding: K, i: number): E[K] | undefined {
+  const zero = env[binding];
+  if (i === 0) return zero;
+  const q: unknown = Reflect.get(env, `${binding}_${i}`);
+  if (sameKind(q, zero)) return q;
+  return binding === "EVENTS" || binding === "INDEX_QUEUE" ? undefined : zero;
+}
+
+/** A bound queue producer, taken to be shard 0's kind (its copies are declared alike). */
+const sameKind = <T>(q: unknown, _zero: T): q is T =>
+  typeof q === "object" && q !== null && "sendBatch" in q;
+
+/** The producer for `binding` in the shard of the batch being drained (`batch.queue`). */
+export const sameShard = <
+  E extends Partial<Record<Sharded, unknown>>,
+  K extends Sharded,
+>(
+  env: E,
+  binding: K,
+  queue: string,
+): E[K] | undefined => shardQueue(env, binding, shardOfQueue(queue));
+
+/** The producer for `binding` in a key's shard (a tenant's, for sends outside the queues). */
+export const keyedQueue = <
+  E extends Partial<Record<Sharded, unknown>> & Pick<Env, "EVENT_SHARDS">,
+  K extends Sharded,
+>(
+  env: E,
+  binding: K,
+  key: ShardKey,
+): E[K] | undefined => shardQueue(env, binding, shardOf(key, shardCount(env)));
 
 /** A DO outbox's `events` queue (events/emit.ts OutboxHost): its key's shard's. */
 export const eventsFor =

@@ -10,6 +10,7 @@
 import type { Env } from "../env";
 import { repoStub } from "../env";
 import type { QueueBody, RepoEvent } from "../events/emit";
+import { sameShard } from "../events/shards";
 import { type DeliveryMessage, deliveryGuid } from "./store";
 import { hookTargetRefusal } from "./target";
 
@@ -91,7 +92,7 @@ export async function hooksConsumer(
           guid: await deliveryGuid(ev.id, hook),
         });
   }
-  const queue = env.HOOK_DELIVERIES;
+  const queue = sameShard(env, "HOOK_DELIVERIES", batch.queue);
   if (queue !== undefined)
     for (let i = 0; i < out.length; i += 100)
       await queue.sendBatch(

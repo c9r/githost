@@ -23,8 +23,8 @@ export function envWith<F extends object>(fakes: F & Fakes<F>): SearchEnv {
 }
 
 /**
- * The test pool's env with bindings Env doesn't name: an event shard's `EVENTS_1` or
- * `INDEX_QUEUE_1`, found by name at run time (src/events/shards.ts). Unchecked, as those are.
+ * The test pool's env with bindings Env doesn't name: an event shard's `EVENTS_1`,
+ * `NOTIFY_DELIVER_1` and the like, found by name at run time (src/events/shards.ts). Unchecked, as those are.
  */
 export function envPlus(extra: Record<string, unknown>): SearchEnv {
   return Object.assign({ ...env }, extra);

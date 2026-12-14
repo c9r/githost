@@ -29,6 +29,7 @@ import { repoStub } from "../env";
 import { authorizeAs } from "../auth/authorize";
 import { changedPaths, type EngineMerge, mergePullNow } from "./merge";
 import { actorId, type QueueBody, type RepoEvent } from "../events/emit";
+import { keyedQueue, keyOf } from "../events/shards";
 import { MAX_FOREIGN_REFS } from "../issues/store";
 import type { Kind } from "../registry";
 import { forkDeleted, forkPushOf, syncForkPulls } from "./forks";
@@ -137,7 +138,8 @@ async function handle(env: Env, b: QueueBody, last: boolean): Promise<void> {
     if (moved) await commitRefs(env, e, p);
     const fork = forkPushOf(e);
     // Both in one invocation would be 4 + 12 of BUDGET's 16: the re-sync goes on as its own envelope.
-    const queue = env.COLLAB_QUEUE;
+    // The event's own shard (events/shards.ts), as the router chose it.
+    const queue = keyedQueue(env, "COLLAB_QUEUE", keyOf(e));
     if (fork !== undefined && moved && queue !== undefined)
       await queue.send({ ...e, type: FORK_SYNC });
     else if (fork !== undefined) await syncForkPulls(env, fork);
@@ -207,8 +209,10 @@ async function commitRefs(
   const log = await res.json<{ oid: string; message: string }[]>();
   const { page, more } = commitPage(log);
   const last = page.at(-1);
-  if (more && last !== undefined && env.COLLAB_QUEUE !== undefined)
-    await env.COLLAB_QUEUE.send({
+  // The next page on the event's own shard (events/shards.ts).
+  const queue = keyedQueue(env, "COLLAB_QUEUE", keyOf(e));
+  if (more && last !== undefined && queue !== undefined)
+    await queue.send({
       ...e,
       type: COMMIT_REFS,
       payload: { ...p, refs_after: last.oid },

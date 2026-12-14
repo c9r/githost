@@ -188,7 +188,7 @@ export async function run(t: Helpers) {
       const seen = (kind: string) =>
         [
           ...text.matchAll(
-            /audit queue githost-collab(?:-preview)? (\S+) (\d+)/g,
+            /audit queue githost-collab(?:-\d+)?(?:-preview)? (\S+) (\d+)/g,
           ),
         ]
           .filter((m) => m[1] === kind)

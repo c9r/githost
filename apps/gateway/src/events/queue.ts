@@ -15,7 +15,7 @@
 import type { Env } from "../env";
 import { repoStub, tenantStub } from "../env";
 import type { SearchEnv } from "../search/seam";
-import { indexQueue, shardOfQueue } from "./shards";
+import { shardOfQueue, shardQueue } from "./shards";
 import { ACCEPTANCE_TENANT } from "../tenant";
 import { INDEX_DELAY_S } from "../search/seam";
 import {
@@ -66,7 +66,7 @@ function queueOf(
   b: Binding,
   shard: number,
 ): Queue<QueueBody> | undefined {
-  return b === "INDEX_QUEUE" ? indexQueue(env, shard) : env[b];
+  return shardQueue(env, b, shard);
 }
 
 type Route = {

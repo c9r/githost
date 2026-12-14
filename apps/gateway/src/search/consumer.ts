@@ -12,7 +12,7 @@ import { repoStub } from "../env";
 import type { EngineCommit } from "./meta";
 import type { Manifest, Segment } from "./repo";
 import { type IndexMessage, work } from "./message";
-import { type SearchEnv, repoFullName } from "./seam";
+import { type SearchEnv, repoFullName, searchQueue } from "./seam";
 
 export const MAX_BATCH = 2;
 
@@ -98,7 +98,7 @@ export async function indexRepo(
 async function indexAll(env: SearchEnv, repo: string): Promise<IndexOutcome> {
   const { outcome, st } = await indexRepo(env, repo);
   if (tipOf(st) !== undefined)
-    await env.SEARCH_INDEX?.send({ repo, kind: "commits" });
+    await searchQueue(env, repo)?.send({ repo, kind: "commits" });
   return outcome;
 }
 
@@ -146,7 +146,7 @@ export async function walkCommits(env: SearchEnv, repo: string): Promise<void> {
     if (!r.ok) return; // another consumer took this step; it carries the walk on
     walk = r.walk;
   }
-  await env.SEARCH_INDEX?.send({ repo, kind: "commits" });
+  await searchQueue(env, repo)?.send({ repo, kind: "commits" });
 }
 
 /**

@@ -1,6 +1,6 @@
 import { isJsonObject, type Json, type JsonObject, parseJson } from "./json";
 import { gitIdentity, noreplyHost } from "./accounts/git-identity";
-import { eventsFor } from "./events/shards";
+import { eventsFor, keyedQueue, repoKey } from "./events/shards";
 import { CEILINGS } from "./ceilings";
 import { budgetEntryPoints, CountedDurableObject } from "./counted";
 import * as prov from "./provenance/store";
@@ -2508,8 +2508,13 @@ export class Repo extends CountedDurableObject<Env> {
 
   /** One page of the record feed (repo/record-feed.ts): sent, then forgotten. Null when none are left. */
   private async recordFeedPass(now: number): Promise<number | null> {
-    const id = repoIdentity(this.sql)?.id;
-    const q = this.env.NOTIFY_DELIVER;
+    const ident = repoIdentity(this.sql);
+    const id = ident?.id;
+    // This repository's shard (events/shards.ts), as its outbox's.
+    const q =
+      ident === undefined
+        ? undefined
+        : keyedQueue(this.env, "NOTIFY_DELIVER", repoKey(ident));
     // A repository without an id has no key in any Inbox; a host without the queue has no Inboxes to feed.
     if (id === undefined || q === undefined) {
       feedDrop(this.sql);
@@ -2530,9 +2535,10 @@ export class Repo extends CountedDurableObject<Env> {
     const repo = repoIdentity(this.sql);
     if (page === null || repo === undefined) return null;
     if (page.items.length > 0) {
-      if (this.env.NOTIFY_QUEUE === undefined) return null;
+      const notify = keyedQueue(this.env, "NOTIFY_QUEUE", repoKey(repo));
+      if (notify === undefined) return null;
       const handle = this.meta("name") ?? handleOf(repo.full_name);
-      await this.env.NOTIFY_QUEUE.sendBatch(
+      await notify.sendBatch(
         involveMessages(repo, handle, page.items, now).map((body) => ({
           body,
           contentType: "json" as const,
@@ -3337,7 +3343,11 @@ export class Repo extends CountedDurableObject<Env> {
   ): Promise<void> {
     const k = `search_asked_${what}`;
     if (Number(this.meta(k) ?? 0) > now - rs.SEARCH_ASK_MS) return;
-    const q = (this.env as SearchEnv).SEARCH_INDEX;
+    const ident = repoIdentity(this.sql);
+    const q =
+      ident === undefined
+        ? undefined
+        : keyedQueue(this.env as SearchEnv, "SEARCH_INDEX", repoKey(ident));
     if (q === undefined) return;
     this.setMeta(k, String(now));
     const repo = handleOf(full);

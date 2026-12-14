@@ -307,7 +307,7 @@ export async function run(t: Helpers) {
       if (!existsSync(log)) return; // a host this run didn't start: its log isn't here
       const most = new Map<string, number>();
       for (const m of readFileSync(log, "utf8").matchAll(
-        /audit queue (githost-notify(?:-deliver)?)(?:-preview)? \S+ (\d+)/g,
+        /audit queue (githost-notify(?:-deliver)?)(?:-\d+)?(?:-preview)? \S+ (\d+)/g,
       )) {
         const [, q = "", n = "0"] = m;
         most.set(q, Math.max(most.get(q) ?? 0, Number(n)));
