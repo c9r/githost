@@ -310,6 +310,24 @@ describe("waking an agent", () => {
     ]);
     expect(session).toMatch(/^[0-9a-f]{20}$/);
   });
+
+  it("a message that fails is retried later each time; past max_retries the queue dead-letters it", async () => {
+    // The Account namespace is down: wakeOne's first call throws.
+    const down: typeof env = {
+      ...env,
+      get ACCOUNT(): never {
+        throw new Error("Account down");
+      },
+    };
+    const ms = [1, 2, 3, 4].map((n) => fakeMessage(msg("wk-retry", ["x"]), n));
+    await wakeConsumer(fakeBatch("githost-wake", ms), down);
+    expect(ms.map((m) => [m.acked, m.retried])).toEqual([
+      [false, { delaySeconds: 2 }],
+      [false, { delaySeconds: 10 }],
+      [false, { delaySeconds: 30 }],
+      [false, { delaySeconds: 30 }],
+    ]);
+  });
 });
 
 describe("the wake consumer's subrequests", () => {
