@@ -1206,6 +1206,18 @@ function putIssueFile(
           }
         : // Not looked for, or not found: the adding commit it was indexed with.
           keptAdder(sql, f.path);
+  // An issue or comment that a commit other than its adding one changed was edited, though git's
+  // times (whole seconds) can't tell the two apart: its time is kept just past the adding
+  // commit's, so entryOf's `at > asked_at` says so.
+  const changer = "changed_by" in f ? f.changed_by : undefined;
+  const last =
+    (f.kind === "issue" || f.kind === "comment") &&
+    changer != null &&
+    asks.asked !== undefined &&
+    changer.sha !== asks.asked.sha &&
+    time <= asks.asked.at
+      ? asks.asked.at + 1
+      : time;
   sql.exec(
     `INSERT OR REPLACE INTO ${table} (path, project, title, front, at, sha, changed_keys, kind, blob_oid, body, decided_sha, decided_at, decided_author, known, asked_sha, asked_at, asked_author, feedback_sha, feedback_at, feedback_author, branch, issue, sort, parent, assigned_by, diverged)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -1213,7 +1225,7 @@ function putIssueFile(
     f.project,
     f.title,
     JSON.stringify(f.front),
-    time,
+    last,
     builtFrom,
     f.changed_keys === undefined ? null : JSON.stringify(f.changed_keys),
     f.kind,

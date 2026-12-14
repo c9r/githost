@@ -476,8 +476,8 @@ export async function run(t: Helpers) {
       eq(said.status, 201, `comment: ${said.text}`);
       const entry = said.json.entry ?? "";
       const at = `${api}/${enc("file:issues/old-thing.md")}/entries/${enc(entry)}`;
-      // A commit's time is in seconds: an edit in the same second as the comment can't be told apart.
-      await new Promise((r) => setTimeout(r, 1100));
+      // Edited at once: git's times are whole seconds, and the edit still reads as one
+      // (record.ts putIssueFile keeps an edited file's time past its adding commit's).
       const ed = await call<{ entry: string; commit: string | null }>(
         "PATCH",
         at,

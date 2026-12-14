@@ -1239,8 +1239,6 @@ try {
       );
       const ev = await audit(`${pr}?edit-comment`, ed.html);
       expect(ev.length === 0, ev.join("\n    "));
-      // A comment's time is in seconds: an edit in the same second can't be told from it.
-      await new Promise((ok) => setTimeout(ok, 1100));
       const saved = await b.post(pr, {
         action: "edit-comment",
         entry: String(id),
@@ -3971,7 +3969,6 @@ try {
       );
       const ev = await audit(`${pr}?edit-line`, ed.html);
       expect(ev.length === 0, ev.join("\n    "));
-      await new Promise((ok) => setTimeout(ok, 1100));
       const saved = await b.post(pr, {
         action: "line-edit",
         comment: String(id),
