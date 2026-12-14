@@ -593,6 +593,7 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
       usage: [
         {
           model: "claude-opus-5-5",
+          requests: 3 + (n % 4),
           input_tokens: input,
           output_tokens: output,
           cache_creation_input_tokens: Math.round(read / 9),
@@ -668,10 +669,11 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
             usage: [
               {
                 model: "claude-opus-5-5",
-                input_tokens: 9_000,
-                output_tokens: 6_000,
-                cache_creation_input_tokens: 40_000,
-                cache_read_input_tokens: 400_000,
+                requests: 6,
+                input_tokens: 18_000,
+                output_tokens: 12_000,
+                cache_creation_input_tokens: 80_000,
+                cache_read_input_tokens: 800_000,
               },
             ],
           },

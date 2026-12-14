@@ -693,6 +693,20 @@ export function shots(s: Seed): Shot[] {
           },
         ]
       : []),
+    ...(s.runners?.sessions.asleep !== undefined
+      ? [
+          {
+            id: "session-out-of-budget",
+            title: "A session whose agent is out of budget",
+            path: `/agents/scout/sessions/${s.runners.sessions.asleep}`,
+          },
+        ]
+      : []),
+    {
+      id: "agent-fund",
+      title: "Funding an agent that's out of budget",
+      path: "/agents/scout?tab=sessions&fund=1",
+    },
     {
       id: "settings-runners",
       title: "Settings: your runners",
