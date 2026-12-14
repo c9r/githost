@@ -28,7 +28,7 @@ const JOB_STATE: Record<string, string> = { queued: "waiting", leased: "taken", 
 const live = r.sessions.filter((s) => s.state !== "ended");
 ---
 <div class="stack-lg">
-  <dl class="summary panel rv-sum">
+  <dl class="summary panel rv-sum ink-links">
     <div><dt>Status</dt><dd><StateLabel kind="runner" state={on ? "online" : "offline"} size="sm" /> {(r.seenAt ?? r.lastUsedAt) !== null ? <span class="muted">reported <Time at={(r.seenAt ?? r.lastUsedAt)!} /></span> : <span class="muted">never reported</span>}</dd></div>
     <div><dt>Running</dt><dd>{r.sessions.filter((s) => s.state === "running").length} of {r.capacity}</dd></div>
     <div><dt>Live sessions</dt><dd>{live.length}</dd></div>
