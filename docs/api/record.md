@@ -988,7 +988,7 @@ Wherever githost puts a decision to someone (a merge, a review, a fork run's app
 - **Run approval:** a fork's run held for approval asks a `run_approval` decision of the repository's personal owner, else its first admin or writer; it can be delegated like any other. Approve the run itself (`POST …/actions/runs/{id}/approve`, which sends it to the runner); that settles the decision as the approver, with its chain. Approving it through `/decisions` answers 409. The pull request's author and the author's own Bots can't approve its run (403), delegated or not.
 - **Code owners' reviews can't be delegated yet:** under `require_code_owner_reviews`, an approval satisfies an owner set only when the approver is in it, so a code owner's review delegated to someone outside the set doesn't satisfy it. The delegate's approval still counts toward the review count.
 - The merge gate's reasons cite the chain: a counted approval as `kim (delegated by lee)`, one that doesn't count on this base as "not counted on main: …".
-- **Not yet:** GraphQL reviews don't carry `delegated_by` (REST does).
+- GraphQL's `PullRequestReview` has `delegatedBy: [Actor!]!`, the same list as REST's `delegated_by` (empty for a review made directly).
 - There are no standing rules: to hand someone a kind of decision for good, request their review, name them in CODEOWNERS, or say so in AGENTS.md.
 
 **The Decision:**

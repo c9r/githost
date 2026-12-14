@@ -46,6 +46,12 @@ So `comments(first: N)` and `comments(last: N)` (N ≤ 100) and the head commit'
 
 **Node ids** are `<GitHub's type prefix>_<base64url("<repository id>:<owner>/<name>[:<key>]")>`, e.g. `PR_…` for a pull request, keyed by number. They are stable and opaque, and need no lookup: the name routes to the repository, and the id makes the node id `NOT_FOUND` once the name belongs to another repository. A rename would also end old ids. Accounts' ids are the REST `node_id`. REST answers' `node_id` for issues and pull requests isn't a GraphQL id: take ids from GraphQL.
 
+**githost's additions** (GitHub's clients don't ask for them, and nothing else changes):
+- `Bot.agentOwner: Actor`: who the agent acts for (REST's `agent_owner`), wherever a Bot appears (`author`, `mergedBy`, `enabledBy`, `enqueuer`, `viewer`).
+- `PullRequestReview.delegatedBy: [Actor!]!`: who delegated the decision the review answered, in order (REST's `delegated_by`).
+
+`PullRequest.mergedBy` is GitHub's, answered from the pull request (no extra call).
+
 **Not served here:**
 - `search`, Projects (always empty `projectItems`), sub-issues, issue types and dependencies (empty or null);
 - reactions' users (counts only);

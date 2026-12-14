@@ -597,6 +597,20 @@ export class ActorNode {
   resourcePath() {
     return `/${this.u.login}`;
   }
+  /** githost, on a Bot: who it acts for, as the REST answer carried it (0 calls). */
+  agentOwner() {
+    const o = this.u.agent_owner;
+    if (o === undefined || o === null) return null;
+    return new ActorNode(this.ctx, {
+      login: o.login,
+      type:
+        o.type === "Organization"
+          ? "Organization"
+          : o.type === "Bot"
+            ? "Bot"
+            : "User",
+    });
+  }
 }
 
 /** The caller, from the credential authorize() verified: no further call. */
@@ -618,6 +632,10 @@ export function viewerOf(ctx: GqlCtx) {
     type: a.type === "Bot" ? "Bot" : "User",
     // An account without a display name keeps "" (accounts/account.ts); GitHub answers null.
     name: a.name !== "" ? a.name : null,
+    agent_owner:
+      a.type === "Bot" && a.owner !== null
+        ? { login: a.owner, type: a.ownerType }
+        : null,
   });
 }
 
@@ -943,6 +961,9 @@ export class PullRequestNode extends Conversation {
   async mergedAt() {
     return (await this.pull()).merged_at ?? null;
   }
+  async mergedBy() {
+    return actor(this.ctx, (await this.pull()).merged_by);
+  }
   async isDraft() {
     return !!(await this.pull()).draft;
   }
@@ -1254,6 +1275,9 @@ class ReviewNode {
   }
   url() {
     return this.j.html_url ?? "";
+  }
+  delegatedBy() {
+    return this.j.delegated_by.map((u) => new ActorNode(this.ctx, u));
   }
 }
 

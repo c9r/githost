@@ -161,7 +161,12 @@ const ref = (stub: Stub, name: string) =>
         .toArray()[0]?.oid ?? Z,
   );
 const built = (stub: Stub, n: number, gen: number, oid: string) =>
-  stub.queueBuilt(n, gen, { ok: true, oid, commit: { id: oid } }, null);
+  stub.queueBuilt(
+    n,
+    gen,
+    { ok: true, oid, commit: { id: oid }, made: [oid] },
+    null,
+  );
 
 describe("merge queue (Repo DO)", () => {
   it("builds groups in order, lands each by fast-forward as its enqueuer, and a duplicate build report does nothing", async () => {

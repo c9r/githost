@@ -17,11 +17,18 @@
 // - tick: CI saw a group fail; the Repo DO removes it, which writes refs (Repo DO 1).
 // No step loops over the queue: each touches one entry, and the DO's bookkeeping is bounded by
 // MAX_ENTRIES rows.
+import type { ChainLink } from "../auth/can";
 import type { Actor } from "../repo";
 import type { Kind } from "../registry";
 import { ensureSchema as ensureCi, requiredChecksState } from "../ci/store";
 import { actorOf, emit as emitRaw } from "../events/emit";
-import { mustIssue, record, refuse, timeline } from "../issues/store";
+import {
+  actingFor,
+  mustIssue,
+  record,
+  refuse,
+  timeline,
+} from "../issues/store";
 import { ZERO_ID } from "../wire";
 import { gate, ruleFor, type Blocker } from "./gate";
 import { runnerContexts, type QueueConfig } from "./protection";
@@ -59,6 +66,11 @@ export type Entry = {
   enqueuer: string;
   enqueuer_kind: string;
   enqueuer_id: number | null;
+  /** A Bot enqueuer's owner (queue/2), and its chain as JSON: null for a person, and on older rows. */
+  enqueuer_owner: string | null;
+  enqueuer_owner_id: number | null;
+  enqueuer_owner_type: "User" | "Bot" | "Organization" | null;
+  enqueuer_chain: string | null;
   admin: number;
   jump: number;
   enqueued_at: number;
@@ -113,7 +125,7 @@ export function queueOf(
 }
 
 const COLS =
-  "pull, base, seq, head, state, enqueuer, enqueuer_kind, enqueuer_id, admin, jump, enqueued_at, gen, attempts, group_base, group_head, group_ref, group_commit, checks_at, step_at";
+  "pull, base, seq, head, state, enqueuer, enqueuer_kind, enqueuer_id, enqueuer_owner, enqueuer_owner_id, enqueuer_owner_type, enqueuer_chain, admin, jump, enqueued_at, gen, attempts, group_base, group_head, group_ref, group_commit, checks_at, step_at";
 
 /** Pull request `n`'s entry, or undefined when it isn't queued. */
 export function entryOf(sql: SqlStorage, n: number): Entry | undefined {
@@ -151,6 +163,17 @@ export function enqueuerOf(sql: SqlStorage, e: Entry): Actor {
     name: e.enqueuer,
     kind: e.enqueuer_kind as Kind,
     ...(e.enqueuer_id !== null ? { id: e.enqueuer_id } : {}),
+    // For whom, as kept at enqueue: the queue's refs and merge are credited as the enqueue was.
+    ...(e.enqueuer_owner !== null
+      ? {
+          owner: e.enqueuer_owner,
+          ownerId: e.enqueuer_owner_id,
+          ownerType: e.enqueuer_owner_type,
+        }
+      : {}),
+    ...(e.enqueuer_chain !== null
+      ? { chain: JSON.parse(e.enqueuer_chain) as ChainLink[] }
+      : {}),
   };
 }
 
@@ -267,9 +290,10 @@ export function enqueue(
       `the merge queue for ${branch(r.target)} is full (${MAX_ENTRIES} entries): try again once some land`,
     );
   const jump = o.jump === true;
+  const acting = actingFor(a);
   const seq = jump ? (count.lo ?? 1) - 1 : (count.hi ?? 0) + 1;
   db.sql.exec(
-    "INSERT INTO queue_entries (pull, base, seq, head, state, enqueuer, enqueuer_kind, enqueuer_id, admin, jump, enqueued_at) VALUES (?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO queue_entries (pull, base, seq, head, state, enqueuer, enqueuer_kind, enqueuer_id, admin, jump, enqueued_at, enqueuer_owner, enqueuer_owner_id, enqueuer_owner_type, enqueuer_chain) VALUES (?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     n,
     r.target,
     seq,
@@ -280,6 +304,10 @@ export function enqueue(
     o.admin ? 1 : 0,
     jump ? 1 : 0,
     now,
+    acting.owner ?? null,
+    acting.ownerId ?? null,
+    acting.ownerType ?? null,
+    acting.chain === undefined ? null : JSON.stringify(acting.chain),
   );
   db.sql.exec("UPDATE reviews SET dirty = dirty + 1 WHERE id = ?", n);
   timeline(db, a, n, "added_to_merge_queue", { enqueuer: a.name }, now);
@@ -862,7 +890,13 @@ export function headCommit(c: EngineCommit | null, oid: string) {
 }
 
 export type BuildResult =
-  | { ok: true; oid: string; commit: ReturnType<typeof headCommit> }
+  | {
+      ok: true;
+      oid: string;
+      commit: ReturnType<typeof headCommit>;
+      /** The commits the build made: the group head, and a rebase's replayed commits. */
+      made: string[];
+    }
   | { ok: false; conflicts: string[] }
   | { ok: false; error: string };
 

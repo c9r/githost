@@ -428,7 +428,17 @@ async function queueStep(env: Env, e: RepoEvent): Promise<void> {
       if (v.method === "conflict")
         result = { ok: false, conflicts: v.conflicts };
       else {
-        result = { ok: true, oid: v.oid, commit: headCommit(v.commit, v.oid) };
+        result = {
+          ok: true,
+          oid: v.oid,
+          commit: headCommit(v.commit, v.oid),
+          made: [
+            ...new Set([
+              v.oid,
+              ...("rewritten" in v ? v.rewritten.map(([, to]) => to) : []),
+            ]),
+          ],
+        };
         if ("pack" in v) pack = v.pack;
       }
     }
@@ -500,6 +510,8 @@ async function autoMerge(env: Env, e: RepoEvent): Promise<void> {
     name: job.auto.by,
     kind: job.auto.byKind,
     ...(job.auto.id !== null ? { id: job.auto.id } : {}),
+    // For whom: the owner kept when it was enabled (rows from before: none).
+    ...job.auto.for,
   };
   if (!auth.can("pulls:merge", job.pull.target).ok) {
     await stub.collab(actor, {

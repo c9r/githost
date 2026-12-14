@@ -9,7 +9,14 @@
 import { mergeDecisionHolds } from "../repo/decisions";
 import type { Actor } from "../repo";
 import { actorOf, emit as emitRaw } from "../events/emit";
-import { mustIssue, record, refuse, timeline } from "../issues/store";
+import {
+  type ActingFor,
+  actingFor,
+  mustIssue,
+  record,
+  refuse,
+  timeline,
+} from "../issues/store";
 import type { Kind } from "../registry";
 import { ZERO_ID } from "../wire";
 import { readMeta } from "../repo/access";
@@ -34,6 +41,8 @@ export interface AutoMerge {
    */
   decision?: number | undefined;
   delegatedBy?: { login: string; kind: Kind }[] | undefined;
+  /** A Bot enabler's owner and chain, so the merge it makes later is credited to them too. */
+  for?: ActingFor | undefined;
 }
 
 /** Pull requests looked at per trigger that covers several (a rule change, a base move). */
@@ -90,6 +99,7 @@ export function enableAutoMerge(
     title: o.title,
     message: o.message,
     at: now,
+    for: actingFor(a),
   };
   db.sql.exec(
     "UPDATE reviews SET auto_merge = ?, auto_merge_due = NULL, dirty = dirty + 1 WHERE id = ?",
@@ -237,11 +247,25 @@ export function autoMergeDueWhere(
 /** GitHub's `auto_merge` object on a pull request. */
 export function autoMergeJson(
   am: AutoMerge | null,
-  user: (login: string, kind: Kind) => unknown,
+  user: (
+    login: string,
+    kind: Kind,
+    kept: {
+      id: number | null;
+      owner: string | null;
+      ownerType: "User" | "Bot" | "Organization" | null;
+    },
+  ) => unknown,
 ) {
   if (am === null) return null;
+  const none = { id: null, owner: null, ownerType: null };
   return {
-    enabled_by: user(am.by, am.byKind),
+    // The enabler, with a Bot's owner as kept when it was enabled.
+    enabled_by: user(am.by, am.byKind, {
+      id: am.id,
+      owner: am.for?.owner ?? null,
+      ownerType: am.for?.ownerType ?? null,
+    }),
     merge_method: am.method,
     commit_title: am.title,
     commit_message: am.message,
@@ -250,7 +274,7 @@ export function autoMergeJson(
       ? {
           decision: am.decision,
           delegated_by: (am.delegatedBy ?? []).map((x) =>
-            user(x.login, x.kind),
+            user(x.login, x.kind, none),
           ),
         }
       : {}),

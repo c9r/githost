@@ -217,7 +217,19 @@ export function pullJson(
     ...(live.codeOwners === undefined
       ? {}
       : { code_owners: codeOwnersJson(live.codeOwners) }),
-    merged_by: merged ? user(c, p.mergedBy, null) : null,
+    // The merge closed it as the merger (pulls/store.ts merge), so the close's actor columns are
+    // the merger's: their kind, and a Bot's owner (collab/4).
+    merged_by:
+      !merged || p.mergedBy === null
+        ? null
+        : i.closedBy !== null &&
+            i.closedBy.toLowerCase() === p.mergedBy.toLowerCase()
+          ? authorUser(c, p.mergedBy, i.closedByKind, {
+              id: i.closedById,
+              owner: i.closedByOwner,
+              ownerType: i.closedByOwnerType,
+            })
+          : user(c, p.mergedBy, null),
     comments: i.comments,
     review_comments: d.reviewComments,
     maintainer_can_modify: false,
@@ -242,7 +254,7 @@ export function pullJson(
     ...(d.provenance === undefined ? {} : { provenance: d.provenance }),
     auto_merge: autoMergeJson(
       p.autoMerge === null ? null : (JSON.parse(p.autoMerge) as AutoMerge),
-      (login, kind) => user(c, login, kind),
+      (login, kind, kept) => authorUser(c, login, kind, kept),
     ),
     // githost (docs/api/pulls.md "Merge queue"; GitHub has these in GraphQL only): whether the base
     // merges through a queue (isMergeQueueEnabled), and this pull request's entry, or null.
@@ -282,7 +294,11 @@ export function queueEntryJson(
     position: e.position,
     state: entryState(e.state),
     enqueued_at: iso(e.enqueued_at),
-    enqueuer: user(c, e.enqueuer, e.enqueuer_kind),
+    enqueuer: authorUser(c, e.enqueuer, e.enqueuer_kind, {
+      id: e.enqueuer_id,
+      owner: e.enqueuer_owner,
+      ownerType: e.enqueuer_owner_type,
+    }),
     jump: e.jump === 1,
     solo: false,
     base_ref: short(e.base),

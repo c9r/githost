@@ -63,6 +63,8 @@ type Bot implements Node & Actor & RepositoryOwner {
   id: ID!
   databaseId: Int
   login: String!
+  "githost: who this agent acts for (REST's agent_owner), as kept when it acted; null where not kept."
+  agentOwner: Actor
   avatarUrl(size: Int): URI!
   url: URI!
   resourcePath: URI!
@@ -283,6 +285,8 @@ type PullRequestReview implements Node {
   includesCreatedEdit: Boolean!
   reactionGroups: [ReactionGroup!]
   url: URI!
+  "githost: who delegated the decision this review answered, in order (REST's delegated_by); empty when made directly."
+  delegatedBy: [Actor!]!
 }
 type PullRequestReviewConnection { nodes: [PullRequestReview], totalCount: Int!, pageInfo: PageInfo! }
 
@@ -361,6 +365,7 @@ type PullRequest implements Node {
   closed: Boolean!
   merged: Boolean!
   mergedAt: DateTime
+  mergedBy: Actor
   closedAt: DateTime
   createdAt: DateTime!
   updatedAt: DateTime!

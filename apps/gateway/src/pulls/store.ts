@@ -1668,11 +1668,12 @@ export function mergePull(
     n,
   );
   db.sql.exec(
-    "UPDATE issues SET state = 'closed', closed_at = ?, closed_by = ?, closed_by_kind = ?, updated_at = ? WHERE number = ?",
+    "UPDATE issues SET state = 'closed', closed_at = ?, closed_by = ?, closed_by_kind = ?, updated_at = ?, closed_by_id = ?, closed_by_owner = ?, closed_by_owner_type = ? WHERE number = ?",
     now,
     a.name,
     a.kind,
     now,
+    ...authorCols(a),
     n,
   );
   // Merged: a watched path it changed reaches every agent with open work, when it lands on the

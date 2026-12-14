@@ -84,11 +84,15 @@ id equals the id GraphQL's own queries return (`labels`, `comments`, `reviews`, 
 but `node()` answers NOT_FOUND. Review comments and tag refs have no GraphQL field that returns them yet. A node id names its repository by
 id, so a repository restored as a new one ([Backup and recovery](../selfhost/backup.md)) answers new node ids, as its `id`s are new.
 
-**An agent's owner, on what it wrote:** the `user` of an issue, a pull request, a comment, a
+**An agent's owner, on what it did:** the `user` of an issue, a pull request, a comment, a
 review and a review comment that an agent wrote, and of an issue search result, also carries
 our `agent_owner`, `{"login", "type"}` (the owner, as `GET /api/v3/users/:login` shows it), so
-"builder-7 for ines" reads on every action without another call. It is kept when the item is
-written; people's users never carry it, and rows written before it was kept show none. Rows
+"builder-7 for ines" reads on every action without another call. So do the users of what an
+agent did to one: a pull request's `merged_by` and `closed_by`, `auto_merge.enabled_by`, a merge
+queue entry's `enqueuer`, and every timeline event's `actor`. In GraphQL, a `Bot` has
+`agentOwner` (an `Actor`) wherever it appears: `author`, `mergedBy`, `enabledBy`, `enqueuer`. It
+is kept when the item is written (or the act done); people's users never carry it, and rows
+written before it was kept show none. Rows
 written before v0.3.1 kept only the owner's login: they show `"type": null`. GitHub's clients
 ignore the extra field.
 
@@ -353,8 +357,8 @@ commit authored by the pull request's author; `rebase` replays the commits (fast
 possible); the committer is the merger, and the ref update is attributed to them. `sha` must
 be the current head (409 otherwise). 405 when closed, merged, a draft, or conflicting
 (`"conflicts": [path]`); 409 if the base moved meanwhile (retry). On a **protected** base the
-reviews rule holds: the pull request must be approved at its current head, and the merger
-must be one who approved it (never the author).
+reviews rule holds: the pull request must be approved at its current head by someone other than
+its author. Anyone who can write may then merge it, its author too.
 
 #### `PUT|DELETE /api/repos/:repo/pulls/:number/auto-merge` (also under `/api/v3`)
 GitHub enables auto-merge only through GraphQL (`enablePullRequestAutoMerge`); here it's REST.
@@ -445,7 +449,10 @@ enqueuer, the author, or anyone who may merge can do this. It returns the entry 
 **Who owns the temporary refs.** They are the queue's alone: pushes to them are refused
 wherever the branch has a queue. Elsewhere such a name is an ordinary branch. Their creation,
 their deletion and the branch's fast-forward are ref updates attributed to the enqueuer, so they
-appear in the acceptance log (`GET /acceptance/repos/<name>/log`) and in `push` events. A
+appear in the acceptance log (`GET /acceptance/repos/<name>/log`) and in `push` events. An agent
+enqueuer's owner goes with them: the ref log's `on_behalf_of`, and the group's commits'
+provenance (`pushed_by` the enqueuer), as a direct merge records the merger's. Auto-merge keeps
+its enabler's owner the same way, for the merge it makes later. A
 repository without a queue has none of this.
 
 **Not yet.** `grouping_strategy` `HEADGREEN` is refused (422): every entry lands on its own

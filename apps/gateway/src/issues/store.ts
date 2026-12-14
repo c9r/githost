@@ -67,9 +67,14 @@ export type IssueRow = {
   closedAt: number | null;
   closedBy: string | null;
   closedByKind: Kind | null;
+  /** Kept at close (collab/4): the closer's id, and a Bot closer's owner. Null on older rows. */
+  closedById: number | null;
+  closedByOwner: string | null;
+  closedByOwnerType: "User" | "Bot" | "Organization" | null;
 };
 const ISSUE_COLS = `number, pull, title, body, author, author_kind AS authorKind, author_id AS authorId, author_owner AS authorOwner, author_owner_type AS authorOwnerType, state, state_reason AS stateReason, locked, milestone,
-  created_at AS createdAt, updated_at AS updatedAt, closed_at AS closedAt, closed_by AS closedBy, closed_by_kind AS closedByKind`;
+  created_at AS createdAt, updated_at AS updatedAt, closed_at AS closedAt, closed_by AS closedBy, closed_by_kind AS closedByKind,
+  closed_by_id AS closedById, closed_by_owner AS closedByOwner, closed_by_owner_type AS closedByOwnerType`;
 
 export type LabelRow = {
   id: number;
@@ -157,6 +162,10 @@ export type IssueEventRow = {
   event: string;
   actor: string;
   actorKind: Kind;
+  /** The actor's id, and a Bot actor's owner, kept at write (authorCols); NULL on older rows. */
+  actorId: number | null;
+  actorOwner: string | null;
+  actorOwnerType: "User" | "Bot" | "Organization" | null;
   at: number;
   data: string;
 };
@@ -709,13 +718,14 @@ export function timeline(
   now: number,
 ): void {
   db.sql.exec(
-    "INSERT INTO issue_events (issue, event, actor, actor_kind, at, data) VALUES (?, ?, ?, ?, ?, ?)",
+    "INSERT INTO issue_events (issue, event, actor, actor_kind, at, data, actor_id, actor_owner, actor_owner_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
     n,
     event,
     a.name,
     a.kind,
     now,
     json(data),
+    ...authorCols(a),
   );
 }
 
@@ -732,6 +742,28 @@ export function authorCols(
 ): [id: number | null, owner: string | null, ownerType: string | null] {
   const owner = a.kind === "agent" ? (a.owner ?? null) : null;
   return [a.id ?? null, owner, owner === null ? null : (a.ownerType ?? null)];
+}
+
+/**
+ * Who a Bot actor acts for (its owner) and its chain, kept with work it starts that runs later in
+ * its name (auto-merge, a merge queue entry), so that work is credited as the act itself would be:
+ * the ref log's `on_behalf_of`, events' and the timeline's `agent_owner`. Empty for a person.
+ */
+export type ActingFor = Pick<
+  Actor,
+  "owner" | "ownerId" | "ownerType" | "chain"
+>;
+export function actingFor(a: Actor): ActingFor {
+  if (a.kind !== "agent" || a.owner === undefined || a.owner === null)
+    return a.chain !== undefined && a.chain.length > 0
+      ? { chain: a.chain }
+      : {};
+  return {
+    owner: a.owner,
+    ownerId: a.ownerId ?? null,
+    ownerType: a.ownerType ?? null,
+    ...(a.chain !== undefined && a.chain.length > 0 ? { chain: a.chain } : {}),
+  };
 }
 
 /** The next number in the shared issue/pull request sequence. */
@@ -1066,17 +1098,18 @@ export function setState(
   if (state === "closed") withdrawReview(db, a, issue.number, null, now);
   if (state === "closed")
     db.sql.exec(
-      "UPDATE issues SET state = 'closed', state_reason = ?, closed_at = ?, closed_by = ?, closed_by_kind = ?, updated_at = ? WHERE number = ?",
+      "UPDATE issues SET state = 'closed', state_reason = ?, closed_at = ?, closed_by = ?, closed_by_kind = ?, updated_at = ?, closed_by_id = ?, closed_by_owner = ?, closed_by_owner_type = ? WHERE number = ?",
       issue.pull === 1 ? null : (reason ?? "completed"),
       now,
       a.name,
       a.kind,
       now,
+      ...authorCols(a),
       issue.number,
     );
   else
     db.sql.exec(
-      "UPDATE issues SET state = 'open', state_reason = ?, closed_at = NULL, closed_by = NULL, closed_by_kind = NULL, updated_at = ? WHERE number = ?",
+      "UPDATE issues SET state = 'open', state_reason = ?, closed_at = NULL, closed_by = NULL, closed_by_kind = NULL, closed_by_id = NULL, closed_by_owner = NULL, closed_by_owner_type = NULL, updated_at = ? WHERE number = ?",
       issue.pull === 1 ? null : "reopened",
       now,
       issue.number,
@@ -1718,7 +1751,7 @@ export function issueEvents(
 ) {
   const rows = sql
     .exec<IssueEventRow>(
-      "SELECT id, issue, event, actor, actor_kind AS actorKind, at, data FROM issue_events WHERE issue = ? ORDER BY id LIMIT ? OFFSET ?",
+      "SELECT id, issue, event, actor, actor_kind AS actorKind, actor_id AS actorId, actor_owner AS actorOwner, actor_owner_type AS actorOwnerType, at, data FROM issue_events WHERE issue = ? ORDER BY id LIMIT ? OFFSET ?",
       n,
       perPage,
       (page - 1) * perPage,
