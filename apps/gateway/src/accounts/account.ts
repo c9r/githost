@@ -3773,6 +3773,8 @@ export class Account extends CountedDurableObject<Env> {
     by: SessionCaller;
     /** Undefined: a renew keeps its session's goal (none for a start); null: none. */
     goal: Goal | null | undefined;
+    /** The goal repository's `.githost/config` on transcripts, when the goal was given. */
+    transcripts?: { keep: boolean; days: number | null } | undefined;
     message: string | null;
     renews: string | null;
   }): Promise<
@@ -3780,6 +3782,8 @@ export class Account extends CountedDurableObject<Env> {
         ok: true;
         /** The goal it started with. */
         goal: Goal | null;
+        /** Whether its transcript is kept (its program's `transcripts:`). */
+        transcripts: boolean;
         agent: { login: string; name: string };
         /** The agent as its runner job carries it: its login and git identity. */
         jobAgent: JobAgent;
@@ -3826,6 +3830,19 @@ export class Account extends CountedDurableObject<Env> {
         renews: o.renews,
         now,
       });
+      // Its transcript, kept as its program says: given at a start with a goal, else as the
+      // session it renews was (0: none at all).
+      TranscriptsSql.begin(
+        this.sql,
+        o.id,
+        o.transcripts !== undefined
+          ? o.transcripts.keep
+            ? o.transcripts.days
+            : 0
+          : renewed !== null
+            ? TranscriptsSql.keepDays(this.sql, renewed.id)
+            : null,
+      );
       c = SessionsSql.recompact(this.sql);
     });
     await this.listCompact(a, c);
@@ -3835,6 +3852,7 @@ export class Account extends CountedDurableObject<Env> {
     return {
       ok: true,
       goal,
+      transcripts: TranscriptsSql.keepDays(this.sql, o.id) !== 0,
       agent: { login: a.login, name: a.name },
       jobAgent: this.jobAgent(a),
       owner: a.owner,

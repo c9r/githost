@@ -86,6 +86,8 @@ export interface Job {
   /** Whose act queued it (who started, stopped, renewed, woke or retired it); none for a wake
    * a delivery asked for. */
   readonly by?: string;
+  /** False: the session's program keeps no transcripts, so the runner uploads none. */
+  readonly transcripts?: false;
   /** When the lease lapses and the job is offered again (ms). */
   readonly lease_until: number;
 }

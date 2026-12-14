@@ -225,7 +225,13 @@ and `X-Githost-Transcript-Start` is the first byte still kept (0 until it passes
 from before it starts there.
 A reader tailing a live session asks again from where it got to.
 
-A transcript is kept for 90 days after its session ends, then deleted, or sooner if the
+How a program keeps its sessions' transcripts is its own call, in the goal repository's
+`.githost/config`: `transcripts: off` keeps none (the job says `"transcripts": false`, and
+uploads answer 409 `{"final": true}`), and `transcripts_days: <n>` sets how long they're kept.
+A session started without a goal keeps them for the default; a renew keeps its session's
+setting. A runner can also turn uploads off for its own machine, and the stricter wins.
+
+A transcript is kept for 90 days (or its `transcripts_days`) after its session ends, then deleted, or sooner if the
 agent's record lets its session go (it keeps the newest 200). In the sessions list, each
 session's `transcript` is `{"bytes", "start", "complete"}`, or null when it has none. A `start`
 above 0 says the oldest bytes are gone.

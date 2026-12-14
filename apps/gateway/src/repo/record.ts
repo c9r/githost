@@ -535,6 +535,32 @@ function storedConfig(json: string | null): Parsed {
     : (JSON.parse(json) as Parsed);
 }
 
+/**
+ * What `.githost/config` says of its sessions' transcripts (program projects/runner/issues/
+ * transcripts.md): `transcripts: keep|off` (keep without one) and `transcripts_days: <n>` (null
+ * without one: githost's default). As the last record compute read it.
+ */
+export function transcriptsConfig(sql: SqlStorage): {
+  keep: boolean;
+  days: number | null;
+} {
+  const row = sql
+    .exec<{ config: string | null }>(
+      "SELECT config FROM record_summary WHERE id = 1",
+    )
+    .toArray()[0];
+  const p = storedConfig(row?.config ?? null);
+  if ("error" in p) return { keep: true, days: null };
+  const days = p.keys["transcripts_days"];
+  return {
+    keep: p.keys["transcripts"] !== "off",
+    days:
+      typeof days === "number" && Number.isInteger(days) && days > 0
+        ? Math.min(days, 3650)
+        : null,
+  };
+}
+
 /** The record's `config`: what githost read from .githost/config. */
 function configOf(
   p: Parsed,
