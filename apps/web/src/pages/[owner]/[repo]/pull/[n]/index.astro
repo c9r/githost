@@ -227,6 +227,7 @@ const commenters = [...new Map(reviews.items.filter((r) => r.state === "COMMENTE
               {requested.map((u) => <li class="side-pair"><Who name={u.login} kind={kindOf(u)} showKind /><StateLabel state="pending" label="review requested" size="sm" /></li>)}
             </ul>
           )}
+          {pull.code_owners?.error && <p class="small" role="note"><span class="mono">{pull.code_owners.file ?? "CODEOWNERS"}</span> can't be read ({pull.code_owners.error}), so no code owners were asked to review.</p>}
           {/* GitHub's place for it: still in progress, it leaves the reviewers' queue until it's ready again. */}
           {mayDraft && !pull.draft && (
             <form method="post" class="to-draft muted small">

@@ -46,6 +46,7 @@ interface Checks {
   failing: { name: string; required: boolean; url?: string }[];
 }
 interface PullView {
+  code_owners?: { file: string | null; error?: string } | undefined;
   number: number;
   head: { sha: string };
   mergeable_state: string;
@@ -1071,6 +1072,42 @@ export async function protection(t: Helpers, c: CollabRepo) {
         ).status,
         405,
         "fails closed",
+      );
+
+      // A CODEOWNERS past 3 MB isn't read. GitHub then requires no owner; githost fails closed
+      // and says why, on the pull and in its blocker.
+      await git(ow, "checkout", "-q", "-B", "main", "FETCH_HEAD");
+      put(
+        "CODEOWNERS",
+        `${"# padding to push the file past 3 MB\n".repeat(90_000)}*  @${walt.name}\n`,
+      );
+      await git(ow, "commit", "-qam", "big owners");
+      await git(ow, "push", "-q", remote(O, walt), "HEAD:main");
+      const pr3 = await change("co3", ["src/z.txt"]);
+      await ok("POST", oa(`/pulls/${pr3.number}/reviews`), {
+        auth: bearer(bob),
+        body: { event: "APPROVE" },
+      });
+      p = await get(pr3.number, bob);
+      eq(
+        [
+          p.mergeable_state,
+          owner(p)?.reason,
+          p.code_owners?.file,
+          p.code_owners?.error,
+        ],
+        ["blocked", "code owners unreadable", "CODEOWNERS", "it is over 3 MB"],
+        `oversize ${JSON.stringify(p.merge_blockers)}`,
+      );
+      eq(
+        (
+          await call("PUT", oa(`/pulls/${pr3.number}/merge`), {
+            auth: bearer(bob),
+            body: {},
+          })
+        ).status,
+        405,
+        "an unreadable CODEOWNERS fails closed",
       );
     },
   );

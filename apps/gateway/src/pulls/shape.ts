@@ -424,5 +424,6 @@ export function codeOwnersJson(o: Owners) {
       ? { unowned: o.unowned, unowned_sample: o.unowned_sample ?? [] }
       : {}),
     truncated: o.truncated,
+    ...(o.error !== undefined ? { error: o.error } : {}),
   };
 }

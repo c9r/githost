@@ -596,6 +596,12 @@ footprint by owner, computed in the same pass:
 - A rename counts both its old and its new path. Read `"src/a.ts and 3 more · @planner, @rhea;
   2 paths have no owner"` straight from it, with no further call.
 
+A CODEOWNERS over 3 MB isn't read: `code_owners` has no sets and `"error": "it is over 3 MB"`,
+the pull request page says so under Reviewers, and no owner is asked to review. GitHub then
+requires no one; githost doesn't stand in for owners it can't read, so a base whose rule requires
+code-owner reviews blocks the merge (`code owners unreadable`) until the file is back under 3 MB,
+or someone on the rule's bypass list merges.
+
 The work is bounded: more than 50 sets, more than 100,000 changed paths, or more than 10 million
 pattern-matching steps give `truncated` with the sets found so far. The counts are then of the
 paths decided before the cap: each listed set's `paths` and `unowned` are lower bounds, and the
