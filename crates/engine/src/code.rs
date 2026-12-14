@@ -1126,25 +1126,52 @@ fn archive(cfg: &Cfg, repo: &str, g: &gix::Repository, o: &Value) -> Res<Out> {
     {
         return Ok(Out::Json(200, json!({"key": key, "bytes": bytes, "cached": true})));
     }
-    let tmp = cfg.data.join("tmp");
-    std::fs::create_dir_all(&tmp)?;
-    let path = tmp.join(format!("{}-{}", key.replace('/', "_"), super::unique_id()));
-    let _cleanup = super::RemoveOnDrop(path.clone());
-    {
+    // Streamed to R2 in parts as it is written (`Upload`): no copy on disk.
+    let bytes = {
         let (stream, _index) = g.worktree_stream(tree)?;
-        let file = std::io::BufWriter::with_capacity(1 << 20, std::fs::File::create(&path)?);
+        let mut up = super::Upload::new(cfg, &format!("{}/internal/packs/{key}", cfg.gateway), &key);
         let opts = gix_archive::Options {
             format,
             tree_prefix: if prefix.is_empty() { None } else { Some(prefix.clone().into()) },
             modification_time: commit_time(&c),
         };
         let stop = std::sync::atomic::AtomicBool::new(false);
-        g.worktree_archive(stream, file, gix::progress::Discard, &stop, opts)?;
-    }
-    let bytes = std::fs::metadata(&path)?.len();
-    super::upload(cfg, &key, &path)?;
+        g.worktree_archive(stream, Forward { inner: &mut up, at: 0 }, gix::progress::Discard, &stop, opts)?;
+        up.finish()?
+    };
     write_atomic(&marker, bytes.to_string().as_bytes())?;
     Ok(Out::Json(200, json!({"key": key, "bytes": bytes, "cached": false})))
+}
+
+/// A writer gix's archive call accepts (it asks for `Seek`, for zip) that only goes forward:
+/// rawzip writes each entry's sizes in a data descriptor after its data and never seeks, and
+/// tar.gz is a stream. It answers where it is, and refuses any real seek, so a gix that starts
+/// seeking fails the archive instead of writing a wrong one.
+struct Forward<W> {
+    inner: W,
+    at: u64,
+}
+
+impl<W: std::io::Write> std::io::Write for Forward<W> {
+    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        let n = self.inner.write(data)?;
+        self.at += n as u64;
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+impl<W> std::io::Seek for Forward<W> {
+    fn seek(&mut self, to: std::io::SeekFrom) -> std::io::Result<u64> {
+        match to {
+            std::io::SeekFrom::Current(0) => Ok(self.at),
+            std::io::SeekFrom::Start(n) if n == self.at => Ok(self.at),
+            _ => Err(std::io::Error::other("archive: the writer streams to R2 and can't seek")),
+        }
+    }
 }
 
 fn base64(data: &[u8]) -> String {
@@ -1393,6 +1420,41 @@ mod tests {
         assert_eq!((status, v["cap"].as_str()), (422, Some("commits")), "{v}");
         assert!(v["error"].as_str().unwrap().starts_with(&format!("Timeout: finding the merge base of {main} and {side} took too long")), "{v}");
         assert_eq!(merge_base_capped(&g, main, side, std::time::Duration::ZERO, 1000).unwrap_err()["cap"], "time");
+    }
+
+    #[test]
+    fn archives_stream_to_storage_and_read_back_whole() {
+        // Built through the forward-only writer (`Forward`, `Upload`) to a gateway that keeps
+        // what it is sent: each format must read back with every file, under its prefix.
+        let r = crate::merge::tests::Repo::new("archive-stream");
+        r.write("docs/a.txt", "alpha\n");
+        let c = r.commit("b.txt", &"bravo\n".repeat(10_000), "files");
+        let g = r.open();
+        let (url, seen) = crate::upload_tests::gateway();
+        let cfg = crate::upload_tests::cfg(&url);
+        let cfg = Cfg { data: r.dir.join("data"), ..cfg };
+        let out = std::env::temp_dir().join(format!("githost-archive-stream-{}", std::process::id()));
+        std::fs::create_dir_all(&out).unwrap();
+        for (format, list) in [("zip", ["unzip", "-Z1"]), ("tar.gz", ["tar", "-tzf"])] {
+            let o = json!({"commit": c.to_string(), "format": format, "prefix": "p"});
+            let Out::Json(200, v) = archive(&cfg, "o/r", &g, &o).unwrap() else { panic!("archive {format}") };
+            let put = seen.lock().unwrap().iter().rev().find(|(m, _, _)| m == "PUT").cloned().expect("a put");
+            assert!(put.1.ends_with(v["key"].as_str().unwrap()), "{} {v}", put.1);
+            assert_eq!(put.2.len() as u64, v["bytes"].as_u64().unwrap());
+            let file = out.join(format!("a.{format}"));
+            std::fs::write(&file, &put.2).unwrap();
+            let listed = std::process::Command::new(list[0]).arg(list[1]).arg(&file).output().unwrap();
+            assert!(listed.status.success(), "{format}: {}", String::from_utf8_lossy(&listed.stderr));
+            let names = String::from_utf8_lossy(&listed.stdout);
+            assert!(names.contains("p/docs/a.txt") && names.contains("p/b.txt"), "{format}: {names}");
+            if format == "zip" {
+                let t = std::process::Command::new("unzip").arg("-tq").arg(&file).output().unwrap();
+                assert!(t.status.success(), "zip CRCs: {}", String::from_utf8_lossy(&t.stdout));
+            }
+        }
+        // Nothing was written to the engine's disk but the archive markers.
+        assert!(!cfg.data.join("tmp").exists() || std::fs::read_dir(cfg.data.join("tmp")).unwrap().next().is_none());
+        let _ = std::fs::remove_dir_all(&out);
     }
 
     #[test]
