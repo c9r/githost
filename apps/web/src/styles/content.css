@@ -569,6 +569,13 @@ table.code tr.note td {
 .markdown h4 { font-size: 1em; }
 .markdown h5 { font-size: 0.875em; }
 .markdown h6 { font-size: 0.85em; color: var(--fg-muted); }
+/* Notes: Markdown that is one part of a card under its own title (a release's notes). Its
+   headings step down so none outranks the title it's under (a notes "## Highlights" at 24px stood
+   above its release's 20px name); h1 and h2 keep their rule, as they're still sections. */
+.markdown.notes h1 { font-size: 1.25em; }
+.markdown.notes h2 { font-size: 1.125em; }
+.markdown.notes h3 { font-size: 1em; }
+.markdown.notes h4 { font-size: 0.875em; }
 .markdown :is(ul, ol) { padding-left: 2em; }
 .markdown li + li { margin-top: 0.25em; }
 .markdown li > :is(ul, ol) { margin: 0.25em 0 0; }

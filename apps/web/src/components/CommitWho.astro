@@ -9,9 +9,9 @@
  */
 import type { Commit } from "../lib/api";
 import { absolute, profilePath } from "../lib/format";
-import IdentityMark from "./IdentityMark.astro";
 import Session from "./Session.astro";
 import Time from "./Time.astro";
+import Who from "./Who.astro";
 interface Props {
   commit: Commit;
   /** Show when it was pushed (or authored, without a recorded push). */
@@ -36,9 +36,7 @@ const linked = Astro.locals.me !== null;
 ---
 <span class:list={["cw", cls]}>
   <span class="cw-who" title={by || !pusher ? `${c.author.email}: the author the commit names` : `pushed ${absolute(at)}: recorded by the host`}>
-    <IdentityMark name={author} kind={pusher === author ? kind : null} size={size} />
-    {pusher === author && linked ? <a class="cw-name" href={profilePath(author)}>{author}</a> : <span class="cw-name">{author}</span>}
-    {pusher === author && owner && <span class="cw-for">for {linked ? <a href={profilePath(owner)}>{owner}</a> : owner}</span>}
+    <Who name={author} kind={pusher === author ? kind : null} link={pusher === author} forWhom={pusher === author ? owner : null} size={size} />
   </span>
   {by && (
     <span class="cw-by" title={`pushed ${absolute(at)}: recorded by the host`}>
@@ -57,10 +55,10 @@ const linked = Astro.locals.me !== null;
   .cw { --cw-gap: calc(var(--space-2) * 2 + 0.35em); display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--cw-gap); min-width: 0; font-size: var(--text-meta); color: var(--fg-muted); clip-path: inset(-3px); }
   .cw > * { position: relative; }
   .cw > *::before { content: "·"; position: absolute; right: 100%; width: var(--cw-gap); text-align: center; color: var(--fg-subtle); }
-  .cw-who { display: inline-flex; align-items: baseline; gap: var(--space-1); min-width: 0; }
-  .cw-who :global(.mark) { align-self: baseline; margin-block: calc(var(--size) / -2); /* spacing: takes the mark's height out of the line's */ }
-  .cw-name { color: var(--fg-default); font-weight: var(--fw-medium); text-decoration: none; display: inline-block; line-height: 24px; }
-  a.cw-name:hover { color: var(--fg-accent); text-decoration: underline; }
-  .cw-for a, .cw-by a { color: var(--fg-default); text-decoration-line: underline; text-decoration-color: var(--border-default); }
-  .cw-for a:hover, .cw-by a:hover { color: var(--fg-accent); text-decoration-color: currentColor; }
+  /* The author is the shared Who: its mark, name and whom an agent acts for. */
+  .cw-who { display: inline-flex; min-width: 0; line-height: 1.5rem; /* a 24px line, as tall as the session link, so every row in a list is one height */ }
+  /* The author is ink whether or not the host saw it push: a name, not meta. */
+  .cw-who :global(.who > span:not(.mark, .who-for, .sr-only)) { color: var(--fg-default); font-weight: var(--fw-medium); }
+  .cw-by a { color: var(--fg-default); text-decoration-line: underline; text-decoration-color: var(--border-default); }
+  .cw-by a:hover { color: var(--fg-accent); text-decoration-color: currentColor; }
 </style>

@@ -47,10 +47,10 @@ const paged = !!(after || cursor);
 const timedOut = "timedOut" in page;
 ---
 <Layout title={`${path ? `History of ${path}` : "Commits"} · ${name}`} repo={{ name, tab: "code", code: "commits" }}>
-  <PageHeader title={path ? `History of ${path}` : "Commits"} named={!path}><Fragment slot="description">on {shown}{path && <> · <a href={commitsPath(name, { ref })}>all commits</a> · <a href={treePath(name, ref ?? "", path)}>browse</a></>}</Fragment></PageHeader>
+  <PageHeader title={path ? `History of ${path}` : "Commits"} named={!path}>{branches.length === 0 && <Fragment slot="description">on {shown}</Fragment>}</PageHeader>
   <div class="stack">
     {branches.length > 0 && (
-      <div class="row refpick"><BranchPicker current={current ?? shown} branches={branches.filter((b) => b.name.startsWith("refs/heads/")).map((b) => refName(b.name))} tags={branches.filter((b) => b.name.startsWith("refs/tags/")).map((b) => refName(b.name))} defaultBranch={repo.defaultBranch} href={(r) => commitsPath(name, { ref: r, path })} /></div>
+      <div class="row refpick"><BranchPicker current={current ?? shown} branches={branches.filter((b) => b.name.startsWith("refs/heads/")).map((b) => refName(b.name))} tags={branches.filter((b) => b.name.startsWith("refs/tags/")).map((b) => refName(b.name))} defaultBranch={repo.defaultBranch} href={(r) => commitsPath(name, { ref: r, path })} />{path && <span class="small muted"><a href={treePath(name, ref ?? "", path)}>View the file</a> · <a href={commitsPath(name, { ref })}>All commits on {shown}</a></span>}</div>
     )}
     {timedOut ? (
       <Flash variant="attention" live title="This page of history is too far back to list.">
@@ -61,4 +61,6 @@ const timedOut = "timedOut" in page;
   </div>
 </Layout>
 <style>
+  /* The picker says which ref; a file's history adds its way back to the file and to the whole history. */
+  .refpick { flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); }
 </style>

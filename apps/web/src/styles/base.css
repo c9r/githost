@@ -77,14 +77,15 @@ a.link:is(:hover, :focus-visible) {
    text, with a soft accent underline: accent against muted is under 3:1,
    under the 3:1 that lets color alone mark a link (WCAG 1.4.1, axe link-in-text-block), so the
    faint underline is the cue that isn't color, and it darkens on hover and focus. Prose keeps
-   its full underlines. */
-:where(table, aside, .list, .timeline, .box, .panel, .filelist, .event) :is(.muted, .small, .hint) a:not(:is(.markdown, .body-text) a) {
+   its full underlines. A name (Who) stays a name: ink at medium weight, as in every other line,
+   not a blue link in one line and ink in the next. */
+:where(table, aside, .list, .timeline, .box, .panel, .filelist, .event) :is(.muted, .small, .hint) a:not(:is(.markdown, .body-text) a, .who > a) {
   color: var(--fg-accent);
   font-weight: var(--fw-normal);
   text-decoration-line: underline;
   text-decoration-color: var(--link-underline);
 }
-:where(table, aside, .list, .timeline, .box, .panel, .filelist, .event) :is(.muted, .small, .hint) a:not(:is(.markdown, .body-text) a):is(:hover, :focus-visible) {
+:where(table, aside, .list, .timeline, .box, .panel, .filelist, .event) :is(.muted, .small, .hint) a:not(:is(.markdown, .body-text) a, .who > a):is(:hover, :focus-visible) {
   color: var(--fg-accent);
   text-decoration-color: currentColor;
 }

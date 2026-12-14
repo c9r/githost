@@ -4,6 +4,7 @@
  * with its tip's author and age, ahead/behind against the default, the open pull request from it,
  * and whether it merges only by pull request. One API call (GET /api/repos/:repo/branches).
  */
+import Button from "../../../components/Button.astro";
 import DataTable from "../../../components/DataTable.astro";
 import Label from "../../../components/Label.astro";
 import Oid from "../../../components/Oid.astro";
@@ -42,14 +43,13 @@ const count = (n: number, capped: boolean) => `${n}${capped ? "+" : ""}`;
             <th scope="col">Last commit</th>
             <th scope="col">Against {base ?? "the default"}</th>
             <th scope="col">Pull request</th>
-            <th scope="col">Protection</th>
-            <th scope="col"><span class="sr-only">Links</span></th>
+            <th scope="col"><span class="sr-only">History and compare</span></th>
           </tr>
         </thead>
         <tbody>
           {branches.map((b) => (
             <tr>
-              <th scope="row"><span class="ref"><span class="ref-t">{refName(b.name)}</span></span>{b.default && <> <Label size="sm">default</Label></>}</th>
+              <th scope="row"><span class="name"><a class="ref" href={treePath(name, b.name)} title={`Files on ${refName(b.name)}`}><span class="ref-t">{refName(b.name)}</span></a>{b.default && <Label size="sm">default</Label>}{b.protected && <span title="Merges only by pull request"><Label size="sm">protected</Label></span>}</span></th>
               <td class="small" data-label="Last commit">
                 <span class="last">
                   <Oid oid={b.oid} href={commitPath(name, b.oid)} />
@@ -72,11 +72,11 @@ const count = (n: number, capped: boolean) => `${n}${capped ? "+" : ""}`;
                   </span>
                 ) : <span class="muted">no PR</span>}
               </td>
-              <td data-label="Protection">{b.protected ? <Label size="sm">protected</Label> : <span class="muted">not protected</span>}</td>
-              <td class="nowrap small">
-                <a href={treePath(name, b.name)}>files<span class="sr-only"> on {refName(b.name)}</span></a> ·{" "}
-                <a href={commitsPath(name, { ref: b.name })}>history<span class="sr-only"> of {refName(b.name)}</span></a>
-                {base && !b.default && <> · <a href={comparePath(name, base, refName(b.name))}>compare<span class="sr-only"> {refName(b.name)} with {base}</span></a></>}
+              <td class="actions tools">
+                <span class="tools-in">
+                  <Button variant="invisible" size="sm" icon="history" href={commitsPath(name, { ref: b.name })} title="History" aria-label={`History of ${refName(b.name)}`} />
+                  {base && !b.default && <Button variant="invisible" size="sm" icon="git-compare" href={comparePath(name, base, refName(b.name))} title={`Compare with ${base}`} aria-label={`Compare ${refName(b.name)} with ${base}`} />}
+                </span>
               </td>
             </tr>
           ))}
@@ -89,10 +89,17 @@ const count = (n: number, capped: boolean) => `${n}${capped ? "+" : ""}`;
 <style>
   .ab { font-variant-numeric: tabular-nums; }
   /* The tip, its author and age on one line: a long author name ends in an ellipsis, the age stays. */
-  .last { display: flex; align-items: baseline; gap: var(--space-2, 0.5rem); min-width: 0; max-width: 100%; }
+  .last { display: inline-flex; align-items: baseline; vertical-align: baseline; gap: var(--space-2, 0.5rem); min-width: 0; max-width: 100%; }
   .last > .by { display: flex; min-width: 0; flex: 0 1 auto; }
   .last > .by :global(.who) { min-width: 0; }
   .last > .by :global(.who > span:not(.mark)) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; overflow-wrap: normal; }
   .last > .when, .last > :not(.by) { flex: none; white-space: nowrap; }
+  /* The name links to its files; default and protected are said beside it, only where true. */
+  .name { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2); min-width: 0; }
+  /* History and compare: quiet icon buttons at the row's end, as GitHub ends a branch row. */
+  td.tools { width: 1%; white-space: nowrap; padding-block: 0; vertical-align: middle; }
+  .tools-in { display: inline-flex; gap: var(--space-1); }
+  /* On a phone's card they start a line: the first icon lines up with the words above it. */
+  @media (max-width: 40rem) { .tools-in { margin-inline-start: calc(-1 * var(--space-2)); } }
   .pr { display: inline-flex; align-items: baseline; gap: var(--space-1, 0.25rem); }
 </style>
