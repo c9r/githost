@@ -26,6 +26,7 @@ import tenant0012 from "../migrations/tenant/0012-access-login-case.sql";
 import tenant0013 from "../migrations/tenant/0013-member-left.sql";
 import tenant0014 from "../migrations/tenant/0014-applied-prefix.sql";
 import tenant0015 from "../migrations/tenant/0015-team-resync.sql";
+import tenant0016 from "../migrations/tenant/0016-seq-marks.sql";
 import { accountStub, registry, repoStub, tenantStub } from "./env";
 import { REACH_PAGE, REACH_RESEND_MS } from "./registry";
 import type { RepoRow as SearchRepoRow, Search } from "./search/meta";
@@ -97,6 +98,8 @@ export const TENANT_MIGRATIONS: readonly Migration[] = [
   { aspect: "tenant", version: 14, name: "applied-prefix", sql: tenant0014 },
   // One resync of the org's team memberships from its Account DO (resyncTeams).
   { aspect: "tenant", version: 15, name: "team-resync", sql: tenant0015 },
+  // Which seq_early rows are applied events and which are notify's marks of seqs seen (advance).
+  { aspect: "tenant", version: 16, name: "seq-marks", sql: tenant0016 },
 ];
 
 type TeamPage = {
@@ -2251,7 +2254,7 @@ export class Tenant extends CountedDurableObject<Env> {
       // and resyncs it (advance), rather than waiting for a next event that may never come.
       if (it.seq !== undefined && r !== undefined && r.applied < it.seq) {
         this.sql.exec(
-          "INSERT OR IGNORE INTO seq_early (rid, seq, at) VALUES (?, ?, ?)",
+          "INSERT OR IGNORE INTO seq_early (rid, seq, at, mark) VALUES (?, ?, ?, 1)",
           r.id,
           it.seq,
           Date.now(),
@@ -2877,8 +2880,9 @@ export class Tenant extends CountedDurableObject<Env> {
   /**
    * Seq `seq` of source `key` is applied (a repository's id, or 0 for this tenant's own account's
    * events): the source's gap-free prefix `p` moves on, or the seq waits in seq_early until the ones
-   * below it come. A gap older than GAP_MS (`seq` null: only that check) is given up on, `lost`:
-   * the prefix moves past it to the earliest seq that came. Null when the prefix stays.
+   * below it come. The prefix moves only over applied rows, never over notify's marks of seqs it has
+   * seen (readersOf). A gap older than GAP_MS (`seq` null: only that check) is given up on, `lost`:
+   * the prefix moves past every row that old, marks included. Null when the prefix stays.
    */
   private advance(
     key: number,
@@ -2888,27 +2892,32 @@ export class Tenant extends CountedDurableObject<Env> {
   ): { p: number; lost: boolean } | null {
     if (seq !== null && seq <= p) return null;
     if (seq !== null && seq !== p + 1)
+      // Applied: a mark notify left for this seq becomes the applied row (its age kept).
       this.sql.exec(
-        "INSERT OR IGNORE INTO seq_early (rid, seq, at) VALUES (?, ?, ?)",
+        "INSERT INTO seq_early (rid, seq, at, mark) VALUES (?, ?, ?, 0) ON CONFLICT (rid, seq) DO UPDATE SET mark = 0",
         key,
         seq,
         now,
       );
     const early = this.sql
-      .exec<{ seq: number; at: number }>(
+      .exec<{ seq: number; at: number; mark: number }>(
         // The prefix only needs the front: a longer run moves on at the next event.
-        "SELECT seq, at FROM seq_early WHERE rid = ? ORDER BY seq LIMIT 500",
+        "SELECT seq, at, mark FROM seq_early WHERE rid = ? ORDER BY seq LIMIT 500",
         key,
       )
       .toArray();
     let lost = false;
     if (seq !== null && seq === p + 1) p = seq;
     else if (early[0] !== undefined && early[0].at < now - GAP_MS) {
-      p = early[0].seq;
+      // Past every row GAP_MS old, applied or marked: a seq below one was sent before it, so it
+      // has been on its way at least as long.
+      for (const e of early) if (e.at < now - GAP_MS) p = Math.max(p, e.seq);
       lost = true;
     } else return null;
+    // On over the applied rows that follow; a mark (a seq seen, not applied) stops it, and ages.
     for (const e of early)
-      if (e.seq <= p + 1) p = Math.max(p, e.seq);
+      if (e.seq <= p) continue;
+      else if (e.seq === p + 1 && e.mark === 0) p = e.seq;
       else break;
     this.sql.exec("DELETE FROM seq_early WHERE rid = ? AND seq <= ?", key, p);
     return { p, lost };

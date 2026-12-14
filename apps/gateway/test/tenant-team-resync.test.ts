@@ -331,6 +331,69 @@ describe("tenant team resync", () => {
     expect(left).toEqual({ before: [{ seq: 5 }], after: [], p: 5 });
   });
 
+  it("notify's marks aren't applied events: the prefix stops at one, and the event it marks moves it on", async () => {
+    const t = tenantStub(env, 9106);
+    await runInDurableObject(t, (_t: Tenant, s) => {
+      s.storage.sql.exec(
+        "INSERT INTO repos (id, repo, owner, visibility, applied_seq) VALUES (777002, 'o/marks', 'o', 'public', 5)",
+      );
+    });
+    // notify sees 6 and 7 before the index applies either.
+    await t.readersOf([
+      { repo: "o/marks", logins: ["a"], seq: 6 },
+      { repo: "o/marks", logins: ["a"], seq: 7 },
+    ]);
+    const state = await runInDurableObject(t, (tn: Tenant, s) => {
+      const apply = (seq: number) => tn["applied"](777002, seq, Date.now());
+      const read = () => ({
+        p: s.storage.sql
+          .exec<{
+            p: number;
+          }>("SELECT applied_seq AS p FROM repos WHERE id = 777002")
+          .one().p,
+        early: s.storage.sql
+          .exec("SELECT seq, mark FROM seq_early ORDER BY seq")
+          .toArray(),
+      });
+      apply(6);
+      const after6 = read();
+      apply(7);
+      return { after6, after7: read() };
+    });
+    expect(state).toEqual({
+      // 7 is only seen: the prefix waits at 6, and the mark stays to age if 7 is lost.
+      after6: { p: 6, early: [{ seq: 7, mark: 1 }] },
+      after7: { p: 7, early: [] },
+    });
+  });
+
+  it("an event applied above a gap that notify had marked is an applied row, and moves the prefix when the gap fills", async () => {
+    const t = tenantStub(env, 9107);
+    await runInDurableObject(t, (_t: Tenant, s) => {
+      s.storage.sql.exec(
+        "INSERT INTO repos (id, repo, owner, visibility, applied_seq) VALUES (777003, 'o/fill', 'o', 'public', 5)",
+      );
+    });
+    await t.readersOf([{ repo: "o/fill", logins: ["a"], seq: 7 }]);
+    const state = await runInDurableObject(t, (tn: Tenant, s) => {
+      const apply = (seq: number) => tn["applied"](777003, seq, Date.now());
+      apply(7); // early, over notify's mark
+      const marks = s.storage.sql
+        .exec("SELECT seq, mark FROM seq_early ORDER BY seq")
+        .toArray();
+      apply(6); // the gap fills
+      return {
+        marks,
+        p: s.storage.sql
+          .exec<{
+            p: number;
+          }>("SELECT applied_seq AS p FROM repos WHERE id = 777003")
+          .one().p,
+      };
+    });
+    expect(state).toEqual({ marks: [{ seq: 7, mark: 0 }], p: 7 });
+  });
+
   it("an org event lost for good resyncs the org's members, then its teams: a lost removal ends", async () => {
     const org = "lost-org";
     const owner = await post("/api/users", { login: `${org}-owner` }, ADMIN);
