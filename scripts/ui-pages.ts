@@ -16,6 +16,12 @@ export interface Seed {
     /** orbit's Links runs (seed-ci): the failing run, its job, and the run that passes. */
     links?: Record<string, string | number | undefined>;
   };
+  /** Runners and sessions (seed-runners). */
+  runners?: {
+    runner: string | undefined;
+    offline: string | undefined;
+    sessions: Record<string, string | undefined>;
+  };
 }
 
 /** One page and state of the shot list. */
@@ -644,6 +650,49 @@ export function shots(s: Seed): Shot[] {
       title: "Revoke confirmation",
       path: "/agents/docs-writer?confirm=revoke#credentials",
     },
+    {
+      id: "agent-sessions",
+      title: "An agent's sessions tab: one running, one renewed, one stopped",
+      path: "/agents/builder-7?tab=sessions",
+    },
+    {
+      id: "agent-sessions-asleep",
+      title: "An asleep agent's sessions, one that failed to start",
+      path: "/agents/scout?tab=sessions",
+    },
+    {
+      id: "agent-session-start",
+      title: "Start a session (the form)",
+      path: "/agents/old-indexer?tab=sessions&start=1",
+    },
+    {
+      id: "agent-session-stop",
+      title: "Stop a session (the confirmation)",
+      path: "/agents/builder-7?tab=sessions&confirm=stop",
+    },
+    {
+      id: "agent-session-renew",
+      title: "Renew an agent (the confirmation, with its goal)",
+      path: "/agents/builder-7?tab=sessions&confirm=renew",
+    },
+    ...(s.runners?.sessions.live
+      ? [
+          {
+            id: "session-live",
+            title: "A running session: its transcript, tailed, with its acts",
+            path: `/agents/builder-7/sessions/${s.runners.sessions.live}`,
+          },
+        ]
+      : []),
+    ...(s.runners?.sessions.ended
+      ? [
+          {
+            id: "session-ended",
+            title: "A stopped session",
+            path: `/agents/builder-7/sessions/${s.runners.sessions.ended}`,
+          },
+        ]
+      : []),
     {
       id: "me",
       title: "My own profile (a user, the administrator), at /<login>",

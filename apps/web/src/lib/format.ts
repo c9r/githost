@@ -194,7 +194,7 @@ export const orgAgentsPath = (org: string, q?: Record<string, string>) =>
 export const orgSettingsPath = (org: string, q?: Record<string, string>) =>
   `/orgs/${seg(org)}/settings${q !== undefined ? `?${new URLSearchParams(q)}` : ""}`;
 export const orgPeoplePath = (org: string) => `/orgs/${seg(org)}/people`;
-/** The signed-in person's settings: `/settings[/profile|watching|notifications|sign-in|tokens|connections|agents|plan]`. */
+/** The signed-in person's settings: `/settings[/profile|watching|notifications|sign-in|tokens|connections|agents|runners|plan]`. */
 export const settingsPath = (
   section?:
     | "profile"
@@ -204,6 +204,7 @@ export const settingsPath = (
     | "tokens"
     | "connections"
     | "agents"
+    | "runners"
     | "billing",
 ) => `/settings${section !== undefined ? `/${section}` : ""}`;
 /** The notifications inbox (platform). */

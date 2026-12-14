@@ -1,0 +1,41 @@
+---
+// One of your runners: online or not, capacity (changeable), free disk, its sessions, folders and
+// recent jobs, and Remove (`?confirm=remove`). One call: the runner.
+import Flash from "../../../components/Flash.astro";
+import PageHeader from "../../../components/PageHeader.astro";
+import RunnerView from "../../../components/runners/RunnerView.astro";
+import SettingsLayout from "../../../layouts/SettingsLayout.astro";
+import { ApiError } from "../../../lib/api";
+import { runnersPath } from "../../../lib/format";
+import { flash } from "../../../lib/page";
+import { loadRunner, runnersPost } from "../../../lib/sessions";
+
+const { api } = Astro.locals;
+const id = Astro.params.id!;
+const here = runnersPath(null, id);
+if (Astro.request.method === "POST") {
+  const r = await runnersPost(api, null, await Astro.request.formData());
+  if ("redirect" in r) return Astro.redirect(r.redirect, 303);
+}
+let runner;
+try {
+  runner = await loadRunner(api, null, id);
+} catch (e) {
+  if (e instanceof ApiError && (e.status === 404 || e.status === 403)) return Astro.rewrite("/404");
+  throw e;
+}
+const note = flash(Astro.url);
+---
+<SettingsLayout title={`${runner.name} · Runners`} current="runners">
+  <nav aria-label="Runners" class="small rv-back"><a href={runnersPath()}>← Runners</a></nav>
+  <PageHeader title={runner.name} />
+  <div class="stack-lg">
+    {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
+    <RunnerView r={runner} here={here} list={runnersPath()} confirm={Astro.url.searchParams.get("confirm")} />
+  </div>
+</SettingsLayout>
+<style>
+  .rv-back { margin-bottom: var(--space-2); }
+  .rv-back a { color: var(--fg-muted); text-decoration: none; }
+  .rv-back a:is(:hover, :focus-visible) { color: var(--fg-accent); text-decoration: underline; }
+</style>

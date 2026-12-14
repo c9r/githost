@@ -50,6 +50,7 @@ import type { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import type { Browser, Page } from "playwright-core";
 import { seedCi } from "./seed-ci.ts";
+import { seedRunners } from "./seed-runners.ts";
 import { findCommits, shots } from "./ui-pages.ts";
 import type { Seed, Shot } from "./ui-pages.ts";
 import type { Dispatch } from "./seed-ci.ts";
@@ -755,6 +756,13 @@ try {
         admin: TOKEN,
         human: { name: demo.human, token: demo.token },
         runner,
+        holdClock: seedNow !== undefined,
+      });
+      demo.runners = await seedRunners({
+        base: BASE,
+        admin: TOKEN,
+        human: { name: demo.human, token: demo.token },
+        issue: Number(demo.issues?.diacritics ?? 1),
         holdClock: seedNow !== undefined,
       });
       writeFileSync(seedFile, JSON.stringify(demo, null, 2));

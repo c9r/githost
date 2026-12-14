@@ -455,6 +455,13 @@ export function userSettingsNav(
       enabled: FEATURES.userAgents,
     },
     {
+      key: "runners",
+      label: "Runners",
+      icon: "device-desktop",
+      href: settingsPath("runners"),
+      enabled: true,
+    },
+    {
       key: "billing",
       label: "Billing",
       icon: "pulse",

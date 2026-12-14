@@ -255,3 +255,44 @@ export function bytesWords(n: number): string {
   }
   return i === 0 ? `${n} bytes` : `${v >= 100 ? Math.round(v) : v.toFixed(1).replace(/\.0$/, "")} ${u[i]}`;
 }
+
+/**
+ * Settings → Runners' writes: register (`new`), capacity, remove. A redirect back with a flash, or,
+ * for a new runner, its token to show once in this response (never in a URL).
+ */
+export async function runnersPost(
+  api: Api,
+  org: string | null,
+  form: FormData,
+): Promise<{ redirect: string } | { created: Runner; token: string } | { formError: string }> {
+  const action = String(form.get("action") ?? "");
+  const list = org === null ? "/settings/runners" : `/orgs/${encodeURIComponent(org)}/settings/runners`;
+  const back = (path: string, q: Record<string, string>) => ({ redirect: `${path}?${new URLSearchParams(q)}` });
+  try {
+    if (action === "register") {
+      const name = String(form.get("name") ?? "").trim();
+      const capacity = Number(form.get("capacity") ?? 4);
+      if (name === "") return { formError: "A runner needs a name: the machine's, so you know which one it is." };
+      if (!Number.isInteger(capacity) || capacity < 1 || capacity > 64) return { formError: "Capacity is a whole number from 1 to 64." };
+      const r = await registerRunner(api, org, name, capacity);
+      return { created: r.runner, token: r.token };
+    }
+    const id = String(form.get("id") ?? "");
+    if (action === "capacity") {
+      const capacity = Number(form.get("capacity"));
+      if (!Number.isInteger(capacity) || capacity < 1 || capacity > 64) return back(`${list}/${encodeURIComponent(id)}`, { failed: "Capacity is a whole number from 1 to 64." });
+      const r = await setCapacity(api, org, id, capacity);
+      return back(`${list}/${encodeURIComponent(id)}`, { done: `${r.name} runs up to ${capacity} ${capacity === 1 ? "session" : "sessions"} at once.` });
+    }
+    if (action === "remove") {
+      const name = String(form.get("name") ?? "the runner");
+      await removeRunner(api, org, id);
+      return back(list, { done: `${name} is removed. Its credential no longer works.` });
+    }
+    return { formError: "Nothing to do." };
+  } catch (e) {
+    if (!(e instanceof ApiError) || e.status >= 500) throw e;
+    if (action === "register") return { formError: e.message };
+    return back(list, { failed: `That didn't work: ${e.message}.` });
+  }
+}

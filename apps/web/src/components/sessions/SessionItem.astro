@@ -35,9 +35,11 @@ const ran = ended && s.endedAt !== null && state !== "failed" ? span(new Date(s.
   <div class="item-main">
     <p><a class="item-title" href={sessionPath(s.agent, s.id)}>{title}</a>{s.goal === null && s.message !== null && <span class="sr-only"> (no goal)</span>}</p>
     <p class="meta-line ink-links">
-      <StateLabel kind="session" state={state} size="sm" />
-      {!ended && <span class="sep-item">since <Time at={s.since} /></span>}
-      {ended && <span class="sep-item">{endedWords(s, renewedBy)}{s.endedAt !== null && <> <Time at={s.endedAt} /></>}</span>}
+      {ended ? (
+        <span class:list={["sep-item", { "session-failed": state === "failed" }]}>{endedWords(s, renewedBy)}{s.endedAt !== null && <> <Time at={s.endedAt} /></>}</span>
+      ) : (
+        <><StateLabel kind="session" state={state} size="sm" /><span class="sep-item">since <Time at={s.since} /></span></>
+      )}
       {ran !== "" && <span class="sep-item">ran {ran}</span>}
       <span class="sep-item">on {runner ?? <span class="mono">{s.runner.slice(0, 8)}</span>}</span>
       <span class="sep-item">started by {s.startedBy}</span>
@@ -55,6 +57,7 @@ const ran = ended && s.endedAt !== null && state !== "failed" ? span(new Date(s.
   .session-said { font-size: var(--text-meta); color: var(--fg-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 60ch; }
   .session-when { font-size: var(--text-meta); color: var(--fg-muted); white-space: nowrap; align-self: start; line-height: 1.6; }
   .session-ended .item-title { font-weight: var(--fw-normal); }
+  .session-failed { color: var(--fg-danger); }
   @media (max-width: 33.99rem) {
     .session-item { grid-template-columns: 2rem minmax(0, 1fr); }
     .session-when { grid-column: 2; }

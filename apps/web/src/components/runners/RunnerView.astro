@@ -1,0 +1,145 @@
+---
+/**
+ * One runner in settings: whether it's online and when it last reported, its capacity (changeable),
+ * free disk, the sessions it holds, the agents' folders on it and its recent jobs, then Remove in a
+ * Danger zone. As GitHub's runner page, with sessions where GitHub has its active job.
+ *
+ * @example <RunnerView r={runner} here="/settings/runners/3f9c…" list="/settings/runners" confirm={null} />
+ */
+import Button from "../Button.astro";
+import Confirm from "../Confirm.astro";
+import Icon from "../Icon.astro";
+import StateLabel from "../StateLabel.astro";
+import Time from "../Time.astro";
+import Who from "../Who.astro";
+import { sessionPath } from "../../lib/format";
+import { bytesWords, online, type Runner } from "../../lib/sessions";
+
+interface Props {
+  r: Runner;
+  here: string;
+  list: string;
+  confirm: string | null;
+}
+const { r, here, confirm } = Astro.props;
+const on = online(r, Date.now());
+const JOB: Record<string, string> = { start: "Start", wake: "Wake", fresh: "Renew", stop: "Stop", retire: "Retire" };
+const JOB_STATE: Record<string, string> = { queued: "waiting", leased: "taken", done: "done", failed: "failed" };
+const live = r.sessions.filter((s) => s.state !== "ended");
+---
+<div class="stack-lg">
+  <dl class="summary panel rv-sum">
+    <div><dt>Status</dt><dd><StateLabel kind="runner" state={on ? "online" : "offline"} size="sm" /> {(r.seenAt ?? r.lastUsedAt) !== null ? <span class="muted">reported <Time at={(r.seenAt ?? r.lastUsedAt)!} /></span> : <span class="muted">never reported</span>}</dd></div>
+    <div><dt>Sessions</dt><dd>{live.length} of {r.capacity}</dd></div>
+    <div><dt>Free disk</dt><dd>{r.diskFree !== null ? bytesWords(r.diskFree) : <span class="muted">not reported</span>}</dd></div>
+    <div><dt>Kind</dt><dd>{r.kind}</dd></div>
+    {r.createdAt !== null && <div><dt>Registered</dt><dd><Time at={r.createdAt} />{r.createdBy && <> by {r.createdBy}</>}</dd></div>}
+  </dl>
+
+  <section class="set-sec" aria-labelledby="rv-cap-h">
+    <h2 id="rv-cap-h">Capacity</h2>
+    <form method="post" action={here} class="set-sheet">
+      <div class="set-body rv-cap">
+        <input type="hidden" name="id" value={r.id} />
+        <div class="field">
+          <label for="rv-capacity">Sessions at once</label>
+          <input id="rv-capacity" name="capacity" type="number" min="1" max="64" value={String(r.capacity)} required aria-describedby="rv-capacity-hint" />
+        </div>
+        <Button type="submit" name="action" value="capacity">Save</Button>
+        <p class="hint rv-cap-hint" id="rv-capacity-hint">A hard limit: a start or wake past it waits until a session ends or sleeps.</p>
+      </div>
+    </form>
+  </section>
+
+  <section class="set-sec" aria-labelledby="rv-sess-h">
+    <div class="set-head"><h2 id="rv-sess-h">Sessions</h2>{live.length > 0 && <p class="set-count">{live.length} live</p>}</div>
+    <div class="set-sheet">
+      {live.length === 0 ? (
+        <p class="set-empty"><Icon name="history" /> No sessions on it now.</p>
+      ) : (
+        <ul class="set-rows" aria-labelledby="rv-sess-h">
+          {live.map((s) => (
+            <li><div class="set-row rv-row">
+              <Who name={s.agent} kind="agent" link />
+              <StateLabel kind="session" state={s.state} size="sm" />
+              {s.since !== null && <span class="muted rv-small">since <Time at={s.since} /></span>}
+              <a class="rv-small rv-open" href={sessionPath(s.agent, s.id)}>Open session</a>
+            </div></li>
+          ))}
+        </ul>
+      )}
+    </div>
+  </section>
+
+  {r.folders.length > 0 && (
+    <section class="set-sec" aria-labelledby="rv-fold-h">
+      <div class="set-head"><h2 id="rv-fold-h">Folders</h2><p class="set-count">{bytesWords(r.folders.reduce((n, f) => n + f.bytes, 0))} in all</p></div>
+      <div class="set-sheet">
+        <ul class="set-rows" aria-labelledby="rv-fold-h">
+          {r.folders.map((f) => (
+            <li><div class="set-row rv-row">
+              <Who name={f.agent} kind="agent" link />
+              <span class="rv-size">{bytesWords(f.bytes)}</span>
+              {f.at !== null && <span class="muted rv-small">reported <Time at={f.at} /></span>}
+            </div></li>
+          ))}
+        </ul>
+      </div>
+    </section>
+  )}
+
+  <section class="set-sec" aria-labelledby="rv-jobs-h">
+    <div class="set-head"><h2 id="rv-jobs-h">Recent jobs</h2></div>
+    <div class="set-sheet">
+      {r.jobs.length === 0 ? (
+        <p class="set-empty"><Icon name="inbox" /> No jobs yet.</p>
+      ) : (
+        <ul class="set-rows" aria-labelledby="rv-jobs-h">
+          {r.jobs.map((j) => (
+            <li><div class="set-row rv-row">
+              <span class="rv-kind">{JOB[j.kind] ?? j.kind}</span>
+              <Who name={j.agent} kind="agent" link />
+              <span class:list={["rv-small", j.state === "failed" ? "rv-failed" : "muted"]}>{JOB_STATE[j.state] ?? j.state}{j.tries > 1 ? `, ${j.tries} tries` : ""}{j.error ? `: ${j.error}` : ""}</span>
+              {j.createdAt !== null && <span class="muted rv-small rv-when"><Time at={j.createdAt} /></span>}
+            </div></li>
+          ))}
+        </ul>
+      )}
+    </div>
+  </section>
+
+  <section id="danger" class="set-sec" aria-labelledby="rv-danger-h">
+    <h2 id="rv-danger-h">Danger zone</h2>
+    <div class="set-sheet danger">
+      <ul class="set-rows">
+        <li>
+          <div class="set-row">
+            <div class="set-row-main">
+              <p class="set-row-h">Remove this runner</p>
+              <p class="set-row-d">Its credential stops at once, so it takes no more jobs. Its sessions and their history stay recorded.</p>
+            </div>
+            {confirm !== "remove" && <div class="set-row-side"><Button variant="outline-danger" href={`${here}?confirm=remove#danger`}>Remove runner…</Button></div>}
+          </div>
+          {confirm === "remove" && (
+            <Confirm id="remove" title={`Remove ${r.name}?`} action={here} value="remove" confirm="Yes, remove it" cancel={`${here}#danger`}>
+              <Fragment slot="fields"><input type="hidden" name="id" value={r.id} /><input type="hidden" name="name" value={r.name} /></Fragment>
+              Its credential stops working at once, so it takes no more jobs.{live.length > 0 ? ` ${live.length === 1 ? "The session" : `The ${live.length} sessions`} on it can't be stopped or woken through githost after that.` : ""} Register it again to bring it back.
+            </Confirm>
+          )}
+        </li>
+      </ul>
+    </div>
+  </section>
+</div>
+<style>
+  .rv-sum { padding: var(--space-4) var(--card-pad); }
+  .rv-cap { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-2) var(--space-3); }
+  .rv-cap .field { width: 10rem; }
+  .rv-cap-hint { flex-basis: 100%; margin: 0; }
+  .rv-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-3); }
+  .rv-small { font-size: var(--text-meta); }
+  .rv-open, .rv-when { margin-left: auto; }
+  .rv-kind { font-weight: var(--fw-medium); min-width: 4.5rem; }
+  .rv-size { font-variant-numeric: tabular-nums; }
+  .rv-failed { color: var(--fg-danger); }
+</style>

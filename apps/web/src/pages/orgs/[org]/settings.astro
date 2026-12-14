@@ -19,7 +19,7 @@ import { billingRedirect, checkoutNote, isBillingAction } from "../../../lib/bil
 import ProfileLayout from "../../../layouts/ProfileLayout.astro";
 import { PERMISSIONS } from "../../../lib/access";
 import { ApiError, type BillingView } from "../../../lib/api";
-import { accountPath, orgSettingsPath, plural } from "../../../lib/format";
+import { accountPath, orgSettingsPath, plural, runnersPath } from "../../../lib/format";
 import { orgTabs } from "../../../lib/nav";
 import { flash } from "../../../lib/page";
 import {
@@ -144,6 +144,16 @@ const soleOwner = members.filter((m) => m.role === "owner").length === 1;
           </div>
         </div>
       </form>
+    </section>
+
+    <section class="set-sec" aria-labelledby="org-runners-h">
+      <h2 id="org-runners-h">Runners</h2>
+      <div class="set-sheet">
+        <div class="set-row">
+          <div class="set-row-main"><p class="set-row-d">Machines that run {o.login}'s agents' sessions.</p></div>
+          <div class="set-row-side"><Button href={runnersPath(o.login)} icon="device-desktop">Runners</Button></div>
+        </div>
+      </div>
     </section>
 
     <section aria-labelledby="people-h" class="set-sec">

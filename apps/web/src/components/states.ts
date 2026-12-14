@@ -3,7 +3,7 @@
 // (docs/contributing/ui.md, "Status"; the matrix is on /-/ui).
 import type { IconName } from "./icons";
 
-export type StateKind = "pull" | "issue" | "review" | "run" | "session";
+export type StateKind = "pull" | "issue" | "review" | "run" | "session" | "runner";
 export type Look = {
   v: "accent" | "success" | "danger" | "done" | "attention" | "default";
   icon: IconName;
@@ -62,9 +62,14 @@ export const BY_KIND: Record<StateKind, Record<string, Look>> = {
     unheard: { v: "danger", icon: "alert", word: "unreachable" },
     asleep: { v: "default", icon: "moon" },
     stopping: { v: "attention", icon: "clock" },
-    ended: { v: "default", icon: "stop" },
+    ended: { v: "default", icon: "dot-fill" },
     failed: { v: "danger", icon: "x-circle", word: "failed to start" },
-    none: { v: "default", icon: "stop", word: "not running" },
+    none: { v: "default", icon: "dot-fill", word: "not running" },
+  },
+  // A runner: online when it reported in the last few minutes.
+  runner: {
+    online: { v: "success", icon: "dot-fill" },
+    offline: { v: "default", icon: "dot-fill" },
   },
 };
 

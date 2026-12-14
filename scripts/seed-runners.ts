@@ -156,8 +156,8 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
     };
 
     user(at(94), "Read the issue again: the fold has to happen before the index lookup, not after.");
-    said(at(93, 40), "Starting fresh from the record. I'll read the issue and the current lookup path before changing anything.");
-    run(at(93, 20), "Bash", { command: `gh issue view ${a.issue} --repo acceptance/atlas`, description: "Read the goal issue" }, "title:\tDiacritics break lookups\nstate:\tOPEN\n--\n`GET /?q=Zürich` returns 404 while `?q=Zurich` finds the place.\n\nSeen by the routing agents 41 times in the last day.", at(93, 18));
+    said(at(93, 0), "Starting fresh from the record. I'll read the issue and the current lookup path before changing anything.");
+    run(at(93, 20), "Bash", { command: `gh issue view ${a.issue} --repo acceptance/atlas`, description: "Read the goal issue" }, "title:\tDiacritics break lookups\nstate:\tOPEN\n--\n`GET /?q=Zürich` returns 404 while `?q=Zurich` finds the place.\n\nSeen by the routing agents 41 times in the last day.", at(93, 25));
     run(at(92, 50), "Read", { file_path: "/Users/ines/githost/agents/builder-7/atlas/src/lookup.ts" }, "  1\timport { index } from \"./index\";\n  2\t\n  3\texport function lookup(q: string) {\n  4\t  const hit = index.get(q);\n  5\t  return hit ?? index.get(fold(q));\n  6\t}");
     said(at(92), "The fallback folds only after a miss, so a stored name with diacritics never matches a folded query. Folding both sides before the lookup fixes it; the index has to be built folded too.");
     run(at(90), "Edit", { file_path: "/Users/ines/githost/agents/builder-7/atlas/src/lookup.ts", old_string: "  const hit = index.get(q);\n  return hit ?? index.get(fold(q));", new_string: "  return index.get(fold(q));" }, "The file /Users/ines/githost/agents/builder-7/atlas/src/lookup.ts has been updated.");
