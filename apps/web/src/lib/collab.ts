@@ -211,7 +211,7 @@ export interface IssueEvent {
   actor: User | null;
   event: string;
   created_at: string;
-  /** removed_from_merge_queue: GitHub's removal reason (CI_FAILURE, MANUAL, …). */
+  /** removed_from_merge_queue: GitHub's removal reason (CI_FAILURE, MANUAL, …); auto_merge_refused: the push hook's lines. */
   reason?: string | null;
   commit_id: string | null;
   label?: { name: string; color?: string };
