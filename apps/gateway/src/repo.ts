@@ -318,6 +318,11 @@ export interface CommitRequest {
   message: string;
   /** The caller is a repository admin: may change the push hooks (.githost/register.ts). */
   admin?: boolean | undefined;
+  /**
+   * The route checked the edits against the caller's path grants and the caller is path-limited,
+   * so a change to the hooks is one a grant naming .githost/ allows (pushhooks/write.ts).
+   */
+  hooksGranted?: boolean | undefined;
 }
 
 export type CommitResult =
@@ -3867,7 +3872,7 @@ export class Repo extends CountedDurableObject<Env> {
     atomic: boolean,
     pack?: NewPack,
     pushed?: prov.PushProvenance,
-    hooks?: { admin: boolean },
+    hooks?: { admin: boolean; adminOnly: string | null },
   ): Promise<{ ref: string; error: string | null }[]> {
     // Push hooks (pushhooks/write.ts) on a write route's one ref (the API's branch deletion, a
     // fork's sync): judged as a push of it would be. A deletion carries no changes, so no engine
@@ -3904,6 +3909,9 @@ export class Repo extends CountedDurableObject<Env> {
             kind: typeof actor === "string" ? "User" : actor.kind,
           },
           admin: hooks.admin,
+          // No path grants are checked on these routes (pushhooks/write.ts adminOnly).
+          hooksGranted: false,
+          adminOnly: hooks.adminOnly,
           registering: async () => ph.admitRegistering(this.sql, Date.now()),
           bundleCode: (bundle) => {
             const code = ph.readBundle(this.sql, bundle);
@@ -4324,6 +4332,8 @@ export class Repo extends CountedDurableObject<Env> {
               : { ref: head, oid: headTip },
           pusher: { name: a.name, kind: a.kind },
           admin: req.admin === true,
+          hooksGranted: req.hooksGranted === true,
+          adminOnly: null,
           registering: async () => ph.admitRegistering(this.sql, Date.now()),
           bundleCode: (bundle) => {
             const code = ph.readBundle(this.sql, bundle);

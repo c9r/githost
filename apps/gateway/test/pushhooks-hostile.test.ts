@@ -55,6 +55,7 @@ function input(
     updates: [{ ref: "refs/heads/main", old: A, new: B }],
     pusher: { name: "builder-1", kind: "agent" },
     admin: false,
+    hooksGranted: false,
     skip: false,
     bundleCode: async () => r.code,
     registering: async () => ({ ok: true, count: 1, limit: 100, resets: 0 }),

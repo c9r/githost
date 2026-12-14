@@ -113,7 +113,8 @@ async function deleteRef(c: V3Ctx): Promise<Response> {
     undefined,
     undefined,
     // Push hooks judge the deletion as they would git's.
-    { admin: (c.auth as Authorized).role() === "admin" },
+    // A deletion changes no paths, so the hooks' admin rule never applies here.
+    { admin: (c.auth as Authorized).role() === "admin", adminOnly: null },
   );
   if (r !== undefined && r.error !== null) return ghError(422, r.error);
   return new Response(null, { status: 204 });

@@ -14,7 +14,7 @@
 // DO: one R2 put, plus one engine call when the tree mirror doesn't describe the tip, plus a delete
 // and a put per lost race with a push (at most 5 tries).
 import type { Authorized } from "../auth/authorize";
-import { pathsWritable, protectionOf } from "../auth/can";
+import { pathScopes, pathsWritable, protectionOf } from "../auth/can";
 import {
   ghBody,
   ghError,
@@ -170,9 +170,13 @@ async function commit(
     req.edits.map((e) => e.path),
     head,
   );
-  // A repository admin may change the push hooks here, as with git (pushhooks/write.ts).
-  const admin = (c.auth as Authorized).role() === "admin";
-  return c.repo.commitFiles(actorOf(c), { ...req, admin });
+  // A repository admin may change the push hooks here, as with git (pushhooks/write.ts), and so may
+  // a path-limited writer: mayCommit held its edits to the paths its grants name.
+  const auth = c.auth as Authorized;
+  const admin = auth.role() === "admin";
+  const hooksGranted =
+    auth.policy !== null && pathScopes(auth.subject, auth.policy).length > 0;
+  return c.repo.commitFiles(actorOf(c), { ...req, admin, hooksGranted });
 }
 
 const message = (v: unknown, fallback: string): string => {

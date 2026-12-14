@@ -310,7 +310,7 @@ export interface JudgeInput {
   pusher: { name: string; kind: string };
   admin: boolean;
   /** A path grant naming the hooks' files allowed this push's change to them (git.ts). */
-  hooksGranted?: boolean | undefined;
+  hooksGranted: boolean;
   /** `-o githost.hooks=skip`. */
   skip: boolean;
   /** register.ts's code, for a cold isolate (one Repo DO call). */
@@ -331,9 +331,12 @@ const refusalLine = (ref: string, v: { refuse: string; by: string }) => {
   return `${who} refused ${ref}:\n  ${v.refuse.split("\n").join("\n  ")}`;
 };
 
+/** The report-status reason of a change to the hooks by someone who may not make it. */
+export const HOOKS_ADMIN_ONLY = "refused: only an admin can change the hooks";
+
 const ngOf = (v: { by: string }) =>
   v.by === HOST
-    ? "refused: only an admin can change the hooks"
+    ? HOOKS_ADMIN_ONLY
     : v.by === BUILTIN
       ? `refused by ${BUILTIN}`
       : v.by === MODULE

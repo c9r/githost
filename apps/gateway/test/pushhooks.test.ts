@@ -10,7 +10,7 @@ import {
   specHeader,
   type JudgeInput,
 } from "../src/pushhooks/push";
-import { writeJudged } from "../src/pushhooks/write";
+import { judgeWrite, writeJudged } from "../src/pushhooks/write";
 import type {
   EngineChange,
   EngineHooks,
@@ -77,6 +77,7 @@ function input(
     updates: [{ ref: "refs/heads/main", old: A, new: B }],
     pusher: { name: "builder-1", kind: "agent" },
     admin: false,
+    hooksGranted: false,
     skip: false,
     bundleCode: async () => r.code,
     registering: async () => ({ ok: true, count: 1, limit: 100, resets: 0 }),
@@ -435,6 +436,40 @@ describe("push hooks", () => {
     expect(nonAdmin.lines[0]).toMatch(
       /^githost refused refs\/heads\/main:\n {2}only a repository admin, or a grant naming \.githost\/, can change the hooks/,
     );
+    // A writer whose path grant names .githost/ (the route checked its paths): theirs to change.
+    const granted = await judge(
+      input(r, { githost: g }, { env: c.env, hooksGranted: true }),
+    );
+    // Registered, and then judged by today's hook like any writer's push (it refuses everything).
+    expect(granted.refused.get("refs/heads/main")).toBe("refused by hook no");
+    expect(granted.registration?.registration?.hooks).toEqual([]);
+    expect(c.calls()).toBe(3); // registering it, and today's hook
+    // A route that checks no path grants says why under the refusal (pushhooks/write.ts adminOnly).
+    const why = "this route checks no path grants: push it instead";
+    const viaRoute = await judgeWrite(
+      {
+        env: c.env,
+        repoKey: r.key,
+        reg: r.reg,
+        packs: [],
+        update: { ref: "refs/heads/main", old: A, new: B },
+        head: { ref: "refs/heads/main", oid: A },
+        pusher: { name: "builder-1", kind: "agent" },
+        admin: false,
+        hooksGranted: false,
+        adminOnly: why,
+        bundleCode: async () => r.code,
+        registering: async () => ({
+          ok: true,
+          count: 1,
+          limit: 100,
+          resets: 0,
+        }),
+      },
+      { githost: g },
+    );
+    expect(viaRoute.refused?.endsWith(`\n  ${why}`)).toBe(true);
+    expect(viaRoute.refused).toMatch(/^githost refused refs\/heads\/main:/);
     // A writer's change to the record's places alone (register.ts and built-ins as they are): theirs.
     const places = await judge(
       input(
@@ -457,7 +492,7 @@ describe("push hooks", () => {
     expect(places.registration?.code).toBeNull();
     expect(places.registration?.registration?.hooks).toEqual(r.reg.hooks);
     // One more Loader call: today's hook ran; none to register the unchanged register.ts.
-    expect(c.calls()).toBe(2);
+    expect(c.calls()).toBe(4);
     const skipped = await judge(input(r, {}, { admin: true, skip: true }));
     expect(skipped.refused.size).toBe(0);
     expect(skipped.runs[0]?.outcome).toBe("skipped");

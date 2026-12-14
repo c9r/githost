@@ -456,6 +456,12 @@ export function pathsWritable(
  * `check`: pathsWritable on them.
  */
 export interface PathGate {
+  /**
+   * The subject's write is path-limited: a write its check let through changes only paths its
+   * grants name, so a change to the hooks is one a grant naming .githost/ allows (pushhooks/push.ts
+   * `hooksGranted`, as git.ts passes it).
+   */
+  limited: boolean;
   needed(toDefault: boolean): boolean;
   check(
     changed: readonly string[],
@@ -470,10 +476,12 @@ export function pathGate(
   r: RepoPolicy | null,
   role: Role | null,
 ): PathGate {
-  if (r === null) return { needed: () => false, check: () => ({ ok: true }) };
+  if (r === null)
+    return { limited: false, needed: () => false, check: () => ({ ok: true }) };
   const limited = pathScopes(s, r).length > 0;
   const at = role ?? "read";
   return {
+    limited,
     needed: (toDefault) => limited || (toDefault && at !== "admin"),
     check: (changed, complete, toDefault) =>
       pathsWritable(s, r, at, changed, { complete, toDefault }),
