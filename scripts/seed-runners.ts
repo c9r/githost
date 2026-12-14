@@ -639,6 +639,50 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
       );
   });
 
+  // Budgets (docs/api/runners.md "Budgets"): ines gives builder-7 $40, with room left; scout $0.50,
+  // which one more reported turn spends, so scout is out of budget and waits to be funded.
+  await step("budgets", async () => {
+    await clock(8);
+    await call(
+      "POST",
+      "/api/v3/users/builder-7/budget",
+      { amount_usd: 40 },
+      ines,
+    );
+    await call("POST", "/api/v3/users/scout/budget", { amount_usd: 0.5 }, ines);
+    const asleep = ids.sessions.asleep;
+    if (asleep === undefined) return;
+    const tok = String(
+      (await call("POST", "/api/principals/scout/token", undefined, a.admin))
+        .token,
+    );
+    await clock(6);
+    await call(
+      "POST",
+      `/api/v3/users/scout/sessions/${asleep}/usage`,
+      {
+        turns: [
+          {
+            turn: "scout-survey-1",
+            state: "idle",
+            at: ago(6),
+            usage: [
+              {
+                model: "claude-opus-5-5",
+                requests: 6,
+                input_tokens: 9_000,
+                output_tokens: 6_000,
+                cache_creation_input_tokens: 40_000,
+                cache_read_input_tokens: 400_000,
+              },
+            ],
+          },
+        ],
+      },
+      tok,
+    );
+  });
+
   // planner: starting, its job waiting for the runner.
   await step("planner's start", async () => {
     await clock(2);

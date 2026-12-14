@@ -14,7 +14,7 @@ import type { EventPage, GitEvent, Principal } from "../../lib/api";
 import { ownersIn, refWords } from "../../lib/feedrows";
 import { shown } from "../../lib/feed";
 import { accountPath, describeUpdate, orgPath, repoPath, sessionPath, sessionsPath } from "../../lib/format";
-import { compactOf } from "../../lib/sessions";
+import { budgetOf, compactOf } from "../../lib/sessions";
 import StateLabel from "../../components/StateLabel.astro";
 
 const { api } = Astro.locals;
@@ -29,9 +29,16 @@ const [people, recent, started] = await Promise.all([
   api.events({ last: 200 }).catch((): EventPage => ({ events: [], cursor: "" })),
   // The agents you (or the org) started carry their compact session state: running, asleep,
   // unreachable. One call; anyone else's agents show none.
-  api.v3<{ login: string; session?: unknown }[]>(org !== null ? `/orgs/${encodeURIComponent(org)}/agents` : "/user/agents").catch(() => []),
+  api.v3<{ login: string; session?: unknown; budget?: unknown }[]>(org !== null ? `/orgs/${encodeURIComponent(org)}/agents` : "/user/agents").catch(() => []),
 ]);
-const sessionOfAgent = new Map((Array.isArray(started) ? started : []).map((a) => [a.login, compactOf(a.session)] as const));
+// An agent out of budget with a live session reads so (its budget comes in the same list).
+const sessionOfAgent = new Map(
+  (Array.isArray(started) ? started : []).map((a) => {
+    const c = compactOf(a.session);
+    const out = budgetOf(a.budget)?.exhausted === true && c.state !== "none" && c.state !== "stopping";
+    return [a.login, out ? { ...c, state: "exhausted" as const } : c] as const;
+  }),
+);
 const owners = ownersIn(recent.events);
 const lastBy = new Map<string, GitEvent>();
 // shown() leaves out the merge queue's working refs (gh-readonly-queue/*): its act before them shows.

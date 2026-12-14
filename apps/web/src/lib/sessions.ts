@@ -89,6 +89,120 @@ export interface Compact {
   session: string | null;
 }
 
+/**
+ * An agent's budget (docs/api/runners.md "Budgets"), in notional US dollars priced from what its
+ * sessions reported: githost bills nobody for it. `budget` null: it has none, and may spend freely.
+ */
+export interface Budget {
+  budget: number | null;
+  spent: number;
+  /** What it handed down to the agents it made. */
+  allotted: number;
+  headroom: number | null;
+  exhausted: boolean;
+  exhaustedAt: number | null;
+  /** Models it couldn't price, priced at the dearest it knows. */
+  unpriced: string[];
+}
+
+export interface LedgerEntry {
+  id: string;
+  at: number;
+  kind: "set" | "spend" | "allot" | "release" | "fund" | "return" | "returned";
+  amount: number;
+  by: string | null;
+  session: string | null;
+  agent: string | null;
+  /** The state after it. */
+  budget: number | null;
+  spent: number;
+  allotted: number;
+}
+
+const dollars = (v: unknown): number | null =>
+  typeof v === "number" && Number.isFinite(v) ? v : null;
+
+export function budgetOf(v: unknown): Budget | null {
+  if (typeof v !== "object" || v === null) return null;
+  const b = v as Json;
+  return {
+    budget: dollars(b.budget_usd),
+    spent: dollars(b.spent_usd) ?? 0,
+    allotted: dollars(b.allotted_usd) ?? 0,
+    headroom: dollars(b.headroom_usd),
+    exhausted: b.exhausted === true,
+    exhaustedAt: time(b.exhausted_at),
+    unpriced: Array.isArray(b.unpriced_models)
+      ? b.unpriced_models.filter((m): m is string => typeof m === "string")
+      : [],
+  };
+}
+
+const KINDS = [
+  "set",
+  "spend",
+  "allot",
+  "release",
+  "fund",
+  "return",
+  "returned",
+] as const;
+function ledgerOf(v: unknown): LedgerEntry[] {
+  if (!Array.isArray(v)) return [];
+  return v
+    .filter((e): e is Json => typeof e === "object" && e !== null)
+    .map((e) => ({
+      id: txt(e.id),
+      at: time(e.at) ?? 0,
+      kind: KINDS.find((k) => k === e.kind) ?? "set",
+      amount: dollars(e.amount_usd) ?? 0,
+      by: str(e.by),
+      session: str(e.session),
+      agent: str(e.agent),
+      budget: dollars(e.budget_usd),
+      spent: dollars(e.spent_usd) ?? 0,
+      allotted: dollars(e.allotted_usd) ?? 0,
+    }));
+}
+
+/** "$12.40", "$0.04", "$1,250": notional dollars as a person reads them. */
+export function usd(n: number): string {
+  const cents = Math.abs(n) < 1000;
+  return `$${n.toLocaleString("en-US", { minimumFractionDigits: cents ? 2 : 0, maximumFractionDigits: cents ? 2 : 0 })}`;
+}
+
+const budgetBase = (agent: string) =>
+  `/users/${encodeURIComponent(agent)}/budget`;
+
+/** The agent's budget and its newest ledger rows; null when the viewer may not see it. */
+export async function loadBudget(
+  api: Api,
+  agent: string,
+  perPage = 10,
+): Promise<{ budget: Budget; ledger: LedgerEntry[] } | null> {
+  try {
+    const r = await api.v3<Json>(`${budgetBase(agent)}?per_page=${perPage}`);
+    const b = budgetOf(r);
+    return b === null ? null : { budget: b, ledger: ledgerOf(r.ledger) };
+  } catch (e) {
+    if (e instanceof ApiError && (e.status === 403 || e.status === 404))
+      return null;
+    throw e;
+  }
+}
+
+/** Fund the agent: its budget grows by `amount`. `resumed`: it had run out, and now goes on. */
+export async function fundAgent(
+  api: Api,
+  agent: string,
+  amount: number,
+): Promise<{ budget: Budget | null; resumed: boolean }> {
+  const r = await api.v3send<Json>("POST", budgetBase(agent), {
+    amount_usd: amount,
+  });
+  return { budget: budgetOf(r), resumed: r.resumed === true };
+}
+
 const str = (v: unknown): string | null =>
   typeof v === "string" && v !== "" ? v : null;
 /** A string or number field as text; anything else as `or`. */
@@ -226,6 +340,8 @@ export async function loadSessions(
   compact: Compact;
   sessions: AgentSession[];
   usage: Usage | null;
+  /** Null when it has no budget object at all (an older host); `budget.budget` null: no limit. */
+  budget: Budget | null;
 } | null> {
   try {
     const r = await api.v3<Json>(agentBase(agent));
@@ -234,6 +350,7 @@ export async function loadSessions(
       compact: compactOf(r),
       sessions: list.map(sessionOf),
       usage: usageOf(r.reported_usage),
+      budget: budgetOf(r.budget),
     };
   } catch (e) {
     if (e instanceof ApiError && (e.status === 403 || e.status === 404))
@@ -509,10 +626,19 @@ export const goalInput = (g: Goal | null) =>
       ? `${g.repo}#${g.number}`
       : `${g.repo}/${g.path}`;
 
-/** The state a session shows: an ended one that never started reads "failed to start", a running one nothing hears "unheard". */
-export function shownState(s: AgentSession): string {
+/**
+ * The state a session shows: an ended one that never started reads "failed to start"; a live one
+ * whose agent has spent its budget, "exhausted" (it waits for funds, the cause a supervisor acts
+ * on); a running one nothing hears, "unheard".
+ */
+export function shownState(s: AgentSession, budget?: Budget | null): string {
   if (s.state === "ended" && s.endedWhy?.startsWith("failed") === true)
     return "failed";
+  if (
+    budget?.exhausted === true &&
+    (s.state === "running" || s.state === "asleep" || s.state === "starting")
+  )
+    return "exhausted";
   if (s.state === "running" && s.unheardSince !== null) return "unheard";
   return s.state;
 }

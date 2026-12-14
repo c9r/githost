@@ -11,7 +11,7 @@ import StateLabel from "../StateLabel.astro";
 import Time from "../Time.astro";
 import { lookOf } from "../states";
 import { sessionPath } from "../../lib/format";
-import { endedWords, failedWhy, goalWords, shownState, type AgentSession } from "../../lib/sessions";
+import { endedWords, failedWhy, goalWords, shownState, type AgentSession, type Budget } from "../../lib/sessions";
 import { span } from "../../lib/format";
 
 interface Props {
@@ -20,9 +20,11 @@ interface Props {
   runner?: string | null | undefined;
   /** Who renewed it: the newer session's starter. */
   renewedBy?: string | null | undefined;
+  /** The agent's budget: a live session of an agent out of budget reads so. */
+  budget?: Budget | null | undefined;
 }
-const { s, runner, renewedBy = null } = Astro.props;
-const state = shownState(s);
+const { s, runner, renewedBy = null, budget = null } = Astro.props;
+const state = shownState(s, budget);
 const look = lookOf(state, "session");
 const tone = look.v === "default" ? "" : `tone-${look.v}`;
 const title = s.goal !== null ? goalWords(s.goal) : (s.message?.split("\n")[0] ?? "No goal");

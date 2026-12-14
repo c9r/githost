@@ -7718,6 +7718,21 @@ try {
           agents.html.includes("ada/ada-runs?tab=sessions"),
         "the Agents list doesn't show ada-runs running",
       );
+      // Fund it: an agent with no budget gets one, its headroom the amount; the card and the
+      // Sessions tab say so, and the fund form is axe-clean.
+      const funded = await b.post(tab, { action: "fund", amount: "5" });
+      expect(
+        funded.status === 303 && (funded.location ?? "").includes("done="),
+        `fund: ${funded.status} ${funded.location}`,
+      );
+      r = await b.get(tab);
+      expect(
+        r.html.includes("$5.00 left of $5.00") &&
+          r.html.includes('id="ledger-h"'),
+        "the funded budget doesn't show",
+      );
+      v = await audit(`${tab}&fund=1`, (await b.get(`${tab}&fund=1`)).html);
+      expect(v.length === 0, `${tab}&fund=1: ${v.join("\n    ")}`);
       ok(await b.post(tab, { action: "stop", session: sid }), "stop");
       const stop = (await runner("POST", "/jobs/take", { wait: 0 })).job as {
         id: string;

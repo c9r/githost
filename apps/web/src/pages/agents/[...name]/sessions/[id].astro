@@ -16,7 +16,7 @@ import { ApiError } from "../../../../lib/api";
 import { agentPath, agentsPath, blobPath, loginParam, issuePath, treePath, runnersPath, sessionPath, sessionsPath, span } from "../../../../lib/format";
 import { flash, load } from "../../../../lib/page";
 import { issueFilePath } from "../../../../lib/record";
-import { endedWords, failedWhy, goalWords, listRunners, usageWords, loadSessions, readTranscript, shownState, transcriptApi, type Runner } from "../../../../lib/sessions";
+import { endedWords, failedWhy, goalWords, listRunners, usageWords, usd, loadSessions, readTranscript, shownState, transcriptApi, type Runner } from "../../../../lib/sessions";
 import { anchor, parse } from "../../../../lib/transcript";
 import { sessionActs } from "../../../../lib/acts";
 import Icon from "../../../../components/Icon.astro";
@@ -41,9 +41,13 @@ if (owner !== null) {
   }
 }
 const runner = runners.find((r) => r.id === s.runner)?.name ?? null;
-const state = shownState(s);
 const isLive = s.state !== "ended";
-const canAct = me?.name !== name && isLive && sess.compact.session === s.id;
+const isCurrent = sess.compact.session === s.id;
+// The agent's budget is the agent's: it shows on its live session only.
+const budget = isLive && isCurrent ? sess.budget : null;
+const state = shownState(s, budget);
+const canAct = me?.name !== name && isLive && isCurrent;
+const limited = budget !== null && budget.budget !== null;
 const newer = sess.sessions.find((x) => x.renews === s.id);
 const older = s.renews !== null ? sess.sessions.find((x) => x.id === s.renews) : undefined;
 const resumedFrom = s.resumes !== null ? sess.sessions.find((x) => x.id === s.resumes) : undefined;
@@ -74,13 +78,18 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
         )}
         <Fragment slot="description"><a href={agentPath(name)}>{name}</a>'s session on {runner ?? <span class="mono">{s.runner.slice(0, 8)}</span>}</Fragment>
       </PageHeader>
+      {state === "exhausted" && (
+        <Flash variant="danger" title="Out of budget.">
+          {name} has spent its budget{budget !== null && budget.exhaustedAt !== null ? <> (<Time at={budget.exhaustedAt} />)</> : null}. It stopped where it was and waits, its memory kept; funded, it goes on in this session.{me?.name !== name && <> <a href={`${sessionsPath(name, { fund: "1" })}#fund`}>Fund {name}…</a></>}
+        </Flash>
+      )}
       {state === "unheard" && (
         <Flash variant="danger" title="Unreachable.">
           It's running, but nothing has taken its messages{s.unheardSince !== null ? <> since <Time at={s.unheardSince} /></> : null}, so it doesn't hear its goal or anyone writing to it. Its githost plugin is usually missing or has stopped. Renewing starts a fresh session with it.
         </Flash>
       )}
       <dl class="summary panel ss-sum ink-links">
-        <div><dt>{isLive ? "State" : "Ended"}</dt><dd>{isLive ? <>{state === "unheard" ? "Unreachable" : state[0]!.toUpperCase() + state.slice(1)} since <Time at={s.since} />{state === "running" && s.usage !== null && s.usage.activity !== null && <span class="muted"> · {s.usage.activity === "working" ? "working" : "idle"}{s.usage.activitySince !== null && <> since <Time at={s.usage.activitySince} /></>}</span>}</> : <>{endedWords(s, newer?.startedBy ?? null)}{failedWhy(s) !== null && <>: {failedWhy(s)}</>}{s.endedAt !== null && <> <Time at={s.endedAt} /></>}</>}</dd></div>
+        <div><dt>{isLive ? "State" : "Ended"}</dt><dd>{isLive ? <>{state === "unheard" ? "Unreachable" : state === "exhausted" ? `${s.state[0]!.toUpperCase()}${s.state.slice(1)}` : state[0]!.toUpperCase() + state.slice(1)} since <Time at={s.since} />{state === "exhausted" && <span class="ss-out"> · out of budget</span>}{state === "running" && s.usage !== null && s.usage.activity !== null && <span class="muted"> · {s.usage.activity === "working" ? "working" : "idle"}{s.usage.activitySince !== null && <> since <Time at={s.usage.activitySince} /></>}</span>}</> : <>{endedWords(s, newer?.startedBy ?? null)}{failedWhy(s) !== null && <>: {failedWhy(s)}</>}{s.endedAt !== null && <> <Time at={s.endedAt} /></>}</>}</dd></div>
         {!isLive && <div><dt>Ran</dt><dd>{state === "failed" ? "didn't start" : span(iso(s.startedAt), iso(s.endedAt))}</dd></div>}
         <div><dt>Started</dt><dd><Time at={s.startedAt} /> by {s.startedBy}</dd></div>
         <div><dt>Goal</dt><dd>{s.goal !== null && goalHref !== null ? <><a href={goalHref}>{goalWords(s.goal)}</a>{s.goalSetBy !== null && s.goalSetAt !== null && s.goalSetAt > s.startedAt + 1000 && <span class="muted"> · set by {s.goalSetBy} <Time at={s.goalSetAt} /></span>}</> : <span class="muted">none</span>}</dd></div>
@@ -91,6 +100,7 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
         {s.resumes !== null && s.resumed === false && <div><dt>Started fresh</dt><dd><span>couldn't resume <a href={sessionPath(name, s.resumes)}>{resumedFrom !== undefined ? <>the session of <Time at={resumedFrom.startedAt} /></> : "its earlier session"}</a>{s.freshWhy !== null ? <>: {s.freshWhy}</> : null}</span></dd></div>}
         {newer && <div><dt>Renewed as</dt><dd><a href={sessionPath(name, newer.id)}>the session of <Time at={newer.startedAt} /></a></dd></div>}
         {s.usage !== null && <div><dt>Reported use</dt><dd><span title={s.usage.models.map((m) => `${m.model}: ${m.requests} requests`).join("\n")}>{usageWords(s.usage)}</span></dd></div>}
+        {limited && budget.budget !== null && <div><dt>Budget</dt><dd><a href={`${agentPath(name)}#budget`}>{budget.exhausted ? `all ${usd(budget.budget)} spent` : `${usd(budget.headroom ?? 0)} left of ${usd(budget.budget)}`}</a></dd></div>}
         {s.workdir !== null && <div><dt>Folder</dt><dd><span class="mono ss-path" title={s.workdir}>{s.workdir}</span></dd></div>}
       </dl>
     </div>
@@ -124,6 +134,7 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
   .ss-sum { padding: var(--space-4) var(--card-pad); }
   .ss-path { min-width: 0; max-width: 36ch; overflow: clip; text-overflow: ellipsis; white-space: nowrap; }
   .ss-inline { display: contents; }
+  .ss-out { color: var(--fg-danger); }
   /* The transcript's island sits between its head and its sheet: the head takes the sheet's inset itself. */
   .ss-tx-h { padding-inline: var(--head-inset); }
   .ss-acts { list-style: none; margin: 0; padding: 0; }
