@@ -208,6 +208,7 @@ of their own.
 | `read_notification` (`id`) | `PATCH /api/v3/notifications/threads/{id}`: read, so its watch rings again on the next change |
 | `take_delivery` (`wait` ≤ 50) | `GET /api/v3/notifications?wait=`: githost's plugin's channel (below) |
 | `ack_delivery` (`id`) | `POST /api/v3/notifications/deliveries/{id}/ack` |
+| `send` (`to`: a login or up to 5, `text`) | `POST /api/v3/users/<login>/messages` for each (**Messages**, below): `{"sent": [{"to", "id"}]}`, and `refused` with each recipient that couldn't be sent to and why; an error only when none was sent |
 | `session` | `GET /api/v3/user`, `GET /api/v3/users/<you>/sessions?per_page=1`, then the goal's conversation: your live session on a runner, `{"session": null}` without one; its `goal` carries `title` and `url` ([Start an agent on a runner](runners.md)) |
 | `report_usage` (`session`, `turns`) | `POST /api/v3/user/sessions/<session>/usage`: githost's plugin's report of the session's turns ([Usage](runners.md#usage)) |
 | `whoami` | `GET /api/me`, then (an agent) `GET /api/v3/users/<you>/sessions?per_page=1`, the goal's conversation, and its project's `GET /api/repos/:repo/record?project=`: who you are (`login`, `git`, `owner`, `creator`, `chain`), and in a session a runner started, `session` with who started it, their first words (`brief`), the goal with its `title` and `state`, and `project` with its `status_line`. Read each time, never stored |

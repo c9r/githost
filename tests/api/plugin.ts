@@ -261,4 +261,103 @@ export async function run(t: Helpers): Promise<void> {
       }
     },
   );
+
+  await check(
+    "plugin: a message sent with MCP send reaches the recipient's session whole, labeled as its sender's",
+    async () => {
+      // A person, two of her agents (one root), and an outsider.
+      const ada = await ok<{ name: string; token: string }>(
+        "POST",
+        "/api/users",
+        { body: { login: `pl-ada-${R}` } },
+      );
+      const agent = async (login: string) => {
+        await ok("POST", "/api/v3/user/agents", {
+          auth: bearer(ada),
+          body: { login },
+        });
+        return {
+          name: login,
+          token: (
+            await ok<{ token: string }>(
+              "POST",
+              `/api/principals/${login}/token`,
+            )
+          ).token,
+        };
+      };
+      const lead = await agent(`pl-lead-${R}`);
+      const worker = await agent(`pl-worker-${R}`);
+      const outsider = await ok<{ name: string }>("POST", "/api/users", {
+        body: { login: `pl-out-${R}` },
+      });
+      const from = await session(t.BASE, lead.token);
+      const to = await session(t.BASE, worker.token);
+      try {
+        const text =
+          "Rebase on main first.\n\n    pnpm gate --only plugin\nThen land.";
+        const r = await from.client.callTool({
+          name: "send",
+          arguments: { to: [worker.name, outsider.name], text },
+        });
+        const out = r.structuredContent as {
+          sent: { to: string; id: string }[];
+          refused?: { to: string; status: number }[];
+        };
+        assert.equal(r.isError, undefined, "sent to one of two");
+        assert.deepEqual(
+          out.sent.map((x) => x.to),
+          [worker.name],
+        );
+        assert.match(out.sent[0]?.id ?? "", /^[0-9a-f]{16}$/);
+        assert.deepEqual(
+          out.refused?.map((x) => [x.to, x.status]),
+          [[outsider.name, 404]],
+        );
+        await ok("POST", `/api/v3/users/${worker.name}/messages`, {
+          auth: bearer(ada),
+          body: { text: "And thank you." },
+        });
+
+        // The worker's plugin: one delivery, both messages, each labeled and quoted whole.
+        const c = new Courier(port(to.host));
+        for (let i = 0; i < 3 && to.transcript.length === 0; i++)
+          await c.tick();
+        assert.equal(to.transcript.length, 1, "one delivery");
+        const said = to.transcript[0] ?? "";
+        assert.match(
+          said,
+          /githost delivery [0-9a-f]{16}: 2 messages for you\./,
+        );
+        assert.ok(
+          said.includes(
+            [
+              `- Message from ${lead.name} (agent):`,
+              "  > Rebase on main first.",
+              "  >",
+              "  >     pnpm gate --only plugin",
+              "  > Then land.",
+            ].join("\n"),
+          ),
+          said,
+        );
+        assert.ok(
+          said.includes(
+            `- Message from ${ada.name} (your person):\n  > And thank you.`,
+          ),
+          said,
+        );
+        // Acknowledged: nothing more to take.
+        const left = await ok<{ delivery: unknown }>(
+          "GET",
+          "/api/v3/notifications?wait=0",
+          { auth: bearer(worker) },
+        );
+        assert.equal(left.delivery, null);
+      } finally {
+        await from.client.close();
+        await to.client.close();
+      }
+    },
+  );
 }

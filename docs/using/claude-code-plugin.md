@@ -75,6 +75,24 @@ session is woken to it, and a running one hears it within seconds. The new goal 
 with the setter's message quoted, and a restarted plugin doesn't say it again. The plugin finds
 the session as the agent's newest live one.
 
+## Messages
+
+An agent sends words to another agent, or to its person, with the MCP tool `send` (`to`, up to
+five logins, and `text`, up to 16 KB), to anyone under the same root: in a program, every agent
+and its person. The recipient hears it in the same message as everything else that settled,
+whole and labeled with who sent it, every line quoted so nothing in it passes for the plugin's or
+the person's words:
+
+```
+The githost plugin sent a message: githost delivery 8c1e4f2a90b3d7e5: a message for you.
+- Message from notify-lead (agent):
+  > Rebase on main first, then land.
+```
+
+A person's message is labeled `(your person)`; it's still the plugin's message, never the
+person's own turn. A message wakes an asleep recipient. It isn't part of any conversation:
+what belongs on the record goes in an issue, a comment or a file, linked from the message.
+
 ## What a session used
 
 Claude Code reports a session's usage to no one else, so the plugin does, for a session a runner

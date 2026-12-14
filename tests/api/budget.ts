@@ -268,6 +268,7 @@ export const CEILINGS: Record<string, number> = {
   "MCP tools/call transcript": 12, // GET …/sessions, then GET …/transcript: verify, the agent, ≤ 8 R2 reads
   "MCP tools/call report_usage": 3, // POST /api/v3/user/sessions/{id}/usage
   "MCP tools/call whoami": 13, // GET /api/me (2), GET …/sessions?per_page=1, the goal's conversation (5), then its project's GET /api/repos/{r}/record?project= (4)
+  "MCP tools/call send": 15, // POST /api/v3/users/{u}/messages (3) for each recipient, at most 5
   "MCP tools/call session": 7, // GET /api/v3/user (2), GET /api/v3/users/{u}/sessions, then the goal's GET /api/repos/{r}/conversations/{s}
   "MCP tools/call pull_files": 5, // GET /api/repos/{r}/pulls/{n}/files
   "MCP tools/call overlaps": 3, // GET /api/v3/repos/{o}/{r}/overlaps
