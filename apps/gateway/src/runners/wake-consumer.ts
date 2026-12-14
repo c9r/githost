@@ -1,6 +1,8 @@
 // The wake queue's consumer (program projects/runner/notebooks/server.md, "Waking"). notify puts
 // `{agent, authors, at}` on `githost-wake` when an agent has a delivery waiting and nothing is
-// taking (src/events/wake.ts): whether that wakes a session is judged here, in one place.
+// taking (src/events/wake.ts): whether that wakes a session is judged here, in one place. And
+// `{agent, took: true}` on the first take after such a message: the session is heard again, and
+// its `unheard` mark clears (one call).
 //
 // Per message: the agent's Account DO judges (wakeCheck: its session, V7's author rule, the
 // `unheard` mark for a running session nothing takes for); at most one author's Account DO is
@@ -10,15 +12,25 @@
 import { accountStub, runnerQueueStub, type Env } from "../env";
 import type { WakeMessage } from "../events/wake";
 
+/** Something takes the agent's deliveries again, after a wake was asked for. */
+export interface TookMessage {
+  readonly agent: string;
+  readonly took: true;
+}
+
+export type WakeQueueMessage = WakeMessage | TookMessage;
+
+const isTook = (m: WakeQueueMessage): m is TookMessage => "took" in m;
+
 /** Messages a batch takes whole: 4 calls each, inside the queue's 16. */
 export const WAKE_BATCH = 3;
 
-export function isWakeMessage(b: unknown): b is WakeMessage {
+export function isWakeMessage(b: unknown): b is WakeQueueMessage {
   if (typeof b !== "object" || b === null) return false;
   const o = b as Record<string, unknown>;
+  if (typeof o.agent !== "string" || o.agent === "") return false;
+  if ("took" in o) return o.took === true;
   return (
-    typeof o.agent === "string" &&
-    o.agent !== "" &&
     Array.isArray(o.authors) &&
     o.authors.every((a) => typeof a === "string") &&
     typeof o.at === "number"
@@ -26,9 +38,17 @@ export function isWakeMessage(b: unknown): b is WakeMessage {
 }
 
 /** What one message came to (tests read it). */
-export type WakeOutcome = { woke: string; job: string } | { skipped: string };
+export type WakeOutcome =
+  | { woke: string; job: string }
+  | { heard: boolean }
+  | { skipped: string };
 
-export async function wakeOne(env: Env, m: WakeMessage): Promise<WakeOutcome> {
+export async function wakeOne(
+  env: Env,
+  m: WakeQueueMessage,
+): Promise<WakeOutcome> {
+  if (isTook(m))
+    return { heard: await accountStub(env, m.agent).sessionHeard() };
   const authors = m.authors.slice(0, 4);
   const agent = accountStub(env, m.agent);
   let d = await agent.wakeCheck(authors, null);
@@ -54,7 +74,7 @@ export async function wakeOne(env: Env, m: WakeMessage): Promise<WakeOutcome> {
 
 /** One batch: each message judged on its own; one that fails is retried, the rest acked. */
 export async function wakeConsumer(
-  batch: MessageBatch<WakeMessage>,
+  batch: MessageBatch<WakeQueueMessage>,
   env: Env,
 ): Promise<void> {
   for (const m of batch.messages) {

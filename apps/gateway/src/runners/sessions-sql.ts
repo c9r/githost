@@ -240,6 +240,16 @@ export function markUnheard(sql: SqlStorage, id: string, now: number): boolean {
   );
 }
 
+/** Its deliveries are taken again: no longer unheard. True when it was. */
+export function markHeard(sql: SqlStorage, id: string): boolean {
+  return (
+    sql.exec(
+      "UPDATE sessions SET unheard_at = NULL WHERE id = ? AND unheard_at IS NOT NULL",
+      id,
+    ).rowsWritten > 0
+  );
+}
+
 /** Put a session back as it was (a renew the runner refused): only from stopping. */
 export function revert(
   sql: SqlStorage,

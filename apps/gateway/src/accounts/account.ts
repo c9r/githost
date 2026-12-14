@@ -3828,6 +3828,19 @@ export class Account extends CountedDurableObject<Env> {
   }
 
   /**
+   * notify says something takes this agent's deliveries again, after a wake was asked for: its
+   * live session is no longer `unheard` (the owner's list hears, one call, only if it was).
+   */
+  async sessionHeard(): Promise<boolean> {
+    const s = SessionsSql.live(this.sql);
+    if (s === undefined || !SessionsSql.markHeard(this.sql, s.id)) return false;
+    const a = this.info();
+    if (a !== undefined)
+      await this.listCompact(a, SessionsSql.recompact(this.sql));
+    return true;
+  }
+
+  /**
    * notify says this agent has a delivery waiting and nothing is taking (events/wake.ts). Wake it
    * only for an author inside its tree (V7): its chain, its person, an agent it made, or
    * `trusted` (an author the consumer found further below it, by that author's chain). Asleep: the wake to queue. Running: nothing
