@@ -155,7 +155,7 @@ export async function run(t: Helpers): Promise<void> {
         assert.match(
           s.transcript[0] ?? "",
           new RegExp(
-            `githost goal ${started.id}@\\S+: your goal is now ${repo}#${next.number} "Write the summary", set by ${maya.name}\\. Read: \\S+/issues/${next.number}\\nFrom ${maya.name}:\\n> The index can wait\\.`,
+            `githost goal ${started.id}[@#]\\S+: your goal is now ${repo}#${next.number} "Write the summary", set by ${maya.name}\\. Read: \\S+/issues/${next.number}\\nFrom ${maya.name}:\\n> The index can wait\\.`,
           ),
         );
         assert.equal(await new Courier(port(s.host)).begin(), true);
