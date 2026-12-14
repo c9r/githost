@@ -54,8 +54,12 @@ const unread = Astro.locals.unread ?? 0;
 // rule); on an invitation-only instance the header says Sign in alone. A page anyone may read (the
 // docs, prerendered and making no subrequests) can't ask, and keeps its own account group; the
 // sign-in pages are the way in already, and offer joining themselves where it's open.
+// The sign-in pages are the way in: signing in, or mid-signup choosing a username after the
+// provider. There the header offers no Sign in (a stale one, as if nothing had happened) and no
+// account (none is made yet): the brand alone, and Docs.
+const signingIn = path === "/signin" || path.startsWith("/signin/");
 const canJoin =
-  !full && !fallback && path !== "/signin" && !path.startsWith("/signin/")
+  !full && !fallback && !signingIn
     ? await Astro.locals.api.signInInfo().then(
         (i) => i.providers.length > 0 && i.join !== undefined && i.join !== "invite",
         () => false,
@@ -117,10 +121,12 @@ const q = path === "/search" ? (Astro.url.searchParams.get("q") ?? "") : "";
           </form>
         )}
         {repo && <a class="icon-btn search-link" href={repoSearchPath(repo.name)} aria-label={`Search ${repo.full}`}><Icon name="search" /></a>}
-        <div class:list={["signed-out", { "signed-out-reader": reader }]}>
-          <a class="signin-link" href={`/signin?next=${back}`}>Sign in</a>
-          {canJoin && <Button variant="primary" size="sm" href={`/signin?join=1&next=${back}`}>Get started</Button>}
-        </div>
+        {!signingIn && (
+          <div class:list={["signed-out", { "signed-out-reader": reader }]}>
+            <a class="signin-link" href={`/signin?next=${back}`}>Sign in</a>
+            {canJoin && <Button variant="primary" size="sm" href={`/signin?join=1&next=${back}`}>Get started</Button>}
+          </div>
+        )}
       </div>
     )}
     {me !== null && (
