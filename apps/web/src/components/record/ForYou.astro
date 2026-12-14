@@ -1,10 +1,11 @@
 ---
 /**
- * For you on the Record home: the record's lines addressed to the viewer, each linking to its
- * line; only drawn with rows (the page says when nothing is set aside). Drawn twice by the page (first on phones, in the sidebar on wider screens), so `id`
- * keeps each heading's id unique.
+ * For you, leading the Overview and a project's page: the decisions waiting on the viewer, their
+ * open issues, and the lines in the status and plans addressed to them, a row each. Only drawn with
+ * rows (the page says when nothing is set aside).
  */
 import Due from "./Due.astro";
+import Icon from "../Icon.astro";
 import Time from "../Time.astro";
 import { titleOf } from "../../lib/board-order";
 import { blobPath } from "../../lib/format";
@@ -32,56 +33,70 @@ const head = rows.slice(0, 5);
 const rest = rows.slice(5);
 const file = (p: string) => p.split("/").pop() ?? p;
 ---
-<section class:list={["panel panel-pad stack for-you", cls]} aria-labelledby={id}>
-  <div>
+<section class:list={["stack for-you", cls]} aria-labelledby={id}>
+  <div class="fy-head">
     <h2 id={id}>For you</h2>
-    <p class="small muted lede">{decisions.length > 0 || issues.length > 0 ? `From the projects’ status, plans${decisions.length > 0 ? ", decisions" : ""}${issues.length > 0 ? " and issues" : ""}.` : "From the projects’ status and plan files."}</p>
+    <p class="small muted lede">{decisions.length > 0 || issues.length > 0 ? `From the projects’ status, plans${decisions.length > 0 ? ", decisions" : ""}${issues.length > 0 ? " and issues" : ""}.` : "From the projects’ status and plans."}</p>
   </div>
-  {(
-    <>
-      <ul class="fy-list">
-        {decisions.map((d) => (
-          <li>
-            <a class="fy-text" href={decisionPath(repo, d.path)}>{feedbackFor(d) ? "Feedback on" : "Decide"}: {d.title}</a>
-            <div class="small muted">{d.project !== "" && <>{d.project} · </>}<Time at={Date.parse(d.updated)} /></div>
-          </li>
-        ))}
-        {issues.map((c) => (
-          <li>
-            <a class="fy-text" href={issueFilePath(repo, c.path)}>{c.title}</a>
-            <div class="small muted">{c.due !== null && <><Due date={c.due} past={c.past_due} /> · </>}{c.column !== null && <>{titleOf(c.column)} · </>}{c.project !== "" && c.project !== project && <>{c.project} · </>}<a href={boardPath(repo, project)}>Board</a></div>
-          </li>
-        ))}
-        {head.map((f) => (
-          <li>
-            <a class="fy-text" href={`${blobPath(repo, shortRef(f.branch), f.path)}#L${f.line}`} title={f.path}>{plain(f.text)}</a>
-            <div class="small muted">{f.project && <>{f.project} · </>}<span title={f.path}>{file(f.path)}</span> {f.last && <> · <Time at={Date.parse(f.last.date)} /></>}</div>
+  <ul class="box box-rows fy-list" aria-labelledby={id}>
+    {decisions.map((d) => (
+      <li class="box-row fy">
+        <Icon name="law" class="fy-icon" />
+        <div class="fy-main">
+          <a class="fy-text" href={decisionPath(repo, d.path)}>{feedbackFor(d) ? "Feedback on" : "Decide"}: {d.title}</a>
+          <p class="small muted">{d.project !== "" && <>{d.project} · </>}<Time at={Date.parse(d.updated)} /></p>
+        </div>
+      </li>
+    ))}
+    {issues.map((c) => (
+      <li class="box-row fy">
+        <Icon name="issue-opened" class="fy-icon" />
+        <div class="fy-main">
+          <a class="fy-text" href={issueFilePath(repo, c.path)}>{c.title}</a>
+          <p class="small muted">{c.due !== null && <><Due date={c.due} past={c.past_due} /> · </>}{c.column !== null && <>{titleOf(c.column)} · </>}{c.project !== "" && c.project !== project ? c.project : <a href={boardPath(repo, project)}>On the board</a>}</p>
+        </div>
+      </li>
+    ))}
+    {head.map((f) => (
+      <li class="box-row fy">
+        <Icon name="file" class="fy-icon" />
+        <div class="fy-main">
+          <a class="fy-text" href={`${blobPath(repo, shortRef(f.branch), f.path)}#L${f.line}`} title={f.path}>{plain(f.text)}</a>
+          <p class="small muted">{f.project && <>{f.project} · </>}<span title={f.path}>{file(f.path)}</span>{f.last && <> · <Time at={Date.parse(f.last.date)} /></>}</p>
+        </div>
+      </li>
+    ))}
+  </ul>
+  {rest.length > 0 && (
+    <details class="more">
+      <summary class="small">{rest.length} more from the status and plans</summary>
+      <ul class="box box-rows fy-list">
+        {rest.map((f) => (
+          <li class="box-row fy">
+            <Icon name="file" class="fy-icon" />
+            <div class="fy-main">
+              <a class="fy-text" href={`${blobPath(repo, shortRef(f.branch), f.path)}#L${f.line}`} title={f.path}>{plain(f.text)}</a>
+              <p class="small muted">{f.project && <>{f.project} · </>}<span title={f.path}>{file(f.path)}</span>{f.last && <> · <Time at={Date.parse(f.last.date)} /></>}</p>
+            </div>
           </li>
         ))}
       </ul>
-      {rest.length > 0 && (
-        <details class="more">
-          <summary class="small">{rest.length} more</summary>
-          <ul class="fy-list">
-            {rest.map((f) => (
-              <li>
-                <a class="fy-text" href={`${blobPath(repo, shortRef(f.branch), f.path)}#L${f.line}`} title={f.path}>{plain(f.text)}</a>
-                <div class="small muted">{f.project && <>{f.project} · </>}<span title={f.path}>{file(f.path)}</span> {f.last && <> · <Time at={Date.parse(f.last.date)} /></>}</div>
-              </li>
-            ))}
-          </ul>
-        </details>
-      )}
-    </>
+    </details>
   )}
 </section>
 <style>
-  .for-you h2 { margin: 0; }
+  /* A section like the page's others: its head on the sheets' inset, then a row per thing waiting
+     on the reader, each with what kind it is in the gutter, its title, and one line of where and when. */
+  .fy-head { padding-inline: var(--head-inset); }
+  .fy-head h2 { margin: 0; }
   .lede { margin: var(--space-1) 0 0; }
-  .fy-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-3); }
-  /* A row's title and the line under it stand apart, so each link's 24px target clears the other's (WCAG 2.5.8). */
-  .fy-list li { display: grid; row-gap: var(--space-2); overflow-wrap: anywhere; }
-  .fy-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
-  .more > summary { cursor: pointer; color: var(--fg-muted); padding-block: var(--space-1); }
-  .more > .fy-list { margin-top: var(--space-3); }
+  .fy-list { list-style: none; margin: 0; padding: 0; }
+  .fy { display: grid; grid-template-columns: 16px minmax(0, 1fr); column-gap: var(--space-3); align-items: start; }
+  /* Outranks the one-line row's centered lead (components.css): the icon hangs on the title's line. */
+  li.fy.box-row > :global(.octicon:first-child) { align-self: start; margin-block-start: calc((1lh - 16px) / 2); color: var(--fg-muted); }
+  .fy-main { min-width: 0; overflow-wrap: anywhere; }
+  .fy-text { font-weight: var(--fw-semibold); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+  .fy-main p { margin: var(--space-1) 0 0; }
+  .more > summary { cursor: pointer; color: var(--fg-muted); padding: var(--space-1) var(--head-inset); }
+  .more > .fy-list { margin-top: var(--space-2); }
 </style>

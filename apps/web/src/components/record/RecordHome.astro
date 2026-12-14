@@ -12,7 +12,6 @@ import Breadcrumbs from "../Breadcrumbs.astro";
 import Button from "../Button.astro";
 import PageHeader from "../PageHeader.astro";
 import ChangePeople from "./ChangePeople.astro";
-import Box from "../Box.astro";
 import Icon from "../Icon.astro";
 import Time from "../Time.astro";
 import Who from "../Who.astro";
@@ -25,7 +24,7 @@ import BoardColumns from "./BoardColumns.astro";
 import type { Readme, Watch } from "../../lib/api";
 import { findWatch, folderGlob } from "../../lib/watch";
 import { blobPath, branchesPath } from "../../lib/format";
-import { boardPath, docName, plain, recordPath, shortRef, whoName, type Board, type Record } from "../../lib/record";
+import { boardPath, docName, isByline, plain, projectsPath, recordPath, shortRef, whoName, type Board, type Record } from "../../lib/record";
 
 interface Props {
   /** The repository ("owner/name"). */
@@ -62,9 +61,12 @@ const rootName = name.split("/").pop() ?? name;
 // own words. A status cut to a reading height keeps them (some may be out of sight).
 const statusWhole = record.status !== null && record.status.markdown != null && !long;
 const forYou = record.for_you.filter((r) => !(statusWhole && r.path === record.status?.path && r.branch === record.status.branch));
-const side = forYou.length > 0 || asks.length > 0 || assigned.length > 0;
+const hasForYou = forYou.length > 0 || asks.length > 0 || assigned.length > 0;
 const notes = record.notes.slice(0, 6);
 const projects = record.projects;
+// The root's side column is the map: its projects, a line each. A project's page is one column, so
+// its board has the width.
+const side = !path && projects.length > 0;
 const moreProjects = Math.max(0, projects.length - 8);
 // Sub-projects past what the summary lists (it lists 100).
 const unlisted = Math.max(0, record.projects_total - projects.length);
@@ -152,21 +154,22 @@ const crumbs = path
   )}
   <div class:list={["cols", { solo: !side }]}>
     <div class="stack-lg main">
-      {side && <ForYou repo={name} rows={forYou} decisions={asks} issues={assigned} project={path} base={ref} me={Astro.locals.me?.name} id="foryou-phone-h" class="phone-only" />}
+      {hasForYou ? <ForYou repo={name} rows={forYou} decisions={asks} issues={assigned} project={path} base={ref} me={Astro.locals.me?.name} id="foryou-h" />
+        : !path && <p class="small muted nothing">Nothing for you in the status or plans.</p>}
       {config.status.length > 0 ? (<section class="stack" aria-labelledby="stands-h">
         <div class="section-head">
           <h2 id="stands-h">Status</h2>
+          {!path && <WatchButton repo={name} glob={watchGlob} base={ref} watching={watching} what="everything in this repository" />}
         </div>
         {!record.status ? (
           <Blankslate icon="file" title="No status yet" level={3}>{config.status[0]} appears here once it's written, with who last changed it.</Blankslate>
         ) : (
-          <Box title={record.status.path} id="status" flush>
-            <Fragment slot="actions"><a class="small" href={blobPath(name, shortRef(record.status.branch), record.status.path)}>View file</a></Fragment>
-            {record.status.last && <p class="small muted pad">Written by <Who name={whoName(record.status.last.author)} kind={record.status.last.author.kind === "unknown" ? null : record.status.last.author.kind} forWhom={record.status.last.author.owner} link={false} size={16} />{elsewhere(record.status.branch) && <> on {elsewhere(record.status.branch)}</>}{steering ? <> <Time at={at(record.status.last)} format="words" />{since > 0 && <> · <a href={boardPath(name, path)}>{since === 1 ? "1 card" : `${since} cards`} changed since</a></>}</> : <> · changed <Time at={at(record.status.last)} /></>}</p>}
+          <div class="box status" id="status">
+            {record.status.last && <p class="small muted pad">Written by <Who name={whoName(record.status.last.author)} kind={record.status.last.author.kind === "unknown" ? null : record.status.last.author.kind} forWhom={record.status.last.author.owner} link={false} size={16} />{elsewhere(record.status.branch) && <> on {elsewhere(record.status.branch)}</>}{steering ? <> <Time at={at(record.status.last)} format="words" />{since > 0 && <> · <a href={boardPath(name, path)}>{since === 1 ? "1 card" : `${since} cards`} changed since</a></>}</> : <> · changed <Time at={at(record.status.last)} /></>} · <a class="status-file" href={blobPath(name, shortRef(record.status.branch), record.status.path)}><code>{record.status.path}</code></a></p>}
                         {statusHtml ? <article class:list={["markdown status-body", { long: statusLead === undefined && (long || steering), thin: steering && statusLead === undefined }]} set:html={nested(statusLead ?? statusBody, 2)} /> : record.status.markdown != null ? <pre class:list={["status-body", { long }]}>{record.status.markdown}</pre> : <p class="small muted pad">Too long to show here.</p>}
             {record.plan && !steering && <p class="small status-more"><span class="muted">Plan:</span> <a href={blobPath(name, ref, record.plan.path)}>{docName(record.plan.heading, record.plan.path)}</a></p>}
             {(long || steering || record.status.markdown == null) && <p class="small status-more"><a href={blobPath(name, shortRef(record.status.branch), record.status.path)}>Read the whole status</a></p>}
-          </Box>
+          </div>
         )}
       </section>) : <Unset key="status" example="STATUS.md" what="Status: the file that says where the work stands" />}
 
@@ -189,10 +192,9 @@ const crumbs = path
         </section>
       )}
 
-      {record.for_you.length === 0 && asks.length === 0 && assigned.length === 0 && !path && <p class="small muted nothing">Nothing for you in the status or plans.</p>}
-
-      {(projects.length > 0 || !path) && (<section class="stack" aria-labelledby="projects-h">
-        <div class="section-head"><h2 id="projects-h">{path ? "Sub-projects" : "Projects"}</h2>{!path && <span class="project-links small">{record.issues !== null && <a href={boardPath(name)}>Board</a>}<a href={branchesPath(name)}>Branches</a><WatchButton repo={name} glob={watchGlob} base={ref} watching={watching} what="everything in this repository" /></span>}</div>
+      {/* The root's projects are its side column (a line each, the Projects tab has them whole); a project's sub-projects are here. */}
+      {(path ? projects.length > 0 : projects.length === 0) && (<section class="stack" aria-labelledby="projects-h">
+        <div class="section-head"><h2 id="projects-h">{path ? "Sub-projects" : "Projects"}</h2></div>
         <p class="muted small lede">{path ? "The projects inside this one, most recently active first." : "Every folder with a status or plan, most recently active first."}</p>
         {projects.length === 0 ? (
           <Blankslate icon="file-directory-fill" title="No projects yet" level={3}>A folder with a {config.status[0] ?? "STATUS.md"} or {config.plan[0] ?? "PLAN.md"} appears here as a project, with who's working in it.</Blankslate>
@@ -250,8 +252,19 @@ const crumbs = path
     </div>
 
     {side && (
-      <aside class="stack-lg" aria-label="For you">
-        <ForYou repo={name} rows={forYou} decisions={asks} issues={assigned} project={path} base={ref} me={Astro.locals.me?.name} id="foryou-h" class="wide-only" />
+      <aside class="stack-lg" aria-labelledby="map-h">
+        <section class="panel panel-pad stack map">
+          <div class="section-head"><h2 id="map-h">Projects</h2><a class="small" href={projectsPath(name)}>All projects</a></div>
+          <ul class="map-list">
+            {projects.slice(0, 8).map((p) => (
+              <li>
+                <a class="map-name" href={recordPath(name, p.path)}><Icon name="file-directory-fill" class="dir-icon" />{p.name}</a>
+                {p.status_line !== null && !isByline(p.status_line) && <p class="small muted clamp">{plain(p.status_line)}</p>}
+              </li>
+            ))}
+          </ul>
+          <p class="small map-links">{record.issues !== null && <a href={boardPath(name)}>Board, every project</a>}<a href={branchesPath(name)}>Branches</a></p>
+        </section>
       </aside>
     )}
   </div>
@@ -260,13 +273,30 @@ const crumbs = path
 
 <style>
   .lede { margin: 0; }
+  /* The project's head and the page under it: the same air as between the page's sections. */
+  .project-head { margin-bottom: var(--space-5); }
   /* New since your last visit: a quiet label over the new changes, and a rule above the earlier ones. */
   .since { margin: 0 0 var(--space-2); font-size: var(--text-sm); font-weight: var(--fw-semibold); color: var(--fg-default); }
   .since.earlier { margin-top: var(--space-4); padding-top: var(--space-3); border-top: 1px solid var(--border-muted); color: var(--fg-muted); }
-  .project-links { display: inline-flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--space-3); row-gap: var(--space-1); }
   .section-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); }
   .pad { padding: var(--space-3) var(--sheet-inset) 0; margin: 0; }
   .status-body { padding: var(--space-4) var(--sheet-inset); overflow-wrap: anywhere; margin: 0; white-space: normal; }
+  /* The status document's own headings sit under the page's "Status": section labels at the body's
+     size, not titles that outrank it (nested() gives them their outline level). */
+  .status-body :global(:is(h2, h3, h4, h5, h6)) { font-size: var(--text-md); line-height: 1.5; font-weight: var(--fw-semibold); margin: var(--space-4) 0 var(--space-1); padding: 0; border: 0; }
+  .status-body :global(:is(h2, h3, h4, h5, h6):first-child) { margin-top: 0; }
+  /* A reading measure: the box takes the column, the status's lines stay readable. */
+  .status-body > :global(*) { max-width: 46rem; }
+  .status-file { color: inherit; }
+  /* The root's map: each project's name and its status line. */
+  .map h2 { margin: 0; }
+  .map-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-3); }
+  .map-list li { min-width: 0; overflow-wrap: anywhere; }
+  .map-list p { margin: var(--space-1) 0 0; }
+  .map-name { font-weight: var(--fw-semibold); }
+  .map-name :global(.octicon) { margin-right: var(--space-2); position: relative; top: calc((16px - 1cap) / 2); color: var(--fg-muted); }
+  /* The map's way out, set apart from the last project by a rule. */
+  .map-links { margin: 0; padding-top: var(--space-3); border-top: 1px solid var(--border-muted); display: flex; flex-wrap: wrap; column-gap: var(--space-4); row-gap: var(--space-1); }
   pre.status-body { white-space: pre-wrap; }
   .status-body.thin { max-height: 14rem !important; }
   .plan { display: grid; gap: var(--space-2); }
@@ -303,12 +333,6 @@ const crumbs = path
   .box-pad { padding: var(--space-4) var(--sheet-inset); }
   .more-body { margin-top: var(--space-4); }
   .nothing { margin: 0; }
-  /* One column (phones, narrow windows): For you leads when it has rows (it's what needs the reader); the sidebar's copy is for wider screens. */
-  .cols :global(.phone-only) { display: none; }
   /* Nothing for the side: the page is one column. */
   .cols.solo { grid-template-columns: minmax(0, 1fr); }
-  @media (max-width: 63.24rem) {
-    .cols :global(.phone-only) { display: block; }
-    .cols :global(.wide-only) { display: none; }
-  }
 </style>
