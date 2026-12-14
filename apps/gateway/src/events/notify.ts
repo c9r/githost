@@ -156,7 +156,13 @@ export async function notifyConsumer(
         ...peopleOfMsg(m),
       ])
       .filter((l) => l !== ""),
-    first.flatMap(peopleOfMsg),
+    // The agents among them, and each event's agent actor: who made each (one query of the batch).
+    [
+      ...first.flatMap(peopleOfMsg),
+      ...first
+        .filter((m) => "actor" in m.body && m.body.actor.type === "Bot")
+        .map((m) => actorOf(m) ?? ""),
+    ].filter((l) => l !== ""),
     // V2-3: mentioned logins, so a retired agent's mention reaches its nearest active ancestor.
     first.flatMap((m) =>
       participantsOf(m)
@@ -291,8 +297,19 @@ export async function notifyConsumer(
       repo: ev.repo,
       subject,
       at: Date.parse(ev.at),
+      // An agent actor carries who made it (the directory batch above), for the words a
+      // delegation's push says ("builder-7, an agent you made").
       ...("actor" in ev
-        ? { actor: { login: ev.actor.login, type: ev.actor.type } }
+        ? {
+            actor: {
+              login: ev.actor.login,
+              type: ev.actor.type,
+              ...(ev.actor.type === "Bot" &&
+              dir.agentOwners.get(ev.actor.login.toLowerCase()) !== undefined
+                ? { owner: dir.agentOwners.get(ev.actor.login.toLowerCase()) }
+                : {}),
+            },
+          }
         : {}),
     };
     const add = (login: string, part: Partial<Delivery>) => {

@@ -23,6 +23,7 @@ import type { Readers } from "./feed";
 import {
   deliverSlot,
   dropSlot,
+  type ActorRef,
   dueSlots,
   NO_REPO,
   fireSlot,
@@ -107,7 +108,7 @@ export interface Delivery {
   /** The item's snapshot, for involvement search (search/involve.ts): the recipient is involved, or owns an agent that is. */
   involved?: Involved | undefined;
   /** Who caused it: the page's Who mark. */
-  actor?: { login: string; type: string } | undefined;
+  actor?: ActorRef | undefined;
   /** A mention of this retired agent, delivered to the recipient as its nearest active ancestor (V2-3). */
   retired_mention?: string | undefined;
   /** A watch's match (reason `watch`): the thread is the watch's own, and holds while unread. */
@@ -158,7 +159,7 @@ export interface Thread {
   unread: boolean;
   updated_at: number;
   last_read_at: number | undefined;
-  actor: { login: string; type: string } | undefined;
+  actor: ActorRef | undefined;
   /** The retired agent the latest mention named, when it reached this principal for it (V2-3). */
   retired_mention: string | undefined;
   /** A watch's thread: what it covers since it last rang. */

@@ -140,6 +140,26 @@ describe("push copy", () => {
         }),
       ),
     ).toBe("An agent you made · review requested");
+    // The agent named, and who made it: the recipient, or someone else.
+    expect(
+      bodyOf(
+        s({
+          login: "maya",
+          reason: "delegated",
+          actor: { login: "builder-7", type: "Bot", owner: "Maya" },
+          items: [{ kind: "state", to: "decided" }],
+        }),
+      ),
+    ).toBe("builder-7, an agent you made · decided");
+    expect(
+      bodyOf(
+        s({
+          login: "ana",
+          reason: "delegated",
+          actor: { login: "builder-7", type: "Bot", owner: "maya" },
+        }),
+      ),
+    ).toBe("builder-7, an agent maya made");
     expect(
       bodyOf(
         s({

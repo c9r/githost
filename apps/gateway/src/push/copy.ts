@@ -25,7 +25,9 @@ export function titleOf(s: Settled): string {
 }
 
 /** Why it's yours, in GitHub's words for the reason. */
-export function whyOf(s: Pick<Settled, "reason" | "actor" | "change">): string {
+export function whyOf(
+  s: Pick<Settled, "reason" | "actor" | "change" | "login">,
+): string {
   const reason = s.reason;
   switch (reason) {
     case "mention":
@@ -41,11 +43,16 @@ export function whyOf(s: Pick<Settled, "reason" | "actor" | "change">): string {
       return "You commented";
     case "state_change":
       return "You closed or reopened it";
-    case "delegated":
-      // It concerns an agent the recipient made. Brand wants the agent named ("builder-7"), never
-      // "your agent"; the delivery's actor is the delegator, not the agent, so until the emitter
-      // names the agent this says what it can.
-      return "An agent you made";
+    case "delegated": {
+      // It concerns an agent: named, with who made it (brand: never "your agent", never "owned
+      // by"). The delivery's actor carries its maker when the actor is an agent (events/notify.ts).
+      const a = s.actor;
+      if (a?.owner === undefined) return "An agent you made";
+      const you =
+        s.login !== undefined &&
+        s.login.toLowerCase() === a.owner.toLowerCase();
+      return `${a.login}, an agent ${you ? "you" : a.owner} made`;
+    }
     case "watch": {
       const range = s.change.items.find((c) => c.kind === "range");
       const glob = range?.globs?.[0];
@@ -144,7 +151,7 @@ function commonDir(paths: string[]): string {
 
 /** "You were mentioned · 3 new comments from ana, bo". */
 export function bodyOf(
-  s: Pick<Settled, "reason" | "actor" | "change">,
+  s: Pick<Settled, "reason" | "actor" | "change" | "login">,
 ): string {
   const parts = [whyOf(s)];
   const said = s.change.items
