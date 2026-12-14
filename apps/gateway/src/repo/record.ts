@@ -2119,6 +2119,8 @@ export type Card = {
   /** Its rank as written; ordered as a number, lower first, non-numbers after. */
   rank: string | null;
   assignees: string[];
+  /** Each assignee (as written) and when they last updated a ref in this repository (a push, a merge, a branch made or deleted; ISO 8601), or null if never (docs/api/record.md "Board"). */
+  assignees_active: Record<string, string | null>;
   labels: string[];
   /** When the file last changed: its newest commit's time (ISO 8601); null when unknown (docs/api/record.md "Times"). */
   updated: string | null;
@@ -2371,6 +2373,7 @@ export function readBoard(
       past_due: pastDue(d, closed === null || state !== closed),
     };
   };
+  const active = activeOf(sql, rows);
   for (const r of rows) {
     // A list where a value belongs reads as its first item (the query's raw and rnk), as a card sits in one column.
     const front = JSON.parse(r.front) as Record<string, unknown>;
@@ -2384,6 +2387,7 @@ export function readBoard(
       state: r.raw,
       rank: r.rnk,
       assignees: strings(front["assignees"]),
+      assignees_active: active(strings(front["assignees"])),
       labels: strings(front["labels"]),
       updated: when(r.at),
       branch: r.branch,
@@ -2596,6 +2600,41 @@ function familyOf(
         : { path: c.parent, title: titles.get(c.parent) ?? null },
     children: children.get(c.path) ?? null,
   });
+}
+
+/**
+ * When each assignee of `rows` last updated a ref here: one query over the logins they name (case
+ * aside, a leading "@" allowed, as `assignees` is matched), each a seek on ref_log's
+ * (lower(agent), at) index. → a card's map, by each assignee as written.
+ */
+function activeOf(
+  sql: SqlStorage,
+  rows: { front: string }[],
+): (assignees: string[]) => Record<string, string | null> {
+  const key = (l: string) => l.replace(/^@/, "").toLowerCase();
+  const logins = [
+    ...new Set(
+      rows.flatMap((r) =>
+        strings((JSON.parse(r.front) as Front)["assignees"]).map(key),
+      ),
+    ),
+  ].filter((l) => l !== "");
+  const at = new Map<string, number>();
+  if (logins.length > 0)
+    for (const r of sql
+      .exec<{ login: string; at: number | null }>(
+        "SELECT l.value AS login, (SELECT MAX(at) FROM ref_log WHERE lower(agent) = l.value) AS at FROM json_each(?) l",
+        JSON.stringify(logins),
+      )
+      .toArray())
+      if (r.at !== null) at.set(r.login, r.at);
+  return (assignees) =>
+    Object.fromEntries(
+      assignees.map((a) => {
+        const t = at.get(key(a));
+        return [a, t === undefined ? null : new Date(t).toISOString()];
+      }),
+    );
 }
 
 function commentsOf(
@@ -2982,6 +3021,7 @@ function readAssigned(
     schema?.state.closed ?? null,
     key(schema?.due) ?? "due",
   );
+  const active = activeOf(sql, rows);
   return rows.map((r) => {
     const front = JSON.parse(r.front) as Record<string, unknown>;
     const one = (k: string | undefined) =>
@@ -2997,6 +3037,7 @@ function readAssigned(
       state: one(column),
       rank: one(order),
       assignees: strings(front["assignees"]),
+      assignees_active: active(strings(front["assignees"])),
       labels: strings(front["labels"]),
       updated: when(r.at),
       branch: r.branch,
