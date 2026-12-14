@@ -215,7 +215,13 @@ interface Record_ {
   }[];
   branches: { name: string; sha: string; ahead: number; behind: number }[];
   branches_truncated: boolean;
-  activity: { sha: string; branch: string; author: Author; date: string }[];
+  activity: {
+    sha: string;
+    branch: string;
+    project: string;
+    author: Author;
+    date: string;
+  }[];
   for_you: ForYou[];
   decisions: Decisions | null;
 }
@@ -485,6 +491,18 @@ export async function run(t: Helpers) {
         [5, "main"],
         "activity: the merge queue's branch adds nothing",
       );
+      const where = new Map(r.activity.map((a) => [a.sha, a.project]));
+      eq(
+        [a1, f1, c2, c1, p0].map((s) => where.get(s)),
+        [
+          "projects/alpha",
+          "",
+          "projects/beta",
+          "projects/beta/parts/gauge",
+          "",
+        ],
+        "each row's project: the deepest it counts toward, the root's \"\"",
+      );
       for (const a of r.activity)
         expect(
           a.author.email !== `${sync.name}@agents.invalid` &&
@@ -522,10 +540,10 @@ export async function run(t: Helpers) {
         "the nearest project below, past a plain directory",
       );
       eq(
-        beta.activity.map((a) => [a.sha, a.branch]),
+        beta.activity.map((a) => [a.sha, a.branch, a.project]),
         [
-          [c2, "main"],
-          [c1, "main"],
+          [c2, "main", "projects/beta"],
+          [c1, "main", "projects/beta/parts/gauge"],
         ],
         "beta's work and the gauge's, newest first, once each",
       );

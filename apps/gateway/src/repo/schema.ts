@@ -66,6 +66,7 @@ import queue0002 from "../../migrations/queue/0002-enqueuer-owner.sql";
 import collab0005 from "../../migrations/collab/0005-pending-reviews.sql";
 import ci0006 from "../../migrations/ci/0006-actor-owner.sql";
 import record0017 from "../../migrations/record/0017-active.sql";
+import record0018 from "../../migrations/record/0018-activity-project.sql";
 import { ACCESS_SCHEMA, migrateAccess } from "./access";
 import { migrateDecisions } from "./decisions";
 
@@ -276,4 +277,5 @@ export const REPO_MIGRATIONS: readonly Migration[] = [
     name: "registering",
     sql: pushhooks0002,
   },
+  { aspect: "record", version: 18, name: "activity-project", sql: record0018 },
 ];
