@@ -224,6 +224,8 @@ export type StatusDoc = {
   branch: string;
   markdown: string | null;
   truncated: boolean;
+  /** The file's size in bytes when it's over the 1 MiB the record reads (markdown null): it's there, too large to show. */
+  too_large?: number | undefined;
   last: Commit | null;
 };
 
@@ -2403,11 +2405,16 @@ export type Board = {
   }[];
   /** States in use that the issues' own schemas don't list, most used first (at most 20): suggestions to add, never errors. */
   outside: { value: string; count: number }[];
+  /** More states are in use unlisted than `outside` names: their cards are in "No state". */
+  outside_more: boolean;
   /** The page's own issue folder's README; null without one. */
   description: Description | null;
 };
 
 const KEY = /^[A-Za-z0-9_-]{1,64}$/;
+
+/** Unlisted states a board gives columns of their own, most used first; the rest stay in "No state". */
+const OUTSIDE_COLUMNS = 20;
 
 function strings(v: unknown): string[] {
   return typeof v === "string"
@@ -2504,14 +2511,17 @@ export function readBoard(
   ];
   // States set that their schemas don't list, most used first: suggestions to add, and columns of
   // their own (at most 20, as `outside` names them), so "No state" means only none.
-  const outside = sql
+  // One past them says there are more (outside_more).
+  const outsideRows = sql
     .exec<{ value: string; count: number }>(
       `${cards}
        SELECT raw AS value, COUNT(*) AS count FROM c WHERE col IS NULL AND raw IS NOT NULL AND raw <> ''
-       GROUP BY raw ORDER BY count DESC, raw LIMIT 20`,
+       GROUP BY raw ORDER BY count DESC, raw LIMIT ?`,
       ...args,
+      OUTSIDE_COLUMNS + 1,
     )
     .toArray();
+  const outside = outsideRows.slice(0, OUTSIDE_COLUMNS);
   // Each card's column (`place`): its state when its schema lists it, else when it's one of those.
   const rows = sql
     .exec<{
@@ -2640,6 +2650,7 @@ export function readBoard(
     built_from: metaGet(sql, "issues_from") ?? null,
     columns,
     outside,
+    outside_more: outsideRows.length > OUTSIDE_COLUMNS,
     description: readDescription(sql, "issue_readme", page),
   };
 }

@@ -31,6 +31,9 @@ import {
 } from "../events/emit";
 import { refuse, timeline as issueTimeline, type Db } from "../issues/store";
 
+/** A decision note (delegate, hand back, decline), at most (characters). */
+const NOTE_CHARS = 2000;
+
 /** Open decisions one subject may have (a review request per reviewer, a merge, asks). */
 const MAX_OPEN_PER_SUBJECT = 50;
 export const PAGE_MAX = 100;
@@ -875,6 +878,13 @@ export function actOn(
   input: ActInput,
   now: number,
 ): ActOutcome {
+  // Refused past NOTE_CHARS, not cut: the note is the caller's own write.
+  if (
+    input.note !== undefined &&
+    input.note !== null &&
+    input.note.length > NOTE_CHARS
+  )
+    refuse(422, `note is at most ${NOTE_CHARS} characters`);
   let d = getDecision(db.sql, input.id) ?? refuse(404, "decision not found");
   // An id not known yet (null) is pinned the first time its login acts.
   if (
@@ -904,7 +914,7 @@ export function actOn(
   );
   if (!res.ok) refuse(res.status, res.reason);
   const ok = res as Extract<DecideResult, { ok: true }>;
-  const note = input.note?.slice(0, 2000) ?? null;
+  const note = input.note ?? null;
   const me: PrincipalRef = {
     id: who.id,
     login: who.login,

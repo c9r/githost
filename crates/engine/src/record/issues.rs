@@ -41,10 +41,11 @@ use super::{Rec, Res, hidden, truncate};
 
 /// Issue files a diff reports, and a rebuild page lists, at most.
 pub(super) const MAX_FILES: usize = 500; // the gateway's repo/record-notify.ts DIFF_FILES
-/// The front of a file read for its front matter and first heading.
-const FRONT_BYTES: usize = 16 * 1024;
-/// Keys kept from one file's front matter, and a value's length (characters).
-const FRONT_KEYS: usize = 50;
+/// Keys kept from one file's front matter, and a value's length (characters; a longer one ends in
+/// "…"). 200 keys is past any board's fields (a schema names a few), and the whole front matter
+/// stays within the file's 1 MiB (BLOB_MAX), well under a Durable Object row's 2 MB. A file with
+/// more keys keeps its first 200: front matter is for fields, and prose belongs in the body.
+const FRONT_KEYS: usize = 200;
 const VALUE_CHARS: usize = 500;
 /// A decision's options kept, and its body kept (bytes, after the front matter).
 const OPTIONS: usize = 20;
@@ -948,7 +949,7 @@ impl Rec<'_> {
     }
 
     /// A file's first heading and front matter.
-    /// Whether two blobs' text after their front matter differs, read whole (not FRONT_BYTES).
+    /// Whether two blobs' text after their front matter differs, read whole.
     fn body_differs(&self, a: ObjectId, b: ObjectId) -> Res<bool> {
         let (Some(x), Some(y)) = (self.blob(a)?, self.blob(b)?) else { return Ok(true) };
         let (x, y) = (String::from_utf8_lossy(&x), String::from_utf8_lossy(&y));
@@ -957,7 +958,9 @@ impl Rec<'_> {
 
     fn front(&self, id: ObjectId) -> Res<(Option<String>, Map<String, Value>)> {
         let Some(b) = self.blob(id)? else { return Ok((None, Map::new())) };
-        let text = String::from_utf8_lossy(&b[..b.len().min(FRONT_BYTES)]);
+        // The whole file (≤ BLOB_MAX, already read): front matter past any fixed slice would have no
+        // closing `---` in it, and the file would lose every key, its state included.
+        let text = String::from_utf8_lossy(&b);
         let (front, body) = front_matter(&text);
         let heading = body.lines().map(str::trim).find(|l| l.starts_with('#')).map(|l| l.trim_start_matches('#').trim().to_string()).filter(|h| !h.is_empty());
         Ok((heading, front))

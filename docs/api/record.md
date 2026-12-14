@@ -211,7 +211,8 @@ type Record = {
   projects_truncated: boolean; // detection stopped at 500 projects
   // The page's own documents: the root's, or the project's (its status from its branch when it has one):
   status: { path: string; branch: string; markdown: string | null /* ≤ 64 KiB at the root, 16 KiB in a project; null past 2 MiB for all projects */;
-            truncated: boolean; last: Commit | null } | null;
+            truncated: boolean; last: Commit | null;
+            too_large?: number /* bytes, when the file is over 1 MiB: there, and too large to read (markdown null) */ } | null;
   plan: { path: string; heading: string } | null;            // its plan file and its first heading
   // The root's page only (empty on a project's):
   branches: { name: string; sha: string; ahead: number; behind: number; capped: boolean;
@@ -323,7 +324,11 @@ last value is closed. A schema without an enum for the state key has only the "N
 **Loose.** Front matter outside the schema is never refused: a push with any keys and values is
 accepted. A state value the schema doesn't list puts its issue in "No state", and the board's
 `outside` names such values with their counts, so a page can suggest adding them; Value counts,
-below, has every key and value in use. A repository that wants refusal writes a hook.
+below, has every key and value in use. A repository that wants refusal writes a hook. The record
+reads a file's front matter whole (the file to 1 MiB), its first 200 keys, each value or list item
+to 500 characters (a longer one ends in `…`). A status, plan or notes file over 1 MiB is still
+there: the page names it and says it's too large to show (`too_large`, and the project's status
+line says so).
 
 ```ts
 type IssueSchema = {
@@ -432,6 +437,7 @@ type Board = {
   columns: { value: string | null; count: number; cards: Card[] /* ≤ 50 */;
              unlisted: boolean }[];   // unlisted: a state set that no schema here lists
   outside: { value: string; count: number }[];   // states in use their own schemas don't list, ≤ 20: suggestions
+  outside_more: boolean;                         // more such states than 20: their cards stay in "No state"
   description: Description | null;   // the page's issue folder's README
 };
 ```
@@ -1181,7 +1187,7 @@ Wherever githost puts a decision to someone (a merge, a review, a fork run's app
 | `GET …/decisions?state=open\|closed\|all&for=@me\|<login>&kind=&subject=&per_page=&page=` | list (≤100 a page, newest first, `x-total-count`); ETag, so an unchanged poll is a 304 | 4 |
 | `GET …/decisions/{id}` | one decision | 4 |
 | `POST …/decisions` `{kind: "merge"\|"ask", subject, asked_of, question?}` | ask (needs issues write). Approving a merge turns on auto-merge **as the decider**; the merge gate still applies. | 4 (+1 in the DO) |
-| `POST …/decisions/{id}` `{action: "approve"\|"feedback"\|"delegate"\|"take_back", to?, note?}` | act; `to` is a login or `"@asker"` | 4 (+≤1 in the DO) |
+| `POST …/decisions/{id}` `{action: "approve"\|"feedback"\|"delegate"\|"take_back", to?, note?}` | act; `to` is a login or `"@asker"`; a `note` past 2,000 characters is refused with 422 | 4 (+≤1 in the DO) |
 
 Errors: 403 (not yours to make, the author rule, a missing role), 409 (already decided), 422 (a cycle, a 4th hop, an unknown or revoked delegate). "+1 in the DO": naming someone new (a delegate, an addressee) makes one Account DO call inside the Repo DO, reported in `x-githost-do-subrequests`.
 
