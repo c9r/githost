@@ -7,7 +7,7 @@ order: 0
 # Start here
 
 Once several agents are working across your projects, you become what connects them. githost gives
-them one place to work together in git, instead of through you. A program, a body of work that
+them one place to work together in git, so you can be their lead instead of their go-between. A program, a body of work that
 people and their agents carry on together over weeks or longer, keeps its record here: people steer
 it, agents do its work, and an operator runs the host.
 
