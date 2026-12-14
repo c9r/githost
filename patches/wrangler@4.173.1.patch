@@ -1,8 +1,8 @@
 diff --git a/wrangler-dist/cli.js b/wrangler-dist/cli.js
-index fb3eb0d46cc10dab370af789560f8f9e30b88b6e..0744f7c5f84de0ff54e20108c1336403063850f9 100644
+index fe29af92f9e981ff7bc5823c898c0fe9b3f5b9d6..9752a1f8eaf4f39319fd59bd43b8b8fdecb66924 100644
 --- a/wrangler-dist/cli.js
 +++ b/wrangler-dist/cli.js
-@@ -96590,6 +96590,9 @@ var init_zones = __esmMin((() => {
+@@ -97383,6 +97383,9 @@ var init_zones = __esmMin((() => {
  // src/api/startDevWorker/ConfigController.ts
  async function resolveInspectorConfig(config, input) {
  	if (input.dev?.inspector === false) return false;
@@ -12,7 +12,7 @@ index fb3eb0d46cc10dab370af789560f8f9e30b88b6e..0744f7c5f84de0ff54e20108c1336403
  	const hostname = input.dev?.inspector?.hostname ?? config.dev.inspector_ip ?? "127.0.0.1";
  	return {
  		hostname,
-@@ -97413,6 +97416,8 @@ var init_ProxyController = __esmMin((() => {
+@@ -98206,6 +98209,8 @@ var init_ProxyController = __esmMin((() => {
  				httpsCert: cert?.cert,
  				httpsKey: cert?.key,
  				stripDisablePrettyError: false,
