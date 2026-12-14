@@ -127,6 +127,13 @@ Hooks are sandboxed: no network, no bindings, nothing but what the push hands th
   push in smaller pieces. A hook that can judge part of a push sets `partial: true`; it then sees
   `omitted` on what was left out and `truncated` on the push, and decides itself.
 - **Size:** `register.ts` is one file of at most 128 KiB; at most 64 hooks of 32 globs each.
+- **Names and answers:** a hook's name is at most 100 characters, and can't be `githost`,
+  `keep-comments` or `register.ts`. Ref globs come to at most 4,096 characters over every hook. A
+  refusal is at most 2,000 characters, and a push shows at most 20 log lines of 200. githost holds
+  these itself, whatever the code in the sandbox does, and shows a terminal's control characters
+  as `�`.
+- **State:** a hook's module may stay loaded between pushes to the same repository, so its
+  globals can outlive a push. Never another repository's: each one's hooks load on their own.
 - A push nothing matches runs no hook code at all and costs what it would without hooks.
 
 **On a self-hosted githost** without the Worker Loader bound (docs/selfhost/deploy.md), any push a
