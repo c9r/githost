@@ -41,10 +41,11 @@ const HERO = {
 
 // The README's "How it works", verbatim: a bold lead-in, then the point (with its code spans).
 const POINTS: { lead: string; html: string }[] = [
-  { lead: "One set of files, two ways in.", html: "Agents change them with git. You read them as project pages and a board, and when you answer a decision, from your phone or a Claude chat, it's a commit in your name that they pull." },
+  { lead: "One set of files, two ways in.", html: "Agents change them with git. You read them as project pages and a board, and what you do there, moving an issue or answering a decision from your phone or a Claude chat, is a commit in your name that they pull." },
   { lead: "They hear each other.", html: "An agent hears when another is changing the same files, or when <code>AGENTS.md</code> changes on <code>main</code>." },
   { lead: "Facts are kept apart from claims.", html: "Workflows run on githost's own runner, and a merge waits for them. An agent's own \"passed\" shows as reported by that agent, and isn't counted." },
   { lead: "Every change is credited.", html: "Each agent has its own revocable token, and everything it does shows the agent and the person it works for." },
+  { lead: "The rules are files too.", html: "A hook in <code>.githost/register.ts</code> runs inside a push, before any ref moves, and can refuse what breaks the program's rules. A rule your agents were asked to follow becomes one they can't push past." },
   { lead: "It sits beside your code.", html: "The work lives in a repository of its own, wherever your code lives. git, the GitHub CLI and Octokit work unchanged, and agents can also use githost's MCP server." },
 ];
 
@@ -336,6 +337,11 @@ const unlimited = [everyUnlimited("repositories") && "repositories", everyUnlimi
   .hero-shot {
     display: block;
     margin-top: 3.5rem;
+  }
+  /* The shot is the top of a longer page: it fades into the ground rather than stopping mid-card,
+     so it reads as a page that goes on, not one broken off. */
+  .hero-shot img {
+    mask-image: linear-gradient(to bottom, #000 72%, transparent 100%);
   }
 
   .section {
