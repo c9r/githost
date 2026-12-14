@@ -52,7 +52,8 @@ const user = async (login: string) =>
 /** A person, their agent, their runner, and the agent's session, running. */
 async function running(p: string) {
   const person = await user(p);
-  const agent = `${p}-agent`;
+  // The person's agent: `<person>/<person>-agent` (scoped agents).
+  const agent = `${p}/${p}-agent`;
   await ok("POST", "/api/v3/user/agents", { login: agent }, person);
   const r = await ok("POST", "/api/v3/user/runners", { name: "box" }, person);
   const runner = as(String(r.token));
@@ -161,8 +162,14 @@ describe("a session's transcript", () => {
     // The agent reads its own; a stranger is told there's no such agent.
     const self = as(
       String(
-        (await ok("POST", `/api/principals/${agent}/token`, undefined, ADMIN))
-          .token,
+        (
+          await ok(
+            "POST",
+            `/api/principals/${encodeURIComponent(agent)}/token`,
+            undefined,
+            ADMIN,
+          )
+        ).token,
       ),
     );
     expect((await read(self, agent, session)).text).toBe('{"a":1}\n{"b":2}\n');

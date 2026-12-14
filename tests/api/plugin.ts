@@ -48,7 +48,8 @@ export async function run(t: Helpers): Promise<void> {
           body: { login: `pl-maya-${R}` },
         },
       );
-      const scribe = `pl-scribe-${R}`;
+      // maya's agent: `maya-…/pl-scribe-…` (scoped agents).
+      const scribe = `${maya.name}/pl-scribe-${R}`;
       await ok("POST", "/api/v3/user/agents", {
         auth: bearer(maya),
         body: { login: scribe },
