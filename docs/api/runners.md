@@ -348,7 +348,8 @@ at the dearest it knows, and named in `unpriced_models`.
 ```json
 {"budget_usd": 0.08, "spent_usd": 0.04, "allotted_usd": 0, "headroom_usd": 0.04,
  "exhausted": false, "exhausted_at": null, "basis": "reported", "unpriced_models": [],
- "ledger": [{"id": 4, "at": "…", "kind": "fund", "amount_usd": 0.05, "by": "lead",
+ "funded_by": [{"by": "lead", "usd": 0.08}], "spends_from": "scout",
+ "ledger": [{"id": "fund:9f2c…", "at": "…", "kind": "fund", "amount_usd": 0.05, "by": "lead",
              "session": null, "agent": null, "budget_usd": 0.08, "spent_usd": 0.04,
              "allotted_usd": 0}]}
 ```

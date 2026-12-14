@@ -106,16 +106,19 @@ export async function events(
 }
 
 /**
- * A member (`rid` 0) or collaborator (`rid`, the repository's id) of `owner`'s tenant was just
- * removed: their home tenant drops its copies now, in this request (program reads.md, "Leaving
- * hides at once"). One directory query (on the primary: the request just wrote) and one Tenant DO
- * call; none when they live in that tenant (its reads re-check every time).
+ * A member (`rid` 0) or collaborator (`rid`, the repository's id, and `seq`, its `member removed`
+ * event's) of `owner`'s tenant was just removed: their home tenant drops what it holds now, in
+ * this request (program reads.md, "Leaving hides at once"), so their next read already lacks it.
+ * Living elsewhere, their home hides its copies; living in the repository's own tenant, that
+ * tenant revokes the grant its reads rank by, which otherwise waits for the event. One directory
+ * query (on the primary: the request just wrote) and one Tenant DO call.
  */
 export async function hideRemoved(
   env: Env,
   login: string,
   owner: string,
   rid: number,
+  seq?: number,
 ): Promise<void> {
   const m = await tenantsOfLogins(env.accounts, [login, owner]);
   const home = m?.get(login.toLowerCase());
@@ -123,8 +126,11 @@ export async function hideRemoved(
     owner.toLowerCase() === "acceptance"
       ? ACCEPTANCE_TENANT
       : m?.get(owner.toLowerCase());
-  if (home === undefined || t === undefined || home === t) return;
-  await tenantStub(env, home).hide(home, login, t, rid, Date.now());
+  if (home === undefined || t === undefined) return;
+  if (home !== t)
+    await tenantStub(env, home).hide(home, login, t, rid, Date.now());
+  else if (rid !== 0 && seq !== undefined)
+    await tenantStub(env, t).revoke(t, rid, login, seq);
 }
 
 type PrincipalRow = {

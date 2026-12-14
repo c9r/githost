@@ -1525,6 +1525,26 @@ export class Tenant extends CountedDurableObject<Env> {
     await alarmBy(this.ctx.storage, Date.now() + HIDE_MS);
   }
 
+  /**
+   * A direct collaborator of this tenant's repository `rid` whose home is this tenant was just
+   * removed (the removing request calls this, after the repository's write): their grant goes now,
+   * at the `member removed` event's own `seq`, so the event's later arrival changes nothing and a
+   * re-add (a larger seq) still lands. Local SQL only.
+   */
+  async revoke(
+    to: number,
+    rid: number,
+    login: string,
+    seq: number,
+  ): Promise<void> {
+    this.ctx.storage.transactionSync(() => {
+      this.tenantId(to);
+      this.setAccess(rid, login, null, null, seq);
+      this.check(rid, login.toLowerCase());
+    });
+    if (this.busy()) await alarmBy(this.ctx.storage, Date.now());
+  }
+
   /** No one here reads repository `rid` any more: its fed rows go (a bounded page; reads hide the rest, and the window ends them). */
   private forget(rid: number): void {
     this.sql.exec("DELETE FROM view_repos WHERE rid = ?", rid);
