@@ -118,18 +118,28 @@ What plays this part in production, per Cloudflare's documentation (read 2026-12
 - **Check after deploying:** 61 anonymous `curl https://<route>/api/v3/users/acceptance` within a minute from one IP gives a 403 on the 61st, with `X-RateLimit-Remaining: 0`.
 - **The web UI's pages** call the gateway through its `UiApi` entrypoint (apps/web/cloudflare.config.ts's service binding names it), which isn't metered at all. So browsing counts against no API limit. Signed-out pages of public repositories count against `AnonLimiter` per client, under their own key (60 a minute), with no setting of their own. Deploy the gateway first, so the entrypoint exists when the web Worker binds to it (`pnpm selfhost` does, as below).
 
-## Push hooks need the Worker Loader (off by default)
+## Push hooks run in the Worker Loader (on by default)
 
 A repository's `.githost/register.ts` (docs/using/hooks.md) runs in a Dynamic Worker, through a
-`worker_loaders` binding named `HookLoader`. Dynamic Workers are Workers Paid and billed per use (per
-unique Worker per day past 1,000 a month, per request and per CPU ms), so `wrangler.production.jsonc`
-doesn't bind it: turning it on is your decision. To turn it on, add
-`"worker_loaders": [{ "binding": "HookLoader" }]` to `wrangler.production.jsonc`.
+`worker_loaders` binding named `HookLoader`, which the gateway binds by default.
 
-**Without it, hooks fail closed:** any push a program hook matches is refused ("this host runs no
-hooks"), and so is a push that brings a new `register.ts`. Pushes no hook matches, repositories
-without `register.ts`, and the built-ins (keep-comments) work either way, since githost runs those
-itself. Local development (`pnpm acceptance:serve`) binds it.
+**What hooks cost.** Dynamic Workers need Workers Paid, and they bill only when used, so a host
+pays nothing for hooks until a repository commits a `register.ts`
+([Dynamic Workers pricing](https://developers.cloudflare.com/dynamic-workers/pricing/)):
+- requests and CPU time at Workers Standard rates, on your Workers bill. A Dynamic Worker bills
+  CPU for more than its execution (the pricing page lists what's counted);
+- $0.002 per unique Dynamic Worker per day, past 1,000 a month included. A Dynamic Worker is one
+  repository's `register.ts` at one version, counted once a day however often it runs, and a
+  repository registers at most 100 a day (docs/using/hooks.md, "Limits").
+
+**To turn hooks off**, set `"hooks": false` in your instance's `githost.config.jsonc`. The gateway
+then binds no Worker Loader:
+- a push that brings a new `register.ts` is refused, saying that hooks are off on this host and
+  how to turn them on;
+- hooks a repository registered earlier are skipped, and each run is recorded with the reason
+  ("hooks are off on this instance"). The push goes through, as it would with no hook;
+- the built-ins (keep-comments) judge either way, since githost runs those itself.
+Local development (`pnpm acceptance:serve`) always binds it.
 
 **Check on the first deploy with it on.** Cloudflare's Dynamic Workers docs state the CPU
 (`cpuMs`) and subrequest limits per call, which githost sets (50 ms, none), but not a dynamic

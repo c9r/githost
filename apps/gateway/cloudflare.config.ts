@@ -31,26 +31,28 @@ const CLASSES: readonly (readonly [binding: string, className: string])[] = [
 ];
 
 /**
- * The vars serve always sets, declared locally with a placeholder it replaces in the Build
- * Output (scripts/serve.ts). Vars serve sets only when given (NOTIFY_SETTLE, ORPHAN_AGE_MS, the
- * sign-in providers…) aren't declared: the code reads absent and "" differently, and serve adds
- * them only when set.
+ * The vars serve always sets, declared locally for serve to replace in the Build Output
+ * (scripts/serve.ts) and for the test pool as they stand. Each local value is valid as it is:
+ * code reads a var with `??` and `new URL`, so "" isn't a safe placeholder (sh-suites: an empty
+ * PUBLIC_ORIGIN threw). The secrets are "", which the code treats as unset. Vars serve sets
+ * only when given (NOTIFY_SETTLE, ORPHAN_AGE_MS, the sign-in providers…) aren't declared:
+ * absent is their default, and serve adds them when set.
  */
-const LOCAL_VARS: readonly string[] = [
-  "ACCEPTANCE_TOKEN",
-  "INTERNAL_SECRET",
-  "JOB_TOKEN_KEYS",
-  "AUTH_SECRET",
-  "VAPID_KEYS",
-  "ENGINE_URL",
-  "RUNNER_URL",
-  "RUN_ID",
-  "PUBLIC_ORIGIN",
-  "STRICT",
-  "DEV_CLOCK",
-  "AUDIT",
-  "SUBREQUEST_BUDGET",
-];
+const LOCAL_VARS: Readonly<Record<string, string>> = {
+  ACCEPTANCE_TOKEN: "",
+  INTERNAL_SECRET: "",
+  JOB_TOKEN_KEYS: "",
+  AUTH_SECRET: "",
+  VAPID_KEYS: "",
+  ENGINE_URL: "http://127.0.0.1:8788",
+  RUNNER_URL: "",
+  RUN_ID: "local",
+  PUBLIC_ORIGIN: "http://127.0.0.1:8787",
+  STRICT: "0",
+  DEV_CLOCK: "0",
+  AUDIT: "0",
+  SUBREQUEST_BUDGET: "enforce",
+};
 
 export default defineConfig(({ mode }) => {
   // cf's default mode differs between its bundlers, so anything but "production" is local.
@@ -90,13 +92,14 @@ export default defineConfig(({ mode }) => {
   for (const b of r.r2) env[b.binding] = bindings.r2({ name: b.name });
   for (const q of r.queues.producers)
     env[q.binding] = bindings.queue({ name: q.queue });
-  // The web Worker, bound one way: web binds nothing back (carrier.md, the gateway as entry), so
-  // an instance deploys web first, then the gateway.
-  for (const s of r.services)
-    env[s.binding] = bindings.worker({
-      worker: instance?.web ?? s.service,
-      ...(s.entrypoint !== undefined ? { exportName: s.entrypoint } : {}),
-    });
+  // The web Worker. It binds the gateway's UiApi back, so an instance's first deploy goes
+  // without it (withWeb false), then web, then the gateway with it (scripts/selfhost).
+  if (instance === undefined || instance.withWeb)
+    for (const s of r.services)
+      env[s.binding] = bindings.worker({
+        worker: instance?.web ?? s.service,
+        ...(s.entrypoint !== undefined ? { exportName: s.entrypoint } : {}),
+      });
   for (const l of r.ratelimits)
     env[l.binding] = bindings.rateLimit({
       namespace: l.namespaceId,
@@ -117,8 +120,7 @@ export default defineConfig(({ mode }) => {
       env[k] = bindings.text(v);
     for (const s of r.secrets) env[s] = bindings.secret();
   } else {
-    for (const k of LOCAL_VARS) env[k] = bindings.text("");
-    env.ENGINE_URL = bindings.text("http://127.0.0.1:8788");
+    for (const [k, v] of Object.entries(LOCAL_VARS)) env[k] = bindings.text(v);
   }
 
   return {
