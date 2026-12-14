@@ -358,6 +358,12 @@ export type Record = {
   issues: { for_you: Card[] } | null;
 };
 
+/** Whether a repository holds any project: a status or plan file at its root or in a folder. Every
+ * repository's record answers (projects are found by convention), so this, not a 404, is what
+ * says there's something for the Overview to roll up. */
+export const holdsProjects = (r: Record): boolean =>
+  r.project !== null || r.projects.length > 0;
+
 /** The record of the repository's root, or of the project at `project`; null when there's none
  * (no `.githost/` on the default branch, or no project at that path). */
 export async function loadRecord(
