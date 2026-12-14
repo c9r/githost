@@ -1,8 +1,10 @@
 ---
 /**
- * Latest changes on the Record home: the record summary's activity, grouped by project (else the
- * branch), newest project first. Each project shows its 3 newest changes, and the rest behind
- * "n more in <project>", so every active project gets a line. Who is the commit author.
+ * Latest changes on the Record home: the record summary's activity, grouped by the project each
+ * change counts toward (older summaries: by branch), newest project first. A change on a branch
+ * other than the default or the project's own says "on <branch>". Each project shows its 3 newest
+ * changes, and the rest behind "n more in <project>", so every active project gets a line. Who is
+ * the commit author.
  */
 import ChangePeople from "./ChangePeople.astro";
 import { shortRef, type RecordActivity } from "../../lib/record";
@@ -16,23 +18,33 @@ interface Props {
 }
 const { repo, rows, base, root } = Astro.props;
 const PER_PROJECT = 3;
-const place = (branch: string) => {
+const byBranch = (branch: string) => {
   const b = shortRef(branch);
   if (b === base) return root;
   return b.startsWith("project/") ? b.slice("project/".length) : b;
 };
+const place = (r: RecordActivity) => (r.project === undefined ? byBranch(r.branch) : r.project === "" ? root : r.project);
 const groups = new Map<string, RecordActivity[]>();
-for (const r of rows) groups.set(place(r.branch), [...(groups.get(place(r.branch)) ?? []), r]);
+for (const r of rows) groups.set(place(r), [...(groups.get(place(r)) ?? []), r]);
+// Groups that are projects by path (the summary said so), not a branch's name.
+const projects = new Set(rows.flatMap((r) => (r.project !== undefined && r.project !== "" ? [r.project] : [])));
+/** A group's heading: a project's name (its path's last folder), or a branch. */
+const title = (where: string) => (projects.has(where) ? (where.split("/").at(-1) ?? where) : where);
+/** The branch to name beside a change in `where`'s group: not the default, nor the project's own. */
+const elsewhere = (where: string) => (branch: string) => {
+  const b = shortRef(branch);
+  return b === base || byBranch(b) === where || byBranch(b) === title(where) ? null : b;
+};
 ---
 <ul class="changes">
   {[...groups].map(([where, mine]) => (
     <li class="change-group">
-      <h3 class="change-where">{where}</h3>
-      <ChangePeople repo={repo} rows={mine.slice(0, PER_PROJECT)} />
+      <h3 class="change-where">{title(where)}</h3>
+      <ChangePeople repo={repo} rows={mine.slice(0, PER_PROJECT)} where={elsewhere(where)} />
       {mine.length > PER_PROJECT && (
         <details class="change-more">
-          <summary class="small">{mine.length - PER_PROJECT} more in {where}</summary>
-          <ChangePeople repo={repo} rows={mine.slice(PER_PROJECT)} />
+          <summary class="small">{mine.length - PER_PROJECT} more in {title(where)}</summary>
+          <ChangePeople repo={repo} rows={mine.slice(PER_PROJECT)} where={elsewhere(where)} />
         </details>
       )}
     </li>
