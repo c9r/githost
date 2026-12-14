@@ -44,7 +44,6 @@ export function sandboxRuntime(): Runtime {
     e: PushEvent,
     next: Next,
   ) => unknown;
-  type ReactFn = ($: Record<string, unknown>, e: PushedEvent) => unknown;
   interface Entry {
     name: string;
     event: "push" | "pushed";
@@ -408,7 +407,8 @@ export function sandboxRuntime(): Runtime {
         });
         const t = Date.now();
         try {
-          await (h.fn as unknown as ReactFn)($, e);
+          // A `pushed` entry's function is a reaction, ($, e): called as one.
+          await Reflect.apply(h.fn, undefined, [$, e]);
           runs.push({
             hook: h.name,
             outcome: "pass",
@@ -426,13 +426,7 @@ export function sandboxRuntime(): Runtime {
           let said: string | null = `threw: ${message(err)}`;
           if (h.onError !== null)
             try {
-              await (
-                h.onError as unknown as (
-                  err: unknown,
-                  $: Record<string, unknown>,
-                  e: PushedEvent,
-                ) => unknown
-              )(err, $, e);
+              await Reflect.apply(h.onError, undefined, [err, $, e]);
               outcome = "pass";
               said = null;
             } catch (err2) {
