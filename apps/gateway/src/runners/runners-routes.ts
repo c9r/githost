@@ -156,6 +156,8 @@ async function show(c: V3Ctx): Promise<Response> {
     })),
     jobs: (v?.jobs ?? []).slice(0, RUNNER_JOBS_SHOWN).map(jobOut),
     jobs_truncated: (v?.jobs.length ?? 0) > RUNNER_JOBS_SHOWN,
+    // Done jobs at or before this may be gone (docs/selfhost/retention.md); null while none has.
+    jobs_pruned_before: iso(v?.jobsPrunedBefore ?? null),
   });
 }
 

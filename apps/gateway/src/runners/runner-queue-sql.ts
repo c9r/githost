@@ -5,6 +5,7 @@ import type { Migration } from "../migrate";
 import queue0001 from "../../migrations/runner-queue/0001-queue.sql";
 import queue0002 from "../../migrations/runner-queue/0002-outbox.sql";
 import queue0003 from "../../migrations/runner-queue/0003-kept.sql";
+import queue0004 from "../../migrations/runner-queue/0004-pruned.sql";
 import {
   type Job,
   type JobKind,
@@ -25,6 +26,7 @@ export const migrations: readonly Migration[] = [
   { aspect: "runner-queue", version: 1, name: "queue", sql: queue0001 },
   { aspect: "runner-queue", version: 2, name: "outbox", sql: queue0002 },
   { aspect: "runner-queue", version: 3, name: "kept", sql: queue0003 },
+  { aspect: "runner-queue", version: 4, name: "pruned", sql: queue0004 },
 ];
 
 type R<T> = T & Record<string, SqlStorageValue>;
@@ -325,6 +327,16 @@ export function job(sql: SqlStorage, id: string): StoredJob | undefined {
   return r === undefined ? undefined : storedJob(r);
 }
 
+/**
+ * The newest finish among the done jobs retention has let go (KEEP_DONE), or undefined when none
+ * has gone: a job done at or before it may be missing from the runner's page.
+ */
+export function jobsPrunedBefore(sql: SqlStorage): number | undefined {
+  return sql
+    .exec<{ before: number }>("SELECT before FROM jobs_pruned")
+    .toArray()[0]?.before;
+}
+
 /** The newest jobs, open and done (at most `limit`, ≤ 100). */
 export function recentJobs(sql: SqlStorage, limit: number): StoredJob[] {
   return sql
@@ -613,10 +625,18 @@ export function ackJob(
 
 /** Keep the done jobs and ended sessions bounded: a few rows each time something finishes. */
 function prune(sql: SqlStorage, now: number): void {
-  sql.exec(
-    "DELETE FROM jobs WHERE seq IN (SELECT seq FROM jobs WHERE state = 'done' ORDER BY done_at DESC LIMIT 20 OFFSET ?)",
-    KEEP_DONE,
-  );
+  const gone = sql
+    .exec<{ done_at: number | null }>(
+      "DELETE FROM jobs WHERE seq IN (SELECT seq FROM jobs WHERE state = 'done' ORDER BY done_at DESC LIMIT 20 OFFSET ?) RETURNING done_at",
+      KEEP_DONE,
+    )
+    .toArray()
+    .flatMap((g) => (g.done_at !== null ? [g.done_at] : []));
+  if (gone.length > 0)
+    sql.exec(
+      "INSERT INTO jobs_pruned (one, before) VALUES (1, ?) ON CONFLICT (one) DO UPDATE SET before = max(before, excluded.before)",
+      Math.max(...gone),
+    );
   sql.exec(
     "DELETE FROM sessions WHERE id IN (SELECT id FROM sessions WHERE state = 'ended' AND since < ? LIMIT 20)",
     now - ENDED_KEEP_MS,
