@@ -200,7 +200,7 @@ export function shots(s: Seed): Shot[] {
           {
             id: "settings-plan",
             title: "Your settings: Plan (usage against limits)",
-            path: "/settings/plan",
+            path: "/settings/billing",
           },
         ]
       : []),

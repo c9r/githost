@@ -455,10 +455,10 @@ export function userSettingsNav(
       enabled: FEATURES.userAgents,
     },
     {
-      key: "plan",
+      key: "billing",
       label: "Billing",
       icon: "pulse",
-      href: settingsPath("plan"),
+      href: settingsPath("billing"),
       enabled: viewer.plans === true,
     },
     // The instance (administrators): who may join, invites, providers.

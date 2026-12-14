@@ -360,11 +360,21 @@ export function plain(line: string): string {
 export const isByline = (line: string | null): boolean =>
   line !== null && line !== "" && /^\s*[*_(][^*_]*[*_)]\s*$/.test(line);
 
-/** A project's page: the root project's is the repository's Overview (its root), another's /projects/<its path>. */
+/**
+ * A project's page: the root project's is the repository's Overview (its root), another's
+ * /projects/<its path>. /projects/<path>/board is always a board (/projects/board every project's),
+ * so a project folder named `board` would be its parent's board: its page, and one named
+ * `overview`'s, is /projects/<its path>/overview. projectOf reads either back.
+ */
 export const recordPath = (repo: string, project = ""): string =>
-  project !== ""
-    ? `${repoPath(repo)}/projects/${segs(project)}`
-    : repoPath(repo);
+  project === ""
+    ? repoPath(repo)
+    : `${repoPath(repo)}/projects/${segs(project)}${/(^|\/)(board|overview)$/.test(project) ? "/overview" : ""}`;
+/** The project a /projects/<path> page is for: recordPath's `/overview` taken off where it added one. */
+export const projectOf = (path: string): string => {
+  const bare = path.replace(/\/overview$/, "");
+  return bare !== path && /(^|\/)(board|overview)$/.test(bare) ? bare : path;
+};
 /**
  * What to call a plan or status file: its heading, unless that's only a generic word ("Plan",
  * "Status", "README", "Notes"), which says nothing beside "Plan:"; then its path.

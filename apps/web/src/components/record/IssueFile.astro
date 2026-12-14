@@ -22,9 +22,9 @@ import Comment from "../collab/Comment.astro";
 import type { Readme } from "../../lib/api";
 import type { User } from "../../lib/collab";
 import { titleOf } from "../../lib/board-order";
-import { blobPath, plural } from "../../lib/format";
+import { blobPath, plural, repoIssuesPath } from "../../lib/format";
 import { nested } from "../../lib/nest";
-import { boardPath, issueFilePath, projectsPath, recordPath, shortRef, type ConversationWho, type FileConversation } from "../../lib/record";
+import { boardPath, issueFilePath, recordPath, shortRef, type ConversationWho, type FileConversation } from "../../lib/record";
 
 interface Props {
   name: string;
@@ -59,9 +59,9 @@ const total = children?.total ?? 0;
 const childPath = (id: string) => issueFilePath(name, id.replace(/^file:/, ""));
 const projectName = project !== "" ? (project.split("/").at(-1) ?? project) : (name.split("/").pop() ?? name);
 const crumbs = [
-  { label: "Projects", href: projectsPath(name) },
-  ...(project !== "" ? [{ label: projectName, href: recordPath(name, project) }] : []),
-  { label: "Board", href: boardPath(name, project) },
+  // Under Issues, in its project: the tab it's under, then where it belongs (the sidebar has its board).
+  { label: "Issues", href: repoIssuesPath(name) },
+  { label: projectName, href: recordPath(name, project) },
 ];
 // A comment's Edit and Delete: whoever may write the issue file may change its comments.
 const here = issueFilePath(name, path);
@@ -89,9 +89,8 @@ const created = subject.created !== null ? Date.parse(subject.created) : NaN;
           {/* Who it's for is the sidebar's Assignees: the head says who opened it, when, and where it lives. */}
           {subject.author !== null && <>Opened by <Who name={userOf(subject.author).login} kind={subject.author.kind} size={16} link={false} /></>}
           {Number.isFinite(created) && <>{" "}<Time at={created} /></>}
-          {subject.author !== null || Number.isFinite(created) ? " · " : ""}<code>{path}</code>
+          {subject.author !== null || Number.isFinite(created) ? " · " : ""}<a class="issue-file" href={blobPath(name, branch, path)} title="The issue's file"><code>{path}</code></a>
         </Fragment>
-        <Fragment slot="actions"><Button size="sm" href={blobPath(name, branch, path)}>View file</Button></Fragment>
       </PageHeader>
     </div>
 
@@ -163,6 +162,7 @@ const created = subject.created !== null ? Date.parse(subject.created) : NaN;
     </div>
   </article>
 <style>
+  .issue-file { overflow-wrap: anywhere; }
   .issue :global(.page-header h1) { font-size: var(--text-2xl); line-height: 1.2; }
   .issue-parent { margin: 0; color: var(--fg-muted); }
   .issue-parent :global(svg) { vertical-align: text-bottom; }
