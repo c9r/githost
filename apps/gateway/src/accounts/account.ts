@@ -3634,12 +3634,15 @@ export class Account extends CountedDurableObject<Env> {
     id: string;
     runner: string;
     by: SessionCaller;
-    goal: Goal | null;
+    /** Undefined: a renew keeps its session's goal (none for a start); null: none. */
+    goal: Goal | null | undefined;
     message: string | null;
     renews: string | null;
   }): Promise<
     | {
         ok: true;
+        /** The goal it started with. */
+        goal: Goal | null;
         agent: { login: string; name: string };
         /** The agent as its runner job carries it: its login and git identity. */
         jobAgent: JobAgent;
@@ -3669,16 +3672,19 @@ export class Account extends CountedDurableObject<Env> {
       if (live.runner !== o.runner) return { refused: "wrong-runner" };
       renewed = live;
     }
+    const goal = o.goal !== undefined ? o.goal : (renewed?.goal ?? null);
     let c: SessionsSql.Compact | undefined;
     this.ctx.storage.transactionSync(() => {
       if (renewed !== null)
-        SessionsSql.move(this.sql, renewed.id, "stopping", now);
+        SessionsSql.move(this.sql, renewed.id, "stopping", now, {
+          by: o.by.login,
+        });
       SessionsSql.insert(this.sql, {
         id: o.id,
         runner: o.runner,
         runnerOwner: a.owner!,
         startedBy: o.by.login,
-        goal: o.goal,
+        goal,
         message: o.message,
         renews: o.renews,
         now,
@@ -3691,6 +3697,7 @@ export class Account extends CountedDurableObject<Env> {
       await retainBy(this.ctx.storage, "transcripts", now);
     return {
       ok: true,
+      goal,
       agent: { login: a.login, name: a.name },
       jobAgent: this.jobAgent(a),
       owner: a.owner,
@@ -3739,7 +3746,9 @@ export class Account extends CountedDurableObject<Env> {
     if (s === undefined || s.state === "ended")
       return { refused: "no-session" };
     if (s.state !== "stopping") {
-      SessionsSql.move(this.sql, id, "stopping", Date.now());
+      SessionsSql.move(this.sql, id, "stopping", Date.now(), {
+        by: by.login,
+      });
       await this.listCompact(a, SessionsSql.recompact(this.sql));
     }
     return {

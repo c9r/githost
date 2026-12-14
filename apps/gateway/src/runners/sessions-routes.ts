@@ -46,6 +46,10 @@ export const sessionOut = (agent: string, s: SessionRow) => ({
   // When the goal was last set, and by whom (at start: started_at, started_by).
   goal_set_at: iso(s.goalSetAt),
   goal_set_by: s.goalSetBy,
+  // 0 at start, one more each time it's set anew: goal_set_at is in whole seconds.
+  goal_version: s.goalVersion,
+  // Who asked it to end (stop, renew): null when the runner ended it on its own.
+  ended_by: s.endedBy,
   renews: s.renews,
   native_id: s.nativeId,
   workdir: s.workdir,
@@ -171,7 +175,8 @@ async function open(
   const by = caller(c);
   const login = c.params.agent ?? "";
   const b = await ghBody(c.req);
-  const goal = goalOf(b.goal);
+  // Left out, a renew keeps its session's goal; null clears it.
+  const goal = "goal" in b ? goalOf(b.goal) : undefined;
   const message = messageOf(b.message);
   const agent = accountStub(c.env, login);
   const id = sessionId();
@@ -192,7 +197,7 @@ async function open(
       agent: started.jobAgent,
       session: id,
       ...(o.renews !== null ? { ends: o.renews } : {}),
-      ...(goal !== null ? { goal } : {}),
+      ...(started.goal !== null ? { goal: started.goal } : {}),
       ...(message !== null ? { message } : {}),
     },
     started.owner,
@@ -223,7 +228,7 @@ async function open(
       since: now,
       startedAt: now,
       startedBy: by.login,
-      goal,
+      goal: started.goal,
       message,
       renews: o.renews,
       nativeId: null,
@@ -233,6 +238,8 @@ async function open(
       unheardAt: null,
       goalSetAt: now,
       goalSetBy: by.login,
+      goalVersion: 0,
+      endedBy: null,
     }),
     201,
   );
