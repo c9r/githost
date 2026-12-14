@@ -19,7 +19,7 @@ import type { Repo } from "./repo";
 import type { CollabCtx } from "./issues/http";
 import { codeJson } from "./code/engine";
 import { references, MAX_REFS } from "./issues/refs";
-import { mentions } from "./issues/store";
+import { mentions, teamMentions } from "./issues/store";
 import { lookupAccounts } from "./registry-client";
 
 /** Where a body's suggestion block stood, in its body_html (apps/web/src/lib/markdown.ts has the same). */
@@ -52,7 +52,15 @@ export function candidates(text: string, full: string): Candidates {
     )
     .map((r) => r.number)
     .slice(0, MAX_REFS);
-  const logins = mentions(t).slice(0, MAX_MENTIONS);
+  // `@owner/name` may be an agent, and a bare `@name` in the owner's repository may be the
+  // owner's agent of that name (it wins over a user's): both are looked up with the plain logins.
+  const bare = mentions(t).slice(0, MAX_MENTIONS);
+  const owner = full.slice(0, full.indexOf("/"));
+  const logins = [
+    ...bare,
+    ...teamMentions(t),
+    ...(owner !== "" ? bare.map((l) => `${owner}/${l}`) : []),
+  ];
   const shas = [...new Set([...t.matchAll(SHA)].map((m) => m[1]!))].slice(
     0,
     MAX_SHAS,

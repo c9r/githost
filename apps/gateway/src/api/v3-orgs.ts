@@ -5,13 +5,14 @@
 // org's Account DO team methods) with the caller as the event actor, so the index and the org's
 // events stay right. Subrequests per handler: at most 6, named on each.
 import type { AccountInfo } from "../accounts/account";
-import { createRepo } from "../accounts/create";
+import { createRepo, type NewGrant } from "../accounts/create";
 import { setTeamGrant } from "../accounts/grants";
 import { ghRefusal } from "../plans/plans-refusal";
 import {
   ACCEPTANCE_ORG,
   parseRepo,
   type RepoRef,
+  scopedParts,
   slugify,
   validLogin,
   validRepoName,
@@ -250,10 +251,17 @@ async function createTeam(c: V3Ctx): Promise<Response> {
   const slug = slugify(name);
   if (!validTeamSlug(slug)) ghFail(422, "name must contain a letter or digit");
   const org = accountStub(c.env, v.org.login);
-  if (!(await org.createTeam(slug, name, by(c))))
-    ghFail(422, `a team named ${slug} already exists`, {
-      errors: [{ resource: "Team", field: "name", code: "already_exists" }],
-    });
+  const made = await org.createTeam(slug, name, by(c));
+  if (made !== "made")
+    ghFail(
+      422,
+      made === "agent"
+        ? `an agent of this organization is called ${slug}: teams and agents share one set of names`
+        : `a team named ${slug} already exists`,
+      {
+        errors: [{ resource: "Team", field: "name", code: "already_exists" }],
+      },
+    );
   return ghJson(
     teamShape(
       c.origin,
@@ -525,9 +533,10 @@ async function create(
     visibility: "private" | "public";
     description: string | null;
   },
+  grants: NewGrant[] = [],
 ): Promise<Response> {
   const r = await createRepo(c.env, owner.login, b.name, {
-    grants: [],
+    grants,
     visibility: b.visibility,
   });
   if (r === "exists")
@@ -595,6 +604,20 @@ async function createUserRepo(c: V3Ctx): Promise<Response> {
       422,
       "the administrator token owns no repositories; use POST /orgs/:org/repos",
     );
+  // An owned agent (`owner/name`) owns no repositories: it creates in its owner's account, which
+  // answers for the work and outlives it, and holds admin there itself (program project/product
+  // users-and-agents-2026-12-13.md). Its owner's id and type are on its account: no extra call.
+  if (scopedParts(me.login) !== null && me.owner !== null) {
+    const owner: AccountRef = {
+      login: me.owner,
+      id: me.ownerId ?? 0,
+      type: me.ownerType === "Organization" ? "Organization" : "User",
+      owner: null,
+    };
+    return create(c, owner, await createBody(c, owner.login), [
+      { login: me.login, role: "admin", refs: null, paths: null },
+    ]);
+  }
   return create(c, me, await createBody(c, me.login));
 }
 

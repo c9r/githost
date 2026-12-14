@@ -7,7 +7,7 @@ import type { AccountInfo, Narrowed } from "../accounts/account";
 import { repoNames } from "../accounts/grant";
 import { grantJson } from "../accounts/grant";
 import { ensureAcceptanceOrg } from "../accounts/create";
-import { ACCEPTANCE_ORG, parseRepo, validLogin } from "../accounts/names";
+import { ACCEPTANCE_ORG, parseRepo, validAccountLogin } from "../accounts/names";
 import { rank, type Role } from "../auth/actions";
 import { tokenHandles } from "../auth/can";
 import { grantIds } from "../auth/authorize";
@@ -42,7 +42,7 @@ import { homeOf, homeTenant, tenantOfAccount } from "../events/tenant-reads";
 /** An account's profile, or 404. The built-in org is made on first use. 1 call (2 for it). */
 export async function profile(env: Env, login: string): Promise<AccountInfo> {
   const builtIn = login.toLowerCase() === ACCEPTANCE_ORG;
-  if (!validLogin(login) && !builtIn) return ghFail(404, "Not Found");
+  if (!validAccountLogin(login) && !builtIn) return ghFail(404, "Not Found");
   if (builtIn) await ensureAcceptanceOrg(env);
   return (await accountStub(env, login).profile()) ?? ghFail(404, "Not Found");
 }

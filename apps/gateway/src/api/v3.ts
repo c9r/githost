@@ -10,6 +10,7 @@
 
 import { conditionalTag, ifNoneMatchHas, weakTag } from "./etag";
 import { accountStub, type Env, publicOrigin, repoStub } from "../env";
+import { scopedParts, USER_ENDPOINTS } from "../accounts/names";
 import type { Kind, Principal } from "../registry";
 import {
   parseRepo,
@@ -642,8 +643,23 @@ export function repoContext(
   };
 }
 
+/**
+ * An owned agent named literally, `/users/acme/reviewer[/…]`, as `/users/acme%2Freviewer[/…]` (the
+ * form a client that encodes the login sends). Not where the second segment is one of the
+ * `/users/{u}/…` endpoints, which no agent may be named (accounts/names.ts USER_ENDPOINTS).
+ */
+export function scopedUserPath(path: string): string {
+  const m = /^\/users\/([^/]+)\/([^/]+)(\/.*)?$/.exec(path);
+  if (m === null) return path;
+  const [, owner, name, rest] = m;
+  if (owner === undefined || name === undefined) return path;
+  if (USER_ENDPOINTS.has(name.toLowerCase())) return path;
+  if (scopedParts(`${owner}/${name}`) === null) return path;
+  return `/users/${owner}%2F${name}${rest ?? ""}`;
+}
+
 async function dispatch(req: Request, env: Env, url: URL): Promise<Response> {
-  const path = v3Path(url);
+  const path = scopedUserPath(v3Path(url));
   const m = matchRoute(ROUTES, req.method, path);
   // No route: still the caller's request, charged and answered with its rate headers (1 call).
   if (m === null || !("route" in m)) {

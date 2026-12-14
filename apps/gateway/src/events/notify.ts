@@ -133,6 +133,13 @@ export async function notifyConsumer(
   };
   const participantsOf = (m: Message<NotifyBody>) =>
     "notify" in m.body ? (m.body.notify?.participants ?? []) : [];
+  /** The agent login a participant may name: `owner/name` itself, or a bare mention in owner's repository. */
+  const agentCandidate = (m: Message<NotifyBody>, p: Participant): string[] =>
+    isTeam(p)
+      ? [p.login]
+      : p.reason === "mention" && !p.login.includes("/")
+        ? [`${ownerOf(m)}/${p.login}`]
+        : [];
   const actorOf = (m: Message<NotifyBody>) =>
     "actor" in m.body ? m.body.actor.login : undefined;
   const dir = await ownersAndAdmins(
@@ -159,12 +166,26 @@ export async function notifyConsumer(
         .map((m) => actorOf(m) ?? ""),
     ].filter((l) => l !== ""),
     // V2-3: mentioned logins, so a retired agent's mention reaches its nearest active ancestor.
+    // An `@owner/name` mention is a team or an agent (an org's teams and agents share one set of
+    // names), so it is looked up as both: retired agents' heirs here, and which are agents below.
     first.flatMap((m) =>
       participantsOf(m)
-        .filter((p) => p.reason === "mention" && !isTeam(p))
-        .map((p) => p.login),
+        .filter((p) => p.reason === "mention" || isTeam(p))
+        .flatMap((p) => [p.login, ...agentCandidate(m, p)]),
     ),
+    first.flatMap((m) => participantsOf(m).flatMap((p) => agentCandidate(m, p))),
   );
+  /**
+   * Participants as delivered: an `@owner/name` that names an agent is a mention of that agent, and
+   * so is a bare `@name` in the owner's repositories when the owner has an agent of that name (it
+   * wins over a user of that name: names only, never access, which readersOf still decides).
+   */
+  const resolvedOf = (m: Message<NotifyBody>): Participant[] =>
+    participantsOf(m).map((p) => {
+      const c = agentCandidate(m, p)[0];
+      const agent = c !== undefined ? dir.agents.get(c.toLowerCase()) : undefined;
+      return agent !== undefined ? { ...p, login: agent, reason: "mention" } : p;
+    });
   /** A participant as delivered: a mention of a retired agent goes to its heir instead (V2-3). */
   const heirOf = (p: Participant): string | undefined =>
     p.reason === "mention" ? dir.heirs.get(p.login.toLowerCase()) : undefined;
@@ -190,7 +211,7 @@ export async function notifyConsumer(
   const plan = msgs.map((m) => {
     const people = peopleOfMsg(m);
     const ev = m.body;
-    const ps = participantsOf(m);
+    const ps = resolvedOf(m);
     const teams = [
       ...new Set(ps.filter(isTeam).map((p) => p.login.toLowerCase())),
     ];
@@ -333,7 +354,8 @@ export async function notifyConsumer(
     if ("notify" in ev && ev.notify !== undefined) {
       const spec = ev.notify;
       const seq = ev.seq;
-      for (const p of spec.participants) {
+      const participants = resolvedOf(m);
+      for (const p of participants) {
         const to = recipientOf(p);
         const heir = heirOf(p);
         if (
@@ -353,7 +375,7 @@ export async function notifyConsumer(
             ...(heir !== undefined ? { retired_mention: p.login } : {}),
           });
       }
-      for (const p of spec.participants)
+      for (const p of participants)
         if (isTeam(p))
           for (const login of teamsOf[tk]?.[p.login.toLowerCase()] ?? [])
             if (login !== ev.actor.login.toLowerCase())

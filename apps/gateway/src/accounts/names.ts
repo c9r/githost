@@ -38,9 +38,56 @@ export const invalidLogin = (base: string, s: unknown): string =>
   typeof s === "string" && RESERVED.has(s.toLowerCase())
     ? `${base}: "${s}" is reserved`
     : base;
+/**
+ * The second segments of `/users/{u}/…` that are endpoints, GitHub's and ours: an agent may not be
+ * named one, so `/users/acme/repos` is always acme's repositories and never the agent acme/repos.
+ */
+export const USER_ENDPOINTS = new Set(
+  [
+    "events received_events followers following gists starred subscriptions orgs repos keys",
+    "gpg_keys ssh_signing_keys hovercard packages projects settings docker installation attestations",
+    "social_accounts",
+    // Ours (api/agents.ts, api/tokens.ts, api/v3-repos.ts).
+    "tokens retire restore adopt memberships repository_invitations agents",
+  ]
+    .join(" ")
+    .split(" "),
+);
+
+/**
+ * An owned agent's login: `owner/name` (program project/product users-and-agents-2026-12-13.md).
+ * Agents an administrator makes without an owner, the acceptance interface's included, keep bare
+ * global names. The name is unique within its owner; the directory's one login column, with its
+ * unique lower-cased copy, holds the whole string, so the global uniqueness of `acme/reviewer` is
+ * exactly per-owner uniqueness of `reviewer`.
+ */
+export const scopedLogin = (owner: string, name: string): string =>
+  `${owner}/${name}`;
+
+/** An owned agent's login's owner and name, or null for any other login. */
+export function scopedParts(
+  login: string,
+): { owner: string; name: string } | null {
+  const i = login.indexOf("/");
+  if (i < 0) return null;
+  const owner = login.slice(0, i);
+  const name = login.slice(i + 1);
+  return (LOGIN.test(owner) || ACCEPTANCE_LOGIN.test(owner)) && LOGIN.test(name)
+    ? { owner, name }
+    : null;
+}
+
+/** Whether `s` is a name an owned agent may take: a login, not reserved, not a `/users` endpoint. */
+export const validAgentName = (s: string): boolean =>
+  validLogin(s) && !USER_ENDPOINTS.has(s.toLowerCase());
+
 /** Whether `s` could be any account's login (a token's claimed login is checked before any DO call). */
 export const loginShaped = (s: string): boolean =>
-  LOGIN.test(s) || ACCEPTANCE_LOGIN.test(s);
+  LOGIN.test(s) || ACCEPTANCE_LOGIN.test(s) || scopedParts(s) !== null;
+
+/** Whether `s` names an account of any kind: a user's, an org's, an instance agent's or an owned agent's. */
+export const validAccountLogin = (s: string): boolean =>
+  validLogin(s) || scopedParts(s) !== null;
 export const validLogin = (s: string): boolean =>
   LOGIN.test(s) && !RESERVED.has(s.toLowerCase());
 export const validAcceptanceLogin = (s: string): boolean =>

@@ -9,7 +9,17 @@ describe("conversation bodies: reference candidates", () => {
         "`#1 @a abcdef9` #2 @b\n```\n#3 @c 1234567\n```\nabcdef1",
         "acme/atlas",
       ),
-    ).toEqual({ numbers: [2], logins: ["b"], shas: ["abcdef1"] });
+    ).toEqual({
+      numbers: [2],
+      logins: ["b", "acme/b"],
+      shas: ["abcdef1"],
+    });
+  });
+
+  it("looks up `@owner/name` and the owner's agent of a bare name (scoped agents)", () => {
+    expect(
+      candidates("@rhea/helper and @reviewer", "acme/atlas").logins,
+    ).toEqual(["rhea", "reviewer", "rhea/helper", "acme/rhea", "acme/reviewer"]);
   });
 });
 
