@@ -64,6 +64,24 @@ Hooks run in the order they're registered, the last one outermost: a hook's `nex
 registered before it. A hook that answers without calling `next` means the ones beneath it don't
 run; the record shows them as `not-reached`. githost's built-ins sit beneath them all.
 
+## What hooks judge
+
+Every change to a branch, however it arrives, is judged as a `git push` of it would be: the same
+hooks, the same built-ins, the same limits, recorded the same way.
+
+| How the branch moves | How a refusal reaches you |
+|---|---|
+| `git push` | git's `remote:` lines, and the ref rejected |
+| Files committed through the API (`POST …/files`, `PUT` and `DELETE …/contents`), MCP (`commit_files`, `open_issue`, `comment` and the rest) or the web | 422, its `message` the same lines git shows; MCP's tool error carries them |
+| A pull request merged through the API, GraphQL or the web | 422 with the lines; nothing merges |
+| Auto-merge | once on the pull request's timeline (`auto_merge_refused`, with the lines); it stays on and tries again when the head, the base or the rules change |
+| The merge queue | the entry leaves the queue with `BRANCH_PROTECTIONS`, the lines as its detail |
+| A suggestion applied to a pull request, a branch deleted through the API, a fork's branch synced from its upstream | 422 with the lines |
+
+A pull request opened by pushing to `refs/for/…` is judged when it merges. The merge queue merges as
+no admin, so a pull request that changes the hooks is merged directly by an admin (or pushed), not
+queued; its refusal says so. Imports, a new fork's first copy, restores and tags aren't judged.
+
 ## Built-ins: keep-comments
 
 githost's own rules about the record are hooks too, switched on in `.githost/config`:
@@ -126,14 +144,6 @@ GET /api/v3/repos/{owner}/{repo}/push-hooks?per_page=30
 
 ## Not yet
 
-- Hooks judge pushes to branches, files committed through the API, the web and MCP, and pull
-  requests merged through the API, GraphQL, the web, auto-merge or the merge queue. A refusal
-  answers 422 with the same lines git shows; auto-merge says it on the pull request and waits for a
-  change; the merge queue removes the entry (`BRANCH_PROTECTIONS`, with the lines). The queue merges
-  as no admin, so a pull request that changes the hooks lands by an admin's merge or push, not
-  through it. Suggestions applied to a pull request, branches deleted through the API and a fork's
-  branch synced from its upstream are judged too. Pull requests opened with `refs/for/…` are judged
-  when they merge.
 - Hooks can observe and refuse. Effects that land only with the push (`$.stage`), reactions after
   it (`pushed`), and rewriting a push come later.
 - `register.ts` is one file and imports nothing.
