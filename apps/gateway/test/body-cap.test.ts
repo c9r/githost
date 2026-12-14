@@ -3,6 +3,7 @@
 // in production. Locally, acceptance:serve runs workerd on $PORT with no front, so this check in the
 // gateway is the only cap; without STRICT, local serve takes larger bodies (the battery's single
 // large push).
+import type { IncomingRequestCfProperties } from "@cloudflare/workers-types";
 import { createExecutionContext, env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import worker from "../src/index";
@@ -27,14 +28,18 @@ function watched(): { body: ReadableStream<Uint8Array>; read: () => boolean } {
 /** A request declaring `length` bytes, its body unread so far. */
 function declaring(path: string, length: number) {
   const w = watched();
-  const req = new Request(`http://h${path}`, {
-    method: "POST",
-    headers: {
-      "content-length": String(length),
-      "content-type": "application/x-git-receive-pack-request",
+  // Typed as the runtime hands it to fetch: an incoming request, with its cf properties.
+  const req = new Request<unknown, IncomingRequestCfProperties>(
+    `http://h${path}`,
+    {
+      method: "POST",
+      headers: {
+        "content-length": String(length),
+        "content-type": "application/x-git-receive-pack-request",
+      },
+      body: w.body,
     },
-    body: w.body,
-  });
+  );
   return { req, read: w.read };
 }
 
