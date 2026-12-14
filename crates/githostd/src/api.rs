@@ -80,10 +80,16 @@ pub struct KnownSession {
     pub native_id: Option<String>,
 }
 
-#[derive(Deserialize, Debug)]
-struct View {
+#[derive(Deserialize, Debug, Default)]
+pub struct View {
     #[serde(default)]
-    sessions: Vec<KnownSession>,
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub capacity: usize,
+    #[serde(default)]
+    pub sessions: Vec<KnownSession>,
 }
 
 pub struct Client {
@@ -136,6 +142,11 @@ impl Client {
 
     /// The runner as githost has it: its sessions not ended.
     pub fn view(&self) -> Res<Vec<KnownSession>> {
+        Ok(self.me()?.sessions)
+    }
+
+    /// The runner as githost has it (`GET /api/runner`): which runner this token is, and its sessions.
+    pub fn me(&self) -> Res<View> {
         let url = format!("{}/api/runner", self.host);
         let mut r = self
             .http
@@ -152,8 +163,7 @@ impl Client {
         if status != 200 {
             return Err(format!("/api/runner: githost answered {status}: {s}"));
         }
-        let v: View = serde_json::from_str(&s).map_err(|e| format!("/api/runner: {e}"))?;
-        Ok(v.sessions)
+        serde_json::from_str(&s).map_err(|e| format!("/api/runner: {e}"))
     }
 
     /// Long-poll for a job, up to `wait` seconds.
