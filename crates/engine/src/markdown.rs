@@ -17,8 +17,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 /// The image proxy's path prefix; the gateway serves it (apps/gateway/src/imageproxy.ts).
 pub const PROXY_PREFIX: &str = "/-/img/";
-/// The proxy's key is HMAC-SHA-256(INTERNAL_SECRET, this label): the gateway derives the same one,
-/// and rotating the secret rotates it.
+/// The proxy's key is HMAC-SHA-256(INTERNAL_SECRET, this label): the gateway derives it, and hands
+/// it to the engine (GITHOST_PROXY_KEY) in place of the secret. Rotating the secret rotates it.
+#[cfg(test)]
 const PROXY_LABEL: &str = "githost/image-proxy/v1";
 static PROXY_KEY: OnceLock<[u8; 32]> = OnceLock::new();
 
@@ -28,10 +29,26 @@ fn hmac256(key: &[u8], msg: &[u8]) -> [u8; 32] {
     m.finalize().into_bytes().into()
 }
 
-/// Sets the image proxy's key, from the engine's INTERNAL_SECRET, once at start. Until it's set,
+/// Sets the image proxy's key (64 hex digits, GITHOST_PROXY_KEY), once at start. Until it's set,
 /// external images are dropped: nothing reaches a viewer unproxied.
-pub fn init_proxy(secret: &str) {
-    PROXY_KEY.get_or_init(|| hmac256(secret.as_bytes(), PROXY_LABEL.as_bytes()));
+pub fn init_proxy(hex: &str) -> Result<(), String> {
+    let b = hex.as_bytes();
+    if b.len() != 64 {
+        return Err("the proxy key is 64 hex digits".into());
+    }
+    let nib = |c: u8| (c as char).to_digit(16).map(|d| d as u8);
+    let mut key = [0u8; 32];
+    for (i, k) in key.iter_mut().enumerate() {
+        *k = nib(b[2 * i]).zip(nib(b[2 * i + 1])).map(|(h, l)| h << 4 | l).ok_or("the proxy key is 64 hex digits")?;
+    }
+    PROXY_KEY.get_or_init(|| key);
+    Ok(())
+}
+
+/// The key the gateway derives from `secret`, as hex (tests).
+#[cfg(test)]
+fn proxy_key_hex(secret: &str) -> String {
+    hmac256(secret.as_bytes(), PROXY_LABEL.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
 }
 
 fn b64url(data: &[u8]) -> String {
@@ -845,7 +862,7 @@ mod tests {
 
     #[test]
     fn external_images_go_through_the_proxy() {
-        init_proxy("s");
+        init_proxy(&proxy_key_hex("s")).unwrap();
         let html = render("![a](https://img.example/a.png?x=1) ![b](//img.example/b.svg) ![c](ftp://img.example/c.png) ![d](local.png)\n\n<img src=\"http://img.example/d.gif\" width=\"20\">\n\n[l](https://x.org/)\n", &res);
         assert!(!html.contains("img.example/"), "no external image URL reaches the page: {html}");
         let a = proxied("https://img.example/a.png?x=1").unwrap();
@@ -902,7 +919,7 @@ mod tests {
 
     #[test]
     fn githubs_allowlist() {
-        init_proxy("s");
+        init_proxy(&proxy_key_hex("s")).unwrap();
         let html = render("<picture><source media=\"(prefers-color-scheme: dark)\" srcset=\"https://img.example/d.png 2x, dark.png\"><img src=\"light.png\" alt=\"logo\" width=\"200\"></picture>\n\n<div align=\"center\"><h1 align=\"center\">T</h1><p align=\"right\">r</p></div>\n\n<table><tr><td width=\"50%\" valign=\"top\" style=\"color:red\">c</td></tr></table>\n\n<a name=\"top\"></a><details open><summary>S</summary>D</details>\n\n<ol start=\"3\" type=\"a\"><li value=\"7\">x</li></ol><kbd>K</kbd><sub>s</sub><ins>i</ins><abbr title=\"t\">a</abbr><ruby>r<rt>t</rt></ruby>\n\n<div align=\"evil\" onclick=\"x()\" style=\"x\" class=\"y\">z</div>\n", &res);
         let dark = proxied("https://img.example/d.png").unwrap();
         assert!(html.contains(&format!(r#"<source media="(prefers-color-scheme: dark)" srcset="{dark} 2x, /raw?path=docs/dark.png">"#)), "{html}");
