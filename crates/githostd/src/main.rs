@@ -12,6 +12,9 @@
 //!   Runners → New runner). The runner token is read from stdin (pasted, or piped), so it never
 //!   sits in shell history or the process list; it's checked with githost before anything is
 //!   written; writes `<home>/config.json` (capacity from githost) and `<home>/runner-token`.
+//! - `githostd trust`: mark the agents' folder trusted in the person's Claude Code state file
+//!   (`.claude.json`), which `claude --bg` requires; says what it changed and keeps a copy.
+//!   `register` and `join` do it too, unless given `--no-trust`.
 //! - `githostd run`: pull jobs and reconcile, in the foreground, until SIGINT/SIGTERM. Sessions keep
 //!   running under Claude Code's own supervisor when it stops.
 //! - `githostd status`: sessions, folders and disk, from the runner's own record.
@@ -74,6 +77,18 @@ fn main() {
     let host = opt("--host");
     let name = opt("--name");
     let capacity = opt("--capacity");
+    let no_trust = args.iter().any(|a| a == "--no-trust");
+    args.retain(|a| a != "--no-trust");
+    let trust = |cfg: &config::Config| {
+        if no_trust {
+            println!(
+                "not changing Claude Code's trust (--no-trust): run `githostd trust` before the first start, or `claude` once in {} and accept its trust prompt",
+                cfg.root(&home).display()
+            );
+        } else if let Err(e) = githostd::trust::trust_root(&cfg.root(&home)) {
+            eprintln!("githostd: trusting the agents' folder: {e}");
+        }
+    };
     let cmd = args.first().cloned().unwrap_or_default();
     match cmd.as_str() {
         "credential" => {
@@ -116,13 +131,15 @@ fn main() {
             githostd::util::write_private(&home.join("runner-token"), token.as_bytes())
                 .unwrap_or_else(|e| die(e));
             println!(
-                "joined as runner {} ({}), capacity {}, on {}; config in {}\nstart it with: githostd run",
+                "joined as runner {} ({}), capacity {}, on {}; config in {}",
                 me.name,
                 me.id,
                 cfg.capacity,
                 cfg.host(),
                 home.display()
             );
+            trust(&cfg);
+            println!("start it with: githostd run");
         }
         "register" => {
             let host = host.unwrap_or_else(|| die("register needs --host <githost url>"));
@@ -158,6 +175,11 @@ fn main() {
                 cfg.host,
                 home.display()
             );
+            trust(&cfg);
+        }
+        "trust" => {
+            let cfg = config::Config::load(&home).unwrap_or_default();
+            githostd::trust::trust_root(&cfg.root(&home)).unwrap_or_else(|e| die(e));
         }
         "run" => {
             let cfg = config::Config::load(&home).unwrap_or_else(|e| die(e));
@@ -211,7 +233,7 @@ fn main() {
             }
         }
         _ => die(
-            "usage: githostd <register|join|run|status|credential|token> [--home dir]; see the source's header",
+            "usage: githostd <register|join|trust|run|status|credential|token> [--home dir]; see the source's header",
         ),
     }
 }

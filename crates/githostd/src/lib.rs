@@ -9,4 +9,5 @@ pub mod harness;
 pub mod helper;
 pub mod runner;
 pub mod sweep;
+pub mod trust;
 pub mod util;

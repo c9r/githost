@@ -25,6 +25,7 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmdirSync,
   writeFileSync,
@@ -38,6 +39,8 @@ type Flags = {
   pluginDir?: string;
   permissionMode?: string;
   noChrome?: boolean;
+  settingSources?: string;
+  strictMcp?: boolean;
 };
 type Row = {
   id: string;
@@ -65,6 +68,13 @@ type Script = {
   sh?: string[];
   /** Call each MCP server with the helper's headers, as a connection would (an initialize). */
   probeMcp?: boolean;
+  /** A long tool call before the turn ends: working and busy, the transcript quiet, this long. */
+  busyMs?: number;
+  /**
+   * After the turn, keep the process alive, `done` and idle, until stopped, as Claude Code's
+   * supervisor does for about an hour with a finished, unattached background session.
+   */
+  stayAlive?: boolean;
 };
 
 // Never the person's real ~/.claude: the fake runs only with a config dir of the test's own.
@@ -125,6 +135,48 @@ function transcriptPath(row: Row): string {
   const p = join(home, "projects", row.cwd.replace(/[^A-Za-z0-9]/g, "-"));
   mkdirSync(p, { recursive: true });
   return join(p, `${row.sessionId}.jsonl`);
+}
+
+/**
+ * Claude Code's sandbox, as its docs describe it: with the sandbox on, a command's connection to a
+ * host the settings don't allow fails at connect. A host on loopback also needs
+ * `allowLocalBinding` on macOS. What a git command to githost sees, if it's refused.
+ */
+function sandboxRefuses(row: Row): string | undefined {
+  if (row.flags.settings === undefined) return undefined;
+  const st = readJson<{
+    env?: Record<string, string>;
+    sandbox?: {
+      enabled?: boolean;
+      network?: { allowedDomains?: string[]; allowLocalBinding?: boolean };
+    };
+  }>(row.flags.settings, {});
+  if (st.sandbox?.enabled !== true) return undefined;
+  const url = st.env?.GITHOST_URL;
+  if (url === undefined) return undefined;
+  const u = new URL(url);
+  const port = u.port !== "" ? u.port : u.protocol === "https:" ? "443" : "80";
+  const net = st.sandbox.network ?? {};
+  const loopback = u.hostname === "localhost" || u.hostname.startsWith("127.");
+  const ok =
+    (net.allowedDomains ?? []).includes(`${u.hostname}:${port}`) &&
+    (!loopback || net.allowLocalBinding === true);
+  return ok
+    ? undefined
+    : `fatal: unable to access '${url}/': Failed to connect to ${u.hostname} port ${port} after 0 ms: Couldn't connect to server`;
+}
+
+/** Workspace trust, as `claude --bg` checks it: the folder or a parent trusted in .claude.json. */
+function trusted(cwd: string): boolean {
+  const j = readJson<{
+    projects?: Record<string, { hasTrustDialogAccepted?: boolean }>;
+  }>(join(home, ".claude.json"), {});
+  const real = realpathSync(cwd);
+  return Object.entries(j.projects ?? {}).some(
+    ([k, v]) =>
+      v.hasTrustDialogAccepted === true &&
+      (real === k || real.startsWith(k.endsWith("/") ? k : `${k}/`)),
+  );
 }
 
 function launch(row: Row): number {
@@ -192,6 +244,12 @@ function parse(argv: string[]): Parsed {
       out.configFlags = true;
     } else if (a === "--permission-mode") {
       out.flags.permissionMode = v();
+      out.configFlags = true;
+    } else if (a === "--setting-sources") {
+      out.flags.settingSources = v();
+      out.configFlags = true;
+    } else if (a === "--strict-mcp-config") {
+      out.flags.strictMcp = true;
       out.configFlags = true;
     } else if (a === "--no-chrome") out.flags.noChrome = true;
     else if (!a.startsWith("-") && out.prompt === undefined) out.prompt = a;
@@ -284,7 +342,19 @@ async function session(id: string): Promise<void> {
   for (const [f, content] of Object.entries(script.write ?? {})) {
     writeFileSync(join(row.cwd, f), content);
   }
+  const refused = sandboxRefuses(row);
+  const network = /\bgit\b.*\b(clone|push|fetch|pull|ls-remote)\b/;
   for (const args of script.git ?? []) {
+    if (refused !== undefined && network.test(["git", ...args].join(" "))) {
+      line({
+        type: "tool",
+        tool: "Bash",
+        command: ["git", ...args].join(" "),
+        status: 128,
+        stderr: refused,
+      });
+      continue;
+    }
     const r = spawnSync("git", args, { cwd: row.cwd, encoding: "utf8" });
     line({
       type: "tool",
@@ -295,6 +365,16 @@ async function session(id: string): Promise<void> {
     });
   }
   for (const command of script.sh ?? []) {
+    if (refused !== undefined && network.test(command)) {
+      line({
+        type: "tool",
+        tool: "Bash",
+        command,
+        status: 128,
+        stderr: refused,
+      });
+      continue;
+    }
     const r = spawnSync("/bin/sh", ["-c", command], {
       cwd: row.cwd,
       encoding: "utf8",
@@ -320,7 +400,18 @@ async function session(id: string): Promise<void> {
     c.unref();
     line({ type: "tool", tool: "Bash", command: leave.join(" "), pid: c.pid });
   }
+  if (script.busyMs !== undefined) sleepMs(script.busyMs);
   line({ type: "assistant", message: "done for now" });
+  if (script.stayAlive === true) {
+    withRoster((rows) => {
+      const r = rows.find((x) => x.id === id);
+      if (r !== undefined && r.pid === process.pid) {
+        r.state = "done";
+        r.status = "idle";
+      }
+    });
+    await new Promise<void>((r) => setTimeout(r, 3_600_000));
+  }
   sleepMs(script.idleMs ?? 1500);
   withRoster((rows) => {
     const r = rows.find((x) => x.id === id);
@@ -435,6 +526,12 @@ function resume(a: Parsed, target: string): number {
 function start(a: Parsed): number {
   if (knobs.failStart === true) {
     process.stderr.write("Not logged in. Run claude auth login.\n");
+    return 1;
+  }
+  if (!trusted(process.cwd())) {
+    process.stderr.write(
+      `Workspace not trusted. Run claude in ${process.cwd()} once and accept the trust prompt\n`,
+    );
     return 1;
   }
   const row: Row = {

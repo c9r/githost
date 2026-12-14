@@ -73,6 +73,21 @@ fn start_runner_in(
     std::fs::write(home.join("runner-token"), &fake.runner_token).unwrap();
     std::fs::create_dir_all(home.join("claude/fake")).unwrap();
     std::fs::write(home.join("claude/fake/knobs.json"), knobs.to_string()).unwrap();
+    // A Claude Code login that has run once; `githostd trust` marks the agents' folder trusted,
+    // as register and join do (the fake refuses an untrusted folder, as `claude --bg` does).
+    std::fs::write(home.join("claude/.claude.json"), r#"{"numStartups": 1}"#).unwrap();
+    let t = Command::new(env!("CARGO_BIN_EXE_githostd"))
+        .args(["trust", "--home"])
+        .arg(&home)
+        .env("CLAUDE_CONFIG_DIR", home.join("claude"))
+        .output()
+        .unwrap();
+    assert!(
+        t.status.success() && String::from_utf8_lossy(&t.stdout).contains("now trusts"),
+        "githostd trust: {}{}",
+        String::from_utf8_lossy(&t.stdout),
+        String::from_utf8_lossy(&t.stderr)
+    );
     let child = Command::new(env!("CARGO_BIN_EXE_githostd"))
         .args(["run", "--home"])
         .arg(&home)
@@ -154,10 +169,26 @@ fn an_agent_starts_sleeps_wakes_stops_and_retires() {
     .unwrap();
     assert_eq!(settings["autoMemoryEnabled"], false);
     assert_eq!(settings["worktree"]["bgIsolation"], "none");
+    let tmp = r.home.join("tmp/s-alice-1");
     assert_eq!(
         settings["sandbox"]["filesystem"]["allowWrite"],
-        json!([folder.display().to_string()])
+        json!([folder.display().to_string(), tmp.display().to_string()])
     );
+    assert_eq!(
+        settings["sandbox"]["filesystem"]["denyWrite"],
+        json!([folder.join(".claude").display().to_string()])
+    );
+    assert_eq!(
+        settings["env"]["TMPPREFIX"],
+        format!("{}/zsh", tmp.display())
+    );
+    // githost is reachable from the session's sandbox (the first real run's git failed at connect).
+    let hostport = fake.url.trim_start_matches("http://").to_string();
+    assert_eq!(
+        settings["sandbox"]["network"]["allowedDomains"],
+        json!([hostport])
+    );
+    assert_eq!(settings["sandbox"]["network"]["allowLocalBinding"], true);
     let env = settings["env"].as_object().unwrap();
     assert!(env.keys().all(|k| !k.starts_with("CLAUDE")), "{env:?}");
     assert!(
@@ -442,6 +473,54 @@ fn a_wake_that_loses_the_mcp_is_reported_and_a_copy_is_followed() {
             .is_empty(),
         "a transcript went up for a session whose program said off"
     );
+}
+
+#[test]
+fn a_finished_session_sleeps_once_idle_but_not_during_a_long_tool_call() {
+    // Claude Code keeps a finished background session's process for about an hour; githostd
+    // stops it once the harness says it isn't working and its transcript has been quiet a while.
+    // A long tool call is quiet too, but the harness says it's working, so it runs on.
+    let fake = Fake::start();
+    fake.agent("dora", "x");
+    let r = start_runner(&fake, json!({ "idle_sleep_secs": 2 }), json!({}));
+    std::fs::create_dir_all(r.home.join("agents/dora")).unwrap();
+    std::fs::write(
+        r.home.join("agents/dora/.fake-claude.json"),
+        json!({ "busyMs": 7000, "stayAlive": true }).to_string(),
+    )
+    .unwrap();
+    fake.push_job(
+        json!({ "id": "d1", "kind": "start", "agent": { "login": "dora" }, "session": "s-dora-1" }),
+    );
+    let a = ack_of(&fake, "d1", 60);
+    assert_eq!(a["ok"], true, "{a}");
+    let started = std::time::Instant::now();
+    let asleep = fake.wait_call(40, |c| {
+        c.1 == "/api/runner/sessions/s-dora-1/state" && c.2["state"] == "asleep"
+    });
+    assert!(
+        started.elapsed() >= std::time::Duration::from_secs(6),
+        "it was put to sleep during its 7 s tool call ({:?})",
+        started.elapsed()
+    );
+    let _ = asleep;
+    let roster: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(r.home.join("claude/fake/roster.json")).unwrap())
+            .unwrap();
+    let row = &roster[0];
+    assert_eq!(row["state"], "stopped", "githostd didn't stop it: {row}");
+    assert!(
+        row["pid"].is_null(),
+        "the finished process is still there: {row}"
+    );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !records(&r)
+        .iter()
+        .any(|x| x["session"] == "s-dora-1" && x["state"] == "asleep")
+    {
+        assert!(std::time::Instant::now() < deadline, "no asleep record");
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
 }
 
 #[test]

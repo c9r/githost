@@ -287,6 +287,10 @@ async function main(): Promise<void> {
 
   // Register this machine (the person's token, as the owner's run does), then point githostd at
   // the fake claude. This sandbox refuses Unix sockets, so the helpers listen on loopback.
+  // A Claude Code login that has run once: register marks the agents' folder trusted in it
+  // (the fake, like `claude --bg`, refuses an untrusted folder).
+  mkdirSync(join(home, "claude"), { recursive: true });
+  writeFileSync(join(home, "claude", ".claude.json"), '{"numStartups": 1}');
   execFileSync(
     githostd,
     [
@@ -301,7 +305,11 @@ async function main(): Promise<void> {
       "2",
     ],
     {
-      env: { ...process.env, GITHOST_TOKEN: person.token },
+      env: {
+        ...process.env,
+        GITHOST_TOKEN: person.token,
+        CLAUDE_CONFIG_DIR: join(home, "claude"),
+      },
       stdio: "inherit",
     },
   );
@@ -344,7 +352,6 @@ async function main(): Promise<void> {
       idleMs: 2500,
     }),
   );
-  mkdirSync(join(home, "claude"), { recursive: true });
   const log = createWriteStream(join(tmp, "githostd.log"));
   const runnerProc = spawn(githostd, ["run", "--home", home], {
     env: {
@@ -630,7 +637,11 @@ function must1<T>(v: T | undefined, what: string): T {
 }
 
 function authed(url: string, a: Agent): string {
-  return url.replace("://", `://${a.login}:${a.token ?? ""}@`);
+  // A scoped login has a `/`, which a URL's user part can't hold as is.
+  return url.replace(
+    "://",
+    `://${encodeURIComponent(a.login)}:${encodeURIComponent(a.token ?? "")}@`,
+  );
 }
 
 function grep(text: string, needle: string): string {

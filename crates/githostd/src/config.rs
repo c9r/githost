@@ -26,6 +26,12 @@ pub struct Config {
     /// a resume by full ID after a stop carries them and not to repeat them; the first real run
     /// checks it (the wake check reports when they didn't come back).
     pub resume_repeats_flags: bool,
+    /// The settings sources a session loads besides githostd's own (`--setting-sources`). The
+    /// default leaves out `user`: the person's plugins, hooks, permissions and sandbox paths
+    /// aren't the agent's. `null` loads Claude Code's default (all of them).
+    pub setting_sources: Option<String>,
+    /// Load only githost's MCP server (`--strict-mcp-config`), not the person's.
+    pub strict_mcp: bool,
     /// Environment variables carried from the runner's own environment into sessions, beyond the
     /// basics (PATH, HOME, USER, LOGNAME, SHELL, LANG, TMPDIR, CLAUDE_CONFIG_DIR). Anything named
     /// here reaches the agent: a credential named here works from wherever the agent sends it.
@@ -42,6 +48,10 @@ pub struct Config {
     pub report_secs: u64,
     /// Seconds after a wake by which the session's MCP must have asked for its token.
     pub wake_check_secs: u64,
+    /// A running session whose harness says it isn't working, and whose transcript has been quiet
+    /// this long, is stopped and becomes asleep (its conversation kept; a wake resumes it). 0
+    /// leaves it to the harness, which ends a finished background session after an hour.
+    pub idle_sleep_secs: u64,
 }
 
 impl Default for Config {
@@ -55,6 +65,8 @@ impl Default for Config {
             plugin_dir: None,
             permission_mode: None,
             resume_repeats_flags: false,
+            setting_sources: Some("project,local".into()),
+            strict_mcp: true,
             pass_env: Vec::new(),
             min_free_bytes: 5 << 30,
             reclaim_grace_secs: 24 * 3600,
@@ -62,6 +74,7 @@ impl Default for Config {
             tick_secs: 15,
             report_secs: 300,
             wake_check_secs: 60,
+            idle_sleep_secs: 300,
         }
     }
 }
