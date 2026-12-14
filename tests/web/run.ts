@@ -583,27 +583,12 @@ try {
   await check("signed out, / is the instance's public front page", async () => {
     const r = await b.get("/");
     expect(r.status === 200, `got ${r.status} ${r.location ?? ""}`);
-    expect(
-      /<h1 id="hero-title"[ >]/.test(r.html) &&
-        /Git, for the history of the program itself\./.test(r.html) &&
-        /What happens, exactly/.test(r.html),
-      "no hero or its sections",
-    );
-    expect(
-      /Room to try\.<br[^>]*>A record to trust\./.test(r.html),
-      "no sign-off",
-    );
+    // What the page does, not its wording: the copy is brand's and design's to change on main
+    // without editing this test.
+    expect(/<h1 id="hero-title"[ >]/.test(r.html), "no hero heading");
     expect(/href="\/signin"/.test(r.html), "no sign-in link");
     // The test host enables no sign-in provider, so nobody can join: no "Get started".
-    expect(
-      !/Get started/.test(r.html) && /by invitation/.test(r.html),
-      "offered joining without a provider",
-    );
-    expect(
-      /Plain git, nothing locked in\./.test(r.html) &&
-        /A hosted version is coming\./.test(r.html),
-      "no answers beneath",
-    );
+    expect(!/Get started/.test(r.html), "offered joining without a provider");
     // No PLANS configured: no pricing.
     expect(!/id="plans-title"/.test(r.html), "showed plans without PLANS");
     const v = await audit("/", r.html);
