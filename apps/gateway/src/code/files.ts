@@ -6,13 +6,15 @@
 //
 // Permission is a push's: pushCheck() (contents:write on that branch) and branch protection's push
 // rules (a commit made here is a fast-forward with no merges). The write counts toward the rate
-// limits like any write.
+// limits like any write. A path-limited writer (auth/paths.ts) may change only the files its
+// grants name, and only an admin, or a grant naming them, may change the hooks on the default branch:
+// a push's rules, checked here on the edits' paths (auth/can.ts pathsWritable), with no extra call.
 //
 // Subrequests, besides authorize(): one Repo DO call (stateFor) and one commitFiles call. Inside the
 // DO: one R2 put, plus one engine call when the tree mirror doesn't describe the tip, plus a delete
 // and a put per lost race with a push (at most 5 tries).
 import type { Authorized } from "../auth/authorize";
-import { protectionOf } from "../auth/can";
+import { pathsWritable, protectionOf } from "../auth/can";
 import {
   ghBody,
   ghError,
@@ -63,7 +65,7 @@ const mode = (v: unknown): number | undefined => {
 async function branchOf(
   c: V3Ctx,
   branch: unknown,
-): Promise<{ ref: string; tip: string }> {
+): Promise<{ ref: string; tip: string; head: string | null }> {
   if (branch !== undefined && (typeof branch !== "string" || branch === ""))
     ghFail(422, "branch must be a branch name");
   const name =
@@ -72,7 +74,11 @@ async function branchOf(
   const s = await c.repo.stateFor([named]);
   const ref = named ?? s.head;
   if (ref === null) return ghFail(404, "Branch not found");
-  return { ref, tip: s.refs.find((r) => r.name === ref)?.oid ?? ZERO_ID };
+  return {
+    ref,
+    tip: s.refs.find((r) => r.name === ref)?.oid ?? ZERO_ID,
+    head: s.head,
+  };
 }
 
 /** A new branch's name and where it starts (`from`: a branch, plain or refs/heads/…, or a commit id), in one read. */
@@ -80,7 +86,7 @@ async function newBranchOf(
   c: V3Ctx,
   branch: unknown,
   from: unknown,
-): Promise<{ ref: string; tip: string; from: string }> {
+): Promise<{ ref: string; tip: string; from: string; head: string | null }> {
   if (typeof from !== "string" || from === "")
     return ghFail(422, "from must be a branch name or a commit id");
   if (typeof branch !== "string" || branch === "")
@@ -102,11 +108,20 @@ async function newBranchOf(
     ? src
     : s.refs.find((r) => r.name === `refs/heads/${src}`)?.oid;
   if (at === undefined) return ghFail(404, `from: no branch ${src}`);
-  return { ref, tip: ZERO_ID, from: at };
+  return { ref, tip: ZERO_ID, from: at, head: s.head };
 }
 
-/** A push's permission and protection checks for moving `ref` from `tip` to a new commit. */
-function mayCommit(c: V3Ctx, ref: string, tip: string): void {
+/**
+ * A push's permission, path and protection checks for moving `ref` from `tip` to a new commit that
+ * changes `paths`; `head` is the default branch.
+ */
+function mayCommit(
+  c: V3Ctx,
+  ref: string,
+  tip: string,
+  paths: string[],
+  head: string | null,
+): void {
   // The new commit isn't known yet; any non-zero id asks can() about an update, not a deletion.
   const d = pushCheck(
     { ref, new: "1".repeat(40) },
@@ -114,6 +129,17 @@ function mayCommit(c: V3Ctx, ref: string, tip: string): void {
     "commit",
   );
   if (d.error !== null) ghFail(403, d.error);
+  const auth = c.auth as Authorized;
+  if (auth.policy !== null) {
+    const p = pathsWritable(
+      auth.subject,
+      auth.policy,
+      auth.role() ?? "read",
+      paths,
+      { complete: true, toDefault: ref === head },
+    );
+    if (!p.ok) ghFail(p.status, p.reason);
+  }
   const rule = c.policy !== null ? protectionOf(c.policy, ref) : null;
   const refused =
     rule !== null
@@ -131,8 +157,18 @@ const actorOf = (c: V3Ctx): Actor => ({
   ...c.actor,
 });
 
-async function commit(c: V3Ctx, req: CommitRequest): Promise<CommitResult> {
-  mayCommit(c, req.ref, req.expect ?? ZERO_ID);
+async function commit(
+  c: V3Ctx,
+  req: CommitRequest,
+  head: string | null,
+): Promise<CommitResult> {
+  mayCommit(
+    c,
+    req.ref,
+    req.expect ?? ZERO_ID,
+    req.edits.map((e) => e.path),
+    head,
+  );
   return c.repo.commitFiles(actorOf(c), req);
 }
 
@@ -204,7 +240,7 @@ async function postFiles(c: V3Ctx): Promise<Response> {
   // `from`: a new branch, `branch`, starting at a branch's tip or a commit, made by this commit.
   const start =
     b.from === undefined ? undefined : await newBranchOf(c, b.branch, b.from);
-  const { ref, tip } = start ?? (await branchOf(c, b.branch));
+  const { ref, tip, head } = start ?? (await branchOf(c, b.branch));
   // With every edit's base given, the tip doesn't matter, so `expect` may be left out: the commit
   // goes on the tip now (the bases are checked against it).
   const based = edits.every((e) => e.base !== undefined);
@@ -228,13 +264,17 @@ async function postFiles(c: V3Ctx): Promise<Response> {
     b.message,
     `Edit ${edits.length === 1 && only !== undefined ? only.path : `${edits.length} files`}\n`,
   );
-  const r = await commit(c, {
-    ref,
-    expect,
-    edits,
-    message: msg,
-    ...(start !== undefined ? { from: start.from } : {}),
-  });
+  const r = await commit(
+    c,
+    {
+      ref,
+      expect,
+      edits,
+      message: msg,
+      ...(start !== undefined ? { from: start.from } : {}),
+    },
+    head,
+  );
   if ("ok" in r)
     return ghJson(
       {
@@ -296,14 +336,18 @@ async function putContents(c: V3Ctx): Promise<Response> {
     return ghError(422, 'Invalid request.\n\n"content" wasn\'t supplied.');
   const content = b64(b.content);
   const base = sha(b.sha, "sha") ?? null;
-  const { ref, tip } = await branchOf(c, b.branch);
+  const { ref, tip, head } = await branchOf(c, b.branch);
   const msg = message(b.message, "");
-  const r = await commit(c, {
-    ref,
-    expect: tip === ZERO_ID ? null : tip,
-    edits: [{ path, content, base }],
-    message: msg,
-  });
+  const r = await commit(
+    c,
+    {
+      ref,
+      expect: tip === ZERO_ID ? null : tip,
+      edits: [{ path, content, base }],
+      message: msg,
+    },
+    head,
+  );
   if ("ok" in r) {
     const blob = r.ok.blobs[path];
     if (blob === undefined) throw new Error(`commit wrote no blob for ${path}`);
@@ -331,15 +375,19 @@ async function deleteContents(c: V3Ctx): Promise<Response> {
   const base = sha(b.sha, "sha");
   if (base === undefined || base === null)
     return ghError(422, 'Invalid request.\n\n"sha" wasn\'t supplied.');
-  const { ref, tip } = await branchOf(c, b.branch);
+  const { ref, tip, head } = await branchOf(c, b.branch);
   if (tip === ZERO_ID) return ghError(404, "Branch not found");
   const msg = message(b.message, "");
-  const r = await commit(c, {
-    ref,
-    expect: tip,
-    edits: [{ path, content: null, base }],
-    message: msg,
-  });
+  const r = await commit(
+    c,
+    {
+      ref,
+      expect: tip,
+      edits: [{ path, content: null, base }],
+      message: msg,
+    },
+    head,
+  );
   if ("ok" in r)
     return ghJson({
       content: null,

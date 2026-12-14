@@ -2,6 +2,7 @@
 // caller loads the Subject and the RepoPolicy once per request (auth/authorize.ts).
 import { parseRepo } from "../accounts/names";
 import { matchesAny, mostSpecific } from "../patterns";
+import { inside } from "./paths";
 import {
   ACTIONS,
   type Action,
@@ -22,6 +23,8 @@ export interface TokenLimits {
   expiresAt: number | null;
   /** Ref patterns narrowing writes further (our addition); absent: none. */
   refs?: string[] | undefined;
+  /** Folders and files narrowing writes further (auth/paths.ts); absent: every path. */
+  paths?: string[] | undefined;
 }
 
 /**
@@ -40,6 +43,11 @@ export interface AgentGrant {
    * must never read as unrestricted.
    */
   refs?: string[] | undefined;
+  /**
+   * Folders and files narrowing its writes (auth/paths.ts); undefined: every path. Its children's
+   * must each lie inside one of these (accounts/grant.ts exceeds).
+   */
+  paths?: string[] | undefined;
 }
 
 /** One link of an agent's chain: its creator, the creator's creator, ... ending at a person. */
@@ -101,7 +109,7 @@ export interface RepoPolicy {
   /** By lowercased login: a Map, so a login like `constructor` finds only its own grant. */
   collaborators: ReadonlyMap<
     string,
-    { role: Role; refs: string[] | undefined }
+    { role: Role; refs: string[] | undefined; paths?: string[] | undefined }
   >;
   /**
    * The grants of the caller's teams in the owner org (and, asked with a chain, its ancestors'
@@ -300,6 +308,114 @@ export function refScopes(s: Subject, r: RepoPolicy): string[][] {
         out.push(ga.refs);
     }
   return out;
+}
+
+/** A limit on the folders and files a subject may change, and whose it is (for the refusal). */
+export interface PathScope {
+  /** Whose limit this is: "builder-7's grant", "this token", "lead-2's grant (builder-7's creator)". */
+  source: string;
+  /** Folders (`projects/geocoding/`) and files (`AGENTS.md`): auth/paths.ts. */
+  paths: string[];
+}
+
+/**
+ * The path limits on the subject's writes to this repository; a change must lie inside every one.
+ * [] when it isn't path-limited: no check, and nothing to pay. Sources as refScopes: the direct
+ * grant's paths unless another source already gives write without them, the token's and the
+ * agent's grant's always, and an ancestor's own path-limited grant.
+ */
+export function pathScopes(s: Subject, r: RepoPolicy): PathScope[] {
+  const out: PathScope[] = [];
+  if (s.type === "Anonymous" || s.job !== undefined) return out;
+  const g = r.collaborators.get(lc(s.login));
+  if (g?.paths !== undefined && rank(inheritedRole(s, r)) < rank("write"))
+    out.push({ source: `${s.login}'s grant`, paths: g.paths });
+  if (s.token?.paths !== undefined)
+    out.push({ source: "this token", paths: s.token.paths });
+  if (s.grant?.paths !== undefined)
+    out.push({ source: `${s.login}'s agent grant`, paths: s.grant.paths });
+  if (r.chainOrgs !== undefined)
+    for (const a of s.chain) {
+      const ga = r.collaborators.get(lc(a.login));
+      if (
+        ga?.paths !== undefined &&
+        rank(inheritedRole(ancestorSubject(a, r), r)) < rank("write")
+      )
+        out.push({
+          source: `${a.login}'s grant (${s.login}'s creator)`,
+          paths: ga.paths,
+        });
+    }
+  return out;
+}
+
+/** A path write's refusal. */
+export type PathRefusal = {
+  ok: false;
+  status: 403;
+  reason: string;
+  /** The first path outside, or null when the change couldn't be read whole. */
+  path: string | null;
+  source: string;
+};
+
+/**
+ * Whether every changed path lies inside every scope; the first refusal names the path and the
+ * scope. `complete` false: the list was capped, so a path-limited writer fails closed.
+ */
+export function pathsAllowed(
+  scopes: readonly PathScope[],
+  changed: readonly string[],
+  complete: boolean,
+): { ok: true } | PathRefusal {
+  if (scopes.length === 0) return { ok: true };
+  for (const p of changed)
+    for (const sc of scopes)
+      if (!sc.paths.some((e) => inside(p, e)))
+        return {
+          ok: false,
+          status: 403,
+          reason: `${sc.source} allows writing ${sc.paths.join(", ")} only; this changes ${p}`,
+          path: p,
+          source: sc.source,
+        };
+  if (!complete)
+    return {
+      ok: false,
+      status: 403,
+      reason: `this change is larger than githost checks against ${scopes[0]!.source} at once; make it smaller`,
+      path: null,
+      source: scopes[0]!.source,
+    };
+  return { ok: true };
+}
+
+/** What judges pushes: an admin's to change, or a path grant's that names it (pushhooks/push.ts). */
+export const HOOKS_PATH = ".githost/register.ts";
+
+/**
+ * A write's paths (a merge's, a server-side commit's): pathsAllowed with the subject's scopes, and,
+ * on the default branch, `.githost/register.ts` an admin's or a path grant's that names it, as
+ * pushes are (pushhooks/push.ts). Pure: no I/O.
+ */
+export function pathsWritable(
+  s: Subject,
+  r: RepoPolicy,
+  role: Role,
+  changed: readonly string[],
+  opts: { complete: boolean; toDefault: boolean },
+): { ok: true } | PathRefusal {
+  const scopes = pathScopes(s, r);
+  if (scopes.length > 0) return pathsAllowed(scopes, changed, opts.complete);
+  if (opts.toDefault && role !== "admin" && changed.includes(HOOKS_PATH))
+    return {
+      ok: false,
+      status: 403,
+      reason: `only a repository admin, or a grant naming .githost/, can change the hooks (${HOOKS_PATH})`,
+      path: HOOKS_PATH,
+      source: "the repository's hooks",
+    };
+  return { ok: true };
 }
 
 function tokenCoversRepo(t: TokenLimits, r: RepoPolicy): boolean {

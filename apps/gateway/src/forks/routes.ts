@@ -127,7 +127,7 @@ async function createFork(c: V3Ctx): Promise<Response> {
   // The forker administers a fork made into an org; in their own namespace they own it already.
   const grants: NewGrant[] =
     login !== undefined && owner.toLowerCase() !== login.toLowerCase()
-      ? [{ login, role: "admin", refs: null }]
+      ? [{ login, role: "admin", refs: null, paths: null }]
       : [];
   const visibility =
     owner.toLowerCase() === ACCEPTANCE_ORG

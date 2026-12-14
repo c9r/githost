@@ -23,7 +23,12 @@ import {
 import type { PackRow } from "./repo";
 import { commitSubjects } from "./api";
 import { pushCheck, reviewTarget } from "./policy";
-import { association, protectionOf } from "./auth/can";
+import {
+  association,
+  pathsAllowed,
+  pathScopes,
+  protectionOf,
+} from "./auth/can";
 import { type PushCheck, protectedPush } from "./pulls/push";
 import type { Authorized } from "./auth/authorize";
 import { repoHtmlUrl, type RepoRef } from "./accounts/names";
@@ -275,6 +280,36 @@ interface EngineReceive {
   paths?: ({ ref: string } & PushPaths)[] | undefined;
   /** Push hooks (pushhooks.rs): change lists for the matchers sent, and `.githost/` when it changes. */
   hooks?: EngineHooks | undefined;
+  /** Path grants (pathgrant.rs): per checked branch, what it introduces outside the scopes sent. */
+  paths_outside?: PathsOutside[] | undefined;
+}
+
+/** One branch's path grant check (pathgrant.rs RefCheck). */
+interface PathsOutside {
+  ref: string;
+  outside?: string[] | undefined;
+  count?: number | undefined;
+  unknown?: boolean | undefined;
+}
+
+/**
+ * A branch update's refusal under path grants (auth/paths.ts), or null. `check` missing means the
+ * engine didn't answer for the ref: refused, as unknown is (fail closed).
+ */
+function pathRefusal(
+  scopes: ReturnType<typeof pathScopes>,
+  check: PathsOutside | undefined,
+): string | null {
+  if (check === undefined || check.unknown === true) {
+    const r = pathsAllowed(scopes, [], false);
+    return r.ok ? null : r.reason;
+  }
+  const first = check.outside?.[0];
+  if (first === undefined) return null;
+  const r = pathsAllowed(scopes, [first], true);
+  if (r.ok) return null;
+  const more = (check.count ?? 1) - 1;
+  return more > 0 ? `${r.reason} (and ${more} more)` : r.reason;
 }
 
 /** A side-band progress line (band 2): git prints it as `remote: <text>`. */
@@ -352,6 +387,10 @@ export async function receivePack(
     return pushRefused(admission.refusal, origin);
   }
   const state = { packs: live.map((p) => p.key) };
+  // Path grants: a path-limited writer's scopes go to the engine, which answers what each branch
+  // introduces outside them, in this same call. Everyone else sends nothing and pays nothing.
+  const scopes =
+    auth.policy !== null ? pathScopes(auth.subject, auth.policy) : [];
   const key = `${repo.key}/${Date.now()}-${crypto.randomUUID()}.pack`;
   let checked: EngineReceive;
   try {
@@ -376,6 +415,13 @@ export async function receivePack(
           // Push hooks: the registration's matchers, only when there is one (src/pushhooks/).
           ...(start.hooks !== undefined
             ? { "x-githost-hooks": specHeader(start.hooks) }
+            : {}),
+          ...(scopes.length > 0
+            ? {
+                "x-githost-paths": encodeURIComponent(
+                  JSON.stringify({ s: scopes.map((x) => x.paths) }),
+                ),
+              }
             : {}),
         },
         body: whole,
@@ -531,6 +577,9 @@ export async function receivePack(
   const protectedChecks = new Map(
     (checked.protected ?? []).map((x) => [x.ref, x]),
   );
+  const pathChecks = new Map(
+    (checked.paths_outside ?? []).map((x) => [x.ref, x]),
+  );
   for (const c of cmds.commands) {
     let error: string | null = null;
     let bypass: string | null = null;
@@ -553,6 +602,14 @@ export async function receivePack(
           : null;
       if (rule !== null)
         error = protectedPush(c, rule, protectedChecks.get(c.ref));
+      // Path grants: a branch created or updated is checked on what it introduces.
+      if (
+        error === null &&
+        scopes.length > 0 &&
+        c.ref.startsWith("refs/heads/") &&
+        c.new !== ZERO_ID
+      )
+        error = pathRefusal(scopes, pathChecks.get(c.ref));
     }
     seen.add(c.ref);
     if (error !== null) results.set(c.ref, error);
@@ -617,6 +674,9 @@ export async function receivePack(
     updates,
     pusher: { name: agent, kind: auth.actor.kind },
     admin,
+    // A path-limited writer's update that got here changes only paths its grants name, so a
+    // change to the hooks is one a grant naming .githost/ allows.
+    hooksGranted: scopes.length > 0,
     skip: skipOpt === "skip",
     bundleCode: async (bundle) => {
       const code = await stub.pushHookBundle(bundle);

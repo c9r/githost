@@ -81,9 +81,9 @@ most 8). `agent_owner` stays the namespace and billing root: an agent's agents h
 - **An agent makes one** with `POST /api/v3/user/agents` `{"login", "name"?, "grant"}`, with its
   own full-access token. The `grant` is required, and is what the new agent may do at most:
   `{"permissions": {<permission>: "read"|"write"}, "repositories": "all" | ["owner/name", …≤100],
-  "refs"?: [pattern, …≤20], "expires_at"?: ISO 8601}`, the fine-grained token's shape. It must lie
+  "refs"?: [pattern, …≤20], "paths"?: [path, …≤64], "expires_at"?: ISO 8601}`, the fine-grained token's shape. It must lie
   within the creator's own grant: a wider permission, another repository, a ref outside the
-  creator's patterns or a later expiry is `422 "the grant exceeds this agent's own: …"`, naming
+  creator's patterns, a path outside the creator's `paths` ([Path grants](auth.md#path-grants)) or a later expiry is `422 "the grant exceeds this agent's own: …"`, naming
   the excess. A person (or org owner) may give a grant too; without one, the agent does what its
   roles allow. The `201 Agent` also has `chain` `[{"login", "id", "type"}]` and `grant`.
   An agent's `GET /api/v3/user/agents` lists the agents it made.

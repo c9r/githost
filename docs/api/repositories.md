@@ -25,8 +25,8 @@ enforce the per-invocation subrequest budget in every mode; responses carry
 
 ### `POST /api/repos` (admins anywhere; people under their own login; org owners in the org)
 `{"name", "owner"?: login (default "acceptance"), "visibility"?: "private"|"public",
-"writers"?: [name | {"name", "refs": [pattern]}], "readers"?: [name], "collaborators"?:
-[{"login", "role", "refs"?}], "protected"?: [pattern]}` → `201 {"name", "full_name",
+"writers"?: [name | {"name", "refs"?: [pattern], "paths"?: [path]}], "readers"?: [name], "collaborators"?:
+[{"login", "role", "refs"?, "paths"?}], "protected"?: [pattern]}` → `201 {"name", "full_name",
 "owner", "id", "visibility", "url"}`. With the default owner it is the same as
 `POST /acceptance/repos`, plus ref scoping and protection. Its grants are added at once, so
 they may name only agents the creator or the owner owns (a site admin: also agents with no owner);
@@ -36,7 +36,7 @@ site admin's repository in `acceptance` is the acceptance endpoint's, and its gr
 ### `GET /api/repos/:repo`
 `{"name", "full_name", "owner", "id", "visibility", "url", "role", "permission", "permissions",
 "defaultBranch", "createdAt", "protected": [pattern], "grants": [{"name", "kind", "role",
-"permission", "refs": [pattern]|null}], "teams": [{"slug", "role"}], "record": bool}`
+"permission", "refs": [pattern]|null, "paths": [path]|null}], "teams": [{"slug", "role"}], "record": bool}`
 
 `grants` and `teams` are `null` when they're hidden from you: you're reading the repository only
 because it's public (signed in or not), so you see its owner and not who else has access. `[]`
@@ -70,7 +70,7 @@ are `reader`, write and maintain `writer`). `permissions` is the same as GitHub'
 `{pull, triage, push, maintain, admin}`, each true at and below the caller's role.
 
 ### `PUT /api/repos/:repo/grants/:name` (repository admins)
-`{"role": "read"|"triage"|"write"|"maintain"|"admin" (or "reader"|"writer"), "refs"?: [pattern]|null}` → `200 grant` when added
+`{"role": "read"|"triage"|"write"|"maintain"|"admin" (or "reader"|"writer"), "refs"?: [pattern]|null, "paths"?: [path]|null}` → `200 grant` when added
 at once, or `201 {"name", "invitation"}` when invited, by the same rule as the PUT collaborator
 of `/api/v3` (see "Repository invitations"). `DELETE` removes it (`204`).
 
@@ -165,13 +165,13 @@ An upload never completed expires with R2's lifecycle rule for `tmp/`
   the last pusher's own approval doesn't count with `require_last_push_approval`), no
   outstanding change requests, every review conversation resolved when
   `required_conversation_resolution` (any revision, outdated threads too), required checks passing at the head, the head containing the
-  base's tip when `strict`, the merger an approver when `require_merger_approval`, and no
+  base's tip when `strict`, and no
   `lock_branch`. `bypass_pull_request_allowances` users, and members of its teams, skip the
   review requirements (and may push directly);
   repository admins skip everything (except lock, draft and conflicts) when `enforce_admins` is
   off. A refused merge is `405` with `merge_blockers`. `GET …/pulls/:n` shows the same as
   `merge_blockers: [{rule, reason, hint, scope: "pull"|"you"}]` (scope `you`: only the caller is
-  blocked, e.g. the author) and `mergeable_state`: `draft`, `dirty` (conflicts), `blocked`,
+  blocked) and `mergeable_state`: `draft`, `dirty` (conflicts), `blocked`,
   `behind` (strict, head lacks the base tip), `unstable` (non-required checks failing),
   `clean` or `unknown`.
 - **Pushes** to a ref under a rule: refused if it requires pull requests, unless the pusher is

@@ -88,7 +88,7 @@ export type Invited = { added: Role | null } | { invitation: Invitation };
 export async function inviteOrAdd(
   c: Pick<V3Ctx, "env" | "subject" | "policy" | "repo" | "full" | "origin">,
   a: AccountRef,
-  grant: { role: Role; refs: string[] | null },
+  grant: { role: Role; refs: string[] | null; paths: string[] | null },
   by: Actor,
 ): Promise<Invited> {
   const col: Collaborator & { id: number } = {
@@ -96,6 +96,7 @@ export async function inviteOrAdd(
     type: a.type,
     role: grant.role,
     refs: grant.refs,
+    paths: grant.paths,
     id: a.id,
   };
   // An id of 0 is none (a deferred item: 0 should not mean absent).

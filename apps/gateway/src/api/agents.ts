@@ -347,7 +347,7 @@ async function treeOf(
     if (asAgent)
       ghFail(
         422,
-        "an agent making an agent gives it a grant: {permissions, repositories, refs?, expires_at?} within its own",
+        "an agent making an agent gives it a grant: {permissions, repositories, refs?, paths?, expires_at?} within its own",
       );
     return { owner, creator, chain, grant: null, names: new Map() };
   }
@@ -370,6 +370,7 @@ async function treeOf(
         ? "all"
         : input.repositories.map((n) => ids.get(n)!),
     refs: input.refs,
+    paths: input.paths,
     expiresAt: input.expiresAt,
   };
   const names = new Map([...ids].map(([n, id]) => [id, n] as [number, string]));

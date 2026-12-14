@@ -29,6 +29,7 @@ import { matchesAny } from "./patterns";
 import type { Kind, Principal } from "./registry";
 import type { EventQuery, Reader } from "./events/feed";
 import type { Action } from "./auth/actions";
+import { parsePaths } from "./auth/paths";
 import {
   type Authorized,
   authenticate,
@@ -128,6 +129,13 @@ const protectedList = (v: unknown, field: string): string[] => {
   return new Set(pats).size <= MAX_RULES
     ? pats
     : fail(422, `at most ${MAX_RULES} protected patterns`);
+};
+
+/** A grant's `paths` from a request (auth/paths.ts): null (every path) when absent; 400 when malformed. */
+const pathsField = (v: unknown): string[] | null => {
+  if (v === undefined || v === null) return null;
+  const p = parsePaths(v, "paths");
+  return typeof p === "string" ? fail(400, p) : p;
 };
 
 /** `?limit=`, at most `max`; missing or 0 asks for `def`. */
@@ -502,6 +510,7 @@ async function repoRoutes(
             role: legacyRole(g.role),
             permission: g.role,
             refs: g.refs,
+            paths: g.paths,
           })),
       teams:
         inside && orgView
@@ -570,6 +579,7 @@ async function repoRoutes(
     const role = parseRole(v.role);
     const refs =
       v.refs === undefined || v.refs === null ? null : patterns(v.refs, "refs");
+    const paths = pathsField(v.paths);
     const [acct] = await accountsForWrite(env, [b]);
     if (acct === undefined || acct.type === "Organization")
       fail(404, "no such user or agent");
@@ -585,7 +595,7 @@ async function repoRoutes(
     // Loaded here, not at the top: v3-invitations imports the v3 router, which imports this module's peers.
     const { invitationShape, inviteOrAdd } =
       await import("./api/v3-invitations");
-    const out = await inviteOrAdd(ic, acct!, { role, refs }, actor(c));
+    const out = await inviteOrAdd(ic, acct!, { role, refs, paths }, actor(c));
     if ("invitation" in out)
       return json(
         {
@@ -593,6 +603,7 @@ async function repoRoutes(
           role: null,
           permission: null,
           refs: null,
+          paths: null,
           invitation: invitationShape(
             ic.origin,
             {
@@ -612,6 +623,7 @@ async function repoRoutes(
       role: legacyRole(role),
       permission: role,
       refs,
+      paths,
     });
   }
   if (
@@ -1557,11 +1569,19 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     const role = parseRole(v.role);
     const refs =
       v.refs === undefined || v.refs === null ? null : patterns(v.refs, "refs");
+    const paths = pathsField(v.paths);
     const [acct] = await accountsForWrite(env, [parts[4]]);
     if (acct === undefined || acct.type === "Organization")
       fail(404, "no such user or agent");
     await c.stub.setCollaborator(
-      { login: acct!.login, type: acct!.type, role, refs, id: acct!.id },
+      {
+        login: acct!.login,
+        type: acct!.type,
+        role,
+        refs,
+        paths,
+        id: acct!.id,
+      },
       actor(c),
       true,
     );
@@ -1570,6 +1590,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
       role: legacyRole(role),
       permission: role,
       refs,
+      paths,
       restore: true,
     });
   }
@@ -1696,11 +1717,16 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
         fail(400, "bad writers/readers/collaborators");
       const grants = new Map<string, NewGrant>();
       for (const r of readers as string[])
-        grants.set(r.toLowerCase(), { login: r, role: "read", refs: null });
+        grants.set(r.toLowerCase(), {
+          login: r,
+          role: "read",
+          refs: null,
+          paths: null,
+        });
       for (const w of writers) {
         const g: NewGrant =
           typeof w === "string"
-            ? { login: w, role: "write", refs: null }
+            ? { login: w, role: "write", refs: null, paths: null }
             : typeof w === "object" &&
                 w !== null &&
                 typeof (w as { name?: unknown }).name === "string"
@@ -1711,6 +1737,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
                     (w as { refs?: unknown }).refs == null
                       ? null
                       : patterns((w as { refs: unknown }).refs, "refs"),
+                  paths: pathsField((w as { paths?: unknown }).paths),
                 }
               : fail(400, "bad writer");
         grants.set(g.login.toLowerCase(), g);
@@ -1722,6 +1749,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
           login,
           role: parseRole(o.role ?? o.permission),
           refs: o.refs == null ? null : patterns(o.refs, "refs"),
+          paths: pathsField(o.paths),
         });
       }
       const visibility =

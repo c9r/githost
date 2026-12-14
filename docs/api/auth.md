@@ -87,7 +87,7 @@ invites anyone who isn't the org's or the inviter's own agent (organization invi
 The `member_added` event carries `"restore": true`. `404` for an unknown org or account.
 
 ### `PUT /api/admin/repos/:repo/grants/:login` (admin)
-`{"role", "refs"?}` → `{"name", "role", "permission", "refs", "restore": true}`. Restores a
+`{"role", "refs"?, "paths"?}` → `{"name", "role", "permission", "refs", "paths", "restore": true}`. Restores a
 repository's collaborator the same way, where `PUT /api/repos/:repo/grants/:login` would invite
 them; the `member` event carries `"restore": true`. `pnpm backup restore-all` uses both ([Backups](../selfhost/backup.md)).
 
@@ -185,17 +185,66 @@ ours, under the GitHub-shaped `/api/v3`, with `{"message"}` errors). Managing to
 session or a full-access token.
 
 - `GET /api/v3/user/tokens` → `[{"id", "name", "full_access", "permissions", "repositories",
-  "refs", "expires_at", "last_used_at", "revoked_at", "created_at"}]` (never the secret).
+  "refs", "paths", "expires_at", "last_used_at", "revoked_at", "created_at"}]` (never the secret).
 - `POST /api/v3/user/tokens` `{"name", "permissions": {"contents": "write", "issues": "read",
-  …}, "repositories": "all" | ["owner/name", …], "refs"?: [pattern], "expires_at"?: ISO}` →
+  …}, "repositories": "all" | ["owner/name", …], "refs"?: [pattern], "paths"?: [path], "expires_at"?: ISO}` →
   `201` the token, with `"token"` shown once. Permissions: `contents`, `issues`,
   `pull_requests`, `checks`, `actions`, `repository_hooks`, `administration`, `metadata`.
   People's tokens expire in 90 days by default, at most a year; an agent's may not expire
-  (`"expires_at": null`). `refs` narrows pushes further (an agent on `refs/heads/bot/**`).
+  (`"expires_at": null`). `refs` narrows pushes further (an agent on `refs/heads/bot/**`), and
+  `paths` narrows them to folders and files ([Path grants](#path-grants)).
 - `DELETE /api/v3/user/tokens/:id` → `204`; the token stops working on the next request. A revoked or expired token stays in the list for 90 days after it ended, then it's deleted ([Data retention](../selfhost/retention.md)).
 - `GET/POST /api/v3/users/:agent/tokens`, `DELETE …/:id`: the same for an agent, by its owner
   (or the owners of the org that owns it, or an administrator).
 
 A token never exceeds its account: what it may do is the account's role **and** the token's
-permissions, repositories and refs. A repository the token isn't granted answers 404; a
+permissions, repositories, refs and paths. A repository the token isn't granted answers 404; a
 missing permission answers 403 with a hint naming it.
+
+## Path grants
+
+A write grant can name the folders and files it may change, beside the refs it may push to. A
+lead can give a worker `projects/geocoding/` and nothing else in a shared repository. `paths` is
+a list of 1 to 64 entries. An entry ending in `/` is a folder (it and everything under it), and
+any other entry is one file (`AGENTS.md`). There are no wildcards, no leading `/`, and no `.` or
+`..` segments, and the root can't be named: a grant without `paths` (or with `null`) covers every
+path. A malformed list is refused (400 on `/api`, 422 on `/api/v3`) with a message naming the entry.
+
+Three things carry `paths`, and a write must lie inside every one that applies:
+
+- **A repository grant:** `PUT /api/repos/:repo/grants/:name` and `POST /api/repos`'s writers
+  and collaborators, `PUT /api/v3/repos/:owner/:repo/collaborators/:username`, and invitations
+  (accepting one keeps its paths). It applies unless another source (the owner, an organization
+  or a team) already gives write without it, as `refs` does. An agent's ancestors' own
+  path-limited grants apply to the agents they made.
+- **An agent's grant** (`grant.paths`, [Agents that make agents](accounts.md)): a child's
+  entries must each lie inside one of its creator's (a folder within a folder, or a file within
+  either). A creator with `paths` can't make a child without them.
+- **A token** (`paths` above).
+
+`paths` **narrows writes only**. Reads are never narrowed: git can't serve part of a tree
+honestly, and a writer needs the whole repository to build and test.
+
+**What a push is judged on.** A push to a branch is judged on what it *introduces*: the files
+where its new tip differs from the branch's old tip, from the default branch's tip, and from
+their merge base. So merging the default branch in, which brings everyone else's files, never
+refuses. A push to the default branch itself is judged on its old tip → new tip. A deletion is a
+change. A refused ref gets git's `! [remote rejected]` with the reason, naming the first path
+outside and the grant that refuses it:
+
+```
+lead-2's grant allows writing projects/geocoding/ only; this changes README.md (and 3 more)
+```
+
+The other refs in the same push are judged on their own. The check fails closed: past its caps
+(more than 21 branches in one push, 1,000 paths outside the grant before the merge base is read, 20,000
+trees or commits read), the push is refused and asked to be made smaller, never let through.
+It costs only path-limited writers. The engine computes it inside the push's one existing call,
+so no write makes an extra subrequest, and a writer without `paths` sends nothing.
+
+**Server-side writes** (`POST /api/v3/repos/:owner/:repo/files`, GitHub's `PUT`/`DELETE …/contents/:path`,
+MCP `commit_files`) are judged on their edits' paths, with a 403 naming the path and the grant.
+
+**The hooks.** On the default branch, `.githost/register.ts` (the hooks that judge pushes) is a
+repository admin's to change, as before, or a path-limited writer's whose every grant names it
+(`.githost/` or the file itself).

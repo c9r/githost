@@ -141,6 +141,7 @@ export async function resolveGrant(
         ? "all"
         : input.repositories.map((n) => ids.get(n)!),
     refs: input.refs,
+    paths: input.paths,
     expiresAt: input.expiresAt,
   };
   return {

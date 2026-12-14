@@ -288,6 +288,7 @@ const PARTS = [
   "record",
   "conversations",
   "files",
+  "paths",
   "mcp",
   "plugin",
   "oauth",
@@ -2581,6 +2582,7 @@ async function main() {
     await (await import("./conversations.ts")).run(helpers);
   // Server-side commits: POST /files and GitHub's contents writes (tests/api/files.ts).
   if (part("files")) await (await import("./files.ts")).run(helpers);
+  if (part("paths")) await (await import("./path-grants.ts")).run(helpers);
   // Push hooks: .githost/register.ts end to end with plain git (tests/api/pushhooks.ts).
   if (part("hooks"))
     await (await import("./pushhooks.ts")).pushHooks(helpers).catch((e) => {

@@ -705,6 +705,7 @@ export class Repo extends CountedDurableObject<Env> {
               login: c.login,
               role: c.role,
               refs: c.refs,
+              paths: c.paths,
             })),
           ],
         },
@@ -980,6 +981,7 @@ export class Repo extends CountedDurableObject<Env> {
           member: { login: c.login, type: c.type },
           role: c.role,
           refs: c.refs,
+          paths: c.paths,
           changes: { permission: { from: prev, to: c.role } },
           ...(restore ? { restore: true } : {}),
         },
@@ -1072,6 +1074,7 @@ export class Repo extends CountedDurableObject<Env> {
                 member: { login: c.login, type: c.type },
                 role: c.role,
                 refs: c.refs,
+                paths: c.paths,
                 changes: { permission: { from: out.added, to: c.role } },
               },
             }
@@ -1108,6 +1111,7 @@ export class Repo extends CountedDurableObject<Env> {
           type: inv.type,
           role: inv.role,
           refs: inv.refs,
+          paths: inv.paths,
           id: inv.accountId,
         });
         return inv;
@@ -1121,6 +1125,7 @@ export class Repo extends CountedDurableObject<Env> {
                 member: { login: inv.login, type: inv.type },
                 role: inv.role,
                 refs: inv.refs,
+                paths: inv.paths,
                 changes: { permission: { from: null, to: inv.role } },
                 inviter: { login: inv.inviter, id: inv.inviterId },
               },
