@@ -95,7 +95,14 @@ import {
   subjectOf,
 } from "./retire";
 import { INVITATION_TTL_MS, INVITATIONS_PER_DAY } from "../repo/access";
-import { alarmBy, pruneByTime, retain, retainBy } from "../retention";
+import {
+  alarmBy,
+  alone,
+  backingOff,
+  pruneByTime,
+  retain,
+  retainBy,
+} from "../retention";
 import { lookupAccounts } from "../registry-client";
 import { narrowNotice, narrowPage } from "./narrow";
 import { warnIfLarge } from "../storagewatch";
@@ -1932,6 +1939,7 @@ export class Account extends CountedDurableObject<Env> {
           "revoke cascade: allSettled gave fewer results than calls",
         );
       if (o.status === "rejected") {
+        this.cascadeMissed++;
         console.error(
           `revoke cascade ${this.info()?.login} → ${c.login}: ${o.reason instanceof Error ? o.reason.message : String(o.reason)}`,
         );
@@ -2044,16 +2052,20 @@ export class Account extends CountedDurableObject<Env> {
   /** The alarm's cascade step: a page, then again soon while any is left. */
   private async cascadeWork(): Promise<void> {
     if (this.cascadeState() === undefined) return;
-    try {
-      await this.cascadePage(CASCADE_PAGE);
-    } catch (e) {
-      console.error(
-        `revoke cascade ${this.info()?.login}: ${(e as Error).message}`,
-      );
-    }
+    const missed = this.cascadeMissed;
+    await this.cascadePage(CASCADE_PAGE);
     if (this.cascadeState() !== undefined)
       await alarmBy(this.ctx.storage, Date.now() + 1000);
+    // A child that didn't answer: the alarm's pass backs off before trying it again, rather than
+    // waking every second while it can't answer (src/retention.ts alone).
+    if (this.cascadeMissed !== missed)
+      throw new Error(
+        `revoke cascade ${this.info()?.login}: a child didn't answer`,
+      );
   }
+
+  /** Counts the cascade pages that stopped at a child that didn't answer (cascadeWork's backoff). */
+  private cascadeMissed = 0;
 
   // ---- retiring (V2-3; accounts/retire.ts) ----
 
@@ -2155,7 +2167,7 @@ export class Account extends CountedDurableObject<Env> {
       this.accountEvent(a, "retired", by);
     });
     await retainBy(this.ctx.storage, "tokens", now + ENDED_TOKEN_KEEP_MS);
-    if (state.phase !== "done") await this.ctx.storage.setAlarm(now + 100);
+    if (state.phase !== "done") await alarmBy(this.ctx.storage, now + 100);
     await this.outbox.flush();
     return {
       account: this.info()!,
@@ -2209,7 +2221,7 @@ export class Account extends CountedDurableObject<Env> {
       accountStub(this.env, to).addChild(a.id, a.login),
       was !== null ? accountStub(this.env, was).dropChild(a.id) : null,
     ]);
-    await this.ctx.storage.setAlarm(Date.now() + 100);
+    await alarmBy(this.ctx.storage, Date.now() + 100);
     return true;
   }
 
@@ -2223,7 +2235,7 @@ export class Account extends CountedDurableObject<Env> {
       "UPDATE account SET chain = ?, rechain_after = ''",
       JSON.stringify(chain.slice(0, MAX_CHAIN)),
     );
-    await this.ctx.storage.setAlarm(Date.now() + 100);
+    await alarmBy(this.ctx.storage, Date.now() + 100);
     return true;
   }
 
@@ -2266,10 +2278,12 @@ export class Account extends CountedDurableObject<Env> {
         after,
         chain,
       );
-      if (next !== null) await this.ctx.storage.setAlarm(Date.now() + 1000);
+      if (next !== null) await alarmBy(this.ctx.storage, Date.now() + 1000);
     } catch (e) {
-      console.error(`rechain ${a.login}: ${(e as Error).message}`);
-      await this.ctx.storage.setAlarm(Date.now() + 60_000);
+      // The alarm's pass backs off and tries the page again (src/retention.ts alone).
+      throw new Error(`rechain ${a.login}: ${(e as Error).message}`, {
+        cause: e,
+      });
     }
   }
 
@@ -2331,14 +2345,15 @@ export class Account extends CountedDurableObject<Env> {
         else s.after = page.next;
       }
     } catch (e) {
-      // A DO or D1 that can't answer now: the next alarm tries the page again.
-      console.error(`retire ${a.login}: ${(e as Error).message}`);
-      await this.ctx.storage.setAlarm(now + 60_000);
-      return;
+      // A DO or D1 that can't answer now: the alarm's pass backs off and tries the page again
+      // (src/retention.ts alone).
+      throw new Error(`retire ${a.login}: ${(e as Error).message}`, {
+        cause: e,
+      });
     }
     this.sql.exec("UPDATE account SET retire = ?", JSON.stringify(s));
     if (s.phase !== "done") {
-      await this.ctx.storage.setAlarm(now + 1000);
+      await alarmBy(this.ctx.storage, now + 1000);
       return;
     }
     if (s.to === null) return;
@@ -3087,22 +3102,37 @@ export class Account extends CountedDurableObject<Env> {
    * it was made before ids were kept: one Registry lookup, once per account, never on a request.
    */
   override async alarm(): Promise<void> {
-    await this.backfillOwner();
+    // Each pass stands alone (src/retention.ts alone and retain): one that throws is logged, the
+    // rest still run, and it is tried again backing off from a minute to an hour while it keeps
+    // failing. A subrequest budget overrun propagates.
+    const st = this.ctx.storage;
+    await alone(st, "owner", Date.now(), () => this.backfillOwner());
     // One page of paged work per alarm (≤ 12 subrequests; CEILINGS.Account), the first that has
     // any: a revocation's cascade, the V2 walk, an orphan job, then a retirement (which waits for
     // the walk) or else a chain re-stored.
     const settled = this.needsOwner() === undefined;
-    const works: { pending: () => boolean; run: () => Promise<void> }[] = [
+    const works: {
+      name: string;
+      pending: () => boolean;
+      run: () => Promise<void>;
+    }[] = [
       {
+        name: "cascade",
         pending: () => this.cascadeState() !== undefined,
         run: () => this.cascadeWork(),
       },
       {
+        name: "tree",
         pending: () => this.treeWork() !== undefined,
         run: () => this.backfillTree(),
       },
-      { pending: () => this.orphanJob(), run: () => this.orphanWork() },
       {
+        name: "orphans",
+        pending: () => this.orphanJob(),
+        run: () => this.orphanWork(),
+      },
+      {
+        name: "retire",
         pending: () => {
           const s = this.retireState();
           return settled && s !== undefined && s.phase !== "done";
@@ -3110,29 +3140,41 @@ export class Account extends CountedDurableObject<Env> {
         run: () => this.retireWork(),
       },
       {
+        name: "rechain",
         pending: () => settled && this.rechainAfter() !== null,
         run: () => this.rechainWork(),
       },
       // An org notice's next page of owners (1 sendBatch).
       {
+        name: "notices",
         pending: () => this.noticePage() !== undefined,
         run: () => this.noticeWork(),
       },
       // Transcripts' small parts merged (≤ 9: MERGE_PARTS gets and one put).
       {
+        name: "transcripts-merge",
         pending: () => TranscriptsSql.mergeDue(this.sql),
         run: () => this.mergeTranscript(),
       },
     ];
-    const work = works.find((w) => w.pending());
+    // The first that has work and isn't backing off after a failure: one that keeps failing holds
+    // back none of the others.
+    const work = works.find(
+      (w) => w.pending() && !backingOff(this.sql, w.name, Date.now()),
+    );
     if (work !== undefined) {
-      await work.run();
-      // Work with pages left re-arms for its next page itself (or backs off after a failure, and
-      // what waits behind it waits too); once it's done, what waited gets the next alarm.
-      if (!work.pending() && works.some((w) => w.pending()))
-        await alarmBy(this.ctx.storage, Date.now() + 1000);
+      const ok = await alone(st, work.name, Date.now(), () => work.run());
+      // Work with pages left re-arms for its next page itself; once it's done or backing off,
+      // what waited gets the next alarm.
+      if (
+        (!ok || !work.pending()) &&
+        works.some(
+          (w) => w.pending() && !backingOff(this.sql, w.name, Date.now()),
+        )
+      )
+        await alarmBy(st, Date.now() + 1000);
     }
-    await this.outbox.flush();
+    await alone(st, "flush", Date.now(), () => this.outbox.flush());
     const now = Date.now();
     await this.outbox.prune(now);
     await retain(this.ctx.storage, "tokens", now, (t) =>
@@ -3153,22 +3195,26 @@ export class Account extends CountedDurableObject<Env> {
     await retain(this.ctx.storage, "transcripts", now, (t) =>
       TranscriptsSql.dropGone(this.sql, this.env.packs, t),
     );
-    await warnIfLarge(
-      this.ctx.storage,
-      `Account DO ${this.info()?.login ?? this.ctx.id.toString()}`,
-      now,
+    await alone(st, "size", now, () =>
+      warnIfLarge(
+        this.ctx.storage,
+        `Account DO ${this.info()?.login ?? this.ctx.id.toString()}`,
+        now,
+      ),
     );
     // The actor queue (accounts/queue): aspects' serialized work, a bounded batch per alarm. It
     // exists only with billing on; queued work waits while billing is switched off.
     if (BillingStripe.stripeConfig(this.env) !== undefined)
-      await QueueOps.drain(
-        { sql: this.sql, storage: this.ctx.storage },
-        (message, row) =>
-          AccountActor.receive(
-            { billing: () => this.billingAccess() },
-            message,
-            row,
-          ),
+      await alone(st, "queue", Date.now(), () =>
+        QueueOps.drain(
+          { sql: this.sql, storage: this.ctx.storage },
+          (message, row) =>
+            AccountActor.receive(
+              { billing: () => this.billingAccess() },
+              message,
+              row,
+            ),
+        ),
       );
   }
 
@@ -3183,9 +3229,11 @@ export class Account extends CountedDurableObject<Env> {
         "SELECT owner, owner_id, owner_type FROM account WHERE type = 'Bot' LIMIT 1",
       )
       .toArray()[0];
+    // An owner since deleted was looked for once (owner_type ''): settled, with no id to find, so
+    // neither a lookup on every alarm nor a retirement or re-chain held back for good.
     return r !== undefined &&
       r.owner !== null &&
-      (r.owner_id === null || r.owner_type === null)
+      (r.owner_type === null || (r.owner_id === null && r.owner_type !== ""))
       ? r.owner
       : undefined;
   }
@@ -3257,10 +3305,11 @@ export class Account extends CountedDurableObject<Env> {
         after,
       );
     } catch (e) {
-      // A Repo DO that can't answer now: the next alarm tries this page again.
-      console.error(`narrow ${a.login}: ${(e as Error).message}`);
-      await this.ctx.storage.setAlarm(Date.now() + 60_000);
-      return;
+      // A Repo DO that can't answer now: the alarm's pass backs off and tries this page again
+      // (src/retention.ts alone).
+      throw new Error(`narrow ${a.login}: ${(e as Error).message}`, {
+        cause: e,
+      });
     }
     const now = Date.now();
     for (const r of page.rows)
@@ -3274,7 +3323,7 @@ export class Account extends CountedDurableObject<Env> {
       );
     if (page.next !== null) {
       this.sql.exec("UPDATE account SET narrow_after = ?", page.next);
-      await this.ctx.storage.setAlarm(now + 1000);
+      await alarmBy(this.ctx.storage, now + 1000);
       return;
     }
     this.sql.exec(
