@@ -135,3 +135,61 @@ export function listRuns(sql: SqlStorage, limit: number): RunRow[] {
       outcome: r.outcome as Run["outcome"],
     }));
 }
+
+/**
+ * New register.ts files a repository may register a UTC day: each is run once in the Loader, a new
+ * Dynamic Worker billed per unique Worker per day (docs/selfhost/deploy.md), so a stranger's
+ * repository can't make them without end. Generous for a person or agent iterating on hooks; an
+ * admin's ways out (removing register.ts, `-o githost.hooks=skip`) register nothing and stay open.
+ */
+export const REGISTERING_PER_DAY = 100;
+const DAY_MS = 86_400_000;
+
+/** One registering push's admission: counted when admitted. */
+export interface Registering {
+  ok: boolean;
+  /** Registrations today, this one included when admitted. */
+  count: number;
+  limit: number;
+  /** When the count starts again (ms since the epoch: the next 00:00 UTC). */
+  resets: number;
+}
+
+/** Admit (and count) one registration today, or say it's past the day's limit. */
+export function admitRegistering(sql: SqlStorage, now: number): Registering {
+  const day = Math.floor(now / DAY_MS);
+  const resets = (day + 1) * DAY_MS;
+  const count = registeredOn(sql, day);
+  if (count >= REGISTERING_PER_DAY)
+    return { ok: false, count, limit: REGISTERING_PER_DAY, resets };
+  sql.exec(
+    `INSERT INTO push_hook_registering (day, count) VALUES (?, 1)
+     ON CONFLICT (day) DO UPDATE SET count = count + 1`,
+    day,
+  );
+  sql.exec("DELETE FROM push_hook_registering WHERE day < ?", day - 7);
+  return { ok: true, count: count + 1, limit: REGISTERING_PER_DAY, resets };
+}
+
+/** Registrations today, and the day's limit (the push-hooks API). */
+export function registeringToday(
+  sql: SqlStorage,
+  now: number,
+): { count: number; limit: number; resets: number } {
+  const day = Math.floor(now / DAY_MS);
+  return {
+    count: registeredOn(sql, day),
+    limit: REGISTERING_PER_DAY,
+    resets: (day + 1) * DAY_MS,
+  };
+}
+
+function registeredOn(sql: SqlStorage, day: number): number {
+  return (
+    sql
+      .exec<{
+        count: number;
+      }>("SELECT count FROM push_hook_registering WHERE day = ?", day)
+      .toArray()[0]?.count ?? 0
+  );
+}

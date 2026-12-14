@@ -284,7 +284,7 @@ Per path:
 | Streamed clone | Account 1 (the credential) + Repo 2 (authorize; the pack list) + one R2 `get` per pack as the body streams, at most 8 (`MAX_STREAM_PACKS`); past that the engine serves the clone |
 | Streamed incremental fetch | Account 1 (the credential) + Repo 2 (authorize; the fetch state, which plans the packs) + one R2 `get` per pack as the body streams, at most 8; a v0 round before `done` makes no R2 call |
 | Engine fetch | Account 1 (the credential) + Repo 2 (authorize; the fetch state) + engine 1, then R2 `get` 1 and `delete` 1 for the stored pack as the body streams |
-| Push | Account 1 (the credential) + Repo 2 (authorize, which returns the live packs too; the ref update) + engine 1 (+ 1 R2 batch delete if refused). Search hears of the push from the events router, not from the request |
+| Push | Account 1 (the credential) + Repo 2 (authorize, which returns the live packs too; the ref update) + engine 1 (+ 1 R2 batch delete if refused). Push hooks: + Loader 1 when a program hook matches (+ Repo 1 for its code on a cold isolate); a push that registers a new `register.ts`, + Repo 1 (the day's count, `REGISTERING_PER_DAY`) + Loader 1. Search hears of the push from the events router, not from the request |
 | Code search | Account 1 + Repo 1 per `repo:` (≤ 5) + engine 1 |
 | Search queue consumer | per repository, at most 2 per batch: Repo 2 (manifest and state, swap) + engine 1 + R2 delete 1 + the commit walk's first message 1 |
 
