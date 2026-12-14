@@ -109,11 +109,13 @@ const reviewsOk = !changes.length && !reviewBlock.length;
 const reviewCls = reviewsOk ? "ok" : changes.length ? "bad" : "wait";
 // Failing required checks lead after a conflict, as the Next line above says: they're the author's move.
 const failing = !conflict && checksFailing(pull);
-const headline = can.ok ? "Ready to merge" : conflict ? `Conflicts with ${pull.base.ref}` : failing ? "Required checks are failing" : changes.length ? "Changes requested" : needMore || reviewBlock.length ? "Review required" : "Merging is blocked";
+// A draft leads: it can't merge until its author marks it ready, whatever else holds it (the Next
+// line above says the same).
+const headline = can.ok ? "Ready to merge" : pull.draft ? "This pull request is still a draft" : conflict ? `Conflicts with ${pull.base.ref}` : failing ? "Required checks are failing" : changes.length ? "Changes requested" : needMore || reviewBlock.length ? "Review required" : "Merging is blocked";
 const open = reviewsOk ? 0 : 1;
 const left = open + others.length + (pull.draft ? 1 : 0) + (conflict ? 1 : 0);
-const tone = can.ok ? "ok" : conflict || failing || changes.length ? "bad" : "wait";
-const sub = can.ok ? "All requirements are met." : conflict ? `Rebase onto ${pull.base.ref} to resolve them.` : failing ? "Merging waits for them to pass at this head." : changes.length ? "Merging waits for the next push." : needMore || reviewBlock.length ? "An approving review of this head is required." : left > 0 ? `${left === 1 ? "1 requirement" : `${left} requirements`} not met.` : "You can't merge this pull request.";
+const tone = can.ok ? "ok" : pull.draft ? "wait" : conflict || failing || changes.length ? "bad" : "wait";
+const sub = can.ok ? "All requirements are met." : pull.draft ? "It can't merge until it's marked ready for review." : conflict ? `Rebase onto ${pull.base.ref} to resolve them.` : failing ? "Merging waits for them to pass at this head." : changes.length ? "Merging waits for the next push." : needMore || reviewBlock.length ? "An approving review of this head is required." : left > 0 ? `${left === 1 ? "1 requirement" : `${left} requirements`} not met.` : "You can't merge this pull request.";
 const branch = headBranch(pull);
 const title = `Merge pull request #${pull.number}${branch !== undefined ? ` from ${branch}` : ""}`;
 // A merge queue base (docs/api/pulls.md "Merge queue"): merging is "Merge when ready", and once queued
@@ -143,9 +145,9 @@ const q = entry
       ? { tone: "ok", headline: "Ready for the merge queue", sub: `${base} requires a merge queue: each pull request is tested on top of those ahead of it, then merged in order.` }
       : null;
 const hd = q ?? { tone, headline, sub };
-// "Your approval would count" only where reviews are what stands in the way: under a conflict or
-// failing checks it's beside the point.
-const reviewHead = q === null && !can.ok && !conflict && !failing && (changes.length > 0 || needMore !== undefined || reviewBlock.length > 0);
+// "Your approval would count" only where reviews are what stands in the way: under a draft, a
+// conflict or failing checks it's beside the point.
+const reviewHead = q === null && !can.ok && !pull.draft && !conflict && !failing && (changes.length > 0 || needMore !== undefined || reviewBlock.length > 0);
 ---
 {pull.merged ? (
   <section class="merge-box merged" aria-labelledby="merge-h">
@@ -184,6 +186,17 @@ const reviewHead = q === null && !can.ok && !conflict && !failing && (changes.le
         </>
       )}
       {entry && <li class="mb-subh"><span class="mb-subh-t">This pull request</span><span class="ink-links"><Oid oid={pull.head.sha} href={commitPath(repo, pull.head.sha)} /></span></li>}
+      {/* A draft first: what the headline says, and the act that ends it, under it. */}
+      {pull.draft && (
+        <li class:list={["wait", { "has-act": canDraft }]}>
+          <span class="disc" aria-hidden="true"><Icon name="git-pull-request-draft" /></span>
+          <div class="mb-row"><span class="mb-row-t">Draft</span><span class="mb-row-d">{canDraft ? "Marking it ready asks its reviewers, and lets it merge once they approve." : `${pull.user.login} marks it ready for review when it's done.`}</span></div>
+          {canDraft && (
+            <form method="post" class="row-act">
+              <input type="hidden" name="action" value="ready" />
+              <button type="submit" class="btn btn-sm">Ready for review</button>
+            </form>
+          )}
       {(approved.length > 0 || changes.length > 0 || reviewBlock.length > 0) && <li class={reviewCls}>
         <span class="disc" aria-hidden="true"><Icon name={changes.length ? "x" : approved.length > 0 && reviewsOk ? "check" : "clock"} /></span>
         <div class="mb-row">
@@ -212,16 +225,6 @@ const reviewHead = q === null && !can.ok && !conflict && !failing && (changes.le
           </li>
         );
       })}
-      {pull.draft && (
-        <li class:list={["wait", { "has-act": canDraft }]}>
-          <span class="disc" aria-hidden="true"><Icon name="git-pull-request-draft" /></span>
-          <div class="mb-row"><span class="mb-row-t">Draft</span><span class="mb-row-d">{canDraft ? "Still in progress: it can't merge until it's ready for review." : "This is a draft pull request."}</span></div>
-          {canDraft && (
-            <form method="post" class="row-act">
-              <input type="hidden" name="action" value="ready" />
-              <button type="submit" class="btn btn-sm">Ready for review</button>
-            </form>
-          )}
         </li>
       )}
       {conflict ? (

@@ -21,6 +21,9 @@ export interface WaitInput {
   author: string;
   base: string;
   waitingOn: WaitingOn | undefined;
+  /** A draft: its author's to mark ready, before anyone else's move. Unknown (absent) where the
+   *  page's rows don't carry it: /pulls reads the review index, which has no draft flag. */
+  draft?: boolean;
   /** Known to conflict with its base. */
   conflict: boolean;
   /** Its place in its base's merge queue, when it's in one. */
@@ -39,6 +42,20 @@ const safe = (url: string | null | undefined): string | null =>
     ? url
     : null;
 
+/** A draft's row: its author is still working on it, or, to its author, theirs to mark ready. */
+export function draftWait(author: string, me: string | undefined): Wait {
+  const mine = me === author;
+  return {
+    text: mine
+      ? "Your draft: mark it ready for review"
+      : `${author} is still working on it`,
+    tone: "author",
+    icon: "git-pull-request-draft",
+    mine,
+    check: null,
+  };
+}
+
 /** Whose move it is, or null when it's no one's (closed, merged, or nobody). */
 export function waitOf(p: WaitInput): Wait | null {
   if (!p.open) return null;
@@ -52,6 +69,8 @@ export function waitOf(p: WaitInput): Wait | null {
       mine: false,
       check: null,
     };
+  // A draft waits on its author marking it ready, whatever else it waits on.
+  if (p.draft === true) return draftWait(p.author, p.me);
   // Conflicts with the base are the author's move first, whatever the reviews say.
   if (p.conflict)
     return {
