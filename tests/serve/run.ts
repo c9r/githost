@@ -14,6 +14,8 @@
 //      and says to rebuild, rather than serving code that isn't this checkout's.
 //   6. Nothing watches: no process of the serve opens a file watcher (checked before 5, while the
 //      first serve still runs).
+//   7. Connections don't grow with requests: N and then 2N more leave the serve's sockets as they
+//      were, and wrangler's dev proxy logs no request lines (patches/README.md).
 // It starts its own serve on a free port (tests/port.ts). Node built-ins only.
 import { execFileSync, spawn } from "node:child_process";
 import http from "node:http";
@@ -342,6 +344,85 @@ await check(
     expect(
       statuses.size === 1 && (statuses.get(401) ?? 0) > 0,
       `tokenless POST /acceptance/agents: ${seen}, want only 401`,
+    );
+  },
+);
+
+// 7. Connections don't grow with requests: after N requests and then 2N more, the serve's TCP sockets
+// (its process group's, lsof -g) are as many as before, give or take the client's own. A serve whose
+// connections grew with what it handled exhausted the machine's loopback ports in long suites.
+// One known way: wrangler's dev proxy logged each request to Node over a new loopback connection
+// (patches/README.md); its request lines in the log are the sign it's back.
+await check(
+  "connections stay flat: N and then 2N more requests leave the serve's sockets as they were",
+  async () => {
+    const sockets = (): number => {
+      let out = "";
+      try {
+        out = execFileSync(
+          "lsof",
+          ["-nP", "-a", "-iTCP", "-g", String(serverPid)],
+          { encoding: "utf8", maxBuffer: 1 << 26 },
+        );
+      } catch (e) {
+        // lsof exits 1 when nothing matches.
+        const o = (e as { stdout?: string }).stdout;
+        out = typeof o === "string" ? o : "";
+      }
+      return out
+        .split("\n")
+        .filter((l) => /\(ESTABLISHED|CLOSE_WAIT|FIN_WAIT|TIME_WAIT\)/.test(l))
+        .length;
+    };
+    const CONCURRENCY = 32;
+    const agent = new http.Agent({
+      keepAlive: true,
+      maxSockets: CONCURRENCY,
+    });
+    const one = () =>
+      new Promise<void>((resolve, reject) => {
+        http
+          .get(
+            { host: "127.0.0.1", port: PORT, path: "/healthz", agent },
+            (r) => {
+              r.resume();
+              r.on("end", () =>
+                r.statusCode === 200
+                  ? resolve()
+                  : reject(new Error(`/healthz → ${r.statusCode}`)),
+              );
+            },
+          )
+          .on("error", reject);
+      });
+    const drive = async (n: number) => {
+      let left = n;
+      await Promise.all(
+        Array.from({ length: CONCURRENCY }, async () => {
+          while (left-- > 0) await one();
+        }),
+      );
+    };
+    const N = 400;
+    await drive(CONCURRENCY * 2);
+    const before = sockets();
+    await drive(N);
+    const afterN = sockets();
+    await drive(2 * N);
+    const after3N = sockets();
+    agent.destroy();
+    // Each client socket has a front socket and the hops behind it; anything beyond that grew.
+    const slack = 2 * CONCURRENCY;
+    expect(
+      after3N <= before + slack && after3N <= afterN + slack / 2,
+      `the serve's sockets grew with requests: ${before} before, ${afterN} after ${N}, ${after3N} after ${3 * N}`,
+    );
+    const perRequest = readFileSync(join(tmp, "serve.log"), "utf8")
+      .split("\n")
+      .filter((l) => /\[wrangler:info\] GET \/healthz /.test(l));
+    expect(
+      perRequest.length === 0,
+      `wrangler's dev proxy logs each request again (${perRequest.length} lines), one Node loopback connection each: is patches/wrangler*.patch applied?`,
     );
   },
 );

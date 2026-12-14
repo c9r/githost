@@ -3,3 +3,5 @@ packages:
 allowBuilds:
   esbuild: true
   workerd: true
+patchedDependencies:
+  wrangler@4.171.1: patches/wrangler@4.171.1.patch
