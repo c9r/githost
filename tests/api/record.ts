@@ -68,6 +68,7 @@ interface Card {
   labels: string[];
   branch: string | null;
   diverged: boolean;
+  assignees_active: Record<string, string | null>;
   comments: number;
   last_comment: Asker | null;
   updated: string | null;
@@ -2000,6 +2001,32 @@ export async function run(t: Helpers) {
         after,
         "both changed u-edit: the branch's, marked; each side's deletion since they met wins; main's new file shows",
       );
+    },
+  );
+
+  await check(
+    "record: a card says when each assignee last updated a ref here, and null for one who never has",
+    async () => {
+      await git(work, "checkout", "-q", "main");
+      await git(work, "pull", "-q", remote(R, sync), "main");
+      const p = "issues/active.md";
+      put(
+        p,
+        `---\nstate: todo\nassignees: ["@${sync.name.toUpperCase()}", nobody-here]\n---\n# Who's around\n`,
+      );
+      await commit("file active", bot);
+      await git(work, "push", "-q", remote(R, sync), "main");
+      const card = async () =>
+        (await ok<Board>("GET", `${path}/board`)).columns
+          .flatMap((c) => c.cards)
+          .find((k) => k.path === p);
+      const k = (await poll(card, (x) => x !== undefined, "the card"))!;
+      const mine = k.assignees_active[`@${sync.name.toUpperCase()}`];
+      expect(
+        typeof mine === "string" && Date.now() - Date.parse(mine) < 10 * 60_000,
+        `sync pushed just now, matched case aside and with "@": ${JSON.stringify(k.assignees_active)}`,
+      );
+      eq(k.assignees_active["nobody-here"], null, "never updated a ref here");
     },
   );
 }

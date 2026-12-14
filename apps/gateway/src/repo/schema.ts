@@ -64,6 +64,7 @@ import kinds0001 from "../../migrations/kinds/0001-repo.sql";
 import queue0002 from "../../migrations/queue/0002-enqueuer-owner.sql";
 import collab0005 from "../../migrations/collab/0005-pending-reviews.sql";
 import ci0006 from "../../migrations/ci/0006-actor-owner.sql";
+import record0017 from "../../migrations/record/0017-active.sql";
 import { ACCESS_SCHEMA, migrateAccess } from "./access";
 import { migrateDecisions } from "./decisions";
 
@@ -267,4 +268,5 @@ export const REPO_MIGRATIONS: readonly Migration[] = [
   // users-and-agents: a person's kind is "user" in rows stored as "human".
   { aspect: "kinds", version: 1, name: "user", sql: kinds0001 },
   { aspect: "core", version: 6, name: "pack-live", sql: core0006 },
+  { aspect: "record", version: 17, name: "active", sql: record0017 },
 ];

@@ -372,6 +372,8 @@ computes anyway, plus a read of the folder at each of the three commits. A push 
 branched folder's tree the same on both sides reads nothing more. A folder too large to read
 within the pass's budget rebuilds in pages, like any other.
 
+**Assignees' activity.** A card's `assignees_active` gives each assignee, as written, the time of their last ref update in this repository: a push, or a merge, branch or tag githost made as them. It's null for an assignee who never made one here, or whose login names no one. Logins match case aside, with a leading `@` allowed, as `assignees` is matched. It comes from the repository's own log (the acceptance log's rows), in the same read as the board: one query over the board's assignees, each a seek on an index of the log by login.
+
 **A folder's README.** A `README.md` (any case) in an issue folder, or a decision folder, describes
 the folder. It's never a card or a decision. The board's `description` is the page's own issue
 folder's README, and the record's `decisions.description` is its decision folder's: its markdown
@@ -389,6 +391,7 @@ type Card = { path: string; project: string; title: string;
               state: string | null;        // its state as written, listed or not; null without one
               rank: string | null;         // as written; ordered as a number
               assignees: string[]; labels: string[];
+              assignees_active: { [assignee: string]: string | null };   // each assignee as written: their last ref update here (Assignees' activity); null: none
               updated: string | null;      // when the file last changed (Times, below); null: unknown
               branch: string | null /* read from its project's branch; null: the default branch */;
               diverged: boolean;           // its project's branch and the default branch both changed it since they last met (Where a project's issues are read)
