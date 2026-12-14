@@ -2,7 +2,6 @@ import { CEILINGS } from "../ceilings";
 import { gitIdentity, noreplyHost } from "./git-identity";
 import type { JobAgent, KeptWork } from "../runners/runners";
 import type { Guide } from "../runners/guide";
-import { eventsFor } from "../events/shards";
 import { budgetEntryPoints, CountedDurableObject } from "../counted";
 import { storedGrant, type StoredGrant } from "./grant";
 import { pitrPrepare, type PitrResult, type PitrTarget } from "../pitr";
@@ -719,7 +718,7 @@ export class Account extends CountedDurableObject<Env> {
     applyAspectMigrations(ctx.storage, ACCOUNT_MIGRATIONS);
     this.outbox = new Outbox({
       sql: this.sql,
-      queue: eventsFor(env),
+      queue: env.EVENTS,
       storage: ctx.storage,
       state: () => undefined,
     });

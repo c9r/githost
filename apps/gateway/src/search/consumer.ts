@@ -98,7 +98,7 @@ export async function indexRepo(
 async function indexAll(env: SearchEnv, repo: string): Promise<IndexOutcome> {
   const { outcome, st } = await indexRepo(env, repo);
   if (tipOf(st) !== undefined)
-    await searchQueue(env, repo)?.send({ repo, kind: "commits" });
+    await searchQueue(env)?.send({ repo, kind: "commits" });
   return outcome;
 }
 
@@ -146,7 +146,7 @@ export async function walkCommits(env: SearchEnv, repo: string): Promise<void> {
     if (!r.ok) return; // another consumer took this step; it carries the walk on
     walk = r.walk;
   }
-  await searchQueue(env, repo)?.send({ repo, kind: "commits" });
+  await searchQueue(env)?.send({ repo, kind: "commits" });
 }
 
 /**

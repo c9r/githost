@@ -521,11 +521,10 @@ export function collabAuditCheck(t: Helpers, log: string) {
         );
         const sizes = [
           ...text.matchAll(
-            /\{\s*"queue":\s*"githost-collab(?:-\d+)?",[^}]*"max_batch_size":\s*(\d+)/g,
+            /\{\s*"queue":\s*"githost-collab",[^}]*"max_batch_size":\s*(\d+)/g,
           ),
         ].map((m) => Number(m[1]));
         expect(
-          // Shard 0's consumer, and each shard copy's (src/events/shards.ts), configured alike.
           sizes.length >= 1 && sizes.every((n) => n === 1),
           `${f}: githost-collab's consumer must have max_batch_size 1 (the queue ceilings are per job), found ${JSON.stringify(sizes)}`,
         );

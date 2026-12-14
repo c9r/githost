@@ -73,7 +73,7 @@ import {
   RateLimited,
   rateHeaders,
 } from "../auth/meter";
-import { afterResponse } from "../search/seam";
+import { bestEffort } from "../search/seam";
 import { isNamed, statusOf } from "../crossed";
 
 export type { Action } from "../auth/actions";
@@ -490,7 +490,7 @@ export async function chargeAfter(env: Env, m: MeterCtx): Promise<void> {
       remaining: Math.max(0, b.remaining - 1),
     },
   };
-  const pending = afterResponse(p);
+  const pending = bestEffort(p);
   if (pending !== null) await pending;
 }
 

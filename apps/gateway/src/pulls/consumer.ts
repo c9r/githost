@@ -30,7 +30,6 @@ import { repoStub } from "../env";
 import { authorizeAs } from "../auth/authorize";
 import { changedPaths, type EngineMerge, mergePullNow } from "./merge";
 import { actorId, type QueueBody, type RepoEvent } from "../events/emit";
-import { keyedQueue, keyOf } from "../events/shards";
 import { MAX_FOREIGN_REFS } from "../issues/store";
 import type { Kind } from "../registry";
 import { type ForkPush, forkDeleted, forkPushOf, syncForkPulls } from "./forks";
@@ -134,8 +133,7 @@ type CheckStub = Pick<ReturnType<typeof repoStub>, "noteCheck">;
 async function forkSync(env: Env, e: RepoEvent, fork: ForkPush): Promise<void> {
   const rest = await syncForkPulls(env, fork);
   if (rest.length === 0) return;
-  // The repository's own shard, as every send here picks it.
-  const queue = keyedQueue(env, "COLLAB_QUEUE", keyOf(e));
+  const queue = env.COLLAB_QUEUE;
   if (queue === undefined) {
     console.error(
       `fork sync ${fork.fork} ${fork.ref}: ${rest.length} pull requests left for the next push (no queue)`,
@@ -162,8 +160,7 @@ async function handle(env: Env, b: QueueBody, last: boolean): Promise<void> {
     if (moved) await commitRefs(env, e, p);
     const fork = forkPushOf(e);
     // Both in one invocation would be 4 + 12 of BUDGET's 16: the re-sync goes on as its own envelope.
-    // The event's own shard (events/shards.ts), as the router chose it.
-    const queue = keyedQueue(env, "COLLAB_QUEUE", keyOf(e));
+    const queue = env.COLLAB_QUEUE;
     if (fork !== undefined && moved && queue !== undefined)
       await queue.send({ ...e, type: FORK_SYNC });
     else if (fork !== undefined) await forkSync(env, e, fork);
@@ -233,8 +230,8 @@ async function commitRefs(
   const log = await res.json<{ oid: string; message: string }[]>();
   const { page, more } = commitPage(log);
   const last = page.at(-1);
-  // The next page on the event's own shard (events/shards.ts).
-  const queue = keyedQueue(env, "COLLAB_QUEUE", keyOf(e));
+  // The next page.
+  const queue = env.COLLAB_QUEUE;
   if (more && last !== undefined && queue !== undefined)
     await queue.send({
       ...e,
@@ -281,7 +278,7 @@ async function commitRefs(
 
 /** Issue files to close (conversations/close.ts), as a CLOSE_FILES envelope: one queue send. */
 async function sendClose(env: Env, e: RepoEvent, job: CloseFiles) {
-  const queue = keyedQueue(env, "COLLAB_QUEUE", keyOf(e));
+  const queue = env.COLLAB_QUEUE;
   if (queue === undefined) return;
   await queue.send({ ...e, type: CLOSE_FILES, payload: job });
 }
