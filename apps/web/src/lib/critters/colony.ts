@@ -1,6 +1,7 @@
-// Vendored unchanged from the program repository, project/brand, projects/brand/longroom/room/kit/colony.ts
+// Vendored from the program repository, project/brand, projects/brand/longroom/room/kit/colony.ts
 // (brand's kit, by lr-room): the generator behind the critter avatars. Fixes go to brand's kit first,
-// then are vendored again, so the creatures stay the kit's. The kit is strict TypeScript, so this
+// then are vendored again, so the creatures stay the kit's. One difference: the kit's colony mark(), the mark before
+// the G critter, is left out here, so no one reaches for an old mark (githost's mark is in assets/brand). The kit is strict TypeScript, so this
 // copy is checked like the rest of githost.
 //
 // The colony, as a kit. Pure functions from a name (or seed) to an SVG string.
@@ -10,7 +11,6 @@
 //   night: the deep version. Glass that glows, lights that bloom, on the deep tile.
 //   day:   clear on white. The same creature under daylight: hairline glass, caustic shadows, saturated lights.
 //
-//   mark(mode, size)                         the mark (app icon, favicon, header)
 //   individual(name, kind, mode, size)       a person or an agent: one individual of the colony
 //   repository(name, roster, mode, size)     a repository: a colony, grown by its roster
 //   organization(name, repos, mode, size)    an organization: a school of colonies
@@ -475,131 +475,6 @@ export function colony(o: Body, mode: Mode, id: string) {
     ? `<stop offset="0" stop-color="#ffffff" stop-opacity=".55"/><stop offset=".7" stop-color="#cfe9f3" stop-opacity=".3"/><stop offset="1" stop-color="#9fd0e4" stop-opacity=".45"/>`
     : `<stop offset="0" stop-color="#9adfff" stop-opacity=".03"/><stop offset=".7" stop-color="#9adfff" stop-opacity=".1"/><stop offset="1" stop-color="#c8efff" stop-opacity=".32"/>`;
   return `<defs><radialGradient id="${id}g" cx=".5" cy=".42" r=".62">${grad}</radialGradient>${halos}</defs>${glow}${back}${stemParts}${bells}${lights}`;
-}
-
-// ——— the mark ———
-const HOOK: Pt[] = [
-  [34, 12],
-  [30, 30],
-  [36, 50],
-  [54, 64],
-  [72, 60],
-  [76, 45],
-  [66, 38],
-  [57, 45],
-];
-const HOOK_S: Pt[] = [
-  [36, 14],
-  [32, 32],
-  [38, 52],
-  [56, 66],
-  [74, 60],
-  [76, 44],
-  [64, 40],
-];
-const MARK_MEMBERS = [
-  PERSON,
-  AGENT,
-  AGENT,
-  PERSON,
-  AGENT,
-  AGENT,
-  PERSON,
-  AGENT,
-  AGENT,
-];
-const MARK: Body = {
-  seed: 4,
-  ctrl: HOOK,
-  bells: 4,
-  groups: 9,
-  scale: 1.25,
-  headEnd: 0.3,
-  tentacles: 0,
-  soft: true,
-  bracts: false,
-  bellScale: 1.25,
-  taper: true,
-  lightGlow: 1.8,
-  stemW: 0.7,
-  spread: 0.42,
-  wash: false,
-};
-/** Below 40px the mark simplifies the way every creature does: three larger bells on a shorter curl. Same hairlines, no heavier strokes. */
-const MARK_SMALL: Partial<Body> = {
-  ctrl: HOOK_S,
-  bells: 3,
-  groups: 5,
-  scale: 1.5,
-  headEnd: 0.34,
-  bellScale: 1.45,
-  stemW: 1.2,
-  lightGlow: 2.2,
-};
-
-export type MarkOpts = Common & {
-  /** On its tile (the app-icon shape). Default: true by night (the deep tile), false by day (free on white; pearl when true). */
-  tile?: boolean | undefined;
-  /** Fill the whole square with the tile, as iOS and Android icons want. */
-  bleed?: boolean | undefined;
-  /** Time in seconds; omit for the still. */
-  t?: number | undefined;
-  /** Force the drawing: 'small' (three bells, for 16–39px) or 'full'. Default: by size. Use 'small' for a favicon drawn into a larger box. */
-  detail?: "small" | "full" | undefined;
-};
-/** The mark: the colony curled into a hook, swimming up. */
-export function mark(mode: Mode, size: number, o: MarkOpts = {}) {
-  const day = mode === "day",
-    tile = o.tile ?? !day,
-    small = o.detail !== undefined ? o.detail === "small" : size < 40;
-  const id = o.id ?? idFor("mark", mode, size, tile, o.bleed, o.t, small);
-  const base: Body = { ...MARK, ...(small ? MARK_SMALL : {}) };
-  const t = o.t ?? STILL.mark;
-  const body: Body = {
-    ...base,
-    coarse: size < 40,
-    t,
-    ctrl:
-      o.t === undefined
-        ? base.ctrl
-        : swim(base.ctrl, t, 2.2, [
-            0,
-            1.2 * Math.sin((2 * Math.PI * t) / LOOP),
-          ]),
-    members: day ? MARK_MEMBERS : undefined,
-    glowBlend: day && !tile ? "multiply" : "normal",
-  };
-  const fit = tile
-    ? "translate(50,50) scale(.84) translate(-47,-41)"
-    : small
-      ? "translate(50,50) scale(1) translate(-50,-41)"
-      : "translate(50,50) scale(.9) translate(-49,-41)";
-  const std =
-    o.detail === "small"
-      ? day
-        ? 1.1
-        : 1.2
-      : day
-        ? size > 60
-          ? 2.4
-          : size > 30
-            ? 1.5
-            : 1.1
-        : size >= 100
-          ? 2
-          : 1.2;
-  const shape = o.bleed === true ? "M0,0H100V100H0Z" : squircle();
-  const ground = !tile
-    ? ""
-    : day
-      ? `<linearGradient id="${id}t" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${CREATURE.day.tileTop}"/><stop offset="1" stop-color="${CREATURE.day.tileBottom}"/></linearGradient>`
-      : "";
-  const tileEl = !tile
-    ? ""
-    : day
-      ? `<path d="${shape}" fill="url(#${id}t)"${o.bleed === true ? "" : ` stroke="${CREATURE.day.tileEdge}" stroke-width="${f(100 / size)}"`}/>`
-      : `<path d="${shape}" fill="${CREATURE.night.tile}"/>`;
-  return `${svgOpen("0 0 100 100", size, o, tile ? "" : ' overflow="visible"')}<defs>${blur(id + "b", std)}${ground}</defs>${tileEl}<g transform="${fit}">${colony(body, mode, id)}</g></svg>`;
 }
 
 // ——— individuals: people and agents ———
