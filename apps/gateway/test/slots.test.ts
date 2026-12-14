@@ -12,6 +12,7 @@ import type { NotifySpec, RepoRef } from "../src/events/emit";
 import type { Delivery, Inbox } from "../src/events/inbox";
 import { inboxStub, stateFor } from "../src/events/notify";
 import { retainBy } from "../src/retention";
+import { watchFacets } from "../src/watches/store";
 import {
   deliverSlot,
   dropSlotsOfRepo,
@@ -537,6 +538,112 @@ describe("settling", () => {
         after: "c".repeat(40),
         paths: ["docs/a.md", "docs/b.md"],
       });
+    });
+  });
+
+  it("a file changed and set back within the settle rings nothing; still unread, it names only what still differs", async () => {
+    const { login, run } = inbox();
+    const X = "1".repeat(40);
+    const Y = "2".repeat(40);
+    const P = "3".repeat(40);
+    const Q = "4".repeat(40);
+    const w = (
+      v: number,
+      before: string,
+      after: string,
+      blobs: Record<string, [string, string]>,
+    ) => {
+      const paths = Object.keys(blobs).sort();
+      const f = watchFacets(paths, blobs, before, after);
+      return {
+        ...d(login, "watch", v, f.now, f.was, "bo"),
+        subject: { type: "Commit" as const, title: "t", url: "u" },
+        watch: {
+          id: "docs",
+          ref: "refs/heads/main",
+          before,
+          after,
+          paths,
+          total: paths.length,
+        },
+      };
+    };
+    await run((sql) => {
+      // bo sets warm-tiles.md to doing, then back to todo: the same blob as before.
+      deliverSlot(
+        sql,
+        w(1, "a".repeat(40), "b".repeat(40), { "docs/a.md": [X, Y] }),
+        T,
+        SETTLE,
+      );
+      deliverSlot(
+        sql,
+        w(2, "b".repeat(40), "c".repeat(40), { "docs/a.md": [Y, X] }),
+        T + 3_000,
+        SETTLE,
+      );
+      expect(fireDue(sql, T + 90_000)).toEqual([]);
+      expect(threads(sql)).toEqual([]);
+
+      // Two files change and ring; then one is set back, and the other changes again.
+      deliverSlot(
+        sql,
+        w(3, "c".repeat(40), "d".repeat(40), {
+          "docs/a.md": [X, Y],
+          "docs/b.md": [P, Q],
+        }),
+        T + 100_000,
+        SETTLE,
+      );
+      const [first] = fireDue(sql, T + 200_000);
+      expect(first?.change.text).toBe("2 paths changed ccccccc..ddddddd by bo");
+      deliverSlot(
+        sql,
+        w(4, "d".repeat(40), "e".repeat(40), { "docs/a.md": [Y, X] }),
+        T + 210_000,
+        SETTLE,
+      );
+      expect(fireDue(sql, T + 300_000)).toEqual([]);
+      const t = sql
+        .exec<{ watch: string; unread: number }>(
+          "SELECT watch, unread FROM threads",
+        )
+        .one();
+      expect(t.unread).toBe(1);
+      expect(JSON.parse(t.watch)).toMatchObject({
+        paths: ["docs/b.md"],
+        total: 1,
+      });
+    });
+  });
+
+  it("a watch's facets: each file by blob, the rest as one digest, and the range where blobs aren't known", () => {
+    const blobs: Record<string, [string, string]> = {};
+    const paths = ["a", "b", "c", "d", "e", "f", "g"].map(
+      (x) => `docs/${x}.md`,
+    );
+    for (const p of paths) blobs[p] = ["1".repeat(40), "2".repeat(40)];
+    const f = watchFacets(paths, blobs, "a".repeat(40), "b".repeat(40));
+    expect(Object.keys(f.now)).toEqual([
+      "path:docs/a.md",
+      "path:docs/b.md",
+      "path:docs/c.md",
+      "path:docs/d.md",
+      "path:docs/e.md",
+      "rest",
+    ]);
+    expect(f.now.rest).not.toBe(f.was.rest);
+    // The rest set back is the rest as it was.
+    const back: Record<string, [string, string]> = {};
+    for (const p of paths) back[p] = ["2".repeat(40), "1".repeat(40)];
+    expect(
+      watchFacets(paths, back, "b".repeat(40), "c".repeat(40)).now.rest,
+    ).toBe(f.was.rest);
+    expect(
+      watchFacets(paths, undefined, "a".repeat(40), "b".repeat(40)),
+    ).toEqual({
+      now: { range: "b".repeat(40) },
+      was: { range: "a".repeat(40) },
     });
   });
 });

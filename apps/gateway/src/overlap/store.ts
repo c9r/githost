@@ -53,6 +53,23 @@ export interface PushPaths {
   paths: string[] | null;
   truncated?: boolean | undefined;
   reverted?: string[] | undefined;
+  /** Each of `paths` then `reverted`: its blob before and after (the zero id: no file). */
+  oids?: [string, string][] | undefined;
+}
+
+/** A push's changed paths' blobs, path → [before, after], when the engine said them for every path. */
+export function oidsOf(
+  p: PushPaths,
+): Record<string, [string, string]> | undefined {
+  const all = [...(p.paths ?? []), ...(p.reverted ?? [])];
+  if (p.paths === null || p.oids === undefined || p.oids.length !== all.length)
+    return undefined;
+  const out: Record<string, [string, string]> = {};
+  all.forEach((path, i) => {
+    const o = p.oids?.[i];
+    if (o !== undefined) out[path] = o;
+  });
+  return out;
 }
 
 /** Who pushed, as the index keeps it. */

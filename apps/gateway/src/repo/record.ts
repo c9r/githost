@@ -1768,8 +1768,9 @@ export function readValueCounts(
 /**
  * For watches (watches/store.ts): which of `paths`, changed by a push to `branch` (null: the
  * default branch) that the index has read, are issue files whose last indexed change touched only
- * the board's order key: a reorder, which rings no watch. `#body` in changed_keys (the text
- * changed too), a rebuild's NULL, or no board: not quiet. One read of the config, one of the rows.
+ * the board's order key (a reorder), or no value at all (front matter reformatted, a trailing
+ * space): neither rings a watch. `#body` in changed_keys (the text changed too), a rebuild's NULL,
+ * or, for a reorder, no board: not quiet. One read of the config, one of the rows.
  */
 export function reorderedOnly(
   sql: SqlStorage,
@@ -1795,10 +1796,14 @@ export function reorderedOnly(
   const out = new Set<string>();
   for (const r of rows) {
     if (r.changed_keys === null) continue;
+    const keys = JSON.parse(r.changed_keys) as string[];
+    if (keys.length === 0) {
+      out.add(r.path);
+      continue;
+    }
     if (!rankOf.has(r.project))
       rankOf.set(r.project, schemaOf(sql, parsed, r.project)?.rank);
     const order = rankOf.get(r.project);
-    const keys = JSON.parse(r.changed_keys) as string[];
     if (
       order !== undefined &&
       keys.length > 0 &&

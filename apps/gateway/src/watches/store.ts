@@ -21,6 +21,11 @@
 //   board's order key (`board.order`, e.g. rank) rings no watch, so a board drag that reorders
 //   cards is heard by nobody, while a move to another column rings as any edit does. The step
 //   waits (≤ QUIET_WAIT_MS) for the index to read the push, which tells it which keys changed.
+//   An issue file whose change touched no value (front matter reformatted) is quiet too.
+// - A change set back is no change: a pending row keeps each path's blob before and after (the
+//   engine's overlap walk, or a server-side commit's directory rows), and each watcher's delivery
+//   carries them as facets (watchFacets). The Inbox's settle compare (events/slots.ts) then sees
+//   a file edited and edited back as it was, and names only the files that still differ.
 import type { Emit, Pusher } from "../overlap/store";
 import { hasIssueFiles, issuesTip, reorderedOnly } from "../repo/record";
 import { ZERO_ID } from "../wire";
@@ -263,6 +268,7 @@ export function pend(
   oid: string,
   paths: readonly string[] | null,
   now: number,
+  oids: Record<string, [string, string]> | undefined,
 ): boolean {
   if (oid === ZERO_ID || paths === null || paths.length === 0) return false;
   const keys = ref === head ? [ref, ""] : [ref];
@@ -274,7 +280,7 @@ export function pend(
     )
       continue;
     sql.exec(
-      "INSERT INTO watch_pending (ref, watch_ref, before, oid, paths, actor, at, log_seq) VALUES (?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(seq), 0) FROM ref_log WHERE ref = ?))",
+      "INSERT INTO watch_pending (ref, watch_ref, before, oid, paths, actor, at, oids, log_seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(seq), 0) FROM ref_log WHERE ref = ?))",
       ref,
       k,
       before,
@@ -287,6 +293,7 @@ export function pend(
         owner: p.owner ?? null,
       }),
       now,
+      oids !== undefined ? JSON.stringify(oids) : null,
       ref,
     );
     wrote = true;
@@ -311,7 +318,55 @@ type Pending = {
   page: number;
   at: number;
   log_seq: number;
+  oids: string | null;
 };
+
+/** Matched paths a watcher's delivery values one by one; the rest share one digest. */
+export const FACET_PATHS = NAMED_PATHS;
+
+/**
+ * What one watch's match says of the files (events/slots.ts facets): each of its first
+ * FACET_PATHS paths, `path:<path>`, valued by its blob, and the rest as one `rest` digest of
+ * their blobs. So a file set back as it was, by a later push in the same settle, compares equal
+ * and rings nothing. A path whose blobs the push didn't say (a server-side commit, a merged pull
+ * request) values the range instead, by commit, so it rings as any change does.
+ */
+export function watchFacets(
+  paths: readonly string[],
+  oids: Record<string, [string, string]> | undefined,
+  before: string,
+  after: string,
+): { now: Record<string, string>; was: Record<string, string> } {
+  if (oids === undefined || paths.some((p) => oids[p] === undefined))
+    return { now: { range: after }, was: { range: before } };
+  const now: Record<string, string> = {};
+  const was: Record<string, string> = {};
+  const sorted = [...paths].sort();
+  for (const p of sorted.slice(0, FACET_PATHS)) {
+    const o = oids[p];
+    if (o === undefined) continue;
+    now[`path:${p}`] = o[1];
+    was[`path:${p}`] = o[0];
+  }
+  const rest = sorted.slice(FACET_PATHS);
+  if (rest.length > 0) {
+    now.rest = digest(rest.map((p) => `${p}\0${oids[p]?.[1] ?? ""}`));
+    was.rest = digest(rest.map((p) => `${p}\0${oids[p]?.[0] ?? ""}`));
+  }
+  return { now, was };
+}
+
+/** A short digest of lines, for equality only: two FNV-1a 32-bit hashes, 16 hex digits. */
+function digest(lines: readonly string[]): string {
+  let a = 0x811c9dc5;
+  let b = 0x01000193 ^ 0x5bd1e995;
+  for (const ch of lines.join("\n")) {
+    const c = ch.codePointAt(0) ?? 0;
+    a = Math.imul(a ^ c, 0x01000193) >>> 0;
+    b = Math.imul(b ^ c, 0x5bd1e995) >>> 0;
+  }
+  return a.toString(16).padStart(8, "0") + b.toString(16).padStart(8, "0");
+}
 
 /** A watch a push matched: who, which, and the changed paths its globs match. */
 export type Match = { login: string; id: string; paths: string[] };
@@ -399,6 +454,10 @@ export function step(
     const paths = (JSON.parse(w.paths) as string[]).filter(
       (x) => !quiet.has(x),
     );
+    const oids =
+      w.oids !== null
+        ? (JSON.parse(w.oids) as Record<string, [string, string]>)
+        : undefined;
     // Your own commits never ring you.
     const all = matchesOf(sql, w.watch_ref, paths, w.after).filter(
       (m) => m.login !== p.name.toLowerCase(),
@@ -437,6 +496,7 @@ export function step(
               title: watchTitle(m.paths, m.paths.length, w.ref),
               url: watchUrl(repo, w.before, w.oid),
             },
+            state: watchFacets(m.paths, oids, w.before, w.oid),
             watch: {
               id: m.id,
               ref: w.ref,
@@ -521,5 +581,5 @@ export function pendMerge(
     )
     .toArray()
     .map((x) => x.path);
-  pend(sql, p, target, head, before, oid, paths, now);
+  pend(sql, p, target, head, before, oid, paths, now, undefined);
 }
