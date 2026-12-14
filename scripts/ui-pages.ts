@@ -88,10 +88,10 @@ export function shots(s: Seed): Shot[] {
       path: "/changelog",
       auth: false,
     },
-    { id: "needs-you", title: "Overview", path: "/" },
+    { id: "needs-you", title: "Home", path: "/" },
     {
       id: "needs-you-flash",
-      title: "Overview, after an action failed",
+      title: "Home, after an action failed",
       path: "/?failed=%E2%80%9CCache%20lookups%20for%20an%20hour%E2%80%9D%3A%20The%20target%20branch%20moved%20while%20merging.%20Try%20again.",
     },
     { id: "repos", title: "Repositories", path: "/repos" },
@@ -578,7 +578,7 @@ export function shots(s: Seed): Shot[] {
     },
     {
       id: "needs-you-merged",
-      title: "Overview, just merged a pull request from it",
+      title: "Home, just merged a pull request from it",
       path: `/?done=${encodeURIComponent(banner(s).replace(/^Merged /, "Merged \u201cTighten README\u201d "))}`,
     },
     { id: "search", title: "Search, no query yet", path: "/search" },

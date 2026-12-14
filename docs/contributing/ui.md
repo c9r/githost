@@ -51,12 +51,23 @@ Then, in the page:
 URLs for the move to `/<owner>/<repo>`). Page-only styles go in the page's `<style>` and use tokens;
 anything a second page needs becomes a component.
 
-**Global sections.** Wide (≥ 1012px) the four sections, Overview, Repositories, Agents and
-Activity, sit beside the brand; narrower, they move into the ☰ drawer. Both come from `SECTIONS` in
+**Naming a tab or nav item.** A tab or nav item is named for the whole of what it holds, nothing
+broader, and its name differs from its parent's and its siblings'. No name stands for two levels:
+"Code" holds files, branches, tags, releases, commits, compare and the ref log, and "Files" is one
+view inside it. Check every strip you touch against this.
+
+**Home and the global sections.** Home (`/`) has no nav item: the brand links to it, named
+"githost, Home" and marked current there, as GitHub's mark is. Wide (≥ 1012px) the three sections,
+Repositories, Agents and Activity, sit beside the brand; narrower, they move into the ☰ drawer, and
+the current one (or Home) is named beside the brand. They come from `HOME` and `SECTIONS` in
 `lib/nav.ts`. There is no "Pull requests" section: the words appeared at two levels and said
 nothing about where you were, so now they mean only a repository's tab. Every pull request across
-your repositories is still `/pulls`, reached from the Overview's "All pull requests", and it marks
-Overview as current.
+your repositories is still `/pulls`, reached from Home's "All pull requests", and it marks Home as
+current.
+
+**A repository's tabs.** Overview (a program repository's: its status, projects and For you; only
+where `.githost/` is on the default branch) · Code · Issues · Pull requests · Actions · Settings,
+from `REPO_TABS`. "Code" is the same word on every repository.
 
 **Header menus.** The create menu (`createMenu()`) and avatar menu (`avatarMenu()`) in
 `lib/nav.ts` are registries: an entry has `enabled`, and is shown only when its page exists.
@@ -498,7 +509,7 @@ Each has typed `Props` and a doc comment with an example; `/-/ui` renders them a
 | `Specimen`                                       | /-/ui's frame: a component's name and purpose, then it twice, light and dark side by side, by each pane's `color-scheme` (every color is a `light-dark()` token). The dark copy is `inert` and hidden from assistive tech; its ids end in `-dark`                                                                                                                                                                                                                                                                                            | `title`, `note`, `wide`, `scope` (for a component with fixed ids shown more than once)                                                     |
 | `.disc` (class)                                  | a state icon on a toned circle (merge requirements, checks, a row's lead)                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | `tone-success/danger/attention/done/accent` (neutral without), `lg` (2rem, a 16px icon: a row's lead)                                      |
 | `LogTable`, `CommitTable`, `ReviewTable`, `Diff` | domain lists built on the above                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | see each file                                                                                                                              |
-| `ActivityFeed` (`islands/`)                      | every feed (Activity, a profile, Repositories' Lately): one sheet, a row per act, read like the Overview's agents: the mark in a gutter, the name and "for ‹owner›", the act as a sentence ("opened ‹title› #15", "merged pull request #14 into main"), what someone wrote at reading color behind a rule, then the commit and session. Bookkeeping folds into its act (`lib/feedrows.ts`: a pull request's own ref, a branch moved by a merge). `live` polls and shows Pause in the sheet's head; without it, it renders once on the server | `initial`, `cursor`, `live`, `agent`, `repo`, `label`, `empty`                                                                             |
+| `ActivityFeed` (`islands/`)                      | every feed (Activity, a profile, Repositories' Lately): one sheet, a row per act, read like Home's agents: the mark in a gutter, the name and "for ‹owner›", the act as a sentence ("opened ‹title› #15", "merged pull request #14 into main"), what someone wrote at reading color behind a rule, then the commit and session. Bookkeeping folds into its act (`lib/feedrows.ts`: a pull request's own ref, a branch moved by a merge). `live` polls and shows Pause in the sheet's head; without it, it renders once on the server | `initial`, `cursor`, `live`, `agent`, `repo`, `label`, `empty`                                                                             |
 
 **The library's classes (`styles/components/`, one file each).** Shapes a page composes from,
 with variants instead of overrides: a page that needs to reach into one is a sign it's missing
@@ -641,8 +652,8 @@ keeps GitHub's `owner`. "builder-7 for ines" stays: it says on whose behalf, not
 | action required (run state)                                            | not yet approved                                                      |
 | You're all caught up                                                   | No unread notifications                                               |
 | rejected (review event)                                                | requested changes on                                                  |
-| What the agents did (Overview)                                         | Agent activity                                                        |
-| Your view is wanted (Overview)                                         | Open questions                                                        |
+| What the agents did (Home)                                             | Agent activity                                                        |
+| Your view is wanted (Home)                                             | Open questions                                                        |
 | Yours to merge / You approved these and nothing else stands in the way | Ready to merge / Approved by you, with no conflicts or failing checks |
 | Give feedback (review)                                                 | Request changes                                                       |
 | One thing stands / 3 things stand between this and main                | 1 requirement not met / 3 requirements not met                        |
@@ -652,7 +663,7 @@ keeps GitHub's `owner`. "builder-7 for ines" stays: it says on whose behalf, not
 | It's yours. builder-7 is on it in #12                                  | Assigned to you. Linked pull request: #12 by builder-7                |
 | No one is on this yet                                                  | No one assigned                                                       |
 | In this conversation                                                   | Participants                                                          |
-| Since you last looked                                                  | Agent activity (Overview); New since your last visit (Record)         |
+| Since you last looked                                                  | Agent activity (Home); New since your last visit (Overview)           |
 | Full activity / Mark all as seen                                       | All activity / Mark all as read                                       |
 | Being revised                                                          | Needs changes                                                         |
 | Nothing at this address / Too many pages in a short time               | Page not found / Too many requests                                    |

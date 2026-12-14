@@ -755,7 +755,7 @@ try {
   );
   const pages: PageChecks = [
     // The Overview links to the pull request's review ("Review"); it doesn't press a one-click verdict.
-    ["/", ["Overview", "Describe the parser", "Review<span"]],
+    ["/", [">Home</h1>", "Describe the parser", "Review<span"]],
     ["/repos", ["atlas", "builder"]],
     ["/pulls", ["Describe the parser", "Pull requests"]],
     ["/pulls?state=closed", ["Pull requests"]],

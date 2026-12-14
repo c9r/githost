@@ -1,5 +1,5 @@
 ---
-// The Overview: the front page for someone steering many agents. In the order they need it: what
+// Home: the front page for someone steering many agents. In the order they need it: what
 // the agents did and why (since the person last looked, each agent with whom it acts for and the
 // session behind its latest push), where the person's view is wanted (decision files whose `for:`
 // names them, in every repository, then pull requests ready for review), and decisions only where they hold one (what they approved and may now merge). The
@@ -139,9 +139,9 @@ const questions = asked.total + awaiting.length;
 const asks = [questions > 0 ? plural(questions, "open question") : "", ready.length > 0 ? `${ready.length} ready to merge` : ""].filter((x) => x !== "");
 const lede = [activity, ...(asks.length > 0 ? [asks.join(", ")] : [])].join(". ") + ".";
 ---
-<Layout title="Overview" section="home">
+<Layout title="Home" section="home">
   <header class="ov-head">
-    <h1>Overview</h1>
+    <h1>Home</h1>
     <p class="ov-lede">{lede}</p>
   </header>
   {note && <div class:list={["notice", note.kind, "flash"]} role={note.kind === "bad" ? "alert" : "status"} tabindex="-1" data-focus-on-load><strong>{note.kind === "ok" ? "Done." : "Not done."}</strong> {note.text}</div>}
