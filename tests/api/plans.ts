@@ -637,7 +637,7 @@ async function main() {
         `git's words: ${r.stderr}`,
       );
       expect(
-        /largest: .*\/s /.test(r.stderr) && /\/settings\/plan/.test(r.stderr),
+        /largest: .*\/s /.test(r.stderr) && /\/settings\/billing/.test(r.stderr),
         `what to do: ${r.stderr}`,
       );
       eq((await plan(a)).storage.used_bytes, used1, "nothing kept");
@@ -659,7 +659,7 @@ async function main() {
       const p3 = await push(w2, url);
       eq(p3.code, 0, "pushes go on");
       expect(
-        /remote: githost: storage \d+ kB of 300 kB \(8\d%\) on the Free plan\. Over 330 kB, pushes and uploads are refused\. Free space or upgrade\. http.*\/settings\/plan/.test(
+        /remote: githost: storage \d+ kB of 300 kB \(8\d%\) on the Free plan\. Over 330 kB, pushes and uploads are refused\. Free space or upgrade\. http.*\/settings\/billing/.test(
           p3.stderr,
         ),
         `a remote: warning: ${p3.stderr}`,
@@ -941,7 +941,7 @@ async function main() {
         `title: ${why.title}`,
       );
       expect(
-        /githost: .* has used 11 CI minutes in March, past 11 \(the Free plan includes 10\), so new CI runs are refused until April 1 \(UTC\)\. Upgrade to run sooner\..*\/settings\/plan/.test(
+        /githost: .* has used 11 CI minutes in March, past 11 \(the Free plan includes 10\), so new CI runs are refused until April 1 \(UTC\)\. Upgrade to run sooner\..*\/settings\/billing/.test(
           why.summary,
         ),
         `why: ${why.summary}`,
@@ -1012,7 +1012,7 @@ async function main() {
       expect(
         /This release asset upload would add 150 kB .* past 330 kB/.test(
           over.json.message,
-        ) && /\/settings\/plan/.test(over.json.hint!),
+        ) && /\/settings\/billing/.test(over.json.hint!),
         `words: ${over.json.message}`,
       );
       eq(
