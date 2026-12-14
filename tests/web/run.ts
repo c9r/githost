@@ -2326,7 +2326,8 @@ try {
         first.html.includes('id="start-h"') &&
           first.html.includes('href="/new"') &&
           first.html.includes('href="/settings/agents#new"') &&
-          first.html.includes("una/&lt;repository&gt;.git") &&
+          first.html.includes("/una/&lt;repository&gt;.git") &&
+          !first.html.includes("&lt;token&gt;") &&
           !first.html.includes('id="since-h"'),
         "a new user's Home isn't the first run's steps",
       );
