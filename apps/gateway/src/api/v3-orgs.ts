@@ -408,7 +408,7 @@ async function teamRepos(c: V3Ctx): Promise<Response> {
       : null) ?? ghFail(404, "Not Found");
   const page = rows.slice(skip, skip + pg.perPage).flatMap((r) => {
     const rn = parseRepo(r.repo);
-    return rn === null ? [] : [{ rn, role: r.role }];
+    return rn === undefined ? [] : [{ rn, role: r.role }];
   });
   const more = rows.length > skip + pg.perPage;
   // The org's own tenant (its id) has its repositories' facts.
@@ -463,7 +463,7 @@ async function teamRepoGrant(c: V3Ctx): Promise<Response> {
   const rn = parseRepo(`${param(c, "owner")}/${param(c, "repo")}`);
   const slug = param(c, "team_slug");
   if (
-    rn === null ||
+    rn === undefined ||
     rn.owner.toLowerCase() !== v.org.login.toLowerCase() ||
     !validTeamSlug(slug)
   )

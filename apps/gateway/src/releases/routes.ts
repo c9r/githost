@@ -810,7 +810,7 @@ export async function browserDownload(
   } catch {
     return null;
   }
-  if (rn === null) return null;
+  if (rn === undefined) return null;
   const auth = await authorize(env, req, rn);
   const read = auth.can("contents:read");
   if (!read.ok)

@@ -5,7 +5,14 @@
 // that names a new principal (a delegate, an ask's addressee) makes at most one Account DO call
 // of its own, reported in `x-githost-do-subrequests` (tests/api/budget.ts holds both).
 
-import { ghBody, ghFail, ghJson, type Route, type V3Ctx } from "./v3";
+import {
+  ghBody,
+  ghFail,
+  ghJson,
+  routeRepo,
+  type Route,
+  type V3Ctx,
+} from "./v3";
 import { perPage } from "../events/paging";
 import {
   roleOf,
@@ -37,7 +44,7 @@ export function deciderOf(c: V3Ctx): Decider {
 }
 
 const actorOf = (c: V3Ctx) => ({
-  repo: c.full!.handle,
+  repo: routeRepo(c).handle,
   name: c.actor.name,
   kind: c.actor.kind,
   ...(c.actor.id !== undefined ? { id: c.actor.id } : {}),
@@ -61,7 +68,7 @@ const who = (c: V3Ctx, p: P | null) =>
       });
 
 function base(c: V3Ctx): string {
-  return `${c.origin}/api/v3/repos/${c.full!.owner}/${c.full!.name}`;
+  return `${c.origin}/api/v3/repos/${routeRepo(c).owner}/${routeRepo(c).name}`;
 }
 
 /** The Decision as the API shows it: users as GitHub's simple users, times as ISO 8601. */

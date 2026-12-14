@@ -29,7 +29,7 @@ export const ownerOf = (handle: string): string => halves(handle).owner;
 /** The handle a `repo:` qualifier names (`name` means the acceptance org's), or null if malformed. */
 export const qualifierHandle = (v: string): string | null => {
   const r = parseRepo(v);
-  return r !== null ? r.handle : null;
+  return r !== undefined ? r.handle : null;
 };
 
 const segs = (handle: string) =>

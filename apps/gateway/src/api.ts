@@ -231,7 +231,7 @@ async function repoCtx(
   fresh = false,
 ): Promise<Ctx> {
   const rn = parseRepo(name);
-  if (rn === null) fail(404, "repository not found");
+  if (rn === undefined) fail(404, "repository not found");
   // Handlers check their own actions later: a write asks the owner fresh (Want.write), and so does
   // the repository's own GET, which reports the caller's role (Want.fresh).
   const auth = await authorize(env, req, rn!, {

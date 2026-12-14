@@ -37,6 +37,7 @@ import {
   noContent,
   pageResponse,
   paging,
+  routeRepo,
   type Route,
   type V3Ctx,
 } from "./v3";
@@ -81,7 +82,7 @@ const legacyPermission = (r: Role | null) =>
 
 /** The Repo DO's actor for changes: the repository's handle and the caller. */
 const actor = (c: V3Ctx): Actor => ({
-  repo: c.full!.handle,
+  repo: routeRepo(c).handle,
   name: c.actor.name,
   kind: c.actor.kind,
   ...(c.actor.id !== undefined ? { id: c.actor.id } : {}),
@@ -113,8 +114,10 @@ const userOf = (
     ...(a.ownerType !== undefined ? { ownerType: a.ownerType } : {}),
   });
 
-const gitUrl = (c: V3Ctx) =>
-  `${c.origin}${c.full!.handle === c.full!.name ? `/${c.full!.name}` : `/${c.full!.owner}/${c.full!.name}`}.git`;
+const gitUrl = (c: V3Ctx) => {
+  const r = routeRepo(c);
+  return `${c.origin}${r.handle === r.name ? `/${r.name}` : `/${r.owner}/${r.name}`}.git`;
+};
 
 // ---- the repository ----
 
@@ -194,7 +197,7 @@ async function patchRepo(c: V3Ctx): Promise<Response> {
         code: "unsupported",
       })),
     });
-  if (b.name !== undefined && b.name !== c.full!.name)
+  if (b.name !== undefined && b.name !== routeRepo(c).name)
     ghFail(422, "rename not supported yet", {
       errors: [{ resource: "Repository", field: "name", code: "unsupported" }],
     });
@@ -211,7 +214,7 @@ async function patchRepo(c: V3Ctx): Promise<Response> {
         : b.private === false
           ? "public"
           : ghFail(422, "private must be a boolean");
-  if (vis === "public" && c.full!.owner.toLowerCase() === ACCEPTANCE_ORG)
+  if (vis === "public" && routeRepo(c).owner.toLowerCase() === ACCEPTANCE_ORG)
     ghFail(422, "acceptance repositories are always private");
   // A fork of a private repository stays private, as on GitHub: making it public would publish
   // the parent's history to everyone (hardening.md M1). Its parent is asked as it is now (1 call).
@@ -270,9 +273,14 @@ async function patchRepo(c: V3Ctx): Promise<Response> {
  * deleted. 503 with `Retry-After` while the repository's events are still being sent.
  */
 async function removeRepo(c: V3Ctx): Promise<Response> {
-  if (c.full!.owner.toLowerCase() === ACCEPTANCE_ORG)
+  if (routeRepo(c).owner.toLowerCase() === ACCEPTANCE_ORG)
     ghFail(403, "acceptance repositories can't be deleted");
-  const r = await deleteRepo(c.env, c.full!, c.policy!.ownerType, actor(c));
+  const r = await deleteRepo(
+    c.env,
+    routeRepo(c),
+    c.policy!.ownerType,
+    actor(c),
+  );
   if (r === "busy")
     return ghJson(
       {
@@ -411,11 +419,11 @@ async function listCollaborators(c: V3Ctx): Promise<Response> {
   let tid: Promise<number | undefined> | undefined;
   const tenant = () =>
     (tid ??=
-      c.full!.owner.toLowerCase() === ACCEPTANCE_ORG
+      routeRepo(c).owner.toLowerCase() === ACCEPTANCE_ORG
         ? Promise.resolve(ACCEPTANCE_TENANT)
         : ownerTenant !== null && !botOwned
           ? Promise.resolve(ownerTenant)
-          : tenantOfRepo(c.env, c.full!.handle));
+          : tenantOfRepo(c.env, routeRepo(c).handle));
   // The direct grants past the cursor, one more than the page reaches: the page's share of them,
   // and whether there are more, read by login from the Repo DO (never a capped whole list).
   // With affiliation=direct the same call counts them (x-total-count: "N with direct access").
@@ -675,9 +683,9 @@ async function putCollaborator(c: V3Ctx): Promise<Response> {
       c.origin,
       {
         id: c.policy!.id,
-        full: c.full!.full,
-        owner: c.full!.owner,
-        name: c.full!.name,
+        full: routeRepo(c).full,
+        owner: routeRepo(c).owner,
+        name: routeRepo(c).name,
       },
       out.invitation,
       a,
@@ -696,7 +704,7 @@ async function deleteCollaborator(c: V3Ctx): Promise<Response> {
     validAccountLogin(name) &&
     (await c.repo.removeCollaborator(name, actor(c))) !== null
   )
-    await hideRemoved(c.env, name, c.full!.owner, c.policy!.id);
+    await hideRemoved(c.env, name, routeRepo(c).owner, c.policy!.id);
   return noContent();
 }
 
@@ -835,8 +843,8 @@ function eventShape(c: V3Ctx, e: OutEvent, actors: Map<string, AccountRef>) {
     },
     repo: {
       id: c.policy!.id,
-      name: c.full!.full,
-      url: `${c.origin}/api/v3/repos/${c.full!.full}`,
+      name: routeRepo(c).full,
+      url: `${c.origin}/api/v3/repos/${routeRepo(c).full}`,
     },
     payload,
     public: c.policy!.visibility === "public",
@@ -877,7 +885,7 @@ async function repoEvents(c: V3Ctx): Promise<Response> {
       id: ev.seq,
       cursor: String(ev.seq),
       at: Date.parse(ev.at),
-      repo: c.full!.handle,
+      repo: routeRepo(c).handle,
       agent: ev.actor.login,
       agent_id: actorId(ev.actor),
       kind: ev.actor.kind ?? (ev.actor.type === "Bot" ? "agent" : "user"),

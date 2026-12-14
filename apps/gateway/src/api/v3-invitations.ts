@@ -31,6 +31,7 @@ import {
   noContent,
   pageResponse,
   paging,
+  routeRepo,
   type Route,
   type V3Ctx,
 } from "./v3";
@@ -115,7 +116,7 @@ export async function inviteOrAdd(
   const inv = out.invitation;
   const held: RepoInvitationHeld = {
     id: inv.id,
-    repo: c.full!.full,
+    repo: routeRepo(c).full,
     repoId: c.policy!.id,
     invitee: { id: a.id, login: a.login, type: a.type },
     owner: ag.owner,
@@ -149,15 +150,15 @@ export async function inviteOrAdd(
       event: `invitation-${inv.id}`,
       repo: {
         id: c.policy!.id,
-        full_name: c.full!.full,
+        full_name: routeRepo(c).full,
         visibility: c.policy!.visibility,
       },
       subject: {
         type: "RepositoryInvitation",
         title:
           ag.owner !== null
-            ? `Invitation for ${a.login} to join ${c.full!.full}`
-            : `Invitation to join ${c.full!.full}`,
+            ? `Invitation for ${a.login} to join ${routeRepo(c).full}`
+            : `Invitation to join ${routeRepo(c).full}`,
         url: `${c.origin}/api/v3/user/repository_invitations/${inv.id}`,
       },
       reason: "invitation",
@@ -221,9 +222,9 @@ export function invitationShape(
 
 const repoOf = (c: V3Ctx) => ({
   id: c.policy!.id,
-  full: c.full!.full,
-  owner: c.full!.owner,
-  name: c.full!.name,
+  full: routeRepo(c).full,
+  owner: routeRepo(c).owner,
+  name: routeRepo(c).name,
 });
 
 const idParam = (s: string | undefined): number => {

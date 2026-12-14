@@ -20,7 +20,7 @@ import {
   user,
 } from "../issues/http";
 // Types only: api/v3.ts imports this module for its route table.
-import type { Route as V3Route, V3Ctx } from "../api/v3";
+import { routeRepo, type Route as V3Route, type V3Ctx } from "../api/v3";
 import { param } from "../api/param";
 import { accountStub } from "../env";
 
@@ -815,7 +815,7 @@ function v3(handler: (c: PCtx) => Promise<Response>, suffix: string | null) {
         if (!b.endsWith(suffix)) return ghError(404, "Not Found");
         b = b.slice(0, -suffix.length);
       }
-      const full = c.full!;
+      const full = routeRepo(c);
       return await handler({
         env: c.env,
         owner: full.owner,
@@ -898,7 +898,7 @@ export function rulesetJson(
 /** GitHub's `GET /rulesets` and `/rulesets/{id}`, over the stored rules (one Repo DO read). */
 function rulesets(one: boolean) {
   return async (c: V3Ctx): Promise<Response> => {
-    const full = c.full!;
+    const full = routeRepo(c);
     const ctx = {
       origin: c.origin,
       owner: full.owner,

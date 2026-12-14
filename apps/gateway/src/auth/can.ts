@@ -530,7 +530,7 @@ export function tokenScope(t: TokenLimits | null): string[] | undefined {
   if (t === null || t.repositories === "all") return undefined;
   return t.repositories.flatMap((x) => {
     const rn = parseRepo(x);
-    return rn !== null ? [rn.full.toLowerCase()] : [];
+    return rn !== undefined ? [rn.full.toLowerCase()] : [];
   });
 }
 
@@ -539,7 +539,7 @@ export function tokenHandles(t: TokenLimits | null): string[] | "all" {
   if (t === null || t.repositories === "all") return "all";
   return t.repositories.flatMap((x) => {
     const rn = parseRepo(x);
-    return rn !== null ? [lc(rn.handle)] : [];
+    return rn !== undefined ? [lc(rn.handle)] : [];
   });
 }
 

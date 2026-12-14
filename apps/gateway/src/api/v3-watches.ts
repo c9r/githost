@@ -20,7 +20,14 @@ import {
   type Watch,
 } from "../watches/store";
 import { iso } from "./shapes";
-import { ghBody, ghFail, ghJson, type Route, type V3Ctx } from "./v3";
+import {
+  ghBody,
+  ghFail,
+  ghJson,
+  routeRepo,
+  type Route,
+  type V3Ctx,
+} from "./v3";
 
 const R = "/repos/:owner/:repo";
 
@@ -47,7 +54,7 @@ function idOf(c: V3Ctx): string {
 /** The repository as threads and the Inbox's list carry it. */
 const repoRefOf = (c: V3Ctx): RepoRef => ({
   id: c.policy!.id,
-  full_name: c.full!.full,
+  full_name: routeRepo(c).full,
   visibility: c.policy!.visibility,
 });
 
@@ -143,7 +150,7 @@ async function deleteWatch(c: V3Ctx): Promise<Response> {
   const login = signedIn(c);
   const id = idOf(c);
   const had = await c.repo.watchRemove(login, id);
-  await inboxStub(c.env, login).removeWatch(c.full!.full, id);
+  await inboxStub(c.env, login).removeWatch(routeRepo(c).full, id);
   return had ? new Response(null, { status: 204 }) : ghFail(404, "Not Found");
 }
 

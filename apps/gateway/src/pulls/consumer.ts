@@ -203,7 +203,7 @@ async function commitRefs(
   p: PushPayload,
 ): Promise<void> {
   const rn = parseRepo(e.repo.full_name);
-  if (rn === null) return;
+  if (rn === undefined) return;
   const stub = repoStub(env, rn.full);
   const s = await stub.stateFor([]); // key and packs only
   if (s.key === null) return;
@@ -414,7 +414,7 @@ async function headCheck(env: Env, e: RepoEvent, last: boolean): Promise<void> {
     pull_request: { head: { sha: string }; base: { ref: string } } | null;
   };
   const rn = parseRepo(e.repo.full_name);
-  if (rn === null || p.pull_request === null) return;
+  if (rn === undefined || p.pull_request === null) return;
   const head = p.pull_request.head.sha;
   const base = p.pull_request.base.ref;
   const stub = repoStub(env, rn.full);
@@ -445,7 +445,7 @@ async function mergeableStep(
 ): Promise<void> {
   const step = e.payload as MergeableStep;
   const rn = parseRepo(e.repo.full_name);
-  if (rn === null) return;
+  if (rn === undefined) return;
   const stub = repoStub(env, rn.full);
   if (step.op === "auto" || step.op === "head") {
     await stub.mergeableContinue(step, e.actor);
@@ -481,7 +481,7 @@ async function mergeableStep(
 async function queueStep(env: Env, e: RepoEvent): Promise<void> {
   const p = e.payload as QueueStep;
   const rn = parseRepo(e.repo.full_name);
-  if (rn === null) return;
+  if (rn === undefined) return;
   const stub = repoStub(env, rn.full);
   const actor = actorOf(e, rn.handle);
   if (p.op === "tick") {
@@ -660,8 +660,8 @@ async function foreignRefs(env: Env, e: RepoEvent): Promise<void> {
     refs: { repo: string | null; number: number }[];
   };
   for (const ref of p.refs.slice(0, MAX_FOREIGN_REFS)) {
-    const rn = ref.repo !== null ? parseRepo(ref.repo) : null;
-    if (rn === null) continue;
+    const rn = ref.repo !== null ? parseRepo(ref.repo) : undefined;
+    if (rn === undefined) continue;
     const r = await repoStub(env, rn.full).collab(actorOf(e, rn.handle), {
       op: "crossReferencedFrom",
       n: ref.number,
@@ -687,7 +687,7 @@ async function autoMerge(env: Env, e: RepoEvent): Promise<void> {
     id: number | null;
   };
   const rn = parseRepo(e.repo.full_name);
-  if (rn === null) return;
+  if (rn === undefined) return;
   const stub = repoStub(env, rn.full);
   const login = e.actor.login;
   const [job, auth] = await Promise.all([
