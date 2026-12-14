@@ -243,6 +243,212 @@ export async function tokenChecks(h: Helpers) {
   );
 
   await check(
+    "tokens: a token limited to one repository reads nothing of the others: notifications, team repositories, the feed, mutes, watches",
+    async () => {
+      // tia's org has two repositories on one team; uma, a member, mentions tia in each. A token
+      // for `one` must show `one` everywhere and `two` nowhere, as the full credential shows both.
+      const until = h.until;
+      const org = `tso-${R}`;
+      const one = `${org}/one`;
+      const two = `${org}/two`;
+      await ok("POST", "/api/orgs", {
+        auth: bearer(tia),
+        body: { login: org, baseRole: "read" },
+      });
+      const uma = await ok<Account>("POST", "/api/users", {
+        body: { login: `tsu-${R}` },
+      });
+      await ok("PUT", `/api/orgs/${org}/members/${uma.name}`, {
+        auth: bearer(tia),
+        body: { role: "member" },
+      });
+      await ok("PATCH", `${V}/user/memberships/orgs/${org}`, {
+        auth: bearer(uma),
+        body: { state: "active" },
+      });
+      await ok("POST", `${V}/orgs/${org}/teams`, {
+        auth: bearer(tia),
+        body: { name: "Pair" },
+      });
+      for (const name of ["one", "two"]) {
+        await ok("POST", "/api/repos", {
+          auth: bearer(tia),
+          body: { owner: org, name },
+        });
+        await ok("PUT", `${V}/orgs/${org}/teams/pair/repos/${org}/${name}`, {
+          auth: bearer(tia),
+          body: { permission: "push" },
+        });
+        await ok("POST", `${V}/repos/${org}/${name}/issues`, {
+          auth: bearer(uma),
+          body: { title: `for tia in ${name}`, body: `@${tia.name} look` },
+        });
+        await ok("PUT", `${V}/repos/${org}/${name}/watches/w`, {
+          auth: bearer(tia),
+          body: { paths: ["docs/**"] },
+        });
+      }
+      const scoped = await mint({
+        repositories: [one],
+        permissions: { metadata: "read", issues: "read", contents: "read" },
+      });
+      const names = (xs: { repository: { full_name: string } }[]) =>
+        [...new Set(xs.map((x) => x.repository.full_name))].sort();
+      interface Thread {
+        id: string;
+        repository: { full_name: string };
+      }
+
+      // Notifications: the full credential sees both repositories' threads, the token only `one`'s.
+      const all = await until(
+        () => ok<Thread[]>("GET", `${V}/notifications`, { auth: bearer(tia) }),
+        (l) => names(l).length === 2,
+        "both mentions in tia's inbox",
+      );
+      eq(names(all), [one, two], "the full credential's list");
+      eq(
+        names(
+          await ok<Thread[]>("GET", `${V}/notifications`, {
+            auth: bearer(scoped),
+          }),
+        ),
+        [one],
+        "the token's list",
+      );
+      const count = (auth: string) =>
+        ok<{ unread: number }>("GET", `${V}/notifications/count`, { auth });
+      eq(
+        (await count(bearer(scoped))).unread,
+        1,
+        "the token's unread count is `one`'s thread alone",
+      );
+      expect(
+        (await count(bearer(tia))).unread >= 2,
+        "the full credential counts both",
+      );
+      const other = all.find((t) => t.repository.full_name === two);
+      expect(other !== undefined, "a thread in `two`");
+      eq(
+        (
+          await call("GET", `${V}/notifications/threads/${other.id}`, {
+            auth: bearer(scoped),
+          })
+        ).status,
+        404,
+        "`two`'s thread by id",
+      );
+      // The account's delivery channel hands the token only its repositories' lines (notify-core's).
+      const took = await ok<{
+        delivery: { lines: { subject: { repo: string } }[] } | null;
+      }>("GET", `${V}/notifications?wait=0`, { auth: bearer(scoped) });
+      expect(
+        (took.delivery?.lines ?? []).every(
+          (l) => l.subject.repo.toLowerCase() !== two.toLowerCase(),
+        ),
+        `the delivery channel: ${JSON.stringify(took).slice(0, 300)}`,
+      );
+
+      // The team's repositories, on GitHub's route and ours.
+      const teamV3 = await ok<{ full_name: string }[]>(
+        "GET",
+        `${V}/orgs/${org}/teams/pair/repos`,
+        { auth: bearer(scoped) },
+      );
+      eq(
+        teamV3.map((r) => r.full_name),
+        [one],
+        "GET /orgs/:org/teams/:t/repos",
+      );
+      const teamOurs = await ok<{ repo: string }[]>(
+        "GET",
+        `/api/orgs/${org}/teams/pair/repos`,
+        { auth: bearer(scoped) },
+      );
+      eq(
+        teamOurs.map((r) => r.repo),
+        [one],
+        "GET /api/orgs/:org/teams/:t/repos",
+      );
+      eq(
+        (
+          await ok<{ full_name: string }[]>(
+            "GET",
+            `${V}/orgs/${org}/teams/pair/repos`,
+            { auth: bearer(tia) },
+          )
+        )
+          .map((r) => r.full_name)
+          .sort(),
+        [one, two],
+        "the full credential's team list",
+      );
+
+      // The feed (/api/events): `two`'s events reach tia, never the token.
+      interface Feed {
+        events: { repo: string }[];
+      }
+      await until(
+        () =>
+          ok<Feed>("GET", `/api/events?repo=${two}&limit=100`, {
+            auth: bearer(tia),
+          }),
+        (f) => f.events.length > 0,
+        "`two`'s events in tia's feed",
+      );
+      const feedTwo = await call<Feed>(
+        "GET",
+        `/api/events?repo=${two}&limit=100`,
+        { auth: bearer(scoped) },
+      );
+      expect(
+        feedTwo.status !== 200 || feedTwo.json.events.length === 0,
+        `\`two\`'s events through the token: ${feedTwo.text.slice(0, 200)}`,
+      );
+      const home = await ok<Feed>("GET", "/api/events?limit=1000", {
+        auth: bearer(scoped),
+      });
+      expect(
+        home.events.every((e) => e.repo.toLowerCase() !== two.toLowerCase()),
+        "the token's whole feed has nothing of `two`",
+      );
+
+      // Mutes and watches name repositories too.
+      for (const name of [one, two])
+        await ok("PUT", `${V}/repos/${name}/subscription`, {
+          auth: bearer(tia),
+          body: { ignored: true },
+        });
+      const mutes = await ok<{ repository: string }[]>(
+        "GET",
+        `${V}/user/mutes`,
+        { auth: bearer(scoped) },
+      );
+      eq(
+        [...new Set(mutes.map((m) => m.repository))],
+        [one],
+        "the token's mutes",
+      );
+      const watches = await ok<{ repository: { full_name: string } }[]>(
+        "GET",
+        `${V}/user/watches`,
+        { auth: bearer(scoped) },
+      );
+      eq(names(watches), [one], "the token's watches");
+      eq(
+        names(
+          await ok<{ repository: { full_name: string } }[]>(
+            "GET",
+            `${V}/user/watches`,
+            { auth: bearer(tia) },
+          ),
+        ),
+        [one, two],
+        "the full credential's watches",
+      );
+    },
+  );
+
+  await check(
     "tokens: permissions hold on git fetch (no contents: no clone) as on the API; git use sets last_used_at",
     async () => {
       const meta = await mint({

@@ -332,6 +332,20 @@ export function fineGrainedWrite(
   return 'fine-grained tokens can\'t create repositories without repositories "all" and administration: write; use a session or a full-access token';
 }
 
+/**
+ * What a fine-grained token limited to some repositories may see of an account's own lists (its
+ * inbox, watches, mutes, an org team's repositories): their full names (`owner/name`, lowercased,
+ * as those lists keep them; events/slots.ts inScope); undefined for every repository (a session, a
+ * full-access token, a token for "all").
+ */
+export function tokenScope(t: TokenLimits | null): string[] | undefined {
+  if (t === null || t.repositories === "all") return undefined;
+  return t.repositories.flatMap((x) => {
+    const rn = parseRepo(x);
+    return rn !== null ? [rn.full.toLowerCase()] : [];
+  });
+}
+
 /** A token's repository list as the Tenants name repositories (lowercased handles); "all" without a limit. */
 export function tokenHandles(t: TokenLimits | null): string[] | "all" {
   if (t === null || t.repositories === "all") return "all";

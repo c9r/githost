@@ -19,6 +19,7 @@ import {
 } from "../accounts/names";
 import { setMembership } from "../accounts/orgs";
 import type { Role } from "../auth/actions";
+import { tokenScope } from "../auth/can";
 import { accountStub, repoStub } from "../env";
 import { actorOf, type EventActor } from "../events/emit";
 import type { AccountRef } from "../registry";
@@ -393,6 +394,8 @@ async function teamRepos(c: V3Ctx): Promise<Response> {
           slug,
           after,
           skip + pg.perPage + 1,
+          // A fine-grained token limited to some repositories lists only those, like every list.
+          tokenScope(c.subject.token),
         )
       : null) ?? ghFail(404, "Not Found");
   const page = rows.slice(skip, skip + pg.perPage).flatMap((r) => {

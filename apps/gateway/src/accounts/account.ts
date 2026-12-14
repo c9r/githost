@@ -87,6 +87,7 @@ import {
   type Warning,
 } from "../plans/plans";
 import { NOTICE_RECIPIENTS, notifyAccount } from "../events/notify";
+import { inScope, type Scope } from "../events/slots";
 import { plansOn } from "../plans/plans-config";
 import { ACCEPTANCE_ORG } from "./names";
 import * as PlansOps from "../plans/plans-ops";
@@ -3314,6 +3315,8 @@ export class Account extends CountedDurableObject<Env> {
     slug: string,
     after: string,
     limit: number,
+    /** A fine-grained token's repositories (auth/can.ts tokenScope): only these. */
+    scope: Scope,
   ): { repo: string; role: Role }[] | null {
     this.org();
     if (
@@ -3321,11 +3324,13 @@ export class Account extends CountedDurableObject<Env> {
         .length === 0
     )
       return null;
+    const [w, wa] = inScope("repo_lc", scope);
     return this.sql
       .exec<{ repo: string; role: Role }>(
-        "SELECT repo, role FROM team_repos WHERE slug = ? AND repo_lc > ? ORDER BY repo_lc LIMIT ?",
+        `SELECT repo, role FROM team_repos WHERE slug = ? AND repo_lc > ? AND ${w} ORDER BY repo_lc LIMIT ?`,
         slug,
         after.toLowerCase(),
+        ...wa,
         Math.max(1, Math.min(limit, 500)),
       )
       .toArray();
