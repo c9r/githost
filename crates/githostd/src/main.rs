@@ -8,6 +8,10 @@
 //! - `githostd register --host <url> --name <name> [--capacity n]`: register this machine as the
 //!   person's runner (person's token in `$GITHOST_TOKEN`); writes `<home>/config.json` and
 //!   `<home>/runner-token`.
+//! - `githostd join --host <url>`: use a runner registered on githost's web page (Settings →
+//!   Runners → New runner). The runner token is read from stdin (pasted, or piped), so it never
+//!   sits in shell history or the process list; it's checked with githost before anything is
+//!   written; writes `<home>/config.json` (capacity from githost) and `<home>/runner-token`.
 //! - `githostd run`: pull jobs and reconcile, in the foreground, until SIGINT/SIGTERM. Sessions keep
 //!   running under Claude Code's own supervisor when it stops.
 //! - `githostd status`: sessions, folders and disk, from the runner's own record.
@@ -31,6 +35,29 @@ extern "C" fn on_signal(_: libc::c_int) {
 fn die(m: impl std::fmt::Display) -> ! {
     eprintln!("githostd: {m}");
     std::process::exit(2)
+}
+
+/// One line from stdin; on a terminal, prompt on stderr and don't echo what's typed.
+fn read_secret(prompt: &str) -> std::io::Result<String> {
+    use std::io::{BufRead, Write};
+    let tty = unsafe { libc::isatty(0) } == 1;
+    let mut saved: libc::termios = unsafe { std::mem::zeroed() };
+    if tty {
+        eprint!("{prompt}");
+        let _ = std::io::stderr().flush();
+        if unsafe { libc::tcgetattr(0, &mut saved) } == 0 {
+            let mut quiet = saved;
+            quiet.c_lflag &= !libc::ECHO;
+            unsafe { libc::tcsetattr(0, libc::TCSANOW, &quiet) };
+        }
+    }
+    let mut line = String::new();
+    let r = std::io::stdin().lock().read_line(&mut line);
+    if tty {
+        unsafe { libc::tcsetattr(0, libc::TCSANOW, &saved) };
+        eprintln!();
+    }
+    r.map(|_| line.trim().to_string())
 }
 
 fn main() {
@@ -64,6 +91,38 @@ fn main() {
                 die("token needs --socket and --session")
             };
             std::process::exit(helper::token(&s, &n));
+        }
+        "join" => {
+            let host = host.unwrap_or_else(|| die("join needs --host <githost url>"));
+            let token = read_secret("Paste the runner token githost showed you: ")
+                .unwrap_or_else(|e| die(format!("reading the token: {e}")));
+            if token.is_empty() {
+                die("no token given: paste the runner token, or pipe it in");
+            }
+            let me = api::Client::new(&host, &token)
+                .me()
+                .unwrap_or_else(|e| die(format!("githost didn't accept that runner token: {e}")));
+            std::fs::create_dir_all(&home).unwrap_or_else(|e| die(e));
+            let mut cfg = config::Config::load(&home).unwrap_or_default();
+            cfg.host = host;
+            if me.capacity > 0 {
+                cfg.capacity = me.capacity;
+            }
+            githostd::util::write_private(
+                &home.join("config.json"),
+                &serde_json::to_vec_pretty(&cfg).unwrap(),
+            )
+            .unwrap_or_else(|e| die(e));
+            githostd::util::write_private(&home.join("runner-token"), token.as_bytes())
+                .unwrap_or_else(|e| die(e));
+            println!(
+                "joined as runner {} ({}), capacity {}, on {}; config in {}\nstart it with: githostd run",
+                me.name,
+                me.id,
+                cfg.capacity,
+                cfg.host(),
+                home.display()
+            );
         }
         "register" => {
             let host = host.unwrap_or_else(|| die("register needs --host <githost url>"));
@@ -152,7 +211,7 @@ fn main() {
             }
         }
         _ => die(
-            "usage: githostd <register|run|status|credential|token> [--home dir]; see the source's header",
+            "usage: githostd <register|join|run|status|credential|token> [--home dir]; see the source's header",
         ),
     }
 }

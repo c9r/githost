@@ -75,9 +75,10 @@ pub struct Runner {
     helper: Mutex<String>,
     /// Sessions githost has live that can't be resumed here, to report as ended (with why).
     unresumable: Mutex<Vec<serde_json::Value>>,
-    /// When each running session's transcript was last sent (see `upload_transcript_due`).
-    transcript_at: Mutex<HashMap<String, i64>>,
-    /// Sessions whose transcript githost refused for good (413: too large); not sent again.
+    /// Per session: when its transcript was last sent, and the file's size at the last tick.
+    transcript_at: Mutex<HashMap<String, (i64, u64)>>,
+    /// Sessions whose transcript githost refused for good (413: a piece over 4 MiB, which the
+    /// runner never sends, or its part guard); not sent again.
     transcript_refused: Mutex<std::collections::HashSet<String>>,
 }
 
@@ -952,14 +953,12 @@ impl Runner {
     }
 
     /// Send githost what it hasn't got of the transcript, by offset, in pieces of at most 4 MiB.
-    /// On a tick: send what's waiting of the transcript once it's a piece worth keeping (64 KiB),
-    /// or after ten minutes with anything waiting. Sleep and end send at once. Pieces are sized
-    /// by bytes, not time, so the count stays bounded by the transcript's size: under githost's
-    /// 512 MiB a transcript has at most 8,192 full pieces, plus at most 144 a day of small ones
-    /// and one per sleep, well under its 20,000 parts for a session that lives for weeks.
+    /// On a tick: product's cadence for the run page's live tail (issues/transcripts.md). Send
+    /// when the file stopped growing since the last tick (a turn ended: within about a tick of
+    /// it), or every 30 s while it keeps growing in a long turn. Sleep and end send at once. A
+    /// quiet session sends nothing. githost merges small parts (b5a58de41), so the cadence doesn't
+    /// spend its part count.
     fn upload_transcript_due(&self, s: &Session) {
-        const PIECE: u64 = 64 << 10;
-        const QUIET_SECS: i64 = 600;
         let Some(size) = self
             .transcript_path(s)
             .and_then(|p| std::fs::metadata(p).ok())
@@ -967,17 +966,24 @@ impl Runner {
         else {
             return;
         };
-        let waiting = size.saturating_sub(s.transcript_offset);
-        let last = self
+        let (last_sent, last_size) = self
             .transcript_at
             .lock()
             .unwrap()
             .get(&s.session)
             .copied()
-            .unwrap_or(0);
-        if waiting >= PIECE || (waiting > 0 && now() - last >= QUIET_SECS) {
+            .unwrap_or((0, u64::MAX));
+        let waiting = size > s.transcript_offset;
+        let quiet = size == last_size;
+        if waiting && (quiet || now() - last_sent >= 30) {
             self.upload_transcript(s, false);
         }
+        self.transcript_at
+            .lock()
+            .unwrap()
+            .entry(s.session.clone())
+            .or_insert((0, size))
+            .1 = size;
     }
 
     fn upload_transcript(&self, s: &Session, last: bool) {
@@ -987,7 +993,9 @@ impl Runner {
         self.transcript_at
             .lock()
             .unwrap()
-            .insert(s.session.clone(), now());
+            .entry(s.session.clone())
+            .or_insert((0, u64::MAX))
+            .0 = now();
         let Some(path) = self.transcript_path(s) else {
             if last {
                 let _ = self

@@ -458,3 +458,98 @@ fn a_runner_that_lost_its_record_takes_back_asleep_sessions_from_githost() {
     assert_eq!(roster.as_array().unwrap().len(), 1, "{roster}");
     assert_eq!(roster[0]["runs"], 2, "{roster}");
 }
+
+#[test]
+fn joins_with_a_runner_token_from_the_web_read_from_stdin() {
+    use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
+    let fake = Fake::start();
+    let h = home();
+    let join = |token: &str| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_githostd"))
+            .args(["join", "--host", &fake.url, "--home"])
+            .arg(&h)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        c.stdin
+            .take()
+            .unwrap()
+            .write_all(format!("{token}\n").as_bytes())
+            .unwrap();
+        c.wait_with_output().unwrap()
+    };
+    // A token githost doesn't accept writes nothing.
+    let o = join("not-a-runner-token");
+    assert!(!o.status.success());
+    assert!(
+        String::from_utf8_lossy(&o.stderr).contains("didn't accept"),
+        "{o:?}"
+    );
+    assert!(!h.join("runner-token").exists());
+    // The real one: checked, then saved readable only by this user, with githost's capacity.
+    let o = join(&fake.runner_token);
+    assert!(o.status.success(), "{o:?}");
+    assert!(String::from_utf8_lossy(&o.stdout).contains("githostd run"));
+    assert_eq!(
+        std::fs::read_to_string(h.join("runner-token")).unwrap(),
+        fake.runner_token
+    );
+    assert_eq!(
+        std::fs::metadata(h.join("runner-token"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o600
+    );
+    let cfg: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(h.join("config.json")).unwrap()).unwrap();
+    assert_eq!(cfg["host"], fake.url.as_str());
+    assert_eq!(cfg["capacity"], 2);
+    let _ = std::fs::remove_dir_all(&h);
+}
+
+#[test]
+fn a_running_sessions_transcript_reaches_githost_once_its_turn_goes_quiet() {
+    let fake = Fake::start();
+    fake.agent("finn", "x");
+    let r = start_runner(&fake, json!({}), json!({}));
+    std::fs::create_dir_all(r.home.join("agents/finn")).unwrap();
+    std::fs::write(
+        r.home.join("agents/finn/.fake-claude.json"),
+        json!({ "idleMs": 30000 }).to_string(),
+    )
+    .unwrap();
+    fake.push_job(json!({ "id": "f1", "kind": "start", "agent": { "login": "finn", "name": "Finn", "email": "9+finn@noreply.githost.test" }, "session": "s-finn-1" }));
+    let a = ack_of(&fake, "f1", 60);
+    assert_eq!(a["ok"], true, "{a}");
+    // The turn's lines are written, then the file goes quiet while the session still runs: the
+    // live tail has them within a few ticks, long before the session sleeps.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    let has_turn = |f: &Fake| {
+        f.state
+            .0
+            .lock()
+            .unwrap()
+            .transcripts
+            .get("s-finn-1")
+            .map(|t| String::from_utf8_lossy(t).contains("done for now"))
+            .unwrap_or(false)
+    };
+    while !has_turn(&fake) && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    assert!(
+        has_turn(&fake),
+        "the turn's end didn't reach githost while the session ran"
+    );
+    assert!(
+        fake.calls("/api/runner/sessions/s-finn-1/state").is_empty(),
+        "it went to sleep first"
+    );
+    fake.push_job(json!({ "id": "f2", "kind": "stop", "agent": { "login": "finn", "name": "Finn", "email": "9+finn@noreply.githost.test" }, "session": "s-finn-1" }));
+    assert_eq!(ack_of(&fake, "f2", 60)["ok"], true);
+}
