@@ -49,7 +49,7 @@ Pushes are never charged or refused for time. Clones and fetches are never charg
 
 **A plan's numbers are where warnings start, not a wall.** Past 80% and again past 100% of CI minutes or storage, the account is told:
 - in its inbox, once each (CI minutes once a month; storage once per crossing): an `AccountNotice` thread, listed by `GET /api/v3/user/notices`;
-- in `warnings` on its plan (below) and on the Plan page;
+- in `warnings` on its plan (below) and on the Billing page;
 - in its repositories' headers, for their administrators (`plan_warnings` on `GET /api/repos/{repo}`);
 - in a `remote: githost: …` line on every push while it's over 80%, for example: `githost: storage 920 MB of 1 GB (92%) on the Free plan. Over 1.1 GB, pushes are refused. Free space or upgrade. https://…/settings/plan`.
 
