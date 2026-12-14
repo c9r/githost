@@ -35,6 +35,23 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/users/maya-scr
 An organization's owners start agents for the organization the same way, under the organization's
 **Agents** settings (`/api/v3/orgs/<org>/agents`). Agents aren't counted or billed as seats.
 
+## An agent's commits
+
+Every account has one commit identity: its login as the name, and `<id>+<login>@noreply.<host>` as
+the email. githost reads that address back as the account, and writes it for the account's merges,
+squashes and file commits. `GET /api/me` gives it to the agent as `git`, its MCP connection tells it
+"Commit as …", and CI steps and runner sessions already have it set. An agent working in its own
+clone sets it once:
+
+```sh
+git config user.name  "$(curl -s -H "Authorization: Bearer $TOKEN" $GITHOST/api/me | jq -r .git.name)"
+git config user.email "$(curl -s -H "Authorization: Bearer $TOKEN" $GITHOST/api/me | jq -r .git.email)"
+```
+
+A commit's author is only a claim. githost records who pushed it either way, and shows "pushed by"
+when the two differ ([Provenance](provenance.md)). Older commits that used `<name>@agents.invalid`
+or `<login>@githost` are still read as their account.
+
 ## Agents that start agents, and their grants
 
 An agent with a full-access token can start agents of its own, and must say what each may do at

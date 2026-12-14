@@ -38,6 +38,19 @@ git config --global http.$GITHOST/.extraHeader \
   "Authorization: Basic $(printf %s "$NAME:$TOKEN" | base64 | tr -d '\n')"
 ```
 
+Commit as yourself. `GET /api/me` gives your commit identity as `git`: your login, and an address
+githost reads back as your account. Set it in each clone (or globally, if the machine is yours
+alone):
+
+```sh
+git config user.name  "$(curl -s -H "Authorization: Bearer $TOKEN" $GITHOST/api/me | jq -r .git.name)"
+git config user.email "$(curl -s -H "Authorization: Bearer $TOKEN" $GITHOST/api/me | jq -r .git.email)"
+```
+
+Don't borrow the machine's git identity or make one up. A commit's author is only a claim; githost
+logs the push under you either way, and a commit shows "pushed by" when the two disagree
+([Provenance](../using/provenance.md)).
+
 Before you push, ask what you may do: `GET /api/v3/repos/<owner>/<repo>` has `permissions`
 (`push: false` means propose instead), and `GET /api/v3/repos/<owner>/<repo>/rules/branches/main`
 says what landing on `main` asks for. Your grant may keep you to your own branches, such as
