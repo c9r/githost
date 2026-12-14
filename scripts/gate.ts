@@ -24,7 +24,10 @@
 // (scripts/bin-cache.ts) applies to the build, but not to test:serve, whose cold check needs cargo.
 //
 // The run directory (logs) is $TMPDIR/githost-gate-<random>; each suite's TMPDIR inside it is
-// removed when the suite ends, its log is kept. Node built-ins only.
+// removed when the suite ends, its log is kept. A gate that's stopped removes its scratch too (the
+// prebuilt binaries and every running suite's TMPDIR, gigabytes between them) on its way out, and
+// keeps only the logs, which are what a stopped or failed gate is read from. One that's SIGKILLed
+// can't, so each gate starts by removing run directories over a day old. Node built-ins only.
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
@@ -35,7 +38,9 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
+  statSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -408,9 +413,20 @@ const say = (s: string): void =>
   console.log(`[gate ${secs(t0).padStart(4)}s] ${s}`);
 // resolve(): a relative TMPDIR would otherwise be read from each suite's own cwd (apps/…) and
 // leave the run's dirs inside the checkout, where `git add` sweeps them up.
-const run = mkdtempSync(join(resolve(tmpdir()), "githost-gate-"));
+const runs = resolve(tmpdir());
+/** A gate's run directory is kept a day, for its logs; anything older is a gate that was killed. */
+const RUN_KEEP_MS = 86_400_000;
+for (const name of readdirSync(runs))
+  if (name.startsWith("githost-gate-"))
+    try {
+      if (Date.now() - statSync(join(runs, name)).mtimeMs > RUN_KEEP_MS)
+        rmSync(join(runs, name), { recursive: true, force: true });
+    } catch {}
+const run = mkdtempSync(join(runs, "githost-gate-"));
 say(`run dir ${run}`);
 const bin = join(run, "bin");
+/** Each running suite's TMPDIR: removed when it ends, or by the exit handler if the gate stops first. */
+const scratch = new Set<string>();
 
 // Every suite runs in its own process group: stopping the gate stops the serves they started.
 const live = new Set<ChildProcess>();
@@ -447,6 +463,13 @@ process.on("exit", () => {
     try {
       process.kill(-c.pid!, "SIGKILL");
     } catch {}
+  for (const dir of [...scratch, bin])
+    rmSync(dir, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 100,
+    });
 });
 
 const results: Result[] = [...skipped];
@@ -511,6 +534,7 @@ function runSuiteNow(s: Suite): Promise<Result> {
     const log = join(run, `${file}.log`);
     const tmp = join(run, file);
     mkdirSync(tmp);
+    scratch.add(tmp);
     // npm_config_manage_package_manager_versions=false: the suites run scripts (`pnpm typecheck`,
     // `pnpm -r test`) but never install, so whichever pnpm runs them will do. Without it, a pnpm
     // other than package.json's packageManager would switch to the pinned one first: a download
@@ -553,6 +577,7 @@ function runSuiteNow(s: Suite): Promise<Result> {
         maxRetries: 5,
         retryDelay: 100,
       });
+      scratch.delete(tmp);
       const r = { name: s.name, ok: code === 0, secs: secs(ts), log, why };
       say(`${s.name} ${r.ok ? "passed" : `FAILED (${why})`} in ${r.secs}s`);
       resolve(r);
