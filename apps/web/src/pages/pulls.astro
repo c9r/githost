@@ -55,7 +55,7 @@ const caption = `${view === "all" ? "All" : view === "open" ? "Open" : "Closed"}
             revision={r.revision}
             review={r.state === "approved" ? "approved" : r.state === "rejected" ? "rejected" : null}
             conflict={r.mergeable === "conflict"}
-            wait={waitOf({ open, author: r.author, base, waitingOn: r.waitingOn, conflict: r.mergeable === "conflict", queued: null, failing: r.checks?.failing ?? [], me: me?.name, canReview: r.role === "writer" || r.role === "admin" })}
+            wait={waitOf({ open, author: r.author, base, waitingOn: r.waitingOn, draft: r.draft, conflict: r.mergeable === "conflict", queued: null, failing: r.checks?.failing ?? [], me: me?.name, canReview: r.role === "writer" || r.role === "admin" })}
             comments={r.commentCount}
           />
         );

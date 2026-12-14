@@ -1719,12 +1719,11 @@ export async function run(t: Helpers): Promise<void> {
         return out.structuredContent.commit.sha;
       };
       await commit("main", undefined, "README.md");
-      // main's rule: one approval, and whoever merges has approved the head.
+      // main's rule: one approval.
       await ok("PUT", `${PR}/branches/main/protection`, {
         body: {
           required_pull_request_reviews: {
             required_approving_review_count: 1,
-            require_merger_approval: true,
           },
           required_status_checks: null,
           enforce_admins: true,
@@ -1757,6 +1756,54 @@ export async function run(t: Helpers): Promise<void> {
         ["Add a", true],
         "REST reads what MCP opened",
       );
+      // A draft waits on its author (GitHub asks no one to review one), wherever it's read: MCP's
+      // pull_request, GET pull, the v3 list, and the review index behind /pulls, which says draft.
+      type Waits = { waiting_on: { kind: string; logins: string[] } };
+      const author = { kind: "author", logins: [w.name] };
+      const { out: viaMcp } = await tool<Pull & Waits>(rd, "pull_request", {
+        repo: pr,
+        number: n,
+      });
+      const listedDraft = (
+        await ok<(Pull & Waits)[]>(
+          "GET",
+          `/api/v3/repos/${pr}/pulls?state=open`,
+          { auth: bearer(rd) },
+        )
+      ).find((x) => x.number === n);
+      eq(
+        [
+          viaMcp.structuredContent.waiting_on,
+          (
+            await ok<Pull & Waits>("GET", `${PR}/pulls/${n}`, {
+              auth: bearer(rd),
+            })
+          ).waiting_on,
+          listedDraft?.waiting_on,
+        ],
+        [author, author, author],
+        "a draft waits on its author: MCP, GET pull, the list",
+      );
+      type Indexed = {
+        id: number;
+        draft?: boolean;
+        waitingOn: Waits["waiting_on"] | null;
+      };
+      const indexed = (want: (x: Indexed | undefined) => boolean) =>
+        t
+          .until(
+            () =>
+              ok<{ pulls: Indexed[] }>(
+                "GET",
+                `/api/pulls?state=open&repo=${prName}`,
+                { auth: bearer(rd) },
+              ),
+            (page) => want(page.pulls.find((x) => x.id === n)),
+            "draft in the pull index",
+          )
+          .then((page) => page.pulls.find((x) => x.id === n)!);
+      const row = await indexed((x) => x?.draft === true);
+      eq(row.waitingOn, author, "the index row: a draft, on its author");
       const dup = await refused(
         w,
         "open_pull_request",
@@ -1814,6 +1861,22 @@ export async function run(t: Helpers): Promise<void> {
         [false, "Add a.txt"],
         "ready, retitled",
       );
+      // Ready: now its reviewers' move, in GET pull and the index.
+      eq(
+        (
+          await ok<Pull & Waits>("GET", `${PR}/pulls/${n}`, {
+            auth: bearer(rd),
+          })
+        ).waiting_on.kind,
+        "reviewers",
+        "ready, it waits on its reviewers",
+      );
+      const ready = await indexed((x) => x?.draft === false);
+      eq(
+        ready.waitingOn?.kind,
+        "reviewers",
+        "the index row: ready, on its reviewers",
+      );
       const events = await ok<{ event: string; actor: { login: string } }[]>(
         "GET",
         `/api/v3/repos/${pr}/issues/${n}/events`,
@@ -1864,6 +1927,19 @@ export async function run(t: Helpers): Promise<void> {
         "a reader can't review",
       );
 
+      const blocked = await refused(
+        w,
+        "merge_pull_request",
+        { number: n },
+        405,
+        "nobody has approved it",
+      );
+      expect(
+        Array.isArray(blocked.merge_blockers) &&
+          blocked.merge_blockers.length > 0,
+        `the blockers, with their hints: ${JSON.stringify(blocked)}`,
+      );
+
       // A pending review, then submitted as one review.
       const { out: p1 } = await tool<Review>(w2, "review_pull_request", {
         repo: pr,
@@ -1891,8 +1967,7 @@ export async function run(t: Helpers): Promise<void> {
         `submitted ${p2.content[0]?.text}`,
       );
 
-      // Land it: not at a stale head, not by the author (main's rule: the merger approved
-      // it), then squashed by the reviewer, as the agent.
+      // Land it: not at a stale head, then squashed by the reviewer, as the agent.
       await refused(
         w2,
         "merge_pull_request",
@@ -1910,18 +1985,6 @@ export async function run(t: Helpers): Promise<void> {
       expect(
         (q.error ?? "").includes("no merge queue"),
         `the route's reason: ${q.error}`,
-      );
-      const blocked = await refused(
-        w,
-        "merge_pull_request",
-        { number: n },
-        405,
-        "the author hasn't approved it",
-      );
-      expect(
-        Array.isArray(blocked.merge_blockers) &&
-          blocked.merge_blockers.length > 0,
-        `the blockers, with their hints: ${JSON.stringify(blocked)}`,
       );
       const { out: m } = await tool<{ merged: boolean; sha: string }>(
         w2,

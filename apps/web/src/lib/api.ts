@@ -513,6 +513,8 @@ export interface IndexedReview extends Review {
   verdicts: Omit<Verdict, "body">[];
   commentCount: number;
   size: { files: number; additions: number; deletions: number } | null;
+  /** A draft pull request. Absent on rows indexed before the index carried it: not a draft. */
+  draft?: boolean;
 }
 /**
  * A thread with no repository (GET /api/v3/user/notices): an account notice (a plan's warnings,

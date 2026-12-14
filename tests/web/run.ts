@@ -2916,6 +2916,30 @@ try {
           !shown.html.includes('value="draft"'),
         "a draft offers Ready for review",
       );
+      // Its author's move, as the API says (waiting_on: author), on the page, /pulls and the
+      // Overview (the review index's rows carry draft). Escaped: the page's own text.
+      const working = (h: string) =>
+        h.includes("is still working on it") ||
+        h.includes("Your draft: mark it ready for review");
+      expect(working(shown.html), "the page says it's a draft, the author's move");
+      const esc = r2.title.replace(/&/g, "&amp;");
+      const listed = await until(
+        () => b.get("/pulls"),
+        (x) => {
+          const at = x.html.indexOf(esc);
+          return at >= 0 && working(x.html.slice(at, at + 4000));
+        },
+        "/pulls lists the draft as its author's",
+      );
+      expect(listed.status === 200, "/pulls");
+      await until(
+        () => b.get("/"),
+        (x) => {
+          const at = x.html.indexOf('id="drafts-h"');
+          return at >= 0 && x.html.indexOf(esc, at) > at;
+        },
+        "the Overview lists it among drafts",
+      );
       const v = await audit(p2, shown.html);
       expect(v.length === 0, v.join("\n    "));
       const c = browser();

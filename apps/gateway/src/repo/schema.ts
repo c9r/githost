@@ -65,6 +65,7 @@ import collab0004 from "../../migrations/collab/0004-actor-owner.sql";
 import kinds0001 from "../../migrations/kinds/0001-repo.sql";
 import queue0002 from "../../migrations/queue/0002-enqueuer-owner.sql";
 import collab0005 from "../../migrations/collab/0005-pending-reviews.sql";
+import collab0006 from "../../migrations/collab/0006-draft-waits-on-author.sql";
 import ci0006 from "../../migrations/ci/0006-actor-owner.sql";
 import record0017 from "../../migrations/record/0017-active.sql";
 import record0018 from "../../migrations/record/0018-activity-project.sql";
@@ -284,4 +285,10 @@ export const REPO_MIGRATIONS: readonly Migration[] = [
   { aspect: "pushhooks", version: 3, name: "pushed", sql: pushhooks0003 },
   { aspect: "record", version: 19, name: "file-comment-ids", sql: record0019 },
   { aspect: "record", version: 20, name: "activity-holding", sql: record0020 },
+  {
+    aspect: "collab",
+    version: 6,
+    name: "draft-waits-on-author",
+    sql: collab0006,
+  },
 ];

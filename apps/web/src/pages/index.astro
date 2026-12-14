@@ -42,23 +42,26 @@ const canDecide = (r: Row) => !!me && r.author !== me.name && (me.admin || me.ki
 const myVerdict = (r: Row) => [...r.verdicts].reverse().find((v) => v.by === me?.name && v.revision === r.revision)?.verdict;
 const size = (r: Row) => r.size && { files: r.size.files, adds: r.size.additions, dels: r.size.deletions };
 
-const blocked = rows.filter((r) => r.mergeable === "conflict");
+// A draft is its author's until marked ready, conflicts and all: it sits in its own group below, never
+// among conflicts to rebase, ready to merge or asking for review (its waitingOn says author).
+const drafts = rows.filter((r) => r.draft === true);
+const blocked = rows.filter((r) => r.draft !== true && r.mergeable === "conflict");
 // A failing required check blocks the merge whatever the verdicts.
 const failingRequired = (r: Row) => r.checks?.failing.filter((c) => c.required) ?? [];
 const merges = (r: Row) => r.mergeable === "clean" || r.mergeable === "fast-forward";
-const ready = rows.filter((r) => merges(r) && failingRequired(r).length === 0 && r.state === "approved" && myVerdict(r) === "approve" && canDecide(r));
+const ready = rows.filter((r) => r.draft !== true && merges(r) && failingRequired(r).length === 0 && r.state === "approved" && myVerdict(r) === "approve" && canDecide(r));
 // Whose move is it? The repository stores it with each review (`waitingOn`, docs/API.md):
 // "author" when changes were requested or a reviewer spoke since the last push. Those wait
 // on their author, not on a verdict. No extra call: the index row carries it.
 const onAuthorsMove = (r: Row) => r.waitingOn?.kind === "author" || failingRequired(r).length > 0;
-const undecided = rows.filter((r) => r.mergeable !== "conflict" && !ready.includes(r) && myVerdict(r) !== "reject");
+const undecided = rows.filter((r) => r.draft !== true && r.mergeable !== "conflict" && !ready.includes(r) && myVerdict(r) !== "reject");
 const awaiting = undecided.filter((r) => !onAuthorsMove(r));
 const onAuthor = undecided.filter(onAuthorsMove);
 const truncated = page.cursor !== null;
-const motion = blocked.length + onAuthor.length;
+const motion = blocked.length + onAuthor.length + drafts.length;
 // An empty "Ready for review" doesn't hold the second place above groups that have rows: it
 // becomes one muted line after them. With nothing open at all it stays, with how to open one.
-const awaitingInPlace = awaiting.length > 0 || (blocked.length === 0 && onAuthor.length === 0);
+const awaitingInPlace = awaiting.length > 0 || motion === 0;
 
 // Since you last looked: the person's own read marker (FEED_MARK), kept server-side so a phone and a
 // laptop share one place. PUT with at 0 reads it without moving it (markers only move forward); a
@@ -276,6 +279,23 @@ const cloneCommand = `git clone ${Astro.url.protocol}//${Astro.url.host}/${me?.n
                       <div class="item-act">{failingRequired(r).length > 0
                         ? <a class="btn btn-sm" href={failingRequired(r).length === 1 ? (failingRequired(r)[0].url ?? `${reviewPath(r.repo, r.id)}#checks`) : `${reviewPath(r.repo, r.id)}#checks`}>{failingRequired(r).length === 1 ? "View check" : "View checks"}<span class="sr-only"> {r.title}</span></a>
                         : <a class="btn btn-sm" href={`${reviewPath(r.repo, r.id)}#comments`}>View comments<span class="sr-only"> {r.title}</span></a>}</div>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+            {drafts.length > 0 && (
+              <section aria-labelledby="drafts-h" class="sheet-group">
+                <h3 id="drafts-h" class="sheet-group-h">Drafts</h3>
+                <ul class="sheet-rows">
+                  {drafts.map((r) => (
+                    <li class="item-row">
+                      <span class="disc lg" aria-hidden="true"><Icon name="git-pull-request-draft" size={16} /></span>
+                      <div class="item-main">
+                        <a class="item-title" href={reviewPath(r.repo, r.id)}>{r.title}</a>
+                        <p class="meta-line"><Who name={r.author} kind={r.authorKind} size={16} forWhom={ownerOf.get(r.author)} /> <span>into <span class="ref"><span class="ref-t">{refName(r.target)}</span></span> in <a href={repoPath(r.repo)}>{r.repo}</a> · <Time at={r.updatedAt} /></span></p>
+                        <p class="ov-why">{r.author === me?.name ? "Your draft: mark it ready for review" : `${r.author} is still working on it`}</p>
+                      </div>
                     </li>
                   ))}
                 </ul>

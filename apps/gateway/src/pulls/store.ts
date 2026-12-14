@@ -158,9 +158,12 @@ export type WaitingOn = {
 };
 
 /**
- * nobody: closed or merged. merger: approved and not known to conflict (logins: the approvers,
- * who may merge). author: a required check failing at the head, changes requested, a conflict,
- * or a reviewer spoke since the last push. reviewers: otherwise (logins: requested reviewers, else earlier reviewers).
+ * nobody: closed or merged. author: a draft (GitHub asks no one to review one: the next step is
+ * the author's, marking it ready), a required check failing at the head, changes requested, a
+ * conflict, or a reviewer spoke since the last push. merger: approved and not known to conflict
+ * (logins: the approvers, who may merge). reviewers: otherwise (logins: requested reviewers, else
+ * earlier reviewers). The one place this is decided: the stored `waiting_on` every reader gets
+ * (GET pull, the lists, the review index, MCP) is this, kept current by refreshWaiting.
  */
 export function waitingOn(
   sql: SqlStorage,
@@ -175,14 +178,17 @@ export function waitingOn(
       head: string;
       target: string;
       checked: string | null;
+      draft: number;
     }>(
-      "SELECT state, author, revision, head, target, checked FROM reviews WHERE id = ?",
+      "SELECT state, author, revision, head, target, checked, draft FROM reviews WHERE id = ?",
       n,
     )
     .toArray()[0];
   if (r === undefined) return undefined;
   if (r.state === "merged" || r.state === "closed")
     return { kind: "nobody", logins: [] };
+  // A draft: still the author's, whatever reviewers or checks have said so far.
+  if (r.draft !== 0) return { kind: "author", logins: [r.author] };
   // A required check failing at the head: the author owes a fix, whatever the reviews say.
   if (
     requiredFailing(
