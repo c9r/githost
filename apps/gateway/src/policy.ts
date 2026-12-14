@@ -24,7 +24,7 @@ export function reviewTarget(
 
 /** Why `c` may not be applied as a direct ref update, or null. Reviews are checked here too. */
 export function pushPolicy(
-  c: { ref: string; new: string },
+  c: { ref: string; new: string; old?: string },
   auth: Pick<Authorized, "can">,
   kind: string | undefined,
 ): string | null {
@@ -33,7 +33,7 @@ export function pushPolicy(
 
 /** pushPolicy, and the protected pattern the subject bypassed to get through (or null). */
 export function pushCheck(
-  c: { ref: string; new: string },
+  c: { ref: string; new: string; old?: string },
   auth: Pick<Authorized, "can">,
   kind: string | undefined,
 ): { error: string | null; bypass: string | null } {
@@ -51,7 +51,10 @@ export function pushCheck(
     if (kind !== "commit")
       return { error: "a pull request must point to a commit", bypass: null };
   }
-  const d = auth.can("contents:write", c.ref, { delete: c.new === ZERO_ID });
+  const d = auth.can("contents:write", c.ref, {
+    delete: c.new === ZERO_ID,
+    create: c.old === ZERO_ID,
+  });
   return d.ok
     ? { error: null, bypass: d.bypass ?? null }
     : { error: d.reason, bypass: null };
