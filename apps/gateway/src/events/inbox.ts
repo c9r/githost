@@ -17,7 +17,14 @@ import notify0002 from "../../migrations/notify/0002-rings.sql";
 import notify0003 from "../../migrations/notify/0003-wake.sql";
 import notify0004 from "../../migrations/notify/0004-wake-held.sql";
 import notify0005 from "../../migrations/notify/0005-wake-unacked.sql";
-import { checkWake, sleptNow, tookNow, WAKE_AFTER_MS } from "./wake";
+import {
+  checkWake,
+  sleptNow,
+  type TookMessage,
+  tookNow,
+  WAKE_AFTER_MS,
+  type WakeMessage,
+} from "./wake";
 import { handleOf } from "./emit";
 import { tenantStub } from "../env";
 import { ACCEPTANCE_TENANT } from "../tenant";
@@ -875,9 +882,13 @@ export class Inbox extends CountedDurableObject<Env> {
     const r = this.ctx.storage.transactionSync(() =>
       checkWake(this.sql, login, this.waiters.size > 0, t),
     );
-    if (r.wake !== undefined && this.env.WAKE !== undefined)
-      await this.env.WAKE.send(r.wake);
+    if (r.wake !== undefined) await this.sendWake(r.wake);
     return r.next;
+  }
+
+  /** Every message this Inbox puts on the wake queue goes here (1 subrequest). */
+  private async sendWake(m: WakeMessage | TookMessage): Promise<void> {
+    if (this.env.WAKE !== undefined) await this.env.WAKE.send(m);
   }
 
   /** wakeTurn, with its next look put on the alarm's "wake" pass. */
@@ -1063,8 +1074,7 @@ export class Inbox extends CountedDurableObject<Env> {
     // The agent is taking: no wake while it does (events/wake.ts).
     const begun = Date.now();
     const took = tookNow(this.sql, login, begun);
-    if (took !== undefined && this.env.WAKE !== undefined)
-      await this.env.WAKE.send(took);
+    if (took !== undefined) await this.sendWake(took);
     for (;;) {
       const t = Date.now();
       const ready = readyLines(this.sql, t, scope);

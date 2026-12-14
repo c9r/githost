@@ -22,7 +22,7 @@
 // lowercased, deduplicated, at most WAKE_AUTHORS; `reasons` the waiting lines' reasons, so a
 // reason can carry a rule of its own (a `message` wakes from anyone under the same root).
 //
-// The first take after a wake was said puts { agent, took: true } on the same queue, so the
+// The first take after a wake was said puts { agent, took: true, at } on the same queue, so the
 // consumer can clear a running session's "unheard" mark as soon as the agent is listening again.
 
 import { HOOK_ACTOR } from "../pushhooks/types";
@@ -58,6 +58,8 @@ export interface WakeMessage {
 export interface TookMessage {
   agent: string;
   took: true;
+  /** When the take began, by the Inbox's clock. */
+  at: number;
 }
 
 type Row = {
@@ -92,7 +94,9 @@ export function tookNow(
     login,
     at,
   );
-  return said === null ? undefined : { agent: login.toLowerCase(), took: true };
+  return said === null
+    ? undefined
+    : { agent: login.toLowerCase(), took: true, at };
 }
 
 /**

@@ -127,6 +127,7 @@ describe("waking an agent that isn't taking", () => {
       expect(tookNow(sql, login, at + 3_600_001)).toEqual({
         agent: "scout",
         took: true,
+        at: at + 3_600_001,
       });
       expect(tookNow(sql, login, at + 3_600_002)).toBeUndefined();
     });
