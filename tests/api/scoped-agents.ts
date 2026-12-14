@@ -186,7 +186,7 @@ export async function run(t: Helpers): Promise<void> {
         "-m",
         "by rev",
       );
-      await git(dir, "push", "-q", "origin", "HEAD");
+      await git(dir, "push", "-q", "origin", "HEAD:refs/heads/main");
       const branch = await ok<{ commit: { sha: string } }>(
         "GET",
         `/api/v3/repos/${repo}/branches/main`,
@@ -315,15 +315,16 @@ export async function run(t: Helpers): Promise<void> {
         "as a mention",
       );
       // The issue's HTML links the agent's page.
-      const html = await ok<{ body_html: string }>(
+      const page = await ok<{ issue: { body: { body_html: string | null } } }>(
         "GET",
-        `/api/v3/repos/${repo}/issues/${issue.number}`,
-        { headers: { accept: "application/vnd.github.html+json" } },
+        `/api/repos/${encodeURIComponent(repo)}/issues/${issue.number}/page`,
+        { auth: bearer(owner) },
       );
+      const html = page.issue.body.body_html ?? "";
       expect(
-        html.body_html.includes(`href="/agents/${kin}"`) &&
-          html.body_html.includes(`href="/agents/${rev}"`),
-        html.body_html,
+        html.includes(`href="/agents/${kin}"`) &&
+          html.includes(`href="/agents/${rev}"`),
+        `the agents' pages are linked: ${html}`,
       );
     },
   );

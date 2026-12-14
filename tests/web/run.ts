@@ -3276,6 +3276,7 @@ try {
       await api("POST", "/api/v3/user/agents", {
         ...asHale,
         body: {
+          // hale's agent: hale/porter.
           login: "porter",
           grant: {
             permissions: { issues: "write", metadata: "read" },
@@ -3285,15 +3286,15 @@ try {
       });
       // A repository porter reads, so it can hold an assignment there.
       await api("POST", "/acceptance/repos", {
-        body: { name: "handback", writers: [], readers: ["porter"] },
+        body: { name: "handback", writers: [], readers: ["hale/porter"] },
       });
       const issue = await api<{ number: number }>("POST", `${A}/issues`, {
         body: { title: "Port the docs" },
       });
       await api("POST", `${A}/issues/${issue.number}/assignees`, {
-        body: { assignees: ["porter"] },
+        body: { assignees: ["hale/porter"] },
       });
-      await api("POST", "/api/v3/users/porter/retire", asHale);
+      await api("POST", "/api/v3/users/hale%2Fporter/retire", asHale);
       await until(
         () =>
           api<{ assignees: { login: string }[] }>(
@@ -3307,8 +3308,8 @@ try {
       const page = await hb.get(path);
       const text = page.html.replace(/<[^>]+>/g, "").replace(/\s+/g, " ");
       expect(
-        /hale took this on, handed back from \w*porter/.test(text) &&
-          /hale unassigned \w*porter( \(agent\))?, who was retired/.test(
+        /hale took this on, handed back from [\w/]*porter/.test(text) &&
+          /hale unassigned [\w/]*porter( \(agent\))?, who was retired/.test(
             text,
           ) &&
           !/self-assigned this/.test(text),
