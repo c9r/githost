@@ -2,6 +2,7 @@ import type { Registry } from "./registry";
 import type { Repo } from "./repo";
 import type { Account } from "./accounts/account";
 import type { Inbox } from "./events/inbox";
+import type { InboxDomain } from "./inbox/inbox-domain";
 import type { Tenant } from "./tenant";
 import type { NotifyMessage, QueueBody } from "./events/emit";
 import type { Engine } from "./container";
@@ -17,6 +18,8 @@ export interface Env {
   TENANT: DurableObjectNamespace<Tenant>;
   /** Per-account notification inboxes (src/events/inbox.ts), filled by `notify-deliver`. */
   INBOX: DurableObjectNamespace<Inbox>;
+  /** The Inbox rebuilt as a Domain (src/inbox/), by `i<accountId>`: beside INBOX until its cutover. */
+  InboxDomain: DurableObjectNamespace<InboxDomain>;
   /** One per registered runner, by `idFromName(runner id)`: its jobs and sessions (src/runners). */
   RUNNER_QUEUE: DurableObjectNamespace<RunnerQueue>;
   /** The global read copy (program reads.md; src/mirror.ts): the Registry's directory. */

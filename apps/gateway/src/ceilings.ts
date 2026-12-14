@@ -25,6 +25,9 @@ export const CEILINGS = {
   // RPC ≤ 2: deliver settles inline (one readersOf, one wake) only with NOTIFY_SETTLE=0; else
   // local storage. take ≤ 1 (the first after a wake says it took), asleep ≤ 1 (a wake).
   Inbox: 16,
+  // The Inbox rebuilt as a Domain (src/inbox/): its routes make none so far; its alarm drains what
+  // the declared costs allow (src/queue).
+  InboxDomain: 16,
   // Alarm ≤ 8: TELL_PER_ALARM moves told to agents' Account DOs. RPC ≤ 2: take, ack, state and
   // report tell TELL_INLINE (src/runners/runner-queue.ts).
   RunnerQueue: 16,

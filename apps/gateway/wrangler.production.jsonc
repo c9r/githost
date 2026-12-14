@@ -18,7 +18,8 @@
       { "name": "EngineDomain", "class_name": "Engine" },
       { "name": "RunnerDomain", "class_name": "Runner" },
       { "name": "RUNNER_QUEUE", "class_name": "RunnerQueue" },
-      { "name": "ACCOUNT", "class_name": "Account" }
+      { "name": "ACCOUNT", "class_name": "Account" },
+      { "name": "InboxDomain", "class_name": "InboxDomain" }
     ]
   },
   // Declarative exports: after the first deploy, this is the classes' history. Never remove an
@@ -36,7 +37,9 @@
     "Runner": { "type": "durable-object", "storage": "sqlite" },
     // One per registered runner (src/runners), not the CI container above.
     "RunnerQueue": { "type": "durable-object", "storage": "sqlite" },
-    "Account": { "type": "durable-object", "storage": "sqlite" }
+    "Account": { "type": "durable-object", "storage": "sqlite" },
+    // The Inbox rebuilt as a Domain (src/inbox/), beside Inbox until its cutover.
+    "InboxDomain": { "type": "durable-object", "storage": "sqlite" }
   },
   // The engine: one container per repository, started by the Engine Durable Object
   // (src/container.ts) as the instance type that fits the repository: basic, standard-1 or
