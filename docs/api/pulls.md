@@ -496,9 +496,10 @@ they're sent.
 - `POST …/reviews/:id/events` `{"event": "APPROVE"|"REQUEST_CHANGES"|"COMMENT", "body"?}`
   submits it, exactly as a review made in one call: the same rules, one `pull_request_review`
   event, one notification. The review and its comments **keep their ids**, and each comment keeps
-  the commit it was written on. An APPROVE or REQUEST_CHANGES is `422` once the head has moved
-  since the review was started: the verdict must be on the code you read (send it as COMMENT, or
-  start again). `DELETE …/reviews/:id` discards it (`422` for a submitted review).
+  the commit it was written on. The verdict is recorded on the head the review was started on,
+  as on GitHub: after a push, it is a review of an older commit, so it doesn't change the pull
+  request's state or answer a review request, and the rule's stale-review handling decides
+  whether it counts. `DELETE …/reviews/:id` discards it (`422` for a submitted review).
 - The pull request page's own read (`…/pulls/:n/page`) carries the viewer's as `pending_review`:
   `{review, comments}` or null.
 

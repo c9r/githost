@@ -228,6 +228,22 @@ export function enqueueBlockers(
   );
 }
 
+/** May `name` jump `base`'s queue: an admin where admins aren't enforced, or on its bypass list. */
+function mayJump(
+  sql: SqlStorage,
+  base: string,
+  name: string,
+  o: { admin: boolean; teams?: readonly string[] | undefined },
+): boolean {
+  const rule = ruleFor(sql, base)?.rule;
+  if (rule === undefined) return false;
+  return (
+    (o.admin && !rule.enforceAdmins) ||
+    rule.bypass.some((b) => b.toLowerCase() === name.toLowerCase()) ||
+    rule.bypassTeams.some((t) => o.teams?.includes(String(t.id)) === true)
+  );
+}
+
 // ---- entering and leaving ----
 
 export interface EnqueueOpts {
@@ -271,6 +287,14 @@ export function enqueue(
     refuse(
       422,
       `${branch(r.target)} has no merge queue: merge the pull request instead`,
+    );
+  // Jumping puts it ahead of everyone and rebuilds every group behind it: as on GitHub, only for
+  // those who may bypass the branch's rule (an admin where admins aren't enforced, or the bypass
+  // list's users and teams), never for any writer.
+  if (o.jump === true && !mayJump(db.sql, r.target, a.name, o))
+    refuse(
+      403,
+      `jumping the ${branch(r.target)} merge queue is for those who may bypass its protection: enter it in line instead`,
     );
   const blockers =
     enqueueBlockers(

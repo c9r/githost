@@ -594,6 +594,15 @@ export async function mergeQueue(t: Helpers) {
     const d = await branchPr("six", bob);
     await ci(d.head.sha, "success");
     const base = await tip();
+    const jump = await call("PUT", v3(`/pulls/${d.number}/queue`), {
+      auth: bearer(bob),
+      body: { jump: true },
+    });
+    eq(
+      jump.status,
+      403,
+      `a writer who can't bypass the rule can't jump: ${jump.text}`,
+    );
     const put = await call<Entry>("PUT", v3(`/pulls/${d.number}/queue`), {
       auth: bearer(bob),
       body: {},
