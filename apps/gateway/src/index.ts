@@ -29,17 +29,13 @@ import { devClock, devR2 } from "./devclock";
 import { internal } from "./internal";
 import { setupRoute } from "./setup/migrate";
 import { isSignInFlow, signInFlow } from "./signin/flow";
-import { v3 } from "./api/v3";
+import { ghError, v3 } from "./api/v3";
+import { isNamed, statusOf } from "./crossed";
 import { graphqlHttp } from "./api/graphql";
 import { authorize, chargeDeferred } from "./auth/authorize";
 import { browserDownload } from "./releases/routes";
-import { BodyTooLarge, isStrict, MAX_REQUEST_BODY } from "./limits";
-import {
-  budgeted,
-  newBudget,
-  runWith,
-  SubrequestBudgetExceeded,
-} from "./budget";
+import { isStrict, MAX_REQUEST_BODY } from "./limits";
+import { budgeted, newBudget, runWith } from "./budget";
 import { consume, MAX_BATCH as SEARCH_BATCH } from "./search/consumer";
 import { billingRoutes } from "./billing/billing-service";
 import { afterResponse, withCtx } from "./search/seam";
@@ -593,9 +589,15 @@ const handler = {
         return { res: r, bm: bookmark() };
       }));
     } catch (e) {
-      if (e instanceof BodyTooLarge)
+      // By name: one thrown in a Durable Object arrives through its stub without its class.
+      if (isNamed(e, "BodyTooLarge"))
         return new Response(`${e.message}\n`, { status: 502 });
-      if (!(e instanceof SubrequestBudgetExceeded)) throw e;
+      // A store's refusal is returned as a value; one a method forgot to catch still answers its own status.
+      if (isNamed(e, "StoreError")) {
+        const status = statusOf(e);
+        if (status !== undefined) return ghError(status, e.message);
+      }
+      if (!isNamed(e, "SubrequestBudgetExceeded")) throw e;
       console.error(
         `${req.method} ${new URL(req.url).pathname}: ${e.message}: ${budget.log.join(", ")}`,
       );
@@ -631,7 +633,7 @@ const handler = {
       await runWith(budget, () => handler(batch, env));
     } catch (e) {
       console.error(
-        `queue ${batch.queue}: ${(e as Error).message}${e instanceof SubrequestBudgetExceeded ? `: ${budget.log.join(", ")}` : ""}`,
+        `queue ${batch.queue}: ${(e as Error).message}${isNamed(e, "SubrequestBudgetExceeded") ? `: ${budget.log.join(", ")}` : ""}`,
       );
       throw e;
     } finally {

@@ -30,6 +30,8 @@ export class StoreError extends Error {
     message: string,
   ) {
     super(message);
+    // Its name crosses a stub where its class doesn't: index.ts answers an escaped one by it.
+    this.name = "StoreError";
   }
 }
 export const refuse = (status: number, message: string): never => {

@@ -74,6 +74,7 @@ import {
   rateHeaders,
 } from "../auth/meter";
 import { afterResponse } from "../search/seam";
+import { isNamed, statusOf } from "../crossed";
 
 export type { Action } from "../auth/actions";
 
@@ -747,6 +748,11 @@ async function dispatch(req: Request, env: Env, url: URL): Promise<Response> {
         },
         e.status,
       );
+    // A Repo store's refusal a method let escape: by name, since it crossed the stub without its class.
+    if (isNamed(e, "StoreError")) {
+      const status = statusOf(e);
+      if (status !== undefined) return ghError(status, e.message);
+    }
     console.error(e);
     return ghError(500, "internal error");
   }
