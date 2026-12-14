@@ -1762,7 +1762,7 @@ export class Account extends CountedDurableObject<Env> {
     const s = this.cascadeState();
     const next: CascadeState =
       s !== undefined
-        ? { ...s, after: Math.min(s.after, id - 1) }
+        ? { ...s, after: Math.min(s.after, id - 1), gen: (s.gen ?? 0) + 1 }
         : { by: SYSTEM, started_at: Date.now(), after: id - 1 };
     this.sql.exec("UPDATE account SET cascade = ?", JSON.stringify(next));
     await alarmBy(this.ctx.storage, Date.now() + 50);
@@ -1877,13 +1877,19 @@ export class Account extends CountedDurableObject<Env> {
       after = c.id;
       reached += 1 + (o.value !== false ? o.value.reached : 0);
     }
+    // Read again: while the children answered, a child may have joined at any id (addChild, a
+    // retirement's reparent), rewinding the cursor and bumping `gen`. Then the rewound cursor
+    // wins and the page is gone over again: revoking a child twice is harmless, skipping one isn't.
+    const fresh = this.cascadeState();
+    if (fresh !== undefined && (fresh.gen ?? 0) !== (s.gen ?? 0))
+      after = Math.min(after, fresh.after);
     const more =
       this.sql
         .exec("SELECT 1 FROM children WHERE id > ? LIMIT 1", after)
         .toArray().length > 0;
     this.sql.exec(
       "UPDATE account SET cascade = ?",
-      more ? JSON.stringify({ ...s, after }) : null,
+      more ? JSON.stringify({ ...(fresh ?? s), after }) : null,
     );
     return reached;
   }
@@ -2188,11 +2194,22 @@ export class Account extends CountedDurableObject<Env> {
     const after = this.rechainAfter();
     if (after === null) return;
     const a = this.info()!;
+    const chain =
+      this.sql
+        .exec<{ chain: string | null }>("SELECT chain FROM account LIMIT 1")
+        .toArray()[0]?.chain ?? null;
     try {
       const next = await rechainPage(this.env, a, after, (from) =>
         this.childPage(from),
       );
-      this.sql.exec("UPDATE account SET rechain_after = ?", next);
+      // Only where the page began, under the chain it sent: a restart (reparent, restoreChain)
+      // written during the page's calls stays, so its descendants follow the newer chain.
+      this.sql.exec(
+        "UPDATE account SET rechain_after = ? WHERE rechain_after = ? AND chain IS ?",
+        next,
+        after,
+        chain,
+      );
       if (next !== null) await this.ctx.storage.setAlarm(Date.now() + 1000);
     } catch (e) {
       console.error(`rechain ${a.login}: ${(e as Error).message}`);
