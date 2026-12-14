@@ -5294,18 +5294,31 @@ export class Repo extends CountedDurableObject<Env> {
 
   /**
    * Auto-merge refused by a push hook (pulls/consumer.ts): said on the pull request's timeline with
-   * the hook's lines (`auto_merge_refused`, githost's own event). It stays on and is tried again on
-   * the next head push, base move or rule change, as a blocked one is; never on a timer.
+   * the hook's lines (`auto_merge_refused`, githost's own event), once per head and reason: a busy
+   * base retries it on every move, and the same refusal isn't said again. It stays on and is tried
+   * again on the next head push, base move or rule change, as a blocked one is; never on a timer.
    */
   async autoMergeRefused(
     a: Actor,
     n: number,
+    head: string,
     token: string,
     reason: string,
   ): Promise<void> {
     await this.tx((db, now) => {
       this.autoMergeMissed(n, token);
-      issues.timeline(db, a, n, "auto_merge_refused", { reason }, now);
+      const last = this.sql
+        .exec<{ data: string }>(
+          "SELECT data FROM issue_events WHERE issue = ? AND event = 'auto_merge_refused' ORDER BY id DESC LIMIT 1",
+          n,
+        )
+        .toArray()[0];
+      const was =
+        last === undefined
+          ? undefined
+          : (JSON.parse(last.data) as { reason?: string; head?: string });
+      if (was?.reason !== reason || was.head !== head)
+        issues.timeline(db, a, n, "auto_merge_refused", { reason, head }, now);
       return {};
     });
   }
