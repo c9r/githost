@@ -798,6 +798,7 @@ export async function computeRecord(
   },
 ): Promise<boolean> {
   const gen = recordGen(sql);
+  const since = notedNow(sql);
   const tips: Tips = st.refs
     .filter((r) => r.name.startsWith("refs/heads/"))
     .map((r) => [r.name, r.oid]);
@@ -859,7 +860,7 @@ export async function computeRecord(
           JSON.stringify(c),
         );
     }
-    applyIssues(sql, ask, raw.issues, who);
+    applyIssues(sql, ask, raw.issues, who, notedSince(sql, since));
   });
   return recordGen(sql) !== gen;
 }
@@ -1443,12 +1444,58 @@ function applyHistory(
   }
 }
 
+/**
+ * The paths githost's own commits noted (noteCommitted), each with a running count. A pass reads
+ * the tree, waits for the engine, then writes: a commit githost made and noted meanwhile is newer
+ * than what the pass read, and the pass would write the older file back (a deleted comment again,
+ * until the next pass). A pass takes the count before it reads (notedNow) and leaves the paths
+ * noted since (notedSince) as the note set them: the next pass, from the tip, reads them again.
+ * In memory: a pass never outlives the object that started it.
+ */
+const noted = new WeakMap<
+  SqlStorage,
+  { seq: number; at: Map<string, number> }
+>();
+const NOTED_KEEP = 1000;
+
+function noteNoted(sql: SqlStorage, paths: string[]): void {
+  const n = noted.get(sql) ?? { seq: 0, at: new Map<string, number>() };
+  n.seq++;
+  for (const p of paths) {
+    n.at.delete(p);
+    n.at.set(p, n.seq);
+  }
+  // Oldest first (insertion order): a pass that waited past this many notes rereads anyway.
+  for (const k of n.at.keys()) {
+    if (n.at.size <= NOTED_KEEP) break;
+    n.at.delete(k);
+  }
+  noted.set(sql, n);
+}
+
+/** The note count now: what a pass compares with when it writes (notedSince). */
+export function notedNow(sql: SqlStorage): number {
+  return noted.get(sql)?.seq ?? 0;
+}
+
+/** The paths noted after count `since`. */
+export function notedSince(sql: SqlStorage, since: number): Set<string> {
+  const n = noted.get(sql);
+  return new Set(
+    n === undefined
+      ? []
+      : [...n.at].flatMap(([p, at]) => (at > since ? [p] : [])),
+  );
+}
+
 /** Folds the engine's answer into the index (inside the compute's transaction). Exported for test/record-counts.test.ts. */
 export function applyIssues(
   sql: SqlStorage,
   ask: IssuesAsk,
   i: RawIssues | null,
   who: (a: RawAuthor) => Who,
+  /** Paths githost noted after the pass read the tree (notedSince): left as noted. */
+  skip: Set<string> = new Set(),
 ): void {
   parentKeys.delete(sql);
   if (i === null) {
@@ -1517,6 +1564,7 @@ export function applyIssues(
     const gone = new Map<string, string>();
     const added: Extract<RawIssueFile, { kind: "issue"; title: string }>[] = [];
     for (const f of i.files) {
+      if (skip.has(f.path)) continue;
       // The value counts follow each issue: its old front matter out, its new one in.
       const was = sql
         .exec<{
@@ -1973,6 +2021,7 @@ export async function issuesPage(
     .map((r) => [r.name, r.oid]);
   const ask = issuesAsk(sql, tips, st.head);
   if (!("cursor" in ask)) return false;
+  const since = notedNow(sql);
   const raw = await codeJson<RawIndexOnly>(env, st.key, "record", st.packs, {
     head: st.head,
     tips,
@@ -1982,7 +2031,7 @@ export async function issuesPage(
   const issues = raw.githost ? raw.issues : null;
   // Deciders' logins: one D1 query, only when the page has a decided file.
   const who = await people(env, indexEmails(issues));
-  transaction(() => applyIssues(sql, ask, issues, who));
+  transaction(() => applyIssues(sql, ask, issues, who, notedSince(sql, since)));
   return issuesBuilding(sql);
 }
 
@@ -3673,6 +3722,10 @@ export function noteCommitted(sql: SqlStorage, n: Noted): void {
     author: { name: n.author.name, email: n.author.email },
   };
   const branch = n.branch ?? undefined;
+  noteNoted(
+    sql,
+    n.files.map((f) => f.path),
+  );
   for (const file of n.files) {
     if (file.text === null) {
       // A deleted comment file leaves its issue's conversation now; anything else waits for the pass.
