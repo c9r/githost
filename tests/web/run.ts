@@ -4467,6 +4467,122 @@ try {
   );
 
   await check(
+    "the Issues tab lists issue files and database issues together: their states, labels and assignees, each linked, both states counted, filters kept",
+    async () => {
+      const { url: iurl } = await api<{ url: string }>(
+        "POST",
+        "/acceptance/repos",
+        { body: { name: "isl", writers: ["builder"], readers: [] } },
+      );
+      const iremote = iurl.replace(
+        "://",
+        `://builder:${encodeURIComponent(builder.token)}@`,
+      );
+      const iw = join(tmp, "isl");
+      await git(tmp, "init", "-q", "-b", "main", iw);
+      for (const d of [
+        ".githost",
+        "projects/web/issues",
+        "projects/api/issues",
+      ])
+        mkdirSync(join(iw, d), { recursive: true });
+      // Like the program's repository: issue files under projects, no root folder of them.
+      writeFileSync(
+        join(iw, ".githost", "config"),
+        "status: STATUS.md\nissues: issues/\nboard:\n  column: state\n  order: rank\n  columns: [open, doing, done]\n",
+      );
+      for (const p of ["web", "api"])
+        writeFileSync(join(iw, "projects", p, "STATUS.md"), `# ${p}\n`);
+      writeFileSync(
+        join(iw, "projects", "web", "issues", "tabs.md"),
+        "---\nstate: doing\nassignees: [builder]\nlabels: [ui]\n---\n# Underline the current tab\n",
+      );
+      writeFileSync(
+        join(iw, "projects", "api", "issues", "pages.md"),
+        "---\nstate: open\n---\n# Page the list by cursor\n",
+      );
+      writeFileSync(
+        join(iw, "projects", "api", "issues", "old.md"),
+        "---\nstate: done\n---\n# Pick the routes\n",
+      );
+      await git(iw, "add", ".");
+      await git(iw, "commit", "-qm", "File three issues");
+      await git(iw, "push", "-q", iremote, "main");
+      await api("POST", "/api/repos/isl/issues", {
+        body: { title: "A database issue beside them" },
+      });
+      for (let i = 0; i < 80; i++) {
+        const s = await api<{ pending: boolean; subjects: unknown[] }>(
+          "GET",
+          "/api/repos/isl/conversations?state=all",
+        ).catch(() => null);
+        if (s !== null && !s.pending && s.subjects.length === 4) break;
+        await new Promise((ok) => setTimeout(ok, 250));
+      }
+      const counted = (html: string, word: string, n: number) =>
+        new RegExp(
+          `${word}<span class="counter"><span class="sr-only">, </span>${n}</span>`,
+        ).test(html);
+      const page = "/acceptance/isl/issues";
+      const r = await b.get(page);
+      expect(r.status === 200, `the Issues tab: ${r.status}`);
+      expect(
+        r.html.includes("Underline the current tab") &&
+          r.html.includes("Page the list by cursor") &&
+          r.html.includes("A database issue beside them") &&
+          !r.html.includes("Pick the routes") &&
+          !r.html.includes("No open issues"),
+        "open issue files under projects and the database issue, the closed file not",
+      );
+      expect(
+        counted(r.html, "Open", 3) && counted(r.html, "Closed", 1),
+        `both states counted: ${(r.html.match(/(Open|Closed)<span class="counter">.{0,60}/g) ?? []).join(" | ")}`,
+      );
+      expect(
+        /href="\/acceptance\/isl\/blob\?ref=main&(amp;)?path=projects%2Fweb%2Fissues%2Ftabs\.md"/.test(
+          r.html,
+        ) && /href="\/acceptance\/isl\/issues\/1"/.test(r.html),
+        "an issue file links its file, a database issue its page",
+      );
+      expect(
+        /class="label issue-label"[^>]*>(<span[^>]*><\/span>)?ui</.test(
+          r.html.replace(/\s+/g, " "),
+        ) && r.html.includes("Assigned to builder"),
+        "a file's labels and assignees show",
+      );
+      const v = await audit(page, r.html);
+      expect(v.length === 0, v.join("\n    "));
+      const only = async (q: string, want: string[], not: string[]) => {
+        const l = await b.get(`${page}?${q}`);
+        expect(l.status === 200, `?${q}: ${l.status}`);
+        for (const t of want) expect(l.html.includes(t), `?${q} lacks ${t}`);
+        for (const t of not) expect(!l.html.includes(t), `?${q} has ${t}`);
+      };
+      await only(
+        "label=ui",
+        ["Underline the current tab"],
+        ["Page the list by cursor", "A database issue beside them"],
+      );
+      await only(
+        "assignee=builder",
+        ["Underline the current tab"],
+        ["Page the list by cursor"],
+      );
+      await only(
+        "assignee=none",
+        ["Page the list by cursor", "A database issue beside them"],
+        ["Underline the current tab"],
+      );
+      await only(
+        "state=closed",
+        ["Pick the routes"],
+        ["Underline the current tab"],
+      );
+      await only("milestone=1", [], ["Underline the current tab"]);
+    },
+  );
+
+  await check(
     "Watch: a toggle on a folder, file and project page whose glob comes from the page; Settings › Watching lists it with Unwatch",
     async () => {
       const folder = "/acceptance/brd/tree?path=launch";

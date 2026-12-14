@@ -1,6 +1,7 @@
 ---
-// A repository's issues: open or closed, filtered by label, assignee and milestone (each a link,
-// so every view has a URL), 25 to a page. Pull requests have their own tab.
+// A repository's issues, issue files and database issues together (GET …/conversations): open or
+// closed, filtered by label, assignee, milestone and opener (each a link, so every view has a URL),
+// 50 to a page, newest activity first. Pull requests have their own tab.
 import Blankslate from "../../../../components/Blankslate.astro";
 import Button from "../../../../components/Button.astro";
 import Flash from "../../../../components/Flash.astro";
@@ -16,8 +17,9 @@ import IssueLabel from "../../../../components/collab/IssueLabel.astro";
 import ListRow from "../../../../components/collab/ListRow.astro";
 import ListSheet from "../../../../components/collab/ListSheet.astro";
 import Layout from "../../../../layouts/Layout.astro";
-import { kindOf, ms, ownersOf } from "../../../../lib/collab";
+import { kindOf, ms } from "../../../../lib/collab";
 import { issuePath, newIssuePath, repoIssuesPath, type ListFilter, repoParam } from "../../../../lib/format";
+import { issueFilePath, shortRef } from "../../../../lib/record";
 import { flash, load } from "../../../../lib/page";
 
 const name = repoParam(Astro.params);
@@ -30,28 +32,32 @@ const f: ListFilter = {
   milestone: sp.get("milestone") ?? undefined,
   author: sp.get("author") ?? undefined,
 };
-const pageNo = Math.max(1, Number(sp.get("page")) || 1);
-const PER = 25;
-const q = { labels: f.label, assignee: f.assignee, milestone: f.milestone, creator: f.author, pulls: "false" as const };
+const pageNo = Math.max(1, Math.floor(Number(sp.get("page"))) || 1);
+const PER = 50; // the conversations list's page (conversations/model.ts PAGE)
 
-// One call per list (the page, and a one-item page of each state for its count) plus the filter
-// menus' options: nine subrequests with the header, whatever the repository's size.
+// The list and both states' counts are one call (one Repo DO read); then the filter menus'
+// options. Fixed, whatever the repository's size.
 const data = await load(Astro, () =>
   Promise.all([
     api.repo(name),
-    api.issues(name, { ...q, state: f.state, page: pageNo, per_page: PER }),
-    api.issues(name, { ...q, state: "open", per_page: 1 }),
-    api.issues(name, { ...q, state: "closed", per_page: 1 }),
+    api.conversations(name, { state: f.state, label: f.label, assignee: f.assignee, milestone: f.milestone, author: f.author, cursor: (pageNo - 1) * PER }),
     api.labels(name),
     api.milestones(name, "all"),
     api.assignees(name),
   ]),
 );
 if (data instanceof Response) return data;
-const [repo, list, openP, closedP, labels, milestones, people] = data;
-const count = (p: typeof openP) => (p.items.length === 0 ? 0 : p.last);
-const nOpen = count(openP);
-const nClosed = count(closedP);
+const [repo, list, labels, milestones, people] = data;
+const nOpen = list.counts.open;
+const nClosed = list.counts.closed;
+// A row's labels carry their colors when the repository defines them; an issue file's may not.
+const labelOf = (n: string) => labels.items.find((l) => l.name.toLowerCase() === n.toLowerCase()) ?? { name: n };
+const kindFor = (login: string) => {
+  const u = people.items.find((p) => p.login.toLowerCase() === login.toLowerCase());
+  return u === undefined ? null : kindOf(u);
+};
+const hrefOf = (i: (typeof list.subjects)[number]) =>
+  i.kind === "file" && i.path !== null ? issueFilePath(name, i.path, shortRef(i.branch ?? repo.defaultBranch ?? "main")) : issuePath(name, i.number ?? 0);
 const note = flash(Astro.url);
 const at = (g: Partial<ListFilter>) => repoIssuesPath(name, { ...f, ...g, page: undefined });
 const filtered = !!(f.label || f.assignee || f.milestone || f.author);
@@ -73,7 +79,7 @@ const caption = `${f.state === "all" ? "All" : f.state === "open" ? "Open" : "Cl
     {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
 
     {filtered && <p class="small">Showing issues {desc}. <a href={repoIssuesPath(name, { state: f.state })}>Clear filters</a></p>}
-    <ListSheet caption={caption} empty={list.items.length === 0}>
+    <ListSheet caption={caption} empty={list.subjects.length === 0}>
       <SubNav slot="tabs" label="Issue state" items={[
         { label: "Open", href: at({ state: "open" }), icon: "issue-opened", count: nOpen, current: f.state === "open" },
         { label: "Closed", href: at({ state: "closed" }), icon: "issue-closed", count: nClosed, current: f.state === "closed" },
@@ -108,25 +114,25 @@ const caption = `${f.state === "all" ? "All" : f.state === "open" ? "Open" : "Cl
       <Blankslate slot="empty" level={2} icon="issue-opened" title={filtered ? "No issues match these filters" : f.state === "closed" ? "No closed issues" : "No open issues"}>
         {filtered ? "Try another label, assignee or milestone, or clear the filters." : <>Open one here, or through the API: <code>POST /api/repos/{name}/issues</code>.</>}
       </Blankslate>
-      {list.items.map((i) => (
-        <ListRow kind="issue" class="issue-row" state={i.state} reason={i.state_reason} href={issuePath(name, i.number)} title={i.title}>
-          <Fragment slot="labels">{i.labels.map((l) => <IssueLabel label={l} href={at({ label: l.name })} />)}</Fragment>
+      {list.subjects.map((i) => (
+        <ListRow kind="issue" class="issue-row" state={i.state} href={hrefOf(i)} title={i.title}>
+          <Fragment slot="labels">{i.labels.map((l) => <IssueLabel label={labelOf(l)} href={at({ label: l })} />)}</Fragment>
           <Fragment slot="meta">
-            <span>#{i.number}</span><span class="sep" aria-hidden="true">·</span>
-            {/* One phrase, so the meta line's separator spacing doesn't open a gap before "by". */}
-            <span class="opened-by">{i.state === "open" ? "opened" : "closed"} <Time at={ms(i.state === "open" ? i.created_at : (i.closed_at ?? i.updated_at))} /> by <Who name={i.user.login} kind={kindOf(i.user)} size={16} forWhom={ownersOf(undefined, [i.user]).get(i.user.login)} /></span>
-            {i.milestone && <><span class="sep" aria-hidden="true">·</span><a href={at({ milestone: String(i.milestone.number) })}><Icon name="milestone" />{i.milestone.title}</a></>}
+            <span>{i.kind === "file" ? i.path : `#${i.number ?? 0}`}</span>
+            {i.author !== null && (i.created !== null || i.author.login !== null) && <><span class="sep" aria-hidden="true">·</span>
+              {/* One phrase, so the meta line's separator spacing doesn't open a gap before "by". */}
+              <span class="opened-by">opened{i.created !== null && <> <Time at={ms(i.created)} /></>} by {i.author.login !== null ? <Who name={i.author.login} kind={i.author.kind} size={16} /> : i.author.name}</span></>}
           </Fragment>
           {i.assignees.length > 0 || i.comments > 0 ? (
             <Fragment slot="side">
-              {i.assignees.length > 0 && <span class="people" title={`Assigned to ${i.assignees.map((a) => a.login).join(", ")}`}><span class="sr-only">Assigned to {i.assignees.map((a) => a.login).join(", ")}</span>{i.assignees.slice(0, 3).map((a) => <IdentityMark name={a.login} kind={kindOf(a)} size={20} />)}</span>}
-              {i.comments > 0 && <a class="comments" href={`${issuePath(name, i.number)}#comments`}><Icon name="comment" />{i.comments}<span class="sr-only"> comments</span></a>}
+              {i.assignees.length > 0 && <span class="people" title={`Assigned to ${i.assignees.join(", ")}`}><span class="sr-only">Assigned to {i.assignees.join(", ")}</span>{i.assignees.slice(0, 3).map((a) => <IdentityMark name={a} kind={kindFor(a)} size={20} />)}</span>}
+              {i.comments > 0 && <a class="comments" href={`${hrefOf(i)}#comments`}><Icon name="comment" />{i.comments}<span class="sr-only"> comments</span></a>}
             </Fragment>
           ) : null}
         </ListRow>
       ))}
     </ListSheet>
-    <Pagination label="Issue pages" newest={pageNo > 2 ? repoIssuesPath(name, f) : undefined} newer={list.prev ? repoIssuesPath(name, { ...f, page: list.prev }) : undefined} older={list.next ? repoIssuesPath(name, { ...f, page: list.next }) : undefined} />
+    <Pagination label="Issue pages" newest={pageNo > 2 ? repoIssuesPath(name, f) : undefined} newer={pageNo > 1 ? repoIssuesPath(name, { ...f, page: pageNo - 1 }) : undefined} older={list.next !== null ? repoIssuesPath(name, { ...f, page: pageNo + 1 }) : undefined} />
   </div>
 </Layout>
 <style>

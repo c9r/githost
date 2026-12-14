@@ -568,9 +568,13 @@ type Event = { kind: "closed" | "reopened" | "labeled" | "unlabeled" | "assigned
                who: Who | null; at: string; label?: string; assignee?: string };
 ```
 
-- `GET …/conversations?state=open|closed|all&kind=file|issue&project=<path>&assignee=<login>&sort=updated|board&cursor=`
-  answers `{subjects: Subject[] /* ≤ 50 */, next: string | null, pending: boolean}`: issue files and
-  database issues together, newest activity first. `sort=board` is the board's order (ranks as
+- `GET …/conversations?state=open|closed|all&kind=file|issue&project=<path>&assignee=<login>&label=<name>&author=<login>&milestone=<n>&sort=updated|board&cursor=`
+  answers `{subjects: Subject[] /* ≤ 50 */, next: string | null, pending: boolean, counts: {open, closed}}`: issue files and
+  database issues together, newest activity first, the web's Issues tab. `counts` are both states'
+  under the same filters, whatever `state` is. `assignee` is a login, `none` or `*`; `label` is
+  matched in any case; `author` is a database issue's opener, or the author of the commit that added an
+  issue file. `milestone` (a number, `none` or `*`) is a database issue's: issue files have none, so
+  only `none` keeps them. `sort=board` is the board's order (ranks as
   numbers, lower first; a missing or non-numeric rank after, by path), issue files only; `project` is that project's issue files and those below it (database
   issues have no project). `state` defaults to `open`; `next` is the next page's `cursor`.
   A page reads every issue file by one schema, the `project` filter's (the root's without one):
