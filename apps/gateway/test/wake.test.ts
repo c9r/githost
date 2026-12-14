@@ -1,4 +1,6 @@
-// Waking an agent that isn't taking (src/events/wake.ts): said once, only when no one is taking.
+// Waking an agent that isn't taking (src/events/wake.ts): judged on what waits unacknowledged,
+// said again with backoff while nothing takes, sooner for a new cause; and the runner's "asleep"
+// ending a take that belonged to a session that's gone. Time is a parameter in the unit cases.
 import {
   env,
   runDurableObjectAlarm,
@@ -6,17 +8,18 @@ import {
 } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import type { RepoRef } from "../src/events/emit";
-import type { Inbox } from "../src/events/inbox";
+import type { Delivery, Inbox } from "../src/events/inbox";
 import { inboxStub } from "../src/events/notify";
 import { retainBy } from "../src/retention";
-import { deliverSlot, SETTLE } from "../src/events/slots";
+import { deliverSlot, fireSlot, SETTLE, slotKey } from "../src/events/slots";
 import {
-  heldUntil,
-  recheckWake,
+  checkWake,
+  REWAKE_MS,
+  sleptNow,
   tookNow,
   WAKE_AFTER_MS,
+  WAKE_TRIES,
   wakeAuthors,
-  wakeDue,
 } from "../src/events/wake";
 
 const REPO: RepoRef = { id: 7, full_name: "acme/web", visibility: "private" };
@@ -36,211 +39,197 @@ const sent = (sql: SqlStorage) =>
     .exec<{ sent_at: number | null }>("SELECT sent_at FROM wake WHERE k = 1")
     .toArray()[0]?.sent_at ?? undefined;
 
+const issue = (number: number) => ({
+  type: "Issue" as const,
+  number,
+  title: "Tabs",
+  url: `/acme/web/issues/${number}`,
+});
+
+/** A mention of `login` on issue `number` by `by`, at version v. */
+const mention = (
+  login: string,
+  number: number,
+  by: string,
+  v: number,
+  at: number,
+): Delivery => ({
+  login,
+  repo: REPO,
+  subject: issue(number),
+  reason: "mention",
+  event: `e${number}:${v}`,
+  at,
+  actor: { login: by, type: "User" },
+  state: { v, now: { comments: String(v) }, was: { comments: String(v - 1) } },
+});
+
+/** Settle a mention into a line that waits (fired, unacknowledged), DO-local. */
+function line(
+  sql: SqlStorage,
+  login: string,
+  number: number,
+  by: string,
+  t: number,
+): void {
+  deliverSlot(
+    sql,
+    { ...mention(login, number, by, 1, t), repo: REPO, reason: "mention" },
+    t,
+    SETTLE,
+  );
+  fireSlot(sql, slotKey(REPO, issue(number), undefined), t);
+}
+
 describe("waking an agent that isn't taking", () => {
-  it("says it once, with the authors, until the agent takes again", async () => {
+  it("an Inbox never taken from (a person's) says nothing", async () => {
+    const { login, run } = inbox();
+    await run((sql) => {
+      line(sql, login, 1, "ana", 1_000);
+      expect(checkWake(sql, login, false, 10 * WAKE_AFTER_MS)).toEqual({
+        next: undefined,
+      });
+    });
+  });
+
+  it("wakes once a line waits with no take for a minute, naming its causes; again with backoff, a bounded number of times", async () => {
     const { login, run } = inbox("Scout");
     await run((sql) => {
       const T = 1_000_000;
-      expect(
-        wakeDue(
-          sql,
-          login,
-          false,
-          ["Ana", "ana", undefined, "bo", "cy", "di", "ed"],
-          T,
-          ["message", "comment", "message"],
-        ),
-      ).toEqual({
-        agent: "scout",
-        authors: ["ana", "bo", "cy", "di", "ed"],
-        reasons: ["comment", "message"],
-        at: T,
+      tookNow(sql, login, T);
+      line(sql, login, 1, "Ana", T + 5_000);
+      // The take is recent: look when it's a minute old.
+      expect(checkWake(sql, login, false, T + 5_000)).toEqual({
+        next: T + WAKE_AFTER_MS,
       });
-      // Said; nothing more until a take.
-      expect(
-        wakeDue(sql, login, false, ["ana"], T + 1, ["comment"]),
-      ).toBeUndefined();
-      // A take: the session is taking, so a settle soon after wakes no one.
-      // The first take after a wake says the agent is listening; a second doesn't repeat it.
-      expect(tookNow(sql, login, T + 2)).toEqual({
+      // A take is open: look again later.
+      expect(checkWake(sql, login, true, T + WAKE_AFTER_MS)).toEqual({
+        next: T + 2 * WAKE_AFTER_MS,
+      });
+      let at = T + 2 * WAKE_AFTER_MS;
+      expect(checkWake(sql, login, false, at)).toEqual({
+        wake: { agent: "scout", authors: ["ana"], reasons: ["mention"], at },
+        next: at + REWAKE_MS,
+      });
+      // Nothing took: said again at 1, 2, 4, … minutes, WAKE_TRIES in all.
+      for (let i = 1; i < WAKE_TRIES; i++) {
+        const gap = REWAKE_MS * 2 ** (i - 1);
+        expect(checkWake(sql, login, false, at + gap - 1)).toEqual({
+          next: at + gap,
+        });
+        at += gap;
+        expect(checkWake(sql, login, false, at).wake?.at).toBe(at);
+      }
+      expect(checkWake(sql, login, false, at + 3_600_000)).toEqual({
+        next: undefined,
+      });
+      // The agent takes: it's listening, and the count starts again.
+      expect(tookNow(sql, login, at + 3_600_001)).toEqual({
         agent: "scout",
         took: true,
       });
-      expect(tookNow(sql, login, T + 2)).toBeUndefined();
-      expect(
-        wakeDue(sql, login, false, ["ana"], T + 3, ["comment"]),
-      ).toBeUndefined();
-      // Past WAKE_AFTER_MS with no take: the session stopped taking, so say it again.
-      expect(
-        wakeDue(sql, login, false, [], T + 2 + WAKE_AFTER_MS, [])?.authors,
-      ).toEqual([]);
+      expect(tookNow(sql, login, at + 3_600_002)).toBeUndefined();
     });
   });
 
-  it("a line that settles just after a take is looked at again a minute after it, and wakes if still untaken", async () => {
-    const { login, run } = inbox("Quiet");
+  it("a new cause, not named by the last wake, wakes again after a minute rather than the backoff", async () => {
+    const { login, run } = inbox();
     await run((sql) => {
       const T = 2_000_000;
       tookNow(sql, login, T);
-      // The session took, then went quiet: a mention settling 10 s later isn't said yet, but held.
-      expect(
-        wakeDue(sql, login, false, ["Ana"], T + 10_000, ["mention"]),
-      ).toBeUndefined();
-      expect(
-        wakeDue(sql, login, false, ["bo"], T + 20_000, ["message"]),
-      ).toBeUndefined();
-      expect(heldUntil(sql)).toBe(T + WAKE_AFTER_MS);
-      // Too soon: look again when the take is a minute old.
-      expect(recheckWake(sql, false, true, T + 30_000)).toEqual({
-        next: T + WAKE_AFTER_MS,
+      line(sql, login, 1, "ana", T + 1_000);
+      const w1 = T + WAKE_AFTER_MS;
+      expect(checkWake(sql, login, false, w1).wake?.authors).toEqual(["ana"]);
+      const w2 = w1 + REWAKE_MS;
+      expect(checkWake(sql, login, false, w2).wake?.authors).toEqual(["ana"]);
+      // The next try is 2 minutes on; bo's message is new, so a minute is enough.
+      line(sql, login, 2, "bo", w2 + 1_000);
+      expect(checkWake(sql, login, false, w2 + 1_000)).toEqual({
+        next: w2 + WAKE_AFTER_MS,
       });
-      // A minute on, still untaken, no one taking: said, with both causes.
-      expect(recheckWake(sql, false, true, T + WAKE_AFTER_MS)).toEqual({
-        wake: {
-          agent: "quiet",
-          authors: ["ana", "bo"],
-          reasons: ["mention", "message"],
-          at: T + WAKE_AFTER_MS,
-        },
-        next: undefined,
+      expect(checkWake(sql, login, false, w2 + WAKE_AFTER_MS).wake).toEqual({
+        agent: login,
+        authors: ["ana", "bo"],
+        reasons: ["mention"],
+        at: w2 + WAKE_AFTER_MS,
       });
-      expect(heldUntil(sql)).toBeUndefined();
-      expect(sent(sql)).toBe(T + WAKE_AFTER_MS);
     });
   });
 
-  it("lets go of what was held once it's been taken, or a wake was said", async () => {
+  it("judges what waits, not what fired: a line leased to a take that never acked it, and a change folded into it, still wake", async () => {
     const { login, run } = inbox();
     await run((sql) => {
       const T = 3_000_000;
       tookNow(sql, login, T);
-      wakeDue(sql, login, false, ["ana"], T + 5_000, ["mention"]);
-      // The next take had it: nothing ready, nothing to wake for.
-      expect(recheckWake(sql, false, false, T + WAKE_AFTER_MS)).toEqual({
-        next: undefined,
-      });
-      expect(heldUntil(sql)).toBeUndefined();
-      expect(sent(sql)).toBeUndefined();
-      // Held again, but a take is waiting at the re-check: look later, say nothing.
-      wakeDue(sql, login, false, ["ana"], T + 6_000, ["mention"]);
-      expect(recheckWake(sql, true, true, T + WAKE_AFTER_MS)).toEqual({
-        next: T + 2 * WAKE_AFTER_MS,
-      });
+      line(sql, login, 1, "ana", T + 3_000);
+      // Leased to the take of a session that has gone: not ready, still unacknowledged.
+      sql.exec(
+        "UPDATE slots SET lease = 'dead\tx', lease_until = ?",
+        T + 3_000 + 120_000,
+      );
+      // A second mention on the same issue folds into the unread thread: nothing fires.
+      deliverSlot(
+        sql,
+        {
+          ...mention(login, 1, "ana", 2, T + 9_000),
+          repo: REPO,
+          reason: "mention",
+        },
+        T + 9_000,
+        SETTLE,
+      );
+      expect(
+        fireSlot(sql, slotKey(REPO, issue(1), undefined), T + 20_000),
+      ).toBeUndefined();
+      expect(
+        checkWake(sql, login, false, T + WAKE_AFTER_MS).wake?.reasons,
+      ).toEqual(["mention"]);
     });
   });
 
-  it("says nothing while a take is waiting", async () => {
+  it("acknowledged is heard: nothing waits, nothing wakes", async () => {
     const { login, run } = inbox();
     await run((sql) => {
-      expect(
-        wakeDue(sql, login, true, ["ana"], 1, ["comment"]),
-      ).toBeUndefined();
+      const T = 4_000_000;
+      tookNow(sql, login, T);
+      line(sql, login, 1, "ana", T + 1_000);
+      sql.exec("UPDATE slots SET delivered = fired");
+      expect(checkWake(sql, login, false, T + WAKE_AFTER_MS)).toEqual({
+        next: undefined,
+      });
       expect(sent(sql)).toBeUndefined();
     });
   });
 
-  it("a slot settling in the alarm with no one taking puts one wake on the queue", async () => {
-    const { login, stub, run } = inbox();
-    const now = Date.now();
-    await run(async (sql, storage) => {
-      deliverSlot(
-        sql,
-        {
-          login,
-          repo: REPO,
-          subject: {
-            type: "Issue",
-            number: 3,
-            title: "Tabs",
-            url: "/acme/web/issues/3",
-          },
-          reason: "assign",
-          event: "e1",
-          at: now,
-          actor: { login: "Ana", type: "User" },
-          state: { v: 1, now: { assigned: "1" }, was: { assigned: "0" } },
-        },
-        now - 60_000,
-        SETTLE,
-      );
-      await retainBy(storage, "settle", now - 5_000);
-    });
-    expect(await runDurableObjectAlarm(stub)).toBe(true);
+  it("the session slept: its last take counts as a minute old, and a wake said before it counts for nothing", async () => {
+    const { login, run } = inbox();
     await run((sql) => {
-      expect(sent(sql)).toBeGreaterThan(0);
+      const T = 5_000_000;
+      tookNow(sql, login, T);
+      line(sql, login, 1, "ana", T + 1_000);
+      sleptNow(sql, T + 2_000);
+      expect(checkWake(sql, login, false, T + 3_000).wake?.at).toBe(T + 3_000);
+      // Said; the runner reports the session asleep again: the next wake needn't wait a backoff.
+      sleptNow(sql, T + 4_000);
+      expect(checkWake(sql, login, false, T + 5_000).wake?.at).toBe(T + 5_000);
     });
   });
+});
 
-  it("the alarm's re-check wakes for a line that settled just after a take and is still untaken", async () => {
+describe("the Inbox's wake, end to end in the DO", () => {
+  it("a delivery handed to a take that never acks it wakes the agent from the alarm, once that take is a minute old", async () => {
     const { login, stub, run } = inbox();
-    const now = Date.now();
+    // Settles at once in tests (NOTIFY_SETTLE=0); never taken from yet, so nothing is said.
+    await stub.deliver(mention(login, 1, "ana", 1, Date.now()));
+    await run((sql) => expect(sent(sql)).toBeUndefined());
+    // The plugin of a session that then dies takes it and never acknowledges.
+    const d = (await stub.take(login, 0)).delivery;
+    expect(d?.lines.length).toBe(1);
+    // The same issue mentioned again: it folds into the unread thread.
+    await stub.deliver(mention(login, 1, "bo", 2, Date.now()));
     await run(async (sql, storage) => {
-      // A take a little over a minute ago, then a line settled while it was recent: held.
-      tookNow(sql, login, now - WAKE_AFTER_MS - 1_000);
-      deliverSlot(
-        sql,
-        {
-          login,
-          repo: REPO,
-          subject: {
-            type: "Issue",
-            number: 4,
-            title: "Tabs",
-            url: "/acme/web/issues/4",
-          },
-          reason: "mention",
-          event: "e2",
-          at: now - WAKE_AFTER_MS,
-          actor: { login: "Ana", type: "User" },
-          state: { v: 1, now: { comments: "1" }, was: { comments: "0" } },
-        },
-        now - WAKE_AFTER_MS,
-        SETTLE,
-      );
-      await retainBy(storage, "settle", now - 5_000);
-    });
-    // The alarm settles it; with the take now past a minute it says it at once.
-    expect(await runDurableObjectAlarm(stub)).toBe(true);
-    await run((sql) => {
-      expect(sent(sql)).toBeGreaterThan(0);
-    });
-
-    // The held path: a take just now, a line settling: held, and looked at again by the alarm.
-    const other = inbox();
-    await other.run(async (sql, storage) => {
-      const t = Date.now();
-      tookNow(sql, other.login, t - WAKE_AFTER_MS + 2_000);
-      expect(
-        wakeDue(sql, other.login, false, ["ana"], t, ["mention"]),
-      ).toBeUndefined();
-      // Something ready and untaken for the re-check to find.
-      deliverSlot(
-        sql,
-        {
-          login: other.login,
-          repo: REPO,
-          subject: {
-            type: "Issue",
-            number: 5,
-            title: "Tabs",
-            url: "/acme/web/issues/5",
-          },
-          reason: "mention",
-          event: "e3",
-          at: t - 60_000,
-          actor: { login: "Ana", type: "User" },
-          state: { v: 1, now: { comments: "1" }, was: { comments: "0" } },
-        },
-        t - 60_000,
-        SETTLE,
-      );
-      await retainBy(storage, "settle", t - 5_000);
-    });
-    // First alarm: settles the line; the held wake waits for the take to be a minute old.
-    expect(await runDurableObjectAlarm(other.stub)).toBe(true);
-    await other.run(async (sql, storage) => {
-      expect(heldUntil(sql)).toBeDefined();
-      // Age the take, and bring the re-check due now.
+      expect(sent(sql)).toBeUndefined();
+      // A minute on: the take's "wake" pass is due.
       sql.exec("UPDATE wake SET took_at = ?", Date.now() - WAKE_AFTER_MS - 1);
       sql.exec(
         "UPDATE _retention SET due = ? WHERE pass = 'wake'",
@@ -248,11 +237,51 @@ describe("waking an agent that isn't taking", () => {
       );
       await storage.setAlarm(Date.now());
     });
-    expect(await runDurableObjectAlarm(other.stub)).toBe(true);
-    await other.run((sql) => {
-      expect(sent(sql)).toBeGreaterThan(0);
-      expect(heldUntil(sql)).toBeUndefined();
+    expect(await runDurableObjectAlarm(stub)).toBe(true);
+    await run((sql) => expect(sent(sql)).toBeGreaterThan(0));
+  });
+
+  it("asleep: an open take answers null, leases are offered again, and a mention just after wakes at once", async () => {
+    const { login, stub, run } = inbox();
+    await stub.deliver(mention(login, 1, "ana", 1, Date.now()));
+    const d = (await stub.take(login, 0)).delivery;
+    await stub.ack(d!.id);
+    // A long-poll from the session, open as it stops.
+    const open = stub.take(login, 50);
+    await run(() => undefined);
+    await stub.asleep();
+    expect((await open).delivery).toBeNull();
+    await stub.deliver(mention(login, 2, "ana", 1, Date.now()));
+    await run((sql) => expect(sent(sql)).toBeGreaterThan(0));
+    // What a dead take held is offered to the next one at once.
+    const other = inbox();
+    await other.stub.deliver(mention(other.login, 3, "ana", 1, Date.now()));
+    expect((await other.stub.take(other.login, 0)).delivery).not.toBeNull();
+    await other.stub.asleep();
+    expect((await other.stub.take(other.login, 0)).delivery?.lines.length).toBe(
+      1,
+    );
+  });
+
+  it("a settle in the alarm wakes an agent that has taken before and isn't taking now", async () => {
+    const { login, stub, run } = inbox();
+    const now = Date.now();
+    await run(async (sql, storage) => {
+      tookNow(sql, login, now - 2 * WAKE_AFTER_MS);
+      deliverSlot(
+        sql,
+        {
+          ...mention(login, 4, "Ana", 1, now - 60_000),
+          repo: REPO,
+          reason: "mention",
+        },
+        now - 60_000,
+        SETTLE,
+      );
+      await retainBy(storage, "settle", now - 5_000);
     });
+    expect(await runDurableObjectAlarm(stub)).toBe(true);
+    await run((sql) => expect(sent(sql)).toBeGreaterThan(0));
   });
 
   it("a hook's notice wakes as its pusher would; another agent's maker isn't looked through", () => {

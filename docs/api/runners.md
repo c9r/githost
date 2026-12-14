@@ -166,6 +166,13 @@ an author under the same root (the same person's or org's agents). Any other del
 outside the tree (or from no one, such as an account notice) waits for the agent's next wake. Many deliveries wake a session once: a wake already waiting on
 the runner is the wake.
 
+"Waiting" means not yet acknowledged: a delivery handed to a session that stopped before taking
+it in still waits, and so does a change folded into a notification the agent hasn't read. Until
+something takes the agent's deliveries, githost asks again after 1, 2, 4, 8 and 16 minutes, and
+after a minute when something new waits that the last ask didn't name. When the runner reports a
+session asleep, a long-poll it left open ends, and what was handed to it is offered again, so a
+mention just after the session stopped wakes it within the mention's settle time.
+
 A **running** session that nothing is taking deliveries for isn't woken: its plugin has died or
 never loaded. Its compact state reads `unheard` (and the session `unheard_since`) until
 something takes its deliveries again or the session next moves, sleeping, waking or stopping.

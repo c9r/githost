@@ -1,25 +1,38 @@
 // Waking an agent whose session isn't taking (program project/notify notebooks/plugin.md, "With
-// runner"). An agent takes its deliveries by long-poll (Inbox.take). When a slot settles and no one
-// is taking (no take waiting in this Inbox, and none in the last WAKE_AFTER_MS), the Inbox puts one
-// message on the wake queue, and says it once until the agent takes again. Whether the agent has a
-// session to wake, and whether this delivery should wake it, is the wake consumer's to judge (the
-// runner's): the Inbox knows only that something waits and who caused it.
+// runner"; notebooks/core.md, round 6). An agent takes its deliveries by long-poll (Inbox.take)
+// and acknowledges each one. The rule, judged by checkWake:
 //
-// The message: { agent, authors, reasons, at }. `authors` are the logins that caused the settled
-// lines, lowercased, deduplicated, at most WAKE_AUTHORS; a line with no known author adds none.
-// `reasons` are the lines' reasons, deduplicated, so a reason can carry a rule of its own: a
-// `message` wakes whenever its sender may message the agent at all (events/messages.ts: the same
-// root), where other reasons wake only from inside the agent's tree. A person's Inbox sends one too, once, since a person doesn't take; the consumer ignores logins it has no
-// session for.
+//   while a settled line is unacknowledged (ready, or leased to a take that never acked it), no
+//   take is waiting and none began within WAKE_AFTER_MS, the agent is woken: one message on the
+//   wake queue. If nothing takes after it, it's said again with backoff (REWAKE_MS doubling,
+//   at most WAKE_TRIES times), and sooner (WAKE_AFTER_MS) when something waits that the last one
+//   didn't name.
+//
+// It's judged on what waits, not on what just fired: a change that folds into an unread thread
+// fires nothing, and a line leased to a take whose session died is not ready, yet both wait. The
+// Inbox looks after each settle, in its "wake" alarm pass (scheduled for the next moment the
+// answer can change), and when a runner reports the session asleep (Inbox.asleep). Only an Inbox
+// that has been taken from says anything: a person's, or an agent's that never ran a session,
+// has no session to wake.
+//
+// Whether a session is asleep, and whether these causes may wake it, is the wake consumer's to
+// judge (the runner's): the Inbox knows only that something waits and who caused it.
+//
+// The message: { agent, authors, reasons, at }. `authors` are the logins that caused what waits,
+// lowercased, deduplicated, at most WAKE_AUTHORS; `reasons` the waiting lines' reasons, so a
+// reason can carry a rule of its own (a `message` wakes from anyone under the same root).
 //
 // The first take after a wake was said puts { agent, took: true } on the same queue, so the
-// consumer can clear a running session's "unheard" mark as soon as the agent is listening again,
-// not only when the session next sleeps or stops.
+// consumer can clear a running session's "unheard" mark as soon as the agent is listening again.
 
 import { HOOK_ACTOR } from "../pushhooks/types";
 
 /** A take within this long means the agent's session is taking: about two long-polls. */
 export const WAKE_AFTER_MS = 60_000;
+/** The first re-wake waits this long; each next one twice the last. */
+export const REWAKE_MS = 60_000;
+/** The most wakes said for the same causes before a take: 1 + 2 + 4 + 8 + 16 minutes of tries. */
+export const WAKE_TRIES = 6;
 /**
  * The most authors a wake names: ≤ 4 KB of logins, and the consumer judges them all in local SQL
  * (Account wakeCheck) with at most one profile read. Past it, a wake judges the first 100
@@ -27,6 +40,8 @@ export const WAKE_AFTER_MS = 60_000;
  * own work an agent wakes for.
  */
 export const WAKE_AUTHORS = 100;
+/** The most waiting lines one check reads for their causes (DO-local). */
+const CAUSE_ROWS = 200;
 
 export interface WakeMessage {
   agent: string;
@@ -45,8 +60,23 @@ export interface TookMessage {
   took: true;
 }
 
+type Row = {
+  login: string | null;
+  took_at: number | null;
+  sent_at: number | null;
+  tries: number;
+  said: string | null;
+};
+
+const rowOf = (sql: SqlStorage): Row | undefined =>
+  sql
+    .exec<Row>(
+      "SELECT login, took_at, sent_at, tries, said FROM wake WHERE k = 1",
+    )
+    .toArray()[0];
+
 /**
- * A take began: the agent is taking, and a later wake may be said again. Returns the message to
+ * A take began: the agent is taking, and what waits now is judged afresh. Returns the message to
  * send when a wake was said since the last take, else undefined. DO-local; the caller sends it
  * (one subrequest).
  */
@@ -55,17 +85,27 @@ export function tookNow(
   login: string,
   at: number,
 ): TookMessage | undefined {
-  const said =
-    sql
-      .exec<{ sent_at: number | null }>("SELECT sent_at FROM wake WHERE k = 1")
-      .toArray()[0]?.sent_at ?? undefined;
+  const said = rowOf(sql)?.sent_at ?? null;
   sql.exec(
-    "INSERT INTO wake (k, took_at, sent_at) VALUES (1, ?, NULL) ON CONFLICT (k) DO UPDATE SET took_at = excluded.took_at, sent_at = NULL",
+    `INSERT INTO wake (k, login, took_at, sent_at, tries, said) VALUES (1, ?, ?, NULL, 0, NULL)
+     ON CONFLICT (k) DO UPDATE SET login = excluded.login, took_at = excluded.took_at, sent_at = NULL, tries = 0, said = NULL`,
+    login,
     at,
   );
-  return said === undefined
-    ? undefined
-    : { agent: login.toLowerCase(), took: true };
+  return said === null ? undefined : { agent: login.toLowerCase(), took: true };
+}
+
+/**
+ * The runner says the session went to sleep: whatever take was open belonged to it, so the last
+ * take counts as a minute old, and a wake already said counts for nothing (it was said to a
+ * session that has only now gone). DO-local.
+ */
+export function sleptNow(sql: SqlStorage, at: number): void {
+  sql.exec(
+    "UPDATE wake SET took_at = MIN(COALESCE(took_at, ?), ?), sent_at = NULL, tries = 0, said = NULL WHERE k = 1",
+    at - WAKE_AFTER_MS,
+    at - WAKE_AFTER_MS,
+  );
 }
 
 /**
@@ -85,135 +125,112 @@ export function wakeAuthors(f: {
   ];
 }
 
+const lower = (causedBy: (string | undefined)[]): string[] => [
+  ...new Set(
+    causedBy
+      .filter((a): a is string => a !== undefined && a !== "")
+      .map((a) => a.toLowerCase()),
+  ),
+];
+
 /**
- * The wake to send now, or undefined: something settled (`authors` and `reasons` from its lines), no take is
- * waiting, none began within WAKE_AFTER_MS, and no wake was said since the last take. Marks it
- * said. DO-local; the caller sends it (one subrequest). Declined only because a take was recent,
- * it holds the causes for recheckWake at took_at + WAKE_AFTER_MS (heldUntil): the session may have
- * gone quiet just after that take, and nothing else would look again.
+ * What waits unacknowledged in the agent's channel (events/slots.ts: fired, not delivered at that
+ * token, its thread unread), leased or not: its authors and reasons. DO-local.
  */
-export function wakeDue(
-  sql: SqlStorage,
-  login: string,
-  waiting: boolean,
-  causedBy: (string | undefined)[],
-  at: number,
-  reasons: string[],
-): WakeMessage | undefined {
-  if (waiting) return undefined;
-  const row = sql
-    .exec<{ took_at: number | null; sent_at: number | null }>(
-      "SELECT took_at, sent_at FROM wake WHERE k = 1",
-    )
-    .toArray()[0];
-  if (row !== undefined && row.sent_at !== null) return undefined;
-  if (
-    row !== undefined &&
-    row.took_at !== null &&
-    at - row.took_at < WAKE_AFTER_MS
-  ) {
-    const held = heldOf(sql);
-    const merged: Held = {
-      login,
-      causedBy: [...(held?.causedBy ?? []), ...authorsOf(causedBy)],
-      reasons: [...(held?.reasons ?? []), ...reasons],
-    };
-    sql.exec(
-      "UPDATE wake SET held = ? WHERE k = 1",
-      JSON.stringify({
-        login: merged.login,
-        causedBy: authorsOf(merged.causedBy),
-        reasons: [...new Set(merged.reasons)].sort(),
-      }),
-    );
-    return undefined;
-  }
-  return said(sql, login, causedBy, reasons, at);
-}
-
-/** What settled while a take was recent (wakeDue), waiting for recheckWake. */
-interface Held {
-  login: string;
-  causedBy: string[];
+export function waiting(sql: SqlStorage): {
+  authors: string[];
   reasons: string[];
-}
-
-function heldOf(sql: SqlStorage): Held | undefined {
-  const h = sql
-    .exec<{ held: string | null }>("SELECT held FROM wake WHERE k = 1")
-    .toArray()[0]?.held;
-  return h === undefined || h === null ? undefined : (JSON.parse(h) as Held);
-}
-
-function authorsOf(causedBy: (string | undefined)[]): string[] {
-  return [
-    ...new Set(
-      causedBy
-        .filter((a): a is string => a !== undefined && a !== "")
-        .map((a) => a.toLowerCase()),
-    ),
-  ];
-}
-
-/** Marks the wake said (and nothing held) and returns it. */
-function said(
-  sql: SqlStorage,
-  login: string,
-  causedBy: (string | undefined)[],
-  reasons: string[],
-  at: number,
-): WakeMessage {
-  sql.exec(
-    "INSERT INTO wake (k, took_at, sent_at, held) VALUES (1, NULL, ?, NULL) ON CONFLICT (k) DO UPDATE SET sent_at = excluded.sent_at, held = NULL",
-    at,
+} {
+  const rows = sql
+    .exec<{ actor: string | null; by: string; reason: string }>(
+      `SELECT th.actor, s.by, th.reason FROM slots s JOIN threads th ON th.key = s.key
+       WHERE s.fired IS NOT NULL AND (s.delivered IS NULL OR s.delivered != s.fired)
+         AND th.unread = 1 AND th.done = 0
+       ORDER BY th.updated_at LIMIT ?`,
+      CAUSE_ROWS,
+    )
+    .toArray();
+  const causes = rows.flatMap((r) =>
+    wakeAuthors({
+      actor:
+        r.actor !== null
+          ? (JSON.parse(r.actor) as { login: string; owner?: string })
+          : undefined,
+      change: { by: JSON.parse(r.by) as string[] },
+    }),
   );
   return {
-    agent: login.toLowerCase(),
-    authors: authorsOf(causedBy).slice(0, WAKE_AUTHORS),
-    reasons: [...new Set(reasons)].sort(),
-    at,
+    authors: lower(causes),
+    reasons: [...new Set(rows.map((r) => r.reason))].sort(),
   };
 }
 
-/** When held causes are due to be looked at again, or undefined when nothing is held. */
-export function heldUntil(sql: SqlStorage): number | undefined {
-  const row = sql
-    .exec<{ took_at: number | null; held: string | null }>(
-      "SELECT took_at, held FROM wake WHERE k = 1",
-    )
-    .toArray()[0];
-  if (row === undefined || row.held === null) return undefined;
-  return (row.took_at ?? 0) + WAKE_AFTER_MS;
-}
+/** One cause's key in `said`: what a later wake compares to find what's new. */
+const keysOf = (w: { authors: string[]; reasons: string[] }): string[] => [
+  ...w.authors.map((a) => `a:${a}`),
+  ...w.reasons.map((r) => `r:${r}`),
+];
 
 /**
- * The held causes looked at again (the Inbox's "wake" alarm pass): the wake to send when a line
- * is still ready (settled, not taken) with no take waiting and none within WAKE_AFTER_MS, and when
- * to look again (null: nothing held). A line already taken, or a wake already said, lets go of
- * what was held. DO-local; the caller sends the wake (one subrequest).
+ * Judge a wake now (the rule above). `login` is the agent's, where the caller knows it (settle);
+ * the alarm's pass uses the one its last take left. `listening` is whether a take is waiting in
+ * this Inbox. Returns the wake to send (marked said; the caller sends it, one subrequest) and when
+ * the answer may next change (undefined: only a new settle, take or sleep can change it).
  */
-export function recheckWake(
+export function checkWake(
   sql: SqlStorage,
-  waiting: boolean,
-  ready: boolean,
+  login: string | undefined,
+  listening: boolean,
   at: number,
 ): { wake?: WakeMessage; next: number | undefined } {
-  const held = heldOf(sql);
-  if (held === undefined) return { next: undefined };
-  const row = sql
-    .exec<{ took_at: number | null; sent_at: number | null }>(
-      "SELECT took_at, sent_at FROM wake WHERE k = 1",
-    )
-    .one();
-  if (!ready || row.sent_at !== null) {
-    sql.exec("UPDATE wake SET held = NULL WHERE k = 1");
-    return { next: undefined };
+  const row = rowOf(sql);
+  // Never taken from: no session to wake.
+  if (row === undefined || row.took_at === null) return { next: undefined };
+  const agent = login ?? row.login;
+  if (agent === null) return { next: undefined };
+  const w = waiting(sql);
+  if (w.reasons.length === 0) return { next: undefined };
+  // A take is open: if it belongs to a session that's gone, it ends within WAIT_MAX_S.
+  if (listening) return { next: at + WAKE_AFTER_MS };
+  const quiet = row.took_at + WAKE_AFTER_MS;
+  if (at < quiet) return { next: quiet };
+  let due = at;
+  if (row.sent_at !== null) {
+    const said = new Set(
+      row.said !== null ? (JSON.parse(row.said) as string[]) : [],
+    );
+    const fresh = keysOf(w).some((k) => !said.has(k));
+    const again =
+      row.tries < WAKE_TRIES
+        ? row.sent_at + REWAKE_MS * 2 ** Math.max(row.tries - 1, 0)
+        : undefined;
+    const soonest = fresh ? row.sent_at + WAKE_AFTER_MS : undefined;
+    const next = Math.min(again ?? Infinity, soonest ?? Infinity);
+    if (next === Infinity) return { next: undefined };
+    due = next;
   }
-  if (waiting) return { next: at + WAKE_AFTER_MS };
-  if (row.took_at !== null && at - row.took_at < WAKE_AFTER_MS)
-    return { next: row.took_at + WAKE_AFTER_MS };
+  if (at < due) return { next: due };
+  const said = [
+    ...new Set([
+      ...(row.said !== null ? (JSON.parse(row.said) as string[]) : []),
+      ...keysOf(w),
+    ]),
+  ];
+  const tries = row.tries + 1;
+  sql.exec(
+    "UPDATE wake SET login = ?, sent_at = ?, tries = ?, said = ? WHERE k = 1",
+    agent,
+    at,
+    tries,
+    JSON.stringify(said),
+  );
   return {
-    wake: said(sql, held.login, held.causedBy, held.reasons, at),
-    next: undefined,
+    wake: {
+      agent: agent.toLowerCase(),
+      authors: w.authors.slice(0, WAKE_AUTHORS),
+      reasons: w.reasons,
+      at,
+    },
+    next: tries < WAKE_TRIES ? at + REWAKE_MS * 2 ** (tries - 1) : undefined,
   };
 }
