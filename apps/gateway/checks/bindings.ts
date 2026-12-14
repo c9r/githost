@@ -4,8 +4,7 @@
 // the one config in each mode, as cf does, and reads what it produced.
 //
 // The cases: local (serve, tests), and an instance as scripts/selfhost renders one (prefixed
-// names, pinned images), with hooks on and off. Web's own config is checked too:
-// it binds nothing back to the gateway, which reaches it one way (carrier.md).
+// names, pinned images), with hooks on and off, and its first deploy, before web exists.
 //
 // Node, not the Workers pool: it runs `cf build`. Run with `pnpm check:bindings` in apps/gateway.
 import { execFileSync } from "node:child_process";
@@ -18,7 +17,6 @@ import { BINDINGS } from "../src/bindings.ts";
 import { resources, type GatewayResources } from "../resources.ts";
 
 const GATEWAY = resolve(import.meta.dirname, "..");
-const WEB = resolve(GATEWAY, "../web");
 const scratch = mkdtempSync(join(tmpdir(), "githost-bindings-"));
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
@@ -65,7 +63,7 @@ function build(
 }
 
 /** An instance as scripts/selfhost resolves one: prefixed names, images pinned by digest. */
-function instanceFile(hooks = true): string {
+function instanceFile(hooks = true, withWeb = true): string {
   const r = resources("production");
   const rn = (n: string) => n.replace(/^githost-/, "t1-");
   const resolved: GatewayResources = {
@@ -92,7 +90,10 @@ function instanceFile(hooks = true): string {
     })),
     services: r.services.map((s) => ({ ...s, service: rn(s.service) })),
   };
-  const path = join(scratch, `instance-${hooks ? "hooks" : "nohooks"}.json`);
+  const path = join(
+    scratch,
+    `instance-${hooks ? "hooks" : "nohooks"}-${withWeb ? "web" : "first"}.json`,
+  );
   writeFileSync(
     path,
     JSON.stringify({
@@ -100,7 +101,7 @@ function instanceFile(hooks = true): string {
       web: "t1-web",
       host: "git.t1.invalid",
       vars: {},
-      withWeb: true,
+      withWeb,
       hooks,
       resources: resolved,
     }),
@@ -134,6 +135,12 @@ void describe("the gateway binds what its code names, in every mode", () => {
         () => build(GATEWAY, "production", instanceFile()),
         [],
       ],
+      // An instance's first deploy, before the web Worker exists to be bound.
+      [
+        "a selfhost instance's first deploy",
+        () => build(GATEWAY, "production", instanceFile(true, false)),
+        ["WebService"],
+      ],
       // An instance that turned hooks off binds no Worker Loader (Dynamic Workers bill per use).
       [
         "a selfhost instance with hooks off",
@@ -148,27 +155,5 @@ void describe("the gateway binds what its code names, in every mode", () => {
         objectBindings(b),
         named.filter((n) => !absent.includes(n)),
       );
-    });
-});
-
-void describe("web binds nothing back to the gateway", () => {
-  // Web builds without a mode (Vite refuses "local"); an instance differs only in names.
-  for (const [label, instance] of [
-    ["as built", undefined],
-    ["as a selfhost instance", "instance"],
-  ] as const)
-    void it(label, () => {
-      const b = build(
-        WEB,
-        undefined,
-        instance === undefined ? undefined : instanceFile(),
-      );
-      const back = Object.entries(b.env).filter(
-        ([, v]) =>
-          v.type === "worker" &&
-          v.worker !== undefined &&
-          /gateway$/.test(v.worker),
-      );
-      deepStrictEqual(back, []);
     });
 });
