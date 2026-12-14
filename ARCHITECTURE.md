@@ -229,7 +229,7 @@ A pack is one R2 object, `packs/<key>`. The engine writes it through the gateway
 
 ## Repack (geometric)
 
-A streamed clone reads at most 8 live packs that don't overlap (`MAX_STREAM_PACKS`); more, or an overlap, sends a full clone to the engine (`git.ts`). After a push, a merge, a merge-queue build or a fork adds a pack, the Repo DO runs `repackPlan(packs, 8, R_max)` (`src/packstore.ts`) and sets an alarm if a repack is due.
+A streamed clone reads at most 8 live packs that don't overlap (`MAX_STREAM_PACKS`); more, or an overlap, sends a full clone to the engine (`git.ts`). After any write adds a pack (a push, to a branch or to `refs/for/…`; an import; a server commit; a merge or auto-merge; applied review suggestions; a merge-queue build; a fork, a fork pull request opened or re-synced, or a merge from upstream), the Repo DO runs `repackPlan(packs, 8, R_max)` (`src/packstore.ts`) and sets an alarm if a repack is due.
 
 - **The merge cap, R_max** (`REPACK_MAX_BYTES`, default 4 GiB, the same on both sides: the gateway's `REPACK_MAX_BYTES` var and the engine's `GITHOST_REPACK_MAX_BYTES`, which refuses a merge over its own cap before any work). No repack merges more than R_max bytes. The engine copies a merge one entry at a time, so its memory is about the largest object; the cap bounds the container's disk (a merge's inputs and output sit there together, beside the repository's other packs) and a repack's time.
 - **Frozen packs.** A pack over R_max / 2 never merges again, so any two unfrozen packs fit in one merge. Frozen packs still count toward the 8.
@@ -258,7 +258,7 @@ Per path:
 
 | Path | Subrequests |
 |---|---|
-| `info/refs` | Account 1 (the credential) + Repo 1 (authorizes and returns the v0 advertisement in the same call; + the owner's Account 1 when its facts aren't cached) (+ engine 1 for `git-receive-pack`: prewarm, at most once a minute per repository per isolate) |
+| `info/refs` | Account 1 (the credential) + Repo 1 (authorizes and returns the v0 advertisement in the same call) (+ engine 1 for `git-receive-pack`: prewarm, at most once a minute per repository per isolate) |
 | `ls-refs` (v2) | Account 1 (the credential) + Repo 2 (authorize; the advertisement) |
 | Streamed clone | Account 1 (the credential) + Repo 2 (authorize; the pack list) + one R2 `get` per pack as the body streams, at most 8 (`MAX_STREAM_PACKS`); past that the engine serves the clone |
 | Engine fetch | Account 1 (the credential) + Repo 2 (authorize; the fetch state) + engine 1, then R2 `get` 1 and `delete` 1 for the stored pack as the body streams |
@@ -266,7 +266,7 @@ Per path:
 | Code search | Account 1 + Repo 1 per `repo:` (≤ 5) + engine 1 |
 | Search queue consumer | per repository, at most 2 per batch: Repo 2 (manifest and state, swap) + engine 1 + R2 delete 1 + the commit walk's first message 1 |
 
-No git path calls the Registry: the credential is the caller's Account DO, and an anonymous reader of a public repository makes no Account call. Measured on a local serve (2026-12-12): `x-githost-subrequests` reads 3 for `ls-refs` and for a streamed clone, and 4 for an engine fetch; the R2 calls made while the body streams come after the header.
+No git path calls the Registry: the credential is the caller's Account DO, and an anonymous reader of a public repository makes no Account call. When the Repo DO's view of the owner (above) isn't cached, its `access` calls the owner's Account DO itself; that call counts against the Repo DO's invocation, not the request's. Measured on a local serve (2026-12-12): `x-githost-subrequests` reads 3 for `ls-refs` and for a streamed clone, and 4 for an engine fetch; the R2 calls made while the body streams come after the header.
 
 ### Durable Objects and entrypoints (`src/counted.ts`)
 
