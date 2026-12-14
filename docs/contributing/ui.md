@@ -437,6 +437,13 @@ clipped, so its menus still open out. The gate's `squareRule` flags any sheet th
 the parts of a whole (steps joined edge to edge, a full-bleed bar) and controls, which keep their
 own radius.
 
+**The front page is editorial.** The signed-out front page (`pages/-/front.astro`) is set like a
+magazine spread, not an app page. It doesn't take the app's section-head inset: its chapter heads
+are flush with their text. Nor does it take the sheet radius: it draws its own objects, such as a
+speech bubble with its tail corner and a board in miniature. So `insetRule` and `squareRule` hold
+only pages in the app shell (`Layout.astro`'s `main > .page`). Every other rule still holds the
+front page: its words keep their baseline, and it fits its width in both engines.
+
 A control's words sit in its middle: the middle of their cap height is the middle of the box inside
 its border. Centering the line box isn't the same thing (a font's ascent is taller than its
 descent), and a fixed height over a short line rides the words to the top. The gate's
