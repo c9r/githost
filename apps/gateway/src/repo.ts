@@ -198,6 +198,7 @@ import { matchesAny, normalizePattern } from "./patterns";
 import { commentPath, commentText } from "./conversations/shape";
 import { warnIfLarge } from "./storagewatch";
 import * as ov from "./overlap/store";
+import { PUSHED_PULLS, type PushedPull } from "./pushhooks/types";
 import * as ph from "./pushhooks/store";
 import { judgeWrite, type MergeHooks, writeJudged } from "./pushhooks/write";
 import { specHeader } from "./pushhooks/push";
@@ -3904,7 +3905,36 @@ export class Repo extends CountedDurableObject<Env> {
       code: code ?? "",
       hooks: code === undefined ? [] : hooks,
       files,
+      pulls: this.pullsOf(ref),
     };
+  }
+
+  /** Open pull requests from `ref` (in this repository) or into it, newest first (e.pulls). DO SQL only. */
+  private pullsOf(ref: string): PushedPull[] {
+    const short = (r: string) => r.replace(/^refs\/heads\//, "");
+    return this.sql
+      .exec<{
+        number: number;
+        title: string;
+        head_ref: string | null;
+        target: string;
+        draft: number;
+      }>(
+        `SELECT i.number, i.title, r.head_ref, r.target, r.draft FROM reviews r JOIN issues i ON i.number = r.id
+         WHERE i.state = 'open' AND ((r.head_ref = ? AND r.head_repo IS NULL) OR r.target = ?)
+         ORDER BY i.number DESC LIMIT ?`,
+        ref,
+        ref,
+        PUSHED_PULLS,
+      )
+      .toArray()
+      .map((p) => ({
+        number: p.number,
+        title: p.title,
+        head: p.head_ref === null ? `pull/${p.number}/head` : short(p.head_ref),
+        base: short(p.target),
+        draft: p.draft === 1,
+      }));
   }
 
   /** Event `seq`'s comments on issue files waiting to be committed, by branch, with the paths they'd write. */
@@ -4014,7 +4044,8 @@ export class Repo extends CountedDurableObject<Env> {
                     type: "Hook",
                     path: `${r.hook}|${e.key}`,
                     title: e.text,
-                    url: `/${repo}/commit/${u.new}`,
+                    // The owner's too: an acceptance repository's name is bare (emit()).
+                    url: `/${repo.includes("/") ? repo : `acceptance/${repo}`}/commit/${u.new}`,
                   },
                   participants: to.map((login) => ({
                     login,

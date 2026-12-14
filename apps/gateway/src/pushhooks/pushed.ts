@@ -15,7 +15,7 @@ import {
   refMatches,
   specHeader,
 } from "./push";
-import type { EngineHooks, Registration } from "./types";
+import type { EngineHooks, PushedPull, Registration } from "./types";
 
 export { HOOK_ACTOR } from "./types";
 
@@ -30,6 +30,8 @@ export interface PushedJob {
   hooks: number[];
   /** Comments on issue files a reaction queued and nothing has committed yet (a retry's). */
   files: FileGroup[];
+  /** Open pull requests from the ref or into it (e.pulls). */
+  pulls: PushedPull[];
 }
 
 /** A branch's queued comments on issue files (Repo.pushedFiles): the paths the pusher must be allowed. */
@@ -127,6 +129,7 @@ export async function react(
   const bundle = job.reg.bundle;
   if (bundle === null) return failAll("no register.ts is registered");
   let got: unknown;
+  const t = Date.now();
   try {
     got = await callLoader<unknown>(
       env,
@@ -142,6 +145,7 @@ export async function react(
           seq: u.seq,
           changes: changes.filter((c) => c.m.some((i) => hooks.includes(i))),
           hooks,
+          pulls: job.pulls,
         }),
     );
   } catch (e) {
@@ -155,7 +159,7 @@ export async function react(
         hook: job.reg.hooks[i]?.name ?? `#${i}`,
         outcome: e instanceof HooksTimedOut ? "timeout" : "threw",
         message: why,
-        ms: 0,
+        ms: Date.now() - t,
         effects: [],
       })),
     ];
@@ -167,7 +171,11 @@ export async function react(
   );
   // A reaction has no remote: lines to log to: a hook's $.log lines are its run's message, when
   // nothing else is (checkPushed has capped and cleaned them).
-  const runs = checked.runs.map((r) => {
+  // The isolate's clock stands still between I/O: each run records the Loader call, isolate start
+  // included, timed here across it (as push.ts judge does).
+  const took = Date.now() - t;
+  const runs = checked.runs.map((r0) => {
+    const r = { ...r0, ms: took };
     if (r.message !== null) return r;
     const said = checked.logs.filter((l) => l.startsWith(`${r.hook}: `));
     return said.length === 0 ? r : { ...r, message: said.join("\n") };

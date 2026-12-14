@@ -239,7 +239,22 @@ export interface PushedEvent {
   seq: number;
   changes: HookChange[];
   truncated: boolean;
+  /** Open pull requests from the ref (`head`) or into it (`base`), newest first, at most PUSHED_PULLS. */
+  pulls: PushedPull[];
 }
+
+/** An open pull request a `pushed` hook sees: one from its ref, or into it. */
+export interface PushedPull {
+  number: number;
+  title: string;
+  /** Branch names, as GitHub's pull request `head.ref` and `base.ref` say them. */
+  head: string;
+  base: string;
+  draft: boolean;
+}
+
+/** The most open pull requests a `pushed` event lists. */
+export const PUSHED_PULLS = 20;
 
 export interface SandboxPushedInput {
   pusher: { name: string; kind: string };
@@ -250,6 +265,7 @@ export interface SandboxPushedInput {
   changes: EngineChange[];
   /** Indices of the registered `pushed` hooks that matched. */
   hooks: number[];
+  pulls: PushedPull[];
 }
 
 export interface SandboxPushedResult {

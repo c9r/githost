@@ -572,6 +572,9 @@ export async function judge(x: JudgeInput): Promise<Judged> {
     }
     return out;
   }
+  // Inside the isolate the clock stands still between I/O (Workers' timers), so a hook can't time
+  // itself: every run of this call records the call, isolate start included, timed here across it.
+  const took = Date.now() - t;
   for (const r of toRun) {
     // Checked, never trusted (check.ts): a refusal is a matched hook's, or register.ts's.
     const got = checkRef(
@@ -589,7 +592,9 @@ export async function judge(x: JudgeInput): Promise<Judged> {
     // and is said in the gateway's own words (never the sandbox's text under the built-in's name).
     if ((v === null || v.by === BUILTIN) && r.builtin !== null) v = r.builtin;
     for (const h of got?.runs ?? [])
-      out.runs.push(run(r, h.hook, h.outcome, h.message, h.ms));
+      out.runs.push(
+        run(r, h.hook, h.outcome, h.message, h.outcome === "not-reached" ? 0 : took),
+      );
     out.lines.push(...(got?.logs ?? []).map((l) => `${MODULE}: ${l}`));
     if (v !== null) refuse(r.ref, v);
   }
