@@ -61,10 +61,8 @@ const url = (v: string) => /^https?:\/\/\S+$/.test(v);
     .doc.has-outline { grid-template-columns: minmax(0, 1fr) fit-content(15rem); }
   }
   .doc-body { min-width: 0; }
-  .doc-text { font-size: var(--text-md); line-height: var(--lh-body); }
-  /* The measure is the prose's: a line of text stays readable however wide the box is. Tables,
-     code, diagrams and pictures take the text track's full width. */
-  .doc-text > :global(:is(p, ul, ol, dl, blockquote, h1, h2, h3, h4, h5, h6, details, .doc-facts)) { max-inline-size: var(--measure); }
+  /* Its size, line and measure are a document's (.markdown, content.css). The facts are a list of
+     values, not prose: they and their rule take the text track's width, as wide as the title. */
 
   /* The type scale for a document: the brand's sizes, h1 at a title's size. Headings carry no rules:
      space sets them apart. */

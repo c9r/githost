@@ -552,10 +552,21 @@ table.code tr.note td {
    GFM, with classes only for footnotes, alerts, code tokens and math errors). Wrap it:
    <article class="markdown" set:html={html} />. Tokens only, both themes. */
 .markdown {
-  font-size: var(--text-md);
-  line-height: 1.5;
+  font-size: var(--text-doc);
+  line-height: var(--lh-doc);
   overflow-wrap: break-word;
   min-width: 0;
+}
+/* Talk: what someone said in a conversation (Body, an issue file's opening body). */
+.markdown.talk {
+  font-size: var(--text-talk);
+  line-height: var(--lh-talk);
+}
+/* The measure is the prose's, in the prose's own size (68ch of 16px, or of 14px in talk): a line
+   stays readable however wide its box (ui.md, "Widths"). Tables, code, diagrams, pictures and a
+   document's facts take the box's full width. */
+.markdown > :is(p, ul, ol, dl, blockquote, details, h1, h2, h3, h4, h5, h6) {
+  max-inline-size: var(--measure);
 }
 .markdown > :first-child { margin-top: 0; }
 .markdown > :last-child { margin-bottom: 0; }

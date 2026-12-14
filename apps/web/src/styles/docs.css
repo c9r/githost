@@ -157,7 +157,6 @@ mark { background: var(--bg-attention-subtle); color: inherit; border-radius: 2p
 .docs-toc a[data-current] { color: var(--fg-default); border-left-color: var(--border-current); }
 
 /* Reading: the prose at a comfortable measure and size. */
-.docs-prose { font-size: var(--text-md); line-height: 1.65; }
 .docs-prose :is(h2, h3, h4) { scroll-margin-top: var(--space-5); }
 .docs-prose h2 { margin-top: var(--space-7); }
 .docs-prose h3 { margin-top: var(--space-6); }

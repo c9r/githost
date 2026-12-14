@@ -105,7 +105,7 @@ const created = subject.created !== null ? Date.parse(subject.created) : NaN;
       <div class="stack-lg issue-main">
         {opening !== undefined && (
           <Comment id="issue-body" user={userOf(opening.author)} at={opening.at} verb="opened this" body={doc === null ? opening.markdown : null} empty="">
-            {doc !== null && <div class="markdown issue-doc" set:html={nested(docBody, 1)} />}
+            {doc !== null && <div class="markdown talk issue-doc" set:html={nested(docBody, 1)} />}
           </Comment>
         )}
 
