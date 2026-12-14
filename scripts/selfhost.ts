@@ -85,6 +85,7 @@ import {
   renamer,
   resolveInstance,
   resourcesOf,
+  varsRefusal,
 } from "./selfhost/render.ts";
 import type { Instance } from "./selfhost/instance.ts";
 import type { LifecycleRule } from "./selfhost/dry-api.ts";
@@ -298,7 +299,7 @@ if (!["prebuilt", "docker"].includes(cfg.images.from))
 for (const k of flags.rotate)
   if (!ROTATABLE.includes(k))
     fail(
-      `--rotate ${k}: only ${ROTATABLE.join(", ")} (a provider's client secret comes from the provider: \`pnpm exec cf workers secrets update\`).`,
+      `--rotate ${k}: only ${ROTATABLE.join(", ")} (a provider's client secret comes from the provider: docs/selfhost/index.md, "Rotating secrets").`,
     );
 if (flags.rotate.includes("ACCEPTANCE_TOKEN") && !cfg.acceptance)
   fail(
@@ -309,6 +310,8 @@ if (pushSubject !== "" && !validPushSubject(pushSubject))
   fail(
     `push.subject "${pushSubject}" must be a mailto: address or an https: URL (push services refuse anything else).`,
   );
+const varsWrong = varsRefusal(cfg.vars);
+if (varsWrong !== undefined) fail(varsWrong);
 const rotate = new Set(flags.rotate);
 if (rotate.has("VAPID_KEYS"))
   say(
@@ -429,8 +432,19 @@ try {
   const created: string[] = [];
   const failed = (args: string[], r: CfResult): never =>
     fail(`cf ${args.join(" ")} failed:\n${said(r)}`);
+  // Reads this run will make, started together: each `cf` takes about a second, mostly its own
+  // start. A prefetched answer stands until the run's first write, after which every read is live.
+  const ahead = new Map<string, Promise<CfResult>>();
+  const WRITES = new Set(["create", "edit", "replace", "put", "delete", "update"]);
+  const prefetch = (args: string[]) => {
+    if (!ahead.has(args.join("\0"))) ahead.set(args.join("\0"), cf.run(args));
+  };
+  const run = (args: string[], opts?: RunOptions): Promise<CfResult> => {
+    if (args.some((a) => WRITES.has(a)) || args[0] === "deploy") ahead.clear();
+    return (opts === undefined ? ahead.get(args.join("\0")) : undefined) ?? cf.run(args, opts);
+  };
   const must = async (args: string[], opts?: RunOptions) => {
-    const r = await cf.run(args, opts);
+    const r = await run(args, opts);
     if (r.code !== 0) failed(args, r);
     return r;
   };
@@ -439,7 +453,7 @@ try {
     jsonOf<T>(await must(args), `cf ${args.join(" ")}`);
   /** Its JSON result, or undefined when what it asks about doesn't exist; any other failure stops. */
   const found = async <T>(args: string[]): Promise<T | undefined> => {
-    const r = await cf.run(args);
+    const r = await run(args);
     if (r.code === 0) return jsonOf<T>(r, `cf ${args.join(" ")}`);
     if (isNotFound(r)) return undefined;
     return failed(args, r);
@@ -449,12 +463,7 @@ try {
     name: string,
   ): Promise<{ uuid: string; name: string } | undefined> =>
     (
-      await mustJson<{ uuid: string; name: string }[]>([
-        "d1",
-        "list",
-        "--name",
-        name,
-      ])
+      await mustJson<{ uuid: string; name: string }[]>(d1ListArgs(name))
     ).find((d) => d.name === name);
 
   // ---- 2b. Version: what runs now, and whether this checkout may go over it ----
@@ -475,8 +484,46 @@ try {
   const gatewayName = rn(GATEWAY);
   const webName = rn(WEB);
   const recordPath = `${bucket}/${RECORD_KEY}`;
+  const recordArgs = [
+    "r2",
+    "objects",
+    "get",
+    RECORD_KEY,
+    "--bucket-name",
+    bucket,
+    "--text",
+  ];
+  const secretsArgs = (worker: string) => [
+    "workers",
+    "secrets",
+    "list",
+    "--worker",
+    worker,
+  ];
+  const d1ListArgs = (name: string) => ["d1", "list", "--name", name];
+  const queuesArgs = (page: number) => [
+    "queues",
+    "list",
+    "--page",
+    String(page),
+    "--per-page",
+    "100",
+  ];
+  for (const args of [
+    ["r2", "buckets", "list"],
+    recordArgs,
+    secretsArgs(gatewayName),
+    secretsArgs(webName),
+    ...res.d1.map((d) => d1ListArgs(rn(d.name))),
+    ...res.r2.flatMap((b) => [
+      ["r2", "buckets", "get", rn(b)],
+      ["r2", "buckets", "lifecycle", "get", rn(b)],
+    ]),
+    queuesArgs(1),
+  ])
+    prefetch(args);
   // Read-only, and first: without R2 every R2 call fails, the record's read below included (2c says so).
-  const r2List = await cf.run(["r2", "buckets", "list"]);
+  const r2List = await run(["r2", "buckets", "list"]);
   const r2Enabled = !isR2NotEnabled(r2List);
   let deployed: DeployedRecord | null = null;
   const deployedFlag = given(flags.deployed);
@@ -494,15 +541,7 @@ try {
     deployed = { version: deployedFlag, commit: c };
   } else if (r2Enabled) {
     // (Without R2 there is no bucket, so no record either.)
-    const r = await cf.run([
-      "r2",
-      "objects",
-      "get",
-      RECORD_KEY,
-      "--bucket-name",
-      bucket,
-      "--text",
-    ]);
+    const r = await run(recordArgs);
     if (r.code === 0) {
       try {
         deployed = JSON.parse(r.stdout) as DeployedRecord;
@@ -516,13 +555,7 @@ try {
   }
   /** The gateway's secrets' names, or undefined when it doesn't exist yet. */
   const secretsOf = async (worker: string): Promise<Set<string> | undefined> => {
-    const list = await found<{ name: string }[]>([
-      "workers",
-      "secrets",
-      "list",
-      "--worker",
-      worker,
-    ]);
+    const list = await found<{ name: string }[]>(secretsArgs(worker));
     return list === undefined ? undefined : new Set(list.map((x) => x.name));
   };
   const gwSecretsBefore = await secretsOf(gatewayName);
@@ -550,7 +583,7 @@ try {
       : undefined;
   if (accountsDb !== undefined && accountsDbId !== undefined) {
     const args = ["d1", "query", accountsDbId, "--sql", reservedQuery()];
-    const q = await cf.run(args);
+    const q = await run(args);
     if (q.code === 0) {
       const refusal = reservedRefusal(reservedTaken(rowsOf(q.stdout)));
       if (refusal !== undefined && flags["accept-reserved"] !== true)
@@ -621,7 +654,7 @@ try {
       let repl = info.read_replication?.mode ?? "disabled";
       if (repl !== "auto") {
         const args = ["d1", "edit", id, "--read-replication-mode", "auto"];
-        const r = await cf.run(args);
+        const r = await run(args);
         if (r.code === 0) {
           created.push(`D1 ${name} read replication`);
           repl = "auto";
@@ -706,7 +739,7 @@ try {
     const perPage = 100;
     for (let page = 1; ; page++) {
       const batch = await mustJson<{ queue_id: string; queue_name: string }[]>(
-        ["queues", "list", "--page", String(page), "--per-page", String(perPage)],
+        queuesArgs(page),
       );
       for (const q of batch) all.set(q.queue_name, q.queue_id);
       if (batch.length < perPage) return all;

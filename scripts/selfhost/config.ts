@@ -29,6 +29,11 @@ export interface Config {
    * (scripts/selfhost/render.ts drainShards, docs/selfhost/upgrading.md). Nothing is sharded now.
    */
   eventShards?: number;
+  /**
+   * The gateway's optional settings, as Worker vars (docs/selfhost/deploy.md, "Optional
+   * settings"): PLANS, CI_MAX_INFLIGHT_DISPATCHES, ENGINE_IDLE_MS and the like. Never a secret.
+   */
+  vars?: Record<string, string>;
   [other: string]: unknown;
 }
 
@@ -39,7 +44,7 @@ export const DEFAULTS: Config = {
 };
 
 const HEADER = `// githost.config.jsonc: this instance's settings, written by \`pnpm selfhost\` (docs/selfhost/index.md).
-// Edit and rerun \`pnpm selfhost\` to apply. Secrets never go here: they live in Cloudflare.
+// Edit and rerun \`pnpm selfhost\` to apply. Secrets never go here: they live in Cloudflare and the secrets folder.
 `;
 
 export function loadConfig(path: string): Partial<Config> {
