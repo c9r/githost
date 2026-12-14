@@ -252,6 +252,15 @@ conversation's `viewer.write` (and `comment`, `triage`) is false where its grant
 issue file, and a board card's `movable` says whether it reaches the card's file, so the board
 offers its Move menu only there.
 
+**Merges and the merge queue** are judged on what the pull request changes: its merge base to its
+head, both sides of a rename. Merging (REST, GraphQL, the web, and auto-merge, as whoever turned
+it on) and entering the queue refuse with the same 403; an entry is judged again when it lands,
+on its enqueuer's grants then, and leaves the queue with the reason. Auto-merge refused this way
+turns itself off and says why. Past 10,000 changed paths, a path-limited merger is refused and
+asked for a smaller pull request. Only path-limited callers, and non-admins merging into the
+default branch (for the hooks rule below), pay for the check: one engine call, folded into the
+merge's dry run when it makes one.
+
 **The hooks.** On the default branch, `.githost/register.ts` (the hooks that judge pushes) is a
 repository admin's to change, as before, or a path-limited writer's whose every grant names it
 (`.githost/` or the file itself).

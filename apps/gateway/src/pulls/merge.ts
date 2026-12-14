@@ -1,8 +1,9 @@
 // Merging a pull request: the one path the merge route (PUT …/pulls/:n/merge) and auto-merge
 // (pulls/consumer.ts) share, so they can't drift. Fixed subrequests: Repo DO prepareMerge 1 (tip,
 // packs, gate), and only when strict checks or code owners aren't known for this head and tip an
-// engine dry run 1 and prepareMerge again 1; then the engine's merge 1, Repo DO addPack ≤1, and
-// Repo DO merge 1, which evaluates the gate again in the transaction that moves the base. ≤6.
+// engine dry run 1 and prepareMerge again 1 (a path-limited merger's dry run, for the paths, may
+// be the only one); then the engine's merge 1, Repo DO addPack ≤1, and Repo DO merge 1, which
+// evaluates the gate again in the transaction that moves the base. ≤6.
 import { engineFetch } from "../budget";
 import type { Env } from "../env";
 import type { repoStub } from "../env";
@@ -12,6 +13,8 @@ import type { Blocker, Methods, Who } from "./gate";
 import type { Owners } from "./owners";
 import type { EngineCommit } from "./queue";
 import type { MergeMethod } from "./store";
+
+import type { PathGate } from "../auth/can";
 
 export type Stub = ReturnType<typeof repoStub>;
 
@@ -108,6 +111,38 @@ async function engine<T>(
   return { ok: true, v };
 }
 
+/** Changed paths a path check reads at most; past them, a path-limited caller fails closed. */
+export const PATHS_CHECKED = 10_000;
+
+/**
+ * The paths `head` changes against `tip` (merge-base(tip, head)..head, both sides of a rename),
+ * for a path check: one engine call. `complete` false when the list was capped, or when there is
+ * no base to measure against.
+ */
+export async function changedPaths(
+  env: Env,
+  key: string,
+  packs: string[],
+  tip: string | null,
+  head: string,
+): Promise<
+  | { ok: true; paths: string[]; complete: boolean }
+  | { ok: false; status: number; message: string }
+> {
+  if (tip === null) return { ok: true, paths: [], complete: false };
+  const r = await engine<{ paths?: { paths: string[]; truncated: boolean } }>(
+    env,
+    key,
+    "mergeability",
+    { packs, ours: tip, theirs: head, methods: [], paths: PATHS_CHECKED },
+  );
+  if (!r.ok) return r;
+  const p = r.v.paths;
+  return p === undefined
+    ? { ok: true, paths: [], complete: false }
+    : { ok: true, paths: p.paths, complete: !p.truncated };
+}
+
 /** Merge `m.pull` as `actor` (who must already be allowed `pulls:merge` on its base). */
 export async function mergePullNow(
   env: Env,
@@ -116,6 +151,7 @@ export async function mergePullNow(
   actor: Actor,
   who: Who,
   m: MergeInput,
+  paths: PathGate,
 ): Promise<MergeOutcome> {
   const p = m.pull;
   let pre = await stub.prepareMerge(p.id, who, p.head);
@@ -125,36 +161,58 @@ export async function mergePullNow(
       status: 409,
       message: "Head branch was modified. Review and try the merge again.",
     };
+  // The merger's path grants (and the hooks rule on the default branch) cover what the pull
+  // request changes: its paths ride on the dry run, made for them when nothing else needs it.
+  const needPaths = paths.needed(pre.toDefault);
+  if (needPaths && pre.tip === null) {
+    const refused = paths.check([], false, pre.toDefault);
+    if (!refused.ok)
+      return { ok: false, status: refused.status, message: refused.reason };
+  }
   let methods: Methods | null = null;
-  if (pre.needEngine !== null && pre.tip !== null) {
-    // Strict checks or code owners not yet known for this head and tip: one dry run for both,
-    // then the Repo DO notes the owners and evaluates the gate again.
+  if ((pre.needEngine !== null || needPaths) && pre.tip !== null) {
+    // One dry run: strict checks or code owners not yet known for this head and tip (then the
+    // Repo DO notes the owners and evaluates the gate again), and the paths a path check reads.
+    // A path check alone asks for no methods.
     const tip = pre.tip;
-    const r = await engine<Methods & { owners?: Owners }>(
-      env,
-      key,
-      "mergeability",
-      {
-        packs: pre.packs,
-        ours: tip,
-        theirs: p.head,
-        owners: pre.needEngine.owners,
-      },
-    );
-    if (!r.ok) return r;
-    const { owners, ...rest } = r.v;
-    methods = rest;
-    pre = await stub.prepareMerge(p.id, who, p.head, {
-      tip,
-      methods,
-      owners: owners ?? null,
+    const need = pre.needEngine;
+    const r = await engine<
+      Methods & {
+        owners?: Owners;
+        paths?: { paths: string[]; truncated: boolean };
+      }
+    >(env, key, "mergeability", {
+      packs: pre.packs,
+      ours: tip,
+      theirs: p.head,
+      owners: need?.owners === true,
+      ...(need === null ? { methods: [] } : {}),
+      ...(needPaths ? { paths: PATHS_CHECKED } : {}),
     });
-    if (pre === null)
-      return {
-        ok: false,
-        status: 409,
-        message: "Head branch was modified. Review and try the merge again.",
-      };
+    if (!r.ok) return r;
+    const { owners, paths: changed, ...rest } = r.v;
+    if (needPaths) {
+      const ok = paths.check(
+        changed?.paths ?? [],
+        changed !== undefined && !changed.truncated,
+        pre.toDefault,
+      );
+      if (!ok.ok) return { ok: false, status: ok.status, message: ok.reason };
+    }
+    if (need !== null) {
+      methods = rest;
+      pre = await stub.prepareMerge(p.id, who, p.head, {
+        tip,
+        methods,
+        owners: owners ?? null,
+      });
+      if (pre === null)
+        return {
+          ok: false,
+          status: 409,
+          message: "Head branch was modified. Review and try the merge again.",
+        };
+    }
   }
   if (pre.gate.blockers.length > 0)
     return {

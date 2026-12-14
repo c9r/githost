@@ -3,7 +3,7 @@
 // /api/repos/:repo and, later, platform's /api/v3/repos/:owner/:name router (its Route
 // contract: {method, pattern, action, handler(ctx)}; projects/platform/MODEL.md §4).
 import type { Action } from "../auth/actions";
-import type { Association, Decision } from "../auth/can";
+import type { Association, Decision, PathGate } from "../auth/can";
 import type { Env } from "../env";
 import type { Kind } from "../registry";
 import type { Actor, Repo } from "../repo";
@@ -45,6 +45,8 @@ export interface CollabCtx {
    * file on the default branch)? Null if so, else the refusal, naming the path and the grant.
    */
   writePaths(paths: readonly string[], toDefault: boolean): string | null;
+  /** The caller's path check on a merge's or an enqueue's paths (auth/can.ts pathGate). */
+  paths: PathGate;
   /** Is `ref` protected (changes only by merging a reviewed pull request)? */
   isProtected(ref: string): boolean;
   /** The caller's author_association with this repository (auth/can.ts), stored on pull requests they open. */

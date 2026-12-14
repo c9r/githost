@@ -25,7 +25,7 @@ import { engineFetch } from "../budget";
 import type { Env } from "../env";
 import { repoStub } from "../env";
 import { authorizeAs } from "../auth/authorize";
-import { type EngineMerge, mergePullNow } from "./merge";
+import { changedPaths, type EngineMerge, mergePullNow } from "./merge";
 import type { QueueBody, RepoEvent } from "../events/emit";
 import { MAX_FOREIGN_REFS } from "../issues/store";
 import type { Kind } from "../registry";
@@ -347,7 +347,8 @@ async function mergeableStep(
  * step that's stale (the queue moved on) or delivered twice does nothing.
  * - build: queueBuildJob 1, engine merge 1, queueBuilt 1 = 3. On an engine failure, queueBuilt
  *   counts the attempt and the message is retried (each delivery is its own invocation).
- * - land: queueLandJob 1 ‖ the enqueuer's grants 3, then queueLand 1 = 5.
+ * - land: queueLandJob 1 ‖ the enqueuer's grants 3, the changed paths when a path check needs
+ *   them (engine 1), then queueLand 1 = 6.
  * - enqueue: queueStepEnqueue 1. tick: queueTick 1.
  */
 async function queueStep(env: Env, e: RepoEvent): Promise<void> {
@@ -378,12 +379,21 @@ async function queueStep(env: Env, e: RepoEvent): Promise<void> {
       ),
     ]);
     if (job === undefined) return;
-    const r = await stub.queueLand(
-      p.number,
-      p.gen,
-      auth.can("pulls:merge", job.base).ok,
-      auth.teams(),
-    );
+    // The enqueuer's path grants (and the hooks rule) cover the pull request's changes, as at
+    // enqueue: a grant narrowed since doesn't land past it. One engine call, only when needed.
+    let may: boolean | string = auth.can("pulls:merge", job.base).ok;
+    const gate = auth.paths();
+    const src = job.source;
+    if (may === true && gate.needed(src?.toDefault ?? true)) {
+      const ch =
+        src === null
+          ? ({ ok: true, paths: [], complete: false } as const)
+          : await changedPaths(env, src.key, src.packs, src.tip, src.head);
+      if (!ch.ok) throw new Error(`merge queue land: engine ${ch.message}`);
+      const ok = gate.check(ch.paths, ch.complete, src?.toDefault ?? true);
+      if (!ok.ok) may = ok.reason;
+    }
+    const r = await stub.queueLand(p.number, p.gen, may, auth.teams());
     if ("error" in r)
       throw new Error(`merge queue land ${rn.full}#${p.number}: ${r.error}`);
     return;
@@ -546,11 +556,22 @@ async function autoMerge(env: Env, e: RepoEvent): Promise<void> {
       title: job.auto.title,
       message: job.auto.message,
     },
+    // The enabler's grants now: a path grant narrowed since doesn't merge past it.
+    auth.paths(),
   );
   if (!out.ok) {
     console.log(
       `auto-merge ${rn.full}#${p.number}: not merged (${out.status} ${out.message})`,
     );
+    // The enabler's grants don't cover what it changes: that won't pass on its own, so say why.
+    if (out.status === 403) {
+      await stub.collab(actor, {
+        op: "disableAutoMerge",
+        n: p.number,
+        reason: out.message,
+      });
+      return;
+    }
     // Blocked: the Repo DO already cleared the due mark (prepareMerge, merge). A conflict or an
     // unsupported method won't change until the head or base does, which queues it again. Only an
     // engine failure (before addPack and merge) needs saying, so a later trigger may retry.

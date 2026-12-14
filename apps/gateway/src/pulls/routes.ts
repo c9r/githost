@@ -48,7 +48,7 @@ import { queueParams } from "./protection";
 import { commitPeople, type Person } from "./people";
 import { viewer } from "./viewer";
 import type { Owners } from "./owners";
-import { mergePullNow } from "./merge";
+import { changedPaths, mergePullNow } from "./merge";
 import type { pullOverlaps } from "../overlap/store";
 import type { LineComment, PullData } from "./store";
 
@@ -169,6 +169,23 @@ function blocked(bs: Blocker[]): never {
       : `protected branch: ${first.reason}: ${first.hint}`,
     { merge_blockers: bs },
   );
+}
+
+/**
+ * The caller's path grants (and the hooks rule on the default branch) cover what pull request
+ * `n` changes, or 403 with the reason: the merge queue's entry check (merging checks it in
+ * pulls/merge.ts). Nothing to read unless the caller is path-limited or not an admin; then the
+ * Repo DO's source 1 and, when the base needs it, the engine's changed paths 1.
+ */
+async function mayWritePaths(c: CollabCtx, n: number): Promise<void> {
+  if (!c.paths.needed(true)) return;
+  const src = await c.stub.mergeSource(n);
+  if (src === null) return fail(404, "pull request not found");
+  if (!c.paths.needed(src.toDefault)) return;
+  const ch = await changedPaths(c.env, src.key, src.packs, src.tip, src.head);
+  if (!ch.ok) return fail(ch.status, ch.message);
+  const ok = c.paths.check(ch.paths, ch.complete, src.toDefault);
+  if (!ok.ok) fail(ok.status, ok.reason);
 }
 
 async function pullOr404(c: CollabCtx, n: number): Promise<PullData> {
@@ -731,18 +748,26 @@ async function merge(
     fail(409, "Head branch was modified. Review and try the merge again.");
   // The one merge path (pulls/merge.ts), shared with auto-merge: the protection rule first
   // (every blocker and its hint), then the engine's merge, then the Repo DO moves the base.
-  const out = await mergePullNow(c.env, c.stub, c.key, c.actor, who(c), {
-    pull: {
-      id: p.id,
-      head: p.head,
-      target: p.target,
-      author: p.author,
-      title: d.issue.title,
+  const out = await mergePullNow(
+    c.env,
+    c.stub,
+    c.key,
+    c.actor,
+    who(c),
+    {
+      pull: {
+        id: p.id,
+        head: p.head,
+        target: p.target,
+        author: p.author,
+        title: d.issue.title,
+      },
+      method,
+      title: optStr(v.commit_title, "commit_title", 1024) ?? null,
+      message: optStr(v.commit_message, "commit_message") ?? null,
     },
-    method,
-    title: optStr(v.commit_title, "commit_title", 1024) ?? null,
-    message: optStr(v.commit_message, "commit_message") ?? null,
-  });
+    c.paths,
+  );
   if (out.ok)
     return reply({
       sha: out.sha,
@@ -1512,7 +1537,8 @@ export const pullRoutes: Route[] = [
   },
 
   // ---- the merge queue (pulls/queue.ts; GitHub does it only in GraphQL) ----
-  // Enter (enqueuePullRequest): authorize 3, pull 1, Repo DO 1.
+  // Enter (enqueuePullRequest): authorize 3, pull 1, Repo DO 1; a path check adds its source 1
+  // and the engine's changed paths 1.
   {
     method: "PUT",
     pattern: "/pulls/:number/queue",
@@ -1522,6 +1548,7 @@ export const pullRoutes: Route[] = [
       const d = await pullOr404(c, n);
       if (!c.can("pulls:merge", d.pull.target))
         fail(403, "not permitted to merge into this branch");
+      await mayWritePaths(c, n);
       const v =
         c.req.headers.get("content-length") === "0" ? {} : await body(c.req);
       // An empty expected_head_sha expects nothing, as an absent one does.

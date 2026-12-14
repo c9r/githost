@@ -128,8 +128,9 @@ export const CEILINGS: Record<string, number> = {
   "PUT {v3}/pulls/{n}/auto-merge": 7,
   "DELETE {v3}/pulls/{n}/auto-merge": 5,
   // The merge queue (pulls/queue.ts): enter and leave are auth 3, the pull 1, the Repo DO 1; the
-  // queue is auth 3 and one Repo DO read, however many entries it has.
-  "PUT {v3}/pulls/{n}/queue": 5,
+  // queue is auth 3 and one Repo DO read, however many entries it has. Entering adds a path
+  // check's source 1 and changed paths (engine) 1 for a path-limited or non-admin caller.
+  "PUT {v3}/pulls/{n}/queue": 7,
   "DELETE {v3}/pulls/{n}/queue": 5,
   "GET {v3}/merge-queue": 4,
   // Watches (api/v3-watches.ts): authorize 3, the Repo DO 1 (the index), and for PUT and DELETE
@@ -325,9 +326,10 @@ export const QUEUE_CEILINGS: Record<string, number> = {
   // A public repository's issue naming others: one Repo DO call per target, at most MAX_FOREIGN_REFS (3).
   "collab.cross_reference_out": 3,
   // The merge queue's steps (pulls/queue.ts), one entry each: build = queueBuildJob, engine merge,
-  // queueBuilt; land = queueLandJob ‖ authorizeAs (3), queueLand; enqueue and tick one Repo DO call.
+  // queueBuilt; land = queueLandJob ‖ authorizeAs (3), the enqueuer's path check's changed paths
+  // (engine) 1, queueLand; enqueue and tick one Repo DO call.
   "collab.queue.build": 3,
-  "collab.queue.land": 5,
+  "collab.queue.land": 6,
   "collab.queue.enqueue": 1,
   "collab.queue.tick": 1,
   // Mergeability after a base moved (pulls/mergeable.ts): a page queues its checks (Repo DO 1,

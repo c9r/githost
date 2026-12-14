@@ -562,6 +562,15 @@ export const LISTED_GRANTS = 500;
 /** Plans (M6): how long an upload in progress counts toward storage (the CI cache's own stale window). */
 const STALE_RESERVATION_MS = 6 * 3600_000;
 
+/** Where a path check reads a pull request's changed paths from (Repo.mergeSource). */
+export interface MergeSource {
+  key: string;
+  packs: string[];
+  tip: string | null;
+  head: string;
+  toDefault: boolean;
+}
+
 export class Repo extends CountedDurableObject<Env> {
   // Every invocation (fetch, alarm, each RPC method) has its own subrequest budget (src/counted.ts).
   static {
@@ -4238,6 +4247,8 @@ export class Repo extends CountedDurableObject<Env> {
     gate: Gate;
     needEngine: { owners: boolean } | null;
     sessions: string[];
+    /** The base is the default branch (the hooks rule of a merger's path check). */
+    toDefault: boolean;
   } | null> {
     const t = this.sql
       .exec<{ target: string; head: string }>(
@@ -4289,6 +4300,7 @@ export class Repo extends CountedDurableObject<Env> {
       gate: g,
       needEngine,
       sessions: prov.pullSessionUrls(this.sql, n),
+      toDefault: t.target === this.headRef(),
     };
   }
 
@@ -4964,15 +4976,46 @@ export class Repo extends CountedDurableObject<Env> {
   }
 
   /** Step `land`, first half: whose authorization to check, or undefined when the step is stale. */
-  queueLandJob(n: number, gen: number): queue.LandJob | undefined {
-    return queue.landJob(this.sql, n, gen);
+  queueLandJob(
+    n: number,
+    gen: number,
+  ): (queue.LandJob & { source: MergeSource | null }) | undefined {
+    const j = queue.landJob(this.sql, n, gen);
+    return j === undefined ? undefined : { ...j, source: this.mergeSource(n) };
+  }
+
+  /**
+   * What a path check of pull request `n` reads its changed paths from (pulls/merge.ts
+   * changedPaths): its head, its base's tip and the packs, and whether the base is the default
+   * branch. Null when it has no row or no storage key.
+   */
+  mergeSource(n: number): MergeSource | null {
+    const t = this.sql
+      .exec<{ target: string; head: string }>(
+        "SELECT target, head FROM reviews WHERE id = ?",
+        n,
+      )
+      .toArray()[0];
+    const key = this.meta("key");
+    if (t === undefined || key === undefined) return null;
+    const cur = this.cur(t.target);
+    return {
+      key,
+      packs: this.sql
+        .exec<{ key: string }>("SELECT key FROM packs ORDER BY seq")
+        .toArray()
+        .map((p) => p.key),
+      tip: cur === ZERO_ID ? null : cur,
+      head: t.head,
+      toDefault: t.target === this.headRef(),
+    };
   }
 
   /** Step `land`, second half: fast-forward the base to the group (pulls/queue.ts land). */
   async queueLand(
     n: number,
     gen: number,
-    mayMerge: boolean,
+    mayMerge: boolean | string,
     teams: string[] = [],
   ): Promise<Result<ReturnType<typeof queue.land>>> {
     const e = queue.entryOf(this.sql, n);

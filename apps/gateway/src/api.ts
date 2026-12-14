@@ -11,6 +11,7 @@ import {
   pathScopes,
   pathsAllowed,
   pathsWritable,
+  pathGate,
 } from "./auth/can";
 import { CODE_AREAS, codeApi } from "./code/routes";
 import { codeEngine, strangerReads } from "./code/engine";
@@ -424,6 +425,7 @@ function collabCtx(req: Request, c: Ctx, url: URL): Omit<CollabCtx, "params"> {
     teams: teamsOf(c.auth.subject, c.ref.owner),
     teamIds: teamIdsOf(c.auth.subject, c.ref.owner),
     owner: c.ref.owner,
+    paths: pathGate(c.auth.subject, c.auth.policy, c.auth.role()),
     isProtected: (ref: string) =>
       matchesAny(ref, c.auth.policy?.protected ?? []),
     writePaths: (paths, toDefault) => {
