@@ -246,30 +246,40 @@ try {
       method: "POST",
       headers: { authorization: `Bearer ${seed.token}` },
     });
-    const job = (
-      (await (
-        await fetch(`${BASE}/api/runner/jobs/take`, {
-          method: "POST",
-          headers: {
-            authorization: `Bearer ${runner}`,
-            "content-type": "application/json",
-          },
-          body: JSON.stringify({ wait: 0 }),
-        })
-      ).json()) as { job: { id: string } | null }
-    ).job;
+    // Take jobs until this session's stop: the seed leaves others queued (planner's start), which
+    // stay leased and untouched here.
+    type Job = { id: string; kind: string; session: string | null };
+    const take = async () =>
+      (
+        (await (
+          await fetch(`${BASE}/api/runner/jobs/take`, {
+            method: "POST",
+            headers: {
+              authorization: `Bearer ${runner}`,
+              "content-type": "application/json",
+            },
+            body: JSON.stringify({ wait: 0 }),
+          })
+        ).json()) as { job: Job | null }
+      ).job;
+    let job: Job | null = null;
+    for (let i = 0; i < 10 && job === null; i++) {
+      const j = await take();
+      if (j === null) break;
+      if (j.kind === "stop" && j.session === live) job = j;
+    }
+    if (job === null) throw new Error("no stop job for the live session");
     // The island reads the session's state every few polls: it notices the stop on its own.
     await status("Stopping");
     await shot("5-stopping");
-    if (job !== null)
-      await fetch(`${BASE}/api/runner/jobs/${job.id}/ack`, {
-        method: "POST",
-        headers: {
-          authorization: `Bearer ${runner}`,
-          "content-type": "application/json",
-        },
-        body: JSON.stringify({ ok: true, kept: [] }),
-      });
+    await fetch(`${BASE}/api/runner/jobs/${job.id}/ack`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${runner}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ ok: true, kept: [] }),
+    });
     await fetch(
       `${BASE}/api/runner/sessions/${live}/transcript?offset=${await end()}&final=1`,
       {
