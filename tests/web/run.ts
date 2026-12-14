@@ -2102,6 +2102,8 @@ try {
         ["/acceptance/blank/pulls", "No pull requests yet"],
         ["/acceptance/blank/issues", "No open issues"],
         ["/acceptance/blank/projects", "No projects yet"],
+        // No project yet: the board says how one starts, or shows its empty columns; never an error.
+        ["/acceptance/blank/projects/board", "Board"],
       ];
       for (const [path, text] of blanks) {
         const r = await b.get(path);
