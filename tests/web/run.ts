@@ -589,7 +589,11 @@ try {
     );
     // The README's six screenshots, each linking its full size.
     expect(
-      (r.html.match(/<figure[^>]*>\s*<a href="[^"]+\.webp"[^>]*>\s*<img src="[^"]+\.webp"/g) ?? []).length === 6,
+      (
+        r.html.match(
+          /<figure[^>]*>\s*<a href="[^"]+\.webp"[^>]*>\s*<img src="[^"]+\.webp"/g,
+        ) ?? []
+      ).length === 6,
       "not the README's six screenshots",
     );
     expect(/href="\/signin"/.test(r.html), "no sign-in link");
@@ -598,7 +602,10 @@ try {
       !/Get started/.test(r.html) && /by invitation/.test(r.html),
       "offered joining without a provider",
     );
-    expect(!/hosted version/i.test(r.html), "promised plans on the product page");
+    expect(
+      !/hosted version/i.test(r.html),
+      "promised plans on the product page",
+    );
     // No PLANS configured: no pricing.
     expect(!/id="plans-title"/.test(r.html), "showed plans without PLANS");
     const v = await audit("/", r.html);

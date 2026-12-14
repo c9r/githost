@@ -14,7 +14,7 @@ export const RESERVED = new Set(
     "mcp oauth",
     // The documentation and the changelog, served on every instance (apps/web/src/pages/docs, changelog).
     "docs changelog",
-    "assets _astro r repos agents activity reviews pulls issues seen 404 429 500 favicon.svg favicon.ico robots.txt",
+    "assets _astro r repos agents activity reviews pulls issues seen 404 429 500 favicon.svg favicon.ico robots.txt manifest.webmanifest",
     // GitHub's top-level paths an owner page could be confused with, kept free as the UI grows.
     "user users organizations dashboard about features marketplace sponsors topics trending collections",
     "codespaces copilot join sessions session password_reset site security contact pricing enterprise apps",

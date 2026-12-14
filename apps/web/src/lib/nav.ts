@@ -304,6 +304,7 @@ export const TOP_LEVEL = [
   "agents",
   "changelog",
   "docs",
+  "manifest.webmanifest",
   "notifications",
   "oauth",
   "orgs",
