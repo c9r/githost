@@ -79,18 +79,13 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
         )}
         <Fragment slot="description"><a href={agentPath(name)}>{name}</a>'s session on {runner ?? <span class="mono">{s.runner.slice(0, 8)}</span>}</Fragment>
       </PageHeader>
-      {state === "exhausted" && (
-        <Flash variant="attention" title="Out of budget.">
-          {name} has been out of budget since {budget !== null && budget.exhaustedAt !== null ? <Time at={budget.exhaustedAt} /> : "its last turn"}. It stopped where it was and waits, its memory kept. Funded, it goes on in this session.
-        </Flash>
-      )}
       {state === "unheard" && (
         <Flash variant="danger" title="Unreachable.">
           It's running, but nothing has taken its messages{s.unheardSince !== null ? <> since <Time at={s.unheardSince} /></> : null}, so it doesn't hear its goal or anyone writing to it. Its githost plugin is usually missing or has stopped. Renewing starts a fresh session with it.
         </Flash>
       )}
       <dl class="summary panel ss-sum ink-links">
-        <div><dt>{isLive ? "State" : "Ended"}</dt><dd>{isLive ? <>{state === "unheard" ? "Unreachable" : state === "exhausted" ? `${s.state[0]!.toUpperCase()}${s.state.slice(1)}` : state[0]!.toUpperCase() + state.slice(1)} since <Time at={s.since} />{state === "exhausted" && <span class="ss-out"> · out of budget since {budget !== null && budget.exhaustedAt !== null ? <Time at={budget.exhaustedAt} /> : "its last turn"}</span>}{state === "running" && s.usage !== null && s.usage.activity !== null && <span class="muted"> · {s.usage.activity === "working" ? "working" : "idle"}{s.usage.activitySince !== null && <> since <Time at={s.usage.activitySince} /></>}</span>}</> : <>{endedWords(s, newer?.startedBy ?? null)}{failedWhy(s) !== null && <>: {failedWhy(s)}</>}{s.endedAt !== null && <> <Time at={s.endedAt} /></>}</>}</dd></div>
+        <div><dt>{isLive ? "State" : "Ended"}</dt><dd>{isLive ? <>{state === "exhausted" ? <>Waiting for budget since <Time at={budget !== null && budget.exhaustedAt !== null ? budget.exhaustedAt : s.since} /></> : <>{state === "unheard" ? "Unreachable" : state[0]!.toUpperCase() + state.slice(1)} since <Time at={s.since} /></>}{state === "running" && s.usage !== null && s.usage.activity !== null && <span class="muted"> · {s.usage.activity === "working" ? "working" : "idle"}{s.usage.activitySince !== null && <> since <Time at={s.usage.activitySince} /></>}</span>}</> : <>{endedWords(s, newer?.startedBy ?? null)}{failedWhy(s) !== null && <>: {failedWhy(s)}</>}{s.endedAt !== null && <> <Time at={s.endedAt} /></>}</>}</dd></div>
         {!isLive && <div><dt>Ran</dt><dd>{state === "failed" ? "didn't start" : span(iso(s.startedAt), iso(s.endedAt))}</dd></div>}
         <div><dt>Started</dt><dd><Time at={s.startedAt} /> by {s.startedBy}</dd></div>
         <div><dt>Goal</dt><dd>{s.goal !== null && goalHref !== null ? <><a href={goalHref}>{goalWords(s.goal)}</a>{s.goalSetBy !== null && s.goalSetAt !== null && s.goalSetAt > s.startedAt + 1000 && <span class="muted"> · set by {s.goalSetBy} <Time at={s.goalSetAt} /></span>}</> : <span class="muted">none</span>}</dd></div>
@@ -126,7 +121,7 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
       {page.text === "" && !isLive && offset === 0 ? (
         <Blankslate icon="history" title="No transcript" level={3}>This session sent no transcript. A runner keeps one when <code>transcripts</code> is <code>keep</code>, the default for sessions githost starts.</Blankslate>
       ) : (
-        <Transcript client:load agent={name} session={id} page={here} api={transcriptApi(name, id)} start={s.startedAt} end={s.endedAt} state={state} text={page.text} next={page.next} bytes={page.bytes} complete={page.complete} acts={acts} />
+        <Transcript client:load agent={name} session={id} page={here} api={transcriptApi(name, id)} start={s.startedAt} end={s.endedAt} state={state} text={page.text} next={page.next} bytes={page.bytes} complete={page.complete} acts={acts} turns={s.usage?.turns ?? 0} />
       )}
     </section>
   </div>
