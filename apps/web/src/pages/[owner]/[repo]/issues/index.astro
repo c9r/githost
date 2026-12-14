@@ -102,7 +102,7 @@ const caption = `${f.state === "all" ? "All" : f.state === "open" ? "Open" : "Cl
         { label: "All", href: at({ state: "all" }), current: f.state === "all" },
       ]} />
       <div slot="filters" class="filter-menus">
-        <Menu label={f.label ? `Label: ${f.label}` : "Label"} caret align="end" summaryClass="btn btn-sm" open={menuQ.labels !== ""}>
+        <Menu label={f.label ? `Label: ${f.label}` : "Label"} caret align="end" summaryClass="btn btn-sm">
           <p class="menu-head" id="filter-labels">Filter by label</p>
           {sl && <MenuFilter name="labels_q" value={sl.q} label="Find a label" shown={labels.items.length} total={sl.total} noun={["label", "labels"]} hash="filter-labels" />}
           <ul class="menu-list">
@@ -111,7 +111,7 @@ const caption = `${f.state === "all" ? "All" : f.state === "open" ? "Open" : "Cl
             {labels.items.map((l) => <li><a href={at({ label: l.name })} aria-current={f.label === l.name ? "true" : undefined}><IssueLabel label={l} /></a></li>)}
           </ul>
         </Menu>
-        <Menu label={f.assignee ? `Assignee: ${assigneeTitle(f.assignee)}` : "Assignee"} caret align="end" summaryClass="btn btn-sm" open={menuQ.assignees !== ""}>
+        <Menu label={f.assignee ? `Assignee: ${assigneeTitle(f.assignee)}` : "Assignee"} caret align="end" summaryClass="btn btn-sm">
           <p class="menu-head" id="filter-assignees">Filter by assignee</p>
           {sa && <MenuFilter name="assignees_q" value={sa.q} label="Find someone" shown={people.items.length} total={sa.total} noun={["person", "people"]} hash="filter-assignees" />}
           <ul class="menu-list">
@@ -120,7 +120,7 @@ const caption = `${f.state === "all" ? "All" : f.state === "open" ? "Open" : "Cl
             {people.items.map((u) => <li><a href={at({ assignee: u.login })} aria-current={f.assignee === u.login ? "true" : undefined}><IdentityMark name={u.login} kind={kindOf(u)} size={16} />{u.login}<span class="kind">{u.type === "Bot" ? "agent" : "user"}</span></a></li>)}
           </ul>
         </Menu>
-        <Menu label={f.milestone ? `Milestone: ${milestoneTitle(f.milestone)}` : "Milestone"} caret align="end" summaryClass="btn btn-sm" open={menuQ.milestones !== ""}>
+        <Menu label={f.milestone ? `Milestone: ${milestoneTitle(f.milestone)}` : "Milestone"} caret align="end" summaryClass="btn btn-sm">
           <p class="menu-head" id="filter-milestones">Filter by milestone</p>
           {sm && <MenuFilter name="milestones_q" value={sm.q} label="Find a milestone" shown={milestones.items.length} total={sm.total} noun={["milestone", "milestones"]} hash="filter-milestones" />}
           <ul class="menu-list">
