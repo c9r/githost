@@ -8,10 +8,10 @@
 // listed fails until it's audited. Queue invocations of the collab consumer are read from serve's
 // log (`audit queue <queue> <kinds> <n>`, printed when serve runs with GITHOST_AUDIT=1); their
 // ceilings are per job because githost-collab runs one message per invocation, which the check
-// reads from both wrangler configs (a larger max_batch_size fails it).
+// reads from the gateway's resources, local and production (a larger max_batch_size fails it).
 // Why each ceiling is fixed: the table in the program repo, projects/collab/notebooks/model.md.
 
-import { readFileSync } from "node:fs";
+import { resources } from "../../apps/gateway/resources.ts";
 import type { Helpers } from "./types.ts";
 
 const costs = new Map<string, number>(); // route -> most seen
@@ -530,19 +530,13 @@ export function collabAuditCheck(t: Helpers, log: string) {
         "no collab queue invocations in serve's log (serve without GITHOST_AUDIT=1?)",
       );
       // The queue ceilings are per job: hold githost-collab to one message per invocation.
-      for (const f of ["wrangler.jsonc", "wrangler.production.jsonc"]) {
-        const text = readFileSync(
-          new URL(`../../apps/gateway/${f}`, import.meta.url),
-          "utf8",
-        );
-        const sizes = [
-          ...text.matchAll(
-            /\{\s*"queue":\s*"githost-collab",[^}]*"max_batch_size":\s*(\d+)/g,
-          ),
-        ].map((m) => Number(m[1]));
+      for (const mode of ["local", "production"] as const) {
+        const sizes = resources(mode)
+          .queues.consumers.filter((c) => c.queue === "githost-collab")
+          .map((c) => c.maxBatchSize);
         expect(
           sizes.length >= 1 && sizes.every((n) => n === 1),
-          `${f}: githost-collab's consumer must have max_batch_size 1 (the queue ceilings are per job), found ${JSON.stringify(sizes)}`,
+          `${mode}: githost-collab's consumer must have max_batch_size 1 (the queue ceilings are per job), found ${JSON.stringify(sizes)}`,
         );
       }
       expect(
