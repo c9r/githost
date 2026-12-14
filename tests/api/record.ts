@@ -137,6 +137,7 @@ interface Board {
   states: string[];
   due: string | null;
   outside: { value: string; count: number }[];
+  outside_more: boolean;
   description: Description | null;
 }
 /** Decisions (docs/API.md "Decisions"): on the record's pages, and one by path. */
@@ -809,8 +810,8 @@ export async function run(t: Helpers) {
         "the unlisted state's column says so",
       );
       eq(
-        b.outside,
-        [{ value: "blocked", count: 1 }],
+        [b.outside, b.outside_more],
+        [[{ value: "blocked", count: 1 }], false],
         "the unlisted state, as a suggestion",
       );
       eq(
@@ -926,6 +927,48 @@ export async function run(t: Helpers) {
           .map((k) => k.branch),
         ["project/alpha"],
         "and rolled up into the root's board",
+      );
+      // Past 20 unlisted states: 20 get columns, and the board says the rest are in "No state".
+      for (let i = 0; i < 21; i++)
+        issue(
+          `issues/many-${String(i).padStart(2, "0")}.md`,
+          `state: s${String(i).padStart(2, "0")}`,
+          `# Many ${i}\n`,
+        );
+      const m1 = await commit("many states", stranger);
+      await git(work, "push", "-q", remote(R, sync), "main");
+      const many = (
+        await poll(
+          () => board(),
+          (x) => x.status === 200 && x.json.built_from === m1,
+          "the many-states board",
+        )
+      ).json;
+      eq(
+        [many.outside.length, many.outside_more],
+        [20, true],
+        "20 unlisted states as columns, and more said",
+      );
+      // With "blocked", 22 unlisted, each on one card: by count, then name, s19 and s20 are left
+      // out, so their cards join "No state yet" there.
+      eq(
+        many.columns.find((c) => c.value === null)?.count,
+        3,
+        "the states past 20 are in No state",
+      );
+      for (let i = 0; i < 21; i++)
+        await git(
+          work,
+          "rm",
+          "-q",
+          `issues/many-${String(i).padStart(2, "0")}.md`,
+        );
+      const m2 = await commit("fewer states", stranger);
+      await git(work, "push", "-q", remote(R, sync), "main");
+      await poll(
+        () => board(),
+        (x) => x.status === 200 && x.json.built_from === m2,
+        "the board without them",
       );
     },
   );

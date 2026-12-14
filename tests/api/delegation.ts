@@ -365,6 +365,16 @@ export async function run(t: Helpers) {
         403,
         "reader approves a merge",
       );
+      // A note past 2,000 characters is refused with the reason, not cut (and nothing is decided).
+      const long = await act(kim, d1.id, {
+        action: "approve",
+        note: "n".repeat(2001),
+      });
+      eq(
+        [long.status, long.text.includes("at most 2000 characters")],
+        [422, true],
+        `a long note: ${long.text.slice(0, 200)}`,
+      );
       // d1 is kim's now (bot1 → kim); kim approves: counts, attributed to kim, delegated by lee, bot2, bot1.
       const a = await act(kim, d1.id, { action: "approve", note: "ship it" });
       eq(a.status, 200, `kim approves: ${a.text}`);

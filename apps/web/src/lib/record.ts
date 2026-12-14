@@ -60,6 +60,8 @@ export type RecordStatus = {
   branch: string;
   markdown: string | null;
   truncated: boolean;
+  /** Bytes, when the file is over the 1 MiB the record reads: there, and too large to show. */
+  too_large?: number | undefined;
   last: Commit | null;
 };
 export type RecordNote = {

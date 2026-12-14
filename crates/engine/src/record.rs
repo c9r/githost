@@ -412,6 +412,19 @@ fn byline(l: &str) -> bool {
     !inner.is_empty() && (emphasized || parens)
 }
 
+/// A file at a commit: missing, too large to read (its size), or its bytes.
+enum File {
+    Missing,
+    TooLarge(u64),
+    Bytes(Vec<u8>),
+}
+
+/// The status line of a file over BLOB_MAX: what it is, and that it's too large to show.
+fn too_large_line(path: &str, size: u64) -> String {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    format!("{name} is {:.1} MiB, over the 1 MiB a status is read to: open the file to read it", size as f64 / f64::from(1u32 << 20))
+}
+
 fn truncate(s: &str, n: usize) -> String {
     match s.char_indices().nth(n) {
         Some((i, _)) => format!("{}…", &s[..i]),
@@ -521,14 +534,27 @@ impl Rec<'_> {
 
     /// The blob at `path` in a commit's tree, if it is one and not too large.
     fn blob_at(&self, commit: ObjectId, path: &str) -> Res<Option<Vec<u8>>> {
+        Ok(match self.file_at(commit, path)? {
+            File::Bytes(b) => Some(b),
+            File::Missing | File::TooLarge(_) => None,
+        })
+    }
+
+    /// The file at `path` in a commit's tree: its bytes, or its size when it's over BLOB_MAX (it
+    /// exists, and a page says it's too large rather than that it's absent), or missing.
+    fn file_at(&self, commit: ObjectId, path: &str) -> Res<File> {
         let c = self.g.find_commit(commit)?;
         let Some(e) = c.tree()?.lookup_entry_by_path(path)? else {
-            return Ok(None);
+            return Ok(File::Missing);
         };
         if e.mode().is_tree() || e.mode().is_commit() {
-            return Ok(None);
+            return Ok(File::Missing);
         }
-        self.blob(e.object_id())
+        let h = self.g.find_header(e.object_id())?;
+        if h.size() > BLOB_MAX {
+            return Ok(File::TooLarge(h.size()));
+        }
+        Ok(File::Bytes(self.g.find_blob(e.object_id())?.detach().data))
     }
 
     fn blob(&self, id: ObjectId) -> Res<Option<Vec<u8>>> {
@@ -543,7 +569,8 @@ impl Rec<'_> {
     fn first_file(&self, commit: ObjectId, dir: &str, names: &[String]) -> Res<Option<String>> {
         for n in names {
             let path = if dir.is_empty() { n.clone() } else { format!("{dir}/{n}") };
-            if self.blob_at(commit, &path)?.is_some() {
+            // A file too large to read is still the one named: its page says it's too large.
+            if !matches!(self.file_at(commit, &path)?, File::Missing) {
                 return Ok(Some(path));
             }
         }
@@ -561,8 +588,10 @@ impl Rec<'_> {
     /// The first line of a document that says something: not empty, a heading, a rule, or a byline
     /// (a line wholly in emphasis or parentheses, like `*design-director, 2026-12-11*`). ≤ STATUS_LINE.
     fn status_line(&self, commit: ObjectId, path: &str) -> Res<Option<String>> {
-        let Some(b) = self.blob_at(commit, path)? else {
-            return Ok(None);
+        let b = match self.file_at(commit, path)? {
+            File::Bytes(b) => b,
+            File::Missing => return Ok(None),
+            File::TooLarge(n) => return Ok(Some(too_large_line(path, n))),
         };
         let text = String::from_utf8_lossy(&b);
         Ok(text.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with('#') && *l != "---" && !byline(l)).map(|l| truncate(l, STATUS_LINE)))
@@ -583,8 +612,13 @@ impl Rec<'_> {
     /// A status document at `commit`: `{path, branch, markdown, truncated, last}`, its markdown at
     /// most `max` bytes (cut at a character boundary; null when `max` is 0), or null without the file.
     fn document(&mut self, commit: ObjectId, path: &str, max: usize, last: Value, branch: &str) -> Res<Value> {
-        let Some(b) = self.blob_at(commit, path)? else {
-            return Ok(Value::Null);
+        let b = match self.file_at(commit, path)? {
+            File::Bytes(b) => b,
+            File::Missing => return Ok(Value::Null),
+            // There, and too large to read here: the page says so and links the file.
+            File::TooLarge(n) => {
+                return Ok(json!({"path": path, "branch": branch, "markdown": null, "truncated": true, "too_large": n, "last": last}));
+            }
         };
         if max == 0 {
             return Ok(json!({"path": path, "branch": branch, "markdown": null, "truncated": true, "last": last}));
@@ -1085,6 +1119,24 @@ mod tests {
     }
 
     #[test]
+    fn a_status_over_the_blob_cap_is_there_and_says_so() {
+        let r = Repo::new("record-too-large");
+        r.write(".githost/config", "status: STATUS.md\n");
+        // 1 MiB and a little: read, it would be absent; it's there, and too large to show.
+        let big = format!("# Big\n\n{}\n", "x".repeat(1 << 20));
+        r.write("STATUS.md", &big);
+        r.commit("projects/api/STATUS.md", &big, "start");
+        let v = run(&r, "refs/heads/main", &[]);
+        assert_eq!(v["status"]["path"], "STATUS.md");
+        assert_eq!(v["status"]["markdown"], Value::Null);
+        assert_eq!(v["status"]["too_large"], big.len() as u64);
+        let api = project(&v, "projects/api");
+        assert_eq!(api["status_path"], "projects/api/STATUS.md", "found, not absent: {api}");
+        assert!(api["status_line"].as_str().unwrap().starts_with("STATUS.md is 1.0 MiB, over the 1 MiB"), "{api}");
+        assert_eq!(api["status"]["too_large"], big.len() as u64);
+    }
+
+    #[test]
     fn summarizes_status_projects_notes_branches_and_activity() {
         let r = Repo::new("record-summary");
         r.write(".githost/config", "status: STATUS.md\nbranch: project/{name}\n");
@@ -1192,6 +1244,23 @@ mod tests {
         r.commit(".githost/config", "status: STATUS.md\nissues: issues/\nprojects:\n  include: [\"projects/**\"]\n", "globs");
         let v = run(&r, "refs/heads/main", &[]);
         assert!(v["projects"].as_array().unwrap().iter().any(|p| p["path"] == ""), "{}", v["projects"]);
+    }
+
+    #[test]
+    fn front_matter_past_16_kib_and_50_keys_is_read_whole() {
+        // Before, the front matter was read from the file's first 16 KiB (no closing `---` in
+        // it, so no keys at all) and kept 50 keys: this issue lost its state either way.
+        let r = Repo::new("record-big-front");
+        r.write(".githost/config", "issues: issues/\nboard:\n  column: state\n");
+        let notes: String = (0..400).map(|i| format!("  - {}\n", "n".repeat(60) + &i.to_string())).collect();
+        let keys: String = (0..60).map(|i| format!("k{i}: v\n")).collect();
+        r.commit("issues/a.md", &format!("---\nnotes:\n{notes}{keys}state: doing\n---\n# Big front\n"), "one");
+        let v = run(&r, "refs/heads/main", &[]);
+        let files = v["issues"]["files"].as_array().unwrap_or_else(|| panic!("no index: {v}"));
+        let a = files.iter().find(|f| f["path"] == "issues/a.md").unwrap();
+        assert_eq!(a["front"]["state"], "doing", "the 62nd key, past 16 KiB");
+        assert_eq!(a["front"]["notes"].as_array().unwrap().len(), 400);
+        assert_eq!(a["title"], "Big front");
     }
 
     #[test]
