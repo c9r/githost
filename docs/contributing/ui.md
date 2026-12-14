@@ -837,7 +837,7 @@ Each page's ceiling (the shell's 2 included), measured at the worst case:
 | `orgs/[org]/people.astro`                       | 5       |
 | `orgs/[org]/settings.astro`                     | 9       |
 | `orgs/[org]/settings/runners/[id].astro`        | 4       |
-| `orgs/[org]/settings/runners/index.astro`       | 4       |
+| `orgs/[org]/settings/runners/index.astro`       | 5       |
 | `orgs/[org]/teams/index.astro`                  | 4       |
 | `orgs/index.astro`                              | 3       |
 | `pulls.astro`                                   | 3       |
