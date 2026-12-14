@@ -99,6 +99,7 @@ interface Registered {
 }
 import type { FakeRunner } from "./fake-runner.ts";
 import { startFakeRunner } from "./fake-runner.ts";
+import { serveSlot } from "../../scripts/serve-slots.ts";
 
 export const PLANS = {
   default: "free",
@@ -238,6 +239,7 @@ async function ok<T = unknown>(
 
 async function serve(runner: FakeRunner) {
   const log = createWriteStream(join(tmp, "serve.log"));
+  await serveSlot();
   const child = spawn("pnpm", ["acceptance:serve"], {
     cwd: root,
     env: {

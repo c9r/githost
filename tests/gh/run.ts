@@ -43,6 +43,7 @@ import type {
   GhResult,
   GhUser,
 } from "./types.ts";
+import { serveSlot } from "../../scripts/serve-slots.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "../..");
@@ -418,6 +419,7 @@ function ghUser(agent: Agent): GhUser {
 
 async function serve() {
   const log = createWriteStream(join(tmp, "serve.log"));
+  await serveSlot();
   const child = spawn("pnpm", ["acceptance:serve"], {
     cwd: root,
     // The real runner runs this suite's jobs. A runner without a working sandbox refuses jobs

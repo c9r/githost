@@ -25,3 +25,7 @@ Most commits don't touch the Rust sources, so a fresh clone would otherwise comp
 - **Turning it off:** `GITHOST_BIN_CACHE=off pnpm install --frozen-lockfile` (also for `pnpm acceptance:serve` and `node scripts/build.ts`). `GITHOST_BIN_CACHE=<dir>` puts it in another directory you own, which keeps the 40 newest entries. Several checkouts on one machine, such as a team of agents working as one user, can share one directory that way.
 
 To force a full native build, turn the cache off, or delete the cache directory.
+
+## Test serves share the machine
+
+A test suite that starts a serve (the api, web, gh, battery, signin, billing, serve and upgrade suites) first takes one of `GITHOST_SERVE_SLOTS` slots (default 4) kept beside the binary cache. It holds the slot until it exits, so at most four suites serve at once across every checkout that shares the cache. A suite that has to wait logs `serve slots: waiting for one of 4 …` once a minute. Set `GITHOST_SERVE_SLOTS=0` to run without the cap, or a larger number on a machine with room for more. `pnpm acceptance:serve` never waits for a slot.
