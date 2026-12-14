@@ -109,6 +109,8 @@ type Checked =
       tips: { oid: string; kind: string; peeled: string | null }[];
       commits: string[];
       refs: { ref: string; oid: string }[];
+      /** crates/engine/src/cut.rs; absent: not proved. */
+      cut?: { bottom: string[]; heads: string[] } | undefined;
     };
 
 export async function importRoutes(
@@ -232,6 +234,7 @@ export async function importRoutes(
           agent: who.auth.actor.name,
           known: state.packs,
           commits: checked.commits,
+          ...(checked.cut !== undefined ? { cut: checked.cut } : {}),
         }
       : undefined;
     let results: { ref: string; error: string | null }[];

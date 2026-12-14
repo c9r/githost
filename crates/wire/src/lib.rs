@@ -301,8 +301,11 @@ pub struct UploadRequest {
     pub capabilities: Vec<String>,
     pub done: bool,
     pub shallow: Vec<String>,
-    /// `deepen <n>`, `deepen-since <t>` or `deepen-not <ref>`.
+    /// `deepen <n>` or `deepen-since <t>`.
     pub deepen: Option<String>,
+    /// The refs of every `deepen-not <ref>` line (git's `--shallow-exclude`), as the client sent them.
+    #[serde(default)]
+    pub deepen_not: Vec<String>,
     /// Depth counts from the client's shallow boundary (`deepen-relative`).
     #[serde(default)]
     pub deepen_relative: bool,
@@ -345,6 +348,8 @@ pub fn upload_request(buf: &[u8]) -> Result<UploadRequest, Error> {
             req.shallow.push(oid.into());
         } else if line == "deepen-relative" {
             req.deepen_relative = true;
+        } else if let Some(r) = line.strip_prefix("deepen-not ") {
+            req.deepen_not.push(r.into());
         } else if line.starts_with("deepen") {
             req.deepen = Some(line.into());
         } else if let Some(f) = line.strip_prefix("filter ") {
@@ -412,6 +417,8 @@ pub fn upload_request_v2(args: &[String]) -> Result<UploadRequest, Error> {
             req.shallow.push(oid.into());
         } else if line == "deepen-relative" {
             req.deepen_relative = true;
+        } else if let Some(r) = line.strip_prefix("deepen-not ") {
+            req.deepen_not.push(r.into());
         } else if line.starts_with("deepen") {
             req.deepen = Some(line.into());
         } else if let Some(f) = line.strip_prefix("filter ") {
@@ -747,6 +754,8 @@ mod tests {
         b.extend_from_slice(b"0001");
         push_pkt(&mut b, format!("want {}\n", "a".repeat(40)).as_bytes());
         push_pkt(&mut b, b"deepen 1\n");
+        push_pkt(&mut b, b"deepen-not v1\n");
+        push_pkt(&mut b, b"deepen-not refs/heads/x\n");
         push_pkt(&mut b, b"ofs-delta\n");
         push_pkt(&mut b, b"done\n");
         b.extend_from_slice(FLUSH);
@@ -754,6 +763,7 @@ mod tests {
         assert_eq!(r.command, "fetch");
         let u = upload_request_v2(&r.args).unwrap();
         assert!(u.done && u.wants.len() == 1 && u.deepen.as_deref() == Some("deepen 1"));
+        assert_eq!(u.deepen_not, ["v1", "refs/heads/x"]);
         assert_eq!(u.capabilities, ["ofs-delta"]);
     }
 
