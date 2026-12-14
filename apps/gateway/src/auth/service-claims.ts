@@ -10,23 +10,22 @@
 // data, and its receiver mints service claims `for` that id when it calls another Domain, at the
 // moment of the call. The target re-checks its own policy against `for`, so a principal revoked
 // between enqueue and run loses the write.
-import type { SecretEnv, ServiceDef } from "./claims";
+import type { SecretEnv, ServiceMintParams } from "./claims";
 import { mintClaims } from "./claims-mint";
 
 /**
- * A seal of service claims `service` for the objects `aud` names (env.ts helpers), as the bearer
- * token of a DomainAccess (`{ ...env, token }`). `rid` names the alarm turn or request, for logs.
+ * A seal of service claims `params.service` for the objects `params.aud` names (env.ts helpers),
+ * as the bearer token of a DomainAccess (`{ ...env, token }`). `rid` names the alarm turn or
+ * request, for logs. Service claims never carry siteAdmin: no Domain's say-so is a site admin's.
  */
 async function mintServiceClaims(
   env: SecretEnv,
-  service: ServiceDef,
-  aud: readonly string[],
-  rid: string,
+  params: ServiceMintParams,
 ): Promise<string> {
+  const { service, aud, rid } = params;
   // Field by field, so nothing else a caller's object holds is signed into the seal.
-  return await mintClaims(
-    env,
-    {
+  return await mintClaims(env, {
+    sub: {
       kind: "service",
       from: service.from,
       purpose: service.purpose,
@@ -34,7 +33,7 @@ async function mintServiceClaims(
     },
     aud,
     rid,
-  );
+  });
 }
 
 export { mintServiceClaims };

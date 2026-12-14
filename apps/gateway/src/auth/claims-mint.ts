@@ -1,20 +1,26 @@
 // Minting a claims seal (auth/claims.ts). A principal's, a job's and a runner's seals are minted
-// only by the Account Domain's verify routes, after they verify the raw token; service claims only
-// through auth/service-claims.ts. .oxlintrc.json lets only those import this module, and
-// test/claims.test.ts fails if a route or API module does.
+// only by the Account Domain's verify routes and runner verify (src/runner/), after they verify
+// the raw token; service claims only through auth/service-claims.ts. .oxlintrc.json lets only
+// those import this module, and test/claims.test.ts fails if another does.
 import { OBJECT_NAME } from "../env";
 import { HttpError } from "../util/http-error";
 import { b64url } from "./b64url";
 import {
-  type Claims,
   CLAIMS_MS,
   MAX_CLAIMS_CHAIN,
   MAX_CLAIMS_QUEUES,
   MAX_SEAL_AUD,
   MAX_SEAL_BYTES,
+  MAX_TOKEN_PATHS,
+  MAX_TOKEN_REFS,
+  MAX_TOKEN_REPOS,
+  type MintParams,
+  type Principal,
   SEAL_PREFIX,
   type Seal,
   type SecretEnv,
+  type Token,
+  TOKEN_SCOPES,
 } from "./claims";
 import { claimsKeys } from "./claims-keys";
 
@@ -44,20 +50,47 @@ function badMint(message: string): HttpError {
   return new HttpError({ status: 500, type: "bad-claims", message });
 }
 
+/** Why `token` is over its caps (auth/claims.ts MAX_TOKEN_*, TOKEN_SCOPES), or null. */
+function tokenOverCaps(token: Token): string | null {
+  for (const name of Object.keys(token.scopes))
+    if (!TOKEN_SCOPES.includes(name))
+      return "a token's scope " + JSON.stringify(name) + " isn't a permission";
+  if (token.repos !== "all" && token.repos.length > MAX_TOKEN_REPOS)
+    return "a token names at most " + String(MAX_TOKEN_REPOS) + " repositories";
+  if (token.refs !== null && token.refs.length > MAX_TOKEN_REFS)
+    return "a token names at most " + String(MAX_TOKEN_REFS) + " ref patterns";
+  if (token.paths !== null && token.paths.length > MAX_TOKEN_PATHS)
+    return "a token names at most " + String(MAX_TOKEN_PATHS) + " paths";
+  return null;
+}
+
+/** Why `principal` can't be sealed, or null. */
+function principalRefusal(principal: Principal): string | null {
+  if (principal.chain.length > MAX_CLAIMS_CHAIN)
+    return "a seal's chain names at most " + String(MAX_CLAIMS_CHAIN);
+  // Site admin rides only on a person's full credential: a session or a full-access token.
+  if (
+    principal.siteAdmin &&
+    (principal.kind !== "user" || principal.token !== null)
+  )
+    return "siteAdmin is a user's with a full credential only";
+  return principal.token === null ? null : tokenOverCaps(principal.token);
+}
+
 /**
- * A seal of `claims` for the objects `aud` names, signed with the first of `keys`: mintClaims with
+ * A seal of `sub` for the objects `aud` names, signed with the first of `keys`: mintClaims with
  * the keys given, so a test can mint under a rotation's other slot. `exp` is this isolate's clock
- * plus CLAIMS_MS; no caller sets it, so none can extend a seal. Refused (HttpError 500): an aud
- * that isn't 1 to MAX_SEAL_AUD object names (env.ts OBJECT_NAME), a chain over MAX_CLAIMS_CHAIN,
- * queues over MAX_CLAIMS_QUEUES, or a seal over MAX_SEAL_BYTES. Over a cap is refused, not cut: a
- * cut chain would name a different chain.
+ * plus CLAIMS_MS; no caller sets it, so none can extend a seal. Refused (HttpError 500
+ * bad-claims): an aud that isn't 1 to MAX_SEAL_AUD object names (env.ts OBJECT_NAME), a chain
+ * over MAX_CLAIMS_CHAIN, queues over MAX_CLAIMS_QUEUES, a token over its caps, siteAdmin on
+ * anything but a user's full credential, or a seal over MAX_SEAL_BYTES. Over a cap is refused,
+ * not cut: a cut chain would name a different chain.
  */
 async function mintClaimsWith(
   keys: readonly CryptoKey[],
-  claims: Claims,
-  aud: readonly string[],
-  rid: string,
+  params: MintParams,
 ): Promise<string> {
+  const { sub, aud, rid } = params;
   const key = keys[0];
   if (key === undefined) throw badMint("no key to mint a seal with");
   if (aud.length === 0 || aud.length > MAX_SEAL_AUD)
@@ -67,18 +100,15 @@ async function mintClaimsWith(
   for (const name of aud)
     if (!OBJECT_NAME.test(name))
       throw badMint("aud " + JSON.stringify(name) + " isn't an object's name");
-  if (
-    (claims.kind === "user" ||
-      claims.kind === "agent" ||
-      claims.kind === "connector") &&
-    claims.chain.length > MAX_CLAIMS_CHAIN
-  )
-    throw badMint("a seal's chain names at most " + String(MAX_CLAIMS_CHAIN));
-  if (claims.kind === "runner" && claims.queues.length > MAX_CLAIMS_QUEUES)
+  if (sub.kind === "user" || sub.kind === "agent" || sub.kind === "connector") {
+    const why = principalRefusal(sub);
+    if (why !== null) throw badMint(why);
+  }
+  if (sub.kind === "runner" && sub.queues.length > MAX_CLAIMS_QUEUES)
     throw badMint("a seal's queues are at most " + String(MAX_CLAIMS_QUEUES));
   const seal: Seal = {
     v: 1,
-    claims,
+    claims: sub,
     aud: [...aud],
     exp: Date.now() + CLAIMS_MS,
     rid,
@@ -93,14 +123,9 @@ async function mintClaimsWith(
   return value;
 }
 
-/** A seal of `claims` for the objects `aud` names (env.ts helpers), good for CLAIMS_MS. */
-async function mintClaims(
-  env: SecretEnv,
-  claims: Claims,
-  aud: readonly string[],
-  rid: string,
-): Promise<string> {
-  return await mintClaimsWith(await claimsKeys(env), claims, aud, rid);
+/** A seal of `params.sub` for the objects `params.aud` names (env.ts helpers), good for CLAIMS_MS. */
+async function mintClaims(env: SecretEnv, params: MintParams): Promise<string> {
+  return await mintClaimsWith(await claimsKeys(env), params);
 }
 
 export { mintClaims, mintClaimsWith };

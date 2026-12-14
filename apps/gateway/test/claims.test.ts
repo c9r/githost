@@ -5,12 +5,16 @@ import { env as workerEnv, SELF } from "cloudflare:test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { b64url, unb64url } from "../src/auth/b64url";
 import type * as Claims from "../src/auth/claims";
+import type { TokenRow } from "../src/accounts/account";
 import {
   CLAIMS_MS,
   CLAIMS_SKEW_MS,
   MAX_CLAIMS_CHAIN,
   MAX_CLAIMS_QUEUES,
   MAX_SEAL_BYTES,
+  MAX_TOKEN_PATHS,
+  MAX_TOKEN_REFS,
+  MAX_TOKEN_REPOS,
   SEAL_PREFIX,
 } from "../src/auth/claims";
 import {
@@ -27,6 +31,7 @@ import {
   OBJECT_NAME,
   repoDoName,
   runnerQueueDoName,
+  tenantDoName,
 } from "../src/env";
 import { formatAuthorization } from "../src/util/domain-fetch";
 import { HttpError } from "../src/util/http-error";
@@ -37,13 +42,31 @@ const RID = "req-1";
 const REPO = repoDoName(7);
 const RUNNER = "0123456789abcdef";
 
+const userToken: Claims.Token = {
+  id: "tok-1",
+  scopes: { contents: "write" },
+  repos: [7, 9],
+  refs: ["refs/heads/main"],
+  paths: null,
+};
 const user: Claims.Principal = {
   kind: "user",
   id: 5,
   login: "ana",
   owner: null,
   chain: [],
-  token: { id: "tok-1", scopes: { contents: "write" }, repos: [7, 9] },
+  token: userToken,
+  siteAdmin: false,
+};
+/** A site admin signed in: a session, the only kind of principal that carries siteAdmin. */
+const admin: Claims.Principal = {
+  kind: "user",
+  id: 1,
+  login: "root",
+  owner: null,
+  chain: [],
+  token: null,
+  siteAdmin: true,
 };
 const agent: Claims.Principal = {
   kind: "agent",
@@ -52,6 +75,7 @@ const agent: Claims.Principal = {
   owner: 5,
   chain: [5],
   token: null,
+  siteAdmin: false,
   session: "sess-1",
 };
 const connector: Claims.Principal = {
@@ -60,7 +84,14 @@ const connector: Claims.Principal = {
   login: "ana",
   owner: null,
   chain: [],
-  token: { id: "tok-2", scopes: {}, repos: "all" },
+  token: {
+    id: "tok-2",
+    scopes: {},
+    repos: "all",
+    refs: null,
+    paths: ["docs/"],
+  },
+  siteAdmin: false,
 };
 const job: Claims.Job = {
   kind: "job",
@@ -157,17 +188,20 @@ afterEach(() => {
 describe("the claims seal", () => {
   it("round-trips each kind through getAuthClaims at the Domain it's addressed to", async () => {
     at(T0);
-    for (const claims of [user, agent, connector, job, runner]) {
-      const seal = await mintClaims(env, claims, [REPO], RID);
+    for (const claims of [user, admin, agent, connector, job, runner]) {
+      const seal = await mintClaims(env, {
+        sub: claims,
+        aud: [REPO],
+        rid: RID,
+      });
       expect(seal.startsWith(SEAL_PREFIX)).toBe(true);
       expect(await getAuthClaims(env, requestWith(seal), REPO)).toEqual(claims);
     }
-    const service = await mintServiceClaims(
-      env,
-      { from: inboxDoName(5), purpose: "deliver", for: 5 },
-      [REPO],
-      RID,
-    );
+    const service = await mintServiceClaims(env, {
+      service: { from: inboxDoName(5), purpose: "deliver", for: 5 },
+      aud: [REPO],
+      rid: RID,
+    });
     expect(await getAuthClaims(env, requestWith(service), REPO)).toEqual({
       kind: "service",
       from: "i5",
@@ -178,7 +212,11 @@ describe("the claims seal", () => {
 
   it("signs the payload's shape: v, claims, aud, exp, rid", async () => {
     at(T0);
-    const seal = await mintClaims(env, runner, [REPO, accountDoName(5)], RID);
+    const seal = await mintClaims(env, {
+      sub: runner,
+      aud: [REPO, accountDoName(5)],
+      rid: RID,
+    });
     expect(payloadOf(seal)).toEqual({
       v: 1,
       claims: runner,
@@ -206,7 +244,11 @@ describe("the claims seal", () => {
   it("sets exp from the minting clock: a caller's claims can't carry one in", async () => {
     at(T0);
     const stretched = { ...user, exp: T0 + 3_600_000 };
-    const seal = await mintClaims(env, stretched, [REPO], RID);
+    const seal = await mintClaims(env, {
+      sub: stretched,
+      aud: [REPO],
+      rid: RID,
+    });
     const payload = payloadOf(seal);
     expect(payload).toMatchObject({ exp: T0 + CLAIMS_MS });
     at(T0 + CLAIMS_MS + CLAIMS_SKEW_MS + 1);
@@ -217,7 +259,7 @@ describe("the claims seal", () => {
 
   it("expires after its minute, with the skew", async () => {
     at(T0);
-    const seal = await mintClaims(env, user, [REPO], RID);
+    const seal = await mintClaims(env, { sub: user, aud: [REPO], rid: RID });
     at(T0 + CLAIMS_MS + CLAIMS_SKEW_MS);
     expect(await getAuthClaims(env, requestWith(seal), REPO)).toEqual(user);
     at(T0 + CLAIMS_MS + CLAIMS_SKEW_MS + 1);
@@ -228,9 +270,9 @@ describe("the claims seal", () => {
 
   it("takes a minting clock ahead within the skew, and refuses one further ahead", async () => {
     at(T0 + CLAIMS_SKEW_MS);
-    const near = await mintClaims(env, user, [REPO], RID);
+    const near = await mintClaims(env, { sub: user, aud: [REPO], rid: RID });
     at(T0 + CLAIMS_SKEW_MS + 1);
-    const far = await mintClaims(env, user, [REPO], RID);
+    const far = await mintClaims(env, { sub: user, aud: [REPO], rid: RID });
     at(T0);
     expect(await getAuthClaims(env, requestWith(near), REPO)).toEqual(user);
     expect(await refusalOf(getAuthClaims(env, requestWith(far), REPO))).toEqual(
@@ -243,12 +285,20 @@ describe("the claims seal", () => {
 
   it("refuses a seal whose aud doesn't name the Domain: minted for X, presented at Y", async () => {
     at(T0);
-    const seal = await mintClaims(env, user, [repoDoName(1)], RID);
+    const seal = await mintClaims(env, {
+      sub: user,
+      aud: [repoDoName(1)],
+      rid: RID,
+    });
     expect(
       await refusalOf(getAuthClaims(env, requestWith(seal), repoDoName(2))),
     ).toEqual({ status: 401, type: "seal-audience" });
     // The same id at another Domain kind is another name.
-    const forAccount = await mintClaims(env, user, [accountDoName(5)], RID);
+    const forAccount = await mintClaims(env, {
+      sub: user,
+      aud: [accountDoName(5)],
+      rid: RID,
+    });
     expect(
       await refusalOf(
         getAuthClaims(env, requestWith(forAccount), inboxDoName(5)),
@@ -272,13 +322,15 @@ describe("the claims seal", () => {
       ["a1234567890123456"],
       ["0123456789ABCDEF"],
     ])
-      expect(await refusalOf(mintClaims(env, user, aud, RID))).toEqual({
+      expect(
+        await refusalOf(mintClaims(env, { sub: user, aud: aud, rid: RID })),
+      ).toEqual({
         status: 500,
         type: "bad-claims",
       });
     // Five is the most: a `repo:` search's.
     const five = [1, 2, 3, 4, 5].map((id) => repoDoName(id));
-    await mintClaims(env, user, five, RID);
+    await mintClaims(env, { sub: user, aud: five, rid: RID });
   });
 
   it("names objects by the env.ts helpers, which the aud pattern takes", () => {
@@ -286,9 +338,10 @@ describe("the claims seal", () => {
       accountDoName(5),
       inboxDoName(5),
       repoDoName(7),
+      tenantDoName(3),
       runnerQueueDoName(RUNNER),
-    ]).toEqual(["a5", "i5", "r7", RUNNER]);
-    for (const name of ["a5", "i5", "r7", RUNNER, "r99999999999999"])
+    ]).toEqual(["a5", "i5", "r7", "t3", RUNNER]);
+    for (const name of ["a5", "i5", "r7", "t3", RUNNER, "r99999999999999"])
       expect(OBJECT_NAME.test(name)).toBe(true);
     // A letter name is at most 15 characters, so it is never also a runner's 16 hex digits.
     expect(OBJECT_NAME.test("a" + "1".repeat(15))).toBe(true);
@@ -307,11 +360,19 @@ describe("the claims seal", () => {
         String(i),
       ),
     };
-    expect(await refusalOf(mintClaims(env, longChain, [REPO], RID))).toEqual({
+    expect(
+      await refusalOf(
+        mintClaims(env, { sub: longChain, aud: [REPO], rid: RID }),
+      ),
+    ).toEqual({
       status: 500,
       type: "bad-claims",
     });
-    expect(await refusalOf(mintClaims(env, manyQueues, [REPO], RID))).toEqual({
+    expect(
+      await refusalOf(
+        mintClaims(env, { sub: manyQueues, aud: [REPO], rid: RID }),
+      ),
+    ).toEqual({
       status: 500,
       type: "bad-claims",
     });
@@ -329,21 +390,178 @@ describe("the claims seal", () => {
       ).toEqual({ status: 401, type: "seal-malformed" });
     }
     // At the caps, both mint and open.
-    const atCaps = await mintClaims(
-      env,
-      { ...longChain, chain: longChain.chain.slice(1) },
-      [REPO],
-      RID,
-    );
+    const atCaps = await mintClaims(env, {
+      sub: { ...longChain, chain: longChain.chain.slice(1) },
+      aud: [REPO],
+      rid: RID,
+    });
     expect(await getAuthClaims(env, requestWith(atCaps), REPO)).toMatchObject({
       kind: "agent",
     });
   });
 
+  it("carries siteAdmin on a user's full credential only, refused at mint and at open elsewhere", async () => {
+    at(T0);
+    const tokenAdmin = { ...user, siteAdmin: true };
+    for (const sub of [
+      tokenAdmin,
+      { ...connector, siteAdmin: true },
+      { ...agent, siteAdmin: true },
+    ])
+      expect(
+        await refusalOf(mintClaims(env, { sub, aud: [REPO], rid: RID })),
+      ).toEqual({ status: 500, type: "bad-claims" });
+    // A seal signed around mintClaims with it doesn't open either.
+    const seal = await signRaw(await firstKey(), {
+      v: 1,
+      claims: tokenAdmin,
+      aud: [REPO],
+      exp: T0 + CLAIMS_MS,
+      rid: RID,
+    });
+    expect(
+      await refusalOf(getAuthClaims(env, requestWith(seal), REPO)),
+    ).toEqual({ status: 401, type: "seal-malformed" });
+    // Service claims have no such field to forward.
+    const service = await mintServiceClaims(env, {
+      service: { from: inboxDoName(1), purpose: "notify", for: admin.id },
+      aud: [REPO],
+      rid: RID,
+    });
+    expect(payloadOf(service)).toMatchObject({
+      claims: { kind: "service", for: 1 },
+    });
+    expect(JSON.stringify(payloadOf(service))).not.toContain("siteAdmin");
+  });
+
+  it("refuses at open a principal missing a field: a token's narrowing or siteAdmin", async () => {
+    at(T0);
+    const key = await firstKey();
+    const { refs: _refs, ...noRefs } = userToken;
+    const { paths: _paths, ...noPaths } = userToken;
+    const { siteAdmin: _siteAdmin, ...noSiteAdmin } = user;
+    for (const claims of [
+      { ...user, token: noRefs },
+      { ...user, token: noPaths },
+      noSiteAdmin,
+      { ...user, siteAdmin: "false" },
+    ]) {
+      const seal = await signRaw(key, {
+        v: 1,
+        claims,
+        aud: [REPO],
+        exp: T0 + CLAIMS_MS,
+        rid: RID,
+      });
+      expect(
+        await refusalOf(getAuthClaims(env, requestWith(seal), REPO)),
+      ).toEqual({ status: 401, type: "seal-malformed" });
+    }
+  });
+
+  it("caps a token's lists at its own caps at mint, and refuses a signed one over them at open", async () => {
+    at(T0);
+    const base: Claims.Token = {
+      id: "tok-3",
+      scopes: {},
+      repos: "all",
+      refs: null,
+      paths: null,
+    };
+    const ids = (n: number) => Array.from({ length: n }, (_, i) => i + 1);
+    const names = (n: number) =>
+      Array.from({ length: n }, (_, i) => "dir" + String(i) + "/");
+    const atCaps: Claims.Token = {
+      ...base,
+      scopes: { contents: "write", issues: "read" },
+      repos: ids(MAX_TOKEN_REPOS),
+      refs: names(MAX_TOKEN_REFS),
+      paths: names(MAX_TOKEN_PATHS),
+    };
+    const over: Claims.Token[] = [
+      { ...atCaps, repos: ids(MAX_TOKEN_REPOS + 1) },
+      { ...atCaps, refs: names(MAX_TOKEN_REFS + 1) },
+      { ...atCaps, paths: names(MAX_TOKEN_PATHS + 1) },
+      { ...atCaps, scopes: { everything: "write" } },
+    ];
+    const sealed = await mintClaims(env, {
+      sub: { ...connector, token: atCaps },
+      aud: [REPO],
+      rid: RID,
+    });
+    expect(await getAuthClaims(env, requestWith(sealed), REPO)).toEqual({
+      ...connector,
+      token: atCaps,
+    });
+    const key = await firstKey();
+    for (const token of over) {
+      const sub = { ...connector, token };
+      expect(
+        await refusalOf(mintClaims(env, { sub, aud: [REPO], rid: RID })),
+      ).toEqual({ status: 500, type: "bad-claims" });
+      const seal = await signRaw(key, {
+        v: 1,
+        claims: sub,
+        aud: [REPO],
+        exp: T0 + CLAIMS_MS,
+        rid: RID,
+      });
+      expect(
+        await refusalOf(getAuthClaims(env, requestWith(seal), REPO)),
+      ).toEqual({ status: 401, type: "seal-malformed" });
+    }
+  });
+
+  it("names every narrowing column of TokenRow in Token claims (checked at compile time)", () => {
+    // TokenRow's columns that don't narrow what the token may do: its name and lifecycle, which
+    // Account checks at verify, and `full`, which a seal states as `token: null`.
+    type NotNarrowing =
+      | "id"
+      | "name"
+      | "full"
+      | "expiresAt"
+      | "lastUsedAt"
+      | "revokedAt"
+      | "createdAt";
+    type Narrowing = Exclude<keyof TokenRow, NotNarrowing>;
+    /** null in both or in neither: "no narrowing" is said the same way. */
+    type SameNull<A, B> = [null extends A ? true : false] extends [
+      null extends B ? true : false,
+    ]
+      ? true
+      : false;
+    // Each narrowing column to its claim; a column added to TokenRow and not here fails to compile.
+    const counterpart = {
+      permissions: "scopes",
+      repositories: "repos",
+      refs: "refs",
+      paths: "paths",
+    } as const satisfies Record<Narrowing, keyof Claims.Token>;
+    type Counterparts = typeof counterpart;
+    /** For each narrowing column, whether it and its claim say "none" alike: each must be true. */
+    type SameNullByColumn = {
+      readonly [K in Narrowing]: SameNull<
+        TokenRow[K],
+        Claims.Token[Counterparts[K]]
+      >;
+    };
+    const sameNull: SameNullByColumn = {
+      permissions: true,
+      repositories: true,
+      refs: true,
+      paths: true,
+    };
+    expect(Object.keys(counterpart).sort()).toEqual(
+      Object.keys(sameNull).sort(),
+    );
+  });
+
   it("refuses an oversize seal unopened, and won't mint one", async () => {
     at(T0);
     const big = { ...user, login: "x".repeat(MAX_SEAL_BYTES) };
-    expect(await refusalOf(mintClaims(env, big, [REPO], RID))).toEqual({
+    expect(
+      await refusalOf(mintClaims(env, { sub: big, aud: [REPO], rid: RID })),
+    ).toEqual({
       status: 500,
       type: "bad-claims",
     });
@@ -361,7 +579,7 @@ describe("the claims seal", () => {
 
   it("refuses a tampered payload or MAC, and a malformed seal", async () => {
     at(T0);
-    const seal = await mintClaims(env, user, [REPO], RID);
+    const seal = await mintClaims(env, { sub: user, aud: [REPO], rid: RID });
     const [prefix, body, mac] = seal.split(".");
     const forged = b64url(
       new TextEncoder().encode(
@@ -441,9 +659,7 @@ describe("the claims seal", () => {
     // Another secret's key opens nothing.
     const other = await mintClaims(
       { INTERNAL_SECRET: "another-secret" },
-      user,
-      [REPO],
-      RID,
+      { sub: user, aud: [REPO], rid: RID },
     );
     expect(
       await refusalOf(getAuthClaims(env, requestWith(other), REPO)),
@@ -455,7 +671,11 @@ describe("the claims seal", () => {
     const current = await firstKey();
     const [previous] = await claimsKeys({ INTERNAL_SECRET: "previous-secret" });
     if (previous === undefined) throw new Error("no key");
-    const old = await mintClaimsWith([previous], user, [REPO], RID);
+    const old = await mintClaimsWith([previous], {
+      sub: user,
+      aud: [REPO],
+      rid: RID,
+    });
     expect((await openSealWith([current, previous], old, REPO)).claims).toEqual(
       user,
     );
@@ -467,9 +687,13 @@ describe("the claims seal", () => {
 
   it("fails closed without INTERNAL_SECRET", async () => {
     at(T0);
-    const seal = await mintClaims(env, user, [REPO], RID);
+    const seal = await mintClaims(env, { sub: user, aud: [REPO], rid: RID });
     for (const unset of [{}, { INTERNAL_SECRET: "" }]) {
-      expect(await refusalOf(mintClaims(unset, user, [REPO], RID))).toEqual({
+      expect(
+        await refusalOf(
+          mintClaims(unset, { sub: user, aud: [REPO], rid: RID }),
+        ),
+      ).toEqual({
         status: 500,
         type: "no-claims-key",
       });
@@ -483,7 +707,7 @@ describe("the claims seal", () => {
 describe("the gateway's refuseOutsideSeal", () => {
   it("refuses a seal in any place an outside request carries a token", async () => {
     at(T0);
-    const seal = await mintClaims(env, user, [REPO], RID);
+    const seal = await mintClaims(env, { sub: user, aud: [REPO], rid: RID });
     for (const headers of [
       { Authorization: "Bearer " + seal },
       { Authorization: "token " + seal },
@@ -517,7 +741,11 @@ describe("the gateway's refuseOutsideSeal", () => {
 
 describe("the gateway's public entry", () => {
   it("answers 401 to a seal from outside before any route reads it", async () => {
-    const seal = await mintClaims(workerEnv, user, [REPO], RID);
+    const seal = await mintClaims(workerEnv, {
+      sub: user,
+      aud: [REPO],
+      rid: RID,
+    });
     const refusedSeal = await SELF.fetch("http://h/api/v3/user", {
       headers: { Authorization: "Bearer " + seal },
     });
@@ -553,7 +781,8 @@ describe("the seal's import boundaries", () => {
   // The same sets .oxlintrc.json names.
   const route =
     /^(?:api\/|mcp\/|signin\/|oauth\/|(?:api|index|v3mount|git)\.ts$)|-(?:routes|domain)\.ts$/;
-  const accountDomain = /^(?:account|credential)\//;
+  /** The Account Domain's files and runner verify's. */
+  const accountDomain = /^(?:account|credential|runner)\//;
   const sender = /-(?:actor|ops)\.ts$/;
 
   it("scans the gateway's sources", () => {
@@ -570,7 +799,7 @@ describe("the seal's import boundaries", () => {
     ).toEqual([]);
   });
 
-  it("only the Account Domain and service-claims.ts mint, and only the seal's modules read the key", () => {
+  it("only the Account Domain, runner verify and service-claims.ts mint, and only the seal's modules read the key", () => {
     expect(
       importersOf("claims-mint").filter(
         (p) => !accountDomain.test(p) && p !== "auth/service-claims.ts",

@@ -54,7 +54,7 @@
               },
               {
                 "group": ["**/claims-mint", "**/claims-mint.ts"],
-                "message": "mintClaims is the Account Domain's (its verify routes) and auth/service-claims.ts's only (auth/claims.ts)."
+                "message": "mintClaims is the Account Domain's (its verify routes), runner verify's (src/runner/) and auth/service-claims.ts's only (auth/claims.ts)."
               },
               {
                 "group": ["**/service-claims", "**/service-claims.ts"],
@@ -82,7 +82,7 @@
               },
               {
                 "group": ["**/claims-mint", "**/claims-mint.ts"],
-                "message": "mintClaims is the Account Domain's (its verify routes) and auth/service-claims.ts's only (auth/claims.ts)."
+                "message": "mintClaims is the Account Domain's (its verify routes), runner verify's (src/runner/) and auth/service-claims.ts's only (auth/claims.ts)."
               }
             ]
           }
@@ -114,7 +114,7 @@
               },
               {
                 "group": ["**/claims-mint", "**/claims-mint.ts"],
-                "message": "mintClaims is the Account Domain's (its verify routes) and auth/service-claims.ts's only (auth/claims.ts)."
+                "message": "mintClaims is the Account Domain's (its verify routes), runner verify's (src/runner/) and auth/service-claims.ts's only (auth/claims.ts)."
               },
               {
                 "group": ["**/service-claims", "**/service-claims.ts"],
@@ -126,10 +126,12 @@
       }
     },
     {
-      // The Account Domain's files mint principal, job and runner seals (its verify routes).
+      // The Account Domain's files mint principal, job and runner seals (its verify routes), and
+      // runner verify mints a runner's.
       "files": [
         "apps/gateway/src/account/**/*.ts",
-        "apps/gateway/src/credential/**/*.ts"
+        "apps/gateway/src/credential/**/*.ts",
+        "apps/gateway/src/runner/**/*.ts"
       ],
       "rules": {
         "no-restricted-imports": [
