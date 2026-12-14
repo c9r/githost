@@ -868,6 +868,20 @@ try {
         const page = await ctx.newPage();
         const res = await page.goto(BASE + s.path, { waitUntil: "load" });
         await page.evaluate(() => document.fonts.ready);
+        // Content drawn on the client (a Markdown diagram) says so with aria-busy: wait for it, bounded,
+        // so a shot never catches the diagram's source (it once did, in WebKit, on a focus shot).
+        await page
+          .waitForFunction(
+            () =>
+              [...document.querySelectorAll('[aria-busy="true"]')].length === 0,
+            undefined,
+            { timeout: 30_000 },
+          )
+          .catch(() =>
+            console.error(
+              `warn ${s.id} ${theme} ${width}: still aria-busy after 30 s`,
+            ),
+          );
         if (res?.status() !== (s.status ?? 200)) {
           bad++;
           console.error(`FAIL ${s.id} ${theme} ${width}: ${res?.status()}`);
