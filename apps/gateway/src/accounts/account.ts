@@ -1187,8 +1187,7 @@ export class Account extends CountedDurableObject<Env> {
         repositories: JSON.parse(t.repositories) as TokenRow["repositories"],
         expiresAt: t.expires_at,
         refs: t.refs !== null ? (JSON.parse(t.refs) as string[]) : undefined,
-        paths:
-          t.paths !== null ? (JSON.parse(t.paths) as string[]) : undefined,
+        paths: t.paths !== null ? (JSON.parse(t.paths) as string[]) : undefined,
       },
     };
   }

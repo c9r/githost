@@ -188,7 +188,9 @@ export const CEILINGS: Record<string, number> = {
   "POST /api/v3/repos/{o}/{r}/hooks": 5,
   "POST /api/v3/repos/{o}/{r}/hooks/{n}/deliveries/{n}/attempts": 5,
   "POST /api/v3/repos/{o}/{r}/hooks/{n}/pings": 5,
-  "POST /api/v3/user/agents": 5,
+  // Authentication, the owner's Account, the caller's list (add, made) and the Registry; an agent
+  // giving a grant with a repository list: + the directory's ids (one D1 query). Fixed: 6.
+  "POST /api/v3/user/agents": 6,
   "POST /api/v3/user/agents/{a}/restore": 5,
   "POST /api/v3/user/repos": 4,
   "POST /api/v3/user/tokens": 2,
