@@ -146,11 +146,12 @@ export function repackMax(env: { REPACK_MAX_BYTES?: string }): number {
  * and this is the uncapped geometric plan.
  *
  * Frozen packs count toward MAX_STREAM_PACKS: past it, full clones go to the engine instead of
- * streaming from R2 (git.ts). That happens from about MAX_STREAM_PACKS / 2 frozen packs, a
- * repository of roughly (MAX_STREAM_PACKS / 2) × rMax / 2 bytes or more. No repack collects
+ * streaming from R2 (git.ts). That happens from MAX_STREAM_PACKS / 2 + 1 frozen packs (the
+ * unfrozen packs keep a share of at least half), a repository of more than
+ * (MAX_STREAM_PACKS / 2 + 1) × rMax / 2 bytes: 10 GiB at the default. No repack collects
  * unreachable objects, frozen or not: a merge copies every object of the packs it merges except
- * those a kept pack holds (main.rs repack), so it drops duplicates only. Collecting them is the
- * notebook's "frozen-pack rewrite", designed and deferred.
+ * those a kept pack holds (main.rs repack), so it drops duplicates only. The frozen-pack rewrite
+ * (reclaimPick below, engine reclaim.rs) collects them.
  */
 export function repackPlan(
   packs: { bytes: number; duplicates: number }[],
@@ -184,4 +185,52 @@ export function repackPlan(
   // Merging one pack only helps if it overlaps earlier packs.
   if (n - from < 2 && at(from).duplicates === 0) return null;
   return idx.slice(from);
+}
+
+/**
+ * A pack as the reclaim scan found it: its bytes, those reachable that no older pack holds
+ * (`live`), those nothing reaches (`unreachable`), and how many of its entries an older pack
+ * holds (`duplicates`, exact). The bytes neither live nor unreachable are duplicated.
+ */
+export type PackLive = {
+  key: string;
+  bytes: number;
+  live: number;
+  unreachable: number;
+  duplicates: number;
+};
+
+/**
+ * The pack the rewrite takes next, or undefined (ARCHITECTURE.md "Frozen-pack rewrite"; program
+ * projects/platform/notebooks/packs.md, "The design, settled"). In order:
+ * 1. Any pack holding unreachable bytes, the most first, with no threshold: one byte of a
+ *    pushed-away secret is reason enough, and unreachable bytes appear only after a deletion or a
+ *    forced update. Frozen or not: a merge copies unreachable objects along.
+ * 2. Any frozen pack (over `rMax / 2`) with duplicates, the most duplicated bytes first, with no
+ *    threshold: a merge never takes it in, and while it overlaps an earlier pack every full
+ *    clone goes to the engine instead of streaming (git.ts).
+ * 3. Duplicates in unfrozen packs, which merges also drop, by the design's size trigger: a pack
+ *    under half live, or more than `rMax / 2` duplicated bytes over all the packs.
+ */
+export function reclaimPick(
+  scanned: PackLive[],
+  rMax: number,
+): string | undefined {
+  const most = (ps: PackLive[], by: (p: PackLive) => number) =>
+    ps.reduce<PackLive | undefined>(
+      (a, p) => (by(p) > 0 && (a === undefined || by(p) > by(a)) ? p : a),
+      undefined,
+    )?.key;
+  const garbage = most(scanned, (p) => p.unreachable);
+  if (garbage !== undefined) return garbage;
+  const dup = (p: PackLive) => Math.max(0, p.bytes - p.live - p.unreachable);
+  const frozen = most(
+    scanned.filter((p) => p.bytes > rMax / 2 && p.duplicates > 0),
+    (p) => Math.max(dup(p), 1),
+  );
+  if (frozen !== undefined) return frozen;
+  const under = scanned.filter((p) => p.live * 2 < p.bytes);
+  if (under.length > 0) return most(under, dup);
+  const total = scanned.reduce((a, p) => a + dup(p), 0);
+  return total > rMax / 2 ? most(scanned, dup) : undefined;
 }

@@ -29,7 +29,14 @@ import type { IndexedReview, RepoSummaryRow } from "./events/feed";
 import { advertisePage, lsRefsPage, validRefName, ZERO_ID } from "./wire";
 import * as cg from "./commitwasm";
 import * as tm from "./treemirror";
-import { deletePacks, packKey, repackMax, repackPlan } from "./packstore";
+import {
+  deletePacks,
+  type PackLive,
+  packKey,
+  reclaimPick,
+  repackMax,
+  repackPlan,
+} from "./packstore";
 import { engineFetch } from "./budget";
 import { BYTES, OBJECTS } from "./engine-size";
 import { pruneCiEvents } from "./ci/events";
@@ -228,6 +235,17 @@ export interface Update {
   reason?: "bypass" | undefined;
   /** From the engine at receive: whether the new tip has workflow files. Absent: not known. */
   workflows?: boolean | undefined;
+  /**
+   * From the engine at receive: whether the update isn't a fast-forward (protect.rs). Absent: not
+   * known, which counts as possibly forced: the reclaim scan (frozen-pack rewrite) is then due.
+   */
+  forced?: boolean | undefined;
+  /**
+   * The live packs the engine found this update's referenced objects or tip in (receive's
+   * `used`). Refused if one of them was rewritten since (reclaim): the rewrite may have dropped
+   * what the check relied on.
+   */
+  packs?: string[] | undefined;
   /** From the engine at receive: the paths this update changes (overlap/store.ts). Absent: not asked. */
   paths?: ov.PushPaths | undefined;
   /** A commit githost made (commitFiles): its author, for the push event's head_commit. */
@@ -498,6 +516,10 @@ export const reviewRef = pulls.reviewRef;
  */
 /** How long a merged pack stays in R2 after a repack, for fetches that listed it. */
 const PACK_GRACE_MS = 15 * 60_000;
+/** The reclaim scan runs at most this often, and only after a deletion or a forced update. */
+const RECLAIM_EVERY_MS = 24 * 3600_000;
+/** A rewrite refused because a root moved, or failed, is tried again after this. */
+const RECLAIM_RETRY_MS = 10 * 60_000;
 
 /** Ref updates in one push past which only the default branch and the first few get events. */
 export const MAX_PUSH_EVENTS = 20;
@@ -1991,7 +2013,8 @@ export class Repo extends CountedDurableObject<Env> {
     await retain(this.ctx.storage, "tree_mirror", Date.now(), (t) =>
       this.mirrorPass(t),
     );
-    await this.repack();
+    // One engine call for packs a turn: a repack, else a reclaim step (CEILINGS.Repo).
+    if (!(await this.repack())) await this.reclaim();
     await this.collectPacks();
     await this.sweep();
     await this.reportStorage();
@@ -2545,11 +2568,11 @@ export class Repo extends CountedDurableObject<Env> {
    * R2 objects are deleted later (collectPacks), so a clone already streaming them finishes.
    * A failure throws, and the alarm retries.
    */
-  private async repack(): Promise<void> {
+  private async repack(): Promise<boolean> {
     const packs = this.packList();
     const plan = repackPlan(packs, undefined, repackMax(this.env));
     const repo = this.meta("key");
-    if (plan === null || repo === undefined) return;
+    if (plan === null || repo === undefined) return false;
     const merge = plan.map((i) => {
       const p = packs[i];
       if (p === undefined)
@@ -2611,6 +2634,276 @@ export class Repo extends CountedDurableObject<Env> {
     const at = await this.ctx.storage.getAlarm();
     if (at === null || at > now + PACK_GRACE_MS)
       await this.ctx.storage.setAlarm(now + PACK_GRACE_MS);
+    return true;
+  }
+
+  // ---- packs: the frozen-pack rewrite (ARCHITECTURE.md "Frozen-pack rewrite"; engine reclaim.rs) ----
+
+  /**
+   * What everything live is reachable from (ARCHITECTURE.md "Frozen-pack rewrite"): every ref and
+   * its peeled target; pull requests' heads, bases and merged commits; the merge queue's heads,
+   * bases and group heads; open decisions' heads; draft releases' targets that are commit ids;
+   * the push-hook registration's tree and bundle. Sorted, without repeats.
+   */
+  private reclaimRoots(): string[] {
+    // One query each: Durable Objects' SQLite caps the terms of a compound SELECT. Only object
+    // ids count (a queue entry's base or a release's target may name a branch).
+    const oids = (q: string) =>
+      this.sql
+        .exec<{ oid: string | null }>(q)
+        .toArray()
+        .flatMap((r) => (r.oid !== null && OID.test(r.oid) ? [r.oid] : []));
+    const all = new Set([
+      ...oids("SELECT oid FROM refs"),
+      ...oids("SELECT peeled AS oid FROM refs WHERE peeled IS NOT NULL"),
+      ...oids("SELECT head AS oid FROM reviews"),
+      ...oids("SELECT base AS oid FROM reviews WHERE base IS NOT NULL"),
+      ...oids(
+        "SELECT merged_oid AS oid FROM reviews WHERE merged_oid IS NOT NULL",
+      ),
+      ...oids(
+        "SELECT group_head AS oid FROM queue_entries WHERE group_head IS NOT NULL",
+      ),
+      ...oids("SELECT head AS oid FROM queue_entries"),
+      ...oids("SELECT base AS oid FROM queue_entries"),
+      ...oids(
+        "SELECT head AS oid FROM decisions WHERE state = 'open' AND head IS NOT NULL",
+      ),
+      ...oids("SELECT target AS oid FROM releases WHERE draft = 1"),
+      ...oids("SELECT tree AS oid FROM push_hook_registration"),
+      ...oids(
+        "SELECT bundle AS oid FROM push_hook_registration WHERE bundle IS NOT NULL",
+      ),
+    ]);
+    return [...all].sort();
+  }
+
+  /** The packs most recently replaced by a rewrite (at most 32), which pushes may not rely on. */
+  private reclaimed(): string[] {
+    return JSON.parse(this.meta("reclaim_gone") ?? "[]") as string[];
+  }
+
+  /** The scan's rows for the packs still live, in pack order. */
+  private packLive(): PackLive[] {
+    return this.sql
+      .exec<PackLive>(
+        "SELECT l.key, l.bytes, l.live, l.unreachable, l.duplicates FROM pack_live l JOIN packs p ON p.key = l.key ORDER BY p.seq",
+      )
+      .toArray();
+  }
+
+  /** When the next reclaim step is due, or null when none is. */
+  /**
+   * Packs a rewrite replaced, whose engine copies are still to be deleted (meta reclaim_forget).
+   * `due` once none is waiting in pack_garbage: with R2's copy gone, no fetch can bring one back.
+   */
+  private reclaimForget(): { keys: string[]; due: number } | undefined {
+    const keys = JSON.parse(this.meta("reclaim_forget") ?? "[]") as string[];
+    if (keys.length === 0) return undefined;
+    let due = 0;
+    for (const k of keys) {
+      const at = this.sql
+        .exec<{ at: number }>("SELECT at FROM pack_garbage WHERE key = ?", k)
+        .toArray()[0]?.at;
+      if (at !== undefined) due = Math.max(due, at + PACK_GRACE_MS + 1000);
+    }
+    return { keys, due };
+  }
+
+  private reclaimNext(): number | null {
+    const retry = Number(this.meta("reclaim_retry") ?? 0);
+    const forget = this.reclaimForget();
+    const other = this.reclaimOther(retry);
+    if (forget === undefined) return other;
+    const due = Math.max(retry, forget.due);
+    return other === null ? due : Math.min(other, due);
+  }
+
+  /** When a rewrite or a scan is next due (reclaimNext without the forget step). */
+  private reclaimOther(retry: number): number | null {
+    if (reclaimPick(this.packLive(), repackMax(this.env)) !== undefined)
+      return retry;
+    // A frozen pack that may overlap earlier ones, not scanned since it came: the scan's exact
+    // count settles it now (a merge never will), not on the daily cadence.
+    const unsettled =
+      this.sql
+        .exec(
+          "SELECT 1 FROM packs p WHERE p.bytes > ? AND p.duplicates > 0 AND NOT EXISTS (SELECT 1 FROM pack_live l WHERE l.key = p.key) LIMIT 1",
+          repackMax(this.env) / 2,
+        )
+        .toArray().length > 0;
+    if (unsettled) return retry;
+    if (this.meta("reclaim_due") !== "1") return null;
+    return Math.max(
+      retry,
+      Number(this.meta("reclaim_at") ?? 0) + RECLAIM_EVERY_MS,
+    );
+  }
+
+  private async scheduleReclaim(): Promise<void> {
+    const next = this.reclaimNext();
+    if (next !== null) await this.alarmBy(Math.max(next, Date.now()));
+  }
+
+  /**
+   * One reclaim step, at most one engine call: forget the engine's copies of packs a rewrite
+   * replaced once R2's are gone (reclaimForget), else rewrite the pack the last scan picked
+   * (reclaimPick), else scan if one is due. The rewrite's output replaces its pack in place (same
+   * position in the list), and only if every root now was a root the engine walked from: a push
+   * that landed meanwhile could need an object the copy dropped. The old pack goes to
+   * pack_garbage and leaves R2 with the merged packs (collectPacks). A failure is logged and
+   * retried after RECLAIM_RETRY_MS, so a repository that can't be scanned costs one call then.
+   */
+  private async reclaim(): Promise<void> {
+    const repo = this.meta("key");
+    const next = this.reclaimNext();
+    const now = Date.now();
+    if (repo === undefined || next === null) return;
+    if (next > now) return this.alarmBy(next);
+    const packs = this.packList();
+    const pick = reclaimPick(this.packLive(), repackMax(this.env));
+    const call = (action: string, body: unknown) =>
+      engineFetch(this.env, `${this.env.ENGINE_URL}/repos/${repo}/${action}`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          [OBJECTS]: String(packs.reduce((a, p) => a + p.objects, 0)),
+          [BYTES]: String(packs.reduce((a, p) => a + p.bytes, 0)),
+        },
+        body: JSON.stringify(body),
+      });
+    const keys = packs.map((p) => p.key);
+    const key = `${repo}/${now}-${crypto.randomUUID()}.pack`;
+    const pending = this.reclaimForget();
+    const forget =
+      pending !== undefined && pending.due <= now ? pending : undefined;
+    try {
+      const roots = this.reclaimRoots();
+      if (forget !== undefined) {
+        // A read that raced the swap may have fetched the old pack back into the engine's cache,
+        // which serves every object on its disk: the old pack's copy goes, now that R2's has.
+        const res = await call("forget", { keys: forget.keys, packs: keys });
+        if (!res.ok)
+          throw new Error(`forget: engine ${res.status}: ${await res.text()}`);
+        const done = new Set(forget.keys);
+        this.setMeta(
+          "reclaim_forget",
+          JSON.stringify(
+            (
+              JSON.parse(this.meta("reclaim_forget") ?? "[]") as string[]
+            ).filter((k) => !done.has(k)),
+          ),
+        );
+      } else if (pick === undefined) {
+        // A deletion or forced update while the scan runs sets it due again.
+        this.setMeta("reclaim_due", "");
+        const res = await call("scan", { packs: keys, roots });
+        if (!res.ok)
+          throw new Error(`scan: engine ${res.status}: ${await res.text()}`);
+        const out = await res.json<{ packs: PackLive[] }>();
+        this.ctx.storage.transactionSync(() => {
+          this.sql.exec("DELETE FROM pack_live");
+          for (const p of out.packs) {
+            this.sql.exec(
+              "INSERT INTO pack_live (key, bytes, live, unreachable, duplicates, at) VALUES (?, ?, ?, ?, ?, ?)",
+              p.key,
+              p.bytes,
+              p.live,
+              p.unreachable,
+              p.duplicates,
+              now,
+            );
+            // The may-overlap mark, settled by the exact count: no pack older than one scanned
+            // can appear later (merges and pushes append), so a zero stays true.
+            this.sql.exec(
+              "UPDATE packs SET duplicates = ? WHERE key = ?",
+              p.duplicates,
+              p.key,
+            );
+          }
+          this.setMeta("reclaim_at", String(now));
+        });
+      } else {
+        const res = await call("rewrite", {
+          packs: keys,
+          pack: pick,
+          roots,
+          key,
+        });
+        if (!res.ok)
+          throw new Error(`rewrite: engine ${res.status}: ${await res.text()}`);
+        const out = await res.json<{
+          objects: number;
+          bytes: number;
+          deduplicated: number;
+        }>();
+        const walked = new Set(roots);
+        const swapped = this.ctx.storage.transactionSync(() => {
+          const live = this.packList().some((p) => p.key === pick);
+          if (!live || !this.reclaimRoots().every((r) => walked.has(r)))
+            return false;
+          if (out.objects > 0)
+            // In place: the rewritten pack keeps its position, and holds nothing an older one does.
+            // Its cut (fetch/plan.ts) stays true when only unreachable objects left: what's kept
+            // links only to what's kept or to the bottom's history. Duplicates left to older packs
+            // can break that, so then it has none. `merged` gains the old pack: the copy holds only its
+            // objects, so a push checked against it doesn't overlap the copy (insertPack).
+            this.sql.exec(
+              `UPDATE packs SET key = ?, objects = ?, bytes = ?, duplicates = 0, merged = CASE WHEN merged IS NULL THEN ? ELSE merged || ',' || ? END${out.deduplicated > 0 ? ", bottom = NULL, heads = NULL" : ""} WHERE key = ?`,
+              key,
+              out.objects,
+              out.bytes,
+              pick,
+              pick,
+              pick,
+            );
+          else this.sql.exec("DELETE FROM packs WHERE key = ?", pick);
+          this.sql.exec("DELETE FROM pack_live WHERE key = ?", pick);
+          this.setMeta(
+            "reclaim_gone",
+            JSON.stringify([...this.reclaimed(), pick].slice(-32)),
+          );
+          this.setMeta(
+            "reclaim_forget",
+            JSON.stringify([
+              ...(JSON.parse(this.meta("reclaim_forget") ?? "[]") as string[]),
+              pick,
+            ]),
+          );
+          this.sql.exec(
+            "INSERT OR REPLACE INTO pack_garbage (key, at) VALUES (?, ?)",
+            pick,
+            now,
+          );
+          return true;
+        });
+        if (!swapped || out.objects === 0)
+          this.sql.exec(
+            "INSERT OR REPLACE INTO pack_garbage (key, at) VALUES (?, ?)",
+            key,
+            now,
+          );
+        if (!swapped)
+          this.setMeta("reclaim_retry", String(now + RECLAIM_RETRY_MS));
+        console.log(
+          `reclaim ${repo}: ${pick} → ${out.objects > 0 ? key : "nothing"} (${out.bytes} bytes)${swapped ? "" : ", refused: a root moved"}`,
+        );
+        await this.alarmBy(now + PACK_GRACE_MS);
+      }
+    } catch (e) {
+      if (forget === undefined && pick === undefined)
+        this.setMeta("reclaim_due", "1");
+      // The output may have reached R2 before the failure.
+      else if (forget === undefined)
+        this.sql.exec(
+          "INSERT OR REPLACE INTO pack_garbage (key, at) VALUES (?, ?)",
+          key,
+          now,
+        );
+      this.setMeta("reclaim_retry", String(now + RECLAIM_RETRY_MS));
+      console.error(`reclaim ${repo}: ${(e as Error).message}`);
+    }
+    await this.scheduleReclaim();
   }
 
   /** Delete merged packs from R2 once no fetch can still be reading them: one batched call. */
@@ -3087,6 +3380,7 @@ export class Repo extends CountedDurableObject<Env> {
     });
     await this.reportStorage();
     await this.scheduleRepack();
+    await this.scheduleReclaim();
   }
 
   private insertPack(
@@ -3234,6 +3528,9 @@ export class Repo extends CountedDurableObject<Env> {
     now: number,
     quiet = false,
   ): void {
+    // What this update may have left unreachable: the reclaim scan is due (frozen-pack rewrite).
+    if (u.new === ZERO_ID || (u.old !== ZERO_ID && u.forced !== false))
+      this.setMeta("reclaim_due", "1");
     if (u.new === ZERO_ID) {
       this.sql.exec("DELETE FROM refs WHERE name = ?", u.ref);
       // A deleted branch is no longer anyone's work (overlap/store.ts).
@@ -3434,9 +3731,18 @@ export class Repo extends CountedDurableObject<Env> {
         ? { repo: this.meta("name") ?? "", name: actor, kind: "agent" }
         : actor;
     const overlaps: ov.PushOverlap[] = [];
+    const rewritten = new Set(this.reclaimed());
     const done = this.ctx.storage.transactionSync(() => {
       const checked = updates.map((u) => {
         const cur = this.cur(u.ref);
+        if (u.packs?.some((k) => rewritten.has(k)) === true)
+          return {
+            u,
+            result: {
+              ref: u.ref,
+              error: "stale info (packs were rewritten meanwhile; push again)",
+            },
+          };
         if (cur !== u.old) {
           return {
             u,
@@ -3564,6 +3870,7 @@ export class Repo extends CountedDurableObject<Env> {
     await this.mirrorDue();
     await this.flush();
     if (pack !== undefined) await this.scheduleRepack();
+    await this.scheduleReclaim();
     return { results: done.results, overlaps };
   }
 

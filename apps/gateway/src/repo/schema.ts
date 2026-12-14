@@ -39,6 +39,7 @@ import provenance0002 from "../../migrations/provenance/0002-chain.sql";
 import core0003 from "../../migrations/core/0003-author-chain.sql";
 import core0004 from "../../migrations/core/0004-merged-oid.sql";
 import core0005 from "../../migrations/core/0005-pack-cuts.sql";
+import core0006 from "../../migrations/core/0006-pack-live.sql";
 import decisions0002 from "../../migrations/decisions/0002-by-chain.sql";
 import decisions0003 from "../../migrations/decisions/0003-null-ids.sql";
 import record0001 from "../../migrations/record/0001-summary.sql";
@@ -263,4 +264,5 @@ export const REPO_MIGRATIONS: readonly Migration[] = [
   { aspect: "decisions", version: 3, name: "null-ids", sql: decisions0003 },
   // users-and-agents: a person's kind is "user" in rows stored as "human".
   { aspect: "kinds", version: 1, name: "user", sql: kinds0001 },
+  { aspect: "core", version: 6, name: "pack-live", sql: core0006 },
 ];
