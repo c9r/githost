@@ -98,7 +98,13 @@ export async function normalize(
     const frame = () =>
       new Promise<void>((r) => requestAnimationFrame(() => r()));
     for (const el of islands) {
-      el.scrollIntoView({ block: "center" });
+      // An island is display: contents, with no box of its own to scroll to: scroll to the first
+      // of its elements that has one (a scroll to the island itself goes nowhere, and one below the
+      // fold would never be seen).
+      const boxed = [el, ...el.querySelectorAll("*")].find(
+        (e) => e.getClientRects().length > 0,
+      );
+      (boxed ?? el).scrollIntoView({ block: "center" });
       for (let i = 0; el.hasAttribute("ssr") && i < 600; i++) await frame();
       if (el.hasAttribute("ssr"))
         throw new Error(
