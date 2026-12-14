@@ -298,7 +298,7 @@ async function setGoal(c: V3Ctx): Promise<Response> {
     !(
       "refused" in
       (await runnerQueueStub(c.env, out.session.runner).enqueue(
-        { kind: "wake", agent: { login: out.agent }, session: id },
+        { kind: "wake", agent: out.jobAgent, session: id },
         out.owner,
       ))
     );
