@@ -2,6 +2,8 @@
 // Who works in the viewer's repositories (or, with ?org=, an org's they belong to): agents first
 // (the page's subject), then people. A row says who it is and what it may touch, in words ("Writes atlas, ledger · Reads
 // …"), so a person sees at a glance which agents can change what.
+import Blankslate from "../../components/Blankslate.astro";
+import type { IconName } from "../../components/icons";
 import IdentityMark from "../../components/IdentityMark.astro";
 import Label from "../../components/Label.astro";
 import PageHeader from "../../components/PageHeader.astro";
@@ -47,9 +49,9 @@ function lastAct(e: GitEvent): string {
 }
 const agents = people.filter((p) => p.kind === "agent").sort((a, b) => Number(!!a.revoked) - Number(!!b.revoked) || a.name.localeCompare(b.name));
 const humans = people.filter((p) => p.kind !== "agent").sort((a, b) => a.name.localeCompare(b.name));
-const groups = [
-  { id: "agents", title: "Agents", list: agents, none: "No agent works in your repositories yet." },
-  { id: "people", title: "People", list: humans, none: "No one else works in your repositories yet." },
+const groups: { id: string; title: string; list: Principal[]; icon: IconName; none: string; why: string }[] = [
+  { id: "agents", title: "Agents", list: agents, icon: "cpu", none: "No agents yet", why: "An agent works in your repositories with its own name and token. Make one in Settings › Agents, then give it access to a repository." },
+  { id: "people", title: "People", list: humans, icon: "people", none: "No one else yet", why: "People you give access to a repository show here, by what they can do." },
 ];
 /** "Writes atlas, ledger · Reads notes": access grouped by what it allows, strongest first. */
 const VERB: [string, string][] = [["admin", "Administers"], ["writer", "Writes"], ["reader", "Reads"]];
@@ -69,7 +71,7 @@ const access = (p: Principal) => VERB.map(([role, verb]) => ({ verb, repos: (p.r
     {groups.map((g) => (
       <section aria-labelledby={`${g.id}-h`} class="ag-sec">
         <h2 id={`${g.id}-h`} class="ag-h">{g.title} <span class="ag-n">{g.list.length}</span></h2>
-        {g.list.length === 0 ? <p class="ag-empty">{g.none}</p> : (
+        {g.list.length === 0 ? <Blankslate icon={g.icon} title={g.none} level={3}>{g.why}</Blankslate> : (
           <ul class="ag-sheet">
             {g.list.map((p) => (
               <li class:list={["ag-row", { revoked: p.revoked }]}>
@@ -251,13 +253,6 @@ const access = (p: Principal) => VERB.map(([role, verb]) => ({ verb, repos: (p.r
   }
   .revoked :global(.mark) {
     opacity: 0.55;
-  }
-  .ag-empty {
-    margin: 0;
-    padding: var(--space-4) var(--card-pad);
-    border: 1px dashed var(--border-default);
-    color: var(--fg-muted);
-    font-size: var(--text-sm);
   }
   @media (max-width: 33.99rem) {
     .ag-row {

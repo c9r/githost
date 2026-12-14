@@ -7,7 +7,10 @@ export const COPY = {
   /** v2 has no 404 line; written here in its craft and voice. */
   notFound: {
     title: "Page not found",
-    body: "Either it doesn't exist, or it's in a repository you can't read yet. Its admins can add you on its Access page.",
+    body: "Either it doesn't exist, or it's in a repository you can't read. If it's private, one of its admins can give you access.",
+    /** Signed out: a private page reads as missing until you sign in. */
+    bodySignedOut:
+      "Either it doesn't exist, or it's private. If you have access, sign in to see it.",
   },
   /** v2, "A new repository", verbatim. */
   emptyRepo: {

@@ -52,8 +52,8 @@ const describe = (i: LinkedIdentity) => i.email ?? `${i.providerName} account ${
 
     <section aria-labelledby="linked-h" class="set-sec">
       <div class="set-head">
-        <h2 id="linked-h">Sign-in methods</h2>
-        {identities.length > 0 && <p class="set-count">{identities.length === 1 ? "1 method" : `${identities.length} methods`}</p>}
+        <h2 id="linked-h">Linked accounts</h2>
+        {identities.length > 0 && <p class="set-count">{identities.length === 1 ? "1 account" : `${identities.length} accounts`}</p>}
       </div>
       <div class="set-sheet">
         {identities.length === 0 ? (

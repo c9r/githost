@@ -1,17 +1,21 @@
 ---
+// Something went wrong building the page. Says so plainly, offers to try again, and shows the
+// error's message only when there is one worth reporting (never a stand-in like "unknown error").
 import Button from "../components/Button.astro";
 import ErrorState from "../components/ErrorState.astro";
 import Layout from "../layouts/Layout.astro";
-import { dashboardPath, reposPath } from "../lib/format";
+import { dashboardPath } from "../lib/format";
 interface Props { error: unknown }
 const { error } = Astro.props;
-const message = error instanceof Error ? error.message : String(error ?? "unknown error");
+const message = error instanceof Error && error.message !== "" ? error.message : undefined;
+const signedIn = Astro.locals.me !== null;
+const here = Astro.url.pathname + Astro.url.search;
 ---
 <Layout title="Something went wrong">
   <ErrorState status={500} title="Something went wrong" icon="alert">
-    <p>This page couldn't be built. Reloading may work; if it keeps happening, this is the message to report:</p>
-    <pre class="err-msg" role="alert">{message}</pre>
-    <Fragment slot="actions"><Button variant="primary" href={dashboardPath()}>Go home</Button><Button href={reposPath()}>Repositories</Button></Fragment>
+    <p>githost couldn't show this page. Reloading often works.{message !== undefined && " If it keeps happening, report this message:"}</p>
+    {message !== undefined && <pre class="err-msg" role="alert">{message}</pre>}
+    <Fragment slot="actions"><Button variant="primary" href={here}>Try again</Button>{signedIn ? <Button href={dashboardPath()}>Go home</Button> : <Button href="/docs">Docs</Button>}</Fragment>
   </ErrorState>
 </Layout>
 <style>

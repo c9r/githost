@@ -1,14 +1,20 @@
 ---
+// Not found: the way on depends on who's reading. Signed in, Home and Repositories; signed
+// out (where a private page reads as missing), Sign in back to this page, and the docs.
 import Button from "../components/Button.astro";
 import ErrorState from "../components/ErrorState.astro";
 import Layout from "../layouts/Layout.astro";
 import { dashboardPath, reposPath } from "../lib/format";
 import { COPY } from "../lib/brand-copy";
 Astro.response.status = 404;
+const signedIn = Astro.locals.me !== null;
+const back = `/signin?${new URLSearchParams({ next: Astro.url.pathname + Astro.url.search })}`;
 ---
 <Layout title="Not found">
-  <ErrorState status={404} title={COPY.notFound.title} icon="search">
-    <p>{COPY.notFound.body}</p>
-    <Fragment slot="actions"><Button variant="primary" href={dashboardPath()}>Go home</Button><Button href={reposPath()}>Repositories</Button></Fragment>
+  <ErrorState status={404} title={COPY.notFound.title} icon="alert">
+    <p>{signedIn ? COPY.notFound.body : COPY.notFound.bodySignedOut}</p>
+    <Fragment slot="actions">{signedIn
+      ? <><Button variant="primary" href={dashboardPath()}>Go home</Button><Button href={reposPath()}>Repositories</Button></>
+      : <><Button variant="primary" href={back}>Sign in</Button><Button href="/docs">Docs</Button></>}</Fragment>
   </ErrorState>
 </Layout>
