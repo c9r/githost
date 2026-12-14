@@ -23,6 +23,8 @@ This page is for whoever runs an instance. It goes from a fresh clone to a runni
 
 **A Cloudflare account on the Workers Paid plan.** Containers are available only on Workers Paid ($5 a month minimum, with usage beyond the included amounts billed on top).
 
+**R2 enabled on that account.** No bucket can be made until it is: in the dashboard, **Storage & databases › R2 › Overview**, and complete the checkout that adds an R2 subscription. R2 has a free tier.
+
 **A domain on that account.** githost answers on one hostname, such as `git.example.com`, as a [custom domain](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/). The domain (`example.com`) must already be a zone on your account. The zone's plan sets the largest request body:
 
 | Zone plan | Largest request (so the largest single `git push`) |
@@ -33,7 +35,7 @@ This page is for whoever runs an instance. It goes from a fresh clone to a runni
 
 githost works on any of them. A push over the limit is refused at Cloudflare's edge, and larger repositories arrive through the import path in parts ([Large pushes](../using/repositories.md#large-pushes)).
 
-**What it costs.** At small scale, mostly the $5 plan. Containers bill for memory only while an instance runs, and they stop after 10 idle minutes. Clones stream from R2 without starting a container. [What a deployment is](deploy.md#cost) works through an example: 50 agents, 100 repositories, 20,000 pushes and 200,000 fetches a month, 50 GB of packs, for about **$15 a month**. A quiet instance for a small team costs little more than the plan. The thing that moves the bill is containers left busy around the clock: about $40 a month per always-on engine instance.
+**What it costs.** At small scale, mostly the $5 plan. Containers bill for memory only while an instance runs: the engine stops after 2 idle minutes, and the CI runner 5 minutes after its last job. Clones stream from R2 without starting a container. [What a deployment is](deploy.md#cost) works through an example: 50 agents, 100 repositories, 20,000 pushes and 200,000 fetches a month, 50 GB of packs, for about **$15 a month**. A quiet instance for a small team costs little more than the plan. The thing that moves the bill is containers left busy around the clock: about $40 a month per always-on engine instance.
 
 **On your machine:**
 - git
@@ -102,7 +104,14 @@ It asks for the hostname, and for the account if your login has more than one. I
 pnpm selfhost --host git.example.com --account <account-id>
 ```
 
-What it does, in order. Each step finds what already exists before creating anything:
+First it checks, reading only, what would otherwise stop it partway or deploy something it shouldn't, and says all of it before it builds anything:
+
+- **Uncommitted changes to tracked files** stop a deploy: the instance would run code no commit holds, while its version record names the commit. Commit them (a branch of your own is fine) or `git stash` them. Files git ignores, such as `githost.config.jsonc`, don't count, and `--dry-run` only warns.
+- **A checkout that isn't a release** gets a warning naming the newest release, since only releases passed the acceptance battery.
+- **R2 not enabled** on the account stops it, saying where to enable it.
+- **On a first deploy, a DNS record already on the hostname** stops it. The custom domain makes its own record, and wrangler would replace yours without asking. Delete the record if it's yours to replace, or choose another hostname. A record that only a wildcard (`*.example.com`) answers for is fine. A zone whose nameservers aren't Cloudflare's gets a warning: the custom domain needs the zone Active on your account.
+
+Then, in order. Each step finds what already exists before creating anything:
 
 1. **Builds** the WebAssembly protocol module and the web UI.
 2. **D1 databases, the R2 bucket and its lifecycle rules, and the queues**, all named `githost-*`. The list comes from `apps/gateway/wrangler.production.jsonc`, so whatever a release adds is created the next time you run it. It turns on read replication for each D1 database, so reads are served near whoever makes them.
@@ -217,7 +226,7 @@ The dry run and githost's gate check everything that doesn't need a Cloudflare a
 - **Secrets through `wrangler deploy --secrets-file`** on the first deploy, and kept across later deploys.
 - **The custom domain** coming up, and the wait for it before migrating.
 - **The CI sandbox in a Container:** whether bubblewrap starts inside a Cloudflare Container (it needs user namespaces). The runner logs its isolation mode in every job's log. If bubblewrap doesn't start, CI refuses every job until the coming container-as-boundary mode lands. If it does start, that mode never triggers.
-- **Rotating `INTERNAL_SECRET` with containers running:** engine and runner containers started before the rotation may hold the old credential until they stop (10 idle minutes). Watch for refused internal calls in that window.
+- **Rotating `INTERNAL_SECRET` with containers running:** engine and runner containers started before the rotation may hold the old credential until they stop (the engine after 2 idle minutes, the runner after 5). Watch for refused internal calls in that window.
 - **Container startup** in production: the engine and runner starting from the copied images, reaching the gateway, and `git clone --depth 1` (the engine path) working.
 - **Rollback** with `wrangler rollback` putting back a version whose containers and Durable Objects behave, and point-in-time recovery of D1 and Durable Objects.
 - **Sign-in round-trips** with real GitHub, Google and OIDC providers, beyond the local mock.
@@ -230,8 +239,11 @@ After a first deploy, run the checks in [First real deploy: a staging instance](
 A new account's first deploy is best a staging instance: the same code under its own names and hostname, with the acceptance interface on so githost's test battery can run against it. Production can go beside it in the same account later, under the default prefix. Here, the domain is `githost.ai` and staging answers at `staging.githost.ai`. Use your own.
 
 **Before you start:**
-- The account is on **Workers Paid**.
+- The account is on **Workers Paid**, and **R2 is enabled** on it (Storage & databases › R2 › Overview).
 - `githost.ai` is a zone on the account, and its status is **Active**: its nameservers point at Cloudflare. Nothing else (no DNS record, no other Worker) uses `staging.githost.ai`.
+- The checkout is a release (`git checkout v…`, [Install](#install)), with no uncommitted changes to tracked files.
+
+`pnpm selfhost` checks these too, before it builds or creates anything (step 3 below, **Preflight**), but finding out now saves a run. Before the first deploy, `dig +short staging.githost.ai` should print nothing, and `dig +short NS githost.ai` should print two `*.ns.cloudflare.com` names.
 - You're signed in with `wrangler login`, or `CLOUDFLARE_API_TOKEN` holds [the API token](#the-api-token), scoped to that account and the `githost.ai` zone.
 - The images: until they're published publicly, a GitHub token that can read them, in `GITHOST_GHCR_TOKEN` ([Container images](#container-images)). Add `--image-source ghcr.io/<owner>` if they're built in your own GitHub repository.
 
@@ -257,13 +269,15 @@ pnpm selfhost --config githost.staging.jsonc --host staging.githost.ai --prefix 
 
 It runs these steps in order, each under its own heading:
 - **Settings**, then **Cloudflare account**: the account it found, saved to `githost.staging.jsonc`. With several accounts, it asks which one, or takes `--account <id>`.
+- **Version**: the release it deploys, "(a new instance)".
+- **Preflight**: the release, "R2 enabled", "staging.githost.ai has no DNS record of its own yet" and "githost.ai is on Cloudflare's nameservers". A ⚠ line is a warning and the run goes on; a ✗ stops it before anything is built, naming what to do. Fix that and rerun.
 - **Building**: the WebAssembly module and the web UI, a minute or two the first time.
-- **D1 databases**: `githost-staging-accounts` and `githost-staging-index`, each with "(read replication auto)".
+- **D1 databases**: `githost-staging-accounts`, with "(read replication auto)".
 - **R2**: the bucket `githost-staging-packs` and its three lifecycle rules.
 - **Queues**: eleven `githost-staging-*` queues.
 - **Container images**: "pulling from ghcr.io/… with GITHOST_GHCR_TOKEN", then the engine and runner copied into `registry.cloudflare.com/<account>/githost-staging-{engine,runner}` and pinned by digest. The first copy moves the whole images. Later runs copy only the layers that changed.
 - **Configuration**: the generated wrangler configs.
-- **Secrets**: "setting INTERNAL_SECRET, AUTH_SECRET, JOB_TOKEN_KEYS, SETUP_TOKEN, ADMIN_CLAIM, ACCEPTANCE_TOKEN".
+- **Secrets**: "setting INTERNAL_SECRET, AUTH_SECRET, JOB_TOKEN_KEYS, VAPID_KEYS, SETUP_TOKEN, ADMIN_CLAIM, ACCEPTANCE_TOKEN".
 - **Deploy**: three `wrangler deploy` runs on the first deploy (the gateway without the web binding, the web UI, then the gateway again). The container deploys take the longest.
 - **Migrations**: it waits for `https://staging.githost.ai` to answer while the custom domain gets its DNS record and certificate, a minute or two and at most five. Then it syncs until "pending: 0".
 - **The summary**: the URL, the **claim link** and the **`ACCEPTANCE_TOKEN`**, each shown once. Put both in a password manager now.
