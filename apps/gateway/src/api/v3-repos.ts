@@ -526,7 +526,7 @@ async function listCollaborators(c: V3Ctx): Promise<Response> {
   });
   const res = pageResponse(c, pg, items, nextAfter !== null);
   // Ours: whether this list leaves out roles through the org and its teams (the page says so).
-  res.headers.set("x-githost-people", trimmed ? "trimmed" : "all");
+  res.headers.set("x-githost-members", trimmed ? "trimmed" : "all");
   const link = res.headers.get("link");
   if (nextAfter !== null && link !== null)
     res.headers.set(

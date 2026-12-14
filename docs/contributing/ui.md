@@ -221,7 +221,7 @@ The server still decides: hiding a control is a courtesy, never the check.
   highest role comes from ("via team geo", "as an owner of acme", "added directly, limited to
   agents/**"; the group head carries the role, the side only a more exact one: Maintain, Triage)
   and the next source if any. A reader outside the owning org gets a trimmed list (the API's
-  `X-Githost-People: trimmed`): no counts, and a line in the sheet's foot. Anyone who reads the repository sees it. No tab: the
+  `X-Githost-Members: trimmed`): no counts, and a line in the sheet's foot. Anyone who reads the repository sees it. No tab: the
   code page's "Access" box (the repository's own grants, "Added directly to <repo>:") links it as "Everyone with access". A page of 100 by login, Next by the API's Link; group
   counts only when everyone is on the one page.
 - **Organization settings** (`/orgs/<org>/settings`, `orgSettingsPath(org, q?)`; the org's
