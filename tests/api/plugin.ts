@@ -6,8 +6,10 @@
 import assert from "node:assert/strict";
 import {
   Courier,
+  Meter,
   goalSection,
   port,
+  reporter,
 } from "../../plugins/githost/hooks/register.ts";
 import { live, session } from "../../plugins/githost/test/live.ts";
 import type { Helpers } from "./types.ts";
@@ -61,10 +63,14 @@ export async function run(t: Helpers): Promise<void> {
           body: { title: "Index the field notes" },
         },
       );
-      const runner = await ok<{ id: string }>("POST", "/api/v3/user/runners", {
-        auth: bearer(maya),
-        body: { name: `pl-${R}`, capacity: 1 },
-      });
+      const runner = await ok<{ id: string; token: string }>(
+        "POST",
+        "/api/v3/user/runners",
+        {
+          auth: bearer(maya),
+          body: { name: `pl-${R}`, capacity: 1 },
+        },
+      );
       // The agent's own token, narrowed as a program narrows its workers'.
       const minted = await ok<{ token: string }>(
         "POST",
@@ -174,6 +180,82 @@ export async function run(t: Helpers): Promise<void> {
           s.transcript[1] ?? "",
           new RegExp(`your session's goal was cleared by ${maya.name}$`),
         );
+
+        // Metering, as a runner's session does it: the runner takes the start, and the session's
+        // own token (all a runner session's MCP connection holds) reports what each turn used.
+        const job = await ok<{ job: { id: string } }>(
+          "POST",
+          "/api/runner/jobs/take",
+          { auth: bearer(runner), body: { wait: 0 } },
+        );
+        await ok("POST", `/api/runner/jobs/${job.job.id}/ack`, {
+          auth: bearer(runner),
+          body: { ok: true },
+        });
+        const minted2 = await ok<{ token: string }>(
+          "POST",
+          `/api/runner/sessions/${started.id}/token`,
+          { auth: bearer(runner) },
+        );
+        const own = await session(t.BASE, minted2.token);
+        const report = reporter(own.host);
+        const sends: Parameters<typeof report>[1][] = [];
+        const meter = new Meter(
+          async (session, turns) => {
+            sends.push(turns);
+            await report(session, turns);
+          },
+          () => started.id,
+        );
+        await meter.started();
+        meter.add(
+          {
+            model: "claude-opus-5-5",
+            input_tokens: 1000,
+            output_tokens: 50,
+            cache_read_input_tokens: 5000,
+            cache_creation_input_tokens: 300,
+          },
+          undefined,
+        );
+        await meter.completed();
+        assert.equal(
+          meter.waiting.length,
+          0,
+          `every turn reported: ${await report(started.id, [
+            ...meter.waiting,
+          ]).then(
+            () => "",
+            (e: unknown) => String(e),
+          )}`,
+        );
+        await report(started.id, sends.flat()); // a resumed plugin sending them again
+        const listed = await ok<{
+          sessions: {
+            id: string;
+            reported_usage: {
+              activity: string;
+              turns: number;
+              models: {
+                model: string;
+                requests: number;
+                input_tokens: number;
+              }[];
+            } | null;
+          }[];
+        }>("GET", `/api/v3/users/${scribe}/sessions`, { auth: bearer(maya) });
+        const mine = listed.sessions.find((x) => x.id === started.id);
+        assert.ok(mine !== undefined);
+        const opus = mine.reported_usage?.models.find(
+          (m) => m.model === "claude-opus-5-5",
+        );
+        assert.equal(mine.reported_usage?.activity, "idle");
+        assert.deepEqual(
+          [opus?.requests, opus?.input_tokens],
+          [1, 1000],
+          "counted once",
+        );
+        await own.client.close();
       } finally {
         await s.client.close();
       }

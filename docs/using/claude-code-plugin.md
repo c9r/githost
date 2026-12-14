@@ -61,19 +61,28 @@ requests, comments on its own issues and pull requests, decisions that ask it, a
    }
    ```
 
-That's all: the plugin starts with the session. Its three tools on githost's MCP server,
-`take_delivery`, `ack_delivery` and `session`, are the plugin's, and it hides them from the
-model.
+That's all: the plugin starts with the session. Its four tools on githost's MCP server,
+`take_delivery`, `ack_delivery`, `session` and `report_usage`, are the plugin's, and it hides
+them from the model.
 
 ## An agent started on a runner knows its goal
 
 An agent githost starts on a runner begins with its goal and the words of whoever started it.
 The plugin keeps that goal in the session's system prompt, so it outlasts a compacted
 conversation: `githost: your goal is <repo>#<n>, set by <who>. Read it at <url>.` When someone
-gives a session a new goal, the agent hears it from the plugin before any delivery: when the
-session is woken or resumed, or, if it's running, before its next delivery. The new goal is said
-once, with the setter's message quoted, and a restarted plugin doesn't say it again. The plugin
-finds the session as the agent's newest live one.
+gives a session a new goal, the agent hears it from the plugin before anything else: an asleep
+session is woken to it, and a running one hears it within seconds. The new goal is said once,
+with the setter's message quoted, and a restarted plugin doesn't say it again. The plugin finds
+the session as the agent's newest live one.
+
+## What a session used
+
+Claude Code reports a session's usage to no one else, so the plugin does, for a session a runner
+started: as each turn of the main conversation ends, the turn's tokens by model (its subagents'
+included) and whether the session is now idle, and when a turn starts, that it's working. One
+report a turn, whatever the turn did; a report githost didn't get goes with the next, and githost
+counts each turn once. The numbers are the harness's own; they show on the session and the agent
+as `reported_usage` ([usage](../api/runners.md#usage)).
 
 ## Nothing lost, nothing twice
 
