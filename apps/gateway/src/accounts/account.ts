@@ -651,7 +651,10 @@ const ENDED =
 export const MAX_LIVE_TOKENS = 500;
 
 /** One page of personal access tokens that ended more than 90 days ago (src/retention.ts). */
-export function pruneEndedTokens(sql: SqlStorage, now: number): number | null {
+export function pruneEndedTokens(
+  sql: SqlStorage,
+  now: number,
+): number | undefined {
   return pruneByTime(sql, {
     table: "tokens",
     time: ENDED,
@@ -3043,7 +3046,7 @@ export class Account extends CountedDurableObject<Env> {
     );
     await retain(this.ctx.storage, "transcripts-age", now, async (t) => {
       const login = this.info()?.login;
-      if (login === undefined) return null;
+      if (login === undefined) return undefined;
       const r = TranscriptsSql.expire(this.sql, login, t);
       if (r.dropped)
         await retainBy(

@@ -1991,7 +1991,7 @@ export class Repo extends CountedDurableObject<Env> {
     // engine 1 + D1 ≤ 1 and nothing else, and everything below runs on the next turn, at once. So
     // the record adds nothing to the other turns' subrequests, whatever else is due.
     const recordAt = this.passDue("record");
-    if (recordAt !== null && recordAt <= Date.now()) {
+    if (recordAt !== undefined && recordAt <= Date.now()) {
       await retain(this.ctx.storage, "record", Date.now(), (t) =>
         this.recordPass(t),
       );
@@ -2001,7 +2001,7 @@ export class Repo extends CountedDurableObject<Env> {
     // So does a page of check runs' archive (ci/retention.ts: ≤ ARCHIVE_PAGE R2 puts), scheduled
     // by retention() below. Its next page waits a second, so the other turn runs between pages.
     const archiveAt = this.passDue("ci_archive");
-    if (archiveAt !== null && archiveAt <= Date.now()) {
+    if (archiveAt !== undefined && archiveAt <= Date.now()) {
       await retain(this.ctx.storage, "ci_archive", Date.now(), async (t) => {
         const next = await archiveChecks(
           this.ctx.storage,
@@ -2009,7 +2009,7 @@ export class Repo extends CountedDurableObject<Env> {
           this.meta("key") ?? "",
           t,
         );
-        return next === null ? null : Math.max(next, t + 1000);
+        return next === undefined ? undefined : Math.max(next, t + 1000);
       });
       await this.ctx.storage.setAlarm(Date.now());
       return;
@@ -2037,7 +2037,7 @@ export class Repo extends CountedDurableObject<Env> {
           this.headRef() ?? null,
           t,
         );
-        return a === null ? b : b === null ? a : Math.min(a, b);
+        return a === undefined ? b : b === undefined ? a : Math.min(a, b);
       }),
     );
     await this.flush();
@@ -2062,27 +2062,22 @@ export class Repo extends CountedDurableObject<Env> {
     await this.retention(Date.now());
     // A record compute due later (or due now, armed meanwhile) keeps the alarm set for its turn.
     const recordNext = this.passDue("record");
-    if (recordNext !== null) await this.alarmBy(recordNext);
+    if (recordNext !== undefined) await this.alarmBy(recordNext);
   }
 
-  /** When a pass of _retention (src/retention.ts) is next due, or null when it has no row. */
-  private passDue(pass: string): number | null {
-    return (
-      this.sql
-        .exec<{ due: number }>(
-          "SELECT due FROM _retention WHERE pass = ?",
-          pass,
-        )
-        .toArray()[0]?.due ?? null
-    );
+  /** When a pass of _retention (src/retention.ts) is next due, or undefined when it has no row. */
+  private passDue(pass: string): number | undefined {
+    return this.sql
+      .exec<{ due: number }>("SELECT due FROM _retention WHERE pass = ?", pass)
+      .toArray()[0]?.due;
   }
 
-  /** One record compute; due again shortly if refs moved while it ran, else done (null). */
-  private async recordPass(now: number): Promise<number | null> {
+  /** One record compute; due again shortly if refs moved while it ran, else done (undefined). */
+  private async recordPass(now: number): Promise<number | undefined> {
     const stale = record.recordStale(this.sql);
-    if (!stale && !record.issuesBuilding(this.sql)) return null;
+    if (!stale && !record.issuesBuilding(this.sql)) return undefined;
     const s = this.state();
-    if (s.key === null) return null;
+    if (s.key === null) return undefined;
     const tx = <T>(fn: () => T) => this.ctx.storage.transactionSync(fn);
     const st = { key: s.key, packs: s.packs, head: s.head, refs: s.refs };
     // Refs moved: the summary and the index together. Else the issue index's next rebuild page alone.
@@ -2091,11 +2086,11 @@ export class Repo extends CountedDurableObject<Env> {
       if (moved) return now + record.RECORD_DELAY_MS;
       return record.issuesBuilding(this.sql)
         ? now + record.ISSUES_PAGE_DELAY_MS
-        : null;
+        : undefined;
     }
     return (await record.issuesPage(this.env, this.sql, tx, st))
       ? now + record.ISSUES_PAGE_DELAY_MS
-      : null;
+      : undefined;
   }
 
   /** GET /api/repos/:repo/record/board[?project=] (repo/record.ts readBoard): DO SQL only. */
@@ -2534,7 +2529,7 @@ export class Repo extends CountedDurableObject<Env> {
     // Not retention, but the same bounded pages: the search index's backfill after the upgrade.
     await retain(this.ctx.storage, "search_fts", now, (t) =>
       this.ctx.storage.transactionSync(() => rs.ftsBackfill(this.sql))
-        ? null
+        ? undefined
         : t,
     );
     // And involvement's: open items' snapshots to their people's Inbox DOs, a page per pass.
@@ -2544,7 +2539,7 @@ export class Repo extends CountedDurableObject<Env> {
   }
 
   /** One page of the record feed (repo/record-feed.ts): sent, then forgotten. Null when none are left. */
-  private async recordFeedPass(now: number): Promise<number | null> {
+  private async recordFeedPass(now: number): Promise<number | undefined> {
     const ident = repoIdentity(this.sql);
     const id = ident?.id;
     // This repository's shard (events/shards.ts), as its outbox's.
@@ -2555,7 +2550,7 @@ export class Repo extends CountedDurableObject<Env> {
     // A repository without an id has no key in any Inbox; a host without the queue has no Inboxes to feed.
     if (id === undefined || q === undefined) {
       feedDrop(this.sql);
-      return null;
+      return undefined;
     }
     const page = feedPage(this.sql, id);
     if (page.messages.length > 0)
@@ -2563,17 +2558,17 @@ export class Repo extends CountedDurableObject<Env> {
         page.messages.map((body) => ({ body, contentType: "json" as const })),
       );
     feedSent(this.sql, page.sent);
-    return page.more ? now : null;
+    return page.more ? now : undefined;
   }
 
   /** One involvement backfill page (search/involve.ts): sent, then the cursor moves. Null when done. */
-  private async involveBackfill(now: number): Promise<number | null> {
+  private async involveBackfill(now: number): Promise<number | undefined> {
     const page = involveBackfill(this.sql);
     const repo = repoIdentity(this.sql);
-    if (page === null || repo === undefined) return null;
+    if (page === null || repo === undefined) return undefined;
     if (page.items.length > 0) {
       const notify = keyedQueue(this.env, "NOTIFY_QUEUE", repoKey(repo));
-      if (notify === undefined) return null;
+      if (notify === undefined) return undefined;
       const handle = this.meta("name") ?? handleOf(repo.full_name);
       await notify.sendBatch(
         involveMessages(repo, handle, page.items, now).map((body) => ({
@@ -2584,7 +2579,7 @@ export class Repo extends CountedDurableObject<Env> {
       involveSent(this.sql, page.items);
     }
     this.setMeta("involve_backfill_through", String(page.through));
-    return page.through >= Number.MAX_SAFE_INTEGER ? null : now;
+    return page.through >= Number.MAX_SAFE_INTEGER ? undefined : now;
   }
 
   // ---- export and restore (repo/export.ts, docs/selfhost/backup.md) ----
@@ -4690,13 +4685,13 @@ export class Repo extends CountedDurableObject<Env> {
   }
 
   /** One page of the mirror's rebuild (an engine `tree-delta` call). Returns when it's next due. */
-  private async mirrorPass(now: number): Promise<number | null> {
+  private async mirrorPass(now: number): Promise<number | undefined> {
     const head = this.headRef() ?? null;
     const tip = head === null ? null : this.cur(head);
     const want = this.ctx.storage.transactionSync(() =>
       tm.due(this.sql, head, tip === ZERO_ID ? null : tip),
     );
-    if (want === null) return null;
+    if (want === null) return undefined;
     const res = await engineFetch(
       this.env,
       `${this.env.ENGINE_URL}/repos/${this.meta("key")}/tree-delta`,
@@ -4727,7 +4722,7 @@ export class Repo extends CountedDurableObject<Env> {
     );
     // Another page, or the tip moved again while this rebuild ran: due now. Else nothing to do.
     if (!done) return now;
-    return tm.stale(this.sql, head, tip) ? now : null;
+    return tm.stale(this.sql, head, tip) ? now : undefined;
   }
 
   /** The tree mirror's state (GET /api/admin/repos/{r}/tree-mirror: tests and measurements). */

@@ -60,9 +60,9 @@ export async function expireCiLogs(
   packs: R2Bucket,
   key: string,
   now: number,
-): Promise<number | null> {
+): Promise<number | undefined> {
   const sql = storage.sql;
-  if (!hasCi(sql) || key === "") return null;
+  if (!hasCi(sql) || key === "") return undefined;
   const keep = retentionDays(sql) * DAY;
   const rows = sql
     .exec<{
@@ -110,12 +110,15 @@ export async function expireCiLogs(
         "SELECT completed_at AS t FROM ci_checks WHERE expired_at IS NULL AND completed_at IS NOT NULL ORDER BY completed_at LIMIT 1",
       )
       .toArray()[0]?.t ?? null;
-  return oldest === null ? null : oldest + keep;
+  return oldest === null ? undefined : oldest + keep;
 }
 
 /** One page of artifact rows 90 days past their end (expired or failed: expires_at; deleted: updated_at). */
-export function pruneArtifactRows(sql: SqlStorage, now: number): number | null {
-  if (!hasCi(sql)) return null;
+export function pruneArtifactRows(
+  sql: SqlStorage,
+  now: number,
+): number | undefined {
+  if (!hasCi(sql)) return undefined;
   return pruneByTime(sql, {
     table: "ci_artifacts",
     time: "(CASE status WHEN 'deleted' THEN updated_at ELSE expires_at END)",
@@ -135,8 +138,11 @@ export const STALE_UPLOAD_KEEP_MS = DAY;
  * unfinished a day after they began (an upload's accessed_at is its created_at until it's ready,
  * so the LRU index serves it). Their parts are aborted by the bucket's multipart rule.
  */
-export function pruneCacheRows(sql: SqlStorage, now: number): number | null {
-  if (!hasCi(sql)) return null;
+export function pruneCacheRows(
+  sql: SqlStorage,
+  now: number,
+): number | undefined {
+  if (!hasCi(sql)) return undefined;
   const gone = pruneByTime(sql, {
     table: "ci_caches",
     time: "deleted_at",
@@ -155,7 +161,11 @@ export function pruneCacheRows(sql: SqlStorage, now: number): number | null {
     page: ROW_PAGE,
     now,
   });
-  return gone === null ? stale : stale === null ? gone : Math.min(gone, stale);
+  return gone === undefined
+    ? stale
+    : stale === undefined
+      ? gone
+      : Math.min(gone, stale);
 }
 
 /** When a check run's output.text and steps move to R2: 90 days after completed_at (fixed). */
@@ -183,9 +193,9 @@ export async function archiveChecks(
   packs: R2Bucket,
   key: string,
   now: number,
-): Promise<number | null> {
+): Promise<number | undefined> {
   const sql = storage.sql;
-  if (!hasCi(sql) || key === "") return null;
+  if (!hasCi(sql) || key === "") return undefined;
   const rows = sql
     .exec<{
       id: number;
@@ -236,15 +246,15 @@ export async function archiveChecks(
  * turns 90 days old, or null when there's none. Local SQL only: the Repo alarm's other turn
  * schedules the archive's own turn with it (repo.ts).
  */
-export function archiveDue(sql: SqlStorage, now: number): number | null {
-  if (!hasCi(sql)) return null;
+export function archiveDue(sql: SqlStorage, now: number): number | undefined {
+  if (!hasCi(sql)) return undefined;
   const oldest =
     sql
       .exec<{ t: number | null }>(
         "SELECT completed_at AS t FROM ci_checks WHERE archived_at IS NULL AND completed_at IS NOT NULL ORDER BY completed_at, id LIMIT 1",
       )
       .toArray()[0]?.t ?? null;
-  return oldest === null ? null : Math.max(now, oldest + ARCHIVE_AFTER_MS);
+  return oldest === null ? undefined : Math.max(now, oldest + ARCHIVE_AFTER_MS);
 }
 
 /** A check run's archived output.text and steps: one R2 get (undefined if it had none). */

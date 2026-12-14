@@ -197,9 +197,9 @@ export function recheckWake(
   waiting: boolean,
   ready: boolean,
   at: number,
-): { wake?: WakeMessage; next: number | null } {
+): { wake?: WakeMessage; next: number | undefined } {
   const held = heldOf(sql);
-  if (held === undefined) return { next: null };
+  if (held === undefined) return { next: undefined };
   const row = sql
     .exec<{ took_at: number | null; sent_at: number | null }>(
       "SELECT took_at, sent_at FROM wake WHERE k = 1",
@@ -207,13 +207,13 @@ export function recheckWake(
     .one();
   if (!ready || row.sent_at !== null) {
     sql.exec("UPDATE wake SET held = NULL WHERE k = 1");
-    return { next: null };
+    return { next: undefined };
   }
   if (waiting) return { next: at + WAKE_AFTER_MS };
   if (row.took_at !== null && at - row.took_at < WAKE_AFTER_MS)
     return { next: row.took_at + WAKE_AFTER_MS };
   return {
     wake: said(sql, held.login, held.causedBy, held.reasons, at),
-    next: null,
+    next: undefined,
   };
 }

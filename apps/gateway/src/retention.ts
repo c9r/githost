@@ -4,7 +4,7 @@
 // Each window is a *pass*: one bounded page of DO-local deletes (and at most a fixed number of
 // batched R2 deletes), judged by a time stored in the row itself, never by when an object was
 // uploaded or a lifecycle rule (a restore re-uploads every object). A pass returns when it is
-// next due: `now` while a page was full, the time its oldest kept row comes due, or null when
+// next due: `now` while a page was full, the time its oldest kept row comes due, or undefined when
 // nothing is left to expire. The DO's alarm runs every pass; `retain` skips one that isn't due
 // yet and keeps the alarm set for the earliest.
 
@@ -19,10 +19,10 @@ export async function alarmBy(
 
 // Due times live in `_retention`, made by each class's "retention" migration
 // (migrations/retention/0001-due.sql); a class that runs passes lists it.
-const dueOf = (sql: SqlStorage, pass: string): number | null =>
+const dueOf = (sql: SqlStorage, pass: string): number | undefined =>
   sql
     .exec<{ due: number }>("SELECT due FROM _retention WHERE pass = ?", pass)
-    .toArray()[0]?.due ?? null;
+    .toArray()[0]?.due;
 
 /**
  * Run `pass` if it is due (or has never run), record when it's next due, and keep the alarm set
@@ -33,19 +33,20 @@ export async function retain(
   storage: DurableObjectStorage,
   name: string,
   now: number,
-  pass: (now: number) => number | null | Promise<number | null>,
+  pass: (now: number) => number | undefined | Promise<number | undefined>,
 ): Promise<void> {
   const sql = storage.sql;
   const due = dueOf(sql, name);
-  if (due !== null && due > now) return alarmBy(storage, due);
-  let next: number | null;
+  if (due !== undefined && due > now) return alarmBy(storage, due);
+  let next: number | undefined;
   try {
     next = await pass(now);
   } catch (e) {
     console.error(`retention ${name}: ${(e as Error).message}`);
     next = now + 60_000;
   }
-  if (next === null) sql.exec("DELETE FROM _retention WHERE pass = ?", name);
+  if (next === undefined)
+    sql.exec("DELETE FROM _retention WHERE pass = ?", name);
   else {
     sql.exec(
       "INSERT OR REPLACE INTO _retention (pass, due) VALUES (?, ?)",
@@ -66,7 +67,7 @@ export async function retainBy(
   at: number,
 ): Promise<void> {
   const due = dueOf(storage.sql, name);
-  if (due !== null && due <= at) return;
+  if (due !== undefined && due <= at) return;
   storage.sql.exec(
     "INSERT OR REPLACE INTO _retention (pass, due) VALUES (?, ?)",
     name,
@@ -97,7 +98,7 @@ export function prunePrefix(
     now: number;
     before?: ((through: number) => void) | undefined;
   },
-): { through: number; next: number | null } {
+): { through: number; next: number | undefined } {
   const where = o.where !== undefined ? ` WHERE ${o.where}` : "";
   const args = o.args ?? [];
   const rows = sql
@@ -136,7 +137,7 @@ export function prunePrefix(
     next:
       rest !== undefined && (o.keepAbove === undefined || rest.k < o.keepAbove)
         ? rest.t + o.keepMs
-        : null,
+        : undefined,
   };
 }
 
@@ -157,7 +158,7 @@ export function pruneByTime(
     page: number;
     now: number;
   },
-): number | null {
+): number | undefined {
   const and = o.where !== undefined ? ` AND ${o.where}` : "";
   const gone = sql
     .exec(
@@ -173,5 +174,5 @@ export function pruneByTime(
         `SELECT ${o.time} AS t FROM ${o.table} WHERE ${o.time} IS NOT NULL${and} ORDER BY ${o.time} LIMIT 1`,
       )
       .toArray()[0]?.t ?? null;
-  return oldest === null ? null : oldest + o.keepMs;
+  return oldest === null ? undefined : oldest + o.keepMs;
 }

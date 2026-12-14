@@ -626,7 +626,7 @@ export function pruneOutbox(
   sql: SqlStorage,
   now: number,
   keepNewest = 0,
-): number | null {
+): number | undefined {
   const top =
     sql
       .exec<{ s: number | null }>("SELECT MAX(seq) AS s FROM repo_events")
@@ -669,7 +669,7 @@ export function pruneOutbox(
           page: PRUNE_PAGE,
           now,
         })
-      : { through: 0, next: null };
+      : { through: 0, next: undefined };
   const old =
     keepNewest > 0
       ? prunePrefix(sql, {
@@ -683,14 +683,14 @@ export function pruneOutbox(
           page: PRUNE_PAGE,
           now,
         })
-      : { through: 0, next: null };
+      : { through: 0, next: undefined };
   const through = Math.max(week.through, unlisted.through, old.through);
   if (through > prunedThrough(sql))
     setMeta(sql, "events_pruned_through", String(through));
   const due = [week.next, unlisted.next, old.next].filter(
-    (t): t is number => t !== null,
+    (t) => t !== undefined,
   );
-  return due.length > 0 ? Math.min(...due) : null;
+  return due.length > 0 ? Math.min(...due) : undefined;
 }
 
 /**

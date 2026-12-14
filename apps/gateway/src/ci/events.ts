@@ -16,7 +16,10 @@ const PAGE = 2_000;
  * One page of CI events past the window, oldest first by their own `at` (src/retention.ts). The
  * highest seq deleted goes in meta `ci_events_pruned_through`, so a cursor behind it gets 410.
  */
-export function pruneCiEvents(sql: SqlStorage, now: number): number | null {
+export function pruneCiEvents(
+  sql: SqlStorage,
+  now: number,
+): number | undefined {
   if (
     sql
       .exec(
@@ -24,7 +27,7 @@ export function pruneCiEvents(sql: SqlStorage, now: number): number | null {
       )
       .toArray().length === 0
   )
-    return null;
+    return undefined;
   const { through, next } = prunePrefix(sql, {
     table: "ci_events",
     key: "seq",

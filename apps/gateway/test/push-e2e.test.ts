@@ -311,7 +311,7 @@ describe("Web Push from the Inbox alarm", () => {
         },
       );
       turns.push(out.sends);
-      if (out.next === null) break;
+      if (out.next === undefined) break;
     }
     expect(turns).toEqual([PUSH_PER_TURN, 10 - PUSH_PER_TURN]);
     // Each send was one request to the push service, and nothing else reached these devices.

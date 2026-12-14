@@ -86,7 +86,10 @@ export const isCut = (d: DeliveryRow): boolean =>
   d.request.cut !== undefined || d.request.payload.length >= OLD_CUT;
 
 /** One page of deliveries past 30 days, oldest first by delivered_at (src/retention.ts). */
-export function pruneDeliveries(sql: SqlStorage, now: number): number | null {
+export function pruneDeliveries(
+  sql: SqlStorage,
+  now: number,
+): number | undefined {
   return prunePrefix(sql, {
     table: "hook_deliveries",
     key: "id",
