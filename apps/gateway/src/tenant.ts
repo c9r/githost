@@ -22,6 +22,7 @@ import tenant0008 from "../migrations/tenant/0008-agent-last-active.sql";
 import tenant0009 from "../migrations/tenant/0009-reach.sql";
 import tenant0010 from "../migrations/tenant/0010-reach-sent.sql";
 import tenant0011 from "../migrations/tenant/0011-repo-seqs.sql";
+import tenant0012 from "../migrations/tenant/0012-access-login-case.sql";
 import { registry, tenantStub } from "./env";
 import { REACH_PAGE, REACH_RESEND_MS } from "./registry";
 import type { RepoRow as SearchRepoRow, Search } from "./search/meta";
@@ -85,6 +86,8 @@ export const TENANT_MIGRATIONS: readonly Migration[] = [
   { aspect: "tenant", version: 10, name: "reach-sent", sql: tenant0010 },
   // The seq each repository's visibility and name were last set by, so a late event can't undo them.
   { aspect: "tenant", version: 11, name: "repo-seqs", sql: tenant0011 },
+  // Collaborators' logins lowercased, so a removal spelled differently from the grant removes it.
+  { aspect: "tenant", version: 12, name: "access-login-case", sql: tenant0012 },
 ];
 
 /**
@@ -360,7 +363,10 @@ export class Tenant extends CountedDurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.sql = ctx.storage.sql;
-    applyAspectMigrations(ctx.storage, TENANT_MIGRATIONS);
+    const applied = applyAspectMigrations(ctx.storage, TENANT_MIGRATIONS);
+    // A migration that queued rechecks (v12's) runs them now, not at the tenant's next event.
+    if (applied.length > 0 && this.busy())
+      void ctx.blockConcurrencyWhile(() => alarmBy(ctx.storage, Date.now()));
   }
 
   private meta(k: string): string | undefined {
@@ -2334,13 +2340,15 @@ export class Tenant extends CountedDurableObject<Env> {
     );
   }
 
+  /** Keyed by the lowercased login: an event carries it as its caller spelled it ("alice" removing "Alice"). */
   private setAccess(
     rid: number,
-    login: string,
+    rawLogin: string,
     rawRole: string | null,
     refs: string | null,
     seq: number,
   ): void {
+    const login = rawLogin.toLowerCase();
     this.sql.exec(
       `INSERT INTO access (rid, login, role, exact, refs, seq) VALUES (?, ?, ?, ?, ?, ?)
        ON CONFLICT (rid, login) DO UPDATE SET role = excluded.role, exact = excluded.exact, refs = excluded.refs, seq = excluded.seq WHERE excluded.seq > access.seq`,

@@ -2,9 +2,11 @@
 // tenants are the only cross-repository store (program reads.md "Tenants", step 4's expand).
 // Deletion and recreation by repository id, public repositories, org facts as can() says them,
 // team mentions, and a Bot's owner.
-import { env } from "cloudflare:test";
+import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { tenantStub } from "../src/env";
+import type { Tenant } from "../src/tenant";
+import migration12 from "../migrations/tenant/0012-access-login-case.sql";
 import type {
   OrgEvent,
   QueueBody,
@@ -776,5 +778,73 @@ describe("tenant index: late deliveries (queues deliver in any order)", () => {
     const names = await T.names("ann");
     expect(names).toContain("acme/new");
     expect(names).not.toContain("acme/old");
+  });
+});
+
+describe("tenant index: a collaborator's login, however it's spelled", () => {
+  const T = tenant(9070);
+  const ev = (
+    seq: number,
+    type: string,
+    action: string,
+    payload: JsonObject,
+  ): RepoEvent => ({
+    seq,
+    id: `71:${seq}`,
+    repo: {
+      id: 71,
+      full_name: "acme/cased",
+      visibility: "private",
+      tenant: 9070,
+    },
+    type,
+    action,
+    actor: { id: 0, login: "o", type: "User" },
+    at: at(),
+    payload,
+  });
+
+  it("a removal spelled differently from the grant removes it", async () => {
+    await T.ingest([
+      ev(1, "repository", "created", { collaborators: [] }),
+      ev(2, "member", "added", { member: { login: "Alice" }, role: "read" }),
+    ]);
+    expect(await T.readers("acme/cased", ["alice"])).toEqual(["alice"]);
+    // DELETE …/collaborators/alice: the event carries the caller's spelling.
+    await T.ingest([
+      ev(3, "member", "removed", { member: { login: "alice" }, role: null }),
+    ]);
+    expect(await T.readers("acme/cased", ["alice", "Alice"])).toEqual([]);
+    expect(await T.names("alice")).not.toContain("acme/cased");
+    expect(await T.names("Alice")).not.toContain("acme/cased");
+  });
+
+  it("tenant migration 12 merges rows written before, keeping each login's newest", async () => {
+    await runInDurableObject(T.stub(), (_: Tenant, state) => {
+      const sql = state.storage.sql;
+      sql.exec("DELETE FROM access WHERE rid = 72");
+      // As the bug left them: the grant as "Bob", the later removal as "bob"; "Cy" granted alone.
+      sql.exec(
+        `INSERT INTO access (rid, login, role, exact, refs, seq) VALUES
+           (72, 'Bob', 'reader', 'read', NULL, 1), (72, 'bob', NULL, NULL, NULL, 2), (72, 'Cy', 'writer', 'write', NULL, 3)`,
+      );
+      for (const stmt of migration12.split(";").filter((x) => x.trim() !== ""))
+        sql.exec(stmt);
+      expect(
+        sql
+          .exec(
+            "SELECT login, role, seq FROM access WHERE rid = 72 ORDER BY login",
+          )
+          .toArray(),
+      ).toEqual([
+        { login: "bob", role: null, seq: 2 },
+        { login: "cy", role: "writer", seq: 3 },
+      ]);
+      expect(
+        sql
+          .exec("SELECT arg FROM jobs WHERE kind = 'repo' AND arg = '72'")
+          .toArray(),
+      ).toEqual([{ arg: "72" }]);
+    });
   });
 });
