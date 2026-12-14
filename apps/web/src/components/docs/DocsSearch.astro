@@ -33,17 +33,16 @@ const { q = "", id = "docs-q", label = "Search the docs" } = Astro.props;
     if (form.closest("[data-docs-search-page]") !== null) continue;
     let timer = 0;
     let asked = "";
-    // The field says whether its results are showing, and which list they are.
+    // The field names the list its results go to. Whether they're showing is said by the status
+    // line, not by aria-expanded: a search field isn't a combobox (its results are links focus
+    // moves into, not options), and aria-expanded isn't allowed on it.
     list.id = `${input.id}-results`;
     input.setAttribute("aria-controls", list.id);
-    input.setAttribute("aria-expanded", "false");
     const close = () => {
       live.hidden = true;
-      input.setAttribute("aria-expanded", "false");
     };
     const show = () => {
       live.hidden = false;
-      input.setAttribute("aria-expanded", "true");
     };
     input.addEventListener("input", () => {
       clearTimeout(timer);
