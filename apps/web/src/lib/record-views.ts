@@ -2,14 +2,7 @@ import type { AstroGlobal } from "astro";
 import { ApiError, type Readme, type RepoDetail, type Watch } from "./api";
 import { after, failure } from "./collab-forms";
 import { load } from "./page";
-import {
-  issueFilePath,
-  loadRecord,
-  shortRef,
-  type Board,
-  type FileConversation,
-  type Record,
-} from "./record";
+import { issueFilePath, loadRecord, shortRef, type Board } from "./record";
 
 /**
  * The loads behind a program repository's pages, shared by the routes that show them: the
@@ -33,7 +26,7 @@ export async function projectView(
     ]),
   );
   if (data instanceof Response) return data;
-  const [repo, record] = data as [RepoDetail, Record | null];
+  const [repo, record] = data;
   if (record === null) return Astro.rewrite("/404");
   // The status as the engine renders it (the web app renders no Markdown of its own), from the branch it was read on.
   const ref = shortRef(
@@ -44,13 +37,16 @@ export async function projectView(
   // moves to the newest change shown, never back. Signed out: no marker, nothing set apart.
   const newest = Math.max(
     0,
-    ...record.activity.map((r) => Date.parse(r.date) || 0),
+    ...record.activity.map((r) => {
+      const t = Date.parse(r.date);
+      return Number.isNaN(t) ? 0 : t;
+    }),
   );
   const thing = repo.id !== undefined ? `record:${repo.id}/${project}` : null;
   // A project page: its plan's outline and what's being worked (its board), read beside the status.
   const steering = project !== "" && record.issues !== null;
   const [statusHtml, seenAt, watches, planHtml, board] = await Promise.all([
-    record.status
+    record.status !== null
       ? api
           .readme(name, { ref, path: record.status.path })
           .catch(
@@ -115,8 +111,12 @@ export async function issueView(
   const here = issueFilePath(name, path);
   if (Astro.request.method === "POST") {
     const form = await Astro.request.formData().catch(() => null);
-    const text = String(form?.get("markdown") ?? "").trim();
-    const act = String(form?.get("action") ?? "");
+    const field = (key: string): string => {
+      const v = form?.get(key);
+      return typeof v === "string" ? v : "";
+    };
+    const text = field("markdown").trim();
+    const act = field("action");
     const state =
       act === "close" ? "closed" : act === "reopen" ? "open" : undefined;
     if (form === null || (text === "" && state === undefined))
@@ -148,7 +148,7 @@ export async function issueView(
     Promise.all([api.repo(name), api.fileConversation(name, path)]),
   );
   if (data instanceof Response) return data;
-  const [repo, conv] = data as [RepoDetail, FileConversation];
+  const [repo, conv] = data;
   const ref =
     conv.subject.branch !== null
       ? shortRef(conv.subject.branch)
