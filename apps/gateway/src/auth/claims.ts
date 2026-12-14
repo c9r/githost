@@ -63,19 +63,29 @@ const TOKEN_SCOPES: readonly string[] = TOKEN_PERMISSIONS;
  * all `gh`. So an edge tells a seal from a raw token by this prefix alone.
  */
 const SEAL_PREFIX = "v1.";
-/** A token's ref pattern, normalized (patterns.ts), and a token's path entry (auth/paths.ts), at most. */
-const MAX_TOKEN_REF_LENGTH = MAX_NORMALIZED_PATTERN;
-const MAX_TOKEN_PATH_LENGTH = MAX_PATH;
+/**
+ * A token's ref pattern, normalized (patterns.ts), and a token's path entry (auth/paths.ts), at
+ * most, in UTF-8 bytes (util/utf8.ts utf8Length): creation, mint and this bound count the same way.
+ */
+const MAX_TOKEN_REF_BYTES = MAX_NORMALIZED_PATTERN;
+const MAX_TOKEN_PATH_BYTES = MAX_PATH;
 /** A seal's free-form names (a token's id, an agent's session, the minting request's rid), at most. */
 const MAX_CLAIMS_NAME = 128;
 
 /**
- * JSON bytes per UTF-16 unit of a string, at most: a BMP character is 3 bytes of UTF-8 (a pair is
- * 4 for 2 units), `"` is 2. JSON's 6-byte `\uXXXX` escapes go only to control characters and half
- * surrogate pairs, which token creation refuses in refs and paths (api/tokens.ts, auth/paths.ts)
- * and mint refuses (claims-mint.ts).
+ * JSON bytes per UTF-16 unit of a name (login, token id, session, rid, object name), at most: a BMP
+ * character is 3 bytes of UTF-8 (a pair is 4 for 2 units), `"` and `\` are 2. JSON's 6-byte
+ * `\uXXXX` escapes go only to control characters and half surrogate pairs, which mint refuses
+ * (claims-mint.ts).
  */
 const JSON_UNIT = 3;
+/**
+ * JSON bytes per UTF-8 byte of a token's ref or path, at most: a multi-byte character's bytes are
+ * as many bytes of JSON, and `"` (which refs and paths may hold) and `\` are written with a
+ * backslash, 2 for 1. JSON's 6-byte `\uXXXX` escapes go only to control characters and half
+ * surrogate pairs, which creation (api/tokens.ts, auth/paths.ts) and mint (claims-mint.ts) refuse.
+ */
+const JSON_PER_BYTE = 2;
 /** A string list item's quotes and comma. */
 const JSON_ITEM = 3;
 /** A positive safe integer's digits, at most (Number.MAX_SAFE_INTEGER), with its comma. */
@@ -83,13 +93,16 @@ const JSON_ID = 16 + 1;
 /** JSON bytes of a list of `count` strings of `units` UTF-16 units each, at most. */
 const jsonStrings = (count: number, units: number): number =>
   count * (units * JSON_UNIT + JSON_ITEM);
+/** JSON bytes of a list of `count` strings of `bytes` UTF-8 bytes each, at most. */
+const jsonByteStrings = (count: number, bytes: number): number =>
+  count * (bytes * JSON_PER_BYTE + JSON_ITEM);
 
 /** The longest seal's JSON payload: a principal's, with a token at every cap. */
 const MAX_SEAL_JSON =
-  // token.paths: every path at its longest.
-  jsonStrings(MAX_TOKEN_PATHS, MAX_TOKEN_PATH_LENGTH) +
-  // token.refs: every ref pattern at its longest, normalized.
-  jsonStrings(MAX_TOKEN_REFS, MAX_TOKEN_REF_LENGTH) +
+  // token.paths: every path at its longest, in bytes.
+  jsonByteStrings(MAX_TOKEN_PATHS, MAX_TOKEN_PATH_BYTES) +
+  // token.refs: every ref pattern at its longest, normalized, in bytes.
+  jsonByteStrings(MAX_TOKEN_REFS, MAX_TOKEN_REF_BYTES) +
   // token.repos: every repository id at its longest.
   MAX_TOKEN_REPOS * JSON_ID +
   // token.scopes: every permission, each `"name":"write",`.
@@ -296,8 +309,8 @@ export {
   MAX_TOKEN_REPOS,
   MAX_TOKEN_REFS,
   MAX_TOKEN_PATHS,
-  MAX_TOKEN_REF_LENGTH,
-  MAX_TOKEN_PATH_LENGTH,
+  MAX_TOKEN_REF_BYTES,
+  MAX_TOKEN_PATH_BYTES,
   MAX_CLAIMS_NAME,
   TOKEN_SCOPES,
   SEAL_PREFIX,

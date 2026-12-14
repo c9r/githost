@@ -71,7 +71,7 @@ function hasControl(text: string): boolean {
 
 /**
  * A token's `refs`: null (every ref) when absent. At most MAX_GRANT_REFS, as a grant's, each at
- * most MAX_PATTERN long (patterns() refuses longer) and text with no control character: a token
+ * most MAX_PATTERN bytes of UTF-8 (patterns() refuses longer) and text with no control character: a token
  * carries its narrowing in every claims seal (auth/claims.ts), whose MAX_SEAL_BYTES assumes all
  * three and which refuses a token over them rather than cutting it, so a token that couldn't mint
  * a seal is never made.
@@ -85,7 +85,7 @@ function refsOf(v: unknown): string[] | null {
       `refs must be a list of at most ${MAX_GRANT_REFS} ref patterns`,
     );
   // Git refuses control characters in a ref name, and half a surrogate pair isn't text: JSON
-  // would carry either as a 6-byte escape, past the seal's bound per character.
+  // would carry either as a 6-byte escape, past the seal's bound per byte.
   for (const ref of r)
     if (/\p{Cs}/u.test(ref) || hasControl(ref))
       fail(

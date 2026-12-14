@@ -2,6 +2,7 @@
 // getAuthClaims for the caller's claims, and the gateway's public entry calls refuseOutsideSeal so
 // no outside request carries one in. Opening is pure: no calls and no Domain state, so what
 // interleaves at its crypto awaits can't change its answer.
+import type { CryptoKey, Request } from "@cloudflare/workers-types";
 import { presentedTokens } from "./credentials";
 import { HttpError } from "../util/http-error";
 import { unb64url } from "./b64url";

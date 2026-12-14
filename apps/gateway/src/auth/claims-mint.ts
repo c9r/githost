@@ -2,9 +2,11 @@
 // only by the Account Domain's verify routes and runner verify (src/runner/), after they verify
 // the raw token; service claims only through auth/service-claims.ts. .oxlintrc.json lets only
 // those import this module, and test/claims.test.ts fails if another does.
+import type { CryptoKey } from "@cloudflare/workers-types";
 import { MAX_LOGIN } from "../accounts/names";
 import { OBJECT_NAME } from "../env";
 import { HttpError } from "../util/http-error";
+import { utf8Length } from "../util/utf8";
 import { b64url } from "./b64url";
 import {
   CLAIMS_MS,
@@ -13,9 +15,9 @@ import {
   MAX_CLAIMS_QUEUES,
   MAX_SEAL_AUD,
   MAX_SEAL_BYTES,
-  MAX_TOKEN_PATH_LENGTH,
+  MAX_TOKEN_PATH_BYTES,
   MAX_TOKEN_PATHS,
-  MAX_TOKEN_REF_LENGTH,
+  MAX_TOKEN_REF_BYTES,
   MAX_TOKEN_REFS,
   MAX_TOKEN_REPOS,
   type MintParams,
@@ -54,15 +56,27 @@ function badMint(message: string): HttpError {
   return new HttpError({ status: 500, type: "bad-claims", message });
 }
 
-/**
- * Whether `text` is within what MAX_SEAL_BYTES assumes of a string: at most `max` UTF-16 units, and
- * none of the characters JSON writes as a 6-byte escape (a control character, half a surrogate pair).
- */
-function withinBound(text: string, max: number): boolean {
-  if (text.length > max || /\p{Cs}/u.test(text)) return false;
+/** Whether `text` has a character JSON writes as a 6-byte escape: a control character, half a surrogate pair. */
+function hasLongEscape(text: string): boolean {
+  if (/\p{Cs}/u.test(text)) return true;
   for (let i = 0; i < text.length; i++)
-    if (text.charCodeAt(i) < 0x20) return false;
-  return true;
+    if (text.charCodeAt(i) < 0x20) return true;
+  return false;
+}
+
+/** Whether the name `text` is within what MAX_SEAL_BYTES assumes of it: at most `max` UTF-16 units, no long escape. */
+function withinBound(text: string, max: number): boolean {
+  return text.length <= max && !hasLongEscape(text);
+}
+
+/**
+ * Whether a token's ref or path `text` is within what MAX_SEAL_BYTES assumes of it: at most `max`
+ * UTF-8 bytes, counted as creation counts them, and no long escape. A row stored before creation
+ * counted bytes may hold a longer one; it is refused here, never cut, so its seal never names a
+ * wider token or outgrows the bound.
+ */
+function withinByteBound(text: string, max: number): boolean {
+  return utf8Length(text) <= max && !hasLongEscape(text);
 }
 
 /** Why `token` is over its caps (auth/claims.ts MAX_TOKEN_*, TOKEN_SCOPES), or null. */
@@ -80,21 +94,21 @@ function tokenOverCaps(token: Token): string | null {
     return "a token names at most " + String(MAX_TOKEN_PATHS) + " paths";
   if (
     token.refs !== null &&
-    token.refs.some((ref) => !withinBound(ref, MAX_TOKEN_REF_LENGTH))
+    token.refs.some((ref) => !withinByteBound(ref, MAX_TOKEN_REF_BYTES))
   )
     return (
       "a token's ref patterns are " +
-      String(MAX_TOKEN_REF_LENGTH) +
-      " characters of text at most"
+      String(MAX_TOKEN_REF_BYTES) +
+      " bytes of UTF-8 text at most"
     );
   if (
     token.paths !== null &&
-    token.paths.some((path) => !withinBound(path, MAX_TOKEN_PATH_LENGTH))
+    token.paths.some((path) => !withinByteBound(path, MAX_TOKEN_PATH_BYTES))
   )
     return (
       "a token's paths are " +
-      String(MAX_TOKEN_PATH_LENGTH) +
-      " characters of text at most"
+      String(MAX_TOKEN_PATH_BYTES) +
+      " bytes of UTF-8 text at most"
     );
   return null;
 }
@@ -126,7 +140,8 @@ function principalRefusal(principal: Principal): string | null {
  * the keys given, so a test can mint under a rotation's other slot. `exp` is this isolate's clock
  * plus CLAIMS_MS; no caller sets it, so none can extend a seal. Refused (HttpError 500
  * bad-claims): an aud that isn't 1 to MAX_SEAL_AUD object names (env.ts OBJECT_NAME), a name
- * (login, token id, session, rid) or a token's ref or path over its length, a chain over
+ * (login, token id, session, rid) over its length, a token's ref or path over its UTF-8 bytes
+ * (a row stored before creation counted bytes, too), a chain over
  * MAX_CLAIMS_CHAIN, queues over MAX_CLAIMS_QUEUES, a token over its caps, siteAdmin on
  * anything but a user's full credential, or a seal over MAX_SEAL_BYTES. Over a cap is refused,
  * not cut: a cut chain would name a different chain.
