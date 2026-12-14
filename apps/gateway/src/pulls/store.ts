@@ -390,18 +390,20 @@ export function requestReviewers(
   } = {},
 ): void {
   const r = mustPull(db.sql, n);
-  for (const w of who) {
-    if (!remove && w.login === r.author)
+  for (const given of who) {
+    if (!remove && given.login.toLowerCase() === r.author.toLowerCase())
       refuse(422, "the author cannot be a reviewer of their own pull request");
-    const had =
-      db.sql
-        .exec(
-          "SELECT 1 FROM pull_reviewers WHERE pull = ? AND login = ?",
-          n,
-          w.login,
-        )
-        .toArray().length > 0;
-    if (remove ? !had : had) continue;
+    // Logins are case-insensitive: the request as stored, under whatever casing it was named
+    // (a removal names it as the caller typed it).
+    const stored = db.sql
+      .exec<{ login: string; kind: Kind }>(
+        "SELECT login, kind FROM pull_reviewers WHERE pull = ? AND lower(login) = ?",
+        n,
+        given.login.toLowerCase(),
+      )
+      .toArray()[0];
+    if (remove ? stored === undefined : stored !== undefined) continue;
+    const w = stored ?? given;
     if (remove)
       db.sql.exec(
         "DELETE FROM pull_reviewers WHERE pull = ? AND login = ?",

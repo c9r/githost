@@ -441,11 +441,13 @@ export function dropSlot(sql: SqlStorage, key: string): void {
 
 /** Every slot in one repository (muting it): a range of the primary key, DO-local. */
 export function dropSlotsOfRepo(sql: SqlStorage, repoFullName: string): void {
-  // "}" sorts right after "|": the range is exactly the keys `<repo>|…`.
+  // The keys `<repo>|…` under any casing of the name (names are case-insensitive; a mute may
+  // have been set under another than the one the keys carry). One account's slots: a short scan.
+  const prefix = `${repoFullName.toLowerCase()}|`;
   sql.exec(
-    "DELETE FROM slots WHERE key >= ? AND key < ?",
-    `${repoFullName}|`,
-    `${repoFullName}}`,
+    "DELETE FROM slots WHERE lower(substr(key, 1, ?)) = ?",
+    prefix.length,
+    prefix,
   );
 }
 

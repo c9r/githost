@@ -347,13 +347,14 @@ export function listIssues(
     );
   else if (q.assignee !== undefined) {
     where.push(
-      "EXISTS (SELECT 1 FROM issue_assignees a WHERE a.issue = i.number AND a.login = ?)",
+      "EXISTS (SELECT 1 FROM issue_assignees a WHERE a.issue = i.number AND lower(a.login) = ?)",
     );
-    args.push(q.assignee);
+    // Logins are case-insensitive, as GitHub's ?assignee= and ?creator= are.
+    args.push(q.assignee.toLowerCase());
   }
   if (q.creator !== undefined) {
-    where.push("i.author = ?");
-    args.push(q.creator);
+    where.push("lower(i.author) = ?");
+    args.push(q.creator.toLowerCase());
   }
   if (q.mentioned !== undefined) {
     where.push("instr(lower(i.body), lower(?)) > 0");
@@ -923,15 +924,18 @@ export function assignIssue(
       n,
     )
     .toArray();
+  // Logins are case-insensitive: a removal names an assignee as the caller typed it, and drops
+  // the row as stored.
+  const same = (x: string, y: string) => x.toLowerCase() === y.toLowerCase();
   const add =
     mode === "remove"
       ? []
-      : who.filter((w) => !have.some((h) => h.login === w.login));
+      : who.filter((w) => !have.some((h) => same(h.login, w.login)));
   const drop =
     mode === "remove"
-      ? have.filter((h) => who.some((w) => w.login === h.login))
+      ? have.filter((h) => who.some((w) => same(w.login, h.login)))
       : mode === "set"
-        ? have.filter((h) => !who.some((w) => w.login === h.login))
+        ? have.filter((h) => !who.some((w) => same(w.login, h.login)))
         : [];
   if (have.length - drop.length + add.length > 10)
     refuse(422, "at most 10 assignees");

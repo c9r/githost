@@ -621,6 +621,31 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
         [alice.name],
         "unassign",
       );
+      // Logins are case-insensitive: unassigning under another casing unassigns.
+      eq(
+        (
+          await ok<Issue>("DELETE", api(`/issues/${i2}/assignees`), {
+            auth: bearer(walt),
+            body: { assignees: [alice.name.toUpperCase()] },
+          })
+        ).assignees.map((a) => a.login),
+        [],
+        "unassign under another casing",
+      );
+      await ok("POST", api(`/issues/${i2}/assignees`), {
+        auth: bearer(walt),
+        body: { assignees: [alice.name] },
+      });
+      expect(
+        (
+          await ok<Issue[]>(
+            "GET",
+            api(`/issues?assignee=${alice.name.toUpperCase()}&state=all`),
+            { auth: bearer(rita) },
+          )
+        ).some((i) => i.number === i2),
+        "?assignee= under another casing",
+      );
       const as = await call("GET", api(`/assignees/${olga.name}`), {
         auth: bearer(rita),
       });
@@ -1213,6 +1238,22 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
         { kind: "reviewers", logins: [walt.name] },
         "waiting on reviewer",
       );
+      // Logins are case-insensitive: a removal under another casing removes the request (and
+      // says so), then the request is made again for what follows.
+      eq(
+        (
+          await ok<Pull>("DELETE", api(`/pulls/${n}/requested_reviewers`), {
+            auth: bearer(alice),
+            body: { reviewers: [walt.name.toUpperCase()] },
+          })
+        ).requested_reviewers.map((u) => u.login),
+        [],
+        "remove a review request under another casing",
+      );
+      await ok("POST", api(`/pulls/${n}/requested_reviewers`), {
+        auth: bearer(alice),
+        body: { reviewers: [walt.name] },
+      });
       const f = await ok<Feed>(
         "GET",
         `/api/repos/${R}/events?types=pull_request,pull_request_review,pull_request_review_comment&limit=1000`,
@@ -1223,6 +1264,7 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
         ["pull_request", "synchronize"],
         ["pull_request", "edited"],
         ["pull_request", "review_requested"],
+        ["pull_request", "review_request_removed"],
         ["pull_request_review", "submitted"],
         ["pull_request_review", "dismissed"],
         ["pull_request_review_comment", "created"],

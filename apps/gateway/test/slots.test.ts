@@ -12,6 +12,7 @@ import type { NotifySpec, RepoRef } from "../src/events/emit";
 import type { Delivery, Inbox } from "../src/events/inbox";
 import { inboxStub, stateFor } from "../src/events/notify";
 import { bodyOf } from "../src/push/copy";
+import repoMutesLowercase from "../migrations/push/0004-repo-mutes-lowercase.sql";
 import { retainBy } from "../src/retention";
 import { watchFacets } from "../src/watches/store";
 import {
@@ -865,6 +866,67 @@ describe("slots with mutes and the people channels (events/mutes.ts, channels.ts
     await run((sql) =>
       expect(sql.exec("SELECT 1 FROM slots").toArray()).toEqual([]),
     );
+  });
+
+  it("a repository mute holds under any casing of its name", async () => {
+    const { login, stub, run } = inbox();
+    // Pending, then muted as the caller typed the name (the keys carry `acme/web`).
+    await run((sql) => {
+      deliverSlot(
+        sql,
+        d(login, "comment", 2, { comments: "2" }, { comments: "1" }),
+        Date.now(),
+        SETTLE,
+      );
+    });
+    const m = await stub.setRepoMute("ACME/Web", true);
+    expect(m?.target).toBe("acme/web");
+    await run((sql) =>
+      expect(sql.exec("SELECT 1 FROM slots").toArray()).toEqual([]),
+    );
+    await stub.deliver(comment(login, 1));
+    await run((sql) =>
+      expect(sql.exec("SELECT 1 FROM slots").toArray()).toEqual([]),
+    );
+    // Read and unmuted under a third casing.
+    expect((await stub.repoMute("Acme/WEB"))?.target).toBe("acme/web");
+    expect(await stub.unmute("repo", "acme/WEB")).toBe(true);
+    expect(await stub.repoMute("acme/web")).toBeUndefined();
+  });
+
+  it("the migration lowercases repository mutes, keeping the first of two casings", async () => {
+    const { run } = inbox();
+    await run((sql) => {
+      sql.exec("DELETE FROM mutes");
+      for (const [kind, target, at] of [
+        ["repo", "Acme/Web", 2],
+        ["repo", "acme/web", 5],
+        ["repo", "Acme/Other", 3],
+        ["thread", "Acme/Web|Issue|1", 4],
+      ] as const)
+        sql.exec(
+          "INSERT INTO mutes (kind, target, repo_name, label, created_at) VALUES (?, ?, ?, ?, ?)",
+          kind,
+          target,
+          "Acme/Web",
+          "x",
+          at,
+        );
+      // As src/migrate.ts applies it: the file's statements in one exec.
+      sql.exec(repoMutesLowercase);
+      expect(
+        sql
+          .exec<{ kind: string; target: string; created_at: number }>(
+            "SELECT kind, target, created_at FROM mutes ORDER BY kind, target",
+          )
+          .toArray(),
+      ).toEqual([
+        { kind: "repo", target: "acme/other", created_at: 3 },
+        { kind: "repo", target: "acme/web", created_at: 2 },
+        // A thread's key stays as stored: it is the subject's own key.
+        { kind: "thread", target: "Acme/Web|Issue|1", created_at: 4 },
+      ]);
+    });
   });
 
   it("a slot muted while it waits is dropped when it settles", async () => {
