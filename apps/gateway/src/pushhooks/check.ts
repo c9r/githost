@@ -146,7 +146,7 @@ const message = (v: unknown): string | null =>
 
 /**
  * The runtime's answer for `ref`, whose matched hooks are `names`: a refusal stands for one of
- * them (else for register.ts), its runs name only them, and logs and messages keep the runtime's
+ * them or for `builtin` (else for register.ts), its runs name only them, and logs and messages keep the runtime's
  * caps. null: no usable answer for the ref (the caller refuses, failing closed).
  */
 export function checkRef(
@@ -154,6 +154,8 @@ export function checkRef(
   ref: string,
   names: readonly string[],
   maxMs: number,
+  /** A built-in beneath the hooks (keep-comments), whose refusal the runtime passes on by name. */
+  builtin: string | null = null,
 ): CheckedRef | null {
   if (!Array.isArray(got)) return null;
   const r: unknown = (got as unknown[]).find(
@@ -167,7 +169,10 @@ export function checkRef(
     const by = r.verdict.by;
     verdict = {
       refuse: refuse === null || refuse === "" ? "refused" : refuse,
-      by: typeof by === "string" && names.includes(by) ? by : "register.ts",
+      by:
+        typeof by === "string" && (names.includes(by) || by === builtin)
+          ? by
+          : "register.ts",
     };
   }
   const runs: CheckedRef["runs"] = [];

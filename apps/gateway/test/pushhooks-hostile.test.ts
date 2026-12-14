@@ -15,6 +15,7 @@ import {
   type JudgeInput,
 } from "../src/pushhooks/push";
 import type { EngineHooks, Registration } from "../src/pushhooks/types";
+import { checkRef } from "../src/pushhooks/check";
 
 const A = "a".repeat(40);
 const B = "b".repeat(40);
@@ -178,6 +179,19 @@ describe("push hooks, hostile", () => {
       expect(got.lines.join("\n")).not.toMatch(/^githost/m);
       expect(got.lines.join("\n")).toMatch(/^register\.ts refused/m);
     }
+  });
+
+  it("a refusal passed on from a built-in keeps its name only when the built-in is on", () => {
+    const answer = [
+      { ref: "refs/heads/main", verdict: { refuse: "x", by: "keep-comments" } },
+    ];
+    expect(
+      checkRef(answer, "refs/heads/main", ["h"], 5000, "keep-comments")?.verdict
+        ?.by,
+    ).toBe("keep-comments");
+    expect(checkRef(answer, "refs/heads/main", ["h"], 5000)?.verdict?.by).toBe(
+      "register.ts",
+    );
   });
 
   it("matches ref globs in linear time", () => {
