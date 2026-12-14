@@ -726,6 +726,8 @@ async function streamAsset(
       "content-type": a.contentType,
       "content-length": String(obj.size),
       "content-disposition": `attachment; filename="${a.name}"`,
+      // The uploader chose the content type: a browser mustn't sniff it into something it runs.
+      "x-content-type-options": "nosniff",
       etag: obj.httpEtag,
     },
   });

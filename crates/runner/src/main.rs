@@ -162,13 +162,20 @@ fn respond(req: tiny_http::Request, status: u16, body: serde_json::Value) {
     req.respond(tiny_http::Response::from_data(serde_json::to_vec(&body).unwrap_or_default()).with_status_code(status).with_header(h)).ok();
 }
 
+/// The shared secret against what a request sent, in time that doesn't depend on where they first
+/// differ (only on the length, which isn't secret): a byte-by-byte `==` would let a caller who can
+/// time many requests learn the secret a prefix at a time.
+fn secret_eq(sent: &[u8], secret: &[u8]) -> bool {
+    sent.len() == secret.len() && sent.iter().zip(secret).fold(0u8, |acc, (a, b)| acc | (a ^ b)) == 0
+}
+
 fn handle(sh: &Arc<Shared>, secret: &str, seen: &Mutex<VecDeque<String>>, mut req: tiny_http::Request) {
     let url = req.url().split('?').next().unwrap_or("").to_string();
     if url == "/health" {
         req.respond(tiny_http::Response::from_string("ok")).ok();
         return;
     }
-    let authed = req.headers().iter().any(|h| h.field.equiv("x-githost-secret") && h.value.as_str() == secret);
+    let authed = req.headers().iter().any(|h| h.field.equiv("x-githost-secret") && secret_eq(h.value.as_str().as_bytes(), secret.as_bytes()));
     if !authed {
         return respond(req, 403, serde_json::json!({"error": "forbidden"}));
     }

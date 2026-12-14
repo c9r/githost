@@ -19,6 +19,8 @@ export const RESERVED = new Set(
     "user users organizations dashboard about features marketplace sponsors topics trending collections",
     "codespaces copilot join sessions session password_reset site security contact pricing enterprise apps",
     "account stars watching gist gists raw releases",
+    // Where every avatar_url points (`/avatars/<login>`, api/shapes.ts): an account by this name would own those paths.
+    "avatars",
     // Identities the host acts as itself, so no account can pass for them: CI's job-token bot (ci JOB_ACTOR).
     "github-actions",
     // The username gh's git credential helper sends with a token (auth/credentials.ts).
