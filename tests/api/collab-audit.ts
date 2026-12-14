@@ -561,6 +561,19 @@ export async function collabAudit(t: Helpers) {
         201,
         "promote, the child's name taken once",
       );
+      // A comment edited, then deleted: its file read and committed (a moved file re-read once at worst).
+      const entry = `${api}/${subject}/entries/${encodeURIComponent(`${day}-${writer.name}.md`)}`;
+      eq(
+        (
+          await call("PATCH", entry, {
+            ...as,
+            body: { markdown: "First, edited." },
+          })
+        ).status,
+        200,
+        "a comment edited",
+      );
+      eq((await call("DELETE", entry, as)).status, 200, "a comment deleted");
     },
   );
 }
