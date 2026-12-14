@@ -12,7 +12,7 @@ This page is for whoever runs an instance. It covers how to get a repository's d
 
 - **Each repository's Durable Object** (SQLite) holds its refs and ref log, issues, pull requests, reviews and comments, releases, CI history, webhooks and events.
 - **R2** holds the bytes: git packs, release assets, CI logs and artifacts, and code-search segments.
-- **Account Durable Objects** hold users, agents, organizations, teams and tokens, and the Registry holds names.
+- **Account Durable Objects** hold users, agents, organizations, teams and tokens, and the directory (D1, `githost-accounts`) holds names and ids.
 - **D1 databases** are mirrors of Durable Object state, kept for fast reads across repositories. They can be rebuilt from the Durable Objects, so a backup doesn't need them.
 
 ## Export one repository
@@ -115,22 +115,20 @@ In order, from the least to the most drastic:
 1. **A bad upgrade.** Roll back the Workers: `npx wrangler rollback` for the gateway and the web Worker. This is safe back to the release you upgraded from, because every release's migrations leave data the previous release can still serve ([Upgrading](upgrading.md#if-an-upgrade-goes-wrong)). Older code ignores migrations it doesn't know and serves the state anyway. It isn't safe two releases back, and Cloudflare refuses a rollback across a change to the Durable Object classes themselves. A release's notes say when it has one.
 2. **One repository damaged or deleted by mistake.** Restore its latest export into a new repository, or into the same name once you've deleted the damaged one.
 3. **Damage across the instance, within the last 30 days.** Use Cloudflare's point-in-time recovery:
-   - **SQLite Durable Objects** (repositories, accounts, the Registry) can each be recovered to any moment in the last 30 days, with an administrator's token:
+   - **SQLite Durable Objects** (repositories and accounts) can each be recovered to any moment in the last 30 days, with an administrator's token:
 
      ```sh
      pnpm backup pitr repo acme/web --at 2026-12-10T09:00:00Z
      pnpm backup pitr account ada --at 2026-12-10T09:00:00Z
-     pnpm backup pitr registry --at 2026-12-10T09:00:00Z
      ```
 
-     This calls `POST /api/admin/pitr`. The object's next session starts at that moment, and the command restarts it. The answer includes `undo`, a bookmark for the state just before the recovery: `pnpm backup pitr … --bookmark <undo>` puts it back. Cloudflare's point-in-time recovery restores the object's SQLite only. Three things follow from that:
+     This calls `POST /api/admin/pitr`. The object's next session starts at that moment, and the command restarts it. The answer includes `undo`, a bookmark for the state just before the recovery: `pnpm backup pitr … --bookmark <undo>` puts it back. Cloudflare's point-in-time recovery restores the object's SQLite only. Some things follow from that:
      - **Git data lives in R2.** A repack deletes old packs 15 minutes after it runs. If a repack ran after the moment you recover to, the recovered refs can point into packs that are gone. The command checks this and reports `missing_packs`. If any are missing, restore that repository from its export instead.
      - **Cross-repository views follow.** A recovered repository tells its owner's tenant (the cross-repository lists) its state afresh. The cross-repository feed may still show events from after the moment. A recovered account's place in those lists catches up with its next change.
-     - **The D1 read copies catch up.** Recovering the Registry starts a re-mirror of its D1 copy (`remirror({prune: true})`). It re-sends every row, a page at a time, and deletes the rows the recovered Registry no longer has. `pnpm backup pitr registry` waits until it's done. Until then, reads can briefly show accounts from after the moment.
-     - **Recover related objects to the same moment.** A repository's access rows and the accounts they name are separate objects, so recover them together.
+     - **Recover related objects to the same moment.** A repository's access rows and the accounts they name are separate objects, and the directory (below) names both, so recover them together.
 
      Source: Cloudflare, *SQLite-backed Durable Object Storage*, point-in-time recovery.
-   - **D1** (the mirrors): `npx wrangler d1 time-travel restore <database> --timestamp=<unix time>`. Retention is 30 days on Workers Paid, 7 on Free. The restore overwrites the database in place and prints a bookmark that undoes it. Because the D1 databases mirror the Durable Objects, restore them to the same moment, or have their writers mirror again after restoring the objects. Source: Cloudflare, *D1 Time Travel*.
+   - **D1, the directory** (accounts, repositories, sign-in, search facts): `npx wrangler d1 time-travel restore <database> --timestamp=<unix time>`. Retention is 30 days on Workers Paid, 7 on Free. The restore overwrites the database in place and prints a bookmark that undoes it. Restore it to the same moment as the objects you recover, so names and ids agree. Source: Cloudflare, *D1 Time Travel*.
 4. **Older than 30 days, or the account is gone.** Set up a new instance ([Installing](index.md)) and run `pnpm backup restore-all` on the latest backup.
 
 ## What to rehearse on your instance

@@ -81,6 +81,8 @@ interface State {
     name: string;
     uuid: string;
     accounts?: { login: string; type: string }[];
+    /** A directory still in the Registry DO (scripts/selfhost/wrangler.ts). */
+    registry?: boolean;
   }[];
   queues: string[];
   r2: Record<
@@ -699,6 +701,47 @@ await check(
       "warned with no reserved login held",
     );
     seed();
+  },
+);
+
+await check(
+  "the storage epoch: a directory still in the Registry DO is refused before anything is applied or deployed; one in D1 from the start deploys after its migrations",
+  () => {
+    const st = join(dir, "acme-state.json");
+    const mark = (registry: boolean) => {
+      const state = JSON.parse(readFileSync(st, "utf8")) as State;
+      const db = state.d1.find((d) => d.name === "acme-accounts");
+      assert(db !== undefined, "acme has no accounts database");
+      if (registry) db.registry = true;
+      else delete db.registry;
+      writeFileSync(st, JSON.stringify(state));
+    };
+    mark(true);
+    let refused: string | null = null;
+    let r: ReturnType<typeof selfhost> | undefined;
+    try {
+      r = selfhost("epoch-registry", acmeArgs);
+    } catch (e) {
+      refused = (e as Error).message;
+    }
+    mark(false);
+    assert(
+      r === undefined &&
+        refused !== null &&
+        /no upgrade in place/.test(refused) &&
+        /pnpm backup/.test(refused) &&
+        /Nothing was built, applied or deployed/.test(refused),
+      `not refused, or not said plainly: ${refused}`,
+    );
+    const ok = selfhost("epoch-d1", acmeArgs);
+    const applied = ok.log.findIndex(
+      (l) => l.args[0] === "d1" && l.args[1] === "migrations",
+    );
+    const deployed = ok.log.findIndex((l) => l.effect === "deploy");
+    assert(
+      applied >= 0 && deployed > applied,
+      "D1's migrations weren't applied before the deploy",
+    );
   },
 );
 

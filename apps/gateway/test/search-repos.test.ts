@@ -1,13 +1,14 @@
-// Repository search over DB_ACCOUNTS (S2, projects/platform/notebooks/search.md): the Registry's
+// Repository search over DB_ACCOUNTS (S2, projects/platform/notebooks/search.md): the directory's
 // repo_facts (written from Repo DO state messages, by repository id, an hour's step for pushed_at),
-// mirrored to D1, where repos_fts follows by triggers, even through the mirror's INSERT OR REPLACE.
+// where repos_fts follows by triggers, even through INSERT OR REPLACE.
 import {
   env,
-  runDurableObjectAlarm,
   runInDurableObject,
   SELF,
 } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
+import { forgetFacts, indexFacts } from "../src/directory/facts-d1";
+import { releaseRepo } from "../src/directory/repos-d1";
 import { repoStub } from "../src/env";
 import { PUSHED_AT_STEP_MS, type StateMessage } from "../src/events/emit";
 import { factChanges } from "../src/events/queue";
@@ -25,24 +26,18 @@ const ADMIN = {
   authorization: "Bearer test-admin",
   "content-type": "application/json",
 };
-const reg = () => e.REGISTRY.get(e.REGISTRY.idFromName("registry"));
 const post = (path: string, body: unknown) =>
   SELF.fetch(`http://h${path}`, {
     method: "POST",
     headers: ADMIN,
     body: JSON.stringify(body),
   });
-const drain = async () => {
-  while (await runDurableObjectAlarm(reg()));
-};
 const facts = (id: number) =>
-  runInDurableObject(
-    reg(),
-    (_i, st) =>
-      st.storage.sql
-        .exec("SELECT * FROM repo_facts WHERE id = ?", id)
-        .toArray()[0] ?? null,
-  );
+  e.DB_ACCOUNTS.prepare(
+    "SELECT id, name, description, default_branch, pushed_at, state_v FROM repo_facts WHERE id = ?",
+  )
+    .bind(id)
+    .first();
 const idOf = async (handle: string) =>
   (await e.accounts
     .prepare("SELECT id FROM repos WHERE handle = ?")
@@ -85,7 +80,7 @@ describe("repository search (S2)", () => {
     // Created private (the acceptance interface's): no facts in the directory; its tenant has them.
     expect(await row(a)).toBeNull();
     // Turned public: a row at once, filled by the next state message. A late, older event never undoes a newer one.
-    await reg().indexFacts(
+    await indexFacts(e, 
       [],
       [
         { id: a, seq: 3, public: true },
@@ -93,15 +88,15 @@ describe("repository search (S2)", () => {
       ],
     );
     expect(await row(a)).toEqual({ name: "srs-a", description: null });
-    await reg().indexFacts([], [{ id: a, seq: 2, public: false }]);
+    await indexFacts(e, [], [{ id: a, seq: 2, public: false }]);
     expect(await row(a)).toEqual({ name: "srs-a", description: null });
-    await reg().indexFacts([], [{ id: a, seq: 4, public: false }]);
+    await indexFacts(e, [], [{ id: a, seq: 4, public: false }]);
     expect(await row(a)).toBeNull();
-    await reg().indexFacts([], [{ id: a, seq: 5, public: true }]);
+    await indexFacts(e, [], [{ id: a, seq: 5, public: true }]);
     // A tenant's backfill forgets private repositories' facts, never one a newer event made public.
-    expect((await reg().forgetFacts([a])).value).toBe(0);
+    expect(await forgetFacts(e, [a])).toBe(0);
     const t = 1_800_000_000_000;
-    await reg().indexFacts([
+    await indexFacts(e, [
       {
         id: a,
         v: 5,
@@ -111,7 +106,7 @@ describe("repository search (S2)", () => {
       },
     ]);
     // Older v: the description stays; a push less than an hour on: pushed_at stays.
-    await reg().indexFacts([
+    await indexFacts(e, [
       {
         id: a,
         v: 4,
@@ -126,7 +121,7 @@ describe("repository search (S2)", () => {
       pushed_at: t,
       state_v: 5,
     });
-    await reg().indexFacts([
+    await indexFacts(e, [
       {
         id: a,
         v: 6,
@@ -141,7 +136,7 @@ describe("repository search (S2)", () => {
       state_v: 6,
     });
     // A deleted repository's late message names an id no row has.
-    await reg().indexFacts([
+    await indexFacts(e, [
       {
         id: 987654,
         v: 9,
@@ -151,7 +146,6 @@ describe("repository search (S2)", () => {
       },
     ]);
     expect(await facts(987654)).toBeNull();
-    await drain();
     expect(
       await e.accounts
         .prepare(
@@ -166,7 +160,7 @@ describe("repository search (S2)", () => {
     });
   });
 
-  it("repos_fts follows D1 through the mirror's upserts and deletes: one row per repository, integrity intact", async () => {
+  it("repos_fts follows the directory's upserts and deletes: one row per repository, integrity intact", async () => {
     const before = await ftsCount();
     expect((await search("atlases")).rows.map((r) => r.repo)).toEqual([
       "srs-a",
@@ -180,16 +174,14 @@ describe("repository search (S2)", () => {
     expect(
       (await search("srs pushed:>2020-01-01")).rows.map((r) => r.repo),
     ).toEqual(["srs-a"]);
-    // The mirror upserts the same row again (INSERT OR REPLACE): the index doesn't grow.
-    await reg().remirror();
-    await drain();
+    // Turned public again: the row is kept, and the index doesn't grow.
+    await indexFacts(e, [], [{ id: await idOf("srs-a"), seq: 9, public: true }]);
     expect(await ftsCount()).toBe(before);
-    await e.accounts
-      .prepare("INSERT INTO repos_fts (repos_fts) VALUES ('integrity-check')")
-      .run();
-    // The Registry's part of deleting a repository (acceptance repositories can't be deleted by API).
-    await reg().deleteRepo("acceptance/srs-b");
-    await drain();
+    await e.accounts.prepare(
+      "INSERT INTO repos_fts (repos_fts) VALUES ('integrity-check')",
+    ).run();
+    // The directory's part of deleting a repository (acceptance repositories can't be deleted by API).
+    await releaseRepo(e, await idOf("srs-b"));
     expect(await ftsCount()).toBe(before - 1);
     expect((await search("srs in:name")).rows.map((r) => r.repo)).toEqual([
       "srs-a",
@@ -197,10 +189,9 @@ describe("repository search (S2)", () => {
   });
 
   it("over the whole directory, counts at most SEARCH_RESULTS and walks at most DIRECTORY_WALK, saying when either left something out", async () => {
-    await reg().accountsForWrite(["acceptance"]);
     const n = DIRECTORY_WALK + 100;
     const base = 9_000_000;
-    // n public repositories straight into the mirror (the triggers fill repo_recency): pushed in
+    // n public repositories straight into the directory (the triggers fill repo_recency): pushed in
     // id order, so the newest DIRECTORY_WALK by recency are the last ones, and the oldest 100
     // (pushed before 2001) lie past the walk.
     const seq = (sel: string) =>
@@ -208,7 +199,7 @@ describe("repository search (S2)", () => {
     await e.accounts.batch([
       e.accounts.prepare(
         seq(
-          `INSERT INTO repos (id, full_name_lc, owner, name, handle, created_at) SELECT ${base} + i, 'capdir/r' || i, 'capdir', 'r' || i, 'capdir/r' || i, 0 FROM c`,
+          `INSERT INTO repos (id, full_name_lc, owner, owner_id, name, name_lc, handle, created_at) SELECT ${base} + i, 'capdir/r' || i, 'capdir', 0, 'r' || i, 'r' || i, 'capdir/r' || i, 0 FROM c`,
         ),
       ),
       e.accounts.prepare(

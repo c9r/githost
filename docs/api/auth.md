@@ -100,10 +100,11 @@ branch's directories, kept for `POST …/files`): which commit it describes, and
 progress. A repository has one from its first server-side commit.
 
 ### `POST /api/admin/pitr` (admin)
-`{"object": "repo"|"account"|"registry", "name"?, "at"?: ISO 8601 | "bookmark"?}` → `{"object",
+`{"object": "repo"|"account", "name", "at"?: ISO 8601 | "bookmark"?}` → `{"object",
 "name", "bookmark", "undo"}`, plus `"packs"` and `"missing_packs"` for a repository. Point-in-time
 recovery of one Durable Object to a moment in the last 30 days, or to a bookmark (an earlier
-answer's `undo` reverses it). `422` when Cloudflare refuses the moment; in local development
+answer's `undo` reverses it). `"registry"` is a `400`: the directory is D1, which
+`wrangler d1 time-travel restore` recovers. `422` when Cloudflare refuses the moment; in local development
 always, since workerd keeps no history. [On a bad day](../selfhost/backup.md#on-a-bad-day).
 
 ### `POST /api/users` (admin)

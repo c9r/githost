@@ -7,7 +7,7 @@
 // Runs from the cron trigger (wrangler.jsonc `triggers`). Subrequests: one read, at most
 // SWEEP_CALLS Durable Object calls, one write: 14, whatever the number of rows left over.
 
-import { accountStubByLogin, type Env, repoStub } from "../env";
+import { accountStub, type Env, repoStub } from "../env";
 import { finishRepos, unsettledRepos } from "./repos-d1";
 
 /** Durable Object calls per run: with the read and the write, 14. */
@@ -38,7 +38,9 @@ export async function sweepDirectory(env: Env): Promise<SweepResult> {
     const done = await repoStub(env, r.full_name_lc).deleteRepo();
     if (done === "busy") continue;
     if (r.owner_type === "Organization")
-      await accountStubByLogin(env, r.owner).forgetRepo(r.full_name_lc);
+      await accountStub(env, { id: r.owner_id, login: r.owner }).forgetRepo(
+        r.full_name_lc,
+      );
     release.push(r.id);
   }
   await finishRepos(env, settle, release);

@@ -602,6 +602,13 @@ const handler = {
         const status = statusOf(e);
         if (status !== undefined) return ghError(status, e.message);
       }
+      // The directory's schema is behind this code (a deploy whose migrations haven't run): the
+      // write changed nothing, and it can be retried once they have (src/d1.ts).
+      if (isNamed(e, "Refused") && e.message === "refused: upgrading")
+        return new Response(
+          "the directory is being upgraded; try again shortly\n",
+          { status: 503, headers: { "retry-after": "30" } },
+        );
       if (!isNamed(e, "SubrequestBudgetExceeded")) throw e;
       console.error(
         `${req.method} ${new URL(req.url).pathname}: ${e.message}: ${budget.log.join(", ")}`,

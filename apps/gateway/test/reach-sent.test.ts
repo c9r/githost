@@ -1,7 +1,7 @@
-// A Tenant sends a login's repository count to the Registry only when it changed (reach_sent,
+// A Tenant sends a login's repository count to the directory only when it changed (reach_sent,
 // tenant v10), or a day after it last sent it: a re-marked login with the same count makes no
-// Registry call. Shown by a Registry count set wrong behind the Tenant's back: an unchanged count
-// leaves it wrong; the day's resend repairs it.
+// directory write. Shown by a directory count set wrong behind the Tenant's back: an unchanged
+// count leaves it wrong; the day's resend repairs it.
 import {
   env,
   runDurableObjectAlarm,
@@ -9,8 +9,7 @@ import {
   SELF,
 } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { registry, tenantStub } from "../src/env";
-import type { Registry } from "../src/registry";
+import { tenantStub } from "../src/env";
 import type { Tenant } from "../src/tenant";
 
 const ADMIN = {
@@ -18,7 +17,7 @@ const ADMIN = {
   "content-type": "application/json",
 };
 
-describe("repository counts reach the Registry only when they change", () => {
+describe("repository counts reach the directory only when they change", () => {
   it("an unchanged count isn't sent again within a day", async () => {
     const u = await SELF.fetch("http://h/api/users", {
       method: "POST",
@@ -37,26 +36,18 @@ describe("repository counts reach the Registry only when they change", () => {
       }),
     });
     expect(made.status).toBe(201);
-    const reg = registry(env);
-    const where = await runInDurableObject(reg, (_: Registry, state) =>
-      state.storage.sql
-        .exec<{ id: number; tenant: number }>(
-          "SELECT a.id, t.tenant FROM accounts a JOIN account_tenants t ON t.id = a.id WHERE a.login_lc = 'rs-amy'",
-        )
-        .one(),
-    );
+    const where = (await env.DB_ACCOUNTS.prepare(
+      "SELECT a.id, t.tenant FROM accounts a JOIN account_tenants t ON t.id = a.id WHERE a.login_lc = 'rs-amy'",
+    ).first<{ id: number; tenant: number }>())!;
     const tenant = tenantStub(env, where.tenant);
-    const sentCount = () =>
-      runInDurableObject(
-        reg,
-        (_: Registry, state) =>
-          state.storage.sql
-            .exec<{ repos: number }>(
-              "SELECT repos FROM account_reach WHERE id = ?",
-              where.id,
-            )
-            .toArray()[0]?.repos,
-      );
+    const sentCount = async () =>
+      (
+        await env.DB_ACCOUNTS.prepare(
+          "SELECT repos FROM account_reach WHERE id = ?",
+        )
+          .bind(where.id)
+          .first<{ repos: number }>()
+      )?.repos;
     const markDue = () =>
       runInDurableObject(tenant, async (_: Tenant, state) => {
         state.storage.sql.exec(
@@ -76,12 +67,11 @@ describe("repository counts reach the Registry only when they change", () => {
     expect(real).toBeGreaterThanOrEqual(1);
 
     // Wrong behind the Tenant's back; marked again, the same count isn't sent.
-    await runInDurableObject(reg, (_: Registry, state) => {
-      state.storage.sql.exec(
-        "UPDATE account_reach SET repos = 999 WHERE id = ?",
-        where.id,
-      );
-    });
+    await env.DB_ACCOUNTS.prepare(
+      "UPDATE account_reach SET repos = 999 WHERE id = ?",
+    )
+      .bind(where.id)
+      .run();
     await markDue();
     await runDurableObjectAlarm(tenant);
     expect(await sentCount()).toBe(999);

@@ -35,7 +35,7 @@ const HEADER = "x-githost-subrequests";
 export const CEILINGS: Record<string, number> = {
   "DELETE /api/orgs/{org}/members/{u}": 6, // + hideRemoved: the person's home from the directory, and the hide there (src/events/tenant-reads.ts)
   "DELETE /api/principals/{n}/token": 3, // + the owner's agents list, for an agent a person or org owns (accounts-budget.test.ts)
-  "DELETE /api/repos/{r}": 6,
+  "DELETE /api/repos/{r}": 7, // + the directory's mark before the Repo DO's delete (src/accounts/create.ts)
   "DELETE /api/v3/notifications/threads/{id}": 2,
   "DELETE /api/v3/orgs/{org}/agents/{a}": 6,
   "DELETE /api/v3/orgs/{org}/members/{u}": 7, // + hideRemoved: the person's home from the directory, and the hide there (src/events/tenant-reads.ts)
@@ -43,7 +43,7 @@ export const CEILINGS: Record<string, number> = {
   "DELETE /api/v3/orgs/{org}/teams/{t}": 4,
   "DELETE /api/v3/orgs/{org}/teams/{t}/memberships/{u}": 4,
   "DELETE /api/v3/orgs/{org}/teams/{t}/repos/{o}/{r}": 5,
-  "DELETE /api/v3/repos/{o}/{r}": 5,
+  "DELETE /api/v3/repos/{o}/{r}": 6, // + the directory's mark before the Repo DO's delete
   "DELETE /api/v3/repos/{o}/{r}/collaborators/{u}": 6, // + hideRemoved: the person's home from the directory, and the hide there (src/events/tenant-reads.ts)
   // Delegation (api/decisions.ts): authorize ≤3 + 1 Repo DO call. The DO's own Account DO call
   // (≤1, a new principal's id) is reported in x-githost-do-subrequests and held in delegation.ts.
@@ -74,9 +74,8 @@ export const CEILINGS: Record<string, number> = {
   "GET /api/events": 5,
   "GET /api/me": 2, // verify; a token that doesn't verify is charged to its IP too (H4 4a: +1 AnonLimiter call)
   "GET /api/me/orgs": 2,
-  // Sign-in settings and identities from D1's copy, never the Registry (src/registry-client.ts):
-  // the instance's facts are one query (+1 AnonLimiter from outside; the Registry instead of D1
-  // only until the copy is marked mirrored); identities, verify + one D1 batch.
+  // Sign-in settings and identities from D1 (src/registry-client.ts): the instance's facts are one
+  // query (+1 AnonLimiter from outside); identities, verify + one D1 batch.
   "GET /api/instance": 2,
   "GET /api/signin": 2,
   "GET /api/me/identities": 2,
@@ -195,18 +194,19 @@ export const CEILINGS: Record<string, number> = {
   "PATCH /api/v3/repos/{o}/{r}/hooks/{n}/config": 5,
   "PATCH /api/v3/user": 2,
   "POST /acceptance/agents": 3,
-  "POST /acceptance/repos": 2,
+  // The directory's create is its primary read and its write, then the Repo DO, then the settle (src/accounts/create.ts).
+  "POST /acceptance/repos": 4,
   // A site admin's named owners are invited, 3 calls each (threat review H6).
   "POST /api/orgs": 11,
   "POST /api/orgs/{org}/teams": 3,
   "POST /api/principals": 3,
   "POST /api/principals/{n}/token": 5, // + the owner's agents list, as DELETE
-  "POST /api/repos": 4,
+  "POST /api/repos": 6,
   "POST /api/session": 1,
   "POST /api/users": 3,
   "POST /api/v3/orgs/{org}/agents": 6,
   "POST /api/v3/orgs/{org}/agents/{a}/restore": 6,
-  "POST /api/v3/orgs/{org}/repos": 5,
+  "POST /api/v3/orgs/{org}/repos": 7,
   "POST /api/v3/orgs/{org}/teams": 5,
   "POST /api/v3/repos/{o}/{r}/hooks": 5,
   "POST /api/v3/repos/{o}/{r}/hooks/{n}/deliveries/{n}/attempts": 5,
@@ -216,7 +216,7 @@ export const CEILINGS: Record<string, number> = {
   // budget's allot (V9), and its release when the agent isn't made. Fixed: 8.
   "POST /api/v3/user/agents": 8,
   "POST /api/v3/user/agents/{a}/restore": 5,
-  "POST /api/v3/user/repos": 4,
+  "POST /api/v3/user/repos": 6,
   "POST /api/v3/user/tokens": 2,
   "POST /api/v3/users/{u}/tokens": 4,
   // V2-3 (api/agents.ts retireAgent): authentication + the agent's Account + Registry; an org's owner not in its chain: + the org's ownerView + the Account again.
@@ -347,14 +347,10 @@ export const CEILINGS: Record<string, number> = {
 const costs = new Map<string, { max: number; path: string; status: number }>(); // route → { max, path }
 const missing: string[] = []; // platform requests that came back without the header
 /**
- * GETs that called the Registry DO (the gateway's `x-githost-registry`): no read may (the goal: no
- * singleton on a read path), except the administrator's deliberate reads of the source of truth.
+ * GETs that wrote the directory (the gateway's `x-githost-directory-writes`, src/d1.ts): no read
+ * may, so every read stays a replica's.
  */
-const registryReads: string[] = [];
-const REGISTRY_READS_ALLOWED = new Set([
-  "GET /api/admin/export/accounts",
-  "GET /api/admin/signin",
-]);
+const directoryWrites: string[] = [];
 
 /** The platform route of a request path (no query), or null when it isn't platform's. */
 export function routeOf(method: string, path: string): string | null {
@@ -516,11 +512,10 @@ export function installRecorder(base: string) {
             : r;
       if (
         (method === "GET" || method === "HEAD") &&
-        res.headers.has("x-githost-registry") &&
-        !REGISTRY_READS_ALLOWED.has(`GET ${u.pathname}`)
+        res.headers.has("x-githost-directory-writes")
       )
-        registryReads.push(
-          `${method} ${u.pathname}${u.search} → ${res.status} (${res.headers.get("x-githost-registry")})`,
+        directoryWrites.push(
+          `${method} ${u.pathname}${u.search} → ${res.status} (${res.headers.get("x-githost-directory-writes")})`,
         );
       if (k !== null) {
         const h = res.headers.get(HEADER);
@@ -1062,8 +1057,8 @@ export async function auditCheck(opts: {
         `no ${HEADER} header: ${missing.slice(0, 10).join("; ")}`,
       );
       expect(
-        registryReads.length === 0,
-        `reads that called the Registry DO: ${[...new Set(registryReads)].slice(0, 10).join("; ")}`,
+        directoryWrites.length === 0,
+        `reads that wrote the directory: ${[...new Set(directoryWrites)].slice(0, 10).join("; ")}`,
       );
       // A 304, and HEAD (GET without the body), are held to the GET's ceiling; a conditional 200 to
       // the ceiling + 1 (its late rate-limit charge).

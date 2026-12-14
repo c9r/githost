@@ -211,7 +211,7 @@ export async function moveChildren(
       logins.map((l) => accountStubByLogin(env, l).reparent(s.to!, toChain)),
     )
   ).filter(Boolean).length;
-  await setCreator(env, logins, s.to!.id);
+  await setCreator(env, logins, s.to.id);
   if (agent.owner !== null)
     await ownerStub(env, agent.owner, agent.ownerId).setAgentsCreator(
       logins,

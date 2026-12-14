@@ -167,14 +167,17 @@ export async function batch(
  */
 export class Refused extends Error {
   constructor(readonly reason: string) {
-    super(`refused: ${reason}`);
+    super("refused: " + reason);
+    // By name, as one thrown in a Durable Object arrives through its stub (src/crossed.ts).
+    this.name = "Refused";
   }
 }
 
 /** A write's insert met a `UNIQUE` (named `table.column`, or an index's columns), so nothing was written. */
 export class Conflict extends Error {
   constructor(readonly on: string) {
-    super(`conflict: ${on}`);
+    super("conflict: " + on);
+    this.name = "Conflict";
   }
 }
 
@@ -241,10 +244,36 @@ export async function write(
     if (c !== undefined) c.writes++;
     const out = await s.batch([guard, ...qs].map((q) => prepare(s, q)));
     wrote(db, s.getBookmark());
+    warnIfLarge(db, out[out.length - 1]?.meta.size_after);
     return out.slice(1).map((r) => r.results);
   } catch (e) {
     throw classify(e);
   }
+}
+
+/**
+ * The directory database's split trigger: half of D1's 10 GB cap, so the split (registry-design.md,
+ * "The later split") starts with room to run. Past it, writes warn, at most once a day per isolate,
+ * from the size D1 reports with every result (no extra call).
+ */
+export const D1_SPLIT_BYTES = 5 * 1024 ** 3;
+const DAY_MS = 86_400_000;
+let warnedAt = 0;
+
+function warnIfLarge(db: Database, bytes: number | undefined): void {
+  if (bytes === undefined || bytes < D1_SPLIT_BYTES) return;
+  const now = Date.now();
+  if (now - warnedAt < DAY_MS) return;
+  warnedAt = now;
+  console.warn(
+    "storage: " +
+      BINDING[db] +
+      " holds " +
+      String(bytes) +
+      " bytes (past " +
+      String(D1_SPLIT_BYTES) +
+      "): plan its split",
+  );
 }
 
 /**

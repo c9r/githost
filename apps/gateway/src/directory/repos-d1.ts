@@ -20,8 +20,9 @@ export interface UnsettledRepo {
   full_name_lc: string;
   handle: string;
   state: "pending" | "deleting";
-  /** The owner's login and type (null once the owner is gone). */
+  /** The owner's login, id and type (type null once the owner is gone). */
   owner: string;
+  owner_id: number;
   owner_type: "User" | "Bot" | "Organization" | null;
 }
 
@@ -186,7 +187,7 @@ function unsettledQuery(
 ): Query<UnsettledRepo[]> {
   return {
     sql:
-      "SELECT r.id, r.full_name_lc, r.handle, r.state, r.owner, a.type AS owner_type " +
+      "SELECT r.id, r.full_name_lc, r.handle, r.state, r.owner, r.owner_id, a.type AS owner_type " +
       "FROM repos r LEFT JOIN accounts a ON a.id = r.owner_id " +
       "WHERE r.state = ? AND r.at < ? ORDER BY r.at LIMIT ?",
     params: [state, before, SWEEP_ROWS],

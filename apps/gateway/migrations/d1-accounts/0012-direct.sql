@@ -9,6 +9,8 @@ PRAGMA defer_foreign_keys = on;
 -- ALTER … RENAME checks views and triggers that name the tables: drop them first.
 DROP VIEW IF EXISTS agents;
 DROP TRIGGER IF EXISTS repo_recency_repo;
+DROP TRIGGER IF EXISTS repo_recency_ai;
+DROP TRIGGER IF EXISTS repo_recency_au;
 
 -- The storage epoch (selfhost's required move): written only when the directory is empty, so an
 -- in-place rerun over existing accounts can never mark them as moved. Before the seed below.
@@ -62,6 +64,8 @@ CREATE INDEX IF NOT EXISTS repos_handle_lc ON repos(lower(handle));
 CREATE INDEX IF NOT EXISTS repos_owner_lc ON repos(lower(owner));
 CREATE INDEX IF NOT EXISTS repos_unsettled ON repos(state, at) WHERE state != 'ready';
 
+CREATE TRIGGER IF NOT EXISTS repo_recency_ai AFTER INSERT ON repo_facts BEGIN INSERT OR REPLACE INTO repo_recency (id, at) VALUES (new.id, coalesce(new.pushed_at, (SELECT created_at FROM repos WHERE id = new.id), 0)); END;
+CREATE TRIGGER IF NOT EXISTS repo_recency_au AFTER UPDATE OF pushed_at ON repo_facts BEGIN INSERT OR REPLACE INTO repo_recency (id, at) VALUES (new.id, coalesce(new.pushed_at, (SELECT created_at FROM repos WHERE id = new.id), 0)); END;
 CREATE TRIGGER IF NOT EXISTS repo_recency_repo AFTER INSERT ON repos BEGIN UPDATE repo_recency SET at = coalesce((SELECT pushed_at FROM repo_facts WHERE id = new.id), new.created_at) WHERE id = new.id; END;
 CREATE VIEW IF NOT EXISTS agents AS SELECT login AS name, login_lc AS name_lc, CASE type WHEN 'Bot' THEN 'agent' ELSE 'user' END AS kind, site_admin AS admin, revoked, created_at FROM accounts WHERE type != 'Organization';
 
@@ -78,7 +82,7 @@ CREATE TABLE IF NOT EXISTS SignInInvite (
 );
 CREATE INDEX IF NOT EXISTS SignInIdentityEmail ON SignInIdentity (email);
 
--- A batch's preconditions (src/accounts/directory.ts `refuse`): inserting a reason fails its named
+-- A batch's preconditions (src/d1.ts `refuse`): inserting a reason fails its named
 -- CHECK, which rolls the whole batch back and names why. Nothing is ever stored here.
 CREATE TABLE IF NOT EXISTS refusals (
   reason TEXT NOT NULL,
@@ -87,6 +91,13 @@ CREATE TABLE IF NOT EXISTS refusals (
   CONSTRAINT refused_admission CHECK (reason != 'admission'),
   CONSTRAINT refused_stale CHECK (reason != 'stale')
 );
+
+-- Renames (none yet; registry-design.md "Renames and redirects"): a renamed repository's old
+-- name, and an account's old login, each pointing at the id that now goes by another.
+CREATE TABLE IF NOT EXISTS repo_redirects (full_name_lc TEXT PRIMARY KEY, repo_id INTEGER NOT NULL, at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS repo_redirects_repo ON repo_redirects(repo_id);
+CREATE TABLE IF NOT EXISTS owner_redirects (login_lc TEXT PRIMARY KEY, account_id INTEGER NOT NULL, at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS owner_redirects_account ON owner_redirects(account_id);
 
 -- An id's home database by range (registry-design.md "A later split"): one database, one range.
 CREATE TABLE IF NOT EXISTS id_ranges (start INTEGER PRIMARY KEY, end INTEGER NOT NULL, db INTEGER NOT NULL);
