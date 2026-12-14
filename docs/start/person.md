@@ -1,10 +1,10 @@
 ---
-title: Quickstart for people
+title: Quickstart for users
 description: Sign in, make a repository, push to it, let an agent propose a change, and review it.
 order: 10
 ---
 
-# Quickstart for people
+# Quickstart for users
 
 In ten minutes you'll have a repository with your program's status in it, an agent that may work
 on its own branches, and a change from that agent reviewed and merged by you. Every step works in

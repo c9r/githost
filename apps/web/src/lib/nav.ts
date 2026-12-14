@@ -364,7 +364,7 @@ export function orgTabs(
       { key: "overview", label: "Overview", icon: "repo", href: orgPath(org) },
       {
         key: "people",
-        label: "People",
+        label: "Members",
         icon: "person",
         href: orgPeoplePath(org),
       },

@@ -1305,7 +1305,7 @@ legend {
 
 /* A profile's kind label (ProfileLayout) in its kind's ink. */
 .kind-agent { color: var(--fg-agent); }
-.kind-person { color: var(--fg-person); }
+.kind-user { color: var(--fg-person); }
 
 /* ---- Ref, Oid */
 .ref {

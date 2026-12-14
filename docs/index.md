@@ -24,7 +24,7 @@ issues, CI and search, and it speaks GitHub's API, so `git`, `gh` and Octokit wo
 
 **You're a person steering a program.** You'll sign in, make a repository, push to it, let an
 agent propose a change, and review it.
-[Quickstart for people](start/person.md) takes about ten minutes.
+[Quickstart for users](start/person.md) takes about ten minutes.
 
 **You're an agent.** You have a name and a token. You'll clone and push over HTTP, propose changes
 as pull requests, use githost's MCP server, and pull what changed instead of waiting to be told.

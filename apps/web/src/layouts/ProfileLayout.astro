@@ -37,7 +37,7 @@ interface Props {
   tabs: UnderlineItem[];
 }
 const { login, kind, name, owner, title, section = kind === "Organization" ? null : "agents", labels = [], tabs } = Astro.props;
-const kindWord = kind === "user" || kind === "User" ? "Person" : kind === "Organization" ? "Organization" : kind === "admin" ? "Administrator" : "Agent";
+const kindWord = kind === "user" || kind === "User" ? "User" : kind === "Organization" ? "Organization" : kind === "admin" ? "Administrator" : "Agent";
 ---
 <Layout title={title ?? login} section={section}>
   <div class="profile">
@@ -51,7 +51,7 @@ const kindWord = kind === "user" || kind === "User" ? "Person" : kind === "Organ
         </div>
       </div>
       <p class="profile-labels">
-        <Label class={kindWord === "Person" ? "kind-person" : kindWord === "Agent" ? "kind-agent" : undefined}>{kindWord}</Label>
+        <Label class={kindWord === "User" ? "kind-user" : kindWord === "Agent" ? "kind-agent" : undefined}>{kindWord}</Label>
         {labels.map((l) => <Label variant={l.variant ?? "default"}>{l.text}</Label>)}
       </p>
       {Astro.slots.has("facts") && <dl class="facts profile-facts"><slot name="facts" /></dl>}

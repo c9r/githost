@@ -107,8 +107,8 @@ const who = v?.delegate.asker?.login ?? [...(v?.delegate.suggested ?? []), ...(p
               <input type="radio" name="event" value="DELEGATE" aria-keyshortcuts="D" checked={!full} required />
               <span class="rf-icon" aria-hidden="true"><Icon name="people" /></span>
               <span class="rf-name">Ask {who || "someone"}<kbd class="rf-key" aria-hidden="true">D</kbd></span>
-              <span class="rf-what">{full ? "They decide in your place: " : "They can approve, request changes or ask someone else: "}{who ? <>{who}, or someone else:</> : <>name an agent or a person:</>}</span>
-              <input class="rf-who" type="text" name="delegate" aria-label={who ? "Or someone else: an agent or a person" : "Who should decide: an agent or a person"} placeholder="an agent or a person" />
+              <span class="rf-what">{full ? "They decide in your place: " : "They can approve, request changes or ask someone else: "}{who ? <>{who}, or someone else:</> : <>name a user or an agent:</>}</span>
+              <input class="rf-who" type="text" name="delegate" aria-label={who ? "Or someone else: a user or an agent" : "Who should decide: a user or an agent"} placeholder="a user or an agent" />
             </label>
           )}
         </fieldset>

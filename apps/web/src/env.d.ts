@@ -21,6 +21,9 @@ declare namespace App {
     retryAfter?: number;
     /** With retryAfter: the page that was refused, for the 429 page's "Try again". */
     retryPath?: string;
+    /** Set by pages/[org].astro when it serves a user's profile at `/<login>` through
+     *  pages/agents/[name].astro: the profile's own URL, which its forms post to. */
+    profileAt?: string;
   }
 }
 

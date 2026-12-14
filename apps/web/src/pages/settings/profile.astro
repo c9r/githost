@@ -32,7 +32,7 @@ const login = str(u.login) ?? me?.name ?? "";
 const name = str(u.name);
 const bio = str(u.bio);
 const isBot = u.type === "Bot";
-const kind = isBot ? "Agent" : u.site_admin ? "Administrator" : "Person";
+const kind = isBot ? "Agent" : u.site_admin ? "Administrator" : "User";
 const owner = str((u.agent_owner as { login?: unknown } | null)?.login);
 const since = str(u.created_at) ? Date.parse(u.created_at as string) : null;
 const note = flash(Astro.url);

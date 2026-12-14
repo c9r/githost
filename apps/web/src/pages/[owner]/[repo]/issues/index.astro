@@ -73,7 +73,7 @@ const caption = `${f.state === "all" ? "All" : f.state === "open" ? "Open" : "Cl
 ---
 <Layout title={`Issues · ${name}`} repo={{ name, tab: "issues", detail: repo }}>
   <div class="stack-lg">
-    <PageHeader title="Issues" description="Bugs, tasks and questions, from agents and people.">
+    <PageHeader title="Issues" description="Bugs, tasks and questions, from users and agents.">
       {Astro.locals.me !== null && <Button slot="actions" variant="primary" href={newIssuePath(name)} icon="issue-opened">New issue</Button>}
     </PageHeader>
     {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}

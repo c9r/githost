@@ -15,7 +15,7 @@ import Session from "../components/Session.astro";
 import IdentityMark from "../components/IdentityMark.astro";
 import Layout from "../layouts/Layout.astro";
 import type { AskedDecisions, EventPage, GitEvent, IndexedReview, Kind } from "../lib/api";
-import { agentPath, commitPath, plural, pullPath, pullsPath, refName, repoPath, reviewPath } from "../lib/format";
+import { accountPath, commitPath, plural, pullPath, pullsPath, refName, repoPath, reviewPath } from "../lib/format";
 import { queueRef, tally } from "../lib/feed";
 import { FEED_MARK, flash } from "../lib/page";
 import { decisionPath } from "../lib/record";
@@ -171,7 +171,7 @@ const fresh = summary.length === 0 && seen === undefined;
               <li class="event item-row roomy ov-agent">
                 <span class="ov-agent-mark"><IdentityMark name={a.agent} kind={a.kind as Kind} size={40} /></span>
                 <div class="item-main">
-                  <p class="ov-agent-who"><a class="ov-agent-name" href={agentPath(a.agent)}>{a.agent}</a>{a.kind === "agent" && <span class="sr-only"> (agent)</span>}{a.owner && <span class="ov-for ink-links">for <a href={`/${a.owner}`}>{a.owner}</a></span>}</p>
+                  <p class="ov-agent-who"><a class="ov-agent-name" href={accountPath(a.agent, a.kind)}>{a.agent}</a>{a.kind === "agent" && <span class="sr-only"> (agent)</span>}{a.owner && <span class="ov-for ink-links">for <a href={`/${a.owner}`}>{a.owner}</a></span>}</p>
                   <p class="what ink-links">{a.what} <span class="muted">in {a.repos.map((r, i) => <>{i > 0 && ", "}<a href={repoPath(r)}>{r}</a></>)}</span></p>
                   {(a.latest || a.session) && (
                     <p class="ov-agent-latest">

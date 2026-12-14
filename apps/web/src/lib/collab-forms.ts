@@ -173,7 +173,7 @@ export async function pullAction(
         if (to === "")
           throw new ApiError(
             422,
-            "Name who should decide: an agent or a person.",
+            "Name who should decide: a user or an agent.",
           );
         const id = Number(form.get("decision"));
         const note = body !== "" ? body : undefined;

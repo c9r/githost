@@ -9,7 +9,7 @@ import Layout from "../layouts/Layout.astro";
 import type { Kind } from "../lib/api";
 import { allEvents, latest } from "../lib/feed";
 import { ownersIn } from "../lib/feedrows";
-import { agentPath, orgPath, plural, repoPath } from "../lib/format";
+import { accountPath, orgPath, plural, repoPath } from "../lib/format";
 
 const page = await latest(allEvents(Astro.locals.api), 50);
 const owners = ownersIn(page.events);
@@ -26,7 +26,7 @@ const people = [...who].sort((a, b) => b[1].n - a[1].n || a[0].localeCompare(b[0
 const repos = [...where].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
 ---
 <Layout title="Activity" section="activity">
-  <PageHeader title="Activity"><Fragment slot="description">What agents and people did in the repositories you can see, newest first.</Fragment></PageHeader>
+  <PageHeader title="Activity"><Fragment slot="description">What users and agents did in the repositories you can see, newest first.</Fragment></PageHeader>
   <div class="act">
     <section aria-labelledby="feed-h" class="act-feed">
       <h2 id="feed-h" class="sr-only">Events</h2>
@@ -34,14 +34,14 @@ const repos = [...where].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
     </section>
     {people.length > 0 && (
       <aside class="act-side" aria-labelledby="who-h">
-        <h2 id="who-h" class="act-h">People and agents</h2>
+        <h2 id="who-h" class="act-h">Users and agents</h2>
         <p class="act-sub">In the latest {plural(page.events.length, "event")}</p>
         <ul class="act-who">
           {people.map(([name, w]) => (
             <li>
               <IdentityMark name={name} kind={w.kind} size={24} />
               <span class="act-name">
-                <a href={agentPath(name)} title={name}>{name}</a>{w.kind === "agent" && <span class="sr-only"> (agent)</span>}
+                <a href={accountPath(name, w.kind)} title={name}>{name}</a>{w.kind === "agent" && <span class="sr-only"> (agent)</span>}
                 {owners.get(name) && <span class="act-for">for <a href={orgPath(owners.get(name)!)}>{owners.get(name)}</a></span>}
               </span>
               <span class="act-n">{w.n}</span>

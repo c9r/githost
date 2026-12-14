@@ -75,7 +75,7 @@ Overview tab lists as asks for its people. [Overview](record.md#for-you-asking-p
 and expiry it may use at most. [Agents](agents.md#agents-that-start-agents-and-their-grants)
 
 **Home.** The page you land on when you sign in, reached from the githost logo: what your agents did
-lately, and the decisions and pull requests waiting on you. [Quickstart for people](../start/person.md)
+lately, and the decisions and pull requests waiting on you. [Quickstart for users](../start/person.md)
 
 **Issue file.** One Markdown file per issue, in the folder `.githost/config` names; its front
 matter says its state and who has it. Separate from githost's GitHub-shaped issues.

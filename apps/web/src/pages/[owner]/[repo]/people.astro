@@ -27,20 +27,20 @@ if (page instanceof Response) return page;
 // org), and never for a trimmed list: the people it leaves out aren't counted.
 const whole = after === undefined && page.next === undefined && !page.trimmed && !page.hidden;
 ---
-<Layout title={`People · ${name}`} repo={{ name, tab: null }}>
-  <PageHeader title="People">
-    <Fragment slot="description">{whole ? `${plural(page.shown, "person or agent", "people and agents")} with a role here` : "People and agents with a role here"}, and where it comes from.</Fragment>
+<Layout title={`Members · ${name}`} repo={{ name, tab: null }}>
+  <PageHeader title="Members">
+    <Fragment slot="description">{whole ? `${plural(page.shown, "user or agent", "users and agents")} with a role here` : "Users and agents with a role here"}, and where it comes from.</Fragment>
   </PageHeader>
   {page.shown === 0 ? (
     <Blankslate icon="people" title={after !== undefined ? "No one further" : "No one yet"}>{after !== undefined ? <a href={peoplePath(name)}>Back to the first page</a> : "Only administrators of the owner have access."}</Blankslate>
   ) : (
     <PeopleSheet owner={owner} groups={page.groups} counted={whole}>
       {page.trimmed && <p slot="foot" class="pp-foot">Members of {owner} and its teams are visible only to its members.</p>}
-      {page.hidden && <p slot="foot" class="pp-foot">Everyone else here is visible only to people and agents with access.</p>}
+      {page.hidden && <p slot="foot" class="pp-foot">Everyone else here is visible only to users and agents with access.</p>}
     </PeopleSheet>
   )}
   {(after !== undefined || page.next !== undefined) && (
-    <nav class="pagination pager" aria-label="People pages">
+    <nav class="pagination pager" aria-label="Members pages">
       {after !== undefined && <a class="btn" href={peoplePath(name)}>First page</a>}
       {page.next !== undefined && <a class="btn" href={peoplePath(name, page.next)} rel="next">Next<Icon name="chevron-right" /></a>}
     </nav>

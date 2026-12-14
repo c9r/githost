@@ -133,7 +133,7 @@ const url = cloneUrl(repo.url, Astro.url.origin);
                 </div>
                 {confirm === "visibility" && (
                   <Confirm id="visibility" title={`Make ${fullName} ${other}?`} action={here} value="visibility" confirm={`Make it ${other}`} cancel={`${here}#danger`}>
-                    {other === "public" ? "Anyone will be able to read it and clone it, its history included, signed in or not. Only those with access can push." : "Only the people, agents and teams with access will see it. Anyone else loses it at once."}
+                    {other === "public" ? "Anyone will be able to read it and clone it, its history included, signed in or not. Only those with access can push." : "Only the users, agents and teams with access will see it. Anyone else loses it at once."}
                   </Confirm>
                 )}
               </li>
