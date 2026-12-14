@@ -1154,6 +1154,9 @@ legend {
      never makes a taller line of its own. */
   align-self: baseline;
   margin-block: calc(var(--size) / -2); /* spacing: takes the mark's height out of the line's */
+  /* A critter has no edge (its ground is a faint wash), so the gap alone read as none: a tenth of
+     the mark more, 6px beside a 20px mark, against the 4px between the words that follow. */
+  margin-inline-end: calc(var(--size) / 10); /* spacing: scales with the mark */
 }
 /* Long names: a linked name ends in an ellipsis where it runs out of room, in flow, so what
    follows comes right after it; a bare one (a heading) wraps. */
@@ -1301,6 +1304,44 @@ dl.facts dd {
   margin: 0;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+/* ---- A summary: a few facts side by side, each its label over its value (a run, a job, a
+   comparison), wrapping on a phone. Each value starts with a strut (an empty item at the body's
+   size on a 24px line), so its baseline sits at the same depth in every column whatever the value
+   is set in: without it, a 12px mono id rose 2px above 14px words beside it, each value's box
+   taking its baseline from its own first item. */
+dl.summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3) var(--space-7);
+  margin: 0;
+}
+dl.summary > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px; /* spacing: a label to its value */
+  min-width: 0;
+}
+dl.summary dt {
+  font-size: var(--text-meta);
+  color: var(--fg-muted);
+  overflow-wrap: anywhere;
+}
+dl.summary dd {
+  --gap: var(--space-2);
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--gap);
+  min-width: 0;
+  font-size: var(--text-sm);
+}
+dl.summary dd::before {
+  content: "\200b";
+  line-height: 1.5rem;
+  margin-inline-end: calc(-1 * var(--gap)); /* spacing: the strut takes no room */
 }
 
 /* ---- Live indicator */

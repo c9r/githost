@@ -136,7 +136,7 @@ const picker = (id: string, label: string, value: string) => ({
         {propose === "nothing" && cmp.status !== "identical" && <p class="where-more">Nothing to propose: a pull request needs commits on <Ref name={head} /> that <Ref name={base} /> doesn't have.</p>}
         {propose === "not-branches" && <p class="where-more">Pull requests are between branches: choose a branch on each side to propose one.</p>}
         {propose === "no-access" && <p class="where-more">Opening a pull request takes write access to {name}.</p>}
-        {cmp.status !== "identical" && <dl class="sum">
+        {cmp.status !== "identical" && <dl class="summary sum">
           <div><dt>Merge base</dt><dd class="ink-links">{cmp.mergeBase ? <Oid oid={cmp.mergeBase} href={commitPath(name, cmp.mergeBase)} /> : <span class="muted">none: no common history</span>}</dd></div>
           <div><dt>Download</dt><dd class="ink-links"><a href={archivePath(name, head, "tar.gz")}>tar.gz</a> <a href={archivePath(name, head, "zip")}>zip</a></dd></div>
         </dl>}
@@ -215,10 +215,8 @@ const picker = (id: string, label: string, value: string) => ({
   .where-ahead .where-ic, .where-diverged .where-ic { background: var(--bg-accent-subtle); color: var(--fg-accent); }
   .where-identical .where-ic { background: var(--bg-success-subtle); color: var(--fg-success); }
   .where-more { margin: 0; color: var(--fg-muted); font-size: var(--text-sm); padding-left: calc(2rem + var(--space-3)); }
-  .sum { display: flex; flex-wrap: wrap; gap: var(--space-3) var(--space-7, 3rem); margin: 0; padding-top: var(--space-3); border-top: 1px solid var(--border-muted); }
-  .sum > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-  .sum dt { font-size: var(--text-meta); color: var(--fg-muted); overflow-wrap: anywhere; }
-  .sum dd { margin: 0; display: flex; align-items: baseline; gap: var(--space-3); min-height: 24px; font-size: var(--text-sm); }
+  .sum { padding-top: var(--space-3); border-top: 1px solid var(--border-muted); }
+  .sum dd { --gap: var(--space-3); }
   .sum .num { font-variant-numeric: tabular-nums; }
   .ink-links :global(a) { color: var(--fg-default); font-weight: var(--fw-normal); text-decoration-line: underline; text-decoration-color: var(--border-default); }
   .ink-links :global(a:is(:hover, :focus-visible)) { color: var(--fg-accent); text-decoration-color: currentColor; }

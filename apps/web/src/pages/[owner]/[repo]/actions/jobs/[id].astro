@@ -47,7 +47,7 @@ const raw = `${ciApiPath(name)}/actions/jobs/${job.id}/logs`;
       <PageHeader title={job.name}>
         <StateLabel kind="run" slot="status" state={st} label={ciWord(st)} />
       </PageHeader>
-      <dl class="sum panel">
+      <dl class="summary sum panel">
         {jobTook === DIDNT_START ? <div><dt>Started</dt><dd>Canceled · {jobTook}</dd></div>
           : <div><dt>{job.status === "completed" ? "Took" : "Running for"}</dt><dd>{jobTook || "not started"}</dd></div>}
         {started && <div><dt>Started</dt><dd><Time at={started} /></dd></div>}
@@ -70,10 +70,7 @@ const raw = `${ciApiPath(name)}/actions/jobs/${job.id}/logs`;
 </Layout>
 <style>
   /* The job at a glance: a row of facts, small labels over values (as the run page). */
-  .sum { display: flex; flex-wrap: wrap; gap: var(--space-3) var(--space-7, 3rem); margin: 0; padding: var(--space-4) var(--card-pad); }
-  .sum > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-  .sum dt { font-size: var(--text-meta); color: var(--fg-muted); }
-  .sum dd { margin: 0; display: flex; align-items: baseline; gap: var(--space-2); min-height: 24px; }
+  .sum { padding: var(--space-4) var(--card-pad); }
   .back a { color: var(--fg-muted); text-decoration: none; }
   .back a:is(:hover, :focus-visible) { color: var(--fg-accent); text-decoration: underline; }
 </style>

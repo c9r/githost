@@ -789,7 +789,7 @@ try {
         "Last commit",
         "Against main",
         "Pull request",
-        "not protected",
+        "History of main",
       ],
     ],
     ["/acceptance/atlas/log", ["builder"]],

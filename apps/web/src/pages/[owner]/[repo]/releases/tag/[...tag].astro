@@ -47,7 +47,7 @@ const path = (u: string) => new URL(u, Astro.url).pathname;
   </PageHeader>
   <div class="stack-lg">
     <section class="panel" aria-label="Release notes">
-      {r.body_html ? <div class="markdown panel-pad rel-body" set:html={nested(r.body_html)} /> : <p class="panel-pad muted">No release notes.</p>}
+      {r.body_html ? <div class="markdown notes panel-pad rel-body" set:html={nested(r.body_html)} /> : <p class="panel-pad muted">No release notes.</p>}
     </section>
     <section class="panel" aria-labelledby="assets">
       <h2 id="assets" class="panel-pad assets-h">Assets <span class="muted small">{r.assets.length + (commit ? 2 : 0)}</span></h2>

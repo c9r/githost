@@ -120,7 +120,7 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
         </Flash>
       )}
       {attempt && <Flash variant="attention" title="Earlier attempt">This is attempt {attempt} of {run.run_attempt}. <a href={here}>See the latest attempt</a>.</Flash>}
-      <dl class="sum panel">
+      <dl class="summary sum panel">
         <div><dt>Triggered by</dt><dd><Who name={run.triggering_actor.login} kind={run.triggering_actor.type} /><span class="muted">on {run.event.replace(/_/g, " ")}</span></dd></div>
         {runTook === DIDNT_START ? <div><dt>Started</dt><dd>Canceled · {runTook}</dd></div> : <>
           {started && <div><dt>Started</dt><dd><Time at={started} /></dd></div>}
@@ -182,12 +182,9 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
 <style>
   .run-actions form { display: inline; }
   /* The run at a glance: one row of facts, small labels over values, as GitHub's run summary. */
-  .sum { display: flex; flex-wrap: wrap; gap: var(--space-3) var(--space-7, 3rem); margin: 0; padding: var(--space-4) var(--card-pad); }
+  .sum { padding: var(--space-4) var(--card-pad); }
   /* After a banner (an earlier attempt, a run waiting for approval), the stack's room, which margin 0 took. */
   :global(.flash) + .sum { margin-top: var(--space-4); }
-  .sum > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-  .sum dt { font-size: var(--text-meta); color: var(--fg-muted); }
-  .sum dd { margin: 0; display: flex; align-items: baseline; gap: var(--space-2); min-height: 24px; }
   .sum .num { font-variant-numeric: tabular-nums; }
   .run-path { color: var(--fg-muted); font-size: var(--text-meta); text-decoration-line: underline; text-decoration-color: var(--border-default); }
   .run-path:is(:hover, :focus-visible) { color: var(--fg-accent); text-decoration-color: currentColor; }
