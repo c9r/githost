@@ -8,7 +8,12 @@
 // counted too, through AsyncLocalStorage.
 
 import { AsyncLocalStorage } from "node:async_hooks";
-import { engineInbound, mintEgressToken, readsNamed } from "./engine-auth";
+import {
+  engineInbound,
+  grantsHeader,
+  mintEgress,
+  readsNamed,
+} from "./engine-auth";
 import { localSized } from "./engine-size";
 import { BodyTooLarge, isStrict, MAX_OUTGOING_BODY } from "./limits";
 
@@ -113,19 +118,27 @@ export async function engineFetch(
   const repo = named === undefined ? undefined : decodeURIComponent(named);
   headers.set("x-githost-secret", await engineInbound(secrets));
   headers.delete("x-githost-egress");
-  let egress: string | undefined;
-  try {
-    egress =
-      repo === undefined
-        ? undefined
-        : await mintEgressToken(secrets, repo, readsNamed(headers, init?.body));
-  } catch (e) {
-    // Past the token's cap: said here, not left to surface as a 403 from storage mid-call.
-    console.error((e as Error).message);
-    throw e;
+  headers.delete("x-githost-egress-grants");
+  let body = init?.body;
+  const egress =
+    repo === undefined
+      ? undefined
+      : await mintEgress(secrets, repo, readsNamed(headers, body));
+  if (egress !== undefined) {
+    headers.set("x-githost-egress", egress.token);
+    // The grants travel with what they cover: in a JSON body (`egress_grants`) where the call
+    // names its packs there, else in a header beside `x-githost-packs`, which grows faster.
+    const json = typeof body === "string" ? jsonObject(body) : undefined;
+    if (egress.grants.size === 0) {
+      // nothing to read besides its own
+    } else if (json !== undefined)
+      body = JSON.stringify({
+        ...json,
+        egress_grants: Object.fromEntries(egress.grants),
+      });
+    else headers.set("x-githost-egress-grants", grantsHeader(egress.grants));
   }
-  if (egress !== undefined) headers.set("x-githost-egress", egress);
-  init = { ...init, headers };
+  init = { ...init, headers, ...(body !== undefined ? { body } : {}) };
   let res: Response;
   if (ns !== undefined) {
     res = await ns
@@ -151,6 +164,19 @@ export async function engineFetch(
     );
   }
   return res;
+}
+
+/** A JSON object body, parsed; undefined for anything else. */
+function jsonObject(body: string): Record<string, unknown> | undefined {
+  if (!body.startsWith("{")) return undefined;
+  try {
+    const v: unknown = JSON.parse(body);
+    return typeof v === "object" && v !== null && !Array.isArray(v)
+      ? (v as Record<string, unknown>)
+      : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function counted<T extends object>(

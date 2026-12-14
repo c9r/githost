@@ -1403,7 +1403,7 @@ mod tests {
         let (status, v) = json(api::log_capped(&g, &deep, std::time::Duration::ZERO, 1000).unwrap());
         assert_eq!((status, v["cap"].as_str()), (422, Some("time")));
         // Compare: merge base and counts as before; past the cap, a 422.
-        let cfg = Cfg { data: r.dir.join("data"), gateway: String::new(), inbound: String::new(), egress: String::new(), fill: Default::default() };
+        let cfg = Cfg { data: r.dir.join("data"), gateway: String::new(), inbound: String::new(), egress: String::new(), grants: Default::default(), fill: Default::default() };
         let o = json!({"base": main.to_string(), "head": side.to_string(), "files": false});
         let (status, v) = json(compare_capped(&cfg, &g, &o, long, 1000).unwrap());
         assert_eq!(status, 200);
