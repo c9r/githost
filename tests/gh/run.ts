@@ -4,9 +4,10 @@
 //
 //   node tests/gh/run.ts --serve [--only api,repo,issue,pr,run] [--record]
 //
-// Transport: GH_HOST=github.localhost, with HTTP_PROXY/HTTPS_PROXY at the serve port. gh sends REST
-// to http://api.github.localhost/…, GraphQL to http://api.github.localhost/graphql, and git to
-// http://github.localhost/<owner>/<repo>.git. scripts/front.ts maps these to /api/v3,
+// Transport: GH_HOST=github.localhost, with HTTP_PROXY/HTTPS_PROXY at the suite's own proxy
+// (tests/gh/egress.ts), which passes the host's names on to serve and records anything else. gh sends
+// REST to http://api.github.localhost/…, GraphQL to http://api.github.localhost/graphql, and git to
+// http://github.localhost/<owner>/<repo>.git. scripts/gh-local.ts maps these to /api/v3,
 // /api/graphql and the git paths. The gh binary is unmodified, with a clean HOME and config.
 //
 // The query catalog (tests/gh/catalog.json): every GraphQL operation gh sends is read from its
@@ -34,6 +35,7 @@ import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { servePort } from "../port.ts";
+import { startEgress } from "./egress.ts";
 import { ghPath, VERSION } from "./fetch-gh.ts";
 import type {
   Agent,
@@ -107,13 +109,10 @@ for (const [sig, code] of [
 ] as const)
   process.once(sig, () => process.exit(code));
 
-// Every request the front refused (another host, CONNECT): gh or git trying to reach beyond the
-// host, through the proxy it was given (scripts/front.ts, GITHOST_FRONT_REFUSED_LOG). Any is a failure.
-const REFUSED = join(tmp, "front-refused.log");
-const refusedSoFar = () =>
-  existsSync(REFUSED)
-    ? readFileSync(REFUSED, "utf8").split("\n").filter(Boolean)
-    : [];
+// Every request the suite's proxy refused (another host, CONNECT): gh or git trying to reach beyond
+// the host, through the proxy it was given (tests/gh/egress.ts). Any is a failure.
+const egress = await startEgress(PORT);
+process.on("exit", () => void egress.close());
 
 // ---- the catalog ----
 const CATALOG = join(here, "catalog.json");
@@ -225,7 +224,7 @@ function checkCatalog(calls: GhCall[], command: string) {
         `GraphQL ${c.name ?? "(anonymous)"} ${h} is not in tests/gh/catalog.json`,
       );
     } else {
-      // API calls: to api.github.localhost (the front maps them to /api/v3), or to a URL the
+      // API calls: to api.github.localhost (gh-local maps them to /api/v3), or to a URL the
       // gateway built (Link, jobs_url: PUBLIC_ORIGIN/api/v3/…). git and the UI are not API calls.
       let path = c.path;
       if (c.host === `127.0.0.1:${PORT}` && path.startsWith("/api/v3/"))
@@ -301,7 +300,7 @@ async function admin<T = unknown>(
 // gh's environment is built from an allowlist: nothing of ours reaches it (proxies, git config,
 // credentials, and the variables gh reads to detect an AI agent: CLAUDECODE, AI_AGENT, …, which
 // add calls, internal/agents/detect.go). Telemetry is off: it would go to cafe.github.com, and
-// HTTPS_PROXY at the front refuses that anyway (CONNECT → 403).
+// HTTPS_PROXY at the suite's proxy refuses that anyway (CONNECT → 403).
 const KEEP = [
   "PATH",
   "TMPDIR",
@@ -329,10 +328,10 @@ function ghEnv(home: string, token: string) {
     // http://127.0.0.1:$PORT, which gh reaches directly and counts as an enterprise host: it sends
     // GH_ENTERPRISE_TOKEN there. In production they are https://<GH_HOST>/api/v3/…, the same host.
     GH_ENTERPRISE_TOKEN: token,
-    HTTP_PROXY: BASE,
-    http_proxy: BASE,
-    HTTPS_PROXY: BASE,
-    https_proxy: BASE,
+    HTTP_PROXY: egress.url,
+    http_proxy: egress.url,
+    HTTPS_PROXY: egress.url,
+    https_proxy: egress.url,
     NO_PROXY: "",
     no_proxy: "",
     GH_PROMPT_DISABLED: "1",
@@ -427,7 +426,6 @@ async function serve() {
       ...process.env,
       PORT: String(PORT),
       ACCEPTANCE_TOKEN: TOKEN,
-      GITHOST_FRONT_REFUSED_LOG: REFUSED,
       GITHOST_RUNNER_ALLOW_UNISOLATED: "1",
     },
     stdio: ["ignore", "pipe", "pipe"],
@@ -493,33 +491,30 @@ await check(`gh is the pinned release (${VERSION})`, async () => {
   const v = execFileSync(GH, ["--version"], { encoding: "utf8" });
   expect(v.startsWith(`gh version ${VERSION} `), v);
 });
-if (SERVE)
-  await check(
-    "the front logs what it refuses (so the egress checks below can see it)",
-    async () => {
-      const status = await new Promise<number | undefined>(
-        (resolve, reject) => {
-          const req = http.request({
-            host: "127.0.0.1",
-            port: PORT,
-            method: "CONNECT",
-            path: "egress-probe.invalid:443",
-            agent: false,
-          });
-          req.on(
-            "connect",
-            (res, socket) => (socket.destroy(), resolve(res.statusCode)),
-          );
-          req.on("response", (res) => resolve(res.statusCode));
-          req.on("error", reject);
-          req.end();
-        },
+await check(
+  "the suite's proxy records what it refuses (so the egress checks below can see it)",
+  async () => {
+    const status = await new Promise<number | undefined>((resolve, reject) => {
+      const req = http.request({
+        host: "127.0.0.1",
+        port: Number(new URL(egress.url).port),
+        method: "CONNECT",
+        path: "egress-probe.invalid:443",
+        agent: false,
+      });
+      req.on(
+        "connect",
+        (res, socket) => (socket.destroy(), resolve(res.statusCode)),
       );
-      eq(status, 403, "CONNECT");
-      eq(refusedSoFar(), ["CONNECT egress-probe.invalid:443"], "refused log");
-      rmSync(REFUSED);
-    },
-  );
+      req.on("response", (res) => resolve(res.statusCode));
+      req.on("error", reject);
+      req.end();
+    });
+    eq(status, 403, "CONNECT");
+    eq(egress.refused(), ["CONNECT egress-probe.invalid:443"], "refused log");
+    egress.clear();
+  },
+);
 for (const g of GROUPS.filter((g) => only.includes(g))) {
   if (pendingReason(g) !== "") {
     pendings++;
@@ -532,14 +527,13 @@ for (const g of GROUPS.filter((g) => only.includes(g))) {
   };
   // A group's setup (outside its checks) failing fails the group, not the run.
   await check(`group ${g}`, () => mod.default(ctx));
-  if (SERVE)
-    await check(
-      `group ${g}: nothing tried to reach beyond the host (no request refused by the front)`,
-      async () => {
-        const seenNow = refusedSoFar();
-        expect(seenNow.length === 0, `refused: ${seenNow.join("; ")}`);
-      },
-    );
+  await check(
+    `group ${g}: nothing tried to reach beyond the host (no request refused by the proxy)`,
+    async () => {
+      const seenNow = egress.refused();
+      expect(seenNow.length === 0, `refused: ${seenNow.join("; ")}`);
+    },
+  );
   console.log(`INFO group ${g}: ${Date.now() - t} ms`);
 }
 await check("every operation gh sent is in the query catalog", async () => {
