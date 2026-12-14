@@ -121,7 +121,7 @@ export async function handPage(
   let full = 0;
   for (const it of page) {
     const rn = parseRepo(it.repo.full_name);
-    if (rn === null) continue;
+    if (rn === undefined) continue;
     const actor = {
       repo: rn.handle,
       name: s.by.login,

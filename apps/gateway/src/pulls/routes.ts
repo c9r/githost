@@ -382,7 +382,7 @@ async function forkGone(
     return undefined;
   const rn = parseRepo(p.headRepo);
   const now =
-    rn === null ? null : await repoStub(c.env, rn.full).storageKeyHere();
+    rn === undefined ? null : await repoStub(c.env, rn.full).storageKeyHere();
   if (now === p.headKey) return undefined;
   return (await c.stub.forkHeadGone(n, p.headKey)) ?? cur;
 }

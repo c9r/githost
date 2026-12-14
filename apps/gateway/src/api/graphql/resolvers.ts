@@ -119,7 +119,8 @@ const notFoundRepo = (full: string) =>
 /** The authorized repository `owner/name`, or NOT_FOUND (as for an outsider: no existence leak). */
 function scopeOf(ctx: GqlCtx, owner: string, name: string): RepoScope {
   const rn = parseRepo(`${owner}/${name}`);
-  const s = rn !== null ? ctx.scopes.get(rn.full.toLowerCase()) : undefined;
+  const s =
+    rn !== undefined ? ctx.scopes.get(rn.full.toLowerCase()) : undefined;
   if (s === undefined) throw notFoundRepo(`${owner}/${name}`);
   if (s.auth.policy === null || !s.auth.can("metadata:read").ok)
     throw notFoundRepo(`${owner}/${name}`);

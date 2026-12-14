@@ -142,17 +142,17 @@ export function repoName(owner: string, name: string): RepoName {
   };
 }
 
-/** `x` or `owner/x` → the repository, or null if malformed. */
-export function parseRepo(s: string): RepoName | null {
+/** `x` or `owner/x` → the repository, or undefined if malformed. */
+export function parseRepo(s: string): RepoName | undefined {
   const i = s.indexOf("/");
-  if (i < 0) return validRepoName(s) ? repoName(ACCEPTANCE_ORG, s) : null;
+  if (i < 0) return validRepoName(s) ? repoName(ACCEPTANCE_ORG, s) : undefined;
   const owner = s.slice(0, i);
   const name = s.slice(i + 1);
   if (
     !(LOGIN.test(owner) || ACCEPTANCE_LOGIN.test(owner)) ||
     !validRepoName(name)
   )
-    return null;
+    return undefined;
   return repoName(owner, name);
 }
 

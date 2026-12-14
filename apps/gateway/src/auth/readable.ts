@@ -110,7 +110,7 @@ export async function readableEach(
   for (const r of rows) {
     const role = toRole(r.role);
     const repo = parseRepo(r.name);
-    if (repo === null) continue;
+    if (repo === undefined) continue;
     // The id matters for an agent's grant (V2: repositories by id). No chain facts here: a listing
     // only narrows by role and grant; authorize() caps by the chain on every use.
     const policy: RepoPolicy = {

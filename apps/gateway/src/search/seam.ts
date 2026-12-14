@@ -98,14 +98,16 @@ export async function authorizeHandles(
   req: Request,
   repos: string[],
 ) {
-  const names = repos.map((n) => (n.startsWith("\0") ? null : parseRepo(n)));
-  const valid = names.filter((n) => n !== null);
+  const names = repos.map((n) =>
+    n.startsWith("\0") ? undefined : parseRepo(n),
+  );
+  const valid = names.filter((n) => n !== undefined);
   const auth = valid.length > 0 ? await authorizeAll(env, req, valid) : [];
   const who: Authenticated = auth[0] ?? (await authenticate(env, req));
   let i = 0;
   // authorizeAll answers each valid handle, in order.
   const all = names.map((n) => {
-    if (n === null) return null;
+    if (n === undefined) return null;
     const a = auth[i++];
     if (a === undefined)
       throw new Error("authorizeAll gave fewer answers than handles");

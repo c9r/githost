@@ -6,7 +6,7 @@ import type { Hit } from "../overlap/store";
 import { API_ROWS } from "../overlap/store";
 import { query } from "../issues/http";
 import { iso } from "./shapes";
-import { ghFail, ghJson, type Route, type V3Ctx } from "./v3";
+import { ghFail, ghJson, routeRepo, type Route, type V3Ctx } from "./v3";
 
 const R = "/repos/:owner/:repo";
 
@@ -38,7 +38,7 @@ async function listOverlaps(c: V3Ctx): Promise<Response> {
     },
     limit,
   );
-  const html = repoHtmlUrl(c.origin, c.full!);
+  const html = repoHtmlUrl(c.origin, routeRepo(c));
   const res = ghJson(page.hits.map((h: Hit) => overlapShape(c, html, h)));
   // More work shares these paths than one answer holds: say so (docs/api/v3.md "Overlaps").
   if (page.more) res.headers.set("x-githost-truncated", "true");
@@ -49,7 +49,7 @@ export function overlapShape(c: V3Ctx, html: string, h: Hit) {
   const branch = h.ref.startsWith("refs/heads/")
     ? h.ref.slice("refs/heads/".length)
     : null;
-  const api = `${c.origin}/api/v3/repos/${encodeURIComponent(c.full!.owner)}/${encodeURIComponent(c.full!.name)}`;
+  const api = `${c.origin}/api/v3/repos/${encodeURIComponent(routeRepo(c).owner)}/${encodeURIComponent(routeRepo(c).name)}`;
   return {
     path: h.path,
     ref: h.ref,

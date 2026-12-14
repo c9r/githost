@@ -132,8 +132,8 @@ export function planOf(
   const sourceKeys = new Set<string>();
   let routeCost = 0;
 
-  const addRepo = (rn: RepoName | null) => {
-    if (rn !== null) repoKeys.set(rn.full.toLowerCase(), rn);
+  const addRepo = (rn: RepoName | undefined) => {
+    if (rn !== undefined) repoKeys.set(rn.full.toLowerCase(), rn);
   };
   const value = (
     v: FieldNode["arguments"] extends readonly (infer A)[] | undefined

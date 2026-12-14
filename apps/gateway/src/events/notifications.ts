@@ -2,7 +2,14 @@
 // request), plus our `GET /notifications/count` → `{unread}` for the UI shell (account notices
 // included), and `GET /user/notices`, the account notices GitHub's list leaves out.
 
-import { conditional, ghFail, ghJson, type Route, type V3Ctx } from "../api/v3";
+import {
+  conditional,
+  ghFail,
+  ghJson,
+  routeRepo,
+  type Route,
+  type V3Ctx,
+} from "../api/v3";
 import { linkNext, pageOf, perPage } from "./paging";
 import { repositoryObject } from "../hooks/store";
 import type { Thread } from "./inbox";
@@ -396,7 +403,7 @@ export const routes: Route[] = [
     action: "metadata:read",
     handler: (c) => {
       signedIn(c);
-      return list(c, c.full!.full);
+      return list(c, routeRepo(c).full);
     },
   },
   {
@@ -405,7 +412,7 @@ export const routes: Route[] = [
     action: "metadata:read",
     handler: (c) => {
       signedIn(c);
-      return markAll(c, c.full!.full);
+      return markAll(c, routeRepo(c).full);
     },
   },
 ];

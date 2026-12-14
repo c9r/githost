@@ -254,7 +254,7 @@ async function mergeUpstream(c: V3Ctx): Promise<Response> {
   const { parent, parentId } = await c.stub.forkInfo();
   if (parent === null) return ghError(422, "this repository is not a fork");
   const prn = parseRepo(parent);
-  if (prn === null)
+  if (prn === undefined)
     return ghError(404, "the parent repository is not visible to you");
   const pa = await authorize(c.env, c.req, prn);
   const policy = pa.policy;

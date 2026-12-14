@@ -15,6 +15,7 @@ import {
   ghFail,
   ghJson,
   noContent,
+  routeRepo,
   type Route,
   type V3Ctx,
 } from "./v3";
@@ -110,7 +111,7 @@ export const routes: Route[] = [
     pattern: "/repos/:owner/:repo/subscription",
     action: "metadata:read",
     handler: async (c) => {
-      const repo = c.full!.full;
+      const repo = routeRepo(c).full;
       const m = await inboxStub(c.env, login(c)).repoMute(repo);
       // GitHub answers 404 when there's no subscription; a mute is the only one githost keeps.
       return m !== undefined
@@ -123,7 +124,7 @@ export const routes: Route[] = [
     pattern: "/repos/:owner/:repo/subscription",
     action: "metadata:read",
     handler: async (c) => {
-      const repo = c.full!.full;
+      const repo = routeRepo(c).full;
       const on = ignoredOf(await ghBody(c.req));
       const m = await inboxStub(c.env, login(c)).setRepoMute(repo, on);
       return ghJson(repoSub(c, repo, m));
@@ -134,7 +135,7 @@ export const routes: Route[] = [
     pattern: "/repos/:owner/:repo/subscription",
     action: "metadata:read",
     handler: async (c) => {
-      await inboxStub(c.env, login(c)).setRepoMute(c.full!.full, false);
+      await inboxStub(c.env, login(c)).setRepoMute(routeRepo(c).full, false);
       return noContent();
     },
   },

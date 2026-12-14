@@ -194,8 +194,10 @@ async function acceptance(req: Request, env: Env, url: URL): Promise<Response> {
   const m = ACCEPTANCE_LOG.exec(path);
   if (req.method === "GET" && m !== null) {
     const [, name] = m;
-    const r = name === undefined ? null : parseRepo(decodeURIComponent(name));
-    const log = r !== null ? await repoStub(env, r.full).logIfExists() : null;
+    const r =
+      name === undefined ? undefined : parseRepo(decodeURIComponent(name));
+    const log =
+      r !== undefined ? await repoStub(env, r.full).logIfExists() : null;
     return log !== null ? json(log) : json({ error: "not found" }, 404);
   }
   return json({ error: "not found" }, 404);
@@ -410,11 +412,11 @@ async function route(req: Request, env: Env): Promise<Response> {
   const repo =
     owner !== undefined && rest !== undefined
       ? parseRepo(name === undefined ? owner : `${owner}/${name}`)
-      : null;
+      : undefined;
   // Git is charged as the API is (H4 2): anonymous callers per IP, accounts to their own core
   // limit. Pushes aren't writes toward the secondary limit: a push is how an agent works, and
   // 80 a minute would refuse ordinary bursts (the acceptance battery pushes 220 in a row).
-  if (repo !== null && rest !== undefined)
+  if (repo !== undefined && rest !== undefined)
     return limited(false, true, () => git(req, env, url, repo, rest));
   // Everything else is the web UI (apps/web), reached through a service binding.
   if (env.WEB !== undefined && !path.startsWith("/api/"))

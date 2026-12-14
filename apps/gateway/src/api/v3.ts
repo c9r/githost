@@ -116,10 +116,10 @@ export interface V3Ctx {
   can(action: Action, ref?: string): Decision;
   /** Repository routes: the Repo DO stub; undefined elsewhere. */
   repo: ReturnType<typeof repoStub>;
-  /** Repository routes: the repository's names (owner, name, full, handle); null elsewhere. */
-  full: RepoName | null;
-  /** Repository routes: the storage key, `r<id>` (R2 prefixes, the engine, the index); null elsewhere. */
-  key: string | null;
+  /** Repository routes: the repository's names (owner, name, full, handle); undefined elsewhere (read them with routeRepo). */
+  full: RepoName | undefined;
+  /** Repository routes: the storage key, `r<id>` (R2 prefixes, the engine, the index); undefined elsewhere. */
+  key: string | undefined;
 }
 
 export interface Route {
@@ -416,7 +416,7 @@ const noRepo = (): Decision => ({
  * reaches here without them was routed wrong, which is a bug, not a request to answer.
  */
 export function routeRepo(c: Pick<V3Ctx, "full">): RepoName {
-  if (c.full === null)
+  if (c.full === undefined)
     throw new Error("a repository route without a repository");
   return c.full;
 }
@@ -432,8 +432,8 @@ const publicCtx = (
   policy: null,
   can: noRepo,
   repo: undefined as never,
-  full: null,
-  key: null,
+  full: undefined,
+  key: undefined,
 });
 
 /** Every /api/v3 path; GETs answer conditionally (`conditionalize`); HEAD is GET without the body. */
@@ -639,7 +639,7 @@ export function repoContext(
     can: (action, ref) => decide(auth.subject, auth.policy, action, ref),
     repo: repoStub(base.env, rn.full),
     full: rn,
-    key: auth.policy === null ? null : storageKey(auth.policy.id),
+    key: auth.policy === null ? undefined : storageKey(auth.policy.id),
   };
 }
 
@@ -729,8 +729,8 @@ async function dispatch(req: Request, env: Env, url: URL): Promise<Response> {
     const rn =
       params.owner !== undefined && params.repo !== undefined
         ? parseRepo(`${params.owner}/${params.repo}`)
-        : null;
-    if (rn === null)
+        : undefined;
+    if (rn === undefined)
       return credential(req, env) === undefined
         ? ghError(401, "Requires authentication")
         : ghError(404, "Not Found");
