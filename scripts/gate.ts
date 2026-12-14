@@ -1,7 +1,12 @@
 #!/usr/bin/env node
 // `pnpm gate:quick`: the quick gate, its independent suites in parallel, sharing one build.
 //
-//   node scripts/gate.ts [--only a,b] [--cargo-jobs N] [--list]
+//   node scripts/gate.ts [--all | --only a,b] [--cargo-jobs N] [--list]
+//
+// By default it runs only the suites the change can make fail, judged from the files it touches
+// against its base (scripts/gate-reach.ts); the rest pass as skipped, saying so. tsc, fmt, lint
+// and the preflight scans run for every change. --all runs every suite whatever changed (the
+// nightly run); --only runs the suites it names.
 //
 // 1. Build once (scripts/build.ts, under the checkout's build lock): native engine and runner,
 //    wire.wasm, the web UI.
@@ -39,6 +44,7 @@ import { build, stopBuilds, targetDir } from "./build.ts";
 import { checkPaths } from "./paths.ts";
 import { checkSources } from "./sources.ts";
 import { env } from "./env.ts";
+import { EVERY, reached } from "./gate-reach.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const node = process.execPath;
@@ -229,11 +235,14 @@ const UI_PATHS = [
   "scripts/seed-ci.ts",
 ];
 /**
- * Whether this checkout's change (commits since $GATE_BASE, else origin/main; staged, unstaged,
- * untracked) touches any of `paths`. Unknown: yes. A CI job has no origin/main: its workflow
- * passes the merge group's or pull request's base commit as GATE_BASE (.github/workflows/gate.yml).
+ * The files this checkout's change touches: commits since $GATE_BASE (else origin/main), staged,
+ * unstaged and untracked. undefined when git can't say, which every caller reads as "everything".
+ * A CI job has no origin/main: its workflow passes the merge group's or pull request's base commit
+ * as GATE_BASE (.github/workflows/gate.yml).
  */
-function touches(paths: string[]): boolean {
+let changedCache: { files: string[] | undefined } | undefined;
+function changedFiles(): string[] | undefined {
+  if (changedCache !== undefined) return changedCache.files;
   const git = (...a: string[]): string =>
     execFileSync("git", a, {
       cwd: root,
@@ -248,13 +257,21 @@ function touches(paths: string[]): boolean {
     ]
       .join("\n")
       .split("\n")
-      .filter(Boolean);
-    return files.some((f) =>
-      paths.some((p) => (p.endsWith("/") ? f.startsWith(p) : f === p)),
-    );
+      .filter((f) => f !== "");
+    changedCache = { files: [...new Set(files)] };
   } catch {
-    return true;
+    changedCache = { files: undefined };
   }
+  return changedCache.files;
+}
+
+/** Whether the change touches any of `paths` ("dir/" or a file). Unknown: yes. */
+function touches(paths: string[]): boolean {
+  const files = changedFiles();
+  if (files === undefined) return true;
+  return files.some((f) =>
+    paths.some((p) => (p.endsWith("/") ? f.startsWith(p) : f === p)),
+  );
 }
 
 /** What the changes are measured against (touches, checkPaths). */
@@ -269,7 +286,10 @@ const opt = (k: string): string | undefined => {
 };
 if (args.includes("--help") || args.includes("-h")) {
   console.log(
-    "usage: node scripts/gate.ts [--only a,b] [--cargo-jobs N] [--no-api-shards] [--list]",
+    "usage: node scripts/gate.ts [--all | --only a,b] [--cargo-jobs N] [--no-api-shards] [--list]",
+  );
+  console.log(
+    "  by default, only the suites the change can reach (scripts/gate-reach.ts); --all runs every one",
   );
   console.log("  --only api runs every api shard; --only api/2 runs one");
   console.log(`suites: ${SUITES.map((s) => s.name).join(", ")}`);
@@ -320,10 +340,27 @@ async function slot(): Promise<() => void> {
     else active--;
   };
 }
-// Suites with nothing to check pass as skipped, before anything is built for them.
+// Suites with nothing to check pass as skipped, before anything is built for them: those the
+// change can't reach (unless --all or --only chose them), and those with a reason of their own.
+const all = args.includes("--all");
+const changed = changedFiles();
+const reach = changed === undefined ? undefined : reached(changed);
+const unreached = (s: Suite): string | undefined => {
+  if (all || only !== undefined || reach === undefined) return undefined;
+  // tsc, fmt and lint aren't in EVERY: they read every file, so they always run.
+  const key = EVERY.find((n) => n === (s.group ?? s.name));
+  if (key === undefined || reach.has(key)) return undefined;
+  return "the change doesn't reach it";
+};
+if (!all && only === undefined)
+  console.log(
+    reach === undefined
+      ? "gate: every suite (git couldn't say what changed)"
+      : `gate: ${changed?.length ?? 0} changed file(s) reach ${reach.size > 0 ? [...reach].join(", ") : "no suite beyond tsc, fmt and lint"} (--all for every suite)`,
+  );
 const skipped: Result[] = [];
 chosen = chosen.filter((s) => {
-  const why = s.skip?.();
+  const why = unreached(s) ?? (all ? undefined : s.skip?.());
   if (why !== undefined)
     skipped.push({
       name: s.name,

@@ -13,6 +13,7 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 - **Notifications:** an unread notification in the Inbox says what changed since you last looked, in the same words as its push ("Assigned to you · 3 new comments from scout"), and the notifications API carries the line as `summary`, githost's addition, `null` once read. No action needed.
 - **Feature — issues:** a comment is edited or deleted where it lives: `PATCH` or `DELETE …/conversations/<subject>/entries/<entry>`, and MCP's `edit_comment` and `delete_comment`. On an issue file it's a commit as you to the comment file; on a database issue, the comment row. A comment changed after it was written reads `edited`. On both kinds of issue page, a comment's ⋯ menu offers Edit and Delete to whoever may change it, and an edited one says so after its time.
+- **Contributing:** the gate (`node scripts/gate.ts`) runs only the suites a change can make fail, judged from the files it touches (`scripts/gate-reach.ts`), and says which it chose. `--all` runs every suite ([Building githost locally](docs/contributing/building.md#what-the-gate-runs)). No action needed.
 
 ## v0.7.20 (2026-12-14, f6761ed3)
 

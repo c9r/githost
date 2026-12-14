@@ -29,3 +29,14 @@ To force a full native build, turn the cache off, or delete the cache directory.
 ## Test serves share the machine
 
 A test suite that starts a serve (the api, web, gh, battery, signin, billing, serve and upgrade suites) first takes one of `GITHOST_SERVE_SLOTS` slots (default 6) kept beside the binary cache. It holds the slot until it exits, so at most six suites serve at once across every checkout that shares the cache. A suite that has to wait logs `serve slots: waiting for one of 6 …` once a minute. Set `GITHOST_SERVE_SLOTS=0` to run without the cap, or a larger number on a machine with room for more. `pnpm acceptance:serve` never waits for a slot.
+
+## What the gate runs
+
+`node scripts/gate.ts` (`pnpm gate:quick`) runs the suites your change can make fail, and no others. It reads the files the change touches against its base (`GATE_BASE`, otherwise `origin/main`: the commits since then, plus staged, unstaged and untracked files) and maps each file to the suites it can reach (`scripts/gate-reach.ts`). The suites it skips pass as "skipped (the change doesn't reach it)", and its first line says which suites it chose. tsc, fmt, lint and the preflight scans run for every change.
+
+- A stylesheet or page reaches the web UI's suites: unit, web, ui, signin, and selfhost, which deploys the built UI. It doesn't reach the git battery, the API suites or the engine's cargo tests.
+- The gateway reaches everything served. The engine and wire crates reach that, plus cargo. A suite's own tests reach that suite.
+- Prose (`README.md`, `CHANGELOG.md`) and CI files reach no suite.
+- The shared machinery (`package.json`, the lockfile, `scripts/build.ts`, `scripts/serve.ts`, the gate itself) reaches every suite. So does any file no rule names: a new directory costs time until it gets a rule, but never a missed failure.
+
+`--all` runs every suite whatever changed, as the nightly run on main does. `--only a,b` runs the suites it names. When you add a suite or a directory, add its rule to `scripts/gate-reach.ts`. Its test, `tests/build/gate-reach.test.ts`, shows the shape.

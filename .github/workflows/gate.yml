@@ -4,8 +4,9 @@
 #   pull_request: a quick signal (tsc, unit). Branch protection reads the required check `gate` at
 #                 the pull request's head before it may enter the queue, so this job has the same
 #                 name as the full one.
-#   merge_group:  the full gate (scripts/gate.ts, every suite; ui when apps/web or tests/ui
-#                 changed), once per landing, against exactly what will land.
+#   merge_group:  the gate (scripts/gate.ts) once per landing, against exactly what will land: the
+#                 suites the landing's changes can reach (scripts/gate-reach.ts, from GATE_BASE),
+#                 plus tsc, fmt and lint. The nightly run (`--all`) runs every suite on main.
 #
 # This relies on the queue's groups being commits of their own (as on GitHub; githost since
 # 2987cdf5): a check at the pull request's head never stands in for the group's.
