@@ -462,6 +462,61 @@ describe("the runner protocol", () => {
 });
 
 describe("a runner that restarts", () => {
+  it("a report older than a wake's lease leaves the waking session running until the wake is answered", async () => {
+    const { id, runner } = await registered("rn-lea", 4);
+    const states = async () =>
+      (await runnerQueueStub(env, id).view())!.sessions.map((s) => [
+        s.id,
+        s.state,
+      ]);
+    await runInDurableObject(
+      runnerQueueStub(env, id),
+      (_q: RunnerQueue, state) => {
+        const sql = state.storage.sql;
+        const t = Date.now();
+        const j = Q.enqueue(
+          sql,
+          start("l-a", "s-la"),
+          t,
+          Q.runner(sql)!.owner,
+        ) as {
+          id: string;
+        };
+        Q.takeJob(sql, t);
+        Q.ackJob(sql, j.id, { ok: true, native_id: "n-la" }, t);
+        Q.sessionState(sql, "s-la", "asleep", t);
+        Q.enqueue(
+          sql,
+          { kind: "wake", agent: ag("l-a"), session: "s-la" },
+          t,
+          Q.runner(sql)!.owner,
+        );
+      },
+    );
+    // The wake is leased: the session runs again.
+    const wake = (
+      await call("POST", "/api/runner/jobs/take", { wait: 0 }, as(runner))
+    ).json.job as J;
+    expect(wake.kind).toBe("wake");
+    expect(await states()).toEqual([["s-la", "running"]]);
+    // A report the runner snapshotted before it took the wake says asleep: it changes nothing yet.
+    const stale = {
+      sessions: [{ session: "s-la", agent: "l-a", state: "asleep" }],
+      folders: [],
+    };
+    await call("POST", "/api/runner/report", stale, as(runner));
+    expect(await states()).toEqual([["s-la", "running"]]);
+    // Answered, the wake is done; a later report's word stands again.
+    await call(
+      "POST",
+      `/api/runner/jobs/${String(wake.id)}/ack`,
+      { ok: true },
+      as(runner),
+    );
+    await call("POST", "/api/runner/report", stale, as(runner));
+    expect(await states()).toEqual([["s-la", "asleep"]]);
+  });
+
   it("loses no asleep session to an empty report; only one it reports ended ends", async () => {
     const { id, runner } = await registered("rn-kai", 4);
     await runInDurableObject(
