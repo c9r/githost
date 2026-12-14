@@ -9,6 +9,7 @@
  *
  * @example <IssueFile name="acme/plans" repo={repo} conv={conv} doc={doc} note={note} />
  */
+import { uncheckedItems, withConvert } from "../../lib/checklist";
 import Breadcrumbs from "../Breadcrumbs.astro";
 import Button from "../Button.astro";
 import Flash from "../Flash.astro";
@@ -69,6 +70,13 @@ const crumbs = [
 ];
 // A comment's Edit and Delete: whoever may write the issue file may change its comments.
 const here = issueFilePath(name, path);
+// Convert to issue, for a writer: each unticked checklist line in the text gets a form that makes it
+// a child issue (lib/checklist.ts pairs the lines as written with the rendered boxes).
+const hereAttr = here.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+const shownBody =
+  viewer.write && opening !== undefined && !opening.truncated
+    ? withConvert(docBody, uncheckedItems(opening.markdown), (_item, v) => `<form method="post" action="${hereAttr}" class="convert"><input type="hidden" name="action" value="promote"><input type="hidden" name="item" value="${v}"><button type="submit" class="btn btn-sm btn-invisible convert-b">Convert to issue</button></form>`)
+    : docBody;
 const editKey = Astro.url.searchParams.get("edit-comment");
 const deleteKey = Astro.url.searchParams.get("delete-comment");
 const keyOf = (id: string) => id.split("/").pop() ?? id;
@@ -108,7 +116,7 @@ const created = subject.created !== null ? Date.parse(subject.created) : NaN;
       <div class="stack-lg issue-main">
         {opening !== undefined && (
           <Comment id="issue-body" user={userOf(opening.author)} at={opening.at} verb="opened this" body={doc === null ? opening.markdown : null} empty="">
-            {doc !== null && <div class="markdown talk issue-doc" set:html={nested(docBody, 1)} />}
+            {doc !== null && <div class="markdown talk issue-doc" set:html={nested(shownBody, 1)} />}
           </Comment>
         )}
 
@@ -184,6 +192,13 @@ const created = subject.created !== null ? Date.parse(subject.created) : NaN;
 <style>
   /* Both sides changed it: said in the attention color, as on its card. */
   .issue-diverged { color: var(--fg-attention); }
+  /* Convert to issue: after a checklist line, on its line; shown on hover or focus where there's a
+     fine pointer, always on touch. */
+  .issue-doc :global(form.convert) { display: inline; margin-inline-start: var(--space-2); }
+  .issue-doc :global(.convert-b) { font-size: var(--text-sm); color: var(--fg-muted); }
+  @media (hover: hover) and (pointer: fine) {
+    .issue-doc :global(li:not(:hover):not(:focus-within) > form.convert) { opacity: 0; }
+  }
   .issue-file { overflow-wrap: anywhere; }
   .issue :global(.page-header h1) { font-size: var(--text-2xl); line-height: 1.2; }
   .issue-parent { margin: 0; color: var(--fg-muted); }

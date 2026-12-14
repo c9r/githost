@@ -5270,6 +5270,86 @@ try {
   );
 
   await check(
+    "Convert to issue: a writer's issue page offers it on each unticked checklist line, never in code; it makes the line a child issue and a link",
+    async () => {
+      const { url: curl } = await api<{ url: string }>(
+        "POST",
+        "/acceptance/repos",
+        { body: { name: "cvt", writers: ["builder"], readers: [] } },
+      );
+      const cremote = curl.replace(
+        "://",
+        `://builder:${encodeURIComponent(builder.token)}@`,
+      );
+      const cw = join(tmp, "cvt");
+      await git(tmp, "init", "-q", "-b", "main", cw);
+      for (const d of [".githost", "launch/issues"])
+        mkdirSync(join(cw, d), { recursive: true });
+      writeFileSync(
+        join(cw, ".githost", "config"),
+        "status: STATUS.md\nissues: issues/\nboard:\n  column: state\n  order: rank\n  columns: [todo, doing, done]\n",
+      );
+      writeFileSync(join(cw, "STATUS.md"), "# Status\n\nOne launch.\n");
+      writeFileSync(join(cw, "launch", "STATUS.md"), "# Launch\n\nSoon.\n");
+      writeFileSync(
+        join(cw, "launch", "issues", "epic.md"),
+        "---\nstate: todo\n---\n# Get ready\n\n- [ ] Write the copy\n- [x] Pick a date\n\n```\n- [ ] not a line\n```\n\n- [ ] Book the room\n",
+      );
+      await git(cw, "add", ".");
+      await git(cw, "commit", "-qm", "File the epic");
+      await git(cw, "push", "-q", cremote, "main");
+      for (let i = 0; i < 80; i++) {
+        const s = await api<{ pending: boolean; columns: unknown[] }>(
+          "GET",
+          "/api/repos/cvt/record/board?project=launch",
+        ).catch(() => null);
+        if (s !== null && !s.pending && s.columns.length > 0) break;
+        await new Promise((ok) => setTimeout(ok, 250));
+      }
+      const page = "/acceptance/cvt/issues/launch/issues/epic.md";
+      const r = await b.get(page);
+      const forms = [...r.html.matchAll(/name="item" value="([^"]*)"/g)].map(
+        (m) => m[1],
+      );
+      expect(
+        r.status === 200 &&
+          forms.join("|") === "Write the copy|Book the room" &&
+          (r.html.match(/>Convert to issue</g) ?? []).length === 2,
+        `a writer gets Convert to issue on the two unticked lines, not the ticked one or the one in code: ${r.status} ${forms.join("|")}`,
+      );
+      const v = await audit(page, r.html);
+      expect(v.length === 0, v.join("\n    "));
+      const outsider = await browser().get(page);
+      expect(
+        !outsider.html.includes("Convert to issue"),
+        "someone signed out gets no Convert to issue",
+      );
+      const made = await b.post(page, {
+        action: "promote",
+        item: "Write the copy",
+      });
+      const back = await b.get(made.location ?? page);
+      expect(
+        made.status === 303 &&
+          back.html.includes("Made an issue: Write the copy") &&
+          /<a[^>]*href="[^"]*write-the-copy\.md"[^>]*>Write the copy<\/a>/.test(
+            back.html,
+          ) &&
+          (back.html.match(/>Convert to issue</g) ?? []).length === 1,
+        `the line is a link to its new issue, with a flash naming it: ${made.status} ${made.location}`,
+      );
+      const parent = await api<{ content: string }>(
+        "GET",
+        "/api/repos/cvt/blob?path=launch%2Fissues%2Fepic.md",
+      );
+      expect(
+        parent.content.includes("- [Write the copy](write-the-copy.md)\n"),
+        `the parent's line is a plain link: ${JSON.stringify(parent.content)}`,
+      );
+    },
+  );
+
+  await check(
     "the Issues tab lists issue files and database issues together: their states, labels and assignees, each linked, both states counted, filters kept",
     async () => {
       const { url: iurl } = await api<{ url: string }>(
