@@ -37,6 +37,7 @@ import { servePort } from "../port.ts";
 import { protection } from "./protection.ts";
 import { mergeQueue } from "./queue.ts";
 import { pendingReviews } from "./pending.ts";
+import { bypassTeams } from "./bypass-teams.ts";
 import { overlap } from "./overlap.ts";
 import { auditCheck, budgetChecks, installRecorder } from "./budget.ts";
 import { unthrottle } from "./unthrottle.ts";
@@ -2531,6 +2532,11 @@ async function main() {
     await pendingReviews(t).catch((e) => {
       failures++;
       console.log(`FAIL pending reviews setup: ${(e as Error).message}`);
+    });
+    // Branch protection's bypass teams, on an organization of its own (tests/api/bypass-teams.ts).
+    await bypassTeams(t).catch((e) => {
+      failures++;
+      console.log(`FAIL bypass teams setup: ${(e as Error).message}`);
     });
     // Overlap and watches (V3) end to end, on a repository of its own (tests/api/overlap.ts).
     await overlap(t).catch((e) => {

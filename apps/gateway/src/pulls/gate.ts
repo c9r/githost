@@ -73,6 +73,8 @@ export interface Who {
   admin: boolean;
   /** Set when auto-merge merges as its enabler: one a merge decision turned on must still hold. */
   auto?: boolean | undefined;
+  /** Their teams in the owner org, by id (branch protection's bypass teams). Absent: none. */
+  teams?: readonly string[] | undefined;
 }
 
 // 8 characters, as the web names a commit everywhere around these hints (lib/format.ts short).
@@ -409,7 +411,10 @@ export function gate(
   // Bypass: listed actors skip the review requirements; admins skip everything unless enforced.
   const adminSkips = who.admin && rule !== null && !rule.enforceAdmins;
   const listed =
-    who.name !== null && rule !== null && rule.bypass.includes(who.name);
+    who.name !== null &&
+    rule !== null &&
+    (rule.bypass.includes(who.name) ||
+      rule.bypassTeams.some((t) => who.teams?.includes(String(t.id)) === true));
   const skippable = (b: Blocker) =>
     b.rule !== "draft" &&
     b.rule !== "conflict" &&

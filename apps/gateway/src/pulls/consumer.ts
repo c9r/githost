@@ -382,6 +382,7 @@ async function queueStep(env: Env, e: RepoEvent): Promise<void> {
       p.number,
       p.gen,
       auth.can("pulls:merge", job.base).ok,
+      auth.teams(),
     );
     if ("error" in r)
       throw new Error(`merge queue land ${rn.full}#${p.number}: ${r.error}`);
@@ -533,7 +534,12 @@ async function autoMerge(env: Env, e: RepoEvent): Promise<void> {
     stub,
     job.key,
     actor,
-    { name: job.auto.by, admin: auth.can("members:admin").ok, auto: true },
+    {
+      name: job.auto.by,
+      admin: auth.can("members:admin").ok,
+      auto: true,
+      teams: auth.teams(),
+    },
     {
       pull: job.pull,
       method: job.auto.method,

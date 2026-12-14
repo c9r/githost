@@ -155,6 +155,7 @@ const ZERO = "0".repeat(40);
 const who = (c: CollabCtx) => ({
   name: c.actor.name,
   admin: c.admin || c.can("members:admin"),
+  teams: c.teamIds,
 });
 
 /** 405 with every blocker: GitHub's message, then githost's `merge_blockers` with their hints. */
@@ -1466,6 +1467,7 @@ export const pullRoutes: Route[] = [
           title,
           message,
           admin: who(c).admin,
+          teams: c.teamIds,
           id: c.actorId,
         }),
       );
@@ -1518,6 +1520,7 @@ export const pullRoutes: Route[] = [
           expected,
           jump: v.jump === true,
           admin: who(c).admin,
+          teams: c.teamIds,
           id: c.actorId,
         }),
       );

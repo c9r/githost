@@ -130,6 +130,18 @@ export function ownersToRequest(
  * The caller's teams in the repository owner's org, as CODEOWNERS names them (`org/slug`).
  * By slug: `teams` holds team ids (for can()), `slugs` the same teams' slugs.
  */
+/** `subject`'s teams in `owner`'s org, by the org's id for each (as can() matches team grants). */
+export function teamIdsOf(
+  subject: { orgs: Record<string, { teams: string[] }> },
+  owner: string,
+): string[] {
+  return (
+    Object.entries(subject.orgs).find(
+      ([o]) => o.toLowerCase() === owner.toLowerCase(),
+    )?.[1].teams ?? []
+  );
+}
+
 export function teamsOf(
   subject: { orgs: Record<string, { teams: string[]; slugs?: string[] }> },
   owner: string,
