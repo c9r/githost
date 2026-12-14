@@ -2,6 +2,7 @@
 // sliding hour) and RateCap. Every statement is keyed or indexed; RateWrite holds at most an hour's
 // limit of rows, since refused writes aren't recorded and older ones are pruned before counting.
 
+import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../migrations/ratelimit/0001-initial.sql";
 import type { Migration } from "../migrate";
 import type * as RateLimit from "./ratelimit";

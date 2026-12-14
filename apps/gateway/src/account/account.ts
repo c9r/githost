@@ -1,3 +1,9 @@
+import type {
+  DurableObjectNamespace,
+  DurableObjectState,
+  DurableObjectStorage,
+  SqlStorage,
+} from "@cloudflare/workers-types";
 import type { Env } from "../env";
 import type * as Queue from "../queue/queue";
 import type { Claims } from "./claims-shim";

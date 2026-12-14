@@ -3,6 +3,7 @@
 // administrator sets. Charged in verify's own transaction, so a request's authentication and its
 // charge are one call to its account's object. A request over a limit is refused and not counted.
 
+import type { SqlStorage } from "@cloudflare/workers-types";
 import type {
   Bucket,
   Caps,

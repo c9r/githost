@@ -2,6 +2,7 @@
 // statement is indexed (the primary key, the hash, or TokenEnded) and touches a bounded number of
 // rows: at most MAX_LIVE_TOKENS live tokens, plus ended ones kept 90 days.
 
+import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../migrations/credential/0001-initial.sql";
 import type { Migration } from "../migrate";
 import * as Credential from "./credential";
