@@ -38,6 +38,8 @@ export class RunnerQueue extends CountedDurableObject<Env> {
   private sql: SqlStorage;
   /** Takes waiting for a job (in this instance's memory: a waiting call keeps it). */
   private waiters = new Set<() => void>();
+  /** The tell running now, if any: tells run one at a time (serially). */
+  private readonly tells: { telling: Promise<void> | null } = { telling: null };
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -166,10 +168,20 @@ export class RunnerQueue extends CountedDurableObject<Env> {
   }
 
   /**
+   * Tell up to `n` moves, one pass at a time. Two passes at once (an alarm's and a request's, or
+   * two requests') would each send the rows they read before their first call, so a pass that
+   * read a move before another sent a newer one could send it after: the agent's Account would go
+   * back to the older state. A pass waits for the one running, then reads the outbox itself.
+   */
+  private async tell(n: number): Promise<void> {
+    await serially(this.tells, () => this.tellPass(n));
+  }
+
+  /**
    * Tell up to `n` moves to their agents' Account DOs, in order, one call each. A failure stops
    * the pass (order kept) and the alarm tries again; anything left has the alarm set.
    */
-  private async tell(n: number): Promise<void> {
+  private async tellPass(n: number): Promise<void> {
     const runner = Q.runner(this.sql);
     if (runner === undefined) return;
     for (const m of Q.untold(this.sql, n)) {
@@ -200,5 +212,23 @@ export class RunnerQueue extends CountedDurableObject<Env> {
   /** Whoever waits for a job looks again. */
   private poke(): void {
     for (const w of [...this.waiters]) w();
+  }
+}
+
+/**
+ * Run `f` once no other run on `holder` is in flight: each caller waits for the one running, then
+ * takes its turn (the check and the claim happen with no await between them).
+ */
+export async function serially(
+  holder: { telling: Promise<void> | null },
+  f: () => Promise<void>,
+): Promise<void> {
+  while (holder.telling !== null) await holder.telling.catch(() => undefined);
+  const run = f();
+  holder.telling = run;
+  try {
+    await run;
+  } finally {
+    if (holder.telling === run) holder.telling = null;
   }
 }

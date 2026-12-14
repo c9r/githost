@@ -11,7 +11,11 @@ import {
 } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { runnerQueueStub } from "../src/env";
-import { type RunnerQueue, TELL_PER_ALARM } from "../src/runners/runner-queue";
+import {
+  type RunnerQueue,
+  serially,
+  TELL_PER_ALARM,
+} from "../src/runners/runner-queue";
 import { lastInvocation } from "../src/budget";
 import { CEILINGS } from "../src/ceilings";
 import * as Q from "../src/runners/runner-queue-sql";
@@ -788,5 +792,38 @@ describe("the runner protocol's bad credentials", () => {
         })
       ).status,
     ).toBe(401);
+  });
+});
+
+describe("telling moves", () => {
+  it("runs one pass at a time: a pass started while another awaits begins after it ends", async () => {
+    const holder: { telling: Promise<void> | null } = { telling: null };
+    const log: string[] = [];
+    let release = () => {};
+    const first = serially(holder, async () => {
+      log.push("a reads");
+      await new Promise<void>((r) => (release = r));
+      log.push("a sends its last");
+    });
+    const second = serially(holder, async () => {
+      log.push("b reads");
+    });
+    const third = serially(holder, async () => {
+      log.push("c reads");
+    });
+    await Promise.resolve();
+    expect(log).toEqual(["a reads"]);
+    release();
+    await Promise.all([first, second, third]);
+    expect(log).toEqual(["a reads", "a sends its last", "b reads", "c reads"]);
+    expect(holder.telling).toBeNull();
+    // A pass that throws frees the next.
+    await expect(
+      serially(holder, () => Promise.reject(new Error("down"))),
+    ).rejects.toThrow("down");
+    await serially(holder, async () => {
+      log.push("d reads");
+    });
+    expect(log.at(-1)).toBe("d reads");
   });
 });
