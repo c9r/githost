@@ -1,6 +1,7 @@
 // tests/gh: gh pr create (also from a fork) / list / view / checks / diff / review --approve / merge (and --auto).
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { STEP_STALL_MS } from "../../apps/gateway/src/pulls/queue-stall.ts";
 import type { GhCtx } from "./types.ts";
 
 /** The fields of a pull request these checks read. */
@@ -482,20 +483,35 @@ export default async function pr(t: GhCtx) {
         /merge queue/.test(`${out.stdout}\n${out.stderr}`),
         `gh: ${out.stdout}`,
       );
+      // Each step (build the group, then land it) is a collab queue event, which a loaded gate
+      // can hold back; the queue sends a step again only after STEP_STALL_MS, so that, and a minute
+      // more, bounds a hang. A failure says where the entry stood.
+      const QUEUED_MS = STEP_STALL_MS + 60_000;
+      let last: Pull | undefined;
+      const stood = () => JSON.stringify(last?.merge_queue_entry ?? null);
+      const pull = async () =>
+        (last = await rest<Pull>(`repos/${full}/pulls/${m}`));
       const group = await until(
-        async () =>
-          (await rest<Pull>(`repos/${full}/pulls/${m}`)).merge_queue_entry
-            ?.merge_group ?? undefined,
+        async () => (await pull()).merge_queue_entry?.merge_group ?? undefined,
         "queued and its group built",
-      );
+        QUEUED_MS,
+      ).catch((e: unknown) => {
+        throw new Error(`${String(e)}; the entry: ${stood()}`);
+      });
       expect(
         group.head_ref.startsWith(`refs/heads/gh-readonly-queue/main/pr-${m}-`),
         `group ref ${group.head_ref}`,
       );
-      const j = await until(async () => {
-        const p = await rest<Pull>(`repos/${full}/pulls/${m}`);
-        return p.merged ? p : undefined;
-      }, "landed through the queue");
+      const j = await until(
+        async () => {
+          const p = await pull();
+          return p.merged ? p : undefined;
+        },
+        "landed through the queue",
+        QUEUED_MS,
+      ).catch((e: unknown) => {
+        throw new Error(`${String(e)}; the entry: ${stood()}`);
+      });
       eq(
         [j.merge_commit_sha, j.merged_by?.login],
         [group.head_sha, gina.agent.name],

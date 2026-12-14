@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { receiver } from "./hookserver.ts";
 import type { Delivery } from "./hookserver.ts";
 import type { Helpers } from "./types.ts";
+import { NOTIFIED_MS } from "./waits.ts";
 
 interface User {
   name: string;
@@ -86,10 +87,11 @@ export async function run(t: Helpers) {
     for (;;) {
       const v = await f();
       if (okf(v)) return v;
-      // Notifications and hooks come through queues a loaded gate shares with every suite.
-      if (Date.now() - t0 > 60_000)
+      // Notifications and hooks come through queues a loaded gate shares with every suite, and notify
+      // may hold one while the index catches up (waits.ts).
+      if (Date.now() - t0 > NOTIFIED_MS)
         throw new Error(
-          `${what}: not after 60 s: ${JSON.stringify(v).slice(0, 300)}`,
+          `${what}: not after ${NOTIFIED_MS / 1000} s: ${JSON.stringify(v).slice(0, 300)}`,
         );
       await new Promise((r) => setTimeout(r, 100));
     }

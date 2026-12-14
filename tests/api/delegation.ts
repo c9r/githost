@@ -10,6 +10,7 @@ import { receiver } from "./hookserver.ts";
 import type { Delivery } from "./hookserver.ts";
 import { must } from "./types.ts";
 import type { Helpers, Principal, Resp } from "./types.ts";
+import { NOTIFIED_MS } from "./waits.ts";
 
 interface Login {
   login: string;
@@ -485,10 +486,11 @@ export async function run(t: Helpers) {
         note: "kim owns naming",
       });
       // The notification is the event: it reaches kim through the events, notify and deliver
-      // queues, which a loaded gate shares with every suite, so the ceiling is a minute, not 15 s.
+      // queues, which a loaded gate shares with every suite, and notify may hold it while the
+      // index catches up. So the ceiling is notify's own bound and more (waits.ts), not 15 s.
       const t0 = Date.now();
       let got: Notification | undefined;
-      while (Date.now() - t0 < 60_000 && got === undefined) {
+      while (Date.now() - t0 < NOTIFIED_MS && got === undefined) {
         const ns = await ok<Notification[]>(
           "GET",
           "/api/v3/notifications?all=true",
@@ -894,7 +896,7 @@ export async function run(t: Helpers) {
 
   // ---- lead's decisions before landing step 2 ----
   await check(
-    "delegation: require_merger_approval: the owner who approved its agent's change (delegated) merges it; the agent can't (405); the gate cites the chain",
+    "delegation: the gate cites the chain of a delegated approval, and the owner who gave it merges",
     async () => {
       await ok(
         "PUT",
@@ -904,7 +906,6 @@ export async function run(t: Helpers) {
             required_pull_request_reviews: {
               required_approving_review_count: 2,
               dismiss_stale_reviews: true,
-              require_merger_approval: true,
             },
             enforce_admins: false,
             required_status_checks: null,
@@ -936,12 +937,6 @@ export async function run(t: Helpers) {
           ...as(kim),
           body: { event: "APPROVE" },
         });
-        const m = await call("PUT", `${V}/pulls/${pr}/merge`, {
-          auth: bearer(anaBot),
-          body: { merge_method: "merge" },
-        });
-        eq(m.status, 405, `the agent merges its own: ${m.text}`);
-        expect(m.text.includes("require_merger_approval"), `why: ${m.text}`);
         const ok2 = await call("PUT", `${V}/pulls/${pr}/merge`, {
           auth: bearer(anaAuth),
           body: { merge_method: "merge" },

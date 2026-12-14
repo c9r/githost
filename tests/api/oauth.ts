@@ -1682,36 +1682,61 @@ export async function run(t: Helpers): Promise<void> {
         context: Playwright.BrowserContext,
         button: Playwright.Locator,
       ) => {
-        await button.waitFor({ timeout: 15_000 });
-        let bb = await button.boundingBox();
-        for (let i = 0; i < 20; i++) {
-          await new Promise((r) => setTimeout(r, 250));
-          const again = await button.boundingBox();
-          const same =
-            bb !== null &&
-            again !== null &&
-            again.x === bb.x &&
-            again.y === bb.y;
-          bb = again;
-          if (same) break;
+        // A view takes a tap at once, in the page: the button it pressed is disabled, or the view
+        // is drawn again without it. A press with neither never reached the view (in a loaded gate,
+        // the frame can still move after it settled): measured again and pressed again, ≤ 3 times.
+        // Or the host has seen the view's tool call already, when the view answered within a check.
+        const calls = () => page.evaluate<number>("globalThis.calls.length");
+        const before = await calls();
+        const taken = async () =>
+          (await calls()) > before ||
+          (await button.count()) === 0 ||
+          (await button.first().isDisabled());
+        for (let presses = 1; ; presses++) {
+          await button.waitFor({ timeout: 15_000 });
+          let bb = await button.boundingBox();
+          for (let i = 0; i < 20; i++) {
+            await new Promise((r) => setTimeout(r, 250));
+            const again = await button.boundingBox();
+            const same =
+              bb !== null &&
+              again !== null &&
+              again.x === bb.x &&
+              again.y === bb.y;
+            bb = again;
+            if (same) break;
+          }
+          expect(bb !== null, `${name}: the view draws the button`);
+          const [x, y] = [bb.x + bb.width / 2, bb.y + bb.height / 2];
+          if (name === "Chromium") {
+            const cdp = await context.newCDPSession(page);
+            for (const type of [
+              "mouseMoved",
+              "mousePressed",
+              "mouseReleased",
+            ] as const)
+              await cdp.send("Input.dispatchMouseEvent", {
+                type,
+                x,
+                y,
+                button: "left",
+                clickCount: 1,
+              });
+          } else await page.touchscreen.tap(x, y);
+          let took = false;
+          for (let i = 0; i < 50 && !took; i++) {
+            took = await taken();
+            if (!took) await new Promise((r) => setTimeout(r, 100));
+          }
+          if (took) return;
+          expect(
+            presses < 3,
+            `${name}: 3 presses at the button's center, and the view took none`,
+          );
+          console.log(
+            `INFO ${name}: press ${presses} not taken; pressing again`,
+          );
         }
-        expect(bb !== null, `${name}: the view draws the button`);
-        const [x, y] = [bb.x + bb.width / 2, bb.y + bb.height / 2];
-        if (name === "Chromium") {
-          const cdp = await context.newCDPSession(page);
-          for (const type of [
-            "mouseMoved",
-            "mousePressed",
-            "mouseReleased",
-          ] as const)
-            await cdp.send("Input.dispatchMouseEvent", {
-              type,
-              x,
-              y,
-              button: "left",
-              clickCount: 1,
-            });
-        } else await page.touchscreen.tap(x, y);
       };
       // One frame of what the host shows, to look at: written only when VIEW_FRAMES names a folder.
       const frame = async (

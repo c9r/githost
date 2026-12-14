@@ -34,6 +34,7 @@ import { type Readers, teamKey } from "./feed";
 import { type Delivery, isDelivery } from "./inbox";
 import { type FeedMessageIn, isFeedMessage } from "../repo/record-feed";
 import type { SlotState } from "./slots";
+import { CATCH_UP_TRIES, catchUpDelay } from "./catch-up";
 
 type Participant = NotifySpec["participants"][number];
 
@@ -91,16 +92,7 @@ class Packer {
   }
 }
 
-/**
- * Retries while the repository's Tenant catches up on a repository's earlier events, then it
- * delivers anyway, to the readers the Tenant knows then: CATCH_UP_TRIES − 1 retries, of the
- * consumer's max_retries (10). Each waits twice the last, up to CATCH_UP_MAX_S: 2 + 4 + 8 + 16 +
- * 30 + 30 + 30 s, two minutes in all, so an index that lags a burst still gets the readers right.
- */
-const CATCH_UP_TRIES = 8;
-export const CATCH_UP_MAX_S = 30;
-export const catchUpDelay = (attempts: number): number =>
-  Math.min(2 ** attempts, CATCH_UP_MAX_S);
+export { CATCH_UP_MAX_S, catchUpDelay } from "./catch-up";
 
 export async function notifyConsumer(
   batch: MessageBatch<QueueBody | InvolveMessage>,
