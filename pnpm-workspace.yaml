@@ -10,8 +10,9 @@ minimumReleaseAgeExclude:
 # Every external dependency's version, in one place; packages name it as `catalog:`.
 catalog:
   '@astrojs/check': '0.9.12'
-  '@astrojs/cloudflare': '^14.4.10'
+  '@astrojs/cloudflare': '^15.0.0'
   '@astrojs/react': '^7.1.10'
+  '@cloudflare/build-output-utils': '^1.0.2'
   '@cloudflare/vitest-plugin': '^1.11.3'
   '@cloudflare/workers-types': '^5.20261211.1'
   '@fontsource/host-grotesk': '^5.3.1'
@@ -27,9 +28,12 @@ catalog:
   '@types/react-dom': '^19.3.0'
   'astro': '~7.5.1'
   'axe-core': '^4.14.1'
+  'cf': '^1.1.0'
   'esbuild': '0.28.2'
   'graphql': '17.1.0'
   'jsdom': '^31.3.0'
+  # serve runs both Workers' Build Output in one Miniflare (scripts/serve.ts): the version wrangler and cf use.
+  'miniflare': '5.20261208.1'
   'mermaid': '^12.4.1'
   'oxfmt': '0.82.0'
   'oxlint': '1.97.0'

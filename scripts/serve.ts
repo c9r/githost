@@ -1,6 +1,7 @@
-// `pnpm acceptance:serve`: build, start the engine and the CI runner on loopback, start the gateway with
-// `wrangler dev` on an internal port behind the front on 127.0.0.1:$PORT (scripts/front.ts, standing
-// in for Cloudflare's edge), and print a line containing "ready" once it accepts requests.
+// `pnpm acceptance:serve`: build, start the engine and the CI runner on loopback, start the gateway and
+// the web UI in one Miniflare (scripts/workers.ts) on an internal port behind the front on
+// 127.0.0.1:$PORT (scripts/front.ts, standing in for Cloudflare's edge), and print a line containing
+// "ready" once it accepts requests.
 //
 // Environment: PORT (default 8787), ACCEPTANCE_TOKEN (admin bearer token),
 // GITHOST_STATE_DIR (default: a fresh temporary directory per run), GITHOST_DEV_CLOCK=1 (demo
@@ -15,26 +16,26 @@ import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import type { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
+import type { Miniflare } from "miniflare";
 import {
   all,
+  buildGatewayAll,
   buildNative,
-  buildViews,
-  buildWasm,
   buildWeb,
   lock,
   staleBinary,
   stopBuilds,
 } from "./build.ts";
-import { VIEWS } from "../apps/gateway/src/mcp/views/build.ts";
+import { startWorkers } from "./workers.ts";
 import { startFront } from "./front.ts";
 import { env } from "./env.ts";
 import { vapidKeysIn } from "./vapid-keys.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-/** `--var <name>:<value>` for wrangler, from the variable `from`; none when that is unset. */
-const varIfSet = (name: string, from = name): string[] => {
+/** The gateway's text binding `name`, from the variable `from`; none when that is unset. */
+const varIfSet = (name: string, from = name): [string, string][] => {
   const v = env(from);
-  return v === undefined ? [] : ["--var", `${name}:${v}`];
+  return v === undefined ? [] : [[name, v]];
 };
 const port = Number(env("PORT") ?? 8787);
 const token = process.env.ACCEPTANCE_TOKEN ?? "";
@@ -96,7 +97,7 @@ const log = (s: string) => process.stderr.write(`[serve] ${s}\n`);
 const children: ChildProcess[] = [];
 
 // Each child runs in its own process group (spawned detached), so stopping it stops what it
-// started too (wrangler's workerd); otherwise those outlive serve and keep holding the port.
+// started too; otherwise those outlive serve and keep holding the port.
 const killGroup = (c: ChildProcess, sig: NodeJS.Signals): void => {
   try {
     process.kill(-c.pid!, sig);
@@ -104,7 +105,7 @@ const killGroup = (c: ChildProcess, sig: NodeJS.Signals): void => {
     // already gone
   }
 };
-/** Is any process of the child's group still alive (the engine; wrangler and its workerd)? */
+/** Is any process of the child's group still alive (the engine, the runner)? */
 const groupAlive = (c: ChildProcess): boolean => {
   try {
     process.kill(-c.pid!, 0);
@@ -117,7 +118,7 @@ const anyAlive = () => children.some(groupAlive);
 /**
  * Wait (at most `ms`) until no child's group has a process left. The state directory is removed
  * only after this: removing it while the engine or workerd still writes leaves the files they
- * write next behind (engine/r<id>/objects/pack/…, wrangler/…).
+ * write next behind (engine/r<id>/objects/pack/…).
  */
 async function groupsGone(ms: number): Promise<void> {
   const deadline = Date.now() + ms;
@@ -131,6 +132,7 @@ function groupsGoneSync(ms: number): void {
   while (anyAlive() && Date.now() < deadline) Atomics.wait(nap, 0, 0, 20);
 }
 let stopping = false;
+let miniflare: Miniflare | undefined; // the gateway and web UI (scripts/workers.ts), once started
 let front: Awaited<ReturnType<typeof startFront>> | undefined; // scripts/front.ts's server on $PORT, once started
 async function shutdown(code: number): Promise<void> {
   if (stopping) return;
@@ -139,8 +141,10 @@ async function shutdown(code: number): Promise<void> {
   front?.close();
   front?.closeAllConnections();
   stopBuilds();
-  // Whole groups, not only the direct children: wrangler's workerd outlives wrangler's node
-  // otherwise. A caller that stops serve gives it ~10 s (tests/battery): 5 + 2 + the removal.
+  // Miniflare's workerd first, so nothing writes the Workers' state once it is gone; then whole
+  // groups, not only the direct children. A caller that stops serve gives it ~10 s
+  // (tests/battery): 5 + 2 + the removal.
+  await miniflare?.dispose().catch((e: unknown) => log(`stopping the Workers: ${String(e)}`));
   for (const c of children) killGroup(c, "SIGTERM");
   await groupsGone(5000);
   for (const c of children) killGroup(c, "SIGKILL");
@@ -199,7 +203,7 @@ const runId = randomBytes(16).toString("hex");
 // The engine's and runner's ports are chosen here, before anything is built, so the gateway can
 // start (it needs their URLs) while they are still building. A port is free when we pick it; if
 // something takes it before the engine binds, the engine exits and so does serve.
-// They are held open until all are picked, so they differ. The gateway's (wrangler's) port too.
+// They are held open until all are picked, so they differ. The Workers' port too.
 const freePorts = async (n: number): Promise<number[]> => {
   const servers = await Promise.all(
     Array.from(
@@ -221,14 +225,14 @@ const freePorts = async (n: number): Promise<number[]> => {
 // then none is started here. Ours starts only after "ready", and nothing else waits for it: the
 // gateway treats a runner it can't reach as unavailable. Its failing doesn't stop serve.
 const ownRunner = env("RUNNER_URL") === undefined;
-const [enginePort, runnerPort, wranglerPort] = await freePorts(3);
+const [enginePort, runnerPort, workersPort] = await freePorts(3);
 if (
   enginePort === undefined ||
   runnerPort === undefined ||
-  wranglerPort === undefined
+  workersPort === undefined
 )
   throw new Error("freePorts(3) gave fewer than 3 ports");
-gatewayPort = wranglerPort;
+gatewayPort = workersPort;
 const engineAddr = `127.0.0.1:${enginePort}`;
 const runnerAddr = ownRunner ? `127.0.0.1:${runnerPort}` : "";
 const runnerUrl = ownRunner ? `http://${runnerAddr}` : process.env.RUNNER_URL;
@@ -300,14 +304,16 @@ function startNative(
 const t0 = performance.now();
 const since = () => `${((performance.now() - t0) / 1000).toFixed(1)}s`;
 // GITHOST_PREBUILT=<dir>: build nothing, and read nothing that a build in this checkout rewrites
-// but wire.wasm. The engine and runner are <dir>/githost-engine and <dir>/githost-runner, the web
-// UI is <dir>/web (a copy of apps/web/dist), and the gateway uses apps/gateway/build/wire.wasm as
-// last built. scripts/gate.ts builds once and starts every suite's serves this way, so parallel
-// serves in one checkout neither queue on the build lock nor see another suite rebuild the web UI
-// (apps/web's ui.test.ts runs `astro build` into apps/web/dist).
+// but the gateway's Build Output. The engine and runner are <dir>/githost-engine and
+// <dir>/githost-runner, the web UI is <dir>/web (a copy of apps/web/.cloudflare), and the gateway
+// is apps/gateway/.cloudflare as last built. scripts/gate.ts builds once and starts every suite's
+// serves this way, so parallel serves in one checkout neither queue on the build lock nor see
+// another suite rebuild the web UI (apps/web's ui.test.ts runs `astro build`).
 const prebuilt = env("GITHOST_PREBUILT");
-const webDist =
-  prebuilt !== undefined ? join(prebuilt, "web") : join(root, "apps/web/dist");
+const webDir = prebuilt !== undefined ? join(prebuilt, "web") : join(root, "apps/web");
+const gatewayDir = join(root, "apps/gateway");
+const manifest = (dir: string) =>
+  join(dir, ".cloudflare/output/v1/workers/default/worker.config.json");
 let binary: Record<string, Promise<string>>,
   native: Promise<void>,
   workers: Promise<void>;
@@ -317,10 +323,8 @@ if (prebuilt !== undefined) {
   );
   const need = [
     join(prebuilt, "githost-engine"),
-    join(root, "apps/gateway/build/wire.wasm"),
-    join(webDist, "server/wrangler.json"),
-    // The MCP views' pages, which the gateway bundles: generated, never committed.
-    ...VIEWS.map((v) => join(root, `apps/gateway/src/mcp/views/${v}.html`)),
+    manifest(gatewayDir),
+    manifest(webDir),
   ];
   const missing = need.filter((p) => !existsSync(p));
   if (missing.length > 0) {
@@ -357,7 +361,7 @@ if (prebuilt !== undefined) {
       done(path);
     },
   });
-  workers = all([buildWasm(), buildWeb(), buildViews()]);
+  workers = all([buildGatewayAll(), buildWeb()]);
   // The lock is held until every build ends, which for the runner can be after "ready".
   all([native, workers])
     .catch(() => {})
@@ -389,7 +393,7 @@ try {
     }),
     workers.then(() => {
       log(`starting the gateway (${since()})`);
-      startWrangler();
+      return startGateway();
     }),
   ]);
 } catch (e) {
@@ -397,134 +401,85 @@ try {
   await shutdown(1);
 }
 
-function startWrangler(): ChildProcess {
-  const wrangler = spawn(
-    process.execPath,
-    [
-      // Watching nothing: a reload mid-run answers a request in flight with 503
-      // (scripts/wrangler-nowatch.ts). wrangler's bin passes this on to its CLI process.
-      "--import",
-      join(root, "scripts/wrangler-nowatch.ts"),
-      join(root, "apps/gateway/node_modules/wrangler/bin/wrangler.js"),
-      "dev",
-      // The gateway is the primary Worker; the web UI runs beside it, reached by service binding.
-      "-c",
-      "wrangler.jsonc",
-      "-c",
-      join(webDist, "server/wrangler.json"),
-      "--ip",
-      "127.0.0.1",
-      "--port",
-      String(gatewayPort),
-      // The devtools inspector otherwise defaults to 9229, which wrangler checks is free and binds
-      // later: any other wrangler on the machine racing for it fails this start. 0: workerd picks.
-      "--inspector-port",
-      "0",
-      "--persist-to",
-      join(state, "wrangler"),
-      "--show-interactive-dev-session=false",
-      "--var",
-      `ACCEPTANCE_TOKEN:${token}`,
-      "--var",
-      `INTERNAL_SECRET:${secret}`,
-      "--var",
-      `JOB_TOKEN_KEYS:${jobTokenKeys}`,
-      "--var",
-      `ENGINE_URL:http://${engineAddr}`,
-      "--var",
-      `RUNNER_URL:${runnerUrl}`,
-      "--var",
-      `RUN_ID:${runId}`,
-      "--var",
-      `PUBLIC_ORIGIN:${process.env.PUBLIC_ORIGIN ?? `http://127.0.0.1:${port}`}`,
-      "--var",
-      `STRICT:${process.env.STRICT ?? "0"}`,
-      // Demo seeding only (scripts/ui-shots.ts): lets PUT /api/dev/clock set the time (apps/gateway/src/devclock.ts).
-      "--var",
-      `DEV_CLOCK:${process.env.GITHOST_DEV_CLOCK === "1" ? "1" : "0"}`,
-      // test:api's subrequest audit: queue invocations log their subrequests (apps/gateway/src/index.ts).
-      "--var",
-      `AUDIT:${process.env.GITHOST_AUDIT === "1" ? "1" : "0"}`,
-      "--var",
-      `SUBREQUEST_BUDGET:${process.env.SUBREQUEST_BUDGET ?? "enforce"}`,
-      // "0": notifications fire as they arrive, without settling (apps/gateway/src/events/slots.ts); test suites that read them at once.
-      ...varIfSet("NOTIFY_SETTLE", "GITHOST_NOTIFY_SETTLE"),
-      // Webhook retry delays (seconds, comma-separated); tests shorten them.
-      ...varIfSet("HOOK_BACKOFF"),
-      // Webhooks to loopback and private addresses (tests' local receivers): refused unless set.
-      ...varIfSet("WEBHOOK_PRIVATE_TARGETS"),
-      // The image proxy's fetches from loopback and private addresses (tests' fixture image servers): refused unless set.
-      ...varIfSet("IMAGE_PROXY_PRIVATE_TARGETS"),
-      // The connector's client documents and redirects on loopback http (tests only): refused unless set.
-      ...varIfSet("OAUTH_CIMD_ALLOW_LOOPBACK"),
-      ...varIfSet("CI_MAX_INFLIGHT_DISPATCHES"),
-      // The repack merge cap in bytes (apps/gateway/src/packstore.ts; default 4 GiB); the engine reads the same variable.
-      ...varIfSet("REPACK_MAX_BYTES", "GITHOST_REPACK_MAX_BYTES"),
-      // How old an unlisted pack in R2 must be before the orphan sweep collects it (ms; default a day). Tests only.
-      ...varIfSet("ORPHAN_AGE_MS", "GITHOST_ORPHAN_AGE_MS"),
-      // Rate limits, tests only (tests/api/limits.ts): JSON overrides of the defaults (apps/gateway/src/accounts/ratelimit.ts). Never in production.
-      ...varIfSet("RATE_LIMITS", "GITHOST_RATE_LIMITS"),
-      // Sign-in providers (docs/selfhost/signin.md): AUTH_* and ADMIN_CLAIM pass through as given (tests/signin
-      // points them at its mock IdP). AUTH_SECRET signs the flow's cookies: fresh each start unless given.
-      "--var",
-      `AUTH_SECRET:${env("AUTH_SECRET") ?? randomBytes(32).toString("base64")}`,
-      ...Object.entries(process.env)
-        .filter(
-          ([k, v]) =>
-            v !== undefined &&
-            v !== "" &&
-            (/^AUTH_(GITHUB|GOOGLE|OIDC)_[A-Z_]+$/.test(k) ||
-              k === "ADMIN_CLAIM"),
-        )
-        .flatMap(([k, v]) => ["--var", `${k}:${v}`]),
-      // Plans and billing (apps/gateway/src/plans, src/billing; docs/selfhost/deploy.md "Plans and limits", "Billing with Stripe"), off unless set: GITHOST_PLANS,
-      // GITHOST_STRIPE_SECRET_KEY, … become PLANS, STRIPE_SECRET_KEY, … (tests/billing, scripts/stripe-check.ts).
-      // Prefixed, so a STRIPE_SECRET_KEY in someone's shell never turns billing on by accident.
-      ...[
-        "PLANS",
-        "STRIPE_SECRET_KEY",
-        "STRIPE_WEBHOOK_SECRET",
-        "STRIPE_PORTAL_CONFIGURATION",
-        "STRIPE_API_BASE",
-      ].flatMap((k) => varIfSet(k, `GITHOST_${k}`)),
-      ...varIfSet("ENGINE_IDLE_MS", "GITHOST_ENGINE_IDLE_MS"),
-      // The engine's size classes by object count and pack bytes (apps/gateway/src/engine-size.ts); tests make them tiny.
-      ...varIfSet("ENGINE_CLASS_OBJECTS", "GITHOST_ENGINE_CLASS_OBJECTS"),
-      ...varIfSet("ENGINE_CLASS_BYTES", "GITHOST_ENGINE_CLASS_BYTES"),
-      "--var",
-      `VAPID_KEYS:${vapidKeys}`,
-      ...varIfSet("VAPID_SUBJECT", "GITHOST_VAPID_SUBJECT"),
-      // Push services besides the browser vendors' (tests' local stand-in, tests/push/service.ts): none unless set.
-      ...varIfSet("PUSH_ORIGINS", "GITHOST_PUSH_ORIGINS"),
+/** The gateway's text bindings: serve's vars and this run's secrets. */
+function gatewayText(): Record<string, string> {
+  return Object.fromEntries([
+    ["ACCEPTANCE_TOKEN", token],
+    ["INTERNAL_SECRET", secret],
+    ["JOB_TOKEN_KEYS", jobTokenKeys],
+    ["ENGINE_URL", `http://${engineAddr}`],
+    ["RUNNER_URL", runnerUrl ?? ""],
+    ["RUN_ID", runId],
+    ["PUBLIC_ORIGIN", process.env.PUBLIC_ORIGIN ?? `http://127.0.0.1:${port}`],
+    ["STRICT", process.env.STRICT ?? "0"],
+    // Demo seeding only (scripts/ui-shots.ts): lets PUT /api/dev/clock set the time (apps/gateway/src/devclock.ts).
+    ["DEV_CLOCK", process.env.GITHOST_DEV_CLOCK === "1" ? "1" : "0"],
+    // test:api's subrequest audit: queue invocations log their subrequests (apps/gateway/src/index.ts).
+    ["AUDIT", process.env.GITHOST_AUDIT === "1" ? "1" : "0"],
+    ["SUBREQUEST_BUDGET", process.env.SUBREQUEST_BUDGET ?? "enforce"],
+    // "0": notifications fire as they arrive, without settling (apps/gateway/src/events/slots.ts); test suites that read them at once.
+    ...varIfSet("NOTIFY_SETTLE", "GITHOST_NOTIFY_SETTLE"),
+    // Webhook retry delays (seconds, comma-separated); tests shorten them.
+    ...varIfSet("HOOK_BACKOFF"),
+    // Webhooks to loopback and private addresses (tests' local receivers): refused unless set.
+    ...varIfSet("WEBHOOK_PRIVATE_TARGETS"),
+    // The image proxy's fetches from loopback and private addresses (tests' fixture image servers): refused unless set.
+    ...varIfSet("IMAGE_PROXY_PRIVATE_TARGETS"),
+    // The connector's client documents and redirects on loopback http (tests only): refused unless set.
+    ...varIfSet("OAUTH_CIMD_ALLOW_LOOPBACK"),
+    ...varIfSet("CI_MAX_INFLIGHT_DISPATCHES"),
+    // The repack merge cap in bytes (apps/gateway/src/packstore.ts; default 4 GiB); the engine reads the same variable.
+    ...varIfSet("REPACK_MAX_BYTES", "GITHOST_REPACK_MAX_BYTES"),
+    // How old an unlisted pack in R2 must be before the orphan sweep collects it (ms; default a day). Tests only.
+    ...varIfSet("ORPHAN_AGE_MS", "GITHOST_ORPHAN_AGE_MS"),
+    // Rate limits, tests only (tests/api/limits.ts): JSON overrides of the defaults (apps/gateway/src/accounts/ratelimit.ts). Never in production.
+    ...varIfSet("RATE_LIMITS", "GITHOST_RATE_LIMITS"),
+    // Sign-in providers (docs/selfhost/signin.md): AUTH_* and ADMIN_CLAIM pass through as given (tests/signin
+    // points them at its mock IdP). AUTH_SECRET signs the flow's cookies: fresh each start unless given.
+    ["AUTH_SECRET", env("AUTH_SECRET") ?? randomBytes(32).toString("base64")],
+    ...Object.entries(process.env).flatMap(([k, v]): [string, string][] =>
+      v !== undefined &&
+      v !== "" &&
+      (/^AUTH_(GITHUB|GOOGLE|OIDC)_[A-Z_]+$/.test(k) || k === "ADMIN_CLAIM")
+        ? [[k, v]]
+        : [],
+    ),
+    // Plans and billing (apps/gateway/src/plans, src/billing; docs/selfhost/deploy.md "Plans and limits", "Billing with Stripe"), off unless set: GITHOST_PLANS,
+    // GITHOST_STRIPE_SECRET_KEY, … become PLANS, STRIPE_SECRET_KEY, … (tests/billing, scripts/stripe-check.ts).
+    // Prefixed, so a STRIPE_SECRET_KEY in someone's shell never turns billing on by accident.
+    ...[
+      "PLANS",
+      "STRIPE_SECRET_KEY",
+      "STRIPE_WEBHOOK_SECRET",
+      "STRIPE_PORTAL_CONFIGURATION",
+      "STRIPE_API_BASE",
+    ].flatMap((k) => varIfSet(k, `GITHOST_${k}`)),
+    ...varIfSet("ENGINE_IDLE_MS", "GITHOST_ENGINE_IDLE_MS"),
+    // The engine's size classes by object count and pack bytes (apps/gateway/src/engine-size.ts); tests make them tiny.
+    ...varIfSet("ENGINE_CLASS_OBJECTS", "GITHOST_ENGINE_CLASS_OBJECTS"),
+    ...varIfSet("ENGINE_CLASS_BYTES", "GITHOST_ENGINE_CLASS_BYTES"),
+    ["VAPID_KEYS", vapidKeys],
+    ...varIfSet("VAPID_SUBJECT", "GITHOST_VAPID_SUBJECT"),
+    // Push services besides the browser vendors' (tests' local stand-in, tests/push/service.ts): none unless set.
+    ...varIfSet("PUSH_ORIGINS", "GITHOST_PUSH_ORIGINS"),
+  ]);
+}
+
+/**
+ * The gateway, with the web UI beside it on its service binding, in one Miniflare in this process
+ * (scripts/workers.ts). State goes where `wrangler dev --persist-to <state>/wrangler` kept it
+ * (its v3 directory), so a state directory from before the move opens as it was.
+ */
+async function startGateway(): Promise<void> {
+  miniflare = await startWorkers({
+    projects: [
+      { dir: gatewayDir, text: gatewayText() },
+      { dir: webDir, text: {} },
     ],
-    {
-      cwd: join(root, "apps/gateway"),
-      env: {
-        ...process.env,
-        WRANGLER_SEND_METRICS: "false",
-        WRANGLER_LOG_PATH: join(state, "wrangler-logs"),
-        XDG_CONFIG_HOME: join(state, "config"),
-        // No network after install: the banner's npm update check and miniflare's fetch of the
-        // `Request.cf` object from workers.cloudflare.com are both off (a placeholder cf is used).
-        WRANGLER_HIDE_BANNER: "true",
-        CLOUDFLARE_CF_FETCH_ENABLED: "false",
-        // The config files' watcher off (wrangler's own switch); scripts/wrangler-nowatch.ts, above,
-        // turns off the rest.
-        WRANGLER_CI_DISABLE_CONFIG_WATCHING: "true",
-        // No devtools inspector (patches/wrangler*.patch): its proxy sends every console line to
-        // Node over a loopback connection of its own. --inspector-port above stays for a wrangler
-        // without the patch.
-        GITHOST_WRANGLER_NO_INSPECTOR: "1",
-      },
-      stdio: ["ignore", "pipe", "pipe"],
-      detached: true,
-    },
-  );
-  children.push(wrangler);
-  wrangler.on("exit", (c) => (log(`wrangler exited (${c})`), void shutdown(1)));
-  forward(wrangler.stdout, "[gateway]");
-  forward(wrangler.stderr, "[gateway]");
-  return wrangler;
+    port: gatewayPort,
+    persist: join(state, "wrangler", "v3"),
+    onLog: (l) => process.stderr.write(`[gateway] ${l.replace(/ready/gi, "up")}\n`),
+  });
 }
 
 // Ready when our own gateway answers (only it knows this run's id), and a page request has
