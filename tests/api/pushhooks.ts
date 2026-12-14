@@ -588,4 +588,118 @@ export async function pushHooks(t: Helpers) {
       );
     },
   );
+  // The merge queue (pulls/consumer.ts build): a group whose move of the base a hook refuses leaves
+  // the queue with GitHub's BRANCH_PROTECTIONS and the hook's lines. On a repository of its own,
+  // since a queue's base takes no direct merges.
+  await check(
+    "push hooks judge the merge queue: a refused group leaves with BRANCH_PROTECTIONS and the hook's lines",
+    async () => {
+      const Q = `ph-queue-${base}`;
+      await ok("POST", "/api/repos", {
+        body: { name: Q, writers: [admin.name, writer.name], readers: [] },
+      });
+      await ok("PUT", `/api/repos/${Q}/grants/${admin.name}`, {
+        body: { role: "admin" },
+      });
+      const qd = await clone("queue-admin", admin, Q);
+      write(qd, "README.md", "queue\n");
+      write(qd, ".githost/register.ts", REGISTER);
+      write(qd, ".githost/config", CONFIG);
+      await git(qd, "add", "-A");
+      await git(qd, "commit", "-qm", "hooks");
+      const first = await sh("git", ["push", "origin", "HEAD:main"], qd);
+      expect(first.code === 0, first.stderr);
+      await git(qd, "checkout", "-q", "-b", "undated");
+      write(qd, "notes/queued.md", "undated\n");
+      await git(qd, "add", "-A");
+      await git(qd, "commit", "-qm", "an undated note");
+      const up = await sh(
+        "git",
+        ["push", "-o", "githost.hooks=skip", "origin", "undated"],
+        qd,
+      );
+      expect(up.code === 0, up.stderr);
+      const QV3 = `/api/v3/repos/acceptance/${Q}`;
+      const pr = await ok<{ number: number }>("POST", `${QV3}/pulls`, {
+        auth: bearer(writer),
+        body: { title: "queued, undated", head: "undated", base: "main" },
+      });
+      const prot = await call(
+        "PUT",
+        `/api/repos/${Q}/branches/main/protection`,
+        {
+          body: {
+            required_status_checks: { strict: true, contexts: ["ci"] },
+            required_pull_request_reviews: null,
+            enforce_admins: true,
+            restrictions: null,
+            merge_queue: {
+              check_response_timeout_minutes: 30,
+              grouping_strategy: "ALLGREEN",
+              max_entries_to_build: 5,
+              max_entries_to_merge: 5,
+              min_entries_to_merge: 1,
+              min_entries_to_merge_wait_minutes: 0,
+              merge_method: "MERGE",
+            },
+          },
+        },
+      );
+      eq(prot.status, 200, prot.text);
+      // The queue takes a pull request whose required check passed at its head.
+      await ok(
+        "POST",
+        `${QV3}/statuses/${await git(qd, "rev-parse", "HEAD")}`,
+        {
+          auth: bearer(writer),
+          body: { state: "success", context: "ci" },
+        },
+      );
+      await ok("PUT", `${QV3}/pulls/${pr.number}/queue`, {
+        auth: bearer(writer),
+      });
+      type Ev = {
+        event: string;
+        reason?: string | null;
+        detail?: string | null;
+      };
+      let removed: Ev | undefined;
+      for (let i = 0; i < 120 && removed === undefined; i++) {
+        removed = (
+          await ok<Ev[]>(
+            "GET",
+            `${QV3}/issues/${pr.number}/timeline?per_page=100`,
+            {
+              auth: bearer(writer),
+            },
+          )
+        ).find((e) => e.event === "removed_from_merge_queue");
+        if (removed === undefined) await new Promise((r) => setTimeout(r, 250));
+      }
+      if (removed === undefined) {
+        const tl = await ok<Ev[]>(
+          "GET",
+          `${QV3}/issues/${pr.number}/timeline?per_page=100`,
+          {
+            auth: bearer(writer),
+          },
+        );
+        const pull = await ok<{
+          merge_queue_entry?: unknown;
+          auto_merge?: unknown;
+        }>("GET", `${QV3}/pulls/${pr.number}`, { auth: bearer(writer) });
+        expect(
+          false,
+          `not removed: ${JSON.stringify(tl.map((e) => e.event))} entry ${JSON.stringify(pull.merge_queue_entry)} auto ${JSON.stringify(pull.auto_merge)}`,
+        );
+      }
+      eq(removed?.reason, "BRANCH_PROTECTIONS", JSON.stringify(removed));
+      expect(
+        /register\.ts's hook noteDated refused refs\/heads\/main:\n {2}notes\/queued\.md: start a note/.test(
+          removed?.detail ?? "",
+        ),
+        JSON.stringify(removed),
+      );
+    },
+  );
 }
