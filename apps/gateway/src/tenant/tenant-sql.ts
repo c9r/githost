@@ -1,4 +1,5 @@
 // The Tenant entity row (backend-sql): one per object, written once by construction.
+import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../migrations/tenant-domain/tenant/0001-initial.sql";
 import type { Migration } from "../migrate";
 import type * as Tenant from "./tenant";

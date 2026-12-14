@@ -4,6 +4,7 @@
 // functions, in a random order of operations. The SQL reads no tombstones, so this is also the
 // test of the writes' invariants: a removed member keeps no team, a removed team keeps no members
 // or grants, and a grant arriving after its team was removed reaches no one.
+import type { SqlStorage, SqlStorageValue } from "@cloudflare/workers-types";
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { rank, ROLES, type Role } from "../src/auth/actions";

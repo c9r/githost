@@ -9,6 +9,7 @@
 // grant can land after its team was removed. With no members, such a grant reaches no one, and
 // team ids aren't reused, so it never comes back to life.
 // So the rule's SQL reads the rows as they are: no tombstones, no `present` flags.
+import type { SqlStorage, SqlStorageValue } from "@cloudflare/workers-types";
 import migration0001 from "../../../migrations/tenant-domain/reach/0001-initial.sql";
 import type { Reach } from "../../auth/reach";
 import type { Migration } from "../../migrate";

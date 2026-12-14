@@ -1,5 +1,12 @@
 // The Tenant Domain's types (backend-types): its entity, Context and access shapes.
 // program projects/platform/notebooks/tenant-domain.md.
+import type {
+  DurableObjectNamespace,
+  DurableObjectState,
+  DurableObjectStorage,
+  SqlStorage,
+  SqlStorageValue,
+} from "@cloudflare/workers-types";
 import type { Env } from "../env";
 import type { Claims } from "./tenant-auth";
 

@@ -1,6 +1,7 @@
 // The directory aspect's tables (backend-sql). Writes come from replication (ingest); reads of
 // other aspects go through the one rule's SQL (tenant/reach/reach-sql.ts), which joins `repos`
 // and `accounts` by name.
+import type { SqlStorage, SqlStorageValue } from "@cloudflare/workers-types";
 import migration0001 from "../../../migrations/tenant-domain/directory/0001-initial.sql";
 import type { Migration } from "../../migrate";
 import type * as Directory from "./directory";
