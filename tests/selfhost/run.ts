@@ -534,7 +534,9 @@ await check(
       "AUTH_SECRET was made anew, not taken from the folder",
     );
     // A rerun that newly declares a secret (Google sign-in configured since): it's given then.
-    const cfg = readJson<Record<string, unknown>>(acmeCfg);
+    const cfg = parseJsonc<Record<string, unknown>>(
+      readFileSync(acmeCfg, "utf8"),
+    );
     const withGoogle = join(dir, "acme-google.jsonc");
     writeFileSync(
       withGoogle,

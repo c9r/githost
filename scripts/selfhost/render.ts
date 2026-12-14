@@ -6,6 +6,7 @@
 // by digest, and names the secrets it has. Nothing here knows which databases, buckets or queues
 // exist: they're read from the resources, so one added there is provisioned on the next run.
 
+import { SECRETS } from "../../apps/gateway/resources.ts";
 import type { GatewayResources } from "../../apps/gateway/resources.ts";
 import type { Config, SigninConfig } from "./config.ts";
 import type { Instance } from "./instance.ts";
@@ -193,6 +194,8 @@ export function resolveInstance(
     web: rn(WEB),
     host,
     vars: {
+      // The operator's own settings first: varsRefusal keeps them off every name set below.
+      ...cfg.vars,
       PUBLIC_ORIGIN: `https://${host}`,
       ...signinVars(cfg.signin),
       // Web Push's contact; absent, the gateway uses the instance's origin (docs/selfhost/push.md).
@@ -203,4 +206,45 @@ export function resolveInstance(
     withWeb,
     resources: r,
   };
+}
+
+/** Vars `pnpm selfhost` sets itself, or only a local serve may: never the operator's `vars`. */
+const OWN_VARS = new Set([
+  "PUBLIC_ORIGIN",
+  "ENGINE_URL",
+  "SUBREQUEST_BUDGET",
+  "VAPID_SUBJECT",
+  "EVENT_SHARDS",
+  // Local only: DEV_CLOCK moves every timestamp (docs/selfhost/deploy.md); the rest are serve's.
+  "DEV_CLOCK",
+  "RUNNER_URL",
+  "RUN_ID",
+  "STRICT",
+  "AUDIT",
+  // Tests only (apps/gateway/src/env.ts).
+  "IMAGE_PROXY_PRIVATE_TARGETS",
+  "OAUTH_CIMD_ALLOW_LOOPBACK",
+  "STRIPE_API_BASE",
+  "ORPHAN_AGE_MS",
+  "NOTIFY_SETTLE",
+  "PUSH_ORIGINS",
+  "RATE_LIMITS",
+]);
+
+/** Why githost.config.jsonc's `vars` can't be deployed, or undefined when it can. */
+export function varsRefusal(vars: unknown): string | undefined {
+  if (vars === undefined) return undefined;
+  if (typeof vars !== "object" || vars === null || Array.isArray(vars))
+    return 'vars must be an object of names and string values: { "PLANS": "{…}" }.';
+  for (const [k, v] of Object.entries(vars)) {
+    if (!/^[A-Z][A-Z0-9_]*$/.test(k))
+      return `vars: "${k}" isn't a var name (capitals, digits and underscores).`;
+    if (typeof v !== "string")
+      return `vars.${k} must be a string (JSON, such as PLANS, goes in as a string).`;
+    if (SECRETS.includes(k))
+      return `vars.${k} is a secret: vars are readable by anyone who can see the Worker's settings. Set it with \`pnpm exec wrangler secret put ${k} --name <prefix>-gateway\` in apps/gateway.`;
+    if (OWN_VARS.has(k) || k.startsWith("AUTH_"))
+      return `vars.${k} is set by \`pnpm selfhost\` itself${k.startsWith("AUTH_") ? " (from signin)" : ""}, or only by a local serve: remove it from vars.`;
+  }
+  return undefined;
 }
