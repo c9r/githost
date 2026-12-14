@@ -2675,6 +2675,25 @@ export class Account extends CountedDurableObject<Env> {
    * One page of agents by login, after `after` (the Link header's cursor: a primary-key seek), or
    * `offset` rows in (GitHub's `page=`). At most 101 rows cross the call either way.
    */
+  /** `agents()` and how many there are (with `creator`, how many it made), in one call: "128 agents". */
+  agentsPage(
+    after: string,
+    limit: number,
+    offset = 0,
+    creator?: string,
+  ): { rows: OwnedAgent[]; total: number } {
+    return {
+      rows: this.agents(after, limit, offset, creator),
+      total: (creator === undefined
+        ? this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM agents")
+        : this.sql.exec<{ n: number }>(
+            "SELECT COUNT(*) AS n FROM agents WHERE lower(creator_login) = ? AND creator_login IS NOT NULL",
+            creator.toLowerCase(),
+          )
+      ).one().n,
+    };
+  }
+
   agents(
     after: string,
     limit: number,

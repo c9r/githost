@@ -80,13 +80,17 @@ export function paged<T>(
     nextUrl === undefined
       ? null
       : (num("next") ?? (after !== null ? page + 1 : null));
-  const last = num("last") ?? (nextUrl === undefined ? page : null);
+  // An empty page after the first is past the end: it says nothing about how many came before.
+  const pastEnd = nextUrl === undefined && items.length === 0 && page > 1;
+  const last = num("last") ?? (nextUrl === undefined && !pastEnd ? page : null);
   const counted = Number(headers.get("x-total-count") ?? NaN);
   const before = (page - 1) * perPage;
   const total =
     Number.isInteger(counted) && counted >= 0
       ? exactly(counted)
-      : nextUrl === undefined
+      : pastEnd
+        ? atLeast(0)
+        : nextUrl === undefined
         ? exactly(before + items.length)
         : last !== null && last > page
           ? atLeast((last - 1) * perPage)

@@ -21,7 +21,7 @@ const link = (rels: Record<string, number>) =>
     .map(([r, n]) => `<http://x/l?per_page=50&page=${n}>; rel="${r}"`)
     .join(", ");
 
-test("a count is the API's total, or exact on the last page, or a lower bound", () => {
+void test("a count is the API's total, or exact on the last page, or a lower bound", () => {
   const items = Array.from({ length: 50 }, (_, i) => i);
   assert.deepEqual(
     paged(
@@ -49,7 +49,7 @@ test("a count is the API's total, or exact on the last page, or a lower bound", 
   assert.equal(p.next, 2);
 });
 
-test("a key-paged next (after=) gives the next page's number and the key", () => {
+void test("a key-paged next (after=) gives the next page's number and the key", () => {
   const p = paged(
     [1, 2],
     h({ link: '<http://x/l?per_page=2&after=bob>; rel="next"' }),
@@ -60,7 +60,7 @@ test("a key-paged next (after=) gives the next page's number and the key", () =>
   assert.equal(p.after, "bob");
 });
 
-test("a lower bound reads 100+, and words agree in number", () => {
+void test("a lower bound reads 100+, and words agree in number", () => {
   assert.equal(tallyText(atLeast(100)), "100+");
   assert.equal(tallyText(exactly(1284)), "1,284");
   assert.equal(tallyWords(exactly(1), "member"), "1 member");
@@ -68,7 +68,7 @@ test("a lower bound reads 100+, and words agree in number", () => {
   assert.equal(tallyWords(exactly(128), "member"), "128 members");
 });
 
-test("the pager shows the ends and one either side of the current, gaps as null", () => {
+void test("the pager shows the ends and one either side of the current, gaps as null", () => {
   assert.deepEqual(pageWindow(5, 12), [1, null, 4, 5, 6, null, 12]);
   assert.deepEqual(pageWindow(1, 3), [1, 2, 3]);
   assert.deepEqual(pageWindow(3, 5), [1, 2, 3, 4, 5]);
@@ -77,7 +77,7 @@ test("the pager shows the ends and one either side of the current, gaps as null"
   assert.deepEqual(pageWindow(1, 1), [1]);
 });
 
-test("a ListPage without a last page but with a next has an unknown last", () => {
+void test("a ListPage without a last page but with a next has an unknown last", () => {
   const p = fromList({ items: [1, 2], page: 1, next: 2, last: 1 }, 2);
   assert.equal(p.last, null);
   assert.deepEqual(p.total, atLeast(2));
@@ -110,7 +110,7 @@ function list(n: number, per: number) {
   return { fn, read };
 }
 
-test("a short list is read once and shown whole", async () => {
+void test("a short list is read once and shown whole", async () => {
   const l = list(80, 100);
   const w = await moreWindow(l.fn, 1);
   assert.equal(w.head.length, 80);
@@ -118,7 +118,7 @@ test("a short list is read once and shown whole", async () => {
   assert.deepEqual(l.read, [1]);
 });
 
-test("a long list keeps its first page and its newest, and says how many are between", async () => {
+void test("a long list keeps its first page and its newest, and says how many are between", async () => {
   const l = list(230, 100);
   const w = await moreWindow(l.fn, 1);
   assert.equal(w.head.at(-1), 100);
@@ -127,10 +127,13 @@ test("a long list keeps its first page and its newest, and says how many are bet
     Array.from({ length: 30 }, (_, i) => 201 + i),
   );
   assert.deepEqual(w.more, { n: exactly(100), page: 2 });
-  assert.deepEqual(l.read.sort(), [1, 3]);
+  assert.deepEqual(
+    l.read.sort((a, b) => a - b),
+    [1, 3],
+  );
 });
 
-test("Load more reads one slice: at most three pages, whatever the length", async () => {
+void test("Load more reads one slice: at most three pages, whatever the length", async () => {
   const l = list(1000, 100);
   const w = await moreWindow(l.fn, 5);
   assert.deepEqual(
@@ -144,4 +147,10 @@ test("Load more reads one slice: at most three pages, whatever the length", asyn
   const m = list(1000, 100);
   const end = await moreWindow(m.fn, 9);
   assert.equal(end.more, null);
+});
+
+void test("paged: an empty page past the end claims no count and no last page", () => {
+  const p = paged([], new Headers(), 2, 30);
+  assert.equal(p.last, null);
+  assert.deepEqual(p.total, { n: 0, exact: false });
 });

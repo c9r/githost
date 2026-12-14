@@ -4,6 +4,7 @@
 // those reads land (FEATURES.users in lib/nav.ts); the profile pages fall back to /api/agents/:name
 // meanwhile. This adapter is the only place that knows the shapes. Each loader is one subrequest.
 import { ApiError, type Api } from "./api";
+import { paged, type Paged } from "./paging";
 import { FEATURES } from "./nav";
 
 export interface Account {
@@ -112,18 +113,30 @@ function repo(r: Json): AccountRepo {
   };
 }
 
-/** The repositories of a user or agent, or of an organization, that the viewer can see. */
+/** A page of the repositories of a user or agent, or of an organization, that the viewer can
+ *  see. The API doesn't count them: the total is exact on the last page, a lower bound before. */
 export async function loadAccountRepos(
   api: Api,
   login: string,
   type: Account["type"] = "User",
-): Promise<AccountRepo[] | null> {
+  page = 1,
+  perPage = 30,
+): Promise<Paged<AccountRepo> | null> {
+  if (!usersOn) return null;
   const base =
     type === "Organization"
       ? `/orgs/${encodeURIComponent(login)}`
       : `/users/${encodeURIComponent(login)}`;
-  const list = await get<Json[]>(api, `${base}/repos?per_page=100&sort=pushed`);
-  return list?.map(repo) ?? null;
+  try {
+    const { data, headers } = await api.v3read<Json[] | null>(
+      `${base}/repos?per_page=${perPage}&page=${page}&sort=pushed`,
+    );
+    return paged((data ?? []).map(repo), headers, page, perPage);
+  } catch (e) {
+    if (e instanceof ApiError && (e.status === 404 || e.status === 501))
+      return null;
+    throw e;
+  }
 }
 
 /** Creates a repository you own (`owner` null) or an organization's (POST /api/v3/user/repos or

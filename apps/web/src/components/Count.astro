@@ -27,5 +27,7 @@ const word = one === undefined ? "" : ` ${t.exact && t.n === 1 ? one : many}`;
 const seen = `${tallyText(t)}${word}`;
 const heard = `${tallySpoken(t)}${word}`;
 const title = t.exact ? undefined : (why ?? `At least ${tallyText({ n: t.n, exact: true })}: only the first ${tallyText({ n: t.n, exact: true })} were read`);
+// "At least none" says nothing: a page past the end of a list shows no count.
+const nothing = !t.exact && t.n === 0;
 ---
-<span class:list={["tally", { "count-quiet": quiet, "tally-bounded": !t.exact }, cls]} title={title}>{t.exact ? seen : <><span aria-hidden="true">{seen}</span><span class="sr-only">{heard}</span></>}</span>
+{!nothing && <span class:list={["tally", { "count-quiet": quiet, "tally-bounded": !t.exact }, cls]} title={title}>{t.exact ? seen : <><span aria-hidden="true">{seen}</span><span class="sr-only">{heard}</span></>}</span>}

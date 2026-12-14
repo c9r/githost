@@ -4,6 +4,7 @@
 // increment); this adapter is the only place that knows them. Behind FEATURES.userAgents and
 // FEATURES.profileWrite (lib/nav.ts) until that increment is on main. Each call is one subrequest.
 import { ApiError, type Api } from "./api";
+import { paged, type Paged } from "./paging";
 import { formText } from "./form";
 
 export interface OwnedAgent {
@@ -49,16 +50,20 @@ const base = (org?: string | null) =>
     ? `/orgs/${encodeURIComponent(org)}/agents`
     : "/user/agents";
 
-/** The agents, by login, live ones first. One page of up to 100 (the API pages by `after`).
- *  For an org, null when the API refuses (not a member): the page answers 404. */
+/** A page of the agents, by login, and how many there are (x-total-count). For an org, null when
+ *  the API refuses (not a member): the page answers 404. */
 export async function listAgents(
   api: Api,
   org?: string | null,
-): Promise<OwnedAgent[] | null> {
-  let raw: Json[] | null;
+  page = 1,
+  perPage = 50,
+): Promise<Paged<OwnedAgent> | null> {
   try {
+    const { data, headers } = await api.v3read<Json[] | null>(
+      `${base(org)}?per_page=${perPage}&page=${page}`,
+    );
     // An empty answer parses as null.
-    raw = await api.v3<Json[] | null>(`${base(org)}?per_page=100`);
+    return paged((data ?? []).map(agent), headers, page, perPage);
   } catch (e) {
     if (
       org !== undefined &&
@@ -70,16 +75,17 @@ export async function listAgents(
       return null;
     throw e;
   }
-  const list = (raw ?? []).map(agent);
-  return list.sort((a, b) => {
-    const live = Number(a.revoked) - Number(b.revoked);
-    return live !== 0 ? live : a.login.localeCompare(b.login);
-  });
 }
 
-/** Agents you started (see listAgents). */
-export async function listMyAgents(api: Api): Promise<OwnedAgent[]> {
-  return (await listAgents(api)) ?? [];
+/** A page of the agents you started (see listAgents). */
+export async function listMyAgents(
+  api: Api,
+  page = 1,
+): Promise<Paged<OwnedAgent>> {
+  return (
+    (await listAgents(api, null, page)) ??
+    paged([], new Headers(), 1, 50)
+  );
 }
 
 export async function createAgent(

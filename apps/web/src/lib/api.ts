@@ -1,6 +1,7 @@
 // Typed client for the gateway's JSON API (docs/API.md). The UI reads and writes only through
 // this. On the server it goes through the API service binding with the signed-in person's
 // session as a bearer token; in the browser (islands) it uses same-origin fetch and the cookie.
+import { paged, type Paged } from "./paging";
 import { BOOKMARK_HEADER, type Bookmarks } from "./bookmark";
 import type { Budget } from "../../../gateway/src/budget";
 import type { SubjectPage } from "../../../gateway/src/conversations/model";
@@ -1499,9 +1500,16 @@ export function api(
     ) => call<Watch>("PUT", `${v3(r)}/watches/${seg(id)}`, undefined, body),
     unwatch: (r: string, id: string) =>
       call<void>("DELETE", `${v3(r)}/watches/${seg(id)}`),
-    /** The viewer's watches everywhere, by repository then id, each with when it last rang. */
-    myWatches: (page = 1) =>
-      call<Watch[]>("GET", "/v3/user/watches", { per_page: 100, page }),
+    /** A page of the viewer's watches everywhere, by repository then id, each with when it last
+     *  rang. The API doesn't count them: exact on the last page, a lower bound before. */
+    myWatches: async (page = 1, perPage = 50): Promise<Paged<Watch>> => {
+      const { data, headers } = await send<Watch[] | null>(
+        "GET",
+        "/v3/user/watches",
+        { per_page: perPage, page },
+      );
+      return paged(data ?? [], headers, page, perPage);
+    },
 
     pushInfo: () => call<PushInfo>("GET", "/v3/user/push"),
     mutes: () => call<Mute[]>("GET", "/v3/user/mutes"),

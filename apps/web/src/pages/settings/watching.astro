@@ -1,4 +1,7 @@
 ---
+import Count from "../../components/Count.astro";
+import Pagination from "../../components/Pagination.astro";
+import { pageParam, withParam, type Paged } from "../../lib/paging";
 import Button from "../../components/Button.astro";
 import Flash from "../../components/Flash.astro";
 import Icon from "../../components/Icon.astro";
@@ -32,13 +35,14 @@ if (Astro.request.method === "POST") {
   }
 }
 
-let list: Watch[];
+let watchPage: Paged<Watch>;
 try {
-  list = await api.myWatches();
+  watchPage = await api.myWatches(pageParam(Astro.url));
 } catch (e) {
   if (e instanceof ApiError && (e.status === 403 || e.status === 404)) return Astro.rewrite("/404");
   throw e;
 }
+const list = watchPage.items;
 const note = flash(Astro.url);
 // By repository, as the API lists them.
 const repos = [...new Set(list.map((w) => w.repository.full_name))];
@@ -70,6 +74,7 @@ const words = (glob: string): string => {
   <div class="stack-lg">
     {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
 
+    {list.length > 0 && <p class="set-count"><Count n={watchPage.total} one="watch" many="watches" why="Counted to this page: the rest are on the pages after it" /></p>}
     {list.length === 0 ? (
       <section class="set-sec" aria-label="Watching">
         <div class="set-sheet">
@@ -116,6 +121,7 @@ const words = (glob: string): string => {
         </div>
       </section>
     ))}
+    <Pagination label="Watch pages" page={watchPage.page} last={watchPage.last} next={watchPage.next} href={(n) => withParam(Astro.url, "page", n)} />
   </div>
 </SettingsLayout>
 <style>

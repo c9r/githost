@@ -57,7 +57,7 @@ const rows: Row[] = [
                 <p class="box-row-meta">
                   {c.author ? <Who name={c.author.login} kind={kindOf(c.author)} size={16} showKind forWhom={c.provenance?.pushed_by?.login === c.author.login ? c.provenance?.on_behalf_of?.login : null} /> : <span>{c.commit.author.name}</span>} committed <Time at={ms(c.commit.committer.date)} />
                   {/* Provenance: who githost saw push it, when that isn't the author it claims. */}
-                  {c.provenance?.pushed_by && c.provenance.pushed_by.login !== c.author?.login && <span class="c-pushed">· pushed by <Who name={c.provenance.pushed_by.login} kind={c.provenance.pushed_by.kind} size={16} forWhom={c.provenance.on_behalf_of?.login} /></span>}
+                  {c.provenance?.pushed_by && c.provenance.pushed_by.login !== c.author?.login && <>{" "}<span class="c-pushed">· pushed by <Who name={c.provenance.pushed_by.login} kind={c.provenance.pushed_by.kind} size={16} forWhom={c.provenance.on_behalf_of?.login} /></span></>}
                 </p>
                 {(c.provenance?.sessions.length ?? 0) > 0 && <p class="c-why">{c.provenance!.sessions.map((x) => <Session url={x.url} note={x.via === "push" ? "(push)" : x.via === "api" ? "(attached)" : x.via === "rebase" || x.via === "squash" ? `(${x.via})` : undefined} />)}</p>}
               </div>
