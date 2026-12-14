@@ -61,8 +61,19 @@ requests, comments on its own issues and pull requests, decisions that ask it, a
    }
    ```
 
-That's all: the plugin starts with the session. Its two tools on githost's MCP server,
-`take_delivery` and `ack_delivery`, are the plugin's, and it hides them from the model.
+That's all: the plugin starts with the session. Its three tools on githost's MCP server,
+`take_delivery`, `ack_delivery` and `session`, are the plugin's, and it hides them from the
+model.
+
+## An agent started on a runner knows its goal
+
+An agent githost starts on a runner begins with its goal and the words of whoever started it.
+The plugin keeps that goal in the session's system prompt, so it outlasts a compacted
+conversation: `githost: your goal is <repo>#<n>, set by <who>. Read it at <url>.` When someone
+gives a session a new goal, the agent hears it from the plugin before any delivery: when the
+session is woken or resumed, or, if it's running, before its next delivery. The new goal is said
+once, with the setter's message quoted, and a restarted plugin doesn't say it again. The plugin
+finds the session as the agent's newest live one.
 
 ## Nothing lost, nothing twice
 

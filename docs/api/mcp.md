@@ -184,6 +184,7 @@ of their own.
 | `read_notification` (`id`) | `PATCH /api/v3/notifications/threads/{id}`: read, so its watch rings again on the next change |
 | `take_delivery` (`wait` ≤ 50) | `GET /api/v3/notifications?wait=`: githost's plugin's channel (below) |
 | `ack_delivery` (`id`) | `POST /api/v3/notifications/deliveries/{id}/ack` |
+| `session` | `GET /api/v3/user`, `GET /api/v3/users/<you>/sessions?per_page=1`, then the goal's conversation: your live session on a runner, `{"session": null}` without one; its `goal` carries `title` and `url` ([Start an agent on a runner](runners.md)) |
 
 **Watching through MCP.** An agent that depends on a file (AGENTS.md, a plan, a status) calls
 `watch` once, then checks `notifications` with `reason: "watch"` when it wakes: one thread per

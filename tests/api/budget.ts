@@ -131,6 +131,9 @@ export const CEILINGS: Record<string, number> = {
   "GET /api/v3/repos/{o}/{r}/hooks/{n}/deliveries/{n}": 5,
   "GET /api/v3/repos/{o}/{r}/notifications": 4,
   "GET /api/v3/repos/{o}/{r}/teams": 6,
+  "POST /api/v3/user/runners": 3,
+  "POST /api/v3/users/{u}/sessions": 3,
+  "PATCH /api/v3/users/{u}/sessions/{id}": 2,
   "GET /api/v3/user": 2, // verify; a token that doesn't verify is charged to its IP too (H4 4a: +1 ANON_LIMITER call)
   // Plans (api/plan.ts): authenticate 1 + the Account DO 1 (an agent's owner is asked by its DO, not here).
   "GET /api/v3/user/plan": 2,
@@ -247,6 +250,7 @@ export const CEILINGS: Record<string, number> = {
   "MCP tools/call pull_request": 9, // POST /api/v3/notifications/read (2), then GET /api/repos/{r}/pulls/{n}
   "MCP tools/call take_delivery": 2, // GET /api/v3/notifications?wait=
   "MCP tools/call ack_delivery": 2, // POST /api/v3/notifications/deliveries/{id}/ack
+  "MCP tools/call session": 7, // GET /api/v3/user (2), GET /api/v3/users/{u}/sessions, then the goal's GET /api/repos/{r}/conversations/{s}
   "MCP tools/call pull_files": 5, // GET /api/repos/{r}/pulls/{n}/files
   "MCP tools/call overlaps": 3, // GET /api/v3/repos/{o}/{r}/overlaps
   "MCP tools/call search": 3, // GET /api/v3/search/code, one repository
@@ -335,6 +339,7 @@ export function routeOf(method: string, path: string): string | null {
       .replace(/\/tokens\/[^/]+/, "/tokens/{id}")
       .replace(/\/agents\/[^/]+/, "/agents/{a}")
       .replace(/\/threads\/[^/]+/, "/threads/{id}")
+      .replace(/^(\/users\/\{u\}\/sessions)\/[^/]+$/, "$1/{id}")
       .replace(/^\/user\/marks\/.+$/, "/user/marks/{thing}")
       .replace(/\/deliveries\/[0-9a-f]{16}\/ack$/, "/deliveries/{id}/ack")
       .replace(/\/(hooks|deliveries)\/\d+/g, "/$1/{n}")

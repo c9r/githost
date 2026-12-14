@@ -15,6 +15,48 @@ import {
 } from "@modelcontextprotocol/client";
 import { Courier, type Host, mark, port } from "../hooks/register.ts";
 
+/**
+ * An agent's Claude Code session, reduced to what the plugin uses: its MCP
+ * calls made by the MCP SDK's client over githost's /mcp with the agent's
+ * token, and a transcript of what the plugin submitted.
+ */
+export async function session(base: string, token: string) {
+  const client = new Client({ name: "githost-plugin-live", version: "1" });
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL(`${base}/mcp`), {
+      requestInit: { headers: { authorization: `Bearer ${token}` } },
+    }),
+  );
+  const transcript: string[] = [];
+  const logs: string[] = [];
+  const host: Host = {
+    mcp: {
+      async call(server, name, args) {
+        assert.equal(server, "githost");
+        const r = await client.callTool(
+          { name, arguments: args ?? {} },
+          { timeout: 70_000 },
+        );
+        return {
+          content: r.content,
+          isError: r.isError === true,
+          structuredContent: r.structuredContent,
+        };
+      },
+    },
+    prompt: {
+      async submit({ text }) {
+        transcript.push(`The githost plugin sent a message: ${text}`);
+        return {};
+      },
+    },
+    session: { messages: async () => transcript.map((text) => ({ text })) },
+    clock: { every: () => undefined },
+    ui: { log: (t) => void logs.push(t) },
+  };
+  return { client, host, transcript, logs };
+}
+
 /** Two agents and a repository; an issue assigned to one reaches its session once. */
 export async function live(base: string, token: string): Promise<string> {
   async function admin<T>(path: string, body: unknown): Promise<T> {
@@ -46,45 +88,14 @@ export async function live(base: string, token: string): Promise<string> {
   // Acceptance repositories belong to the `acceptance` account.
   const repoFull = `acceptance/${repo}`;
 
-  const client = new Client({ name: "githost-plugin-live", version: "1" });
-  await client.connect(
-    new StreamableHTTPClientTransport(new URL(`${base}/mcp`), {
-      requestInit: { headers: { authorization: `Bearer ${reader.token}` } },
-    }),
-  );
-
-  const transcript: string[] = [];
-  const logs: string[] = [];
-  const host: Host = {
-    mcp: {
-      async call(server, name, args) {
-        assert.equal(server, "githost");
-        const r = await client.callTool(
-          { name, arguments: args ?? {} },
-          { timeout: 70_000 },
-        );
-        return {
-          content: r.content,
-          isError: r.isError === true,
-          structuredContent: r.structuredContent,
-        };
-      },
-    },
-    prompt: {
-      async submit({ text }) {
-        transcript.push(`The githost plugin sent a message: ${text}`);
-        return {};
-      },
-    },
-    session: { messages: async () => transcript.map((text) => ({ text })) },
-    clock: { every: () => undefined },
-    ui: { log: (t) => void logs.push(t) },
-  };
+  const { client, host, transcript, logs } = await session(base, reader.token);
 
   // The model isn't offered the plugin's tools; githost lists them.
   const listed = (await client.listTools()).tools.map((t) => t.name);
   assert.ok(
-    listed.includes("take_delivery") && listed.includes("ack_delivery"),
+    ["take_delivery", "ack_delivery", "session"].every((t) =>
+      listed.includes(t),
+    ),
     `tools: ${listed.join(", ")}`,
   );
 
