@@ -561,6 +561,8 @@ export interface Principal {
   createdAt: number;
   /** Repositories shared with the viewer; absent from a site administrator's list (open one for theirs). */
   repos?: { name: string; role: Role }[];
+  /** `repos` was cut: more are shared than it lists. */
+  reposMore?: boolean;
   /** On a site administrator's list: how many repositories it reaches; absent until its home has counted. */
   reposCount?: number | undefined;
   revoked?: boolean;
@@ -1247,6 +1249,8 @@ export function api(
     myOrgs: () => call<unknown[]>("GET", "/me/orgs"),
     /** A GitHub-shaped read from /api/v3 (lib/orgs.ts and other adapters own the shapes). */
     v3: <T>(path: string) => call<T>("GET", `/v3${path}`),
+    /** `v3` with the answer's headers, for a list that says it was cut (x-githost-truncated). */
+    v3read: <T>(path: string) => send<T>("GET", `/v3${path}`),
     /** A GitHub-shaped write to /api/v3 (POST, PATCH, PUT, DELETE); the adapters own the shapes. */
     /** Open a pull request from a branch (GitHub's POST /repos/:o/:r/pulls, as gh and Octokit post it). */
     createPull: (

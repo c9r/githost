@@ -1634,7 +1634,11 @@ export class Tenant extends CountedDurableObject<Env> {
     only: string | null,
     org: string | null,
   ): {
-    items: { login: string; repos: { name: string; role: string }[] }[];
+    items: {
+      login: string;
+      repos: { name: string; role: string }[];
+      more: boolean;
+    }[];
     next: string | null;
   } | null {
     const lc = p.name.toLowerCase();
@@ -1691,8 +1695,11 @@ export class Tenant extends CountedDurableObject<Env> {
         found.add(r.l);
     const cands = [...found].sort().slice(0, PRINCIPAL_SCAN + 1);
     const scan = cands.slice(0, PRINCIPAL_SCAN);
-    const items: { login: string; repos: { name: string; role: string }[] }[] =
-      [];
+    const items: {
+      login: string;
+      repos: { name: string; role: string }[];
+      more: boolean;
+    }[] = [];
     const n = only === null ? PRINCIPAL_REPOS_LISTED : PRINCIPAL_REPOS;
     const callerAll = p.admin || this.readsAll(lc);
     const callerSet = callerAll ? null : this.grantRids(lc);
@@ -1703,26 +1710,26 @@ export class Tenant extends CountedDurableObject<Env> {
       // Bounded by the page: past the work budget, the page ends here and the next one resumes.
       if (work >= PRINCIPAL_WORK && last !== null) break;
       last = x;
-      const { rows: shared, cost } = this.sharedRepos(
-        p,
-        lc,
-        callerAll,
-        callerSet,
-        x,
-        n,
-      );
+      // One past n says the list was cut (`more`); so does a grant set cut at PRINCIPAL_WORK.
+      const {
+        rows: shared,
+        cost,
+        cut,
+      } = this.sharedRepos(p, lc, callerAll, callerSet, x, n + 1);
       work += cost;
-      if (orgLc === null && shared.length < n) {
+      if (orgLc === null && shared.length <= n) {
         const o2 = this.only(p, "v.repo", "v.rid");
         for (const r of this.sql.exec<{ repo: string }>(
           `SELECT v.repo FROM view_repos v JOIN views w ON w.rid = v.rid AND w.login = ? WHERE v.created_at IS NOT NULL AND ${ownerOfView} = ? AND ${LIVE_NAME("v", "view_repos", "rid")}${o2.sql} ORDER BY v.repo LIMIT ?`,
           lc,
           x,
           ...o2.args,
-          n - shared.length,
+          n + 1 - shared.length,
         ))
           shared.push({ name: r.repo, role: "admin" });
       }
+      const more = cut || shared.length > n;
+      shared.splice(n);
       const always =
         x === lc ||
         this.has(
@@ -1740,7 +1747,8 @@ export class Tenant extends CountedDurableObject<Env> {
               x,
               orgLc,
             )));
-      if (always || shared.length > 0) items.push({ login: x, repos: shared });
+      if (always || shared.length > 0)
+        items.push({ login: x, repos: shared, more });
     }
     // More when a candidate remains past the last one looked at (cands holds one past the scan).
     return {
@@ -1776,7 +1784,7 @@ export class Tenant extends CountedDurableObject<Env> {
   }
 
   /** The repositories `y` (lowercased) holds a role on by name: direct, through a team, owned, or its agents' (≤ PRINCIPAL_WORK). */
-  private grantRids(y: string): number[] {
+  private grantRids(y: string): { ids: number[]; cut: boolean } {
     const out = new Set<number>();
     for (const [q, args] of [
       [
@@ -1797,9 +1805,16 @@ export class Tenant extends CountedDurableObject<Env> {
         [y],
       ],
     ] as [string, unknown[]][])
-      for (const r of this.sql.exec<{ id: number }>(q, ...args, PRINCIPAL_WORK))
+      for (const r of this.sql.exec<{ id: number }>(
+        q,
+        ...args,
+        PRINCIPAL_WORK + 1,
+      ))
         out.add(r.id);
-    return [...out].slice(0, PRINCIPAL_WORK);
+    return {
+      ids: [...out].slice(0, PRINCIPAL_WORK),
+      cut: out.size > PRINCIPAL_WORK,
+    };
   }
 
   /**
@@ -1811,10 +1826,10 @@ export class Tenant extends CountedDurableObject<Env> {
     p: Reader,
     lc: string,
     callerAll: boolean,
-    callerSet: number[] | null,
+    callerSet: { ids: number[]; cut: boolean } | null,
     x: string,
     n: number,
-  ): { rows: { name: string; role: string }[]; cost: number } {
+  ): { rows: { name: string; role: string }[]; cost: number; cut: boolean } {
     const o = this.only(p, "r.repo", "r.id");
     const both = `r.deleted = 0 AND r.created_at IS NOT NULL AND ${LIVE_NAME("r")} AND ${p.admin ? 1 : `${RANK_SQL()} > 0`} AND ${RANK_SQL()} > 0${o.sql}`;
     const bothArgs = [
@@ -1834,16 +1849,19 @@ export class Tenant extends CountedDurableObject<Env> {
           n,
         )
         .toArray();
-      return { rows: map(rs), cost: Math.max(n, rs.length) };
+      return { rows: map(rs), cost: Math.max(n, rs.length), cut: false };
     }
     const xSet = xAll ? null : this.grantRids(x);
-    const set =
+    // The smaller side's grants; were they cut, a repository shared past the cut may be missed.
+    const pick =
       callerSet === null
-        ? xSet!
-        : xSet === null || callerSet.length <= xSet.length
+        ? xSet
+        : xSet === null || callerSet.ids.length <= xSet.ids.length
           ? callerSet
           : xSet;
-    if (set.length === 0) return { rows: [], cost: 1 };
+    if (pick === null) return { rows: [], cost: 1, cut: false };
+    const set = pick.ids;
+    if (set.length === 0) return { rows: [], cost: 1, cut: false };
     const rs = this.sql
       .exec<{ repo: string; rk: number }>(
         `SELECT r.repo, ${RANK_SQL()} AS rk FROM repos r WHERE r.id IN (SELECT value FROM json_each(?)) AND ${both} ORDER BY r.repo LIMIT ?`,
@@ -1853,7 +1871,7 @@ export class Tenant extends CountedDurableObject<Env> {
         n,
       )
       .toArray();
-    return { rows: map(rs), cost: set.length };
+    return { rows: map(rs), cost: set.length, cut: pick.cut };
   }
 
   /**

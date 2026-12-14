@@ -3933,8 +3933,11 @@ export class Repo extends CountedDurableObject<Env> {
   }
 
   /** GET /repos/:o/:r/overlaps (overlap/store.ts): ≤ 50 rows, by ref or path. */
-  overlaps(q: { ref?: string; path?: string }, limit?: number): ov.Hit[] {
-    return ov.overlaps(this.sql, q, limit);
+  overlaps(
+    q: { ref?: string; path?: string },
+    limit?: number,
+  ): { hits: ov.Hit[]; more: boolean } {
+    return ov.overlapPage(this.sql, q, limit);
   }
 
   /**

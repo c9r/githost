@@ -70,18 +70,23 @@ function token(t: Json): Token {
   };
 }
 
-/** The viewer's tokens, or an owned agent's; newest first, live ones before revoked ones. */
+/**
+ * The viewer's tokens, or an owned agent's; newest first, live ones before revoked ones. `cut`: the
+ * gateway listed every live token but left out older ended ones.
+ */
 export async function listTokens(
   api: Api,
   agent?: string | null,
-): Promise<Token[]> {
+): Promise<{ tokens: Token[]; cut: boolean }> {
+  const { data, headers } = await api.v3read<Json[] | null>(base(agent));
   // An empty answer parses as null.
-  const list = ((await api.v3<Json[] | null>(base(agent))) ?? []).map(token);
+  const list = (data ?? []).map(token);
   const revoked = (t: Token) => Number(t.revokedAt !== null);
-  return list.sort((a, b) => {
+  const tokens = list.sort((a, b) => {
     const live = revoked(a) - revoked(b);
     return live !== 0 ? live : (b.createdAt ?? 0) - (a.createdAt ?? 0);
   });
+  return { tokens, cut: headers.get("x-githost-truncated") === "true" };
 }
 
 /** Creates a token; the secret is in the answer only, once. */

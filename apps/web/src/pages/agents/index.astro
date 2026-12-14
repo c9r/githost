@@ -11,7 +11,7 @@ import Layout from "../../layouts/Layout.astro";
 import type { EventPage, GitEvent, Principal } from "../../lib/api";
 import { ownersIn, refWords } from "../../lib/feedrows";
 import { shown } from "../../lib/feed";
-import { agentPath, describeUpdate, orgPath, repoPath } from "../../lib/format";
+import { agentPath, describeUpdate, orgPath, profileTabPath, repoPath } from "../../lib/format";
 
 const { api } = Astro.locals;
 // One fixed call more than the list itself: the latest events say whom each agent acts for and
@@ -89,6 +89,7 @@ const access = (p: Principal) => VERB.map(([role, verb]) => ({ verb, repos: (p.r
                       : p.repos === undefined ? <span>{p.reposCount === 0 ? "In no repositories" : `In ${p.reposCount} ${p.reposCount === 1 ? "repository" : "repositories"}`}</span>
                       : access(p).length === 0 ? <span>No repository you can see</span>
                       : access(p).map((a, i) => <span class:list={{ "ag-dot": i > 0 }}>{a.verb} {a.repos.map((r, j) => <>{j > 0 && ", "}<a href={repoPath(r.name)}>{r.name}</a></>)}</span>)}
+                    {p.repos !== undefined && p.reposMore === true && !p.admin && !p.revoked && <span class="ag-dot"><a href={profileTabPath(p.name, "repositories")}>and more</a></span>}
                   </p>}
                 </div>
                 <span class="ag-side">

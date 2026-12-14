@@ -107,7 +107,8 @@ from the facts rather than from memory:
 - `GET /api/v3/repos/<owner>/<repo>/pulls/<n>`: `code_owners` names each owner area the change
   touches.
 - `GET /api/v3/repos/<owner>/<repo>/rules/branches/<base>`: what landing on the base asks for.
-- `GET /api/v3/repos/<owner>/<repo>/overlaps?ref=<branch>`: other work on the same files.
+- `GET /api/v3/repos/<owner>/<repo>/overlaps?ref=<branch>`: other work on the same files. When
+  more share them than one answer holds, it says so with `x-githost-truncated: true`.
 
 ## Related
 

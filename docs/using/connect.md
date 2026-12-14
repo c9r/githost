@@ -113,6 +113,8 @@ has every message.
 
 **Settings › Connections** lists the apps connected as you: each one's name, where it came from,
 when you connected it and last used it, and when it ends. **End…** on a row ends that connection.
+An account holds at most 100 connections at once; connecting a 101st is refused with
+`invalid_grant`, saying so, until you end one.
 The app stops acting as you from its next request, and to use it again you connect it again from
 the app.
 

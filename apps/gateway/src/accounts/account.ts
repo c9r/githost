@@ -562,6 +562,13 @@ export const ENDED_TOKEN_KEEP_MS = 90 * 86_400_000;
 const ENDED =
   "min(coalesce(revoked_at, expires_at), coalesce(expires_at, revoked_at))";
 
+/**
+ * Most personal access tokens an account holds live (neither revoked nor expired). The token list
+ * shows this many and more, live ones first, so a live token is never cut from it; ended ones past
+ * it are cut, and the list says so.
+ */
+export const MAX_LIVE_TOKENS = 500;
+
 /** One page of personal access tokens that ended more than 90 days ago (src/retention.ts). */
 export function pruneEndedTokens(sql: SqlStorage, now: number): number | null {
   return pruneByTime(sql, {
@@ -1464,13 +1471,42 @@ export class Account extends CountedDurableObject<Env> {
     this.sql.exec("DELETE FROM tokens WHERE kind = 's' AND hash = ?", hash);
   }
 
-  listTokens(): TokenRow[] {
-    return this.sql
-      .exec<TokenDbRow>(
-        "SELECT * FROM tokens WHERE kind = 'p' ORDER BY created_at, id LIMIT 500",
+  /**
+   * A token the owner asked for (api/tokens.ts): refused, saying why, once the account holds
+   * MAX_LIVE_TOKENS live ones. Rotation and new agents mint through createToken, one live token each.
+   */
+  async createPersonalToken(
+    o: Omit<Parameters<Account["createToken"]>[0], "kind">,
+  ): Promise<{ token: string; row: TokenRow } | { refused: string } | null> {
+    const live = this.sql
+      .exec<{ n: number }>(
+        `SELECT count(*) AS n FROM tokens WHERE kind = 'p' AND (${ENDED} IS NULL OR ${ENDED} > ?)`,
+        Date.now(),
       )
-      .toArray()
-      .map((t) => this.row(t));
+      .one().n;
+    if (live >= MAX_LIVE_TOKENS)
+      return {
+        refused: `the account already holds ${MAX_LIVE_TOKENS} live tokens; revoke one first`,
+      };
+    return this.createToken({ ...o, kind: "p" });
+  }
+
+  /**
+   * The personal access tokens: live ones first, then ended ones, newest first within each. At most
+   * MAX_LIVE_TOKENS, which holds every live token; `more` says ended ones were cut.
+   */
+  listTokens(): { rows: TokenRow[]; more: boolean } {
+    const rows = this.sql
+      .exec<TokenDbRow>(
+        `SELECT * FROM tokens WHERE kind = 'p' ORDER BY coalesce(${ENDED} <= ?, 0), created_at DESC, id DESC LIMIT ?`,
+        Date.now(),
+        MAX_LIVE_TOKENS + 1,
+      )
+      .toArray();
+    return {
+      rows: rows.slice(0, MAX_LIVE_TOKENS).map((t) => this.row(t)),
+      more: rows.length > MAX_LIVE_TOKENS,
+    };
   }
 
   async revokeToken(id: string): Promise<boolean> {

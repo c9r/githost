@@ -11,6 +11,7 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
+- **Fix — listings:** a capped list either holds everything or says it was cut. `GET /api/user/decisions` says `incomplete_results: true` past 500 repositories holding decisions asked of you, and looks in those the Inbox names rather than the first 500 you read. `…/overlaps` answers `x-githost-truncated: true` when more share the paths than it lists, and the MCP `overlaps` tool says `truncated`. The MCP `repos` tool gives `next_after` for the next page. `GET /api/agents` says `reposMore: true` when a principal shares more repositories than it lists. Tokens: an account holds at most 500 live personal tokens (a new one past that is refused with 422), the list shows every live one first, and says `x-githost-truncated: true` when older ended ones were cut; Settings › Tokens says so too. Connections: an account holds at most 100 at once; a 101st is refused with `invalid_grant`. No action needed.
 ## v0.7.16 (2026-12-14, 233b56b1)
 
 - **Change — names:** a program repository's first tab is Overview (it was Record), the code tab is Code on every repository (a program repository's said Files), and the signed-in landing page is Home, reached from the logo.

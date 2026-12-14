@@ -125,8 +125,13 @@ export async function tokenRoutes(
     if (!ok) fail(404, "not found");
   }
   const m = req.method;
-  if (rest.length === 0 && m === "GET")
-    return json((await stub.listTokens()).map((t) => tokenJson(t)));
+  if (rest.length === 0 && m === "GET") {
+    // Every live token is listed; ended ones past the cap are cut, and the header says so.
+    const { rows, more } = await stub.listTokens();
+    const res = json(rows.map((t) => tokenJson(t)));
+    if (more) res.headers.set("x-githost-truncated", "true");
+    return res;
+  }
   if (rest.length === 0 && m === "POST") {
     // Revocation is sticky: an owner restores the agent first (POST …/agents/:login/restore).
     if (target.revokedAt !== null) fail(409, "agent revoked");
@@ -147,7 +152,7 @@ export async function tokenRoutes(
     }
     if (expiresAt !== null && expiresAt > now + MAX_TOKEN_MS)
       fail(422, "a token lives at most a year");
-    const out = await stub.createToken({
+    const out = await stub.createPersonalToken({
       name: optStr(v.name, "name", 200) ?? "",
       full: false,
       permissions: permissions(v.permissions),
@@ -159,6 +164,7 @@ export async function tokenRoutes(
       expiresAt,
     });
     if (out === null) return fail(404, "not found");
+    if ("refused" in out) return fail(422, out.refused);
     return json(tokenJson(out.row, out.token), 201);
   }
   const [tokenId] = rest;

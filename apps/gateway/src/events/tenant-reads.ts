@@ -149,9 +149,12 @@ export const PRINCIPAL_ONE = `SELECT ${PRINCIPAL_COLS}, t.tenant FROM agents a J
 export const principalsShown = (bound: "only" | "through" | "open") =>
   `SELECT ${PRINCIPAL_COLS} FROM agents a WHERE a.name_lc IN (SELECT value FROM json_each(?))
    UNION SELECT ${PRINCIPAL_COLS} FROM agents a WHERE a.admin = 1 AND a.name_lc > ?${bound === "only" ? " AND a.name_lc = ?" : bound === "through" ? " AND a.name_lc <= ?" : ""}`;
+/** A site administrator's look at one principal: its repositories, at most this many (then `reposMore`). */
+const ONE_PRINCIPAL_REPOS = 100;
 const principalItem = (
   a: PrincipalRow,
   repos?: { name: string; role: string }[],
+  more = false,
 ): PrincipalItem => ({
   name: a.name,
   kind: a.kind,
@@ -161,6 +164,7 @@ const principalItem = (
   ...(repos !== undefined
     ? { repos: repos as NonNullable<PrincipalItem["repos"]> }
     : {}),
+  ...(more ? { reposMore: true } : {}),
 });
 
 /**
@@ -235,13 +239,16 @@ export async function principalsPage(
               home: undefined,
             },
             "",
-            100,
+            ONE_PRINCIPAL_REPOS + 1,
           );
     return {
       items: [
         principalItem(
           a,
-          repos.map((r) => ({ name: r.name, role: r.role })),
+          repos
+            .slice(0, ONE_PRINCIPAL_REPOS)
+            .map((r) => ({ name: r.name, role: r.role })),
+          repos.length > ONE_PRINCIPAL_REPOS,
         ),
       ],
       next: null,
@@ -252,7 +259,7 @@ export async function principalsPage(
   if (t === undefined) return org !== null ? null : { items: [], next: null };
   const res = await tenantStub(env, t).principals(p, cursor, lim, only, org);
   if (res === null) return null;
-  const byLogin = new Map(res.items.map((x) => [x.login, x.repos]));
+  const byLogin = new Map(res.items.map((x) => [x.login, x]));
   // Site administrators act everywhere, so everyone sees them: those in this page's range.
   const rows = await query<PrincipalRow>(env, "accounts", {
     sql: principalsShown(
@@ -269,7 +276,10 @@ export async function principalsPage(
     ],
   });
   const items = rows
-    .map((a) => principalItem(a, byLogin.get(a.name.toLowerCase()) ?? []))
+    .map((a) => {
+      const x = byLogin.get(a.name.toLowerCase());
+      return principalItem(a, x?.repos ?? [], x?.more ?? false);
+    })
     .sort((x, y) => (x.name.toLowerCase() < y.name.toLowerCase() ? -1 : 1));
   const lastShown = items[lim - 1];
   if (items.length > lim && lastShown !== undefined)

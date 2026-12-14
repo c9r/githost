@@ -63,7 +63,12 @@ export async function readableEach(
   env: Env,
   req: Request,
   actions: Action[],
-  opts: { after?: string; limit?: number } = {},
+  opts: {
+    after?: string;
+    limit?: number;
+    /** Only these repositories: asked once the caller is known (they may depend on who it is). */
+    ids?: (subject: Subject) => Promise<readonly number[]>;
+  } = {},
 ): Promise<{
   subject: Subject;
   repos: Partial<Record<Action, ReadablePage["repos"]>>;
@@ -82,7 +87,19 @@ export async function readableEach(
   const subject = auth.subject;
   if (p === null || subject.type === "Anonymous")
     return { subject, repos: {}, next: null };
-  const reader = readerOf(p, subject);
+  const own = readerOf(p, subject);
+  // `ids`: only these repositories (within an agent's grant, if it has one), in the same one call.
+  const ids = opts.ids === undefined ? undefined : await opts.ids(subject);
+  const reader =
+    ids === undefined
+      ? own
+      : {
+          ...own,
+          grant:
+            own.grant === "all"
+              ? [...ids]
+              : own.grant.filter((g) => ids.includes(g)),
+        };
   const t = await homeTenant(env, reader);
   const rows =
     t === undefined
