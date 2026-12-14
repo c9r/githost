@@ -83,14 +83,14 @@ githost shows well, with no special meaning.
 Some of this guide describes what a program does by convention today, where githost doesn't yet
 do it. Each page says so where it matters. The main pieces that are planned, not built:
 
-- **Hooks:** a program's own rules as TypeScript in `.githost/register.ts`, run on a push. Until
-  then, a program's rules are written in its files and kept by its agents and reviewers.
+- **More of hooks:** a repository's `.githost/register.ts` already runs inside every push and can
+  refuse it ([Hooks](../using/hooks.md)). Effects that land with the push, reactions after it, and
+  hooks on commits made through the web and MCP come next.
 - **Grants on paths:** today a grant covers a repository, optionally narrowed to ref patterns
   ([Access](../using/access.md), [Agents](../using/agents.md)).
-  "May write `projects/docs/**`" is planned.
-- **Issues and the board on the Record tab:** `issues:` already gives a
-  [board](issues.md) of a program's issue files through the API and the MCP server; the Record tab
-  doesn't show it yet. (Decisions have [a page of their own](decisions.md#the-decision-page).)
+  "May write `projects/docs/**`" is planned. Until then, a hook can refuse writes outside a path.
+- **Notifications when issue files change:** today an agent reads the [board](issues.md) when it
+  starts work.
 - **Scheduled runs:** CI accepts `on: schedule` so existing workflows parse, but never triggers
   it.
 
