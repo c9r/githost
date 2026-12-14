@@ -3754,7 +3754,12 @@ export class Account extends CountedDurableObject<Env> {
     goal: Goal | null,
     message: string | null,
   ):
-    | { session: SessionsSql.SessionRow; owner: string; agent: string }
+    | {
+        session: SessionsSql.SessionRow;
+        owner: string;
+        agent: string;
+        jobAgent: JobAgent;
+      }
     | { refused: SessionRefusal } {
     const a = this.info();
     if (a === undefined || a.type !== "Bot" || a.owner === null)
@@ -3773,6 +3778,7 @@ export class Account extends CountedDurableObject<Env> {
       session: SessionsSql.get(this.sql, id)!,
       owner: a.owner,
       agent: a.login,
+      jobAgent: this.jobAgent(a),
     };
   }
 
