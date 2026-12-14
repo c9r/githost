@@ -8,22 +8,28 @@ import Icon from "../../../../components/Icon.astro";
 import Layout from "../../../../layouts/Layout.astro";
 import { bodyOf, commitPath, pullPath, short, subject, treePath, repoParam } from "../../../../lib/format";
 import { load } from "../../../../lib/page";
+import { moreWindow, pageParam, withParam } from "../../../../lib/paging";
 
 const name = repoParam(Astro.params);
 const oid = Astro.params.oid!;
 const { api } = Astro.locals;
 // The commit, its checks beside it, and the pull request it landed (three calls; the last two may
-// fail alone: no checks, or no link, shown then).
+// fail alone: no checks, or no link, shown then). Past 100 check runs, the checks are a window
+// (lib/paging.ts moreWindow, keyed: the first page and the slice Load more asked for, checks_page)
+// with the host's roll-up of them all: at most two more calls, whatever the count.
+const checksAt = pageParam(Astro.url, "checks_page");
 const data = await load(Astro, () =>
   Promise.all([
     api.commit(name, oid, { hl: 1 }),
-    api.ci.checkRuns(name, oid).catch(() => null),
+    moreWindow((p) => api.ci.checkRunsPage(name, oid, p), checksAt).catch(() => null),
     api.ci.status(name, oid).catch(() => null),
     api.commitPulls(name, oid).catch(() => []),
   ]),
 );
 if (data instanceof Response) return data;
-const [c, checks, status, pulls] = data;
+const [c, checksWin, status, pulls] = data;
+const checksCut = checksWin !== null && (checksWin.more !== null || checksWin.chunk.length > 0);
+const rollup = checksCut ? ((await api.ci.commitStates(name, [oid]).catch(() => ({}) as Record<string, never>))[oid] ?? null) : null;
 const body = bodyOf(c.message);
 // The pull request this commit landed as (merge, squash or rebase), linked by the title.
 const mergedIn = pulls.find((p) => p.merged_at !== null)?.number;
@@ -52,7 +58,7 @@ const pushedByOther = pusher !== undefined && pusher !== c.author.name;
       </div>
       {body && <pre class="message" tabindex="0" aria-label="Commit message body">{body}</pre>}
     </header>
-    <ChecksSummary repo={name} checks={checks?.check_runs ?? []} statuses={status?.statuses ?? []} />
+    <ChecksSummary repo={name} checks={checksWin?.head ?? []} chunk={checksWin?.chunk ?? []} more={checksWin?.more ? { n: checksWin.more.n, href: withParam(Astro.url, "checks_page", checksWin.more.page, "checks-chunk"), load: true } : null} rollup={rollup} statuses={status?.statuses ?? []} />
     <section aria-labelledby="changes-h" class="stack">
       <h2 id="changes-h" class="changes-h">Changes{c.parents.length > 1 ? " against the first parent" : ""}</h2>
       {/* Beside a file tree, as Files changed and compare show theirs: one summary, in the tree's card,

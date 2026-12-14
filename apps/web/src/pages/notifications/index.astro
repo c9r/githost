@@ -181,6 +181,12 @@ const empty = {
 const unreadIn = new Map<string, number>();
 for (const t of recent) if (t.unread) unreadIn.set(t.repository.full_name, (unreadIn.get(t.repository.full_name) ?? 0) + 1);
 const unreadAll = recent.filter((t) => t.unread).length;
+// Counted from the newest 100 threads: when that read is full there may be older unread ones, so
+// the counts say "at least" ("3+"), never a wrong exact number.
+const RECENT = 100;
+const bounded = recent.length >= RECENT;
+const countText = (n: number) => (bounded ? `${n}+` : String(n));
+const countTitle = bounded ? `At least: counted from your newest ${RECENT} notifications` : undefined;
 ---
 <Layout title="Notifications" section={null}>
   <PageHeader title="Notifications" description="Pull requests, issues and runs you take part in, newest first.">
@@ -197,14 +203,14 @@ const unreadAll = recent.filter((t) => t.unread).length;
     <div class="nt-nav">
       <nav aria-label="Notification filters" class="nt-views">
         <ul>
-          {views.map((v) => <li><a href={v.href} aria-current={v.current ? "page" : undefined}><Icon name={v.icon} /><span>{v.label}</span>{v.label === "Unread" && unreadAll > 0 && <span class="nt-count">{unreadAll}</span>}</a></li>)}
+          {views.map((v) => <li><a href={v.href} aria-current={v.current ? "page" : undefined}><Icon name={v.icon} /><span>{v.label}</span>{v.label === "Unread" && unreadAll > 0 && <span class="nt-count" title={countTitle}>{countText(unreadAll)}</span>}</a></li>)}
         </ul>
       </nav>
       {inbox.length > 0 && (
         <nav aria-labelledby="nt-repos-h" class="nt-repos">
           <p id="nt-repos-h" class="nt-nav-h">Repositories</p>
           <ul>
-            {repoItems.map((r) => <li><a href={r.href} aria-current={r.current ? "page" : undefined}><span>{r.label}</span>{r.full && (unreadIn.get(r.full) ?? 0) > 0 && <span class="nt-count">{unreadIn.get(r.full)}</span>}</a></li>)}
+            {repoItems.map((r) => <li><a href={r.href} aria-current={r.current ? "page" : undefined}><span>{r.label}</span>{r.full && (unreadIn.get(r.full) ?? 0) > 0 && <span class="nt-count" title={countTitle}>{countText(unreadIn.get(r.full) ?? 0)}</span>}</a></li>)}
           </ul>
         </nav>
       )}
@@ -212,7 +218,7 @@ const unreadAll = recent.filter((t) => t.unread).length;
         <nav aria-labelledby="nt-orgs-h" class="nt-repos">
           <p id="nt-orgs-h" class="nt-nav-h">Organizations</p>
           <ul>
-            {orgItems.map((r) => <li><a href={r.href} aria-current={r.current ? "page" : undefined}><span>{r.label}</span>{(unreadIn.get(r.full) ?? 0) > 0 && <span class="nt-count">{unreadIn.get(r.full)}</span>}</a></li>)}
+            {orgItems.map((r) => <li><a href={r.href} aria-current={r.current ? "page" : undefined}><span>{r.label}</span>{(unreadIn.get(r.full) ?? 0) > 0 && <span class="nt-count" title={countTitle}>{countText(unreadIn.get(r.full) ?? 0)}</span>}</a></li>)}
           </ul>
         </nav>
       )}
