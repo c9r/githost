@@ -6,6 +6,7 @@
 // judge() makes (one Loader call when a hook matches). Fixed per commit.
 import { engineFetch } from "../budget";
 import type { Env } from "../env";
+import { registrationProblem } from "./check";
 import { BUILTIN, judge, judged, refMatches, specHeader } from "./push";
 import type { EngineHooks, PushHooksWrite, Registration } from "./types";
 
@@ -30,6 +31,8 @@ export function writeJudged(
   )
     return true;
   if (reg === null) return false;
+  // One that fails its checks is judged, so judge() refuses for it (an admin's way out stands).
+  if (registrationProblem(reg) !== null) return true;
   if (reg.builtins[BUILTIN] !== null) return true;
   return reg.hooks.some(
     (h) => h.ref === null || h.ref.some((p) => refMatches(p, ref)),
