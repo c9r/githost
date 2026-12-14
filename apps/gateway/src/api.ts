@@ -709,6 +709,18 @@ async function repoRoutes(
       ).map(shownLogRow),
     );
   }
+  if (a === "record" && b === "board" && rest[2] === "columns") {
+    // A board's columns (conversations/routes.ts changeColumns): POST adds one, PATCH …/<value>
+    // renames one, each a commit to the project's schema file as the caller.
+    const value = rest.slice(3).join("/");
+    const res = await dispatch(
+      conversationRoutes,
+      m,
+      `/board/columns${value !== "" ? `/${encodeURIComponent(safeDecode(value))}` : ""}`,
+      collabCtx(req, c, url),
+    );
+    if (res !== null) return res;
+  }
   if (a === "record" && b === "board" && m === "GET") {
     // A board (repo/record.ts readBoard, docs/API.md "The board"): one Repo DO read of the issue
     // index, a project's issues and those below it, in columns of at most 50 cards.

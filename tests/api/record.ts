@@ -1091,6 +1091,136 @@ export async function run(t: Helpers) {
   );
 
   await check(
+    "record: a board's columns: one added and one renamed, each a commit of the schema file as the writer, the rename moving its issues",
+    async () => {
+      const board = () => call<Board>("GET", `${path}/board`);
+      const columns = `${path}/board/columns`;
+      await git(work, "checkout", "-q", "main");
+      put("issues/col-a.md", "---\nstate: doing\n---\n# Column A\n");
+      put("issues/col-b.md", "---\nstate: doing\nrank: 2\n---\n# Column B\n");
+      const s1 = await commit("two issues in doing", bot);
+      await git(work, "push", "-q", remote(R, sync), "main");
+      await poll(
+        () => board(),
+        (x) => x.status === 200 && x.json.built_from === s1,
+        "the push indexed",
+      );
+      type Changed = {
+        schema: string;
+        columns: string[];
+        moved: number;
+        commit: string;
+      };
+      try {
+        eq(
+          (
+            await call("POST", columns, {
+              auth: bearer(kim),
+              body: { value: "review" },
+            })
+          ).status,
+          403,
+          "a reader may not add a column",
+        );
+        const added = await call<Changed>("POST", columns, {
+          auth: bearer(sync),
+          body: { value: "review" },
+        });
+        eq(
+          [
+            added.status,
+            added.json.schema,
+            added.json.columns,
+            added.json.moved,
+          ],
+          [201, "issues/schema.yaml", ["todo", "doing", "review", "done"], 0],
+          `added before the closed one, in a schema file written out: ${added.text}`,
+        );
+        eq(
+          (
+            await call("POST", columns, {
+              auth: bearer(sync),
+              body: { value: "review" },
+            })
+          ).status,
+          422,
+          "a column that's there",
+        );
+        // Read-your-writes: the next board has it.
+        eq(
+          (await board()).json.states,
+          ["todo", "doing", "review", "done"],
+          "the board's states at once",
+        );
+        const renamed = await call<Changed>(
+          "PATCH",
+          `${columns}/${encodeURIComponent("doing")}`,
+          { auth: bearer(sync), body: { value: "in progress" } },
+        );
+        eq(
+          [renamed.status, renamed.json.columns],
+          [200, ["todo", "in progress", "review", "done"]],
+          `renamed: ${renamed.text}`,
+        );
+        await git(work, "pull", "-q", remote(R, sync), "main");
+        const files = (
+          await git(work, "show", "--name-only", "--format=", "HEAD")
+        ).split("\n");
+        eq(
+          [
+            await git(work, "log", "-1", "--format=%an|%s|%H"),
+            files.includes("issues/col-a.md") &&
+              files.includes("issues/col-b.md") &&
+              files.includes("issues/schema.yaml"),
+            renamed.json.moved,
+            readFileSync(join(work, "issues/col-b.md"), "utf8"),
+          ],
+          [
+            `${sync.name}|Rename the doing column to in progress on the root's board|${renamed.json.commit}`,
+            true,
+            files.length - 1,
+            "---\nstate: in progress\nrank: 2\n---\n# Column B\n",
+          ],
+          "one commit as the writer: the schema and every issue in the column, other lines as they were",
+        );
+        eq(
+          (
+            await call("PATCH", `${columns}/nope`, {
+              auth: bearer(sync),
+              body: { value: "yes" },
+            })
+          ).status,
+          404,
+          "no such column",
+        );
+      } finally {
+        // As it was for the checks after: the column's old name back on every issue, then no file.
+        await call("PATCH", `${columns}/${encodeURIComponent("in progress")}`, {
+          auth: bearer(sync),
+          body: { value: "doing" },
+        });
+        await git(work, "pull", "-q", remote(R, sync), "main");
+        await git(
+          work,
+          "rm",
+          "-q",
+          "--ignore-unmatch",
+          "issues/col-a.md",
+          "issues/col-b.md",
+          "issues/schema.yaml",
+        );
+        const s2 = await commit("the columns go back", bot);
+        await git(work, "push", "-q", remote(R, sync), "main");
+        await poll(
+          () => board(),
+          (x) => x.status === 200 && x.json.built_from === s2,
+          "the push indexed",
+        );
+      }
+    },
+  );
+
+  await check(
     "record: a roll-up board places each card by its own project's schema: a state the page lacks is its own column before the closed one, and isn't outside",
     async () => {
       const board = (p?: string) =>

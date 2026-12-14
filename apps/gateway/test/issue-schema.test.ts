@@ -9,6 +9,7 @@ import {
   effectiveSchema,
   parseSchema,
   resolveParent,
+  withStates,
 } from "../src/repo/issue-schema";
 
 const file = (sql: SqlStorage, path: string, project: string, body: string) =>
@@ -165,5 +166,49 @@ describe("a parent, resolved like a Markdown link (resolveParent)", () => {
     expect(resolveParent("issues/a.md", "b")).toBeUndefined();
     expect(resolveParent("issues/a.md", "https://x/b.md")).toBeUndefined();
     expect(resolveParent("issues/a.md", "")).toBeUndefined();
+  });
+});
+
+describe("withStates: a board's columns written into a schema file", () => {
+  it("changes only the state's enum line of the default, comments kept", () => {
+    expect(
+      withStates("schema.yaml", DEFAULT_SCHEMA_TEXT, "state", [
+        "todo",
+        "doing",
+        "review",
+        "done",
+      ]),
+    ).toBe(
+      DEFAULT_SCHEMA_TEXT.replace(
+        "enum: [todo, doing, done]",
+        "enum: [todo, doing, review, done]",
+      ),
+    );
+  });
+  it("adds the enum where a file has none, under a renamed key", () => {
+    const out = withStates(
+      "schema.yaml",
+      "# mine\ntype: object\nx-githost:\n  state: phase\n",
+      "phase",
+      ["plan", "ship"],
+    );
+    expect(out?.startsWith("# mine\n")).toBe(true);
+    const r = parseSchema("schema.yaml", out ?? "");
+    expect("schema" in r && r.schema["properties"]).toEqual({
+      phase: { enum: ["plan", "ship"] },
+    });
+  });
+  it("rewrites JSON, other keywords kept; undefined for a file that doesn't read", () => {
+    const out = withStates(
+      "schema.json",
+      '{"type":"object","properties":{"state":{"enum":["a"],"description":"d"}}}',
+      "state",
+      ["a", "b"],
+    );
+    expect(JSON.parse(out ?? "")).toEqual({
+      type: "object",
+      properties: { state: { enum: ["a", "b"], description: "d" } },
+    });
+    expect(withStates("schema.yaml", "a: [", "state", ["a"])).toBeUndefined();
   });
 });

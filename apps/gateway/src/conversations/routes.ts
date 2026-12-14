@@ -6,6 +6,8 @@
 // one Repo DO call for its target, then: a comment or a new issue, a commit (≤ 3, a taken name
 // retried as the next); a change of fields, the file's blob from the engine and a commit (≤ 2 of
 // each, a moved file re-read once). A database subject's write is its GitHub route's (issues/routes.ts).
+// A board's columns: per round (≤ 2), a Repo DO call for the plan, one engine read of the schema
+// file and the issues it moves, and a commit.
 import { viewing } from "../push/presence";
 import { codeEngine } from "../code/engine";
 import {
@@ -38,6 +40,7 @@ import {
   type SubjectId,
 } from "./model";
 import { SIMILAR, similarWithin } from "./read";
+import { withStates } from "../repo/issue-schema";
 
 /** The subject a route names (one URL segment, percent-encoded), or 404. */
 export function subjectOf(c: CollabCtx): SubjectId {
@@ -356,6 +359,169 @@ async function viaIssues(
   return o;
 }
 
+/** A column's value: a word or a few, on one line, as a front-matter value reads back the same. */
+function columnValue(v: unknown, field: string): string {
+  const s = str(v, field, 64).trim();
+  if (s === "" || !/^[\p{L}\p{N}][\p{L}\p{N} _.-]*$/u.test(s))
+    fail(
+      422,
+      `${field} must start with a letter or digit, then letters, digits, spaces, _ . or -`,
+    );
+  return s;
+}
+
+/** Files at a commit, read in one engine call (≤ 100): each one's blob and text, or null where none. */
+async function filesAt(
+  c: CollabCtx,
+  packs: string[],
+  tip: string,
+  paths: string[],
+): Promise<{ path: string; oid: string | null; text: string | null }[]> {
+  const res = await codeEngine(c.env, c.key, "blobs", packs, {
+    commit: tip,
+    paths,
+  });
+  if (!res.ok) return fail(502, "engine error");
+  const v: unknown = await res.json();
+  const files: unknown[] =
+    typeof v === "object" &&
+    v !== null &&
+    "files" in v &&
+    Array.isArray(v.files)
+      ? (v.files as unknown[])
+      : [];
+  return paths.map((path, i) => {
+    const f: unknown = files[i];
+    const o: Record<string, unknown> =
+      typeof f === "object" && f !== null ? { ...f } : {};
+    return {
+      path,
+      oid: typeof o.oid === "string" ? o.oid : null,
+      text: typeof o.text === "string" ? o.text : null,
+    };
+  });
+}
+
+/**
+ * A board's columns changed, in one commit as the caller on the project's branch: its schema
+ * file's state values (the project's own file, written out from the schema that applies when it
+ * has none), and for a rename, each issue in the old column moved to the new name in the same
+ * commit (at most 50: more, and it's git's to do). Compare-and-swap on every file; a file changed
+ * meanwhile is read again once, then 409.
+ */
+async function changeColumns(
+  c: CollabCtx,
+  project: string,
+  change: { add: string; before: string | null } | { from: string; to: string },
+): Promise<Response> {
+  const where = project === "" ? "the root" : project;
+  for (let tries = 0; tries < 2; tries++) {
+    const t =
+      (await c.stub.columnTarget(
+        project,
+        "from" in change ? change.from : null,
+      )) ??
+      fail(
+        404,
+        `no project ${project === "" ? "at the root" : project} with \`issues:\` in .githost/config`,
+      );
+    if (!c.can("contents:write", t.ref))
+      fail(403, `a board's columns are a commit: you may not push to ${t.ref}`);
+    if (c.isProtected(t.ref))
+      fail(422, `${t.ref} is protected: change its schema with a pull request`);
+    const tip = t.tip ?? fail(404, `no branch ${t.ref}`);
+    const { schema, folder, issues, more } = t.plan;
+    const values = schema.state.values;
+    let next: string[];
+    if ("add" in change) {
+      if (values.includes(change.add))
+        fail(422, `${change.add} is already a column`);
+      // Before the closed one by default: the last value closes an issue, and stays last.
+      const at =
+        change.before !== null
+          ? values.indexOf(change.before)
+          : Math.max(0, values.length - 1);
+      if (at < 0)
+        fail(422, `no column ${change.before ?? ""} to put it before`);
+      next = [...values.slice(0, at), change.add, ...values.slice(at)];
+    } else {
+      if (!values.includes(change.from)) fail(404, `no column ${change.from}`);
+      if (values.includes(change.to))
+        fail(422, `${change.to} is already a column`);
+      if (more)
+        fail(
+          422,
+          `more than ${issues.length} issues are in ${change.from}: rename it with git, or move some out first`,
+        );
+      next = values.map((v) => (v === change.from ? change.to : v));
+    }
+    // The project's own file: the one it reads, when that's in its issue folder; else a new
+    // schema.yaml there, from the schema that applies (the default, or a file above it).
+    const own = `${project === "" ? folder : `${project}/${folder}`}/`;
+    const path =
+      schema.source.startsWith(own) &&
+      !schema.source.slice(own.length).includes("/")
+        ? schema.source
+        : schema.write_to;
+    const [file, ...moved] = await filesAt(c, t.packs, tip, [path, ...issues]);
+    if (file === undefined) return fail(502, "engine error");
+    const base =
+      (path === schema.source ? file.text : schema.text) ??
+      fail(422, `${path} is too large to rewrite here: change it with git`);
+    const text =
+      withStates(path, base, schema.state.key, next) ??
+      fail(422, `${path} doesn't read as a schema: fix it with git first`);
+    const edits: FileEdit[] = [
+      { path, content: enc.encode(text), base: file.oid },
+    ];
+    if ("from" in change)
+      for (const f of moved) {
+        // Gone since the index read it: nothing to move.
+        if (f.oid === null) continue;
+        const was =
+          f.text ??
+          fail(
+            422,
+            `${f.path} is too large to rewrite here: rename the column with git`,
+          );
+        if (frontFirst(was, schema.state.key) !== change.from) continue;
+        edits.push({
+          path: f.path,
+          content: enc.encode(
+            withFront(was, { [schema.state.key]: change.to }),
+          ),
+          base: f.oid,
+        });
+      }
+    const r = await c.stub.conversationCommit(c.actor, {
+      ref: t.ref,
+      expect: tip,
+      edits,
+      message:
+        "add" in change
+          ? `Add the ${change.add} column to ${where}'s board\n`
+          : `Rename the ${change.from} column to ${change.to} on ${where}'s board\n`,
+    });
+    if ("ok" in r)
+      return reply(
+        {
+          project,
+          schema: path,
+          columns: next,
+          moved: edits.length - 1,
+          commit: r.ok.commit,
+        },
+        "add" in change ? 201 : 200,
+      );
+    if (r.conflict === undefined) return fail(r.status, r.error);
+  }
+  return fail(409, "the schema or its issues keep changing: try again");
+}
+
+/** `?project=`: a project's path, the root's when empty; a trailing slash is ignored. */
+const projectOf = (url: URL): string =>
+  (query(url, "project") ?? "").replace(/^\/+|\/+$/g, "");
+
 const STATE = (v: unknown): "open" | "closed" | undefined =>
   v === undefined
     ? undefined
@@ -367,6 +533,35 @@ const names = (v: unknown, field: string): string[] | undefined =>
   v === undefined ? undefined : strList(v, field);
 
 export const conversationRoutes: Route[] = [
+  {
+    // A board's new column: its schema file's state values, one commit as the caller.
+    method: "POST",
+    pattern: "/board/columns",
+    action: "issues:read",
+    async handler(c) {
+      const v = await body(c.req);
+      const add = columnValue(v.value, "value");
+      const before =
+        v.before === undefined || v.before === null
+          ? null
+          : str(v.before, "before", 64);
+      return changeColumns(c, projectOf(c.url), { add, before });
+    },
+  },
+  {
+    // A column renamed: the schema file and the issues in it, one commit as the caller.
+    method: "PATCH",
+    pattern: "/board/columns/:value",
+    action: "issues:read",
+    async handler(c) {
+      const v = await body(c.req);
+      const to = columnValue(v.value, "value");
+      return changeColumns(c, projectOf(c.url), {
+        from: c.params.value ?? "",
+        to,
+      });
+    },
+  },
   {
     // Issue files and database issues together: the Issues tab, For you, MCP `issues`.
     method: "GET",

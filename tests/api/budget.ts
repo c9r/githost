@@ -89,6 +89,10 @@ export const CEILINGS: Record<string, number> = {
   "GET /api/repos/{r}/record": 4,
   // A board (src/repo/record.ts readBoard): authorize ≤3 + 1 Repo DO read of the issue index.
   "GET /api/repos/{r}/record/board": 4,
+  // A board's columns (src/conversations/routes.ts changeColumns): authorize ≤3, then ≤ 2 rounds of
+  // the plan (1 Repo DO), the schema file and the issues it moves (1 engine read) and a commit.
+  "POST /api/repos/{r}/record/board/columns": 9,
+  "PATCH /api/repos/{r}/record/board/columns/{value}": 9,
   // An issue file and a page of its comments (src/repo/record.ts readConversation): authorize ≤3 + 1 Repo DO read of the index.
   "GET /api/repos/{r}/record/conversation": 4,
   // A project's issues' front-matter value counts (src/repo/record.ts readValueCounts): authorize ≤3 + 1 Repo DO read.
@@ -360,6 +364,7 @@ export function routeOf(method: string, path: string): string | null {
       .replace(/\/(members|grants)\/[^/]+/, "/$1/{u}")
       .replace(/\/repos\/\{r\}\/teams\/\{t\}$/, "/repos/{r}/teams/{t}")
       .replace(/^(\/repos\/\{r\}\/decisions)\/.+$/, "$1/{path}")
+      .replace(/^(\/repos\/\{r\}\/record\/board\/columns)\/.+$/, "$1/{value}")
       .replace(/^\/user\/connections\/[^/]+$/, "/user/connections/{id}");
     const platform =
       /^\/(session|me|principals|users|agents|orgs|events|instance|signin)(\/|$)/.test(

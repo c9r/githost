@@ -106,6 +106,8 @@ pub fn handle(cfg: &Cfg, action: &str, body: &[u8]) -> Out {
             "history" => Out::Json(200, history(&g, o)?),
             "commit" => commit(cfg, &g, o)?,
             "contents" => contents(&g, o)?,
+            // Several files at one commit in one call (a board column's rename reads its issues).
+            "blobs" => blobs(&g, o)?,
             "object" => object(&g, o)?,
             "blame" => blame(cfg, repo, &g, o)?,
             "compare" => compare(cfg, &g, o)?,
@@ -625,6 +627,47 @@ fn contents(g: &gix::Repository, o: &Value) -> Res<Out> {
         v["content"] = json!(base64(&b.data));
     }
     Ok(Out::Json(200, v))
+}
+
+/// Paths one `blobs` call reads, at most; asking more is a 422.
+const MAX_BLOBS: usize = 100;
+/// Bytes of one file `blobs` returns, and of all of them: a file past either comes back without text.
+const MAX_BLOB_TEXT: usize = 256 * 1024;
+const MAX_BLOBS_TEXT: usize = 4 << 20;
+
+/// `{commit, paths}` → `{files: [{path, oid, text} | {path, oid: null}]}`: each path's file at the
+/// commit, as text (lossy UTF-8), in the order asked; `oid: null` where there's no file. A file past
+/// MAX_BLOB_TEXT, or past the total, has its oid and `text: null`. At most MAX_BLOBS paths.
+fn blobs(g: &gix::Repository, o: &Value) -> Res<Out> {
+    let commit = api::oid(o, "commit")?;
+    let paths: Vec<String> = o
+        .get("paths")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).map(|p| p.trim_matches('/').to_owned()).collect())
+        .unwrap_or_default();
+    if paths.len() > MAX_BLOBS {
+        return Ok(Out::Json(422, json!({"error": format!("at most {MAX_BLOBS} paths")})));
+    }
+    let root = g.find_commit(commit)?.tree()?;
+    let mut total = 0usize;
+    let mut files = Vec::with_capacity(paths.len());
+    for path in paths {
+        let e = if path.is_empty() { None } else { root.lookup_entry_by_path(&path)? };
+        let Some(e) = e.filter(|e| e.mode().is_blob()) else {
+            files.push(json!({"path": path, "oid": null}));
+            continue;
+        };
+        let id = e.object_id();
+        let size = g.find_header(id)?.size() as usize;
+        if size > MAX_BLOB_TEXT || total + size > MAX_BLOBS_TEXT {
+            files.push(json!({"path": path, "oid": id.to_string(), "text": null}));
+            continue;
+        }
+        total += size;
+        let b = g.find_blob(id)?;
+        files.push(json!({"path": path, "oid": id.to_string(), "text": b.data.to_str_lossy()}));
+    }
+    Ok(Out::Json(200, json!({ "files": files })))
 }
 
 /// Workflow files a commit carries, at most.
