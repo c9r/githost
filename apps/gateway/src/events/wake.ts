@@ -9,6 +9,10 @@
 // lowercased, deduplicated, at most WAKE_AUTHORS; a line with no known author adds none. A person's
 // Inbox sends one too, once, since a person doesn't take; the consumer ignores logins it has no
 // session for.
+//
+// The first take after a wake was said puts { agent, took: true } on the same queue, so the
+// consumer can clear a running session's "unheard" mark as soon as the agent is listening again,
+// not only when the session next sleeps or stops.
 
 /** A take within this long means the agent's session is taking: about two long-polls. */
 export const WAKE_AFTER_MS = 60_000;
@@ -21,12 +25,33 @@ export interface WakeMessage {
   at: number;
 }
 
-/** A take began: the agent is taking, and a later wake may be said again. DO-local. */
-export function tookNow(sql: SqlStorage, at: number): void {
+/** The agent took after a wake was said: it's listening again. */
+export interface TookMessage {
+  agent: string;
+  took: true;
+}
+
+/**
+ * A take began: the agent is taking, and a later wake may be said again. Returns the message to
+ * send when a wake was said since the last take, else undefined. DO-local; the caller sends it
+ * (one subrequest).
+ */
+export function tookNow(
+  sql: SqlStorage,
+  login: string,
+  at: number,
+): TookMessage | undefined {
+  const said =
+    sql
+      .exec<{ sent_at: number | null }>("SELECT sent_at FROM wake WHERE k = 1")
+      .toArray()[0]?.sent_at ?? undefined;
   sql.exec(
     "INSERT INTO wake (k, took_at, sent_at) VALUES (1, ?, NULL) ON CONFLICT (k) DO UPDATE SET took_at = excluded.took_at, sent_at = NULL",
     at,
   );
+  return said === undefined
+    ? undefined
+    : { agent: login.toLowerCase(), took: true };
 }
 
 /**

@@ -46,7 +46,12 @@ describe("waking an agent that isn't taking", () => {
       // Said; nothing more until a take.
       expect(wakeDue(sql, login, false, ["ana"], T + 1)).toBeUndefined();
       // A take: the session is taking, so a settle soon after wakes no one.
-      tookNow(sql, T + 2);
+      // The first take after a wake says the agent is listening; a second doesn't repeat it.
+      expect(tookNow(sql, login, T + 2)).toEqual({
+        agent: "scout",
+        took: true,
+      });
+      expect(tookNow(sql, login, T + 2)).toBeUndefined();
       expect(wakeDue(sql, login, false, ["ana"], T + 3)).toBeUndefined();
       // Past WAKE_AFTER_MS with no take: the session stopped taking, so say it again.
       expect(

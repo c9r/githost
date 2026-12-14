@@ -174,6 +174,7 @@ async function take(c: V3Ctx): Promise<Response> {
   if (!Number.isFinite(w) || w < 0)
     return ghFail(422, "wait must be a number of seconds, 0 to 50");
   const { delivery } = await inboxStub(c.env, c.subject.login).take(
+    c.subject.login,
     w,
     scopeOf(c),
   );

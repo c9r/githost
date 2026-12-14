@@ -1072,10 +1072,10 @@ describe("the agents' channel: take, lease, ack", () => {
 
   it("offers what settled once, leased, until it's acknowledged; a lapsed lease offers the same id again", async () => {
     const { login, stub, run } = inbox();
-    expect(await stub.take(0)).toEqual({ delivery: null });
+    expect(await stub.take(login, 0)).toEqual({ delivery: null });
     // NOTIFY_SETTLE=0: it settles as it arrives.
     await stub.deliver(comment(login, 1));
-    const first = (await stub.take(0)).delivery;
+    const first = (await stub.take(login, 0)).delivery;
     expect(first).toMatchObject({
       lease_s: 120,
       more: 0,
@@ -1094,13 +1094,13 @@ describe("the agents' channel: take, lease, ack", () => {
     });
     expect(first?.id).toMatch(/^[0-9a-f]{16}$/);
     // Leased: a second taker gets nothing.
-    expect(await stub.take(0)).toEqual({ delivery: null });
+    expect(await stub.take(login, 0)).toEqual({ delivery: null });
     // The lease lapses unacknowledged: the same content, the same id.
     await run((sql) => sql.exec("UPDATE slots SET lease_until = 1"));
-    expect((await stub.take(0)).delivery?.id).toBe(first?.id);
+    expect((await stub.take(login, 0)).delivery?.id).toBe(first?.id);
     expect(await stub.ack(first!.id)).toEqual({ acked: true });
     await run((sql) => sql.exec("UPDATE slots SET lease_until = 1"));
-    expect(await stub.take(0)).toEqual({ delivery: null });
+    expect(await stub.take(login, 0)).toEqual({ delivery: null });
     // Acknowledging again, or an id never given, changes nothing.
     expect(await stub.ack(first!.id)).toEqual({ acked: true });
     expect(await stub.ack("0123456789abcdef")).toEqual({ acked: true });
@@ -1118,17 +1118,17 @@ describe("the agents' channel: take, lease, ack", () => {
       },
     });
     await stub.deliver(assign(1, "1"));
-    const first = (await stub.take(0)).delivery;
+    const first = (await stub.take(login, 0)).delivery;
     expect(first?.lines[0]?.subject.url).toBe("/acme/web/issues/12");
     await stub.ack(first!.id);
     await stub.markRead(Number(first!.lines[0]!.thread));
     await stub.deliver(assign(2, "0"));
-    const second = (await stub.take(0)).delivery;
+    const second = (await stub.take(login, 0)).delivery;
     await stub.ack(second!.id);
     await stub.markRead(Number(second!.lines[0]!.thread));
     // Assigned again: the same state as the first delivery, a different ring.
     await stub.deliver(assign(3, "1"));
-    const third = (await stub.take(0)).delivery;
+    const third = (await stub.take(login, 0)).delivery;
     expect(third?.lines.map((l) => l.change)).toEqual([
       "assigned to you by bo",
     ]);
@@ -1137,7 +1137,7 @@ describe("the agents' channel: take, lease, ack", () => {
 
   it("a waiting take answers when a slot settles", async () => {
     const { login, stub } = inbox();
-    const waiting = stub.take(30);
+    const waiting = stub.take(login, 30);
     await stub.deliver(comment(login, 1));
     const got = await waiting;
     expect(got.delivery?.lines.map((l) => l.change)).toEqual([
@@ -1148,17 +1148,17 @@ describe("the agents' channel: take, lease, ack", () => {
   it("an acknowledged subject comes back when it rings again, not when it only folds in", async () => {
     const { login, stub } = inbox();
     await stub.deliver(comment(login, 1));
-    await stub.ack((await stub.take(0)).delivery!.id);
+    await stub.ack((await stub.take(login, 0)).delivery!.id);
     // A second comment folds into the unread thread: nothing new to offer.
     await stub.deliver(comment(login, 2, "cy"));
-    expect(await stub.take(0)).toEqual({ delivery: null });
+    expect(await stub.take(login, 0)).toEqual({ delivery: null });
     // A review request rings: offered again, with the whole net since the read.
     await stub.deliver({
       ...comment(login, 3, "ana"),
       reason: "review_requested",
       state: { v: 3, now: { review: "1" }, was: { review: "0" } },
     });
-    const again = (await stub.take(0)).delivery;
+    const again = (await stub.take(login, 0)).delivery;
     expect(again?.lines.map((l) => [l.reason, l.change])).toEqual([
       ["review_requested", "2 comments, review requested by bo, cy, ana"],
     ]);
@@ -1169,16 +1169,16 @@ describe("the agents' channel: take, lease, ack", () => {
     await stub.deliver(comment(login, 1));
     // The repository as the agent typed it.
     await stub.readSubject("ACME/web|Issue|12");
-    expect(await stub.take(0)).toEqual({ delivery: null });
+    expect(await stub.take(login, 0)).toEqual({ delivery: null });
     await run((sql) =>
       expect(threads(sql)).toEqual([
         { key: KEY, reason: "comment", unread: 0 },
       ]),
     );
     await stub.deliver(comment(login, 2, "cy"));
-    expect((await stub.take(0)).delivery?.lines.map((l) => l.change)).toEqual([
-      "1 comment by cy",
-    ]);
+    expect(
+      (await stub.take(login, 0)).delivery?.lines.map((l) => l.change),
+    ).toEqual(["1 comment by cy"]);
   });
 
   it("a narrowed take offers only its repositories; the rest stay pending for a wider one", async () => {
@@ -1195,13 +1195,13 @@ describe("the agents' channel: take, lease, ack", () => {
       repo: other,
       subject: { ...ISSUE, url: "/acme/api/issues/12" },
     });
-    const narrow = (await stub.take(0, ["acme/web"])).delivery;
+    const narrow = (await stub.take(login, 0, ["acme/web"])).delivery;
     expect(narrow?.lines.map((l) => l.subject.repo)).toEqual(["acme/web"]);
     expect(narrow?.more).toBe(0);
     await stub.ack(narrow!.id, ["acme/web"]);
     // The whole inbox still has acme/api's, unacknowledged.
     expect(
-      (await stub.take(0)).delivery?.lines.map((l) => l.subject.repo),
+      (await stub.take(login, 0)).delivery?.lines.map((l) => l.subject.repo),
     ).toEqual(["acme/api"]);
     expect(await stub.count(["acme/web"])).toEqual({ unread: 1 });
     expect(await stub.count()).toEqual({ unread: 2 });
@@ -1215,10 +1215,10 @@ describe("the agents' channel: take, lease, ack", () => {
         event: `m:${n}`,
         subject: { ...ISSUE, number: n },
       });
-    const d = (await stub.take(0)).delivery;
+    const d = (await stub.take(login, 0)).delivery;
     expect([d?.lines.length, d?.more]).toEqual([20, 3]);
     await stub.ack(d!.id);
-    const rest = (await stub.take(0)).delivery;
+    const rest = (await stub.take(login, 0)).delivery;
     expect([rest?.lines.length, rest?.more]).toEqual([3, 0]);
   });
 });
@@ -1253,7 +1253,7 @@ describe("the record pass's reasons: issue files, you're next, a goal closed", (
         { key: "acme/web|File|issues/tabs.md", reason: "next", unread: 1 },
       ]),
     );
-    expect((await stub.take(0)).delivery?.lines).toMatchObject([
+    expect((await stub.take(login, 0)).delivery?.lines).toMatchObject([
       {
         reason: "next",
         subject: { type: "issue", repo: "acme/web", path: "issues/tabs.md" },
