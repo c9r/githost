@@ -185,7 +185,8 @@ import { normalizePattern } from "./patterns";
 import { warnIfLarge } from "./storagewatch";
 import * as ov from "./overlap/store";
 import * as ph from "./pushhooks/store";
-import { judgeWrite, writeJudged } from "./pushhooks/write";
+import { judgeWrite, type MergeHooks, writeJudged } from "./pushhooks/write";
+import { specHeader } from "./pushhooks/push";
 import type {
   PushHooksWrite,
   Registration,
@@ -4005,6 +4006,8 @@ export class Repo extends CountedDurableObject<Env> {
     gate: Gate;
     needEngine: { owners: boolean } | null;
     sessions: string[];
+    /** Push hooks (pushhooks/write.ts): what the engine's merge answers them with; null: none. */
+    hooks: MergeHooks | null;
   } | null> {
     const t = this.sql
       .exec<{ target: string; head: string }>(
@@ -4056,6 +4059,24 @@ export class Repo extends CountedDurableObject<Env> {
       gate: g,
       needEngine,
       sessions: prov.pullSessionUrls(this.sql, n),
+      hooks: this.mergeHooks(t.target),
+    };
+  }
+
+  /** Push hooks on a merge into `target`: judged when anything could judge it (writeJudged), with
+   * `.githost/` taken as changed on the default branch (the engine's merge answers whether it is). */
+  private mergeHooks(target: string): MergeHooks | null {
+    const reg = ph.readRegistration(this.sql);
+    const head = this.headRef();
+    if (!writeJudged(reg, target, head, [".githost"])) return null;
+    const tip = head === undefined ? ZERO_ID : this.cur(head);
+    return {
+      reg,
+      ref: target,
+      ...(reg !== null ? { spec: specHeader(reg) } : {}),
+      ...(head !== undefined
+        ? { head: tip === ZERO_ID ? [head] : [head, tip] }
+        : {}),
     };
   }
 
@@ -4077,6 +4098,7 @@ export class Repo extends CountedDurableObject<Env> {
       methods?: Methods | null | undefined;
       rewritten?: [string, string][] | undefined;
     },
+    pushHooks?: PushHooksWrite,
   ): Promise<{
     error: "stale" | "not approved" | "changed" | "blocked" | null;
     review: ReviewRow | undefined;
@@ -4108,6 +4130,9 @@ export class Repo extends CountedDurableObject<Env> {
           prov.recordRewrites(this.sql, rewritten, a, seq, now);
         if (m.method === "squash") prov.markSquash(this.sql, m.merged);
       }
+      // Push hooks: the runs are witnessed whatever the CAS decides; a registration lands with it.
+      if (pushHooks !== undefined)
+        ph.writePushHooks(this.sql, pushHooks, () => r.error === null, now);
       return r;
     });
     if ("error" in out)
@@ -4470,6 +4495,24 @@ export class Repo extends CountedDurableObject<Env> {
       n,
       token,
     );
+  }
+
+  /**
+   * Auto-merge refused by a push hook (pulls/consumer.ts): said on the pull request's timeline with
+   * the hook's lines (`auto_merge_refused`, githost's own event). It stays on and is tried again on
+   * the next head push, base move or rule change, as a blocked one is; never on a timer.
+   */
+  async autoMergeRefused(
+    a: Actor,
+    n: number,
+    token: string,
+    reason: string,
+  ): Promise<void> {
+    await this.tx((db, now) => {
+      this.autoMergeMissed(n, token);
+      issues.timeline(db, a, n, "auto_merge_refused", { reason }, now);
+      return {};
+    });
   }
 
   // ---- the merge queue (pulls/queue.ts; its steps run in pulls/consumer.ts) ----

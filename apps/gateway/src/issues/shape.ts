@@ -221,6 +221,8 @@ export function issueEventJson(
     ...(e.event.startsWith("decision_")
       ? { decision: decisionEventJson(c, d) }
       : {}),
+    // githost (pushhooks/): auto-merge a push hook refused, with git's lines.
+    ...(e.event === "auto_merge_refused" ? { reason: d.reason ?? null } : {}),
     // The merge queue (pulls/queue.ts): GraphQL's AddedToMergeQueueEvent and RemovedFromMergeQueueEvent fields.
     ...(e.event === "added_to_merge_queue" && typeof d.enqueuer === "string"
       ? { enqueuer: user(c, d.enqueuer, null) }

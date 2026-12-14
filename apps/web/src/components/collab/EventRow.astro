@@ -23,7 +23,7 @@ const icons: Record<string, IconName> = {
   labeled: "tag", unlabeled: "tag", assigned: "person", unassigned: "person", closed: "issue-closed", reopened: "issue-reopened",
   renamed: "pencil", milestoned: "milestone", demilestoned: "milestone", review_requested: "eye", review_request_removed: "eye",
   merged: "git-merge", referenced: "git-commit", "cross-referenced": "comment", head_ref_force_pushed: "git-commit", locked: "lock", unlocked: "unlock", ready_for_review: "eye", convert_to_draft: "git-pull-request-draft",
-  added_to_merge_queue: "git-merge", removed_from_merge_queue: "git-merge", auto_merge_disabled: "git-merge",
+  added_to_merge_queue: "git-merge", removed_from_merge_queue: "git-merge", auto_merge_disabled: "git-merge", auto_merge_refused: "git-merge",
 };
 // Why the merge queue let a pull request go (GitHub's removal reasons), in words.
 const removedWhy: Record<string, string> = {
@@ -78,6 +78,7 @@ const icon: IconName | undefined = ev === "cross-referenced" ? (src?.pull_reques
       {ev === "added_to_merge_queue" && <>added this to the merge queue</>}
       {ev === "auto_merge_disabled" && <>turned off auto-merge{from !== undefined && <> set by <Who name={from.login} kind={kindOf(from)} size={16} />, who was retired</>}</>}
       {from !== undefined && (ev === "assigned" || ev === "review_requested" ? <>, handed back from <Who name={from.login} kind={kindOf(from)} size={16} /></> : ev === "unassigned" || ev === "review_request_removed" ? <>, who was retired</> : "")}
+      {ev === "auto_merge_refused" && <>couldn't auto-merge this: a push hook refused it{e.reason && <span class="ev-why">{e.reason}</span>}</>}
       {ev === "removed_from_merge_queue" && <>removed this from the merge queue{e.reason && removedWhy[e.reason] ? <>: {removedWhy[e.reason]}</> : ""}</>}
       {" "}<span class="muted"><Time at={ms(e.created_at)} /></span>
     </p>
@@ -90,6 +91,8 @@ const icon: IconName | undefined = ev === "cross-referenced" ? (src?.pull_reques
   /* An event is a row without a border: a row's padding, so its line sits where a bare verdict's does. */
   .ev-text { margin: 0; padding: var(--pad-row); min-width: 0; overflow-wrap: anywhere; }
   .ev-text :global(.who > a) { font-weight: var(--fw-medium); color: var(--fg-default); display: inline-block; line-height: 24px; }
+  /* A refusal's own lines (a push hook's): as git shows them, kept short by the hook. */
+  .ev-why { display: block; margin-top: var(--space-inline); white-space: pre-wrap; font-family: var(--font-mono); font-size: var(--text-xs); color: var(--fg-default); }
   .ev-text :global(strong) { font-weight: var(--fw-medium); color: var(--fg-default); }
   @media (max-width: 47.99rem) {
     .ev { grid-template-columns: 1.75rem minmax(0, 1fr); gap: var(--space-inline); }

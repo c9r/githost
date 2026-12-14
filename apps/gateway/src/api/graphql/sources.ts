@@ -70,9 +70,10 @@ export const SOURCE: Record<string, Source> = {
     5,
     "POST /repos/{o}/{r}/pulls/{n}/reviews",
   ),
+  // Push hooks (pulls/merge.ts): a Loader call and, on a cold isolate, the code's Repo DO call: +2.
   mergePullRequest: S(
     "mergePullRequest",
-    5,
+    7,
     "PUT /repos/{o}/{r}/pulls/{n}/merge",
   ),
   enablePullRequestAutoMerge: S(

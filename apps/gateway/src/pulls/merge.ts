@@ -3,6 +3,11 @@
 // packs, gate), and only when strict checks or code owners aren't known for this head and tip an
 // engine dry run 1 and prepareMerge again 1; then the engine's merge 1, Repo DO addPack ≤1, and
 // Repo DO merge 1, which evaluates the gate again in the transaction that moves the base. ≤6.
+// Push hooks (pushhooks/write.ts), judged between the engine's merge and addPack: the engine's
+// merge answers them at no extra call; a Loader call when a hook matches (+1 Repo DO call for the
+// code on a cold isolate); a refusal instead of addPack and merge: the pack's delete and the runs'
+// Repo DO call. A base with no branch yet is fast-forwarded without the engine, so the hooks make
+// the one engine call there. ≤8.
 import { engineFetch } from "../budget";
 import type { Env } from "../env";
 import type { repoStub } from "../env";
@@ -12,6 +17,9 @@ import type { Blocker, Methods, Who } from "./gate";
 import type { Owners } from "./owners";
 import type { EngineCommit } from "./queue";
 import type { MergeMethod } from "./store";
+import { deletePacks } from "../packstore";
+import type { EngineHooks, PushHooksWrite } from "../pushhooks/types";
+import { judgeWrite, type MergeHooks } from "../pushhooks/write";
 
 export type Stub = ReturnType<typeof repoStub>;
 
@@ -36,6 +44,8 @@ export type MergeOutcome =
       message: string;
       blockers?: Blocker[];
       conflicts?: string[];
+      /** A push hook refused it (pushhooks/): `message` is git's lines. */
+      hooks?: true;
     };
 
 /**
@@ -55,6 +65,7 @@ export type EngineMerge =
       oid: string;
       conflicts: string[];
       commit: EngineCommit;
+      hooks?: MergeAnswer | undefined;
     }
   | {
       method: "merge" | "squash" | "rebase";
@@ -64,7 +75,11 @@ export type EngineMerge =
       pack: { key: string; objects: number; bytes: number };
       commit: EngineCommit;
       rewritten: [string, string][];
+      hooks?: MergeAnswer | undefined;
     };
+
+/** The engine's push-hooks answer on a merge (api.rs merge_hooks), or why it has none. */
+type MergeAnswer = EngineHooks & { error?: string | undefined };
 
 type MethodState = {
   state: string;
@@ -168,9 +183,23 @@ export async function mergePullNow(
   let merged: string;
   let done: MergeMethod;
   let rewritten: [string, string][] = [];
+  let pushHooks: PushHooksWrite | undefined;
   if (tip === null) {
     merged = p.head;
     done = "fast-forward";
+    if (s.hooks !== null) {
+      const v = await judgeMerge(env, stub, key, actor, who, s.hooks, {
+        packs: s.packs,
+        update: { ref: p.target, old: ZERO_ID, new: p.head },
+        given: undefined,
+      });
+      if (v.refused !== null) {
+        if (v.write !== undefined)
+          await stub.pushHookRuns(v.write.agent, v.write.runs);
+        return { ok: false, status: 422, message: v.refused, hooks: true };
+      }
+      pushHooks = v.write;
+    }
   } else {
     const message =
       m.method === "squash"
@@ -193,6 +222,16 @@ export async function mergePullNow(
       now: Math.floor(Date.now() / 1000),
       // Provenance: a squash appends the pull's stored sessions with its commits' trailers.
       ...(m.method === "squash" ? { sessions: s.sessions } : {}),
+      // Push hooks: the change lists for the base's move, from the objects this merge writes.
+      ...(s.hooks !== null
+        ? {
+            hooks: {
+              ref: s.hooks.ref,
+              ...(s.hooks.spec !== undefined ? { spec: s.hooks.spec } : {}),
+              ...(s.hooks.head !== undefined ? { head: s.hooks.head } : {}),
+            },
+          }
+        : {}),
     });
     if (!r.ok) return r;
     const out = r.v;
@@ -209,6 +248,21 @@ export async function mergePullNow(
         status: 422,
         message: `merge_method ${m.method} is not supported by this engine yet`,
       };
+    if (s.hooks !== null && out.oid !== tip) {
+      const v = await judgeMerge(env, stub, key, actor, who, s.hooks, {
+        packs: s.packs,
+        update: { ref: p.target, old: tip, new: out.oid },
+        given: out.hooks ?? { error: "the engine's merge didn't answer them" },
+      });
+      if (v.refused !== null) {
+        if ("pack" in out && out.pack.objects > 0)
+          await deletePacks(env, [out.pack.key]).catch(() => {});
+        if (v.write !== undefined)
+          await stub.pushHookRuns(v.write.agent, v.write.runs);
+        return { ok: false, status: 422, message: v.refused, hooks: true };
+      }
+      pushHooks = v.write;
+    }
     // A rebase's new commits are recorded by stub.merge below, with their originals (provenance).
     if ("pack" in out && out.pack.objects > 0)
       await stub.addPack(
@@ -225,16 +279,21 @@ export async function mergePullNow(
     merged = out.oid;
     done = out.method;
   }
-  const res = await stub.merge(actor, p.id, {
-    head: p.head,
-    old: tip ?? ZERO_ID,
-    merged,
-    method: done,
-    requireApproval: false,
-    who,
-    methods,
-    rewritten,
-  });
+  const res = await stub.merge(
+    actor,
+    p.id,
+    {
+      head: p.head,
+      old: tip ?? ZERO_ID,
+      merged,
+      method: done,
+      requireApproval: false,
+      who,
+      methods,
+      rewritten,
+    },
+    pushHooks,
+  );
   if (res.error === "stale")
     return {
       ok: false,
@@ -255,6 +314,45 @@ export async function mergePullNow(
       message: "Head branch was modified. Review and try the merge again.",
     };
   return { ok: true, sha: merged, method: done };
+}
+
+/** Push hooks on a merge: the same judge as a push of the merged tip (pushhooks/write.ts). */
+function judgeMerge(
+  env: Env,
+  stub: Stub,
+  key: string,
+  actor: Actor,
+  who: Who,
+  h: MergeHooks,
+  x: {
+    packs: string[];
+    update: { ref: string; old: string; new: string };
+    given: MergeAnswer | undefined;
+  },
+) {
+  const [headRef, headTip] = h.head ?? [];
+  return judgeWrite(
+    {
+      env,
+      repoKey: key,
+      reg: h.reg,
+      packs: x.packs,
+      update: x.update,
+      head:
+        headRef === undefined
+          ? null
+          : { ref: headRef, oid: headTip ?? ZERO_ID },
+      pusher: { name: actor.name, kind: actor.kind },
+      admin: who.admin,
+      bundleCode: async (bundle) => {
+        const code = await stub.pushHookBundle(bundle);
+        if (code === null)
+          throw new Error("the registration changed meanwhile");
+        return code;
+      },
+    },
+    x.given,
+  );
 }
 
 export type { MethodState };

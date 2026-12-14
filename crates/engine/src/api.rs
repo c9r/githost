@@ -511,7 +511,9 @@ fn merge(cfg: &Cfg, repo: &str, g: gix::Repository, o: &Value) -> Res<Out> {
             return Ok(Out::Json(200, json!({"method": "up-to-date", "oid": ours.to_string(), "conflicts": [], "commit": described(ours)?})));
         }
         Outcome::FastForward(t) => {
-            return Ok(Out::Json(200, json!({"method": "fast-forward", "oid": t.to_string(), "conflicts": [], "commit": described(t)?})));
+            let mut v = json!({"method": "fast-forward", "oid": t.to_string(), "conflicts": [], "commit": described(t)?});
+            merge_hooks(&g, o, ours, t, &mut v);
+            return Ok(Out::Json(200, v));
         }
         Outcome::Conflict { paths, commit } => {
             return Ok(Out::Json(
@@ -525,15 +527,30 @@ fn merge(cfg: &Cfg, repo: &str, g: gix::Repository, o: &Value) -> Res<Out> {
         },
     };
     let pack = store_pack(cfg, repo, o, commit, &[ours, theirs])?;
-    Ok(Out::Json(
-        200,
-        json!({
-            "method": method.as_str(), "oid": commit.to_string(), "conflicts": [], "commits": commits, "pack": pack,
-            "commit": described(commit)?,
-            // Provenance: rebase's [old, new] pairs, so the gateway copies each original's session.
-            "rewritten": rewritten.iter().map(|(a, b)| [a.to_string(), b.to_string()]).collect::<Vec<_>>(),
-        }),
-    ))
+    let mut v = json!({
+        "method": method.as_str(), "oid": commit.to_string(), "conflicts": [], "commits": commits, "pack": pack,
+        "commit": described(commit)?,
+        // Provenance: rebase's [old, new] pairs, so the gateway copies each original's session.
+        "rewritten": rewritten.iter().map(|(a, b)| [a.to_string(), b.to_string()]).collect::<Vec<_>>(),
+    });
+    merge_hooks(&g, o, ours, commit, &mut v);
+    Ok(Out::Json(200, v))
+}
+
+/// Push hooks on a merge (the gateway judges it before the base moves): with `hooks: {ref, spec?,
+/// head?}` in the request, the answer's `hooks` is push_hooks' for `ref` moving `ours` → `tip`, from
+/// the objects this merge just wrote. Never on a dry run.
+fn merge_hooks(g: &gix::Repository, o: &Value, ours: ObjectId, tip: ObjectId, v: &mut Value) {
+    let Some(h) = o.get("hooks").filter(|h| h.is_object()) else { return };
+    if o.get("dryRun").and_then(Value::as_bool).unwrap_or(false) {
+        return;
+    }
+    let Some(r) = h.get("ref").and_then(Value::as_str) else { return };
+    let commands = [(r.to_owned(), ours.to_string(), tip.to_string())];
+    v["hooks"] = match hooks_answer(&g.objects, h, &commands) {
+        Ok(a) => serde_json::to_value(&a).unwrap_or(Value::Null),
+        Err((_, e)) => json!({"error": e}),
+    };
 }
 
 /// Store the objects reachable from `tip` and not from `common` as a pack: in R2 under the
@@ -861,30 +878,37 @@ mod tests {
 /// the `x-githost-hooks` value and `head` the default branch (what a new branch is compared
 /// against, and whose `.githost/` change registers hooks). Answers `pushhooks::Answer`.
 fn push_hooks(g: &gix::Repository, o: &Value) -> Res<Out> {
+    let commands: Vec<(String, String, String)> = serde_json::from_value(o.get("commands").cloned().unwrap_or(Value::Null))?;
+    Ok(match hooks_answer(&g.objects, o, &commands) {
+        Ok(a) => Out::Json(200, serde_json::to_value(&a)?),
+        Err((status, e)) => Out::Json(status, json!({"error": e})),
+    })
+}
+
+/// `o`'s `spec` and `head` (as push_hooks takes them) applied to `commands`: what judge() reads.
+fn hooks_answer(db: impl super::pushhooks::Db, o: &Value, commands: &[(String, String, String)]) -> Result<super::pushhooks::Answer, (u16, String)> {
     use super::pushhooks as ph;
     let spec = match o.get("spec").and_then(Value::as_str).map(ph::Spec::parse) {
         None => None,
         Some(Ok(s)) => Some(s),
-        Some(Err(e)) => return Ok(Out::Json(400, json!({"error": e}))),
+        Some(Err(e)) => return Err((400, e)),
     };
-    let commands: Vec<(String, String, String)> = serde_json::from_value(o.get("commands").cloned().unwrap_or(Value::Null))?;
     if commands.len() > ph::REFS {
-        return Ok(Out::Json(422, json!({"error": format!("at most {} refs", ph::REFS)})));
+        return Err((422, format!("at most {} refs", ph::REFS)));
     }
     let head_name = o.get("head").and_then(|h| h.get(0)).and_then(Value::as_str);
     let head_tip = o.get("head").and_then(|h| h.get(1)).and_then(Value::as_str).and_then(|t| ObjectId::from_hex(t.as_bytes()).ok());
-    let db = &g.objects;
     let mut a = ph::Answer::default();
     if let Some(spec) = spec {
-        let w = ph::wants(&commands, head_name.zip(head_tip));
+        let w = ph::wants(commands, head_name.zip(head_tip));
         let n = spec.m.len() as u16;
         let names: Vec<String> = w.iter().map(|w| w.name.clone()).collect();
         // As in receive: a fault refuses nothing by itself; the gateway fails closed on a cut.
         a.refs = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| ph::changes(db, &spec, w)))
             .unwrap_or_else(|_| names.into_iter().map(|name| ph::RefChanges { name, changes: Vec::new(), cut: (0..n).collect() }).collect());
     }
-    if let Some((name, old, new)) = super::default_update(&commands, head_name) {
+    if let Some((name, old, new)) = super::default_update(commands, head_name) {
         a.githost = ph::githost(db, &name, old, new);
     }
-    Ok(Out::Json(200, serde_json::to_value(&a)?))
+    Ok(a)
 }

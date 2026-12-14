@@ -448,6 +448,72 @@ export async function pushHooks(t: Helpers) {
     },
   );
 
+  // Merges (pulls/merge.ts): the base's move is judged before it lands; auto-merge says why it
+  // didn't on the pull request, once, and waits for a change.
+  await check(
+    "push hooks judge merges: a pull request a hook refuses doesn't merge, through the API or auto-merge",
+    async () => {
+      await git(ad, "pull", "-q", "--rebase", "origin", "main");
+      await git(ad, "checkout", "-q", "-b", "undated");
+      write(ad, `notes/pr-${Date.now()}.md`, "undated\n");
+      await git(ad, "add", "-A");
+      await git(ad, "commit", "-qm", "an undated note");
+      // The admin's override gets the branch up; the merge into main is judged again.
+      const up = await sh(
+        "git",
+        ["push", "-o", "githost.hooks=skip", "origin", "undated"],
+        ad,
+      );
+      expect(up.code === 0, up.stderr);
+      await git(ad, "checkout", "-q", "main");
+      const before = await tipOf();
+      const pr = await ok<{ number: number }>("POST", `${V3}/pulls`, {
+        auth: bearer(writer),
+        body: { title: "an undated note", head: "undated", base: "main" },
+      });
+      const m = await call<{ message?: string }>(
+        "PUT",
+        `${V3}/pulls/${pr.number}/merge`,
+        { auth: bearer(writer), body: { merge_method: "merge" } },
+      );
+      eq(m.status, 422, m.text);
+      expect(
+        /register\.ts's hook noteDated refused refs\/heads\/main:\n {2}notes\/pr-\d+\.md: start a note/.test(
+          m.json.message ?? "",
+        ),
+        m.text,
+      );
+      eq(await tipOf(), before, "main didn't move");
+      await ok("PUT", `${V3}/pulls/${pr.number}/auto-merge`, {
+        auth: bearer(writer),
+        body: { merge_method: "merge" },
+      });
+      type Ev = { event: string; reason?: string | null };
+      const refusals = async () =>
+        (
+          await ok<Ev[]>(
+            "GET",
+            `${V3}/issues/${pr.number}/timeline?per_page=100`,
+            { auth: bearer(writer) },
+          )
+        ).filter((e) => e.event === "auto_merge_refused");
+      let seen: Ev[] = [];
+      for (let i = 0; i < 80 && seen.length === 0; i++) {
+        seen = await refusals();
+        if (seen.length === 0) await new Promise((r) => setTimeout(r, 250));
+      }
+      eq(seen.length, 1, "auto-merge's refusal on the timeline");
+      expect(
+        /hook noteDated refused/.test(seen[0]?.reason ?? ""),
+        JSON.stringify(seen),
+      );
+      // Nothing changed, so nothing tries again.
+      await new Promise((r) => setTimeout(r, 2000));
+      eq((await refusals()).length, 1, "tried once");
+      eq(await tipOf(), before, "main still where it was");
+    },
+  );
+
   // Subrequests, read off raw receive-pack requests (git doesn't show the header): a push of one
   // new file outside every matcher costs what the same push costs in a repository without hooks.
   const raw = async (
