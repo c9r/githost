@@ -58,7 +58,11 @@ const SEAL_PREFIX = "v1.";
 
 /** The shim's seal: the JSON, unsigned. Tests only. */
 function mintClaims(_env: Env, params: MintParams): Promise<string> {
-  if (params.aud.length < 1 || params.aud.length > 5)
+  if (
+    params.aud.length < 1 ||
+    params.aud.length > 5 ||
+    !params.aud.every((a) => /^(?:[airt][1-9][0-9]*|[0-9a-f]{16})$/.test(a))
+  )
     throw new HttpError({
       status: 400,
       type: "bad-aud",
