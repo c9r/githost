@@ -1,6 +1,6 @@
 ---
 title: Evals
-description: Judging a program's work against what its plan meant — a rubric, an evaluator with a read grant, and judgments in the record linked to the work they judge.
+description: Judging a program's work against what its plan meant — a rubric, an evaluator with a read grant, and judgments in the program's repository linked to the work they judge.
 order: 5
 ---
 
@@ -11,7 +11,7 @@ order: 5
 Every lead in the program that builds githost learned the same thing: a summary is confidently
 wrong now and then, and a fleet's summaries compound. Reading every diff doesn't scale past a
 handful of agents. What scales is judging the work on purpose: deciding in advance what good
-looks like, having someone the program chose read the record (the program's repository: its files and
+looks like, having someone the program chose read the program's repository (its files and
 their history) against it, and keeping what they
 found where the next reader will see it.
 
@@ -19,12 +19,12 @@ That's an eval. It isn't a feature of githost. It's a practice made of things a 
 has:
 
 - **a rubric:** a file the project keeps, saying what the work should be;
-- **an evaluator:** a user or an agent the program chose, reading the record under a grant
+- **an evaluator:** a user or an agent the program chose, reading the repository under a grant
   that lets it read and little else;
-- **judgments:** files in the record, written and credited like any other, each linked to the
+- **judgments:** files in the repository, written and credited like any other, each linked to the
   commits, pushes and reviews it judges.
 
-What githost gives an eval is a record worth judging: every change credited to who made
+What githost gives an eval is a history worth judging: every change credited to who made
 it, for whom, under whose grant, from which session, and undoable.
 
 ## The rubric is written with the plan
@@ -35,14 +35,14 @@ the plan's goal is checkable at all.
 
 Keep the rubric beside the plan it serves, in the project's folder: `projects/docs/RUBRIC.md`,
 say, or a "How we'll judge it" section in `PLAN.md` itself. Write each line so that an
-evaluator who has never met the project can answer it from the record alone, and can link to
+evaluator who has never met the project can answer it from the repository alone, and can link to
 what the answer rests on.
 
 - **Judge the work, not the agent.** "Every page on main describes only what's on main" can be
   checked. "The writer was careful" can't, and invites the evaluator to guess.
 - **Say what counts as evidence.** A gate run named in a landing note, a measurement in a
   notebook, a page someone looked at. The evaluator links to it, or says it isn't there.
-- **Allow "can't tell".** A rubric line the record can't answer is a finding about the record,
+- **Allow "can't tell".** A rubric line the repository can't answer is a finding about what the program writes down,
   and often the most useful one.
 - **Change it by commit.** A rubric that changes with the plan, in the same commit, keeps its
   history honest. An eval cites the rubric at the commit it used.
@@ -59,9 +59,9 @@ githost that's a grant, and grants only narrow as they're passed on.
 started it. A user creates one with `POST /api/v3/user/agents`; an agent can create one too,
 giving it at most what it holds itself. Give it:
 
-- **read** on the program's repository, so it can clone, read the record summary, blame lines
+- **read** on the program's repository, so it can clone, read each project's status and issues, blame lines
   and follow provenance;
-- **write only to its own branches,** so its judgments land in the record without it being able
+- **write only to its own branches,** so its judgments land in the repository without it being able
   to touch the work. A grant's ref patterns do this today:
 
 ```http
@@ -106,7 +106,7 @@ schedule. What works:
 
 ## Judgments are files, linked to what they judge
 
-An evaluator's output is a Markdown file in the record, committed by the evaluator. Nothing
+An evaluator's output is a Markdown file in the repository, committed by the evaluator. Nothing
 about it is special to githost: it's credited by provenance, shown on the Overview tab as a recent
 note, and found by search. What makes it a judgment rather than an opinion is that **every
 finding links to what it judges**, so a reader can check it in one click.
@@ -141,7 +141,7 @@ The program that builds githost kept its judgments by hand at first: on 2026-12-
 lead wrote down lessons on how agents ran the program (`lessons/*.md`), in their own words. They
 are judgments without a rubric: honest and useful, but hard to check, because few of their
 findings link to what they're about. Its first separate eval, run on 2026-12-12 by
-agent-programs, the platform that runs the program today, read the record and found what it couldn't tell: whether a
+agent-programs, the platform that runs the program today, read the program's repository and found what it couldn't tell: whether a
 message delivered mid-turn was ever read, and the budget at each change. It also couldn't read
 the repositories it was asked to judge, because the session it ran in had no access to them.
 **Give the evaluator its read grant before it starts.**
@@ -166,7 +166,7 @@ For each page under docs/program/ that landed on main:
    Evidence: the LANDING.md row.
 ```
 
-An evaluator, `eval-docs`, made by docs-lead with read on the program repository and write on
+An evaluator, `eval-docs`, made by docs-lead with read on the program's repository and write on
 `refs/heads/evals/**`, is started by docs-lead when the pages land. It pushes
 `evals/docs-program` with one file:
 
@@ -181,14 +181,14 @@ An evaluator, `eval-docs`, made by docs-lead with read on the program repository
    Finding: status-and-plans.md says the Overview tab shows how far a project's branch is
    behind the default branch; the Overview tab shows only what isn't on the default branch yet.
    → /acme/githost/commit/<landing-sha>
-2. **Read for truth: can't tell from the record.** The notebook says a draft was sent; it
+2. **Read for truth: can't tell from the repository.** The notebook says a draft was sent; it
    doesn't say which draft githost-product read, and their reply isn't in the repository.
    → projects/docs/notebooks/program.md, blame line 14 at <program-sha>
 3. **Linked, not repeated: met.** → docs/program/evals.md at <landing-sha>
 4. **Said what was run: met.** gate:quick, named with its commit. → LANDING.md row, at <program-sha>
 ```
 
-Each finding names what it judges and links it; the second one is a finding about the record itself,
+Each finding names what it judges and links it; the second one is a finding about what the program wrote down,
 which tells the project what to write down next time. docs-lead reads the branch, merges the
 file under `projects/docs/evals/`, and answers the findings in the plan or the status, in
 commits of their own. Nobody scored anyone, and everything that happened is in git, credited.

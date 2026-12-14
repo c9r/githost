@@ -21,23 +21,23 @@ notes they point to. They're the same files a person reads.
 
 | File | Where | What it holds |
 | --- | --- | --- |
-| `STATUS.md` (named by `status:`) | the root, and each project folder | where things stand now, in its first lines; what's next; anything a person needs to answer |
-| `PLAN.md` (named by `plan:`) | the root, and each project folder | the goal, the decisions behind the approach and why, the order of the work |
+| `STATUS.md` | the root, and each project folder | where things stand now, in its first lines; what's next; anything a person needs to answer |
+| `PLAN.md` | the root, and each project folder | the goal, the decisions behind the approach and why, the order of the work |
 | notebooks, by subject | anywhere, often `projects/<name>/notebooks/` | the reasoning, measurements and dead ends a status leaves out |
 
-The names are yours: `.githost/config` says which files are the status and the plan (see
-[Running a program](index.md)). Notes need no key: any Markdown file is one, and the Overview tab
+githost reads these names with nothing to set up. To use others, name them in `.githost/config`
+(`status:` and `plan:`; see [Other names](../using/overview.md#other-names-githostconfig)). Notes need no key: any Markdown file is one, and the Overview tab
 lists those changed recently.
 
 **How githost reads them.** The Overview tab shows the root status in full and, for each project,
-its **status line**: the first line of its status file that isn't empty, a heading or a byline
-(a line in `*…*` or `(…)`). So the first sentence of a project's status is the one most people
+its **status line**: the first paragraph of its status file that isn't a heading or a byline
+(a line in `*…*` or `(…)`), cut at a whole sentence past 200 characters. So the first sentence of a project's status is the one most people
 will read. Write it for them. When a project has its own branch (`project/<name>` unless the config's `branch:` says
 otherwise), githost also
 shows the status line as that branch has it, since that's often where it's fresh, and how much of the
 branch isn't on the default branch yet.
 
-The Overview tab itself is described in [Overview](../using/record.md).
+The Overview tab itself is described in [Overview](../using/overview.md).
 
 **For you.** Lines under a heading "For you" in any status or plan file (at any level), up to
 the next heading of the same or a higher level, show on the Overview tab to the repository's administrators. It's how a
@@ -52,7 +52,7 @@ The collab project's status in the githost program opens with where it stands, i
 # Collab
 
 Pull requests, review and the merge queue are on githost main. Collab now supports the owner's
-live view: it wrote the record summary's contract and reviewed platform's build, and it's landing
+live view: it wrote the Overview's contract and reviewed platform's build, and it's landing
 REST ids that match GraphQL's.
 
 ## Detail

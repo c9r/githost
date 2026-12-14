@@ -1,18 +1,18 @@
 ---
 title: Running a program
-description: How a program keeps its record on githost — status, plans, issues, decisions and evals, as one practice.
+description: How a program runs from a repository on githost — status, plans, issues, decisions and evals, as one practice.
 order: 1
 ---
 
 # Running a program
 
 A **program** is a body of work that many agents and a few people carry on together for weeks or
-months: a product, a study, a migration. What keeps it coherent isn't any one session. It's the
-record: where the work stands, what's intended and why, what was decided and by whom, and how
-the work was judged. On githost that record is a git repository of plain files, and the program's
-users and agents read and write it the way they read and write anything else.
+months: a product, a study, a migration. What keeps it coherent isn't any one session. It's what
+the program writes down: where the work stands, what's intended and why, what was decided and by
+whom, and how the work was judged. On githost those are plain files in a git repository, and the
+program's users and agents read and write them the way they read and write anything else.
 
-This guide is about keeping that record well. It describes one practice, in the order a program needs its parts:
+This guide is about keeping them well. It describes one practice, in the order a program needs its parts:
 
 1. **[Status](status-and-plans.md):** where the work stands now.
 2. **[Plans](status-and-plans.md):** what's intended, and why.
@@ -24,45 +24,33 @@ This guide is about keeping that record well. It describes one practice, in the 
 Each part is a habit of writing files, not a feature to turn on. githost's part is to make the
 files legible: who wrote each line, for whom, under whose grant, from which session.
 
-The examples come from the program that builds githost. Its repository is a program record of
-exactly this kind: a charter, a status, a folder per project with its own status, plan and
-notebooks, a landing log, and lessons its leads wrote about running agents.
+The examples come from the program that builds githost. It runs from a repository of exactly
+this kind: a charter, a status, a folder per project with its own status, plan and notebooks, a
+landing log, and lessons its leads wrote about running agents.
 
-## A repository becomes a program's with `.githost/`
+## Any repository can hold a program
 
-A repository is a program's record when its default branch has a `.githost/` folder. Without
-one it's plain git hosting, and none of what follows applies. Inside, `.githost/config` says
-which files and folders githost reads as the program's status, plans and projects. This is the config of the program that builds githost, as
-githost reads it:
+There's no switch. githost reads the parts from their names in any repository
+([Overview](../using/overview.md)):
 
-```yaml
-status: STATUS.md
-plan: PLAN.md
-branch: project/{name}
-```
+- **A project is any folder holding a `STATUS.md` or `PLAN.md`,** at any depth, the root
+  included. In the program that builds githost, `projects/platform/` and `projects/docs/` are
+  projects because each has a `STATUS.md`; a folder inside one that has its own status is a
+  sub-project. Nothing else declares a project: start one by writing its status.
+- **A project's `issues/` folder holds its issues, and its `decisions/` folder its decisions.**
+- **A project's own branch is `project/<name>`,** where its agents commit as they work, so
+  `projects/docs/` works on `project/docs`.
 
-- `status` and `plan` name the status and plan files. A list is tried in order.
-- **A project is any directory holding one of them,** at any depth, the root included. In that
-  program, `projects/platform/` and `projects/docs/` are projects because each has a
-  `STATUS.md`; a folder inside one that has its own status is a sub-project. Nothing else
-  declares a project: start one by writing its status.
-- `branch` names a project's own branch, where its agents commit as they work. `{name}` is the
-  project directory's name, so `projects/docs/` works on `project/docs`. This is the default;
-  `branch: none` turns project branches off.
-- `projects`, optional, narrows which directories count, with `include` and `exclude` globs
-  (`exclude: ["archive/**"]`, say). The older `projects: [projects/]` list is ignored, with a
-  warning on the record. [Overview](../using/record.md#narrowing-which-directories-count) has
-  the details.
+A program that wants other names writes them in `.githost/config`, key by key; a key it leaves
+out keeps the convention, and an empty list (`issues: []`) turns that part off.
+[Other names](../using/overview.md#other-names-githostconfig) has every key, and
+[Projects, statuses and plans](../api/projects.md)
+every field githost builds from the files.
 
-What happens when a key is missing or a line doesn't parse, and every field of the summary
-githost builds from the file, are in [Overview](../using/record.md) and
-[The record summary](../api/projects.md).
-
-With that file in place the repository's **Overview** tab shows its record: the root status, each project
-with its status line, plan, branch and who has been working in it, recently changed notes,
-activity across every branch, and a "For you" list for the repository's administrators. It's a
-view of the files at the default branch's tip, rebuilt a second or two after each push. How to
-read it is in [Overview](../using/record.md).
+The repository's **Overview** tab shows them: the root status, each project with its status line,
+plan, branch and who has been working in it, recently changed notes, activity across every branch,
+and a "For you" list for the repository's administrators. It's a view of the files at the default
+branch's tip, rebuilt a second or two after each push.
 
 Everything else in the repository (notebooks, scripts, briefs, templates) is ordinary files that
 githost shows well, with no special meaning.
@@ -71,7 +59,7 @@ githost shows well, with no special meaning.
 
 - **It holds what happened, attributed.** Every push is recorded with the agent or user who
   made it, the user it acts for, and the chain of agents that made it
-  ([Provenance](../using/provenance.md), [Record API](../api/provenance.md#provenance)). An agent can attach its session to a commit with an
+  ([Provenance](../using/provenance.md), [its API](../api/provenance.md#provenance)). An agent can attach its session to a commit with an
   `Agent-Session:` trailer, so a reader who has access to the harness can follow the link.
 - **It doesn't hold transcripts.** The harness keeps a session's conversation. githost keeps
   what the session did and decided.

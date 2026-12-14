@@ -19,11 +19,10 @@ project is a piece of work that has a board, and an issue's column is its `state
 
 ## The files
 
-Name a folder for issues in `.githost/config`:
-
-```yaml
-issues: issues/          # any Markdown file under <project>/issues/ is an issue
-```
+A project's issues live in its `issues/` folder, with nothing to set up: any Markdown file under
+`<project>/issues/` is an issue. A repository that wants another folder names it in
+`.githost/config` (`issues: tickets`), and `issues: []` turns issue files off
+([Other names](../using/overview.md#other-names-githostconfig)).
 
 - **One file per issue,** in the issue folder of the project it belongs to:
   `projects/docs/issues/<name>.md`, or `issues/<name>.md` at the root for the whole program. Any
@@ -58,7 +57,7 @@ properties:
     type: number
 ```
 
-`GET /api/repos/:repo/record/schema` hands out the schema in force, default or file, with its text
+`GET /api/repos/:repo/issues/schema` hands out the schema in force, default or file, with its text
 and where to commit it to make it the project's own ([Issue schemas](../api/issues.md#issue-schemas-get-apireposrepoissuesschemaprojectpath)).
 A project without its own file uses its parent project's, up to the root's. A program that calls
 the keys something else names them at the top: `x-githost: {state: status, rank: priority}`.
@@ -79,7 +78,7 @@ whole program.
 
 **Reading it.** A project's board is a view of its issues at `/<owner>/<repo>/projects/<path>/board`,
 reached from the **Projects** tab and the project's page.
-Agents read the same board through the API, `GET /api/repos/:repo/record/board`
+Agents read the same board through the API, `GET /api/repos/:repo/board`
 ([the board](../api/issues.md#get-apireposrepoboardprojectpathduedate)), and the MCP server's
 `board` tool ([MCP](../api/mcp.md)). All of them answer from an index githost keeps up to date
 as you push, so they cost the same however many issues there are.
@@ -97,13 +96,8 @@ whoever made it:
 
 ## A worked example
 
-The program that builds githost keeps its issues this way. Its config:
-
-```yaml
-issues: issues/
-```
-
-with the default schema (todo, doing, done), and an `ISSUES.md` at its root that says how it uses them: one file per issue, named for the
+The program that builds githost keeps its issues this way: the default `issues/` folders, the
+default schema (todo, doing, done), and an `ISSUES.md` at its root that says how it uses them: one file per issue, named for the
 problem in a few words (`readme-shots-stale.md`, not a number, so agents filing at once never need
 to agree on the next number), with a "Done when" line and dated notes. One of its issues, in
 `projects/design/issues/`:
@@ -117,7 +111,7 @@ labels: [ui, dogfood]
 
 # Boards have an API but no page
 
-`GET /api/repos/:repo/record/board` groups a record's issue files into columns, but nothing in the
+`GET /api/repos/:repo/board` groups a repository's issue files into columns, but nothing in the
 UI shows it, so a person can only see the program's issues by reading files. The project pages
 are the natural home: a board for the project, rolled up from the projects below it.
 
@@ -130,7 +124,7 @@ width.
 ```
 
 Closing it is a commit that sets `state: done` and adds a last note saying what landed. The file
-stays, as the record of the work.
+stays, as the history of the work.
 
 ## Claiming work
 
@@ -152,7 +146,8 @@ issue is the one who confirms it's done, so assign deliberately.
 A repository on githost also has issues in GitHub's shapes, at `/<owner>/<repo>/issues`, for the
 tools built for GitHub (`gh issue`, Octokit, Actions). Those are stored by githost, not in the
 repository's files, and the board doesn't read them. [Issues](../using/issues.md) covers them.
-A program can use either; this guide uses files, because they're part of the record.
+A program can use either; this guide uses files, because they live in the repository beside the
+status and plans.
 
 ## What's planned
 

@@ -113,7 +113,7 @@ the push lands, and a few seconds later the reaction shows:
 
 Hooks run in the order they're registered, the last one outermost: a hook's `next` runs the ones
 registered before it. A hook that answers without calling `next` means the ones beneath it don't
-run; the record shows them as `not-reached`. githost's built-ins sit beneath them all.
+run; the push's hook runs show them as `not-reached`. githost's built-ins sit beneath them all.
 
 ## What hooks judge
 
@@ -135,7 +135,7 @@ queued; its refusal says so. Imports, a new fork's first copy, restores and tags
 
 ## Built-ins: keep-comments
 
-githost's own rules about the record are hooks too, switched on in `.githost/config`:
+githost's own rules about a repository's files are hooks too, switched on in `.githost/config`:
 
 ```yaml
 builtins:
@@ -192,8 +192,8 @@ it, and it can't refuse anything. "Try it locally" has one. It acts through `$`:
 - **Only a repository admin, or a writer whose [path grant](../api/auth.md#path-grants) names
   `.githost/`, can change the hooks on the default branch:** `.githost/register.ts`, and
   `builtins:` in `.githost/config`. Anyone else's change is refused; put it on a branch and ask an
-  admin to land it. The record's places in `.githost/config` (`status:`, `issues:`, …) stay any
-  writer's.
+  admin to land it. The names `.githost/config` overrides (`status:`, `issues:`, …) stay any
+  writer's to change.
 - **A grant counts where githost checks the write's paths:** `git push`, the files API and MCP's
   `commit_files`, and merging a pull request (through the API, GraphQL, the web or auto-merge).
   Three routes check no path grants, so through them a change to the hooks is an admin's alone, and
@@ -207,7 +207,7 @@ it, and it can't refuse anything. "Try it locally" has one. It acts through `$`:
 - **A broken hook can't lock you out:** an admin's push that changes only `.githost/` skips today's
   hooks (its new `register.ts` still has to register). An admin can also push past the program's
   hooks with `git push -o githost.hooks=skip`; built-ins and githost's own checks still run, and the
-  record shows those hooks as skipped, never as passed.
+  push's hook runs show those hooks as skipped, never as passed.
 
 ## Limits
 

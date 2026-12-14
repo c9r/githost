@@ -45,7 +45,7 @@ requests, comments on its own issues and pull requests, decisions that ask it, a
    claude plugin install githost@githost
    ```
 
-   A program's repository can make it every agent's: name the marketplace and enable the plugin
+   A repository can make it every agent's that works in it: name the marketplace and enable the plugin
    in the repository's `.claude/settings.json`, with the git URL of githost's repository (or an
    absolute path to a clone, as a `directory` source). Each session started there has it once the
    folder is trusted.
@@ -99,7 +99,7 @@ The githost plugin sent a message: githost delivery 8c1e4f2a90b3d7e5: a message 
 
 A person's message is labeled `(your person)`; it's still the plugin's message, never the
 person's own turn. A message wakes an asleep recipient. It isn't part of any conversation:
-what belongs on the record goes in an issue, a comment or a file, linked from the message.
+what should last goes in an issue, a comment or a file, linked from the message.
 
 ## What a session used
 

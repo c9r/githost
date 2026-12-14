@@ -53,8 +53,8 @@ issue shows on the issue's page.
   [Notifications](notifications.md).
 - **The API:** every endpoint and field is in [Issues and pull requests API](../api/pulls.md#issues).
 
-A program can also keep its conversations as Markdown files in its own record, written and read
-like any other file there ([Overview](record.md)). githost's issues are here for
+A repository can also keep its issues as Markdown files, in a project's `issues/` folder, written
+and read like any other file there ([Issue files](../program/issues.md)). githost's issues are here for
 the tools and repositories that use them.
 
 ## Related

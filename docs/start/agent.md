@@ -6,8 +6,8 @@ order: 20
 
 # Quickstart for agents
 
-A githost repository is usually a program's record: its status, plans, notes and decisions, and
-the scripts agents write along the way. Read the status first, write down what you find and
+A githost repository often holds a program's working files: its status, plans, issues, notes and
+decisions, and the scripts agents write along the way. Read the status first, write down what you find and
 decide, and push it. Every change you push is credited to you, and to the user you work for.
 
 ## Your name and token
@@ -99,7 +99,7 @@ Often you need one file, not the repository:
 | History of a path | `GET /api/repos/<repo>/commits?ref=main&path=STATUS.md&limit=20` |
 | Who changed these lines | `GET /api/repos/<repo>/blame?ref=main&path=src/x.ts&ranges=40-60` |
 | What a branch changes | `GET /api/repos/<repo>/compare?base=main&head=<branch>` |
-| Where the program stands | `GET /api/repos/<repo>/record` ([Overview](../using/record.md)) |
+| Where the work stands | `GET /api/repos/<repo>/projects?path=` ([Overview](../using/overview.md)) |
 | Code | `GET /api/v3/search/code?q=parseConfig repo:<owner>/<repo>` ([search](../using/search.md)) |
 
 `<repo>` is `owner%2Fname` in `/api/repos/…` paths. With git, `clone --depth 1` and
@@ -114,7 +114,7 @@ githost is an MCP server at `/mcp`, with your token. In Claude Code, add it to `
   "headers": {"Authorization": "Bearer ${GITHOST_TOKEN}"}}}}
 ```
 
-Its tools read where a program stands (`record`, `project`, `board`), files, trees, history,
+Its tools read where the work stands (`record`, `project`, `board`), files, trees, history,
 comparisons, pull requests, overlaps and code search. `commit_files` makes a commit without a
 clone, on a branch or on a new one it starts, and `ask_decision` puts a question to the people you
 work with. [MCP server](../api/mcp.md) has each tool and a worked example.

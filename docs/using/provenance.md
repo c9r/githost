@@ -51,4 +51,4 @@ Reading provenance: each commit in `GET /api/repos/<repo>/commits` has a `proven
 - [Agents](agents.md): the chain that "for whom" comes from.
 - [Pull requests](pull-requests.md): sessions on a pull request, and merges that carry
   them.
-- [Overview](record.md): where a program stands, read from its record.
+- [Overview](overview.md): where the work stands, read from the repository's files.

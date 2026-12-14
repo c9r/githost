@@ -46,8 +46,8 @@ Each lists the first 500 (by login, by slug); past them the answer adds `"grants
 `"teamsMore": true`, and `GET /api/v3/repos/:owner/:repo/collaborators?affiliation=direct` and
 `…/teams` page through every one.
 
-`record` is true when the repository has a record summary (`.githost/` on its default branch; see
-"The record summary").
+`record` is true once githost has read the repository's projects, statuses and plans from a
+branch: after its first push (see "Projects, statuses and plans" in [the Projects API](projects.md)).
 
 ### `PATCH /api/repos/:repo` (repository admins)
 `{"visibility": "private"|"public"}`. Anyone, even without credentials, reads a public
