@@ -80,10 +80,14 @@ const doneCount = board.columns.find((c) => folded(c.value))?.count ?? 0;
 </div>
 {max !== undefined && doneCount > 0 && <p class="small muted board-done">{doneCount} {label(done)} · on the board</p>}
 <style>
-  /* Side by side where there's room, each column its own height; stacked on a phone. */
+  /* Side by side where there's room, each column its own height; stacked on a phone. Open columns
+     share the width, at least 16rem each; a folded one (done) takes only its head's width, so a
+     board of four open states and done fits the page whole instead of scrolling done half out of view. */
   .board-cols { display: grid; gap: var(--space-4); align-items: start; }
   @media (min-width: 720px) {
-    .board-cols { grid-auto-flow: column; grid-auto-columns: minmax(16rem, 1fr); overflow-x: auto; padding-bottom: var(--space-2); }
+    .board-cols { display: flex; align-items: flex-start; overflow-x: auto; padding-bottom: var(--space-2); }
+    .board-cols > .board-col { flex: 1 1 0; min-width: 16rem; }
+    .board-cols > details.board-col:not([open]) { flex: 0 0 auto; min-width: 0; }
   }
   .board-col { display: grid; gap: var(--space-2); align-content: start; padding: var(--space-3); background: var(--bg-subtle); border-radius: var(--radius-container); }
   .board-col-h { display: flex; align-items: baseline; gap: var(--space-2); margin: 0; font-size: var(--text-md); font-weight: var(--fw-semibold); }
