@@ -66,6 +66,7 @@ function job(r: Awaited<ReturnType<typeof registered>>, ref = update.ref) {
     reg: r.reg,
     code: r.code,
     hooks: pushedHooks(r.reg, ref),
+    files: [],
   } satisfies PushedJob;
 }
 

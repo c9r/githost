@@ -1068,4 +1068,136 @@ export async function pushHooks(t: Helpers) {
       }
     },
   );
+
+  // A `pushed` hook's comment on an issue file is a commit as register.ts[hook], with the pusher's
+  // authority; that commit sets off no `pushed` hook (by_hook), so a hook can't loop on itself.
+  await check(
+    "pushed hooks comment on an issue file, as a commit that sets off no reaction",
+    async () => {
+      const F = `ph-files-${base}`;
+      await ok("POST", "/api/repos", {
+        body: { name: F, writers: [admin.name, writer.name], readers: [] },
+      });
+      await ok("PUT", `/api/repos/${F}/grants/${admin.name}`, {
+        body: { role: "admin" },
+      });
+      const FV3 = `/api/v3/repos/acceptance/${F}`;
+      const fd = await clone("files-admin", admin, F);
+      write(fd, ".githost/config", "status: STATUS.md\nissues: issues/\n");
+      write(fd, "STATUS.md", "# Files\n");
+      write(fd, "issues/watch.md", "# Watch the builds\n");
+      await git(fd, "add", "-A");
+      await git(fd, "commit", "-qm", "an issue file");
+      expect(
+        (await sh("git", ["push", "-q", "origin", "HEAD:main"], fd)).code === 0,
+        "seed",
+      );
+      let n: number | null = null;
+      for (let i = 0; i < 120 && n === null; i++) {
+        const r = await call<{ subject: { number: number | null } }>(
+          "GET",
+          `/api/repos/${F}/conversations/${encodeURIComponent("file:issues/watch.md")}`,
+          { auth: bearer(admin) },
+        );
+        n = r.status === 200 ? r.json.subject.number : null;
+        if (n === null) await new Promise((r) => setTimeout(r, 250));
+      }
+      expect(n !== null, "the issue file has no number");
+      write(
+        fd,
+        ".githost/register.ts",
+        `export function register(on: Function): void {
+  on("pushed", { paths: ["src/**"] }, function built($: any, e: any) {
+    $.comment({ issue: ${n} }, "built " + e.new.slice(0, 7));
+  });
+  // Runs on every push it sees: it would see the hook's own commit, were there a loop.
+  on("pushed", function every($: any, e: any) {
+    $.log(e.pusher.name);
+  });
+}
+`,
+      );
+      await git(fd, "add", "-A");
+      await git(fd, "commit", "-qm", "pushed hooks");
+      const reg = await sh("git", ["push", "origin", "HEAD:main"], fd);
+      expect(reg.code === 0, reg.stderr);
+      const wf = await clone("files-writer", writer, F);
+      write(wf, "src/a.ts", "export const a = 1;\n");
+      await git(wf, "add", "-A");
+      await git(wf, "commit", "-qm", "code");
+      const pushed = await sh("git", ["push", "origin", "HEAD:main"], wf);
+      expect(pushed.code === 0, pushed.stderr);
+      const head = (await git(wf, "rev-parse", "HEAD")).trim();
+      type Comment = { body: string; user: { login: string } | null };
+      let said: Comment | undefined;
+      for (let i = 0; i < 240 && said === undefined; i++) {
+        said = (
+          await ok<Comment[]>("GET", `${FV3}/issues/${n}/comments`, {
+            auth: bearer(admin),
+          })
+        ).find((c) => c.body.startsWith("built "));
+        if (said === undefined) await new Promise((r) => setTimeout(r, 250));
+      }
+      expect(said !== undefined, "no comment file from the hook");
+      eq(
+        said.body,
+        `built ${head.slice(0, 7)}\n\n<sub>register.ts's hook built, on ${writer.name}'s push</sub>`,
+        "the comment file's text",
+      );
+      eq(said.user?.login, "register.ts[hook]", "the comment file's author");
+      // The hook's commit is on main, by the hooks' identity.
+      await git(wf, "fetch", "-q", "origin");
+      const [author, mine] = (
+        await git(wf, "log", "-1", "--format=%an %H", "origin/main")
+      )
+        .trim()
+        .split(" ");
+      eq(author, "register.ts[hook]", "the comment commit's author");
+      // No loop: give the hook's own push time to reach the queue, then count the reactions.
+      await new Promise((r) => setTimeout(r, 3000));
+      type Run = {
+        hook: string;
+        event: string;
+        after: string;
+        outcome: string;
+      };
+      const runs = (
+        await ok<{ runs: Run[] }>("GET", `${FV3}/push-hooks?per_page=30`, {
+          auth: bearer(admin),
+        })
+      ).runs.filter((r) => r.event === "pushed");
+      eq(
+        [
+          runs
+            .filter((r) => r.after === head)
+            .map((r) => [r.hook, r.outcome])
+            .sort(),
+          runs.filter((r) => r.after === mine).length,
+        ],
+        [
+          [
+            ["built", "pass"],
+            ["every", "pass"],
+          ],
+          0,
+        ],
+        `one reaction each to the writer's push, none to the hook's own commit: ${JSON.stringify(runs)}`,
+      );
+      // A job with comments on issue files: ≤ 4 + the pusher's authority 3 + a commit a branch
+      // (pushhooks/consumer.ts), from serve's log (a host this run started).
+      const log = join(tmp, "serve.log");
+      if (existsSync(log)) {
+        const costs = [
+          ...readFileSync(log, "utf8").matchAll(
+            /audit queue githost-pushed(?:-preview)? (\S+) (\d+)/g,
+          ),
+        ].map((m) => Number(m[2]));
+        console.log(`  pushed jobs' subrequests, most: ${Math.max(...costs)}`);
+        expect(
+          costs.every((x) => x <= 13),
+          `a pushed job: ${Math.max(...costs)} subrequests, ceiling 13`,
+        );
+      }
+    },
+  );
 }

@@ -28,6 +28,15 @@ export interface PushedJob {
   code: string;
   /** Indices of the `pushed` hooks that match the ref and haven't reacted to this event yet. */
   hooks: number[];
+  /** Comments on issue files a reaction queued and nothing has committed yet (a retry's). */
+  files: FileGroup[];
+}
+
+/** A branch's queued comments on issue files (Repo.pushedFiles): the paths the pusher must be allowed. */
+export interface FileGroup {
+  ref: string;
+  toDefault: boolean;
+  paths: string[];
 }
 
 /** What a push event says of the update (events/emit.ts RepoEvent, payload of `push`). */

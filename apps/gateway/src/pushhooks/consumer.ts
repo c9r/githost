@@ -1,12 +1,16 @@
 // The `pushed` queue's consumer (program project/hooks notebooks/pushed.md): one push event an
 // invocation (max_batch_size 1), for which the router saw `pushed_hooks: true`. Subrequests: Repo
 // DO pushedJob 1, engine ≤ 1, Loader 1, Repo DO pushedDone 1 (which flushes its own events): 4.
+// Comments on issue files are commits: the pusher's authority (authorizeAs, 3), then one Repo DO
+// pushedFiles a branch, at most PUSHED_FILE_COMMENTS (3), each called again on the last try to
+// record a failure: ≤ 4 + 3 + 6 = 13.
 // A job that throws is retried by the queue; on its last delivery the hooks' runs say it failed,
 // so the hook's owner sees it rather than a dead letter nobody reads.
 import { parseRepo } from "../accounts/names";
+import { authorizeAs } from "../auth/authorize";
 import type { Env } from "../env";
 import { repoStub } from "../env";
-import type { QueueBody, RepoEvent } from "../events/emit";
+import { actorId, type QueueBody, type RepoEvent } from "../events/emit";
 import type { CheckedReaction } from "./check";
 import { type PushedUpdate, react } from "./pushed";
 
@@ -57,21 +61,47 @@ async function handle(env: Env, b: QueueBody, last: boolean): Promise<void> {
   };
   const job = await stub.pushedJob(u.seq, u.ref);
   if (job === null) return;
-  let runs: CheckedReaction[];
-  try {
-    runs = await react(env, job, u);
-  } catch (err) {
-    if (!last) throw err;
-    // Out of retries: said in the hooks' runs, applying nothing.
-    const why = `failed after ${PUSHED_LAST_ATTEMPT} tries: ${err instanceof Error ? err.message : String(err)}`;
-    runs = job.hooks.map((i) => ({
-      hook: job.reg.hooks[i]?.name ?? `#${i}`,
-      outcome: "threw",
-      message: why,
-      ms: 0,
-      effects: [],
-    }));
+  const failed = (err: unknown) =>
+    `failed after ${PUSHED_LAST_ATTEMPT} tries: ${err instanceof Error ? err.message : String(err)}`;
+  let files = job.files;
+  if (job.hooks.length > 0) {
+    let runs: CheckedReaction[];
+    try {
+      runs = await react(env, job, u);
+    } catch (err) {
+      if (!last) throw err;
+      // Out of retries: said in the hooks' runs, applying nothing.
+      runs = job.hooks.map((i) => ({
+        hook: job.reg.hooks[i]?.name ?? `#${i}`,
+        outcome: "threw",
+        message: failed(err),
+        ms: 0,
+        effects: [],
+      }));
+    }
+    if (runs.length > 0) files = await stub.pushedDone(u, u.pusher, runs);
   }
-  if (runs.length === 0) return;
-  await stub.pushedDone(u, u.pusher, runs);
+  if (files.length === 0) return;
+  // A hook writes an issue file with the pusher's authority: their push to its branch, and their
+  // path grants over the comments' paths (as conversations/routes.ts checks a person's).
+  const who = await authorizeAs(
+    env,
+    { login: e.actor.login, id: actorId(e.actor) },
+    rn,
+  );
+  for (const g of files) {
+    const can = who.can("contents:write", g.ref);
+    const paths = can.ok ? who.paths().check(g.paths, true, g.toDefault) : null;
+    const refused = !can.ok
+      ? `${u.pusher.name} may not push to ${g.ref}`
+      : paths !== null && !paths.ok
+        ? paths.reason
+        : null;
+    try {
+      await stub.pushedFiles(u.seq, g.ref, refused);
+    } catch (err) {
+      if (!last) throw err;
+      await stub.pushedFiles(u.seq, g.ref, failed(err));
+    }
+  }
 }
