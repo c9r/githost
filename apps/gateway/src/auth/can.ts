@@ -3,11 +3,11 @@
 import { parseRepo } from "../accounts/names";
 import { matchesAny, mostSpecific } from "../patterns";
 import { inside } from "./paths";
+import { reachRole, type Reach } from "./reach";
 import {
   ACTIONS,
   type Action,
   type ActionRule,
-  maxRole,
   rank,
   type Role,
 } from "./actions";
@@ -212,33 +212,42 @@ function orgMembership(s: Subject, owner: string) {
   return undefined;
 }
 
-/** The highest role from every source except the direct collaborator grant. */
-function inheritedRole(s: Subject, r: RepoPolicy): Role | null {
-  if (s.siteAdmin) return "admin";
-  if (s.type === "Anonymous") return r.visibility === "public" ? "read" : null;
+/** What the one rule (auth/reach.ts) reads for this subject on this repository. */
+export function reachOf(s: Subject, r: RepoPolicy): Reach {
+  const anon = s.type === "Anonymous";
   const me = lc(s.login);
-  if (me === lc(r.owner)) return "admin";
-  if (r.botOwner !== undefined && me === lc(r.botOwner)) return "admin";
-  let role: Role | null = r.visibility === "public" ? "read" : null;
-  if (r.ownerType === "Organization") {
-    const m = orgMembership(s, r.owner);
-    if (m?.role === "owner") return "admin";
-    if (m !== undefined) {
-      role = maxRole(role, r.baseRole);
-      for (const t of m.teams) role = maxRole(role, r.teams[t] ?? null);
-    }
-  }
-  return role;
+  const m =
+    !anon && r.ownerType === "Organization"
+      ? orgMembership(s, r.owner)
+      : undefined;
+  return {
+    siteAdmin: s.siteAdmin,
+    owner:
+      !anon &&
+      (me === lc(r.owner) ||
+        (r.botOwner !== undefined && me === lc(r.botOwner))),
+    member:
+      m === undefined
+        ? null
+        : {
+            owner: m.role === "owner",
+            base: r.baseRole,
+            teams: m.teams.flatMap((t) => r.teams[t] ?? []),
+          },
+    direct: anon ? null : (r.collaborators.get(me)?.role ?? null),
+    public: r.visibility === "public",
+  };
 }
 
-/** The subject's role on the repository from its own sources: the highest of each (MODEL.md §2), or null. */
+/** The highest role from every source except the direct collaborator grant: the rule without it. */
+function inheritedRole(s: Subject, r: RepoPolicy): Role | null {
+  return reachRole({ ...reachOf(s, r), direct: null });
+}
+
+/** The subject's role on the repository from its own sources: the one rule (auth/reach.ts), or null. */
 export function ownRole(s: Subject, r: RepoPolicy): Role | null {
   if (s.job !== undefined) return s.job.repoKey === `r${r.id}` ? "write" : null;
-  const direct =
-    s.type === "Anonymous"
-      ? null
-      : (r.collaborators.get(lc(s.login))?.role ?? null);
-  return maxRole(inheritedRole(s, r), direct);
+  return reachRole(reachOf(s, r));
 }
 
 /**

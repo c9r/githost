@@ -1,5 +1,6 @@
 // The Tenant Domain's types (backend-types): its entity, Context and access shapes.
 // program projects/platform/notebooks/tenant-domain.md.
+import type { Env } from "../env";
 
 /** The address of a Tenant: the account it's named for. */
 interface TenantRef {
@@ -26,6 +27,18 @@ type TenantRow = TenantVal & Record<string, SqlStorageValue>;
 /** The kind of account a Tenant is named for. */
 type TenantKind = "User" | "Organization";
 
+/**
+ * A constructed Tenant's loaded state (backend-types): cached on the object after its first
+ * load. `entity` is the only field that changes.
+ */
+interface TenantContext {
+  readonly env: Env;
+  readonly state: DurableObjectState<{}>;
+  readonly storage: DurableObjectStorage;
+  readonly sql: SqlStorage;
+  entity: TenantVal;
+}
+
 /** The name a Tenant's object is addressed by. */
 function tenantObjectName(ref: TenantRef): string {
   return "t" + String(ref.tenantId);
@@ -37,5 +50,6 @@ export type {
   TenantVal as Val,
   TenantRow as Row,
   TenantKind as Kind,
+  TenantContext as Context,
 };
 export { tenantObjectName as objectName };

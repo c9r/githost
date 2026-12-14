@@ -3,6 +3,7 @@ import type { Repo } from "./repo";
 import type { Account } from "./accounts/account";
 import type { Inbox } from "./events/inbox";
 import type { Tenant } from "./tenant";
+import type { TenantDomain } from "./tenant/tenant-domain";
 import type { NotifyMessage, QueueBody } from "./events/emit";
 import type { Engine } from "./container";
 import type { Runner } from "./ci/runner";
@@ -15,6 +16,8 @@ export interface Env {
   packs: R2Bucket;
   /** One per tenant, a root project (src/tenant.ts): its index and its people's views, by `t<accountId>`. */
   TENANT: DurableObjectNamespace<Tenant>;
+  /** The Tenant rebuilt as a Domain (src/tenant/), by `t<accountId>`: beside TENANT until its cutover. */
+  TenantDomain: DurableObjectNamespace<TenantDomain>;
   /** Per-account notification inboxes (src/events/inbox.ts), filled by `notify-deliver`. */
   INBOX: DurableObjectNamespace<Inbox>;
   /** One per registered runner, by `idFromName(runner id)`: its jobs and sessions (src/runners). */

@@ -65,6 +65,7 @@ import {
   wakeConsumer,
 } from "./runners/wake-consumer";
 export { Tenant } from "./tenant";
+export { TenantDomain } from "./tenant/tenant-domain";
 import {
   isDeliverBody,
   NOTIFY_BATCH,
