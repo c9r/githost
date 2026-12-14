@@ -367,7 +367,7 @@ describe("the runner protocol", () => {
     });
   });
 
-  it("reconciles a report: unknown sessions, ones ended here, and ones the runner lost", async () => {
+  it("reconciles a report: unknown sessions, ones ended here, and running ones it left out", async () => {
     const { id, runner } = await registered("rn-gil", 3);
     await runInDurableObject(
       runnerQueueStub(env, id),
@@ -404,9 +404,10 @@ describe("the runner protocol", () => {
     );
     expect(r.json).toEqual({ stop: ["s-c"], unknown: ["s-x"] });
     const v = await runnerQueueStub(env, id).view();
-    // s-a asleep as reported; s-b, which the runner no longer holds, lost.
+    // s-a asleep as reported; s-b, running here but left out there, asleep: its process exited.
     expect(v!.sessions.map((s) => [s.id, s.state])).toEqual([
       ["s-a", "asleep"],
+      ["s-b", "asleep"],
     ]);
     expect(v!.folders).toMatchObject([{ agent: "g-a", bytes: 1000 }]);
     expect(v!.runner.diskFree).toBe(5e9);
@@ -424,6 +425,87 @@ describe("the runner protocol", () => {
       as(runner),
     );
     expect(big.status).toBe(413);
+  });
+});
+
+describe("a runner that restarts", () => {
+  it("loses no asleep session to an empty report; only one it reports ended ends", async () => {
+    const { id, runner } = await registered("rn-kai", 4);
+    await runInDurableObject(
+      runnerQueueStub(env, id),
+      (_q: RunnerQueue, state) => {
+        const sql = state.storage.sql;
+        const t = Date.now();
+        for (const [agent, s] of [
+          ["k-a", "s-ka"],
+          ["k-b", "s-kb"],
+          ["k-c", "s-kc"],
+        ] as const) {
+          const j = Q.enqueue(sql, start(agent, s), t) as { id: string };
+          Q.takeJob(sql, t);
+          Q.ackJob(sql, j.id, { ok: true, native_id: `n-${s}` }, t);
+        }
+        Q.sessionState(sql, "s-ka", "asleep", t);
+        Q.sessionState(sql, "s-kb", "asleep", t);
+      },
+    );
+    // Restarted holding nothing, and its harness lists no stopped sessions: an empty report.
+    const empty = await call(
+      "POST",
+      "/api/runner/report",
+      { sessions: [], folders: [] },
+      as(runner),
+    );
+    expect(empty.json).toEqual({ stop: [], unknown: [] });
+    const states = async () =>
+      (await runnerQueueStub(env, id).view())!.sessions.map((s) => [
+        s.id,
+        s.state,
+      ]);
+    // Nothing ended: the asleep stay asleep, and the running one, no longer running there, sleeps.
+    expect(await states()).toEqual([
+      ["s-ka", "asleep"],
+      ["s-kb", "asleep"],
+      ["s-kc", "asleep"],
+    ]);
+    // What it rebuilds its report from: githost's record, with the native ids to resume.
+    const me = await call("GET", "/api/runner", undefined, as(runner));
+    expect(me.json.sessions).toEqual([
+      { session: "s-ka", agent: "k-a", state: "asleep", native_id: "n-s-ka" },
+      { session: "s-kb", agent: "k-b", state: "asleep", native_id: "n-s-kb" },
+      { session: "s-kc", agent: "k-c", state: "asleep", native_id: "n-s-kc" },
+    ]);
+    // It checks what it holds and says which it can no longer resume: only that one ends.
+    await call(
+      "POST",
+      "/api/runner/report",
+      {
+        sessions: [
+          { session: "s-ka", agent: "k-a", state: "asleep" },
+          {
+            session: "s-kb",
+            agent: "k-b",
+            state: "ended",
+            why: "lost: the saved session is gone",
+          },
+        ],
+        folders: [{ agent: "k-a", bytes: 10 }],
+      },
+      as(runner),
+    );
+    expect(await states()).toEqual([
+      ["s-ka", "asleep"],
+      ["s-kc", "asleep"],
+    ]);
+    await runInDurableObject(
+      runnerQueueStub(env, id),
+      (_q: RunnerQueue, state) => {
+        expect(Q.session(state.storage.sql, "s-kb")).toMatchObject({
+          state: "ended",
+          why: "lost: the saved session is gone",
+        });
+      },
+    );
   });
 });
 
