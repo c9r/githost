@@ -2,12 +2,16 @@
 // The engine's size by object count, end to end (apps/gateway/src/engine-size.ts; ARCHITECTURE.md
 // "Engine sizing and the awake set"): an empty repository's first push fits whatever its size; a
 // push that would take a small repository past its engine's class is refused in git's own terms
-// ("push again"), and the same push again lands on the larger class, attributed in the log.
+// ("push again"), and the same push again lands on the larger class, attributed in the log. A
+// repository whose packs outgrow its class's bytes moves up by itself: its next push, past the
+// small class's object limit, lands on the first try.
 //
 // It serves its own host with tiny classes (GITHOST_ENGINE_CLASS_OBJECTS=20,100000: "basic"
-// holds 20 objects), so other parts' pushes never meet them.
+// holds 20 objects; GITHOST_ENGINE_CLASS_BYTES=20000,1000000000: and 20 KB of packs), so other
+// parts' pushes never meet them.
 //   node tests/api/engine-size.ts --serve        (or PORT=… against a host served with that setting)
 import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { createWriteStream, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -41,6 +45,7 @@ async function serve(): Promise<ChildProcess> {
       PORT: String(PORT),
       ACCEPTANCE_TOKEN: TOKEN,
       GITHOST_ENGINE_CLASS_OBJECTS: "20,100000",
+      GITHOST_ENGINE_CLASS_BYTES: "20000,1000000000",
     },
     stdio: ["ignore", "pipe", "pipe"],
     detached: true,
@@ -205,6 +210,52 @@ async function main(): Promise<void> {
           log.at(-1)?.new === tip &&
           log.every((e) => e.agent === a.name),
         `the log should hold 3 updates by ${a.name}, the last to ${tip}: ${JSON.stringify(log)}`,
+      );
+    },
+  );
+
+  await check(
+    "engine size: a repository whose packs outgrow its class's bytes moves up, with no refusal",
+    async () => {
+      const grow = await admin<{ url: string }>("/acceptance/repos", {
+        name: `grow-${R}`,
+        writers: [a.name],
+        readers: [],
+      });
+      const g = join(tmp, "grow");
+      await git(tmp, "init", "-q", "-b", "main", g);
+      await git(
+        g,
+        "remote",
+        "add",
+        "origin",
+        grow.url.replace("://", `://${a.name}:${a.token}@`),
+      );
+      await commitFiles(g, "seed", 1);
+      const seed = await git(g, "push", "-q", "origin", "main");
+      expect(seed.code === 0, `seed push: ${seed.out}`);
+      // Few objects, many bytes: 64 KB that doesn't compress, past "basic"'s 20 KB of packs.
+      writeFileSync(join(g, "blob.bin"), randomBytes(64 * 1024));
+      await git(g, "add", "-A");
+      await git(
+        g,
+        "-c",
+        "user.name=es",
+        "-c",
+        "user.email=es@example.com",
+        "commit",
+        "-qm",
+        "blob",
+      );
+      const heavy = await git(g, "push", "-q", "origin", "main");
+      expect(heavy.code === 0, `the heavy push: ${heavy.out}`);
+      // 27 objects on top of 6, past basic's 20: on basic it would be refused. The call says the
+      // packs' 64 KB, so it runs on standard-1, which holds it.
+      await commitFiles(g, "many", 25);
+      const many = await git(g, "push", "origin", "main");
+      expect(
+        many.code === 0,
+        `refused, as if still on the class its bytes outgrew: ${many.out}`,
       );
     },
   );

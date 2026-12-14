@@ -1,10 +1,11 @@
 // The engine's size, by the repository's object count and pack bytes (ARCHITECTURE.md "Engine sizing
 // and the awake set"; program projects/platform/notebooks/engine-ceiling.md). A push's memory is
-// about 100 MiB plus 200 bytes an object it indexes, and serving barely depends on the count; the
-// disk holds the packs and a merge's output beside them. So at each container start the repository's
-// size picks the instance type: the smallest class whose limits hold both. An empty repository, or
-// one whose size isn't known yet, starts as the largest, so the first push of an imported project,
-// the common way a big repository arrives, always fits.
+// about 100 MiB plus 200 bytes an object it indexes, and serving barely depends on the count. The
+// disk holds every live pack, and beside them at once a merge's output, a clone the engine writes
+// before storing it, and pushes staged. So at each container start the repository's size picks the
+// instance type: the smallest class whose limits hold both. An empty repository, or one whose
+// object count isn't known yet, starts as standard-2 (6 GiB, or larger if its bytes need it), so
+// the first push of an imported project, the common way a big repository arrives, always fits.
 //
 // The size reaches the engine's Durable Object on the calls that know it (receive-pack and the
 // repack: `x-githost-objects` and `x-githost-bytes`, the live packs'), and the Engine DO keeps the
@@ -13,12 +14,13 @@
 // that would take the repository past it is refused before it's indexed, in git's own terms, and
 // the engine answers `x-githost-needs-objects`: the Engine DO keeps that count and stops the
 // container, so the next call, the client's "push again", starts the class that holds it. Bytes
-// need no refusal: a push is at most MAX_REQUEST_BODY (100 MB), and each class's byte limit leaves
-// its disk room for that and for a merge as large as the packs; the next start picks the larger
-// class.
+// need no refusal: a push is at most MAX_REQUEST_BODY (100 MB), inside each class's reserve, and
+// once a call says the repository's bytes are past the running class's (`outgrown`), the Engine DO
+// stops it between calls, like a restart, and the next call starts the class that holds them.
 //
 // Locally there is no Engine DO: engineFetch keeps the same size per repository in memory and sends
-// the same limit, so the refusal and the retry can be tested end to end (ENGINE_CLASS_OBJECTS).
+// the same limit, so the refusal and the retry can be tested end to end (ENGINE_CLASS_OBJECTS), and
+// so can a class outgrown by bytes (ENGINE_CLASS_BYTES).
 
 /** The repository's object count, on calls that know it. */
 export const OBJECTS = "x-githost-objects";
@@ -31,10 +33,10 @@ export const NEEDS_OBJECTS = "x-githost-needs-objects";
 
 export type EngineClass = {
   /** The Container instance type. */
-  instance: "basic" | "standard-1" | "standard-2";
+  instance: "basic" | "standard-1" | "standard-2" | "standard-3" | "standard-4";
   /** The most objects it holds; null for the largest, which holds any. */
   maxObjects: number | null;
-  /** The most pack bytes its disk holds with room for a push and a merge; null for the largest. */
+  /** The most pack bytes its disk holds with room for a merge, a clone and pushes; null for the largest. */
   maxBytes: number | null;
   /** Its memory in bytes. */
   memory: number;
@@ -48,75 +50,143 @@ export type EngineSize = {
 
 /**
  * The classes, smallest first. Object limits from the measured push memory (100 MiB + 200 B an
- * object): basic (1 GiB) under 2M objects, about 0.5 GiB; standard-1 (4 GiB) under 12M, about
- * 2.5 GiB. Byte limits from the disk (packs, a merge's output as large again, and a 100 MB push):
- * basic's 4 GB holds 1.5 GB of packs, standard-1's 8 GB holds 3.5 GB.
+ * object), at about 55% of memory: basic (1 GiB) 2M, standard-1 (4 GiB) 12M, standard-2 (6 GiB)
+ * 18M, standard-3 (8 GiB) 24M. Byte limits from the disk (4, 8, 12, 16 and 20 GB): P bytes of
+ * packs need P + M + C + a reserve at once, where M is a merge's output (at most P, and at most
+ * R_max, 4 GiB, packstore.ts) and C a clone the engine writes before storing it (about P), and the
+ * reserve holds the pack indexes and pushes staged (`reserveFor`). So 3P + reserve while P is
+ * under R_max, else 2P + R_max + reserve, with margin for the code caches: basic 1.1 GB,
+ * standard-1 2.3 GB, standard-2 3.5 GB, standard-3 5 GB. standard-4 (20 GB) holds any; past
+ * about 7 GB of packs its disk can run out (projects/platform/issues/engine-partial-cache.md).
  */
 export const ENGINE_CLASSES: readonly EngineClass[] = [
   {
     instance: "basic",
     maxObjects: 2_000_000,
-    maxBytes: 1_500_000_000,
+    maxBytes: 1_100_000_000,
     memory: 2 ** 30,
   },
   {
     instance: "standard-1",
     maxObjects: 12_000_000,
-    maxBytes: 3_500_000_000,
+    maxBytes: 2_300_000_000,
     memory: 4 * 2 ** 30,
   },
   {
     instance: "standard-2",
+    maxObjects: 18_000_000,
+    maxBytes: 3_500_000_000,
+    memory: 6 * 2 ** 30,
+  },
+  {
+    instance: "standard-3",
+    maxObjects: 24_000_000,
+    maxBytes: 5_000_000_000,
+    memory: 8 * 2 ** 30,
+  },
+  {
+    instance: "standard-4",
     maxObjects: null,
     maxBytes: null,
-    memory: 6 * 2 ** 30,
+    memory: 12 * 2 ** 30,
   },
 ];
 
+/** The disk each class's byte limit assumes (ENGINE_CLASSES; tested against). */
+export const ENGINE_DISK: Readonly<Record<EngineClass["instance"], number>> = {
+  basic: 4e9,
+  "standard-1": 8e9,
+  "standard-2": 12e9,
+  "standard-3": 16e9,
+  "standard-4": 20e9,
+};
+
 /**
- * The classes for `env`: `ENGINE_CLASS_OBJECTS` ("<basic limit>,<standard-1 limit>", for tests and
- * operators) replaces the two object limits; anything else is ignored.
+ * Disk a class keeps beside its packs, a merge and a clone: pack indexes (about 28 bytes an
+ * object; 30 here) and pushes staged before their pack list adopts them (100 MB each, a few).
  */
-export function engineClasses(env: object): readonly EngineClass[] {
-  const v = (env as { ENGINE_CLASS_OBJECTS?: string }).ENGINE_CLASS_OBJECTS;
-  const [a, b] = (v ?? "").split(",").map(Number);
+export function reserveFor(c: EngineClass): number {
+  return 300e6 + 30 * (c.maxObjects ?? 0);
+}
+
+/** Where an empty repository, or one of unknown size, starts. */
+const START = "standard-2";
+
+/** `limits` ("a,b,…": increasing positive integers, at most one per class but the largest) over `key` of the first classes; null when malformed. */
+function override(
+  classes: readonly EngineClass[],
+  v: string | undefined,
+  key: "maxObjects" | "maxBytes",
+): EngineClass[] | null {
+  const n = (v ?? "").split(",").map(Number);
   if (
-    a === undefined ||
-    b === undefined ||
-    !Number.isSafeInteger(a) ||
-    !Number.isSafeInteger(b) ||
-    a <= 0 ||
-    b <= a
+    v === undefined ||
+    n.length < 2 ||
+    n.length >= classes.length ||
+    n.some(
+      (x, i) =>
+        !Number.isSafeInteger(x) || x <= 0 || (i > 0 && x <= (n[i - 1] ?? 0)),
+    )
   )
-    return ENGINE_CLASSES;
-  return ENGINE_CLASSES.map((c, i) => ({
-    ...c,
-    maxObjects: [a, b][i] ?? null,
-  }));
+    return null;
+  return classes.map((c, i) => (i < n.length ? { ...c, [key]: n[i] } : c));
 }
 
 /**
- * The class for a repository of `size`: the smallest whose limits hold it; the largest when it's
- * empty or its object count unknown.
+ * The classes for `env`, for tests and operators: `ENGINE_CLASS_OBJECTS` ("<basic>,<standard-1>[,…]")
+ * replaces the first object limits, `ENGINE_CLASS_BYTES` the first byte limits; anything malformed
+ * is ignored.
+ */
+export function engineClasses(env: object): readonly EngineClass[] {
+  const e = env as {
+    ENGINE_CLASS_OBJECTS?: string;
+    ENGINE_CLASS_BYTES?: string;
+  };
+  const objects = override(
+    ENGINE_CLASSES,
+    e.ENGINE_CLASS_OBJECTS,
+    "maxObjects",
+  );
+  const bytes = override(
+    objects ?? ENGINE_CLASSES,
+    e.ENGINE_CLASS_BYTES,
+    "maxBytes",
+  );
+  return bytes ?? objects ?? ENGINE_CLASSES;
+}
+
+/**
+ * The class for a repository of `size`: the smallest whose limits hold it. When it's empty or its
+ * object count is unknown, the smallest from standard-2 up that holds its bytes.
  */
 export function classFor(
   size: EngineSize,
   classes: readonly EngineClass[],
 ): EngineClass {
-  const largest = classes[classes.length - 1] ?? {
-    instance: "standard-2",
-    maxObjects: null,
-    maxBytes: null,
-    memory: 6 * 2 ** 30,
-  };
+  const largest =
+    classes[classes.length - 1] ?? ENGINE_CLASSES[ENGINE_CLASSES.length - 1]!;
   const { objects, bytes = 0 } = size;
-  if (objects === undefined || !(objects > 0)) return largest;
+  const fits = (c: EngineClass, o: number) =>
+    (c.maxObjects === null || o <= c.maxObjects) &&
+    (c.maxBytes === null || bytes <= c.maxBytes);
+  if (objects === undefined || !(objects > 0)) {
+    const from = Math.max(
+      0,
+      classes.findIndex((c) => c.instance === START),
+    );
+    return classes.slice(from).find((c) => fits(c, 0)) ?? largest;
+  }
+  return classes.find((c) => fits(c, objects)) ?? largest;
+}
+
+/**
+ * Whether a repository of `size` has outgrown the class `running` was started as: its bytes or
+ * its objects past the class's limits. The Engine DO stops the container then, between calls.
+ */
+export function outgrown(running: EngineClass, size: EngineSize): boolean {
   return (
-    classes.find(
-      (c) =>
-        (c.maxObjects === null || objects <= c.maxObjects) &&
-        (c.maxBytes === null || bytes <= c.maxBytes),
-    ) ?? largest
+    (running.maxBytes !== null && (size.bytes ?? 0) > running.maxBytes) ||
+    (running.maxObjects !== null && (size.objects ?? 0) > running.maxObjects)
   );
 }
 

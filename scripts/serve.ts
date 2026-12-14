@@ -470,8 +470,9 @@ function startWrangler(): ChildProcess {
         "STRIPE_API_BASE",
       ].flatMap((k) => varIfSet(k, `GITHOST_${k}`)),
       ...varIfSet("ENGINE_IDLE_MS", "GITHOST_ENGINE_IDLE_MS"),
-      // The engine's size classes by object count (apps/gateway/src/engine-size.ts); tests make them tiny.
+      // The engine's size classes by object count and pack bytes (apps/gateway/src/engine-size.ts); tests make them tiny.
       ...varIfSet("ENGINE_CLASS_OBJECTS", "GITHOST_ENGINE_CLASS_OBJECTS"),
+      ...varIfSet("ENGINE_CLASS_BYTES", "GITHOST_ENGINE_CLASS_BYTES"),
       "--var",
       `VAPID_KEYS:${vapidKeys}`,
       ...varIfSet("VAPID_SUBJECT", "GITHOST_VAPID_SUBJECT"),

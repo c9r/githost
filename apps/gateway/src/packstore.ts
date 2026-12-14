@@ -116,9 +116,10 @@ export async function deletePacks(env: Env, keys: string[]): Promise<void> {
  * entry at a time (main.rs repack, chunk_size 1), so its memory is about the largest object, not
  * the merge (program notebooks/engine-ceiling.md: +63 MiB for a 453 MB merge of 48 MiB blobs,
  * where 50-entry chunks held 1.8x the merge). What the cap bounds is the engine's disk and a
- * repack's time: a merge's inputs and its output are both on the container's disk while it runs
- * (standard-2: 12 GB), beside the repository's other packs. The smaller engine classes hold
- * repositories small enough that a merge of them all fits their disk (engine-size.ts).
+ * repack's time: a merge's inputs and its one output (streamed into the indexer, main.rs
+ * store_counts) are both on the container's disk while it runs, beside the repository's other
+ * packs. Each engine class holds repositories small enough that their packs, a merge and a clone
+ * fit its disk at once (engine-size.ts).
  */
 export const REPACK_MAX_BYTES = 4 * 2 ** 30;
 
