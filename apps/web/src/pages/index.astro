@@ -153,7 +153,7 @@ const fresh = summary.length === 0 && seen === undefined;
 // repository you only read isn't).
 const quiet = me !== null && asked.total === 0 && !rows.some(canDecide);
 const [repoList, agentList] = quiet ? await Promise.all([api.repos().catch(() => null), listMyAgents(api).catch(() => null)]) : [null, null];
-const firstRun = quiet && repoList !== null && !repoList.some((r) => r.role !== "reader") && agentList?.length === 0;
+const firstRun = quiet && repoList !== null && !repoList.some((r) => r.role !== "reader") && agentList?.items.length === 0;
 const cloneCommand = `git clone ${Astro.url.protocol}//${Astro.url.host}/${me?.name ?? "<you>"}/<repository>.git`;
 ---
 <Layout title="Home" section="home">
