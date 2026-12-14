@@ -2265,6 +2265,40 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
         [m.json.sha, pr.number, walt.name],
         `closed by the pull request's commit ${JSON.stringify(ce4)}`,
       );
+      // Past the caps: one commit closing 25 issues (more than MAX_REFS), under 101 commits
+      // pushed with it (more than a page, MAX_PUSH_COMMITS): every one closes.
+      const many: number[] = [];
+      for (let i = 0; i < 25; i++)
+        many.push(await mk2(`closed by keyword ${i + 1}`, ""));
+      const yw = join(tmp, "collab-x-many");
+      await git(tmp, "clone", "-q", remote(X, walt), yw);
+      await git(
+        yw,
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        `close many\n\n${many.map((n) => `Fixes #${n}`).join(", ")}`,
+      );
+      for (let i = 0; i < 101; i++)
+        await git(yw, "commit", "-q", "--allow-empty", "-m", `filler ${i}`);
+      await git(yw, "push", "-q", "origin", "HEAD:main");
+      const open = async () => {
+        const left: number[] = [];
+        for (const n of many) {
+          const i = await ok<Issue>("GET", xa(`/issues/${n}`), {
+            auth: bearer(rita),
+          });
+          if (i.state !== "closed") left.push(n);
+        }
+        return left;
+      };
+      let left = await open();
+      for (let t = 0; t < 120 && left.length > 0; t++) {
+        await new Promise((res) => setTimeout(res, 500));
+        left = await open();
+      }
+      eq(left, [], "every issue the 102nd-newest commit fixes is closed");
     },
   );
 

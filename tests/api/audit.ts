@@ -317,7 +317,11 @@ export const QUEUE_CEILINGS: Record<string, number> = {
   // a fork's branch with outgoing pull requests re-synced (pulls/forks.ts syncForkPulls: state 1,
   // 3 pull requests, tenant and readers 2, 3 × (adopt, sync) = 12). A push that is both reads its
   // commits and sends the re-sync on as collab.fork_sync (4 + 1). The ceiling is the code's bound.
+  // A push's commits past a page (pulls/consumer.ts MAX_PUSH_COMMITS, COMMIT_PAGE_CHARS) go on as
+  // collab.commit_refs pages: each page 4 and the next page's send 1, so a push's own first page
+  // is 5 when more follow (4 + 1 + the fork re-sync's send 1 is 6, under push's 12).
   push: 12,
+  "collab.commit_refs": 5,
   "collab.fork_sync": 12,
   // A deleted repository (pulls/forks.ts forkDeleted): one Repo DO call per outgoing pull request
   // and per incoming fork, FORK_LINKS_ON_DELETE (5) each: 10 by construction. test:api measures 5

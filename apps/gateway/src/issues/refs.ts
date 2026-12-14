@@ -8,7 +8,12 @@ export interface Ref {
   number: number;
 }
 
-/** At most this many references are taken from one text. */
+/**
+ * At most this many references are taken from one text for cross-references and links: each
+ * writes a timeline event and a notification in its issue, and a text naming more is a list, not
+ * a reference. Closing keywords have no cap: "Fixes #n" always closes n (a 65,536-character body
+ * holds at most 9,362 of them, "fix #1" and a separator each: local rows, no subrequests).
+ */
 export const MAX_REFS = 20;
 
 /** `#n` and `owner/repo#n`: clone it (`new RegExp(REF.source, "g")`) before iterating; it is /g. */
@@ -25,13 +30,14 @@ function prose(text: string | null | undefined): string {
 
 function collect(
   matches: Iterable<{ repo: string | null; number: number }>,
+  cap = MAX_REFS,
 ): Ref[] {
   const out = new Map<string, Ref>();
   for (const r of matches) {
     if (!(r.number > 0)) continue;
     const key = `${r.repo?.toLowerCase() ?? ""}#${r.number}`;
     if (!out.has(key)) out.set(key, r);
-    if (out.size >= MAX_REFS) break;
+    if (out.size >= cap) break;
   }
   return [...out.values()];
 }
@@ -46,7 +52,7 @@ export function references(text: string | null | undefined): Ref[] {
   );
 }
 
-/** The references a closing keyword names ("Fixes #3, closes #4" → 3, 4). */
+/** The references a closing keyword names ("Fixes #3, closes #4" → 3, 4): every one, no cap. */
 export function closingReferences(text: string | null | undefined): Ref[] {
   return collect(
     [...prose(text).matchAll(CLOSING)].flatMap(([, ref]) => {
@@ -61,6 +67,7 @@ export function closingReferences(text: string | null | undefined): Ref[] {
         },
       ];
     }),
+    Infinity,
   );
 }
 

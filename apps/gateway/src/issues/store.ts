@@ -1933,9 +1933,16 @@ export function crossReferencedFrom(
 }
 
 /**
- * Commits that reached the default branch (collab's consumer reads their messages): "Fixes #n"
- * closes issue n, attributed to whoever pushed or merged them, with the commit; any other `#n`
- * leaves a `referenced` event with the commit. Bounded by the caller (≤ 100 commits).
+ * `referenced` events one call writes, at most: a page of a push's commits (pulls/consumer.ts,
+ * ≤ MAX_PUSH_COMMITS commits and COMMIT_PAGE_CHARS of messages). Past it a commit's other `#n`
+ * leaves no event; its closing keywords still close.
+ */
+export const MAX_COMMIT_REFS = 50;
+
+/**
+ * Commits that reached the default branch (collab's consumer reads their messages, a page at a
+ * time): "Fixes #n" closes issue n, attributed to whoever pushed or merged them, with the commit;
+ * any other `#n` leaves a `referenced` event with the commit.
  */
 /**
  * Commits that reached the default branch. `via`: they came with merged pull request `pull`,
@@ -1949,18 +1956,27 @@ export function commitReferences(
   via?: { pull: number; commit: string },
 ): void {
   const full = fullOf(a.repo);
-  let budget = 50;
+  // `referenced` events: at most MAX_COMMIT_REFS a call (a page of a push's commits). Closing
+  // keywords aren't counted: every "Fixes #n" closes n.
+  let budget = MAX_COMMIT_REFS;
   for (const c of commits) {
     const closes = new Set(
       closingReferences(c.message)
         .filter((r) => isLocal(r, full))
         .map((r) => r.number),
     );
-    for (const r of references(c.message)) {
-      if (!isLocal(r, full) || budget-- <= 0) continue;
+    const refs = [
+      ...[...closes].map((number) => ({ repo: null, number })),
+      ...references(c.message).filter(
+        (r) => isLocal(r, full) && !closes.has(r.number),
+      ),
+    ];
+    for (const r of refs) {
+      const closing = closes.has(r.number);
+      if (!closing && budget-- <= 0) continue;
       const issue = issueRow(db.sql, r.number);
       if (issue === undefined) continue;
-      if (closes.has(r.number) && issue.pull === 0 && issue.state === "open") {
+      if (closing && issue.pull === 0 && issue.state === "open") {
         setState(
           db,
           a,
