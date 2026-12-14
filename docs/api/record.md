@@ -968,7 +968,12 @@ keeping its `updated_at`, so the watch rings once however many pushes follow. Re
 rings it again. Your own commits never ring your watches: a push's pusher is skipped.
 Reordering is quiet: an issue file whose change touched only its schema's rank key
 (`rank`, or what `x-githost` names) rings no watch, so dragging cards up and down
-a board is heard by nobody, while moving one to another column rings as any edit does. For a push
+a board is heard by nobody, while moving one to another column rings as any edit does. So is
+reformatting: an issue file whose front matter and text say the same values (a trailing space,
+quotes) rings no watch. A change set back is no change: when the pushes settle, a watch compares
+each file as it is with what you last saw (by blob), so a file edited and edited back rings
+nothing, and an unread thread names only the files that still differ. A watch matching more than
+five files in one push compares the rest together. For a push
 of issue files, the notification waits for the issue index to read the push (the record pass,
 about two seconds), and at most 30 seconds before ringing anyway. A watch on
 a branch counts what each push changed against that branch's old tip. The thread carries

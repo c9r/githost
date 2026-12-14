@@ -4,7 +4,7 @@
 // taken to get there (program repository, projects/product/notebooks/notifications-2026-12-13.md).
 // Each recipient's Inbox keeps one slot per subject, keyed like the thread it becomes. A delivery
 // carries the subject's state in the terms of its reason, as facets ("assigned": "1", "comments":
-// "4", a watch's "range": its end oid), each versioned by the repository's event seq. The slot
+// "4", a watch's files by blob, `path:<path>`), each versioned by the repository's event seq. The slot
 // keeps what the recipient last saw (`seen`) and the latest (`now`), facet by facet, so a stale or
 // redelivered message changes nothing whatever order the queue brings it in.
 //
@@ -503,12 +503,26 @@ export function fireSlot(
         : undefined;
     const base: WatchMatch = {
       ...acc,
-      before: seen.range?.[0] ?? acc.before,
+      // Where the recipient last saw it: the range facet's start, else an unread thread's own start.
+      before: seen.range?.[0] ?? was?.before ?? acc.before,
       after: now.range?.[0] ?? acc.after,
     };
     match =
       was !== undefined ? widen({ ...was, before: base.before }, base) : base;
+    // Only the files still not as they were, when the facets say them (watches/store.ts watchFacets).
+    const keys = differing(seen, now);
+    const files = keys.filter((k) => k.startsWith("path:"));
+    if (files.length > 0 && !keys.includes("range") && !keys.includes("rest")) {
+      const paths = files.map((k) => k.slice("path:".length));
+      match = {
+        ...match,
+        paths: paths.slice(0, NAMED_PATHS),
+        total: paths.length,
+      };
+    }
     if (range !== undefined) {
+      range.from = match.before;
+      range.to = match.after;
       range.paths = match.paths;
       range.total = match.total;
       // The watch's own globs (its copy here, GET /user/watches), for "Watching docs/".
@@ -617,7 +631,28 @@ export function netChange(
   by: string[],
 ): NetChange {
   const items: Change[] = [];
-  for (const k of differing(seen, now)) {
+  const keys = differing(seen, now);
+  // A watch's files: the paths still not as they were, as one range change (`range` or `rest`
+  // differing: every path the watch matched, as the range says them).
+  const files = keys.filter((k) => k.startsWith("path:"));
+  if (files.length > 0 && !keys.includes("range") && !keys.includes("rest"))
+    items.push({
+      kind: "range",
+      from: watch?.before ?? "",
+      to: watch?.after ?? "",
+      paths: files.map((k) => k.slice("path:".length)).slice(0, NAMED_PATHS),
+      total: files.length,
+    });
+  else if (keys.includes("rest") && !keys.includes("range"))
+    items.push({
+      kind: "range",
+      from: watch?.before ?? "",
+      to: watch?.after ?? "",
+      paths: watch?.paths ?? [],
+      total: watch?.total ?? 0,
+    });
+  for (const k of keys) {
+    if (k.startsWith("path:") || k === "rest") continue;
     const from = seen[k]?.[0] ?? "";
     const to = now[k]?.[0] ?? "";
     const c = changeOf(k, from, to, now[k]?.[2] ?? "", watch);

@@ -442,7 +442,8 @@ export function stateFor(
 ): SlotState {
   const now: Record<string, string> = { ...spec.state?.now, ...p?.state?.now };
   const was: Record<string, string> = { ...spec.state?.was, ...p?.state?.was };
-  if (p?.watch !== undefined) {
+  // A watch's files (watches/store.ts watchFacets), or, from an emitter that didn't say them, its range.
+  if (p?.watch !== undefined && p.state === undefined) {
     now.range = p.watch.after;
     was.range = p.watch.before;
   }

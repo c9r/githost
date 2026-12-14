@@ -219,6 +219,33 @@ export interface Update {
   author?: { name: string; email: string; username: string } | undefined;
   /** A commit githost made (commitFiles): the paths it edited, for watches (watches/store.ts). */
   edited?: string[] | undefined;
+  /** And each edited path's blob before and after, when the tip's directories said them all. */
+  editedOids?: Record<string, [string, string]> | undefined;
+}
+
+/**
+ * A server-side commit's edited paths, each with its blob before (the tip's directory rows; the
+ * zero id where it had no such file) and after (the commit's blobs; zero for a deletion), for
+ * watches (watches/store.ts watchFacets). Undefined when a directory came as encoded bytes, whose
+ * rows weren't read: the watch then compares the range, as before.
+ */
+function editedOids(
+  edits: readonly FileEdit[],
+  dirs: Record<string, cg.Row[]>,
+  raw: Record<string, Uint8Array>,
+  blobs: readonly [string, string][],
+): Record<string, [string, string]> | undefined {
+  const after = new Map(blobs);
+  const out: Record<string, [string, string]> = {};
+  for (const e of edits) {
+    const i = e.path.lastIndexOf("/");
+    const dir = i < 0 ? "" : e.path.slice(0, i);
+    if (raw[dir] !== undefined) return undefined;
+    const row = dirs[dir]?.find((r) => r[0] === e.path.slice(i + 1));
+    const was = row !== undefined && row[1] !== 0o40000 ? row[2] : ZERO_ID;
+    out[e.path] = [was, after.get(e.path) ?? ZERO_ID];
+  }
+  return out;
 }
 
 /** At most this many files, and this many bytes of content, per server-side commit (commitFiles). */
@@ -3296,7 +3323,13 @@ export class Repo extends CountedDurableObject<Env> {
           (u.paths?.paths !== undefined && u.paths.paths !== null
             ? [...u.paths.paths, ...(u.paths.reverted ?? [])]
             : null);
-        if (wt.pend(this.sql, a, u.ref, head, u.old, u.new, changed, now))
+        const oids =
+          u.edited !== undefined
+            ? u.editedOids
+            : u.paths !== undefined
+              ? ov.oidsOf(u.paths)
+              : undefined;
+        if (wt.pend(this.sql, a, u.ref, head, u.old, u.new, changed, now, oids))
           recorded = true;
       }
       return { results, recorded };
@@ -3485,6 +3518,7 @@ export class Repo extends CountedDurableObject<Env> {
               new: out.commit,
               author: { name: a.name, email: who.email, username: a.name },
               edited: req.edits.map((e) => e.path),
+              editedOids: editedOids(req.edits, dirs, raw, out.blobs),
             },
           ],
           true,

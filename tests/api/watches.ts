@@ -430,6 +430,127 @@ export async function run(t: Helpers) {
   );
 
   await check(
+    "watches: a change set back rings nothing in the end, pushed or committed here; front matter reformatted with equal values rings nothing",
+    async () => {
+      const N = `wt-net-${base}`;
+      const VN = `/api/v3/repos/acceptance/${N}`;
+      await ok("POST", "/api/repos", {
+        body: { name: N, writers: [wa.name, wb.name], readers: [] },
+      });
+      const nw = join(tmp, "wt-net");
+      await git(tmp, "init", "-q", "-b", "main", nw);
+      const nput = (f: string, s: string) => {
+        mkdirSync(join(nw, f, ".."), { recursive: true });
+        writeFileSync(join(nw, f), s);
+      };
+      const card = (state: string, rank: string) =>
+        `---\nstate: ${state}\nrank: ${rank}\n---\n# Card\n`;
+      nput(
+        ".githost/config",
+        "status: STATUS.md\nissues: issues/\nboard:\n  column: state\n  order: rank\n",
+      );
+      nput("STATUS.md", "# Status\n");
+      nput("issues/1.md", card("todo", "a0"));
+      nput("issues/2.md", card("todo", "a1"));
+      await git(nw, "add", ".");
+      await git(nw, "commit", "-qm", "board");
+      await git(nw, "push", "-q", remote(N, wa), "main");
+      await poll(
+        () =>
+          call<{ columns?: { cards?: unknown[] }[] }>(
+            "GET",
+            `/api/repos/${N}/record/board`,
+            as(wa),
+          ),
+        (r) =>
+          r.status === 200 &&
+          (r.json.columns ?? []).some((c) => (c.cards ?? []).length === 2),
+        "the board's two cards",
+      );
+      await ok("PUT", `${VN}/watches/issues`, {
+        ...as(wa),
+        body: { paths: ["issues/"] },
+      });
+      const mine = (l: Thread[]) =>
+        l.find(
+          (x) =>
+            x.repository?.full_name === `acceptance/${N}` &&
+            x.watch?.id === "issues",
+        );
+      // This serve settles at once (NOTIFY_SETTLE=0): the change rings, and its undoing withdraws
+      // the ring. Without the blobs compared, the thread would stay unread.
+      const ringThenQuiet = async (
+        change: () => Promise<unknown>,
+        undo: () => Promise<unknown>,
+        what: string,
+      ) => {
+        await change();
+        await poll(
+          () => threads(wa),
+          (l) => mine(l)?.unread === true,
+          `${what}: the change rings`,
+          60_000,
+        );
+        await undo();
+        await poll(
+          () => threads(wa),
+          (l) => mine(l)?.unread === false,
+          `${what}: set back, nothing is left to tell`,
+          60_000,
+        );
+      };
+      const gitEdit = async (content: string) => {
+        nput("issues/1.md", content);
+        await git(nw, "commit", "-qam", "edit 1");
+        await git(nw, "push", "-q", remote(N, wb), "main");
+      };
+      await ringThenQuiet(
+        () => gitEdit(card("doing", "a0")),
+        () => gitEdit(card("todo", "a0")),
+        "pushed",
+      );
+      const edit = async (path: string, content: string) => {
+        const tip = (
+          await ok<{ commit: { sha: string } }>(
+            "GET",
+            `${VN}/branches/main`,
+            as(wb),
+          )
+        ).commit.sha;
+        await ok("POST", `${VN}/files`, {
+          ...as(wb),
+          body: {
+            expect: tip,
+            message: `edit ${path}`,
+            edits: [{ path, content }],
+          },
+        });
+      };
+      await ringThenQuiet(
+        () => edit("issues/2.md", card("doing", "a1")),
+        () => edit("issues/2.md", card("todo", "a1")),
+        "committed here",
+      );
+      // A trailing space on the state line: no value changes, so only the later real edit rings.
+      await edit("issues/1.md", card("todo ", "a0"));
+      await edit("issues/2.md", card("done", "a1"));
+      const th = mine(
+        await poll(
+          () => threads(wa),
+          (l) => mine(l)?.unread === true,
+          "the real edit rings",
+          60_000,
+        ),
+      );
+      eq(
+        th?.watch?.paths,
+        ["issues/2.md"],
+        "only the edited card: the reformat rang nothing",
+      );
+    },
+  );
+
+  await check(
     "marks: PUT /user/marks/{thing} answers the one before, and only moves forward",
     async () => {
       const thing = `record:${base}/projects/web`;

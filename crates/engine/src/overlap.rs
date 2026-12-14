@@ -33,6 +33,11 @@ pub struct TipPaths {
     /// branch no longer changes them, so their rows go. At most PATHS.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub reverted: Vec<String>,
+    /// Each reported path's entry before (the first comparison tree: the old tip, or the default
+    /// tip for a new branch) and after, as object ids, the zero id where there's no file: so a
+    /// watch can tell a change undone from a change (events/slots.ts). Paths, then reverted.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub oids: Vec<[String; 2]>,
 }
 
 /// What the gateway's command list asks for, per eligible ref.
@@ -94,7 +99,7 @@ pub fn changed(db: impl Find + Copy, wants: Vec<Want>) -> Vec<TipPaths> {
     wants
         .into_iter()
         .map(|w| {
-            let mut walk = Walk { db, budget: &mut budget, out: Vec::new(), truncated: false, back: Vec::new() };
+            let mut walk = Walk { db, budget: &mut budget, out: Vec::new(), truncated: false, back: Vec::new(), out_oids: Vec::new(), back_oids: Vec::new() };
             let ok = (|| -> Option<()> {
                 let new = walk.root(w.new)?;
                 let against = w.against.iter().map(|c| walk.root(*c)).collect::<Option<Vec<_>>>()?;
@@ -104,8 +109,11 @@ pub fn changed(db: impl Find + Copy, wants: Vec<Want>) -> Vec<TipPaths> {
                 walk.diff(&mut BString::default(), Some(new), others, false)
             })();
             match ok {
-                Some(()) => TipPaths { name: w.name, paths: Some(walk.out), truncated: walk.truncated, reverted: walk.back },
-                None => TipPaths { name: w.name, paths: None, truncated: false, reverted: Vec::new() },
+                Some(()) => {
+                    let oids = walk.out_oids.into_iter().chain(walk.back_oids).collect();
+                    TipPaths { name: w.name, paths: Some(walk.out), truncated: walk.truncated, reverted: walk.back, oids }
+                }
+                None => TipPaths { name: w.name, paths: None, truncated: false, reverted: Vec::new(), oids: Vec::new() },
             }
         })
         .collect()
@@ -119,6 +127,8 @@ struct Walk<'a, D> {
     out: Vec<String>,
     truncated: bool,
     back: Vec<String>,
+    out_oids: Vec<[String; 2]>,
+    back_oids: Vec<[String; 2]>,
 }
 
 impl<D: Find + Copy> Walk<'_, D> {
@@ -183,7 +193,11 @@ impl<D: Find + Copy> Walk<'_, D> {
             let (oe, into_back) = if set_back { (vec![oe[0]], true) } else { (oe, back) };
             // The leaf here (a file, link or submodule on either side), then anything below.
             if (leaf(&ne) || oe.iter().any(leaf)) && !oe.iter().any(|o| leaf(o) && *o == ne) {
-                self.push(prefix, into_back);
+                let blob = |e: &E| match e {
+                    Some((m, id)) if !m.is_tree() => id.to_string(),
+                    _ => ObjectId::null(gix::hash::Kind::Sha1).to_string(),
+                };
+                self.push(prefix, into_back, [blob(&oe[0]), blob(&ne)]);
             }
             let (nt, ots): (Option<ObjectId>, Vec<Option<ObjectId>>) = (sub(ne), oe.iter().map(|o| sub(*o)).collect());
             if nt.is_some() || ots.iter().any(Option::is_some) {
@@ -194,15 +208,17 @@ impl<D: Find + Copy> Walk<'_, D> {
         Some(())
     }
 
-    fn push(&mut self, path: &BString, back: bool) {
+    fn push(&mut self, path: &BString, back: bool, oids: [String; 2]) {
         if back {
             if self.back.len() < PATHS {
                 self.back.push(path.to_str_lossy().into_owned());
+                self.back_oids.push(oids);
             }
         } else if self.out.len() >= PATHS {
             self.truncated = true;
         } else {
             self.out.push(path.to_str_lossy().into_owned());
+            self.out_oids.push(oids);
         }
     }
 }
@@ -268,6 +284,31 @@ mod tests {
     }
 
     #[test]
+    fn each_path_says_its_entry_before_and_after() {
+        let r = Repo::new("overlap-oids");
+        r.write("keep.md", "k");
+        let base = r.commit("notes.md", "one", "base");
+        let two = r.commit("notes.md", "two", "edit");
+        r.git(&["rm", "-q", "keep.md"]);
+        let gone = r.commit("new.md", "n", "add and delete");
+        let blob = |c: ObjectId, path: &str| r.git(&["rev-parse", &format!("{c}:{path}")]).trim().to_string();
+        let zero = ObjectId::null(gix::hash::Kind::Sha1).to_string();
+
+        let got = paths(&r, vec![want("refs/heads/main", two, &[base])]);
+        assert_eq!(list(&got[0]), ["notes.md"]);
+        assert_eq!(got[0].oids, [[blob(base, "notes.md"), blob(two, "notes.md")]]);
+        // Undone: the same blob as before, so a watch over both pushes sees no change.
+        let back = r.commit("notes.md", "one", "undo");
+        let got = paths(&r, vec![want("refs/heads/main", back, &[gone])]);
+        assert_eq!(list(&got[0]), ["notes.md"]);
+        assert_eq!(got[0].oids, [[blob(two, "notes.md"), blob(base, "notes.md")]]);
+        // Added and deleted: the zero id on the side without the file.
+        let got = paths(&r, vec![want("refs/heads/main", gone, &[two])]);
+        assert_eq!(list(&got[0]), ["keep.md", "new.md"]);
+        assert_eq!(got[0].oids, [[blob(two, "keep.md"), zero.clone()], [zero, blob(gone, "new.md")]]);
+    }
+
+    #[test]
     fn capped_and_budgeted() {
         let r = Repo::new("overlap-cap");
         let base = r.commit("x", "0", "base");
@@ -280,7 +321,7 @@ mod tests {
         assert!(got[0].truncated);
         // Out of budget: unknown, not a short list.
         let live = gix::odb::at(r.dir.join(".git/objects"), gix::hash::Kind::Sha1).unwrap();
-        let mut walk = Walk { db: Both { live: &live, new: None }, budget: &mut 1, out: Vec::new(), truncated: false, back: Vec::new() };
+        let mut walk = Walk { db: Both { live: &live, new: None }, budget: &mut 1, out: Vec::new(), truncated: false, back: Vec::new(), out_oids: Vec::new(), back_oids: Vec::new() };
         let (n, o) = (walk.root(big).unwrap(), walk.root(base).unwrap());
         assert_eq!(walk.diff(&mut BString::default(), Some(n), vec![Some(o)], false), None);
     }
