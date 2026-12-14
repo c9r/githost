@@ -355,7 +355,7 @@ export function expire(
   sql: SqlStorage,
   agent: string,
   now: number,
-): { next: number | null; dropped: boolean } {
+): { next: number | undefined; dropped: boolean } {
   const due = sql
     .exec<{ session: string }>(
       `SELECT t.session FROM transcripts t JOIN sessions s ON s.id = t.session
@@ -373,7 +373,7 @@ export function expire(
        WHERE s.ended_at IS NOT NULL`,
     )
     .one().at;
-  return { next, dropped: due.length > 0 };
+  return { next: next ?? undefined, dropped: due.length > 0 };
 }
 
 /**
@@ -425,7 +425,7 @@ export async function dropGone(
   sql: SqlStorage,
   packs: R2Bucket,
   now: number,
-): Promise<number | null> {
+): Promise<number | undefined> {
   const keys = sql
     .exec<{
       key: string;
@@ -448,5 +448,5 @@ export async function dropGone(
       at: number | null;
     }>("SELECT min(after) AS at FROM transcript_gone")
     .one().at;
-  return next;
+  return next ?? undefined;
 }

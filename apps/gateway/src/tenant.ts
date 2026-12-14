@@ -678,7 +678,7 @@ export class Tenant extends CountedDurableObject<Env> {
   }
 
   /** One page of the feed's rows past FEED_KEEP_MS, and the window's new start (a cursor below it answers 410). */
-  private pruneFeed(now: number): number | null {
+  private pruneFeed(now: number): number | undefined {
     return prunePrefix(this.sql, {
       table: "feed",
       key: "seq",

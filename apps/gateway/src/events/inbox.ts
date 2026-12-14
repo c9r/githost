@@ -311,7 +311,7 @@ const tenantOf = (r: RepoRef): number | undefined =>
 export const THREAD_KEEP_MS = 152 * 86_400_000;
 
 /** One page of threads past the window, oldest first by updated_at (src/retention.ts). */
-export function pruneThreads(sql: SqlStorage, now: number): number | null {
+export function pruneThreads(sql: SqlStorage, now: number): number | undefined {
   return pruneByTime(sql, {
     table: "threads",
     time: "updated_at",
@@ -460,7 +460,7 @@ export class Inbox extends CountedDurableObject<Env> {
     if (due === undefined) return true;
     if (due <= t) {
       const next = await this.settle(t);
-      if (next !== null) await retainBy(this.ctx.storage, "settle", next);
+      if (next !== undefined) await retainBy(this.ctx.storage, "settle", next);
     } else await retainBy(this.ctx.storage, "settle", due);
     return true;
   }
@@ -472,9 +472,9 @@ export class Inbox extends CountedDurableObject<Env> {
    * Subrequests: 1 (readersOf), whatever the number of slots. Returns when it's next due, null
    * when nothing is pending.
    */
-  private async settle(t: number): Promise<number | null> {
+  private async settle(t: number): Promise<number | undefined> {
     const due = dueSlots(this.sql, t, SETTLE_TURN);
-    if (due.length === 0) return nextDue(this.sql) ?? null;
+    if (due.length === 0) return nextDue(this.sql) ?? undefined;
     const tenant = due
       .map((s) => tenantOf(s.repo))
       .find((x) => x !== undefined);
@@ -558,7 +558,7 @@ export class Inbox extends CountedDurableObject<Env> {
       );
     return turn.length < due.length || due.length === SETTLE_TURN
       ? t
-      : (nextDue(this.sql) ?? null);
+      : (nextDue(this.sql) ?? undefined);
   }
 
   /** PUT a watch's copy here (GET /user/watches), after the Repo DO took it. Returns when it last rang. */

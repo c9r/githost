@@ -101,7 +101,7 @@ export async function drainPushes(
   env: Env,
   now: number,
   send: Send = channelSend,
-): Promise<number | null> {
+): Promise<number | undefined> {
   // Muted since it was queued: never sent.
   dropMutedPushes(sql);
   // Its owner is looking at the subject: the page shows it.
@@ -182,7 +182,7 @@ export async function drainPushes(
   const next = sql
     .exec<{ due: number | null }>("SELECT MIN(due) AS due FROM push_queue")
     .one().due;
-  return next === null ? null : Math.max(next, now);
+  return next === null ? undefined : Math.max(next, now);
 }
 
 /**

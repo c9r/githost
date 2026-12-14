@@ -273,7 +273,7 @@ describe("a session's transcript", () => {
           env.PACKS,
           now + TranscriptsSql.GONE_GRACE_MS,
         ),
-      ).toBeNull();
+      ).toBeUndefined();
       expect(
         sql.exec("SELECT count(*) AS n FROM transcript_gone").one().n,
       ).toBe(0);
@@ -414,7 +414,7 @@ describe("how long a transcript is kept", () => {
       // Before then, kept; after, gone, its parts waiting for the gone pass.
       expect(TranscriptsSql.expire(sql, agent, Date.now()).dropped).toBe(false);
       const r = TranscriptsSql.expire(sql, agent, due);
-      expect(r).toEqual({ next: null, dropped: true });
+      expect(r).toEqual({ next: undefined, dropped: true });
       expect(TranscriptsSql.get(sql, session).bytes).toBe(0);
       expect(
         sql.exec("SELECT count(*) AS n FROM transcript_gone").one().n,

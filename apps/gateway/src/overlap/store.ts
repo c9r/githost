@@ -572,7 +572,7 @@ export function step(
   emit: Emit,
   repo: string,
   now: number,
-): number | null {
+): number | undefined {
   const rows = sql
     .exec<Pending>(
       "SELECT * FROM branch_paths_pending ORDER BY seq LIMIT ?",
@@ -629,7 +629,7 @@ export function step(
   const more =
     sql.exec("SELECT 1 FROM branch_paths_pending LIMIT 1").toArray().length +
     sql.exec("SELECT 1 FROM watch_pages LIMIT 1").toArray().length;
-  return more > 0 ? now + 1000 : null;
+  return more > 0 ? now + 1000 : undefined;
 }
 
 /** Still active work: the branch exists, or the pull request is open. */
@@ -941,7 +941,7 @@ function watchPage(
 }
 
 /** The alarm's sweep: rows of refs with no push for STALE_MS, a page at a time. Returns when to come back. */
-export function sweepStale(sql: SqlStorage, now: number): number | null {
+export function sweepStale(sql: SqlStorage, now: number): number | undefined {
   const cutoff = now - STALE_MS;
   const gone = sql
     .exec<{ ref: string }>(
@@ -956,7 +956,7 @@ export function sweepStale(sql: SqlStorage, now: number): number | null {
       "SELECT MIN(last_push_at) AS t FROM branch_paths",
     )
     .one().t;
-  if (oldest === null) return null;
+  if (oldest === null) return undefined;
   return oldest < cutoff ? now + 1000 : oldest + STALE_MS;
 }
 

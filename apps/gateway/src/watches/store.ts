@@ -436,7 +436,7 @@ export function step(
   repo: string,
   head: string | null,
   now: number,
-): number | null {
+): number | undefined {
   let waiting = false;
   const rows = sql
     .exec<Pending>(
@@ -511,7 +511,7 @@ export function step(
       now,
     );
   }
-  return waiting || due(sql) ? now + 1000 : null;
+  return waiting || due(sql) ? now + 1000 : undefined;
 }
 
 /**

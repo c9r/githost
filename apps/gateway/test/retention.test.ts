@@ -72,13 +72,13 @@ describe("outbox prune", () => {
       expect(prunedThrough(sql)).toBe(left.find((r) => r.sent === 1)!.seq - 1);
 
       // Eight days on, everything sent goes but the newest; then nothing is due.
-      expect(pruneOutbox(sql, now + 8 * DAY)).toBeNull();
+      expect(pruneOutbox(sql, now + 8 * DAY)).toBeUndefined();
       expect(
         rows(sql)
           .filter((r) => r.sent === 1)
           .map((r) => r.seq),
       ).toEqual([top]);
-      expect(pruneOutbox(sql, now + 9 * DAY)).toBeNull();
+      expect(pruneOutbox(sql, now + 9 * DAY)).toBeUndefined();
     });
   });
 

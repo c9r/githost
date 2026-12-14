@@ -102,7 +102,7 @@ describe("waking an agent that isn't taking", () => {
           reasons: ["mention", "message"],
           at: T + WAKE_AFTER_MS,
         },
-        next: null,
+        next: undefined,
       });
       expect(heldUntil(sql)).toBeUndefined();
       expect(sent(sql)).toBe(T + WAKE_AFTER_MS);
@@ -117,7 +117,7 @@ describe("waking an agent that isn't taking", () => {
       wakeDue(sql, login, false, ["ana"], T + 5_000, ["mention"]);
       // The next take had it: nothing ready, nothing to wake for.
       expect(recheckWake(sql, false, false, T + WAKE_AFTER_MS)).toEqual({
-        next: null,
+        next: undefined,
       });
       expect(heldUntil(sql)).toBeUndefined();
       expect(sent(sql)).toBeUndefined();
