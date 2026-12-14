@@ -721,3 +721,60 @@ describe("tenant index: a Bot's owner", () => {
     expect(await org.role("olga", "org-bot/tools")).toBe(null);
   });
 });
+
+describe("tenant index: late deliveries (queues deliver in any order)", () => {
+  const T = tenant(9050);
+  const ev = (
+    seq: number,
+    name: string,
+    type: string,
+    action: string | null,
+    payload: JsonObject,
+    rid: number,
+  ): RepoEvent => ({
+    seq,
+    id: `${rid}:${seq}`,
+    repo: { id: rid, full_name: name, visibility: "private", tenant: 9050 },
+    type,
+    action,
+    actor: { id: 0, login: "o", type: "User" },
+    at: at(),
+    payload,
+  });
+  const created = (name: string, rid: number) =>
+    ev(
+      1,
+      name,
+      "repository",
+      "created",
+      { collaborators: [{ login: "ann", role: "admin", refs: null }] },
+      rid,
+    );
+  const push = (seq: number, name: string, rid: number) =>
+    ev(seq, name, "push", null, { ref: "refs/heads/main" }, rid);
+
+  it("a late `publicized` doesn't undo a newer `privatized`", async () => {
+    await T.ingest([created("acme/flip", 51)]);
+    // Made public (seq 2), then private again (seq 3): 3 is delivered first.
+    await T.ingest([ev(3, "acme/flip", "repository", "privatized", {}, 51)]);
+    await T.ingest([ev(2, "acme/flip", "repository", "publicized", {}, 51)]);
+    expect(await T.readers("acme/flip", ["ann", "zed"])).toEqual(["ann"]);
+    expect(await T.names("zed")).not.toContain("acme/flip");
+    // And in order, a newer change still applies.
+    await T.ingest([ev(4, "acme/flip", "repository", "publicized", {}, 51)]);
+    expect(await T.readers("acme/flip", ["ann", "zed"])).toEqual([
+      "ann",
+      "zed",
+    ]);
+  });
+
+  it("a late event doesn't put back the repository's old name", async () => {
+    await T.ingest([created("acme/old", 52)]);
+    // Renamed by seq 3; seq 2, from before the rename, is delivered after it.
+    await T.ingest([push(3, "acme/new", 52)]);
+    await T.ingest([push(2, "acme/old", 52)]);
+    const names = await T.names("ann");
+    expect(names).toContain("acme/new");
+    expect(names).not.toContain("acme/old");
+  });
+});
