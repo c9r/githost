@@ -786,7 +786,7 @@ export async function run(t: Helpers) {
         "No state first (none set), then the schema's states in order, even empty, with a state it doesn't list before the closed one; cards by rank as numbers (9.5 < 10), then by path",
       );
       eq(
-        b.columns.map((c) => [c.value, c.unlisted]).filter(([, u]) => u),
+        b.columns.filter((c) => c.unlisted).map((c) => [c.value, true]),
         [["blocked", true]],
         "the unlisted state's column says so",
       );
