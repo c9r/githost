@@ -2322,14 +2322,20 @@ try {
         "una can't sign in",
       );
       const first = await ub.get("/");
+      const wants: [string, boolean][] = [
+        ["the steps", first.html.includes('id="start-h"')],
+        ["New repository", first.html.includes('href="/new"')],
+        ["New agent", first.html.includes('href="/settings/agents#new"')],
+        ["the clone URL", first.html.includes("/una/&lt;repository&gt;.git")],
+        ["no token in it", !first.html.includes("&lt;token&gt;")],
+        ["no Agent activity", !first.html.includes('id="since-h"')],
+      ];
       expect(
-        first.html.includes('id="start-h"') &&
-          first.html.includes('href="/new"') &&
-          first.html.includes('href="/settings/agents#new"') &&
-          first.html.includes("/una/&lt;repository&gt;.git") &&
-          !first.html.includes("&lt;token&gt;") &&
-          !first.html.includes('id="since-h"'),
-        "a new user's Home isn't the first run's steps",
+        wants.every(([, ok]) => ok),
+        `a new user's Home isn't the first run's steps: missing ${wants
+          .filter(([, ok]) => !ok)
+          .map(([w]) => w)
+          .join(", ")}`,
       );
       const firstV = await audit("/ (first run)", first.html);
       expect(firstV.length === 0, firstV.join("\n    "));
