@@ -2,11 +2,16 @@
 // by `idFromName(runner id)`. It holds the runner, the jobs githost asks of it, and its view of
 // the sessions on it. The runner takes a job (a long-poll held here, as the Inbox holds an
 // agent's take_delivery), acks it, says when a session sleeps or wakes, and reports what it holds
-// to reconcile: one call each, none of which makes a subrequest. Named for what it holds: `Runner`
-// is the CI container's (src/ci/runner.ts).
+// to reconcile: one call each. Named for what it holds: `Runner` is the CI container's
+// (src/ci/runner.ts).
+//
+// The sessions' moves go on to each agent's Account DO, the record of what is, through an outbox:
+// the call that made them tells up to TELL_INLINE at once, so a start's answer reaches the agent's
+// page in the same request; the alarm tells the rest, TELL_PER_ALARM a turn, retrying on failure.
 import { CEILINGS } from "../ceilings";
 import { budgetEntryPoints, CountedDurableObject } from "../counted";
-import type { Env } from "../env";
+import { accountStub, type Env } from "../env";
+import { alarmBy } from "../retention";
 import { applyAspectMigrations } from "../migrate";
 import * as Q from "./runner-queue-sql";
 import {
@@ -18,6 +23,11 @@ import {
   type ReportAnswer,
   WAIT_MAX_S,
 } from "./runners";
+
+/** Moves told on the call that made them; the rest wait for the alarm. */
+export const TELL_INLINE = 2;
+/** Moves told per alarm turn: one Account DO call each. */
+export const TELL_PER_ALARM = 8;
 
 export class RunnerQueue extends CountedDurableObject<Env> {
   // Every invocation (fetch, alarm, each RPC method) has its own subrequest budget (src/counted.ts).
@@ -69,8 +79,11 @@ export class RunnerQueue extends CountedDurableObject<Env> {
   }
 
   /** Queue a job (githost's side: start, wake, fresh, stop, retire). */
-  enqueue(spec: JobSpec): { id: string } | { refused: Q.EnqueueRefusal } {
-    const out = Q.enqueue(this.sql, spec, Date.now());
+  enqueue(
+    spec: JobSpec,
+    agentOwner: string,
+  ): { id: string } | { refused: Q.EnqueueRefusal } {
+    const out = Q.enqueue(this.sql, spec, Date.now(), agentOwner);
     if ("id" in out) this.poke();
     return out;
   }
@@ -85,7 +98,11 @@ export class RunnerQueue extends CountedDurableObject<Env> {
     for (;;) {
       const t = Date.now();
       const job = Q.takeJob(this.sql, t);
-      if (job !== null) return { job };
+      if (job !== null) {
+        // A wake taken has its session running, and lapsed leases may have failed jobs: tell.
+        await this.tell(TELL_INLINE);
+        return { job };
+      }
       if (t >= deadline || Q.runner(this.sql)?.revokedAt != null)
         return { job: null };
       const lapse = Q.nextLapse(this.sql, t);
@@ -103,31 +120,72 @@ export class RunnerQueue extends CountedDurableObject<Env> {
   }
 
   /** The runner's answer to a job: the job as done, and the sessions it moved; null: no such job. */
-  ack(
+  async ack(
     id: string,
     result: JobResult,
-  ): { job: Q.StoredJob; moved: QueueSession[] } | null {
+  ): Promise<{ job: Q.StoredJob; moved: QueueSession[] } | null> {
     const out = Q.ackJob(this.sql, id, result, Date.now());
     // A session ended or a start failed: a place may have freed.
     if (out !== null && out.moved.length > 0) this.poke();
+    await this.tell(TELL_INLINE);
     return out;
   }
 
   /** The runner says a session went to sleep, or is running again. */
-  state(
+  async state(
     session: string,
     state: "running" | "asleep",
-  ): { found: boolean; moved: QueueSession | undefined } {
+  ): Promise<{ found: boolean; moved: QueueSession | undefined }> {
     const out = Q.sessionState(this.sql, session, state, Date.now());
     if (out.moved !== undefined) this.poke();
+    await this.tell(TELL_INLINE);
     return out;
   }
 
   /** The runner's reconcile (runner-queue-sql.ts reconcile). */
-  report(r: Report): { answer: ReportAnswer; moved: QueueSession[] } {
+  async report(
+    r: Report,
+  ): Promise<{ answer: ReportAnswer; moved: QueueSession[] }> {
     const out = Q.reconcile(this.sql, r, Date.now());
     if (out.moved.length > 0) this.poke();
+    await this.tell(TELL_INLINE);
     return out;
+  }
+
+  /** The outbox's next page (TELL_PER_ALARM), then again soon while any is left. */
+  override async alarm(): Promise<void> {
+    await this.tell(TELL_PER_ALARM);
+  }
+
+  /**
+   * Tell up to `n` moves to their agents' Account DOs, in order, one call each. A failure stops
+   * the pass (order kept) and the alarm tries again; anything left has the alarm set.
+   */
+  private async tell(n: number): Promise<void> {
+    const runner = Q.runner(this.sql);
+    if (runner === undefined) return;
+    for (const m of Q.untold(this.sql, n)) {
+      try {
+        await accountStub(this.env, m.agent).sessionMoved({
+          session: m.session,
+          runner: runner.id,
+          state: m.state,
+          why: m.why,
+          nativeId: m.nativeId,
+          workdir: m.workdir,
+        });
+      } catch (e) {
+        console.error(
+          `runner ${runner.id}: telling ${m.agent} of ${m.session}`,
+          e,
+        );
+        await alarmBy(this.ctx.storage, Date.now() + 5_000);
+        return;
+      }
+      Q.told(this.sql, m.seq);
+    }
+    if (Q.untold(this.sql, 1).length > 0)
+      await alarmBy(this.ctx.storage, Date.now());
   }
 
   /** Whoever waits for a job looks again. */

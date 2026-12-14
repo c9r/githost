@@ -63,6 +63,7 @@ import { routes as watchRoutes } from "./v3-watches";
 import { routes as pushRoutes } from "./v3-push";
 import { routes as muteRoutes } from "./v3-mutes";
 import { routes as runnerRoutes } from "../runners/runners-routes";
+import { routes as sessionRoutes } from "../runners/sessions-routes";
 import { routes as rateRoutes } from "./ratelimit";
 import {
   type MeterCtx,
@@ -288,6 +289,7 @@ function codeRoutes(table: CodeRoute[]): Route[] {
 export const ROUTES: Route[] = [
   ...rateRoutes,
   ...platformRoutes,
+  ...sessionRoutes,
   ...accountRoutes,
   ...runnerRoutes,
   ...planRoutes,

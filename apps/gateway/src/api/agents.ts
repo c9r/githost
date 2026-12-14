@@ -90,6 +90,12 @@ function agentShape(
       : {}),
     created_at: iso(a.createdAt),
     revoked: a.revoked,
+    // githost's: its session's compact state (running, asleep, …; `none`), lists only.
+    ...(a.session !== undefined
+      ? {
+          session: { state: a.session.state, since: iso(a.session.since) },
+        }
+      : {}),
     html_url: `${origin}/${encodeURIComponent(a.login)}`,
     // Lists only: what it reaches and when it last pushed, from the index.
     ...(st !== undefined

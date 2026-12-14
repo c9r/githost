@@ -1,0 +1,274 @@
+// Sessions, an aspect of the Account DO: DO SQL (program projects/runner/notebooks/server.md).
+//
+// On an agent's Account DO: its sessions, each one conversation on one runner, and its compact
+// state. This is the record of what is (the runner's queue holds what githost wants on the
+// runner): who started it, with what goal and words, on which runner, and how it ended. Session
+// tokens will hang off these rows, so the one verify() call can refuse a token the moment its
+// session ends. On a person's or org's Account DO: each agent's compact state in its list.
+import type { Migration } from "../migrate";
+import sessions0001 from "../../migrations/sessions/0001-sessions.sql";
+import type { Goal, SessionState } from "./runners";
+
+export const migrations: readonly Migration[] = [
+  { aspect: "sessions", version: 1, name: "sessions", sql: sessions0001 },
+];
+
+/** Sessions an agent keeps (newest); older ended ones go as new ones start. */
+export const KEEP_SESSIONS = 200;
+
+/** A session as the agent's record keeps it. */
+export interface SessionRow {
+  readonly id: string;
+  readonly runner: string;
+  readonly runnerOwner: string;
+  readonly harness: string;
+  readonly state: SessionState;
+  readonly since: number;
+  readonly startedAt: number;
+  readonly startedBy: string;
+  readonly goal: Goal | null;
+  readonly message: string | null;
+  /** The session this one renewed (a fresh start), if any. */
+  readonly renews: string | null;
+  readonly nativeId: string | null;
+  readonly workdir: string | null;
+  readonly endedAt: number | null;
+  readonly endedWhy: string | null;
+}
+
+/** What lists show of an agent: its live session's state and since when, or `none` since its last ended. */
+export interface Compact {
+  readonly state: SessionState | "none";
+  readonly since: number | null;
+  readonly session: string | null;
+}
+
+type Db = {
+  id: string;
+  runner: string;
+  runner_owner: string;
+  harness: string;
+  state: string;
+  since: number;
+  started_at: number;
+  started_by: string;
+  goal: string | null;
+  message: string | null;
+  renews: string | null;
+  native_id: string | null;
+  workdir: string | null;
+  ended_at: number | null;
+  ended_why: string | null;
+};
+
+const rowOf = (r: Db): SessionRow => ({
+  id: r.id,
+  runner: r.runner,
+  runnerOwner: r.runner_owner,
+  harness: r.harness,
+  state: r.state as SessionState,
+  since: r.since,
+  startedAt: r.started_at,
+  startedBy: r.started_by,
+  goal: r.goal !== null ? (JSON.parse(r.goal) as Goal) : null,
+  message: r.message,
+  renews: r.renews,
+  nativeId: r.native_id,
+  workdir: r.workdir,
+  endedAt: r.ended_at,
+  endedWhy: r.ended_why,
+});
+
+export function get(sql: SqlStorage, id: string): SessionRow | undefined {
+  const r = sql
+    .exec<Db>("SELECT * FROM sessions WHERE id = ?", id)
+    .toArray()[0];
+  return r === undefined ? undefined : rowOf(r);
+}
+
+/** The live session (starting, running or asleep), if any. */
+export function live(sql: SqlStorage): SessionRow | undefined {
+  const r = sql
+    .exec<Db>(
+      "SELECT * FROM sessions WHERE state IN ('starting', 'running', 'asleep') LIMIT 1",
+    )
+    .toArray()[0];
+  return r === undefined ? undefined : rowOf(r);
+}
+
+/** Newest first, at most `limit` (≤ 100), before `before` (started_at) when given. */
+export function list(
+  sql: SqlStorage,
+  limit: number,
+  before?: number,
+): SessionRow[] {
+  return sql
+    .exec<Db>(
+      "SELECT * FROM sessions WHERE started_at < ? ORDER BY started_at DESC, id DESC LIMIT ?",
+      before ?? Number.MAX_SAFE_INTEGER,
+      Math.max(1, Math.min(limit, 100)),
+    )
+    .toArray()
+    .map(rowOf);
+}
+
+export function insert(
+  sql: SqlStorage,
+  s: {
+    id: string;
+    runner: string;
+    runnerOwner: string;
+    startedBy: string;
+    goal: Goal | null;
+    message: string | null;
+    renews: string | null;
+    now: number;
+  },
+): void {
+  sql.exec(
+    "INSERT INTO sessions (id, runner, runner_owner, state, since, started_at, started_by, goal, message, renews) VALUES (?, ?, ?, 'starting', ?, ?, ?, ?, ?, ?)",
+    s.id,
+    s.runner,
+    s.runnerOwner,
+    s.now,
+    s.now,
+    s.startedBy,
+    s.goal !== null ? JSON.stringify(s.goal) : null,
+    s.message,
+    s.renews,
+  );
+  // Keep the newest KEEP_SESSIONS: a few ended ones go each time one starts.
+  sql.exec(
+    "DELETE FROM sessions WHERE id IN (SELECT id FROM sessions WHERE state = 'ended' ORDER BY started_at DESC LIMIT 10 OFFSET ?)",
+    KEEP_SESSIONS,
+  );
+}
+
+/**
+ * Move a session. Ended is final, and stopping goes only to ended (a late start's answer notes
+ * its native id and workdir). The row after, or undefined when nothing changed.
+ */
+export function move(
+  sql: SqlStorage,
+  id: string,
+  state: SessionState,
+  now: number,
+  o: {
+    why?: string | null | undefined;
+    nativeId?: string | null | undefined;
+    workdir?: string | null | undefined;
+  } = {},
+): SessionRow | undefined {
+  const before = get(sql, id);
+  if (before === undefined || before.state === "ended") return undefined;
+  const to =
+    before.state === "stopping" && state !== "ended" ? "stopping" : state;
+  const nativeId = o.nativeId ?? null;
+  const workdir = o.workdir ?? null;
+  if (
+    to === before.state &&
+    (nativeId === null || nativeId === before.nativeId) &&
+    (workdir === null || workdir === before.workdir)
+  )
+    return undefined;
+  sql.exec(
+    `UPDATE sessions SET state = ?, since = CASE WHEN state = ? THEN since ELSE ? END,
+       native_id = coalesce(?, native_id), workdir = coalesce(?, workdir),
+       ended_at = CASE WHEN ? = 'ended' THEN ? ELSE ended_at END,
+       ended_why = CASE WHEN ? = 'ended' THEN ? ELSE ended_why END
+     WHERE id = ?`,
+    to,
+    to,
+    now,
+    nativeId,
+    workdir,
+    to,
+    now,
+    to,
+    o.why ?? null,
+    id,
+  );
+  return get(sql, id);
+}
+
+/** Put a session back as it was (a renew the runner refused): only from stopping. */
+export function revert(
+  sql: SqlStorage,
+  r: { id: string; state: SessionState; since: number },
+): void {
+  sql.exec(
+    "UPDATE sessions SET state = ?, since = ? WHERE id = ? AND state = 'stopping'",
+    r.state,
+    r.since,
+    r.id,
+  );
+}
+
+/** The agent's compact state, as kept. */
+export function compact(sql: SqlStorage): Compact {
+  const r = sql
+    .exec<{ state: string; since: number; session: string | null }>(
+      "SELECT state, since, session FROM session_state WHERE k = 1",
+    )
+    .toArray()[0];
+  return r === undefined
+    ? { state: "none", since: null, session: null }
+    : {
+        state: r.state as Compact["state"],
+        since: r.since,
+        session: r.session,
+      };
+}
+
+/**
+ * Recompute the compact state from the sessions: the newest session not ended (a renew's new one
+ * over the one it stops), else `none` since the last ended. Returns it when it changed.
+ */
+export function recompact(sql: SqlStorage): Compact | undefined {
+  const before = compact(sql);
+  const open = sql
+    .exec<Db>(
+      "SELECT * FROM sessions WHERE state != 'ended' ORDER BY started_at DESC, id DESC LIMIT 1",
+    )
+    .toArray()[0];
+  let next: Compact;
+  if (open !== undefined)
+    next = {
+      state: open.state as SessionState,
+      since: open.since,
+      session: open.id,
+    };
+  else {
+    const last = sql
+      .exec<{ ended_at: number | null }>(
+        "SELECT max(ended_at) AS ended_at FROM sessions",
+      )
+      .toArray()[0];
+    next = { state: "none", since: last?.ended_at ?? null, session: null };
+  }
+  if (
+    next.state === before.state &&
+    next.since === before.since &&
+    next.session === before.session
+  )
+    return undefined;
+  sql.exec(
+    "INSERT INTO session_state (k, state, since, session) VALUES (1, ?, ?, ?) ON CONFLICT (k) DO UPDATE SET state = excluded.state, since = excluded.since, session = excluded.session",
+    next.state,
+    next.since ?? 0,
+    next.session,
+  );
+  return next;
+}
+
+/** On an owner's Account DO: an agent's compact state in its list. False if it isn't listed here. */
+export function setListed(sql: SqlStorage, login: string, c: Compact): boolean {
+  return (
+    sql.exec(
+      "UPDATE agents SET session_state = ?, session_since = ? WHERE login_lc = ?",
+      c.state,
+      c.since,
+      login.toLowerCase(),
+    ).rowsWritten > 0
+  );
+}
