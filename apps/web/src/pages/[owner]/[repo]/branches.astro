@@ -99,7 +99,21 @@ const count = (n: number, capped: boolean) => `${n}${capped ? "+" : ""}`;
   /* History and compare: quiet icon buttons at the row's end, as GitHub ends a branch row. */
   td.tools { width: 1%; white-space: nowrap; padding-block: 0; vertical-align: middle; }
   .tools-in { display: inline-flex; gap: var(--space-1); }
-  /* On a phone's card they start a line: the first icon lines up with the words above it. */
-  @media (max-width: 40rem) { .tools-in { margin-inline-start: calc(-1 * var(--space-2)); } }
+  /* On a phone's card they sit at the card's top right, beside the name, as on the desktop row's
+     end: on a line of their own they made every card a line taller. The name gives them room, so
+     a long one truncates before it runs under them. The button's own padding lines its glyph up
+     with the card's inset. */
+  @media (max-width: 40rem) {
+    tbody tr { position: relative; }
+    :global(.cards table.data) td.tools {
+      position: absolute;
+      inset-block-start: calc(var(--space-3) - 0.25rem);
+      inset-inline-end: calc(var(--sheet-inset) - var(--space-2));
+      padding: 0;
+    }
+    /* Room for both, so History stays in one column where a card has no Compare (the default). */
+    .tools-in { inline-size: calc(2 * var(--control-sm) + var(--space-1)); }
+    :global(.cards table.data) tbody th { padding-inline-end: 4rem; }
+  }
   .pr { display: inline-flex; align-items: baseline; gap: var(--space-1, 0.25rem); }
 </style>

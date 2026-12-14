@@ -32,7 +32,7 @@ const at = (p: number) => (p === 1 ? tagsPath(name) : `${tagsPath(name)}?page=${
           {tags.map((t) => (
             <tr>
               <th scope="row"><a class="ref" href={treePath(name, `refs/tags/${t.name}`)}><span class="ref-t">{t.name}</span></a></th>
-              <td data-label="Commit"><Oid oid={t.oid} href={commitPath(name, t.oid)} /></td>
+              <td data-label="Commit" class="small"><Oid oid={t.oid} href={commitPath(name, t.oid)} /></td>
               <td data-label="Date" class="nowrap small"><Time at={t.committedAt} /> <span class="muted">by {t.author.name}</span></td>
               <td data-label="Release" class="small">{t.release ? <a href={releasePath(name, t.name)}>{t.release.name || t.name}{t.release.prerelease && " (pre-release)"}</a> : <span class="muted">no release</span>}</td>
               <td data-label="Download" class="nowrap small">
