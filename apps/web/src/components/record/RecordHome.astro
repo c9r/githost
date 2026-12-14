@@ -24,7 +24,7 @@ import BoardColumns from "./BoardColumns.astro";
 import type { Readme, Watch } from "../../lib/api";
 import { findWatch, folderGlob } from "../../lib/watch";
 import { blobPath, branchesPath } from "../../lib/format";
-import { boardPath, docName, isByline, plain, projectsPath, recordPath, shortRef, whoName, type Board, type Record } from "../../lib/record";
+import { boardPath, docName, plain, projectLine, projectsPath, recordPath, shortRef, whoName, type Board, type Record } from "../../lib/record";
 
 interface Props {
   /** The repository ("owner/name"). */
@@ -256,12 +256,15 @@ const crumbs = path
         <section class="panel panel-pad stack map">
           <div class="section-head"><h2 id="map-h">Projects</h2><a class="small" href={projectsPath(name)}>All projects</a></div>
           <ul class="map-list">
-            {projects.slice(0, 8).map((p) => (
-              <li>
-                <a class="map-name" href={recordPath(name, p.path)}><Icon name="file-directory-fill" class="dir-icon" />{p.name}</a>
-                {p.status_line !== null && !isByline(p.status_line) && <p class="small muted clamp">{plain(p.status_line)}</p>}
-              </li>
-            ))}
+            {projects.slice(0, 8).map((p) => {
+              const line = projectLine(p);
+              return (
+                <li>
+                  <a class="map-name" href={recordPath(name, p.path)}><Icon name="file-directory-fill" class="dir-icon" />{p.name}</a>
+                  {line !== null && <p class="small muted clamp">{plain(line)}</p>}
+                </li>
+              );
+            })}
           </ul>
           <p class="small map-links">{record.issues !== null && <a href={boardPath(name)}>Board, every project</a>}<a href={branchesPath(name)}>Branches</a></p>
         </section>
