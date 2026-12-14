@@ -149,7 +149,9 @@ const fresh = summary.length === 0 && seen === undefined;
 // once there's something in them (others' work in public repositories is on Activity). Asked only
 // when nothing waits on you, so a Home with anything for you makes no more calls than before
 // (tests/web/budget.ts).
-const quiet = me !== null && rows.length === 0 && asked.total === 0;
+// Waiting on you: a decision asked of you, or a pull request you can review (one in a public
+// repository you only read isn't).
+const quiet = me !== null && asked.total === 0 && !rows.some(canDecide);
 const [repoList, agentList] = quiet ? await Promise.all([api.repos().catch(() => null), listMyAgents(api).catch(() => null)]) : [null, null];
 const firstRun = quiet && repoList !== null && !repoList.some((r) => r.role !== "reader") && agentList?.length === 0;
 const cloneCommand = `git clone ${Astro.url.protocol}//${Astro.url.host}/${me?.name ?? "<you>"}/<repository>.git`;
