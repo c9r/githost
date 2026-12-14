@@ -28,20 +28,24 @@ import Flash from "../../../../../components/Flash.astro";
 import { ApiError, type Readme } from "../../../../../lib/api";
 import { place, rankNumber, reassigned, withAssignees, withMoved, type Move } from "../../../../../lib/board-order";
 import { viewerCan } from "../../../../../lib/can";
-import { blobPath, repoParam, treePath } from "../../../../../lib/format";
+import { blobPath, repoParam, shortDate, treePath } from "../../../../../lib/format";
 import { withKeys } from "../../../../../../../gateway/src/repo/front-matter";
 import { load } from "../../../../../lib/page";
 import { boardPath, loadRecord, projectsPath, recordPath, shortRef, type Board } from "../../../../../lib/record";
 
 const name = repoParam(Astro.params);
 const project = (Astro.params.path ?? "").replace(/^\/+|\/+$/g, "");
+// Due by a date (?due=2026-12-20): the cards due on or before it. Only a real calendar date is asked
+// for (the API refuses anything else); any other value reads as the whole board.
+const dueRaw = Astro.url.searchParams.get("due") ?? "";
+const due = /^\d{4}-\d{2}-\d{2}$/.test(dueRaw) && new Date(`${dueRaw}T00:00:00Z`).toISOString().startsWith(dueRaw) ? dueRaw : undefined;
 const { api } = Astro.locals;
 // The board, or why there's none: no project at that path is a 404; a record without `issues:`
 // and `board:` says the lines that would turn it on.
 const data = await load(Astro, () =>
   Promise.all([
     api.repo(name),
-    api.board(name, project).catch((e: unknown) => {
+    api.board(name, project, due).catch((e: unknown) => {
       if (e instanceof ApiError && e.status === 404) return null;
       throw e;
     }),
@@ -56,7 +60,13 @@ const me = Astro.locals.me?.name;
 const here = boardPath(name, project);
 // By assignee, or (the default) by state.
 const lanes = Astro.url.searchParams.get("by") === "assignees";
-const back = (q: URLSearchParams) => `${here}?${new URLSearchParams([...(lanes ? [["by", "assignees"]] : []), ...q])}`;
+const keep = (by: boolean, withDue = true) => [...(by ? [["by", "assignees"]] : []), ...(withDue && due !== undefined ? [["due", due]] : [])];
+const back = (q: URLSearchParams) => `${here}?${new URLSearchParams([...keep(lanes), ...q])}`;
+/** The board arranged `by`, keeping the date filter unless told not to. */
+const view = (by: boolean, withDue = true) => {
+  const q = new URLSearchParams(keep(by, withDue)).toString();
+  return q !== "" ? `${here}?${q}` : here;
+};
 // Steering: someone who may write here moves cards, each move one commit to the card's file.
 const canSteer = me !== undefined && read !== null && viewerCan(repo, "contents:write");
 let error: string | undefined;
@@ -172,7 +182,7 @@ const crumbs = [
       <h1 class="board-h">Board</h1>
       {board !== null && (
         <p class="muted small">
-          {total === 1 ? "1 issue" : `${total} issues`} in {project !== "" ? <>{project} and the projects below it</> : <>every project</>}, by {lanes ? "assignee" : <code>{board.column}</code>}.
+          {total === 1 ? "1 issue" : `${total} issues`}{due !== undefined && <> due by {shortDate(due)}</>} in {project !== "" ? <>{project} and the projects below it</> : <>every project</>}, by {lanes ? "assignee" : <code>{board.column}</code>}.{due !== undefined && <> <a href={view(lanes, false)}>Show every issue</a></>}
         </p>
       )}
     </header>
@@ -183,14 +193,18 @@ const crumbs = [
       <>
         {error !== undefined && <Flash variant="danger" title="Not moved." focus>{error}</Flash>}
         {movedCard !== undefined && error === undefined && said !== "" && <Flash variant="success" title={`${said}:`}>{movedCard.title}</Flash>}
-        <SubNav label="Arrange the board" items={[{ label: "By state", href: here, current: !lanes }, { label: "By assignee", href: `${here}?by=assignees`, current: lanes }]} />
+        <SubNav label="Arrange the board" items={[{ label: "By state", href: view(false), current: !lanes }, { label: "By assignee", href: view(true), current: lanes }]} />
         {board.pending && <p class="flash flash-attention small" role="status">Catching up with the latest push. This is the last complete board.</p>}
         {description !== null && (
           <section class="board-about" aria-label="About this board">
             {about !== null ? <article class="markdown" set:html={nested(about.html)} /> : <p class="small muted"><a href={blobPath(name, description.branch !== null ? shortRef(description.branch) : base, description.path)}>{description.path}</a> says what this board is for.</p>}
           </section>
         )}
-        {total === 0 ? (
+        {total === 0 && due !== undefined ? (
+          <Blankslate icon="issue-opened" title={`Nothing due by ${shortDate(due)}`} level={2}>
+            No open or closed issue here has a date on or before it. <a href={view(lanes, false)}>Show every issue</a>
+          </Blankslate>
+        ) : total === 0 ? (
           <Blankslate icon="issue-opened" title="No issues yet" level={2}>
             An issue is a Markdown file in a project's issue folder, with <code>{board.column}:</code> in its front matter. <a href={treePath(name, base, project)}>Browse {project !== "" ? project : "the files"}</a>
           </Blankslate>

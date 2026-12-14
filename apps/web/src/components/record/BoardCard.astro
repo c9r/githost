@@ -2,13 +2,14 @@
 /**
  * One issue file on a board: its title, linking to its issue page, and the goal it's part of; a
  * goal's children, how many are done; then what a person scans for: whose it is, its labels, the
- * project below the page's it comes from, the branch when it isn't the default, and when it last
- * changed. Yours are marked, so a person finds their own in a column at a glance. The whole card
+ * date it's due by (said in words once it's past), the project below the page's it comes from, the
+ * branch when it isn't the default, and when it last changed. Yours are marked, so a person finds their own in a column at a glance. The whole card
  * is the link (its title stretched over it), so the names on it are text, not links of their own.
  *
  * @example <BoardCard repo="acme/plans" card={card} base="main" page="" me="ada" />
  */
 import Icon from "../Icon.astro";
+import Due from "./Due.astro";
 import Label from "../Label.astro";
 import Time from "../Time.astro";
 import Who from "../Who.astro";
@@ -65,6 +66,7 @@ const at = card.updated === null ? Number.NaN : Date.parse(card.updated);
     <span>{card.assignees.length > 0 ? card.assignees.map((a, i) => <>{i > 0 && ", "}<Who name={a.replace(/^@/, "")} size={16} link={false} /></>) : "No one assigned"}{Number.isFinite(at) && " ·"}</span>
     {Number.isFinite(at) && <span><Time at={at} /></span>}
   </p>
+  {card.due !== null && <p class="board-card-m small muted"><Due date={card.due} past={card.past_due} /></p>}
   {(from !== "" || branch !== null) && (
     <p class="board-card-m small muted">
       {from !== "" && <span>{from}{branch !== null && " ·"}</span>}

@@ -13,6 +13,7 @@ import Breadcrumbs from "../Breadcrumbs.astro";
 import Button from "../Button.astro";
 import Flash from "../Flash.astro";
 import Icon from "../Icon.astro";
+import Due from "./Due.astro";
 import Label from "../Label.astro";
 import PageHeader from "../PageHeader.astro";
 import StateLabel from "../StateLabel.astro";
@@ -56,6 +57,9 @@ const doneWhen = /^#{1,6}\s+done when\b/im.test(opening?.markdown ?? "");
 const kids = children !== null ? [...children.items.filter((k) => k.state === "open"), ...children.items.filter((k) => k.state === "closed")] : [];
 const done = children?.closed ?? 0;
 const total = children?.total ?? 0;
+// A child's date has passed once it's before today in UTC, as the API reads `past_due`.
+const today = new Date().toISOString().slice(0, 10);
+const late = children?.late ?? [];
 const childPath = (id: string) => issueFilePath(name, id.replace(/^file:/, ""));
 const projectName = project !== "" ? (project.split("/").at(-1) ?? project) : (name.split("/").pop() ?? name);
 const crumbs = [
@@ -107,17 +111,30 @@ const created = subject.created !== null ? Date.parse(subject.created) : NaN;
 
         {children !== null && total > 0 && (
           <section class="stack" aria-labelledby="kids-h">
-            <div class="kids-head"><h2 id="kids-h">Children</h2><span class="small muted">{done} of {total} done</span></div>
+            <div class="kids-head"><h2 id="kids-h">Children</h2><span class="small muted">{done} of {total} done{subject.due !== null && <> · <Due date={subject.due} past={subject.past_due} /></>}</span></div>
             <div class="kids-bar" aria-hidden="true"><span style={`width: ${Math.round((100 * done) / total)}%`}></span></div>
             <ul class="kids">
               {kids.map((k) => (
                 <li class:list={["kid", { closed: k.state === "closed" }]}>
                   <StateLabel kind="issue" state={k.state} label={k.column !== null ? titleOf(k.column) : undefined} size="sm" />
                   <a href={childPath(k.id)}>{k.title}</a>
-                  {k.assignees.length > 0 && <span class="small muted">{k.assignees.map((a, i) => <>{i > 0 && ", "}<Who name={login(a)} size={16} link={false} /></>)}</span>}
+                  {/* Whose it is and when it's due, one piece that wraps whole. */}
+                  {(k.assignees.length > 0 || (k.due !== null && k.state === "open")) && (
+                    <span class="kid-m small muted">
+                      {k.assignees.map((a, i) => <>{i > 0 && ", "}<Who name={login(a)} size={16} link={false} /></>)}
+                      {k.due !== null && k.state === "open" && <>{k.assignees.length > 0 && " · "}<Due date={k.due} past={k.due < today} /></>}
+                    </span>
+                  )}
                 </li>
               ))}
             </ul>
+            {late.length > 0 && subject.due !== null && (
+              <p class="kids-late small">
+                {/* Information, not an alarm: the children that can't land by this one's date. */}
+                {late.length === 1 ? "One child is" : `${late.length} children are`} due after this one's <Due date={subject.due} bare />:{" "}
+                {late.map((l, i) => <>{i > 0 && ", "}<a href={childPath(l.id)}>{l.title}</a>{"\u00a0"}<span class="muted">(<Due date={l.due} bare />)</span></>)}.
+              </p>
+            )}
             {(children.more || total > kids.length) && <p class="small muted">{total - kids.length} more below these, on <a href={boardPath(name, project)}>the board</a>.</p>}
             {children.stale.count > 0 && <p class="small muted">{plural(children.stale.count, "issue")} still name{children.stale.count === 1 ? "s" : ""} this one's old path as its parent.</p>}
           </section>
@@ -173,6 +190,7 @@ const created = subject.created !== null ? Date.parse(subject.created) : NaN;
   /* The head starts where the list's words do (its border, then --sheet-inset), as a box's title does. */
   .kids-head { display: flex; align-items: baseline; gap: var(--space-2); padding-inline: var(--head-inset); }
   .kids-head h2 { margin: 0; font-size: var(--text-lg); }
+  .kids-late { margin: var(--space-1) 0 0; padding-inline: var(--head-inset); }
   .kids-bar { height: 6px; border-radius: var(--radius-full); background: var(--bg-subtle); overflow: hidden; }
   .kids-bar > span { display: block; height: 100%; background: var(--fg-done); }
   .kids { display: grid; margin: 0; padding: 0; list-style: none; border: 1px solid var(--border-default); border-radius: var(--radius-container); background: var(--bg-canvas); }
