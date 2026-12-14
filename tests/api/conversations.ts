@@ -3,6 +3,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { must, type Helpers } from "./types.ts";
+import { NOTIFIED_MS } from "./waits.ts";
 
 interface Who {
   login: string | null;
@@ -891,6 +892,9 @@ export async function run(t: Helpers) {
             x.status === 200 &&
             x.json.some((n) => n.subject.title === "Notify me"),
           "the assignee's notification",
+          // The record pass, then the events, notify and deliver queues a loaded gate shares with
+          // every suite, and notify's catch-up: it comes as soon as it's sent (waits.ts).
+          NOTIFIED_MS,
         )
       ).json.find((n) => n.subject.title === "Notify me");
       eq(t?.reason, "assign", "reason assign");

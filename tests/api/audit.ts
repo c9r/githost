@@ -47,6 +47,7 @@ export function routeOf(method: string, path: string): string | null {
     .replace(/^\/assignees\/[^/]+$/, "/assignees/{login}")
     .replace(/\/reactions\/[^/]+$/, "/reactions/{id}")
     .replace(/^\/watches\/[^/]+$/, "/watches/{id}")
+    .replace(/^\/projects\/.+$/, "/projects/{path}")
     .replace(
       /^\/conversations\/(?:file:.+\.md|[^/]+)(?=\/entries(?:\/.+)?$|\/promote$|$)/,
       "/conversations/{subject}",
@@ -174,6 +175,8 @@ export const CEILINGS: Record<string, number> = {
   // Repo DO read, whatever the repository; making one adds its target read and one commit.
   "GET {repo}/projects": 4,
   "POST {repo}/projects": 5,
+  // No such route (a project is read by `?path=`): the 404 after the repository's lookup.
+  "GET {repo}/projects/{path}": 1,
   "GET {repo}/board": 4,
   "GET {repo}/issues/{n}": 5, // + the issue file by its number on a miss (Repo DO numberedIssue)
   "GET {repo}/issues/{n}/comments": 5, // as GET issue
