@@ -53,7 +53,7 @@ export async function issueAction(
     // A comment's Edit and Delete (Comment's ⋯ menu): through the conversation, as on an issue file.
     case "edit-comment":
     case "delete-comment": {
-      if (noun !== "issue") return null;
+      // A pull request's conversation comments are its issue's: the same database rows.
       const entry = formText(form, "entry");
       const text = formText(form, "markdown").trim();
       if (action === "edit-comment" && text === "")
