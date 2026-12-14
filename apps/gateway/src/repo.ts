@@ -194,13 +194,19 @@ import type { EngineCommit } from "./search/meta";
 import { handleOf } from "./search/names";
 import type { SearchEnv } from "./search/seam";
 import { retain, retainBy } from "./retention";
-import { normalizePattern } from "./patterns";
+import { matchesAny, normalizePattern } from "./patterns";
+import { commentPath, commentText } from "./conversations/shape";
 import { warnIfLarge } from "./storagewatch";
 import * as ov from "./overlap/store";
 import * as ph from "./pushhooks/store";
 import { judgeWrite, type MergeHooks, writeJudged } from "./pushhooks/write";
 import { specHeader } from "./pushhooks/push";
-import { HOOK_ACTOR, type PushedJob, pushedHooks } from "./pushhooks/pushed";
+import {
+  type FileGroup,
+  HOOK_ACTOR,
+  type PushedJob,
+  pushedHooks,
+} from "./pushhooks/pushed";
 import type { CheckedReaction } from "./pushhooks/check";
 import type {
   PushHooksWrite,
@@ -3886,14 +3892,35 @@ export class Repo extends CountedDurableObject<Env> {
       (i) => !done.has(reg.hooks[i]?.name ?? ""),
     );
     const code = ph.readBundle(this.sql, reg.bundle);
-    if (hooks.length === 0 || code === undefined) return null;
+    const files = this.fileGroups(seq);
+    // Hooks left to react, or their comments on issue files left to commit (a retry after
+    // pushedDone, before pushedFiles finished).
+    if ((hooks.length === 0 || code === undefined) && files.length === 0)
+      return null;
     return {
       key,
       packs: this.packList().map((p) => p.key),
       reg,
-      code,
-      hooks,
+      code: code ?? "",
+      hooks: code === undefined ? [] : hooks,
+      files,
     };
+  }
+
+  /** Event `seq`'s comments on issue files waiting to be committed, by branch, with the paths they'd write. */
+  private fileGroups(seq: number): FileGroup[] {
+    const head = this.headRef();
+    const by = new Map<string, FileGroup>();
+    for (const f of ph.pendingFiles(this.sql, seq)) {
+      const g = by.get(f.ref) ?? {
+        ref: f.ref,
+        toDefault: f.ref === head,
+        paths: [],
+      };
+      g.paths.push(commentPath(f.path, HOOK_ACTOR, new Date(f.at), 1));
+      by.set(f.ref, g);
+    }
+    return [...by.values()];
   }
 
   /**
@@ -3906,7 +3933,7 @@ export class Repo extends CountedDurableObject<Env> {
     u: { seq: number; ref: string; old: string; new: string },
     pusher: { name: string; kind: string },
     runs: CheckedReaction[],
-  ): Promise<void> {
+  ): Promise<FileGroup[]> {
     const now = Date.now();
     const repo = this.meta("name") ?? "";
     const bundle = ph.readRegistration(this.sql)?.bundle ?? null;
@@ -3921,20 +3948,50 @@ export class Repo extends CountedDurableObject<Env> {
       for (const r of runs) {
         if (!ph.takePushed(this.sql, u.seq, r.hook, now)) continue;
         const failed: string[] = [];
-        for (const e of r.effects)
+        for (const [i, e] of r.effects.entries())
           if (e.kind === "comment") {
             const n = "pull" in e.on ? e.on.pull : e.on.issue;
+            const body = `${e.body}\n\n<sub>register.ts's hook ${r.hook}, on ${pusher.name}'s push</sub>`;
             try {
+              // An issue file (a number no database issue holds): a commit, queued for
+              // pushedFiles, which the job calls once the pusher's authority is checked.
+              if (
+                !("pull" in e.on) &&
+                issues.issueRow(this.sql, n) === undefined
+              ) {
+                record.recordFirst(this.sql);
+                const path = record.numberedFile(this.sql, n);
+                if (path === null) throw new Error("issue not found");
+                const t = convRead.issueTarget(this.sql, path);
+                const ref = t?.ref ?? this.headRef();
+                if (ref === undefined) throw new Error("issue not found");
+                if (
+                  ph.pendingFiles(this.sql, u.seq).length >=
+                  ph.PUSHED_FILE_COMMENTS
+                )
+                  throw new Error(
+                    `at most ${ph.PUSHED_FILE_COMMENTS} comments on issue files a push`,
+                  );
+                ph.queueFile(this.sql, {
+                  seq: u.seq,
+                  hook: r.hook,
+                  i,
+                  n,
+                  path,
+                  ref,
+                  body,
+                  pusher: pusher.name,
+                  push_ref: u.ref,
+                  old: u.old,
+                  new: u.new,
+                  at: now,
+                });
+                continue;
+              }
               // GitHub's way: a pull request is an issue too, but {pull: n} means one.
               if ("pull" in e.on && issues.issueRow(this.sql, n)?.pull !== 1)
                 throw new Error("not a pull request");
-              issues.addComment(
-                this.db,
-                hookActor,
-                n,
-                `${e.body}\n\n<sub>register.ts's hook ${r.hook}, on ${pusher.name}'s push</sub>`,
-                now,
-              );
+              issues.addComment(this.db, hookActor, n, body, now);
             } catch (err) {
               failed.push(
                 `#${n}: ${err instanceof Error ? err.message : String(err)}`,
@@ -3991,6 +4048,90 @@ export class Repo extends CountedDurableObject<Env> {
       ph.recordRuns(this.sql, pusher.name, witnessed, now);
     });
     await this.flush();
+    return this.fileGroups(u.seq);
+  }
+
+  /**
+   * Commit event `seq`'s queued comments on `ref`'s issue files, one commit as the hooks' identity
+   * (a write route like any: the default branch's hooks judge it, and its push sets off no
+   * `pushed` hook: by_hook). `refused`: why the pusher may not write them (the job checked their
+   * grants), or null. Whatever can't be written is recorded on the hook's runs; the rows go either
+   * way. A failure that may pass on a retry throws, and the rows stay for the job's retry. One
+   * commit: commitFiles' ceiling.
+   */
+  async pushedFiles(
+    seq: number,
+    ref: string,
+    refused: string | null,
+  ): Promise<void> {
+    const rows = ph.pendingFiles(this.sql, seq).filter((f) => f.ref === ref);
+    const first = rows[0];
+    if (first === undefined) return;
+    const now = Date.now();
+    const fail = (why: string) => {
+      ph.recordRuns(
+        this.sql,
+        first.pusher,
+        rows.map((f) => ({
+          ref: f.push_ref,
+          old: f.old,
+          new: f.new,
+          hook: f.hook,
+          event: "pushed" as const,
+          outcome: "threw" as const,
+          message: `couldn't comment on #${f.n} (${f.path}): ${why}`.slice(
+            0,
+            2000,
+          ),
+          ms: 0,
+          bundle: ph.readRegistration(this.sql)?.bundle ?? null,
+        })),
+        now,
+      );
+      ph.dropFiles(this.sql, seq, ref);
+    };
+    if (refused !== null) return fail(refused);
+    if (matchesAny(ref, readMeta(this.sql)?.protected ?? []))
+      return fail(
+        `${ref} is protected: issue files there change by pull request`,
+      );
+    const actor: Actor = {
+      repo: this.meta("name") ?? "",
+      name: HOOK_ACTOR,
+      kind: "agent",
+      owner: first.pusher,
+    };
+    const enc = new TextEncoder();
+    // A name taken meanwhile is the next (conversations/routes.ts create), at most 3 tries.
+    for (let k = 1; k <= 3; k++) {
+      const s = this.stateFor([ref]);
+      const tip = s.refs.find((r) => r.name === ref)?.oid ?? null;
+      if (tip === null) return fail(`${ref} is gone`);
+      // Two comments on one issue take two names: its own count among the rows.
+      const edits = rows.map((f, j) => ({
+        path: commentPath(
+          f.path,
+          HOOK_ACTOR,
+          new Date(f.at),
+          k + rows.slice(0, j).filter((g) => g.path === f.path).length,
+        ),
+        content: enc.encode(commentText(f.body)),
+        base: null,
+      }));
+      const r = await this.conversationCommit(actor, {
+        ref,
+        expect: tip,
+        edits,
+        message: `Comment on ${rows.map((f) => `#${f.n}`).join(", ")} by register.ts's hook ${[...new Set(rows.map((f) => f.hook))].join(", ")}, on ${first.pusher}'s push\n`,
+      });
+      if ("ok" in r) return void ph.dropFiles(this.sql, seq, ref);
+      // A name taken, or the branch moved: read it again and take the next names.
+      if (r.conflict !== undefined) continue;
+      // Refused (a hook, a check): recorded. Anything else may pass later: the job retries.
+      if (r.status < 500) return fail(r.error);
+      throw new Error(`couldn't commit comments on issue files: ${r.error}`);
+    }
+    return fail("the names for these comment files are taken");
   }
 
   /** Admit and count one registering push (store.ts REGISTERING_PER_DAY). One call. */

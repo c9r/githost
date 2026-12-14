@@ -249,3 +249,58 @@ export function takePushed(
   sql.exec("DELETE FROM push_hook_pushed WHERE at < ?", now - PUSHED_KEPT_MS);
   return true;
 }
+
+/** At most this many comments on issue files a push, over all its hooks: each branch's is a commit. */
+export const PUSHED_FILE_COMMENTS = 3;
+
+/** A `pushed` reaction's comment on an issue file, waiting for its commit (Repo.pushedFiles). */
+export type PendingFile = {
+  seq: number;
+  hook: string;
+  i: number;
+  n: number;
+  path: string;
+  ref: string;
+  body: string;
+  pusher: string;
+  push_ref: string;
+  old: string;
+  new: string;
+  at: number;
+};
+
+/** Queue a comment on an issue file, in the transaction that applies the reaction. */
+export function queueFile(sql: SqlStorage, f: PendingFile): void {
+  sql.exec(
+    `INSERT OR IGNORE INTO push_hook_files (seq, hook, i, n, path, ref, body, pusher, push_ref, old, new, at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    f.seq,
+    f.hook,
+    f.i,
+    f.n,
+    f.path,
+    f.ref,
+    f.body,
+    f.pusher,
+    f.push_ref,
+    f.old,
+    f.new,
+    f.at,
+  );
+}
+
+/** The comments on issue files event `seq` still has to commit (≤ PUSHED_FILE_COMMENTS). */
+export function pendingFiles(sql: SqlStorage, seq: number): PendingFile[] {
+  return sql
+    .exec<PendingFile>(
+      "SELECT * FROM push_hook_files WHERE seq = ? ORDER BY hook, i LIMIT ?",
+      seq,
+      PUSHED_FILE_COMMENTS,
+    )
+    .toArray();
+}
+
+/** Done with event `seq`'s comments on `ref`'s issue files: written, or failed and recorded. */
+export function dropFiles(sql: SqlStorage, seq: number, ref: string): void {
+  sql.exec("DELETE FROM push_hook_files WHERE seq = ? AND ref = ?", seq, ref);
+}
