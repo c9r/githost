@@ -1,4 +1,4 @@
-// The web UI Worker (docs/selfhost/deploy.md). One file for every mode: `cf build --mode local`
+// The web UI Worker (docs/selfhost/deploy.md). One file for every build: `astro build`
 // for serve and the tests, `--mode production` for a deploy (scripts/selfhost).
 import { bindings, defineConfig } from "cf/config";
 

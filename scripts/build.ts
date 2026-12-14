@@ -339,7 +339,9 @@ const webSkip = new Set([
 ]);
 /** The web UI's Build Output (adapter 15, Vite plugin 2): its worker.config.json, bundle/ and assets/. */
 export const webOutput = join(root, "apps/web/.cloudflare/output/v1/workers/default");
-const webStamp = join(root, "apps/web/.cloudflare/.githost-build");
+// In the output directory, which every build of apps/web empties: a build by anything else (pnpm
+// selfhost's production build for an instance) leaves no stamp, so the next serve rebuilds.
+const webStamp = join(webOutput, ".githost-build");
 
 function webHash(): string {
   const h = createHash("sha256");
@@ -365,7 +367,8 @@ function webHash(): string {
   return h.digest("hex");
 }
 
-/** The web UI's Build Output (webOutput), built with `--mode local`: the Worker and its assets. */
+/** The web UI's Build Output (webOutput): the Worker and its assets. No --mode: Vite refuses
+ * "local" (it is .env's .local suffix), and nothing in apps/web/cloudflare.config.ts depends on one. */
 export async function buildWeb(): Promise<void> {
   const t0 = performance.now();
   const hash = webHash();
@@ -388,8 +391,6 @@ export async function buildWeb(): Promise<void> {
       join(root, "apps/web/node_modules/astro/bin/astro.mjs"),
       "build",
       "--silent",
-      "--mode",
-      "local",
     ],
     {
       cwd: join(root, "apps/web"),
