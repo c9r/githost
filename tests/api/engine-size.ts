@@ -16,10 +16,10 @@ import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
   createWriteStream,
-  mkdirSync,
+  existsSync,
   mkdtempSync,
+  readdirSync,
   rmSync,
-  watch,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -279,16 +279,31 @@ async function main(): Promise<void> {
       );
 
       // Clones the engine serves (shallow ones always are) write nothing to its disk, however
-      // many run at once: each pack streams to R2 in parts. Watched only on a host this run
-      // serves. The push before them is the watch's control: its staged pack must be seen.
+      // many run at once: each pack streams to R2 in parts. Checked only on a host this run
+      // serves, by polling the engine's data directory: its tmp/ for any clone's temporary, and,
+      // as the poll's control, the cache's packs, which the push before the clones must grow.
       if (server === null) return;
       const engine = join(state, "engine");
-      mkdirSync(engine, { recursive: true });
-      const seen: string[] = [];
-      const watcher = watch(engine, { recursive: true }, (_e, f) => {
-        if (f !== null) seen.push(f);
-      });
+      const packs = (): number => {
+        let n = 0;
+        for (const r of existsSync(engine) ? readdirSync(engine) : []) {
+          const dir = join(engine, r, "objects", "pack");
+          if (existsSync(dir))
+            n += readdirSync(dir).filter((f) => f.endsWith(".pack")).length;
+        }
+        return n;
+      };
+      const temporaries = new Set<string>();
+      let polls = 0;
+      const poll = setInterval(() => {
+        polls++;
+        const tmpDir = join(engine, "tmp");
+        if (!existsSync(tmpDir)) return;
+        for (const f of readdirSync(tmpDir))
+          if (f.includes("fetch-")) temporaries.add(f);
+      }, 10);
       try {
+        const before = packs();
         writeFileSync(join(g, "big.bin"), randomBytes(8 * 1024 * 1024));
         await git(g, "add", "-A");
         await git(
@@ -303,22 +318,17 @@ async function main(): Promise<void> {
         );
         const big = await git(g, "push", "-q", "origin", "main");
         expect(big.code === 0, `the 8 MB push: ${big.out}`);
+        expect(
+          packs() > before,
+          `the poll's control: the engine's cache gained no pack after the push (${before} before)`,
+        );
         const tip = (await git(g, "rev-parse", "HEAD")).out.trim();
         const url = grow.url.replace("://", `://${a.name}:${a.token}@`);
         const clones = await Promise.all(
           [1, 2, 3, 4].map(async (i) => {
-            const c = await git(
-              tmp,
-              "clone",
-              "-q",
-              "--depth",
-              "1",
-              url,
-              join(tmp, `shallow-${i}`),
-            );
-            const head = (
-              await git(join(tmp, `shallow-${i}`), "rev-parse", "HEAD")
-            ).out.trim();
+            const dir = join(tmp, `shallow-${i}`);
+            const c = await git(tmp, "clone", "-q", "--depth", "1", url, dir);
+            const head = (await git(dir, "rev-parse", "HEAD")).out.trim();
             return { ...c, head };
           }),
         );
@@ -327,19 +337,13 @@ async function main(): Promise<void> {
             c.code === 0 && c.head === tip,
             `a shallow clone: ${c.out} ${c.head}`,
           );
-        // Events arrive a moment after the writes they report.
-        await new Promise((r) => setTimeout(r, 1000));
+        expect(polls > 10, `the engine's disk was polled ${polls} times`);
         expect(
-          seen.some((f) => f.endsWith(".pack")),
-          `the watch saw no pack written, not even the push's: ${JSON.stringify(seen.slice(0, 20))}`,
-        );
-        const temporaries = seen.filter((f) => f.includes("fetch-"));
-        expect(
-          temporaries.length === 0,
-          `the engine wrote clones to its disk: ${JSON.stringify(temporaries)}`,
+          temporaries.size === 0,
+          `the engine wrote clones to its disk: ${JSON.stringify([...temporaries])}`,
         );
       } finally {
-        watcher.close();
+        clearInterval(poll);
       }
     },
   );
