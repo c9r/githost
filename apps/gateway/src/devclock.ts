@@ -16,6 +16,8 @@
 // non-empty prefix (and their sizes): one R2 list, so tests can see that a deletion's sweep has run,
 // and what a repository's packs weigh (tests/api/plans.ts). PUT /api/dev/r2?key=packs/<repo>/<id>.pack
 // stores the body there: a pack no repository lists, as a failed push or merge leaves one.
+// GET /api/dev/r2?key=<k> returns one object's bytes (404 when absent): one R2 get, so a test can
+// see what storage still holds (tests/api/run.ts, a force-pushed secret out of search segments).
 
 import { type Env, json } from "./env";
 
@@ -75,6 +77,14 @@ export async function devR2(
       return json({ error: "key must be packs/<repo>/<id>.pack" }, 400);
     await env.PACKS.put(key, await req.arrayBuffer());
     return json({ key }, 201);
+  }
+  const key = url.searchParams.get("key");
+  if (key !== null) {
+    const o = await env.PACKS.get(key);
+    if (o === null) return json({ error: "not found" }, 404);
+    return new Response(o.body, {
+      headers: { "content-type": "application/octet-stream" },
+    });
   }
   const prefix = url.searchParams.get("prefix") ?? "";
   if (prefix === "") return json({ error: "prefix is required" }, 400);

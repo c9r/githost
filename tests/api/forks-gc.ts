@@ -600,6 +600,87 @@ async function main() {
     );
 
     await check(
+      "a secret force-pushed off the default branch is in no search segment in storage",
+      async () => {
+        const name = `gcs-${R}`;
+        await ok("POST", "/api/repos", {
+          body: { name, writers: [alice.name], readers: [] },
+        });
+        const d = join(tmp, "secret");
+        await git(tmp, "init", "-q", "-b", "main", d);
+        // The secret comes in one push with a large file, so it sits in the large segment: the
+        // force-push's small segment would never be merged with it, and only a rebuild drops it.
+        writeFileSync(
+          join(d, "big.txt"),
+          Array.from({ length: 4000 }, (_, i) => `line ${i} of filler\n`).join(
+            "",
+          ),
+        );
+        await git(d, "add", ".");
+        await git(d, "commit", "-qm", "base");
+        const base = await git(d, "rev-parse", "HEAD");
+        const secret = `sekrit-${R}-hunter2`;
+        writeFileSync(join(d, "env.txt"), `TOKEN=${secret}\n`);
+        await git(d, "add", ".");
+        await git(d, "commit", "-qm", "oops");
+        await git(d, "push", "-q", remote(name, alice), "main");
+        const indexed = (oid: string) =>
+          until(`the index at ${oid}`, async () => {
+            const st = await ok<{ indexed: string | null }>(
+              "GET",
+              `/api/v3/search/index/${name}`,
+              { auth: `Bearer ${alice.token}` },
+            );
+            return st.indexed === oid;
+          });
+        await indexed(await git(d, "rev-parse", "HEAD"));
+        const { key } = await net(name);
+        const holding = async () => {
+          const { keys } = await ok<{ keys: string[] }>(
+            "GET",
+            `/api/dev/r2?prefix=${encodeURIComponent(`search/${key}/`)}`,
+          );
+          const out: string[] = [];
+          for (const k of keys) {
+            const r = await fetch(
+              `${BASE}/api/dev/r2?key=${encodeURIComponent(k)}`,
+              { headers: { authorization: `Bearer ${TOKEN}` } },
+            );
+            if (r.status === 404) continue; // dropped between the list and the get
+            expect(r.status === 200, `GET ${k}: ${r.status}`);
+            if (Buffer.from(await r.arrayBuffer()).includes(secret))
+              out.push(k);
+          }
+          return out;
+        };
+        expect(
+          (await holding()).length > 0,
+          "the pushed secret is in a search segment (the check can see it)",
+        );
+        await git(d, "reset", "-q", "--hard", base);
+        writeFileSync(join(d, "other.txt"), "after the force-push\n");
+        await git(d, "add", ".");
+        await git(d, "commit", "-qm", "redo");
+        // The rebuild supersedes every old segment, which then waits out its grace period: run
+        // the index 20 minutes in the past, so the grace has passed when the clock comes back.
+        await ok("PUT", "/api/dev/clock", {
+          body: { at: new Date(Date.now() - 20 * 60_000).toISOString() },
+        });
+        try {
+          await git(d, "push", "-q", "--force", remote(name, alice), "main");
+          await indexed(await git(d, "rev-parse", "HEAD"));
+        } finally {
+          await ok("PUT", "/api/dev/clock", { body: { at: null } });
+        }
+        // No further push: the Repo DO's alarm deletes them on its own.
+        await until(
+          "no search segment holds the secret",
+          async () => (await holding()).length === 0,
+        );
+      },
+    );
+
+    await check(
       "deleting a repository outside a network sweeps every prefix under its key: packs, release assets, imports, search",
       async () => {
         const r2 = async (prefix: string) =>

@@ -5,7 +5,7 @@
  * (serve, test:api's audit of every invocation); counted and logged past it elsewhere.
  */
 export const CEILINGS = {
-  // Alarm: a normal turn ≤ 27; the record's and the check archive's turns ≤ 2 and ≤ 20.
+  // Alarm: a normal turn ≤ 28; the record's and the check archive's turns ≤ 2 and ≤ 20.
   // RPC: commitFiles ≤ 28 (COMMIT_TRIES); everything else ≤ 8.
   Repo: 32,
   // Alarm ≤ 27: one page of paged work (≤ 12), the outbox (≤ 3), billing's drain (≤ 10), and

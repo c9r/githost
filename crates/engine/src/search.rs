@@ -1007,6 +1007,12 @@ pub fn index_in_background(cfg: &Cfg, repo: &str, r: IndexReq) -> Res<IndexRes> 
     h.join().map_err(|_| "index thread panicked")?
 }
 
+/// Whether `base` is `target` or one of its ancestors; false when either is missing.
+fn is_ancestor(db: &gix::odb::Handle, base: ObjectId, target: ObjectId) -> bool {
+    let mut graph = gix::revwalk::Graph::new(db, None);
+    gix::revision::plumbing::merge_base(base, &[target], &mut graph).ok().flatten().is_some_and(|m| *m.first() == base)
+}
+
 /// Index `target`: one new segment of the change since `base` (everything, without a base or
 /// segments), merged with the smallest suffix that restores the geometric rule.
 pub fn index(cfg: &Cfg, repo: &str, r: IndexReq) -> Res<IndexRes> {
@@ -1026,6 +1032,14 @@ pub fn index(cfg: &Cfg, repo: &str, r: IndexReq) -> Res<IndexRes> {
     }
     ensure_packs(cfg, repo, &r.packs)?;
     let db = odb(cfg, repo)?;
+    // A non-fast-forward (the base isn't the target's ancestor, or is gone from the packs) may
+    // have taken text off the branch that older segments still hold, and a geometric merge may
+    // never reach the large old one: rebuild, so nothing pushed away stays in storage.
+    if let Some(b) = base.filter(|&b| !is_ancestor(&db, b, target)) {
+        eprintln!("search index {repo}: {b} is not an ancestor of {target}: rebuilding");
+        base = None;
+        drop.extend(old.drain(..).map(|s| s.key));
+    }
     let scratch = cfg.data.join("tmp");
     std::fs::create_dir_all(&scratch)?;
     let fresh = scratch.join(format!("index-{}.seg", super::unique_id()));
@@ -1317,6 +1331,24 @@ pub(crate) mod tests {
         // Nothing changed: no docs, no deletions.
         let (docs, deleted) = changes(&db, Some(c2), c2).unwrap();
         assert!(docs.is_empty() && deleted.is_empty());
+    }
+
+    #[test]
+    fn ancestry_decides_a_rebuild() {
+        let t = TestRepo::new("ancestry");
+        t.write("a.txt", b"a");
+        let c1 = t.commit();
+        t.write("secret.txt", b"hunter2");
+        let c2 = t.commit();
+        t.git(&["reset", "-q", "--hard", &c1.to_string()]);
+        t.write("b.txt", b"b");
+        let c3 = t.commit();
+        let db = t.odb();
+        assert!(is_ancestor(&db, c1, c2) && is_ancestor(&db, c1, c3), "fast-forwards");
+        assert!(!is_ancestor(&db, c2, c3), "a force-push away from c2");
+        assert!(!is_ancestor(&db, c3, c1), "a rewind");
+        let gone = ObjectId::from_hex(b"0123456789012345678901234567890123456789").unwrap();
+        assert!(!is_ancestor(&db, gone, c3), "a base gone from the packs");
     }
 
     #[test]
