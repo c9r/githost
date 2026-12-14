@@ -5285,7 +5285,14 @@ export class Repo extends CountedDurableObject<Env> {
           },
           undefined,
           () => {
-            if (onMirror)
+            // Still the mirror's branch and tip: across this commit's awaits the default branch may
+            // have moved and the alarm begun a rebuild, whose rows these mustn't enter (program
+            // issues/do-tree-mirror-advance.md). Otherwise the mirror stays stale for the alarm.
+            if (
+              onMirror &&
+              this.headRef() === req.ref &&
+              tm.current(this.sql, req.ref, parent)
+            )
               tm.advance(this.sql, out.commit, out.upserts, out.removes, trees);
           },
           pushHooks,
