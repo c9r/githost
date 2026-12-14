@@ -4,7 +4,7 @@
 // wakes it; the agent itself may read its own.
 //
 //   GET  /users/:agent/sessions                  → {state, since, sessions}, newest first
-//   POST /users/:agent/sessions {runner, goal?, message?}            → 201 the session, starting
+//   POST /users/:agent/sessions {runner?, goal?, message?}           → 201 the session, starting
 //   PATCH /users/:agent/sessions/:id {goal, message?}               → the session, its goal set anew
 //   POST /users/:agent/sessions/:id/renew {goal?, message?}         → 201 the new session
 //   POST /users/:agent/sessions/:id/stop                            → 202 the session, stopping
@@ -23,7 +23,7 @@ import { accountStub, repoStub, runnerQueueStub } from "../env";
 import { goalDelivery } from "../events/goal";
 import { inboxStub } from "../events/notify";
 import type { EnqueueRefusal } from "./runner-queue-sql";
-import type { Goal } from "./runners";
+import type { Goal, RunnerPick } from "./runners";
 import type { Compact, SessionRow } from "./sessions-sql";
 import { MAX_BYTES } from "./transcripts-sql";
 
@@ -78,6 +78,20 @@ export const sessionOut = (agent: string, s: SessionRow) => ({
   unheard_since: iso(s.unheardAt),
 });
 
+/**
+ * The runner the owner's pick chose, as the start's answer shows it: `online` (it called in the
+ * last 3 minutes), `seen_at`, and its owner's live sessions on it against its `capacity`. Offline
+ * or full, the start waits in its queue.
+ */
+export const pickedOut = (p: RunnerPick) => ({
+  id: p.id,
+  name: p.name,
+  online: p.online,
+  seen_at: iso(p.seenAt),
+  sessions: p.live,
+  capacity: p.capacity,
+});
+
 export const compactOut = (c: Compact) => ({
   state: c.state,
   since: iso(c.since),
@@ -125,10 +139,13 @@ function messageOf(v: unknown): string | null {
     : ghFail(422, `message is text, at most ${MAX_MESSAGE} characters`);
 }
 
-const runnerOf = (v: unknown): string =>
-  typeof v === "string" && /^[0-9a-f]{16}$/.test(v)
-    ? v
-    : ghFail(422, "runner is required: a runner's id");
+/** A runner's id, or null for the owner's pick. */
+const runnerOf = (v: unknown): string | null =>
+  v === undefined || v === null
+    ? null
+    : typeof v === "string" && /^[0-9a-f]{16}$/.test(v)
+      ? v
+      : ghFail(422, "runner is a runner's id");
 
 const idParam = (c: V3Ctx): string => {
   const id = c.params.session_id ?? "";
@@ -168,6 +185,11 @@ function agentRefused(r: SessionRefusal): never {
       return ghFail(404, "no such live session");
     case "wrong-runner":
       return ghFail(422, "a renewed session stays on its runner");
+    case "no-runner":
+      return ghFail(
+        422,
+        "this agent's owner has no runner: register one (POST …/runners)",
+      );
   }
 }
 
@@ -221,7 +243,8 @@ async function open(
   // The repositories the runner clones into the agent's folder: those named, else the goal's.
   const named = reposOf(b.repos);
   // A renew stays on its session's runner: the agent's record says which (its refusal otherwise).
-  const runner = o.runner ?? runnerOf(b.runner);
+  // Named none, the owner's pick: an online runner with room, else the one seen last.
+  const asked = o.runner ?? runnerOf(b.runner);
   // The goal's repository says how its sessions' transcripts are kept (.githost/config).
   const transcripts =
     goal !== undefined && goal !== null
@@ -229,7 +252,7 @@ async function open(
       : undefined;
   const started = await agent.startSession({
     id,
-    runner,
+    runner: asked,
     by,
     goal,
     message,
@@ -237,6 +260,7 @@ async function open(
     transcripts,
   });
   if ("refused" in started) return agentRefused(started.refused);
+  const runner = started.runner;
   const repos = named ?? (started.goal !== null ? [started.goal.repo] : []);
   const queued = await runnerQueueStub(c.env, runner).enqueue(
     {
@@ -272,29 +296,33 @@ async function open(
   }
   const now = Date.now();
   return ghJson(
-    sessionOut(started.agent.login, {
-      id,
-      runner,
-      runnerOwner: started.owner,
-      harness: "claude-code",
-      state: "starting",
-      since: now,
-      startedAt: now,
-      startedBy: by.login,
-      goal: started.goal,
-      message,
-      renews: o.renews,
-      nativeId: null,
-      workdir: null,
-      endedAt: null,
-      endedWhy: null,
-      unheardAt: null,
-      goalSetAt: now,
-      goalSetBy: by.login,
-      goalVersion: 0,
-      endedBy: null,
-      kept: null,
-    }),
+    {
+      ...sessionOut(started.agent.login, {
+        id,
+        runner,
+        runnerOwner: started.owner,
+        harness: "claude-code",
+        state: "starting",
+        since: now,
+        startedAt: now,
+        startedBy: by.login,
+        goal: started.goal,
+        message,
+        renews: o.renews,
+        nativeId: null,
+        workdir: null,
+        endedAt: null,
+        endedWhy: null,
+        unheardAt: null,
+        goalSetAt: now,
+        goalSetBy: by.login,
+        goalVersion: 0,
+        endedBy: null,
+        kept: null,
+      }),
+      // Picked: how its runner stands, so the starter knows whether it starts now or waits.
+      ...(started.picked !== null ? { picked: pickedOut(started.picked) } : {}),
+    },
     201,
   );
 }

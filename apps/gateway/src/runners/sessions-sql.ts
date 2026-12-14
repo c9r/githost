@@ -12,6 +12,7 @@ import sessions0003 from "../../migrations/sessions/0003-goal-set.sql";
 import sessions0004 from "../../migrations/sessions/0004-goal-version.sql";
 import sessions0005 from "../../migrations/sessions/0005-session-tokens.sql";
 import sessions0006 from "../../migrations/sessions/0006-kept.sql";
+import sessions0007 from "../../migrations/sessions/0007-listed-runner.sql";
 import type { Goal, KeptWork, SessionState } from "./runners";
 
 export const migrations: readonly Migration[] = [
@@ -21,6 +22,7 @@ export const migrations: readonly Migration[] = [
   { aspect: "sessions", version: 4, name: "goal-version", sql: sessions0004 },
   { aspect: "sessions", version: 5, name: "session-tokens", sql: sessions0005 },
   { aspect: "sessions", version: 6, name: "kept", sql: sessions0006 },
+  { aspect: "sessions", version: 7, name: "listed-runner", sql: sessions0007 },
 ];
 
 /** Sessions an agent keeps (newest); older ended ones go as new ones start. */
@@ -361,12 +363,18 @@ export function recompact(sql: SqlStorage): Compact | undefined {
 }
 
 /** On an owner's Account DO: an agent's compact state in its list. False if it isn't listed here. */
-export function setListed(sql: SqlStorage, login: string, c: Compact): boolean {
+export function setListed(
+  sql: SqlStorage,
+  login: string,
+  c: Compact,
+  runner: string | null,
+): boolean {
   return (
     sql.exec(
-      "UPDATE agents SET session_state = ?, session_since = ? WHERE login_lc = ?",
+      "UPDATE agents SET session_state = ?, session_since = ?, session_runner = ? WHERE login_lc = ?",
       c.state,
       c.since,
+      c.state === "none" ? null : runner,
       login.toLowerCase(),
     ).rowsWritten > 0
   );
