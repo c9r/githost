@@ -4,7 +4,8 @@
 // wakes it; the agent itself may read its own.
 //
 //   GET  /users/:agent/sessions                  → {state, since, sessions}, newest first
-//   POST /users/:agent/sessions {runner?, goal?, message?, role?, program?} → 201 the session, starting
+//   POST /users/:agent/sessions {runner?, goal?, message?, role?, program?, fresh?} → 201 the session,
+//        starting; a stopped agent's resumes its last session's conversation unless `fresh`
 //   PATCH /users/:agent/sessions/:id {goal, message?} | {role, program?} → the session, its goal or role set anew
 //   POST /users/:agent/sessions/:id/renew {goal?, message?}         → 201 the new session
 //   POST /users/:agent/sessions/:id/stop                            → 202 the session, stopping
@@ -98,6 +99,10 @@ export const sessionOut = (agent: string, s: SessionRow) => ({
       }
     : {}),
   renews: s.renews,
+  // V8a: the stopped session it resumes; once its runner answers, whether it did, or why fresh.
+  resumes: s.resumes,
+  resumed: s.resumed,
+  fresh_why: s.freshWhy,
   native_id: s.nativeId,
   workdir: s.workdir,
   ended_at: iso(s.endedAt),
@@ -389,6 +394,7 @@ async function open(
     goal,
     message,
     renews: o.renews,
+    fresh: b.fresh === true,
     transcripts,
     guide,
   });
@@ -397,7 +403,12 @@ async function open(
   const repos = named ?? (started.goal !== null ? [started.goal.repo] : []);
   const queued = await runnerQueueStub(c.env, runner).enqueue(
     {
-      kind: o.renews !== null ? "fresh" : "start",
+      kind:
+        o.renews !== null
+          ? "fresh"
+          : started.resumes !== null
+            ? "resume"
+            : "start",
       agent: started.jobAgent,
       session: id,
       by: by.login,
@@ -407,6 +418,12 @@ async function open(
         ? { repos: repos.map((r) => ({ url: `${c.origin}/${r}.git` })) }
         : {}),
       ...(o.renews !== null ? { ends: o.renews } : {}),
+      ...(started.resumes !== null
+        ? {
+            resumes: started.resumes.id,
+            native_id: started.resumes.nativeId,
+          }
+        : {}),
       ...(started.goal !== null ? { goal: started.goal } : {}),
       ...(message !== null ? { message } : {}),
     },
@@ -442,6 +459,9 @@ async function open(
         goal: started.goal,
         message,
         renews: o.renews,
+        resumes: started.resumes?.id ?? null,
+        resumed: null,
+        freshWhy: null,
         nativeId: null,
         workdir: null,
         endedAt: null,

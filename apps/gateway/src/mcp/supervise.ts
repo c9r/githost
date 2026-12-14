@@ -86,6 +86,9 @@ function sessionView(s: J): J {
     ...(s.transcript !== undefined ? { transcript: s.transcript } : {}),
     ...(isObj(s.reported_usage) ? { reported_usage: s.reported_usage } : {}),
     ...(typeof s.role === "string" ? { role: s.role } : {}),
+    ...(typeof s.resumes === "string"
+      ? { resumes: s.resumes, resumed: s.resumed, fresh_why: s.fresh_why }
+      : {}),
   };
 }
 
@@ -130,6 +133,7 @@ function startBody(a: Args): J | string {
   if (a.repos !== undefined) b.repos = a.repos;
   if (a.runner !== undefined) b.runner = a.runner;
   if (a.role !== undefined) b.role = a.role;
+  if (a.fresh === true) b.fresh = true;
   if (a.program !== undefined) b.program = a.program;
   return b;
 }
@@ -177,6 +181,11 @@ const startAgent = stateful<StartState>({
       },
       role: ROLE_ARG,
       program: PROGRAM_ARG,
+      fresh: {
+        type: "boolean",
+        description:
+          "A stopped report resumes its last conversation, with its memory, on the runner that holds its folder. true: start it fresh instead, from its record.",
+      },
     },
     ["agent"],
   ),

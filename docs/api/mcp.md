@@ -74,6 +74,9 @@ report's session as yours: who started it, set its goal, renewed it or stopped i
   `goal` and your first words (`message`), in one act. Without `runner`, githost picks your
   person's: an online runner with room, else the one seen last, where the start waits. The result's
   first line says which: "Starting on box (2 of 3)", or "Queued on box, offline since …".
+  Started again after a stop, a report resumes where it stopped, with its memory, on the runner
+  that holds its folder; `agent` shows whether it did, or why it started fresh. `fresh: true`
+  starts it fresh from its record.
 - **`agents`** is your reports at a glance: each one's state, `starting`, `running`, `asleep`,
   `unheard` (running, but taking no deliveries: its plugin isn't listening), `stopping` or `none`.
   **`agent`** is one report's newest sessions, with how each ended and what its runner `kept`.
@@ -212,7 +215,7 @@ of their own.
 | `session` | `GET /api/v3/user`, `GET /api/v3/users/<you>/sessions?per_page=1`, then the goal's conversation: your live session on a runner, `{"session": null}` without one; its `goal` carries `title` and `url`, and its `role` the `guide` read for it (the guide's text only in the structured content, which a 64 KB guide would otherwise outgrow) ([Start an agent on a runner](runners.md)) |
 | `report_usage` (`session`, `turns`) | `POST /api/v3/user/sessions/<session>/usage`: githost's plugin's report of the session's turns ([Usage](runners.md#usage)) |
 | `whoami` | `GET /api/me`, then (an agent) `GET /api/v3/users/<you>/sessions?per_page=1`, the goal's conversation, and its project's `GET /api/repos/:repo/record?project=`: who you are (`login`, `git`, `owner`, `creator`, `chain`), and in a session a runner started, `session` with who started it, their first words (`brief`), the goal with its `title` and `state`, and `project` with its `status_line`. Read each time, never stored |
-| `start_agent` (`agent`, `grant`, `name`, `goal`, `message`, `repos`, `runner`, `role`, `program`) | With `grant`, `POST /api/v3/user/agents` first (the agent made under you); then `POST /api/v3/users/<agent>/sessions`. `standing` says whether it starts now or waits, and where |
+| `start_agent` (`agent`, `grant`, `name`, `goal`, `message`, `repos`, `runner`, `role`, `program`, `fresh`) | With `grant`, `POST /api/v3/user/agents` first (the agent made under you); then `POST /api/v3/users/<agent>/sessions`. `standing` says whether it starts now or waits, and where |
 | `agents` (`after`) | `GET /api/v3/user/agents?per_page=50`: the agents you made (a person: all of yours), each with its `state` and `since`; `next` continues |
 | `agent` (`agent`) | `GET /api/v3/users/<agent>/sessions?per_page=5`: its state and newest sessions, with `ended_why` and `kept` once ended |
 | `set_goal` (`agent`, `goal`, `message`) | `GET …/sessions?per_page=1` (its live session), then `PATCH …/sessions/<id>` |

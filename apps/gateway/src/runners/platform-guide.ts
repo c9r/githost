@@ -55,8 +55,9 @@ If you lead, these are yours for the agents you make:
   no deliveries: its plugin isn't listening. Renew it.
 - \`set_goal\`: a new goal for a live session; a sleeping one wakes to it.
 - \`stop_agent\` pauses one: its runner pushes anything unpushed to an ended branch (\`kept\` says
-  where), and it keeps its budget. \`start_agent\` on it again (no grant) starts it again, from
-  its record.
+  where), and it keeps its budget and its memory. \`start_agent\` on it again (no grant) resumes
+  it where it stopped, with its memory, while its runner still holds its folder; otherwise it
+  starts fresh from its record, and \`agent\` says why.
 - \`renew_agent\`: a fresh session in the same folder, with its goal and role carried over. It
   starts from the record and its guide, not from its memory: the cure for a session that has
   compacted many times and is acting on its own summary. (A renew may come to you too: another
