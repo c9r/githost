@@ -60,7 +60,6 @@ import {
   RateLimited,
   rateHeaders,
 } from "./auth/meter";
-export { Registry } from "./registry";
 export { Repo } from "./repo";
 export { Account } from "./accounts/account";
 export { Inbox } from "./events/inbox";
@@ -98,7 +97,8 @@ import { MAX_REPOS } from "./ci/trigger";
 import { collabConsumer } from "./pulls/consumer";
 import { pushedConsumer } from "./pushhooks/consumer";
 import type { QueueBody } from "./events/emit";
-import { BOOKMARK_HEADER, bookmark, withReads } from "./d1";
+import { BOOKMARK_HEADER, bookmark, withReads, writes } from "./d1";
+import { sweepDirectory } from "./directory/sweep";
 import { mcp } from "./mcp/mcp";
 import { isOAuthPath, oauth } from "./oauth/oauth";
 export { Engine, EngineEgress } from "./container";
@@ -583,7 +583,7 @@ const handler = {
     }
     const path = new URL(req.url).pathname;
     // The JSON API and the UI are bounded by construction (cross-repository views are one
-    // Registry call), so they enforce in every mode; git and /internal follow SUBREQUEST_BUDGET.
+    // D1 query), so they enforce in every mode; git and /internal follow SUBREQUEST_BUDGET.
     const bounded =
       !/^\/(internal|acceptance)\//.test(path) && !GIT_PATH.test(path);
     const budget = newBudget(bounded ? "enforce" : rawEnv.SUBREQUEST_BUDGET);
@@ -598,12 +598,14 @@ const handler = {
     const env = budgeted(rawEnv, budget, BINDINGS);
     let res: Response;
     let bm: string | null = null;
+    let wrote = 0;
     try {
       // D1 reads go through this request's sessions (src/d1.ts); the response says how far they read.
       ({ res, bm } = await withReads(req, async () => {
         const r = await runWith(budget, () =>
           withCtx(ctx, () => route(req, env)),
         );
+        wrote = writes();
         return { res: r, bm: bookmark() };
       }));
     } catch (e) {
@@ -611,6 +613,13 @@ const handler = {
       if (isNamed(e, "BodyTooLarge"))
         return new Response(`${e.message}\n`, { status: 502 });
       // A store's refusal is returned as a value; one a method forgot to catch still answers its own status.
+      // The directory's schema is behind this code (a deploy whose migrations haven't run): the
+      // write changed nothing, and it can be retried once they have (src/d1.ts).
+      if (isNamed(e, "Refused") && e.message === "refused: upgrading")
+        return new Response(
+          "the directory is being upgraded; try again shortly\n",
+          { status: 503, headers: { "retry-after": "30" } },
+        );
       if (isNamed(e, "StoreError") || isNamed(e, "NotFound")) {
         const status = statusOf(e);
         if (status !== undefined) res = ghError(status, e.message);
@@ -630,9 +639,8 @@ const handler = {
     res = await answerStranger(req, env, res);
     const out = new Response(res.body, res);
     out.headers.set("x-githost-subrequests", String(budget.used));
-    // Calls to the Registry DO, when there were any: no read may make one (tests/api's audit).
-    const reg = budget.log.filter((w) => w.startsWith("REGISTRY.")).length;
-    if (reg > 0) out.headers.set("x-githost-registry", String(reg));
+    // Directory writes, when there were any: no read may make one (tests/api's audit).
+    if (wrote > 0) out.headers.set("x-githost-directory-writes", String(wrote));
     if (bm !== null) out.headers.set(BOOKMARK_HEADER, bm);
     return out;
   },
@@ -662,6 +670,26 @@ const handler = {
         console.log(
           `audit queue ${batch.queue} ${auditKinds(batch.messages)} ${budget.used}`,
         );
+    }
+  },
+
+  // The directory's sweep (src/directory/sweep.ts), every few minutes: under the same enforced
+  // counter as a queue batch, since its cost is fixed by construction too.
+  async scheduled(_controller, rawEnv): Promise<void> {
+    const budget = newBudget("enforce");
+    budget.label = "scheduled sweep";
+    const env = budgeted(rawEnv, budget, BINDINGS);
+    try {
+      const r = await runWith(budget, () => sweepDirectory(env));
+      if (r.settled + r.released + r.left > 0)
+        console.log(
+          `directory sweep: ${r.settled} settled, ${r.released} released, ${r.left} left`,
+        );
+    } catch (e) {
+      console.error(
+        `directory sweep: ${(e as Error).message}${isNamed(e, "SubrequestBudgetExceeded") ? `: ${budget.log.join(", ")}` : ""}`,
+      );
+      throw e;
     }
   },
 } satisfies ExportedHandler<Env, QueueBody>;

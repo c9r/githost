@@ -100,6 +100,7 @@ import {
 } from "./selfhost/secrets.ts";
 import { startSyncStandIn } from "./selfhost/dry-sync.ts";
 import { StillFilling, migrate } from "./selfhost/migrate.ts";
+import { EPOCH_QUERY, epochRefusal, TABLES_QUERY } from "./selfhost/epoch.ts";
 import {
   unused,
   usedBefore,
@@ -645,6 +646,33 @@ try {
         `cf d1 query ${rn(accountsDb.name)} (accounts holding reserved logins) failed:\n${said(q)}`,
       );
   }
+  // The storage epoch: a directory still in the Registry DO moves by backup and restore, never in
+  // place (scripts/selfhost/epoch.ts). One or two D1 queries.
+  if (accountsDb !== undefined && accountsDbId !== undefined) {
+    const read = async (sql: string, what: string) => {
+      const q = await run(["d1", "query", accountsDbId, "--sql", sql]);
+      if (q.code === 0)
+        return (
+          JSON.parse(q.stdout) as { results?: Record<string, unknown>[] }[]
+        ).flatMap((r) => r.results ?? []);
+      if (isNotFound(q)) return [];
+      return fail(
+        `cf d1 query ${rn(accountsDb.name)} (${what}) failed:\n${said(q)}`,
+      );
+    };
+    const tables = (await read(TABLES_QUERY, "its tables")).map((r) =>
+      String(r.name),
+    );
+    const epoch = tables.includes("instance_meta")
+      ? (await read(EPOCH_QUERY, "its storage epoch"))[0]?.v
+      : undefined;
+    const refusal = epochRefusal(
+      tables,
+      typeof epoch === "string" ? epoch : undefined,
+      target.version,
+    );
+    if (refusal !== undefined) fail(refusal);
+  }
   const short = (v: string) => (/^[0-9a-f]{40}$/.test(v) ? v.slice(0, 12) : v);
   say(
     `  ${short(target.version)}${!instanceExists ? " (a new instance)" : deployed !== null ? ` over ${short(deployed.version)}` : " over a version nothing recorded"}`,
@@ -1065,8 +1093,9 @@ try {
       ? "Deploy (cf deploy --dry-run: built and checked, not uploaded)"
       : "Deploy",
   );
-  // D1's schema: its writer Durable Objects apply each database's migrations on first use
-  // (apps/gateway/src/d1migrate.ts), so nothing is applied here.
+  // D1's schema: step 8's POST /-/setup/migrate applies the bundled files (apps/gateway/src/
+  // mirror-sync.ts, d1-schema.ts), so nothing is applied here. Until it has, directory writes
+  // refuse with 503 "upgrading" and change nothing.
   const gatewayDir = join(root, "apps/gateway");
   const deploy = async (
     what: string,

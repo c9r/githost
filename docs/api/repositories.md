@@ -318,7 +318,7 @@ review. `account` is as in blame. `pull` is the open pull request from the branc
 `{"number", "title", "state", "draft"}`, among the 100 most recently updated open ones, else
 null. `Link: <…?page=n+1&per_page=…>; rel="next"` while there are more. A fixed cost whatever the
 number of branches: Repo state, one engine call, one Repo query for open pull requests, and one
-Registry lookup when an author email is a noreply address. A repository has at most 100 000
+directory lookup when an author email is a noreply address. A repository has at most 100 000
 branches listed.
 
 ### `GET /api/repos/:repo/readme?ref=<ref|oid>&path=<dir|file>`

@@ -2515,7 +2515,7 @@ export async function v3Checks(t: Helpers) {
         200,
         "the old tag: 200",
       );
-      // Repo events: the newest event is the version; a 304 skips the actors' Registry call.
+      // Repo events: the newest event is the version; a 304 skips the actors' D1 call.
       const ev = await raw(`/repos/acceptance/${stamp}/events?per_page=5`, {
         token: TOKEN,
       });
@@ -2531,7 +2531,7 @@ export async function v3Checks(t: Helpers) {
           Number(ev.headers.get("x-githost-subrequests")),
         `events 304 costs less: ${ev304.headers.get("x-githost-subrequests")} vs ${ev.headers.get("x-githost-subrequests")}`,
       );
-      // Events made since actor ids were kept need no Registry call: a 200 costs what its 304 does.
+      // Events made since actor ids were kept need no D1 call: a 200 costs what its 304 does.
       const a1 = await raw(`/repos/${org}/a1/events?per_page=5`, uma);
       const a1n = Number(a1.headers.get("x-githost-subrequests"));
       const a1j = (await a1.json()) as { actor: { id: number } }[];
@@ -2546,7 +2546,7 @@ export async function v3Checks(t: Helpers) {
       eq(
         [a1304.status, Number(a1304.headers.get("x-githost-subrequests"))],
         [304, a1n],
-        "a1 events: the 200 makes no Registry call",
+        "a1 events: the 200 makes no directory read",
       );
       eq(
         must(a1j[0], "a1's first event").actor.id,

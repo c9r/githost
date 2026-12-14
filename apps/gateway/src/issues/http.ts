@@ -6,7 +6,7 @@ import type { DurableObjectStub } from "@cloudflare/workers-types";
 import type { Action } from "../auth/actions";
 import type { Association, Decision, PathGate } from "../auth/can";
 import type { Env } from "../env";
-import type { Kind } from "../registry";
+import type { Kind } from "../directory/directory";
 import type { Actor, Repo } from "../repo";
 import type { Result } from "./store";
 import { agentOwner } from "../api/shapes";

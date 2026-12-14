@@ -42,9 +42,6 @@ const names = JSON.stringify(["ana", "bo"]);
 
 describe("directory reads use an index", () => {
   it("every principals, repository and search query plans without a table scan", async () => {
-    // The Registry brings DB_ACCOUNTS up to the bundled migrations on first use.
-    const reg = env.REGISTRY.get(env.REGISTRY.idFromName("registry"));
-    await reg.accountsForWrite(["acceptance"]);
     const search = (text: string, sort?: string) =>
       reposQueries({
         q: parseMeta(text, REPO_FIELDS, ["name", "description"]),

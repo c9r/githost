@@ -2,7 +2,7 @@
 // from inside its own transactions, so a release change, the tag it creates and its event
 // commit together (PLAN.md shared decision 5). Asset bytes live in R2 under assetKey().
 import type { SqlStorage } from "@cloudflare/workers-types";
-import type { Kind } from "../registry";
+import type { Kind } from "../directory/directory";
 
 // Frozen: version 1 of the Repo DO's "releases" migrations (repo/schema.ts).
 // Change these tables with a new migration there, never here (src/migrate.ts, docs/selfhost/upgrading.md).

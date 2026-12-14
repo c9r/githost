@@ -8,15 +8,15 @@
 //   assignee, auto-merge it enabled is turned off;
 // - later @mentions of it reach its nearest active ancestor (events/notify.ts).
 // The moving happens on the retired agent's own Account DO alarm, a bounded page per alarm:
-// children: its own list (V2-2; D1 1 per page while a list from before fills) + ≤ RETIRE_PAGE Account + Registry 1 + owner list 1 (V2-2);
+// children: its own list (V2-2; D1 1 per page while a list from before fills) + ≤ RETIRE_PAGE Account + D1 1 + owner list 1 (V2-2);
 // work:     Inbox 1 + ≤ RETIRE_PAGE Repo, and on the last page one notice (1 sendBatch).
 import type { ChainLink, Subject } from "../auth/can";
 import type { AccountInfo } from "./account";
 import { type Env, repoStub, accountStubByLogin, ownerStub } from "../env";
-import { registryWrite } from "../registry-client";
+import { setCreator } from "../directory/accounts-d1";
 import type { EventActor } from "../events/emit";
 import { inboxStub } from "../events/notify";
-import type { Kind } from "../registry";
+import type { Kind } from "../directory/directory";
 import type { OpenWork } from "../search/involve";
 import { parseRepo } from "./names";
 
@@ -191,7 +191,7 @@ export type ChildPage = (
  * One page of children moving up: the retired agent's own agents (≤ RETIRE_PAGE) each get `to` as
  * creator and [to, …to's chain] as chain (Account.reparent; their own agents follow on their
  * alarms), then the directory and the owner's list say so. D1 1 + ≤ RETIRE_PAGE Account +
- * Registry 1 + the owner's Account 1. Revoked children move too, so the creator can restore them.
+ * D1 1 + the owner's Account 1. Revoked children move too, so the creator can restore them.
  */
 export async function moveChildren(
   env: Env,
@@ -211,7 +211,7 @@ export async function moveChildren(
       logins.map((l) => accountStubByLogin(env, l).reparent(s.to!, toChain)),
     )
   ).filter(Boolean).length;
-  await registryWrite(env, (r) => r.setCreator(logins, s.to!.id));
+  await setCreator(env, logins, s.to.id);
   if (agent.owner !== null)
     await ownerStub(env, agent.owner, agent.ownerId).setAgentsCreator(
       logins,

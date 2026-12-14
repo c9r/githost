@@ -32,7 +32,7 @@ import { authorizeAs } from "../auth/authorize";
 import { changedPaths, type EngineMerge, mergePullNow } from "./merge";
 import { actorId, type QueueBody, type RepoEvent } from "../events/emit";
 import { MAX_FOREIGN_REFS } from "../issues/store";
-import type { Kind } from "../registry";
+import type { Kind } from "../directory/directory";
 import { type ForkPush, forkDeleted, forkPushOf, syncForkPulls } from "./forks";
 import type { Owners } from "./owners";
 import { REF_PATHS } from "../overlap/store";

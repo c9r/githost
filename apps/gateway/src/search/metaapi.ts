@@ -2,7 +2,7 @@
 // administrators' POST /api/v3/search/reindex. Commits and issues are per repository, for the
 // repositories `repo:` names (src/search/scoped.ts): Account DO 1 (verify) + ≤5 Repo DO (access
 // and the query, one call each) + for commits engine 1 (display data from git) = ≤7.
-// Repositories: Account DO 1 + the caller's Tenant 1 (readable repositories) + DB_ACCOUNTS 1 (repos_fts,
+// Repositories: Account DO 1 + the caller's Tenant 1 (readable repositories) + the accounts D1 1 (repos_fts,
 // src/search/repos.ts) = 3; with repo: the readable check is authorizeAll's instead of the Tenant's.
 import type { Authenticated } from "../auth/authorize";
 import { engineFetch } from "../budget";
@@ -341,7 +341,7 @@ async function commitDetails(
 /**
  * GET /search/repositories: the caller's home Tenant (search_fts over the name and description of
  * every repository they hold a role on, own and fed): one call, an exact best match and total. A
- * site administrator searches the directory (DB_ACCOUNTS repos_fts), each query an index walk of
+ * site administrator searches the directory (the accounts D1 repos_fts), each query an index walk of
  * at most DIRECTORY_WALK rows and a count of at most 1,000 (search/repos.ts), with
  * incomplete_results where that left something out. With repo: (≤ 5, each
  * authorized), the named repositories the home doesn't hold (public ones read without a role)
@@ -474,7 +474,7 @@ async function repositories(
 /**
  * GET /search/issues without repo:, for the caller's own involvement (search/involve.ts): every
  * person qualifier must be @me, the caller, or an agent the caller owns. Verify + the readable
- * repositories (one Tenant DO call) + DB_ACCOUNTS 1 (only when a login other than the caller's
+ * repositories (one Tenant DO call) + the accounts D1 1 (only when a login other than the caller's
  * is named) + the caller's Inbox DO: ≤4. Repositories past MAX_READABLE: incomplete_results.
  */
 async function involvement(

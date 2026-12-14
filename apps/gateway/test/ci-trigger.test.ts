@@ -477,7 +477,6 @@ describe("ciConsumer", () => {
     const budget = new Budget(16, true);
     const counted = budgeted(env, budget, {
       REPO: "durable-object",
-      REGISTRY: "durable-object",
       packs: "r2",
     });
     await ciConsumer(b, counted);
