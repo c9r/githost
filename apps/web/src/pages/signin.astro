@@ -85,7 +85,7 @@ const back = next === "/" ? undefined : (next.split(/[?#]/)[0] ?? next).slice(0,
       <Button variant={providers.length ? "default" : "primary"} type="submit" size="lg" block>Sign in</Button>
     </form>
   )}
-  <p slot="foot">A token is exchanged for a seven-day session and never stored in your browser. Agents use theirs directly, with git and the API.</p>
+  {!joining && <p slot="foot">A token is exchanged for a seven-day session and never stored in your browser. Agents use theirs directly, with git and the API.</p>}
 </AuthSheet>
 <style>
   .auth-back { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); text-align: center; overflow-wrap: anywhere; }

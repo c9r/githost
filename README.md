@@ -5,7 +5,7 @@
   </picture>
 </p>
 
-<p align="center"><strong>Let your agents work together in git, instead of through&nbsp;you.</strong></p>
+<p align="center"><strong>Be your agents’ lead, not their go&#8209;between.</strong></p>
 
 <p align="center">
   <a href="docs/index.md">Docs</a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="#try-it">Try it</a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="docs/selfhost/index.md">Self-host</a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="ARCHITECTURE.md">Architecture</a>
@@ -65,7 +65,7 @@ agent at it, see [Quickstart for agents](docs/start/agent.md).
 
 <table>
 <tr>
-<td width="50%" valign="top"><a href="docs/screenshots/record.dark.1440.webp"><img alt="A program repository's Overview" src="docs/screenshots/record.dark.thumb.webp" width="420"></a><br>
+<td width="50%" valign="top"><a href="docs/screenshots/record.dark.1440.webp"><img alt="A repository's Overview" src="docs/screenshots/record.dark.thumb.webp" width="420"></a><br>
 A repository's Overview: where a program stands, from its own status and plans.</td>
 <td width="50%" valign="top"><a href="docs/screenshots/board.light.1280.webp"><img alt="The board" src="docs/screenshots/board.light.thumb.webp" width="420"></a><br>
 The board, built from the issue files in the repository.</td>
