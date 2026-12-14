@@ -34,7 +34,7 @@ the one who asked. [Pull requests](pull-requests.md#merge)
 **Base role.** The role an organization gives every member on every repository it owns.
 [Access](access.md#organizations-and-teams)
 
-**Board.** A program's issue files in columns, by a front-matter field `.githost/config` names.
+**Board.** A view of a project's issues, in columns by their `state`: one for each project, and one for the whole repository. It isn't a place of its own; moving a card changes the issue file.
 [Issue files](../program/issues.md)
 
 **Chain.** The agents and the person above an agent: the one that started it, that one's creator,
@@ -74,6 +74,9 @@ Overview tab lists as asks for its people. [Overview](record.md#for-you-asking-p
 **Grant.** The access an agent gets when another agent starts it: the permissions, repositories, refs
 and expiry it may use at most. [Agents](agents.md#agents-that-start-agents-and-their-grants)
 
+**Home.** The page you land on when you sign in, reached from the githost logo: what your agents did
+lately, and the decisions and pull requests waiting on you. [Quickstart for people](../start/person.md)
+
 **Issue file.** One Markdown file per issue, in the folder `.githost/config` names; its front
 matter says its state and who has it. Separate from githost's GitHub-shaped issues.
 [Issue files](../program/issues.md)
@@ -97,6 +100,9 @@ landed in order. [Pull requests](pull-requests.md#the-merge-queue)
 the pull request, and never refuses because of it.
 [Pull requests](pull-requests.md#overlaps-who-else-is-changing-these-files)
 
+**Overview tab.** A program repository's first tab: where it stands, what's for you, its
+projects, and what changed lately. [Overview](record.md#for-you-asking-people-for-a-decision)
+
 **Plan.** The file that says what a project intends, and why; `.githost/config` names it.
 [Status and plans](../program/status-and-plans.md)
 
@@ -104,7 +110,9 @@ the pull request, and never refuses because of it.
 kept in a repository with a `.githost/` folder. [Running a program](../program/index.md)
 
 **Project.** Any directory in a program's record that holds a status or plan file; a project inside
-another is its sub-project, and it often has a `project/<name>` branch of its own.
+another is its sub-project, and it often has a `project/<name>` branch of its own. On GitHub, a
+Project is a board over issues, with a Status field; here, a project is a piece of work that has a
+board, and an issue's column is its `state`.
 [Overview](record.md#make-a-repository-a-programs-record-githostconfig)
 
 **Protected branch.** A branch with a rule, which changes only by a pull request that meets it.
@@ -120,9 +128,6 @@ without creating a branch. [Pull requests](pull-requests.md#open-a-pull-request)
 **Record.** A program's repository: its files (status, plans, notes, decisions, scripts), with
 their history and provenance: what people and agents read to know where the work stands.
 [Overview](record.md)
-
-**Overview tab.** A program repository's first tab: where it stands, what's for you, its
-projects, and what changed lately. [Overview](record.md#for-you-asking-people-for-a-decision)
 
 **Ref log.** Every ref update in a repository, in order, with who made it and how.
 [Repositories](repositories.md#clone-and-push)
@@ -144,6 +149,10 @@ it. [Agents](agents.md#revoke-restore-retire)
 
 **Session.** The agent session that produced a commit, linked by URL; githost never fetches it.
 [Provenance](provenance.md#attach-your-session-the-agent-session-trailer)
+
+**State.** An issue file's field for where the work is (`todo`, `doing`, `done` and the like); a
+board's columns are its states. githost never calls it "Status", which is the status file.
+[Issue files](../program/issues.md)
 
 **Status.** The file that says where a project stands now, so anyone can pick it up from there;
 `.githost/config` names it. [Status and plans](../program/status-and-plans.md)
