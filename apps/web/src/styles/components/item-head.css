@@ -1,9 +1,17 @@
 /* ---- ItemHeader: a pull request's or an issue's head (PullHeader, the issue page). The title and
    its number with the actions top right beside it, then the state and author line, then whose move
-   it is. On a phone too: put last, a lone Edit floated between the next-step band and the tabs,
-   belonging to nothing (the sweep, 2026-12-13). The title is the page's one large line, a tight,
-   calm 30px; size and position lead, not weight. */
-.item-head-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "title actions" "meta meta" "waiting waiting"; gap: var(--space-3); }
+   it is. On a phone the actions are a row of their own above the title, at its right, as GitHub's
+   are: put last, a lone Edit floated between the next-step band and the tabs, belonging to nothing,
+   and beside the title two buttons squeezed it to a third of the width (the sweep, 2026-12-13).
+   The title is the page's one large line, a tight, calm 30px; size and position lead, not weight. */
+.item-head-row { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-areas: "title" "meta" "waiting"; gap: var(--space-3); }
+@media (max-width: 33.99rem) {
+  .item-head-row:has(> .item-head-acts) { grid-template-areas: "actions" "title" "meta" "waiting"; }
+  .item-head-row > .item-head-acts { justify-self: end; }
+}
+@media (min-width: 34rem) {
+  .item-head-row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "title actions" "meta meta" "waiting waiting"; }
+}
 .item-head-acts { grid-area: actions; align-self: start; padding-top: var(--space-1); }
 .item-head-title { grid-area: title; margin: 0; font-size: var(--text-title); font-weight: var(--fw-semibold); line-height: 1.2; letter-spacing: var(--tracking-title); overflow-wrap: anywhere; min-width: 0; text-wrap: balance; }
 .item-head-title .num { color: var(--fg-subtle); font-weight: var(--fw-normal); letter-spacing: 0; }
