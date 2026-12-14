@@ -1000,5 +1000,22 @@ export async function run(t: Helpers) {
       await git(work, "checkout", "-q", "main");
     },
   );
+
+  await check(
+    "push limits: a push of more than 3 tags says on its remote: lines that they got no events",
+    async () => {
+      for (const t of ["t1", "t2", "t3", "t4"]) await git(work, "tag", t);
+      const four = await push(bot, [], "t1", "t2", "t3", "t4");
+      eq(four.code, 0, `push: ${four.stderr}`);
+      expect(
+        /remote: githost: 4 tags in this push got no events/.test(four.stderr),
+        `stderr: ${four.stderr}`,
+      );
+      for (const t of ["t5", "t6"]) await git(work, "tag", t);
+      const two = await push(bot, [], "t5", "t6");
+      eq(two.code, 0, `push: ${two.stderr}`);
+      expect(!/got no events/.test(two.stderr), `stderr: ${two.stderr}`);
+    },
+  );
   await hooks.close();
 }

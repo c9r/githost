@@ -228,6 +228,16 @@ describe("dispatchFor", () => {
     // Absent (a merge, a release's tag, past the engine's tips): dispatched as before.
     expect(dispatchFor(push("acceptance/x", "e1"))?.sha).toBe(B);
   });
+  it("a push event past its push's first refs that start runs (workflows_skipped) starts none", () => {
+    expect(
+      dispatchFor(
+        push("acceptance/x", "e1", {
+          has_workflows: true,
+          workflows_skipped: true,
+        }),
+      ),
+    ).toBeUndefined();
+  });
   it("pull_request opened, synchronize, reopened run, with pr.action; others don't", () => {
     for (const action of ["opened", "synchronize", "reopened"])
       expect(dispatchFor(pr("acceptance/x", "e", action))).toEqual({

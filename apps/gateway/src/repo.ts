@@ -542,10 +542,39 @@ const RECLAIM_RETRY_MS = 10 * 60_000;
  */
 const ORPHAN_AGE_MS = 24 * 3600_000;
 
-/** Ref updates in one push past which only the default branch and the first few get events. */
-export const MAX_PUSH_EVENTS = 20;
+/**
+ * Ref updates in one push past which only the default branch and the first ones get events:
+ * GitHub's (it creates none past 5,000 branches). Each is a row in the outbox, which sends them
+ * in bounded turns; the pusher is told of any past it (PushUnsaid).
+ */
+export const MAX_PUSH_EVENTS = 5000;
 /** As GitHub: a push of more tags than this creates no events for its tags. */
 export const MAX_PUSH_TAG_EVENTS = 3;
+/**
+ * Refs of one push whose push events start workflow runs, at most (the default branch always
+ * among them): the rest get their events, marked `workflows_skipped` (ci/trigger.ts), so one
+ * push never queues thousands of runs. The pusher is told (PushUnsaid).
+ */
+export const MAX_PUSH_WORKFLOWS = 20;
+
+/** Refs of one push, past `quiet`, whose events start no workflow runs: past the first MAX_PUSH_WORKFLOWS. */
+export function runlessRefs(
+  updates: { ref: string }[],
+  head: string | undefined,
+  quiet: Set<string>,
+): Set<string> {
+  const out = new Set<string>();
+  const isDefault = (ref: string) =>
+    ref === (head ?? "refs/heads/main") ||
+    (head === undefined && ref === "refs/heads/master");
+  let left = MAX_PUSH_WORKFLOWS;
+  for (const u of updates) {
+    if (isDefault(u.ref) || quiet.has(u.ref)) continue;
+    if (left > 0) left--;
+    else out.add(u.ref);
+  }
+  return out;
+}
 
 /**
  * The refs of one push that get no events (push, create, delete; so no webhooks, workflows or
@@ -571,6 +600,48 @@ export function quietRefs(
     else quiet.add(u.ref);
   }
   return quiet;
+}
+
+/**
+ * What a push didn't do for some of its refs, for the pusher's `remote:` lines (git.ts): refs
+ * that got no events (tags past MAX_PUSH_TAG_EVENTS, other refs past MAX_PUSH_EVENTS), and
+ * branches whose changed paths weren't all read (past the engine's 200 a tip, or past its 21
+ * tips a push), so overlap notices and watches may miss what they changed.
+ */
+export interface PushUnsaid {
+  tags: number;
+  refs: number;
+  /** Refs that got events but whose pushes start no workflow runs (past MAX_PUSH_WORKFLOWS). */
+  runs: number;
+  unchecked: number;
+}
+
+/** The pusher's `remote:` lines for what a push didn't do (git.ts), none when it did it all. */
+export function unsaidLines(u: PushUnsaid): string[] {
+  const n = (k: number, one: string, many: string) =>
+    `${k} ${k === 1 ? one : many}`;
+  return [
+    ...(u.tags > 0
+      ? [
+          `githost: ${n(u.tags, "tag", "tags")} in this push got no events (no webhooks, workflows or feed entries): as on GitHub, a push of more than ${MAX_PUSH_TAG_EVENTS} tags creates none for its tags. Push at most ${MAX_PUSH_TAG_EVENTS} at a time to have them.`,
+        ]
+      : []),
+    ...(u.refs > 0
+      ? [
+          `githost: ${n(u.refs, "ref", "refs")} past the first ${MAX_PUSH_EVENTS.toLocaleString("en-US")} in this push got no events (no webhooks, workflows or feed entries). Push them in smaller groups to have them.`,
+        ]
+      : []),
+    ...(u.runs > 0
+      ? [
+          `githost: ${n(u.runs, "ref", "refs")} in this push got events but start no workflow runs: githost starts runs for at most ${MAX_PUSH_WORKFLOWS} refs a push. Push them in smaller groups, or dispatch the workflows, to run them.`,
+        ]
+      : []),
+    ...(u.unchecked > 0
+      ? [
+          `githost: ${n(u.unchecked, "branch", "branches")} changed more paths than githost reads for one push (200 a branch, 21 branches a push): overlap notices and path watches may miss what ${u.unchecked === 1 ? "it" : "they"} changed.`,
+        ]
+      : []),
+  ];
 }
 
 /** What access() may also answer, saving the request a second call (git: receive-pack's pushStart(), info/refs' advertisement). */
@@ -4101,6 +4172,8 @@ export class Repo extends CountedDurableObject<Env> {
         // Ours: false when the new tip has no `.github/workflows/*.yml|*.yaml` (the engine looked
         // at receive), so CI starts no runner for it (ci/trigger.ts); absent when not known.
         ...(u.workflows === undefined ? {} : { has_workflows: u.workflows }),
+        // Ours: past the first MAX_PUSH_WORKFLOWS refs of its push, no workflow runs (ci/trigger.ts).
+        ...(this.runless.has(u.ref) ? { workflows_skipped: true } : {}),
         // Ours: this fork branch's pull requests into the network, so the router hands the push
         // to collab's consumer (pulls/consumer.ts), which re-syncs them FORK_PULLS_FOLLOWED per
         // invocation. At most FORK_PULLS_LISTED, which keeps the envelope small.
@@ -4225,6 +4298,7 @@ export class Repo extends CountedDurableObject<Env> {
   ): Promise<{
     results: { ref: string; error: string | null }[];
     overlaps: ov.PushOverlap[];
+    unsaid?: PushUnsaid | undefined;
   }> {
     this.pushing = pushed ?? null;
     try {
@@ -4249,6 +4323,8 @@ export class Repo extends CountedDurableObject<Env> {
    * Cleared in `finally`.
    */
   private pushing: prov.PushProvenance | null = null;
+  /** The refs of the push being applied whose events start no workflow runs (runlessRefs). */
+  private runless = new Set<string>();
 
   private async updateNow(
     actor: string | Actor,
@@ -4263,6 +4339,7 @@ export class Repo extends CountedDurableObject<Env> {
   ): Promise<{
     results: { ref: string; error: string | null }[];
     overlaps: ov.PushOverlap[];
+    unsaid?: PushUnsaid | undefined;
   }> {
     const a: Actor =
       typeof actor === "string"
@@ -4334,8 +4411,29 @@ export class Repo extends CountedDurableObject<Env> {
         );
       }
       const quiet = quietRefs(applied, this.headRef());
-      for (const u of applied)
-        this.apply(a, u, u.reason ?? "push", now, quiet.has(u.ref));
+      const runless = runlessRefs(applied, this.headRef(), quiet);
+      this.runless = runless;
+      try {
+        for (const u of applied)
+          this.apply(a, u, u.reason ?? "push", now, quiet.has(u.ref));
+      } finally {
+        this.runless = new Set();
+      }
+      const quietTags = [...quiet].filter((r) => r.startsWith("refs/tags/"));
+      const unsaid: PushUnsaid = {
+        tags: quietTags.length,
+        refs: quiet.size - quietTags.length,
+        runs: runless.size,
+        unchecked: applied.filter(
+          (u) =>
+            u.ref.startsWith("refs/heads/") &&
+            u.new !== ZERO_ID &&
+            u.edited === undefined &&
+            (u.paths === undefined ||
+              u.paths.paths === null ||
+              u.paths.truncated === true),
+        ).length,
+      };
       if (within !== undefined && allOk) within();
       if (
         pack?.commits !== undefined &&
@@ -4402,14 +4500,18 @@ export class Repo extends CountedDurableObject<Env> {
         if (wt.pend(this.sql, a, u.ref, head, u.old, u.new, changed, now, oids))
           recorded = true;
       }
-      return { results, recorded };
+      return { results, recorded, unsaid };
     });
     if (done.recorded) await retainBy(this.ctx.storage, "overlap", Date.now());
     await this.mirrorDue();
     await this.flush();
     if (pack !== undefined) await this.scheduleRepack();
     await this.scheduleReclaim();
-    return { results: done.results, overlaps };
+    return {
+      results: done.results,
+      overlaps,
+      ...("unsaid" in done ? { unsaid: done.unsaid } : {}),
+    };
   }
 
   // ---- server-side commits (program projects/platform/notebooks/conversations.md, "W as a product") ----

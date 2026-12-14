@@ -121,6 +121,8 @@ export function dispatchFor(ev: Envelope): NewDispatch | undefined {
     // The engine found no workflow files at the new tip: nothing would run, so no runner starts
     // (a container each, in production). Only an explicit false: merges and the rest dispatch.
     if (p.has_workflows === false) return undefined;
+    // Past the first refs of a push that start runs (repo.ts MAX_PUSH_WORKFLOWS): the pusher was told.
+    if (p.workflows_skipped === true) return undefined;
     const before =
       typeof p.before === "string" && /^[0-9a-f]{40}$/.test(p.before)
         ? p.before
