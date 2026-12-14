@@ -102,27 +102,27 @@ const caption = `${f.state === "all" ? "All" : f.state === "open" ? "Open" : "Cl
         { label: "All", href: at({ state: "all" }), current: f.state === "all" },
       ]} />
       <div slot="filters" class="filter-menus">
-        <Menu label={f.label ? `Label: ${f.label}` : "Label"} caret align="end" summaryClass="btn btn-sm">
+        <Menu label={f.label ? `Label: ${f.label}` : "Label"} caret align="end" summaryClass="btn btn-sm" open={sl !== null && sl.q !== ""}>
           <p class="menu-head" id="filter-labels">Filter by label</p>
-          {sl && <MenuFilter name="labels_q" value={sl.q} label="Find a label" shown={labels.items.length} total={sl.total} noun={["label", "labels"]} hash="filter-labels" />}
+          {sl && <MenuFilter name="labels_q" value={sl.q} label="Find a label" shown={labels.items.length} total={sl.total} noun={["label", "labels"]} hash="filter-labels" focus={sl.q !== ""} />}
           <ul class="menu-list">
             {f.label && <li><a href={at({ label: undefined })}><Icon name="x" />Any label</a></li>}
             {labels.items.length === 0 && <li class="menu-note">No labels yet</li>}
             {labels.items.map((l) => <li><a href={at({ label: l.name })} aria-current={f.label === l.name ? "true" : undefined}><IssueLabel label={l} /></a></li>)}
           </ul>
         </Menu>
-        <Menu label={f.assignee ? `Assignee: ${assigneeTitle(f.assignee)}` : "Assignee"} caret align="end" summaryClass="btn btn-sm">
+        <Menu label={f.assignee ? `Assignee: ${assigneeTitle(f.assignee)}` : "Assignee"} caret align="end" summaryClass="btn btn-sm" open={sa !== null && sa.q !== ""}>
           <p class="menu-head" id="filter-assignees">Filter by assignee</p>
-          {sa && <MenuFilter name="assignees_q" value={sa.q} label="Find someone" shown={people.items.length} total={sa.total} noun={["person", "people"]} hash="filter-assignees" />}
+          {sa && <MenuFilter name="assignees_q" value={sa.q} label="Find someone" shown={people.items.length} total={sa.total} noun={["person", "people"]} hash="filter-assignees" focus={sa.q !== ""} />}
           <ul class="menu-list">
             {f.assignee && <li><a href={at({ assignee: undefined })}><Icon name="x" />Anyone or no one</a></li>}
             <li><a href={at({ assignee: "none" })} aria-current={f.assignee === "none" ? "true" : undefined}>Assigned to no one</a></li>
             {people.items.map((u) => <li><a href={at({ assignee: u.login })} aria-current={f.assignee === u.login ? "true" : undefined}><IdentityMark name={u.login} kind={kindOf(u)} size={16} />{u.login}<span class="kind">{u.type === "Bot" ? "agent" : "user"}</span></a></li>)}
           </ul>
         </Menu>
-        <Menu label={f.milestone ? `Milestone: ${milestoneTitle(f.milestone)}` : "Milestone"} caret align="end" summaryClass="btn btn-sm">
+        <Menu label={f.milestone ? `Milestone: ${milestoneTitle(f.milestone)}` : "Milestone"} caret align="end" summaryClass="btn btn-sm" open={sm !== null && sm.q !== ""}>
           <p class="menu-head" id="filter-milestones">Filter by milestone</p>
-          {sm && <MenuFilter name="milestones_q" value={sm.q} label="Find a milestone" shown={milestones.items.length} total={sm.total} noun={["milestone", "milestones"]} hash="filter-milestones" />}
+          {sm && <MenuFilter name="milestones_q" value={sm.q} label="Find a milestone" shown={milestones.items.length} total={sm.total} noun={["milestone", "milestones"]} hash="filter-milestones" focus={sm.q !== ""} />}
           <ul class="menu-list">
             {f.milestone && <li><a href={at({ milestone: undefined })}><Icon name="x" />Any milestone</a></li>}
             <li><a href={at({ milestone: "none" })} aria-current={f.milestone === "none" ? "true" : undefined}>No milestone</a></li>

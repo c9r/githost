@@ -103,7 +103,19 @@ const current: SectionKey | null = section === "reviews" || section === "pulls" 
       // without this.
       // 1. After a form post redirects back, move focus to its outcome (data-focus-on-load), so
       //    keyboard and screen reader users land on it, not on the top of the page.
-      document.querySelector<HTMLElement>("[data-focus-on-load]")?.focus();
+      //    A popover the server wants open (data-open: a refused form, a searched menu) shows
+      //    first, as a real popover, so the focus can land in it.
+      for (const p of document.querySelectorAll<HTMLElement>("[popover][data-open]")) {
+        p.removeAttribute("data-open");
+        p.showPopover();
+      }
+      const landing = document.querySelector<HTMLElement>("[data-focus-on-load]");
+      landing?.focus();
+      // A page loaded with a fragment (a searched menu's #filter-labels) scrolls to it once it's
+      // loaded, and that takes the focus away in both engines: give it back afterwards.
+      if (landing !== null && location.hash !== "") {
+        addEventListener("load", () => setTimeout(() => landing.focus({ preventScroll: true })), { once: true });
+      }
 
       // 2. The drawer, a <dialog> opened by an invoker command, in engines without those (Safari
       //    before 26.2, Chrome before 135): open and close it by script, and where closedby is
@@ -153,7 +165,9 @@ const current: SectionKey | null = section === "reviews" || section === "pulls" 
       document.addEventListener("focusout", (e) => {
         const open = e.target instanceof Element ? openPanel(e.target) : null;
         const to = e.relatedTarget;
-        if (open === null || !(to instanceof Node) || open.menu.contains(to)) return;
+        // Focus moving to an ancestor (main, the body) is a click on something that doesn't take
+        // focus (WebKit doesn't focus a clicked button or link): the click is on its way, so stay.
+        if (open === null || !(to instanceof Node) || open.menu.contains(to) || to.contains(open.menu)) return;
         open.panel.hidePopover();
       });
       // Arrow keys walk an open menu (a Popover that's a Menu; a form's fields keep their own): Down and Up between its items (Down from the button goes to
