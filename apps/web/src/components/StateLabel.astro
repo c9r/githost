@@ -25,8 +25,10 @@ interface Props {
   /** The word shown; defaults to the state, in words. */
   label?: string;
   size?: "sm" | "md";
+  /** For a page whose island keeps the label current (the session page). */
+  id?: string;
 }
-const { state, kind = "pull", label, size = "md" } = Astro.props;
+const { state, kind = "pull", label, size = "md", id } = Astro.props;
 const l = lookOf(state, kind);
 ---
-<span class:list={["state", `label-${l.v}`, { "state-sm": size === "sm" }]}><Icon name={l.icon} size={size === "sm" ? 12 : 16} />{label ?? l.word ?? state.replace(/_/g, " ")}</span>
+<span id={id} class:list={["state", `label-${l.v}`, { "state-sm": size === "sm" }]}><Icon name={l.icon} size={size === "sm" ? 12 : 16} />{label ?? l.word ?? state.replace(/_/g, " ")}</span>

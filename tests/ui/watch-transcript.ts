@@ -55,7 +55,7 @@ const tool = (name: string, input: object, result: string) => {
 let browser: Browser | undefined;
 try {
   browser = engine === "webkit" ? await webkit.connect(process.env.PROGRAM_WEBKIT!, { timeout: 120_000 }) : await chromium.connectOverCDP(process.env.PROGRAM_BROWSER!, { timeout: 120_000 });
-  const ctx = browser.contexts()[0] && engine !== "webkit" ? browser.contexts()[0]! : await browser.newContext();
+  const ctx = browser.contexts()[0] !== undefined && engine !== "webkit" ? browser.contexts()[0]! : await browser.newContext();
   await ctx.addCookies([{ name: "githost_session", value: session, url: BASE }]);
   const page = await ctx.newPage();
   await page.setViewportSize({ width, height: width < 600 ? 844 : 900 });
@@ -92,7 +92,7 @@ try {
     const job = ((await (await fetch(`${BASE}/api/runner/jobs/take`, { method: "POST", headers: { authorization: `Bearer ${runner}`, "content-type": "application/json" }, body: JSON.stringify({ wait: 0 }) })).json()) as { job: { id: string } | null }).job;
     await page.waitForTimeout(13000);
     await shot("5-stopping");
-    if (job) await fetch(`${BASE}/api/runner/jobs/${job.id}/ack`, { method: "POST", headers: { authorization: `Bearer ${runner}`, "content-type": "application/json" }, body: JSON.stringify({ ok: true, kept: [] }) });
+    if (job !== null) await fetch(`${BASE}/api/runner/jobs/${job.id}/ack`, { method: "POST", headers: { authorization: `Bearer ${runner}`, "content-type": "application/json" }, body: JSON.stringify({ ok: true, kept: [] }) });
     await fetch(`${BASE}/api/runner/sessions/${live}/transcript?offset=${await end()}&final=1`, { method: "PUT", headers: { authorization: `Bearer ${runner}` }, body: new Uint8Array() });
     await page.waitForTimeout(13000);
     await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));

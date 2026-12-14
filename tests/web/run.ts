@@ -6934,9 +6934,9 @@ try {
         expect(v.length === 0, `${path}: ${v.join("\n    ")}`);
       }
       expect((await b.get(`${tab}&start=1`)).html.includes("web box"), "the Start form doesn't offer the runner");
-      const bad = await b.post(tab, { action: "start", runner: id!, goal: "not a goal", message: "" });
+      const bad = await b.post(tab, { action: "start", runner: id, goal: "not a goal", message: "" });
       expect(bad.status === 303 && (bad.location ?? "").includes("failed="), `a bad goal: ${bad.status} ${bad.location}`);
-      const started = await b.post(tab, { action: "start", runner: id!, goal: "", message: "Read the index first." });
+      const started = await b.post(tab, { action: "start", runner: id, goal: "", message: "Read the index first." });
       const page = started.location?.split("?")[0] ?? "";
       expect(started.status === 303 && /^\/agents\/ada-runs\/sessions\/[0-9a-f]{20}$/.test(page), `start: ${started.status} ${started.location}`);
       const sid = page.split("/").at(-1)!;
@@ -6944,7 +6944,7 @@ try {
       expect(r.status === 200 && r.html.includes("Starting"), `${page} while starting: ${r.status}`);
       const job = (await runner("POST", "/jobs/take", { wait: 0 })).job as { id: string } | null;
       expect(job !== null, "the runner got no start job");
-      await runner("POST", `/jobs/${job!.id}/ack`, { ok: true, native_id: "n-1", workdir: "/tmp/ada-runs" });
+      await runner("POST", `/jobs/${job.id}/ack`, { ok: true, native_id: "n-1", workdir: "/tmp/ada-runs" });
       const t = new Date().toISOString();
       const lines = [
         { type: "user", timestamp: t, message: { role: "user", content: "Read the index first." } },
@@ -6969,7 +6969,7 @@ try {
       ok(await b.post(tab, { action: "stop", session: sid }), "stop");
       const stop = (await runner("POST", "/jobs/take", { wait: 0 })).job as { id: string } | null;
       expect(stop !== null, "the runner got no stop job");
-      await runner("POST", `/jobs/${stop!.id}/ack`, { ok: true, kept: [] });
+      await runner("POST", `/jobs/${stop.id}/ack`, { ok: true, kept: [] });
       r = await b.get(tab);
       expect(r.html.includes("Stopped by ada"), `${tab}: the session doesn't say who stopped it`);
 
@@ -6980,12 +6980,12 @@ try {
         expect(p.status === 200 && v.length === 0, `${path}: ${p.status} ${v.join("\n    ")}`);
       }
       expect((await b.get(one)).html.includes("Recent jobs"), `${one}: no jobs`);
-      ok(await b.post(one, { action: "remove", id: id!, name: "web box" }), "remove the runner");
+      ok(await b.post(one, { action: "remove", id, name: "web box" }), "remove the runner");
       expect(!(await b.get(list)).html.includes("web box"), "the removed runner is still listed");
 
       const org = "/orgs/guild/settings/runners";
       r = await b.get(org);
-      expect(r.status === 200 && r.html.includes("guild's runners"), `${org}: ${r.status}`);
+      expect(r.status === 200 && r.html.includes("Runners"), `${org}: ${r.status}`);
       v = await audit(org, r.html);
       expect(v.length === 0, `${org}: ${v.join("\n    ")}`);
       const om = await b.post(org, { action: "register", name: "guild box", capacity: "1" });

@@ -43,6 +43,13 @@ export interface Compact {
 }
 
 const str = (v: unknown): string | null => (typeof v === "string" && v !== "" ? v : null);
+/** A string or number field as text; anything else as `or`. */
+const txt = (v: unknown, or = ""): string => (typeof v === "string" ? v : typeof v === "number" ? String(v) : or);
+/** A form field as text ("" when absent or a file). */
+const field = (f: FormData, k: string): string => {
+  const v = f.get(k);
+  return typeof v === "string" ? v : "";
+};
 const time = (v: unknown): number | null => (typeof v === "string" ? Date.parse(v) : null);
 
 export function goalOf(v: unknown): Goal | null {
@@ -56,14 +63,14 @@ export function goalOf(v: unknown): Goal | null {
 
 export function sessionOf(s: Json): AgentSession {
   return {
-    id: String(s.id),
-    agent: String(s.agent ?? ""),
-    runner: String(s.runner ?? ""),
-    harness: String(s.harness ?? ""),
+    id: txt(s.id),
+    agent: txt(s.agent, ""),
+    runner: txt(s.runner, ""),
+    harness: txt(s.harness, ""),
     state: (str(s.state) ?? "ended") as SessionState,
     since: time(s.since) ?? 0,
     startedAt: time(s.started_at) ?? 0,
-    startedBy: String(s.started_by ?? ""),
+    startedBy: txt(s.started_by, ""),
     goal: goalOf(s.goal),
     message: str(s.message),
     goalSetAt: time(s.goal_set_at),
@@ -98,11 +105,11 @@ export async function loadSessions(api: Api, agent: string): Promise<{ compact: 
 }
 
 export const startSession = async (api: Api, agent: string, b: { runner: string; goal: Goal | null; message: string | null }) =>
-  sessionOf(await api.v3send<Json>("POST", agentBase(agent), { runner: b.runner, ...(b.goal ? { goal: b.goal } : {}), ...(b.message ? { message: b.message } : {}) }));
+  sessionOf(await api.v3send<Json>("POST", agentBase(agent), { runner: b.runner, ...(b.goal !== null ? { goal: b.goal } : {}), ...(b.message !== null && b.message !== "" ? { message: b.message } : {}) }));
 export const setGoal = async (api: Api, agent: string, id: string, goal: Goal | null, message: string | null) =>
-  sessionOf(await api.v3send<Json>("PATCH", `${agentBase(agent)}/${encodeURIComponent(id)}`, { goal, ...(message ? { message } : {}) }));
+  sessionOf(await api.v3send<Json>("PATCH", `${agentBase(agent)}/${encodeURIComponent(id)}`, { goal, ...(message !== null && message !== "" ? { message } : {}) }));
 export const renewSession = async (api: Api, agent: string, id: string, b: { goal?: Goal | null | undefined; message: string | null }) =>
-  sessionOf(await api.v3send<Json>("POST", `${agentBase(agent)}/${encodeURIComponent(id)}/renew`, { ...(b.goal !== undefined ? { goal: b.goal } : {}), ...(b.message ? { message: b.message } : {}) }));
+  sessionOf(await api.v3send<Json>("POST", `${agentBase(agent)}/${encodeURIComponent(id)}/renew`, { ...(b.goal !== undefined ? { goal: b.goal } : {}), ...(b.message !== null && b.message !== "" ? { message: b.message } : {}) }));
 export const stopSession = (api: Api, agent: string, id: string) => api.v3send<Json>("POST", `${agentBase(agent)}/${encodeURIComponent(id)}/stop`);
 export const wakeSession = (api: Api, agent: string, id: string) => api.v3send<Json>("POST", `${agentBase(agent)}/${encodeURIComponent(id)}/wake`);
 
@@ -135,7 +142,7 @@ export function pageOf(text: string, headers: Headers, offset: number): Transcri
   const link = headers.get("link") ?? "";
   const m = /<[^>]*[?&]offset=(\d+)[^>]*>;\s*rel="next"/.exec(link);
   const bytes = Number(headers.get("x-githost-transcript-bytes") ?? offset + new TextEncoder().encode(text).length);
-  return { text, next: m ? Number(m[1]) : null, bytes, complete: headers.get("x-githost-transcript-complete") === "true" };
+  return { text, next: m !== null ? Number(m[1]) : null, bytes, complete: headers.get("x-githost-transcript-complete") === "true" };
 }
 
 /** Runners (the owner's: a person's or an organization's). */
@@ -159,21 +166,21 @@ export interface Runner {
 export function runnerOf(r: Json): Runner {
   const arr = (v: unknown) => (Array.isArray(v) ? (v as Json[]) : []);
   return {
-    id: String(r.id),
-    name: String(r.name ?? ""),
-    kind: String(r.kind ?? "local"),
+    id: txt(r.id),
+    name: txt(r.name, ""),
+    kind: txt(r.kind, "local"),
     capacity: Number(r.capacity ?? 0),
-    owner: String(r.owner ?? ""),
+    owner: txt(r.owner, ""),
     createdAt: time(r.created_at),
     createdBy: str(r.created_by),
     lastUsedAt: time(r.last_used_at),
     seenAt: time(r.seen_at),
     diskFree: typeof r.disk_free === "number" ? r.disk_free : null,
-    sessions: arr(r.sessions).map((s) => ({ id: String(s.id), agent: String(s.agent), state: String(s.state), since: time(s.since), why: str(s.why) })),
-    folders: arr(r.folders).map((f) => ({ agent: String(f.agent), bytes: Number(f.bytes ?? 0), at: time(f.at) })),
+    sessions: arr(r.sessions).map((s) => ({ id: txt(s.id), agent: txt(s.agent), state: txt(s.state), since: time(s.since), why: str(s.why) })),
+    folders: arr(r.folders).map((f) => ({ agent: txt(f.agent), bytes: Number(f.bytes ?? 0), at: time(f.at) })),
     jobs: arr(r.jobs).map((j) => {
       const result = (typeof j.result === "object" && j.result !== null ? j.result : {}) as Json;
-      return { id: String(j.id), kind: String(j.kind), agent: String(j.agent ?? ""), session: str(j.session), state: String(j.state ?? ""), tries: Number(j.tries ?? 0), createdAt: time(j.created_at), doneAt: time(j.done_at), error: str(result.error) };
+      return { id: txt(j.id), kind: txt(j.kind), agent: txt(j.agent, ""), session: str(j.session), state: txt(j.state, ""), tries: Number(j.tries ?? 0), createdAt: time(j.created_at), doneAt: time(j.done_at), error: str(result.error) };
     }),
   };
 }
@@ -188,7 +195,7 @@ export async function listRunners(api: Api, org: string | null): Promise<Runner[
 export const loadRunner = async (api: Api, org: string | null, id: string) => runnerOf(await api.v3<Json>(`${runnersBase(org)}/${encodeURIComponent(id)}`));
 export async function registerRunner(api: Api, org: string | null, name: string, capacity: number): Promise<{ runner: Runner; token: string }> {
   const r = await api.v3send<Json>("POST", runnersBase(org), { name, capacity });
-  return { runner: runnerOf(r), token: String(r.token ?? "") };
+  return { runner: runnerOf(r), token: txt(r.token, "") };
 }
 export const setCapacity = async (api: Api, org: string | null, id: string, capacity: number) =>
   runnerOf(await api.v3send<Json>("PATCH", `${runnersBase(org)}/${encodeURIComponent(id)}`, { capacity }));
@@ -215,9 +222,9 @@ export function parseGoal(v: string): Goal | null | undefined {
   const t = v.trim();
   if (t === "") return null;
   const n = /^([^/\s#]+\/[^/\s#]+)#(\d+)$/.exec(t);
-  if (n) return { repo: n[1]!, number: Number(n[2]) };
+  if (n !== null) return { repo: n[1]!, number: Number(n[2]) };
   const p = /^([^/\s#]+\/[^/\s#]+)\/(\S+\.md)$/.exec(t);
-  if (p) return { repo: p[1]!, path: p[2]! };
+  if (p !== null) return { repo: p[1]!, path: p[2]! };
   return undefined;
 }
 export const goalInput = (g: Goal | null) => (g === null ? "" : "number" in g ? `${g.repo}#${g.number}` : `${g.repo}/${g.path}`);
@@ -235,13 +242,13 @@ export function shownState(s: AgentSession): string {
  */
 export function endedWords(s: AgentSession, renewedBy: string | null): string {
   const why = s.endedWhy ?? "";
-  const by = (who: string | null) => (who ? ` by ${who}` : "");
+  const by = (who: string | null) => (who !== null && who !== "" ? ` by ${who}` : "");
   if (why === "stopped") return `Stopped${by(s.endedBy)}`;
   if (why === "renewed") return `Renewed${by(renewedBy ?? s.endedBy)}`;
   if (why === "retired") return `Retired${by(s.endedBy)}`;
   if (why.startsWith("failed")) return "Failed to start";
   if (why === "") return "Ended";
-  return `Ended on the runner: ${why.replace(/^ended on the runner:?\s*/, "") || "no reason given"}`;
+  return `Ended on the runner: ${why.replace(/^ended on the runner:?\s*/, "") !== "" ? why.replace(/^ended on the runner:?\s*/, "") : "no reason given"}`;
 }
 
 /** Bytes in words: "182 GB", "412 MB". */
@@ -265,19 +272,19 @@ export async function runnersPost(
   org: string | null,
   form: FormData,
 ): Promise<{ redirect: string } | { created: Runner; token: string } | { formError: string }> {
-  const action = String(form.get("action") ?? "");
+  const action = field(form, "action");
   const list = org === null ? "/settings/runners" : `/orgs/${encodeURIComponent(org)}/settings/runners`;
   const back = (path: string, q: Record<string, string>) => ({ redirect: `${path}?${new URLSearchParams(q)}` });
   try {
     if (action === "register") {
-      const name = String(form.get("name") ?? "").trim();
+      const name = field(form, "name").trim();
       const capacity = Number(form.get("capacity") ?? 4);
       if (name === "") return { formError: "A runner needs a name: the machine's, so you know which one it is." };
       if (!Number.isInteger(capacity) || capacity < 1 || capacity > 64) return { formError: "Capacity is a whole number from 1 to 64." };
       const r = await registerRunner(api, org, name, capacity);
       return { created: r.runner, token: r.token };
     }
-    const id = String(form.get("id") ?? "");
+    const id = field(form, "id");
     if (action === "capacity") {
       const capacity = Number(form.get("capacity"));
       if (!Number.isInteger(capacity) || capacity < 1 || capacity > 64) return back(`${list}/${encodeURIComponent(id)}`, { failed: "Capacity is a whole number from 1 to 64." });
@@ -285,7 +292,7 @@ export async function runnersPost(
       return back(`${list}/${encodeURIComponent(id)}`, { done: `${r.name} runs up to ${capacity} ${capacity === 1 ? "session" : "sessions"} at once.` });
     }
     if (action === "remove") {
-      const name = String(form.get("name") ?? "the runner");
+      const name = (field(form, "name") !== "" ? field(form, "name") : "the runner");
       await removeRunner(api, org, id);
       return back(list, { done: `${name} is removed. Its credential no longer works.` });
     }

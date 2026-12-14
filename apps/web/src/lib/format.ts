@@ -172,7 +172,7 @@ export const sessionPath = (login: string, id: string) =>
   `${agentPath(login)}/sessions/${seg(id)}`;
 /** Runners in settings: yours (`/settings/runners`) or an organization's (`/orgs/<org>/settings/runners`); one runner with `id`. */
 export const runnersPath = (org?: string | null, id?: string | null) =>
-  `${org ? `/orgs/${seg(org)}/settings/runners` : "/settings/runners"}${id ? `/${seg(id)}` : ""}`;
+  `${org !== undefined && org !== null && org !== "" ? `/orgs/${seg(org)}/settings/runners` : "/settings/runners"}${id !== undefined && id !== null && id !== "" ? `/${seg(id)}` : ""}`;
 /** An account's page when its kind is known: an agent's at agentPath, anyone else's at profilePath. */
 export const accountPath = (login: string, kind?: string | null) =>
   kind === "agent" || kind === "Bot" ? agentPath(login) : profilePath(login);

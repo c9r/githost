@@ -71,7 +71,7 @@ export const BY_KIND: Record<StateKind, Record<string, Look>> = {
     online: { v: "success", icon: "dot-fill", word: "Online" },
     offline: { v: "default", icon: "dot-fill", word: "Offline" },
   },
-};};
+};
 
 export const COMMON: Record<string, Look> = {
   open: { v: "success", icon: "git-pull-request" },

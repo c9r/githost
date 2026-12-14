@@ -675,7 +675,7 @@ export function shots(s: Seed): Shot[] {
       title: "Renew an agent (the confirmation, with its goal)",
       path: "/agents/builder-7?tab=sessions&confirm=renew",
     },
-    ...(s.runners?.sessions.live
+    ...(s.runners?.sessions.live !== undefined
       ? [
           {
             id: "session-live",
@@ -684,7 +684,7 @@ export function shots(s: Seed): Shot[] {
           },
         ]
       : []),
-    ...(s.runners?.sessions.ended
+    ...(s.runners?.sessions.ended !== undefined
       ? [
           {
             id: "session-ended",
@@ -695,13 +695,13 @@ export function shots(s: Seed): Shot[] {
       : []),
     { id: "settings-runners", title: "Settings: your runners", path: "/settings/runners" },
     { id: "settings-runners-new", title: "Settings: register a runner (the form)", path: "/settings/runners?new=1" },
-    ...(s.runners?.runner
+    ...(s.runners?.runner !== undefined
       ? [
           { id: "settings-runner", title: "Settings: one runner, online, with sessions, folders and jobs", path: `/settings/runners/${s.runners.runner}` },
           { id: "settings-runner-remove", title: "Settings: remove a runner (the confirmation)", path: `/settings/runners/${s.runners.runner}?confirm=remove#danger` },
         ]
       : []),
-    ...(s.runners?.offline
+    ...(s.runners?.offline !== undefined
       ? [{ id: "settings-runner-offline", title: "Settings: a runner that has never reported", path: `/settings/runners/${s.runners.offline}` }]
       : []),
     { id: "org-runners", title: "An organization's runners (none yet)", path: "/orgs/routing/settings/runners" },

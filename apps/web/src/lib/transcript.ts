@@ -62,17 +62,17 @@ export function toolWhat(name: string, input: Json, cwd = ""): string {
     case "Edit":
     case "MultiEdit":
     case "NotebookEdit":
-      return rel(s(input.file_path) || s(input.notebook_path), cwd);
+      return rel(s(input.file_path) !== "" ? s(input.file_path) : s(input.notebook_path), cwd);
     case "Grep":
     case "Glob":
-      return s(input.pattern) + (s(input.path) ? ` in ${rel(s(input.path), cwd)}` : "");
+      return s(input.pattern) + (s(input.path) !== "" ? ` in ${rel(s(input.path), cwd)}` : "");
     case "WebFetch":
       return s(input.url);
     case "WebSearch":
       return s(input.query);
     case "Task":
     case "Agent":
-      return s(input.description) || first(s(input.prompt));
+      return s(input.description) !== "" ? s(input.description) : first(s(input.prompt));
     case "TodoWrite":
       return Array.isArray(input.todos) ? `${input.todos.length} to-dos` : "";
   }
@@ -83,14 +83,14 @@ export function toolWhat(name: string, input: Json, cwd = ""): string {
 /** The tool's name as a person reads it: an MCP tool's own name, its server after it. */
 export function toolName(name: string): string {
   const m = /^mcp__([^_]+(?:_[^_]+)*)__(.+)$/.exec(name);
-  return m ? `${m[2]}` : name;
+  return m !== null ? `${m[2]}` : name;
 }
 
 function resultText(c: unknown): string {
   if (typeof c === "string") return c;
   if (Array.isArray(c))
     return c
-      .map((b) => (typeof b === "object" && b !== null ? s((b as Json).text) || ((b as Json).type === "image" ? "[image]" : "") : ""))
+      .map((b) => (typeof b === "object" && b !== null ? (s((b as Json).text) !== "" ? s((b as Json).text) : (b as Json).type === "image" ? "[image]" : "") : ""))
       .join("\n");
   return "";
 }
@@ -125,7 +125,7 @@ export function parse(text: string, from = 1, open: Map<string, Extract<Row, { k
         for (const b of c as Json[]) {
           if (b.type !== "tool_result") continue;
           const row = open.get(s(b.tool_use_id));
-          if (row) {
+          if (row !== undefined) {
             row.result = resultText(b.content);
             row.error = b.is_error === true;
             row.resultAt = at;
@@ -220,12 +220,9 @@ export function actOf(e: GitEvent): (Act & { key: string; session: string | null
   if (e.type === "issue_comment") return { key, session: null, at: e.at, verb: "commented on", what: where, href, icon: "comment" };
   if (e.type === "pull_request_review") return { key, session: null, at: e.at, verb: e.state === "APPROVED" ? "approved" : e.state === "CHANGES_REQUESTED" ? "requested changes on" : "reviewed", what: where, href, icon: "check-circle" };
   if (e.type === "pull_request_review_comment") return { key, session: null, at: e.at, verb: "commented on", what: where, href, icon: "comment" };
-  if (e.type === "pull_request") {
-    const verb = e.merged === true ? "merged" : e.action === "opened" ? "opened" : e.action === "closed" ? "closed" : e.action === "reopened" ? "reopened" : null;
-    if (verb === null) return null;
-    return { key, session: null, at: e.at, verb, what: where, href, icon: e.merged === true ? "git-merge" : "git-pull-request" };
-  }
-  return null;
+  const verb = e.merged === true ? "merged" : e.action === "opened" ? "opened" : e.action === "closed" ? "closed" : e.action === "reopened" ? "reopened" : null;
+  if (verb === null) return null;
+  return { key, session: null, at: e.at, verb, what: where, href, icon: e.merged === true ? "git-merge" : "git-pull-request" };
 }
 
 /**
