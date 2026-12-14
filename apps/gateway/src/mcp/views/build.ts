@@ -5,7 +5,7 @@
 // `node apps/gateway/src/mcp/views/build.ts` builds them; scripts/build.ts runs it before the
 // gateway starts. Offline: esbuild bundles from node_modules.
 import { build } from "esbuild";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -61,7 +61,10 @@ export async function buildView(name: (typeof VIEWS)[number]): Promise<string> {
 </html>
 `;
   const file = join(here, `${name}.html`);
-  writeFileSync(file, html);
+  // Written whole, then renamed: suites that build at once never read a page half written.
+  const tmp = `${file}.${process.pid}.tmp`;
+  writeFileSync(tmp, html);
+  renameSync(tmp, file);
   return file;
 }
 

@@ -3,6 +3,13 @@ import { cloudflareTest } from "@cloudflare/vitest-plugin";
 import { defineConfig } from "vitest/config";
 import { PushService } from "../../tests/push/service.ts";
 import { ImageHost } from "../../tests/images/service.ts";
+import { buildView, VIEWS } from "./src/mcp/views/build.ts";
+
+// The MCP views' pages (src/mcp/views/*.html) are generated, never committed, and the worker imports
+// them: built here, in a fraction of a second, before any test loads them. Vitest caches each
+// module's transform (node_modules/.vitest-cache) without regard to whether its imports exist, so
+// one run with a page missing kept failing every later run, page or not.
+for (const v of VIEWS) await buildView(v);
 
 // The push service stand-in (tests/push/service.ts): the one origin tests reach, as a browser
 // vendor's push service would be reached in production (test/push-e2e.test.ts).

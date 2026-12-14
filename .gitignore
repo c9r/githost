@@ -18,3 +18,4 @@ apps/gateway/wrangler.selfhost*.jsonc
 
 # The MCP views (apps/gateway/src/mcp/views/build.ts): each view bundled into one .html, built, never committed.
 apps/gateway/src/mcp/views/*.html
+apps/gateway/src/mcp/views/*.tmp
