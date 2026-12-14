@@ -593,7 +593,6 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
       usage: [
         {
           model: "claude-opus-5-5",
-          requests: 3 + (n % 4),
           input_tokens: input,
           output_tokens: output,
           cache_creation_input_tokens: Math.round(read / 9),
