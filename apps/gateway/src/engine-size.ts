@@ -55,8 +55,10 @@ export type EngineSize = {
  * packs need P + M + a reserve at once, where M is a merge's output (at most P, and at most
  * R_max, 4 GiB, packstore.ts), and the reserve holds the pack indexes and pushes staged
  * (`reserveFor`). Clones and archives the engine serves add nothing, however many run at once:
- * each streams to R2 in parts as it is written (the engine's `Upload`), one part (64 MiB) in
- * memory. So 2P + reserve while P is under R_max, else P + R_max + reserve, with margin for the
+ * each streams to R2 in parts as it is written (the engine's `Upload`). Their cost is memory: one
+ * 16 MiB part each (UPLOAD_PART), beside the objects the clone counts, which dominates on a large
+ * repository (every fetch and clone measured stayed under 400 MiB at 982k objects, ARCHITECTURE.md);
+ * so on basic (1 GiB) ten small clones at once hold about 160 MiB of parts. So 2P + reserve while P is under R_max, else P + R_max + reserve, with margin for the
  * code caches: basic 1.6 GB, standard-1 3.5 GB, standard-2 6.5 GB, standard-3 10 GB.
  * standard-4 (20 GB) holds any; past about 15 GB of packs its disk can run out
  * (projects/platform/issues/engine-partial-cache.md).
