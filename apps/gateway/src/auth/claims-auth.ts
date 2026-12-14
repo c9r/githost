@@ -14,6 +14,9 @@ import {
   MAX_CLAIMS_QUEUES,
   MAX_SEAL_AUD,
   MAX_SEAL_BYTES,
+  MAX_TOKEN_PATHS,
+  MAX_TOKEN_REFS,
+  MAX_TOKEN_REPOS,
   type Principal,
   type PrincipalKind,
   type Runner,
@@ -22,6 +25,7 @@ import {
   type SecretEnv,
   type Service,
   type Token,
+  TOKEN_SCOPES,
 } from "./claims";
 import { claimsKeys } from "./claims-keys";
 import { capPerms } from "./jobtoken";
@@ -67,20 +71,41 @@ function parseScopes(
   if (!isRecord(value)) return undefined;
   const scopes: Record<string, "read" | "write"> = {};
   for (const [name, level] of Object.entries(value)) {
+    if (!TOKEN_SCOPES.includes(name)) return undefined;
     if (level !== "read" && level !== "write") return undefined;
     scopes[name] = level;
   }
   return scopes;
 }
 
+/** A narrowing list: null (none) or at most `cap` strings; undefined for anything else, absent included. */
+function parseNarrowing(
+  value: unknown,
+  cap: number,
+): string[] | null | undefined {
+  if (value === null) return null;
+  return isStrings(value) && value.length <= cap ? value : undefined;
+}
+
+/** A token's limits, every field present: one missing is a seal that doesn't open, not a wider token. */
 function parseToken(value: unknown): Token | undefined {
   if (!isRecord(value) || !isName(value.id)) return undefined;
   const scopes = parseScopes(value.scopes);
-  const repos = value.repos;
-  if (scopes === undefined) return undefined;
-  if (repos === "all") return { id: value.id, scopes, repos };
-  if (isIds(repos)) return { id: value.id, scopes, repos };
-  return undefined;
+  const repos =
+    value.repos === "all" ||
+    (isIds(value.repos) && value.repos.length <= MAX_TOKEN_REPOS)
+      ? value.repos
+      : undefined;
+  const refs = parseNarrowing(value.refs, MAX_TOKEN_REFS);
+  const paths = parseNarrowing(value.paths, MAX_TOKEN_PATHS);
+  if (
+    scopes === undefined ||
+    repos === undefined ||
+    refs === undefined ||
+    paths === undefined
+  )
+    return undefined;
+  return { id: value.id, scopes, repos, refs, paths };
 }
 
 function parsePrincipal(
@@ -95,6 +120,9 @@ function parsePrincipal(
     !isIds(value.chain) ||
     value.chain.length > MAX_CLAIMS_CHAIN ||
     token === undefined ||
+    typeof value.siteAdmin !== "boolean" ||
+    // As mintClaims refuses it: site admin on a user's full credential only.
+    (value.siteAdmin && (kind !== "user" || token !== null)) ||
     !(value.session === undefined || isName(value.session))
   )
     return undefined;
@@ -105,6 +133,7 @@ function parsePrincipal(
     owner: value.owner,
     chain: value.chain,
     token,
+    siteAdmin: value.siteAdmin,
   };
   return value.session === undefined
     ? principal

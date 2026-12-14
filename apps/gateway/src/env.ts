@@ -165,7 +165,7 @@ export function repoStub(env: Env, fullName: string) {
 
 /** A tenant's Durable Object, by the tenant's id (its root account's; the directory's tenants). */
 export function tenantStub(env: Env, tenant: number) {
-  return env.TENANT.get(env.TENANT.idFromName(`t${tenant}`));
+  return env.TENANT.get(env.TENANT.idFromName(tenantDoName(tenant)));
 }
 
 /** A registered runner's queue (src/runners/runner-queue.ts), by the runner's id. */
@@ -178,9 +178,10 @@ export function runnerQueueStub(env: Env, runner: string) {
 // The object names of the Domains rebuilt in the owner's shape. A claims seal's `aud` names its
 // targets by these (auth/claims.ts), and each Domain checks it against its own name, so the stub
 // and the audience are built by the same function and can't drift. Account, Inbox and Repo are a
-// letter and the numeric id (no colon: plat-retire's spelling). RunnerQueue keeps today's name,
-// the runner's id alone (16 lowercase hex, accounts/account.ts addRunner), so its objects don't
-// move; the two forms stay apart by length (see OBJECT_NAME).
+// letter and the numeric id (no colon: plat-retire's spelling), and so is Tenant (`t`, the name
+// its objects already have). RunnerQueue keeps today's name, the runner's id alone (16 lowercase
+// hex, accounts/account.ts addRunner), so its objects don't move; the two forms stay apart by
+// length (see OBJECT_NAME).
 
 /** The Account Domain's object name for account `id`. */
 export function accountDoName(id: number): string {
@@ -197,6 +198,11 @@ export function repoDoName(id: number): string {
   return "r" + String(id);
 }
 
+/** The Tenant Domain's object name for tenant `id` (its root account's id). */
+export function tenantDoName(id: number): string {
+  return "t" + String(id);
+}
+
 /** The RunnerQueue Domain's object name for runner `runner` (its registration id). */
 export function runnerQueueDoName(runner: string): string {
   return runner;
@@ -207,7 +213,7 @@ export function runnerQueueDoName(runner: string): string {
  * are autoincrement and far below 10^14), or a runner's 16 hex digits. A letter name is at most 15
  * characters and a runner's exactly 16, so `a` and 15 digits, which is also hex, can't be both.
  */
-export const OBJECT_NAME = /^(?:[air][1-9][0-9]{0,13}|[0-9a-f]{16})$/;
+export const OBJECT_NAME = /^(?:[airt][1-9][0-9]{0,13}|[0-9a-f]{16})$/;
 
 /**
  * An account as storage addresses it: its id, which is never reused, and its login, which a retired
