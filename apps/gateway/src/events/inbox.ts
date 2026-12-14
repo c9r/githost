@@ -996,16 +996,20 @@ export class Inbox extends CountedDurableObject<Env> {
   /**
    * The agents' channel (events/slots.ts): what settled and wasn't acknowledged, as one delivery
    * leased for LEASE_MS, or null. With nothing ready it waits up to `waitS` (≤ WAIT_MAX_S) for a
-   * slot to settle or a lease to lapse, in this one call. No subrequests.
+   * slot to settle or a lease to lapse, in this one call. At most one subrequest: the first take
+   * after a wake was said tells the wake queue the agent is listening (events/wake.ts).
    */
   async take(
+    login: string,
     waitS: number,
     scope?: Scope,
   ): Promise<{ delivery: AgentDelivery | null }> {
     const deadline =
       Date.now() + Math.min(Math.max(waitS, 0), WAIT_MAX_S) * 1000;
     // The agent is taking: no wake while it does (events/wake.ts).
-    tookNow(this.sql, Date.now());
+    const took = tookNow(this.sql, login, Date.now());
+    if (took !== undefined && this.env.WAKE !== undefined)
+      await this.env.WAKE.send(took);
     for (;;) {
       const t = Date.now();
       const ready = readyLines(this.sql, t, scope);
