@@ -126,10 +126,58 @@ try {
   await page.goto(`${BASE}/agents/builder-7/sessions/${live}`, {
     waitUntil: "networkidle",
   });
+  // Each wait is for what the next frame is meant to show, never a fixed time: the island's status
+  // line, the transcript's row count, and where the page is scrolled.
+  const WAIT = { timeout: 30_000 };
+  const status = (start: string) =>
+    page.waitForFunction(
+      (s) =>
+        document
+          .querySelector(".tx [role=status]")
+          ?.textContent.startsWith(s) === true,
+      start,
+      WAIT,
+    );
+  const rows = () =>
+    page.evaluate(() => document.querySelectorAll(".tx-rows > li").length);
+  const atBottom = () =>
+    page.waitForFunction(
+      () =>
+        window.scrollY + window.innerHeight >=
+        document.documentElement.scrollHeight - 2,
+      undefined,
+      WAIT,
+    );
+  const scrolledTo = (y: number) =>
+    page.waitForFunction(
+      (t) =>
+        Math.abs(
+          window.scrollY -
+            Math.min(
+              t,
+              document.documentElement.scrollHeight - window.innerHeight,
+            ),
+        ) <= 1,
+      y,
+      WAIT,
+    );
+  /** After an append: its rows are in (more than `before`), laid out. */
+  const grown = async (before: number) => {
+    await page.waitForFunction(
+      (b) => document.querySelectorAll(".tx-rows > li").length > b,
+      before,
+      WAIT,
+    );
+    await page.evaluate(
+      () => new Promise((r) => requestAnimationFrame(() => r(null))),
+    );
+  };
+  // Hydrated (the live status line, not the server's "Still going"), then at the bottom.
+  await status("Live");
   await page.evaluate(() =>
     window.scrollTo(0, document.documentElement.scrollHeight),
   );
-  await page.waitForTimeout(1500);
+  await atBottom();
   const shot = async (name: string) => {
     const png = await capture(page);
     writeFileSync(
@@ -171,22 +219,27 @@ try {
     ],
   ];
   for (const [name, lines] of steps) {
+    const before = await rows();
     await append(lines);
-    await page.waitForTimeout(4500);
+    // The new rows arrive, and the page follows them to the bottom.
+    await grown(before);
+    await atBottom();
     await shot(name);
   }
   // Scrolled up, the page stays where the reader is and offers the way back.
   await page.evaluate(() => window.scrollTo(0, 0));
-  await page.waitForTimeout(500);
+  await scrolledTo(0);
+  const before = await rows();
   await append([said("Rebuilt. Pushing the index change next.")]);
-  await page.waitForTimeout(4500);
-  await page.evaluate(() =>
-    window.scrollTo(
-      0,
-      document.documentElement.scrollHeight - window.innerHeight - 400,
-    ),
+  await grown(before);
+  await page.getByRole("button", { name: "Jump to latest" }).waitFor(WAIT);
+  if ((await page.evaluate(() => window.scrollY)) !== 0)
+    throw new Error("the page followed new lines while its reader was away");
+  const near = await page.evaluate(
+    () => document.documentElement.scrollHeight - window.innerHeight - 400,
   );
-  await page.waitForTimeout(500);
+  await page.evaluate((y) => window.scrollTo(0, y), near);
+  await scrolledTo(near);
   await shot("4-away");
   if (process.argv.includes("--end")) {
     await fetch(`${BASE}/api/v3/users/builder-7/sessions/${live}/stop`, {
@@ -205,7 +258,8 @@ try {
         })
       ).json()) as { job: { id: string } | null }
     ).job;
-    await page.waitForTimeout(13000);
+    // The island reads the session's state every few polls: it notices the stop on its own.
+    await status("Stopping");
     await shot("5-stopping");
     if (job !== null)
       await fetch(`${BASE}/api/runner/jobs/${job.id}/ack`, {
@@ -224,10 +278,11 @@ try {
         body: new Uint8Array(),
       },
     );
-    await page.waitForTimeout(13000);
+    await status("The session has ended");
     await page.evaluate(() =>
       window.scrollTo(0, document.documentElement.scrollHeight),
     );
+    await atBottom();
     await shot("6-ended");
   }
 } finally {
