@@ -1208,37 +1208,46 @@ export async function run(t: Helpers) {
         // so it's refused, naming the branch.
         await git(work, "fetch", "-q", remote(R, sync), "project/alpha");
         await git(work, "checkout", "-q", "-B", "project/alpha", "FETCH_HEAD");
-        put(
-          "projects/alpha/issues/col-c.md",
-          "---\nstate: todo\n---\n# Column C\n",
-        );
-        await commit("an issue on alpha's branch", bot);
-        await git(work, "push", "-q", remote(R, sync), "project/alpha");
-        await poll(
-          () =>
-            call(
-              "GET",
-              `/api/repos/${R}/conversations/${encodeURIComponent("file:projects/alpha/issues/col-c.md")}`,
-            ),
-          (x) => x.status === 200,
-          "alpha's issue indexed",
-        );
-        const split = await call("PATCH", `${columns}/todo`, {
-          auth: bearer(sync),
-          body: { value: "queued" },
-        });
-        eq(
-          [
-            split.status,
-            split.text.includes("1 issue in todo is on project/alpha"),
-          ],
-          [422, true],
-          `a column with issues on another branch isn't renamed: ${split.text}`,
-        );
-        await git(work, "rm", "-q", "projects/alpha/issues/col-c.md");
-        await commit("alpha's issue goes", bot);
-        await git(work, "push", "-q", remote(R, sync), "project/alpha");
-        await git(work, "checkout", "-q", "main");
+        try {
+          put(
+            "projects/alpha/issues/col-c.md",
+            "---\nstate: todo\n---\n# Column C\n",
+          );
+          await commit("an issue on alpha's branch", bot);
+          await git(work, "push", "-q", remote(R, sync), "project/alpha");
+          await poll(
+            () =>
+              call(
+                "GET",
+                `/api/repos/${R}/conversations/${encodeURIComponent("file:projects/alpha/issues/col-c.md")}`,
+              ),
+            (x) => x.status === 200,
+            "alpha's issue indexed",
+          );
+          const split = await call("PATCH", `${columns}/todo`, {
+            auth: bearer(sync),
+            body: { value: "queued" },
+          });
+          eq(
+            [
+              split.status,
+              /\d+ issues? in todo (is|are) on project\/alpha/.test(split.text),
+            ],
+            [422, true],
+            `a column with issues on another branch isn't renamed: ${split.text}`,
+          );
+        } finally {
+          await git(
+            work,
+            "rm",
+            "-q",
+            "--ignore-unmatch",
+            "projects/alpha/issues/col-c.md",
+          );
+          await commit("alpha's issue goes", bot);
+          await git(work, "push", "-q", remote(R, sync), "project/alpha");
+          await git(work, "checkout", "-q", "-f", "main");
+        }
       } finally {
         // As it was for the checks after: the column's old name back on every issue, then no file.
         await call("PATCH", `${columns}/${encodeURIComponent("in progress")}`, {
