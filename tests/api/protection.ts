@@ -1431,6 +1431,59 @@ export async function protection(t: Helpers, c: CollabRepo) {
   );
 
   await check(
+    "protection: auto-merge past the first 20 waiting: a rule change reconsiders every one, a page at a time, and the 21st merges once ready",
+    async () => {
+      const AM = (n: number) => `${V3}/pulls/${n}/auto-merge`;
+      const pullV3 = (n: number) =>
+        ok<PullView>("GET", `${V3}/pulls/${n}`, { auth: bearer(rita) });
+      const protect = (context: string) =>
+        ok("PUT", api("/branches/main/protection"), {
+          body: {
+            required_pull_request_reviews: null,
+            required_status_checks: { strict: false, contexts: [context] },
+            enforce_admins: true,
+            restrictions: null,
+          },
+        });
+      // Every one waits on gate/x, which nobody reports. On gate/y, the first 20 fail and the 21st
+      // passes: when the rule asks for gate/y instead, only the 21st is ready, past the first page.
+      await protect("gate/x");
+      const prs: PullView[] = [];
+      for (let i = 0; i < 21; i++) {
+        const pr = await branchPr(`amp${i}`, `amp${i}.txt`);
+        await status(
+          walt,
+          pr.head.sha,
+          "gate/y",
+          i < 20 ? "failure" : "success",
+        );
+        await ok("PUT", AM(pr.number), { auth: bearer(walt), body: {} });
+        prs.push(pr);
+      }
+      const [first] = prs;
+      const last = prs[20];
+      if (first === undefined || last === undefined)
+        throw new Error("21 pulls");
+      eq((await pullV3(last.number)).merged, false, "the 21st waits on gate/x");
+      await protect("gate/y");
+      const done = await t.until(
+        () => pullV3(last.number),
+        (p) => p.merged === true,
+        "the 21st auto-merged after the rule change",
+      );
+      eq(done.merged_by?.login, walt.name, "merged by the enabler");
+      eq((await pullV3(first.number)).merged, false, "the first still waits");
+      for (const pr of prs.slice(0, 20))
+        await ok("PATCH", api(`/pulls/${pr.number}`), {
+          auth: bearer(alice),
+          body: { state: "closed" },
+        });
+      await ok("DELETE", api("/branches/main/protection"));
+      await ok("PUT", api("/protected"), { body: { patterns: ["main"] } });
+    },
+  );
+
+  await check(
     "pulls: GET …/files?hl=1 carries each file's highlighting tokens, aligned with its patch (/api only; /api/v3 stays GitHub's)",
     async () => {
       const pr = await branchPr("hl1", "hl1.js");

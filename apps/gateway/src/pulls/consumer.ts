@@ -309,6 +309,8 @@ async function headCheck(env: Env, e: RepoEvent, last: boolean): Promise<void> {
  * `collab.mergeable` (pulls/mergeable.ts), after a base moved or a pull request was retargeted.
  * - page: queue the next page's checks, Repo DO 1.
  * - pull: the job 1, then check's engine 1 and note 1 = 3 (1 when already checked or stale).
+ * - auto, head: the next page of pull requests reconsidered for auto-merge, or refreshed after
+ *   their head's checks changed, and a step for the rest: Repo DO 1.
  */
 async function mergeableStep(
   env: Env,
@@ -319,6 +321,10 @@ async function mergeableStep(
   const rn = parseRepo(e.repo.full_name);
   if (rn === null) return;
   const stub = repoStub(env, rn.full);
+  if (step.op === "auto" || step.op === "head") {
+    await stub.mergeableContinue(step, e.actor);
+    return;
+  }
   if (step.op === "page") {
     await stub.mergeablePage(
       {

@@ -6,7 +6,8 @@
 // internal; each act's event is the pull_request family's, from record(). (The old `review.*`
 // events were removed in v0.3.0; repo_events rows from before keep them, and every reader leaves
 // them out.)
-import { retargeted } from "./mergeable";
+import { emitActorStep, retargeted } from "./mergeable";
+import { actorOf } from "../events/emit";
 import { forgetPull, watchMerge } from "../overlap/store";
 import { pendMerge } from "../watches/store";
 import { type PullProvenance, pullProvenance } from "../provenance/store";
@@ -301,27 +302,47 @@ function refreshOne(sql: SqlStorage, id: number): boolean {
   );
 }
 
+/** Pull requests one call of headChecksChanged refreshes; the rest go on as a step. */
+export const HEAD_CHECKS_PAGE = 20;
+
 /**
  * CI's hook: a check run, job or commit status at `sha` changed (ci/store.ts calls this inside the
  * same transaction). Open pull requests whose head is `sha` get their checks and waitingOn
  * recomputed; those that changed are marked for the index (the Repo DO's flush sends them).
- * Emits nothing (CI's own event is the attributed write) and leaves updated_at alone. Bounded:
- * at most 20 pull requests per sha. Returns the numbers that changed. Never throws: it runs
- * inside CI's transaction, and a pulls error must not roll back (and so stall) the CI write; the
- * row then catches up on the next change.
+ * Emits no attributed event (CI's own is the attributed write) and leaves updated_at alone.
+ * Bounded: HEAD_CHECKS_PAGE pull requests numbered above `after`, and past them one
+ * `collab.mergeable` `head` step, githost's own, for the rest (pulls/mergeable.ts). Returns the
+ * numbers that changed. Never throws: it runs inside CI's transaction, and a pulls error must not
+ * roll back (and so stall) the CI write; the row then catches up on the next change.
  */
-export function headChecksChanged(sql: SqlStorage, sha: string): number[] {
-  // A merge queue group whose head this is may pass or fail (pulls/queue.ts; never throws).
-  queueChecksChanged(sql, sha, Date.now());
+export function headChecksChanged(
+  sql: SqlStorage,
+  sha: string,
+  after = 0,
+): number[] {
+  // A merge queue group whose head this is may pass or fail (pulls/queue.ts; never throws). Once,
+  // on the first page.
+  if (after === 0) queueChecksChanged(sql, sha, Date.now());
   let ids: number[];
   try {
-    ids = sql
+    const rows = sql
       .exec<{ id: number }>(
-        "SELECT id FROM reviews WHERE head = ? AND state NOT IN ('merged', 'closed') ORDER BY id LIMIT 20",
+        "SELECT id FROM reviews WHERE head = ? AND state NOT IN ('merged', 'closed') AND id > ? ORDER BY id LIMIT ?",
         sha,
+        after,
+        HEAD_CHECKS_PAGE + 1,
       )
       .toArray()
       .map((x) => x.id);
+    ids = rows.slice(0, HEAD_CHECKS_PAGE);
+    const last = ids.at(-1);
+    if (rows.length > HEAD_CHECKS_PAGE && last !== undefined)
+      emitActorStep(
+        sql,
+        actorOf("githost", "app"),
+        { op: "head", sha, after: last },
+        Date.now(),
+      );
   } catch {
     return []; // no pull tables yet
   }

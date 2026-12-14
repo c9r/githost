@@ -5,8 +5,12 @@
 // - `page`: the next MERGEABLE_PAGE open pull requests into the base, by number, each one `pull`
 //   step, and the page after them as one more `page` step (Repo DO 1);
 // - `pull`: one pull request against its base's tip (Repo DO 1, engine 1, Repo DO 1 = 3).
+// - `auto`: the next AUTO_MERGE_SCAN pull requests set to auto-merge that a change touches, each
+//   reconsidered (pulls/automerge.ts autoMergeDueWhere), and the rest as one more `auto` step;
+// - `head`: the next 20 open pull requests whose head is a commit whose checks changed, each
+//   refreshed and reconsidered (pulls/store.ts headChecksChanged), and the rest as one more step.
 // So no invocation grows with the number of pull requests a base has; the queue carries the pages.
-import { actorOf, emit as emitRaw } from "../events/emit";
+import { actorOf, emit as emitRaw, type EventActor } from "../events/emit";
 import type { Actor } from "../repo";
 import { ZERO_ID } from "../wire";
 
@@ -20,7 +24,15 @@ export type MergeableStep =
   /** Open pull requests into `base` numbered above `after`, while the base is still at `tip`. */
   | { op: "page"; base: string; tip: string; after: number }
   /** Pull request `number`, against its base's tip now. */
-  | { op: "pull"; number: number };
+  | { op: "pull"; number: number }
+  /** Pull requests set to auto-merge that `where` touches, numbered above `after`. */
+  | {
+      op: "auto";
+      where: "all" | { target: string } | { head: string };
+      after: number;
+    }
+  /** Open pull requests whose head is `sha`, numbered above `after`: its checks changed. */
+  | { op: "head"; sha: string; after: number };
 
 function emitStep(
   sql: SqlStorage,
@@ -28,10 +40,20 @@ function emitStep(
   step: MergeableStep,
   now: number,
 ): void {
+  emitActorStep(sql, actorOf(a.name, a.kind, a.id ?? 0), step, now);
+}
+
+/** Queue one step as `actor` (a continuation's: whoever's change it pages, or githost's own). */
+export function emitActorStep(
+  sql: SqlStorage,
+  actor: EventActor,
+  step: MergeableStep,
+  now: number,
+): void {
   emitRaw(sql, {
     type: MERGEABLE,
     action: step.op,
-    actor: actorOf(a.name, a.kind, a.id ?? 0),
+    actor,
     payload: step,
     at: now,
   });
