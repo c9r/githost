@@ -23,7 +23,7 @@ events). There's no extra file to keep.
 Where githost asks someone for such a decision, they have three equal answers: approve, send
 feedback, or delegate it to someone whose judgment they trust. The decision is credited to
 whoever makes it, with the chain of delegations that led there. Delegating never lets anyone do
-what their own role doesn't allow. See [Delegation](../api/record.md#delegation-apiv3reposownerrepodecisions-a-githost-extension).
+what their own role doesn't allow. See [Delegation](../api/decisions.md#delegation-apiv3reposownerrepodecisions-a-githost-extension).
 
 **A decision in words** (a direction, a trade-off, a call between two designs) is written in the
 program's files. Git and provenance date it and credit whoever wrote it, and `git log` or blame
@@ -101,7 +101,7 @@ linked to its page.
 - the decision page and the Overview tab's For you list, above;
 - the record summary in the API lists a project's open decisions, the ones asking you, and those
   decided lately, and each decision has its own entry
-  ([Decisions](../api/record.md#decisions-get-apireposrepodecisionspath));
+  ([Decisions](../api/decisions.md#decisions-get-apireposrepodecisionspath));
 - the MCP server's `decision`, `ask_decision`, `decide` and `record_reported_decision` tools read,
   ask, answer and record them ([MCP](../api/mcp.md#decisions)). The link each returns opens the
   decision's page.

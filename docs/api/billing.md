@@ -1,7 +1,7 @@
 ---
 title: Billing
 description: "Billing where the operator turned it on, and plans, usage and notices."
-order: 17
+order: 21
 ---
 
 # Billing

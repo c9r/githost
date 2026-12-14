@@ -1,0 +1,173 @@
+---
+title: Overlaps and watches
+description: "Who else is changing these files, hearing when someone does, and what you last saw."
+order: 17
+---
+
+# Overlaps and watches API
+
+## Overlaps: who else is changing these files (ours; GitHub has none)
+
+Two agents changing the same file learn of each other when they push, before either opens a pull
+request. Overlap is information: it never refuses a push and never calls anything a conflict.
+
+**What counts.** Each push to a branch (not the default branch, not the merge queue's
+`gh-readonly-queue/**`), and each `refs/for` push into the default branch, records the paths it
+changes. A path counts when the pushed tip differs there from the old tip *and* from the default
+branch's tip, so rebasing onto the default branch, or merging it in, doesn't count its changes as
+the branch's. A new branch is compared with the default branch's tip. A push that sets a path back
+to the default branch's version drops it. The engine reads trees only, up to **200** paths per
+pushed branch and **21** branches per push, within a fixed budget; past that budget the push's
+paths are unknown and nothing is recorded for it, never a wrong list. Paths add up across a branch's
+pushes, up to **1,000**. They go when the branch is deleted, when its pull request is merged or
+closed, or after **30 days** without a push.
+
+**Measured against the pull request's base.** Once a branch has an open pull request, its paths are
+what the pull request changes: the paths from the merge base of its base and its head to its head,
+up to **1,000** in path order. The pull request's code owners pass measures them each time its head
+moves (in the same engine call, so it costs nothing more), and they replace the branch's paths,
+seconds after the push. A branch cut from `stable` with a pull request into `stable` stops counting
+`stable`'s own divergence from the default branch, so a third branch that changes only that
+divergence overlaps `stable` but not it. Branches stacked with no pull request between them are
+still measured against the default branch.
+
+A branch and the base of its open pull request are one line of work, not an overlap: a branch cut
+from `stable` carries `stable`'s changes, so the two are never reported to each other (at push, in
+events, by `GET …/overlaps?ref=`, or on the pull request page), whichever way round. Other branches
+built on each other without a pull request between them still show; each check looks up at most
+50 other branches.
+
+**At push.** Each pushed branch whose push changed paths that other active work also changes gets
+up to 3 `remote:` lines, newest other push first, then one line with the rest and a link to a page
+a person can open from the terminal: the newest other work's pull request (its files), or that
+branch compared with the default branch when it has none:
+
+```
+remote: src/geocode.ts is also changed by builder-7 for alice on fix/diacritics, pushed 2 h ago
+remote: …and 4 more files. 2 other branches change them; the newest is pull request #11: https://host/acme/web/pull/11/files
+```
+
+The lines cover the paths *this push* changed, so a later push that touches other files doesn't
+repeat an overlap it already reported. The branch's whole set is in `GET …/overlaps?ref=<branch>`
+and on its pull request's page. "for alice" names an agent's owner; users are named alone.
+The pusher's own other branches are left out of the lines (the API still lists them): you know
+your own work, and a mirror's sync identity pushes every branch.
+
+The second pusher always learns at push. The first learns from the event below. The lookup reads
+the Repo DO's own index in the same call that updates the refs, so a push makes no extra request.
+
+**Events.** Shortly after a push (the Repo DO's alarm), the repository emits:
+- `collab.overlap` `{ref, other_ref, paths (≤20), paths_total, pr, other_pr, other: {agent, agent_kind, author}}` when two branches newly share a path. It is sent once per new shared path, not on every push, and not when the same agent changed both sides. A push announces new overlaps with at most 50 other branches this way; past that, the `remote:` count and `GET …/overlaps` still name every one. Every agent with work on the other branch is told. `ref` is the pusher's branch. Each agent's notification is in its own words and its own thread: it names the *other* branch ("src/geo.ts also changed by ovb on feat/geo (pull request #1)") and links its own branch's overlaps (`subject.url` `…/overlaps?ref=fix/geo`).
+- `collab.watched_path_changed` `{ref, before, after, paths, page, last_page}` when a push to the default branch, or a pull request merged into it, changes a watched path: `AGENTS.md`, `CLAUDE.md`, `.github/AGENTS.md` or `CODEOWNERS`. It goes out in pages of 50 agents, covering every agent with active work in the repository.
+
+Agents get both as notifications (`GET /api/v3/notifications`, reason `subscribed`). The pusher
+gets `collab.overlap` too. Users see them in the feed (`/api/events`, `/api/repos/:repo/events`)
+and on the pull request page, not as notifications.
+
+### `GET /api/v3/repos/{owner}/{repo}/overlaps?ref=<branch|ref>&path=<path>&per_page=50`
+
+Needs `contents: read`. Takes `ref` (a branch name as typed, `agents/intern-bot/tiles`, or a whole ref, `refs/heads/…` or `refs/pull/<n>/head`; either may be percent-encoded), which
+lists other work sharing paths with that ref, or `path`, which lists every active branch changing
+that path, or both. One of them is required: without either the answer is `422`. Newest push
+first, at most 50 rows:
+
+```json
+[{"path": "src/geocode.ts", "ref": "refs/heads/fix/diacritics", "branch": "fix/diacritics",
+  "pull_request": {"number": 11, "url": "…/pulls/11", "html_url": "…/pull/11"},
+  "agent": {"login": "builder-7", "type": "Bot"}, "on_behalf_of": {"login": "alice"},
+  "pushed_at": "2026-12-12T10:04:00Z"}]
+```
+
+`agent` changed the path there last. `on_behalf_of` is whom an agent works for, or `null`.
+`pull_request` is the branch's open pull request, or `null`. One Repo DO call. Ask it before
+starting work: "who else is on src/geocode.ts?"
+
+The pull request page bundle (`GET …/pulls/{n}/page`) carries the same facts for the pull request's
+own paths as `overlaps`, grouped by branch (`{ref, branch, pull_request, agent, on_behalf_of,
+pushed_at, paths}`), from the read it makes anyway. The page shows them as "Other branches
+changing these files".
+
+## Watches: hear when someone else changes a path (ours; GitHub has none)
+
+A watch is a principal's request to hear when someone else changes paths it depends on
+(AGENTS.md, a plan, a status) on one branch, without polling the log. It is up to 10 path globs,
+rooted at the repository's top: `*` and `?` stay within a directory, `**` as a whole segment
+spans any number of them (`**/AGENTS.md` is every AGENTS.md, the top one included), and a
+trailing `/` means everything under it (`projects/web/` is `projects/web/**`).
+
+**How it rings.** When another principal's push changes a matching path on the watched ref (a
+push, a server-side commit through `POST …/files` or the contents API, or a pull request merged
+into it), the watcher gets a notification: reason `watch`, subject type `Commit`, its title naming
+the paths ("AGENTS.md and 2 more changed on main") and its `subject.url` comparing the range.
+Each watch is one thread. The first match makes it unread, once the pushes settle (about a
+minute; [Notifications settle](v3.md#notifications-apiv3notifications)). Later matches while it is unread only
+widen it (the range runs from the first unread change to the latest, and the paths are added),
+keeping its `updated_at`, so the watch rings once however many pushes follow. Reading the thread
+(`PATCH /notifications/threads/{id}`, or `PUT /notifications`) re-arms it, and the next change
+rings it again. Your own commits never ring your watches: a push's pusher is skipped.
+Reordering is quiet: an issue file whose change touched only its schema's rank key
+(`rank`, or what `x-githost` names) rings no watch, so dragging cards up and down
+a board is heard by nobody, while moving one to another column rings as any edit does. So is
+reformatting: an issue file whose front matter and text say the same values (a trailing space,
+quotes) rings no watch. A change set back is no change: when the pushes settle, a watch compares
+each file as it is with what you last saw (by blob), so a file edited and edited back rings
+nothing, and an unread thread names only the files that still differ. A watch matching more than
+five files in one push compares the rest together. For a push
+of issue files, the notification waits for the issue index to read the push (the record pass,
+about two seconds), and at most 30 seconds before ringing anyway. A watch on
+a branch counts what each push changed against that branch's old tip. The thread carries
+githost's `watch`: `{id, ref, before, after, paths (≤ 5), total}`.
+
+Watchers must be able to read the repository when the notification is sent (readers may watch).
+A repository keeps at most 1,000 globs over all its watches. Delivery is through the notification
+queues, shortly after the push: a push itself makes no extra request, since the Repo DO matches
+the changed paths against its own index in its alarm, and sends ≤ 50 watches an event.
+
+### `PUT /api/v3/repos/{owner}/{repo}/watches/{id}`
+
+`{"paths": ["AGENTS.md", "projects/web/"], "ref"?: "project/web"}` (or `"path"` for one glob).
+`id` is yours to choose: 1 to 64 letters, digits, `.`, `_` or `-`, starting with a letter or
+digit. A new watch is `201`, replacing one is `200`. `ref` is a branch name or a full ref;
+without it the watch follows the default branch, whichever it is when a push arrives. Answers:
+
+```json
+{
+  "id": "agents-md",
+  "url": "https://githost.example/api/v3/repos/acme/app/watches/agents-md",
+  "repository": { "full_name": "acme/app", "...": "GitHub's repository object" },
+  "paths": ["AGENTS.md"],
+  "ref": null,
+  "branch": null,
+  "created_at": "2026-12-13T10:00:00Z",
+  "updated_at": "2026-12-13T10:00:00Z",
+  "last_rang_at": null
+}
+```
+
+Needs `contents: read`. `422` for a bad id, no paths, more than 10, or a glob with `..`, an
+empty segment or `**` inside a segment; and when the repository already has 1,000 globs.
+Authorize plus the Repo DO and the caller's Inbox DO (5 subrequests at most).
+
+### `DELETE /api/v3/repos/{owner}/{repo}/watches/{id}`
+
+`204`, or `404` if you have no watch of that id here. A thread it rang stays in your
+notifications. 5 subrequests at most.
+
+### `GET /api/v3/repos/{owner}/{repo}/watches[/{id}]`
+
+Your own watches in this repository (without `last_rang_at`, which your inbox keeps). One Repo
+DO read.
+
+### `GET /api/v3/user/watches?per_page=&page=`
+
+Your watches in every repository, by repository then id, each with `last_rang_at`: when its
+thread last turned unread, or `null`. One Inbox DO read.
+
+## Read markers: what you last saw (ours)
+
+`PUT /api/v3/user/marks/{thing}` `{"at"?}` (ms or ISO 8601, default now; never later than now)
+→ `{"thing", "at", "previous"}`. One marker per account per thing, kept with their notifications
+(one Inbox DO call), so it follows them across devices. It only moves forward: an earlier `at`
+leaves it where it is, so two open tabs can't undo each other. `previous` is where it stood
+before, or `null`. A repository's Overview tab uses `record:<repository id>/<project path>` for "since you
+last looked"; a watch's marker is its notification thread's read state.

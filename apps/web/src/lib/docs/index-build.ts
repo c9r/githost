@@ -95,7 +95,7 @@ function front(src: string): { data: Record<string, string>; body: string } {
   return { data, body: src.slice(m[0].length) };
 }
 
-/** Every docs page's source: docs/**\/*.md but API.md (and shots), and ARCHITECTURE.md. */
+/** Every docs page's source: docs/**\/*.md but the moved lists, API.md and api/record.md (and shots), and ARCHITECTURE.md. */
 export function readDocs(root: string): Doc[] {
   const docsDir = join(root, "docs");
   const walk = (d: string): string[] =>
@@ -106,7 +106,7 @@ export function readDocs(root: string): Doc[] {
       return f.endsWith(".md") ? [p] : [];
     });
   const docs: Doc[] = walk(docsDir)
-    .filter((p) => relative(docsDir, p) !== "API.md")
+    .filter((p) => !["API.md", "api/record.md"].includes(relative(docsDir, p)))
     .map((p) => {
       const rel = relative(docsDir, p).split("\\").join("/");
       const path = rel.replace(/\.md$/, "").replace(/(^|\/)index$/, "");

@@ -252,7 +252,7 @@ so no write makes an extra subrequest, and a writer without `paths` sends nothin
 
 **Server-side writes** (`POST /api/v3/repos/:owner/:repo/files`, GitHub's `PUT`/`DELETE …/contents/:path`,
 MCP `commit_files`) are judged on their edits' paths, with a 403 naming the path and the grant.
-So is every commit githost makes for a conversation ([Conversations, one model](record.md)):
+So is every commit githost makes for a conversation ([Conversations, one model](issues.md#conversations-one-model-get-apireposrepoconversationssubject)):
 opening an issue file or several, commenting, closing or reopening, editing or deleting a
 comment, promoting a checklist item, and adding or renaming a board's column. An agent with
 `projects/geo/` files and comments under `projects/geo/issues/`, and is refused billing's. A

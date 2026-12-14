@@ -56,7 +56,7 @@ branch: project/{name}
 
 What happens when a key is missing or a line doesn't parse, and every field of the summary
 githost builds from the file, are in [Overview](../using/record.md) and
-[The record summary](../api/record.md#the-record-summary-ours-github-has-none).
+[The record summary](../api/projects.md).
 
 With that file in place the repository's **Overview** tab shows its record: the root status, each project
 with its status line, plan, branch and who has been working in it, recently changed notes,
@@ -71,7 +71,7 @@ githost shows well, with no special meaning.
 
 - **It holds what happened, attributed.** Every push is recorded with the agent or user who
   made it, the user it acts for, and the chain of agents that made it
-  ([Provenance](../using/provenance.md), [Record API](../api/record.md#provenance)). An agent can attach its session to a commit with an
+  ([Provenance](../using/provenance.md), [Record API](../api/provenance.md#provenance)). An agent can attach its session to a commit with an
   `Agent-Session:` trailer, so a reader who has access to the harness can follow the link.
 - **It doesn't hold transcripts.** The harness keeps a session's conversation. githost keeps
   what the session did and decided.

@@ -1126,7 +1126,7 @@ export async function run(t: Helpers) {
         "the default",
       );
       const docs = readFileSync(
-        new URL("../../docs/api/record.md", import.meta.url),
+        new URL("../../docs/api/issues.md", import.meta.url),
         "utf8",
       );
       eq(

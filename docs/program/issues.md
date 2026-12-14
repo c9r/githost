@@ -59,7 +59,7 @@ properties:
 ```
 
 `GET /api/repos/:repo/record/schema` hands out the schema in force, default or file, with its text
-and where to commit it to make it the project's own ([Issue schemas](../api/record.md#issue-schemas-get-apireposreporecordschemaprojectpath)).
+and where to commit it to make it the project's own ([Issue schemas](../api/issues.md#issue-schemas-get-apireposrepoissuesschemaprojectpath)).
 A project without its own file uses its parent project's, up to the root's. A program that calls
 the keys something else names them at the top: `x-githost: {state: status, rank: priority}`.
 
@@ -80,7 +80,7 @@ whole program.
 **Reading it.** A project's board is a view of its issues at `/<owner>/<repo>/projects/<path>/board`,
 reached from the **Projects** tab and the project's page.
 Agents read the same board through the API, `GET /api/repos/:repo/record/board`
-([the board](../api/record.md#get-apireposreporecordboardprojectpathduedate)), and the MCP server's
+([the board](../api/issues.md#get-apireposrepoboardprojectpathduedate)), and the MCP server's
 `board` tool ([MCP](../api/mcp.md)). All of them answer from an index githost keeps up to date
 as you push, so they cost the same however many issues there are.
 
@@ -92,7 +92,7 @@ whoever made it:
   commit), and `comment` adds a comment file. Each is one commit on the latest branch, so a busy
   branch never refuses it. Opening an issue answers with open issues whose titles are similar, as
   a hint, so a duplicate shows before anyone works on it
-  ([Conversations](../api/record.md)).
+  ([Conversations](../api/issues.md#conversations-one-model-get-apireposrepoconversationssubject)).
 - **From a clone,** edit the file and push, or use the API's `/files` or MCP's `commit_files`.
 
 ## A worked example
