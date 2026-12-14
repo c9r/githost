@@ -20,6 +20,7 @@
 // - `collab.queue` (pulls/queue.ts), one merge queue entry per envelope: build its group (Repo DO
 //   1, engine 1, Repo DO 1 = 3), land it (Repo DO 1 ‖ authorizeAs 3, then Repo DO 1 = 5), enter
 //   it from auto-merge (Repo DO 1), or tick (Repo DO 1). See queueStep.
+import { gitIdentity, noreplyHost } from "../accounts/git-identity";
 import { parseRepo } from "../accounts/names";
 import { engineFetch } from "../budget";
 import type { Env } from "../env";
@@ -416,9 +417,14 @@ async function queueStep(env: Env, e: RepoEvent): Promise<void> {
           // the group count, never ones the pull request's head already had (GitHub's way).
           fastForward: false,
           message: job.message,
-          name: job.enqueuer.name,
-          email: `${job.enqueuer.name}@githost`,
-          author: { name: job.author, email: `${job.author}@githost` },
+          ...gitIdentity(
+            { login: job.enqueuer.name, id: job.enqueuer.id },
+            noreplyHost(env),
+          ),
+          author: gitIdentity(
+            { login: job.author, id: job.authorId },
+            noreplyHost(env),
+          ),
           // The host's clock (the ref log's and events'), not the engine machine's.
           now: Math.floor(Date.now() / 1000),
         }),

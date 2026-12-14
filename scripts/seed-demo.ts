@@ -104,10 +104,11 @@ function commit(
     cwd: dir,
     env: {
       ...env,
+      // githost's commit identity (GET /api/me's git), in its form without the id.
       GIT_AUTHOR_NAME: who.name,
-      GIT_AUTHOR_EMAIL: `${who.name}@githost`,
+      GIT_AUTHOR_EMAIL: `${who.name}@noreply.${new URL(BASE).hostname}`,
       GIT_COMMITTER_NAME: who.name,
-      GIT_COMMITTER_EMAIL: `${who.name}@githost`,
+      GIT_COMMITTER_EMAIL: `${who.name}@noreply.${new URL(BASE).hostname}`,
       GIT_AUTHOR_DATE: date,
       GIT_COMMITTER_DATE: date,
     },

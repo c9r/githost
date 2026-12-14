@@ -1,4 +1,6 @@
 import { CEILINGS } from "../ceilings";
+import { gitIdentity, noreplyHost } from "./git-identity";
+import type { JobAgent } from "../runners/runners";
 import { eventsFor } from "../events/shards";
 import { budgetEntryPoints, CountedDurableObject } from "../counted";
 import { storedGrant, type StoredGrant } from "./grant";
@@ -3615,6 +3617,14 @@ export class Account extends CountedDurableObject<Env> {
    * and first words. The caller queues the job on the runner, and undoes this (undoStart) if the
    * runner refuses. One call: the owner's list hears its compact state.
    */
+  /** This agent as a runner job carries it: its login and git identity (accounts/git-identity.ts). */
+  private jobAgent(a: { login: string; id: number }): JobAgent {
+    return {
+      login: a.login,
+      ...gitIdentity({ login: a.login, id: a.id }, noreplyHost(this.env)),
+    };
+  }
+
   async startSession(o: {
     id: string;
     runner: string;
@@ -3626,6 +3636,8 @@ export class Account extends CountedDurableObject<Env> {
     | {
         ok: true;
         agent: { login: string; name: string };
+        /** The agent as its runner job carries it: its login and git identity. */
+        jobAgent: JobAgent;
         owner: string;
         renewed: SessionsSql.SessionRow | null;
       }
@@ -3672,6 +3684,7 @@ export class Account extends CountedDurableObject<Env> {
     return {
       ok: true,
       agent: { login: a.login, name: a.name },
+      jobAgent: this.jobAgent(a),
       owner: a.owner,
       renewed,
     };
@@ -3701,7 +3714,13 @@ export class Account extends CountedDurableObject<Env> {
     id: string,
     by: SessionCaller,
   ): Promise<
-    | { runner: string; agent: string; owner: string; state: string }
+    | {
+        runner: string;
+        agent: string;
+        jobAgent: JobAgent;
+        owner: string;
+        state: string;
+      }
     | { refused: SessionRefusal }
   > {
     const a = this.info();
@@ -3715,7 +3734,13 @@ export class Account extends CountedDurableObject<Env> {
       SessionsSql.move(this.sql, id, "stopping", Date.now());
       await this.listCompact(a, SessionsSql.recompact(this.sql));
     }
-    return { runner: s.runner, agent: a.login, owner: a.owner, state: s.state };
+    return {
+      runner: s.runner,
+      agent: a.login,
+      jobAgent: this.jobAgent(a),
+      owner: a.owner,
+      state: s.state,
+    };
   }
 
   /**
@@ -3756,7 +3781,7 @@ export class Account extends CountedDurableObject<Env> {
     id: string,
     by: SessionCaller,
   ):
-    | { runner: string; agent: string; owner: string }
+    | { runner: string; agent: string; jobAgent: JobAgent; owner: string }
     | { refused: SessionRefusal } {
     const a = this.info();
     if (a === undefined || a.type !== "Bot" || a.owner === null)
@@ -3765,7 +3790,12 @@ export class Account extends CountedDurableObject<Env> {
     const s = SessionsSql.get(this.sql, id);
     if (s === undefined || (s.state !== "asleep" && s.state !== "running"))
       return { refused: "no-session" };
-    return { runner: s.runner, agent: a.login, owner: a.owner };
+    return {
+      runner: s.runner,
+      agent: a.login,
+      jobAgent: this.jobAgent(a),
+      owner: a.owner,
+    };
   }
 
   /**
@@ -3810,7 +3840,13 @@ export class Account extends CountedDurableObject<Env> {
     trusted: string | null,
   ): Promise<
     | {
-        wake: { session: string; runner: string; owner: string; agent: string };
+        wake: {
+          session: string;
+          runner: string;
+          owner: string;
+          agent: string;
+          jobAgent: JobAgent;
+        };
       }
     | { ask: string }
     | { skip: string }
@@ -3849,7 +3885,13 @@ export class Account extends CountedDurableObject<Env> {
       return { skip: "running, unheard" };
     }
     return {
-      wake: { session: s.id, runner: s.runner, owner: a.owner, agent: a.login },
+      wake: {
+        session: s.id,
+        runner: s.runner,
+        owner: a.owner,
+        agent: a.login,
+        jobAgent: this.jobAgent(a),
+      },
     };
   }
 

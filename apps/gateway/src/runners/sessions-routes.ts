@@ -186,10 +186,7 @@ async function open(
   const queued = await runnerQueueStub(c.env, runner).enqueue(
     {
       kind: o.renews !== null ? "fresh" : "start",
-      agent: {
-        login: started.agent.login,
-        ...(started.agent.name !== "" ? { name: started.agent.name } : {}),
-      },
+      agent: started.jobAgent,
       session: id,
       ...(o.renews !== null ? { ends: o.renews } : {}),
       ...(goal !== null ? { goal } : {}),
@@ -259,7 +256,7 @@ async function stop(c: V3Ctx): Promise<Response> {
   if ("refused" in s) return agentRefused(s.refused);
   if (s.state !== "stopping") {
     const queued = await runnerQueueStub(c.env, s.runner).enqueue(
-      { kind: "stop", agent: { login: s.agent }, session: id },
+      { kind: "stop", agent: s.jobAgent, session: id },
       s.owner,
     );
     // The runner has no live session to stop (it ended there, or the runner is gone): it's over.
@@ -314,7 +311,7 @@ async function wake(c: V3Ctx): Promise<Response> {
   const s = await accountStub(c.env, c.params.agent ?? "").wakeable(id, by);
   if ("refused" in s) return agentRefused(s.refused);
   const queued = await runnerQueueStub(c.env, s.runner).enqueue(
-    { kind: "wake", agent: { login: s.agent }, session: id },
+    { kind: "wake", agent: s.jobAgent, session: id },
     s.owner,
   );
   if ("refused" in queued) {

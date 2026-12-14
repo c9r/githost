@@ -44,7 +44,7 @@ export async function wakeOne(env: Env, m: WakeMessage): Promise<WakeOutcome> {
   if ("skip" in d) return { skipped: d.skip };
   if ("ask" in d) return { skipped: "no author inside its tree" };
   const q = await runnerQueueStub(env, d.wake.runner).enqueue(
-    { kind: "wake", agent: { login: d.wake.agent }, session: d.wake.session },
+    { kind: "wake", agent: d.wake.jobAgent, session: d.wake.session },
     d.wake.owner,
   );
   return "id" in q

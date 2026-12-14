@@ -218,10 +218,16 @@ export async function pullsEngine(t: Helpers, c: CollabRepo) {
         "parent, author, committer",
       );
       const msg = await git(work, "log", "-1", "--format=%B", "FETCH_HEAD");
+      // Suggestions' authors are known by login: their noreply addresses carry no id.
+      const host = new URL(t.BASE).hostname;
       expect(
         msg.startsWith("Apply suggestions from code review") &&
-          msg.includes(`Co-authored-by: ${walt.name} <${walt.name}@githost>`) &&
-          msg.includes(`Co-authored-by: ${rita.name} <${rita.name}@githost>`),
+          msg.includes(
+            `Co-authored-by: ${walt.name} <${walt.name}@noreply.${host}>`,
+          ) &&
+          msg.includes(
+            `Co-authored-by: ${rita.name} <${rita.name}@noreply.${host}>`,
+          ),
         `message ${msg}`,
       );
       const log = await ok<LogEntry[]>("GET", `/acceptance/repos/${R}/log`);

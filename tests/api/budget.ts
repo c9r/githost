@@ -217,9 +217,9 @@ export const CEILINGS: Record<string, number> = {
   "GET /api/admin/repos/{r}/tree-mirror": 4, // authorize ≤ 3 + the Repo DO's read (tests/api/files.ts)
   // githost's MCP server (src/mcp/, tests/api/mcp.ts): a tool is its route called in-process, so
   // its ceiling is the route's (mcp.ts checks each call costs exactly what the route does). The
-  // handshake, discover, notifications and refusals before any route cost nothing; tools/list
-  // verifies the token (+ its meter charge).
-  "MCP initialize": 0,
+  // discover, notifications and refusals before any route cost nothing; tools/list verifies the
+  // token (+ its meter charge), and so does an agent's initialize, for its "Commit as" line.
+  "MCP initialize": 2,
   "MCP server/discover": 0,
   "MCP ping": 0,
   // The views' page: static, bundled with the gateway (a person's connection only).

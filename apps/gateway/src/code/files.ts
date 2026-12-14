@@ -25,6 +25,7 @@ import {
   type V3Ctx,
 } from "../api/v3";
 import { param } from "../api/param";
+import { gitIdentity, noreplyHost } from "../accounts/git-identity";
 import { pushCheck } from "../policy";
 import { protectedPush } from "../pulls/push";
 import type { Actor, CommitRequest, CommitResult, FileEdit } from "../repo";
@@ -183,8 +184,15 @@ const commitOut = (c: V3Ctx, oid: string, tree: string, msg: string) => ({
   sha: oid,
   url: `${c.origin}/api/v3/repos/${routeRepo(c).owner}/${routeRepo(c).name}/git/commits/${oid}`,
   html_url: `${c.origin}/${routeRepo(c).owner}/${routeRepo(c).name}/commit/${oid}`,
-  author: { name: c.actor.name, email: `${c.actor.name}@githost` },
-  committer: { name: c.actor.name, email: `${c.actor.name}@githost` },
+  // What the Repo DO wrote (commitFiles): the actor's git identity.
+  author: gitIdentity(
+    { login: c.actor.name, id: c.actor.id },
+    noreplyHost(c.env),
+  ),
+  committer: gitIdentity(
+    { login: c.actor.name, id: c.actor.id },
+    noreplyHost(c.env),
+  ),
   tree: { sha: tree },
   message: msg,
 });

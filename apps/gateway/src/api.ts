@@ -1,4 +1,5 @@
 import { RateLimited } from "./auth/meter";
+import { gitIdentity, noreplyHost } from "./accounts/git-identity";
 import { userDecisions } from "./api/user-decisions";
 import { CASCADE_BUDGET } from "./accounts/cascade";
 import { mirrorSync } from "./mirror-sync";
@@ -1158,6 +1159,11 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
       login: p.name,
       type: auth.account?.type ?? "User",
       id: auth.account?.id ?? null,
+      // How to commit as this account (accounts/git-identity.ts): user.name and user.email.
+      git: gitIdentity(
+        { login: p.name, id: auth.account?.id },
+        noreplyHost(env),
+      ),
       ...(plansOn(env) ? { plans: true } : {}),
       ...(BillingStripe.stripeConfig(env) !== undefined
         ? { billing: true }

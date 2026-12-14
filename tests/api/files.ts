@@ -163,9 +163,23 @@ export async function run(t: Helpers): Promise<void> {
       eq(r.json.old, tip, "old");
       const f = await sh("git", ["fsck", "--strict", "--no-dangling"], dir);
       eq(f.code, 0, `fsck: ${f.stderr}`);
+      // The commit carries the account's git identity, as GET /api/me says it.
+      const me = await ok<{ git: { name: string; email: string } }>(
+        "GET",
+        "/api/me",
+        as(w),
+      );
       eq(
-        await git(dir, "log", "-1", "--format=%an <%ae>|%cn|%P|%s", got),
-        `${w.name} <${w.name}@githost>|${w.name}|${tip}|Reprioritize 2 issues`,
+        me.git,
+        {
+          name: w.name,
+          email: `${w.id}+${w.name}@noreply.${new URL(t.BASE).hostname}`,
+        },
+        "GET /api/me's git",
+      );
+      eq(
+        await git(dir, "log", "-1", "--format=%an <%ae>|%cn <%ce>|%P|%s", got),
+        `${w.name} <${me.git.email}>|${w.name} <${me.git.email}>|${tip}|Reprioritize 2 issues`,
         "author, committer, parent, subject",
       );
       eq(

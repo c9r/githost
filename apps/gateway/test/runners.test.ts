@@ -2,6 +2,7 @@
 // holds its credential; the runner takes, leases and acks jobs from its own queue, says when a
 // session sleeps, and reconciles with a report. Each protocol call is the owner's Account DO and
 // the runner's queue, one call each.
+import { gitIdentity } from "../src/accounts/git-identity";
 import {
   env,
   runDurableObjectAlarm,
@@ -63,9 +64,15 @@ async function registered(login: string, capacity = 2) {
   };
 }
 
+/** A job's agent, with its git identity as githost gives it. */
+const ag = (login: string) => ({
+  login,
+  ...gitIdentity({ login }, "localhost"),
+});
+
 const start = (agent: string, session: string): JobSpec => ({
   kind: "start",
-  agent: { login: agent },
+  agent: ag(agent),
   session,
   goal: { repo: "o/r", number: 1 },
   message: "Begin.",
@@ -239,7 +246,7 @@ describe("the runner protocol", () => {
     const job = took.json.job as J;
     expect(job).toMatchObject({
       kind: "start",
-      agent: { login: "rn-dee-a" },
+      agent: ag("rn-dee-a"),
       session: "s-1",
       goal: { repo: "o/r", number: 1 },
       message: "Begin.",
@@ -295,7 +302,7 @@ describe("the runner protocol", () => {
     await q.enqueue(
       {
         kind: "wake",
-        agent: { login: "rn-dee-a" },
+        agent: ag("rn-dee-a"),
         session: "s-1",
       },
       owner,
@@ -314,7 +321,7 @@ describe("the runner protocol", () => {
     await q.enqueue(
       {
         kind: "stop",
-        agent: { login: "rn-dee-a" },
+        agent: ag("rn-dee-a"),
         session: "s-1",
       },
       owner,
@@ -371,7 +378,7 @@ describe("the runner protocol", () => {
       await q.enqueue(
         {
           kind: "stop",
-          agent: { login: "rn-fay-b" },
+          agent: ag("rn-fay-b"),
           session: "s-f1",
         },
         owner,
@@ -383,7 +390,7 @@ describe("the runner protocol", () => {
       await q.enqueue(
         {
           kind: "wake",
-          agent: { login: "rn-fay-a" },
+          agent: ag("rn-fay-a"),
           session: "zz",
         },
         owner,
@@ -561,7 +568,7 @@ describe("the queue's order", () => {
         // A stop queued behind h-a's start waits for that start's answer, too.
         Q.enqueue(
           sql,
-          { kind: "stop", agent: { login: "h-a" }, session: "s-ha" },
+          { kind: "stop", agent: ag("h-a"), session: "s-ha" },
           t,
           Q.runner(sql)!.owner,
         );
@@ -631,7 +638,7 @@ describe("the queue's order", () => {
           sql,
           {
             kind: "fresh",
-            agent: { login: "j-a" },
+            agent: ag("j-a"),
             session: "s-j2",
             ends: "s-j1",
           },

@@ -346,9 +346,11 @@ pages the rest. `?hl=1` (/api only): each file also carries `hl`, highlighting t
 its `patch` (as compare's files), null where plain.
 A commit's `author` and `committer` (beside `commit.author`/`commit.committer`) are the accounts
 its emails name, as on GitHub, here and in the code API's commits and compare: a noreply address
-of this host, `<id>+<login>@users.noreply.<host>` (the id must be the account's) or
-`<login>@users.noreply.<host>`, or `<login>@githost`, which githost writes for merges, squashes and
-suggestions. Any other email gives `null` (accounts keep no emails). For display only: a commit
+of this host, `<id>+<login>@noreply.<host>` (the id must be the account's) or
+`<login>@noreply.<host>`. That's every account's commit identity, which githost writes for merges,
+squashes, suggestions and file commits, and `GET /api/me` gives as `git`. GitHub's
+`users.noreply.<host>` forms of both are read too, as is the older `<login>@githost`. Any other
+email gives `null` (accounts keep no emails). For display only: a commit
 can carry any email, so these are claims, as on GitHub; `pushed_by` (code API) is the verified
 principal who pushed it.
 

@@ -724,6 +724,9 @@ impl Runner<'_> {
             ("RUNNER_TOOL_CACHE".into(), self.root.join("toolcache").to_string_lossy().into()),
             ("RUNNER_ENVIRONMENT".into(), "self-hosted".into()),
         ];
+        // A step's commits are the run's actor's (githost's commit identity): without these, git in
+        // the step's private HOME has no identity, or takes the machine's. A workflow's env wins.
+        v.extend(git_identity_env(&gs("actor"), &gs("server_url")));
         for k in ["USER", "LOGNAME"] {
             if let Ok(u) = std::env::var(k) {
                 v.push((k.into(), u));
@@ -1497,9 +1500,45 @@ pub fn runner_arch() -> &'static str {
     if cfg!(target_arch = "aarch64") { "ARM64" } else { "X64" }
 }
 
+/// `GIT_AUTHOR_*` and `GIT_COMMITTER_*` for `actor`: its login, and `<login>@noreply.<host>`
+/// (apps/gateway/src/accounts/git-identity.ts, without the id the runner isn't told) under the
+/// server's hostname. None without an actor.
+fn git_identity_env(actor: &str, server_url: &str) -> Vec<(String, String)> {
+    if actor.is_empty() {
+        return Vec::new();
+    }
+    let rest = server_url.split_once("://").map_or(server_url, |(_, r)| r);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let authority = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+    let host = if let Some(v6) = authority.strip_prefix('[') {
+        v6.split(']').next().unwrap_or("")
+    } else {
+        authority.split(':').next().unwrap_or("")
+    };
+    let host = if host.is_empty() { "localhost".to_string() } else { host.to_ascii_lowercase() };
+    let email = format!("{}@noreply.{host}", actor.replace('/', "."));
+    vec![
+        ("GIT_AUTHOR_NAME".into(), actor.into()),
+        ("GIT_AUTHOR_EMAIL".into(), email.clone()),
+        ("GIT_COMMITTER_NAME".into(), actor.into()),
+        ("GIT_COMMITTER_EMAIL".into(), email),
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn git_identity_is_the_actors() {
+        let e = git_identity_env("alice", "https://Git.Example.com/");
+        assert_eq!(e[0], ("GIT_AUTHOR_NAME".into(), "alice".into()));
+        assert_eq!(e[1], ("GIT_AUTHOR_EMAIL".into(), "alice@noreply.git.example.com".into()));
+        assert_eq!(e[3], ("GIT_COMMITTER_EMAIL".into(), "alice@noreply.git.example.com".into()));
+        assert_eq!(git_identity_env("acme/rev", "http://127.0.0.1:8787")[1].1, "acme.rev@noreply.127.0.0.1");
+        assert_eq!(git_identity_env("bo", "")[1].1, "bo@noreply.localhost");
+        assert!(git_identity_env("", "https://git.example.com").is_empty());
+    }
 
     #[test]
     fn timeouts_are_clamped() {
