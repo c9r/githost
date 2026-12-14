@@ -42,7 +42,7 @@ const show = numbered ? end > 1 : Boolean(newest || newer || older);
 ---
 {show && (numbered ? (
   <nav class="pagination pages" aria-label={label}>
-    {page > 1 ? <a class="btn pg-step" href={href(page - 1)} rel="prev"><Icon name="chevron-left" /><span class="pg-word">Previous</span></a> : <span class="btn pg-step" aria-disabled="true"><Icon name="chevron-left" /><span class="pg-word">Previous</span></span>}
+    {page > 1 ? <a class="btn pg-step" href={href(page - 1)} rel="prev"><Icon name="chevron-left" /><span class="pg-word" aria-hidden="true">Previous</span><span class="sr-only">Previous</span></a> : <span class="btn pg-step" aria-disabled="true"><Icon name="chevron-left" /><span class="pg-word" aria-hidden="true">Previous</span><span class="sr-only">Previous</span></span>}
     <ol class="pg-nums">
       {pages.map((n) => n === null ? (
         <li class="pg-gap" aria-hidden="true">…</li>
@@ -52,7 +52,7 @@ const show = numbered ? end > 1 : Boolean(newest || newer || older);
         </li>
       ))}
     </ol>
-    {next !== null ? <a class="btn pg-step" href={href(next)} rel="next"><span class="pg-word">Next</span><Icon name="chevron-right" /></a> : <span class="btn pg-step" aria-disabled="true"><span class="pg-word">Next</span><Icon name="chevron-right" /></span>}
+    {next !== null ? <a class="btn pg-step" href={href(next)} rel="next"><span class="pg-word" aria-hidden="true">Next</span><span class="sr-only">Next</span><Icon name="chevron-right" /></a> : <span class="btn pg-step" aria-disabled="true"><span class="pg-word" aria-hidden="true">Next</span><span class="sr-only">Next</span><Icon name="chevron-right" /></span>}
   </nav>
 ) : (
   <nav class="pagination pager" aria-label={label}>

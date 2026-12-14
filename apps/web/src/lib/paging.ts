@@ -91,10 +91,10 @@ export function paged<T>(
       : pastEnd
         ? atLeast(0)
         : nextUrl === undefined
-        ? exactly(before + items.length)
-        : last !== null && last > page
-          ? atLeast((last - 1) * perPage)
-          : atLeast(before + items.length);
+          ? exactly(before + items.length)
+          : last !== null && last > page
+            ? atLeast((last - 1) * perPage)
+            : atLeast(before + items.length);
   return { items, page, perPage, next, after, last, total };
 }
 

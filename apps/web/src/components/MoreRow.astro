@@ -67,8 +67,10 @@ const action = kind === "earlier" ? "Show" : "Load more";
     if (a === null || a === undefined || ev.defaultPrevented || ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
     const name = a.dataset.moreLoad!;
     const row = a.closest<HTMLElement>("[data-more-row]");
-    const list = a.closest<HTMLElement>(`[data-more-list="${CSS.escape(name)}"]`);
-    if (row === null || list === null) return;
+    // Lists are found by their dataset, never by an attribute selector built as a string: the
+    // design system's page rewrites attribute values in a specimen's HTML, scripts included.
+    const list = row?.closest<HTMLElement>("[data-more-list]") ?? null;
+    if (row === null || list === null || list.dataset.moreList !== name) return;
     ev.preventDefault();
     if (row.getAttribute("aria-busy") === "true") return;
     row.setAttribute("aria-busy", "true");
@@ -77,10 +79,10 @@ const action = kind === "earlier" ? "Show" : "Load more";
       const res = await fetch(a.href, { headers: { accept: "text/html" }, credentials: "same-origin" });
       if (!res.ok) throw new Error(String(res.status));
       const doc = new DOMParser().parseFromString(await res.text(), "text/html");
-      const got = doc.querySelector(`[data-more-list="${CSS.escape(name)}"]`);
-      if (got === null) throw new Error("no list");
+      const got = [...doc.querySelectorAll<HTMLElement>("[data-more-list]")].find((e) => e.dataset.moreList === name);
+      if (got === undefined) throw new Error("no list");
       const chunk = [...got.querySelectorAll<HTMLElement>(":scope [data-more-chunk]")].filter((e) => e.closest("[data-more-list]") === got);
-      const nextRow = [...got.querySelectorAll<HTMLElement>('[data-more-row="next"]')].find((e) => e.closest("[data-more-list]") === got);
+      const nextRow = [...got.querySelectorAll<HTMLElement>("[data-more-row]")].find((e) => e.dataset.moreRow === "next" && e.closest("[data-more-list]") === got);
       const nodes = chunk.map((e) => document.importNode(e, true));
       // The slice's anchor (#<list>-chunk, for the link without JavaScript) would repeat on the next load.
       for (const e of nodes) if (e.id.endsWith("-chunk")) e.removeAttribute("id");
