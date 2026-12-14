@@ -88,6 +88,18 @@ export async function wakeOne(
     : { skipped: `the runner refused: ${q.refused}` };
 }
 
+/**
+ * Seconds before a failed message's next try, by its attempts so far: short, since an agent is
+ * waiting, and growing, so a callee that's down isn't hammered. Past the last, the queue's
+ * max_retries sends it to githost-dead (src/events/dead.ts), which logs it.
+ */
+export function wakeRetryDelay(attempts: number): number {
+  return (
+    WAKE_RETRY_DELAYS[Math.min(attempts, WAKE_RETRY_DELAYS.length) - 1] ?? 2
+  );
+}
+const WAKE_RETRY_DELAYS = [2, 10, 30];
+
 /** One batch: each message judged on its own; one that fails is retried, the rest acked. */
 export async function wakeConsumer(
   batch: MessageBatch<WakeQueueMessage>,
@@ -99,7 +111,7 @@ export async function wakeConsumer(
       m.ack();
     } catch (e) {
       console.error(`wake ${m.body.agent}:`, e);
-      m.retry();
+      m.retry({ delaySeconds: wakeRetryDelay(m.attempts) });
     }
   }
 }
