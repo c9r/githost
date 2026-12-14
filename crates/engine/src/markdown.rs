@@ -393,6 +393,19 @@ fn push_refs<'a>(text: &str, refs: Option<&Refs>, out: &mut Vec<Event<'a>>) {
         });
         let hit = hit.or_else(|| {
             mention(text, i, prev).map(|(end, login)| {
+                // `@owner/name`: an agent of that owner, when there is one.
+                if let Some((e2, name)) = scoped_name(text, i + 1 + login.len()) {
+                    let full = format!("{login}/{name}");
+                    if r.accounts.get(&full.to_ascii_lowercase()).is_some_and(|k| k == "Bot") {
+                        return (e2, Some(format!("<a href=\"/agents/{full}\" class=\"user-mention\">@{full}</a>")));
+                    }
+                }
+                // A bare name in its owner's repositories: the owner's agent of that name wins.
+                let owner = r.full.split('/').next().unwrap_or("");
+                let mine = format!("{owner}/{login}");
+                if !owner.is_empty() && r.accounts.get(&mine.to_ascii_lowercase()).is_some_and(|k| k == "Bot") {
+                    return (i + 1 + login.len(), Some(format!("<a href=\"/agents/{mine}\" class=\"user-mention\">@{login}</a>")));
+                }
                 let kind = r.accounts.get(&login.to_ascii_lowercase());
                 let link = kind.map(|k| {
                     // The account's own page: a person's and an organization's at `/<login>`, an agent's
@@ -489,6 +502,21 @@ fn mention(t: &str, i: usize, prev: Option<u8>) -> Option<(usize, String)> {
         e += 1;
     }
     Some((e, t[s..e].trim_end_matches(['.', '_', '-']).to_owned()))
+}
+
+/// The `/name` of an `@owner/name` right after the owner at `at`: (end, name without trailing `._-`).
+fn scoped_name(t: &str, at: usize) -> Option<(usize, String)> {
+    let b = t.as_bytes();
+    let s = at + 1;
+    if at >= b.len() || b[at] != b'/' || s >= b.len() || !b[s].is_ascii_alphanumeric() {
+        return None;
+    }
+    let mut e = s + 1;
+    while e < b.len() && e - s < 100 && (b[e].is_ascii_alphanumeric() || b"._-".contains(&b[e])) {
+        e += 1;
+    }
+    let name = t[s..e].trim_end_matches(['.', '_', '-']);
+    Some((s + name.len(), name.to_owned()))
 }
 
 /// GFM's extended autolinks in `t`: `(start, end, href, is email)`, in order (an email's href is
@@ -976,6 +1004,21 @@ mod tests {
         // A word's own # or @ isn't a reference; nor are 10 digits or 41 hex.
         let html = render_with("C#12 x@rhea #1234567890 abcdef1234567890abcdef1234567890abcdef123\n", &none, Some(&r));
         assert!(!html.contains("<a "), "{html}");
+    }
+
+    #[test]
+    fn owned_agents_link_to_their_owners_pages() {
+        let mut r = atlas();
+        r.accounts.insert("acme/reviewer".into(), "Bot".into());
+        r.accounts.insert("rhea/helper".into(), "Bot".into());
+        r.accounts.insert("reviewer".into(), "User".into());
+        let none = |_: &str, _: Target| None;
+        let html = render_with("Ask @acme/reviewer, @rhea/helper. and @reviewer; @acme/devs too.\n", &none, Some(&r));
+        assert!(html.contains(r#"Ask <a href="/agents/acme/reviewer" class="user-mention" rel="nofollow ugc noopener">@acme/reviewer</a>, <a href="/agents/rhea/helper" class="user-mention" rel="nofollow ugc noopener">@rhea/helper</a>. and "#), "{html}");
+        // A bare name in acme's repository is acme's agent, before a user of that name.
+        assert!(html.contains(r#"and <a href="/agents/acme/reviewer" class="user-mention" rel="nofollow ugc noopener">@reviewer</a>;"#), "{html}");
+        // `@acme/devs` names no agent: the organization is linked, as before.
+        assert!(html.contains(r#"; <a href="/orgs/acme" class="user-mention" rel="nofollow ugc noopener">@acme</a>/devs too."#), "{html}");
     }
 
     #[test]

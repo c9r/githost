@@ -4,7 +4,7 @@
 // through the Repo DO with the caller as the actor, so its events (`member`, `repository`) feed
 // the index and webhooks. Subrequests per handler: at most 4 beyond authorize(), named on each.
 import { deleteRepo } from "../accounts/create";
-import { ACCEPTANCE_ORG, validLogin } from "../accounts/names";
+import { ACCEPTANCE_ORG, validAccountLogin } from "../accounts/names";
 import { rank, type Role } from "../auth/actions";
 import { parsePaths } from "../auth/paths";
 import {
@@ -555,7 +555,7 @@ async function roleOfLogin(
   role: Role | null;
   limitedBy?: { login: string; role_name: Role | null } | null;
 }> {
-  if (!validLogin(login)) return { account: null, role: null };
+  if (!validAccountLogin(login)) return { account: null, role: null };
   const owner = c.policy!.owner;
   // The account first: an agent's chain (V2, the directory's creator_id walk) goes with the two calls after it.
   const [a] = await lookupAccountsWithChain(c.env, [login]);
@@ -643,7 +643,7 @@ async function putCollaborator(c: V3Ctx): Promise<Response> {
             "ref_patterns must be a non-empty list of ref patterns, or null",
           );
   const name = username(c);
-  if (!validLogin(name)) ghFail(404, "Not Found");
+  if (!validAccountLogin(name)) ghFail(404, "Not Found");
   const [a] = await accountsForWrite(c.env, [name]);
   if (a === undefined || a.type === "Organization")
     return ghFail(404, "Not Found");
@@ -677,7 +677,7 @@ async function putCollaborator(c: V3Ctx): Promise<Response> {
 async function deleteCollaborator(c: V3Ctx): Promise<Response> {
   const name = username(c);
   if (
-    validLogin(name) &&
+    validAccountLogin(name) &&
     (await c.repo.removeCollaborator(name, actor(c))) !== null
   )
     await hideRemoved(c.env, name, c.full!.owner, c.policy!.id);

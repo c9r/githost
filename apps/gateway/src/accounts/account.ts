@@ -101,7 +101,7 @@ import {
 import { NOTICE_RECIPIENTS, notifyAccount } from "../events/notify";
 import { inScope, type Scope } from "../events/slots";
 import { plansOn } from "../plans/plans-config";
-import { ACCEPTANCE_ORG } from "./names";
+import { ACCEPTANCE_ORG, scopedLogin, scopedParts } from "./names";
 import * as PlansOps from "../plans/plans-ops";
 import type { StorageUse } from "../plans/plans-ops";
 import plans0001 from "../../migrations/plans/account/0001-plans.sql";
@@ -2539,17 +2539,39 @@ export class Account extends CountedDurableObject<Env> {
 
   // ---- an owner's agents ----
 
+  /** Whether this owner has an agent called `name` (its owned login's second part), revoked or not. */
+  private agentNamed(name: string): boolean {
+    const me = this.info()?.login;
+    return (
+      me !== undefined &&
+      this.sql
+        .exec(
+          "SELECT 1 FROM agents WHERE login_lc = ?",
+          scopedLogin(me, name).toLowerCase(),
+        )
+        .toArray().length > 0
+    );
+  }
+
   /**
    * Reserve a place in this owner's list for a new agent, before the agent is made; false when
    * the list is full (MAX_AGENTS). The caller removes it again if making the agent fails.
    */
-  addAgent(login: string): "ok" | "full" | "exists" | Refusal {
+  addAgent(login: string): "ok" | "full" | "exists" | "team" | Refusal {
     const lc = login.toLowerCase();
     if (
       this.sql.exec("SELECT 1 FROM agents WHERE login_lc = ?", lc).toArray()
         .length > 0
     )
       return "exists";
+    // An org's teams and agents share one set of names (`@acme/x` reaches either).
+    const name = scopedParts(login)?.name.toLowerCase();
+    if (
+      name !== undefined &&
+      this.sql.exec("SELECT 1 FROM teams WHERE slug = ?", name).toArray()
+        .length > 0
+    )
+      return "team";
     if (this.agentCount() >= MAX_AGENTS) return "full";
     // Plans (src/plans): the owner's plan may allow fewer.
     const planMax =
@@ -3397,12 +3419,17 @@ export class Account extends CountedDurableObject<Env> {
       .toArray();
   }
 
+  /**
+   * Make a team; "taken" when one has the slug, "agent" when this org's agent has the name (teams
+   * and agents share one set of names, `@org/x` reaching either).
+   */
   createTeam(
     slug: string,
     name: string,
     by: EventActor = SYSTEM,
-  ): Promise<boolean> {
+  ): Promise<"made" | "taken" | "agent"> {
     return this.change(by, () => {
+      if (this.agentNamed(slug)) return { out: "agent" as const, events: [] };
       const made =
         this.team(slug) === undefined &&
         this.sql.exec(
@@ -3413,7 +3440,7 @@ export class Account extends CountedDurableObject<Env> {
           this.nextTeamId(),
         ).rowsWritten > 0;
       return {
-        out: made,
+        out: made ? ("made" as const) : ("taken" as const),
         events: made
           ? [
               {

@@ -1,7 +1,7 @@
 // Agents people and orgs own, and the profile write (MODEL.md §1; docs/api/accounts.md "Agents you own"):
 //   PATCH  /api/v3/user                                  {name?, bio?} → the User
 //   GET    /api/v3/user/agents?per_page&after            the caller's agents, by login
-//   POST   /api/v3/user/agents                           {login, name?} → 201 Agent
+//   POST   /api/v3/user/agents                           {login, name?} → 201 Agent, login `owner/login`
 //   DELETE /api/v3/user/agents/:login                    revoke (sticky) → 204
 //   POST   /api/v3/user/agents/:login/restore            undo a revocation → Agent
 //   POST   /api/v3/users/:login/retire                   retire it for good, handing back → 202 Agent
@@ -18,7 +18,15 @@ import { MAX_AGENTS, MAX_CHAIN } from "../accounts/account";
 import { exceeds, parseGrant, repoIds } from "../accounts/grant";
 import type { AgentGrant, ChainLink } from "../auth/can";
 import { createAccount } from "../accounts/create";
-import { ACCEPTANCE_ORG, invalidLogin, validLogin } from "../accounts/names";
+import {
+  ACCEPTANCE_ORG,
+  invalidLogin,
+  scopedLogin,
+  scopedParts,
+  validAccountLogin,
+  validAgentName,
+  validLogin,
+} from "../accounts/names";
 import { accountStub, runnerQueueStub, type Env } from "../env";
 import { actorOf, type EventActor } from "../events/emit";
 import { ownValue } from "../own";
@@ -193,6 +201,14 @@ async function patchUser(c: V3Ctx): Promise<Response> {
 // ---- agents ----
 
 /** The owner a request's path names, and whether the caller may change its agents. */
+/**
+ * The owner's agent a route names: its full login (`acme/reviewer`), or its name alone (`reviewer`)
+ * under the owner the route is about. A full login of another owner's agent stays as given, so
+ * the owner's list (ownsAgent) refuses it.
+ */
+const owned = (owner: string, raw: string): string =>
+  scopedParts(raw) !== null ? raw : scopedLogin(owner, raw);
+
 export async function ownerOf(c: V3Ctx, write: boolean): Promise<Owner> {
   const org = c.params.org;
   if (org === undefined) {
@@ -396,8 +412,21 @@ async function createAgent(c: V3Ctx): Promise<Response> {
   const v = await jsonBody(c);
   const tree = await treeOf(c, v);
   const owner = tree.owner;
-  const login = typeof v.login === "string" ? v.login.trim() : "";
-  if (!validLogin(login)) ghFail(422, invalidLogin("invalid login", login));
+  // An owned agent is `owner/name` (accounts/names.ts scopedLogin): `login` is the name, or the
+  // whole login with this owner in front.
+  const raw = typeof v.login === "string" ? v.login.trim() : "";
+  const given = scopedParts(raw);
+  if (given !== null && given.owner.toLowerCase() !== owner.login.toLowerCase())
+    ghFail(422, `invalid login: ${raw} isn't ${owner.login}'s; give the name alone`);
+  const bare = given?.name ?? raw;
+  if (!validAgentName(bare))
+    ghFail(
+      422,
+      validLogin(bare)
+        ? `invalid login: "${bare}" is reserved (a /users/{u}/… endpoint)`
+        : invalidLogin("invalid login", bare),
+    );
+  const login = scopedLogin(owner.login, bare);
   const name =
     v.name === undefined || v.name === null
       ? ""
@@ -409,6 +438,11 @@ async function createAgent(c: V3Ctx): Promise<Response> {
   const r = await list.addAgent(login);
   if (r === "full") ghFail(422, `an owner has at most ${MAX_AGENTS} agents`);
   if (r === "exists") ghFail(422, "login taken");
+  if (r === "team")
+    ghFail(
+      422,
+      `${owner.login} has a team called ${bare}: an organization's teams and agents share one set of names`,
+    );
   if (typeof r === "object") {
     // The owner's plan allows no more agents (src/plans).
     const g = ghRefusal(r, c.origin);
@@ -450,7 +484,7 @@ async function createAgent(c: V3Ctx): Promise<Response> {
 async function revokeAgent(c: V3Ctx): Promise<Response> {
   fullCredential(c);
   const owner = await ownerOf(c, true);
-  const login = param(c, "login");
+  const login = owned(owner.login, param(c, "login"));
   const list = accountStub(c.env, owner.login);
   if (!(await list.ownsAgent(login))) ghFail(404, "Not Found");
   // The security-critical step first: the agent's credentials end before any list says so; with
@@ -474,7 +508,7 @@ async function revokeAgent(c: V3Ctx): Promise<Response> {
 async function retireAgent(c: V3Ctx): Promise<Response> {
   fullCredential(c);
   const login = param(c, "login");
-  if (!validLogin(login)) ghFail(404, "Not Found");
+  if (!validAccountLogin(login)) ghFail(404, "Not Found");
   const stub = accountStub(c.env, login);
   const who = {
     id: c.auth?.account?.id ?? null,
@@ -549,7 +583,7 @@ async function adoptAgent(c: V3Ctx): Promise<Response> {
       "a person adopts an agent: its owner, or an owner of the org that owns it",
     );
   const login = param(c, "login");
-  if (!validLogin(login)) ghFail(404, "Not Found");
+  if (!validAccountLogin(login)) ghFail(404, "Not Found");
   const stub = accountStub(c.env, login);
   const a = await stub.profile();
   if (a === null || a.type !== "Bot") return ghFail(404, "Not Found");
@@ -601,7 +635,7 @@ async function adoptAgent(c: V3Ctx): Promise<Response> {
 async function restoreAgent(c: V3Ctx): Promise<Response> {
   fullCredential(c);
   const owner = await ownerOf(c, true);
-  const login = param(c, "login");
+  const login = owned(owner.login, param(c, "login"));
   const list = accountStub(c.env, owner.login);
   if (!(await list.ownsAgent(login))) ghFail(404, "Not Found");
   const a =
@@ -637,7 +671,7 @@ async function setAgentLimit(c: V3Ctx): Promise<Response> {
   // A site administrator's person form has no owner to check (the admin token has no account).
   const owner =
     c.params.org !== undefined ? (await ownerOf(c, true)).login : me(c).login;
-  const r = await accountStub(c.env, param(c, "login")).setRateLimit(
+  const r = await accountStub(c.env, owned(owner, param(c, "login"))).setRateLimit(
     owner,
     caps as Exclude<typeof caps, string>,
   );

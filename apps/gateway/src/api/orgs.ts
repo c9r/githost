@@ -227,7 +227,10 @@ export async function orgRoutes(
       const tname = str(v.name, "name", 100);
       const slug = optStr(v.slug, "slug", 100) ?? slugify(tname);
       if (!validTeamSlug(slug)) fail(400, "invalid slug");
-      if (!(await org.createTeam(slug, tname, by))) fail(409, "team exists");
+      const made = await org.createTeam(slug, tname, by);
+      if (made === "taken") fail(409, "team exists");
+      if (made === "agent")
+        fail(409, `an agent of this organization is called ${slug}`);
       return json({ slug, name: tname }, 201);
     }
     if (b !== undefined && c === undefined && m === "DELETE") {

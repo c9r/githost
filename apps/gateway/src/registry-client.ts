@@ -220,11 +220,14 @@ export async function ownersAndAdmins(
   people: string[],
   agents: string[] = [],
   mentioned: string[] = [],
+  scoped: string[] = [],
 ): Promise<{
   tenants: Map<string, number>;
   admins: Set<string>;
   agentOwners: Map<string, string>;
   heirs: Map<string, string>;
+  /** The agents among `scoped` (`@owner/name` mentions that may be agents rather than teams), by lowercased login. */
+  agents: Map<string, string>;
 }> {
   const o = [...new Set(owners.map((l) => l.toLowerCase()))].slice(
     0,
@@ -242,17 +245,30 @@ export async function ownersAndAdmins(
     0,
     MAX_LOGINS,
   );
+  const sc = [
+    ...new Set(
+      scoped.map((l) => l.toLowerCase()).filter((l) => l.includes("/")),
+    ),
+  ].slice(0, MAX_LOGINS);
   const none = () => ({
     tenants: new Map<string, number>(),
     admins: new Set<string>(),
     agentOwners: new Map<string, string>(),
     heirs: new Map<string, string>(),
+    agents: new Map<string, string>(),
   });
-  if (o.length === 0 && p.length === 0 && g.length === 0 && m.length === 0)
+  if (
+    o.length === 0 &&
+    p.length === 0 &&
+    g.length === 0 &&
+    m.length === 0 &&
+    sc.length === 0
+  )
     return none();
   const s = db.withSession("first-primary");
   try {
     const heirsAt = g.length > 0 ? 3 : 2;
+    const agentsAt = heirsAt + (m.length > 0 ? 1 : 0);
     const res = await s.batch([
       s
         .prepare(
@@ -293,6 +309,17 @@ export async function ownersAndAdmins(
               .bind(JSON.stringify(m)),
           ]
         : []),
+      // `@owner/name` mentions that name an agent (an org's teams and agents share one set of
+      // names), in the same batch, only when any is mentioned.
+      ...(sc.length > 0
+        ? [
+            s
+              .prepare(
+                "SELECT login_lc, login FROM accounts WHERE type = 'Bot' AND login_lc IN (SELECT value FROM json_each(?))",
+              )
+              .bind(JSON.stringify(sc)),
+          ]
+        : []),
     ]);
     const [t, a] = res;
     if (t === undefined || a === undefined)
@@ -301,6 +328,7 @@ export async function ownersAndAdmins(
       );
     const w = g.length > 0 ? res[2] : undefined;
     const h = m.length > 0 ? res[heirsAt] : undefined;
+    const sa = sc.length > 0 ? res[agentsAt] : undefined;
     const heirs = new Map<string, string>();
     for (const r of (h?.results ?? []) as { start: string; login: string }[])
       if (!heirs.has(r.start)) heirs.set(r.start, r.login);
@@ -319,12 +347,17 @@ export async function ownersAndAdmins(
         ]),
       ),
       heirs,
+      agents: new Map(
+        ((sa?.results ?? []) as { login_lc: string; login: string }[]).map(
+          (r) => [r.login_lc, r.login],
+        ),
+      ),
     };
   } catch (e) {
     if (/no such table/i.test(errorText(e))) return none();
     // D1 without accounts 0007 yet (just after an upgrade): mentions resolve once it has it.
     if (m.length > 0 && /no such column/i.test(errorText(e)))
-      return ownersAndAdmins(db, owners, people, agents);
+      return ownersAndAdmins(db, owners, people, agents, [], scoped);
     throw e;
   }
 }

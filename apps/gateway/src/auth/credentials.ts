@@ -1,6 +1,8 @@
 // The ways in (MODEL.md §3): Bearer, `token`, HTTP Basic, and the session cookie.
 import { type Env, timingSafeEqual } from "../env";
 import { isJobToken } from "./jobtoken";
+import { parseToken } from "../accounts/tokens";
+import { scopedParts } from "../accounts/names";
 
 export const SESSION_COOKIE = "githost_session";
 /**
@@ -69,6 +71,11 @@ export function credential(
     // as `x-access-token:<token>`, as GitHub accepts: the token alone names the principal. No
     // principal can be called that (accounts/names.ts reserves it).
     if (d.slice(0, i) === "x-access-token")
+      return { kind: "bearer", token: password };
+    // An owned agent (`owner/name`) signs in by its token alone, whatever the username: a `/`
+    // can't be a username in a clone URL. Its token names it (accounts/tokens.ts), so nothing is
+    // lost. Instance agents and users keep name-and-token, as the acceptance interface fixes.
+    if (scopedParts(parseToken(password)?.login ?? "") !== null)
       return { kind: "bearer", token: password };
     return { kind: "basic", login: d.slice(0, i), token: password };
   }
