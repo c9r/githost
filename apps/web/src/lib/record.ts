@@ -10,7 +10,7 @@ export type Who = {
   login: string | null;
   name: string;
   email: string;
-  kind: "agent" | "human" | "unknown";
+  kind: "agent" | "user" | "unknown";
   owner: string | null;
 };
 export type Commit = {
@@ -206,7 +206,7 @@ export type ConversationWho = {
   login: string | null;
   name: string;
   /** null when githost can't tell (a commit whose email claims no account). */
-  kind: "human" | "agent" | null;
+  kind: "user" | "agent" | null;
   /** Who pushed the commit, when that isn't the author and githost saw the push. */
   pushed_by: string | null;
 };

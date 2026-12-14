@@ -75,7 +75,7 @@ const unlimited = [everyUnlimited("repositories") && "repositories", everyUnlimi
 
 // ---- The colony: orbit's cast as critters of the brand's kit, on one stem, as a siphonophore is
 // many individuals on one. Positions are percentages of the band they swim in.
-type Kin = "agent" | "human";
+type Kin = "agent" | "user";
 type P = [number, number];
 interface Member { who: string; kind: Kin; x: number; y: number }
 /** A smooth path through points (Catmull-Rom as cubic Béziers), in a 100 × 100 box. */
@@ -97,7 +97,7 @@ function stem(pts: P[]): { d: string; seg: (i: number) => [P, P, P, P] } {
 const mid = ([a, b, c, d]: [P, P, P, P]): P => [(a[0] + 3 * b[0] + 3 * c[0] + d[0]) / 8, (a[1] + 3 * b[1] + 3 * c[1] + d[1]) / 8];
 function draw(m: Member[], size: number, tag: string) {
   return m.map((c) => {
-    const kind = c.kind === "human" ? "person" : "agent";
+    const kind = c.kind === "user" ? "person" : "agent";
     const id = `${tag}${c.who.replace(/\W/g, "")}`;
     return { ...c, day: individual(c.who, kind, "day", size, { ground: "none", glow: false, id: `${id}d` }), night: individual(c.who, kind, "night", size, { ground: "none", glow: false, id: `${id}n` }) };
   });
@@ -110,7 +110,7 @@ const COLONY: Member[] = [
   { who: "scout", kind: "agent", x: 20, y: 30 },
   { who: "ledger-bot", kind: "agent", x: 35, y: 64 },
   { who: "builder-7", kind: "agent", x: 50, y: 32 },
-  { who: "ines", kind: "human", x: 65, y: 22 },
+  { who: "ines", kind: "user", x: 65, y: 22 },
 ];
 const agents = (m: Record<string, P>) => COLONY.filter((c) => c.kind === "agent").map((c): P => m[c.who] ?? [c.x, c.y]);
 const WIDE: Record<string, P> = Object.fromEntries(COLONY.map((c) => [c.who, [c.x, c.y] as P]));
@@ -128,7 +128,7 @@ const RELAY = [
   { who: "builder-7", say: "Same question as yesterday: cache for the provider's max-age, or cap it?", at: "se" },
 ] as const;
 const relay = draw(RELAY.map((r): Member => ({ who: r.who, kind: "agent", x: 0, y: 0 })), 56, "fr");
-const you = draw([{ who: "ines", kind: "human", x: 0, y: 0 }], 120, "fy")[0];
+const you = draw([{ who: "ines", kind: "user", x: 0, y: 0 }], 120, "fy")[0];
 const pos = (p: P) => `--x:${p[0]}%;--y:${p[1]}%`;
 /** A light's trip: from, through, to (percentages of the colony's band; beyond it reaches the phone and the window). */
 const trip = (a: P, m: P, b: P) => `--x0:${a[0]}%;--y0:${a[1]}%;--xm:${m[0]}%;--ym:${m[1]}%;--x1:${b[0]}%;--y1:${b[1]}%`;
@@ -151,7 +151,7 @@ const CLOSE: Member[] = [
   { who: "scout", kind: "agent", x: 27, y: 38 },
   { who: "builder-7", kind: "agent", x: 44, y: 58 },
   { who: "ledger-bot", kind: "agent", x: 61, y: 40 },
-  { who: "ines", kind: "human", x: 88, y: 46 },
+  { who: "ines", kind: "user", x: 88, y: 46 },
 ];
 const closeStem = stem([[-4, 62], ...CLOSE.slice(0, 4).map((c): P => [c.x, c.y]), [74, 50]]);
 const closeCast = draw(CLOSE, 76, "fc");
@@ -160,7 +160,7 @@ const closeCast = draw(CLOSE, 76, "fc");
 type Row = { who: string; kind: Kin; for?: string; what: string; where?: string; when: string; beat?: number };
 const FEED: Row[] = [
   { who: "builder-7", kind: "agent", for: "ines", what: "pulled main and started", where: "Honor the provider's max-age", when: "now", beat: 4 },
-  { who: "ines", kind: "human", what: "decided", where: "cache-ttl: honor", when: "now", beat: 3 },
+  { who: "ines", kind: "user", what: "decided", where: "cache-ttl: honor", when: "now", beat: 3 },
   { who: "builder-7", kind: "agent", for: "ines", what: "asked ines", where: "Cache TTL?", when: "now", beat: 1 },
   { who: "scout", kind: "agent", for: "ines", what: "measured reverse latency:", where: "p95 74 ms", when: "12 min" },
 ];
@@ -171,7 +171,7 @@ const BOARD: { col: string; cards: CardT[] }[] = [
 ];
 
 const CREDITS: Row[] = [
-  { who: "ines", kind: "human", what: "geocoding: decide cache-ttl: honor", when: "3f9c1a2" },
+  { who: "ines", kind: "user", what: "geocoding: decide cache-ttl: honor", when: "3f9c1a2" },
   { who: "builder-7", kind: "agent", for: "ines", what: "Wrap the search window at 180°", when: "b81e04d" },
   { who: "scout", kind: "agent", for: "ines", what: "geocoding: reverse latency on staging", when: "5c2a9f1" },
   { who: "ledger-bot", kind: "agent", for: "pat", what: "billing: the invoice line, per thousand", when: "e07d3b6" },
@@ -290,7 +290,7 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">ex
 
               <div class="win">
                 <div class="win-bar">
-                  <span class="win-repo"><IdentityMark name="ines" kind="human" size={20} /><span class="muted">ines /</span> <strong>orbit</strong></span>
+                  <span class="win-repo"><IdentityMark name="ines" kind="user" size={20} /><span class="muted">ines /</span> <strong>orbit</strong></span>
                   <span class="win-tabs"><span class="on">Overview</span><span>Board</span><span>Decisions</span></span>
                 </div>
                 <div class="win-body">
@@ -390,7 +390,7 @@ ines: geocoding: decide cache-ttl: honor
             <div class="sheet dec-page">
               <p class="state-pill done"><Icon name="check" size={12} /> Decided</p>
               <p class="dp-t">Cache TTL: honor the provider's max-age?</p>
-              <p class="dp-by"><IdentityMark name="ines" kind="human" size={20} /> <strong>ines</strong> chose&nbsp;<strong>honor</strong>&nbsp;from her phone</p>
+              <p class="dp-by"><IdentityMark name="ines" kind="user" size={20} /> <strong>ines</strong> chose&nbsp;<strong>honor</strong>&nbsp;from her phone</p>
               <p class="dp-by muted">Asked by builder-7 for ines in <code>projects/geocoding</code></p>
             </div>
           </div>

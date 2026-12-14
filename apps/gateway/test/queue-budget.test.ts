@@ -238,7 +238,7 @@ describe("queue consumers: worst-case subrequests per invocation, held to fixed 
       pull: 1,
       title: "t".repeat(100_000),
       author: "qa-s0",
-      author_kind: "human",
+      author_kind: "user",
       author_id: null,
       author_owner: null,
       state: "open",

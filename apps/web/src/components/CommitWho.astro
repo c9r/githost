@@ -24,7 +24,7 @@ interface Props {
 const { commit: c, when = true, session = true, size = 20, class: cls } = Astro.props;
 const p = c.provenance;
 const pusher = p?.pushed_by?.login ?? c.pushedBy?.agent ?? null;
-const kind = p?.pushed_by ? (p.pushed_by.kind === "agent" ? "agent" : "human") : null;
+const kind = p?.pushed_by ? (p.pushed_by.kind === "agent" ? "agent" : "user") : null;
 const owner = p?.on_behalf_of?.login && p.on_behalf_of.login !== "acceptance" ? p.on_behalf_of.login : null;
 const sessionUrl = p?.sessions.at(-1)?.url ?? null;
 // The pusher is said only when it isn't the author (an agent pushing a person's commit, a mirror, a merge).

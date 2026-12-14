@@ -30,7 +30,7 @@ export async function pendingReviews(t: Helpers) {
   const { check, ok, call, git, eq, bearer, remote, mk, tmp } = t;
   const R = `${t.R}-pend`;
   const author = await mk("pnauthor");
-  const rev = await mk("pnrev", "human");
+  const rev = await mk("pnrev", "user");
   const other = await mk("pnother");
   const reader = await mk("pnreader");
   await ok("POST", "/api/repos", {

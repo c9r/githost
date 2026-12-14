@@ -67,7 +67,7 @@ const Oid = ({ repo, oid }: { repo: string; oid: string }) => (
 /** The identity's critter (lib/critters), as IdentityMark draws it: the same bytes on the server and here. */
 function Mark({ name, kind }: { name: string; kind?: string | undefined }) {
   const id = useId().replace(/[^a-zA-Z0-9]/g, "");
-  const person = kind === "human";
+  const person = kind === "user";
   const c = critter(name, person, 24, `cr${id}`);
   const letter = name.slice(0, 1).replace(/[&<>"]/g, "");
   return (

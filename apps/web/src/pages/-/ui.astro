@@ -82,12 +82,12 @@ const feedBase = { cursor: "", repo };
 const feedEvents: GitEvent[] = [
   { ...feedBase, id: 1, at: now - 5 * 60_000, agent: "migration-planner-for-legacy-billing-v2", kind: "agent", type: "ref.updated", ref: "refs/heads/agents/migration/billing-regions", old: oid("5e6f"), new: oid("6f70"), reason: "push" },
   { ...feedBase, id: 2, at: now - 3_600_000, agent: "builder-7", kind: "agent", type: "pull_request", action: "opened", number: 4, title: "Implement reverse geocoding", pull: true },
-  { ...feedBase, id: 3, at: now - 7_200_000, agent: "rhea", kind: "human", type: "pull_request_review", action: "submitted", number: 4, title: "Implement reverse geocoding", pull: true, state: "APPROVED", body: "Thanks: the fixture with ocean coordinates covers it." },
-  { ...feedBase, id: 4, at: now - 7_200_000, agent: "rhea", kind: "human", type: "pull_request", action: "closed", number: 4, title: "Implement reverse geocoding", pull: true, merged: true, merge_commit_sha: oid("3c4d"), merge_method: "merge", pull_request: { base: { ref: "main" } } },
+  { ...feedBase, id: 3, at: now - 7_200_000, agent: "rhea", kind: "user", type: "pull_request_review", action: "submitted", number: 4, title: "Implement reverse geocoding", pull: true, state: "APPROVED", body: "Thanks: the fixture with ocean coordinates covers it." },
+  { ...feedBase, id: 4, at: now - 7_200_000, agent: "rhea", kind: "user", type: "pull_request", action: "closed", number: 4, title: "Implement reverse geocoding", pull: true, merged: true, merge_commit_sha: oid("3c4d"), merge_method: "merge", pull_request: { base: { ref: "main" } } },
 ];
 const detail: RepoDetail = { name: repo, url: "http://example.invalid/atlas.git", role: "admin", defaultBranch: "refs/heads/main", createdAt: now - 96 * H, protected: ["refs/heads/main"], grants: [] };
 const log: LogEntry[] = [
-  { seq: 4, agent: "rhea", kind: "human", ref: "refs/heads/main", old: oid("1a2b"), new: oid("3c4d"), at: now - 2 * H, reason: "merge" },
+  { seq: 4, agent: "rhea", kind: "user", ref: "refs/heads/main", old: oid("1a2b"), new: oid("3c4d"), at: now - 2 * H, reason: "merge" },
   { seq: 3, agent: "migration-planner-for-legacy-billing-v2", kind: "agent", ref: "refs/heads/agents/migration/billing-regions", old: ZERO, new: oid("5e6f"), at: now - 7 * H, reason: "push" },
   { seq: 2, agent: "builder-7", kind: "agent", ref: "refs/pull/4/head", old: ZERO, new: oid("7a8b"), at: now - 30 * H, reason: "pull_request", pull_request: 4 },
   { seq: 1, agent: "planner", kind: "agent", ref: "refs/heads/agents/planner/old-idea", old: oid("9c0d"), new: ZERO, at: now - 90 * H, reason: "push" },
@@ -173,12 +173,12 @@ const iconNames = Object.keys(ICONS) as IconName[];
     <section id="identity" aria-labelledby="identity-h">
       <h2 id="identity-h">Identity</h2>
       <Specimen title="IdentityMark" note="square agent, round person, softer square organization; one of eight identity hues per name; size 16–64">
-        {(["agent", "human", "Organization"] as const).map((k) => (
-          <div class="row">{([16, 20, 24, 32, 48, 64] as const).map((s) => <IdentityMark name={k === "agent" ? "builder-7" : k === "human" ? "rhea" : "acceptance"} kind={k} size={s} />)}</div>
+        {(["agent", "user", "Organization"] as const).map((k) => (
+          <div class="row">{([16, 20, 24, 32, 48, 64] as const).map((s) => <IdentityMark name={k === "agent" ? "builder-7" : k === "user" ? "rhea" : "acceptance"} kind={k} size={s} />)}</div>
         ))}
       </Specimen>
       <Specimen title="Who" note="the mark and the linked name; showKind labels agents only; a long name ends in an ellipsis">
-        <div class="row"><Who name="builder-7" kind="agent" showKind /><Who name="rhea" kind="human" showKind /><Who name="acceptance" kind="Organization" link={false} /></div>
+        <div class="row"><Who name="builder-7" kind="agent" showKind /><Who name="rhea" kind="user" showKind /><Who name="acceptance" kind="Organization" link={false} /></div>
         <p>Pushed by <Who name="planner" kind="agent" forWhom="ines" /> an hour ago.</p>
         <span class="narrow-who"><Who name="migration-planner-for-legacy-billing-v2" kind="agent" /></span>
       </Specimen>
@@ -303,7 +303,7 @@ const iconNames = Object.keys(ICONS) as IconName[];
                 <div class="item-act"><Button size="sm" href="#lists">View check</Button></div>
               </li>
               <li class="item-row roomy">
-                <span><IdentityMark name={rhea.login} kind="human" size={32} /></span>
+                <span><IdentityMark name={rhea.login} kind="user" size={32} /></span>
                 <div class="item-main">
                   <a class="item-title" href="#lists">roomy: Tighten the README</a>
                   <p class="meta-line"><span>2 comments in <a href="#lists">atlas</a></span><span aria-hidden="true">·</span><span>also read, as a member of acme</span></p>
@@ -322,7 +322,7 @@ const iconNames = Object.keys(ICONS) as IconName[];
         <div class="stack guides">
           <p class="meta-line guided"><span class="bl" aria-hidden="true"></span><span>#12 opened by</span> <Who name="builder-7" kind="agent" size={16} showKind /> <span>into</span> <Ref name="main" /> <Label size="sm">bug</Label> <span>3 comments<Counter n={3} /></span></p>
           <p class="guided"><span class="bl" aria-hidden="true"></span><Who name="builder-7" kind="agent" forWhom="ines" showKind /> wants to merge 3 commits into <Ref name="main" /> from <Ref name="agents/builder-7/reverse" /></p>
-          <ul class="side-list guided"><li class="side-pair"><span class="bl" aria-hidden="true"></span><Who name="rhea" kind="human" showKind /><StateLabel kind="review" state="approved" size="sm" /></li></ul>
+          <ul class="side-list guided"><li class="side-pair"><span class="bl" aria-hidden="true"></span><Who name="rhea" kind="user" showKind /><StateLabel kind="review" state="approved" size="sm" /></li></ul>
           <div class="sec-head guided" role="figure" aria-label="Section head on its baseline"><p class="h2-like"><span class="bl" aria-hidden="true"></span>Open questions <span class="count-quiet">3</span></p><a class="see-all" href="#lists">All pull requests</a></div>
         </div>
       </Specimen>
@@ -410,7 +410,7 @@ const iconNames = Object.keys(ICONS) as IconName[];
           <thead><tr><th scope="col">Name</th><th scope="col">Role</th><th scope="col" class="num">Pushes</th></tr></thead>
           <tbody>
             <tr><th scope="row"><Who name="builder-7" kind="agent" /></th><td><Label size="sm">writer</Label></td><td class="num">1,204</td></tr>
-            <tr><th scope="row"><Who name="rhea" kind="human" /></th><td><Label size="sm">admin</Label></td><td class="num">17</td></tr>
+            <tr><th scope="row"><Who name="rhea" kind="user" /></th><td><Label size="sm">admin</Label></td><td class="num">17</td></tr>
           </tbody>
         </DataTable>
         <LogTable repo={repo} entries={log} caption="LogTable: created, updated and deleted refs; push, pull request and merge" />

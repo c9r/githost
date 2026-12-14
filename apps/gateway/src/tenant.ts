@@ -27,6 +27,7 @@ import tenant0013 from "../migrations/tenant/0013-member-left.sql";
 import tenant0014 from "../migrations/tenant/0014-applied-prefix.sql";
 import tenant0015 from "../migrations/tenant/0015-team-resync.sql";
 import { accountStub, registry, tenantStub } from "./env";
+import kinds0001 from "../migrations/kinds/0001-tenant.sql";
 import { REACH_PAGE, REACH_RESEND_MS } from "./registry";
 import type { RepoRow as SearchRepoRow, Search } from "./search/meta";
 import {
@@ -97,6 +98,8 @@ export const TENANT_MIGRATIONS: readonly Migration[] = [
   { aspect: "tenant", version: 14, name: "applied-prefix", sql: tenant0014 },
   // One resync of the org's team memberships from its Account DO (resyncTeams).
   { aspect: "tenant", version: 15, name: "team-resync", sql: tenant0015 },
+  // users-and-agents: a person's kind is "user" in rows stored as "human".
+  { aspect: "kinds", version: 1, name: "user", sql: kinds0001 },
 ];
 
 type TeamPage = {
@@ -348,7 +351,7 @@ const ownerOf = (handle: string) =>
 /** The actor's account id for the feed: null for the built-in administrator, which has none (0). */
 const agentId = (ev: RepoEvent) => (ev.actor.id !== 0 ? ev.actor.id : null);
 const kindOf = (ev: RepoEvent) =>
-  ev.actor.kind ?? (ev.actor.type === "Bot" ? "agent" : "human");
+  ev.actor.kind ?? (ev.actor.type === "Bot" ? "agent" : "user");
 /** A login from an event's payload, lowercased; null when there isn't one. */
 const lc = (v: unknown) =>
   typeof v === "string" && v !== "" ? v.toLowerCase() : null;

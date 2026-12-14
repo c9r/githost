@@ -156,10 +156,15 @@ describe("API", () => {
     const alice = await principal("alice");
     const rita = await principal("rita");
     const olga = await principal("olga");
-    const hana = await principal("hana", "human", true);
+    const hana = await principal("hana", "user", true);
     expect(
       (await call("POST", "/api/principals", { name: "alice" })).status,
     ).toBe(409);
+    // A person's kind is "user"; the old word isn't an alias (users-and-agents).
+    expect(
+      (await call("POST", "/api/principals", { name: "hal", kind: "human" }))
+        .status,
+    ).toBe(400);
     expect(
       (
         await call("POST", "/api/repos", {
@@ -289,7 +294,7 @@ describe("API", () => {
     expect(
       (await call<{ kind: string }>("GET", "/api/me", undefined, cookie)).json
         .kind,
-    ).toBe("human");
+    ).toBe("user");
     expect(
       (
         await call(

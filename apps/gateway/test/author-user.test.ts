@@ -42,7 +42,7 @@ describe("authorUser", () => {
       authorUser(c, "builder-7", "agent", { id: null, owner: null }),
     ).not.toHaveProperty("agent_owner");
     expect(
-      authorUser(c, "ines", "human", { id: 3, owner: null }),
+      authorUser(c, "ines", "user", { id: 3, owner: null }),
     ).not.toHaveProperty("agent_owner");
   });
 });

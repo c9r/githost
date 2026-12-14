@@ -86,7 +86,7 @@ describe("repository invitations", () => {
       const actor = {
         repo: "invitations-b",
         name: "dee",
-        kind: "human" as const,
+        kind: "user" as const,
         id: 20,
       };
       const out = await repo.inviteCollaborator(

@@ -10,7 +10,7 @@
  */
 import { critter, critterId } from "../lib/critters";
 import { identityHue } from "../lib/format";
-export type MarkKind = "agent" | "human" | "admin" | "User" | "Bot" | "Organization" | null | undefined;
+export type MarkKind = "agent" | "user" | "admin" | "User" | "Bot" | "Organization" | null | undefined;
 interface Props {
   name: string;
   kind?: MarkKind;
@@ -19,7 +19,7 @@ interface Props {
   class?: string;
 }
 const { name, kind, size = 20, class: cls } = Astro.props;
-const person = kind === "human" || kind === "User";
+const person = kind === "user" || kind === "User";
 const shape = person ? "round" : kind === "Organization" ? "org" : "square";
 // Both moods are drawn; CSS shows the page's. The letter stays, unseen, as the mark's baseline, so a
 // mark in a line sits as a lettered mark does: its middle on the name's capitals (docs/contributing/ui.md, Baselines).

@@ -31,14 +31,14 @@ token for a session so the long-lived token never sits in a browser.
 Ends the current session. `204`.
 
 ### `GET /api/me`
-`{"name", "login", "id", "type": "User"|"Bot", "kind": "agent"|"human"|"admin", "admin": bool}`
+`{"name", "login", "id", "type": "User"|"Bot", "kind": "agent"|"user"|"admin", "admin": bool}`
 
 ### `GET /api/me/orgs`
 `[{"org", "role": "member"|"owner"}]`: the organizations the caller belongs to, by login:
 `?limit=` of them (500 when not given, at most 500) `after` the login `?after=`.
 
 ### `POST /api/principals` (admin)
-`{"name", "kind": "agent"|"human", "admin"?: bool, "owner"?: login}` → `201 {"name", "kind",
+`{"name", "kind": "agent"|"user", "admin"?: bool, "owner"?: login}` → `201 {"name", "kind",
 "type", "id", "owner", "token"}`. Creates an agent (a `Bot`, owned by `owner`, default the
 built-in org `acceptance`) or a human (a `User`); the token is shown once and has full
 access to whatever its account can reach. (`POST /acceptance/agents` is the same for
@@ -104,7 +104,7 @@ answer's `undo` reverses it). `422` when Cloudflare refuses the moment; in local
 always, since workerd keeps no history. [On a bad day](../selfhost/backup.md#on-a-bad-day).
 
 ### `POST /api/users` (admin)
-`{"login", "admin"?: bool}`: the same as `POST /api/principals` with `kind: "human"`.
+`{"login", "admin"?: bool}`: the same as `POST /api/principals` with `kind: "user"`.
 
 ### `POST /api/admin/mirror/sync` (admin)
 → `200 {"pending", "accounts": {"pending", "pruning", "done_at"}}` (v0.1.0 also had `index`, its backfill of the tenants). The call to make after every

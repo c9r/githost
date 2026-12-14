@@ -118,7 +118,7 @@ Any provider that publishes `/.well-known/openid-configuration`, issues authoriz
 ## Recovery
 
 - **Lost access to every linked provider?** An administrator issues the person a token (`POST /api/principals/<login>/token`, [Authentication](../api/auth.md)), and the person signs in with **Sign in with a token**, then links a provider again under Settings → Sign-in methods.
-- **Lost the only administrator?** With the acceptance token (`ACCEPTANCE_TOKEN`, an administrator credential), create a new administrator (`POST /api/principals` with `"kind": "human", "admin": true`, [Authentication](../api/auth.md)), who signs in with the token it returns and links a provider.
+- **Lost the only administrator?** With the acceptance token (`ACCEPTANCE_TOKEN`, an administrator credential), create a new administrator (`POST /api/principals` with `"kind": "user", "admin": true`, [Authentication](../api/auth.md)), who signs in with the token it returns and links a provider.
 
 ## What's proven where
 

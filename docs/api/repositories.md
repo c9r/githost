@@ -217,7 +217,7 @@ even for admins.
 
 ### `GET /api/repos/:repo/log?limit=50&before=<seq>`
 The attributed ref-update log, newest first:
-`[{"seq", "agent", "kind": "agent"|"human"|"admin", "ref", "old", "new", "at",
+`[{"seq", "agent", "kind": "agent"|"user"|"admin", "ref", "old", "new", "at",
 "reason": "push"|"merge"|"pull_request"|"suggestion"|"release"|"fork"|"bypass", "pull_request"?}]`.
 `agent` is the authenticated principal that made the update (for merges, the approver who
 merged), whatever the commits claim. A pull request's head moving (opened, or a new revision)

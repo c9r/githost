@@ -54,6 +54,7 @@ import record0013 from "../../migrations/record/0013-assigned-by.sql";
 import record0014 from "../../migrations/record/0014-history.sql";
 import record0015 from "../../migrations/record/0015-diverged.sql";
 import collab0004 from "../../migrations/collab/0004-actor-owner.sql";
+import kinds0001 from "../../migrations/kinds/0001-repo.sql";
 import queue0002 from "../../migrations/queue/0002-enqueuer-owner.sql";
 import collab0005 from "../../migrations/collab/0005-pending-reviews.sql";
 import { ACCESS_SCHEMA, migrateAccess } from "./access";
@@ -250,4 +251,6 @@ export const REPO_MIGRATIONS: readonly Migration[] = [
   { aspect: "collab", version: 4, name: "actor-owner", sql: collab0004 },
   { aspect: "queue", version: 2, name: "enqueuer-owner", sql: queue0002 },
   { aspect: "collab", version: 5, name: "pending-reviews", sql: collab0005 },
+  // users-and-agents: a person's kind is "user" in rows stored as "human".
+  { aspect: "kinds", version: 1, name: "user", sql: kinds0001 },
 ];

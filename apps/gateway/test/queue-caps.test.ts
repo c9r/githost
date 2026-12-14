@@ -17,7 +17,7 @@ const push = (repo: string, over: Partial<RepoEvent> = {}): RepoEvent => ({
   repo: { id: 1, full_name: repo, visibility: "public" },
   type: "push",
   action: null,
-  actor: { id: 1, login: "qc-actor", type: "User", kind: "human" },
+  actor: { id: 1, login: "qc-actor", type: "User", kind: "user" },
   at: new Date().toISOString(),
   payload: {
     ref: "refs/heads/main",

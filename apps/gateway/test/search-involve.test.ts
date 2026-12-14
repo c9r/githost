@@ -38,7 +38,7 @@ function issue(
   o: { author?: string; state?: string; pull?: boolean; body?: string } = {},
 ) {
   sql.exec(
-    "INSERT INTO issues (number, pull, title, body, author, author_kind, state, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'human', ?, ?, ?)",
+    "INSERT INTO issues (number, pull, title, body, author, author_kind, state, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'user', ?, ?, ?)",
     n,
     o.pull === true ? 1 : 0,
     title,
@@ -59,7 +59,7 @@ const item = (
   pull: 0,
   title,
   author: "ann",
-  author_kind: "human",
+  author_kind: "user",
   author_id: null,
   author_owner: null,
   state: "open",
@@ -99,14 +99,14 @@ describe("the Repo DO's snapshots", () => {
           author_owner: "ines",
         });
         sql.exec(
-          "INSERT INTO issue_assignees (issue, login, kind) VALUES (1, 'cat', 'human')",
+          "INSERT INTO issue_assignees (issue, login, kind) VALUES (1, 'cat', 'user')",
         );
         sql.exec(
-          "INSERT INTO comments (review, author, author_kind, body, revision, at) VALUES (1, 'dan', 'human', 'me too', 0, 0)",
+          "INSERT INTO comments (review, author, author_kind, body, revision, at) VALUES (1, 'dan', 'user', 'me too', 0, 0)",
         );
         sql.exec("INSERT INTO issue_mentions (issue, login) VALUES (1, 'eve')");
         sql.exec(
-          "INSERT INTO pull_reviewers (pull, login, kind) VALUES (2, 'ann', 'human'), (2, 'acme/docs', 'team')",
+          "INSERT INTO pull_reviewers (pull, login, kind) VALUES (2, 'ann', 'user'), (2, 'acme/docs', 'team')",
         );
         const [one, two] = involvedOf(sql, [1, 2]);
         assert(one !== undefined, "issue 1 not involved");

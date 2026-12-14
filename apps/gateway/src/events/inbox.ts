@@ -61,6 +61,7 @@ import push0001 from "../../migrations/push/0001-devices.sql";
 import push0002 from "../../migrations/push/0002-mutes.sql";
 import push0003 from "../../migrations/push/0003-viewing.sql";
 import stats0001 from "../../migrations/stats/0001-counts.sql";
+import kinds0001 from "../../migrations/kinds/0001-inbox.sql";
 import { readStats, type StatsHour } from "./stats";
 import { markViewing } from "../push/presence";
 import { getMute, isMuted, mute, mutes, unmute, type Mute } from "./mutes";
@@ -253,6 +254,8 @@ export const INBOX_MIGRATIONS: readonly Migration[] = [
   { aspect: "notify", version: 1, name: "slots", sql: notify0001 },
   { aspect: "notify", version: 2, name: "rings", sql: notify0002 },
   { aspect: "stats", version: 1, name: "counts", sql: stats0001 },
+  // users-and-agents: a person's kind is "user" in rows stored as "human".
+  { aspect: "kinds", version: 1, name: "user", sql: kinds0001 },
 ];
 
 /** How long a decision's removal is remembered (events/inbox.ts feed): far past any queue's retries. */

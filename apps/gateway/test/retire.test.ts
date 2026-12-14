@@ -158,12 +158,12 @@ async function seed() {
         message: null,
       }),
     );
-    pull(2, "bob", "human");
+    pull(2, "bob", "user");
     sql.exec(
       "INSERT INTO pull_reviewers (pull, login, kind) VALUES (2, 'worker', 'agent'), (2, 'acme/docs', 'team')",
     );
     sql.exec(
-      "INSERT INTO issues (number, pull, title, author, author_kind, created_at, updated_at) VALUES (3, 0, 'Tabs', 'bob', 'human', ?, ?)",
+      "INSERT INTO issues (number, pull, title, author, author_kind, created_at, updated_at) VALUES (3, 0, 'Tabs', 'bob', 'user', ?, ?)",
       now,
       now,
     );
@@ -171,7 +171,7 @@ async function seed() {
       "INSERT INTO issue_assignees (issue, login, kind) VALUES (3, 'worker', 'agent')",
     );
     sql.exec(
-      "INSERT INTO issues (number, pull, title, author, author_kind, state, created_at, updated_at) VALUES (4, 0, 'Old', 'bob', 'human', 'closed', ?, ?)",
+      "INSERT INTO issues (number, pull, title, author, author_kind, state, created_at, updated_at) VALUES (4, 0, 'Old', 'bob', 'user', 'closed', ?, ?)",
       now,
       now,
     );

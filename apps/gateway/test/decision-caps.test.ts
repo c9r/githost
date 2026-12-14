@@ -135,7 +135,7 @@ describe("caps a decision reads past", () => {
       const sql = s.storage.sql;
       pulls(sql, 1, "open");
       sql.exec(
-        `INSERT INTO verdicts (review, by, by_kind, verdict, body, revision, at, state) ${upTo(MAX_REVIEWERS - 1, "SELECT 1, printf('r%03d', i), 'human', 'reject', '', 1, 1, 'CHANGES_REQUESTED' FROM c")}`,
+        `INSERT INTO verdicts (review, by, by_kind, verdict, body, revision, at, state) ${upTo(MAX_REVIEWERS - 1, "SELECT 1, printf('r%03d', i), 'user', 'reject', '', 1, 1, 'CHANGES_REQUESTED' FROM c")}`,
       );
     });
     const review = (event: string) =>
@@ -227,7 +227,7 @@ describe("caps a decision reads past", () => {
       const sql = s.storage.sql;
       pulls(sql, 1, "open");
       sql.exec(
-        "INSERT INTO pull_reviewers (pull, login, kind) VALUES (1, 'holder', 'human')",
+        "INSERT INTO pull_reviewers (pull, login, kind) VALUES (1, 'holder', 'user')",
       );
       sql.exec(
         `INSERT INTO decisions (kind, subject, asked_by_id, asked_by_login, asked_of_id, asked_of_login, holder_id, holder_login, created_at, updated_at) ${upTo(12, "SELECT 'review', 1, 1, 'worker', 2, 'holder', 2, 'holder', 1, 1 FROM c")}`,

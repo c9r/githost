@@ -845,7 +845,7 @@ async function repoEvents(c: V3Ctx): Promise<Response> {
       agent: ev.actor.login,
       // An id of 0 is none (a deferred item: 0 should not mean absent).
       agent_id: ev.actor.id === 0 ? null : ev.actor.id,
-      kind: ev.actor.kind ?? (ev.actor.type === "Bot" ? "agent" : "human"),
+      kind: ev.actor.kind ?? (ev.actor.type === "Bot" ? "agent" : "user"),
       type: row.type,
     });
   }

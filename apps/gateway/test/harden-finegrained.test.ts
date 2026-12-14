@@ -360,7 +360,7 @@ describe("fine-grained tokens on lists and feeds", () => {
 describe("legacy code-bearing repository reads", () => {
   it("need contents:read, as on /api/v3", async () => {
     const { review } = await repoStub(env, `${ORG}/one`).propose(
-      { repo: `${ORG}/one`, name: "fgo", kind: "human" },
+      { repo: `${ORG}/one`, name: "fgo", kind: "user" },
       {
         target: "refs/heads/main",
         topic: "",

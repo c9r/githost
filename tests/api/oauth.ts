@@ -178,7 +178,7 @@ function pkce(): { verifier: string; challenge: string } {
 export async function run(t: Helpers): Promise<void> {
   const { check, eq, call, ok, mk, bearer, BASE, sh, tmp, until } = t;
   const expect: Helpers["expect"] = t.expect;
-  const owner = await mk("conn-owner", "human");
+  const owner = await mk("conn-owner", "user");
   const agent = await mk("conn-agent");
 
   // The client: its metadata document and its redirect, on loopback (the host runs with

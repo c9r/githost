@@ -326,10 +326,12 @@ describe("the account's side", () => {
     );
   const plan = (access: Billing.Access) => BillingOps.view(access).plan;
 
-  it("billing and the queue are the last entries in the Account DO's migration list (append only)", () => {
+  it("billing and the queue follow plans in the Account DO's migration list (append only)", () => {
     const names = ACCOUNT_MIGRATIONS.map((m) => m.aspect + "/" + m.version);
-    expect(names.slice(-2)).toEqual(["queue/1", "billing/1"]);
-    expect(names.indexOf("plans/1")).toBeLessThan(names.indexOf("queue/1"));
+    const at = (n: string) => names.indexOf(n);
+    expect(at("plans/1")).toBeGreaterThanOrEqual(0);
+    expect(at("plans/1")).toBeLessThan(at("queue/1"));
+    expect(at("billing/1")).toBe(at("queue/1") + 1);
   });
 
   it("accepts once, queues, and the drain applies Stripe's current state; repeats are duplicates", async () => {

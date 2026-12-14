@@ -85,8 +85,8 @@ const hook = (h: Delivery) => h.payload as DecisionHook | null;
 export async function run(t: Helpers) {
   const expect: Helpers["expect"] = t.expect;
   const { check, eq, ok, call, git, tmp, mk, bearer, remote, R } = t;
-  const lee = await mk("dl-lee", "human"); // writer, a person
-  const kim = await mk("dl-kim", "human"); // writer, a person
+  const lee = await mk("dl-lee", "user"); // writer, a person
+  const kim = await mk("dl-kim", "user"); // writer, a person
   const bot1 = await mk("dl-bot1"); // writer, the PRs' author
   const bot2 = await mk("dl-bot2"); // writer
   const rdr = await mk("dl-rdr"); // reader

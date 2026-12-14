@@ -107,7 +107,7 @@ export function legacyRole(
 }
 
 export const kindOf = (type: string): Kind =>
-  type === "Bot" ? "agent" : "human";
+  type === "Bot" ? "agent" : "user";
 
 export function decide(
   subject: Subject,

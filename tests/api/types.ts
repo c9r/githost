@@ -38,7 +38,7 @@ export type Ok = <T = unknown>(
 export interface Principal {
   name: string;
   token: string;
-  kind: "agent" | "human";
+  kind: "agent" | "user";
   admin: boolean;
   id: number;
   type: "User" | "Bot";
@@ -77,7 +77,7 @@ export interface Helpers {
   /** A new principal, `name-R`, lifted past the rate limits. */
   mk: (
     name: string,
-    kind?: "agent" | "human",
+    kind?: "agent" | "user",
     admin?: boolean,
   ) => Promise<Principal>;
   bearer: (a: { token: string }) => string;

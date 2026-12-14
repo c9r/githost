@@ -45,7 +45,7 @@ function whoOf(author: string | null, pusher: string | null): Who | null {
 const dbWho = (login: string, kind: string): Who => ({
   login,
   name: login,
-  kind: kind === "human" ? "human" : "agent",
+  kind: kind === "user" ? "user" : "agent",
   pushed_by: null,
 });
 
@@ -95,7 +95,7 @@ function fileConversation(
           : {
               login: e.author.login,
               name: e.author.name,
-              kind: kind === "human" || kind === "agent" ? kind : null,
+              kind: kind === "user" || kind === "agent" ? kind : null,
               pushed_by: e.author.pushed_by,
             },
       at: e.author?.at ?? null,

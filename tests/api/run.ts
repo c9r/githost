@@ -609,7 +609,7 @@ async function main() {
   const bob = await mk("bob"); // writer scoped to refs/heads/bob/**
   const rita = await mk("rita"); // reader
   const olga = await mk("olga"); // outsider
-  const hana = await mk("hana", "human", true); // admin human
+  const hana = await mk("hana", "user", true); // admin human
   await ok("POST", "/api/repos", {
     body: {
       name: R,
@@ -921,7 +921,7 @@ async function main() {
             headers: { cookie: `githost_session=${sess}` },
           })
         ).kind,
-        "human",
+        "user",
         "me",
       );
       const csrf = await call(
