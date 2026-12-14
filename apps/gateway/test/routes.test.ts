@@ -81,6 +81,8 @@ describe("routing for /<owner>/<repo>", () => {
       "docs",
       "github-actions",
       "GitHub-Actions",
+      // Every avatar_url is /avatars/<login>.
+      "avatars",
     ]) {
       const r = await SELF.fetch("http://h/api/users", {
         method: "POST",

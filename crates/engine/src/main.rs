@@ -167,13 +167,20 @@ fn header<'a>(req: &'a tiny_http::Request, name: &'static str) -> Option<&'a str
     req.headers().iter().find(|h| h.field.equiv(name)).map(|h| h.value.as_str())
 }
 
+/// The shared secret against what a request sent, in time that doesn't depend on where they first
+/// differ (only on the length, which isn't secret): a byte-by-byte `==` would let a caller who can
+/// time many requests learn the secret a prefix at a time.
+fn secret_eq(sent: &[u8], secret: &[u8]) -> bool {
+    sent.len() == secret.len() && sent.iter().zip(secret).fold(0u8, |acc, (a, b)| acc | (a ^ b)) == 0
+}
+
 fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
     let url = req.url().to_string();
     if url == "/health" {
         req.respond(tiny_http::Response::from_string("ok")).ok();
         return;
     }
-    if header(&req, "x-githost-secret") != Some(cfg.secret.as_str()) {
+    if !header(&req, "x-githost-secret").is_some_and(|s| secret_eq(s.as_bytes(), cfg.secret.as_bytes())) {
         respond_json(req, 403, &serde_json::json!({"error": "forbidden"}));
         return;
     }

@@ -935,6 +935,26 @@ async function main() {
         },
       );
       eq(csrf.status, 403, "cross-site cookie post");
+      // GraphQL's mutations get the same check (not only the cookie's SameSite).
+      const gqlCsrf = await call("POST", "/api/graphql", {
+        auth: null,
+        headers: {
+          cookie: `githost_session=${sess}`,
+          origin: "http://evil.example",
+        },
+        body: {
+          query:
+            "mutation RepositoryCreate($input: CreateRepositoryInput!) { createRepository(input: $input) { repository { name } } }",
+          variables: {
+            input: { name: `csrf-${R}`, visibility: "PRIVATE" },
+          },
+        },
+      });
+      eq(
+        gqlCsrf.status,
+        403,
+        `cross-site cookie GraphQL mutation: ${gqlCsrf.text.slice(0, 200)}`,
+      );
     });
     await check(
       "human approves and merges (fast-forward), attributed to them",

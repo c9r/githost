@@ -538,9 +538,14 @@ export async function run(t: Helpers) {
         headers: { authorization: basic(rita) },
       });
       eq(
-        [br.status, await br.text(), br.headers.get("content-type")],
-        [200, "hello world\n", "text/plain"],
-        "browser download",
+        [
+          br.status,
+          await br.text(),
+          br.headers.get("content-type"),
+          br.headers.get("x-content-type-options"),
+        ],
+        [200, "hello world\n", "text/plain", "nosniff"],
+        "browser download, its type the uploader's and never sniffed",
       );
       eq(
         (

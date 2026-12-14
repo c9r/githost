@@ -385,7 +385,12 @@ const v3Path = (url: URL): string => {
   return p === "" ? "/" : p;
 };
 
-const crossSite = (req: Request, url: URL) => {
+/**
+ * A cookie caller's write that a browser may have sent for another site: not JSON (a form can't
+ * send it without a preflight), or from another origin. Bearer callers aren't at risk: a page can't
+ * make a browser attach their token.
+ */
+export const crossSite = (req: Request, url: URL) => {
   const origin = req.headers.get("origin");
   return (
     !(req.headers.get("content-type") ?? "").startsWith("application/json") ||

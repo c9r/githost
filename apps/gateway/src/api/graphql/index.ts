@@ -28,6 +28,7 @@ import {
 import type { Meter } from "../../accounts/ratelimit";
 import { metered, RateLimited, rateHeaders } from "../../auth/meter";
 import { Dispatcher, type RepoScope } from "./dispatch";
+import { crossSite } from "../v3";
 import { planOf } from "./plan";
 import { schema } from "./schema";
 import { type GqlCtx, rootValue } from "./resolvers";
@@ -203,6 +204,9 @@ async function graphqlRun(
   } else auth = await authenticate(env, req);
   if (auth.badCredentials)
     return json({ message: "Bad credentials", documentation_url: DOCS }, 401);
+  // A mutation on a session cookie is checked as v3's writes are: GraphQL's own, not only SameSite.
+  if (auth.viaCookie && meter.write && crossSite(req, url))
+    return json({ message: "cross-site request refused" }, 403);
   if (auth.subject.type === "Anonymous" && !auth.subject.siteAdmin)
     return json(
       {
