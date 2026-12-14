@@ -14,11 +14,10 @@ import * as DirectorySql from "../src/tenant/directory/directory-sql";
 import * as ReachSql from "../src/tenant/reach/reach-sql";
 import type * as Tenant from "../src/tenant/tenant";
 import {
-  initTenantContext,
+  constructTenant,
   initTenantDomain,
   type TenantDomain,
 } from "../src/tenant/tenant-domain";
-import * as TenantSql from "../src/tenant/tenant-sql";
 
 /** mulberry32: the same worlds on every run, so a failure names its case. */
 function prng(seed: number): () => number {
@@ -336,10 +335,8 @@ function sqlRank(
 }
 
 /** A constructed Tenant to write worlds into: each world in a tenant of its own. */
-function constructed(domain: TenantDomain, entity: Tenant.Val): Tenant.Context {
-  const context = initTenantContext(domain, entity);
-  TenantSql.insert(context.sql, entity);
-  return context;
+function constructed(domain: TenantDomain, def: Tenant.Def): Tenant.Context {
+  return constructTenant(domain, def);
 }
 
 const CASES = 400;
@@ -360,7 +357,6 @@ describe("the one rule: reachRole, can() and the Tenant Domain's SQL agree", () 
         tenantId: 990_001,
         login: ORG,
         kind: "Organization",
-        createdAt: 0,
       });
       for (const [i, w] of worlds.entries()) {
         // Fully qualified keys: each world's rows are its own, in one object.
@@ -399,7 +395,6 @@ describe("the one rule: reachRole, can() and the Tenant Domain's SQL agree", () 
           tenantId: 990_002,
           login: ORG,
           kind: "Organization",
-          createdAt: 0,
         });
         writeWorld(sql, 1, w);
         expect(sqlRank(sql, 1, READER, { public: false })).toBe(0);
@@ -499,7 +494,6 @@ describe("the one rule: reachRole, can() and the Tenant Domain's SQL agree", () 
             tenantId,
             login: ORG,
             kind: "Organization",
-            createdAt: 0,
           });
           writeWorld(sql, tenantId, w);
           expect(sqlRank(sql, tenantId, READER, { public: false })).toBe(

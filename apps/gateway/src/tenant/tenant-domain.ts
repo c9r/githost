@@ -103,15 +103,20 @@ function initTenantDomain(domain: TenantDomain): Tenant.Context | undefined {
   if (domain.context !== undefined) return domain.context;
   const entity = TenantSql.select(domain.ctx.storage.sql);
   if (entity === undefined) return undefined;
-  return initTenantContext(domain, entity);
+  migrateTenant(domain);
+  return cacheTenantContext(domain, entity);
 }
 
-/** Apply the migrations and cache the context: on wake, and in construction before the insert. */
-function initTenantContext(
+/** Apply every aspect's migrations: on wake, and in construction before the insert. */
+function migrateTenant(domain: TenantDomain): void {
+  applyAspectMigrations(domain.ctx.storage, MIGRATIONS);
+}
+
+/** Cache the context for an entity row that exists: read on wake, or returned by the insert. */
+function cacheTenantContext(
   domain: TenantDomain,
   entity: Tenant.Val,
 ): Tenant.Context {
-  applyAspectMigrations(domain.ctx.storage, MIGRATIONS);
   const context: Tenant.Context = {
     env: domain.env,
     state: domain.ctx,
@@ -122,6 +127,20 @@ function initTenantContext(
   };
   domain.context = context;
   return context;
+}
+
+/**
+ * Construct: migrate, insert the entity row, then cache the context from the row the insert
+ * returned. If the insert throws, the migrations stay (they're idempotent) and nothing is cached,
+ * so the object still answers 404 and construction can be tried again.
+ */
+function constructTenant(
+  domain: TenantDomain,
+  def: Tenant.Def,
+): Tenant.Context {
+  migrateTenant(domain);
+  const entity = TenantSql.insert(domain.ctx.storage.sql, def);
+  return cacheTenantContext(domain, entity);
 }
 
 // ---- routes ----
@@ -168,8 +187,6 @@ async function routeTenant(
       return getTenant(access);
     case "DELETE":
       return await deleteTenant(domain, access);
-    case "POST":
-      throw new HttpError({ status: 409, message: "Already constructed" });
     default:
       throw new HttpError({ status: 405, message: "Method not allowed" });
   }
@@ -198,11 +215,7 @@ async function postTenant(
     });
   if (initTenantDomain(domain) !== undefined)
     throw new HttpError({ status: 409, message: "Already constructed" });
-  const context = initTenantContext(domain, {
-    ...def,
-    createdAt: Date.now(),
-  });
-  context.entity = TenantSql.insert(context.sql, def);
+  const context = constructTenant(domain, def);
   return new Response(JSON.stringify(context.entity), {
     status: 201,
     headers: { "Content-Type": "application/json" },
@@ -286,4 +299,4 @@ function parseTenantDef(v: unknown): Tenant.Def {
   });
 }
 
-export { initTenantDomain, initTenantContext };
+export { initTenantDomain, constructTenant, postTenant };
