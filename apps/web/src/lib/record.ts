@@ -210,6 +210,8 @@ export type Board = {
   }[];
   /** The page's issue folder's README. */
   description: Description | null;
+  /** May the viewer write the schema file a column change would commit (a push there, and path grants reaching it)? Absent from a host before it was answered. */
+  columns_editable?: boolean;
 };
 /** Who wrote or did something in a conversation: from the commit, for an issue file (docs/api/record.md "Conversations, one model"). */
 export type ConversationWho = {

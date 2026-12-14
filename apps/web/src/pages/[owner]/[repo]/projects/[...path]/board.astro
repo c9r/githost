@@ -26,7 +26,7 @@ import Breadcrumbs from "../../../../../components/Breadcrumbs.astro";
 import Unset from "../../../../../components/record/Unset.astro";
 import Flash from "../../../../../components/Flash.astro";
 import { ApiError, type Readme } from "../../../../../lib/api";
-import { place, reassigned, unread, withAssignees, withWritten, writtenOf, writtenParams, type Move, type Written } from "../../../../../lib/board-order";
+import { place, reassigned, titleOf, unread, withAssignees, withWritten, writtenOf, writtenParams, type Move, type Written } from "../../../../../lib/board-order";
 import { viewerCan } from "../../../../../lib/can";
 import { blobPath, repoParam, shortDate, treePath } from "../../../../../lib/format";
 import { withKeys } from "../../../../../../../gateway/src/repo/front-matter";
@@ -83,7 +83,35 @@ const carry = (now: Written[]) => writtenParams([...written.filter((w) => !now.s
 // Steering: someone who may write here moves cards, each move one commit to the card's file.
 const canSteer = me !== undefined && read !== null && viewerCan(repo, "contents:write");
 let error: string | undefined;
-if (Astro.request.method === "POST") {
+/** Why a column wasn't added or renamed, as a sentence beside the field. */
+const columnSaid = (e: ApiError): string => {
+  if (e.status === 409) return "Someone changed the schema since the board loaded. Try again.";
+  const m = e.message.replace(/^value must/, "A column's name must");
+  return `${m.charAt(0).toUpperCase()}${m.slice(1)}${/[.!?]$/.test(m) ? "" : "."}`;
+};
+// Changing the columns: a commit to the project's schema file, for someone who may write it.
+const canColumns = canSteer && (read?.columns_editable ?? true);
+const op = Astro.request.method === "POST" ? String((await Astro.request.clone().formData().catch(() => null))?.get("op") ?? "") : "";
+let columnForm: { op: "add" | "rename"; from: string; value: string; error: string } | undefined;
+if (op === "add" || op === "rename") {
+  const form = await Astro.request.formData();
+  const value = String(form.get("value") ?? "").trim();
+  const from = String(form.get("from") ?? "");
+  let said: string;
+  if (read === null || !canColumns) said = "You can't change this board's columns.";
+  else {
+    try {
+      const done = op === "add" ? await api.addColumn(name, project, value) : await api.renameColumn(name, project, from, value);
+      const q: [string, string][] = op === "add" ? [["added", value]] : [["renamed", from], ["to", value], ["n", String(done.moved)]];
+      return Astro.redirect(back(q), 303);
+    } catch (e) {
+      if (!(e instanceof ApiError)) throw e;
+      said = columnSaid(e);
+    }
+  }
+  columnForm = { op, from, value, error: said };
+}
+if (Astro.request.method === "POST" && columnForm === undefined) {
   const form = await Astro.request.formData().catch(() => null);
   if (form === null) return new Response("Send the board's Move form: application/x-www-form-urlencoded or multipart/form-data.\n", { status: 400, headers: { "content-type": "text/plain; charset=utf-8" } });
   const path = String(form.get("path") ?? "");
@@ -156,6 +184,12 @@ if (Astro.request.method === "POST") {
 }
 // Just moved here: the card drawn where the commit put it, until the index reads the commit.
 const params = Astro.url.searchParams;
+// A column just added or renamed, said only as a column's name may be written.
+const colName = (v: string | null) => (v !== null && /^[A-Za-z0-9][A-Za-z0-9 _.-]{0,63}$/.test(v) ? v : null);
+const added = colName(params.get("added"));
+const renamedFrom = colName(params.get("renamed"));
+const renamedTo = colName(params.get("to"));
+const renamedN = Number(params.get("n") ?? "0");
 const moved = params.get("moved") ?? undefined;
 const saidRaw = params.get("said") ?? "";
 // What the menu said it did, only as it says it ("Moved up", "Moved to Review"), never other text.
@@ -201,6 +235,8 @@ const crumbs = [
       <>
         {error !== undefined && <Flash variant="danger" title="Not moved." focus>{error}</Flash>}
         {movedCard !== undefined && error === undefined && said !== "" && <Flash variant="success" title={`${said}:`}>{movedCard.title}</Flash>}
+        {added !== null && <Flash variant="success" title="Column added:" focus>{titleOf(added)}, as a commit by you.</Flash>}
+        {renamedFrom !== null && renamedTo !== null && <Flash variant="success" title="Column renamed:" focus>{titleOf(renamedFrom)} is now {titleOf(renamedTo)}{Number.isInteger(renamedN) && renamedN > 0 ? `, and ${renamedN === 1 ? "1 issue" : `${renamedN} issues`} moved with it` : ""}, in one commit by you.</Flash>}
         <SubNav label="Arrange the board" items={[{ label: "By state", href: view(false), current: !lanes }, { label: "By assignee", href: view(true), current: lanes }]} />
         {board.pending && <p class="flash flash-attention small" role="status">Catching up with the latest push. This is the last complete board.</p>}
         {description !== null && (
@@ -217,7 +253,7 @@ const crumbs = [
             An issue is a Markdown file in a project's issue folder, with <code>{board.column}:</code> in its front matter. <a href={treePath(name, base, project)}>Browse {project !== "" ? project : "the files"}</a>
           </Blankslate>
         ) : (
-          lanes ? <BoardLanes repo={name} board={board} base={base} me={me} steer={steer} /> : <BoardColumns repo={name} board={board} base={base} me={me} steer={steer} />
+          lanes ? <BoardLanes repo={name} board={board} base={base} me={me} steer={steer} /> : <BoardColumns repo={name} board={board} base={base} me={me} steer={steer} edit={canColumns ? { action: back([]), open: columnForm } : undefined} />
         )}
       </>
     )}

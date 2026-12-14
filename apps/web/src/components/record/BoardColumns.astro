@@ -4,13 +4,18 @@
  * columns' top cards, the done column folded away). Order is priority: each open state's top card
  * is marked Next (No state, and a state no schema lists, aren't queues, so they have none), and
  * someone who may reorder gets a Move menu on every card, offering only the moves the board page
- * will make (lib/board-order.ts `place`).
+ * will make (lib/board-order.ts `place`). Someone who may write the schema file can rename a column
+ * from its head and add one before the closed column: each a commit to the schema, said before
+ * it's made.
  *
  * @example <BoardColumns repo="acme/plans" board={board} base="main" me="ada" steer={{ action }} />
  */
+import BoardAddColumn from "./BoardAddColumn.astro";
 import BoardCard from "./BoardCard.astro";
+import Icon from "../Icon.astro";
+import { plural } from "../../lib/format";
 import { closedOf, inOrder, place, titleOf } from "../../lib/board-order";
-import type { Board } from "../../lib/record";
+import { shortRef, type Board } from "../../lib/record";
 
 interface Props {
   repo: string;
@@ -23,8 +28,13 @@ interface Props {
   level?: 2 | 3;
   /** Reordering, for someone who may: where Move posts, and the card just moved (its menu takes focus). */
   steer?: { action: string; focus?: string | undefined };
+  /**
+   * Changing the columns, for someone who may write the schema file: where the forms post, and the
+   * form to show open again (with what was typed and why it wasn't done) after one that failed.
+   */
+  edit?: { action: string; open?: { op: "add" | "rename"; from: string; value: string; error: string } | undefined } | undefined;
 }
-const { repo, base, me, max, level = 2, steer } = Astro.props;
+const { repo, base, me, max, level = 2, steer, edit } = Astro.props;
 // Each column in the board's order: rank as a number, lower first, then cards without one.
 const board = inOrder(Astro.props.board);
 const H = level === 2 ? "h2" : "h3";
@@ -34,9 +44,37 @@ const done = closedOf(board);
 const folded = (v: string | null) => v === done;
 const columns = max !== undefined ? board.columns.filter((c) => !folded(c.value)) : board.columns;
 const doneCount = board.columns.find((c) => folded(c.value))?.count ?? 0;
+// The add control stands where a new column goes: before the closed one, else at the end.
+const addAt = edit === undefined || max !== undefined ? -1 : done !== null && columns.some((c) => c.value === done) ? columns.findIndex((c) => c.value === done) : columns.length;
+// Its track is as wide as it needs (the button, or its form); the columns share the rest.
+const tracks = (n: number) => (n > 0 ? `repeat(${n}, minmax(16rem, 1fr))` : "");
+const style = addAt >= 0 ? `--board-tracks: ${[tracks(addAt), "max-content", tracks(columns.length - addAt)].filter((t) => t !== "").join(" ")}` : undefined;
+// What a rename would do, said before anyone confirms. It moves the column's issues this schema
+// governs (a project below with its own states keeps its own). One of those read from a project's
+// branch can't move in the same commit, so the rename is refused: the note says where they are and
+// there's no Rename to press. Counted from the cards when all are here; past 50 it's git's anyway.
+const renameNote = (c: Board["columns"][number], value: string): { said: string; can: boolean } => {
+  if (c.count === 0) return { said: "Renames the column, as a commit by you.", can: true };
+  if (c.count > c.cards.length || c.count > 50) return { said: `Its ${c.count} issues are more than one commit moves: rename it with git, or move some out first.`, can: false };
+  const governed = c.cards.filter((k) => k.schema === null);
+  const away = governed.filter((k) => k.branch !== null);
+  if (away.length > 0) {
+    const branches = [...new Set(away.map((k) => shortRef(k.branch!)))];
+    const where = branches.length === 1 ? branches[0] : `${branches.slice(0, -1).join(", ")} and ${branches.at(-1)}`;
+    return { said: `${away.length === 1 ? "One of its issues is" : `${away.length} of its issues are`} on ${where}, which this commit can't reach: rename “${value}” there too, or with git.`, can: false };
+  }
+  const n = governed.length;
+  const rest = c.count - n;
+  return {
+    said: `Renames the column and moves ${n === c.count ? `its ${plural(n, "issue")}` : `${n} of its ${c.count} issues`}, in one commit by you.${rest === 0 ? "" : rest === 1 ? ` The other follows its own project's states and keeps “${value}”.` : ` The other ${rest} follow their own projects' states and keep “${value}”.`}`,
+    can: true,
+  };
+};
+const renaming = (v: string) => edit?.open?.op === "rename" && edit.open.from === v ? edit.open : undefined;
+const adding = edit?.open?.op === "add" ? edit.open : undefined;
 ---
-<div class:list={["board-cols", { compact: max !== undefined }]}>
-  {columns.map((c, i) => {
+<div class:list={["board-cols", { compact: max !== undefined }]} style={style}>
+  {columns.flatMap((c, i) => {
     const id = `col-${board.project.replace(/\W+/g, "-")}-${i}`;
     const cards = max !== undefined ? c.cards.slice(0, max) : c.cards;
     const open = !folded(c.value);
@@ -64,7 +102,7 @@ const doneCount = board.columns.find((c) => folded(c.value))?.count ?? 0;
         {c.count > cards.length && <p class="small muted">and {c.count - cards.length} more</p>}
       </>
     );
-    return folded(c.value) && c.count > 0 ? (
+    const col = folded(c.value) && c.count > 0 ? (
       <details class="board-col">
         <summary><H id={id} class="board-col-h">{label(c.value)}{" "}<span class="count">{c.count}</span></H></summary>
         {list}
@@ -76,7 +114,40 @@ const doneCount = board.columns.find((c) => folded(c.value))?.count ?? 0;
         {c.count === 0 ? <p class="small muted">None</p> : list}
       </section>
     );
+    // Renaming, on the column's own head: a schema state ("No state" and unlisted ones aren't).
+    const value = c.value;
+    const renamable = edit !== undefined && max === undefined && value !== null && !c.unlisted && board.states.includes(value);
+    const refused = value !== null ? renaming(value) : undefined;
+    const note = value !== null ? renameNote(c, value) : undefined;
+    const slot = (
+      <div class="board-slot">
+        {col}
+        {edit !== undefined && renamable && (
+          <details class="col-edit" open={refused !== undefined}>
+            <summary class="btn btn-sm btn-invisible col-edit-b" aria-label={`Rename column “${label(value)}”`}><Icon name="pencil" /></summary>
+            {note?.can === true ? (
+              <form method="post" action={edit.action} class="col-edit-form stack-sm">
+                <input type="hidden" name="op" value="rename" />
+                <input type="hidden" name="from" value={value} />
+                <label for={`${id}-name`}>Rename column</label>
+                <input id={`${id}-name`} name="value" value={refused?.value ?? value} required maxlength={64} autocomplete="off" aria-describedby={`${id}-note`} {...(refused !== undefined ? { "aria-invalid": "true", "aria-errormessage": `${id}-err`, "data-focus-on-load": "" } : {})} />
+                {refused !== undefined && <p class="col-edit-err small" id={`${id}-err`}>{refused.error}</p>}
+                <p class="small muted" id={`${id}-note`}>{note.said}</p>
+                <p class="col-edit-acts"><button type="submit" class="btn btn-sm btn-primary">Rename</button></p>
+              </form>
+            ) : (
+              <div class="col-edit-form stack-sm">
+                <p class="col-edit-h">Rename column</p>
+                <p class="small muted">{note?.said}</p>
+              </div>
+            )}
+          </details>
+        )}
+      </div>
+    );
+    return i === addAt && edit !== undefined ? [<div class="board-slot"><BoardAddColumn action={edit.action} before={done !== null ? label(done) : null} open={adding} /></div>, slot] : [slot];
   })}
+  {addAt === columns.length && edit !== undefined && <div class="board-slot"><BoardAddColumn action={edit.action} before={done !== null ? label(done) : null} open={adding} /></div>}
 </div>
 {max !== undefined && doneCount > 0 && <p class="small muted board-done">{doneCount} {label(done)} · on the board</p>}
 <style>
@@ -106,4 +177,27 @@ const doneCount = board.columns.find((c) => folded(c.value))?.count ?? 0;
   .board-list { display: grid; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
   .board-col > p { margin: 0; }
   .board-done { margin: var(--space-2) 0 0; }
+  /* A board whose columns can change: the add control's track as wide as it needs. */
+  @media (min-width: 720px) {
+    .board-cols[style] { grid-template-columns: var(--board-tracks); }
+  }
+  /* Renaming: a pencil at the head's right, quiet until the column is hovered or holds focus (on
+     touch, always); its form drops below it, over the cards, as the Move menu's does. */
+  .board-slot { position: relative; min-width: 0; }
+  .col-edit { position: absolute; top: var(--space-2); right: var(--space-2); z-index: 2; }
+  .col-edit[open] { z-index: 4; }
+  .col-edit-b { list-style: none; padding-inline: var(--space-1); color: var(--fg-muted); }
+  .col-edit-b::-webkit-details-marker { display: none; }
+  .col-edit[open] > .col-edit-b { background: var(--bg-hover); }
+  @media (pointer: fine) {
+    .col-edit:not([open]) { opacity: 0; }
+    .board-slot:hover .col-edit, .board-slot:focus-within .col-edit { opacity: 1; }
+  }
+  .col-edit-form { position: absolute; right: 0; top: calc(100% + 4px); width: min(18rem, calc(100vw - 2 * var(--space-4))); padding: var(--space-3); background: var(--bg-canvas); border: 1px solid var(--border-default); border-radius: var(--radius-container); box-shadow: var(--shadow-overlay, var(--shadow-card)); }
+  /* The stack spaces the form's parts; a paragraph adds none of its own below. */
+  .col-edit-form p { margin-bottom: 0; }
+  .col-edit-form label, .col-edit-h { font-weight: var(--fw-semibold); font-size: var(--text-sm); }
+  .col-edit-form input:not([type="hidden"]) { width: 100%; }
+  .col-edit-err { color: var(--fg-danger); }
+  .col-edit-acts { display: flex; justify-content: flex-end; }
 </style>

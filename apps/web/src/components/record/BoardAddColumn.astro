@@ -1,0 +1,48 @@
+---
+/**
+ * Add column, on a board for someone who may write its schema: a quiet button where the new column
+ * will stand (before the closed one), opening to a name and what adding it does. After a refusal it
+ * shows open again, with what was typed and the reason beside the field.
+ *
+ * @example <BoardAddColumn action="/acme/plans/projects/board" before="Done" />
+ */
+import Icon from "../Icon.astro";
+
+interface Props {
+  /** Where the form posts. */
+  action: string;
+  /** The closed column's title, which the new one goes before; null: it goes last. */
+  before: string | null;
+  /** A refused add: what was typed and why. */
+  open?: { value: string; error: string } | undefined;
+}
+const { action, before, open } = Astro.props;
+---
+<details class="board-add" open={open !== undefined}>
+  <summary class="btn btn-sm btn-invisible"><Icon name="plus" /> Add column</summary>
+  <form method="post" action={action} class="board-add-form stack-sm">
+    <input type="hidden" name="op" value="add" />
+    <label for="board-add-name">Column name</label>
+    <input id="board-add-name" name="value" value={open?.value ?? ""} required maxlength={64} autocomplete="off" aria-describedby="board-add-note" {...(open !== undefined ? { "aria-invalid": "true", "aria-errormessage": "board-add-err", "data-focus-on-load": "" } : {})} />
+    {open !== undefined && <p class="board-add-err small" id="board-add-err">{open.error}</p>}
+    <p class="small muted" id="board-add-note">{before !== null ? `Goes before ${before}, ` : "Goes last, "}as a commit by you to the schema.</p>
+    <p class="board-add-acts"><button type="submit" class="btn btn-sm btn-primary">Add column</button></p>
+  </form>
+</details>
+<style>
+  .board-add > summary { list-style: none; color: var(--fg-muted); }
+  .board-add > summary::-webkit-details-marker { display: none; }
+  .board-add[open] > summary { color: var(--fg-default); }
+  /* As wide as a column on a phone; beside the columns, a column's narrowest. */
+  .board-add-form { width: 100%; margin-top: var(--space-2); padding: var(--space-3); background: var(--bg-subtle); border-radius: var(--radius-container); }
+  /* The stack spaces the form's parts; a paragraph adds none of its own below. */
+  .board-add-form p { margin-bottom: 0; }
+  .board-add-form label { font-weight: var(--fw-semibold); font-size: var(--text-sm); }
+  .board-add-form input:not([type="hidden"]) { width: 100%; }
+  .board-add-err { color: var(--fg-danger); }
+  .board-add-acts { display: flex; justify-content: flex-end; }
+  @media (min-width: 720px) {
+    .board-add { padding-top: var(--space-2); }
+    .board-add-form { width: 16rem; }
+  }
+</style>
