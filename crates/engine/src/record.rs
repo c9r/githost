@@ -215,7 +215,10 @@ pub fn record(g: &gix::Repository, o: &Value) -> Res<Value> {
         activity.truncate(PROJECT_COMMITS);
         let mut last = activity.first().map(|v| {
             let mut v = v.clone();
-            v.as_object_mut().map(|o| o.remove("branch"));
+            if let Some(o) = v.as_object_mut() {
+                o.remove("branch");
+                o.remove("project");
+            }
             v
         });
         if p.path.is_empty() && last.is_none() {
@@ -334,11 +337,24 @@ impl Places {
         out
     }
 
-    /// Of the projects a commit counts toward (`hit`'s indexes), the deepest: its path; the first by
-    /// path among equally deep ones. "" (the root) when it counts toward none.
-    fn deepest(&self, hit: &[usize]) -> String {
-        let depth = |i: &&usize| if self.projects[**i].is_empty() { 0 } else { self.projects[**i].matches('/').count() + 1 };
-        hit.iter().rev().max_by_key(depth).map(|i| self.projects[*i].clone()).unwrap_or_default()
+    /// The deepest project holding every project a commit counts toward (`hit`'s indexes): one
+    /// project's work is its own, work across siblings is their nearest common project's. "" (the
+    /// root) when it counts toward none.
+    fn holding(&self, hit: &[usize]) -> String {
+        let mut paths = hit.iter().map(|i| self.projects[*i].as_str());
+        let Some(first) = paths.next() else {
+            return String::new();
+        };
+        let mut common: Vec<&str> = if first.is_empty() { Vec::new() } else { first.split('/').collect() };
+        for p in paths {
+            let n = if p.is_empty() { 0 } else { p.split('/').zip(&common).take_while(|(a, b)| a == *b).count() };
+            common.truncate(n);
+        }
+        let dir = common.join("/");
+        if self.projects.binary_search(&dir).is_ok() {
+            return dir;
+        }
+        self.project_of(&dir).unwrap_or_default().to_string()
     }
 
     /// The nearest project above a project (None for a top one).
@@ -713,7 +729,7 @@ impl Rec<'_> {
                 };
                 let changed = self.diff(tree, parent_tree)?;
                 let hit = places.hit(&changed);
-                self.attributed.insert(id, places.deepest(&hit));
+                self.attributed.insert(id, places.holding(&hit));
                 for i in hit {
                     if hits[i].len() < PROJECT_COMMITS {
                         hits[i].push((id, bi));
@@ -788,7 +804,7 @@ impl Rec<'_> {
             }
             let changed = self.diff(tree, parent_tree)?;
             let hit = places.hit(&changed);
-            self.attributed.insert(id, places.deepest(&hit));
+            self.attributed.insert(id, places.holding(&hit));
             for i in hit {
                 if projects[i].hits.len() < PROJECT_COMMITS {
                     projects[i].hits.push(id);
@@ -922,7 +938,7 @@ impl Rec<'_> {
 
     /// The latest commits across all branches, newest first. A commit on the default branch's
     /// recent history is labeled with it; any other with the first branch whose walk reached it.
-    /// Each row's `project` is the deepest project it counts toward ("" for the root): as the walks
+    /// Each row's `project` is the deepest project holding all its work ("" for the root): as the walks
     /// attributed it, else from its diff against its first parent (a merge: what it brought in),
     /// one diff for each of at most ACTIVITY rows.
     fn activity(&mut self, tips: &[(String, ObjectId, i64)], head: Option<&str>, on_default: &HashSet<ObjectId>, places: Option<&Places>) -> Res<Vec<Value>> {
@@ -972,7 +988,7 @@ impl Rec<'_> {
                         None => None,
                     };
                     let changed = self.diff(Some(c.tree_id()?.detach()), parent)?;
-                    places.deepest(&places.hit(&changed))
+                    places.holding(&places.hit(&changed))
                 }
                 (None, None) => String::new(),
             };
@@ -1113,10 +1129,12 @@ mod tests {
         assert_eq!(act.len(), 3);
         assert!(act.iter().any(|a| a["subject"] == "web news" && a["branch"] == "project/web"));
         assert!(act.iter().any(|a| a["subject"] == "start" && a["branch"] == "main"));
-        // Each row's project: the deepest it counts toward ("start" counts toward all three).
+        // Each row's project: the deepest holding all its work ("start" is the root's and both projects').
         let rows: Vec<(&str, &str)> = act.iter().map(|a| (a["subject"].as_str().unwrap(), a["project"].as_str().unwrap())).collect();
-        assert_eq!(rows, vec![("api design", "projects/api"), ("web news", "projects/web"), ("start", "projects/api")]);
-        assert!(api["activity"].as_array().unwrap().iter().all(|a| a["project"] == "projects/api"), "{api}");
+        assert_eq!(rows, vec![("api design", "projects/api"), ("web news", "projects/web"), ("start", "")]);
+        let on_api: Vec<&str> = api["activity"].as_array().unwrap().iter().map(|a| a["project"].as_str().unwrap()).collect();
+        assert_eq!(on_api, vec!["projects/api", ""], "api's page lists start too, the root's: {api}");
+        assert_eq!(api["last"].get("project"), None, "a project's last is a commit: {api}");
         let fy: Vec<(String, String, String)> =
             v["for_you"].as_array().unwrap().iter().map(|f| (f["path"].as_str().unwrap().into(), f["branch"].as_str().unwrap().into(), f["text"].as_str().unwrap().into())).collect();
         assert_eq!(fy, vec![("STATUS.md".into(), "main".into(), "Name the host.".into()), ("projects/web/STATUS.md".into(), "project/web".into(), "Review the page.".into())]);
@@ -1888,21 +1906,27 @@ mod tests {
     }
 
     #[test]
-    fn an_activity_row_names_the_deepest_project_it_counts_toward() {
+    fn an_activity_row_names_the_deepest_project_holding_all_its_work() {
         let r = Repo::new("record-activity-project");
         r.write(".githost/config", "status: STATUS.md\n");
         r.write("a/STATUS.md", "# A\n");
-        r.commit("a/b/STATUS.md", "# B\n", "start");
+        r.write("a/b/STATUS.md", "# B\n");
+        r.commit("a/d/STATUS.md", "# D\n", "start");
         std::thread::sleep(std::time::Duration::from_millis(1100));
-        r.write("a/x.txt", "x\n");
-        r.commit("a/b/y.txt", "y\n", "both");
+        r.write("a/b/y.txt", "y\n");
+        r.commit("a/d/y.txt", "y\n", "siblings");
         std::thread::sleep(std::time::Duration::from_millis(1100));
-        r.commit("a/x.txt", "x2\n", "a only");
+        r.commit("a/b/z.txt", "z\n", "b only");
         std::thread::sleep(std::time::Duration::from_millis(1100));
-        r.commit("README.md", "hi\n", "the root");
+        r.write("a/b/z.txt", "z2\n");
+        r.commit("README.md", "hi\n", "the root and b");
         let v = run(&r, "refs/heads/main", &[]);
         let rows: Vec<(&str, &str)> = v["activity"].as_array().unwrap().iter().map(|a| (a["subject"].as_str().unwrap(), a["project"].as_str().unwrap())).collect();
-        assert_eq!(rows, vec![("the root", ""), ("a only", "a"), ("both", "a/b"), ("start", "a/b")]);
+        assert_eq!(rows, vec![("the root and b", ""), ("b only", "a/b"), ("siblings", "a"), ("start", "a")]);
+        // A project's page still lists every commit counted toward it, whatever its row's project.
+        let page = project(&v, "a/b");
+        let b: Vec<&str> = page["activity"].as_array().unwrap().iter().map(|a| a["subject"].as_str().unwrap()).collect();
+        assert_eq!(b, vec!["the root and b", "b only", "siblings", "start"]);
     }
 
     #[test]

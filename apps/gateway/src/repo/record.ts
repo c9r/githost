@@ -51,8 +51,8 @@ export type Commit = {
   merge?: true;
 };
 /**
- * An activity row: a commit, the branch it's labeled with, and the deepest project it counts
- * toward ("" for the root; a merge: what it brought in). docs/api/record.md "Activity".
+ * An activity row: a commit, the branch it's labeled with, and the deepest project holding all
+ * its work ("" for the root; a merge: what it brought in). docs/api/record.md "Activity's project".
  */
 export type Activity = Commit & { branch: string; project: string };
 export type Plan = { path: string; heading: string };

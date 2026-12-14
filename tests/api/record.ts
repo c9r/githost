@@ -494,14 +494,8 @@ export async function run(t: Helpers) {
       const where = new Map(r.activity.map((a) => [a.sha, a.project]));
       eq(
         [a1, f1, c2, c1, p0].map((s) => where.get(s)),
-        [
-          "projects/alpha",
-          "",
-          "projects/beta",
-          "projects/beta/parts/gauge",
-          "",
-        ],
-        "each row's project: the deepest it counts toward, the root's \"\"",
+        ["projects/alpha", "", "projects/beta", "", ""],
+        "each row's project: the deepest holding all its work, the root's \"\"",
       );
       for (const a of r.activity)
         expect(
@@ -543,7 +537,7 @@ export async function run(t: Helpers) {
         beta.activity.map((a) => [a.sha, a.branch, a.project]),
         [
           [c2, "main", "projects/beta"],
-          [c1, "main", "projects/beta/parts/gauge"],
+          [c1, "main", ""],
         ],
         "beta's work and the gauge's, newest first, once each",
       );
