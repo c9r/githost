@@ -12,7 +12,7 @@ import {
 } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { accountStubByLogin, repoStub } from "../src/env";
-import type { Repo } from "../src/repo";
+import { type Repo, SYSTEM } from "../src/repo";
 import { ownersAndAdmins } from "../src/registry-client";
 import {
   cascadeOf,
@@ -115,6 +115,7 @@ async function seed() {
     },
     repo,
     [],
+    SYSTEM,
   );
   await runInDurableObject(stub, (_: Repo, s) => {
     const sql = s.storage.sql;

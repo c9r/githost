@@ -141,7 +141,11 @@ async function createFork(c: V3Ctx): Promise<Response> {
     owner.toLowerCase() === ACCEPTANCE_ORG
       ? "private"
       : (c.auth.policy?.visibility ?? "private");
-  const made = await createRepo(c.env, owner, name, { grants, visibility });
+  const made = await createRepo(c.env, owner, name, {
+    grants,
+    visibility,
+    by: c.auth.actor,
+  });
   if (made === "exists")
     return invalid(
       "name",

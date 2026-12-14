@@ -534,6 +534,7 @@ async function create(
   const r = await createRepo(c.env, owner.login, b.name, {
     grants,
     visibility: b.visibility,
+    by: c.actor,
   });
   if (r === "exists")
     ghFail(

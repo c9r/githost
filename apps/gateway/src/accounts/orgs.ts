@@ -13,7 +13,7 @@ export async function setMembership(
   org: string,
   login: string,
   role: OrgRole | null,
-  by?: EventActor,
+  by: EventActor,
   restore = false,
 ): Promise<boolean> {
   const o = accountStubByLogin(env, org);
@@ -33,7 +33,7 @@ export async function addOwners(
   env: Env,
   org: string,
   logins: string[],
-  by?: EventActor,
+  by: EventActor,
 ): Promise<void> {
   await accountStubByLogin(env, org).setMembers(
     logins.map((login) => ({ login, role: "owner" as const })),

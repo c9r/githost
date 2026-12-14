@@ -16,6 +16,7 @@ import {
   validRepoName,
 } from "./accounts/names";
 import { createAccount, createRepo } from "./accounts/create";
+import { SYSTEM } from "./repo";
 import { credential } from "./auth/credentials";
 import { api } from "./api";
 import {
@@ -178,7 +179,10 @@ async function acceptance(req: Request, env: Env, url: URL): Promise<Response> {
         paths: null,
       })),
     ];
-    const r = await createRepo(env, ACCEPTANCE_ORG, name, { grants });
+    const r = await createRepo(env, ACCEPTANCE_ORG, name, {
+      grants,
+      by: SYSTEM, // the acceptance administrator (isAdminRequest), not a person
+    });
     if (r === "exists") return json({ error: "repo exists" }, 409);
     if (r === "no owner") return json({ error: "no acceptance org" }, 500);
     if (typeof r === "object" && "refused" in r)
