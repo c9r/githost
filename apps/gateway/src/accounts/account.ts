@@ -2755,6 +2755,11 @@ export class Account extends CountedDurableObject<Env> {
         pending: () => settled && this.rechainAfter() !== null,
         run: () => this.rechainWork(),
       },
+      // Transcripts' small parts merged (≤ 9: MERGE_PARTS gets and one put).
+      {
+        pending: () => TranscriptsSql.mergeDue(this.sql),
+        run: () => this.mergeTranscript(),
+      },
     ];
     const work = works.find((w) => w.pending());
     if (work !== undefined) {
@@ -3693,7 +3698,7 @@ export class Account extends CountedDurableObject<Env> {
     });
     await this.listCompact(a, c);
     // The record keeps KEEP_SESSIONS: transcripts of the ones it let go are deleted from R2.
-    if (TranscriptsSql.prune(this.sql, a.login))
+    if (TranscriptsSql.prune(this.sql, a.login, now))
       await retainBy(this.ctx.storage, "transcripts", now);
     return {
       ok: true,
@@ -3979,30 +3984,100 @@ export class Account extends CountedDurableObject<Env> {
       Date.now() - s.endedAt > TranscriptsSql.OPEN_AFTER_END_MS
     )
       return { refused: "closed" };
-    return { key: TranscriptsSql.partKey(a.login, id, start) };
+    return {
+      key: TranscriptsSql.partKey(a.login, id, {
+        start,
+        length,
+        merged: false,
+      }),
+    };
   }
 
-  /** Record an append whose bytes are in R2 (checked again: two racing appends, one wins). */
-  transcriptAppend(
+  /**
+   * Record an append whose bytes are in R2 (checked again: two racing appends, one wins). Parts
+   * that went (past MAX_BYTES) wait for the retention pass; a run of small ones, for a merge.
+   */
+  async transcriptAppend(
     id: string,
     start: number,
     length: number,
     final: boolean,
-  ):
+  ): Promise<
     | { bytes: number; final: boolean }
     | { have: number }
-    | { refused: TranscriptsSql.Refusal } {
+    | { refused: TranscriptsSql.Refusal }
+  > {
+    const a = this.info();
+    if (a === undefined) return { refused: "closed" };
+    const now = Date.now();
     const r = TranscriptsSql.append(
       this.sql,
+      a.login,
       id,
       start,
       length,
       final,
-      Date.now(),
+      now,
     );
     if (!("ok" in r)) return r;
+    if (r.gone)
+      await retainBy(
+        this.ctx.storage,
+        "transcripts",
+        now + TranscriptsSql.GONE_GRACE_MS,
+      );
+    if (TranscriptsSql.mergeDue(this.sql)) await alarmBy(this.ctx.storage, now);
     const t = TranscriptsSql.get(this.sql, id);
     return { bytes: t.bytes, final: t.finalAt !== null };
+  }
+
+  /** Merging transcripts' small parts: alarm work, one merge (≤ MERGE_PARTS gets and a put). */
+  private async mergeTranscript(): Promise<void> {
+    const a = this.info();
+    const m = TranscriptsSql.nextMerge(this.sql);
+    if (a === undefined || m === undefined) return;
+    if (m.parts.length < 2)
+      return TranscriptsSql.mergeFailed(this.sql, m.session);
+    const objects = await Promise.all(
+      m.parts.map((p) =>
+        this.env.PACKS.get(TranscriptsSql.partKey(a.login, m.session, p)),
+      ),
+    );
+    const bodies: ArrayBuffer[] = [];
+    for (const [i, o] of objects.entries()) {
+      const b = o === null ? null : await o.arrayBuffer();
+      if (b === null || b.byteLength < m.parts[i]!.length) {
+        console.error(`transcript ${m.session}: a part is missing; not merged`);
+        return TranscriptsSql.mergeFailed(this.sql, m.session);
+      }
+      bodies.push(b.slice(0, m.parts[i]!.length));
+    }
+    const first = m.parts[0]!;
+    const last = m.parts.at(-1)!;
+    const whole = new Uint8Array(last.start + last.length - first.start);
+    let at = 0;
+    for (const b of bodies) {
+      whole.set(new Uint8Array(b), at);
+      at += b.byteLength;
+    }
+    await this.env.PACKS.put(
+      TranscriptsSql.partKey(a.login, m.session, {
+        start: first.start,
+        length: whole.byteLength,
+        merged: true,
+      }),
+      whole,
+      { httpMetadata: { contentType: "application/x-ndjson" } },
+    );
+    const now = Date.now();
+    TranscriptsSql.merged(this.sql, a.login, m.session, m.parts, now);
+    await retainBy(
+      this.ctx.storage,
+      "transcripts",
+      now + TranscriptsSql.GONE_GRACE_MS,
+    );
+    if (TranscriptsSql.mergeDue(this.sql))
+      await alarmBy(this.ctx.storage, now + 1000);
   }
 
   /**
@@ -4016,6 +4091,7 @@ export class Account extends CountedDurableObject<Env> {
     from: number,
   ): {
     bytes: number;
+    keptFrom: number;
     final: boolean;
     parts: { key: string; start: number; length: number }[];
   } | null {
@@ -4027,9 +4103,10 @@ export class Account extends CountedDurableObject<Env> {
     const t = TranscriptsSql.get(this.sql, id);
     return {
       bytes: t.bytes,
+      keptFrom: t.keptFrom,
       final: t.finalAt !== null,
       parts: TranscriptsSql.page(this.sql, id, from).map((p) => ({
-        key: TranscriptsSql.partKey(a.login, id, p.start),
+        key: TranscriptsSql.partKey(a.login, id, p),
         start: p.start,
         length: p.length,
       })),
