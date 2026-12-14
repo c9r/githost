@@ -1,0 +1,22 @@
+---
+/**
+ * An issue file's page, under Issues at the file's own path: /issues/<path>.md (IssueFile), so an
+ * issue's link is its path. A database issue is /issues/<n> ([n].astro, which a single segment
+ * reaches first). Its form posts back here: a comment, a close or a reopen, as a commit by the
+ * caller on the issue's branch.
+ */
+import Layout from "../../../../layouts/Layout.astro";
+import IssueFile from "../../../../components/record/IssueFile.astro";
+import { repoParam } from "../../../../lib/format";
+import { flash } from "../../../../lib/page";
+import { issueView } from "../../../../lib/record-views";
+
+const name = repoParam(Astro.params);
+const path = (Astro.params.path ?? "").replace(/^\/+|\/+$/g, "");
+if (!path.endsWith(".md")) return Astro.rewrite("/404");
+const view = await issueView(Astro, name, path);
+if (view instanceof Response) return view;
+---
+<Layout title={`${view.conv.subject.title} · ${view.repo.name}`} repo={{ name, tab: "issues", detail: { ...view.repo, record: true } }}>
+  <IssueFile name={name} repo={view.repo} conv={view.conv} doc={view.doc} note={flash(Astro.url)} />
+</Layout>

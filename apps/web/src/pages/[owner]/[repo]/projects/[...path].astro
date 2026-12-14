@@ -1,0 +1,21 @@
+---
+/**
+ * A project's page under Projects, at its folder's path: /projects/<path>, its status, plan, board
+ * and who's working in it (RecordHome). Its board is /projects/<path>/board ([...path]/board.astro).
+ * The root project's page is the repository's Overview, at its root.
+ */
+import Layout from "../../../../layouts/Layout.astro";
+import RecordHome from "../../../../components/record/RecordHome.astro";
+import { repoPath, repoParam } from "../../../../lib/format";
+import { viewerCan } from "../../../../lib/can";
+import { projectView } from "../../../../lib/record-views";
+
+const name = repoParam(Astro.params);
+const path = (Astro.params.path ?? "").replace(/^\/+|\/+$/g, "");
+if (path === "") return Astro.redirect(`${repoPath(name)}/projects`, 301);
+const view = await projectView(Astro, name, path);
+if (view instanceof Response) return view;
+---
+<Layout title={`${view.record.project?.name || path} · Projects · ${view.repo.name}`} repo={{ name, tab: "projects", detail: { ...view.repo, record: true } }}>
+  <RecordHome repo={name} record={view.record} statusHtml={view.statusHtml} seenAt={view.seenAt} watches={view.watches} planHtml={view.planHtml} board={view.board} canWrite={viewerCan(view.repo, "contents:write")} />
+</Layout>

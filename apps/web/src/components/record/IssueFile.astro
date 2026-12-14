@@ -24,7 +24,7 @@ import type { User } from "../../lib/collab";
 import { titleOf } from "../../lib/board-order";
 import { blobPath, plural } from "../../lib/format";
 import { nested } from "../../lib/nest";
-import { boardPath, issueFilePath, recordPath, shortRef, type ConversationWho, type FileConversation } from "../../lib/record";
+import { boardPath, issueFilePath, projectsPath, recordPath, shortRef, type ConversationWho, type FileConversation } from "../../lib/record";
 
 interface Props {
   name: string;
@@ -59,7 +59,7 @@ const total = children?.total ?? 0;
 const childPath = (id: string) => issueFilePath(name, id.replace(/^file:/, ""));
 const projectName = project !== "" ? (project.split("/").at(-1) ?? project) : (name.split("/").pop() ?? name);
 const crumbs = [
-  { label: "Overview", href: recordPath(name) },
+  { label: "Projects", href: projectsPath(name) },
   ...(project !== "" ? [{ label: projectName, href: recordPath(name, project) }] : []),
   { label: "Board", href: boardPath(name, project) },
 ];

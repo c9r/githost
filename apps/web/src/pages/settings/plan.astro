@@ -40,9 +40,9 @@ try {
 const billing: BillingView | null = billingOn ? await api.billing.view(me.name).catch(() => null) : null;
 const note = flash(Astro.url) ?? checkoutNote(Astro.url);
 ---
-<SettingsLayout title="Plan" current="plan">
+<SettingsLayout title="Billing" current="plan">
   <PageHeader
-    title="Plan"
+    title="Billing"
     description={agent ? `What ${plan.account}'s plan includes, which your work counts against, and what's used this month.` : "What your plan includes and what's used this month."}
   />
   <div class="stack-lg">

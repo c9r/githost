@@ -1,0 +1,67 @@
+import type { AstroGlobal } from "astro";
+import {
+  ApiError,
+  type Commit,
+  type Readme,
+  type LogEntry,
+  type Ref,
+  type RepoDetail,
+  type Tree,
+} from "./api";
+import type { ListPage, Pull } from "./collab";
+import { load } from "./page";
+
+/** What Code's front page (CodeHome) shows: the tree at a ref, its latest commit and README, and the side column's reads. */
+export interface CodeHomeData {
+  repo: RepoDetail;
+  refs: Ref[];
+  log: LogEntry[];
+  openPulls: ListPage<Pull>;
+  tree: Tree | null;
+  latestList: Commit[] | null;
+  readme: Readme | null;
+}
+
+/**
+ * Code's front page reads, for the repository's root (any repository but a program's, whose root
+ * is its Overview) and for /tree at the top of a program repository. `asked` is `?ref=`, if any; the
+ * repository (and its refs) come in when the page has read them already, so nothing is read twice.
+ * An empty repository has no tree: null, and the page shows how to push the first branch instead.
+ */
+export async function codeHomeData(
+  Astro: AstroGlobal,
+  name: string,
+  asked: string | undefined,
+  repo: RepoDetail,
+  refs?: Ref[],
+): Promise<CodeHomeData | Response> {
+  const { api } = Astro.locals;
+  const orEmpty = <T>(p: Promise<T>): Promise<T | null> =>
+    p.catch((e: unknown) => {
+      if (asked === undefined && e instanceof ApiError && e.status === 404)
+        return null;
+      throw e;
+    });
+  const data = await load(Astro, () =>
+    Promise.all([
+      refs !== undefined ? Promise.resolve(refs) : api.refs(name),
+      // Recent activity shows 5; the rest finds the viewer's recently pushed branches (lib/propose.ts).
+      api.log(name, { limit: 30 }),
+      api.pulls(name, { state: "open", sort: "updated", per_page: 100 }),
+      orEmpty(api.tree(name, { ref: asked })),
+      orEmpty(api.commits(name, { ref: asked, limit: 1 })),
+      orEmpty(api.readme(name, { ref: asked })),
+    ]),
+  );
+  if (data instanceof Response) return data;
+  const [refList, log, openPulls, tree, latestList, readme] = data;
+  return {
+    repo,
+    refs: refList,
+    log,
+    openPulls,
+    tree,
+    latestList,
+    readme,
+  };
+}

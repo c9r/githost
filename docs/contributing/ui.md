@@ -65,9 +65,18 @@ nothing about where you were, so now they mean only a repository's tab. Every pu
 your repositories is still `/pulls`, reached from Home's "All pull requests", and it marks Home as
 current.
 
-**A repository's tabs.** Overview (a program repository's: its status, projects and For you; only
-where `.githost/` is on the default branch) · Code · Issues · Pull requests · Actions · Settings,
-from `REPO_TABS`. "Code" is the same word on every repository.
+**A repository's tabs.** Overview · Code · Issues · Pull requests · Projects · Actions · Settings,
+from `REPO_TABS`. "Code" is the same word on every repository. Overview and Projects are a program
+repository's (one with `.githost/` on the default branch), and its pages sit under them:
+
+- `/<owner>/<repo>`: the Overview (its status, projects and For you). Any other repository's root
+  is Code.
+- `/<owner>/<repo>/tree`: Code at the top of a program repository, README and all (`CodeHome`).
+- `/projects`: every project, the root first, with the board of all of them on top.
+- `/projects/<path>`: a project. `/projects/<path>/board` is its board, `/projects/board` every
+  project's.
+- `/issues/<path>.md`: an issue file, beside `/issues/<n>` for a database issue.
+- `/record`, `/record/<path>`, `/board` and `/board/<path>` answer 301 to where they are now.
 
 **Header menus.** The create menu (`createMenu()`) and avatar menu (`avatarMenu()`) in
 `lib/nav.ts` are registries: an entry has `enabled`, and is shown only when its page exists.

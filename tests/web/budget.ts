@@ -48,13 +48,17 @@ export const CEILINGS: Record<string, number> = {
   "[owner]/[repo]/commit/[oid].astro": 8, // the commit, its check runs and statuses, the pull request it landed (GET …/commits/:sha/pulls), plus the shell's fixed calls
   "[owner]/[repo]/commits.astro": 8,
   "[owner]/[repo]/compare.astro": 9, // refs, repo, compare, the open pull request for this head and base (branches, writers), plus the shell's and page's fixed calls; a refused "Create pull request" post adds POST /pulls
-  "[owner]/[repo]/index.astro": 10,
-  "[owner]/[repo]/record/[...path].astro": 11, // an issue file (…/record/<path>.md): repo, its conversation, the file rendered, plus the shell's calls; a project: repo, the record summary of the root or a project (one Repo DO read), the status rendered (readme), on a project with issues its plan rendered (readme) and its board, the viewer's read marker ("since you last looked", PUT /user/marks), the viewer's watches here (Watch), plus the shell's and header's fixed calls
+  "[owner]/[repo]/index.astro": 10, // the repo first (a program repository's root is its Overview: the record summary, the status rendered, the read marker, the watches); any other's is Code: refs, the ref log, open pulls, the tree, the latest commit and README; plus the shell's fixed calls
+  "[owner]/[repo]/record/[...path].astro": 3, // where the Record tab's pages were: a 301, past the shell's fixed calls
+  "[owner]/[repo]/projects/index.astro": 5, // the Projects tab: repo, the root's record summary, plus the shell's fixed calls
+  "[owner]/[repo]/projects/[...path].astro": 11, // a project: repo, its record summary (one Repo DO read), the status rendered, the read marker, the watches, its plan rendered, its board, plus the shell's fixed calls
+  "[owner]/[repo]/issues/[...path].astro": 6, // an issue file (…/issues/<path>.md): repo, its conversation, the file rendered (a comment, close or reopen: the entry and the state, then a redirect), plus the shell's fixed calls
   "[owner]/[repo]/decisions/[...path].astro": 10,
   // The shell's and the repository's fixed calls, the board, then the issue folder's README (or,
   // with no board, the record, to tell a missing project from an unset board): 6. A Move adds the
   // card's blob read and the /files commit, and redirects before the README; a refused one renders.
-  "[owner]/[repo]/board/[...path].astro": 8,
+  "[owner]/[repo]/projects/[...path]/board.astro": 8,
+  "[owner]/[repo]/board/[...path].astro": 3, // where the boards were: a 301, past the shell's fixed calls
   "[owner]/[repo]/issues/[n].astro": 6, // repo, …/issues/:n/page (issue, comments, events), …/issues/:n/lists (menus), plus the shell's and page's fixed calls (was 10: one call per list)
   "[owner]/[repo]/issues/index.astro": 10,
   "[owner]/[repo]/issues/new.astro": 7,
@@ -74,7 +78,7 @@ export const CEILINGS: Record<string, number> = {
   "[owner]/[repo]/settings/index.astro": 6,
   // Watch or Unwatch: the session's calls, then at most your watches here and one write.
   "[owner]/[repo]/watch.ts": 4,
-  "[owner]/[repo]/tree.astro": 8, // repo, refs (the branch picker), the tree, the folder's latest commit (one history page of 1), the viewer's watches here (Watch), plus the shell's fixed calls; the header has the repo (was 7, with no picker or latest commit)
+  "[owner]/[repo]/tree.astro": 10, // at the top of a program repository, Code's front page: repo, refs, the ref log, open pulls, the tree, the latest commit, README, plus the shell's; elsewhere repo, refs (the branch picker), the tree, the folder's latest commit (one history page of 1), the viewer's watches here (Watch), plus the shell's fixed calls; the header has the repo (was 7, with no picker or latest commit)
   "activity.astro": 3,
   "agents/[name].astro": 5,
   "agents/index.astro": 5, // +1 your organizations, for the Yours · <org> switcher (4b)
@@ -182,6 +186,11 @@ export function pageRoutes(pagesDir: string) {
     );
     return {
       file,
+      // A rest parameter with segments after it (`projects/[...path]/board`): Astro tries its empty
+      // form in the route's own turn (`/projects/board` is that page, not `projects/[...path]`'s).
+      mid:
+        segs.findIndex((x) => x.startsWith("[...")) !== -1 &&
+        !(segs.at(-1) ?? "").startsWith("[..."),
       re: new RegExp(`^${parts("/.+")}/?$`),
       // A rest parameter matches nothing too, as Astro's does (`record/[...path]` serves
       // `/record`), but only where no other route matches the path.
@@ -206,7 +215,7 @@ export function pageRoutes(pagesDir: string) {
     // answered before any route ([org] would otherwise match it here).
     if (p === "/docs") return "docs/[...slug].astro";
     return (
-      routes.find((r) => r.re.test(p))?.file ??
+      routes.find((r) => r.re.test(p) || (r.mid && r.empty.test(p)))?.file ??
       routes.find((r) => r.empty.test(p))?.file ??
       null
     );

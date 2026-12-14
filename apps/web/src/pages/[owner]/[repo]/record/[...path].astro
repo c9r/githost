@@ -1,100 +1,14 @@
 ---
 /**
- * The Record tab, at a path's own place under /record: /record is the root project's, the
- * repository's Record home; /record/<path> is the project at that directory's; /record/<path>.md
- * is the issue in that file (IssueFile), so an issue's link is its path. Only a repository with
- * `.githost/` has a record; any other keeps its code home, and a path that's neither a project nor
- * an issue is a 404. An issue's page posts back here to comment, close or reopen it: a commit as
- * the caller on the issue's branch.
+ * Where the Record tab's pages were, each answering 301 to where it is now: /record is the
+ * repository's Overview (its root), /record/<path> the project's page under Projects, and
+ * /record/<path>.md the issue's page under Issues. The query string comes along.
  */
-import Layout from "../../../../layouts/Layout.astro";
-import IssueFile from "../../../../components/record/IssueFile.astro";
-import RecordHome from "../../../../components/record/RecordHome.astro";
-import { ApiError, type Readme, type Watch } from "../../../../lib/api";
-import { after, failure } from "../../../../lib/collab-forms";
-import { repoPath, repoParam } from "../../../../lib/format";
-import { viewerCan } from "../../../../lib/can";
-import { flash, load } from "../../../../lib/page";
-import { issueFilePath, loadRecord, shortRef, type Board, type FileConversation, type Record } from "../../../../lib/record";
+import { repoParam } from "../../../../lib/format";
+import { issueFilePath, recordPath } from "../../../../lib/record";
 
 const name = repoParam(Astro.params);
-const project = (Astro.params.path ?? "").replace(/^\/+|\/+$/g, "");
-const { api } = Astro.locals;
-
-// An issue file: its conversation, and the file rendered from the branch it's read on.
-async function issueView(path: string) {
-  const here = issueFilePath(name, path);
-  if (Astro.request.method === "POST") {
-    // A comment goes first, so "Close with comment" reads as the comment, then the close.
-    const form = await Astro.request.formData().catch(() => null);
-    const text = String(form?.get("markdown") ?? "").trim();
-    const act = String(form?.get("action") ?? "");
-    const state = act === "close" ? "closed" : act === "reopen" ? "open" : undefined;
-    if (form === null || (text === "" && state === undefined)) return Astro.redirect(after(here, { failed: "Write a comment, or close or reopen the issue." }), 303);
-    try {
-      if (text !== "") await api.commentOnFile(name, path, text);
-      if (state !== undefined) await api.setFileState(name, path, state);
-      return Astro.redirect(after(here, { done: state === "closed" ? "Closed." : state === "open" ? "Reopened." : "Commented." }), 303);
-    } catch (e) {
-      return Astro.redirect(after(here, { failed: failure(e) }), 303);
-    }
-  }
-  const data = await load(Astro, () => Promise.all([api.repo(name), api.fileConversation(name, path)]));
-  if (data instanceof Response) return data;
-  const [repo, conv] = data as [Awaited<ReturnType<typeof api.repo>>, FileConversation];
-  const ref = conv.subject.branch !== null ? shortRef(conv.subject.branch) : shortRef(repo.defaultBranch ?? "main");
-  const doc = await api.readme(name, { ref, path }).catch((): Readme | null => null);
-  return { kind: "issue" as const, repo, conv, doc };
-}
-
-// A project (or the root): its record summary, status and, on a project with issues, its plan and board.
-async function projectView() {
-  const data = await load(Astro, () => Promise.all([api.repo(name), loadRecord(api, name, project)]));
-  if (data instanceof Response) return data;
-  const [repo, record] = data as [Awaited<ReturnType<typeof api.repo>>, Record | null];
-  if (!record && !project) return Astro.redirect(repoPath(name), 302);
-  if (!record) return Astro.rewrite("/404");
-  // The status as the engine renders it (the web app renders no Markdown of its own), from the branch it was read on.
-  const ref = shortRef(record.status?.branch ?? record.ref ?? repo.defaultBranch ?? "main");
-  // Since you last looked: the signed-in person's read marker for this page, kept server-side with
-  // their notifications (one call, beside the status), so a phone and a laptop share one place. It
-  // moves to the newest change shown, never back. Signed out: no marker, nothing set apart.
-  const newest = Math.max(0, ...record.activity.map((r) => Date.parse(r.date) || 0));
-  const thing = repo.id !== undefined ? `record:${repo.id}/${project}` : null;
-  // A project page: its plan's outline and what's being worked (its board), read beside the status.
-  const steering = project !== "" && record.issues !== null;
-  const [statusHtml, seenAt, watches, planHtml, board] = await Promise.all([
-    record.status
-      ? api.readme(name, { ref, path: record.status.path }).catch((e): Readme | null => (console.warn("record status readme:", e instanceof Error ? e.message : e), null))
-      : Promise.resolve<Readme | null>(null),
-    Astro.locals.me !== null && thing !== null && newest > 0
-      ? api
-          .mark(thing, newest)
-          .then((p) => (p === null ? null : Date.parse(p)))
-          .catch((e): number | null => (console.warn("record mark:", e instanceof Error ? e.message : e), null))
-      : Promise.resolve<number | null>(null),
-    // The viewer's watches here, so Watch on the project shows whether they already do.
-    Astro.locals.me !== null ? api.watches(name).catch((): Watch[] => []) : Promise.resolve<Watch[]>([]),
-    project !== "" && record.plan !== null ? api.readme(name, { ref, path: record.plan.path }).catch((): Readme | null => null) : Promise.resolve<Readme | null>(null),
-    steering
-      ? api.board(name, project).catch((e: unknown): Board | null => {
-          if (e instanceof ApiError && e.status === 404) return null;
-          throw e;
-        })
-      : Promise.resolve<Board | null>(null),
-  ]);
-  return { kind: "project" as const, repo, record, statusHtml, seenAt, watches, planHtml, board };
-}
-
-const view = project.endsWith(".md") ? await issueView(project) : await projectView();
-if (view instanceof Response) return view;
+const path = (Astro.params.path ?? "").replace(/^\/+|\/+$/g, "");
+const to = path.endsWith(".md") ? issueFilePath(name, path) : recordPath(name, path);
+return Astro.redirect(`${to}${Astro.url.search}`, 301);
 ---
-{view.kind === "issue" ? (
-  <Layout title={`${view.conv.subject.title} · ${view.repo.name}`} repo={{ name, tab: "record", detail: { ...view.repo, record: true } }}>
-    <IssueFile name={name} repo={view.repo} conv={view.conv} doc={view.doc} note={flash(Astro.url)} />
-  </Layout>
-) : (
-  <Layout title={`${project ? `${view.record.project?.name || project} · ` : ""}Overview · ${view.repo.name}`} repo={{ name, tab: "record", detail: { ...view.repo, record: true }, primary: project === "" }}>
-    <RecordHome repo={name} record={view.record} statusHtml={view.statusHtml} seenAt={view.seenAt} watches={view.watches} planHtml={view.planHtml} board={view.board} canWrite={viewerCan(view.repo, "contents:write")} />
-  </Layout>
-)}
