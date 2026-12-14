@@ -86,6 +86,8 @@ Without it, set secrets with `wrangler secret put <NAME>` and vars in your `wran
 2. **Homepage URL**: your `PUBLIC_ORIGIN`. **Authorization callback URL**: `…/signin/github/callback`.
 3. Generate a client secret. Set `AUTH_GITHUB_CLIENT_ID` and `AUTH_GITHUB_CLIENT_SECRET`.
 
+An OAuth App has exactly one callback URL, so each instance (staging and production, say) needs an app of its own. A Google client can list several redirect URIs.
+
 githost asks for the `read:user` and `user:email` scopes: the profile and the verified email addresses, nothing else. It uses the token once, during sign-in, and doesn't keep it. It uses an OAuth App, not a GitHub App, because sign-in needs nothing else.
 
 ### Google

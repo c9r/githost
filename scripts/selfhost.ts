@@ -14,7 +14,10 @@
 //   1. the instance's settings (githost.config.jsonc: asked for once, then read)
 //   2. the Cloudflare account (wrangler whoami), and the version the instance runs: refuses to go
 //      past a required stop it hasn't run (scripts/selfhost/stops.ts), or over accounts whose
-//      logins this release reserves (scripts/selfhost/reserved.ts)
+//      logins this release reserves (scripts/selfhost/reserved.ts); then the preflight, read-only
+//      (scripts/selfhost/preflight.ts): refuses uncommitted changes to tracked files, an account
+//      without R2, and a first deploy onto a hostname that already has a DNS record; warns off a
+//      release tag, or when the hostname's zone isn't on Cloudflare's nameservers
 //   3. build what deploys: wire.wasm and the web UI
 //   4. D1 databases, the R2 bucket and its lifecycle rules, queues (all read from
 //      apps/gateway/wrangler.production.jsonc, so a binding added there is created next run)
@@ -101,6 +104,15 @@ import {
   rowsOf,
 } from "./selfhost/reserved.ts";
 import {
+  checkCheckout,
+  checkHostname,
+  checkR2,
+  dnsLookup,
+  findingLines,
+  isR2NotEnabled,
+} from "./selfhost/preflight.ts";
+import {
+  dryLookup,
   isNotFound,
   said,
   realWrangler,
@@ -293,9 +305,12 @@ const givenAccountOpt =
   givenAccount !== undefined && givenAccount !== ""
     ? { accountId: givenAccount }
     : {};
-const wr = dryRun
+const dry = dryRun
   ? recordingWrangler({ stateFile: flags.state, ...givenAccountOpt })
-  : realWrangler(givenAccountOpt);
+  : undefined;
+const wr = dry ?? realWrangler(givenAccountOpt);
+// The dry run's DNS is its pretend account's, so it never depends on the network.
+const lookup = dry !== undefined ? dryLookup(dry.state) : dnsLookup();
 if (dryRun) mkdirSync(join(flags.state, ".."), { recursive: true });
 const who = await wr.run(["whoami", "--json"]);
 if (who.code !== 0)
@@ -331,9 +346,8 @@ if (cfg.accountId === undefined || cfg.accountId === "") {
   }
 }
 wr.setAccount(cfg.accountId);
-say(
-  `  ${accounts.find((a) => a.id === cfg.accountId)?.name ?? ""} (${cfg.accountId})`,
-);
+const accountName = accounts.find((a) => a.id === cfg.accountId)?.name ?? "";
+say(`  ${accountName} (${cfg.accountId})`);
 // A dry run's account is pretend: it never saves one, so the real run that follows asks the real login.
 if (saveConfig(flags.config, dryRun ? withAccount(cfg, givenAccount) : cfg)) {
   const shown = relative(process.cwd(), flags.config);
@@ -397,6 +411,9 @@ try {
   const bucket = rn(r2);
   const gatewayName = rn(template.name);
   const recordPath = `${bucket}/${RECORD_KEY}`;
+  // Read-only, and first: without R2 every R2 call fails, the record's read below included (2c says so).
+  const r2List = await wr.run(["r2", "bucket", "list"]);
+  const r2Enabled = !isR2NotEnabled(r2List);
   let deployed: DeployedRecord | null = null;
   const deployedFlag = given(flags.deployed);
   if (deployedFlag !== undefined) {
@@ -411,7 +428,8 @@ try {
         `--deployed ${deployedFlag}: not a tag or commit in this checkout (\`git fetch --tags\`).`,
       );
     deployed = { version: deployedFlag, commit: c };
-  } else {
+  } else if (r2Enabled) {
+    // (Without R2 there is no bucket, so no record either.)
     const r = await wr.run([
       "r2",
       "object",
@@ -483,10 +501,20 @@ try {
   say(
     `  ${short(target.version)}${!instanceExists ? " (a new instance)" : deployed !== null ? ` over ${short(deployed.version)}` : " over a version nothing recorded"}`,
   );
-  // null: git failed, which says nothing about changes.
-  if ((git("status", "--porcelain", "--untracked-files=no") ?? "") !== "")
-    say(
-      "  ⚠ uncommitted changes: they deploy too, but the record names only the commit",
+
+  // ---- 2c. Preflight: what would stop the run partway, or shouldn't deploy, said before anything is built ----
+
+  step("Preflight");
+  const findings = [
+    ...checkCheckout(git, { dryRun }),
+    checkR2(r2List, `${accountName} (${cfg.accountId})`),
+    ...(await checkHostname(cfg.host, lookup, { first: !instanceExists })),
+  ];
+  for (const l of findingLines(findings)) say(`  ${l}`);
+  const refusals = findings.filter((f) => f.level === "refuse");
+  if (refusals.length > 0)
+    fail(
+      `${refusals.map((f) => f.message).join("\n\n✗ ")}\n\nNothing was built or created.`,
     );
 
   // ---- 3. Build ----

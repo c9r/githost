@@ -13,10 +13,15 @@ This page is for whoever runs an instance, when `pnpm selfhost` stops with an er
 - **It refuses to skip a required stop:** run the release it names first, then the one you want ([Upgrading](upgrading.md#upgrades), "Required stops").
 - **It refuses to go below the instance's floor, or back across a contract:** don't deploy an older checkout over a newer instance; restore from a point in time instead ([Upgrading](upgrading.md#if-an-upgrade-goes-wrong)).
 - **It refuses because accounts hold a login this release reserves:** move what those accounts need, then rerun with `--accept-reserved` ([Upgrading](upgrading.md#upgrades), "Logins a release reserves").
+- **"uncommitted changes to tracked files"**: commit them (a branch of your own is fine) or `git stash` them, then rerun. A deploy builds the working tree, but its version record names only the commit, so upgrades and rollbacks would reason from code that isn't what runs. `--dry-run` only warns.
+- **"R2 isn't enabled on account …"**: in the Cloudflare dashboard, open **Storage & databases › R2 › Overview** and complete the checkout that adds an R2 subscription, then rerun.
+- **"… already has a DNS record"** (a first deploy only): the custom domain makes its own record, and wrangler would replace yours without asking. If the record is yours to replace, delete it (the zone's **DNS › Records** in the dashboard) and rerun once lookups stop answering, up to the record's TTL. Otherwise choose another hostname with `--host`.
 - **`--prune` asks before deleting:** it deletes the listed databases and queues, with their data, only after you confirm or pass `--yes`. Export what you want to keep first ([Upgrading](upgrading.md#upgrades), "Resources a release stops using").
 
 **Other errors and symptoms.**
 
+- **"… isn't a release"** (a warning): the checkout isn't on a release tag, so it hasn't passed the acceptance battery. Check out the release it names, unless you mean to deploy this commit.
+- **"…'s nameservers … aren't Cloudflare's"** (a warning): the zone must be on your account and Active for the custom domain. Set the nameservers the dashboard shows (the zone's **Overview**) at your registrar. A partial (CNAME) setup can be fine.
 - **"wrangler isn't logged in"**: run `pnpm exec wrangler login` in `apps/gateway`, or set `CLOUDFLARE_API_TOKEN`.
 - **"no image ghcr.io/…:src-…"**: CI hasn't published the images for this commit yet. Wait for the `images` workflow, or use `--images docker`. On a fork, set `--image-source` to your fork's owner.
 - **"token 401" or "token 403" from ghcr.io**: the packages are private. Set `GITHOST_GHCR_TOKEN` to a classic token with `read:packages`, from a user who can see them ([Container images](index.md#container-images)).

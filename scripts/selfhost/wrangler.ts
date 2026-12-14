@@ -16,6 +16,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { root } from "./images.ts";
 import { parseJsonc } from "./jsonc.ts";
+import type { Lookup } from "./preflight.ts";
 
 /** What a wrangler command did. */
 export interface WranglerResult {
@@ -72,6 +73,15 @@ export interface DryState {
   >;
   queues: string[];
   workers: Record<string, { secrets: string[]; deploys?: number }>;
+  /** R2 isn't enabled on the account: every r2 command fails as Cloudflare's does (code 10042). Tests set it. */
+  r2Disabled?: boolean;
+  /** Public DNS, for the preflight (scripts/selfhost/preflight.ts). A deploy adds its custom domains' records. */
+  dns?: {
+    /** What each name answers with ("A 192.0.2.1"). A "*.example.com" entry answers every name under it that has none. */
+    records?: Record<string, string[]>;
+    /** Zones and their nameservers. Left out, every two-label domain (example.com) is a zone on Cloudflare's. */
+    zones?: Record<string, string[]>;
+  };
 }
 
 export const WRANGLER = join(
@@ -236,6 +246,25 @@ export function recordingWrangler({
     const json = args.includes("--json");
     const rec = (effect: LogEntry["effect"]) => log.push({ args, effect });
     const [c0, c1, c2] = a;
+    if (c0 === "r2" && state.r2Disabled === true) {
+      rec("read");
+      return {
+        code: 1,
+        stdout: "",
+        stderr: `✘ [ERROR] A request to the Cloudflare API (/accounts/${state.account.id}/r2/buckets) failed.\n\n  Please enable R2 through the Cloudflare Dashboard. [code: 10042]\n`,
+      };
+    }
+    if (c0 === "r2" && c1 === "bucket" && c2 === "list") {
+      rec("read");
+      return ok(
+        `Listing buckets...\n${Object.entries(state.r2)
+          .map(
+            ([name, b]) =>
+              `name:           ${name}\ncreation_date:  ${b.created}\n`,
+          )
+          .join("\n")}`,
+      );
+    }
     if (c0 === "whoami") {
       rec("read");
       return ok(
@@ -531,6 +560,18 @@ export function recordingWrangler({
           ))
             if (!w.secrets.includes(k)) w.secrets.push(k);
         w.deploys = (w.deploys ?? 0) + 1;
+        // A custom domain gets a DNS record of its own, as on Cloudflare.
+        const ci = args.findIndex((x) => x === "-c" || x === "--config");
+        const { routes = [] } = parseJsonc<{
+          routes?: { pattern: string; custom_domain?: boolean }[];
+        }>(
+          readFileSync(join(cwd, arg(args, ci + 1, "the config path")), "utf8"),
+        );
+        for (const r of routes)
+          if (r.custom_domain === true)
+            ((state.dns ??= {}).records ??= {})[r.pattern] = [
+              "AAAA 100:: (a Workers custom domain)",
+            ];
         save();
       }
       return res;
@@ -560,6 +601,27 @@ export function recordingWrangler({
     return { uuid: d.uuid, read_replication: body.read_replication };
   }
   return { dryRun: true, log, state, setAccount() {}, run, api };
+}
+
+/** The dry run's DNS: answered from the pretend account (DryState.dns), never the network. */
+export function dryLookup(state: DryState): Lookup {
+  return {
+    async records(name) {
+      const records = state.dns?.records ?? {};
+      return (
+        records[name] ??
+        records[`*.${name.split(".").slice(1).join(".")}`] ??
+        []
+      );
+    },
+    async nameservers(name) {
+      const zones = state.dns?.zones;
+      if (zones !== undefined) return zones[name];
+      return name.split(".").length === 2
+        ? ["ada.ns.cloudflare.com", "bob.ns.cloudflare.com"]
+        : undefined;
+    },
+  };
 }
 
 /** Did a wrangler command fail because the thing it asked about doesn't exist? */

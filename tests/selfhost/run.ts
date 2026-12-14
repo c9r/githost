@@ -13,6 +13,9 @@
 // 4. --new-claim issues a new claim, and only that; --rotate replaces exactly what it names.
 // 5. Image tags: the hash covers every input of each Dockerfile, and the workflow builds every
 //    image the template names.
+// 6. The preflight: an account without R2 and a hostname with a DNS record are refused together,
+//    before anything is built or created; a zone off Cloudflare's nameservers is warned about; a
+//    real deploy from uncommitted changes to tracked files is refused, and one off a release warned.
 //
 //   node tests/selfhost/run.ts [--no-build]
 import { execFileSync } from "node:child_process";
@@ -27,8 +30,15 @@ import {
 import { parseJsonc } from "../../scripts/selfhost/jsonc.ts";
 import { StillFilling, migrate } from "../../scripts/selfhost/migrate.ts";
 import type { MigrateOptions } from "../../scripts/selfhost/migrate.ts";
+import {
+  checkCheckout,
+  checkHostname,
+} from "../../scripts/selfhost/preflight.ts";
+import type { Finding, Lookup } from "../../scripts/selfhost/preflight.ts";
 import { resourcesOf } from "../../scripts/selfhost/render.ts";
 import type { Template } from "../../scripts/selfhost/render.ts";
+import { gitIn } from "../../scripts/selfhost/stops.ts";
+import type { DryState } from "../../scripts/selfhost/wrangler.ts";
 
 /** One entry of a dry run's command log. */
 interface LogEntry {
@@ -1014,6 +1024,234 @@ await check(
         `No longer used by this release: shrink-${last.replace(/^githost-/, "")} \\(queue\\)`,
       ).test(r7.stdout),
       `old record: ${r7.stdout.split("\n").slice(-6).join("\n")}`,
+    );
+  },
+);
+
+// 4b. The preflight (scripts/selfhost/preflight.ts): what would stop a run partway is said before
+// anything is built or created.
+/** A dry run expected to stop: its output (stdout and stderr), or a throw if it didn't stop. */
+const refusedRun = (name: string, args: string[]): string => {
+  try {
+    selfhost(name, args);
+  } catch {
+    return readFileSync(join(dir, `${name}.out`), "utf8");
+  }
+  throw new Error(`${name}: not refused`);
+};
+/** A fresh pretend account with `extra` (R2 off, DNS) seeded. */
+const seedState = (file: string, extra: Partial<DryState>) =>
+  writeFileSync(
+    file,
+    JSON.stringify({
+      account: { id: "0123456789abcdef0123456789abcdef", name: "Dry run" },
+      d1: [],
+      r2: {},
+      queues: [],
+      workers: {},
+      ...extra,
+    } satisfies DryState),
+  );
+const stagingArgs = (state: string) => [
+  "--host",
+  "staging.githost.ai",
+  "--prefix",
+  "staging",
+  "--config",
+  join(dir, `${state}.jsonc`),
+  "--state",
+  join(dir, `${state}.json`),
+];
+await check(
+  "preflight: refuses an account without R2 and a hostname with a DNS record, together, before building or creating anything",
+  () => {
+    const st = join(dir, "preflight-state.json");
+    seedState(st, {
+      r2Disabled: true,
+      dns: {
+        records: { "staging.githost.ai": ["A 192.0.2.7"] },
+        zones: {
+          "githost.ai": ["ada.ns.cloudflare.com", "bob.ns.cloudflare.com"],
+        },
+      },
+    });
+    const out = refusedRun("preflight-refused", stagingArgs("preflight-state"));
+    assert(
+      /✗ R2 isn't enabled on account/.test(out) &&
+        /Storage & databases › R2 › Overview/.test(out),
+      `R2 not refused, or not said where to enable it:\n${out}`,
+    );
+    assert(
+      /✗ staging\.githost\.ai already has a DNS record \(A 192\.0\.2\.7\)/.test(
+        out,
+      ) &&
+        /delete it \(Cloudflare dashboard › githost\.ai › DNS › Records\)/.test(
+          out,
+        ) &&
+        /--host/.test(out),
+      `the DNS record not refused, or not said what to do:\n${out}`,
+    );
+    assert(
+      /Nothing was built or created/.test(out) && !/▸ Building|▸ D1/.test(out),
+      `went past the preflight:\n${out}`,
+    );
+    const after = JSON.parse(readFileSync(st, "utf8")) as DryState;
+    assert(
+      after.d1.length === 0 &&
+        Object.keys(after.r2).length === 0 &&
+        after.queues.length === 0 &&
+        Object.keys(after.workers).length === 0,
+      "a refused run created something",
+    );
+  },
+);
+
+await check(
+  "preflight: warns when the zone isn't on Cloudflare's nameservers; passes a wildcard; after a deploy the record is the instance's",
+  () => {
+    const st = join(dir, "preflight-warn.json");
+    seedState(st, {
+      dns: {
+        records: { "*.githost.ai": ["A 192.0.2.8"] },
+        zones: {
+          "githost.ai": ["ns1.registrar.example", "ns2.registrar.example"],
+        },
+      },
+    });
+    const r = selfhost("preflight-warn", stagingArgs("preflight-warn"));
+    assert(
+      /⚠ githost\.ai's nameservers \(ns1\.registrar\.example, ns2\.registrar\.example\) aren't Cloudflare's/.test(
+        r.stdout,
+      ) && /partial \(CNAME\) setup/.test(r.stdout),
+      `no nameserver warning:\n${r.stdout}`,
+    );
+    assert(
+      /staging\.githost\.ai has no DNS record of its own yet \(a wildcard answers for it\)/.test(
+        r.stdout,
+      ) && r.log.some((l) => l.effect === "deploy"),
+      `the wildcard was taken for a record, or nothing deployed:\n${r.stdout}`,
+    );
+    const after = JSON.parse(readFileSync(st, "utf8")) as DryState;
+    assert(
+      (after.dns?.records?.["staging.githost.ai"] ?? []).length > 0,
+      "the deploy's custom domain made no DNS record",
+    );
+    // The rerun: the hostname now has a record, the instance's own, so it isn't checked.
+    const again = selfhost("preflight-rerun", stagingArgs("preflight-warn"));
+    assert(
+      !/DNS record|nameservers/.test(again.stdout),
+      `the rerun checked the hostname again:\n${again.stdout}`,
+    );
+  },
+);
+
+await check(
+  "preflight, the checkout: a real deploy refuses uncommitted changes to tracked files, not ignored ones; warns off a release",
+  () => {
+    const repo = join(dir, "checkout");
+    const g = gitIn(repo);
+    execFileSync("git", ["init", "-q", repo]);
+    const commit = (msg: string) =>
+      execFileSync("git", [
+        "-C",
+        repo,
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@example.com",
+        "commit",
+        "-qam",
+        msg,
+      ]);
+    writeFileSync(join(repo, ".gitignore"), "/githost.*.jsonc\n");
+    writeFileSync(join(repo, "a.ts"), "1\n");
+    execFileSync("git", ["-C", repo, "add", "."]);
+    commit("one");
+    execFileSync("git", ["-C", repo, "tag", "v0.1.0"]);
+    const of = (dryRun: boolean) => checkCheckout(g, { dryRun });
+    const level = (f: Finding[], l: Finding["level"]) =>
+      f.filter((x) => x.level === l);
+    // On the release, clean, with an ignored file: nothing to say but the release.
+    writeFileSync(join(repo, "githost.staging.jsonc"), "{}\n");
+    writeFileSync(join(repo, "scratch.txt"), "untracked\n");
+    let f = of(false);
+    assert(
+      level(f, "refuse").length === 0 && level(f, "warn").length === 0,
+      `a clean release checkout: ${JSON.stringify(f)}`,
+    );
+    // A tracked file changed: refused, naming it and the fix; a dry run only warns.
+    writeFileSync(join(repo, "a.ts"), "2\n");
+    f = of(false);
+    const [refusal] = level(f, "refuse");
+    assert(
+      refusal !== undefined &&
+        /uncommitted changes to tracked files: a\.ts\./.test(refusal.message) &&
+        /Commit them/.test(refusal.message) &&
+        /git stash/.test(refusal.message),
+      `a dirty checkout not refused, or not said how: ${JSON.stringify(f)}`,
+    );
+    f = of(true);
+    assert(
+      level(f, "refuse").length === 0 &&
+        level(f, "warn").some((x) => /a real deploy refuses/.test(x.message)),
+      `the dry run: ${JSON.stringify(f)}`,
+    );
+    // Staged changes count too.
+    execFileSync("git", ["-C", repo, "add", "a.ts"]);
+    assert(
+      level(of(false), "refuse").length === 1,
+      "a staged change not refused",
+    );
+    // Off a release: warned, naming the newest.
+    commit("two");
+    execFileSync("git", ["-C", repo, "tag", "v0.2.0", "HEAD~1"]);
+    f = of(false);
+    assert(
+      level(f, "refuse").length === 0 &&
+        level(f, "warn").some(
+          (x) =>
+            /isn't a release/.test(x.message) &&
+            /git checkout v0\.2\.0/.test(x.message),
+        ),
+      `off a release: ${JSON.stringify(f)}`,
+    );
+  },
+);
+
+await check(
+  "preflight, DNS: a lookup that fails warns, and nothing is checked after a first deploy",
+  async () => {
+    const failing: Lookup = {
+      records: () =>
+        Promise.reject(
+          Object.assign(new Error("timeout"), { code: "ETIMEOUT" }),
+        ),
+      nameservers: () =>
+        Promise.reject(
+          Object.assign(new Error("timeout"), { code: "ETIMEOUT" }),
+        ),
+    };
+    const f = await checkHostname("staging.githost.ai", failing, {
+      first: true,
+    });
+    assert(
+      f.length === 2 &&
+        f.every((x) => x.level === "warn" && /ETIMEOUT/.test(x.message)),
+      `a failing lookup: ${JSON.stringify(f)}`,
+    );
+    assert(
+      (await checkHostname("staging.githost.ai", failing, { first: false }))
+        .length === 0,
+      "checked after a first deploy",
+    );
+    const none: Lookup = {
+      records: async () => [],
+      nameservers: async () => undefined,
+    };
+    const z = await checkHostname("staging.githost.ai", none, { first: true });
+    assert(
+      z.some((x) => x.level === "warn" && /found no DNS zone/.test(x.message)),
+      `no zone: ${JSON.stringify(z)}`,
     );
   },
 );
