@@ -36,7 +36,6 @@ import {
 } from "./v3";
 import { param } from "./param";
 import { registryWrite } from "../registry-client";
-import { query } from "../d1";
 import { tenantStub } from "../env";
 
 const MAX_NAME = 255;
@@ -209,35 +208,24 @@ export async function ownerOf(c: V3Ctx, write: boolean): Promise<Owner> {
  */
 async function listMade(c: V3Ctx, me: AccountInfo): Promise<Response> {
   const pg = paging(c.url);
-  const after = (c.url.searchParams.get("after") ?? "").toLowerCase();
-  const rows = await query<{
-    login: string;
-    id: number;
-    created_at: number;
-    revoked: number;
-  }>(c.env, "accounts", {
-    sql: "SELECT login, id, created_at, revoked FROM accounts WHERE creator_id = ? AND type = 'Bot' AND login_lc > ? ORDER BY login_lc LIMIT ? OFFSET ?",
-    params: [
-      me.id,
-      after,
-      pg.perPage + 1,
-      after === "" ? Math.min((pg.page - 1) * pg.perPage, MAX_AGENTS) : 0,
-    ],
-  });
+  const after = c.url.searchParams.get("after") ?? "";
   const owner: Owner = {
     login: me.owner ?? "",
     type: me.ownerType === "Organization" ? "Organization" : "User",
   };
-  const page = rows.slice(0, pg.perPage).map((r) =>
-    agentShape(c.origin, owner, {
-      login: r.login,
-      id: r.id,
-      name: "",
-      createdAt: r.created_at,
-      revoked: r.revoked !== 0,
-      creator: me.login,
-    }),
-  );
+  // From its owner's list, where each agent's compact session state is kept: one call.
+  const rows =
+    me.owner === null
+      ? []
+      : await accountStub(c.env, me.owner).agents(
+          after,
+          pg.perPage + 1,
+          after === "" ? Math.min((pg.page - 1) * pg.perPage, MAX_AGENTS) : 0,
+          me.login,
+        );
+  const page = rows
+    .slice(0, pg.perPage)
+    .map((r) => agentShape(c.origin, owner, r));
   return pageResponse(c, pg, page, rows.length > pg.perPage);
 }
 

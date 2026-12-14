@@ -86,7 +86,8 @@ most 8). `agent_owner` stays the namespace and billing root: an agent's agents h
   creator's patterns, a path outside the creator's `paths` ([Path grants](auth.md#path-grants)) or a later expiry is `422 "the grant exceeds this agent's own: …"`, naming
   the excess. A user (or org owner) may give a grant too; without one, the agent does what its
   roles allow. The `201 Agent` also has `chain` `[{"login", "id", "type"}]` and `grant`.
-  An agent's `GET /api/v3/user/agents` lists the agents it made.
+  An agent's `GET /api/v3/user/agents` lists the agents it made, each with its `session` state
+  (running, asleep, unheard, …; [Runners](runners.md)), as its owner's list shows it.
 - **Roles narrow, never widen.** On every request an agent acts with the lowest of its own role and
   each of its chain's roles on that repository (a site administrator's reach doesn't count for
   its agents), then within its grant (outside the grant's repositories: `404`; a permission

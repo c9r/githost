@@ -575,6 +575,18 @@ describe("starting an agent on a runner", () => {
     });
     // The person sees it too, and its list row.
     expect((await sessions(person, sub)).state).toBe("starting");
+    // The agent's list of the agents it made shows each one's state, and only those.
+    await ok(
+      "POST",
+      "/api/v3/user/agents",
+      { login: "ss-tree-mine", grant: { permissions: {}, repositories: [] } },
+      person,
+    );
+    expect(await listed(lead, sub)).toMatchObject({ state: "starting" });
+    expect(await listed(lead, "ss-tree-mine")).toBeUndefined();
+    expect(await listed(person, "ss-tree-mine")).toMatchObject({
+      state: "none",
+    });
   });
 });
 
