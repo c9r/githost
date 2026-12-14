@@ -12,6 +12,7 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 ## Unreleased
 
 - **Feature — issues:** an issue file's conversation has a timeline, from the index's history: closed, reopened, moved between states, assigned, labeled and reordered, each by its commit's author. `events_earlier` says when the timeline is cut, and git's log of the file has the rest. Reading a conversation marks the reader as viewing it, as a pull request does (one more call: the read makes 5 at most).
+- **Development:** a local serve (`pnpm acceptance:serve`, and every suite's) opens no file watchers. Wrangler's dev registry, the last one left, is off: the gateway and the web UI run in one wrangler process and have nothing to find there. Many serves at once no longer log `EMFILE: too many open files, watch`. tests/serve fails if a serve opens a watcher. No action needed.
 
 ## v0.7.14 (2026-12-14, 1d35f545)
 

@@ -15,6 +15,13 @@
 // `dev.watch: false` here, on its way from wrangler's ConfigController to the bundler. If
 // wrangler's CLI no longer has that shape, this throws, and serve fails to start, rather than
 // serving with watching on. tests/serve's "no reload" check proves it end to end.
+//
+// The same update clears `dev.registry`: wrangler's dev registry, a folder through which Workers in
+// separate wrangler processes find each other, which miniflare watches (a chokidar watch, the one
+// file watcher left once `dev.watch` is off). serve runs the gateway and the web UI in one wrangler
+// process, so it has nothing to find there. A machine running many serves at once ran out of watch
+// handles on it (EMFILE, program projects/platform/issues/serve-opens-file-watchers.md); tests/serve
+// checks that a serve opens no file watcher at all.
 import { registerHooks } from "node:module";
 
 const CLI = /\/wrangler\/wrangler-dist\/cli\.js$/;
@@ -29,7 +36,7 @@ const NO_WATCH = `
     throw new Error("githost scripts/wrangler-nowatch.ts: wrangler's DevEnv.prototype.dispatch is gone; serve can't turn watching off");
   DevEnv.prototype.dispatch = function (event) {
     if (event?.type === "configUpdate")
-      event = { ...event, config: { ...event.config, dev: { ...event.config.dev, watch: false } } };
+      event = { ...event, config: { ...event.config, dev: { ...event.config.dev, watch: false, registry: undefined } } };
     return dispatch.call(this, event);
   };
 }
