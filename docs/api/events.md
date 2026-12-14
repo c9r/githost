@@ -49,6 +49,15 @@ Every `GET` works with only the `githost_session` cookie, so browsers can load t
 | `release` | `action` (GitHub's: `created`, `published`, `released`, `prereleased`, `edited` with `changes: {name?, body?, tag_name?: {from}}`, `unpublished`, `deleted`), `release` (the release's identity in the feed: `id`, `name`, `tag_name`, `url`; the full object in the repository's events). While a release is a draft it gets only `created`, `edited` and `deleted` (making one a draft again is `unpublished`); publishing (on create or by `PATCH draft: false`) adds `published` and then `released` or `prereleased`, and notifies the repository's watchers (subject `Release`). Assets have no events (as on GitHub): the release object lists them. |
 | `fork` (in the parent) | `forkee`: the new repository (`full_name`, `fork: true`, `default_branch`, `parent`, …) |
 
+One push gives events (`ref.updated`, and with it webhooks' `push`, `create` and `delete`, and
+workflow runs) to its first 5,000 refs, the default branch always among them, and to its tags only
+when it carries 3 or fewer: GitHub's limits. Workflow runs start for at most 20 refs of a push
+(the default branch always among them): the others' push events carry `workflows_skipped: true`
+(ours), so one push never queues thousands of runs. Every ref still updates and is in the ref log.
+A push past any of these limits says so on its `remote:` lines, with how many refs, as it does
+when a branch changed more paths than githost reads for one push (200 a branch, 21 branches a
+push), which overlap notices and path watches may then miss.
+
 `agent`/`kind` is who caused the event. A merge produces `pull_request` (`action: "closed"`,
 `merged: true`, `merge_commit_sha`, `merge_method`) and `ref.updated` (reason `merge`) for the
 base branch. A refs/for push produces `pull_request` (`opened`, or `synchronize` with

@@ -7,7 +7,12 @@ import type { Refusal } from "./plans/plans";
 import { plansOn } from "./plans/plans-config";
 import { gitLine, warningLine } from "./plans/plans-refusal";
 import { deletePacks, MAX_STREAM_PACKS, readPack } from "./packstore";
-import type { AccessAlso, PushStart, Update } from "./repo";
+import {
+  type AccessAlso,
+  type PushStart,
+  type Update,
+  unsaidLines,
+} from "./repo";
 import {
   advertiseV2,
   v2Request,
@@ -798,6 +803,9 @@ export async function receivePack(
   const pushedAt = Date.now();
   for (const o of applied.overlaps)
     overlapNotes.push(...remoteLines(o, site, defaultBranch, pushedAt));
+  // What the push didn't do for some refs (events past the caps, paths past the engine's), said.
+  const unsaid =
+    applied.unsaid !== undefined ? unsaidLines(applied.unsaid) : [];
   // An atomic push with a failed update applies nothing, reviews included.
   const atomicFailed =
     atomic && updates.some((u) => typeof results.get(u.ref) === "string");
@@ -884,6 +892,7 @@ export async function receivePack(
     ...hooked.lines,
     ...proposed,
     ...overlapNotes,
+    ...unsaid,
     ...(ignored > 0
       ? [
           `provenance: sessions_ignored=${ignored} (Agent-Session trailers that aren't valid session URLs)`,
