@@ -3489,6 +3489,20 @@ export class Account extends CountedDurableObject<Env> {
       .toArray();
   }
 
+  /** `teams()` and how many teams the org has, in one call: a page that can say "12 teams". */
+  teamsPage(
+    after: string,
+    limit: number,
+    offset = 0,
+  ): { rows: Team[]; total: number } {
+    return {
+      rows: this.teams(after, limit, offset),
+      total: this.sql
+        .exec<{ n: number }>("SELECT COUNT(*) AS n FROM teams")
+        .one().n,
+    };
+  }
+
   /** Those of `slugs` that name a team here (one indexed read). */
   teamsNamed(slugs: readonly string[]): Team[] {
     this.org();

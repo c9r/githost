@@ -14,6 +14,7 @@ import IssueState from "../../../../components/collab/IssueState.astro";
 import NextBand from "../../../../components/collab/NextBand.astro";
 import IdentityMark from "../../../../components/IdentityMark.astro";
 import Icon from "../../../../components/Icon.astro";
+import { menuQuery, menusOf } from "../../../../lib/paging";
 import Sidebar from "../../../../components/collab/Sidebar.astro";
 import Layout from "../../../../layouts/Layout.astro";
 import { abilities, kindOf, ms, names, ownersOf } from "../../../../lib/collab";
@@ -37,9 +38,10 @@ if (Astro.request.method === "POST") {
   }
 }
 
+const menuQ = menuQuery(Astro.url);
 const data = await load(Astro, () =>
   // The repository, the conversation (…/issues/:n/page) and the sidebar's menus (…/issues/:n/lists).
-  Promise.all([api.repo(name), api.issuePage(name, n), api.triageLists(name, n)]),
+  Promise.all([api.repo(name), api.issuePage(name, n), api.triageLists(name, n, menuQ)]),
 );
 if (data instanceof Response) return data;
 const [repo, { issue, comments, events }, { labels, milestones, assignees: people }] = data;
@@ -149,7 +151,7 @@ const participants = [...new Map([issue.user, ...comments.items.map((c) => c.use
           </div>
         ) : <Composer noun="issue" state={issue.state} reason={issue.state_reason} can={can} />}
       </div>
-      <Sidebar repo={name} issue={issue} labels={labels.items} milestones={milestones.items} assignees={people.items} can={can.can_label}>
+      <Sidebar repo={name} issue={issue} labels={labels.items} milestones={milestones.items} assignees={people.items} can={can.can_label} menus={menusOf({ labels, milestones, assignees: people }, menuQ)}>
         <section class="side-sec" aria-labelledby="side-dev">
           <h2 id="side-dev" class="side-h">Development</h2>
           {pulls.length === 0 ? <p class="muted small">No pull requests</p> : (

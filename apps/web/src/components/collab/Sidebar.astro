@@ -15,7 +15,9 @@ import type { Can, Issue, Label as L, Milestone, Pull, User } from "../../lib/co
 import { kindOf } from "../../lib/collab";
 import { repoIssuesPath, repoPullsPath } from "../../lib/format";
 import Who from "../Who.astro";
+import MenuFilter from "../MenuFilter.astro";
 import IssueLabel from "./IssueLabel.astro";
+import type { Tally } from "../../lib/paging";
 interface Props {
   repo: string;
   issue: Issue | Pull;
@@ -25,10 +27,21 @@ interface Props {
   can: Can;
   pull?: boolean;
   place?: "side" | "top";
+  /** Each menu's size and the filter in force (the page's `labels_q` …): a menu past its first
+   *  page gets a MenuFilter that searches the server, and opens when a filter is set. */
+  menus?: Partial<Record<"labels" | "milestones" | "assignees", { total: Tally; q: string }>>;
 }
-const { repo, issue, labels, milestones, assignees, can, pull = false, place = "side" } = Astro.props;
+const { repo, issue, labels, milestones, assignees, can, pull = false, place = "side", menus = {} } = Astro.props;
 const top = place === "top";
 const id = (s: string) => (top ? `top-${s}` : s);
+// A menu filters on the server once it has more than one page, or while a filter is in force.
+const filtered = (k: "labels" | "milestones" | "assignees", shown: number) => {
+  const m = menus[k];
+  return m !== undefined && !top && (m.q !== "" || !m.total.exact || m.total.n > shown) ? m : null;
+};
+const fl = filtered("labels", labels.length);
+const fm = filtered("milestones", milestones.length);
+const fa = filtered("assignees", assignees.length);
 const Tag = top ? "div" : "aside";
 // Under the title the facts repeat the sidebar's: plain groups there, so each landmark is named once.
 const Sec = top ? "div" : "section";
@@ -45,9 +58,10 @@ const people = [...assignees, ...issue.assignees.filter((a) => !assignees.some((
     {issue.assignees.length === 0 ? <p class="muted small">No one assigned</p> : (
       <ul class="side-list">{issue.assignees.map((a) => <li><Who name={a.login} kind={kindOf(a)} showKind /></li>)}</ul>
     )}
-    {can.ok && people.length > 0 && (
-      <details class="side-edit">
+    {can.ok && (people.length > 0 || fa) && (
+      <details class="side-edit" open={fa?.q ? true : undefined}>
         <summary>Edit<span class="sr-only"> assignees</span></summary>
+        {fa && <MenuFilter name="assignees_q" value={fa.q} label="Filter people" shown={assignees.length} total={fa.total} noun={["person", "people"]} hash={id("side-assignees")} />}
         <form method="post" class="stack-sm">
           <input type="hidden" name="action" value="assignees" />
           <fieldset><legend class="sr-only">Assignees</legend>
@@ -64,8 +78,9 @@ const people = [...assignees, ...issue.assignees.filter((a) => !assignees.some((
       <p class="side-labels">{issue.labels.map((l) => <IssueLabel label={l} href={list({ label: l.name })} />)}</p>
     )}
     {can.ok && (
-      <details class="side-edit">
+      <details class="side-edit" open={fl?.q ? true : undefined}>
         <summary>Edit<span class="sr-only"> labels</span></summary>
+        {fl && <MenuFilter name="labels_q" value={fl.q} label="Filter labels" shown={labels.length} total={fl.total} noun={["label", "labels"]} hash={id("side-labels")} />}
         <form method="post" class="stack-sm">
           <input type="hidden" name="action" value="labels" />
           <fieldset><legend class="sr-only">Labels</legend>
@@ -83,9 +98,10 @@ const people = [...assignees, ...issue.assignees.filter((a) => !assignees.some((
   <Sec class="side-sec facts-sec" aria-labelledby={top ? undefined : id("side-milestone")}>
     <h2 id={id("side-milestone")} class="side-h">Milestone</h2>
     {issue.milestone ? <p class="small"><a href={list({ milestone: String(issue.milestone.number) })}>{issue.milestone.title}</a></p> : <p class="muted small">No milestone</p>}
-    {can.ok && (milestones.length > 0 || issue.milestone) && (
-      <details class="side-edit">
+    {can.ok && (milestones.length > 0 || issue.milestone || fm) && (
+      <details class="side-edit" open={fm?.q ? true : undefined}>
         <summary>Edit<span class="sr-only"> milestone</span></summary>
+        {fm && <MenuFilter name="milestones_q" value={fm.q} label="Filter milestones" shown={milestones.length} total={fm.total} noun={["milestone", "milestones"]} hash={id("side-milestone")} />}
         <form method="post" class="stack-sm">
           <input type="hidden" name="action" value="milestone" />
           <fieldset><legend class="sr-only">Milestone</legend>

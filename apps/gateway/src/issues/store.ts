@@ -1569,16 +1569,25 @@ export function reactions(
 
 // ---- labels ----
 
-export function labels(sql: SqlStorage, page: number, perPage: number) {
+/** A LIKE pattern matching `q` anywhere, its wildcards escaped (with ESCAPE '\\'). */
+export const likeAnywhere = (q: string) => `%${q.replace(/[\\%_]/g, "\\$&")}%`;
+
+/** A page of labels by name; `q` (ours): only names containing it, ignoring case. */
+export function labels(sql: SqlStorage, page: number, perPage: number, q = "") {
+  const w = q === "" ? "" : "WHERE name LIKE ? ESCAPE '\\'";
+  const args = q === "" ? [] : [likeAnywhere(q)];
   return {
     items: sql
       .exec<LabelRow>(
-        "SELECT id, name, color, description FROM labels ORDER BY name LIMIT ? OFFSET ?",
+        `SELECT id, name, color, description FROM labels ${w} ORDER BY name LIMIT ? OFFSET ?`,
+        ...args,
         perPage,
         (page - 1) * perPage,
       )
       .toArray(),
-    total: sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM labels").one().n,
+    total: sql
+      .exec<{ n: number }>(`SELECT COUNT(*) AS n FROM labels ${w}`, ...args)
+      .one().n,
   };
 }
 
@@ -1656,9 +1665,17 @@ export function milestones(
   direction: string,
   page: number,
   perPage: number,
+  q = "",
 ) {
-  const w = state === "all" ? "" : "WHERE state = ?";
-  const args = state === "all" ? [] : [state];
+  const conds = [
+    ...(state === "all" ? [] : ["state = ?"]),
+    ...(q === "" ? [] : ["title LIKE ? ESCAPE '\\'"]),
+  ];
+  const w = conds.length === 0 ? "" : `WHERE ${conds.join(" AND ")}`;
+  const args = [
+    ...(state === "all" ? [] : [state]),
+    ...(q === "" ? [] : [likeAnywhere(q)]),
+  ];
   const key =
     sort === "completeness"
       ? "(closedIssues * 1.0 / MAX(1, openIssues + closedIssues))"

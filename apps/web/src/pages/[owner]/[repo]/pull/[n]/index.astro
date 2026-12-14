@@ -17,6 +17,7 @@ import ChecksSummary from "../../../../../components/ChecksSummary.astro";
 import PullHeader from "../../../../../components/collab/PullHeader.astro";
 import ReviewForm from "../../../../../components/collab/ReviewForm.astro";
 import ReviewThread from "../../../../../components/collab/ReviewThread.astro";
+import { menuQuery, menusOf } from "../../../../../lib/paging";
 import Sidebar from "../../../../../components/collab/Sidebar.astro";
 import Icon from "../../../../../components/Icon.astro";
 import Layout from "../../../../../layouts/Layout.astro";
@@ -49,10 +50,11 @@ if (Astro.request.method === "POST") {
   }
 }
 
+const menuQ = menuQuery(Astro.url);
 const data = await load(Astro, () =>
   // The repository, the pull with its reviews (…/pulls/:n/page), the conversation (…/issues/:n/page)
   // and the sidebar's menus (…/issues/:n/lists): four calls.
-  Promise.all([api.repo(name), api.pullPage(name, n), api.issuePage(name, n), api.triageLists(name, n)]),
+  Promise.all([api.repo(name), api.pullPage(name, n), api.issuePage(name, n), api.triageLists(name, n, menuQ)]),
 );
 if (data instanceof Response) return data;
 const [repo, { pull, reviews, reviewComments, overlaps, requiredChecks, pending }, { issue, comments, events }, { labels, milestones, assignees: people }] = data;
@@ -193,7 +195,7 @@ const commenters = [...new Map(reviews.items.filter((r) => r.state === "COMMENTE
         </div>}
         {!me && <Composer noun="pull request" state={pull.state} merged={pull.merged} can={can} />}
       </div>
-      <Sidebar repo={name} issue={pull} labels={labels.items} milestones={milestones.items} assignees={people.items} can={can.can_label} pull>
+      <Sidebar repo={name} issue={pull} labels={labels.items} milestones={milestones.items} assignees={people.items} can={can.can_label} menus={menusOf({ labels, milestones, assignees: people }, menuQ)} pull>
         {pull.additions != null && pull.deletions != null && (
           <section class="side-sec diffstat" aria-labelledby="side-diff">
             <h2 id="side-diff" class="sr-only">Changes</h2>

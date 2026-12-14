@@ -6,15 +6,21 @@ import ProfileLayout from "../../../../layouts/ProfileLayout.astro";
 import { plural } from "../../../../lib/format";
 import { orgTabs } from "../../../../lib/nav";
 import { loadOrg, loadOrgTeams } from "../../../../lib/orgs";
+import Count from "../../../../components/Count.astro";
+import Pagination from "../../../../components/Pagination.astro";
+import { pageParam, withParam } from "../../../../lib/paging";
 
 const org = Astro.params.org!;
-const [o, teams] = await Promise.all([loadOrg(Astro.locals.api, org), loadOrgTeams(Astro.locals.api, org)]);
+const at = pageParam(Astro.url);
+const [o, list] = await Promise.all([loadOrg(Astro.locals.api, org), loadOrgTeams(Astro.locals.api, org, at, 50)]);
 // The API refuses outsiders their teams (401/404 → null): so does this page.
-if (!o || !teams) return Astro.rewrite("/404");
-const tabs = orgTabs(o.login, o.viewerRole ?? "member").map((t) => ({ label: t.label, href: t.href, icon: t.icon, current: t.key === "teams", count: t.key === "teams" ? (teams?.length ?? null) : null }));
+if (!o || !list) return Astro.rewrite("/404");
+const teams = list.items;
+const tabs = orgTabs(o.login, o.viewerRole ?? "member").map((t) => ({ label: t.label, href: t.href, icon: t.icon, current: t.key === "teams", count: t.key === "teams" ? list.total : null }));
 ---
 <ProfileLayout login={o.login} name={o.name} kind="Organization" title={`Teams · ${o.login}`} tabs={tabs}>
-  <h2 class="sr-only">Teams</h2>
+  <div class="stack">
+  {list.total.n > 0 ? <div class="sec-head"><h2>Teams <Count n={list.total} quiet /></h2></div> : <h2 class="sr-only">Teams</h2>}
   {!teams.length ? (
     <Blankslate icon="people" title="No teams yet">Teams group members so a repository can be granted to all of them at once.</Blankslate>
   ) : (
@@ -29,4 +35,6 @@ const tabs = orgTabs(o.login, o.viewerRole ?? "member").map((t) => ({ label: t.l
       </ul>
     </Box>
   )}
+  <Pagination label="Team pages" page={list.page} last={list.last} next={list.next} href={(n) => withParam(Astro.url, "page", n)} />
+  </div>
 </ProfileLayout>

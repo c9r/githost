@@ -530,7 +530,10 @@ Each has typed `Props` and a doc comment with an example; `/-/ui` renders them a
 | `Blankslate`                                     | an empty state: what would be here and how it gets here                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | `title`, `icon`, `level`, `bare`; slot `action`                                                                                            |
 | `Box`                                            | a sheet: bordered container on `--bg-canvas`, optional header on `--bg-subtle`; `.box-rows` / `.box-row` lists                                                                                                                                                                                                                                                                                                                                                                                                                       | `title`, `level`, `flush`, `danger` (Danger zone border), `id`; slots `actions`, `footer`                                                  |
 | `DataTable`                                      | tables of records; cards on phones                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | `caption`, `captionHidden`, `cards`; cell classes `wide`, `clip`, `num`, `data-label`                                                      |
-| `Pagination`                                     | cursor paging links                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | `label`, `newest`, `newer`, `older`                                                                                                        |
+| `Pagination`                                     | paging under a list that is the page's subject: by cursor (Newest, Newer, Older) or by number (Previous, 1 … 4 5 6 … 12, Next). "Long lists" below                                                                                                                                                                                                                                                                                                                                                                               | `label`, `newest`, `newer`, `older`; `page`, `last`, `next`, `href(n)`                                                                     |
+| `MoreRow`                                        | "N more · Load more" where a list inside a page is cut; a link that works without JavaScript, filled in place with it. "Long lists" below                                                                                                                                                                                                                                                                                                                                                                                       | `list`, `n` (Tally), `noun`, `href`, `kind`, `as`, `tone`                                                                                  |
+| `MenuFilter`                                     | a menu past its first page: a field that narrows it on the server, and how much of it is shown. "Long lists" below                                                                                                                                                                                                                                                                                                                                                                                                              | `name`, `value`, `label`, `shown`, `total`, `noun`, `hash`                                                                                 |
+| `Count`                                          | a count in words that's true or says it's a lower bound: "128 members", "100+ collaborators" (heard "at least 100"). `Counter` takes a Tally too                                                                                                                                                                                                                                                                                                                                                                              | `n` (Tally or number), `one`, `many`, `why`, `quiet`                                                                                       |
 | `Menu`                                           | dropdown on native `<details>`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       | `label`, `icon`, `caret`, `align`, `summaryClass`, `open`; slot `summary`                                                                  |
 | `BranchPicker`                                   | the current branch or tag on one button, opening a list of branches and tags as links (a Menu: works without JS, the whole list scrolls; with JS a filter field narrows it, Enter takes the first match). The Overview and commits use it; no Switch button. Styles: `styles/components/branch-picker.css`                                                                                                                                                                                                                           | `current`, `branches`, `tags`, `defaultBranch`, `href(ref)`, `all`, `label`, `align`, `open`                                               |
 | `CloneMenu`                                      | Clone ▾: the HTTPS URL with copy, the credentials hint, and the ref's tar.gz · zip. Only on the code page (Overview and tree view), at the right end of the file toolbar; not in the repository header, and About doesn't repeat the URL                                                                                                                                                                                                                                                                                             | `url`, `tarGz`, `zip`, `open`                                                                                                              |
@@ -759,6 +762,45 @@ when that item starts a line, so no wrapped line starts or ends with one. Use th
 new meta line that can wrap. The header's icon
 buttons mark the page you're on with `aria-current="page"` (the bell on /notifications).
 
+## Long lists
+
+A page reads one API page of a list (the budget, below), so every list longer than that page says
+so and reaches the rest. What it does depends on what the list is to the page; the pieces are in
+`components/` and `lib/paging.ts`, and `/-/ui` shows each under "Long lists".
+
+- **The page's subject** (members, teams, collaborators, an org's repositories, agents, watches,
+  activity, Actions runs, notifications): `Pagination` under it, as GitHub's list pages, and a
+  true count in its head (`Count`, or the tab's `Counter`). By number where the API pages by
+  number (`page`, `last` from the Link header, the total from `x-total-count`); by cursor (Newer,
+  Older) where it pages by cursor or time. Two lists on one page page separately
+  (`members_page`, `teams_page`), and Change…, Remove… and posts keep where each was.
+- **A list inside a page** (a conversation's timeline, reviews and inline comments, a pull's
+  commits, check runs, a run's jobs): the first page and the newest stay, and a `MoreRow` stands
+  where the middle is, "140 more commits · Load more". `moreWindow()` reads page 1, then the slice
+  Load more asked for (`?<list>_page=`) and the last page together: at most three reads, whatever
+  the length. Load more is a link: without JavaScript it opens the page with that slice in place
+  (an "N earlier · Show" row above it when slices were skipped), at `#<list>-chunk`; with
+  JavaScript a click fetches the same URL, one request per click, and moves its slice
+  (`data-more-chunk`) and next row into the list (`data-more-list`), focusing the first new item.
+- **A menu** (labels, milestones, assignees, hand-to, branch and check-name suggestions): once it
+  has more than its first page, `MenuFilter` at its top narrows it on the server (the API's `q`,
+  ours: `labels_q`, `milestones_q`, `assignees_q` on the issue page's `…/lists` bundle), saying
+  "100 of 134 labels. Type to find the rest." A short menu stays a plain list. Where a typed
+  value is accepted anyway (a team's name), a text field with the first page as suggestions does.
+- **A count or tally drawn from a list** (Home's tallies, notification filters, "N with direct
+  access"): from the API's total (`x-total-count`), or a lower bound that says so, "100+",
+  heard "at least 100", its title saying why (a `Tally` with `exact: false`). Never the length
+  of the page as if it were the list.
+
+The gateway sends `x-total-count` (githost's addition, GitHub sends none) wherever it counts the
+list in the same read: the collab lists (issues/http.ts `page()`), an org's members (to 1000)
+and teams, a repository's direct collaborators. A list it can't count cheaply pages without it,
+and its count is exact on its last page and a lower bound before.
+
+`scripts/seed-lists.ts` makes lists past their pages on a seeded host (an org of 131 members and
+60 teams, 134 labels, a 252-comment conversation, a 230-commit pull request, a repository with
+121 direct collaborators), to look at each of these working.
+
 ## Budget: subrequests per page
 
 The charter: every Worker invocation makes a small, fixed number of subrequests, whatever the
@@ -813,7 +855,7 @@ Each page's ceiling (the shell's 2 included), measured at the worst case:
 | `[owner]/[repo]/issues/new.astro`               | 7       |
 | `[owner]/[repo]/log.astro`                      | 5       |
 | `[owner]/[repo]/people.astro`                   | 5       |
-| `[owner]/[repo]/pull/[n]/commits.astro`         | 6       |
+| `[owner]/[repo]/pull/[n]/commits.astro`         | 7       |
 | `[owner]/[repo]/pull/[n]/files.astro`           | 6       |
 | `[owner]/[repo]/pull/[n]/index.astro`           | 10      |
 | `[owner]/[repo]/pulls/index.astro`              | 6       |

@@ -1,0 +1,100 @@
+---
+/**
+ * Where a list inside a page is cut: "N more · Load more", as GitHub marks hidden timeline items.
+ * The list keeps what matters at both ends (its first page and its newest), and this row stands
+ * where the rest would be.
+ *
+ * **Load more is a link.** Without JavaScript it opens `href`, which renders the list with the next
+ * slice in place (the page reads `?<name>_page=`; lib/paging.ts `moreWindow`), and its own row for
+ * what's still hidden. With JavaScript, a click fetches that same URL (one request per click, never
+ * a loop), takes the new slice (`data-more-chunk`) and the next row from it, and puts them where this
+ * row was, in the list marked `data-more-list={list}`. Focus moves to the first new item and the
+ * count is announced. The slice's first item carries `id="<list>-chunk"` (and tabindex -1), the
+ * fragment Load more's link ends in, so without JavaScript the page opens at it.
+ *
+ * `as` follows the list's markup: an `li` in a list, a `tr` in a table (`colspan`), a `div`
+ * elsewhere. `tone="rail"` sits on the conversation's rail. A `Tally` that isn't exact reads
+ * "100+ more".
+ *
+ * @example <MoreRow list="commits" n={exactly(140)} noun={["commit", "commits"]} href={withParam(Astro.url, "commits_page", 2, "commits-more")} />
+ */
+import type { Tally } from "../lib/paging";
+import { tallyText, tallySpoken } from "../lib/paging";
+interface Props {
+  /** The list this row belongs to: its container carries `data-more-list` with the same name. */
+  list: string;
+  /** How many are hidden here, or null when unknown ("More …"). */
+  n: Tally | null;
+  /** The singular and plural of what's hidden ("comment", "comments"); default items. */
+  noun?: [string, string];
+  /** The URL that renders the next slice. Absent: the row only says how many (nothing to load). */
+  href?: string | undefined;
+  /** "next" (default): the row after what's shown. "earlier": a row above a slice opened without
+   *  JavaScript, back to what's between the first page and this slice. */
+  kind?: "next" | "earlier";
+  as?: "li" | "div" | "tr";
+  colspan?: number;
+  tone?: "sheet" | "rail";
+  id?: string;
+}
+const { list, n, noun = ["item", "items"], href, kind = "next", as: Tag = "li", colspan = 1, tone = "sheet", id } = Astro.props;
+const word = n !== null && n.exact && n.n === 1 ? noun[0] : noun[1];
+const seen = n === null ? `More ${noun[1]}` : kind === "earlier" ? `${tallyText(n)} earlier ${word}` : `${tallyText(n)} more ${word}`;
+const heard = n === null ? `More ${noun[1]}` : `${tallySpoken(n)} ${kind === "earlier" ? "earlier " : "more "}${word}`;
+const action = kind === "earlier" ? "Show" : "Load more";
+---
+{Tag === "tr" ? (
+  <tr class:list={["more-row", `more-${tone}`]} id={id} data-more-row={kind}><td colspan={colspan}><div class="more-in"><span class="more-count"><span aria-hidden="true">{seen}</span><span class="sr-only">{heard}</span></span>{href !== undefined && <span class="more-dot" aria-hidden="true">·</span>}{href !== undefined && <a class="more-load" href={href} data-more-load={kind === "next" ? list : undefined} rel="nofollow">{action}</a>}</div></td></tr>
+) : (
+  <Tag class:list={["more-row", `more-${tone}`]} id={id} data-more-row={kind}><div class="more-in"><span class="more-count"><span aria-hidden="true">{seen}</span><span class="sr-only">{heard}</span></span>{href !== undefined && <span class="more-dot" aria-hidden="true">·</span>}{href !== undefined && <a class="more-load" href={href} data-more-load={kind === "next" ? list : undefined} rel="nofollow">{action}</a>}</div></Tag>
+)}
+<script>
+  // Load more in place: fetch the link's page, move its new slice and next row into this list.
+  // One request per click. Without this script the link opens that page instead.
+  const live = (() => {
+    let el = document.getElementById("more-live");
+    if (el === null) {
+      el = document.createElement("div");
+      el.id = "more-live";
+      el.className = "sr-only";
+      el.setAttribute("aria-live", "polite");
+      document.body.append(el);
+    }
+    return el;
+  })();
+  document.addEventListener("click", async (ev) => {
+    const a = (ev.target as Element | null)?.closest<HTMLAnchorElement>("a[data-more-load]");
+    if (a === null || a === undefined || ev.defaultPrevented || ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
+    const name = a.dataset.moreLoad!;
+    const row = a.closest<HTMLElement>("[data-more-row]");
+    const list = a.closest<HTMLElement>(`[data-more-list="${CSS.escape(name)}"]`);
+    if (row === null || list === null) return;
+    ev.preventDefault();
+    if (row.getAttribute("aria-busy") === "true") return;
+    row.setAttribute("aria-busy", "true");
+    a.textContent = "Loading…";
+    try {
+      const res = await fetch(a.href, { headers: { accept: "text/html" }, credentials: "same-origin" });
+      if (!res.ok) throw new Error(String(res.status));
+      const doc = new DOMParser().parseFromString(await res.text(), "text/html");
+      const got = doc.querySelector(`[data-more-list="${CSS.escape(name)}"]`);
+      if (got === null) throw new Error("no list");
+      const chunk = [...got.querySelectorAll<HTMLElement>(":scope [data-more-chunk]")].filter((e) => e.closest("[data-more-list]") === got);
+      const nextRow = [...got.querySelectorAll<HTMLElement>('[data-more-row="next"]')].find((e) => e.closest("[data-more-list]") === got);
+      const nodes = chunk.map((e) => document.importNode(e, true));
+      // The slice's anchor (#<list>-chunk, for the link without JavaScript) would repeat on the next load.
+      for (const e of nodes) if (e.id.endsWith("-chunk")) e.removeAttribute("id");
+      row.replaceWith(...nodes, ...(nextRow ? [document.importNode(nextRow, true)] : []));
+      const first = nodes[0];
+      if (first !== undefined) {
+        first.tabIndex = -1;
+        first.focus({ preventScroll: false });
+      }
+      live.textContent = `Loaded ${nodes.length} more.`;
+      list.dispatchEvent(new CustomEvent("more:loaded", { bubbles: true }));
+    } catch {
+      // Fall back to the page itself.
+      location.assign(a.href);
+    }
+  });
+</script>

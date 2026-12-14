@@ -3,6 +3,7 @@
 // (the agent scoping: an agent's writes limited to matching refs) and the teams granted it.
 // The only place that knows these shapes. Each call is one subrequest.
 import { ApiError, type Api } from "./api";
+import { paged, type Paged } from "./paging";
 
 /** GitHub's five repository roles, as the API's `permission` takes them. */
 export const PERMISSIONS = [
@@ -95,18 +96,24 @@ function highest(o: unknown, fallback: string | null): Permission {
 }
 
 /**
- * Direct collaborators: from `affiliation=all` (which says where an agent's chain limits it, V2),
- * the rows with a direct grant, each with that grant's role.
+ * A page of the direct collaborators, by login (`affiliation=direct`, which says where an agent's
+ * chain limits it, V2), each with its grant's role, and how many there are (x-total-count).
  */
 export async function listCollaborators(
   api: Api,
   repo: string,
-): Promise<Collaborator[]> {
-  const list =
-    // An empty body parses as null.
-    (await api.v3<Json[] | null>(
-      `${base(repo)}/collaborators?affiliation=all&per_page=100`,
-    )) ?? [];
+  page = 1,
+  perPage = 50,
+): Promise<Paged<Collaborator>> {
+  const { data, headers } = await api.v3read<Json[] | null>(
+    `${base(repo)}/collaborators?affiliation=direct&per_page=${perPage}&page=${page}`,
+  );
+  // An empty body parses as null.
+  const list = data ?? [];
+  return paged(collaboratorsOf(list), headers, page, perPage);
+}
+
+function collaboratorsOf(list: Json[]): Collaborator[] {
   return list.flatMap((c) => {
     const sources = Array.isArray(c.sources)
       ? (c.sources as Json[])
@@ -170,30 +177,35 @@ export async function removeCollaborator(
   await api.v3send("DELETE", `${base(repo)}/collaborators/${seg(login)}`);
 }
 
-/** The teams granted the repository; [] when it has none or isn't an org's. */
+/** A page of the teams granted the repository; empty when it has none or isn't an org's. */
 export async function listRepoTeams(
   api: Api,
   repo: string,
-): Promise<RepoTeam[]> {
+  page = 1,
+  perPage = 50,
+): Promise<Paged<RepoTeam>> {
   try {
-    const list =
-      (await api.v3<Json[] | null>(`${base(repo)}/teams?per_page=100`)) ?? [];
-    return list.map((t) => {
-      const role = filled(t.role_name) ?? filled(t.permission);
-      return {
-        slug: str(t.slug) ?? "?",
-        name: str(t.name) ?? str(t.slug) ?? "?",
-        permission:
-          role !== undefined
-            ? toPermission(role)
-            : highest(t.permissions, null),
-      };
-    });
+    const { data, headers } = await api.v3read<Json[] | null>(
+      `${base(repo)}/teams?per_page=${perPage}&page=${page}`,
+    );
+    return paged(teamsOf(data ?? []), headers, page, perPage);
   } catch (e) {
     if (e instanceof ApiError && (e.status === 404 || e.status === 501))
-      return [];
+      return paged([], new Headers(), 1, perPage);
     throw e;
   }
+}
+
+function teamsOf(list: Json[]): RepoTeam[] {
+  return list.map((t) => {
+    const role = filled(t.role_name) ?? filled(t.permission);
+    return {
+      slug: str(t.slug) ?? "?",
+      name: str(t.name) ?? str(t.slug) ?? "?",
+      permission:
+        role !== undefined ? toPermission(role) : highest(t.permissions, null),
+    };
+  });
 }
 
 /** Grant a team (org owners only; the org's own repositories). */

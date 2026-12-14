@@ -26,6 +26,9 @@ import {
   createTeam, deleteTeam, grantTeamRepo, loadOrg, loadOrgMembers, loadOrgTeams, loadTeamMembers, removeMember, removeTeamMember,
   setBaseRole, setMembership, setTeamMember, type BaseRole,
 } from "../../../lib/orgs";
+import Count from "../../../components/Count.astro";
+import Pagination from "../../../components/Pagination.astro";
+import { pageParam, withParam } from "../../../lib/paging";
 
 const org = Astro.params.org!;
 const { api } = Astro.locals;
@@ -34,7 +37,11 @@ if (!o || o.viewerRole !== "owner") return Astro.rewrite("/404");
 const here = orgSettingsPath(o.login);
 const q = Astro.url.searchParams;
 const team = q.get("team");
-const back = (extra: Record<string, string>) => orgSettingsPath(o.login, { ...(team ? { team } : {}), ...extra });
+// Each list pages on its own (docs/contributing/ui.md "Long lists"); where you are in each is kept
+// through confirms and posts.
+const pageOf = (k: string) => pageParam(Astro.url, k);
+const keep: Record<string, string> = Object.fromEntries(["members_page", "teams_page", "team_page"].filter((k) => pageOf(k) > 1).map((k) => [k, String(pageOf(k))]));
+const back = (extra: Record<string, string>) => orgSettingsPath(o.login, { ...keep, ...(team ? { team } : {}), ...extra });
 
 if (Astro.request.method === "POST") {
   const form = await Astro.request.formData();
@@ -100,16 +107,20 @@ if (Astro.request.method === "POST") {
 // call; its billing likewise only where the host has billing (Me.billing).
 /** A pending invitation (H6): GitHub's org invitation, plus our expires_at. */
 interface Invite { id: number; login: string | null; role: string; inviter: { login: string } | null; created_at: string; expires_at?: string }
-const [members, teams, teamMembers, plan, billing, invites] = await Promise.all([
-  loadOrgMembers(api, o.login),
-  loadOrgTeams(api, o.login),
-  team ? loadTeamMembers(api, o.login, team) : Promise.resolve(null),
+const [memberList, teamList, teamMemberList, plan, billing, invites] = await Promise.all([
+  loadOrgMembers(api, o.login, pageOf("members_page"), 50),
+  loadOrgTeams(api, o.login, pageOf("teams_page"), 50),
+  team ? loadTeamMembers(api, o.login, team, pageOf("team_page"), 50) : Promise.resolve(null),
   Astro.locals.me?.plans ? api.v3<PlanJson>(`/orgs/${encodeURIComponent(o.login)}/plan`).catch(() => null) : Promise.resolve(null),
   Astro.locals.me?.billing ? api.billing.view(o.login).catch((): BillingView | null => null) : Promise.resolve(null),
   api.v3<Invite[]>(`/orgs/${encodeURIComponent(o.login)}/invitations`).catch((): Invite[] => []),
 ]);
 const canceling = q.get("confirm") === "cancel-invite" ? invites.find((i) => String(i.id) === q.get("id")) : undefined;
-const current = team ? teams?.find((t) => t.slug === team) : undefined;
+const members = memberList?.items ?? [];
+const teams = teamList?.items ?? [];
+const teamMembers = teamMemberList?.items ?? null;
+// The team asked for may be on another page of teams: its own members say it exists.
+const current = team ? (teams.find((t) => t.slug === team) ?? (teamMemberList !== null ? { slug: team, name: team, description: null, members: null, repos: null } : undefined)) : undefined;
 const removing = q.get("confirm") === "remove-member" ? members?.find((m) => m.login === q.get("login")) : undefined;
 const deleting = q.get("confirm") === "delete-team" ? current : undefined;
 const removingFromTeam = q.get("confirm") === "remove-team-member" ? teamMembers?.find((m) => m.login === q.get("login")) : undefined;
@@ -121,7 +132,9 @@ const BASE: { key: BaseRole; label: string }[] = [
   { key: "write", label: "Write: every member can push" },
   { key: "admin", label: "Admin: every member administers every repository" },
 ];
-const soleOwner = members.filter((m) => m.role === "owner").length === 1;
+// From the owners themselves (a second read, whole), not from this page of members.
+const soleOwner = memberList?.owners?.exact === true && memberList.owners.n === 1;
+const pageHref = (k: string) => (n: number) => withParam(Astro.url, k, n);
 ---
 <ProfileLayout login={o.login} name={o.name} kind="Organization" title={`Settings · ${o.login}`} tabs={tabs}>
   <div class="stack-lg">
@@ -159,7 +172,7 @@ const soleOwner = members.filter((m) => m.role === "owner").length === 1;
     <section aria-labelledby="people-h" class="set-sec">
       <div class="set-head">
         <h2 id="people-h">Members</h2>
-        <p class="set-count">{plural(members?.length ?? 0, "member")}</p>
+        <p class="set-count">{memberList ? <Count n={memberList.total} one="member" /> : plural(0, "member")}</p>
       </div>
       <div class="set-sheet">
         {members?.length ? (
@@ -183,7 +196,7 @@ const soleOwner = members.filter((m) => m.role === "owner").length === 1;
                         <input type="hidden" name="role" value={m.role === "owner" ? "member" : "owner"} />
                         <Button size="sm" type="submit" name="action" value="member" aria-label={m.role === "owner" ? `Make ${m.login} a member` : `Make ${m.login} an owner`}>{m.role === "owner" ? "Make member" : "Make owner"}</Button>
                       </form>
-                      <Button size="sm" href={`${orgSettingsPath(o.login, { confirm: "remove-member", login: m.login })}#remove-member`} aria-label={`Remove ${m.login}`}>Remove…</Button>
+                      <Button size="sm" href={`${back({ confirm: "remove-member", login: m.login })}#remove-member`} aria-label={`Remove ${m.login}`}>Remove…</Button>
                       </>}
                     </div>
                   )}
@@ -220,12 +233,13 @@ const soleOwner = members.filter((m) => m.role === "owner").length === 1;
           <Button type="submit" name="action" value="member">Add</Button>
         </form>
       </div>
+      {memberList && <Pagination label="Member pages" page={memberList.page} last={memberList.last} next={memberList.next} href={pageHref("members_page")} />}
     </section>
 
     <section aria-labelledby="teams-h" class="set-sec">
       <div class="set-head">
         <h2 id="teams-h">Teams</h2>
-        <p class="set-count">{plural(teams?.length ?? 0, "team")}</p>
+        <p class="set-count">{teamList ? <Count n={teamList.total} one="team" /> : plural(0, "team")}</p>
       </div>
       <div class="set-sheet">
         {teams?.length ? (
@@ -236,7 +250,7 @@ const soleOwner = members.filter((m) => m.role === "owner").length === 1;
                   <div class="set-who">
                     <span class="set-icon" aria-hidden="true"><Icon name="people" /></span>
                     <div class="set-row-main">
-                      <p class="set-row-h"><a href={`${orgSettingsPath(o.login, { team: t.slug })}#team`} class="set-name" aria-current={t.slug === team ? "true" : undefined}>{t.name}</a></p>
+                      <p class="set-row-h"><a href={`${orgSettingsPath(o.login, { ...keep, team: t.slug })}#team`} class="set-name" aria-current={t.slug === team ? "true" : undefined}>{t.name}</a></p>
                       {t.members !== null && <p class="set-row-d">{plural(t.members, "member")}</p>}
                     </div>
                   </div>
@@ -253,13 +267,14 @@ const soleOwner = members.filter((m) => m.role === "owner").length === 1;
           <Button type="submit" name="action" value="team">Create team</Button>
         </form>
       </div>
+      {teamList && <Pagination label="Team pages" page={teamList.page} last={teamList.last} next={teamList.next} href={pageHref("teams_page")} />}
     </section>
 
     {current && (
       <section id="team" aria-labelledby="team-h" class="set-sec">
         <div class="set-head">
           <h2 id="team-h">Team {current.name}</h2>
-          <p class="set-count">{plural(teamMembers?.length ?? 0, "member")}</p>
+          <p class="set-count">{teamMemberList ? <Count n={teamMemberList.total} one="member" /> : plural(0, "member")}</p>
         </div>
         <div class="set-sheet">
           {teamMembers?.length ? (
@@ -303,6 +318,7 @@ const soleOwner = members.filter((m) => m.role === "owner").length === 1;
             <Button type="submit" name="action" value="team-repo">Grant</Button>
           </form>
         </div>
+        {teamMemberList && <Pagination label={`Pages of ${current.name}'s members`} page={teamMemberList.page} last={teamMemberList.last} next={teamMemberList.next} href={pageHref("team_page")} />}
         <div class="set-sheet danger">
           <div class="set-row">
             <div class="set-row-main">

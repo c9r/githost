@@ -1,0 +1,31 @@
+---
+/**
+ * A count in words, true or plainly bounded: "128 members", "1 member", "100+ members". A lower
+ * bound (a Tally that isn't exact, lib/paging.ts) is heard "at least 100 members", and its title
+ * says why ("only the first 100 were read"), so a count drawn from one page of a list never
+ * reads as the whole. `quiet` renders it as a section head's `.count-quiet`.
+ *
+ * @example <Count n={members.total} one="member" />
+ * @example <h2>Agent activity <Count n={atLeast(500)} one="event" quiet /></h2>
+ */
+import type { Tally } from "../lib/paging";
+import { tallyText, tallySpoken } from "../lib/paging";
+interface Props {
+  n: Tally | number;
+  /** The word for one ("member"); without it, the number alone. */
+  one?: string;
+  /** The word for many; default `one` + "s". */
+  many?: string;
+  /** Why it's a lower bound, for the title; default "Only the first N were read". */
+  why?: string;
+  quiet?: boolean;
+  class?: string;
+}
+const { n: given, one, many = one === undefined ? undefined : `${one}s`, why, quiet = false, class: cls } = Astro.props;
+const t: Tally = typeof given === "number" ? { n: given, exact: true } : given;
+const word = one === undefined ? "" : ` ${t.exact && t.n === 1 ? one : many}`;
+const seen = `${tallyText(t)}${word}`;
+const heard = `${tallySpoken(t)}${word}`;
+const title = t.exact ? undefined : (why ?? `At least ${tallyText({ n: t.n, exact: true })}: only the first ${tallyText({ n: t.n, exact: true })} were read`);
+---
+<span class:list={["tally", { "count-quiet": quiet, "tally-bounded": !t.exact }, cls]} title={title}>{t.exact ? seen : <><span aria-hidden="true">{seen}</span><span class="sr-only">{heard}</span></>}</span>

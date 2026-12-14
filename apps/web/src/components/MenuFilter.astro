@@ -1,0 +1,55 @@
+---
+/**
+ * A menu that searches the server past its first page (labels, milestones, assignees, suggestions):
+ * a field that narrows the menu's list by name, and a line saying how much of it is shown ("100 of
+ * 130 labels. Type to find the rest."). It's a GET form: Filter reloads the page with `name=<q>`,
+ * which the page passes to the API (`q`), and the menu opens again at `hash`. It works without
+ * JavaScript; nothing filters in the browser, so what isn't on the page is still found.
+ *
+ * Show it only when it helps: the list has more than its first page, or a filter is in force
+ * (`value`), so a short menu stays a plain list. Put it in the menu, before the menu's own form (a
+ * form can't hold another).
+ *
+ * @example <MenuFilter name="labels_q" value={q} label="Filter labels" shown={labels.items.length} total={labels.total} noun={["label", "labels"]} hash="side-labels" />
+ */
+import type { Tally } from "../lib/paging";
+import { tallyText } from "../lib/paging";
+import Icon from "./Icon.astro";
+interface Props {
+  /** The query parameter this filter sets ("labels_q"). */
+  name: string;
+  /** The filter in force ("" for none). */
+  value: string;
+  /** The field's name for assistive tech and its placeholder ("Filter labels"). */
+  label: string;
+  /** How many the menu shows. */
+  shown: number;
+  /** How many there are (matching `value`, when set). */
+  total: Tally;
+  noun: [string, string];
+  /** Where the menu sits on the page, to open at after filtering. */
+  hash: string;
+  id?: string;
+}
+const { name, value, label, shown, total, noun, hash, id = `${name}-field` } = Astro.props;
+// The page's other parameters stay (another menu's filter, the tab); this one's page resets.
+const keep = [...Astro.url.searchParams].filter(([k]) => k !== name && k !== "done" && k !== "failed");
+const word = total.exact && total.n === 1 ? noun[0] : noun[1];
+const note =
+  value !== "" && total.n === 0
+    ? `No ${noun[1]} match "${value}".`
+    : shown < total.n || !total.exact
+      ? `${shown} of ${tallyText(total)} ${word}${value !== "" ? ` matching "${value}"` : ""}. Type to find the rest.`
+      : value !== ""
+        ? `${tallyText(total)} ${word} matching "${value}".`
+        : null;
+---
+<form method="get" action={`${Astro.url.pathname}#${hash}`} class="menu-filter" role="search" aria-label={label}>
+  {keep.map(([k, v]) => <input type="hidden" name={k} value={v} />)}
+  <div class="menu-filter-row">
+    <Icon name="search" />
+    <input id={id} type="search" name={name} value={value} placeholder={label} aria-label={label} autocomplete="off" spellcheck="false" maxlength="100" />
+    <button type="submit" class="btn btn-sm">Filter</button>
+  </div>
+  {note && <p class="menu-filter-note" aria-live="polite">{note}{value !== "" && <> <a href={`${Astro.url.pathname}${keep.length ? `?${new URLSearchParams(keep)}` : ""}#${hash}`}>Clear</a></>}</p>}
+</form>

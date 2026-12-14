@@ -400,7 +400,8 @@ async function listCollaborators(c: V3Ctx): Promise<Response> {
   const pg = paging(c.url);
   const after = (c.url.searchParams.get("after") ?? "").toLowerCase();
   const skip = after === "" ? (pg.page - 1) * pg.perPage : 0;
-  if (skip + pg.perPage > 400)
+  // Direct grants are read from the Repo DO alone, by login: `page` reaches further there.
+  if (skip + pg.perPage > (aff === "direct" ? 5000 : 400))
     ghFail(422, "follow the Link header's next to page further");
   const n = skip + pg.perPage;
   // The owner's tenant: its id, as events() takes it; the built-in org's, and a Bot owner's (its person's) by name.
@@ -417,8 +418,17 @@ async function listCollaborators(c: V3Ctx): Promise<Response> {
           : tenantOfRepo(c.env, c.full!.handle));
   // The direct grants past the cursor, one more than the page reaches: the page's share of them,
   // and whether there are more, read by login from the Repo DO (never a capped whole list).
+  // With affiliation=direct the same call counts them (x-total-count: "N with direct access").
+  let directTotal: number | undefined;
   const [direct, got] = await Promise.all([
-    aff === "outside" ? null : c.repo.collaboratorPage(after, n + 1),
+    aff === "outside"
+      ? null
+      : aff === "direct"
+        ? c.repo.collaboratorPageCounted(after, n + 1).then((r) => {
+            directTotal = r.total;
+            return r.rows;
+          })
+        : c.repo.collaboratorPage(after, n + 1),
     // Trimmed, only direct grants show (the owner is an org, never listed): the Repo DO has them all,
     // so pages are full and there's one call fewer.
     aff === "direct" || trimmed
@@ -524,7 +534,13 @@ async function listCollaborators(c: V3Ctx): Promise<Response> {
       },
     ];
   });
-  const res = pageResponse(c, pg, items, nextAfter !== null);
+  const res = pageResponse(
+    c,
+    pg,
+    items,
+    nextAfter !== null,
+    after === "" ? directTotal : undefined,
+  );
   // Ours: whether this list leaves out roles through the org and its teams (the page says so).
   res.headers.set("x-githost-members", trimmed ? "trimmed" : "all");
   const link = res.headers.get("link");

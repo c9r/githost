@@ -502,19 +502,30 @@ export const issueRoutes: Route[] = [
     handler: (c) => {
       int(c.params.number, "issue");
       const all = { per_page: "100" };
+      // `labels_q`, `milestones_q`, `assignees_q` (ours): each menu narrowed on the server, past
+      // its first page; the parts and their count stay the same.
+      const q = (k: string) => {
+        const v = c.url.searchParams.get(`${k}_q`)?.trim() ?? "";
+        return v === "" ? {} : { q: v.slice(0, 100) };
+      };
       return bundle(c, [
-        { key: "labels", routes: issueRoutes, path: "/labels", query: all },
+        {
+          key: "labels",
+          routes: issueRoutes,
+          path: "/labels",
+          query: { ...all, ...q("labels") },
+        },
         {
           key: "milestones",
           routes: issueRoutes,
           path: "/milestones",
-          query: { ...all, state: "open" },
+          query: { ...all, state: "open", ...q("milestones") },
         },
         {
           key: "assignees",
           routes: issueRoutes,
           path: "/assignees",
-          query: all,
+          query: { ...all, ...q("assignees") },
         },
       ]);
     },
@@ -758,7 +769,11 @@ export const issueRoutes: Route[] = [
     action: "issues:read",
     async handler(c) {
       const p = paging(c.url);
-      const { items, total } = await c.assignees(p);
+      // `q` (ours): logins containing it, for a menu that searches past its first page.
+      const { items, total } = await c.assignees({
+        ...p,
+        q: c.url.searchParams.get("q") ?? "",
+      });
       return page(
         c.url,
         items.map((w) => user(c, w.login, w.kind)),
@@ -835,7 +850,12 @@ export const issueRoutes: Route[] = [
     action: "issues:read",
     async handler(c) {
       const p = paging(c.url);
-      const r = await c.stub.labels(p.page, p.perPage);
+      // `q` (ours): names containing it, for a menu that searches past its first page.
+      const r = await c.stub.labels(
+        p.page,
+        p.perPage,
+        c.url.searchParams.get("q") ?? "",
+      );
       return page(
         c.url,
         r.items.map((l) => labelJson(c, l)),
@@ -930,6 +950,8 @@ export const issueRoutes: Route[] = [
         oneOf(q.get("direction"), ["asc", "desc"] as const, "asc", "direction"),
         p.page,
         p.perPage,
+        // `q` (ours): titles containing it.
+        q.get("q") ?? "",
       );
       return page(
         c.url,

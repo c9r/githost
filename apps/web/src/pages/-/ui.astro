@@ -28,6 +28,10 @@ import Menu from "../../components/Menu.astro";
 import BranchPicker from "../../components/BranchPicker.astro";
 import Oid from "../../components/Oid.astro";
 import Pagination from "../../components/Pagination.astro";
+import MoreRow from "../../components/MoreRow.astro";
+import MenuFilter from "../../components/MenuFilter.astro";
+import Count from "../../components/Count.astro";
+import { atLeast, exactly } from "../../lib/paging";
 import PageHeader from "../../components/PageHeader.astro";
 import Ref from "../../components/Ref.astro";
 import RepoHeader from "../../components/RepoHeader.astro";
@@ -244,6 +248,32 @@ const iconNames = Object.keys(ICONS) as IconName[];
       <Specimen title="Breadcrumbs and Pagination" note="where a page sits; cursor paging">
         <Breadcrumbs items={[{ label: "Agents", href: "#navigation" }, { label: "builder-7", href: "#navigation" }, { label: "Tokens" }]} />
         <Pagination label="Example pages" newest="#navigation" newer="#navigation" older="#navigation" />
+      </Specimen>
+      <Specimen title="Long lists: Pagination by number" note="under a list that is the page's subject: Previous, the first and last pages, one either side of the current, Next; on a phone Previous and Next are their chevrons. Without a known last page, the pages so far and Next" wide>
+        <Pagination label="Member pages" page={5} last={12} href={(n) => `#p${n}`} />
+        <Pagination label="Team pages" page={1} last={3} href={(n) => `#p${n}`} />
+        <Pagination label="Run pages" page={3} next={4} href={(n) => `#p${n}`} />
+      </Specimen>
+      <Specimen title="Long lists: MoreRow" note="where a list inside a page is cut: its first page and newest stay, the middle is one row; Load more is a link (one request per click; with JavaScript it fills in place). A lower bound reads 100+. On the rail, in a conversation" wide scope="more">
+        <ul class="sheet sheet-rows">
+          {["Add retry to the fetch loop", "Split the pack writer"].map((t) => <li class="item-row"><span class="disc lg"><Icon name="git-commit" /></span><span class="item-main"><span class="item-title">{t}</span></span></li>)}
+          <MoreRow list="demo-commits" n={exactly(140)} noun={["commit", "commits"]} href="#navigation" />
+          <li class="item-row"><span class="disc lg"><Icon name="git-commit" /></span><span class="item-main"><span class="item-title">Land the window on main</span></span></li>
+        </ul>
+        <ul class="sheet sheet-rows">
+          <MoreRow list="demo-checks" n={atLeast(100)} noun={["check", "checks"]} href="#navigation" />
+          <MoreRow list="demo-x" n={exactly(1)} noun={["check", "checks"]} />
+        </ul>
+        <MoreRow list="demo-timeline" n={exactly(212)} noun={["item", "items"]} href="#navigation" as="div" tone="rail" />
+      </Specimen>
+      <Specimen title="Long lists: MenuFilter" note="a menu past its first page searches the server: Filter reloads with the menu narrowed by name (the API's q), and says how much of it is shown" scope="mf">
+        <MenuFilter name="demo_q" value="" label="Filter labels" shown={100} total={exactly(134)} noun={["label", "labels"]} hash="navigation" />
+        <MenuFilter name="demo2_q" value="area-01" label="Filter labels" shown={10} total={exactly(10)} noun={["label", "labels"]} hash="navigation" />
+      </Specimen>
+      <Specimen title="Long lists: Count and Counter" note="a count drawn from a list is true, or says it's a lower bound: 100+, heard 'at least 100', its title says why. Counter takes the same">
+        <p class="count-demo"><Count n={exactly(128)} one="member" /> · <Count n={exactly(1)} one="member" /> · <Count n={atLeast(100)} one="collaborator" /></p>
+        <h3 class="count-demo">Agent activity <Count n={atLeast(500)} one="event" quiet why="Counted from the newest 500 events" /></h3>
+        <p class="count-demo">Members <Counter n={128} max={999} /> · Collaborators <Counter n={atLeast(100)} max={999} srLabel="collaborators" /></p>
       </Specimen>
       <Specimen title="Menu" note="native <details>: Enter or Space opens, Tab moves through, Escape closes; shown open">
         <div class="menus-demo">

@@ -1,25 +1,63 @@
 ---
 /**
- * Previous / next links for a cursor-paged list (no page numbers: our lists page by cursor).
- * Any link left out isn't shown. Keeps its place at the bottom right of the list.
+ * Paging links under a list that is the page's subject. Two modes, as GitHub's list pages have:
+ *
+ * - **Cursor** (`newest`, `newer`, `older`): a list read by cursor, newest first (commits, the ref
+ *   log, Activity). No page numbers: a cursor has none. Right-aligned under the list.
+ * - **Numbered** (`page` and `href`, with `last` when the API says it): Previous, the page numbers
+ *   (the first, the last, one either side of the current, "…" between), Next. Centered under the
+ *   list; on a phone Previous and Next are their chevrons. Without `last` it shows the pages it
+ *   knows of and Next while there is one.
+ *
+ * Any link left out isn't shown; with a single page nothing renders. lib/paging.ts reads `page`,
+ * `next` and `last` from an answer's Link header.
  *
  * @example <Pagination label="Ref log pages" newest={before ? repoLogPath(name) : undefined} older={next} />
+ * @example <Pagination label="Member pages" page={p.page} last={p.last} next={p.next} href={(n) => withParam(Astro.url, "page", n)} />
  */
 import Icon from "./Icon.astro";
+import { pageWindow } from "../lib/paging";
 interface Props {
-  /** The navigation landmark's name ("Commit pages"). */
+  /** The navigation landmark's name ("Member pages"). */
   label: string;
-  /** Back to the first page. */
-  newest?: string;
-  newer?: string;
-  older?: string;
+  /** Cursor mode: back to the first page. */
+  newest?: string | undefined;
+  newer?: string | undefined;
+  older?: string | undefined;
+  /** Numbered mode: the current page (1-based). */
+  page?: number;
+  /** Numbered mode: the last page, when known. */
+  last?: number | null;
+  /** Numbered mode: the next page's number, or null for none (default: page + 1 while page < last). */
+  next?: number | null;
+  /** Numbered mode: the URL of page `n`. */
+  href?: (n: number) => string;
 }
-const { label, newest, newer, older } = Astro.props;
+const { label, newest, newer, older, page, last = null, href } = Astro.props;
+const numbered = page !== undefined && href !== undefined;
+const next = Astro.props.next !== undefined ? Astro.props.next : last !== null && page !== undefined && page < last ? page + 1 : null;
+const end = last ?? (next !== null && page !== undefined ? next : page ?? 1);
+const pages = numbered ? pageWindow(page, last ?? end) : [];
+const show = numbered ? end > 1 : Boolean(newest || newer || older);
 ---
-{(newest || newer || older) && (
+{show && (numbered ? (
+  <nav class="pagination pages" aria-label={label}>
+    {page > 1 ? <a class="btn pg-step" href={href(page - 1)} rel="prev"><Icon name="chevron-left" /><span class="pg-word">Previous</span></a> : <span class="btn pg-step" aria-disabled="true"><Icon name="chevron-left" /><span class="pg-word">Previous</span></span>}
+    <ol class="pg-nums">
+      {pages.map((n) => n === null ? (
+        <li class="pg-gap" aria-hidden="true">…</li>
+      ) : (
+        <li>
+          <a class="pg-num" href={href(n)} aria-current={n === page ? "page" : undefined} aria-label={`Page ${n}${n === end && last !== null ? ", the last" : ""}`}>{n}</a>
+        </li>
+      ))}
+    </ol>
+    {next !== null ? <a class="btn pg-step" href={href(next)} rel="next"><span class="pg-word">Next</span><Icon name="chevron-right" /></a> : <span class="btn pg-step" aria-disabled="true"><span class="pg-word">Next</span><Icon name="chevron-right" /></span>}
+  </nav>
+) : (
   <nav class="pagination pager" aria-label={label}>
     {newest && <a class="btn" href={newest}>Newest</a>}
     {newer && <a class="btn" href={newer} rel="prev"><Icon name="chevron-left" />Newer</a>}
     {older && <a class="btn" href={older} rel="next">Older<Icon name="chevron-right" /></a>}
   </nav>
-)}
+))}

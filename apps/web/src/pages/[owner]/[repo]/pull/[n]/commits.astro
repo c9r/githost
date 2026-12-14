@@ -1,5 +1,7 @@
 ---
-// A pull request's commits, oldest first, each linked to its page.
+// A pull request's commits, oldest first, each linked to its page. Past a page, the first and the
+// newest stay and the middle is a "N more" row (MoreRow, lib/paging.ts moreWindow): at most three
+// reads of the list, whatever its length; Load more opens ?commits_page=.
 import Blankslate from "../../../../../components/Blankslate.astro";
 import Oid from "../../../../../components/Oid.astro";
 import Time from "../../../../../components/Time.astro";
@@ -8,30 +10,48 @@ import Session from "../../../../../components/Session.astro";
 import PullHeader from "../../../../../components/collab/PullHeader.astro";
 import Layout from "../../../../../layouts/Layout.astro";
 import { kindOf, ms } from "../../../../../lib/collab";
-import { commitPath, subject, repoParam } from "../../../../../lib/format";
+import { commitPath, commitsPath, subject, repoParam } from "../../../../../lib/format";
 import { flash, load } from "../../../../../lib/page";
+import MoreRow from "../../../../../components/MoreRow.astro";
+import { fromList, moreWindow, pageParam, withParam } from "../../../../../lib/paging";
+import type { PullCommit } from "../../../../../lib/collab";
 
 const name = repoParam(Astro.params);
 const n = Astro.params.n!;
 const { api } = Astro.locals;
-const data = await load(Astro, () => Promise.all([api.repo(name), api.pull(name, n), api.pullCommits(name, n)]));
+const PER = 100;
+const at = pageParam(Astro.url, "commits_page");
+const data = await load(Astro, () => Promise.all([api.repo(name), api.pull(name, n), moreWindow((p) => api.pullCommits(name, n, p).then((l) => fromList(l, PER)), at)]));
 if (data instanceof Response) return data;
-const [repo, pull, commits] = data;
-const total = commits.items.length ? (commits.next ? null : commits.items.length) : 0;
+const [repo, pull, w] = data;
+const listed = w.total.n;
+// The API lists a pull request's first 250 commits (as GitHub does); the pull says how many it has.
+const cut = pull.commits > listed;
+type Row = { c: PullCommit; chunk?: true; first?: true } | { more: NonNullable<typeof w.more>; kind: "next" } | { more: NonNullable<typeof w.earlier>; kind: "earlier" };
+const rows: Row[] = [
+  ...w.head.map((c) => ({ c })),
+  ...(w.earlier ? [{ more: w.earlier, kind: "earlier" as const }] : []),
+  ...w.chunk.map((c, i) => ({ c, chunk: true as const, ...(i === 0 ? { first: true as const } : {}) })),
+  ...(w.more ? [{ more: w.more, kind: "next" as const }] : []),
+  ...w.tail.map((c) => ({ c })),
+];
 ---
 <Layout title={`Commits · ${pull.title} · Pull request #${pull.number} · ${name}`} repo={{ name, tab: "pulls", detail: repo }}>
   <div class="stack-lg">
-    <PullHeader me={Astro.locals.me?.name} repo={name} pull={pull} tab="commits" note={flash(Astro.url)} commits={total ?? pull.commits} />
-    {commits.items.length === 0 ? (
+    <PullHeader me={Astro.locals.me?.name} repo={name} pull={pull} tab="commits" note={flash(Astro.url)} commits={Math.max(pull.commits, listed)} />
+    {listed === 0 ? (
       <Blankslate level={2} icon="git-commit" title={pull.merged ? "Its commits are in the base branch" : "No commits beyond the base"}>
         {pull.merged ? <>Merged{pull.merge_commit_sha && <> as <Oid oid={pull.merge_commit_sha} href={commitPath(name, pull.merge_commit_sha)} /></>}: its commits are in the history of {pull.base.ref}.</> : <>The head is already in {pull.base.ref}.</>}
       </Blankslate>
     ) : (
       <section class="stack-sm" aria-labelledby="commits-h">
         <div class="sec-head"><h2 id="commits-h">Commits, oldest first</h2></div>
-        <ol class="box box-rows">
-          {commits.items.map((c) => (
-            <li class="box-row">
+        {cut && <p class="sec-sub">The first {listed} of {pull.commits} commits are listed. The rest are in <a href={commitsPath(name, { ref: pull.head.ref })}>{pull.head.ref}'s history</a>.</p>}
+        <ol class="box box-rows" data-more-list="commits">
+          {rows.map((r) => "more" in r ? (
+            <MoreRow list="commits" n={r.more.n} noun={["commit", "commits"]} kind={r.kind} href={withParam(Astro.url, "commits_page", r.more.page, r.kind === "next" ? "commits-chunk" : "commits-h")} />
+          ) : (() => { const c = r.c; return (
+            <li class="box-row" data-more-chunk={r.chunk ? "" : undefined} id={r.first ? "commits-chunk" : undefined} tabindex={r.first ? -1 : undefined}>
               <div class="box-row-main">
                 <p class="c-title"><a href={commitPath(name, c.sha)}>{subject(c.commit.message)}</a></p>
                 <p class="box-row-meta">
@@ -43,7 +63,7 @@ const total = commits.items.length ? (commits.next ? null : commits.items.length
               </div>
               <div class="box-row-side"><Oid oid={c.sha} href={commitPath(name, c.sha)} /></div>
             </li>
-          ))}
+          ); })())}
         </ol>
       </section>
     )}
