@@ -24,6 +24,7 @@ const who = (login: string, id: number) => ({
   type: "User",
   role: "write" as const,
   refs: null,
+  paths: null,
   id,
 });
 
