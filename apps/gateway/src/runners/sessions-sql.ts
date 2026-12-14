@@ -132,6 +132,11 @@ export function setGuide(
 }
 
 /** A session's role and guide, or null when it was started without a role. */
+/** A session's role cleared: it runs with no guide. */
+export function clearGuide(sql: SqlStorage, session: string): void {
+  sql.exec("DELETE FROM session_guides WHERE session = ?", session);
+}
+
 export function guideOf(sql: SqlStorage, session: string): GuideRow | null {
   const r = sql
     .exec<{

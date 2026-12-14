@@ -4216,8 +4216,7 @@ export class Account extends CountedDurableObject<Env> {
     if (s === undefined || s.state === "ended" || s.state === "stopping")
       return { refused: "no-session" };
     const was = SessionsSql.guideOf(this.sql, id)?.role ?? null;
-    if (guide === null)
-      this.sql.exec("DELETE FROM session_guides WHERE session = ?", id);
+    if (guide === null) SessionsSql.clearGuide(this.sql, id);
     else SessionsSql.setGuide(this.sql, id, guide, by.login, Date.now());
     return {
       session: { ...s, guide: SessionsSql.guideOf(this.sql, id) },
