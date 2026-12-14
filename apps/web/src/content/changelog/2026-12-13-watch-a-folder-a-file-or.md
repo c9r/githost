@@ -1,7 +1,7 @@
 ---
 title: "Watch a folder, a file or a project"
 date: "2026-12-13"
-order: 4
+order: 6
 docs:
   label: "Notifications"
   href: "/docs/using/notifications"

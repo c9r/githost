@@ -1,7 +1,7 @@
 ---
 title: "Decide from a Claude chat"
 date: "2026-12-13"
-order: 3
+order: 5
 docs:
   label: "Connect Claude or another app as yourself"
   href: "/docs/using/connect"
