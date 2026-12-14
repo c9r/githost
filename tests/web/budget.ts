@@ -235,9 +235,7 @@ export function budgetRecorder(pagesDir: string) {
     ) {
       if (
         url.startsWith("/_astro/") ||
-        /^\/(favicon[^/]*|icon-[^/]*|app-icon-[^/]*|manifest\.webmanifest)$/.test(
-          url,
-        ) ||
+        /^\/(favicon[^/]*|icon-[^/]*|app-icon-[^/]*)$/.test(url) ||
         url.startsWith("/api/") ||
         url.startsWith("/acceptance/agents") ||
         url === "/acceptance/repos"
