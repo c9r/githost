@@ -1168,6 +1168,24 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
       login: p.name,
       type: auth.account?.type ?? "User",
       id: auth.account?.id ?? null,
+      // An agent: its owner, who made it, and its chain up to a person (accounts.md "Agents
+      // that make agents"), from the verify already made.
+      ...(auth.account?.type === "Bot"
+        ? {
+            owner:
+              auth.account.owner !== null
+                ? {
+                    login: auth.account.owner,
+                    type: auth.account.ownerType ?? "User",
+                  }
+                : null,
+            creator: auth.account.creator?.login ?? null,
+            chain: auth.account.chain.map((l) => ({
+              login: l.login,
+              type: l.type,
+            })),
+          }
+        : {}),
       // An agent acting with a session token: the session it acts in.
       ...(auth.actor.session !== undefined
         ? { session: auth.actor.session }

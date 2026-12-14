@@ -141,6 +141,21 @@ describe("a session's transcript", () => {
     expect((await read(person, agent, session, 3)).text).toBe(
       '":1}\n{"b":2}\n',
     );
+    // At most `limit` bytes, across parts, with `next` where it stopped.
+    const cut = await SELF.fetch(
+      `http://h/api/v3/users/${agent}/sessions/${session}/transcript?offset=3&limit=7`,
+      { headers: person },
+    );
+    expect(await cut.text()).toBe('":1}\n{"');
+    expect(cut.headers.get("link")).toContain("offset=10");
+    expect(
+      (
+        await SELF.fetch(
+          `http://h/api/v3/users/${agent}/sessions/${session}/transcript?limit=0`,
+          { headers: person },
+        )
+      ).status,
+    ).toBe(422);
     // Tailing: from the end, nothing yet.
     expect((await read(person, agent, session, 16)).text).toBe("");
     // The agent reads its own; a stranger is told there's no such agent.

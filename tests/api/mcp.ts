@@ -71,6 +71,16 @@ const TOOLS = [
   "take_delivery",
   "ack_delivery",
   "session",
+  "whoami",
+  // A supervisor's (src/mcp/supervise.ts; apps/gateway/test/supervise.test.ts).
+  "start_agent",
+  "agents",
+  "agent",
+  "set_goal",
+  "stop_agent",
+  "renew_agent",
+  "retire_agent",
+  "transcript",
 ];
 const WRITES = [
   "open_issue",
@@ -86,6 +96,11 @@ const WRITES = [
   "unwatch",
   "read_notification",
   "ack_delivery",
+  "start_agent",
+  "set_goal",
+  "stop_agent",
+  "renew_agent",
+  "retire_agent",
 ];
 
 export async function run(t: Helpers): Promise<void> {

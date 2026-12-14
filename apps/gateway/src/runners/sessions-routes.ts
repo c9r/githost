@@ -9,7 +9,7 @@
 //   POST /users/:agent/sessions/:id/renew {goal?, message?}         → 201 the new session
 //   POST /users/:agent/sessions/:id/stop                            → 202 the session, stopping
 //   POST /users/:agent/sessions/:id/wake                            → 202
-//   GET  /users/:agent/sessions/:id/transcript?offset=N  → its transcript from N, a page at a time
+//   GET  /users/:agent/sessions/:id/transcript?offset=N[&limit=B] → its transcript from N, a page at a time
 //
 // Each: the caller's verify, the agent's Account DO (which tells the owner's list, in its own
 // invocation), the runner's queue, and at most one more agent call to undo when the runner
@@ -436,16 +436,32 @@ async function transcript(c: V3Ctx): Promise<Response> {
   const from = /^\d{1,10}$/.test(text) ? Number(text) : -1;
   if (from < 0 || from > MAX_BYTES)
     return ghFail(422, "offset is a byte in the transcript");
+  // `limit`: at most this many bytes (a reader with little room, as MCP's `transcript` is).
+  const lim = c.url.searchParams.get("limit");
+  const limit =
+    lim === null ? Infinity : /^\d{1,8}$/.test(lim) ? Number(lim) : 0;
+  if (limit < 1) return ghFail(422, "limit is a number of bytes, at least 1");
   const p = await accountStub(c.env, c.params.agent ?? "").transcriptPage(
     by,
     id,
     from,
   );
   if (p === null) return ghFail(404, "Not Found");
-  const slices = p.parts.map((x) => {
+  let room = limit;
+  const slices: { key: string; offset: number; length: number; end: number }[] =
+    [];
+  for (const x of p.parts) {
+    if (room <= 0) break;
     const skip = Math.max(0, from - x.start);
-    return { key: x.key, offset: skip, length: x.length - skip };
-  });
+    const length = Math.min(x.length - skip, room);
+    room -= length;
+    slices.push({
+      key: x.key,
+      offset: skip,
+      length,
+      end: x.start + skip + length,
+    });
+  }
   const objects = await Promise.all(
     slices.map((s) =>
       c.env.PACKS.get(s.key, {
@@ -458,8 +474,7 @@ async function transcript(c: V3Ctx): Promise<Response> {
     (n, s, i) => n + (objects[i] !== null ? s.length : 0),
     0,
   );
-  const last = p.parts.at(-1);
-  const next = last !== undefined ? last.start + last.length : from;
+  const next = slices.at(-1)?.end ?? from;
   const { readable, writable } = new FixedLengthStream(length);
   void (async () => {
     for (const o of objects)

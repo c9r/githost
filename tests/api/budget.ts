@@ -252,6 +252,17 @@ export const CEILINGS: Record<string, number> = {
   "MCP tools/call pull_request": 9, // POST /api/v3/notifications/read (2), then GET /api/repos/{r}/pulls/{n}
   "MCP tools/call take_delivery": 2, // GET /api/v3/notifications?wait=
   "MCP tools/call ack_delivery": 2, // POST /api/v3/notifications/deliveries/{id}/ack
+  // A supervisor's (src/mcp/supervise.ts; measured in apps/gateway/test/supervise.test.ts): the sum
+  // of its routes. GET /api/v3/users/{u}/sessions is 2 (verify, the agent).
+  "MCP tools/call start_agent": 11, // POST /api/v3/user/agents (6), then POST …/sessions (5)
+  "MCP tools/call agents": 3, // GET /api/v3/user/agents
+  "MCP tools/call agent": 2, // GET …/sessions
+  "MCP tools/call set_goal": 6, // GET …/sessions, then PATCH …/sessions/{id} (4)
+  "MCP tools/call stop_agent": 6, // GET …/sessions, then POST …/stop: verify, the agent, the runner's queue, the agent again
+  "MCP tools/call renew_agent": 8, // GET …/sessions, then POST …/renew: verify, the agent's read, the goal's config, the start, the queue, an undo
+  "MCP tools/call retire_agent": 6, // POST /api/v3/users/{u}/retire
+  "MCP tools/call transcript": 12, // GET …/sessions, then GET …/transcript: verify, the agent, ≤ 8 R2 reads
+  "MCP tools/call whoami": 13, // GET /api/me (2), GET …/sessions?per_page=1, the goal's conversation (5), then its project's GET /api/repos/{r}/record?project= (4)
   "MCP tools/call session": 7, // GET /api/v3/user (2), GET /api/v3/users/{u}/sessions, then the goal's GET /api/repos/{r}/conversations/{s}
   "MCP tools/call pull_files": 5, // GET /api/repos/{r}/pulls/{n}/files
   "MCP tools/call overlaps": 3, // GET /api/v3/repos/{o}/{r}/overlaps
