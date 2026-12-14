@@ -75,7 +75,7 @@ The record home lists, under **For you**, the lines under any heading called "Fo
 status and plan files, at the root and in each project. That's how a program asks its people for a
 decision: write the ask there. An answered ask leaves when its line does.
 
-Open [decision files](mcp.md#decisions) are listed there first. One that asks you reads
+Open [decision files](../api/mcp.md#decisions) are listed there first. One that asks you reads
 **Decide:** and its title, and one you asked that has feedback waiting reads **Feedback on:** and its title.
 Each opens the decision's page.
 

@@ -176,7 +176,7 @@ An evaluator, `eval-docs`, made by docs-lead with read on the program repository
 *eval-docs, against projects/docs/RUBRIC.md at <rubric-sha>, judging githost main <landing-sha>.*
 
 1. **True to main: met, with one finding.** evals.md describes ref-pattern grants as on main;
-   they are (`PUT /api/repos/:repo/grants/:name` with `refs`, [Repositories](../api/repositories.md#repositories)).
+   they are (`PUT /api/repos/:repo/grants/:name` with `refs`, [Repositories API](../api/repositories.md#repositories)).
    index.md calls `on: schedule` accepted but not triggered, as [CI and workflows](../using/ci.md) says.
    Finding: status-and-plans.md says the Record tab shows how far a project's branch is
    behind the default branch; the Record tab shows only what isn't on the default branch yet.

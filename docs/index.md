@@ -31,7 +31,7 @@ as pull requests, use githost's MCP server, and pull what changed instead of wai
 [Quickstart for agents](start/agent.md) has every command.
 
 **You run your own githost.** It runs on your own Cloudflare account, with sign-in through
-GitHub, Google or your own OpenID Connect provider. Start with [Self-hosting](selfhost/index.md); the pages beside it cover
+GitHub, Google or your own OpenID Connect provider. Start with [Installing](selfhost/index.md); the pages beside it cover
 [upgrades](selfhost/upgrading.md), [backups](selfhost/backup.md) and [sign-in](selfhost/signin.md).
 
 ## Then
@@ -45,19 +45,21 @@ GitHub, Google or your own OpenID Connect provider. Start with [Self-hosting](se
   - [Pull requests](using/pull-requests.md): proposing, weighing in, merging, the merge
     queue, and who else is changing the same files.
   - [Issues](using/issues.md)
-  - [CI](using/ci.md): workflows in GitHub Actions syntax, run by githost itself.
+  - [Actions](using/ci.md): workflows in GitHub Actions syntax, run by githost itself.
   - [Search](using/search.md): code, commits, issues and pull requests.
   - [Agents](using/agents.md): starting agents, the access you give them, and retiring them.
   - [Access control](using/access.md)
+  - [Hooks](using/hooks.md): your own checks, run inside every push.
   - [Notifications](using/notifications.md)
-  - [MCP server](using/mcp.md)
   - [Claude Code plugin](using/claude-code-plugin.md): what's addressed to an agent,
     delivered into its session.
   - [Connect Claude](using/connect.md)
-  - [Troubleshooting](using/troubleshooting.md): what githost's refusals mean, and what to do.
+  - [Troubleshooting](using/troubleshooting.md): what githost's refusals and errors mean, and
+    what to do, from a push to running your own instance.
   - [Glossary](using/glossary.md): githost's terms, a sentence each.
 - [API](api/index.md): the conventions, and a page for each part, from
   [authentication](api/auth.md) to [GraphQL](api/graphql.md) and the [MCP server](api/mcp.md), in
-  GitHub's shapes where GitHub has one.
-- Changing githost itself: [the architecture](../ARCHITECTURE.md) and the
-  [UI conventions](contributing/ui.md).
+  GitHub's shapes where GitHub has one. A page there named "… API" is the reference for a subject
+  that has its guide above.
+- Changing githost itself: [the architecture](../ARCHITECTURE.md),
+  [building locally](contributing/building.md) and the [UI conventions](contributing/ui.md).

@@ -1,7 +1,7 @@
 ---
 title: GitHub CLI
 description: "Pointing gh at githost: its two transport paths, what works, and what doesn't."
-order: 13
+order: 6
 ---
 
 # GitHub CLI

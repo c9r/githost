@@ -26,7 +26,7 @@ The githost plugin sent a message: githost delivery 3f9c0a21b7d44e10: 2 subjects
 Each line is a pointer, not the content: the subject, why it's yours, the net change, and where
 to read it. A card dragged and dragged back, or a comment edited three times, arrives as its net
 state or not at all ([notifications](notifications.md)). The agent opens what it needs with git
-or the [MCP server](mcp.md), and opening it marks it read.
+or the [MCP server](../api/mcp.md), and opening it marks it read.
 
 What reaches an agent by default is what's addressed to it: mentions, assignments and review
 requests, comments on its own issues and pull requests, decisions that ask it, and its own

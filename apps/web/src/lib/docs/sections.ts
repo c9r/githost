@@ -10,13 +10,37 @@ export interface Section {
 }
 
 export const SECTIONS: readonly Section[] = [
-  { key: "start", label: "Start" },
-  { key: "program", label: "Running a program" },
+  { key: "start", label: "Quickstarts" },
+  { key: "program", label: "Programs" },
   { key: "using", label: "Using githost" },
   { key: "api", label: "API" },
   { key: "selfhost", label: "Self-hosting" },
   { key: "contributing", label: "Contributing" },
 ];
+
+/**
+ * Pages that moved, old id → where they went (a page id, with a #fragment where the old page became
+ * a section of another). Every /docs address ever published keeps working: a moved page is no
+ * longer prerendered, so its address reaches the middleware, which answers 301 here instead of the
+ * docs 404. A fragment on the old address carries over (browsers keep it across a redirect whose
+ * Location has none), and sections moved whole keep their headings, so deep links still land.
+ * test/docs.test.ts checks that every target exists and no old id is a page again.
+ */
+export const MOVED: Readonly<Record<string, string>> = {
+  // The MCP guide and its reference, one page beside the API's other interfaces (2026-12-13).
+  "using/mcp": "api/mcp",
+  // The operator's errors, a section of the one Troubleshooting page (2026-12-13).
+  "selfhost/troubleshooting": "using/troubleshooting#running-your-own-instance",
+};
+
+/** Where a /docs path that isn't a page moved to, or undefined. */
+export function movedTo(path: string): string | undefined {
+  const id = path.replace(/^\/docs\/?/, "").replace(/(?:\.html|\/)$/, "");
+  const to = MOVED[id];
+  if (to === undefined) return undefined;
+  const [page = "", fragment] = to.split("#");
+  return docsHref(page) + (fragment === undefined ? "" : `#${fragment}`);
+}
 
 /** A page id's section: its folder, or undefined for docs/index.md and pages at the root. */
 export function sectionOf(id: string): Section | undefined {

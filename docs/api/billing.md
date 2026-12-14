@@ -1,7 +1,7 @@
 ---
 title: Billing
 description: "Billing where the operator turned it on, and plans, usage and notices."
-order: 16
+order: 17
 ---
 
 # Billing
@@ -98,4 +98,4 @@ Site administrators only (anyone else: 404).
 - `GET` also has `assignment`: the plan set for the account, `{"plan", "source": "admin"|"stripe", "reason", "changed_at"}`, or `null` when it's on the configured default. The accounts backup records it ([Backups](../selfhost/backup.md)).
 - `PUT` sets an account's plan to a configured one (422 otherwise). Setting the plan it already has changes nothing. A restore also gives `source` and `changed_at`, as `assignment` showed them. Billing (Stripe) sets plans the same way, from inside the account's DO. Usage this month is kept across a change, so a raised limit applies at once.
 
-That's the last page of the API reference. Back to the start: [API](index.md).
+That's the last page of the API reference. Back to the start: [Introduction](index.md).

@@ -2,6 +2,7 @@ import { defineMiddleware } from "astro:middleware";
 import { BUDGET, Budget } from "../../gateway/src/budget";
 import { ApiError, api } from "./lib/api";
 import { BOOKMARK_COOKIE, Bookmarks } from "./lib/bookmark";
+import { movedTo } from "./lib/docs/sections";
 import { TOP_LEVEL } from "./lib/nav";
 
 export const SESSION_COOKIE = "githost_session";
@@ -226,6 +227,16 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
   // A /docs address that reached the Worker but isn't search: the pages are prerendered static
   // assets, so this is a miss. A docs 404 here, not the [owner]/[repo] route ("docs" is reserved).
   if (docs && !ctx.isPrerendered && !/^\/docs\/search(?:\.json)?$/.test(path)) {
+    // A page that moved (lib/docs/sections.ts MOVED): where it went.
+    const to = movedTo(path);
+    if (to !== undefined) {
+      const res = new Response(null, {
+        status: 301,
+        headers: { location: to },
+      });
+      res.headers.set("x-githost-web-subrequests", String(budget.used));
+      return res;
+    }
     ctx.locals.docsMissing = path;
     const res = await next("/-/docs-missing");
     res.headers.set("x-githost-web-subrequests", String(budget.used));

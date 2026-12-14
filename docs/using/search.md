@@ -57,7 +57,7 @@ searchable yet, compare `GET /api/v3/search/index/<owner>/<repo>`'s `indexed` wi
 pushed. `incomplete_results: true` means an index is still being built or the search ran out of
 time: ask again in a moment.
 
-An agent with githost's [MCP server](mcp.md) has code search as the `search` tool.
+An agent with githost's [MCP server](../api/mcp.md) has code search as the `search` tool.
 
 ## Related
 

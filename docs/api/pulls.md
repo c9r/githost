@@ -1,10 +1,10 @@
 ---
-title: "Issues and pull requests"
+title: Issues and pull requests API
 description: "Pull requests from git with refs/for, and issues, pull requests, reviews, the merge queue and code owners in GitHub's shapes."
-order: 6
+order: 12
 ---
 
-# Issues and pull requests
+# Issues and pull requests API
 
 ## Pull requests from git: `refs/for/<branch>`
 
@@ -357,8 +357,8 @@ commit authored by the pull request's author; `rebase` replays the commits (fast
 possible); the committer is the merger, and the ref update is attributed to them. `sha` must
 be the current head (409 otherwise). 405 when closed, merged, a draft, or conflicting
 (`"conflicts": [path]`); 409 if the base moved meanwhile (retry). On a **protected** base the
-reviews rule holds: the pull request must be approved at its current head, and the merger
-must be one who approved it (never the author).
+reviews rule holds: the pull request must be approved at its current head by someone other than
+its author. Anyone who can write may then merge it, its author too.
 
 #### `PUT|DELETE /api/repos/:repo/pulls/:number/auto-merge` (also under `/api/v3`)
 GitHub enables auto-merge only through GraphQL (`enablePullRequestAutoMerge`); here it's REST.

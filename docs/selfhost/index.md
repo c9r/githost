@@ -1,23 +1,24 @@
 ---
-title: Self-hosting
+title: Installing
 description: "From a fresh clone to a running instance on your Cloudflare account: what you need, installing, and running pnpm selfhost."
 order: 1
 ---
 
-# Self-hosting
+# Installing
 
 githost runs entirely on Cloudflare: two Workers, Durable Objects, D1, R2, Queues, and two Containers. To run your own instance, you need a Cloudflare account and a domain on it. `pnpm selfhost` creates the resources, deploys githost, and prints the link that makes you its first administrator. Running it again after `git pull` upgrades the instance.
 
 This page is for whoever runs an instance. It goes from a fresh clone to a running instance: what you need, installing, and running `pnpm selfhost`. The pages after it follow an instance through its life:
 
-1. **Running your own githost** (this page): what you need, install, run.
+1. **Installing** (this page): what you need, install, run.
 2. [Sign-in](signin.md): letting people sign in with GitHub, Google or your organization's provider.
 3. [Upgrading](upgrading.md): moving to a new release, required stops, and the way back if one goes wrong.
 4. [Backups](backup.md): getting data out whole and putting it back, and what to do on a bad day.
 5. [Data retention](retention.md): what's kept forever, what expires, and how a store's growth shows.
-6. [Troubleshooting](troubleshooting.md): what an error from `pnpm selfhost` or the instance means, and what to do.
-7. [Deploying](deploy.md): the reference behind all of it: what runs where, the limits the design stays within, and what each operation costs.
-8. [Push notifications](push.md): the key that sends notifications to people's phones and browsers, and what the push services see.
+6. [Deploying](deploy.md): the reference behind all of it: what runs where, the limits the design stays within, and what each operation costs.
+7. [Push notifications](push.md): the key that sends notifications to people's phones and browsers, and what the push services see.
+
+When something goes wrong, [Troubleshooting](../using/troubleshooting.md#running-your-own-instance) has what each error from `pnpm selfhost` or the instance means, and what to do.
 
 ## What you need
 
@@ -317,7 +318,7 @@ export HOST=https://staging.githost.ai ACCEPTANCE_TOKEN=<the token it printed>
         - run: id -u; cat /proc/1/environ; ls /data
   ```
 
-  The job log's first lines include `Sandbox:`, which says what isolates the job: bubblewrap, or the container itself where bubblewrap can't start ([CI and workflows](../using/ci.md), *Isolation*). With the container as the boundary, the job runs as its own user, so `id -u` prints 20000 or more. In either case `cat /proc/1/environ` and `ls /data` must both fail: a job can read neither the runner's environment nor its data. If either succeeds, CI isn't isolated, so turn it off and report it. If every run fails with "No sandbox on this runner", see [Troubleshooting](troubleshooting.md).
+  The job log's first lines include `Sandbox:`, which says what isolates the job: bubblewrap, or the container itself where bubblewrap can't start ([CI and workflows](../using/ci.md), *Isolation*). With the container as the boundary, the job runs as its own user, so `id -u` prints 20000 or more. In either case `cat /proc/1/environ` and `ls /data` must both fail: a job can read neither the runner's environment nor its data. If either succeeds, CI isn't isolated, so turn it off and report it. If every run fails with "No sandbox on this runner", see [Troubleshooting](../using/troubleshooting.md#running-your-own-instance).
 - **Rerun:** `pnpm selfhost --config githost.staging.jsonc` again (it remembers the rest). This creates nothing and replaces only the setup token, which is what every upgrade looks like.
 
 Then work through [After your first deploy](#after-your-first-deploy), and write down what you find.

@@ -1,10 +1,10 @@
 ---
-title: Repositories
+title: Repositories API
 description: "Creating and administering repositories, branch protection, roles, and reading refs, the ref log, history and content."
-order: 4
+order: 9
 ---
 
-# Repositories
+# Repositories API
 
 ## Repositories
 
@@ -151,12 +151,12 @@ An upload never completed expires with R2's lifecycle rule for `tmp/`
   the last pusher's own approval doesn't count with `require_last_push_approval`), no
   outstanding change requests, every review conversation resolved when
   `required_conversation_resolution` (any revision, outdated threads too), required checks passing at the head, the head containing the
-  base's tip when `strict`, the merger an approver when `require_merger_approval`, and no
+  base's tip when `strict`, and no
   `lock_branch`. `bypass_pull_request_allowances` users skip the review requirements;
   repository admins skip everything (except lock, draft and conflicts) when `enforce_admins` is
   off. A refused merge is `405` with `merge_blockers`. `GET …/pulls/:n` shows the same as
   `merge_blockers: [{rule, reason, hint, scope: "pull"|"you"}]` (scope `you`: only the caller is
-  blocked, e.g. the author) and `mergeable_state`: `draft`, `dirty` (conflicts), `blocked`,
+  blocked) and `mergeable_state`: `draft`, `dirty` (conflicts), `blocked`,
   `behind` (strict, head lacks the base tip), `unstable` (non-required checks failing),
   `clean` or `unknown`.
 - **Pushes** to a ref under a rule: refused if it requires pull requests, unless the pusher is
