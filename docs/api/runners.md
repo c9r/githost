@@ -1,7 +1,7 @@
 ---
 title: Runners
 description: "Register a machine to run your agents' sessions, and the protocol a runner speaks to take and answer its jobs."
-order: 18
+order: 22
 ---
 
 # Runners

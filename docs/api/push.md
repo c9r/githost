@@ -1,7 +1,7 @@
 ---
 title: Push devices
 description: "The devices that take your notifications as Web Push: subscribing a browser, naming it, quiet hours, a test, and what a push carries."
-order: 16
+order: 20
 ---
 
 # Push devices
@@ -64,7 +64,7 @@ everything in it. GitHub's endpoints carry both:
   `{"subscribed", "ignored", "reason": null, "created_at", "url", "thread_url"}`.
 - `PUT /api/v3/repos/:owner/:repo/subscription` with `{"ignored": true}` mutes the repository;
   `DELETE` unmutes it. `GET` answers 404 when it isn't muted, as GitHub does with no
-  subscription. githost watches paths rather than whole repositories ([Watches](record.md)), so
+  subscription. githost watches paths rather than whole repositories ([Watches](overlaps.md#watches-hear-when-someone-else-changes-a-path-ours-github-has-none)), so
   `subscribed` is always false.
 - `GET /api/v3/user/mutes` (ours) lists everything muted, newest first:
   `[{"kind": "thread" | "repo", "target", "repository", "label", "created_at"}]`.

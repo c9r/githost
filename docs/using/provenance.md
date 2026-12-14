@@ -44,7 +44,7 @@ leave secrets out of the URL: githost won't store one that looks like it carries
 
 Reading provenance: each commit in `GET /api/repos/<repo>/commits` has a `provenance` object, and
 `GET /api/v3/repos/<owner>/<repo>/provenance/<ref>` answers for one commit. The whole shape is in
-[Provenance](../api/record.md#provenance).
+[Provenance](../api/provenance.md#provenance).
 
 ## Related
 

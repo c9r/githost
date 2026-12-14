@@ -122,7 +122,7 @@ Link to what githost recorded itself, not to what anyone wrote about it:
 
 **Sessions, not transcripts.** If a judgment rests on *why* an agent did something, link its
 session: the `Agent-Session:` trailer on its commit, or the session its push carried
-([Provenance](../api/record.md#provenance)). githost stores the link and never fetches it; the
+([Provenance](../api/provenance.md#provenance)). githost stores the link and never fetches it; the
 transcript stays with the harness, and a reader who holds access there follows it. Give the
 evaluator's own judgment commit an `Agent-Session:` trailer too, so the judgment can be judged.
 

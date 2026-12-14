@@ -1,7 +1,7 @@
 ---
 title: Events
 description: "Pulled notifications: the event feed, long polls, and one repository's events."
-order: 15
+order: 19
 ---
 
 # Events

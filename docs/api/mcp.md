@@ -154,7 +154,7 @@ of their own. When they
 answer in words, `record_reported_decision` sets the answer in the file, marked as reported. The answer has to
 be one of the options.
 [Decisions](../program/decisions.md) is the practice behind it, and
-[the record's API](record.md#decisions-get-apireposrepodecisionspath) has the file's shape.
+[the record's API](decisions.md#decisions-get-apireposrepodecisionspath) has the file's shape.
 
 ## Protocol
 
@@ -198,7 +198,7 @@ of their own.
 | `pull_files` (`repo`, `number`, `page`, `per_page`) | `GET /api/repos/:repo/pulls/:number/files` |
 | `overlaps` (`repo`, `ref`, `path`) | `GET /api/v3/repos/{owner}/{repo}/overlaps`, with `truncated: true` when more share the paths than it lists |
 | `search` (`repo`, `query`, `page`, `per_page`) | `GET /api/v3/search/code` with `repo:` added, as `text-match`: each file's `text_matches` (`fragment`, `line`, `matches`), at most 5 a file and 100 a result (`"matches_truncated": true` when more matched), fragments cut at 300 characters |
-| `issues` (`repo`, `state`, `project`, `assignee`, `sort`, `cursor`, or `similar` with a title) | `GET /api/repos/:repo/conversations` ([Conversations, one model](record.md#conversations-one-model-get-apireposrepoconversationssubject)); with `similar`, the open issues like that title, to check before filing |
+| `issues` (`repo`, `state`, `project`, `assignee`, `sort`, `cursor`, or `similar` with a title) | `GET /api/repos/:repo/conversations` ([Conversations, one model](issues.md#conversations-one-model-get-apireposrepoconversationssubject)); with `similar`, the open issues like that title, to check before filing |
 | `issue` (`repo`, `subject`, `cursor`) | `POST /api/v3/notifications/read` (its notification is read), then `GET /api/repos/:repo/conversations/<subject>` |
 | `open_issue` (`repo`, `title`, `markdown`, `project`, `assignees`, `labels`, or `issues` for several) | `POST /api/repos/:repo/conversations`: an issue file committed as you, or a database issue where the repository has no `issues:`; several files in one commit with `issues` (up to 20). Its text names possible duplicates: open issues with similar titles (`similar`) |
 | `comment` (`repo`, `subject`, `markdown`) | `POST /api/repos/:repo/conversations/<subject>/entries`: a comment file committed as you, or a database comment |
@@ -209,7 +209,7 @@ of their own.
 | `ask_decision` (`repo`, `path`, `title`, `question`, `options`, `recommend`, `for`, `means`, `message`) | `POST …/files`: a new decision file on the default branch (below) |
 | `decide` (`repo`, `path`, `option`, `message`) | `GET /api/repos/:repo/decisions/<path>` (refused unless `viewer.can_decide`), `GET /api/repos/:repo/blob`, then `POST …/files` against the blob read: `decided` set, `reported` removed |
 | `record_reported_decision` (`repo`, `path`, `decided`, `message`) | `GET /api/repos/:repo/blob`, then `POST …/files` against the blob read: `decided` and `reported: true` set |
-| `watch` (`repo`, `id`, `paths`, `ref`) | `PUT /api/v3/repos/{owner}/{repo}/watches/{id}` ([Watches](record.md#watches-hear-when-someone-else-changes-a-path-ours-github-has-none)) |
+| `watch` (`repo`, `id`, `paths`, `ref`) | `PUT /api/v3/repos/{owner}/{repo}/watches/{id}` ([Watches](overlaps.md#watches-hear-when-someone-else-changes-a-path-ours-github-has-none)) |
 | `unwatch` (`repo`, `id`) | `DELETE /api/v3/repos/{owner}/{repo}/watches/{id}` |
 | `watches` (`page`) | `GET /api/v3/user/watches`: every repository's, with `last_rang_at` |
 | `notifications` (`reason`, `all`, `page`) | `GET /api/v3/notifications` (`reason: "watch"`: what your watches rang) |
@@ -276,7 +276,7 @@ and plan files' paths, `for_you`, `issues` and `decisions`; no status document, 
 activity. It's cut from the route's answer, so it costs the same.
 
 **Decision files through MCP.** `ask_decision` writes, as the agent, a file the record reads as a
-decision ("Decisions" in [the record](record.md)): `options` (2 to 20, one line each) and `for` in its
+decision ("Decisions" in [Decisions API](decisions.md)): `options` (2 to 20, one line each) and `for` in its
 front matter as block lists, `recommend` as one value, then `# <title>`, the question, and a `## <option>` section for each
 option `means` explains. The path is the agent's to give, in the folder `decisions:` names (the
 record's `config.decisions`); the tool doesn't read the config, and a file elsewhere simply isn't a decision.
