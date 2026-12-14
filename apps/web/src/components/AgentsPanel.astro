@@ -8,6 +8,9 @@
  * @example <AgentsPanel agents={agents} here={here} tokensFor={tokensFor} manage heading="Agents you started" />
  */
 import type { OwnedAgent } from "../lib/agents";
+import type { Paged } from "../lib/paging";
+import Count from "./Count.astro";
+import Pagination from "./Pagination.astro";
 import { agentPath, plural } from "../lib/format";
 import Button from "./Button.astro";
 import Confirm from "./Confirm.astro";
@@ -17,7 +20,8 @@ import IdentityMark from "./IdentityMark.astro";
 import Label from "./Label.astro";
 import Time from "./Time.astro";
 interface Props {
-  agents: OwnedAgent[];
+  /** A page of the agents (lib/agents.ts listAgents): its items, how many there are, and its pages. */
+  agents: Paged<OwnedAgent>;
   /** The page's own URL, without a query: forms post here, confirmations link here. */
   here: string;
   /** An agent's tokens page (`?for=`), with an optional query. */
@@ -35,9 +39,15 @@ interface Props {
   /** The empty list's text. */
   empty: string;
 }
-const { agents, here, tokensFor, manage = false, heading, showForm = false, formError = null, confirm = null, confirmLogin = null, empty } = Astro.props;
+const { agents: list, here, tokensFor, manage = false, heading, showForm = false, formError = null, confirm = null, confirmLogin = null, empty } = Astro.props;
+const agents = list.items;
 const target = manage ? agents.find((a) => a.login === confirmLogin) : undefined;
-const confirmHref = (kind: "revoke" | "restore", login: string) => `${here}?${new URLSearchParams({ confirm: kind, login })}`;
+// Where you are in the list stays through Revoke… and Restore… and their posts.
+const at = list.page > 1 ? { page: String(list.page) } : {};
+const back = list.page > 1 ? `${here}?${new URLSearchParams(at)}` : here;
+const confirmHref = (kind: "revoke" | "restore", login: string) => `${here}?${new URLSearchParams({ ...at, confirm: kind, login })}`;
+const pageHref = (n: number) => (n > 1 ? `${here}?page=${n}#agents-h` : `${here}#agents-h`);
+const single = list.total.exact && list.next === null && list.page === 1;
 /** The activity feed keeps 90 days: past them, an agent's last activity isn't known. */
 const QUIET_MS = 90 * 86_400_000;
 ---
@@ -69,7 +79,8 @@ const QUIET_MS = 90 * 86_400_000;
 <section aria-labelledby="agents-h" class="set-sec">
   <div class="set-head">
     <h2 id="agents-h">{heading}</h2>
-    {agents.length > 0 && <p class="set-count">{plural(agents.filter((a) => !a.revoked).length, "active agent")}{agents.some((a) => a.revoked) ? `, ${agents.filter((a) => a.revoked).length} revoked` : ""}</p>}
+    {/* One page: active and revoked counted from it. Longer: the API's total. */}
+    {agents.length > 0 && (single ? <p class="set-count">{plural(agents.filter((a) => !a.revoked).length, "active agent")}{agents.some((a) => a.revoked) ? `, ${agents.filter((a) => a.revoked).length} revoked` : ""}</p> : <p class="set-count"><Count n={list.total} one="agent" /></p>)}
   </div>
   <div class="set-sheet">
     {agents.length === 0 ? (
@@ -100,13 +111,13 @@ const QUIET_MS = 90 * 86_400_000;
               )}
             </div>
             {target === a && confirm === "revoke" && !a.revoked && (
-              <Confirm level={3} id="revoke" title={`Revoke ${a.login}?`} action={here} value="revoke" confirm="Yes, revoke it" cancel={here}>
+              <Confirm level={3} id="revoke" title={`Revoke ${a.login}?`} action={back} value="revoke" confirm="Yes, revoke it" cancel={back}>
                 Every token and session of {a.login} ends now, and it can't get new ones until it's restored. Its account, grants and history stay.
                 <input slot="fields" type="hidden" name="login" value={a.login} />
               </Confirm>
             )}
             {target === a && confirm === "restore" && a.revoked && (
-              <Confirm level={3} id="restore" title={`Restore ${a.login}?`} action={here} value="restore" confirm="Restore it" cancel={here} neutral>
+              <Confirm level={3} id="restore" title={`Restore ${a.login}?`} action={back} value="restore" confirm="Restore it" cancel={back} neutral>
                 Its grants work again once it has a token. Its old tokens and sessions stay ended: you'll give it a new token next.
                 <input slot="fields" type="hidden" name="login" value={a.login} />
               </Confirm>
@@ -116,6 +127,7 @@ const QUIET_MS = 90 * 86_400_000;
       </ul>
     )}
   </div>
+  <Pagination label="Agent pages" page={list.page} last={list.last} next={list.next} href={pageHref} />
 </section>
 <style>
   .ap-name {

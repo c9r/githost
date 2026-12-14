@@ -569,9 +569,16 @@ export function collabApi({ call, list, repo, seg, error }: Wire) {
         "GET",
         `${repo(r)}/issues/${n(i)}/lists`,
         {
-          labels_q: q.labels || undefined,
-          milestones_q: q.milestones || undefined,
-          assignees_q: q.assignees || undefined,
+          labels_q:
+            q.labels !== undefined && q.labels !== "" ? q.labels : undefined,
+          milestones_q:
+            q.milestones !== undefined && q.milestones !== ""
+              ? q.milestones
+              : undefined,
+          assignees_q:
+            q.assignees !== undefined && q.assignees !== ""
+              ? q.assignees
+              : undefined,
         },
       );
       return {

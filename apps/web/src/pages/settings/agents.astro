@@ -10,6 +10,7 @@ import Flash from "../../components/Flash.astro";
 import PageHeader from "../../components/PageHeader.astro";
 import SettingsLayout from "../../layouts/SettingsLayout.astro";
 import { agentsAction, listMyAgents } from "../../lib/agents";
+import { pageParam } from "../../lib/paging";
 import { settingsPath } from "../../lib/format";
 import { FEATURES } from "../../lib/nav";
 import { flash } from "../../lib/page";
@@ -26,7 +27,7 @@ if (Astro.request.method === "POST") {
   if (r) formError = r.formError;
 }
 
-const agents = await listMyAgents(api);
+const agents = await listMyAgents(api, pageParam(Astro.url));
 const q = Astro.url.searchParams;
 const showForm = q.get("new") === "1" || formError !== null;
 const note = flash(Astro.url);

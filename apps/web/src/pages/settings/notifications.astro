@@ -1,4 +1,6 @@
 ---
+import Count from "../../components/Count.astro";
+import type { Tally } from "../../lib/paging";
 import Button from "../../components/Button.astro";
 import Confirm from "../../components/Confirm.astro";
 import Flash from "../../components/Flash.astro";
@@ -77,16 +79,16 @@ let devices: PushDevice[];
 let enabled: boolean;
 let key: string | null;
 let max: number;
-let watches: number;
+let watches: Tally;
 let muted: Mute[];
 try {
-  const [info, list, w, m] = await Promise.all([api.pushInfo(), api.pushDevices(), api.myWatches(), api.mutes()]);
+  const [info, list, w, m] = await Promise.all([api.pushInfo(), api.pushDevices(), api.myWatches(1, 100), api.mutes()]);
   muted = m;
   devices = list;
   enabled = info.enabled;
   key = info.application_server_key;
   max = info.max_devices;
-  watches = w.length;
+  watches = w.total;
 } catch (e) {
   if (e instanceof ApiError && (e.status === 403 || e.status === 404)) return Astro.rewrite("/404");
   throw e;
@@ -256,7 +258,7 @@ const mobile = (d: PushDevice) => /iphone|ipad|android|phone|pixel|galaxy/i.test
           <div class="set-who">
             <span class="set-icon" aria-hidden="true"><Icon name="bell" /></span>
             <div class="set-row-main">
-              <p class="set-row-h">{watches === 0 ? "You aren't watching any paths" : watches === 1 ? "1 watch" : `${watches}${watches >= 100 ? "+" : ""} watches`}</p>
+              <p class="set-row-h">{watches.n === 0 ? "You aren't watching any paths" : <Count n={watches} one="watch" many="watches" />}</p>
               <p class="set-row-d">Paths you hear about when someone else changes them.</p>
             </div>
           </div>

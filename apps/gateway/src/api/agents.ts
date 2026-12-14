@@ -247,10 +247,10 @@ async function listMade(c: V3Ctx, me: AccountInfo): Promise<Response> {
     type: me.ownerType === "Organization" ? "Organization" : "User",
   };
   // From its owner's list, where each agent's compact session state is kept: one call.
-  const rows =
+  const { rows, total } =
     me.owner === null
-      ? []
-      : await accountStub(c.env, me.owner).agents(
+      ? { rows: [], total: 0 }
+      : await accountStub(c.env, me.owner).agentsPage(
           after,
           pg.perPage + 1,
           after === "" ? Math.min((pg.page - 1) * pg.perPage, MAX_AGENTS) : 0,
@@ -259,7 +259,13 @@ async function listMade(c: V3Ctx, me: AccountInfo): Promise<Response> {
   const page = rows
     .slice(0, pg.perPage)
     .map((r) => agentShape(c.origin, owner, r));
-  return pageResponse(c, pg, page, rows.length > pg.perPage);
+  return pageResponse(
+    c,
+    pg,
+    page,
+    rows.length > pg.perPage,
+    after === "" ? total : undefined,
+  );
 }
 
 async function listAgents(c: V3Ctx): Promise<Response> {
@@ -271,7 +277,7 @@ async function listAgents(c: V3Ctx): Promise<Response> {
   const after = c.url.searchParams.get("after") ?? "";
   const skip = after === "" ? (pg.page - 1) * pg.perPage : 0;
   if (skip >= MAX_AGENTS) return pageResponse(c, pg, [], false);
-  const rows = await accountStub(c.env, owner.login).agents(
+  const { rows, total } = await accountStub(c.env, owner.login).agentsPage(
     after,
     pg.perPage + 1,
     skip,
@@ -304,6 +310,8 @@ async function listAgents(c: V3Ctx): Promise<Response> {
       ),
     ),
     more,
+    // Asked by page, the total too (x-total-count and Link last): "128 agents".
+    after === "" ? total : undefined,
   );
   // `next` continues after the page's last login, so every page costs one bounded call.
   const link = res.headers.get("link");

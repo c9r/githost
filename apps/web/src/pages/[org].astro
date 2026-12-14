@@ -12,10 +12,14 @@ import { agentPath, profilePath, repoPath } from "../lib/format";
 import { orgTabs } from "../lib/nav";
 import { loadOrg } from "../lib/orgs";
 import { loadAccount, loadAccountRepos } from "../lib/users";
+import Count from "../components/Count.astro";
+import Pagination from "../components/Pagination.astro";
+import { pageParam, withParam } from "../lib/paging";
 
 const login = Astro.params.org!;
 const { api } = Astro.locals;
-const [o, repos] = await Promise.all([loadOrg(api, login), loadAccountRepos(api, login, "Organization")]);
+const [o, repoPage] = await Promise.all([loadOrg(api, login), loadAccountRepos(api, login, "Organization", pageParam(Astro.url))]);
+const repos = repoPage?.items ?? null;
 if (!o) {
   const account = await loadAccount(api, login);
   if (account?.type === "User") {
@@ -38,7 +42,7 @@ const roles = { none: "No access", read: "Read", write: "Write", admin: "Admin" 
   </Fragment>
   {o.description && <p class="prose">{o.description}</p>}
   <section aria-labelledby="org-repos-h" class="stack-sm">
-    <h2 id="org-repos-h">Repositories</h2>
+    <div class="sec-head"><h2 id="org-repos-h">Repositories {repoPage && repoPage.total.n > 0 && <Count n={repoPage.total} quiet why="Counted to this page: the rest are on the pages after it" />}</h2></div>
     {!repos?.length ? (
       <Blankslate icon="repo" title="No repositories you can see">{o.login} has no repository you can read.</Blankslate>
     ) : (
@@ -59,6 +63,7 @@ const roles = { none: "No access", read: "Read", write: "Write", admin: "Admin" 
         </ul>
       </Box>
     )}
+    {repoPage && <Pagination label="Repository pages" page={repoPage.page} last={repoPage.last} next={repoPage.next} href={(n) => withParam(Astro.url, "page", n, "org-repos-h")} />}
   </section>
 </ProfileLayout>
 <style>

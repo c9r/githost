@@ -8,6 +8,7 @@ import Button from "../../../components/Button.astro";
 import Flash from "../../../components/Flash.astro";
 import ProfileLayout from "../../../layouts/ProfileLayout.astro";
 import { agentsAction, listAgents } from "../../../lib/agents";
+import { pageParam } from "../../../lib/paging";
 import { orgAgentsPath, settingsPath } from "../../../lib/format";
 import { orgTabs } from "../../../lib/nav";
 import { loadOrg } from "../../../lib/orgs";
@@ -29,12 +30,12 @@ if (Astro.request.method === "POST") {
   if (r) formError = r.formError;
 }
 
-const agents = await listAgents(api, o.login);
+const agents = await listAgents(api, o.login, pageParam(Astro.url));
 if (agents === null) return Astro.rewrite("/404");
 const q = Astro.url.searchParams;
 const showForm = owner && (q.get("new") === "1" || formError !== null);
 const note = flash(Astro.url);
-const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: t.href, icon: t.icon, current: t.key === "agents", count: t.key === "agents" ? agents.length : null }));
+const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: t.href, icon: t.icon, current: t.key === "agents", count: t.key === "agents" ? agents.total : null }));
 ---
 <ProfileLayout login={o.login} name={o.name} kind="Organization" title={`Agents · ${o.login}`} tabs={tabs}>
   <div class="stack-lg">
