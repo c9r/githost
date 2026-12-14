@@ -3,7 +3,9 @@
  * One issue file on a board: its title, linking to its issue page, and the goal it's part of; a
  * goal's children, how many are done; then what a person scans for: whose it is, its labels, the
  * date it's due by (said in words once it's past), the project below the page's it comes from, the
- * branch when it isn't the default, and when it last changed. Your name on a card says it's yours,
+ * branch when it isn't the default, and when it last changed. A file its branch and the default
+ * branch both changed since they met (`diverged`) says so, linking the default branch's version
+ * (the card shows the branch's), until a merge settles it. Your name on a card says it's yours,
  * and a screen reader hears it too. The whole card is the link (its title stretched over it), so the names on it are text, not links of their own.
  *
  * @example <BoardCard repo="acme/plans" card={card} base="main" page="" me="ada" />
@@ -14,6 +16,7 @@ import Label from "../Label.astro";
 import Time from "../Time.astro";
 import Who from "../Who.astro";
 import { titleOf } from "../../lib/board-order";
+import { blobPath } from "../../lib/format";
 import { issueFilePath, shortRef, type Card } from "../../lib/record";
 
 interface Props {
@@ -47,7 +50,7 @@ interface Props {
     lane?: { from: string | null; to: string[] } | undefined;
   };
 }
-const { repo, card, page, me, next = false, nextWord = "Next", stateWord, steer } = Astro.props;
+const { repo, card, base, page, me, next = false, nextWord = "Next", stateWord, steer } = Astro.props;
 const branch = card.branch !== null ? shortRef(card.branch) : null;
 const mine = me !== undefined && card.assignees.some((a) => a.replace(/^@/, "").toLowerCase() === me.toLowerCase());
 // The project as the page names it: relative to the board's, and nothing when it's the board's own.
@@ -71,6 +74,15 @@ const at = card.updated === null ? Number.NaN : Date.parse(card.updated);
     <p class="board-card-m small muted">
       {from !== "" && <span>{from}{branch !== null && " ·"}</span>}
       {branch !== null && <span>on <code>{branch}</code></span>}
+    </p>
+  )}
+  {card.diverged && (
+    <p class="board-card-m board-diverged small">
+      {branch !== null ? (
+        <span>Changed on {base} too: <a class="board-card-a" href={blobPath(repo, base, card.path)}>{base}’s version</a></span>
+      ) : (
+        <span>Deleted on its branch, changed on {base}</span>
+      )}
     </p>
   )}
   {card.children !== null && card.children.total > 0 && (
@@ -117,6 +129,9 @@ const at = card.updated === null ? Number.NaN : Date.parse(card.updated);
   .board-card-t:focus-visible { outline: none; }
   .board-card-m { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--space-1); row-gap: 2px; margin: 0; }
   .board-card-m code { font-size: inherit; }
+  /* Both sides changed it: said in the attention color, its link above the card's stretched one. */
+  .board-diverged { color: var(--fg-attention); }
+  .board-card-a { position: relative; z-index: 1; }
   .board-card-l { display: flex; flex-wrap: wrap; gap: var(--space-1); margin: 0; }
   /* Steering: the Move menu at the top right, above the stretched link. With a fine pointer it
      shows when the card is hovered or holds focus (so Tab still reaches it); on touch, always. */
