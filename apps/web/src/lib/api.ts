@@ -1550,12 +1550,11 @@ export function api(
       },
     ) => call<SubjectPage>("GET", `${repo(r)}/conversations`, q),
     /** A project's board (docs/api/record.md): 404 without `issues:` and `board:`, or when `project` names none. */
-    board: (r: string, project = "") =>
-      call<Board>(
-        "GET",
-        `${repo(r)}/record/board`,
-        project !== "" ? { project } : undefined,
-      ),
+    board: (r: string, project = "", due?: string) =>
+      call<Board>("GET", `${repo(r)}/record/board`, {
+        project: project !== "" ? project : undefined,
+        due,
+      }),
     decision: (r: string, path: string) =>
       call<DecisionPage>(
         "GET",

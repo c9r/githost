@@ -55,8 +55,12 @@ interface Card {
     project: string;
     column: string;
     order: string;
+    due: string;
     states: string[];
   } | null;
+  due: string | null;
+  past_due: boolean;
+  children: { total: number; closed: number; late: number } | null;
   column: string | null;
   state: string | null;
   rank: string | null;
@@ -130,6 +134,7 @@ interface Board {
   schema: { source: string; warnings: string[] };
   closed: string | null;
   states: string[];
+  due: string | null;
   outside: { value: string; count: number }[];
   description: Description | null;
 }
@@ -979,6 +984,113 @@ export async function run(t: Helpers) {
   );
 
   await check(
+    "record: due dates: a card and a conversation say due and past due, a parent its open children due after it, and the board filters by date",
+    async () => {
+      const board = (q = "") => call<Board>("GET", `${path}/board${q}`);
+      await git(work, "checkout", "-q", "main");
+      put(
+        "issues/launch.md",
+        "---\nstate: doing\ndue: 2026-01-10\n---\n# Launch\n",
+      );
+      put(
+        "issues/launch-copy.md",
+        "---\nstate: todo\nparent: launch.md\ndue: 2026-02-01\n---\n# Launch copy\n",
+      );
+      put(
+        "issues/launch-date.md",
+        "---\nstate: done\nparent: launch.md\ndue: 2026-03-01\n---\n# Launch date\n",
+      );
+      put(
+        "issues/launch-site.md",
+        "---\nstate: todo\nparent: launch.md\ndue: someday\n---\n# Launch site\n",
+      );
+      const s1 = await commit("a milestone and its children", bot);
+      await git(work, "push", "-q", remote(R, sync), "main");
+      const b = (
+        await poll(
+          () => board(),
+          (x) => x.status === 200 && x.json.built_from === s1,
+          "the push indexed",
+        )
+      ).json;
+      const card = (p: string) =>
+        b.columns.flatMap((c) => c.cards).find((k) => k.path === p);
+      const dated = (p: string) => {
+        const k = card(p);
+        return [k?.due, k?.past_due, k?.children?.late ?? null];
+      };
+      eq(
+        [
+          dated("issues/launch.md"),
+          dated("issues/launch-copy.md"),
+          dated("issues/launch-date.md"),
+          dated("issues/launch-site.md"),
+        ],
+        [
+          ["2026-01-10", true, 1],
+          ["2026-02-01", true, null],
+          ["2026-03-01", false, null],
+          [null, false, null],
+        ],
+        "dates as written, past due only while open, a parent's open children due after it, and not a date is none",
+      );
+      const by = (await board("?due=2026-01-31")).json;
+      eq(
+        [
+          by.due,
+          by.columns
+            .flatMap((c) => c.cards)
+            .map((k) => k.path)
+            .filter((p) => p.startsWith("issues/launch")),
+        ],
+        ["2026-01-31", ["issues/launch.md"]],
+        "?due= keeps the cards due by then",
+      );
+      eq((await board("?due=soon")).status, 422, "?due= must be a date");
+      const conv = (
+        await call<{
+          subject: { due: string | null; past_due: boolean };
+          children: { late: { id: string; due: string }[] };
+        }>(
+          "GET",
+          `/api/repos/${R}/conversations/${encodeURIComponent("file:issues/launch.md")}`,
+        )
+      ).json;
+      eq(
+        [conv.subject.due, conv.subject.past_due, conv.children.late],
+        [
+          "2026-01-10",
+          true,
+          [
+            {
+              id: "file:issues/launch-copy.md",
+              title: "Launch copy",
+              due: "2026-02-01",
+            },
+          ],
+        ],
+        "the parent's conversation names its open child due after it",
+      );
+      await git(
+        work,
+        "rm",
+        "-q",
+        "issues/launch.md",
+        "issues/launch-copy.md",
+        "issues/launch-date.md",
+        "issues/launch-site.md",
+      );
+      const s2 = await commit("the milestone goes", bot);
+      await git(work, "push", "-q", remote(R, sync), "main");
+      await poll(
+        () => board(),
+        (x) => x.status === 200 && x.json.built_from === s2,
+        "the push indexed",
+      );
+    },
+  );
+
+  await check(
     "record: a roll-up board places each card by its own project's schema: a state the page lacks is its own column before the closed one, and isn't outside",
     async () => {
       const board = (p?: string) =>
@@ -1037,6 +1149,7 @@ export async function run(t: Helpers) {
           project: "projects/beta",
           column: "state",
           order: "rank",
+          due: "due",
           states: ["todo", "blocked", "done"],
         },
         "the card says the schema it moves by",

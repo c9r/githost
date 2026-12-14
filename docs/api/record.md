@@ -293,12 +293,17 @@ properties:
     # The issue this one is part of: a path resolved like a Markdown link from this file
     # (a leading / is the repository's root). Its children's states roll up to it.
     type: string
+  due:
+    # The date someone needs the work by (2026-12-20), not a plan for when it happens. An open
+    # issue past it is past due; a date never reorders a board.
+    type: string
+    format: date
 ```
 
 **Which key is which.** `state` is the key a board groups by, `rank` the key it orders by, and
-`parent` the key naming the issue an issue is part of. A schema that names them otherwise says so
-at its top: `x-githost: {state: status, rank: priority, parent: epic}` (JSON Schema ignores `x-`
-keywords). The state's `enum` is the board's columns, in order, and its
+`parent` the key naming the issue an issue is part of, and `due` the date it's needed by. A schema
+that names them otherwise says so at its top: `x-githost: {state: status, rank: priority, parent:
+epic, due: deadline}` (JSON Schema ignores `x-` keywords). The state's `enum` is the board's columns, in order, and its
 last value is closed. A schema without an enum for the state key has only the "No state" column.
 
 **Loose.** Front matter outside the schema is never refused: a push with any keys and values is
@@ -328,11 +333,13 @@ and only where no schema file applies: `columns` serve as the state's values and
 `order` name the keys (`source: ".githost/config (deprecated)"`, and `text` is that schema, columns
 kept, to write out). The config warns until it's removed.
 
-### `GET /api/repos/:repo/record/board[?project=<path>]`
+### `GET /api/repos/:repo/record/board[?project=<path>][&due=<date>]`
 Readers of the repository. The repository's `authorize` plus one Repo DO read (4 subrequests at
 most). A board is a view over issue files: nothing is stored but the files. [Issues and the
 board](../program/issues.md) is the practice behind it. It needs `issues:` in `.githost/config`;
-its columns are the page's schema's state values (Issue schemas, above).
+its columns are the page's schema's state values (Issue schemas, above). `due=2026-12-20` keeps
+only cards with a `due` on or before that date (Due dates, below), in the same columns and order;
+anything but a date is a 422.
 
 An issue's project is the project whose issue folder holds the file, so a board for a project
 rolls up its issues and those of every project below it, in the page's columns. Card fields have
@@ -388,8 +395,10 @@ type Card = { path: string; project: string; title: string;
               last_comment: Asker | null;  // the newest comment's author and time; null without one, or unknown
               activity: string | null;     // the later of `updated` and the newest comment's time; null when neither is known
               parent: { path: string; title: string | null } | null;   // its parent: (Parents and children); title null when no issue is there
-              children: { total: number; closed: number } | null;      // direct children; closed: by the page's schema, even for a child in a subproject with its own. Null without any
-              schema: { project: string; column: string; order: string; states: string[] } | null };   // its own project's schema, when a project below the page has one: what it's placed and moved by. Null: the page's
+              children: { total: number; closed: number; late: number } | null;   // direct children; closed: by the page's schema, even for a child in a subproject with its own; late: open ones due after it (Due dates). Null without any
+              due: string | null;          // the date it's needed by (Due dates); null without one
+              past_due: boolean;           // open, and its date has passed
+              schema: { project: string; column: string; order: string; due: string; states: string[] } | null };   // its own project's schema, when a project below the page has one: what it's placed and moved by. Null: the page's
 type Description = { path: string; markdown: string; truncated: boolean; branch: string | null };
 type Board = {
   project: string;
@@ -397,6 +406,7 @@ type Board = {
   schema: { source: string; warnings: string[] };   // where the columns come from (Issue schemas)
   closed: string | null;       // the closed column: the state's last value
   states: string[];            // the page's schema's state values: what its own cards move among
+  due: string | null;          // the `due` filter it was read with
   pending: boolean;            // a push isn't in the index yet, or it's being rebuilt: the cards are its last complete build
   built_from: string | null;   // the default branch's commit the index was built from
   columns: { value: string | null; count: number; cards: Card[] /* ≤ 50 */;
@@ -628,8 +638,9 @@ type Family = {
     counts: Record<string, number>;                 // the subtree by state value ("" for none)
     closed: number;
     items: { id: string; title: string; state: "open" | "closed"; column: string | null;
-             assignees: string[] }[];               // direct children, ≤ 50 by path
+             assignees: string[]; due: string | null }[];   // direct children, ≤ 50 by path
     more: boolean;
+    late: { id: string; title: string; due: string }[];     // open direct children due after this one, earliest first, ≤ 20
     stale: { count: number; paths: string[] };      // children naming a path this issue was renamed from
   };
 };
@@ -642,6 +653,15 @@ child reads `found: false` with `moved_to`, and the renamed issue offers them as
 (a names b, b names a) counts each issue once. A schema file that renames the parent key is read
 from the index as it stood before the push, so the push that adds or changes it shows the new key
 from the next push on (and from the next push after an index rebuild).
+
+**Due dates.** `due:` (the schema's due key) is the date someone needs the work by: an ISO
+calendar date, `2026-12-20`. Anything else reads as no date. A milestone is a parent with a
+`due`. An issue answers `due` (null without one) and `past_due`: open, and its date is before
+today in UTC, by the host's clock. A board's card and a conversation's subject both carry them,
+and so does MCP's `issues` and `issue`. A parent names its open children due after it (`late`
+above; a card's `children.late` counts them), the one inconsistency worth catching; a closed child
+isn't a risk, so it never counts. It's a fact, never a refusal. A date never reorders a board, and
+nothing is sent when one passes: the board and For you show it.
 
 **Assigned by.** A conversation also answers who assigned each assignee, in the subject's order:
 

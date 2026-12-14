@@ -32,6 +32,11 @@ properties:
     # The issue this one is part of: a path resolved like a Markdown link from this file
     # (a leading / is the repository's root). Its children's states roll up to it.
     type: string
+  due:
+    # The date someone needs the work by (2026-12-20), not a plan for when it happens. An open
+    # issue past it is past due; a date never reorders a board.
+    type: string
+    format: date
 `;
 
 /** The schema file names, in the order one is chosen when a folder holds several. */
@@ -54,6 +59,8 @@ export type IssueSchema = {
   rank: string;
   /** The key naming an issue's parent (`x-githost: {parent}`, else `parent`). */
   parent: string;
+  /** The key naming the date it's needed by (`x-githost: {due}`, else `due`). */
+  due: string;
   /** Files that didn't read, or more than one file in a folder. */
   warnings: string[];
 };
@@ -77,11 +84,12 @@ export function parseSchema(
   return isObject(v) ? { schema: v } : { error: "not a mapping of keywords" };
 }
 
-/** The state, rank and parent keys (`x-githost: {state, rank, parent}`, else their own names) and the state's values. */
+/** The state, rank, parent and due keys (`x-githost: {state, rank, parent, due}`, else their own names) and the state's values. */
 function keysOf(schema: JsonObject): {
   state: string;
   rank: string;
   parent: string;
+  due: string;
   values: string[] | undefined;
 } {
   const x = isObject(schema["x-githost"]) ? schema["x-githost"] : {};
@@ -104,6 +112,7 @@ function keysOf(schema: JsonObject): {
     state,
     rank: name(x["rank"], "rank"),
     parent: name(x["parent"], "parent"),
+    due: name(x["due"], "due"),
     values,
   };
 }
@@ -191,6 +200,7 @@ export function effectiveSchema(
       state: { key: k.state, values, closed: values.at(-1) ?? null },
       rank: k.rank,
       parent: k.parent,
+      due: k.due,
       warnings,
     };
   }
@@ -222,6 +232,7 @@ export function effectiveSchema(
       },
       rank: board.order,
       parent: k.parent,
+      due: k.due,
       warnings,
     };
   }
@@ -234,6 +245,7 @@ export function effectiveSchema(
     state: { key: k.state, values, closed: values.at(-1) ?? null },
     rank: k.rank,
     parent: k.parent,
+    due: k.due,
     warnings,
   };
 }

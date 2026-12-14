@@ -52,6 +52,10 @@ export type Subject = {
   /** The later of its last change and its newest comment; null when neither is known (a file subject's last change the index couldn't date). */
   updated: string | null;
   comments: number;
+  /** File subjects: the date it's needed by (its schema's due key, YYYY-MM-DD); null without one, and for database subjects. */
+  due: string | null;
+  /** Open, and its date has passed (UTC, by the host's clock). */
+  past_due: boolean;
   /** File subjects: the issue file, its project, and the branch it's read from (null: the default). */
   path: string | null;
   project: string | null;
@@ -107,8 +111,11 @@ export type Children = {
     state: "open" | "closed";
     column: string | null;
     assignees: string[];
+    due: string | null;
   }[];
   more: boolean;
+  /** Open direct children due after this issue (its own `due`), earliest first, ≤ 20: "2 are due after this". Empty without a date. */
+  late: { id: string; title: string; due: string }[];
   /** Children whose parent names a path this issue was renamed from: "update N links". */
   stale: { count: number; paths: string[] };
 };
