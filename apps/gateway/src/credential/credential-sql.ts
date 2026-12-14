@@ -1,0 +1,263 @@
+// The credential aspect's DO SQL: the Token table (personal access tokens and web sessions). Every
+// statement is indexed (the primary key, the hash, or TokenEnded) and touches a bounded number of
+// rows: at most MAX_LIVE_TOKENS live tokens, plus ended ones kept 90 days.
+
+import migration0001 from "../../migrations/credential/0001-initial.sql";
+import type { Migration } from "../migrate";
+import * as Credential from "./credential";
+
+/** The credential aspect's migrations, spread into the Domain's list. Append only. */
+const credentialMigrations: readonly Migration[] = [
+  { aspect: "credential", version: 1, name: "initial", sql: migration0001 },
+];
+
+const TOKEN_COLUMNS =
+  "accountId, tokenId, kind, name, hash, full, permissions, repositories, refs, paths, " +
+  "expiresAt, lastUsedAt, revokedAt, createdAt";
+
+/** When a token ended: the earlier of its revocation and its expiry (TokenEnded's expression). */
+const ENDED =
+  "min(coalesce(revokedAt, expiresAt), coalesce(expiresAt, revokedAt))";
+
+/** Most personal access tokens an account holds live; the list shows this many and says if ended ones were cut. */
+const MAX_LIVE_TOKENS = 500;
+/** Ended personal tokens are kept this long (docs/RETENTION.md). */
+const ENDED_TOKEN_KEEP_MS = 90 * 86_400_000;
+/** Most ended tokens one retention page deletes. */
+const RETENTION_PAGE = 2_000;
+
+/** A token by its hash, live or not; undefined when no Token row has it. */
+function selectTokenByHash(
+  sql: SqlStorage,
+  hash: string,
+): Credential.Val | undefined {
+  const row = sql
+    .exec<Credential.Row>(
+      "SELECT " + TOKEN_COLUMNS + " FROM Token WHERE hash = ?",
+      hash,
+    )
+    .toArray()[0];
+  return row === undefined ? undefined : Credential.fromRow(row);
+}
+
+function selectToken(
+  sql: SqlStorage,
+  ref: Credential.Ref,
+): Credential.Val | undefined {
+  const row = sql
+    .exec<Credential.Row>(
+      "SELECT " +
+        TOKEN_COLUMNS +
+        " FROM Token WHERE accountId = ? AND tokenId = ?",
+      ref.accountId,
+      ref.tokenId,
+    )
+    .toArray()[0];
+  return row === undefined ? undefined : Credential.fromRow(row);
+}
+
+function insertToken(
+  sql: SqlStorage,
+  params: Credential.Def & Partial<Credential.Val>,
+): Credential.Val {
+  const row = sql
+    .exec<Credential.Row>(
+      "INSERT INTO Token (" +
+        TOKEN_COLUMNS +
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING " +
+        TOKEN_COLUMNS,
+      params.accountId,
+      params.tokenId,
+      params.kind,
+      params.name,
+      params.hash,
+      params.full ? 1 : 0,
+      JSON.stringify(params.permissions),
+      JSON.stringify(params.repositories),
+      params.refs === null ? null : JSON.stringify(params.refs),
+      params.paths === null ? null : JSON.stringify(params.paths),
+      params.expiresAt,
+      params.lastUsedAt ?? null,
+      params.revokedAt ?? null,
+      params.createdAt ?? Date.now(),
+    )
+    .one();
+  return Credential.fromRow(row);
+}
+
+/** Record a use of `ref` at `now`. */
+function touchToken(
+  sql: SqlStorage,
+  ref: Credential.Ref,
+  now: number,
+): Credential.Val | undefined {
+  const row = sql
+    .exec<Credential.Row>(
+      "UPDATE Token SET lastUsedAt = ? WHERE accountId = ? AND tokenId = ? RETURNING " +
+        TOKEN_COLUMNS,
+      now,
+      ref.accountId,
+      ref.tokenId,
+    )
+    .toArray()[0];
+  return row === undefined ? undefined : Credential.fromRow(row);
+}
+
+/** The account's live personal tokens at `now`. */
+function countLiveTokens(
+  sql: SqlStorage,
+  accountId: number,
+  now: number,
+): number {
+  return sql
+    .exec<{ n: number }>(
+      "SELECT count(*) AS n FROM Token WHERE accountId = ? AND kind = 'p' AND (" +
+        ENDED +
+        " IS NULL OR " +
+        ENDED +
+        " > ?)",
+      accountId,
+      now,
+    )
+    .one().n;
+}
+
+/** A page of the account's personal tokens. */
+interface TokenPage {
+  readonly tokens: readonly Credential.Val[];
+  /** Ended tokens past the page were cut. */
+  readonly more: boolean;
+}
+
+/** Personal tokens, live ones first, then ended ones, newest first within each. */
+function listTokens(
+  sql: SqlStorage,
+  accountId: number,
+  now: number,
+): TokenPage {
+  const rows = sql
+    .exec<Credential.Row>(
+      "SELECT " +
+        TOKEN_COLUMNS +
+        " FROM Token WHERE accountId = ? AND kind = 'p' ORDER BY coalesce(" +
+        ENDED +
+        " <= ?, 0), createdAt DESC, tokenId DESC LIMIT ?",
+      accountId,
+      now,
+      MAX_LIVE_TOKENS + 1,
+    )
+    .toArray();
+  return {
+    tokens: rows.slice(0, MAX_LIVE_TOKENS).map(Credential.fromRow),
+    more: rows.length > MAX_LIVE_TOKENS,
+  };
+}
+
+/** Revoke one live personal token; undefined when there's no such live token. */
+function revokeToken(
+  sql: SqlStorage,
+  ref: Credential.Ref,
+  now: number,
+): Credential.Val | undefined {
+  const row = sql
+    .exec<Credential.Row>(
+      "UPDATE Token SET revokedAt = ? WHERE accountId = ? AND tokenId = ? AND kind = 'p' AND revokedAt IS NULL RETURNING " +
+        TOKEN_COLUMNS,
+      now,
+      ref.accountId,
+      ref.tokenId,
+    )
+    .toArray()[0];
+  return row === undefined ? undefined : Credential.fromRow(row);
+}
+
+/** End every credential of the account: personal tokens revoked, sessions deleted. Returns the ids ended. */
+function revokeAllTokens(
+  sql: SqlStorage,
+  accountId: number,
+  now: number,
+): readonly string[] {
+  const revoked = sql
+    .exec<{ tokenId: string }>(
+      "UPDATE Token SET revokedAt = ? WHERE accountId = ? AND kind = 'p' AND revokedAt IS NULL RETURNING tokenId",
+      now,
+      accountId,
+    )
+    .toArray();
+  const ended = sql
+    .exec<{ tokenId: string }>(
+      "DELETE FROM Token WHERE accountId = ? AND kind = 's' RETURNING tokenId",
+      accountId,
+    )
+    .toArray();
+  return [...revoked, ...ended].map((r) => r.tokenId);
+}
+
+/** Delete the web session with this hash, if there is one. */
+function deleteTokenSession(
+  sql: SqlStorage,
+  accountId: number,
+  hash: string,
+): Credential.Val | undefined {
+  const row = sql
+    .exec<Credential.Row>(
+      "DELETE FROM Token WHERE accountId = ? AND kind = 's' AND hash = ? RETURNING " +
+        TOKEN_COLUMNS,
+      accountId,
+      hash,
+    )
+    .toArray()[0];
+  return row === undefined ? undefined : Credential.fromRow(row);
+}
+
+/** Delete the account's web sessions that expired before `now` (as new ones are made). */
+function deleteExpiredTokenSessions(
+  sql: SqlStorage,
+  accountId: number,
+  now: number,
+): number {
+  return sql
+    .exec<{ tokenId: string }>(
+      "DELETE FROM Token WHERE accountId = ? AND kind = 's' AND expiresAt < ? RETURNING tokenId",
+      accountId,
+      now,
+    )
+    .toArray().length;
+}
+
+/**
+ * One page of personal tokens that ended more than ENDED_TOKEN_KEEP_MS before `now`, oldest first.
+ * Returns how many were deleted; fewer than a page means none are left.
+ */
+function pruneEndedTokens(sql: SqlStorage, now: number): number {
+  return sql
+    .exec<{ tokenId: string }>(
+      "DELETE FROM Token WHERE rowid IN (SELECT rowid FROM Token WHERE kind = 'p' AND " +
+        ENDED +
+        " <= ? ORDER BY " +
+        ENDED +
+        " LIMIT ?) RETURNING tokenId",
+      now - ENDED_TOKEN_KEEP_MS,
+      RETENTION_PAGE,
+    )
+    .toArray().length;
+}
+
+export type { TokenPage as Page };
+export {
+  credentialMigrations as migrations,
+  selectTokenByHash as selectByHash,
+  selectToken as select,
+  insertToken as insert,
+  touchToken as touch,
+  countLiveTokens as countLive,
+  listTokens as list,
+  revokeToken as revoke,
+  revokeAllTokens as revokeAll,
+  deleteTokenSession as deleteSession,
+  deleteExpiredTokenSessions as deleteExpiredSessions,
+  pruneEndedTokens as pruneEnded,
+  MAX_LIVE_TOKENS,
+  ENDED_TOKEN_KEEP_MS,
+  RETENTION_PAGE,
+};
