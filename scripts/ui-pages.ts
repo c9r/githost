@@ -175,7 +175,7 @@ export function shots(s: Seed): Shot[] {
     },
     {
       id: "org-people",
-      title: "An organization's people",
+      title: "An organization's Members",
       path: "/orgs/routing/people",
     },
     {
@@ -257,7 +257,7 @@ export function shots(s: Seed): Shot[] {
     },
     {
       id: "people",
-      title: "A repository's People: everyone with a role, from every source",
+      title: "A repository's Members: everyone with a role, from every source",
       path: "/acceptance/atlas/people",
     },
     {
