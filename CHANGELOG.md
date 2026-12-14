@@ -11,6 +11,10 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
+## v0.7.16 (2026-12-14, 233b56b1)
+
+- **Change — names:** a program repository's first tab is Overview (it was Record), the code tab is Code on every repository (a program repository's said Files), and the signed-in landing page is Home, reached from the logo.
+
 ## v0.7.15 (2026-12-14, e755a205)
 
 - **Fix — boards:** a state set that its schema doesn't list is a column of its own, named by it, before the closed one, with "Not one of this project's states" under its head, so "No state" means none was set. A folded column's marker sits inside the column in every browser.
