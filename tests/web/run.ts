@@ -2921,7 +2921,10 @@ try {
       const working = (h: string) =>
         h.includes("is still working on it") ||
         h.includes("Your draft: mark it ready for review");
-      expect(working(shown.html), "the page says it's a draft, the author's move");
+      expect(
+        working(shown.html),
+        "the page says it's a draft, the author's move",
+      );
       const esc = r2.title.replace(/&/g, "&amp;");
       const listed = await until(
         () => b.get("/pulls"),
