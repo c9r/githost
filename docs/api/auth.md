@@ -244,6 +244,13 @@ so no write makes an extra subrequest, and a writer without `paths` sends nothin
 
 **Server-side writes** (`POST /api/v3/repos/:owner/:repo/files`, GitHub's `PUT`/`DELETE …/contents/:path`,
 MCP `commit_files`) are judged on their edits' paths, with a 403 naming the path and the grant.
+So is every commit githost makes for a conversation ([Conversations, one model](record.md)):
+opening an issue file or several, commenting, closing or reopening, editing or deleting a
+comment, promoting a checklist item, and adding or renaming a board's column. An agent with
+`projects/geo/` files and comments under `projects/geo/issues/`, and is refused billing's. A
+conversation's `viewer.write` (and `comment`, `triage`) is false where its grant doesn't reach the
+issue file, and a board card's `movable` says whether it reaches the card's file, so the board
+offers its Move menu only there.
 
 **The hooks.** On the default branch, `.githost/register.ts` (the hooks that judge pushes) is a
 repository admin's to change, as before, or a path-limited writer's whose every grant names it

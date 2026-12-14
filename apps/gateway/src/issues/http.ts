@@ -40,6 +40,11 @@ export interface CollabCtx {
   teamIds: string[];
   /** The repository owner's login. */
   owner: string;
+  /**
+   * May the caller write these paths (auth/can.ts pathsWritable: its path grants, and the hooks
+   * file on the default branch)? Null if so, else the refusal, naming the path and the grant.
+   */
+  writePaths(paths: readonly string[], toDefault: boolean): string | null;
   /** Is `ref` protected (changes only by merging a reviewed pull request)? */
   isProtected(ref: string): boolean;
   /** The caller's author_association with this repository (auth/can.ts), stored on pull requests they open. */

@@ -398,7 +398,8 @@ type Card = { path: string; project: string; title: string;
               children: { total: number; closed: number; late: number } | null;   // direct children; closed: by the page's schema, even for a child in a subproject with its own; late: open ones due after it (Due dates). Null without any
               due: string | null;          // the date it's needed by (Due dates); null without one
               past_due: boolean;           // open, and its date has passed
-              schema: { project: string; column: string; order: string; due: string; states: string[] } | null };   // its own project's schema, when a project below the page has one: what it's placed and moved by. Null: the page's
+              schema: { project: string; column: string; order: string; due: string; states: string[] } | null;   // its own project's schema, when a project below the page has one: what it's placed and moved by. Null: the page's
+              movable: boolean };          // may the viewer's path grants write its file (Path grants, auth.md)? True without any. The board page's Move menu shows only where it is
 type Description = { path: string; markdown: string; truncated: boolean; branch: string | null };
 type Board = {
   project: string;
@@ -641,7 +642,9 @@ type Event = { kind: "closed" | "reopened" | "moved" | "reordered" | "labeled" |
   the rest; null when the events reach back to the opening, and always for a database issue.
   The first page also marks the reader as viewing the subject, so others see who's there
   (presence, keyed `repo|File|<path>` or `repo|Issue|<n>`).
-  `viewer` says what the caller may do: for a file, writing to its branch is all three.
+  `viewer` says what the caller may do: for a file, writing to its branch is all three, and a path
+  grant that doesn't reach the file makes all three false. Every write below is a commit its path
+  grants must allow (403 naming the path and the grant; [Path grants](auth.md#path-grants)).
   404 for an unknown subject, a comment file, or a pull request.
 
 **Parents and children.** An issue names the issue it's part of with `parent:` (the schema's

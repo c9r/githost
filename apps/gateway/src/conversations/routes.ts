@@ -97,7 +97,9 @@ function viewerOf(c: CollabCtx, id: SubjectId, branch: string | null) {
       triage: c.can("issues:triage"),
     };
   const ref = branch === null ? undefined : `refs/heads/${branch}`;
-  const write = c.can("contents:write", ref);
+  // A path grant narrows it: a comment is a file beside the issue, in the same folder.
+  const write =
+    c.can("contents:write", ref) && c.writePaths([id.path], false) === null;
   return { write, comment: write, triage: write };
 }
 
@@ -133,19 +135,28 @@ function allowed(c: CollabCtx, t: Target): Target {
 
 const enc = new TextEncoder();
 
-/** One commit of `edits` as the caller, on the target's branch: compare-and-swap on each edit's base. */
-const commitAs = (
+/**
+ * One commit of `edits` as the caller, on the target's branch: compare-and-swap on each edit's
+ * base. Its paths are platform's to allow first (a path grant, the hooks file): 403 naming them.
+ */
+async function commitAs(
   c: CollabCtx,
   t: Target,
   edits: FileEdit[],
   message: string,
-): Promise<CommitResult> =>
-  c.stub.conversationCommit(c.actor, {
+): Promise<CommitResult> {
+  const refused = c.writePaths(
+    edits.map((e) => e.path),
+    t.toDefault,
+  );
+  if (refused !== null) return fail(403, refused);
+  return c.stub.conversationCommit(c.actor, {
     ref: t.ref,
     expect: t.tip,
     edits,
     message: `${message}\n`,
   });
+}
 
 /** A new file at the first free name `name(n)` gives (n = 1, 2, 3): a name taken meanwhile is the next. */
 async function create(
@@ -493,6 +504,11 @@ async function changeColumns(
           base: f.oid,
         });
       }
+    const refused = c.writePaths(
+      edits.map((e) => e.path),
+      t.toDefault,
+    );
+    if (refused !== null) return fail(403, refused);
     const r = await c.stub.conversationCommit(c.actor, {
       ref: t.ref,
       expect: tip,
