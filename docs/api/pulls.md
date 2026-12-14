@@ -343,7 +343,11 @@ an entry for each `false` ability. Its `reason` is can()'s reason, a blocker's (
 it's made.
 
 #### `PATCH /api/repos/:repo/pulls/:number`
-`{"title"?, "body"?, "state"?: "open"|"closed", "base"?: branch}` (the author, or triage).
+`{"title"?, "body"?, "state"?: "open"|"closed", "base"?: branch, "draft"?: boolean}` (the
+author, or triage). `draft` is githost's own (GitHub changes it only in GraphQL): `false` marks it
+ready for review (event `pull_request` `ready_for_review`), and an auto-merge it was waiting for
+goes ahead; `true` converts it to a draft (`converted_to_draft`), turning auto-merge off and taking
+it out of the merge queue. 422 on a closed or merged pull request.
 
 #### `GET /api/repos/:repo/pulls/:number/commits`, `GET …/files`
 Commits base..head, oldest first (at most 250), as GitHub's commit objects; changed files
@@ -370,8 +374,8 @@ commit authored by the pull request's author; `rebase` replays the commits (fast
 possible); the committer is the merger, and the ref update is attributed to them. `sha` must
 be the current head (409 otherwise). 405 when closed, merged, a draft, or conflicting
 (`"conflicts": [path]`); 409 if the base moved meanwhile (retry). On a **protected** base the
-reviews rule holds: the pull request must be approved at its current head by someone other than
-its author. Anyone who can write may then merge it, its author too.
+reviews rule holds: the pull request must be approved at its current head, and the merger
+must be one who approved it (never the author).
 
 #### `PUT|DELETE /api/repos/:repo/pulls/:number/auto-merge` (also under `/api/v3`)
 GitHub enables auto-merge only through GraphQL (`enablePullRequestAutoMerge`); here it's REST.

@@ -1077,7 +1077,12 @@ export function propose(
   };
 }
 
-/** Title, body, state (via the issue) and base. A new base is a new target for the same head. */
+/**
+ * Title, body, state (via the issue), base and draft. A new base is a new target for the same
+ * head. Marking it a draft takes it out of auto-merge and the merge queue, which a draft can't
+ * enter; marking it ready lets a merge it was waiting for go ahead (GitHub's
+ * convertPullRequestToDraft and markPullRequestReadyForReview).
+ */
 export function updatePull(
   db: PullDb,
   a: Actor,
@@ -1085,8 +1090,56 @@ export function updatePull(
   patch: IssuePatch,
   base: string | null,
   now: number,
+  draft?: boolean,
 ): void {
   const r = mustPull(db.sql, n);
+  if (draft !== undefined && (draft ? 1 : 0) !== r.draft) {
+    if (r.state === "merged" || r.state === "closed")
+      refuse(422, "cannot change the draft state of a closed pull request");
+    if (draft) {
+      disableAutoMerge(
+        db,
+        a,
+        n,
+        "the pull request was converted to a draft",
+        now,
+      );
+      dequeue(
+        db,
+        a,
+        n,
+        "MANUAL",
+        now,
+        "the pull request was converted to a draft",
+      );
+    }
+    db.sql.exec(
+      "UPDATE reviews SET draft = ?, updated_at = ?, dirty = dirty + 1 WHERE id = ?",
+      draft ? 1 : 0,
+      now,
+      n,
+    );
+    // GitHub's names: the webhook's action, then the timeline's event.
+    record(
+      db,
+      a,
+      mustIssue(db.sql, n),
+      "pull_request",
+      draft ? "converted_to_draft" : "ready_for_review",
+      {},
+      now,
+      { timeline: false },
+    );
+    timeline(
+      db,
+      a,
+      n,
+      draft ? "convert_to_draft" : "ready_for_review",
+      {},
+      now,
+    );
+    if (!draft) autoMergeDue(db.sql, n, now);
+  }
   if (base !== null && base !== r.target) {
     if (r.state === "merged" || r.state === "closed")
       refuse(422, "cannot change the base of a closed pull request");
