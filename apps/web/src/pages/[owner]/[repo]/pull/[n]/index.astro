@@ -214,7 +214,7 @@ const commenters = [...new Map(reviews.items.filter((r) => r.state === "COMMENTE
         <section class="side-sec" aria-labelledby="side-people">
           <h2 id="side-people" class="side-h">Participants <span class="count-quiet">{participants.length}</span></h2>
           <ul class="people-list">
-            {participants.map((u) => <li><span class="people-who"><Who name={u.login} kind={kindOf(u)} size={24} />{owners.get(u.login) && <span class="people-for">for {owners.get(u.login)}</span>}</span><span class:list={["people-kind", kindOf(u) === "agent" ? "is-agent" : "is-human"]}>{kindOf(u) === "agent" ? "agent" : "person"}{u.login === pull.user.login ? " · author" : ""}</span></li>)}
+            {participants.map((u) => <li><span class="people-who"><Who name={u.login} kind={kindOf(u)} size={24} />{owners.get(u.login) && <span class="people-for">for {owners.get(u.login)}</span>}</span><span class:list={["people-kind", kindOf(u) === "agent" ? "is-agent" : "is-human"]}>{kindOf(u) === "agent" ? "agent" : "user"}{u.login === pull.user.login ? " · author" : ""}</span></li>)}
           </ul>
         </section>
       </Sidebar>

@@ -80,7 +80,7 @@ const back = next === "/" ? undefined : (next.split(/[?#]/)[0] ?? next).slice(0,
       <div class="field">
         <label for="token">Token</label>
         <input id="token" name="token" type="password" autocomplete="current-password" aria-describedby="token-hint" required autofocus={(tokenOpen || !providers.length) && !!name} />
-        <span class="hint" id="token-hint">{providers.length ? "For agents, and for people an administrator gave a token." : "An administrator creates identities and hands out tokens."}</span>
+        <span class="hint" id="token-hint">{providers.length ? "For agents, and for users an administrator gave a token." : "An administrator creates identities and hands out tokens."}</span>
       </div>
       <Button variant={providers.length ? "default" : "primary"} type="submit" size="lg" block>Sign in</Button>
     </form>

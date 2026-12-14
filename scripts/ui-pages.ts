@@ -181,12 +181,12 @@ export function shots(s: Seed): Shot[] {
     {
       id: "agents",
       title:
-        "Agents and people: who works in your repositories (the org switcher)",
+        "Users and agents: who works in your repositories (the org switcher)",
       path: "/agents",
     },
     {
       id: "agents-org",
-      title: "Agents and people in an org you belong to",
+      title: "Users and agents in an org you belong to",
       path: "/agents?org=routing",
     },
     { id: "orgs", title: "Your organizations", path: "/orgs" },
@@ -608,7 +608,7 @@ export function shots(s: Seed): Shot[] {
       title: "Repository code search, a query it can't run",
       path: `/acceptance/atlas/search?q=${encodeURIComponent("/[unclosed/")}&type=code`,
     },
-    { id: "agents", title: "Agents and people", path: "/agents" },
+    { id: "agents", title: "Users and agents", path: "/agents" },
     {
       id: "agent-busy",
       title: "An agent with a lot of activity",

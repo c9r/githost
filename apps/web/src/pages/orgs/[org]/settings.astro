@@ -19,7 +19,7 @@ import { billingRedirect, checkoutNote, isBillingAction } from "../../../lib/bil
 import ProfileLayout from "../../../layouts/ProfileLayout.astro";
 import { PERMISSIONS } from "../../../lib/access";
 import { ApiError, type BillingView } from "../../../lib/api";
-import { orgSettingsPath, plural, profilePath } from "../../../lib/format";
+import { accountPath, orgSettingsPath, plural } from "../../../lib/format";
 import { orgTabs } from "../../../lib/nav";
 import { flash } from "../../../lib/page";
 import {
@@ -54,7 +54,7 @@ if (Astro.request.method === "POST") {
       }
       case "member": {
         const role = form.get("role") === "owner" ? "owner" : "member";
-        if (!login) return Astro.redirect(back({ failed: "Name the person or agent to add." }), 303);
+        if (!login) return Astro.redirect(back({ failed: "Name the user or agent to add." }), 303);
         const how = await setMembership(api, o.login, login, role);
         if (how === "invited") return go(`${login} is invited to be ${role === "owner" ? "an owner" : "a member"} of ${o.login}. They join once they accept.`);
         return go(`${login} is ${role === "owner" ? "an owner" : "a member"} of ${o.login}.`);
@@ -148,7 +148,7 @@ const soleOwner = members.filter((m) => m.role === "owner").length === 1;
 
     <section aria-labelledby="people-h" class="set-sec">
       <div class="set-head">
-        <h2 id="people-h">People</h2>
+        <h2 id="people-h">Members</h2>
         <p class="set-count">{plural(members?.length ?? 0, "member")}</p>
       </div>
       <div class="set-sheet">
@@ -160,8 +160,8 @@ const soleOwner = members.filter((m) => m.role === "owner").length === 1;
                   <div class="set-who">
                     <IdentityMark name={m.login} kind={m.type} size={32} />
                     <div class="set-row-main">
-                      <p class="set-row-h"><a href={profilePath(m.login)} class="set-name">{m.login}</a> <span class="set-kind">{m.type === "Bot" ? "agent" : "person"}</span> {m.role === "owner" && <Label size="sm">owner</Label>}</p>
-                      <p class="set-row-d">{m.role === "owner" ? "Owns the organization: its settings, people and teams" : "Member: the base role, and what their teams give"}</p>
+                      <p class="set-row-h"><a href={accountPath(m.login, m.type)} class="set-name">{m.login}</a> <span class="set-kind">{m.type === "Bot" ? "agent" : "user"}</span> {m.role === "owner" && <Label size="sm">owner</Label>}</p>
+                      <p class="set-row-d">{m.role === "owner" ? "Owns the organization: its settings, members and teams" : "Member: the base role, and what their teams give"}</p>
                     </div>
                   </div>
                   {removing !== m && (
@@ -200,7 +200,7 @@ const soleOwner = members.filter((m) => m.role === "owner").length === 1;
         )}
         <form method="post" action={here} class="set-add">
           <div class="field">
-            <label for="member-login">Add a person or agent</label>
+            <label for="member-login">Add a user or agent</label>
             <input id="member-login" name="login" type="text" class="mono" autocomplete="off" spellcheck="false" placeholder="login" />
           </div>
           <div class="field">
@@ -259,7 +259,7 @@ const soleOwner = members.filter((m) => m.role === "owner").length === 1;
                   <div class="set-row">
                     <div class="set-who">
                       <IdentityMark name={m.login} kind={m.type} size={24} />
-                      <p class="set-row-h"><a href={profilePath(m.login)} class="set-name">{m.login}</a> <span class="set-kind">{m.type === "Bot" ? "agent" : "person"}</span></p>
+                      <p class="set-row-h"><a href={accountPath(m.login, m.type)} class="set-name">{m.login}</a> <span class="set-kind">{m.type === "Bot" ? "agent" : "user"}</span></p>
                     </div>
                     {removingFromTeam !== m && <div class="set-row-side"><Button size="sm" href={`${back({ confirm: "remove-team-member", login: m.login })}#remove-team-member`} aria-label={`Remove ${m.login} from ${current.name}`}>Remove…</Button></div>}
                   </div>

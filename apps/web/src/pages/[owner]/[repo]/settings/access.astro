@@ -3,7 +3,7 @@
 // for writers, the refs their pushes are limited to (`ref_patterns`: the agent scoping), and the
 // teams granted it. Repository admins (viewerCan "members:admin") add, change and remove;
 // maintainers see it read-only. Removal goes through Confirm. lib/access.ts knows the API.
-import { profilePath, repoParam, repoSettingsPath } from "../../../../lib/format";
+import { accountPath, profilePath, repoParam, repoSettingsPath } from "../../../../lib/format";
 import Button from "../../../../components/Button.astro";
 import InvitedRow from "../../../../components/InvitedRow.astro";
 import Confirm from "../../../../components/Confirm.astro";
@@ -43,7 +43,7 @@ if (Astro.request.method === "POST" && manage) {
   failed = action;
   try {
     if (action === "add" || action === "change") {
-      if (!login) formError = "Name the person or agent.";
+      if (!login) formError = "Name the user or agent.";
       else {
         const how = await setCollaborator(api, name, login, permission, parsePatterns(patterns));
         if (how === "invited") return Astro.redirect(withQ({ done: `${login} is invited as ${permissionLabel(permission)}. They can reach the repository once they accept.` }), 303);
@@ -97,14 +97,14 @@ const writes = (p: Permission) => order[p] <= order.push;
 ---
 <SettingsLayout title="Access" repo={{ name, detail: repo }} current="access">
   <PageHeader title="Access" description="Who can access this repository and what each can do. A writer can be limited to some branches, which keeps an agent on its own.">
-    {manage && formFor === undefined && <Button slot="actions" variant="primary" href={`${withQ({ add: "1" })}#grant`}>Add people or agents</Button>}
+    {manage && formFor === undefined && <Button slot="actions" variant="primary" href={`${withQ({ add: "1" })}#grant`}>Add users or agents</Button>}
   </PageHeader>
   <div class="stack-lg">
     {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
 
     {formFor !== undefined && (
       <section class="set-sec" aria-labelledby="grant-h" id="grant">
-        <h2 id="grant-h">{editing ? `Change ${editing.login}'s access` : "Add people or agents"}</h2>
+        <h2 id="grant-h">{editing ? `Change ${editing.login}'s access` : "Add users or agents"}</h2>
         <form method="post" action={here} class="set-sheet">
           <div class="set-body">
             {formError && <Flash variant="danger" title="Couldn't save." focus>{formError}</Flash>}
@@ -114,7 +114,7 @@ const writes = (p: Permission) => order[p] <= order.push;
               <div class="field">
                 <label for="grant-login">Login</label>
                 <input id="grant-login" name="login" type="text" class="mono" required autocomplete="off" spellcheck="false" value={values.login} aria-describedby="grant-login-hint" />
-                <span class="hint" id="grant-login-hint">A person's or an agent's login.</span>
+                <span class="hint" id="grant-login-hint">A user's or an agent's login.</span>
               </div>
             )}
             <fieldset class="ac-roles">
@@ -142,12 +142,12 @@ const writes = (p: Permission) => order[p] <= order.push;
 
     <section aria-labelledby="direct-h" class="set-sec">
       <div class="set-head">
-        <h2 id="direct-h">People and agents</h2>
+        <h2 id="direct-h">Users and agents</h2>
         <p class="set-count">{collaborators.length === 1 ? "1 with direct access" : `${collaborators.length} with direct access`}</p>
       </div>
       <div class="set-sheet">
         {collaborators.length === 0 ? (
-          <p class="set-empty">Only administrators. No agent or person has been given access to this repository directly.</p>
+          <p class="set-empty">Only administrators. No user or agent has been given access to this repository directly.</p>
         ) : (
           <ul class="set-rows" aria-labelledby="direct-h">
             {collaborators.map((c) => (
@@ -156,7 +156,7 @@ const writes = (p: Permission) => order[p] <= order.push;
                   <div class="set-who">
                     <IdentityMark name={c.login} kind={c.type} size={32} />
                     <div class="set-row-main">
-                      <p class="set-row-h"><a href={profilePath(c.login)} class="set-name">{c.login}</a> <span class="set-kind">{c.type === "Bot" ? "agent" : "person"}</span></p>
+                      <p class="set-row-h"><a href={accountPath(c.login, c.type)} class="set-name">{c.login}</a> <span class="set-kind">{c.type === "Bot" ? "agent" : "user"}</span></p>
                       <p class="set-row-d">
                         <span class="ac-perm">{permissionLabel(c.permission)}</span>
                         {" · "}

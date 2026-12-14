@@ -159,17 +159,14 @@ export const repoPath = (repo: string) =>
 /** The repository handle a `/<owner>/<repo>/…` page is for: the API's name for it. */
 export const repoParam = (p: Record<string, string | undefined>) =>
   p.owner === ACCEPTANCE ? p.repo! : `${p.owner}/${p.repo}`;
-/** Target: `/<login>` (users, agents and orgs share one namespace). */
-export const profilePath = (login: string) => `/agents/${seg(login)}`;
-/** A profile's tab, GitHub-style: `?tab=repositories`, `?tab=activity` (overview has none). */
-export function profileTabPath(
-  login: string,
-  tab?: "overview" | "repositories" | "activity",
-): string {
-  return `${profilePath(login)}${tab !== undefined && tab !== "overview" ? `?tab=${tab}` : ""}`;
-}
-/** An agent's or person's page: the same as their profile. */
-export const agentPath = profilePath;
+/** `/<login>`: a user's profile, as on GitHub. Users, agents and organizations share one namespace,
+ *  so any login works here: an organization's page renders, and an agent's redirects to agentPath. */
+export const profilePath = (login: string) => `/${seg(login)}`;
+/** `/agents/<login>`: an agent's page. A user's login here answers 301 to profilePath. */
+export const agentPath = (login: string) => `/agents/${seg(login)}`;
+/** An account's page when its kind is known: an agent's at agentPath, anyone else's at profilePath. */
+export const accountPath = (login: string, kind?: string | null) =>
+  kind === "agent" || kind === "Bot" ? agentPath(login) : profilePath(login);
 /** Target: `/<org>`. */
 export const orgPath = (org: string) => `/${seg(org)}`;
 /** Target: `/orgs/<org>/teams[/<slug>]`. */

@@ -13,7 +13,7 @@ import Layout from "../../layouts/Layout.astro";
 import type { EventPage, GitEvent, Principal } from "../../lib/api";
 import { ownersIn, refWords } from "../../lib/feedrows";
 import { shown } from "../../lib/feed";
-import { agentPath, describeUpdate, orgPath, profileTabPath, repoPath } from "../../lib/format";
+import { accountPath, describeUpdate, orgPath, repoPath } from "../../lib/format";
 
 const { api } = Astro.locals;
 // One fixed call more than the list itself: the latest events say whom each agent acts for and
@@ -51,15 +51,15 @@ const agents = people.filter((p) => p.kind === "agent").sort((a, b) => Number(!!
 const humans = people.filter((p) => p.kind !== "agent").sort((a, b) => a.name.localeCompare(b.name));
 const groups: { id: string; title: string; list: Principal[]; icon: IconName; none: string; why: string }[] = [
   { id: "agents", title: "Agents", list: agents, icon: "cpu", none: "No agents yet", why: "An agent works in your repositories with its own name and token. Make one in Settings › Agents, then give it access to a repository." },
-  { id: "people", title: "People", list: humans, icon: "people", none: "No one else yet", why: "People you give access to a repository show here, by what they can do." },
+  { id: "people", title: "Users", list: humans, icon: "people", none: "No one else yet", why: "Users you give access to a repository show here, by what they can do." },
 ];
 /** "Writes atlas, ledger · Reads notes": access grouped by what it allows, strongest first. */
 const VERB: [string, string][] = [["admin", "Administers"], ["writer", "Writes"], ["reader", "Reads"]];
 const access = (p: Principal) => VERB.map(([role, verb]) => ({ verb, repos: (p.repos ?? []).filter((r) => r.role === role) })).filter((g) => g.repos.length > 0);
 ---
 <Layout title="Agents" section="agents">
-  <PageHeader title="Agents and people">
-    <Fragment slot="description">Who works in your repositories: people and agents, by what they can do.</Fragment>
+  <PageHeader title="Users and agents">
+    <Fragment slot="description">Who works in your repositories: users and agents, by what they can do.</Fragment>
   </PageHeader>
   <div class="ag">
     {orgs.length > 0 && (
@@ -78,7 +78,7 @@ const access = (p: Principal) => VERB.map(([role, verb]) => ({ verb, repos: (p.r
                 <IdentityMark name={p.name} kind={p.kind} size={32} />
                 <div class="ag-body">
                   <p class="ag-who">
-                    <a class="ag-name" href={agentPath(p.name)}>{p.name}</a>{p.kind === "agent" && <span class="sr-only"> (agent)</span>}
+                    <a class="ag-name" href={accountPath(p.name, p.kind)}>{p.name}</a>{p.kind === "agent" && <span class="sr-only"> (agent)</span>}
                     {owners.get(p.name) && <span class="ag-for">for <a href={orgPath(owners.get(p.name)!)}>{owners.get(p.name)}</a></span>}
                     {p.admin && <Label size="sm">administrator</Label>}
                     {p.revoked && <Label size="sm" variant="danger">revoked</Label>}
@@ -91,7 +91,7 @@ const access = (p: Principal) => VERB.map(([role, verb]) => ({ verb, repos: (p.r
                       : p.repos === undefined ? <span>{p.reposCount === 0 ? "In no repositories" : `In ${p.reposCount} ${p.reposCount === 1 ? "repository" : "repositories"}`}</span>
                       : access(p).length === 0 ? <span>No repository you can see</span>
                       : access(p).map((a, i) => <span class:list={{ "ag-dot": i > 0 }}>{a.verb} {a.repos.map((r, j) => <>{j > 0 && ", "}<a href={repoPath(r.name)}>{r.name}</a></>)}</span>)}
-                    {p.repos !== undefined && p.reposMore === true && !p.admin && !p.revoked && <span class="ag-dot"><a href={profileTabPath(p.name, "repositories")}>and more</a></span>}
+                    {p.repos !== undefined && p.reposMore === true && !p.admin && !p.revoked && <span class="ag-dot"><a href={`${accountPath(p.name, p.kind)}?tab=repositories`}>and more</a></span>}
                   </p>}
                 </div>
                 <span class="ag-side">

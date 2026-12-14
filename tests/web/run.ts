@@ -2138,7 +2138,7 @@ try {
   );
 
   await check(
-    "accounts: a bot's profile shows its owner; /<login> serves orgs and sends people and agents to their profile",
+    "accounts: a bot's profile shows its owner; /<login> serves orgs and users, and sends agents to their page",
     async () => {
       await api("POST", "/api/principals", {
         body: { name: "ada-bot", kind: "agent", owner: "ada" },
@@ -2168,9 +2168,43 @@ try {
         ),
         "the repo header doesn't link its owner",
       );
+      // A user's profile is /<login>, as on GitHub: it renders there, says User, and its forms post
+      // there. /agents/<login> answers 301 to it, keeping ?tab=.
+      await api("POST", "/api/principals", {
+        body: { name: "una", kind: "human" },
+      });
+      const una = await b.get("/una");
+      expect(
+        una.status === 200 &&
+          /<h1[^>]*>[\s\S]{0,200}una/.test(una.html) &&
+          />User</.test(una.html),
+        `/una: ${una.status}, a User profile: ${/>User</.test(una.html)}`,
+      );
+      for (const [from, to] of [
+        ["/agents/una", "/una"],
+        ["/agents/una?tab=activity", "/una?tab=activity"],
+      ] as const) {
+        const moved = await b.get(from);
+        expect(
+          moved.status === 301 && moved.location === to,
+          `${from}: ${moved.status} ${moved.location}, not 301 to ${to}`,
+        );
+      }
+      const ask = await b.get("/una?confirm=revoke");
+      expect(
+        /<form[^>]*action="\/una"/.test(ask.html),
+        "the revoke confirmation doesn't post to /una",
+      );
+      const revoked = await b.post("/una", { action: "revoke" });
+      expect(
+        revoked.location?.startsWith("/una?") === true &&
+          said(revoked, "done").includes("revoked"),
+        `revoking at /una: ${revoked.status} ${revoked.location}`,
+      );
       const audited: [path: string, html: string][] = [
         ["/agents/ada-bot", r.html],
         ["/acceptance", org.html],
+        ["/una", una.html],
       ];
       for (const [path, html] of audited) {
         const v = await audit(path, html);

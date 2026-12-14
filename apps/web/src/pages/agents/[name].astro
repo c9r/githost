@@ -1,6 +1,8 @@
 ---
-// A person's or agent's profile (ProfileLayout): Overview (recent work, latest activity,
-// credentials), Repositories, Activity. Tabs are `?tab=`, as on GitHub.
+// An agent's page, and a user's profile (ProfileLayout): Overview (recent work, latest activity,
+// credentials), Repositories, Activity. Tabs are `?tab=`, as on GitHub. A user's profile is at
+// `/<login>`: pages/[org].astro rewrites to here and says so in locals.profileAt, and a user's
+// login asked for here answers 301 there, with its tab.
 import Blankslate from "../../components/Blankslate.astro";
 import Box from "../../components/Box.astro";
 import Button from "../../components/Button.astro";
@@ -12,14 +14,22 @@ import ActivityFeed from "../../islands/ActivityFeed.tsx";
 import ProfileLayout from "../../layouts/ProfileLayout.astro";
 import { ApiError } from "../../lib/api";
 import { latest, tally } from "../../lib/feed";
-import { agentPath, profileTabPath, repoPath } from "../../lib/format";
+import { agentPath, profilePath, repoPath } from "../../lib/format";
 import { PROFILE_TABS, type ProfileTabKey } from "../../lib/nav";
 import { flash, load } from "../../lib/page";
 import { loadAccount } from "../../lib/users";
 
 const name = Astro.params.name!;
 const { api, me } = Astro.locals;
-const here = agentPath(name);
+const served = Astro.locals.profileAt;
+const early = served === undefined ? await loadAccount(api, name) : undefined;
+if (early?.type === "User") {
+  const tab = Astro.url.searchParams.get("tab");
+  return Astro.redirect(`${profilePath(early.login)}${tab ? `?${new URLSearchParams({ tab })}` : ""}`, 301);
+}
+const here = served ?? agentPath(name);
+/** This page at a tab (`?tab=`, none for the overview). */
+const tabPath = (t?: ProfileTabKey) => (t !== undefined && t !== "overview" ? `${here}?tab=${t}` : here);
 const isAdmin = !!me && (me.admin || me.kind === "admin");
 const isSelf = me?.name === name;
 
@@ -46,7 +56,7 @@ const confirm = Astro.url.searchParams.get("confirm");
 const tabParam = Astro.url.searchParams.get("tab");
 const tab: ProfileTabKey = tabParam === "repositories" || tabParam === "activity" ? tabParam : "overview";
 const note = flash(Astro.url);
-const data = await load(Astro, () => Promise.all([api.agent(name), latest((q) => api.activity(name, q), 50), loadAccount(api, name)]));
+const data = await load(Astro, () => Promise.all([api.agent(name), latest((q) => api.activity(name, q), 50), early !== undefined ? early : loadAccount(api, name)]));
 if (data instanceof Response) return data;
 const [p, feed, account] = data;
 const counts = new Map<string, { words: [string, string]; n: number }>();
@@ -55,18 +65,18 @@ for (const e of feed.events) {
   if (t) counts.set(t[0], { words: t, n: (counts.get(t[0])?.n ?? 0) + 1 });
 }
 const everywhere = !!p.admin || p.kind === "admin";
-const tabs = PROFILE_TABS.map((t) => ({ label: t.label, href: profileTabPath(name, t.key), icon: t.icon, current: t.key === tab, count: t.key === "repositories" && !everywhere ? (p.repos ?? []).length : null }));
+const tabs = PROFILE_TABS.map((t) => ({ label: t.label, href: tabPath(t.key), icon: t.icon, current: t.key === tab, count: t.key === "repositories" && !everywhere ? (p.repos ?? []).length : null }));
 const labels = [...(p.admin ? [{ text: "administrator" }] : []), ...(p.revoked ? [{ text: "revoked", variant: "danger" as const }] : [])];
 const ROLE: Record<string, string> = { reader: "Reads", writer: "Writes", admin: "Administers" };
 const ROLE_NAME: Record<string, string> = { read: "Read", triage: "Triage", write: "Write", maintain: "Maintain", admin: "Admin" };
-const creds = `${profileTabPath(name)}#credentials`;
+const creds = `${tabPath()}#credentials`;
 ---
 <ProfileLayout login={p.name} kind={account?.type ?? p.kind} name={account?.name ?? undefined} owner={account?.owner && account.owner !== "acceptance" ? account.owner : undefined} title={tab === "overview" ? name : `${name} · ${tab}`} labels={labels} tabs={tabs}>
   <Fragment slot="facts">
     <dt>Since</dt><dd><Time at={p.createdAt} /></dd>
     <dt>Repositories</dt><dd>{everywhere ? "all" : (p.repos ?? []).length}</dd>
-    {account?.creator && <><dt>Made by</dt><dd><a href={agentPath(account.creator)}>{account.creator}</a></dd></>}
-    {account && account.chain.length > 0 && <><dt>Limited to</dt><dd>what {account.chain.map((l, i) => <>{i > 0 && ", "}<a href={agentPath(l)}>{l}</a></>)} can do</dd></>}
+    {account?.creator && <><dt>Made by</dt><dd><a href={profilePath(account.creator)}>{account.creator}</a></dd></>}
+    {account && account.chain.length > 0 && <><dt>Limited to</dt><dd>what {account.chain.map((l, i) => <>{i > 0 && ", "}<a href={profilePath(l)}>{l}</a></>)} can do</dd></>}
   </Fragment>
   {account?.stopped && (
     <Flash variant="attention" title="Stopped." class="profile-flash">
@@ -116,7 +126,7 @@ const creds = `${profileTabPath(name)}#credentials`;
       )}
       {feed.events.length > 0 && (
         <section aria-labelledby="act-h" class="pf-sec">
-          <div class="pf-head"><h2 id="act-h">Latest activity</h2><a class="pf-more" href={profileTabPath(name, "activity")}>All activity</a></div>
+          <div class="pf-head"><h2 id="act-h">Latest activity</h2><a class="pf-more" href={tabPath("activity")}>All activity</a></div>
           <ActivityFeed client:visible live initial={feed.events.slice(-10)} cursor={feed.cursor} agent={name} label={`${name}'s latest events, newest first`} />
         </section>
       )}

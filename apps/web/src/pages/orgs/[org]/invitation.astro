@@ -57,7 +57,7 @@ if (mine.length === 0 && !note) Astro.response.status = 404;
     </>
   ) : mine.map((m) => (
     <InvitationForm action={here} invitee={m.user.login} self={self(m)} inviter={m.inviter?.login ?? null} what="join" target={org} after={m.role === "admin" ? " as an owner" : " as a member"}>
-      {m.role === "admin" ? "Owners manage the organization's people, teams, agents and settings." : "Members get the organization's base role on its repositories, and whatever its teams grant."}
+      {m.role === "admin" ? "Owners manage the organization's members, teams, agents and settings." : "Members get the organization's base role on its repositories, and whatever its teams grant."}
       {" "}Until it's accepted, {self(m) ? "you have" : `${m.user.login} has`} no access. Invitations last 7 days.
     </InvitationForm>
   ))}

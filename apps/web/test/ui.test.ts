@@ -102,7 +102,7 @@ const PAGES: readonly (readonly [path: string, heading: string])[] = [
   ["/", "Home"],
   ["/repos", "Repositories"],
   ["/pulls", "Pull requests"],
-  ["/agents", "Agents and people"],
+  ["/agents", "Users and agents"],
   ["/agents/builder-1", "builder-1"],
   ["/activity", "Activity"],
   ["/agents/builder-1?confirm=rotate", "builder-1"],

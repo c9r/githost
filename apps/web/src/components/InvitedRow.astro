@@ -47,7 +47,7 @@ const who = login ?? "someone";
       <div class="set-row-main">
         <p class="set-row-h">
           {login && kind ? <a href={profilePath(login)} class="set-name">{login}</a> : <span class="set-name">{who}</span>}
-          {kind && <> <span class="set-kind">{kind === "Bot" ? "agent" : "person"}</span></>}
+          {kind && <> <span class="set-kind">{kind === "Bot" ? "agent" : "user"}</span></>}
           {owner && <> <Label size="sm">owner</Label></>}
         </p>
         <p class="set-row-d">
