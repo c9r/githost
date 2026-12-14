@@ -364,8 +364,8 @@ export function deletePendingComment(
 /**
  * Submit `a`'s draft `id` as one review, through submitReview (the author rule, the gate's
  * reviewer cap, one event and one notification), keeping its id and its comments' ids and
- * anchors. An approval or change request is for the head the reviewer read: refused when the pull
- * request has moved on since the draft was started. A comment-only review may be older.
+ * anchors. Its verdict is recorded on the head the draft was started on: after a push, an
+ * approval is stale where the rule dismisses stale reviews, as on GitHub.
  */
 export function submitPending(
   db: PullDb,
@@ -375,14 +375,9 @@ export function submitPending(
   o: { event: ReviewEvent; body: string | null; teams?: string[] | undefined },
   now: number,
 ): number {
-  const r = mustOpen(db.sql, n);
+  mustOpen(db.sql, n);
   const p =
     pendingFor(db.sql, n, id, a.name) ?? refuse(404, "review not found");
-  if (o.event !== "COMMENT" && p.commitId !== r.head)
-    refuse(
-      422,
-      "the pull request has a new head since you started this review: look at it, then submit (or submit as a comment)",
-    );
   const comments = pendingComments(db.sql, id);
   const body = o.body ?? p.body;
   if (o.event !== "APPROVE" && body.trim() === "" && comments.length === 0)
@@ -413,6 +408,8 @@ export function submitPending(
         diffHunk: c.diffHunk,
       })),
       keepCommits: true,
+      // On the head it was started on: an approval of an older head is stale, as on GitHub.
+      at: { commit: p.commitId, revision: revisionOf(db.sql, n, p.commitId) },
     },
     now,
   );
