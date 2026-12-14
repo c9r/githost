@@ -1423,7 +1423,11 @@ export const pullRoutes: Route[] = [
       const patch = await patchFrom(c, v, d);
       const base =
         v.base === undefined ? null : branch(str(v.base, "base", 1000));
-      unwrap(await write(c, { op: "updatePull", n, patch, base }));
+      // githost's own: GitHub changes it only in GraphQL (markPullRequestReadyForReview).
+      if (v.draft !== undefined && typeof v.draft !== "boolean")
+        fail(422, "draft must be a boolean");
+      const draft = v.draft as boolean | undefined;
+      unwrap(await write(c, { op: "updatePull", n, patch, base, draft }));
       const pr = (await c.stub.pull(n)) ?? fail(404, "pull request not found");
       return reply(pullJson(c, pr, undefined, await requested(c, n)));
     },

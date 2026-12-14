@@ -279,6 +279,13 @@ export const object = (
   additionalProperties: false,
 });
 export const READ = { readOnlyHint: true, openWorldHint: false };
+/** A write that adds something each time it's called. */
+export const WRITE_ONCE = {
+  readOnlyHint: false,
+  destructiveHint: false,
+  idempotentHint: false,
+  openWorldHint: false,
+};
 
 /** An error from the route, as a tool error the model can act on. */
 export function failed(status: number, data: unknown, what: string): Result {
@@ -691,6 +698,353 @@ const pullFiles: Tool = {
       more: nextLink(headers) !== null,
       page: `${ctx.links}${r.page}/pull/${a.number as number}/files`,
     });
+  },
+};
+
+// ---- proposing, reviewing and landing (each one REST route: docs/api/pulls.md) ----
+
+/** A pull request's number, or why it can't be used. */
+const numberOf = (a: Args): number | string => {
+  const n = int(a, "number", 1, 2 ** 31);
+  return typeof n === "number"
+    ? n
+    : typeof n === "string"
+      ? n
+      : "number is required";
+};
+/** The pull request's page, for a result's `page`. */
+const pullPage = (ctx: ToolCtx, a: Args, n: unknown) => {
+  const r = repoOf(a) as Exclude<ReturnType<typeof repoOf>, string>;
+  return `${ctx.links}${r.page}/pull/${typeof n === "number" ? n : ""}`;
+};
+/** Only the keys given (a string, boolean or null as passed), for a route's body. */
+function given(a: Args, keys: Record<string, string>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, to] of Object.entries(keys))
+    if (a[k] !== undefined && a[k] !== "") out[to] = a[k];
+  return out;
+}
+
+const openPullRequest: Tool = {
+  name: "open_pull_request",
+  title: "Open a pull request",
+  description:
+    "Opens a pull request as you, from a branch of this repository (`head`; push it or make it with commit_files first) into `base`. `head` may be `owner:branch` for a branch of a fork. `draft` opens it as a draft, which can't merge until marked ready (update_pull_request). Refused (422) if one is already open for the same branches, or there are no commits between them.",
+  inputSchema: object(
+    {
+      repo: S.repo,
+      head: {
+        type: "string",
+        description:
+          "The branch with the changes (or `owner:branch` in a fork).",
+      },
+      base: {
+        type: "string",
+        description: "The branch to merge into, usually the default branch.",
+      },
+      title: { type: "string" },
+      body: { type: "string", description: "The description, in Markdown." },
+      draft: { type: "boolean" },
+    },
+    ["repo", "head", "base", "title"],
+  ),
+  annotations: { title: "Open a pull request", ...WRITE_ONCE },
+  write: true,
+  plan(a) {
+    const r = repoOf(a);
+    if (typeof r === "string") return r;
+    const head = str(a, "head");
+    const base = str(a, "base");
+    const title = str(a, "title");
+    if (head === undefined || base === undefined || title === undefined)
+      return "head, base and title are required";
+    if (a.draft !== undefined && typeof a.draft !== "boolean")
+      return "draft must be a boolean";
+    return {
+      method: "POST",
+      path: `/api/repos/${r.api}/pulls`,
+      body: {
+        head,
+        base,
+        title,
+        ...given(a, { body: "body", draft: "draft" }),
+      },
+    };
+  },
+  shape(status, data, a, ctx) {
+    if (status !== 201 || data === null || typeof data !== "object")
+      return failed(status, data, "open_pull_request");
+    const n = (data as { number?: unknown }).number;
+    return toolResult(
+      false,
+      { ...data, page: pullPage(ctx, a, n) },
+      `opened #${String(n)}`,
+    );
+  },
+};
+
+const updatePullRequest: Tool = {
+  name: "update_pull_request",
+  title: "Update a pull request",
+  description:
+    "Changes a pull request's title, body, base branch or draft state, or closes or reopens it: only what you give. `draft: false` marks a draft ready for review (an auto-merge waiting on it goes ahead); `draft: true` converts it to a draft, turning auto-merge off and taking it out of the merge queue. Its author, or someone with triage access.",
+  inputSchema: object(
+    {
+      repo: S.repo,
+      number: { type: "integer", minimum: 1 },
+      title: { type: "string" },
+      body: {
+        type: "string",
+        description: "The new description, in Markdown.",
+      },
+      base: { type: "string", description: "A new branch to merge into." },
+      draft: { type: "boolean" },
+      state: { type: "string", enum: ["open", "closed"] },
+    },
+    ["repo", "number"],
+  ),
+  annotations: {
+    title: "Update a pull request",
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false,
+  },
+  write: true,
+  plan(a) {
+    const r = repoOf(a);
+    if (typeof r === "string") return r;
+    const n = numberOf(a);
+    if (typeof n === "string") return n;
+    if (a.draft !== undefined && typeof a.draft !== "boolean")
+      return "draft must be a boolean";
+    // An empty body clears it, so it's passed as given, "" included.
+    const b = {
+      ...given(a, {
+        title: "title",
+        base: "base",
+        draft: "draft",
+        state: "state",
+      }),
+      ...(typeof a.body === "string" ? { body: a.body } : {}),
+    };
+    if (Object.keys(b).length === 0)
+      return "give at least one of title, body, base, draft or state";
+    return {
+      method: "PATCH",
+      path: `/api/repos/${r.api}/pulls/${n}`,
+      body: b,
+    };
+  },
+  shape(status, data, a, ctx) {
+    if (status !== 200 || data === null || typeof data !== "object")
+      return failed(status, data, "update_pull_request");
+    return toolResult(
+      false,
+      { ...data, page: pullPage(ctx, a, a.number) },
+      "updated",
+    );
+  },
+};
+
+const LINE_COMMENT = {
+  type: "object",
+  properties: {
+    path: S.path,
+    line: {
+      type: "integer",
+      minimum: 1,
+      description:
+        "The line in the file: the new file's (side RIGHT) or the old one's (LEFT). The last line of a range.",
+    },
+    side: { type: "string", enum: ["LEFT", "RIGHT"] },
+    start_line: {
+      type: "integer",
+      minimum: 1,
+      description: "A range's first line.",
+    },
+    start_side: { type: "string", enum: ["LEFT", "RIGHT"] },
+    subject_type: {
+      type: "string",
+      enum: ["line", "file"],
+      description: "file: a comment on the whole file, with no line.",
+    },
+    body: {
+      type: "string",
+      description:
+        "In Markdown. A ```suggestion block proposes the lines that replace the range.",
+    },
+  },
+  required: ["path", "body"],
+  additionalProperties: false,
+};
+
+const reviewPullRequest: Tool = {
+  name: "review_pull_request",
+  title: "Review a pull request",
+  description:
+    "Reviews a pull request as you, as one review: `event` APPROVE, REQUEST_CHANGES or COMMENT, a `body`, and line `comments` on its diff (pull_files shows the lines), all landing together with one notification. REQUEST_CHANGES and COMMENT need a body or a comment. Approving and requesting changes need review rights on the base branch, and the author can't approve their own. Without `event`, the comments start a pending review only you see (its id comes back); give that `review` id with an `event` to submit it, as a person submits theirs from the page.",
+  inputSchema: object(
+    {
+      repo: S.repo,
+      number: { type: "integer", minimum: 1 },
+      event: {
+        type: "string",
+        enum: ["APPROVE", "REQUEST_CHANGES", "COMMENT"],
+      },
+      body: { type: "string" },
+      comments: {
+        type: "array",
+        items: LINE_COMMENT,
+        description: "Line comments, part of this review.",
+      },
+      commit_id: {
+        type: "string",
+        description:
+          "The head commit you reviewed (pull_request's head.sha). Default: the current head.",
+      },
+      review: {
+        type: "integer",
+        minimum: 1,
+        description:
+          "Your pending review's id: submit it with `event` (and optionally `body`), in place of `comments`.",
+      },
+    },
+    ["repo", "number"],
+  ),
+  annotations: { title: "Review a pull request", ...WRITE_ONCE },
+  write: true,
+  plan(a) {
+    const r = repoOf(a);
+    if (typeof r === "string") return r;
+    const n = numberOf(a);
+    if (typeof n === "string") return n;
+    const event = str(a, "event");
+    const review = int(a, "review", 1, 2 ** 31);
+    if (typeof review === "string") return review;
+    if (a.comments !== undefined && !Array.isArray(a.comments))
+      return "comments must be a list";
+    const base = `/api/repos/${r.api}/pulls/${n}/reviews`;
+    if (review !== undefined) {
+      if (event === undefined)
+        return "event is required to submit a pending review";
+      if (a.comments !== undefined || a.commit_id !== undefined)
+        return "a pending review keeps its own comments and commit: give review, event and body only";
+      return {
+        method: "POST",
+        path: `${base}/${review}/events`,
+        body: { event, ...given(a, { body: "body" }) },
+      };
+    }
+    return {
+      method: "POST",
+      path: base,
+      body: {
+        ...(event !== undefined ? { event } : {}),
+        ...given(a, {
+          body: "body",
+          comments: "comments",
+          commit_id: "commit_id",
+        }),
+      },
+    };
+  },
+  shape(status, data, a, ctx) {
+    if (status !== 200 || data === null || typeof data !== "object")
+      return failed(status, data, "review_pull_request");
+    const d = data as { id?: unknown; state?: unknown };
+    return toolResult(
+      false,
+      { ...data, page: pullPage(ctx, a, a.number) },
+      d.state === "PENDING"
+        ? `pending review ${String(d.id)}: only you see it until you submit it (review: ${String(d.id)}, with an event)`
+        : `reviewed: ${String(d.state)}`,
+    );
+  },
+};
+
+const MERGE_HOW = ["now", "auto", "queue"] as const;
+
+const mergePullRequest: Tool = {
+  name: "merge_pull_request",
+  title: "Merge a pull request",
+  description:
+    "Lands a pull request as you. `when`: `now` merges it at once (refused, with every blocker and its hint, if the branch's rules aren't met yet); `auto` enables auto-merge, so it merges as you when its reviews and checks pass; `queue` puts it in the base branch's merge queue, which tests it on top of what's ahead and merges it with the branch's own method. `merge_method` (merge, squash or rebase) and the commit's title and message apply to now and auto. Give `sha`, the head you reviewed, and it merges only if the head is still that commit. You need merge rights on the base branch, and your path grants must cover what it changes.",
+  inputSchema: object(
+    {
+      repo: S.repo,
+      number: { type: "integer", minimum: 1 },
+      when: { type: "string", enum: [...MERGE_HOW] },
+      merge_method: { type: "string", enum: ["merge", "squash", "rebase"] },
+      commit_title: { type: "string" },
+      commit_message: { type: "string" },
+      sha: {
+        type: "string",
+        description: "The head commit you expect (now and queue).",
+      },
+    },
+    ["repo", "number"],
+  ),
+  annotations: { title: "Merge a pull request", ...WRITE_ONCE },
+  write: true,
+  plan(a) {
+    const r = repoOf(a);
+    if (typeof r === "string") return r;
+    const n = numberOf(a);
+    if (typeof n === "string") return n;
+    const when = str(a, "when") ?? "now";
+    if (!(MERGE_HOW as readonly string[]).includes(when))
+      return "when must be now, auto or queue";
+    const path = `/api/repos/${r.api}/pulls/${n}`;
+    const commit = given(a, {
+      merge_method: "merge_method",
+      commit_title: "commit_title",
+      commit_message: "commit_message",
+    });
+    if (when === "queue") {
+      if (Object.keys(commit).length > 0)
+        return "the merge queue merges with the branch's own method: leave out merge_method, commit_title and commit_message";
+      return {
+        method: "PUT",
+        path: `${path}/queue`,
+        body: given(a, { sha: "expected_head_sha" }),
+      };
+    }
+    if (when === "auto") {
+      if (a.sha !== undefined)
+        return "auto-merge merges whatever head passes: leave out sha";
+      return { method: "PUT", path: `${path}/auto-merge`, body: commit };
+    }
+    return {
+      method: "PUT",
+      path: `${path}/merge`,
+      body: { ...commit, ...given(a, { sha: "sha" }) },
+    };
+  },
+  shape(status, data, a, ctx) {
+    if (status !== 200 || data === null || typeof data !== "object") {
+      const f = failed(status, data, "merge_pull_request");
+      // The branch's rules, each with what would meet it: what to do next.
+      const bs = (data as { merge_blockers?: unknown } | null)?.merge_blockers;
+      return Array.isArray(bs)
+        ? toolResult(
+            true,
+            { ...f.structuredContent, merge_blockers: bs },
+            f.content[0]?.text.split("\n")[0],
+          )
+        : f;
+    }
+    const when = str(a, "when") ?? "now";
+    const d = data as { sha?: unknown; position?: unknown };
+    return toolResult(
+      false,
+      { ...data, page: pullPage(ctx, a, a.number) },
+      when === "now"
+        ? `merged as ${String(d.sha)}`
+        : when === "auto"
+          ? "auto-merge enabled: it merges when its reviews and checks pass"
+          : "in the merge queue",
+    );
   },
 };
 
@@ -2226,12 +2580,6 @@ const SUBJECT = {
   description:
     "The issue: `file:<path>` for an issue file (issues/<slug>.md), or `issue:<n>` for a database issue. From `issues`.",
 };
-export const WRITE_ONCE = {
-  readOnlyHint: false,
-  destructiveHint: false,
-  idempotentHint: false,
-  openWorldHint: false,
-};
 
 /** The conversation route for `subject` (one segment, percent-encoded). */
 const conversationPath = (
@@ -2648,6 +2996,10 @@ export const AGENT_TOOLS: Tool[] = [
   compare,
   pullRequest,
   pullFiles,
+  openPullRequest,
+  updatePullRequest,
+  reviewPullRequest,
+  mergePullRequest,
   overlaps,
   search,
   commitFiles,

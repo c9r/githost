@@ -57,6 +57,10 @@ const TOOLS = [
   "compare",
   "pull_request",
   "pull_files",
+  "open_pull_request",
+  "update_pull_request",
+  "review_pull_request",
+  "merge_pull_request",
   "overlaps",
   "search",
   "commit_files",
@@ -90,6 +94,10 @@ const WRITES = [
   "edit_comment",
   "delete_comment",
   "promote",
+  "open_pull_request",
+  "update_pull_request",
+  "review_pull_request",
+  "merge_pull_request",
   "commit_files",
   "ask_decision",
   "decide",
@@ -1655,6 +1663,315 @@ export async function run(t: Helpers): Promise<void> {
         unread.filter((x) => x.subject.title === "Tabs or spaces").length,
         0,
         "read by opening it",
+      );
+    },
+  );
+
+  await check(
+    "mcp: an agent opens, updates, reviews and lands a pull request, as REST would",
+    async () => {
+      const prName = `mcp-pr-${base}`;
+      const pr = `acceptance/${prName}`;
+      const PR = `/api/repos/${encodeURIComponent(pr)}`;
+      const w2 = await mk("mw2");
+      await ok("POST", "/api/repos", {
+        body: { name: prName, writers: [w.name, w2.name], readers: [rd.name] },
+      });
+      type Pull = {
+        number: number;
+        title: string;
+        draft: boolean;
+        merged: boolean;
+        head: { ref: string; sha: string };
+        auto_merge: unknown;
+      };
+      type Refused = ToolError & { merge_blockers?: unknown[] };
+      const refused = async (
+        a: Principal,
+        toolName: string,
+        args: Record<string, unknown>,
+        status: number,
+        what: string,
+      ) => {
+        const { out } = await tool<Refused>(a, toolName, { repo: pr, ...args });
+        eq(
+          [out.isError, out.structuredContent.status],
+          [true, status],
+          `${what}: ${out.content[0]?.text}`,
+        );
+        return out.structuredContent;
+      };
+      const commit = async (
+        branch: string,
+        from: string | undefined,
+        path: string,
+      ) => {
+        const { out } = await tool<Committed>(w, "commit_files", {
+          repo: pr,
+          branch,
+          ...(from !== undefined ? { from } : { expect: null }),
+          message: `add ${path}`,
+          edits: [{ path, content: "one\ntwo\nthree\n", base: null }],
+        });
+        expect(out.isError !== true, `commit ${out.content[0]?.text}`);
+        return out.structuredContent.commit.sha;
+      };
+      await commit("main", undefined, "README.md");
+      // main's rule: one approval, and whoever merges has approved the head.
+      await ok("PUT", `${PR}/branches/main/protection`, {
+        body: {
+          required_pull_request_reviews: {
+            required_approving_review_count: 1,
+            require_merger_approval: true,
+          },
+          required_status_checks: null,
+          enforce_admins: true,
+          restrictions: null,
+        },
+      });
+      const head = await commit("feature", "main", "src/a.txt");
+
+      // Open, as a draft.
+      const { out: o } = await tool<Pull>(w, "open_pull_request", {
+        repo: pr,
+        head: "feature",
+        base: "main",
+        title: "Add a",
+        body: "Adds a.",
+        draft: true,
+      });
+      expect(o.isError !== true, `open ${o.content[0]?.text}`);
+      const n = o.structuredContent.number;
+      eq(
+        [o.structuredContent.draft, o.structuredContent.head.sha],
+        [true, head],
+        "opened as a draft at the branch's tip",
+      );
+      const viaRest = await ok<Pull>("GET", `${PR}/pulls/${n}`, {
+        auth: bearer(rd),
+      });
+      eq(
+        [viaRest.title, viaRest.draft],
+        ["Add a", true],
+        "REST reads what MCP opened",
+      );
+      const dup = await refused(
+        w,
+        "open_pull_request",
+        { head: "feature", base: "main", title: "Again" },
+        422,
+        "one already open for the branches",
+      );
+      expect(
+        (dup.error ?? "").includes("already exists"),
+        `the route's reason: ${dup.error}`,
+      );
+      // Readers may open one, as on GitHub; an outsider can't see the repository.
+      const { out: os } = await tool<ToolError>(outsider, "open_pull_request", {
+        repo: pr,
+        head: "feature",
+        base: "main",
+        title: "Mine",
+      });
+      expect(
+        os.isError === true && [403, 404].includes(os.structuredContent.status),
+        `an outsider can't open one: ${os.content[0]?.text}`,
+      );
+      await refused(
+        w,
+        "merge_pull_request",
+        { number: n },
+        405,
+        "a draft can't merge",
+      );
+      await refused(
+        w,
+        "merge_pull_request",
+        { number: n, when: "auto" },
+        422,
+        "nor wait to",
+      );
+
+      // Ready for review, retitled; a reader can't.
+      await refused(
+        rd,
+        "update_pull_request",
+        { number: n, draft: false },
+        403,
+        "a reader can't mark it ready",
+      );
+      const { out: u } = await tool<Pull>(w, "update_pull_request", {
+        repo: pr,
+        number: n,
+        draft: false,
+        title: "Add a.txt",
+      });
+      expect(u.isError !== true, `update ${u.content[0]?.text}`);
+      eq(
+        [u.structuredContent.draft, u.structuredContent.title],
+        [false, "Add a.txt"],
+        "ready, retitled",
+      );
+      const events = await ok<{ event: string; actor: { login: string } }[]>(
+        "GET",
+        `/api/v3/repos/${pr}/issues/${n}/events`,
+        { auth: bearer(rd) },
+      );
+      expect(
+        events.some(
+          (e) => e.event === "ready_for_review" && e.actor.login === w.name,
+        ),
+        `ready_for_review, by the agent: ${JSON.stringify(events.map((e) => e.event))}`,
+      );
+
+      // One review with a line comment; the author can't approve their own.
+      type Review = { id: number; state: string; user: { login: string } };
+      const { out: r1 } = await tool<Review>(w2, "review_pull_request", {
+        repo: pr,
+        number: n,
+        event: "REQUEST_CHANGES",
+        body: "One thing.",
+        comments: [{ path: "src/a.txt", line: 2, body: "Two what?" }],
+      });
+      expect(r1.isError !== true, `review ${r1.content[0]?.text}`);
+      eq(
+        [r1.structuredContent.state, r1.structuredContent.user.login],
+        ["CHANGES_REQUESTED", w2.name],
+        "changes requested, by the agent",
+      );
+      const lines = await ok<
+        { path: string; line: number; pull_request_review_id: number }[]
+      >("GET", `${PR}/pulls/${n}/comments`, { auth: bearer(rd) });
+      eq(
+        lines.map((c) => [c.path, c.line, c.pull_request_review_id]),
+        [["src/a.txt", 2, r1.structuredContent.id]],
+        "its line comment is part of the review",
+      );
+      await refused(
+        w,
+        "review_pull_request",
+        { number: n, event: "APPROVE" },
+        422,
+        "the author can't approve their own",
+      );
+      await refused(
+        rd,
+        "review_pull_request",
+        { number: n, event: "APPROVE" },
+        403,
+        "a reader can't review",
+      );
+
+      // A pending review, then submitted as one review.
+      const { out: p1 } = await tool<Review>(w2, "review_pull_request", {
+        repo: pr,
+        number: n,
+        comments: [{ path: "src/a.txt", line: 3, body: "Fine after all." }],
+      });
+      eq(
+        p1.structuredContent.state,
+        "PENDING",
+        `pending ${p1.content[0]?.text}`,
+      );
+      const unseen = await ok<unknown[]>("GET", `${PR}/pulls/${n}/comments`, {
+        auth: bearer(rd),
+      });
+      eq(unseen.length, 1, "a pending review's comments are only its author's");
+      const { out: p2 } = await tool<Review>(w2, "review_pull_request", {
+        repo: pr,
+        number: n,
+        review: p1.structuredContent.id,
+        event: "APPROVE",
+      });
+      eq(
+        [p2.structuredContent.id, p2.structuredContent.state],
+        [p1.structuredContent.id, "APPROVED"],
+        `submitted ${p2.content[0]?.text}`,
+      );
+
+      // Land it: not at a stale head, not by the author (main's rule: the merger approved
+      // it), then squashed by the reviewer, as the agent.
+      await refused(
+        w2,
+        "merge_pull_request",
+        { number: n, sha: "0".repeat(40) },
+        409,
+        "the head moved",
+      );
+      const q = await refused(
+        w2,
+        "merge_pull_request",
+        { number: n, when: "queue" },
+        422,
+        "no merge queue on main",
+      );
+      expect(
+        (q.error ?? "").includes("no merge queue"),
+        `the route's reason: ${q.error}`,
+      );
+      const blocked = await refused(
+        w,
+        "merge_pull_request",
+        { number: n },
+        405,
+        "the author hasn't approved it",
+      );
+      expect(
+        Array.isArray(blocked.merge_blockers) &&
+          blocked.merge_blockers.length > 0,
+        `the blockers, with their hints: ${JSON.stringify(blocked)}`,
+      );
+      const { out: m } = await tool<{ merged: boolean; sha: string }>(
+        w2,
+        "merge_pull_request",
+        { repo: pr, number: n, merge_method: "squash", sha: head },
+      );
+      expect(m.isError !== true, `merge ${m.content[0]?.text}`);
+      eq(m.structuredContent.merged, true, "merged");
+      const log = await ok<{ agent: string; ref: string; new: string }[]>(
+        "GET",
+        `/acceptance/repos/${prName}/log`,
+      );
+      expect(
+        log.some(
+          (x) =>
+            x.ref === "refs/heads/main" &&
+            x.new === m.structuredContent.sha &&
+            x.agent === w2.name,
+        ),
+        `main's update is the agent's: ${JSON.stringify(log)}`,
+      );
+
+      // Auto-merge on a second one, waiting on a review; a draft can't wait, so converting
+      // it turns auto-merge off.
+      await commit("second", "main", "src/b.txt");
+      const { out: o2 } = await tool<Pull>(w, "open_pull_request", {
+        repo: pr,
+        head: "second",
+        base: "main",
+        title: "Add b",
+      });
+      const n2 = o2.structuredContent.number;
+      const { out: am } = await tool<Pull>(w, "merge_pull_request", {
+        repo: pr,
+        number: n2,
+        when: "auto",
+        merge_method: "rebase",
+      });
+      expect(am.isError !== true, `auto-merge ${am.content[0]?.text}`);
+      expect(
+        am.structuredContent.auto_merge !== null,
+        `auto-merge on: ${JSON.stringify(am.structuredContent.auto_merge)}`,
+      );
+      const { out: d2 } = await tool<Pull>(w, "update_pull_request", {
+        repo: pr,
+        number: n2,
+        draft: true,
+      });
+      eq(
+        [d2.structuredContent.draft, d2.structuredContent.auto_merge],
+        [true, null],
+        "a draft again, and auto-merge off",
       );
     },
   );

@@ -7268,6 +7268,8 @@ export type CollabOp =
       n: number;
       patch: issues.IssuePatch;
       base: string | null;
+      /** Mark it a draft (true) or ready for review (false); absent, unchanged. */
+      draft?: boolean | undefined;
     }
   | {
       op: "review";
@@ -7407,7 +7409,7 @@ function collabOp(
     case "openPull":
       return pulls.openPull(db, a, o.pull, now);
     case "updatePull":
-      return pulls.updatePull(db, a, o.n, o.patch, o.base, now);
+      return pulls.updatePull(db, a, o.n, o.patch, o.base, now, o.draft);
     case "review":
       return pulls.submitReview(db, a, o.n, o, now);
     case "editReview":
