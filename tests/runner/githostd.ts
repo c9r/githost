@@ -1,0 +1,659 @@
+#!/usr/bin/env node
+// githostd against a served githost: the local runner end to end, through the public API only.
+//   node tests/runner/githostd.ts --serve    (serves its own host on a free port)
+//   PORT=… ACCEPTANCE_TOKEN=… node tests/runner/githostd.ts   (against a host already serving)
+//
+// A person makes an agent and a repository, registers this machine as a runner with
+// `githostd register`, and starts the agent (the start act). The session is a fake `claude`
+// (crates/githostd/tests/fake-claude.ts, as Claude Code's docs describe it): it clones and pushes
+// through githostd's credential helper with the agent's session token, calls githost's /mcp with
+// the headers githostd's headersHelper gives it, leaves a file uncommitted and a process running,
+// and goes idle. Then: githost sees it asleep and its transcript; the person wakes it (the act),
+// then mentions the agent and githost wakes it on its own; the person stops it, and the agent's
+// unpushed work is on ended/<agent>/<time> in its repository, the leftover process is gone, and
+// the transcript is closed. Exit 0 iff every check passes.
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import {
+  createWriteStream,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
+import { randomBytes } from "node:crypto";
+import { servePort } from "../port.ts";
+import { serveSlot } from "../../scripts/serve-slots.ts";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const PORT = await servePort();
+const BASE = `http://127.0.0.1:${PORT}`;
+const ADMIN = process.env.ACCEPTANCE_TOKEN ?? randomBytes(16).toString("hex");
+const R = `gd${Date.now().toString(36)}`;
+const tmp = mkdtempSync(join(tmpdir(), "githostd-served-"));
+// githostd's home: short, for its socket path (the test uses the TCP helper anyway).
+const shortBase = (() => {
+  try {
+    mkdirSync("/tmp/claude", { recursive: true });
+    return "/tmp/claude";
+  } catch {
+    return tmp;
+  }
+})();
+const home = mkdtempSync(join(shortBase, "gd-"));
+
+let failed = 0;
+const children: ChildProcess[] = [];
+
+async function check(name: string, f: () => Promise<void>): Promise<void> {
+  const t = Date.now();
+  try {
+    await f();
+    console.log(`ok   ${name} (${((Date.now() - t) / 1000).toFixed(1)} s)`);
+  } catch (e) {
+    failed++;
+    console.log(`FAIL ${name}: ${e instanceof Error ? e.message : String(e)}`);
+  }
+}
+
+function must(cond: boolean, what: string): void {
+  if (!cond) throw new Error(what);
+}
+
+const sleep = (ms: number): Promise<void> =>
+  new Promise((r) => setTimeout(r, ms));
+
+interface Answer<T> {
+  status: number;
+  json: T;
+  headers: Headers;
+  text: string;
+}
+
+async function call<T>(
+  method: string,
+  path: string,
+  token: string,
+  body?: unknown,
+): Promise<Answer<T>> {
+  const init: RequestInit = {
+    method,
+    headers: {
+      authorization: `Bearer ${token}`,
+      "content-type": "application/json",
+    },
+  };
+  if (body !== undefined) init.body = JSON.stringify(body);
+  const r = await fetch(`${BASE}${path}`, init);
+  const text = await r.text();
+  let json = {} as T;
+  try {
+    json = JSON.parse(text) as T;
+  } catch {
+    // ndjson or empty: the text is kept.
+  }
+  return { status: r.status, json, headers: r.headers, text };
+}
+
+async function ok<T>(
+  method: string,
+  path: string,
+  token: string,
+  body?: unknown,
+): Promise<T> {
+  const r = await call<T>(method, path, token, body);
+  must(
+    r.status >= 200 && r.status < 300,
+    `${method} ${path} → ${r.status}: ${r.text.slice(0, 300)}`,
+  );
+  return r.json;
+}
+
+async function until<T>(
+  what: string,
+  secs: number,
+  f: () => Promise<T | undefined>,
+): Promise<T> {
+  const deadline = Date.now() + secs * 1000;
+  let last: unknown;
+  while (Date.now() < deadline) {
+    try {
+      const v = await f();
+      if (v !== undefined) return v;
+    } catch (e) {
+      last = e;
+    }
+    await sleep(500);
+  }
+  throw new Error(
+    `timed out after ${secs} s waiting for ${what}${last instanceof Error ? ` (${last.message})` : ""}`,
+  );
+}
+
+function git(cwd: string, ...args: string[]): string {
+  // stderr is kept on the error (a refusal is expected in places), not printed.
+  return execFileSync("git", args, {
+    cwd,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    env: {
+      ...process.env,
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_CONFIG_GLOBAL: "/dev/null",
+      GIT_TERMINAL_PROMPT: "0",
+    },
+  }).trim();
+}
+
+async function serve(): Promise<ChildProcess> {
+  const log = createWriteStream(join(tmp, "serve.log"));
+  await serveSlot();
+  const child = spawn("pnpm", ["acceptance:serve"], {
+    cwd: root,
+    env: { ...process.env, PORT: String(PORT), ACCEPTANCE_TOKEN: ADMIN },
+    stdio: ["ignore", "pipe", "pipe"],
+    detached: true,
+  });
+  child.stderr.pipe(log);
+  await new Promise<void>((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error("no ready line")), 900_000);
+    createInterface({ input: child.stdout }).on("line", (l) => {
+      log.write(l + "\n");
+      if (l.includes("ready")) {
+        clearTimeout(t);
+        resolve();
+      }
+    });
+    child.on("exit", (c) =>
+      reject(
+        new Error(`serve exited ${String(c)}; see ${join(tmp, "serve.log")}`),
+      ),
+    );
+  });
+  return child;
+}
+
+/** Stop a detached child and everything in its process group, with time to clean up. */
+async function stopGroup(c: ChildProcess): Promise<void> {
+  if (c.pid === undefined || c.exitCode !== null) return;
+  try {
+    process.kill(-c.pid, "SIGTERM");
+  } catch {
+    c.kill("SIGTERM");
+  }
+  const exited = await Promise.race([
+    new Promise<boolean>((r) => c.once("exit", () => r(true))),
+    sleep(20_000).then(() => false),
+  ]);
+  if (!exited) {
+    try {
+      process.kill(-c.pid, "SIGKILL");
+    } catch {
+      c.kill("SIGKILL");
+    }
+  }
+}
+
+interface Person {
+  name: string;
+  token: string;
+}
+interface Agent {
+  login: string;
+  token?: string;
+}
+interface Repo {
+  full_name: string;
+  clone_url: string;
+}
+interface Runner {
+  id: string;
+}
+interface Session {
+  id: string;
+  state: string;
+  ended_why: string | null;
+  ended_by: string | null;
+  native_id: string | null;
+}
+interface Sessions {
+  state: string;
+  sessions: Session[];
+}
+
+async function main(): Promise<void> {
+  if (process.argv.includes("--serve")) children.push(await serve());
+
+  // githostd, as the person will have built it.
+  execFileSync("cargo", ["build", "--offline", "-q", "-p", "githostd"], {
+    cwd: root,
+    stdio: "inherit",
+  });
+  const githostd = join(root, "target", "debug", "githostd");
+  const fake = join(root, "crates", "githostd", "tests", "fake-claude.ts");
+
+  const person = await ok<Person>("POST", "/api/users", ADMIN, {
+    login: `owner-${R}`,
+  });
+  // The person's agent, with a token of its own for this test's checks (the session never sees it).
+  const repo = await ok<Repo>("POST", "/api/v3/user/repos", person.token, {
+    name: `work-${R}`,
+  });
+  // The person's agent, made as the owner makes one, with a grant that reaches one repository
+  // and one branch: its ended work goes outside that, under the ended/ rule.
+  const made = await ok<{ login: string }>(
+    "POST",
+    "/api/v3/user/agents",
+    person.token,
+    {
+      login: `pilot-${R}`,
+      name: "Pilot",
+      grant: {
+        permissions: { contents: "write", issues: "write", metadata: "read" },
+        repositories: [repo.full_name],
+        refs: ["refs/heads/topic"],
+      },
+    },
+  );
+  await ok(
+    "PUT",
+    `/api/v3/repos/${repo.full_name}/collaborators/${made.login}`,
+    person.token,
+    {
+      permission: "push",
+    },
+  );
+  // A token of the agent's own for this test's checks (the session never sees it).
+  const minted = await ok<{ token: string }>(
+    "POST",
+    `/api/v3/users/${made.login}/tokens`,
+    person.token,
+    {
+      name: "e2e checks",
+      permissions: { contents: "write", metadata: "read" },
+      repositories: [repo.full_name],
+      expires_at: null,
+    },
+  );
+  const agent: Agent = { login: made.login, token: minted.token };
+  const url =
+    repo.clone_url !== "" ? repo.clone_url : `${BASE}/${repo.full_name}.git`;
+  const dir = repo.full_name.split("/")[1] ?? "work";
+  const sessionsPath = `/api/v3/users/${agent.login}/sessions`;
+
+  // Register this machine (the person's token, as the owner's run does), then point githostd at
+  // the fake claude. This sandbox refuses Unix sockets, so the helpers listen on loopback.
+  execFileSync(
+    githostd,
+    [
+      "register",
+      "--home",
+      home,
+      "--host",
+      BASE,
+      "--name",
+      `test-${R}`,
+      "--capacity",
+      "2",
+    ],
+    {
+      env: { ...process.env, GITHOST_TOKEN: person.token },
+      stdio: "inherit",
+    },
+  );
+  const cfg = JSON.parse(
+    readFileSync(join(home, "config.json"), "utf8"),
+  ) as Record<string, unknown>;
+  Object.assign(cfg, {
+    claude: fake,
+    helper: "tcp:127.0.0.1:0",
+    tick_secs: 1,
+    report_secs: 5,
+    min_free_bytes: 0,
+    pass_env: ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM"],
+  });
+  writeFileSync(join(home, "config.json"), JSON.stringify(cfg, null, 2));
+  const runners = await ok<{ runners: Runner[] }>(
+    "GET",
+    "/api/v3/user/runners",
+    person.token,
+  );
+  const runner = must1(
+    runners.runners[0],
+    "the registered runner isn't listed",
+  );
+
+  // What the session does, in its folder.
+  const folder = join(home, "agents", agent.login);
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(
+    join(folder, ".fake-claude.json"),
+    JSON.stringify({
+      // Run again on every resume, so each step is idempotent. githost may already have cloned it.
+      sh: [
+        `[ -d ${dir} ] || git clone -q ${url} ${dir}`,
+        `cd ${dir} && if ! git rev-parse -q --verify refs/heads/topic >/dev/null; then git checkout -qb topic && echo pushed > new.txt && git add new.txt && git commit -qm topic && git push -q origin topic; fi`,
+        `echo not committed > ${dir}/scratch.txt`,
+      ],
+      leave: ["sleep", "600"],
+      probeMcp: true,
+      idleMs: 2500,
+    }),
+  );
+  mkdirSync(join(home, "claude"), { recursive: true });
+  const log = createWriteStream(join(tmp, "githostd.log"));
+  const runnerProc = spawn(githostd, ["run", "--home", home], {
+    env: {
+      ...process.env,
+      CLAUDE_CONFIG_DIR: join(home, "claude"),
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_CONFIG_GLOBAL: "/dev/null",
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+    detached: true,
+  });
+  runnerProc.stdout.pipe(log);
+  runnerProc.stderr.pipe(log);
+  children.push(runnerProc);
+
+  let session = "";
+  const state = async (): Promise<Sessions> =>
+    ok<Sessions>("GET", sessionsPath, person.token);
+  const transcript = async (): Promise<Answer<unknown>> =>
+    call("GET", `${sessionsPath}/${session}/transcript?offset=0`, person.token);
+
+  await check(
+    "start: the start act runs a session on githostd, and it goes running",
+    async () => {
+      const s = await ok<Session>("POST", sessionsPath, person.token, {
+        runner: runner.id,
+        repos: [repo.full_name],
+        message: "Push a topic branch.",
+      });
+      session = s.id;
+      await until("running", 120, async () =>
+        (await state()).sessions[0]?.state === "running" ? true : undefined,
+      );
+    },
+  );
+
+  await check(
+    "the session pushed with its session token through githostd's credential helper",
+    async () => {
+      const line = await until("refs/heads/topic", 60, async () => {
+        const l = git(tmp, "ls-remote", authed(url, agent), "refs/heads/topic");
+        return l !== "" ? l : undefined;
+      });
+      // A push with a session token records the session as its commits' provenance.
+      const sha = line.split(/\s+/)[0] ?? "";
+      const p = await ok<{ sessions: { url: string }[] }>(
+        "GET",
+        `/api/v3/repos/${repo.full_name}/provenance/${sha}`,
+        person.token,
+      );
+      const want = `/agents/${agent.login}/sessions/${session}`;
+      must(
+        p.sessions.some((x) => x.url.endsWith(want)),
+        `the push's provenance doesn't name the session (${want}): ${JSON.stringify(p.sessions)}`,
+      );
+    },
+  );
+
+  await check(
+    "idle: githost sees it asleep, and its transcript shows the MCP accepted the session token",
+    async () => {
+      await until("asleep", 60, async () =>
+        (await state()).state === "asleep" ? true : undefined,
+      );
+      const t = await until("transcript", 30, async () => {
+        const r = await transcript();
+        return r.status === 200 && r.text.includes("mcp_probe") ? r : undefined;
+      });
+      must(
+        /"type":"mcp","server":"githost","ok":true/.test(t.text),
+        `no helper headers: ${t.text.slice(0, 400)}`,
+      );
+      must(
+        /"type":"mcp_probe","server":"githost","status":200/.test(t.text),
+        `/mcp didn't take the token: ${grep(t.text, "mcp_probe")}`,
+      );
+      must(
+        /"status":0/.test(grep(t.text, "git push")),
+        `the push failed: ${grep(t.text, "git push")}`,
+      );
+    },
+  );
+
+  await check(
+    "the process the session left running was stopped when it slept, with a record",
+    async () => {
+      const rec = readFileSync(join(home, "records.jsonl"), "utf8");
+      must(
+        /"state":"asleep".*"swept":\[\{[^\]]*sleep 600/.test(rec),
+        `no sweep recorded: ${grep(rec, "asleep")}`,
+      );
+    },
+  );
+
+  await check(
+    "wake (the act): resumed with its conversation, then asleep again",
+    async () => {
+      const r = await call(
+        "POST",
+        `${sessionsPath}/${session}/wake`,
+        person.token,
+      );
+      must(r.status === 202, `wake → ${r.status} ${r.text}`);
+      await until("running", 60, async () =>
+        (await state()).state === "running" ? true : undefined,
+      );
+      await until("asleep again", 90, async () =>
+        (await state()).state === "asleep" ? true : undefined,
+      );
+      const t = await transcript();
+      must(
+        t.text.includes("(resumed)"),
+        "the transcript doesn't show a resume",
+      );
+    },
+  );
+
+  await check(
+    "wake (a mention from its person): githost wakes it on its own",
+    async () => {
+      await ok("POST", `/api/v3/repos/${repo.full_name}/issues`, person.token, {
+        title: "Over to you",
+        body: `@${agent.login} please look`,
+      });
+      await until("running after the mention", 180, async () =>
+        (await state()).state === "running" ? true : undefined,
+      );
+      await until("asleep after the mention", 90, async () =>
+        (await state()).state === "asleep" ? true : undefined,
+      );
+    },
+  );
+
+  await check(
+    "stop: ended, by the person, with the unpushed work on ended/<agent>/<time>",
+    async () => {
+      const r = await call(
+        "POST",
+        `${sessionsPath}/${session}/stop`,
+        person.token,
+      );
+      must(r.status === 202, `stop → ${r.status} ${r.text}`);
+      const s = await until("ended", 120, async () => {
+        const x = (await state()).sessions.find((y) => y.id === session);
+        return x?.state === "ended" ? x : undefined;
+      });
+      must(s.ended_by === person.name, `ended_by ${String(s.ended_by)}`);
+      const refs = git(
+        tmp,
+        "ls-remote",
+        authed(url, agent),
+        `refs/heads/ended/${agent.login}/*`,
+      );
+      const ref = refs.split(/\s+/)[1] ?? "";
+      must(ref !== "", "no ended branch");
+      const check = join(tmp, "check");
+      git(tmp, "clone", "-q", authed(url, agent), check);
+      git(check, "fetch", "-q", "origin", `${ref}:refs/e2e/kept`);
+      must(
+        git(check, "show", "refs/e2e/kept:scratch.txt") === "not committed",
+        "scratch.txt isn't on the ended branch",
+      );
+      // Authored as the agent's own commits are (githost's git identity for it, from the job).
+      const fmt = "--format=%an <%ae>";
+      const author = git(check, "log", "-1", fmt, "refs/e2e/kept");
+      const own = git(check, "log", "-1", fmt, "origin/topic");
+      must(
+        author === own && author.includes(`+${agent.login}@noreply.`),
+        `the ended commit's author is ${author}; the agent's own commit's is ${own}`,
+      );
+      must(
+        git(check, "log", "-1", "--format=%cn", "refs/e2e/kept") === "githostd",
+        "the ended commit's committer isn't githostd",
+      );
+      // Create-only: the agent can't move or delete its ended work, even with the same ref name.
+      const topic = git(check, "rev-parse", "origin/topic");
+      for (const spec of [`+${topic}:${ref}`, `:${ref}`]) {
+        let refused = false;
+        try {
+          git(check, "push", "-q", authed(url, agent), spec);
+        } catch {
+          refused = true;
+        }
+        must(refused, `the agent's push ${spec} wasn't refused`);
+      }
+      must(
+        git(tmp, "ls-remote", authed(url, agent), ref).startsWith(
+          git(check, "rev-parse", "refs/e2e/kept"),
+        ),
+        "the ended branch moved",
+      );
+      // Its grant still holds outside ended/: another branch is refused.
+      let outside = false;
+      try {
+        git(
+          check,
+          "push",
+          "-q",
+          authed(url, agent),
+          `${topic}:refs/heads/elsewhere`,
+        );
+      } catch {
+        outside = true;
+      }
+      must(outside, "a push outside the agent's grant wasn't refused");
+    },
+  );
+
+  await check("the transcript is closed at the end", async () => {
+    const t = await until("complete", 30, async () => {
+      const r = await transcript();
+      return r.headers.get("x-githost-transcript-complete") === "true"
+        ? r
+        : undefined;
+    });
+    must(
+      t.text.includes("done for now"),
+      "the transcript is missing the session's lines",
+    );
+  });
+
+  await check(
+    "the session heard who started it, and githostd cloned the repository the start named",
+    async () => {
+      const t = await transcript();
+      must(
+        t.text.includes(`From ${person.name}, who started you`),
+        "the prompt doesn't name the starter",
+      );
+      const sh = t.text.split("\n").find((l) => l.includes("git clone"));
+      must(
+        sh !== undefined && sh.includes('"status":0'),
+        `the clone step: ${String(sh)}`,
+      );
+      must(
+        readFileSync(join(folder, dir, ".git", "config"), "utf8").includes(
+          `/${repo.full_name}`,
+        ),
+        "no clone in the folder",
+      );
+    },
+  );
+
+  await check(
+    "retire: the agent's folder is reclaimed, with a record",
+    async () => {
+      const r = await call(
+        "POST",
+        `/api/v3/users/${agent.login}/retire`,
+        person.token,
+      );
+      must(r.status >= 200 && r.status < 300, `retire → ${r.status} ${r.text}`);
+      await until("the folder gone", 90, async () => {
+        try {
+          readFileSync(join(folder, ".fake-claude.json"));
+          return undefined;
+        } catch {
+          return true;
+        }
+      });
+      // The record follows the removal: wait for it.
+      await until("the reclaim record", 30, async () =>
+        readFileSync(join(home, "records.jsonl"), "utf8").includes(
+          '"why":"retired"',
+        )
+          ? true
+          : undefined,
+      );
+    },
+  );
+
+  console.log(
+    failed === 0
+      ? "all checks passed"
+      : `${failed} check(s) failed; logs in ${tmp}`,
+  );
+}
+
+function must1<T>(v: T | undefined, what: string): T {
+  if (v === undefined) throw new Error(what);
+  return v;
+}
+
+function authed(url: string, a: Agent): string {
+  return url.replace("://", `://${a.login}:${a.token ?? ""}@`);
+}
+
+function grep(text: string, needle: string): string {
+  return text
+    .split("\n")
+    .filter((l) => l.includes(needle))
+    .join("\n")
+    .slice(0, 600);
+}
+
+try {
+  await main();
+} catch (e) {
+  failed++;
+  console.log(
+    `FAIL setup: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`,
+  );
+} finally {
+  for (const c of children.reverse()) await stopGroup(c);
+  if (failed === 0) {
+    rmSync(tmp, { recursive: true, force: true });
+    rmSync(home, { recursive: true, force: true });
+  } else {
+    console.log(`kept for a look: ${tmp} and ${home}`);
+  }
+}
+process.exitCode = failed === 0 ? 0 : 1;

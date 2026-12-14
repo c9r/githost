@@ -325,7 +325,7 @@ fn a_wake_that_loses_the_mcp_is_reported_and_a_copy_is_followed() {
     )
     .unwrap();
     fake.push_job(
-        json!({ "id": "b1", "kind": "start", "agent": { "login": "bob" }, "session": "s-bob-1" }),
+        json!({ "id": "b1", "kind": "start", "agent": { "login": "bob" }, "session": "s-bob-1", "transcripts": false }),
     );
     let a = ack_of(&fake, "b1", 60);
     assert_eq!(a["ok"], true, "{a}");
@@ -378,6 +378,12 @@ fn a_wake_that_loses_the_mcp_is_reported_and_a_copy_is_followed() {
     let a = ack_of(&fake, "b3", 60);
     assert_eq!(a["ok"], true, "{a}");
     assert!(r.home.join("agents/bob").exists());
+    // Its program turned transcripts off: nothing went up, through sleep, wake and stop.
+    assert!(
+        fake.calls("/api/runner/sessions/s-bob-1/transcript")
+            .is_empty(),
+        "a transcript went up for a session whose program said off"
+    );
 }
 
 #[test]

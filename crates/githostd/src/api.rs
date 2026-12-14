@@ -47,6 +47,10 @@ pub struct Job {
     pub by: Option<String>,
     #[serde(default)]
     pub repos: Vec<Repo>,
+    /// `false` when the goal repository's `.githost/config` turns transcripts off. Absent, the
+    /// runner's own setting decides; the stricter of the two wins.
+    #[serde(default)]
+    pub transcripts: Option<bool>,
 }
 
 #[derive(Deserialize)]

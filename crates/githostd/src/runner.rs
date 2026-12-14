@@ -37,6 +37,14 @@ pub struct Session {
     /// Transcript bytes githost has.
     #[serde(default)]
     pub transcript_offset: u64,
+    /// Whether githost wants this session's transcript (`false` from the job: its program said
+    /// off). A session adopted after a restart assumes yes; githost refuses an upload it doesn't want.
+    #[serde(default = "yes")]
+    pub transcripts: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -464,6 +472,7 @@ impl Runner {
             launched_at: Some(now()),
             helper_at: None,
             transcript_offset: 0,
+            transcripts: job.transcripts != Some(false),
         };
         // The session is the runner's from here, so the helpers answer for it while it clones.
         self.with_state(|st| {
@@ -987,7 +996,10 @@ impl Runner {
     }
 
     fn upload_transcript(&self, s: &Session, last: bool) {
-        if !self.cfg.transcripts || self.transcript_refused.lock().unwrap().contains(&s.session) {
+        if !self.cfg.transcripts
+            || !s.transcripts
+            || self.transcript_refused.lock().unwrap().contains(&s.session)
+        {
             return;
         }
         self.transcript_at
@@ -1111,6 +1123,7 @@ impl Runner {
                 launched_at: None,
                 helper_at: None,
                 transcript_offset: 0,
+                transcripts: true,
             };
             if row.is_none() && self.transcript_path(&s).is_none() {
                 self.unresumable(
