@@ -32,6 +32,8 @@ export async function createAccount(
     creator?: { id: number; login: string } | undefined;
     grant?: AgentGrant | undefined;
     chain?: ChainLink[] | undefined;
+    /** V9: an agent's budget, micro-dollars. */
+    budget?: number | undefined;
   },
 ): Promise<number | undefined> {
   const made = await registryWrite(env, (r) =>

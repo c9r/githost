@@ -88,7 +88,9 @@ export type NotifySpec = {
       // An agent's session's goal set anew or cleared (facet `goal`): told to the agent alone.
       | "goal"
       // A message to you (facet `message`, its text): events/messages.ts.
-      | "message";
+      | "message"
+      // An agent's budget spent (told to its supervisor) or funded again (told to it): events/budget.ts.
+      | "budget";
     /** Notify this participant even when they are the event's actor (ci_activity: your run failed). */
     self?: boolean | undefined;
     /** This participant's own subject, and so its own thread (collab.overlap: each side is told

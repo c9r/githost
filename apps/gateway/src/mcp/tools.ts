@@ -2483,7 +2483,7 @@ const reportUsage: Tool = {
   name: "report_usage",
   title: "Report usage",
   description:
-    "For githost's plugin: report your session's turns, each with its token sums by model and whether you're working or idle. Recorded as reported; a turn already reported counts once.",
+    "For githost's plugin: report your session's turns, each with its token sums by model and whether you're working or idle. Recorded as reported; a turn already reported counts once. The answer has your budget (V9): `exhausted` when your reported spend has used it up.",
   inputSchema: object(
     {
       session: {
@@ -2528,9 +2528,33 @@ const reportUsage: Tool = {
   },
   shape(status, data) {
     if (status !== 200) return failed(status, data, "report_usage");
-    return toolResult(false, data as Record<string, unknown>);
+    const d = data as Record<string, unknown>;
+    // V9: a spent budget, said in words for the session; `exhausted` for the plugin.
+    return d.exhausted === true
+      ? toolResult(
+          false,
+          d,
+          "Your budget is spent, so you're stopped at your next step. Your supervisor has been told. When it funds you, you go on from here, with your memory.",
+        )
+      : toolResult(false, d);
   },
 };
+
+/** A budget as a supervisor reads it: USD at list prices, as reported. */
+export function budgetView(
+  b: Record<string, unknown>,
+): Record<string, unknown> {
+  return {
+    budget_usd: b.budget_usd,
+    spent_usd: b.spent_usd,
+    allotted_usd: b.allotted_usd,
+    headroom_usd: b.headroom_usd,
+    exhausted: b.exhausted,
+    ...(Array.isArray(b.unpriced_models) && b.unpriced_models.length > 0
+      ? { unpriced_models: b.unpriced_models }
+      : {}),
+  };
+}
 
 // ---- whoami (program projects/platform/issues/runner-identity.md): who you are, and what for ----
 
@@ -2576,6 +2600,19 @@ const whoami = stateful<WhoState>({
     },
     (status, data, _a, ctx, w) => {
       const who = w.who;
+      // V9: its budget, spend and headroom, when it has a budget or has spent (the same read).
+      const b =
+        status === 200 && data !== null && typeof data === "object"
+          ? (data as { budget?: unknown }).budget
+          : undefined;
+      if (
+        b !== null &&
+        typeof b === "object" &&
+        !Array.isArray(b) &&
+        ((b as { budget_usd?: unknown }).budget_usd !== null ||
+          (b as { spent_usd?: unknown }).spent_usd !== 0)
+      )
+        who.budget = budgetView(b as Record<string, unknown>);
       const s = status === 200 ? liveSession(data) : null;
       if (s === null) return toolResult(false, { ...who, session: null });
       const session: Record<string, unknown> = {

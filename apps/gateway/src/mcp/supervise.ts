@@ -3,9 +3,11 @@
 // grant and started with a goal in one act), see how they stand, stop, renew, retire, set a goal,
 // and read a transcript. Each is the REST routes it names (runners/sessions-routes.ts,
 // api/agents.ts), called in-process as the caller: a fixed count, so its ceiling is their sum
-// (tests/api/budget.ts). Messages between agents are notify's; budgets are V9's.
+// (tests/api/budget.ts). Messages between agents are notify's. Budgets (V9): a grant's
+// `budget_usd`, each report's budget beside its state, `budget` for its ledger, and `fund`.
 
 import {
+  budgetView,
   failed,
   object,
   READ,
@@ -160,7 +162,7 @@ const startAgent = stateful<StartState>({
       grant: {
         type: "object",
         description:
-          'Make it first, with this grant, within your own: `{"permissions": {"contents": "write", "issues": "write", …}, "repositories": ["owner/name", …] | "all", "refs"?: [pattern], "paths"?: [path]}`. Leave out to start an agent that exists.',
+          'Make it first, with this grant, within your own: `{"permissions": {"contents": "write", "issues": "write", …}, "repositories": ["owner/name", …] | "all", "refs"?: [pattern], "paths"?: [path], "budget_usd"?: number}`. `budget_usd` is what it may spend, in US dollars at list prices, out of your own headroom when you have a budget (then it is required). Leave out to start an agent that exists.',
       },
       name: {
         type: "string",
@@ -283,6 +285,8 @@ const agents: Tool = {
       since: isObj(r.session) ? r.session.since : null,
       // What its harness reported it used, summed, and whether it's working or idle.
       ...(isObj(r.reported_usage) ? { reported_usage: r.reported_usage } : {}),
+      // Its budget, spend and headroom (V9), when it has a budget or has spent.
+      ...(isObj(r.budget) ? { budget: budgetView(r.budget) } : {}),
     }));
     const last = rows.at(-1);
     return toolResult(false, {
@@ -313,6 +317,7 @@ const agent: Tool = {
       since: data.since,
       session: data.session,
       reported_usage: data.reported_usage,
+      budget: isObj(data.budget) ? budgetView(data.budget) : null,
       sessions: Array.isArray(data.sessions)
         ? (data.sessions as unknown[]).filter(isObj).map(sessionView)
         : [],
@@ -444,6 +449,93 @@ const setGoal = onLive({
       ? "Goal set; it was asleep and is waking to it."
       : "Goal set; it hears it now.",
 });
+
+// ---- budget, fund (V9) ----
+
+const budget: Tool = {
+  name: "budget",
+  title: "A budget and its ledger",
+  description:
+    "An agent's budget (yours, or a report's): what it may spend in US dollars at list prices, what its sessions reported spending, what it handed down to the agents it made, and its headroom; with its ledger, newest first: each change and the state after it.",
+  inputSchema: object(
+    {
+      agent: AGENT,
+      before: {
+        type: "integer",
+        minimum: 1,
+        description: "Older ledger rows: before this row id (a page's `next`).",
+      },
+    },
+    ["agent"],
+  ),
+  annotations: { title: "A budget and its ledger", ...READ },
+  write: false,
+  plan(a) {
+    const login = agentOf(a);
+    if (login === null) return "agent is a login";
+    const before =
+      typeof a.before === "number" && Number.isInteger(a.before)
+        ? `&before=${a.before}`
+        : "";
+    return {
+      method: "GET",
+      path: `/api/v3/users/${encodeURIComponent(login)}/budget?per_page=20${before}`,
+    };
+  },
+  shape(status, data, a) {
+    if (status !== 200 || !isObj(data)) return failed(status, data, "budget");
+    const ledger = Array.isArray(data.ledger)
+      ? (data.ledger as unknown[]).filter(isObj)
+      : [];
+    const last = ledger.at(-1);
+    return toolResult(false, {
+      agent: a.agent,
+      ...budgetView(data),
+      basis: data.basis,
+      ledger,
+      next: ledger.length === 20 && last !== undefined ? last.id : null,
+    });
+  },
+};
+
+const fund: Tool = {
+  name: "fund",
+  title: "Fund an agent",
+  description:
+    "Give a report more budget, in US dollars at list prices: out of your own headroom when you have a budget (an agent funds only the agents it made). One that had spent its budget goes on where it stopped, with its memory: its session is told.",
+  inputSchema: object(
+    {
+      agent: AGENT,
+      amount_usd: {
+        type: "number",
+        exclusiveMinimum: 0,
+        description: "US dollars to add.",
+      },
+    },
+    ["agent", "amount_usd"],
+  ),
+  annotations: { title: "Fund an agent", ...WRITE_ONCE },
+  write: true,
+  plan(a) {
+    const login = agentOf(a);
+    if (login === null) return "agent is a login";
+    if (typeof a.amount_usd !== "number") return "amount_usd is a number";
+    return {
+      method: "POST",
+      path: `/api/v3/users/${encodeURIComponent(login)}/budget`,
+      body: { amount_usd: a.amount_usd },
+    };
+  },
+  shape(status, data, a) {
+    if (status !== 200 || !isObj(data)) return failed(status, data, "fund");
+    const h = typeof data.headroom_usd === "number" ? data.headroom_usd : null;
+    return toolResult(
+      false,
+      { agent: a.agent, ...budgetView(data), resumed: data.resumed },
+      `Funded ${String(a.agent)}${h !== null ? `: $${h.toFixed(2)} to spend` : ""}${data.resumed === true ? "; it goes on" : ""}.`,
+    );
+  },
+};
 
 // ---- retire_agent ----
 
@@ -590,4 +682,6 @@ export const SUPERVISOR_TOOLS: Tool[] = [
   renewAgent,
   retireAgent,
   transcript,
+  budget,
+  fund,
 ];

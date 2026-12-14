@@ -12,6 +12,8 @@
 // Subrequests per request, besides the router's authentication: at most 5 (creating an org's
 // agent: the org's owner view, its list, the Registry, the agent's Account DO, the list again).
 import { tokensOut } from "../runners/sessions-routes";
+import * as BudgetSql from "../runners/budget-sql";
+import { usd } from "../runners/prices";
 import { CASCADE_BUDGET } from "../accounts/cascade";
 import type { AccountInfo, OwnedAgent } from "../accounts/account";
 import { MAX_AGENTS, MAX_CHAIN } from "../accounts/account";
@@ -116,6 +118,11 @@ function agentShape(
                   activity_since: iso(a.usage.activitySince),
                 },
         }
+      : {}),
+    // githost's (V9): its budget in notional USD, what its sessions reported spending at list
+    // prices, and what it handed down; null: none set and nothing spent yet.
+    ...(a.budget !== undefined
+      ? { budget: a.budget === null ? null : BudgetSql.budgetOut(a.budget) }
       : {}),
     html_url: `${origin}/${encodeURIComponent(a.login)}`,
     // Lists only: what it reaches and when it last pushed, from the index.
@@ -343,6 +350,8 @@ async function treeOf(
   chain: ChainLink[];
   grant: AgentGrant | null;
   names: Map<number, string>;
+  /** V9: its budget, micro-dollars (grant.budget_usd); null: none given. */
+  budget: number | null;
 }> {
   const caller = c.auth?.account ?? null;
   const asAgent = c.params.org === undefined && caller?.type === "Bot";
@@ -385,7 +394,14 @@ async function treeOf(
         422,
         "an agent making an agent gives it a grant: {permissions, repositories, refs?, paths?, expires_at?} within its own",
       );
-    return { owner, creator, chain, grant: null, names: new Map() };
+    return {
+      owner,
+      creator,
+      chain,
+      grant: null,
+      names: new Map(),
+      budget: null,
+    };
   }
   const input = parseGrant(v.grant);
   if (typeof input === "string") return ghFail(422, input);
@@ -415,7 +431,7 @@ async function treeOf(
     : null;
   if (excess !== null)
     ghFail(422, `the grant exceeds this agent's own: ${excess}`);
-  return { owner, creator, chain, grant, names };
+  return { owner, creator, chain, grant, names, budget: input.budget };
 }
 
 async function createAgent(c: V3Ctx): Promise<Response> {
@@ -450,6 +466,55 @@ async function createAgent(c: V3Ctx): Promise<Response> {
   // Refused, as PATCH /user refuses it, not cut.
   if (name.length > MAX_NAME)
     ghFail(422, `name is at most ${MAX_NAME} characters`);
+  // V9: an agent making one gives it a budget out of its own headroom, when it has a budget
+  // (budgets only narrow, as grants do): allotted first, released if the agent isn't made. 1 call
+  // (+ 1 to undo).
+  const caller = c.auth?.account ?? null;
+  const allotter =
+    caller?.type === "Bot" && c.params.org === undefined ? caller.login : null;
+  let allotted = false;
+  if (allotter !== null) {
+    const r = await accountStub(c.env, allotter).allotBudget(
+      login,
+      tree.budget,
+      allotter,
+    );
+    if ("needs" in r)
+      ghFail(
+        422,
+        `an agent with a budget gives each agent it makes one: grant.budget_usd, at most its headroom ($${usd(r.needs)})`,
+      );
+    if ("short" in r)
+      ghFail(
+        422,
+        `grant.budget_usd exceeds this agent's headroom ($${usd(r.short)})`,
+      );
+    allotted = "state" in r;
+  }
+  // Released only while no agent was made (a refused place, a login taken): once its account
+  // exists it holds the budget, and a later failure surfaces as itself.
+  const made = { account: false };
+  try {
+    return await makeAgent(c, tree, login, name, made);
+  } catch (e) {
+    if (allotter !== null && allotted && tree.budget !== null && !made.account)
+      await accountStub(c.env, allotter).releaseBudget(
+        login,
+        tree.budget,
+        allotter,
+      );
+    throw e;
+  }
+}
+
+async function makeAgent(
+  c: V3Ctx,
+  tree: Awaited<ReturnType<typeof treeOf>>,
+  login: string,
+  name: string,
+  made: { account: boolean },
+): Promise<Response> {
+  const owner = tree.owner;
   const list = accountStub(c.env, owner.login);
   // Reserve the place first, so a full list never leaves an agent nobody lists.
   const r = await list.addAgent(login);
@@ -458,7 +523,7 @@ async function createAgent(c: V3Ctx): Promise<Response> {
   if (r === "team")
     ghFail(
       422,
-      `${owner.login} has a team called ${bare}: an organization's teams and agents share one set of names`,
+      `${owner.login} has a team called ${scopedParts(login)?.name ?? login}: an organization's teams and agents share one set of names`,
     );
   if (typeof r === "object") {
     // The owner's plan allows no more agents (src/plans).
@@ -473,12 +538,16 @@ async function createAgent(c: V3Ctx): Promise<Response> {
     creator: tree.creator ?? undefined,
     grant: tree.grant ?? undefined,
     chain: tree.chain,
+    budget: tree.budget ?? undefined,
   });
   if (id === undefined) {
     await list.dropAgent(login);
     ghFail(422, "login taken");
   }
-  await list.agentMade(login, id!, name, tree.creator?.login ?? null);
+  made.account = true;
+  const budget =
+    tree.budget === null ? null : { ...BudgetSql.NONE, budget: tree.budget };
+  await list.agentMade(login, id!, name, tree.creator?.login ?? null, budget);
   return ghJson(
     agentShape(
       c.origin,
@@ -490,6 +559,7 @@ async function createAgent(c: V3Ctx): Promise<Response> {
         createdAt: Date.now(),
         revoked: false,
         creator: tree.creator?.login ?? null,
+        budget,
       },
       undefined,
       tree,
