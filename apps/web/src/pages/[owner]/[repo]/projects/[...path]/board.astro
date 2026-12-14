@@ -91,7 +91,7 @@ const columnSaid = (e: ApiError): string => {
   return `${m.charAt(0).toUpperCase()}${m.slice(1)}${/[.!?]$/.test(m) ? "" : "."}`;
 };
 // Changing the columns: a commit to the project's schema file, for someone who may write it.
-const canColumns = canSteer && (read?.columns_editable ?? true);
+const canColumns = canSteer && read?.columns_editable === true;
 const op = Astro.request.method === "POST" ? String((await Astro.request.clone().formData().catch(() => null))?.get("op") ?? "") : "";
 let columnForm: { op: "add" | "rename"; from: string; value: string; error: string } | undefined;
 if (op === "add" || op === "rename") {
