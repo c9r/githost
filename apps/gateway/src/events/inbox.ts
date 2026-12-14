@@ -3,7 +3,7 @@ import { budgetEntryPoints, CountedDurableObject } from "../counted";
 import { applyAspectMigrations, baseline, type Migration } from "../migrate";
 import type { Env } from "../env";
 import type { NotifySpec, RepoRef, WatchMatch } from "./emit";
-import { pruneByTime, retain, retainBy } from "../retention";
+import { pruneByTime, retain, retainBy, RETRY_FIRST_MS } from "../retention";
 import inbox0002 from "../../migrations/inbox/0002-threads-age.sql";
 import inbox0003 from "../../migrations/inbox/0003-involve.sql";
 import inbox0004 from "../../migrations/inbox/0004-involved-author.sql";
@@ -904,10 +904,20 @@ export class Inbox extends CountedDurableObject<Env> {
     if (this.env.WAKE !== undefined) await this.env.WAKE.send(m);
   }
 
-  /** wakeTurn, with its next look put on the alarm's "wake" pass. */
+  /**
+   * wakeTurn, with its next look put on the alarm's "wake" pass. A send that fails leaves the
+   * pass due at the first retry, so a request (deliver, asleep) that judged it doesn't lose the
+   * wake: on the alarm, retain's own backoff covers it; on a request, nothing else would arm it.
+   */
   private async judgeWake(login: string | undefined, t: number): Promise<void> {
     if (this.env.WAKE === undefined) return;
-    const next = await this.wakeTurn(login, t);
+    let next: number | undefined;
+    try {
+      next = await this.wakeTurn(login, t);
+    } catch (e) {
+      await retainBy(this.ctx.storage, "wake", t + RETRY_FIRST_MS);
+      throw e;
+    }
     if (next !== undefined) await retainBy(this.ctx.storage, "wake", next);
   }
 
