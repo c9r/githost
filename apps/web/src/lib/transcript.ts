@@ -298,10 +298,15 @@ export function ownAct(
   return at >= s.start && (s.end === null || at <= s.end);
 }
 
-const SESSION_PAGE = /^\/agents\/[^/]+\/sessions\/[0-9a-f]{20}\/?$/;
+// A session's page, its agent's login either encoded (`ada%2Fada-runs`, as githost's web links it) or
+// with its slash as is (`ada/ada-runs`, as provenance writes it): compared decoded.
+const SESSION_PAGE = /^\/agents\/.+\/sessions\/[0-9a-f]{20}\/?$/;
 const pathOf = (url: string): string => {
   try {
-    return new URL(url, "http://x").pathname;
+    return decodeURIComponent(new URL(url, "http://x").pathname).replace(
+      /\/$/,
+      "",
+    );
   } catch {
     return "";
   }
@@ -309,12 +314,6 @@ const pathOf = (url: string): string => {
 
 /** Whether a session URL names this session's page (on whatever host wrote it). */
 export function sameSession(url: string, page: string): boolean {
-  try {
-    return (
-      new URL(url).pathname.replace(/\/$/, "") ===
-      new URL(page, "http://x").pathname.replace(/\/$/, "")
-    );
-  } catch {
-    return false;
-  }
+  const p = pathOf(url);
+  return p !== "" && p === pathOf(page);
 }

@@ -106,6 +106,28 @@ void test("acts: a push's session page decides; without one, the session's time 
   );
 });
 
+void test("a scoped agent's session page matches with its login's slash encoded or not", () => {
+  const mine = "/agents/ada%2Fada-runs/sessions/0123456789abcdef0123";
+  const s = { start: T0, end: at(10), url: mine };
+  assert.equal(
+    ownAct(
+      at(30),
+      "https://h.example/agents/ada/ada-runs/sessions/0123456789abcdef0123",
+      s,
+    ),
+    true,
+  );
+  assert.equal(
+    ownAct(
+      at(3),
+      "https://h.example/agents/ada/ada-runs/sessions/fedcba9876543210fedc",
+      s,
+    ),
+    false,
+  );
+  assert.equal(ownAct(at(30), `https://h.example${mine}`, s), true);
+});
+
 void test("an act follows the last line at or before it: a push in a tool follows the tool", () => {
   const { rows } = parse(jsonl + "\n");
   const act = {
