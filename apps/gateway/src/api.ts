@@ -22,13 +22,14 @@ import { importRoutes } from "./imports";
 import { actorOf } from "./events/emit";
 import { setMembership } from "./accounts/orgs";
 import {
-  accountStub,
   type Env,
   json,
   publicOrigin,
   registry,
   repoStub,
   sha256Hex,
+  accountStub,
+  accountStubByLogin,
 } from "./env";
 import { matchesAny } from "./patterns";
 import type { Kind, Principal } from "./registry";
@@ -1066,7 +1067,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
         t.login.toLowerCase() !== name.toLowerCase()
       )
         fail(401, "bad name or token");
-      const out = await accountStub(env, t!.login).signIn(
+      const out = await accountStubByLogin(env, t!.login).signIn(
         await sha256Hex(token),
       );
       if (out === null)
@@ -1090,7 +1091,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     if (m === "DELETE") {
       const a = await authenticate(env, req);
       if (a.session !== null && a.account !== null)
-        await accountStub(env, a.account.login).endSession(
+        await accountStub(env, a.account).endSession(
           await sha256Hex(a.session),
         );
       const h = new Headers({
@@ -1161,7 +1162,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     if (auth.account === null) fail(401, "authentication required");
     // By org, `after` the last one; 500 when no limit is asked, all there was before paging.
     return json(
-      await accountStub(env, auth.account!.login).memberships(
+      await accountStub(env, auth.account!).memberships(
         url.searchParams.get("after") ?? "",
         limitParam(url, 500, 500),
       ),
@@ -1291,7 +1292,8 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
       optStr(v.fullName ?? v.display_name, "fullName", 200) ?? "";
     // An agent of a person or org goes in its owner's list too, as one its owner made would
     // (api/agents.ts createAgent): its place reserved first, so a full list leaves no stray agent.
-    const list = listing !== undefined ? accountStub(env, listing) : null;
+    const list =
+      listing !== undefined ? accountStubByLogin(env, listing) : null;
     if (list !== null) {
       const r = await list.addAgent(name);
       if (r === "full") fail(422, "the owner has as many agents as it may");
@@ -1327,7 +1329,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     const t =
       v.token === false
         ? null
-        : await accountStub(env, name).createToken({
+        : await accountStub(env, { id: id!, login: name }).createToken({
             name: "initial",
             full: true,
           });
@@ -1364,7 +1366,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
         403,
         "fine-grained tokens can't set grants; use a session or a full-access token",
       );
-    const stub = accountStub(env, parts[2]);
+    const stub = accountStubByLogin(env, parts[2]);
     const a = await stub.profile();
     if (a === null || a.type !== "Bot") fail(404, "no such agent");
     const SET = "this agent's grant is set; its creator makes a new agent";
@@ -1387,7 +1389,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
           fail(422, "grant: required (an agent's grant can't be removed)"));
     const parent =
       a!.creator !== null && a!.chain[0]?.type === "Bot"
-        ? ((await accountStub(env, a!.creator.login).profile())?.grant ?? null)
+        ? ((await accountStub(env, a!.creator).profile())?.grant ?? null)
         : null;
     const excess = exceeds(
       g.grant,
@@ -1423,7 +1425,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
           403,
           "a session token can't rotate: it lives only as long as its session",
         );
-      const stub = accountStub(env, name);
+      const stub = accountStubByLogin(env, name);
       // Rotation ends every credential, then (an explicit administrator's or the principal's own
       // act) restores the account so the new token works: the one documented way an
       // administrator un-revokes a principal.
@@ -1436,14 +1438,14 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
       await Promise.all([
         registryWrite(env, (r) => r.setRevoked(name, false)),
         listing !== undefined
-          ? accountStub(env, listing).markAgent(name, false)
+          ? accountStubByLogin(env, listing).markAgent(name, false)
           : null,
       ]);
       return json({ name, token: t!.token }, 201);
     }
     if (m === "DELETE") {
       if (!p.admin) fail(403, "administrators only");
-      const stub = accountStub(env, name);
+      const stub = accountStubByLogin(env, name);
       // V2-2: and everything below it (accounts/cascade.ts); the first few before this answers.
       const r = await stub.revokeTree(
         actorOf(auth.actor.name, auth.actor.kind, auth.subject.id),
@@ -1456,7 +1458,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
       await Promise.all([
         registryWrite(env, (r) => r.setRevoked(name, true)),
         listing !== undefined
-          ? accountStub(env, listing).markAgent(name, true)
+          ? accountStubByLogin(env, listing).markAgent(name, true)
           : null,
       ]);
       return new Response(null, { status: 204 });
@@ -1519,7 +1521,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     if (parts[2] !== undefined && parts.length === 3) {
       if (parts[2].toLowerCase() === ACCEPTANCE_ORG)
         await ensureAcceptanceOrg(env);
-      const stub = accountStub(env, parts[2]);
+      const stub = accountStubByLogin(env, parts[2]);
       const a = await stub.profile();
       if (a === null) fail(404, "not found");
       return json({
@@ -1741,7 +1743,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
       stub = repoStub(env, r.full);
     } else if (object === "account") {
       name = str(v.name, "name", 100);
-      stub = accountStub(env, name);
+      stub = accountStubByLogin(env, name);
     } else stub = registry(env);
     let done: { bookmark: string; undo: string };
     try {
@@ -1797,7 +1799,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
       const owner = optStr(v.owner, "owner", 100) ?? ACCEPTANCE_ORG;
       // Site admins create anywhere; people in their own namespace; org owners in their org.
       if (!p.admin && owner.toLowerCase() !== p.name.toLowerCase()) {
-        const view = await accountStub(env, owner).ownerView(p.name);
+        const view = await accountStubByLogin(env, owner).ownerView(p.name);
         if (view?.membership?.role !== "owner")
           fail(403, "only administrators, the owner, or the org's owners");
       }

@@ -12,7 +12,7 @@
 // work:     Inbox 1 + ≤ RETIRE_PAGE Repo, and on the last page one notice (1 sendBatch).
 import type { ChainLink, Subject } from "../auth/can";
 import type { AccountInfo } from "./account";
-import { accountStub, type Env, repoStub } from "../env";
+import { type Env, repoStub, accountStubByLogin, ownerStub } from "../env";
 import { registryWrite } from "../registry-client";
 import type { EventActor } from "../events/emit";
 import { inboxStub } from "../events/notify";
@@ -206,12 +206,15 @@ export async function moveChildren(
   const toChain = agent.chain[0]?.id === s.to.id ? agent.chain.slice(1) : [];
   const moved = (
     await Promise.all(
-      logins.map((l) => accountStub(env, l).reparent(s.to!, toChain)),
+      logins.map((l) => accountStubByLogin(env, l).reparent(s.to!, toChain)),
     )
   ).filter(Boolean).length;
   await registryWrite(env, (r) => r.setCreator(logins, s.to!.id));
   if (agent.owner !== null)
-    await accountStub(env, agent.owner).setAgentsCreator(logins, s.to.login);
+    await ownerStub(env, agent.owner, agent.ownerId).setAgentsCreator(
+      logins,
+      s.to.login,
+    );
   return { moved, logins, next };
 }
 
@@ -233,6 +236,8 @@ export async function rechainPage(
     { id: parent.id, login: parent.login, type: "Bot" },
     ...parent.chain,
   ];
-  await Promise.all(logins.map((l) => accountStub(env, l).restoreChain(chain)));
+  await Promise.all(
+    logins.map((l) => accountStubByLogin(env, l).restoreChain(chain)),
+  );
   return next;
 }

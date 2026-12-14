@@ -36,7 +36,7 @@ import tenant0015 from "../migrations/tenant/0015-team-resync.sql";
 import tenant0016 from "../migrations/tenant/0016-seq-marks.sql";
 import tenant0017 from "../migrations/tenant/0017-feed-agent-nocase.sql";
 import tenant0018 from "../migrations/tenant/0018-org-first-seen.sql";
-import { accountStub, registry, repoStub, tenantStub } from "./env";
+import { registry, repoStub, tenantStub, accountStubByLogin } from "./env";
 import kinds0001 from "../migrations/kinds/0001-tenant.sql";
 import { REACH_PAGE, REACH_RESEND_MS } from "./registry";
 import type { RepoRow as SearchRepoRow, Search } from "./search/meta";
@@ -933,7 +933,7 @@ export class Tenant extends CountedDurableObject<Env> {
       const org = this.orgLogin();
       if (org === undefined) return (drop(), true);
       if (j.kind === "members") {
-        const page = await accountStub(this.env, org).memberPage(
+        const page = await accountStubByLogin(this.env, org).memberPage(
           j.after,
           RESYNC_PAGE,
         );
@@ -949,7 +949,7 @@ export class Tenant extends CountedDurableObject<Env> {
       }
       const after =
         j.after === "" ? null : (JSON.parse(j.after) as [number, string]);
-      const page = await accountStub(this.env, org).teamPage(
+      const page = await accountStubByLogin(this.env, org).teamPage(
         after,
         TEAM_RESYNC_PAGE,
       );
@@ -3191,7 +3191,7 @@ export class Tenant extends CountedDurableObject<Env> {
       .toArray();
     const [orgSeq, ...seqs] = await Promise.allSettled([
       org !== undefined
-        ? accountStub(this.env, org)
+        ? accountStubByLogin(this.env, org)
             .memberPage("", 1)
             .then((p) => p.seq)
         : Promise.resolve(null),

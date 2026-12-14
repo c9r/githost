@@ -5,7 +5,7 @@
 // resolve, a grant whose repositories aren't back yet (set later, PUT /api/admin/accounts/:name/grant),
 // or an org's agent from a backup that couldn't say who made it.
 import type { AgentGrant, ChainLink } from "../auth/can";
-import { accountStub, type Env } from "../env";
+import { type Env, accountStub } from "../env";
 import { accountsForWrite } from "../registry-client";
 import type { AccountInfo } from "./account";
 import { MAX_CHAIN } from "./account";
@@ -85,7 +85,7 @@ export async function restoreTree(
     if (c !== undefined && (okPerson || sameOwner)) {
       const up =
         c.type === "Bot"
-          ? ((await accountStub(env, c.login).profile())?.chain ?? null)
+          ? ((await accountStub(env, c).profile())?.chain ?? null)
           : [];
       if (up !== null && up.length < MAX_CHAIN) {
         creator = { id: c.id, login: c.login };

@@ -9,7 +9,13 @@ import { pitrPrepare, type PitrResult, type PitrTarget } from "../pitr";
 import { applyAspectMigrations, baseline, type Migration } from "../migrate";
 import type { Role } from "../auth/actions";
 import type { AgentGrant, ChainLink, TokenLimits } from "../auth/can";
-import { type Env, sha256Hex } from "../env";
+import {
+  type Env,
+  sha256Hex,
+  accountStub,
+  accountStubByLogin,
+  ownerStub,
+} from "../env";
 import {
   actorOf,
   emit,
@@ -1831,9 +1837,7 @@ export class Account extends CountedDurableObject<Env> {
       );
     const [reached] = await Promise.all([
       this.cascadePage(budget),
-      listed
-        ? null
-        : listRevoked(this.env, { login: a.login, owner: a.owner ?? null }),
+      listed ? null : listRevoked(this.env, a),
     ]);
     if (this.cascadeState() !== undefined)
       await alarmBy(this.ctx.storage, Date.now() + 50);
@@ -1863,11 +1867,7 @@ export class Account extends CountedDurableObject<Env> {
     }
     const share = Math.floor((budget - rows.length) / rows.length);
     const out = await Promise.allSettled(
-      rows.map((c) =>
-        this.env.ACCOUNT.get(
-          this.env.ACCOUNT.idFromName(c.login.toLowerCase()),
-        ).revokeTree(s.by, share),
-      ),
+      rows.map((c) => accountStub(this.env, c).revokeTree(s.by, share)),
     );
     // The cursor stops before the first that failed: the alarm tries it again (revoking twice is harmless).
     let after = s.after;
@@ -2156,17 +2156,10 @@ export class Account extends CountedDurableObject<Env> {
       JSON.stringify(chain),
     );
     // V2-2: its new creator's list has it, so a revoke there reaches it, and its old one's doesn't.
-    const was =
-      a.creator !== null && a.creator.id !== to.id ? a.creator.login : null;
+    const was = a.creator !== null && a.creator.id !== to.id ? a.creator : null;
     await Promise.all([
-      this.env.ACCOUNT.get(
-        this.env.ACCOUNT.idFromName(to.login.toLowerCase()),
-      ).addChild(a.id, a.login),
-      was !== null
-        ? this.env.ACCOUNT.get(
-            this.env.ACCOUNT.idFromName(was.toLowerCase()),
-          ).dropChild(a.id)
-        : null,
+      accountStub(this.env, to).addChild(a.id, a.login),
+      was !== null ? accountStub(this.env, was).dropChild(a.id) : null,
     ]);
     await alarmBy(this.ctx.storage, Date.now() + 100);
     return true;
@@ -2251,9 +2244,7 @@ export class Account extends CountedDurableObject<Env> {
         s.listed !== true
       ) {
         // Its owner's list shows it revoked (one call, once; the Registry already does).
-        await this.env.ACCOUNT.get(
-          this.env.ACCOUNT.idFromName(a.owner.toLowerCase()),
-        ).markAgent(a.login, true);
+        await ownerStub(this.env, a.owner, a.ownerId).markAgent(a.login, true);
         s.listed = true;
       }
       if (s.phase === "children") {
@@ -2272,9 +2263,7 @@ export class Account extends CountedDurableObject<Env> {
       } else {
         // `to`'s grant and chain, once: each Repo DO resolves its reach from them.
         if (s.to !== null && s.toSubject === undefined) {
-          const info = await this.env.ACCOUNT.get(
-            this.env.ACCOUNT.idFromName(s.to.login.toLowerCase()),
-          ).profile();
+          const info = await accountStub(this.env, s.to).profile();
           if (info !== null) s.toSubject = subjectOf(info);
           else s.to = null; // its creator is gone: nobody to hand to
           this.sql.exec("UPDATE account SET retire = ?", JSON.stringify(s));
@@ -2380,7 +2369,7 @@ export class Account extends CountedDurableObject<Env> {
   private payer(): DurableObjectStub<Account> | undefined {
     const a = this.info();
     return a?.type === "Bot" && a.owner !== null
-      ? this.env.ACCOUNT.get(this.env.ACCOUNT.idFromName(a.owner.toLowerCase()))
+      ? ownerStub(this.env, a.owner, a.ownerId)
       : undefined;
   }
 
@@ -2745,10 +2734,7 @@ export class Account extends CountedDurableObject<Env> {
     // that made it makes no further call.
     if (creator.toLowerCase() === this.info()?.login.toLowerCase())
       await this.addChild(id, login);
-    else
-      await this.env.ACCOUNT.get(
-        this.env.ACCOUNT.idFromName(creator.toLowerCase()),
-      ).addChild(id, login);
+    else await accountStubByLogin(this.env, creator).addChild(id, login);
   }
 
   dropAgent(login: string): void {
@@ -3474,8 +3460,7 @@ export class Account extends CountedDurableObject<Env> {
       .toArray()[0];
     if (j === undefined) return;
     const org = this.info()!.login;
-    const stub = (l: string) =>
-      this.env.ACCOUNT.get(this.env.ACCOUNT.idFromName(l.toLowerCase()));
+    const stub = (l: string) => accountStubByLogin(this.env, l);
     try {
       if (j.kind === "back") {
         const rows = this.sql
@@ -4003,9 +3988,11 @@ export class Account extends CountedDurableObject<Env> {
       c.session !== null
         ? (SessionsSql.get(this.sql, c.session)?.runner ?? null)
         : null;
-    await this.env.ACCOUNT.get(
-      this.env.ACCOUNT.idFromName(a.owner.toLowerCase()),
-    ).agentSessionState(a.login, c, runner);
+    await ownerStub(this.env, a.owner, a.ownerId).agentSessionState(
+      a.login,
+      c,
+      runner,
+    );
   }
 
   /**
@@ -4080,9 +4067,7 @@ export class Account extends CountedDurableObject<Env> {
     let picked: RunnerPick | null = null;
     if (o.runner === null && resumes === null) {
       // Before anything is read here: what follows sees this DO as it is after the call.
-      picked = await this.env.ACCOUNT.get(
-        this.env.ACCOUNT.idFromName(a.owner.toLowerCase()),
-      ).pickRunner();
+      picked = await ownerStub(this.env, a.owner, a.ownerId).pickRunner();
       if (picked === null) return { refused: "no-runner" };
     }
     const runner = o.runner ?? resumes?.runner ?? picked!.id;
@@ -4683,9 +4668,7 @@ export class Account extends CountedDurableObject<Env> {
       const live = SessionsSql.live(this.sql);
       const r =
         live !== undefined ? UsageSql.ofSession(this.sql, live.id) : null;
-      await this.env.ACCOUNT.get(
-        this.env.ACCOUNT.idFromName(a.owner.toLowerCase()),
-      ).agentUsage(a.login, {
+      await ownerStub(this.env, a.owner, a.ownerId).agentUsage(a.login, {
         tokens: UsageSql.total(UsageSql.agentTotals(this.sql)),
         activity: r?.activity ?? null,
         activitySince: r?.activitySince ?? null,

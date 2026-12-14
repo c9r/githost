@@ -17,7 +17,7 @@ import { repoName } from "../src/accounts/names";
 import { authorize } from "../src/auth/authorize";
 import { mintJobToken } from "../src/auth/jobtoken";
 import { metered, RateLimited } from "../src/auth/meter";
-import { accountStub, repoStub } from "../src/env";
+import { accountStubByLogin, repoStub } from "../src/env";
 import type { Repo } from "../src/repo";
 import type { Account } from "../src/accounts/account";
 import { planOf } from "../src/api/graphql/plan";
@@ -39,7 +39,7 @@ const req = (headers: Record<string, string>) =>
 describe("charge()", () => {
   it("counts per window, refuses past the limit without counting, and resets", async () => {
     await runInDurableObject(
-      accountStub(env, "rl-unit-1"),
+      accountStubByLogin(env, "rl-unit-1"),
       (_: Account, state) => {
         const sql = state.storage.sql;
         ensureRateTables(sql);
@@ -91,7 +91,7 @@ describe("charge()", () => {
 
   it("the secondary limit: a sliding window over writes, refused with Retry-After", async () => {
     await runInDurableObject(
-      accountStub(env, "rl-unit-2"),
+      accountStubByLogin(env, "rl-unit-2"),
       (_: Account, state) => {
         const sql = state.storage.sql;
         ensureRateTables(sql);

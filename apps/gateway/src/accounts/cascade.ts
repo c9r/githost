@@ -6,7 +6,7 @@
 // (≤ MAX_CHAIN) times one alarm hop.
 import type { EventActor } from "../events/emit";
 import { query } from "../d1";
-import { type Env } from "../env";
+import { type Env, ownerStub } from "../env";
 import { registryWrite } from "../registry-client";
 import { ACCEPTANCE_ORG } from "./names";
 
@@ -44,14 +44,12 @@ export function cascadeShape(s: CascadeState, remaining: number) {
  */
 export async function listRevoked(
   env: Env,
-  a: { login: string; owner: string | null },
+  a: { login: string; owner: string | null; ownerId: number | null },
 ): Promise<void> {
   await Promise.all([
     registryWrite(env, (r) => r.setRevoked(a.login, true)),
     a.owner !== null && a.owner.toLowerCase() !== ACCEPTANCE_ORG
-      ? env.ACCOUNT.get(
-          env.ACCOUNT.idFromName(a.owner.toLowerCase()),
-        ).markAgent(a.login, true)
+      ? ownerStub(env, a.owner, a.ownerId).markAgent(a.login, true)
       : null,
   ]);
 }

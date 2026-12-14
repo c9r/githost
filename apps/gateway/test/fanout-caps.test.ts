@@ -1,7 +1,7 @@
 // Fan-out past its page: every recipient is reached (program limits-fanout-recipients).
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
-import { accountStub, repoStub, tenantStub } from "../src/env";
+import { accountStubByLogin, repoStub, tenantStub } from "../src/env";
 import { ROLES_MAX } from "../src/tenant";
 import { queuedBases } from "../src/pulls/queue";
 import { EVENT_REFS, record, step } from "../src/overlap/store";
@@ -11,7 +11,7 @@ import { NOTICE_RECIPIENTS } from "../src/events/notify";
 
 describe("an org notice past NOTICE_RECIPIENTS owners", () => {
   it("reaches every owner, a page now and the rest on the alarm", async () => {
-    const stub = accountStub(env, "fan-org");
+    const stub = accountStubByLogin(env, "fan-org");
     expect(
       await stub.create({
         id: 990_501,

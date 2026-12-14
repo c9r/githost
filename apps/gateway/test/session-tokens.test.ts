@@ -4,7 +4,7 @@
 // the session has ended or the hour is up. It can't make or rotate tokens: they'd outlive it.
 import { env, runInDurableObject, SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { accountStub } from "../src/env";
+import { accountStubByLogin } from "../src/env";
 
 const ADMIN = {
   authorization: "Bearer test-admin",
@@ -154,7 +154,7 @@ describe("session tokens", () => {
       200,
     );
     // The hour is up.
-    await runInDurableObject(accountStub(env, agent), (_, state) => {
+    await runInDurableObject(accountStubByLogin(env, agent), (_, state) => {
       state.storage.sql.exec(
         "UPDATE session_tokens SET expires_at = ?",
         Date.now() - 1,
@@ -179,7 +179,7 @@ describe("session tokens", () => {
       200,
     );
     // The hour is past (its runner never acked): no token, and the last one is refused.
-    await runInDurableObject(accountStub(env, agent), (_, state) => {
+    await runInDurableObject(accountStubByLogin(env, agent), (_, state) => {
       state.storage.sql.exec(
         "UPDATE account SET retired_at = ?",
         Date.now() - 3600_000 - 1,
@@ -193,7 +193,7 @@ describe("session tokens", () => {
 
   it("a revoked agent's runner mints nothing", async () => {
     const { agent, runner, session } = await running("st-rev");
-    await runInDurableObject(accountStub(env, agent), (_, state) => {
+    await runInDurableObject(accountStubByLogin(env, agent), (_, state) => {
       state.storage.sql.exec("UPDATE account SET revoked_at = ?", Date.now());
     });
     expect(await mint(runner, session)).toMatchObject({ status: 409 });

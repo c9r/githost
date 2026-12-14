@@ -6,7 +6,12 @@
 // (x-githost-truncated).
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { accountStub, repoStub, sha256Hex, tenantStub } from "../src/env";
+import {
+  accountStubByLogin,
+  repoStub,
+  sha256Hex,
+  tenantStub,
+} from "../src/env";
 import { overlapPage } from "../src/overlap/store";
 import { type Account, MAX_LIVE_TOKENS } from "../src/accounts/account";
 import {
@@ -56,7 +61,7 @@ async function connect(sql: SqlStorage, login: string, now: number) {
 describe("connections cap", () => {
   it("refuses a connection past MAX_CONNECTIONS standing, saying so, and lists every standing one", async () => {
     await runInDurableObject(
-      accountStub(env, "cap-conn"),
+      accountStubByLogin(env, "cap-conn"),
       async (_: Account, state) => {
         const sql = state.storage.sql;
         const t0 = 1_000_000;
@@ -84,7 +89,7 @@ describe("connections cap", () => {
 
 describe("personal token cap", () => {
   it("refuses a token past MAX_LIVE_TOKENS live; the list keeps every live one and says ended ones were cut", async () => {
-    const stub = accountStub(env, "cap-tok");
+    const stub = accountStubByLogin(env, "cap-tok");
     expect(
       await stub.create({ id: 990_301, login: "cap-tok", type: "User" }),
     ).toBe(true);

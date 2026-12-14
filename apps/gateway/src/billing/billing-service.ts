@@ -10,7 +10,7 @@
 // later re-reads the subscription from Stripe, one call per event);
 // the account routes make one for a person's own account, two for an org (its owner view, then
 // the same DO's billing call). Stripe calls happen in the account's DO, never in a loop.
-import { accountStub, type Env, json, publicOrigin } from "../env";
+import { type Env, json, publicOrigin, accountStubByLogin } from "../env";
 import { authenticate } from "../auth/authorize";
 import { body, csrf, fail, HttpError, str } from "../api/http";
 import { validLogin } from "../accounts/names";
@@ -163,7 +163,7 @@ async function webhook(
       reason: "no githost account on the event",
     });
   // One call: the account checks, records and queues it, and answers at once; its alarm applies it.
-  const r = await accountStub(env, p.login).acceptStripeEvent(p.ev);
+  const r = await accountStubByLogin(env, p.login).acceptStripeEvent(p.ev);
   if (r.ok) return json({ received: true, ...r.value });
   // No such account (deleted, or never this instance's): retrying won't change that.
   return json({ received: true, outcome: "ignored", reason: r.error });
@@ -193,7 +193,7 @@ async function account(
   const self = me.login.toLowerCase() === login.toLowerCase();
   let isOrg = false;
   if (!self) {
-    const view = await accountStub(env, login).ownerView(me.login);
+    const view = await accountStubByLogin(env, login).ownerView(me.login);
     if (
       view === null ||
       view.type !== "Organization" ||
@@ -202,7 +202,7 @@ async function account(
       fail(404, "not found");
     isOrg = true;
   }
-  const stub = accountStub(env, login);
+  const stub = accountStubByLogin(env, login);
   const origin = publicOrigin(env, url);
   // The billing box's page: a person's Billing settings, or the org's settings.
   const page = `${origin}${isOrg ? `/orgs/${encodeURIComponent(login)}/settings` : "/settings/billing"}`;

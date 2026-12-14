@@ -21,7 +21,7 @@ import {
 import { setMembership } from "../accounts/orgs";
 import type { Role } from "../auth/actions";
 import { tokenScope } from "../auth/can";
-import { accountStub, repoStub } from "../env";
+import { repoStub, accountStub } from "../env";
 import { actorOf, type EventActor } from "../events/emit";
 import type { AccountRef } from "../registry";
 import { orgShape, orgView, teamShape } from "./v3-accounts";
@@ -135,7 +135,7 @@ async function patchOrg(c: V3Ctx): Promise<Response> {
         "default_repository_permission must be none, read, write or admin",
       );
     const role = r === "none" ? null : (r as Role);
-    await accountStub(c.env, v.org.login).setBaseRole(role, by(c));
+    await accountStub(c.env, v.org).setBaseRole(role, by(c));
     v.org.baseRole = role;
   }
   return ghJson(orgShape(c.origin, v.org, v));
@@ -167,7 +167,7 @@ function membershipShape(
 async function isMember(c: V3Ctx): Promise<Response> {
   const v = await orgView(c, param(c, "org"));
   needMember(v);
-  const m = await accountStub(c.env, v.org.login).ownerView(login(c));
+  const m = await accountStub(c.env, v.org).ownerView(login(c));
   return m !== null && m.membership !== null
     ? noContent()
     : ghFail(404, "Not Found");
@@ -179,7 +179,7 @@ async function getMembership(c: V3Ctx): Promise<Response> {
   needMember(v);
   const name = login(c);
   const [m, a] = await Promise.all([
-    accountStub(c.env, v.org.login).ownerView(name),
+    accountStub(c.env, v.org).ownerView(name),
     person(c, name),
   ]);
   if (m === null || m.membership === null) return ghFail(404, "Not Found");
@@ -232,7 +232,7 @@ async function removeMember(c: V3Ctx): Promise<Response> {
 async function findTeam(c: V3Ctx, v: View) {
   const slug = param(c, "team_slug");
   const [t] = validTeamSlug(slug)
-    ? await accountStub(c.env, v.org.login).teamsNamed([slug])
+    ? await accountStub(c.env, v.org).teamsNamed([slug])
     : [];
   return t ?? ghFail(404, "Not Found");
 }
@@ -250,7 +250,7 @@ async function createTeam(c: V3Ctx): Promise<Response> {
         });
   const slug = slugify(name);
   if (!validTeamSlug(slug)) ghFail(422, "name must contain a letter or digit");
-  const org = accountStub(c.env, v.org.login);
+  const org = accountStub(c.env, v.org);
   const made = await org.createTeam(slug, name, by(c));
   if (made !== "made")
     ghFail(
@@ -285,7 +285,7 @@ async function deleteTeam(c: V3Ctx): Promise<Response> {
   needOwner(v);
   const slug = param(c, "team_slug");
   return validTeamSlug(slug) &&
-    (await accountStub(c.env, v.org.login).deleteTeam(slug, by(c)))
+    (await accountStub(c.env, v.org).deleteTeam(slug, by(c)))
     ? noContent()
     : ghFail(404, "Not Found");
 }
@@ -298,7 +298,7 @@ async function teamMembers(c: V3Ctx): Promise<Response> {
   const p = keyPaging(c.url);
   const rows =
     (validTeamSlug(slug)
-      ? await accountStub(c.env, v.org.login).teamMembers(
+      ? await accountStub(c.env, v.org).teamMembers(
           slug,
           p.after,
           p.perPage + 1,
@@ -342,7 +342,7 @@ async function getTeamMembership(c: V3Ctx): Promise<Response> {
   // ownerView lists a member's teams by id (can() matches grants by id, not slug).
   const [t, m] = await Promise.all([
     findTeam(c, v),
-    accountStub(c.env, v.org.login).ownerView(name),
+    accountStub(c.env, v.org).ownerView(name),
   ]);
   if (m?.membership?.teams.includes(String(t.id)) !== true)
     ghFail(404, "Not Found");
@@ -356,7 +356,7 @@ async function putTeamMembership(c: V3Ctx): Promise<Response> {
   const name = login(c);
   const slug = param(c, "team_slug");
   const r = validTeamSlug(slug)
-    ? await accountStub(c.env, v.org.login).addTeamMember(slug, name, by(c))
+    ? await accountStub(c.env, v.org).addTeamMember(slug, name, by(c))
     : "no team";
   if (r === "no team") ghFail(404, "Not Found");
   if (r === "not a member")
@@ -373,11 +373,7 @@ async function deleteTeamMembership(c: V3Ctx): Promise<Response> {
   const slug = param(c, "team_slug");
   const ok =
     validTeamSlug(slug) &&
-    (await accountStub(c.env, v.org.login).removeTeamMember(
-      slug,
-      login(c),
-      by(c),
-    ));
+    (await accountStub(c.env, v.org).removeTeamMember(slug, login(c), by(c)));
   return ok ? noContent() : ghFail(404, "Not Found");
 }
 
@@ -398,7 +394,7 @@ async function teamRepos(c: V3Ctx): Promise<Response> {
   const slug = param(c, "team_slug");
   const rows =
     (validTeamSlug(slug)
-      ? await accountStub(c.env, v.org.login).teamRepos(
+      ? await accountStub(c.env, v.org).teamRepos(
           slug,
           after,
           skip + pg.perPage + 1,

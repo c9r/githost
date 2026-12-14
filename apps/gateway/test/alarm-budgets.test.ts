@@ -7,7 +7,7 @@ import { env, runInDurableObject, SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { lastInvocation } from "../src/budget";
 import { CEILINGS } from "../src/ceilings";
-import { accountStub, repoStub } from "../src/env";
+import { accountStubByLogin, repoStub } from "../src/env";
 import type { Repo } from "../src/repo";
 import type { Account } from "../src/accounts/account";
 import { ARCHIVE_AFTER_MS, ARCHIVE_PAGE } from "../src/ci/retention";
@@ -145,7 +145,7 @@ describe("alarm turns at their worst cases", () => {
       person,
     );
     await runInDurableObject(
-      accountStub(env, aLogin),
+      accountStubByLogin(env, aLogin),
       async (inst: Account, state) => {
         const phase = () =>
           state.storage.sql

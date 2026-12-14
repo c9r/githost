@@ -2,7 +2,7 @@
 // reads one page by its primary key, and the cap holds at 10,000 and refuses the 10,001st.
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { accountStub } from "../src/env";
+import { accountStubByLogin } from "../src/env";
 import {
   type Account,
   initAgentsCount,
@@ -13,7 +13,7 @@ describe("an owner's agents at the cap", () => {
   it("adds up to MAX_AGENTS, refuses one past it, frees a place on drop, and pages by key", async () => {
     expect(MAX_AGENTS).toBe(10_000);
     await runInDurableObject(
-      accountStub(env, "cap-owner"),
+      accountStubByLogin(env, "cap-owner"),
       (a: Account, state) => {
         const sql = state.storage.sql;
         // 9,999 agents already (seeded in one statement), the kept count with them.
@@ -57,7 +57,7 @@ describe("an owner's agents at the cap", () => {
   });
 
   it("an owner from before the count was kept gets it from its list once", async () => {
-    const stub = accountStub(env, "cap-old");
+    const stub = accountStubByLogin(env, "cap-old");
     await runInDurableObject(stub, (a: Account, state) => {
       a.addAgent("x1");
       a.addAgent("x2");

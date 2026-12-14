@@ -9,7 +9,7 @@
 // Handlers add a small fixed number of their own.
 
 import { conditionalTag, ifNoneMatchHas, weakTag } from "./etag";
-import { accountStub, type Env, publicOrigin, repoStub } from "../env";
+import { type Env, publicOrigin, repoStub, accountStubByLogin } from "../env";
 import { scopedParts, USER_ENDPOINTS } from "../accounts/names";
 import type { Kind, Principal } from "../registry";
 import {
@@ -473,7 +473,11 @@ export async function chargeAfter(env: Env, m: MeterCtx): Promise<void> {
     return;
   let p: Promise<unknown> | undefined;
   if (w.kind === "account")
-    p = accountStub(env, w.login).chargeLate(w.tokenId, m.meter.resource, 1);
+    p = accountStubByLogin(env, w.login).chargeLate(
+      w.tokenId,
+      m.meter.resource,
+      1,
+    );
   else if (w.kind === "job")
     p = repoStub(env, w.repo).chargeJobLate(w.job, m.meter.resource, 1);
   if (p === undefined) return;

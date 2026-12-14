@@ -4,7 +4,7 @@
 // months, plan changes. The end-to-end checks are tests/api/plans.ts.
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { accountStub } from "../src/env";
+import { accountStubByLogin } from "../src/env";
 import type { Account } from "../src/accounts/account";
 import { plansError, plansOf, refusedAt } from "../src/plans/plans-config";
 import * as PlansOps from "../src/plans/plans-ops";
@@ -68,7 +68,7 @@ describe("plans config", () => {
 describe("plans in the Account DO", () => {
   it("never limits pushes for time, refuses CI and storage only past the grace, warns at 80% and 100%", async () => {
     await runInDurableObject(
-      accountStub(env, "plans-unit"),
+      accountStubByLogin(env, "plans-unit"),
       (_a: Account, state) => {
         const sql = state.storage.sql;
         const who = "plans-unit";
@@ -315,7 +315,7 @@ describe("plans in the Account DO", () => {
 
   it("is not reached without PLANS: the Account DO's plan methods answer null and write nothing", async () => {
     await runInDurableObject(
-      accountStub(env, "plans-off"),
+      accountStubByLogin(env, "plans-off"),
       async (a: Account, state) => {
         expect(await a.admitPush("r1")).toBeNull();
         expect(await a.pushCheck()).toBeNull();

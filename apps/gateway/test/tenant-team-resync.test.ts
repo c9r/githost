@@ -11,7 +11,7 @@ import {
 } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { TEAM_PAGE_MAX } from "../src/accounts/account";
-import { accountStub, repoStub, tenantStub } from "../src/env";
+import { accountStubByLogin, repoStub, tenantStub } from "../src/env";
 import {
   repoIdentity,
   type OrgEvent,
@@ -59,7 +59,7 @@ describe("tenant team resync", () => {
       { authorization: `Bearer ${String(owner.token)}` },
     );
     // The Account's record: team ops (id 1) with u0001..u0600.
-    await runInDurableObject(accountStub(env, org), (_a, s) => {
+    await runInDurableObject(accountStubByLogin(env, org), (_a, s) => {
       const sql = s.storage.sql;
       sql.exec(
         "INSERT INTO teams (slug, name, created_at, tid) VALUES ('ops', 'ops', 1, 1)",
@@ -153,7 +153,7 @@ describe("tenant team resync", () => {
       { login: org, baseRole: "none" },
       { authorization: `Bearer ${String(owner.token)}` },
     );
-    const a = accountStub(env, org);
+    const a = accountStubByLogin(env, org);
     await runInDurableObject(a, (_a, s) => {
       const sql = s.storage.sql;
       sql.exec(
