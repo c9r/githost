@@ -128,9 +128,9 @@ An upload never completed expires with R2's lifecycle rule for `tmp/`
   grants instead. `bypass_pull_request_allowances.teams` names teams of the organization that
   owns the repository, by slug: each is kept by the organization's id for it, so a team deleted
   and made again under its name isn't on the list, and an unknown slug (or teams on a repository
-  no organization owns) is 422. Membership is read when the rule is checked: a merge asks the
-  organization fresh, so whoever leaves the team stops bypassing there at once; a push sees it
-  within a minute, as it sees every change to a grant. The response lists them as
+  no organization owns) is 422. Membership is read when the rule is checked. A merge through
+  `/api/repos` asks the organization fresh, so whoever leaves the team stops bypassing there at
+  once; a push or a call to `/api/v3` sees it within a minute, as it sees every change to a grant. The response lists them as
   `{id, slug, name, html_url}`. PUT adds the pattern to `protected`; DELETE removes it (`204`). The response
   is GitHub's protection object plus `pattern`, `migrated`, `updated_by` and `updated_at`.
   Each change emits `branch_protection_rule.created|edited|deleted`.
@@ -165,13 +165,13 @@ An upload never completed expires with R2's lifecycle rule for `tmp/`
   the last pusher's own approval doesn't count with `require_last_push_approval`), no
   outstanding change requests, every review conversation resolved when
   `required_conversation_resolution` (any revision, outdated threads too), required checks passing at the head, the head containing the
-  base's tip when `strict`, and no
+  base's tip when `strict`, the merger an approver when `require_merger_approval`, and no
   `lock_branch`. `bypass_pull_request_allowances` users, and members of its teams, skip the
   review requirements (and may push directly);
   repository admins skip everything (except lock, draft and conflicts) when `enforce_admins` is
   off. A refused merge is `405` with `merge_blockers`. `GET …/pulls/:n` shows the same as
   `merge_blockers: [{rule, reason, hint, scope: "pull"|"you"}]` (scope `you`: only the caller is
-  blocked) and `mergeable_state`: `draft`, `dirty` (conflicts), `blocked`,
+  blocked, e.g. the author) and `mergeable_state`: `draft`, `dirty` (conflicts), `blocked`,
   `behind` (strict, head lacks the base tip), `unstable` (non-required checks failing),
   `clean` or `unknown`.
 - **Pushes** to a ref under a rule: refused if it requires pull requests, unless the pusher is
