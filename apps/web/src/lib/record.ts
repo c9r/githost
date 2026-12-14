@@ -256,6 +256,8 @@ export type FileConversation = {
     path: string | null;
     project: string | null;
     branch: string | null;
+    /** Its project's branch and the default branch both changed it since they met: shown from the branch (docs/api/record.md "Where a project's issues are read"). */
+    diverged: boolean;
     front: { [key: string]: string | string[] };
     /** The date it's needed by (YYYY-MM-DD); null without one. */
     due: string | null;

@@ -94,6 +94,9 @@ const created = subject.created !== null ? Date.parse(subject.created) : NaN;
           {subject.author !== null && <>Opened by <Who name={userOf(subject.author).login} kind={subject.author.kind} size={16} link={false} /></>}
           {Number.isFinite(created) && <>{" "}<Time at={created} /></>}
           {subject.author !== null || Number.isFinite(created) ? " · " : ""}<a class="issue-file" href={blobPath(name, branch, path)} title="The issue's file"><code>{path}</code></a>
+          {subject.diverged && (subject.branch !== null
+            ? <span class="issue-diverged">{" · "}Changed on {base} too: <a href={blobPath(name, base, path)}>{base}’s version</a></span>
+            : <span class="issue-diverged">{" · "}Deleted on its branch, changed on {base}</span>)}
         </Fragment>
       </PageHeader>
     </div>
@@ -179,6 +182,8 @@ const created = subject.created !== null ? Date.parse(subject.created) : NaN;
     </div>
   </article>
 <style>
+  /* Both sides changed it: said in the attention color, as on its card. */
+  .issue-diverged { color: var(--fg-attention); }
   .issue-file { overflow-wrap: anywhere; }
   .issue :global(.page-header h1) { font-size: var(--text-2xl); line-height: 1.2; }
   .issue-parent { margin: 0; color: var(--fg-muted); }
