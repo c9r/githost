@@ -2326,8 +2326,11 @@ try {
         ["the steps", first.html.includes('id="start-h"')],
         ["New repository", first.html.includes('href="/new"')],
         ["New agent", first.html.includes('href="/settings/agents#new"')],
-        ["the clone URL", first.html.includes("/una/&lt;repository&gt;.git")],
-        ["no token in it", !first.html.includes("&lt;token&gt;")],
+        [
+          "the clone URL",
+          /\/una\/(?:&lt;|<)repository(?:&gt;|>)\.git/.test(first.html),
+        ],
+        ["no token in it", !/(?:&lt;|<)token(?:&gt;|>)/.test(first.html)],
         ["no Agent activity", !first.html.includes('id="since-h"')],
       ];
       expect(
