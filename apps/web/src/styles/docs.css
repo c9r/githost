@@ -148,7 +148,8 @@ mark { background: var(--bg-attention-subtle); color: inherit; border-radius: 2p
 /* Headed as a document's outline is (Document.astro): sentence case, the meta size. */
 .docs-toc h2 { margin: 0 0 var(--space-2); font-size: var(--text-meta); font-weight: var(--fw-semibold); color: var(--fg-muted); }
 .docs-toc ul { list-style: none; margin: 0; padding: 0; border-left: 1px solid var(--border-muted); }
-.docs-toc a { display: block; padding: 3px var(--space-3); color: var(--fg-muted); line-height: var(--lh-tight); margin-left: -1px; border-left: 2px solid transparent; }
+/* 4px above and below a 13px line at --lh-tight: 24px, the target size (WCAG 2.5.8), no wider. */
+.docs-toc a { display: block; padding: var(--space-1) var(--space-3); color: var(--fg-muted); line-height: var(--lh-tight); margin-left: -1px; border-left: 2px solid transparent; }
 .docs-toc .d3 a { padding-left: var(--space-5); }
 /* An h3 shows only under the h2 being read (set by the page's script; without it, h2s alone). */
 .docs-toc .d3:not([data-open]) { display: none; }
