@@ -62,7 +62,16 @@ const lastPage = Math.ceil(total_count / PER_PAGE);
 const title = wf ? wf.name : "All workflows";
 ---
 <Layout title={`Actions · ${name}`} repo={{ name, tab: "actions", detail: repo }}>
-  <div class="actions">
+  {/* No workflow has ever run: the empty state alone. A workflows list holding only "All workflows",
+      and a heading saying it again over "No workflow runs yet", said one thing three times. */}
+  {none ? (
+    <div class="stack-lg">
+      <h1 class="sr-only">Actions</h1>
+      <Blankslate level={2} icon="play" title="No workflow runs yet">
+        {canWrite ? <>Add a workflow under <code>.github/workflows/</code> and push: it runs on pushes and pull requests, and its jobs report here and as checks on the commit.</> : "This repository has no workflows yet."}
+      </Blankslate>
+    </div>
+  ) : <div class="actions">
     <nav class="wf-nav" aria-labelledby="wf-h">
       <h2 id="wf-h" class="wf-h">Workflows</h2>
       <ul class="nav-list">
@@ -76,11 +85,7 @@ const title = wf ? wf.name : "All workflows";
       <PageHeader title={title}>
         {wf && <Fragment slot="description"><span class="mono">{wf.path}</span></Fragment>}
       </PageHeader>
-      {none ? (
-        <Blankslate level={2} icon="play" title="No workflow runs yet">
-          {canWrite ? <>Add a workflow under <code>.github/workflows/</code> and push: it runs on pushes and pull requests, and its jobs report here and as checks on the commit.</> : "This repository has no workflows yet."}
-        </Blankslate>
-      ) : <ListSheet caption={`${total_count} ${total_count === 1 ? "run" : "runs"}${wf ? ` of ${wf.name}` : ""}, newest first`} empty={runs.length === 0}>
+      <ListSheet caption={`${total_count} ${total_count === 1 ? "run" : "runs"}${wf ? ` of ${wf.name}` : ""}, newest first`} empty={runs.length === 0}>
         <ListState slot="tabs" label="Filter runs by status" items={statuses.map((s) => ({ label: s.label, href: at({ status: s.v }), current: filter.status === s.v }))} />
         <form slot="filters" method="get" action={actionsPath(name)} class="run-search" role="search" aria-label="Filter runs by branch and actor">
           {filter.workflow && <input type="hidden" name="workflow" value={filter.workflow} />}
@@ -117,10 +122,10 @@ const title = wf ? wf.name : "All workflows";
             </ListRow>
           );
         })}
-      </ListSheet>}
+      </ListSheet>
       <Pagination label="Run pages" newest={pageNo > 2 ? at({}) : undefined} newer={pageNo > 1 ? at({ page: pageNo - 1 }) : undefined} older={pageNo < lastPage && pageNo < 40 ? at({ page: pageNo + 1 }) : undefined} />
     </div>
-  </div>
+  </div>}
 </Layout>
 <style>
   /* The workflows down the left, the runs beside them; one column on narrow screens. */

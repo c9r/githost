@@ -185,13 +185,13 @@ const reviewHead = q === null && !can.ok && !conflict && !failing && (changes.le
       {(approved.length > 0 || changes.length > 0 || reviewBlock.length > 0) && <li class={reviewCls}>
         <span class="disc" aria-hidden="true"><Icon name={changes.length ? "x" : approved.length > 0 && reviewsOk ? "check" : "clock"} /></span>
         <div class="mb-row">
-          <span class="mb-row-t">{changes.length ? "Changes requested" : approved.length > 0 && reviewsOk ? "Approved" : needMore ? "Approval needed" : "No approval yet"}</span>
+          {/* With changes requested the box's heading says so (and the next-step band says whose move
+              it is): the row names who asked, and the rule's need is a sentence of its own. */}
+          <span class="mb-row-t">{changes.length ? <>{changes.length === 1 ? "Review from" : "Reviews from"} {changes.map((r, i) => <>{i > 0 && ", "}<Who name={r.user.login} kind={kindOf(r.user)} size={16} /></>)}</> : approved.length > 0 && reviewsOk ? "Approved" : needMore ? "Approval needed" : "No approval yet"}</span>
           <span class="mb-row-d">
-            {/* The row's title says the state; its detail says by whom, without saying the state again. */}
-            {changes.length > 0 && <>By {changes.map((r, i) => <>{i > 0 && ", "}<Who name={r.user.login} kind={kindOf(r.user)} size={16} /></>)}. </>}
-            {approved.length > 0 && <>{changes.length > 0 || !reviewsOk ? "Approved by" : "By"} {approved.map((r, i) => <>{i > 0 && ", "}<Who name={r.user.login} kind={kindOf(r.user)} size={16} /></>)} at the current head.</>}
+            {approved.length > 0 && <span class="mb-line">{changes.length > 0 || !reviewsOk ? "Approved by" : "By"} {approved.map((r, i) => <>{i > 0 && ", "}<Who name={r.user.login} kind={kindOf(r.user)} size={16} /></>)} at the current head.</span>}
             {approved.length === 0 && changes.length === 0 && !needMore && <>No approval at the current head{reviewBlock.length ? <>; <span class="ref"><span class="ref-t">{pull.base.ref}</span></span> needs one</> : ""}.</>}
-            {needMore && <>{needMore.hint}.</>}
+            {needMore && <span class="mb-line">{needMore.hint}.</span>}
           </span>
         </div>
       </li>}
@@ -320,6 +320,8 @@ const reviewHead = q === null && !can.ok && !conflict && !failing && (changes.le
   .mb-subh-t { font-weight: var(--fw-medium); color: var(--fg-default); }
   .mb-row-t { font-weight: var(--fw-medium); color: var(--fg-default); font-size: var(--text-sm); }
   .mb-row-d { color: var(--fg-muted); font-size: var(--text-meta); overflow-wrap: anywhere; }
+  /* Each sentence of a row's detail on a line of its own: "By rhea. main is protected: …" ran on. */
+  .mb-line { display: block; }
   .also-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-1); }
   .also-paths { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-2); font-size: var(--text-meta); }
   .also-paths code { font-family: var(--font-mono); color: var(--fg-default); overflow-wrap: anywhere; background: none; padding: 0; }
