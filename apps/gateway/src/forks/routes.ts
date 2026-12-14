@@ -300,6 +300,9 @@ async function mergeUpstream(c: V3Ctx): Promise<Response> {
     [{ ref, old: cur ?? "0".repeat(40), new: up }],
     true,
     a.pack,
+    undefined,
+    // Push hooks judge the fork's branch moving to the upstream's, as a push of it.
+    { admin: c.auth.role() === "admin" },
   );
   if (r === undefined) throw new Error("update answers each ref it is given");
   if (r.error !== null) {
@@ -314,7 +317,10 @@ async function mergeUpstream(c: V3Ctx): Promise<Response> {
         a.pack.known,
         a.pack.commits,
       );
-    return ghError(409, `${branch} moved meanwhile; retry`);
+    // A lost race is a retry; anything else (a push hook's refusal, its lines) is said as is.
+    return r.error.startsWith("stale info")
+      ? ghError(409, `${branch} moved meanwhile; retry`)
+      : ghError(422, r.error);
   }
   return json({
     message: `Successfully fetched and fast-forwarded from upstream ${policy.owner}/${policy.name}:${branch}`,
