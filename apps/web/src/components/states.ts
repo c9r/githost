@@ -3,7 +3,13 @@
 // (docs/contributing/ui.md, "Status"; the matrix is on /-/ui).
 import type { IconName } from "./icons";
 
-export type StateKind = "pull" | "issue" | "review" | "run" | "session" | "runner";
+export type StateKind =
+  | "pull"
+  | "issue"
+  | "review"
+  | "run"
+  | "session"
+  | "runner";
 export type Look = {
   v: "accent" | "success" | "danger" | "done" | "attention" | "default";
   icon: IconName;

@@ -10,7 +10,14 @@ import { lookOf } from "../components/states";
 import type { EventPage } from "../lib/api";
 import { SHOWN_TYPES } from "../lib/api";
 import { pageOf } from "../lib/sessions";
-import { type Act, anchor, into, parse, type Row, sessionActs } from "../lib/transcript";
+import {
+  type Act,
+  anchor,
+  into,
+  parse,
+  type Row,
+  sessionActs,
+} from "../lib/transcript";
 
 type ActRow = Act & { key: string };
 
@@ -39,7 +46,18 @@ const STATE_EVERY = 4;
 const RESULT_CHARS = 4000;
 
 function Svg({ name, size = 16 }: { name: keyof typeof ICONS; size?: number }) {
-  return <svg className="octicon" width={size} height={size} viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false" dangerouslySetInnerHTML={{ __html: ICONS[name] }} />;
+  return (
+    <svg
+      className="octicon"
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      fill="currentColor"
+      aria-hidden="true"
+      focusable="false"
+      dangerouslySetInnerHTML={{ __html: ICONS[name] }}
+    />
+  );
 }
 
 const STATE_WORDS: Record<string, string> = {
@@ -67,7 +85,15 @@ function Num({ n, first }: { n: number; first: boolean }) {
   );
 }
 
-function RowView({ r, start, first }: { r: Row; start: number; first: boolean }) {
+function RowView({
+  r,
+  start,
+  first,
+}: {
+  r: Row;
+  start: number;
+  first: boolean;
+}) {
   const id = first ? `L${r.n}` : undefined;
   const time = <span className="tx-t">{into(r.at, start)}</span>;
   if (r.kind === "told")
@@ -99,9 +125,12 @@ function RowView({ r, start, first }: { r: Row; start: number; first: boolean })
         {time}
         <details className="tx-body">
           <summary>
-            <span className="tx-tool-name">{r.name}</span> <span className="tx-what">{r.what}</span>
+            <span className="tx-tool-name">{r.name}</span>{" "}
+            <span className="tx-what">{r.what}</span>
             {r.error && <span className="tx-err"> failed</span>}
-            {r.result === null && <span className="tx-wait"> no answer yet</span>}
+            {r.result === null && (
+              <span className="tx-wait"> no answer yet</span>
+            )}
           </summary>
           <div className="tx-detail">
             <p className="tx-label">Input</p>
@@ -109,8 +138,14 @@ function RowView({ r, start, first }: { r: Row; start: number; first: boolean })
             {res !== null && (
               <>
                 <p className="tx-label">{r.error ? "Error" : "Answer"}</p>
-                <pre className="tx-pre">{res.shown === "" ? "(empty)" : res.shown}</pre>
-                {res.more > 0 && <p className="tx-more">{res.more} more lines, in the raw transcript.</p>}
+                <pre className="tx-pre">
+                  {res.shown === "" ? "(empty)" : res.shown}
+                </pre>
+                {res.more > 0 && (
+                  <p className="tx-more">
+                    {res.more} more lines, in the raw transcript.
+                  </p>
+                )}
               </>
             )}
           </div>
@@ -140,9 +175,20 @@ function RowView({ r, start, first }: { r: Row; start: number; first: boolean })
   );
 }
 
-function ActView({ a, agent, start }: { a: ActRow; agent: string; start: number }) {
+function ActView({
+  a,
+  agent,
+  start,
+}: {
+  a: ActRow;
+  agent: string;
+  start: number;
+}) {
   return (
-    <li className="tx-row tx-act" id={a.code !== undefined ? `c-${a.code}` : `act-${a.key}`}>
+    <li
+      className="tx-row tx-act"
+      id={a.code !== undefined ? `c-${a.code}` : `act-${a.key}`}
+    >
       <span className="tx-n" aria-hidden="true" />
       <span className="tx-t">{into(a.at, start)}</span>
       <p className="tx-body">
@@ -189,7 +235,9 @@ export default function Transcript(p: Props) {
     setHydrated(true);
     target.current = location.hash.slice(1);
     if (target.current !== "") following.current = false;
-    const atBottom = () => window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 48;
+    const atBottom = () =>
+      window.innerHeight + window.scrollY >=
+      document.documentElement.scrollHeight - 48;
     const onScroll = () => {
       following.current = atBottom();
       setAway(!following.current);
@@ -209,7 +257,11 @@ export default function Transcript(p: Props) {
       }
       return;
     }
-    if (live && following.current && rows.length > 0) window.scrollTo({ top: document.documentElement.scrollHeight, behavior: "instant" });
+    if (live && following.current && rows.length > 0)
+      window.scrollTo({
+        top: document.documentElement.scrollHeight,
+        behavior: "instant",
+      });
   }, [rows.length, acts.length, hydrated, live]);
 
   useEffect(() => {
@@ -224,7 +276,10 @@ export default function Transcript(p: Props) {
       setRows((prev) => [...prev, ...got.rows]);
     };
     const read = async (offset: number) => {
-      const res = await fetch(`${p.api}?offset=${offset}`, { credentials: "same-origin", headers: { accept: "application/x-ndjson" } });
+      const res = await fetch(`${p.api}?offset=${offset}`, {
+        credentials: "same-origin",
+        headers: { accept: "application/x-ndjson" },
+      });
       if (!res.ok) return false;
       const pg = pageOf(await res.text(), res.headers, offset);
       if (pg.text !== "") add(pg.text);
@@ -236,26 +291,62 @@ export default function Transcript(p: Props) {
     const poll = async () => {
       try {
         // Catch up a page at a time, then ask from the end for what's new.
-        while (!stop && next.current !== null) if ((await read(next.current)) === false) break;
+        while (!stop && next.current !== null)
+          if ((await read(next.current)) === false) break;
         let ended = !live;
         if (!stop && live) {
           await read(bytes.current);
           if (tick++ % STATE_EVERY === 0) {
-            const sr = await fetch(`/api/v3/users/${encodeURIComponent(p.agent)}/sessions`, { credentials: "same-origin", headers: { accept: "application/json" } });
+            const sr = await fetch(
+              `/api/v3/users/${encodeURIComponent(p.agent)}/sessions`,
+              {
+                credentials: "same-origin",
+                headers: { accept: "application/json" },
+              },
+            );
             if (sr.ok) {
-              const all = await sr.json<{ state: string; session: string | null; sessions: { id: string; state: string; unheard_since?: string | null; ended_at?: string | null }[] }>();
+              const all = await sr.json<{
+                state: string;
+                session: string | null;
+                sessions: {
+                  id: string;
+                  state: string;
+                  unheard_since?: string | null;
+                  ended_at?: string | null;
+                }[];
+              }>();
               const me = all.sessions.find((x) => x.id === p.session);
               if (me !== undefined) {
-                const st = me.state === "running" && me.unheard_since !== undefined && me.unheard_since !== null ? "unheard" : me.state;
+                const st =
+                  me.state === "running" &&
+                  me.unheard_since !== undefined &&
+                  me.unheard_since !== null
+                    ? "unheard"
+                    : me.state;
                 setState(st);
                 ended = st === "ended";
               }
             }
-            const q = new URLSearchParams({ last: "30", limit: "30", types: SHOWN_TYPES });
-            const ar = await fetch(`/api/agents/${encodeURIComponent(p.agent)}/activity?${q}`, { credentials: "same-origin", headers: { accept: "application/json" } });
+            const q = new URLSearchParams({
+              last: "30",
+              limit: "30",
+              types: SHOWN_TYPES,
+            });
+            const ar = await fetch(
+              `/api/agents/${encodeURIComponent(p.agent)}/activity?${q}`,
+              {
+                credentials: "same-origin",
+                headers: { accept: "application/json" },
+              },
+            );
             if (ar.ok) {
               const ev = (await ar.json<EventPage>()).events;
-              const now = sessionActs(ev, { id: p.session, start: p.start, end: null, url: p.page });
+              const now = sessionActs(ev, {
+                id: p.session,
+                start: p.start,
+                end: null,
+                url: p.page,
+              });
               setActs((prev) => {
                 const have = new Set(prev.map((a) => a.key));
                 const fresh = now.filter((a) => !have.has(a.key));
@@ -297,22 +388,28 @@ export default function Transcript(p: Props) {
   const jump = () => {
     following.current = true;
     setAway(false);
-    window.scrollTo({ top: document.documentElement.scrollHeight, behavior: "instant" });
+    window.scrollTo({
+      top: document.documentElement.scrollHeight,
+      behavior: "instant",
+    });
     const all = root.current?.querySelectorAll("a.tx-n");
-    (all?.[all.length - 1] as HTMLElement | undefined)?.focus({ preventScroll: true });
+    (all?.[all.length - 1] as HTMLElement | undefined)?.focus({
+      preventScroll: true,
+    });
   };
 
   const placed = anchor(rows, acts);
   const look = lookOf(state, "session");
-  const status = complete || !live
-    ? state === "ended"
-      ? next.current === null && hydrated
-        ? "The session has ended. Its transcript is complete."
-        : "The session has ended."
-      : "Transcript complete."
-    : hydrated
-      ? (STATE_WORDS[state] ?? STATE_WORDS.running)
-      : "Still going. Reload for more of its transcript.";
+  const status =
+    complete || !live
+      ? state === "ended"
+        ? next.current === null && hydrated
+          ? "The session has ended. Its transcript is complete."
+          : "The session has ended."
+        : "Transcript complete."
+      : hydrated
+        ? (STATE_WORDS[state] ?? STATE_WORDS.running)
+        : "Still going. Reload for more of its transcript.";
   let last = -1;
   return (
     <div className="tx" ref={root}>
@@ -325,14 +422,28 @@ export default function Transcript(p: Props) {
         </span>
       </p>
       {rows.length === 0 ? (
-        <p className="tx-empty">{live ? "Nothing in the transcript yet: the runner sends it at each turn's end." : "This session left no transcript."}</p>
+        <p className="tx-empty">
+          {live
+            ? "Nothing in the transcript yet: the runner sends it at each turn's end."
+            : "This session left no transcript."}
+        </p>
       ) : (
         <ol className="tx-rows" aria-label="Transcript">
           {rows.map((r, i) => {
             const firstOfLine = r.n !== last;
             last = r.n;
             const after = rows[i + 1]?.n !== r.n ? (placed.get(r.n) ?? []) : [];
-            return [<RowView key={`${r.n}-${i}`} r={r} start={p.start} first={firstOfLine} />, ...after.map((a) => <ActView key={a.key} a={a} agent={p.agent} start={p.start} />)];
+            return [
+              <RowView
+                key={`${r.n}-${i}`}
+                r={r}
+                start={p.start}
+                first={firstOfLine}
+              />,
+              ...after.map((a) => (
+                <ActView key={a.key} a={a} agent={p.agent} start={p.start} />
+              )),
+            ];
           })}
         </ol>
       )}
