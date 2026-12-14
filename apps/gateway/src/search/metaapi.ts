@@ -342,7 +342,9 @@ async function commitDetails(
 /**
  * GET /search/repositories: the caller's home Tenant (search_fts over the name and description of
  * every repository they hold a role on, own and fed): one call, an exact best match and total. A
- * site administrator searches the directory (DB_ACCOUNTS repos_fts). With repo: (≤ 5, each
+ * site administrator searches the directory (DB_ACCOUNTS repos_fts), each query an index walk of
+ * at most DIRECTORY_WALK rows and a count of at most 1,000 (search/repos.ts), with
+ * incomplete_results where that left something out. With repo: (≤ 5, each
  * authorized), the named repositories the home doesn't hold (public ones read without a role)
  * come from the directory, merged in the order the query asked for, then by id (best match
  * across the two is approximate: their scores come from different indexes).
@@ -407,8 +409,9 @@ async function repositories(
     [...a, ...b].sort((x, y) =>
       key(x) !== key(y) ? key(x) - key(y) : (x.id ?? 0) - (y.id ?? 0),
     );
-  let r: { total: number; rows: Rows };
-  if (readable === "all" && !("admin" in home)) r = home;
+  let r: { total: number; rows: Rows; incomplete: boolean };
+  if (readable === "all" && !("admin" in home))
+    r = { ...home, incomplete: false };
   else if (readable === "all") {
     // A site administrator: the directory's public repositories and their home's private ones
     // (disjoint), each the first offset + per, merged.
@@ -421,11 +424,16 @@ async function repositories(
     r = {
       total: home.total + dir.total,
       rows: merged(home.rows, dir.rows).slice(o.offset, o.offset + o.per),
+      incomplete: dir.incomplete,
     };
   } else if ("admin" in home) {
     // A site administrator's named repositories, each from its own tenant.
     const all = merged(home.rows, []);
-    r = { total: all.length, rows: all.slice(o.offset, o.offset + o.per) };
+    r = {
+      total: all.length,
+      rows: all.slice(o.offset, o.offset + o.per),
+      incomplete: false,
+    };
   } else {
     const missing = readable.filter(
       (n) => !home.rows.some((x) => x.repo.toLowerCase() === n.toLowerCase()),
@@ -438,15 +446,19 @@ async function repositories(
             offset: 0,
             limit: MAX_REPO_QUALIFIERS,
           })
-        : { total: 0, rows: [] };
+        : { total: 0, rows: [], incomplete: false };
     const seen = new Set(home.rows.map((x) => x.repo.toLowerCase()));
     const all = merged(
       home.rows,
       dir.rows.filter((x) => !seen.has(x.repo.toLowerCase())),
     );
-    r = { total: all.length, rows: all.slice(o.offset, o.offset + o.per) };
+    r = {
+      total: all.length,
+      rows: all.slice(o.offset, o.offset + o.per),
+      incomplete: dir.incomplete,
+    };
   }
-  const more = false;
+  const more = r.incomplete;
   const origin = publicOrigin(env, url);
   const items = r.rows.map((x) => ({
     ...repoObject(origin, x.repo),
