@@ -75,6 +75,11 @@ pub struct Runner {
     helper: Mutex<String>,
     /// Sessions githost has live that can't be resumed here, to report as ended (with why).
     unresumable: Mutex<Vec<serde_json::Value>>,
+    /// When each running session's transcript was last sent (every 30 s, not every tick: githost
+    /// keeps at most 20,000 parts a transcript, about 166 hours of steady work at this pace).
+    transcript_at: Mutex<HashMap<String, i64>>,
+    /// Sessions whose transcript githost refused for good (413: too large); not sent again.
+    transcript_refused: Mutex<std::collections::HashSet<String>>,
 }
 
 fn quote(s: &str) -> String {
@@ -133,6 +138,8 @@ impl Runner {
             warnings: Mutex::default(),
             helper: Mutex::default(),
             unresumable: Mutex::default(),
+            transcript_at: Mutex::default(),
+            transcript_refused: Mutex::default(),
         })
     }
 
@@ -783,7 +790,7 @@ impl Runner {
                 }
             }
             if s.state == "running" {
-                self.upload_transcript(&s, false);
+                self.upload_transcript_due(&s);
                 let _ = self.token_for(&s.session);
                 if let Some(at) = s.launched_at {
                     if s.helper_at.map(|h| h >= at).unwrap_or(false) {
@@ -937,10 +944,28 @@ impl Runner {
     }
 
     /// Send githost what it hasn't got of the transcript, by offset, in pieces of at most 4 MiB.
+    /// On a tick: send the transcript if 30 s have passed since the last piece.
+    fn upload_transcript_due(&self, s: &Session) {
+        let last = self
+            .transcript_at
+            .lock()
+            .unwrap()
+            .get(&s.session)
+            .copied()
+            .unwrap_or(0);
+        if now() - last >= 30 {
+            self.upload_transcript(s, false);
+        }
+    }
+
     fn upload_transcript(&self, s: &Session, last: bool) {
-        if !self.cfg.transcripts {
+        if !self.cfg.transcripts || self.transcript_refused.lock().unwrap().contains(&s.session) {
             return;
         }
+        self.transcript_at
+            .lock()
+            .unwrap()
+            .insert(s.session.clone(), now());
         let Some(path) = self.transcript_path(s) else {
             if last {
                 let _ = self
@@ -967,6 +992,18 @@ impl Runner {
                 Ok(()) if fin => break,
                 Ok(()) => off = end as u64,
                 Err(Ok(have)) if have <= data.len() as u64 && have != off => off = have,
+                Err(Err(m)) if m.contains("answered 413") => {
+                    // Over githost's caps: it takes no more of this transcript. Say so once.
+                    self.transcript_refused
+                        .lock()
+                        .unwrap()
+                        .insert(s.session.clone());
+                    record(
+                        &self.home,
+                        json!({ "session": s.session, "warning": format!("githost took no more of the transcript: {m}") }),
+                    );
+                    break;
+                }
                 Err(_) => break,
             }
         }
