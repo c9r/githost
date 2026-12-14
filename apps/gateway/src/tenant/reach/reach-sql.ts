@@ -235,8 +235,9 @@ function removeTeam(
 }
 
 /**
- * Add a login to a team, only while it is a member of the organization; undefined (nothing
- * written) otherwise.
+ * Add a login to a team, only while it is a member of the organization: the row, also when it was
+ * there already (a replayed delivery; the no-op update makes RETURNING answer for it). Undefined
+ * only when refused: the login isn't a member.
  */
 function putTeamMember(
   sql: SqlStorage,
@@ -247,7 +248,7 @@ function putTeamMember(
       "INSERT INTO teamMembers (tenantId, teamId, login) " +
         "SELECT ?, ?, ? WHERE EXISTS " +
         "(SELECT 1 FROM orgMembers WHERE tenantId = ? AND login = ?) " +
-        "ON CONFLICT (tenantId, teamId, login) DO NOTHING " +
+        "ON CONFLICT (tenantId, teamId, login) DO UPDATE SET login = excluded.login " +
         "RETURNING tenantId, teamId, login",
       member.tenantId,
       member.teamId,
