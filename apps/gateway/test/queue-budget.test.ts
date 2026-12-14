@@ -38,7 +38,7 @@ const CEILINGS: Record<string, { max: number; why: string }> = {
   },
   [Q.index]: {
     max: 15,
-    why: "6 truncated payloads fetched back + 1 directory query (tenants not carried) + 7 Tenant ingests + 1 Registry grants",
+    why: "6 truncated payloads fetched back + 1 directory query (tenants not carried) + 7 Tenant ingests + 1 directory write",
   },
   [Q.notify]: {
     max: 12,

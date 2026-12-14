@@ -12,7 +12,6 @@ import {
 import type { Repo } from "../src/repo";
 import { ACCOUNT_MIGRATIONS } from "../src/accounts/account";
 import { INBOX_MIGRATIONS } from "../src/events/inbox";
-import { REGISTRY_MIGRATIONS } from "../src/registry";
 import { R2_LAYOUT, r2Layout } from "../src/layout";
 import { REPO_MIGRATIONS } from "../src/repo/schema";
 import { TENANT_MIGRATIONS } from "../src/tenant";
@@ -103,11 +102,6 @@ describe("DO schema migrations", () => {
       stub: () => env.ACCOUNT.get(env.ACCOUNT.idFromName("migrate-old")),
     },
     {
-      name: "Registry",
-      list: REGISTRY_MIGRATIONS,
-      stub: () => env.REGISTRY.get(env.REGISTRY.idFromName("migrate-old")),
-    },
-    {
       name: "Inbox",
       list: INBOX_MIGRATIONS,
       stub: () => env.INBOX.get(env.INBOX.idFromName("migrate-old")),
@@ -130,12 +124,10 @@ describe("DO schema migrations", () => {
       apply: true,
     },
   ];
-  // The mirror's triggers are not in the list: the Mirror constructor recreates them on every
-  // start (src/mirror.ts), after the list has run, so they are left out here.
   const schemaOf = (sql: SqlStorage) =>
     sql
       .exec<{ name: string; sql: string }>(
-        "SELECT name, sql FROM sqlite_master WHERE name NOT LIKE '\\_%' ESCAPE '\\' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND NOT (type = 'trigger' AND name LIKE 'mirror\\_%' ESCAPE '\\') ORDER BY name",
+        "SELECT name, sql FROM sqlite_master WHERE name NOT LIKE '\\_%' ESCAPE '\\' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY name",
       )
       .toArray();
   /** Drop everything this DO's code made (not SQLite's or Cloudflare's own objects). */
@@ -162,11 +154,7 @@ describe("DO schema migrations", () => {
           if (c.apply === true) applyAspectMigrations(s.storage, c.list);
           const after = schemaOf(sql);
           expect(after.length).toBeGreaterThan(1);
-          // Records of the class's own list; a D1 writer also records its D1 files there (aspect "d1:…", src/d1migrate.ts).
-          expect(
-            [...appliedMigrations(sql)].filter((k) => !k.startsWith("d1:"))
-              .length,
-          ).toBe(c.list.length);
+          expect(appliedMigrations(sql).size).toBe(c.list.length);
           dropAll(sql);
           expect(schemaOf(sql)).toEqual([]);
           const baselines = c.list.filter((m) => m.name === "baseline");

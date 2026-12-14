@@ -49,7 +49,7 @@ export interface Wrangler {
 /** One recorded command of the stand-in. */
 export interface LogEntry {
   args: string[];
-  effect: "read" | "create" | "write" | "delete" | "deploy";
+  effect: "read" | "create" | "write" | "migrate" | "delete" | "deploy";
 }
 
 /** The pretend account's contents. */
@@ -62,6 +62,13 @@ export interface DryState {
     replication?: string;
     /** Rows of its `accounts` table, for `d1 execute` (tests seed them). */
     accounts?: { login: string; type: string }[];
+    /**
+     * A directory still in the Registry DO (tests seed it): its accounts table but no storage epoch
+     * (scripts/selfhost/epoch.ts). Absent: D1's from the start.
+     */
+    registry?: boolean;
+    /** Migration files applied by `d1 migrations apply`, in order. */
+    migrated?: number;
   }[];
   r2: Record<
     string,
@@ -205,7 +212,7 @@ function loadState(stateFile: string | undefined): DryState {
 
 /**
  * A recording stand-in for wrangler's account commands. `log` collects
- * `{ args, effect }`, where effect is "read", "create", "write" (an object put), "delete" or "deploy".
+ * `{ args, effect }`, where effect is "read", "create", "write" (an object put), "migrate" (`d1 migrations apply`), "delete" or "deploy".
  */
 export function recordingWrangler({
   stateFile,
@@ -303,8 +310,9 @@ export function recordingWrangler({
       );
     }
     if (c0 === "d1" && c1 === "execute") {
-      // Only the query `pnpm selfhost` makes (scripts/selfhost/reserved.ts): it answers every
-      // seeded account, and the caller picks the reserved ones.
+      // Only the queries `pnpm selfhost` makes: the storage epoch's (scripts/selfhost/epoch.ts),
+      // and the reserved logins' (scripts/selfhost/reserved.ts), which answers every seeded
+      // account; the caller picks the reserved ones.
       rec("read");
       const d = state.d1.find((x) => x.name === c2);
       if (d === undefined)
@@ -312,10 +320,29 @@ export function recordingWrangler({
           `/accounts/${state.account.id}/d1/database/${c2}`,
           7404,
         );
+      const sql = args[args.indexOf("--command") + 1] ?? "";
+      const results = sql.includes("sqlite_master")
+        ? d.registry === true
+          ? [{ name: "accounts" }]
+          : [{ name: "accounts" }, { name: "instance_meta" }]
+        : sql.includes("instance_meta")
+          ? [{ v: "d1" }]
+          : (d.accounts ?? []);
+      return ok(JSON.stringify([{ results, success: true, meta: {} }]));
+    }
+    if (c0 === "d1" && c1 === "migrations" && c2 === "apply") {
+      const name = a[3] ?? "";
+      rec("migrate");
+      const d = state.d1.find((x) => x.name === name);
+      if (d === undefined)
+        return notFound(
+          `/accounts/${state.account.id}/d1/database/${name}`,
+          7404,
+        );
+      d.migrated = (d.migrated ?? 0) + 1;
+      save();
       return ok(
-        JSON.stringify([
-          { results: d.accounts ?? [], success: true, meta: {} },
-        ]),
+        `Migrations to be applied: none pending for ${name}\n✅ ${name} is up to date`,
       );
     }
     if (c0 === "d1" && c1 === "info") {

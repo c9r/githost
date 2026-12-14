@@ -1209,7 +1209,7 @@ const CEILINGS: Record<string, number> = {
   "GET {v3}/tags": 4,
   "GET {v3}/git/refs/tags": 4,
   "GET {v3}/git/matching-refs/tags/{x}": 4,
-  "POST {v3}/releases": 6, // html+json: + Repo linkFacts (issue numbers, packs), Registry accounts, engine (render and resolve ids).
+  "POST {v3}/releases": 6, // html+json: + Repo linkFacts (issue numbers, packs), D1 accounts, engine (render and resolve ids).
   "GET {v3}/releases": 7,
   "GET {v3}/releases/latest": 7,
   "GET {v3}/releases/tags/{x}": 7,

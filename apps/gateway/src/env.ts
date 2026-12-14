@@ -7,8 +7,9 @@ import type {
   RateLimit,
   WorkerLoader,
 } from "@cloudflare/workers-types";
-import type { Registry } from "./registry";
 import type { Repo } from "./repo";
+
+export { CURRENT_EPOCH } from "./epoch";
 import type { Account } from "./accounts/account";
 import type { Inbox } from "./events/inbox";
 import type { Tenant } from "./tenant";
@@ -18,7 +19,6 @@ import type { Runner } from "./ci/runner";
 import type { RunnerQueue } from "./runners/runner-queue";
 
 export interface Env {
-  REGISTRY: DurableObjectNamespace<Registry>;
   REPO: DurableObjectNamespace<Repo>;
   ACCOUNT: DurableObjectNamespace<Account>;
   packs: R2Bucket;
@@ -28,7 +28,7 @@ export interface Env {
   INBOX: DurableObjectNamespace<Inbox>;
   /** One per registered runner, by `idFromName(runner id)`: its jobs and sessions (src/runners). */
   RUNNER_QUEUE: DurableObjectNamespace<RunnerQueue>;
-  /** The global read copy (program reads.md; src/mirror.ts): the Registry's directory. */
+  /** The directory (program projects/platform/notebooks/registry-design.md; src/directory/): accounts, repositories, sign-in. */
   accounts: D1Database;
   /** Queues (MODEL.md §5, src/events/queue.ts). Repo DOs produce to EVENTS; the router to the rest. */
   EVENTS?: Queue<QueueBody>;
@@ -152,10 +152,6 @@ export interface Env {
   STRIPE_PORTAL_CONFIGURATION?: string;
   /** Tests only: where the Stripe API is (stripe-mock); default https://api.stripe.com. */
   STRIPE_API_BASE?: string;
-}
-
-export function registry(env: Env) {
-  return env.REGISTRY.get(env.REGISTRY.idFromName("registry"));
 }
 
 /** A repository's Durable Object, by `owner/name` (any case). */

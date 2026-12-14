@@ -7,7 +7,7 @@
 import type { EventActor } from "../events/emit";
 import { query } from "../d1";
 import { type Env, ownerStub } from "../env";
-import { registryWrite } from "../registry-client";
+import { setRevoked } from "../directory/accounts-d1";
 import { ACCEPTANCE_ORG } from "./names";
 
 /** Children revoked per page (Account calls per step). */
@@ -35,14 +35,14 @@ export function cascadeShape(s: CascadeState, remaining: number) {
 
 /**
  * An account revoked by a cascade says so where it's listed: the directory (admin lists) and its
- * owner's list. The agent's own credentials have already ended. Registry 1 + the owner's Account 1.
+ * owner's list. The agent's own credentials have already ended. D1 1 + the owner's Account 1.
  */
 export async function listRevoked(
   env: Env,
   a: { login: string; owner: string | null; ownerId: number | null },
 ): Promise<void> {
   await Promise.all([
-    registryWrite(env, (r) => r.setRevoked(a.login, true)),
+    setRevoked(env, a.login, true),
     a.owner !== null && a.owner.toLowerCase() !== ACCEPTANCE_ORG
       ? ownerStub(env, a.owner, a.ownerId).markAgent(a.login, true)
       : null,

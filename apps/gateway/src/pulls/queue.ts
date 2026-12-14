@@ -20,7 +20,7 @@
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { ChainLink } from "../auth/can";
 import type { Actor } from "../repo";
-import type { Kind } from "../registry";
+import type { Kind } from "../directory/directory";
 import { ensureSchema as ensureCi, requiredChecksState } from "../ci/store";
 import { actorOf, emit as emitRaw } from "../events/emit";
 import {

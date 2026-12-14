@@ -11,7 +11,6 @@
   "routes": [{ "pattern": "git.example.com", "custom_domain": true }],
   "durable_objects": {
     "bindings": [
-      { "name": "REGISTRY", "class_name": "Registry" },
       { "name": "REPO", "class_name": "Repo" },
       { "name": "INBOX", "class_name": "Inbox" },
       { "name": "TENANT", "class_name": "Tenant" },
@@ -25,7 +24,9 @@
   // entry: delete with "state": "deleted", rename with "state": "renamed" (docs/selfhost/upgrading.md).
   // The Durable Object classes keep their state in SQLite; Engine also drives its container.
   "exports": {
-    "Registry": { "type": "durable-object", "storage": "sqlite" },
+    // Deleted with the D1-direct directory, with its data: D1 is the directory since (program
+    // projects/platform/notebooks/registry-design.md), and instances cross by backup and restore.
+    "Registry": { "type": "durable-object", "state": "deleted" },
     "Repo": { "type": "durable-object", "storage": "sqlite" },
     // Deleted in v0.2.0, with its data: the tenants hold it since v0.1.0 (docs/selfhost/upgrading.md, "Required stops").
     "Index": { "type": "durable-object", "state": "deleted" },
@@ -100,11 +101,14 @@
   // Anonymous /api/v3 and /api/graphql callers, per IP (src/auth/authorize.ts; docs/selfhost/deploy.md
   // "Rate limits"). The binding's period is 10 or 60 s: 60 a minute, not GitHub's 60 an hour.
   "ratelimits": [{ "name": "AnonLimiter", "namespace_id": "1001", "simple": { "limit": 60, "period": 60 } }],
-  // Global read copies (program reads.md; src/mirror.ts). Ids are the owner's, at deploy
-  // (docs/selfhost/deploy.md "D1": create it, enable read replication). Their writer DOs apply the
-  // migrations (src/d1migrate.ts); there is no `wrangler d1 migrations apply` step.
+  // The directory's sweep (src/directory/sweep.ts): creates and deletes a request left unfinished.
+  "triggers": { "crons": ["*/5 * * * *"] },
+  // The directory (src/directory/; program reads.md). Ids are the owner's, at deploy
+  // (docs/selfhost/deploy.md "D1": create it, enable read replication). The deploy applies its
+  // migrations (`wrangler d1 migrations apply githost-accounts --remote`) before the code goes live;
+  // every write's schema guard refuses until they have (src/d1.ts, src/d1-schema.ts).
   "d1_databases": [
-    { "binding": "accounts", "database_name": "githost-accounts", "database_id": "00000000-0000-0000-0000-000000000000" }
+    { "binding": "accounts", "database_name": "githost-accounts", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "migrations/d1-accounts" }
   ],
   // Push hooks (src/pushhooks/): a repository's .githost/register.ts runs in a Dynamic Worker,
   // sandboxed (no network, no bindings), one Loader call per push that matches. Missing here,

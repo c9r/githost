@@ -165,13 +165,13 @@ An upload never completed expires with R2's lifecycle rule for `tmp/`
   the last pusher's own approval doesn't count with `require_last_push_approval`), no
   outstanding change requests, every review conversation resolved when
   `required_conversation_resolution` (any revision, outdated threads too), required checks passing at the head, the head containing the
-  base's tip when `strict`, the merger an approver when `require_merger_approval`, and no
+  base's tip when `strict`, and no
   `lock_branch`. `bypass_pull_request_allowances` users, and members of its teams, skip the
   review requirements (and may push directly);
   repository admins skip everything (except lock, draft and conflicts) when `enforce_admins` is
   off. A refused merge is `405` with `merge_blockers`. `GET …/pulls/:n` shows the same as
   `merge_blockers: [{rule, reason, hint, scope: "pull"|"you"}]` (scope `you`: only the caller is
-  blocked, e.g. the author) and `mergeable_state`: `draft`, `dirty` (conflicts), `blocked`,
+  blocked) and `mergeable_state`: `draft`, `dirty` (conflicts), `blocked`,
   `behind` (strict, head lacks the base tip), `unstable` (non-required checks failing),
   `clean` or `unknown`.
 - **Pushes** to a ref under a rule: refused if it requires pull requests, unless the pusher is
@@ -314,7 +314,7 @@ review. `account` is as in blame. `pull` is the open pull request from the branc
 `{"number", "title", "state", "draft"}`, among the 100 most recently updated open ones, else
 null. `Link: <…?page=n+1&per_page=…>; rel="next"` while there are more. A fixed cost whatever the
 number of branches: Repo state, one engine call, one Repo query for open pull requests, and one
-Registry lookup when an author email is a noreply address. A repository has at most 100 000
+directory lookup when an author email is a noreply address. A repository has at most 100 000
 branches listed.
 
 ### `GET /api/repos/:repo/readme?ref=<ref|oid>&path=<dir|file>`

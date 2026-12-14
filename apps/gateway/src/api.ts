@@ -25,14 +25,13 @@ import {
   type Env,
   json,
   publicOrigin,
-  registry,
   repoStub,
   sha256Hex,
   accountStub,
   accountStubByLogin,
 } from "./env";
 import { matchesAny } from "./patterns";
-import type { Kind, Principal } from "./registry";
+import type { Kind, Principal } from "./directory/directory";
 import type { EventQuery, Reader } from "./events/feed";
 import type { Action } from "./auth/actions";
 import { parsePaths } from "./auth/paths";
@@ -119,11 +118,15 @@ import { permissionsOf } from "./api/permissions";
 import { MAX_RULES, protectionRoutes } from "./pulls/protection";
 import {
   accountPage,
-  accountsForWrite,
   directoryRepoPage,
-  registryWrite,
   signinIdentities,
 } from "./registry-client";
+import {
+  accountsForWrite,
+  exportAccounts,
+  setRevoked,
+} from "./directory/accounts-d1";
+import { signinLink } from "./signin/signin-d1";
 import * as TenantReads from "./events/tenant-reads";
 import { tenantStub } from "./env";
 import { isNamed, statusOf } from "./crossed";
@@ -1233,7 +1236,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
         : {}),
     });
 
-  // The post-deploy call for the D1 read copies (src/mirror-sync.ts): site administrators, never a
+  // The post-deploy call for the directory D1 (src/mirror-sync.ts): site administrators, never a
   // fine-grained token. Repeat until "pending" is 0 (docs/selfhost/deploy.md).
   if (
     parts[0] === "admin" &&
@@ -1450,7 +1453,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
       if (t === null) fail(404, "not found");
       const listing = a === null ? undefined : listingOwner(a.owner);
       await Promise.all([
-        registryWrite(env, (r) => r.setRevoked(name, false)),
+        setRevoked(env, name, false),
         listing !== undefined
           ? accountStubByLogin(env, listing).markAgent(name, false)
           : null,
@@ -1470,7 +1473,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
       // The owner's list says so too, as when the owner revokes it (api/agents.ts revokeAgent).
       const listing = r !== false ? listingOwner(r.owner) : undefined;
       await Promise.all([
-        registryWrite(env, (r) => r.setRevoked(name, true)),
+        setRevoked(env, name, true),
         listing !== undefined
           ? accountStubByLogin(env, listing).markAgent(name, true)
           : null,
@@ -1482,8 +1485,8 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
   // An instance's accounts, for its backup (docs/selfhost/backup.md): every account by login, then one
   // account's profile. Never a token, session or secret. Restore goes through the ordinary
   // create, member and team calls, so their events and indexes follow.
-  // The accounts export's pages come from the Registry DO, the source of truth (a backup must
-  // not miss what the D1 copy lags or lost): one call a page.
+  // The accounts export's pages come from D1, the source of truth (exportAccounts in
+  // directory/accounts-d1.ts): one query a page.
   if (
     parts[0] === "admin" &&
     parts[1] === "export" &&
@@ -1495,10 +1498,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     const limit = limitParam(url, PAGE, PAGE);
     return namePage(
       url,
-      await registry(env).exportAccounts(
-        url.searchParams.get("after") ?? "",
-        limit,
-      ),
+      await exportAccounts(env, url.searchParams.get("after") ?? "", limit),
       limit,
     );
   }
@@ -1592,21 +1592,19 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
         ? null
         : (normalizeEmail(str(v.email, "email", 254)) ??
           fail(400, "not an email address"));
-    const r = await registryWrite(env, (g) => {
-      const provider = str(v.provider, "provider", 40);
-      const issuer = str(v.issuer, "issuer", 500);
-      const subject = str(v.subject, "subject", 255);
-      const createdAt = time(v.createdAt, "createdAt");
-      const lastUsedAt = time(v.lastUsedAt, "lastUsedAt");
-      return g.signinRestoreIdentity(login, {
-        provider,
-        issuer,
-        subject,
-        login,
-        email,
+    const ref = {
+      provider: str(v.provider, "provider", 40),
+      issuer: str(v.issuer, "issuer", 500),
+      subject: str(v.subject, "subject", 255),
+    };
+    const createdAt = time(v.createdAt, "createdAt");
+    const lastUsedAt = time(v.lastUsedAt, "lastUsedAt");
+    const r = await signinLink(env, login, ref, email, {
+      at: {
         ...(createdAt !== undefined ? { createdAt } : {}),
         ...(lastUsedAt !== undefined ? { lastUsedAt } : {}),
-      });
+      },
+      person: true,
     });
     if (r === "missing") fail(404, "no person has that login here");
     if (r === "other")
@@ -1721,8 +1719,9 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     return json(await c.stub.treeMirror());
   }
 
-  // Point-in-time recovery of one repository's or account's Durable Object, or the Registry's
-  // (src/pitr.ts, docs/selfhost/backup.md): 3 calls. The answer's `undo` recovers to just before.
+  // Point-in-time recovery of one repository's or account's Durable Object (src/pitr.ts,
+  // docs/selfhost/backup.md): 3 calls. The directory is D1, which recovers with D1's own Time
+  // Travel (`wrangler d1 time-travel restore`), outside the host. The answer's `undo` recovers to just before.
   if (
     parts[0] === "admin" &&
     parts[1] === "pitr" &&
@@ -1732,9 +1731,14 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     if (!p.admin) fail(403, "administrators only");
     const v = await body(req);
     const object =
-      v.object === "repo" || v.object === "account" || v.object === "registry"
+      v.object === "repo" || v.object === "account"
         ? v.object
-        : fail(400, "object must be repo, account or registry");
+        : v.object === "registry"
+          ? fail(
+              400,
+              "the directory is D1 now: recover it with wrangler d1 time-travel restore",
+            )
+          : fail(400, "object must be repo or account");
     const to =
       typeof v.bookmark === "string" && v.bookmark !== ""
         ? { bookmark: v.bookmark }
@@ -1744,7 +1748,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
               400,
               "give at (an ISO 8601 time in the last 30 days) or bookmark",
             );
-    let name = "registry";
+    let name: string;
     let stub: {
       pitr(t: typeof to): Promise<{ bookmark: string; undo: string }>;
       restart(): Promise<void>;
@@ -1755,10 +1759,10 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
         fail(400, "name must be owner/name");
       name = r.full;
       stub = repoStub(env, r.full);
-    } else if (object === "account") {
+    } else {
       name = str(v.name, "name", 100);
       stub = accountStubByLogin(env, name);
-    } else stub = registry(env);
+    }
     let done: { bookmark: string; undo: string };
     try {
       done = await stub.pitr(to);
@@ -1772,12 +1776,6 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     await stub.restart().catch(() => {}); // the object ends its session: this call always fails
     const after =
       object === "repo" ? await repoStub(env, name).recovered() : null;
-    // The Registry's D1 read copy is now ahead of it: re-send every row and delete what the
-    // recovered object no longer has, from its alarm. POST /api/admin/mirror/sync reports progress.
-    const mirror =
-      object === "registry"
-        ? await registry(env).remirror({ prune: true })
-        : null;
     return json({
       object,
       name,
@@ -1786,7 +1784,6 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
       ...(after !== null
         ? { packs: after.packs, missing_packs: after.missing }
         : {}),
-      ...(mirror !== null ? { mirror_queued: mirror.queued } : {}),
     });
   }
 
@@ -1877,7 +1874,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
           ? []
           : protectedList(v.protected, "protected");
       // Threat review H6: grants are added at once, so they may name only agents the creator or the
-      // owner owns (checked in the Registry's write); others are invited once it exists. A site
+      // owner owns (checked in the directory's write); others are invited once it exists. A site
       // admin's repository in the acceptance org is POST /acceptance/repos (docs/API.md), whose
       // grants are direct like that endpoint's.
       const acceptancePath =

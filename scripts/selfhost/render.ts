@@ -30,6 +30,8 @@ export interface Template {
     binding: string;
     database_name: string;
     database_id?: string;
+    /** Its migration files, which the deploy applies first (wrangler d1 migrations apply). */
+    migrations_dir?: string;
   }[];
   r2_buckets?: { bucket_name: string }[];
   queues?: {

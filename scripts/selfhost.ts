@@ -81,6 +81,7 @@ import {
 } from "./selfhost/render.ts";
 import { startSyncStandIn } from "./selfhost/dry-sync.ts";
 import { StillFilling, migrate } from "./selfhost/migrate.ts";
+import { EPOCH_QUERY, epochRefusal, TABLES_QUERY } from "./selfhost/epoch.ts";
 import {
   unused,
   usedBefore,
@@ -506,6 +507,41 @@ try {
         `wrangler d1 execute ${rn(accountsDb.name)} (accounts holding reserved logins) failed:\n${said(q)}`,
       );
   }
+  // The storage epoch: a directory still in the Registry DO moves by backup and restore, never in
+  // place (scripts/selfhost/epoch.ts). One or two D1 queries.
+  if (instanceExists && accountsDb !== undefined) {
+    const read = async (sql: string, what: string) => {
+      const q = await wr.run([
+        "d1",
+        "execute",
+        rn(accountsDb.name),
+        "--remote",
+        "--json",
+        "--command",
+        sql,
+      ]);
+      if (q.code === 0)
+        return (
+          JSON.parse(q.stdout) as { results?: Record<string, unknown>[] }[]
+        ).flatMap((r) => r.results ?? []);
+      if (isNotFound(q)) return [];
+      return fail(
+        `wrangler d1 execute ${rn(accountsDb.name)} (${what}) failed:\n${said(q)}`,
+      );
+    };
+    const tables = (await read(TABLES_QUERY, "its tables")).map((r) =>
+      String(r.name),
+    );
+    const epoch = tables.includes("instance_meta")
+      ? (await read(EPOCH_QUERY, "its storage epoch"))[0]?.v
+      : undefined;
+    const refusal = epochRefusal(
+      tables,
+      typeof epoch === "string" ? epoch : undefined,
+      target.version,
+    );
+    if (refusal !== undefined) fail(refusal);
+  }
   const short = (v: string) => (/^[0-9a-f]{40}$/.test(v) ? v.slice(0, 12) : v);
   say(
     `  ${short(target.version)}${!instanceExists ? " (a new instance)" : deployed !== null ? ` over ${short(deployed.version)}` : " over a version nothing recorded"}`,
@@ -895,6 +931,23 @@ try {
       : "Deploy",
   );
   const secretsArg = ["--secrets-file", secretsFile];
+  // D1's schema before the code that needs it (wrangler's own migrations, migrations_dir in the
+  // template): the gateway's writes refuse until it's current (apps/gateway/src/d1-schema.ts).
+  for (const d of res.d1) {
+    say(`  wrangler d1 migrations apply ${rn(d.name)} --remote`);
+    await must(
+      [
+        "d1",
+        "migrations",
+        "apply",
+        rn(d.name),
+        "--remote",
+        "-c",
+        gatewayCfgName,
+      ],
+      { cwd: gatewayDir, show: !dryRun },
+    );
+  }
   if (!webSecrets.exists) {
     await deploy(gatewayDir, `wrangler.${suffix}-first.jsonc`, secretsArg);
     await deploy(webDir, webCfgName);

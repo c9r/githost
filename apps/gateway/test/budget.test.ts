@@ -7,12 +7,12 @@ describe("subrequest budget", () => {
   it("counts DO stub calls and R2 operations, not namespace lookups", async () => {
     const b = new Budget(16, true);
     const e = budgeted(env, b, {
-      REGISTRY: "durable-object",
+      REPO: "durable-object",
       packs: "r2",
     });
-    const stub = e.REGISTRY.get(e.REGISTRY.idFromName("registry"));
+    const stub = e.REPO.get(e.REPO.idFromName("budget-probe"));
     expect(b.used).toBe(0);
-    await stub.accountsForWrite(["nope"]);
+    await stub.createdId();
     await e.packs.head("nothing");
     expect(b.used).toBe(2);
   });

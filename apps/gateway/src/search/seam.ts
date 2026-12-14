@@ -14,7 +14,7 @@ import { readableRepos, searchHome } from "../auth/readable";
 
 export { searchHome };
 import type { Env } from "../env";
-import type { Principal } from "../registry";
+import type { Principal } from "../directory/directory";
 import { handleOf } from "./names";
 import type { SearchMessage } from "./message";
 import type { QueueBody } from "../events/emit";

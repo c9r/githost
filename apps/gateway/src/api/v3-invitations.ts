@@ -20,7 +20,7 @@ import type { Role } from "../auth/actions";
 import { repoStub, accountStub, accountStubByLogin } from "../env";
 import type { Delivery } from "../events/inbox";
 import { inboxStub } from "../events/notify";
-import type { AccountRef } from "../registry";
+import type { AccountRef } from "../directory/directory";
 import type { Actor } from "../repo";
 import type { Collaborator, Invitation } from "../repo/access";
 import { iso, simpleUser } from "./shapes";

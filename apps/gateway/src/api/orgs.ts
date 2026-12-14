@@ -15,7 +15,7 @@ import type { Authenticated } from "../auth/authorize";
 import { type Env, json, publicOrigin, accountStubByLogin } from "../env";
 import { actorOf } from "../events/emit";
 import { body, fail, intParam, optStr, str } from "./http";
-import { accountsForWrite } from "../registry-client";
+import { accountsForWrite } from "../directory/accounts-d1";
 
 /** POST /api/orgs: registry lookup + create (2) + base role + the owners. */
 // The creator owns it at once (one call to its memberships copy). Owners a site admin names are
@@ -204,7 +204,7 @@ export async function orgRoutes(
           ? new Response(null, { status: 204 })
           : fail(404, "not a member");
       const role = memberRole((await body(req)).role);
-      // The org's id comes with them, from the same Registry call.
+      // The org's id comes with them, from the same directory call.
       const both = await accountsForWrite(env, [b, view.login]);
       const acct = both.find((x) => x.login.toLowerCase() === b.toLowerCase());
       const orgId = both.find(

@@ -62,7 +62,7 @@ it("lists every account and reads one, with no token, session or secret", async 
     ["ax-org", "Organization"],
   ]);
   expect(page.link).toContain("after=ax-org");
-  // The export's pages come from the Registry DO itself: the same accounts.
+  // The export's pages come from D1 itself: the same accounts.
   const fromDo = await get("/api/admin/export/accounts?after=ax-&limit=3");
   expect((fromDo.body as { name: string }[]).map((a) => a.name)).toEqual([
     "ax-ada",

@@ -12,7 +12,7 @@ import type { SqlStorage } from "@cloudflare/workers-types";
 import { authorCols, commentById, type CommentRow } from "../issues/store";
 import { refuse } from "../issues/store";
 import type { Actor } from "../repo";
-import type { Kind } from "../registry";
+import type { Kind } from "../directory/directory";
 import {
   type LineComment,
   mustPull,

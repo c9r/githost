@@ -163,7 +163,7 @@ export type SessionRefusal =
 
 /**
  * An account's tenant (program reads.md "Tenants"): users and organizations are their own; a Bot
- * belongs to its owner's (the Registry's account_tenants says the same: registry.ts createAccount).
+ * belongs to its owner's (the directory's account_tenants says the same: directory/accounts-d1.ts createAccountWithOwner).
  */
 export const tenantOf = (a: {
   id: number;
@@ -2228,7 +2228,7 @@ export class Account extends CountedDurableObject<Env> {
         a.owner !== null &&
         s.listed !== true
       ) {
-        // Its owner's list shows it revoked (one call, once; the Registry already does).
+        // Its owner's list shows it revoked (one call, once; the directory already does).
         await ownerStub(this.env, a.owner, a.ownerId).markAgent(a.login, true);
         s.listed = true;
       }
@@ -3007,7 +3007,7 @@ export class Account extends CountedDurableObject<Env> {
   /**
    * Retries what the outbox couldn't send (it sets the alarm), deletes sent events past 7 days
    * and tokens 90 days after they ended (a page of each, docs/selfhost/retention.md), and fills a Bot's owner id and type when
-   * it was made before ids were kept: one Registry lookup, once per account, never on a request.
+   * it was made before ids were kept: one directory lookup, once per account, never on a request.
    */
   override async alarm(): Promise<void> {
     await this.backfillOwner();

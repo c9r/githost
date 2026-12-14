@@ -29,8 +29,9 @@ import {
   type RepoEvent,
   type StateMessage,
 } from "./emit";
-import type { RepoFactsChange, VisibilityChange } from "../registry";
-import { registryWrite, tenantsOfLogins } from "../registry-client";
+import type { RepoFactsChange, VisibilityChange } from "../directory/facts-d1";
+import { indexFacts } from "../directory/facts-d1";
+import { tenantsOfLogins } from "../registry-client";
 
 /** Queue names (wrangler.jsonc). */
 export const Q = {
@@ -239,7 +240,7 @@ export async function router(
       );
 }
 
-/** Index messages per invocation (its max_batch_size): 6 refetched + 1 directory query + 7 Tenant ingests + 1 Registry write = 15 subrequests. */
+/** Index messages per invocation (its max_batch_size): 6 refetched + 1 directory query + 7 Tenant ingests + 1 directory write = 15 subrequests. */
 export const INDEX_BATCH = 6;
 /** How many truncated payloads one invocation fetches back from Repo DOs: every message of a batch. */
 export const REFETCH = INDEX_BATCH;
@@ -297,7 +298,7 @@ const siteAdminEvent = (b: QueueBody) =>
  * tenant's DO (program reads.md "Tenants"). A batch of INDEX_BATCH needs at most TENANTS_PER_BATCH
  * tenants; past that (a batch larger than configured) the rest come back. A message without a tenant (from a DO older than tenants) gets its owner's from
  * the directory, one D1 query for the batch; one whose owner isn't there (an account gone) has no
- * tenant to keep it, and only the Registry's copies below may still need it.
+ * tenant to keep it, and only the directory's copies below may still need it.
  */
 export async function indexConsumer(
   batch: MessageBatch<QueueBody>,
@@ -371,8 +372,7 @@ export async function indexConsumer(
   // messages carry (the newest per repository): one call, if any.
   const vis = visibilityChanges(ready);
   const facts = factChanges(ready);
-  if (vis.length > 0 || facts.length > 0)
-    await registryWrite(env, (r) => r.indexFacts(facts, vis));
+  if (vis.length > 0 || facts.length > 0) await indexFacts(env, facts, vis);
 }
 
 /** Repository search's facts from a batch's state messages: the newest `v` per repository id (S2). */

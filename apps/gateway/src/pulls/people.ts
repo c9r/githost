@@ -2,13 +2,13 @@
 // a commit's email names an account when it's a noreply address of this host,
 // `<id>+<login>@noreply.<host>` (what githost writes, accounts/git-identity.ts; the id must be the
 // account's), `<login>@noreply.<host>`, GitHub's `users.noreply.<host>` forms of both, or the older
-// `<login>@githost`, which githost wrote before. One Registry call per request (Registry.accounts, at most
+// `<login>@githost`, which githost wrote before. One D1 query per request (accounts-d1.ts, at most
 // 1000 logins), only when some email matched. Other emails stay null: accounts keep no emails
 // (plat-accounts). Display only: anyone can write any email into a commit, so never use this for
 // access.
 import { simpleUser } from "../api/shapes";
 import { type Env } from "../env";
-import type { AccountRef } from "../registry";
+import type { AccountRef } from "../directory/directory";
 import { lookupAccounts } from "../registry-client";
 
 const NOREPLY = /^(?:(\d+)\+)?([^@+\s]+)@(?:users\.)?noreply\.(.+)$/;

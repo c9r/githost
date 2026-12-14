@@ -1,10 +1,26 @@
-// D1 (program reads.md): the writer DOs migrate their databases on first use; local D1's sessions,
-// bookmarks and batch behave as the read paths rely on; every D1 run and batch is a subrequest.
+// D1 (program reads.md, program projects/platform/notebooks/registry-design.md): its migrations
+// and the schema guard; the directory's writes under concurrency (UNIQUE decides names, the insert
+// counts a plan's limit); local D1's sessions, bookmarks and batch behave as the read paths rely
+// on; every D1 run and batch is a subrequest.
 import type { D1Database } from "@cloudflare/workers-types";
-import { env, runInDurableObject } from "cloudflare:test";
+import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { Budget, budgeted } from "../src/budget";
-import { D1_MIGRATIONS, d1Version, statements } from "../src/d1migrate";
+import { Refused } from "../src/d1";
+import {
+  applyD1,
+  D1_MIGRATIONS,
+  d1Expected,
+  statements,
+} from "../src/d1-schema";
+import { createAccountWithOwner } from "../src/directory/accounts-d1";
+import {
+  createRepo,
+  markDeleting,
+  releaseRepo,
+  settleRepo,
+} from "../src/directory/repos-d1";
+import { mirrorSync } from "../src/mirror-sync";
 
 const e = env;
 const tables = async (db: D1Database) =>
@@ -17,18 +33,19 @@ const tables = async (db: D1Database) =>
   ).results.map((r) => r.name);
 
 describe("D1 migrations", () => {
-  it("the Registry brings its database up to the bundled files on first use", async () => {
-    const reg = e.REGISTRY.get(e.REGISTRY.idFromName("registry"));
-    await reg.accountsForWrite(["acceptance"]);
+  it("serve, the tests and a deploy bring the database up to the bundled files, recorded by name", async () => {
     expect(await tables(e.accounts)).toEqual(
       expect.arrayContaining(["accounts", "repos", "repo_facts", "agents"]),
     );
     expect(await tables(e.accounts)).not.toContain("grants"); // retired in v0.3.0 (accounts 0004)
-    await runInDurableObject(reg, (_i, state) =>
-      expect(d1Version(state.storage.sql, "accounts")).toBe(
-        D1_MIGRATIONS.accounts.length,
-      ),
-    );
+    const names = (
+      await e.accounts
+        .prepare("SELECT name FROM d1_migrations ORDER BY id")
+        .all<{ name: string }>()
+    ).results.map((r) => r.name);
+    expect(names).toEqual(D1_MIGRATIONS.accounts.map((m) => m.name));
+    // Current: nothing to apply, the same count.
+    expect(await applyD1(e.accounts, "accounts")).toBe(d1Expected("accounts"));
     // One database since v0.2.0: DB_INDEX went with the Index DO.
     expect(Object.keys(D1_MIGRATIONS)).toEqual(["accounts"]);
   });
@@ -39,6 +56,136 @@ describe("D1 migrations", () => {
         "-- a; comment\nCREATE TABLE a (x);\nCREATE INDEX i\n  ON a(x);\n",
       ),
     ).toEqual(["CREATE TABLE a (x)", "CREATE INDEX i\n  ON a(x)"]);
+  });
+
+  it("a write refuses (upgrading) while the database is a migration behind the code, and nothing of it lands", async () => {
+    const last = D1_MIGRATIONS.accounts[D1_MIGRATIONS.accounts.length - 1]!;
+    // As if the deploy's migration step hadn't run: the code expects one more file than D1 has.
+    // (Only a test removes a record: production never does, src/d1-schema.ts.)
+    await e.accounts
+      .prepare("DELETE FROM d1_migrations WHERE name = ?")
+      .bind(last.name)
+      .run();
+    try {
+      const err = await createAccountWithOwner(e, {
+        login: "guard-behind",
+        type: "User",
+      }).catch((x: unknown) => x);
+      expect(err).toBeInstanceOf(Refused);
+      expect((err as Refused).reason).toBe("upgrading");
+      expect(
+        await e.accounts
+          .prepare(
+            "SELECT 1 AS x FROM accounts WHERE login_lc = 'guard-behind'",
+          )
+          .first(),
+      ).toBeNull();
+    } finally {
+      await e.accounts
+        .prepare("INSERT INTO d1_migrations (name) VALUES (?)")
+        .bind(last.name)
+        .run();
+    }
+    const made = await createAccountWithOwner(e, {
+      login: "guard-behind",
+      type: "User",
+    });
+    expect(typeof made?.id).toBe("number");
+  });
+});
+
+describe("the directory's writes under concurrency", () => {
+  it("of many concurrent creates of one login, exactly one gets it", async () => {
+    const made = await Promise.all(
+      Array.from({ length: 8 }, () =>
+        createAccountWithOwner(e, { login: "Race-Login", type: "User" }),
+      ),
+    );
+    expect(made.filter((m) => m !== undefined)).toHaveLength(1);
+    // Any case is the same login.
+    expect(
+      await createAccountWithOwner(e, { login: "race-login", type: "User" }),
+    ).toBeUndefined();
+  });
+
+  it("of many concurrent creates of one repository name, exactly one gets it; the rest hear it exists", async () => {
+    await createAccountWithOwner(e, { login: "race-owner", type: "User" });
+    const made = await Promise.all(
+      Array.from({ length: 8 }, (_, i) =>
+        createRepo(e, {
+          owner: "race-owner",
+          name: i % 2 === 0 ? "Twin" : "twin",
+          handle: "race-owner/twin",
+          grantees: [],
+          visibility: "private",
+        }),
+      ),
+    );
+    expect(made.filter((m) => !("error" in m))).toHaveLength(1);
+    expect(
+      made
+        .filter((m) => "error" in m)
+        .map((m) => ("error" in m ? m.error : "")),
+    ).toEqual(Array(7).fill("exists"));
+  });
+
+  it("a plan's repository limit holds under concurrent creates: never more than max", async () => {
+    await createAccountWithOwner(e, { login: "race-plan", type: "User" });
+    const made = await Promise.all(
+      Array.from({ length: 6 }, (_, i) =>
+        createRepo(e, {
+          owner: "race-plan",
+          name: `r${i}`,
+          handle: `race-plan/r${i}`,
+          grantees: [],
+          max: 2,
+          visibility: "private",
+        }),
+      ),
+    );
+    expect(made.filter((m) => !("error" in m))).toHaveLength(2);
+    expect(
+      made.filter((m) => "error" in m && m.error === "limit"),
+    ).toHaveLength(4);
+  });
+
+  it("a create is pending until settled; a delete holds the name until released", async () => {
+    await createAccountWithOwner(e, { login: "life-owner", type: "User" });
+    const r = await createRepo(e, {
+      owner: "life-owner",
+      name: "cycle",
+      handle: "life-owner/cycle",
+      grantees: [],
+      visibility: "private",
+    });
+    if ("error" in r) throw new Error(r.error);
+    const state = async () =>
+      (
+        await e.accounts
+          .prepare("SELECT state FROM repos WHERE id = ?")
+          .bind(r.id)
+          .first<{ state: string }>()
+      )?.state;
+    expect(await state()).toBe("pending");
+    // A pending repository isn't one to delete yet.
+    expect(await markDeleting(e, "life-owner/cycle")).toBeUndefined();
+    await settleRepo(e, r.id);
+    expect(await state()).toBe("ready");
+    expect(await markDeleting(e, "life-owner/cycle")).toEqual({
+      id: r.id,
+      handle: "life-owner/cycle",
+    });
+    expect(await state()).toBe("deleting");
+    const again = await createRepo(e, {
+      owner: "life-owner",
+      name: "cycle",
+      handle: "life-owner/cycle",
+      grantees: [],
+      visibility: "private",
+    });
+    expect(again).toEqual({ error: "exists" });
+    expect(await releaseRepo(e, r.id)).toBe("life-owner/cycle");
+    expect(await state()).toBeUndefined();
   });
 });
 
@@ -52,9 +199,6 @@ const scratch = () =>
 
 describe("local D1", () => {
   it("sessions: bookmarks advance, a bookmark reads its own write, any string is accepted", async () => {
-    await e.REGISTRY.get(e.REGISTRY.idFromName("registry")).accountsForWrite(
-      [],
-    );
     await scratch();
     const s0 = e.accounts.withSession("first-primary");
     expect(s0.getBookmark()).toBeNull();
@@ -118,43 +262,10 @@ describe("local D1", () => {
     expect(n.results).toEqual([{ n: 2000 }]);
     await db.prepare("DELETE FROM scratch WHERE repo = 'b/r'").run();
   });
-
-  it("DO SQL triggers capture changed keys in the same transaction (the mirror's outbox)", async () => {
-    await runInDurableObject(
-      e.REGISTRY.get(e.REGISTRY.idFromName("d1-trigger")),
-      (_i, state) => {
-        const sql = state.storage.sql;
-        sql.exec(
-          "CREATE TABLE t (k TEXT PRIMARY KEY, v TEXT); CREATE TABLE ob (n INTEGER PRIMARY KEY AUTOINCREMENT, k TEXT)",
-        );
-        sql.exec(
-          "CREATE TRIGGER t_i AFTER INSERT ON t BEGIN INSERT INTO ob (k) VALUES (NEW.k); END",
-        );
-        sql.exec(
-          "CREATE TRIGGER t_u AFTER UPDATE ON t BEGIN INSERT INTO ob (k) VALUES (NEW.k); END",
-        );
-        sql.exec(
-          "CREATE TRIGGER t_d AFTER DELETE ON t BEGIN INSERT INTO ob (k) VALUES (OLD.k); END",
-        );
-        sql.exec("INSERT INTO t VALUES ('a', '1'), ('b', '2')");
-        sql.exec("UPDATE t SET v = '3' WHERE k = 'a'");
-        sql.exec("DELETE FROM t WHERE k = 'a'");
-        expect(
-          sql
-            .exec<{ k: string }>("SELECT k FROM ob ORDER BY n")
-            .toArray()
-            .map((r) => r.k),
-        ).toEqual(["a", "b", "a", "a"]);
-      },
-    );
-  });
 });
 
 describe("D1 in the subrequest budget", () => {
   it("counts each run and each batch once; prepare, bind and sessions are free", async () => {
-    await e.REGISTRY.get(e.REGISTRY.idFromName("registry")).accountsForWrite(
-      [],
-    );
     const b = new Budget(16, true);
     const be = budgeted(e, b, { accounts: "d1" });
     const st = be.accounts.prepare("SELECT ? AS x").bind(1);
@@ -172,9 +283,13 @@ describe("D1 in the subrequest budget", () => {
 });
 
 describe("sync() (after a deploy: src/mirror-sync.ts)", () => {
-  it("each writer applies its D1 migrations and reports nothing pending, idempotently", async () => {
-    const reg = e.REGISTRY.get(e.REGISTRY.idFromName("registry"));
-    for (let i = 0; i < 2; i++)
-      expect(await reg.sync()).toMatchObject({ pending: 0, pruning: false });
+  it("applies D1's migrations and reports nothing pending, idempotently", async () => {
+    for (let i = 0; i < 2; i++) {
+      const r = await mirrorSync(e);
+      expect(await r.json()).toMatchObject({
+        pending: 0,
+        accounts: { pending: 0, applied: d1Expected("accounts") },
+      });
+    }
   });
 });

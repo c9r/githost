@@ -12,7 +12,7 @@ import { actorOf } from "../events/emit";
 import { forgetPull, watchMerge } from "../overlap/store";
 import { pendMerge } from "../watches/store";
 import { type PullProvenance, pullProvenance } from "../provenance/store";
-import type { Kind } from "../registry";
+import type { Kind } from "../directory/directory";
 import type { Association } from "../auth/can";
 import type { Actor, Reason, ReviewRow, Update } from "../repo";
 import { ZERO_ID } from "../wire";
