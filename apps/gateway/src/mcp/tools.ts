@@ -1783,7 +1783,7 @@ const issues: Tool = {
   name: "issues",
   title: "List issues",
   description:
-    "Issues in a repository, issue files and database issues together: open ones by default, newest activity first. `sort: board` lists issue files in the board's order; with `assignee` set to you, that is your next work.",
+    "Issues in a repository, issue files and database issues together: open ones by default, newest activity first. `sort: board` lists issue files in the board's order; with `assignee` set to you, that is your next work. `similar` set to a title you're about to file lists, in place of the list, up to 5 open issue files whose titles share its words (forms of a word match): check before you open one.",
   inputSchema: object(
     {
       repo: S.repo,
@@ -1795,6 +1795,11 @@ const issues: Tool = {
       assignee: { type: "string", description: "A login." },
       sort: { type: "string", enum: ["updated", "board"] },
       cursor: { type: "string", description: "The previous page's `next`." },
+      similar: {
+        type: "string",
+        description:
+          "A title: the open issues like it, possible duplicates, in place of the list.",
+      },
     },
     ["repo"],
   ),
@@ -1806,6 +1811,7 @@ const issues: Tool = {
     return {
       method: "GET",
       path: `/api/repos/${r.api}/conversations${qs({
+        similar: str(a, "similar"),
         state: str(a, "state"),
         project: str(a, "project"),
         assignee: str(a, "assignee"),

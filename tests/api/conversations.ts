@@ -683,6 +683,17 @@ export async function run(t: Helpers) {
         ],
         `three in one: ${many.text}`,
       );
+      // A batch checks itself: the second "Tag the release" names the first.
+      const own = (many.json.similar as { path: string }[][]).map((l) =>
+        l
+          .map((x) => x.path)
+          .filter((p) => p.startsWith("issues/tag-the-release")),
+      );
+      eq(
+        own,
+        [[], [], ["issues/tag-the-release.md"]],
+        `the batch's own duplicate: ${JSON.stringify(many.json.similar)}`,
+      );
       await git(
         work,
         "fetch",

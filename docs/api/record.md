@@ -661,7 +661,10 @@ subrequests at most).
   files: a repository without `issues:` answers 422.
   `similar` lists, for each new issue, up to 5 open issue files (any project) whose titles share
   the most significant words with its title: two or more, or every word of a shorter title
-  (`page loads are slow on mobile` finds `Slow page loads`). It's read from the index in the same
+  (`page loads are slow on mobile` finds `Slow page loads`). Forms of a word match: a plural's
+  `-s`, `-es` or `-ies`, `-ing` and `-ed` fold away (`Reorder by dragging on the board` finds
+  `Board drag reorders`; `Social card` finds `Social cards`). In a batch, each issue's list starts
+  with the earlier issues in the same batch whose titles match. It's read from the index in the same
   Repo DO call the open already makes, so it costs nothing, and it's a hint: the issue is opened
   either way. Check it, and close yours as a duplicate if one is. A database issue's is `[]`.
   `GET …/conversations?similar=<title>` answers `{similar}` for a title being typed, before

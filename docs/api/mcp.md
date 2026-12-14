@@ -46,7 +46,7 @@ of their own.
 | `pull_files` (`repo`, `number`, `page`, `per_page`) | `GET /api/repos/:repo/pulls/:number/files` |
 | `overlaps` (`repo`, `ref`, `path`) | `GET /api/v3/repos/{owner}/{repo}/overlaps` |
 | `search` (`repo`, `query`, `page`, `per_page`) | `GET /api/v3/search/code` with `repo:` added, as `text-match`: each file's `text_matches` (`fragment`, `line`, `matches`), at most 5 a file and 100 a result, fragments cut at 300 characters |
-| `issues` (`repo`, `state`, `project`, `assignee`, `sort`, `cursor`) | `GET /api/repos/:repo/conversations` ([Conversations, one model](record.md#conversations-one-model-get-apireposrepoconversationssubject)) |
+| `issues` (`repo`, `state`, `project`, `assignee`, `sort`, `cursor`, or `similar` with a title) | `GET /api/repos/:repo/conversations` ([Conversations, one model](record.md#conversations-one-model-get-apireposrepoconversationssubject)); with `similar`, the open issues like that title, to check before filing |
 | `issue` (`repo`, `subject`, `cursor`) | `POST /api/v3/notifications/read` (its notification is read), then `GET /api/repos/:repo/conversations/<subject>` |
 | `open_issue` (`repo`, `title`, `markdown`, `project`, `assignees`, `labels`, or `issues` for several) | `POST /api/repos/:repo/conversations`: an issue file committed as you, or a database issue where the repository has no `issues:`; several files in one commit with `issues` (up to 20). Its text names possible duplicates: open issues with similar titles (`similar`) |
 | `comment` (`repo`, `subject`, `markdown`) | `POST /api/repos/:repo/conversations/<subject>/entries`: a comment file committed as you, or a database comment |
