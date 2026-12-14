@@ -48,9 +48,10 @@ export function routeOf(method: string, path: string): string | null {
     .replace(/\/reactions\/[^/]+$/, "/reactions/{id}")
     .replace(/^\/watches\/[^/]+$/, "/watches/{id}")
     .replace(
-      /^\/conversations\/(?:file:.+\.md|[^/]+)(?=\/entries$|\/promote$|$)/,
+      /^\/conversations\/(?:file:.+\.md|[^/]+)(?=\/entries(?:\/.+)?$|\/promote$|$)/,
       "/conversations/{subject}",
     )
+    .replace(/^(\/conversations\/\{subject\}\/entries)\/.+$/, "$1/{entry}")
     .replace(/\/\d+(?=\/|$)/g, "/{n}");
   return `${method} ${base === "v3" ? "{v3}" : "{repo}"}${p}`;
 }
@@ -231,6 +232,8 @@ export const CEILINGS: Record<string, number> = {
   "POST {repo}/conversations/{subject}/entries": 7,
   "PATCH {repo}/conversations/{subject}": 8,
   "POST {repo}/conversations/{subject}/promote": 8, // as PATCH: the target, then ≤ 2 rounds of the file read and one commit
+  "PATCH {repo}/conversations/{subject}/entries/{entry}": 8, // as PATCH: a comment file's read and commit, ≤ 2 rounds
+  "DELETE {repo}/conversations/{subject}/entries/{entry}": 8,
   "PATCH {repo}/issues/{n}": 6,
   "PATCH {repo}/issues/comments/{n}": 6,
   "PATCH {repo}/labels/{name}": 4,
@@ -438,6 +441,8 @@ export const ROUTES = [
   "POST /conversations/{subject}/entries",
   "PATCH /conversations/{subject}",
   "POST /conversations/{subject}/promote",
+  "PATCH /conversations/{subject}/entries/{entry}",
+  "DELETE /conversations/{subject}/entries/{entry}",
 ];
 
 export function collabAuditCheck(t: Helpers, log: string) {

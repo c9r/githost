@@ -11,6 +11,8 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
+- **Feature — issues:** a comment is edited or deleted where it lives: `PATCH` or `DELETE …/conversations/<subject>/entries/<entry>`, and MCP's `edit_comment` and `delete_comment`. On an issue file it's a commit as you to the comment file; on a database issue, the comment row. A comment changed after it was written reads `edited`.
+
 ## v0.7.20 (2026-12-14, f6761ed3)
 
 - **Change — Projects tab:** a program repository's projects have their own tab, with every project's board on top at `/projects/board`. Overview stays the first tab and Code holds the files and README. Old `/record` and `/board` links redirect, and the account's Plan page is now Billing.

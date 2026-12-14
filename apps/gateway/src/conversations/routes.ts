@@ -246,17 +246,82 @@ async function fileAt(
   t: Target,
   path: string,
   tip: string,
+  /** What a 404 says: the issue by default. */
+  missing?: string,
 ): Promise<{ text: string; oid: string }> {
   const res = await codeEngine(c.env, c.key, "blob", t.packs, {
     commit: tip,
     path,
   });
-  if (res.status === 404) return fail(404, `no issue at ${path}`);
+  if (res.status === 404) return fail(404, missing ?? `no issue at ${path}`);
   if (!res.ok) return fail(502, "engine error");
   const oid = res.headers.get("x-githost-oid") ?? "";
   if (!/^[0-9a-f]{40,64}$/.test(oid))
     return fail(502, "engine error: no blob id");
   return { text: await res.text(), oid };
+}
+
+/**
+ * A comment's edit (`text`) or deletion (null), one commit as the caller: the comment file beside a
+ * file subject's issue, named by its file name or its path; or a database comment, by its id. The
+ * opening entry is the issue itself, edited as the issue, never here.
+ */
+async function changeEntry(
+  c: CollabCtx,
+  text: string | null,
+): Promise<Response> {
+  const id = subjectOf(c);
+  const raw = c.params.entry ?? "";
+  if (id.kind === "issue") {
+    if (!/^\d{1,15}$/.test(raw))
+      fail(404, `no comment ${raw} on issue ${id.number}`);
+    if (text === null)
+      await viaIssues(c, "DELETE", `/issues/comments/${raw}`, {});
+    else await viaIssues(c, "PATCH", `/issues/comments/${raw}`, { body: text });
+    return reply({ entry: raw, commit: null });
+  }
+  // A comment is a Markdown file directly in the folder named for its issue.
+  const dir = id.path.replace(/\.md$/, "");
+  const path = raw.includes("/") ? raw : `${dir}/${raw}`;
+  if (
+    !path.startsWith(`${dir}/`) ||
+    path.slice(dir.length + 1).includes("/") ||
+    !path.endsWith(".md")
+  )
+    fail(
+      404,
+      `no comment ${raw} on ${id.path}: a comment is a .md file in ${dir}/`,
+    );
+  const t = await writable(c, { path: id.path });
+  let tip = t.tip ?? fail(404, `no issue at ${id.path}`);
+  for (let tries = 0; tries < 2; tries++) {
+    const { text: was, oid } = await fileAt(
+      c,
+      t,
+      path,
+      tip,
+      `no comment at ${path}`,
+    );
+    if (text !== null && text === was)
+      return reply({ entry: path, commit: null });
+    const r = await commitAs(
+      c,
+      { ...t, tip },
+      [
+        {
+          path,
+          content: text === null ? null : enc.encode(text),
+          base: oid,
+        },
+      ],
+      `${text === null ? "Delete" : "Edit"} a comment on ${t.title}`,
+    );
+    if ("ok" in r) return reply({ entry: path, commit: r.ok.commit });
+    // The file changed under us: read it again at the tip the commit found.
+    if (r.conflict === undefined) return fail(r.status, r.error);
+    tip = r.conflict.tip;
+  }
+  return fail(409, `${path} keeps changing: try again`);
 }
 
 /** A database subject's write: its GitHub route, as the caller, with `payload` as the body. */
@@ -275,6 +340,8 @@ async function viaIssues(
   const res =
     (await dispatch(issueRoutes, method, path, { ...base, req })) ??
     fail(404, "not found");
+  // A deletion answers 204, with no body.
+  if (res.status === 204) return {};
   const v: unknown = await res.json();
   const o =
     typeof v === "object" && v !== null && !Array.isArray(v)
@@ -446,6 +513,27 @@ export const conversationRoutes: Route[] = [
         `Comment on ${t.title}`,
       );
       return reply({ entry: made.path, commit: made.commit }, 201);
+    },
+  },
+  {
+    // A comment edited: its file rewritten as the caller, or a database comment's body.
+    method: "PATCH",
+    pattern: "/conversations/:subject/entries/:entry",
+    action: "issues:read",
+    async handler(c) {
+      const v = await body(c.req);
+      const markdown = str(v.markdown, "markdown");
+      if (markdown.trim() === "") fail(422, "markdown cannot be blank");
+      return changeEntry(c, commentText(markdown));
+    },
+  },
+  {
+    // A comment deleted: its file removed as the caller, or a database comment.
+    method: "DELETE",
+    pattern: "/conversations/:subject/entries/:entry",
+    action: "issues:read",
+    async handler(c) {
+      return changeEntry(c, null);
     },
   },
   {

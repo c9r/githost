@@ -101,6 +101,7 @@ function fileConversation(
       at: e.author?.at ?? null,
       markdown: e.markdown,
       truncated: e.truncated,
+      edited: e.edited,
     };
   };
   const opening = entry(c.opening);
@@ -182,6 +183,7 @@ function issueConversation(
     at: iso(d.createdAt),
     markdown: d.body,
     truncated: false,
+    edited: null,
   };
   const entries = items.map((cm): Entry => ({
     id: String(cm.id),
@@ -189,6 +191,8 @@ function issueConversation(
     at: iso(cm.at),
     markdown: cm.body,
     truncated: false,
+    edited:
+      cm.updatedAt !== null && cm.updatedAt > cm.at ? iso(cm.updatedAt) : null,
   }));
   // This page's span of the timeline: from its first entry to the next page's first (≤ 4 × PAGE events).
   const from = page === 1 ? 0 : (items[0]?.at ?? Number.MAX_SAFE_INTEGER);

@@ -72,6 +72,8 @@ export type Entry = {
   markdown: string;
   /** Cut at 16 KiB: the whole file is at its path. */
   truncated: boolean;
+  /** When it was last edited, if it was after it was written; null otherwise. */
+  edited: string | null;
 };
 
 export type Event = {

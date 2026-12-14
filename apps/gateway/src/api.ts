@@ -865,19 +865,27 @@ async function repoRoutes(
   }
   if (a === "conversations") {
     // A subject is one segment, percent-encoded; a file subject's raw path (`file:issues/x.md`,
-    // slashes and all) is read the same, with `/entries` or `/promote` after it naming an action
-    // (a file subject ends in `.md`, so neither is ever part of it).
+    // slashes and all) is read the same. After it, `/entries` or `/promote` names an action, and
+    // `/entries/<entry>` one comment (a comment file's name or path, or a database comment's id).
+    // The subject ends at its first segment that closes one: a `.md`, or `issue:<n>`.
     const tail = rest.slice(1);
-    const last = tail.at(-1);
-    const action =
-      tail.length > 1 && (last === "entries" || last === "promote")
-        ? last
-        : undefined;
-    const subject = (action !== undefined ? tail.slice(0, -1) : tail).join("/");
+    const ends = (i: number) => {
+      const s = safeDecode(tail.slice(0, i).join("/"));
+      return s.endsWith(".md") || /^issue:\d+$/.test(s);
+    };
+    let cut = tail.length;
+    for (let i = 1; i < tail.length; i++)
+      if (ends(i) && (tail[i] === "entries" || tail[i] === "promote")) {
+        cut = i;
+        break;
+      }
+    const subject = tail.slice(0, cut).join("/");
+    const action = tail[cut];
+    const entry = tail.slice(cut + 1).join("/");
     const path =
       subject === ""
         ? "/conversations"
-        : `/conversations/${encodeURIComponent(subject.includes("/") ? subject : safeDecode(subject))}${action !== undefined ? `/${action}` : ""}`;
+        : `/conversations/${encodeURIComponent(subject.includes("/") ? subject : safeDecode(subject))}${action !== undefined ? `/${action}` : ""}${entry !== "" ? `/${encodeURIComponent(safeDecode(entry))}` : ""}`;
     const res = await dispatch(
       conversationRoutes,
       m,

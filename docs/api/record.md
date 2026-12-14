@@ -503,7 +503,8 @@ that commit, `author` is null: unknown, never guessed from another commit.
 ```ts
 type Asker = { login: string | null; name: string; at: string; pushed_by: string | null };
 type Entry = { path: string; author: Asker | null; markdown: string /* ≤ 16 KiB, after any front matter */;
-               truncated: boolean /* the whole file is at `path` */ };
+               truncated: boolean /* the whole file is at `path` */;
+               edited: string | null /* last changed by a later commit than the one that added it */ };
 type Conversation = {
   path: string; project: string; title: string;
   front: Record<string, string | string[]>;   // the issue's front matter, whole
@@ -587,7 +588,8 @@ type Subject = {
   number: number | null;                                                // database subjects
 };
 type Entry = { id: string /* a file's path, or a comment's id */; author: Who | null; at: string | null;
-               markdown: string; truncated: boolean /* past 16 KiB: the whole file is at its path */ };
+               markdown: string; truncated: boolean /* past 16 KiB: the whole file is at its path */;
+               edited: string | null /* when it last changed, if after it was written */ };
 type Event = { kind: "closed" | "reopened" | "moved" | "reordered" | "labeled" | "unlabeled" | "assigned" | "unassigned" | "renamed";
                who: Who | null; at: string; label?: string; assignee?: string;
                from?: string | null; to?: string | null };   // moved: the state before and after; reordered: the rank; reopened: the state now
@@ -739,6 +741,16 @@ subrequests at most).
   `issues/<slug>/<yyyy-mm-dd>-<login>.md`, plain Markdown, with the message `Comment on <title>`.
   A second comment the same day, or two at once, takes the next name (`-2`): both land. 201
   `{entry, commit}`: the comment's path (a database comment's id).
+- `PATCH …/conversations/<subject>/entries/<entry>` with `{markdown}` edits a comment, and
+  `DELETE` the same path deletes it, as the caller, for whoever may write the issue file (a
+  database comment, by GitHub's rule for its comments: its author, or someone with triage).
+  `<entry>` is an entry's `id`: a comment file's path, or its name alone, which must be a `.md`
+  file directly in the issue's folder (404 for anything else, the opening included: that is the
+  issue, edited as one); or a database comment's number. A file's edit or deletion is one commit
+  (`Edit a comment on <title>`, `Delete a comment on <title>`) against the blob it read, read
+  again once if it changed, then 409. 200 `{entry, commit}` (`commit` null for a database
+  comment, or an edit that changes nothing). The entry then reads `edited`; a deleted file stays
+  in git's history.
 - `PATCH …/conversations/<subject>` with `{state?, assignees?, labels?}` sets front matter in
   place against the blob it read (compare-and-swap; a file changed meanwhile is read again once,
   then 409). Closing sets the schema's state key to its last value (`done` by default;
