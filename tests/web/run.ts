@@ -2419,7 +2419,7 @@ try {
       const op = await b.get("/orgs/embassy/invitation");
       expect(
         op.status === 200 &&
-          /<strong>[^<]+<\/strong> invited <strong>you<\/strong> to join <strong[^>]*>embassy<\/strong> as an owner/.test(
+          /<strong[^>]*>[^<]+<\/strong> invited <strong[^>]*>you<\/strong> to join <strong[^>]*>embassy<\/strong> as an owner/.test(
             op.html,
           ),
         `/orgs/embassy/invitation: ${op.status}`,
