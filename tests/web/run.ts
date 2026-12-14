@@ -4597,7 +4597,10 @@ try {
         to: "top",
       });
       expect(
-        moved.status === 303 && (moved.location ?? "").includes("rank=0"),
+        moved.status === 303 &&
+          new URL(moved.location ?? "/", BASE).searchParams
+            .getAll("w")
+            .includes("0~todo~launch/issues/copy.md"),
         `Move to top commits and comes back: ${moved.status} ${moved.location}`,
       );
       const after = await b.get(moved.location ?? page);
@@ -4610,6 +4613,25 @@ try {
           todo.indexOf("Write the launch copy") < todo.indexOf("Fix the nav") &&
           todo.indexOf("Write the launch copy") >= 0,
         "the page drawn after the move shows the card at the top, before the index has read it",
+      );
+      // Down and straight back up, each from the page the last drew, within a second: the index
+      // may not have read either commit, so each starts from where the page carries the card.
+      const ws = (l: string | null | undefined) =>
+        new URL(l ?? "/", BASE).searchParams.getAll("w");
+      const down = await b.post(moved.location ?? page, {
+        path: "launch/issues/copy.md",
+        to: "down",
+      });
+      const up = await b.post(down.location ?? page, {
+        path: "launch/issues/copy.md",
+        to: "up",
+      });
+      expect(
+        down.status === 303 &&
+          ws(down.location).includes("2~todo~launch/issues/copy.md") &&
+          up.status === 303 &&
+          ws(up.location).includes("0~todo~launch/issues/copy.md"),
+        `down then up at once puts the card back on top: ${down.status} ${ws(down.location).join(" ")}, ${up.status} ${ws(up.location).join(" ")}`,
       );
       const file = await api<{ content: string }>(
         "GET",

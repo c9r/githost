@@ -26,7 +26,7 @@ import Breadcrumbs from "../../../../../components/Breadcrumbs.astro";
 import Unset from "../../../../../components/record/Unset.astro";
 import Flash from "../../../../../components/Flash.astro";
 import { ApiError, type Readme } from "../../../../../lib/api";
-import { place, rankNumber, reassigned, withAssignees, withMoved, type Move } from "../../../../../lib/board-order";
+import { place, reassigned, unread, withAssignees, withWritten, writtenOf, writtenParams, type Move, type Written } from "../../../../../lib/board-order";
 import { viewerCan } from "../../../../../lib/can";
 import { blobPath, repoParam, shortDate, treePath } from "../../../../../lib/format";
 import { withKeys } from "../../../../../../../gateway/src/repo/front-matter";
@@ -60,13 +60,26 @@ const me = Astro.locals.me?.name;
 const here = boardPath(name, project);
 // By assignee, or (the default) by state.
 const lanes = Astro.url.searchParams.get("by") === "assignees";
-const keep = (by: boolean, withDue = true) => [...(by ? [["by", "assignees"]] : []), ...(withDue && due !== undefined ? [["due", due]] : [])];
-const back = (q: URLSearchParams) => `${here}?${new URLSearchParams([...keep(lanes), ...q])}`;
-/** The board arranged `by`, keeping the date filter unless told not to. */
-const view = (by: boolean, withDue = true) => {
-  const q = new URLSearchParams(keep(by, withDue)).toString();
-  return q !== "" ? `${here}?${q}` : here;
+const keep = (by: boolean, withDue = true): [string, string][] => {
+  const q: [string, string][] = [];
+  if (by) q.push(["by", "assignees"]);
+  if (withDue && due !== undefined) q.push(["due", due]);
+  return q;
 };
+/** The board arranged `by`, keeping the date filter unless told not to, with `q` after. */
+const view = (by: boolean, withDue = true, q: [string, string][] = []) => {
+  const search = new URLSearchParams([...keep(by, withDue), ...q]).toString();
+  return search !== "" ? `${here}?${search}` : here;
+};
+/** This view again (its arrangement and date filter), with `q`. */
+const back = (q: [string, string][]) => view(lanes, true, q);
+// Moves just committed that the index hasn't read yet, as the page carries them (`w`): the board
+// is drawn with them, and the next move worked out from there, so two quick moves land where the
+// second says (lib/board-order.ts `unread`).
+const written: Written[] = read !== null ? unread(read, writtenOf(Astro.url.searchParams)) : [];
+const drawn = read !== null ? withWritten(read, written) : null;
+// Those still unread, then these, for the page after a move.
+const carry = (now: Written[]) => writtenParams([...written.filter((w) => !now.some((n) => n.path === w.path)), ...now]);
 // Steering: someone who may write here moves cards, each move one commit to the card's file.
 const canSteer = me !== undefined && read !== null && viewerCan(repo, "contents:write");
 let error: string | undefined;
@@ -82,11 +95,11 @@ if (Astro.request.method === "POST") {
     typeof column === "string" && column !== "" ? { column }
     : to === "top" || to === "up" || to === "down" || to === "bottom" ? { to }
     : undefined;
-  const card = read?.columns.flatMap((c) => c.cards).find((k) => k.path === path);
-  const placed = read !== null && move !== undefined ? place(read, path, move) : undefined;
+  const card = drawn?.columns.flatMap((c) => c.cards).find((k) => k.path === path);
+  const placed = drawn !== null && move !== undefined ? place(drawn, path, move) : undefined;
   // Reassign: the card leaves the lane it was in for someone else's.
   const who = typeof assignee === "string" && assignee !== "" ? assignee : undefined;
-  if (read === null || !canSteer) error = "You can't reorder this board.";
+  if (read === null || drawn === null || !canSteer) error = "You can't reorder this board.";
   else if (card !== undefined && who !== undefined) {
     const next = reassigned(card.assignees, fromLane !== "" ? fromLane : null, who);
     if (next === undefined) error = `“${card.title}” is already ${who}'s.`;
@@ -98,7 +111,7 @@ if (Astro.request.method === "POST") {
         if (content === undefined) error = `${path} has no front matter, so there's nowhere to write who it's for.`;
         else {
           await api.commitFiles(name, { message: `Reassigned to ${who}: ${card.title}`, ...(card.branch !== null ? { branch } : {}), edits: [{ path, content, base: blob.oid }] });
-          return Astro.redirect(back(new URLSearchParams([["moved", path], ["said", `Reassigned to ${who}`], ...next.map((a) => ["assignee", a])])), 303);
+          return Astro.redirect(back([["moved", path], ["said", `Reassigned to ${who}`], ...next.map((a): [string, string] => ["assignee", a]), ...carry([])]), 303);
         }
       } catch (e) {
         if (!(e instanceof ApiError)) throw e;
@@ -113,7 +126,7 @@ if (Astro.request.method === "POST") {
   else {
     const branch = card.branch !== null ? shortRef(card.branch) : base;
     // The card, and any neighbors a crowded gap renumbers: one commit, so all on the card's branch.
-    const cards = read.columns.flatMap((c) => c.cards);
+    const cards = drawn.columns.flatMap((c) => c.cards);
     const edits = [
       { path, keys: { [card.schema?.order ?? read.order]: placed.rank, ...("column" in move ? { [card.schema?.column ?? read.column]: move.column } : {}) } },
       ...placed.renumber.map((r) => ({ path: r.path, keys: { [cards.find((k) => k.path === r.path)?.schema?.order ?? read.order]: r.rank } })),
@@ -131,8 +144,8 @@ if (Astro.request.method === "POST") {
         if (files.length < edits.length) error = `${path} has no front matter, so there's nowhere to write its place.`;
         else {
           await api.commitFiles(name, { message: `${placed.said}: ${card.title}`, ...(card.branch !== null ? { branch } : {}), edits: files });
-          const q = new URLSearchParams({ moved: path, rank: placed.rank, said: placed.said, ...(placed.column !== null ? { column: placed.column } : {}), ...(placed.after !== null ? { after: placed.after } : {}) });
-          return Astro.redirect(back(q), 303);
+          const now = [{ path, column: placed.column, rank: placed.rank }, ...placed.renumber.map((r) => ({ path: r.path, column: card.column, rank: r.rank }))];
+          return Astro.redirect(back([["moved", path], ["said", placed.said], ...carry(now)]), 303);
         }
       } catch (e) {
         if (!(e instanceof ApiError)) throw e;
@@ -144,21 +157,16 @@ if (Astro.request.method === "POST") {
 // Just moved here: the card drawn where the commit put it, until the index reads the commit.
 const params = Astro.url.searchParams;
 const moved = params.get("moved") ?? undefined;
-const movedRank = params.get("rank") ?? "";
 const saidRaw = params.get("said") ?? "";
 // What the menu said it did, only as it says it ("Moved up", "Moved to Review"), never other text.
 const said = /^(Moved (up|down|to the top|to the bottom|to [^<>]{1,60})|Reassigned to [\w.@-]{1,60})$/.test(saidRaw) ? saidRaw : "";
 // A reassignment says whose it is now: names only, as logins are written.
 const assigned = params.getAll("assignee").filter((a) => /^@?[\w.-]{1,60}$/.test(a));
-const movedCard = moved !== undefined ? read?.columns.flatMap((c) => c.cards).find((k) => k.path === moved) : undefined;
-const after = params.get("after");
-const known = (p: string | null) => p === null || (read?.columns.some((c) => c.cards.some((k) => k.path === p)) ?? false);
-// The board with the card just moved where it went (BoardColumns puts each column in rank order).
+const movedCard = moved !== undefined ? drawn?.columns.flatMap((c) => c.cards).find((k) => k.path === moved) : undefined;
+// The board as drawn, with a card just reassigned to whom the commit says.
 const board =
-  read === null ? null
-  : movedCard !== undefined && error === undefined && said.startsWith("Reassigned") && assigned.length > 0 ? withAssignees(read, movedCard.path, assigned)
-  : movedCard !== undefined && error === undefined && rankNumber(movedRank) !== undefined && known(after) ? withMoved(read, movedCard.path, params.get("column") ?? movedCard.column, after, movedRank)
-  : read;
+  drawn !== null && movedCard !== undefined && error === undefined && said.startsWith("Reassigned") && assigned.length > 0 ? withAssignees(drawn, movedCard.path, assigned)
+  : drawn;
 const rootName = name.split("/").pop() ?? name;
 const projectName = project !== "" ? (project.split("/").at(-1) ?? project) : rootName;
 const description = board?.description ?? null;
@@ -168,7 +176,7 @@ const about: Readme | null =
     : null;
 const columns = board?.columns ?? [];
 const total = columns.reduce((n, c) => n + c.count, 0);
-const steer = canSteer ? { action: here, focus: error === undefined ? movedCard?.path : undefined } : undefined;
+const steer = canSteer ? { action: back(writtenParams(written)), focus: error === undefined ? movedCard?.path : undefined } : undefined;
 const crumbs = [
   { label: "Projects", href: projectsPath(name) },
   ...(project !== "" ? [{ label: projectName, href: recordPath(name, project) }] : []),
