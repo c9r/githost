@@ -80,9 +80,9 @@ export const CEILINGS: Record<string, number> = {
   "[owner]/[repo]/watch.ts": 4,
   "[owner]/[repo]/tree.astro": 10, // at the top of a program repository, Code's front page: repo, refs, the ref log, open pulls, the tree, the latest commit, README, plus the shell's; elsewhere repo, refs (the branch picker), the tree, the folder's latest commit (one history page of 1), the viewer's watches here (Watch), plus the shell's fixed calls; the header has the repo (was 7, with no picker or latest commit)
   "activity.astro": 3,
-  "agents/[name].astro": 7, // the agent, its activity, its account, its sessions (docs/api/runners.md), and the owner's runners (names), plus the shell's
+  "agents/[...name].astro": 7, // the agent, its activity, its account, its sessions (docs/api/runners.md), and the owner's runners (names), plus the shell's
   // A session: the agent's sessions, the transcript's first page, the agent's activity (its acts), its account, the owner's runners.
-  "agents/[name]/sessions/[id].astro": 7,
+  "agents/[...name]/sessions/[id].astro": 7,
   "agents/index.astro": 6, // +1 your organizations, for the Yours · <org> switcher (4b); +1 the agents you started, with their session state
   "orgs/[org]/settings/runners/index.astro": 5, // the org, its runners, plus the shell's (registering adds one write)
   "orgs/[org]/settings/runners/[id].astro": 4, // the org, the runner, plus the shell's

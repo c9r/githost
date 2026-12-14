@@ -1110,7 +1110,7 @@ try {
       });
       const courier = await api<Principal>(
         "POST",
-        "/api/principals/courier/token",
+        "/api/principals/ada%2Fcourier/token",
       );
       const text =
         "The cache change is ready\n\nThe hit rate went from 62% to 91%,\nand p95 from 140 ms to 38 ms.\n\nPurge on delete, or leave it?";
@@ -1130,11 +1130,11 @@ try {
       const page = await b.get(`/notifications/${id}`);
       expect(page.status === 200, `message page: ${page.status}`);
       for (const t of [
-        "Message from courier",
+        "Message from ada/courier",
         // A line wrapped by hand reflows into its paragraph.
         "The hit rate went from 62% to 91%, and p95 from 140 ms to 38 ms.",
         "Purge on delete, or leave it?",
-        "Reply to courier",
+        "Reply to ada/courier",
       ])
         expect(page.html.includes(t), `missing "${t}"`);
       const v = await audit(`/notifications/${id}`, page.html);
@@ -7353,7 +7353,7 @@ try {
         login: "ada-runs",
       });
       expect(agent.status === 303, `create ada-runs: ${agent.status}`);
-      const tab = "/agents/ada-runs?tab=sessions";
+      const tab = "/agents/ada/ada-runs?tab=sessions";
       let r = await b.get(tab);
       expect(
         r.status === 200 &&
@@ -7388,7 +7388,7 @@ try {
       const page = started.location?.split("?")[0] ?? "";
       expect(
         started.status === 303 &&
-          /^\/agents\/ada-runs\/sessions\/[0-9a-f]{20}$/.test(page),
+          /^\/agents\/ada\/ada-runs\/sessions\/[0-9a-f]{20}$/.test(page),
         `start: ${started.status} ${started.location}`,
       );
       const sid = page.split("/").at(-1)!;
@@ -7477,13 +7477,15 @@ try {
         );
       }
       expect(
-        (await b.get(`${tab}&confirm=stop`)).html.includes("ended/ada-runs/"),
+        (await b.get(`${tab}&confirm=stop`)).html.includes(
+          "ended/ada/ada-runs/",
+        ),
         "Stop doesn't say where running work goes",
       );
       const agents = await b.get("/agents");
       expect(
-        agents.html.includes(`/agents/ada-runs/sessions/`) ||
-          agents.html.includes("ada-runs?tab=sessions"),
+        agents.html.includes(`/agents/ada/ada-runs/sessions/`) ||
+          agents.html.includes("ada/ada-runs?tab=sessions"),
         "the Agents list doesn't show ada-runs running",
       );
       ok(await b.post(tab, { action: "stop", session: sid }), "stop");
