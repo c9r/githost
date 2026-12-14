@@ -131,7 +131,7 @@ function fileConversation(
     fileEntry(e, rows.get(e.path)?.kind ?? null);
   const opening = entry(c.opening);
   const comments = c.comments.map(entry);
-  const column = first(c.front[keys?.column ?? "state"]);
+  const column = first(c.front[keys.column]);
   const lastAt = sql
     .exec<{ at: number | null }>(
       "SELECT MAX(COALESCE(asked_at, at)) AS at FROM record_issues WHERE kind = 'comment' AND issue = ?",
@@ -139,8 +139,8 @@ function fileConversation(
     )
     .one().at;
   const assignees = list(c.front["assignees"]).map((a) => a.replace(/^@/, ""));
-  const due = record.dueOf(c.front[keys?.due ?? "due"]);
-  const open = !(column !== null && column === keys?.closed);
+  const due = record.dueOf(c.front[keys.due]);
+  const open = !(column !== null && column === keys.closed);
   const byRow = sql
     .exec<{ assigned_by: string | null }>(
       "SELECT assigned_by FROM record_issues WHERE path = ? AND kind = 'issue'",
@@ -157,9 +157,9 @@ function fileConversation(
       kind: "file",
       diverged: c.diverged,
       title: c.title,
-      state: column !== null && column === keys?.closed ? "closed" : "open",
+      state: column !== null && column === keys.closed ? "closed" : "open",
       column,
-      rank: keys === null ? null : rankOf(first(c.front[keys.order])),
+      rank: rankOf(first(c.front[keys.order])),
       assignees,
       labels: list(c.front["labels"]),
       author: opening.author,
@@ -370,7 +370,7 @@ function filePart(
       .toArray()
       .flatMap(({ project }) => {
         const k = record.issueKeys(sql, project);
-        return k === null ? [] : [{ p: project, k: k.column, c: k.closed }];
+        return [{ p: project, k: k.column, c: k.closed }];
       }),
   );
   const key = `COALESCE(sk.k, '${keys.column}')`;
@@ -436,7 +436,7 @@ export function listSubjects(sql: SqlStorage, f: SubjectFilter): SubjectPage {
   const keys = record.issueKeys(sql, f.project ?? "");
   // Issue files have no milestone: a milestone filter leaves them out, except "none".
   const files =
-    keys !== null &&
+    keys.folder !== null &&
     f.kind !== "issue" &&
     (f.milestone === undefined || f.milestone === "none");
   const issues =
@@ -582,7 +582,7 @@ export function listNumbered(
 } {
   const keys = record.issueKeys(sql, "");
   if (
-    keys === null ||
+    keys.folder === null ||
     q.pulls === true ||
     (q.milestone !== undefined && q.milestone !== "none")
   ) {
@@ -765,7 +765,7 @@ export function newIssueTarget(
   project: string,
 ): FileTarget | null {
   const keys = record.issueKeys(sql, project);
-  if (keys === null || keys.folder === null) return null;
+  if (keys.folder === null) return null;
   const common = {
     title: "",
     column: keys.column,
@@ -827,12 +827,12 @@ function parentRef(sql: SqlStorage, path: string): ParentRef | null {
   }
   const keys = record.issueKeys(sql, row.project);
   const front = JSON.parse(row.front) as Record<string, string | string[]>;
-  const col = first(front[keys?.column ?? "state"]);
+  const col = first(front[keys.column]);
   return {
     path: p,
     found: true,
     title: row.title,
-    state: col !== null && col === keys?.closed ? "closed" : "open",
+    state: col !== null && col === keys.closed ? "closed" : "open",
     moved_to: null,
   };
 }

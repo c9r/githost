@@ -1,8 +1,8 @@
-// The record summary (docs/api/record.md "Record"): a program repository's status, projects, branches,
-// notes, activity and "for you" lines, in one Repo DO read. Only a repository with `.githost/` on
-// its default branch has one; what it reads comes from `.githost/config` (crates/engine/src/config.rs):
-// any directory holding a `status:` or `plan:` file is a project, and a place without a key is
-// left out (`branch:` alone has a default, `project/{name}`). The engine computes it (crates/engine/
+// The record summary (docs/api/record.md "Projects, statuses and plans"): a repository's status,
+// projects, branches, notes, activity and "for you" lines, in one Repo DO read. Every repository has
+// one: its parts are found by convention (CONVENTION below: any directory holding a STATUS.md or
+// PLAN.md is a project, issues in `issues/`, decisions in `decisions/`), and `.githost/config`
+// (crates/engine/src/config.rs) only overrides, key by key (`issues: []` turns a part off). The engine computes it (crates/engine/
 // src/record.rs) from the alarm after ref updates, coalesced: the first update arms the pass
 // RECORD_DELAY_MS ahead and later ones ride along, so a burst of pushes costs one compute and the
 // summary trails a push by seconds. A compute is 1 engine call + ≤1 D1 query (the authors'
@@ -11,7 +11,9 @@
 //
 // Authors are commit authors, never the pusher (on a mirror the pusher is the sync identity).
 // An author's login is a claim read from the email, as on GitHub: display only, never access.
+import type { SqlStorage } from "@cloudflare/workers-types";
 import { codeJson } from "../code/engine";
+import { readmeLinks } from "../code/routes";
 import { nextNumber } from "../issues/store";
 import { syncDecisionFeed } from "./record-feed";
 import {
@@ -57,8 +59,8 @@ export type Commit = {
 export type Activity = Commit & { branch: string; project: string };
 export type Plan = { path: string; heading: string };
 /**
- * A project: a directory holding a `status:` or `plan:` file name (.githost/config), the root's
- * path being "". `parent` is the nearest project above ("" for a top project, null for the root).
+ * A project: a directory holding a status or plan file (STATUS.md or PLAN.md, or the names
+ * .githost/config gives), the root's path being "". `parent` is the nearest project above ("" for a top project, null for the root).
  */
 export type Project = {
   path: string;
@@ -223,6 +225,11 @@ export type StatusDoc = {
   path: string;
   branch: string;
   markdown: string | null;
+  /**
+   * `markdown` rendered as the README is (sanitized, relative links resolved at its branch), at
+   * the push's pass: null with `markdown` null, and on a summary from before it was rendered.
+   */
+  html?: string | undefined;
   truncated: boolean;
   /** The file's size in bytes when it's over the 1 MiB the record reads (markdown null): it's there, too large to show. */
   too_large?: number | undefined;
@@ -266,11 +273,25 @@ type RawProject = Omit<
   activity: (RawCommit & { branch: string; project: string })[];
   status: RawDoc | null;
 };
-/** No .githost/ at the tip (or no branches to look at): nothing else is set. */
+/** No branches to look at: nothing else is set. */
 type RawNone = { githost: false };
+/**
+ * Where the pass found the projects (record.rs `places`), sent back with the next pass so it
+ * detects again only when a status or plan file came or went: opaque here.
+ */
+type RawPlaces = {
+  from: string;
+  sig: string;
+  projects: string[];
+  truncated: boolean;
+};
 type RawRecord = {
   githost: true;
-  config: { tree: string; parsed: Parsed };
+  /** `tree`: the .githost/ tree, null without one. */
+  config: { tree: string | null; parsed: Parsed };
+  places: RawPlaces;
+  /** The Markdown renderer's version the documents' `html` was written by (markdown.rs VERSION). */
+  markdown_version: number;
   built_from: string;
   ref: string | null;
   status: RawDoc | null;
@@ -300,7 +321,9 @@ type RawRecord = {
   issues: RawIssues | null;
 };
 /** `summary: false`: a rebuild's later page, the index alone. */
-type RawIndexOnly = RawNone | { githost: true; issues: RawIssues | null };
+type RawIndexOnly =
+  | RawNone
+  | { githost: true; places: RawPlaces; issues: RawIssues | null };
 export type Front = Record<string, string | string[]>;
 /** An index file (issues.rs `file`): gone, an issue, or a decision with the commit that decided it. */
 export type RawIssueFile =
@@ -510,6 +533,17 @@ async function people(
   };
 }
 
+/**
+ * Where a repository's files are found when `.githost/config` doesn't say (record.rs CONVENTION):
+ * any repository has them, each part read because its files are there.
+ */
+const CONVENTION: Record<string, string> = {
+  status: "STATUS.md",
+  plan: "PLAN.md",
+  issues: "issues",
+  decisions: "decisions",
+};
+
 /** A project's branch pattern, as record.rs reads it: `project/{name}` by default. */
 function branchOf(p: Parsed): string | null {
   if ("error" in p) return null;
@@ -524,6 +558,8 @@ function listOf(p: Parsed, key: string): string[] {
   // split always yields a first element; the default is never taken.
   const [top = "", nested] = key.split(".");
   let v: unknown = p.keys[top];
+  // An absent key is the convention's (record.rs CONVENTION); `[]` turns the part off.
+  if (v === undefined && nested === undefined) v = CONVENTION[top];
   if (nested !== undefined)
     v =
       typeof v === "object" && v !== null && !Array.isArray(v)
@@ -781,7 +817,13 @@ export function recordStale(sql: SqlStorage): boolean {
     .exec<{ gen: number }>("SELECT gen FROM record_summary WHERE id = 1")
     .toArray()[0];
   const gen = recordGen(sql);
-  return row === undefined ? gen > 0 : row.gen !== gen;
+  if (row === undefined) return gen > 0;
+  // Rendered by another Markdown version: computed again (a row with no documents is too, once).
+  const rendered = metaGet(sql, "record_markdown");
+  return (
+    row.gen !== gen ||
+    (rendered !== undefined && rendered !== String(MARKDOWN_VERSION))
+  );
 }
 
 /** Whether a summary has been stored (with or without a record). */
@@ -818,11 +860,14 @@ export async function computeRecord(
           head: st.head,
           tips,
           issues: ask,
+          places: placesKept(sql),
+          links: statusLinks(sql),
         })
       : { githost: false };
   if (!raw.githost) {
-    // No .githost/ (or no branches): no record. Kept as a row, so the next compute is after the next ref update.
+    // No branches: nothing to read. Kept as a row, so the next compute is after the next ref update.
     transaction(() => {
+      metaSet(sql, "record_places", undefined);
       sql.exec(
         "INSERT OR REPLACE INTO record_summary (id, githost, body, tips, gen, computed_at) VALUES (1, 0, '{}', '[]', ?, ?)",
         gen,
@@ -849,6 +894,8 @@ export async function computeRecord(
       gen,
       now,
     );
+    metaSet(sql, "record_places", JSON.stringify(raw.places));
+    metaSet(sql, "record_markdown", String(raw.markdown_version));
     sql.exec("DELETE FROM record_projects");
     sql.exec("DELETE FROM record_activity");
     for (const { activity, doc, ...p } of projects) {
@@ -909,6 +956,31 @@ function clearIssues(sql: SqlStorage): void {
     "issues_build_sources",
   ])
     metaSet(sql, k, undefined);
+}
+
+/**
+ * The Markdown renderer's version (crates/engine/src/markdown.rs VERSION; test/record-render.test.ts
+ * keeps them equal): a summary whose documents another version rendered is computed again.
+ */
+export const MARKDOWN_VERSION = 1;
+
+/** Link templates for a status document's rendered links, as the README's (code/routes.ts readmeLinks): `{ref}` and `{path}`. */
+function statusLinks(
+  sql: SqlStorage,
+): { blob: string; tree: string; raw: string } | null {
+  const full = repoIdentity(sql)?.full_name;
+  if (full === undefined) return null;
+  const t = readmeLinks(full, "{ref}");
+  const ref = (u: string) => u.replace("ref=%7Bref%7D", "ref={ref}");
+  return { blob: ref(t.blob), tree: ref(t.tree), raw: ref(t.raw) };
+}
+
+/** The places the last pass found (meta `record_places`), or null: the engine detects them. */
+function placesKept(sql: SqlStorage): RawPlaces | null {
+  // No summary (a first compute, or after a restore): detected again.
+  if (!hasSummary(sql)) return null;
+  const v = metaGet(sql, "record_places");
+  return v === undefined ? null : (JSON.parse(v) as RawPlaces);
 }
 
 /** Sent to the engine as JSON: a rebuild from scratch, its next page, or a diff from the index's tip. */
@@ -1406,7 +1478,7 @@ function parentOf(
     parentKeys.set(sql, (keys = new Map<string, string>()));
   let key = keys.get(project);
   if (key === undefined) {
-    key = issueKeys(sql, project)?.parent ?? "parent";
+    key = issueKeys(sql, project).parent;
     keys.set(project, key);
   }
   const v = front[key];
@@ -1630,9 +1702,9 @@ export function applyIssues(
     if (k === undefined) {
       const x = issueKeys(sql, project);
       k = {
-        column: x?.column ?? "state",
-        closed: x?.closed ?? null,
-        order: x?.order ?? "rank",
+        column: x.column,
+        closed: x.closed,
+        order: x.order,
       };
       keyCache.set(project, k);
     }
@@ -1918,20 +1990,21 @@ export type ValueCounts = {
 export function readValueCounts(
   sql: SqlStorage,
   page = "",
-): ValueCounts | null | "no-project" | "no-issues" {
+): ValueCounts | "no-project" | "no-issues" {
   const row = sql
-    .exec<{ githost: number; config: string | null }>(
-      "SELECT githost, config FROM record_summary WHERE id = 1",
+    .exec<{ config: string | null }>(
+      "SELECT config FROM record_summary WHERE id = 1",
     )
     .toArray()[0];
-  if (row === undefined || row.githost === 0) return null;
+  // No pass yet, or one from before the convention (record migration 21 marks it stale): the
+  // convention's places, until the pass lands.
   if (
     page !== "" &&
     sql.exec("SELECT 1 FROM record_projects WHERE path = ?", page).toArray()
       .length === 0
   )
     return "no-project";
-  if (listOf(storedConfig(row.config), "issues").length === 0)
+  if (listOf(storedConfig(row?.config ?? null), "issues").length === 0)
     return "no-issues";
   const issues = sql
     .exec<{ n: number }>(
@@ -2106,6 +2179,7 @@ export async function issuesPage(
     head: st.head,
     tips,
     issues: ask,
+    places: placesKept(sql),
     summary: false,
   });
   const issues = raw.githost ? raw.issues : null;
@@ -2149,7 +2223,7 @@ export function readRecord(
   sql: SqlStorage,
   viewer: Viewer,
   page = "",
-): RecordSummary | null | "no-project" {
+): RecordSummary | "no-project" {
   const row = sql
     .exec<{
       githost: number;
@@ -2160,27 +2234,23 @@ export function readRecord(
       "SELECT githost, body, computed_at, config FROM record_summary WHERE id = 1",
     )
     .toArray()[0];
-  if (row !== undefined && row.githost === 0) return null;
-  // No ref update ever: an empty repository, no .githost/ to read.
-  if (row === undefined && recordGen(sql) === 0) return null;
-  if (row === undefined) {
+  // No pass yet (an empty repository, or one on its way), or a row from before the convention
+  // (record migration 21 marked it stale): every part empty, `pending` while a pass is due.
+  if (row === undefined || row.githost === 0) {
     if (page !== "") return "no-project";
+    const config = storedConfig(null);
     return {
-      config: {
-        status: [],
-        plan: [],
-        include: [],
-        exclude: [],
-        branch: null,
-        issues: null,
-        decisions: null,
-      },
+      config: configOf(
+        config,
+        folderOf(config, "issues"),
+        folderOf(config, "decisions"),
+      ),
       config_error: null,
       config_warnings: [],
       ref: null,
       built_from: null,
-      computed_at: null,
-      pending: true,
+      computed_at: row?.computed_at ?? null,
+      pending: recordStale(sql),
       project: null,
       status: null,
       plan: null,
@@ -2442,27 +2512,28 @@ export function readBoard(
   page = "",
   /** Only cards due on or before this date (YYYY-MM-DD). */
   due?: string,
-): Board | null | "no-project" | "no-board" {
+): Board | "no-project" | "no-board" {
   const row = sql
-    .exec<{ githost: number; config: string | null }>(
-      "SELECT githost, config FROM record_summary WHERE id = 1",
+    .exec<{ config: string | null }>(
+      "SELECT config FROM record_summary WHERE id = 1",
     )
     .toArray()[0];
-  if (row === undefined || row.githost === 0) return null;
+  // No pass yet, or one from before the convention (record migration 21 marks it stale): the
+  // convention's places, until the pass lands.
   if (
     page !== "" &&
     sql.exec("SELECT 1 FROM record_projects WHERE path = ?", page).toArray()
       .length === 0
   )
     return "no-project";
-  const schema = schemaOf(sql, storedConfig(row.config), page);
+  const schema = schemaOf(sql, storedConfig(row?.config ?? null), page);
   if (schema === undefined) return "no-board";
   const column = schema.state.key;
   const order = schema.rank;
   const listed = schema.state.values;
   const inRange = below(page, "record_issues.project");
   const dueKey = KEY.test(schema.due) ? schema.due : "due";
-  const own = ownSchemas(sql, storedConfig(row.config), page, schema);
+  const own = ownSchemas(sql, storedConfig(row?.config ?? null), page, schema);
   // Each issue's keys and states: its project's own schema's (`own`, by project), else the page's.
   // The issues with their state (`raw`), column (the state when its schema lists it) and numeric rank.
   const cards = `WITH s AS (
@@ -2717,22 +2788,22 @@ export function readIssueSchema(
   page = "",
 ):
   | (IssueSchema & { project: string; pending: boolean })
-  | null
   | "no-project"
   | "no-issues" {
   const row = sql
-    .exec<{ githost: number; config: string | null }>(
-      "SELECT githost, config FROM record_summary WHERE id = 1",
+    .exec<{ config: string | null }>(
+      "SELECT config FROM record_summary WHERE id = 1",
     )
     .toArray()[0];
-  if (row === undefined || row.githost === 0) return null;
+  // No pass yet, or one from before the convention (record migration 21 marks it stale): the
+  // convention's places, until the pass lands.
   if (
     page !== "" &&
     sql.exec("SELECT 1 FROM record_projects WHERE path = ?", page).toArray()
       .length === 0
   )
     return "no-project";
-  const schema = schemaOf(sql, storedConfig(row.config), page);
+  const schema = schemaOf(sql, storedConfig(row?.config ?? null), page);
   if (schema === undefined) return "no-issues";
   return {
     project: page,
@@ -3528,14 +3599,15 @@ export const pastDue = (due: string | null, open: boolean): boolean =>
  * The issue keys of `project` (the root's by default), from its schema (issue-schema.ts): the
  * stored config and the schema files' rows, a few indexed reads. Null when the repository has no record.
  */
-export function issueKeys(sql: SqlStorage, project = ""): IssueKeys | null {
+export function issueKeys(sql: SqlStorage, project = ""): IssueKeys {
   const row = sql
-    .exec<{ githost: number; config: string | null }>(
-      "SELECT githost, config FROM record_summary WHERE id = 1",
+    .exec<{ config: string | null }>(
+      "SELECT config FROM record_summary WHERE id = 1",
     )
     .toArray()[0];
-  if (row === undefined || row.githost === 0) return null;
-  const parsed = storedConfig(row.config);
+  // No pass yet, or one from before the convention (record migration 21 marks it stale): the
+  // convention's places, until the pass lands.
+  const parsed = storedConfig(row?.config ?? null);
   const s = schemaOf(sql, parsed, project);
   const values = s?.state.values ?? [];
   return {
@@ -3590,12 +3662,13 @@ export function readColumnPlan(
   elsewhere: { count: number; branches: string[] };
 } | null {
   const row = sql
-    .exec<{ githost: number; config: string | null }>(
-      "SELECT githost, config FROM record_summary WHERE id = 1",
+    .exec<{ config: string | null }>(
+      "SELECT config FROM record_summary WHERE id = 1",
     )
     .toArray()[0];
-  if (row === undefined || row.githost === 0) return null;
-  const parsed = storedConfig(row.config);
+  // No pass yet, or one from before the convention (record migration 21 marks it stale): the
+  // convention's places, until the pass lands.
+  const parsed = storedConfig(row?.config ?? null);
   const folder = folderOf(parsed, "issues");
   const schema = schemaOf(sql, parsed, project);
   if (folder === null || schema === undefined) return null;
@@ -3808,7 +3881,7 @@ export type Noted = {
 export function noteCommitted(sql: SqlStorage, n: Noted): void {
   parentKeys.delete(sql);
   const keys = issueKeys(sql);
-  if (keys === null || keys.folder === null) return;
+  if (keys.folder === null) return;
   const folder = keys.folder;
   const who = () => n.author;
   // The caller pushed this commit: whoever it newly assigns, it assigned.
@@ -4035,4 +4108,111 @@ function readFrom(sql: SqlStorage, project: string): string | null {
   return named !== null && named !== undefined && Object.hasOwn(read, named)
     ? named
     : null;
+}
+
+// ---- projects (docs/api/record.md "Projects"): GET …/projects[?path=] ----
+
+/**
+ * One project's page (GET …/projects?path=, and the Overview's read): the project, its status
+ * document (rendered at the push), its plan, sub-projects, work across branches, notes, "For you"
+ * lines for administrators, decisions and the viewer's issues. Each list is capped (PAGE_PROJECTS,
+ * PAGE_ACTIVITY, the engine's notes, the decisions' and issues' own caps), whatever the project.
+ */
+export type ProjectPage = Omit<
+  RecordSummary,
+  "branches" | "branches_total" | "branches_truncated"
+>;
+
+/** A project's page for a viewer (`""`: the root's, which every repository has), or "no-project". DO SQL only. */
+export function readProject(
+  sql: SqlStorage,
+  viewer: Viewer,
+  path: string,
+): ProjectPage | "no-project" {
+  const r = readRecord(sql, viewer, path);
+  if (r === "no-project") return r;
+  const {
+    branches: _b,
+    branches_total: _t,
+    branches_truncated: _x,
+    ...page
+  } = r;
+  return page;
+}
+
+/** Projects one GET …/projects answer lists, at most (`next` past them). */
+export const PROJECTS_PAGE = 100;
+
+export type ProjectList = {
+  projects: Project[];
+  /** The `after` for the next page, or null on the last. */
+  next: string | null;
+  /** Detection stopped at its cap (500 projects): some directories aren't listed. */
+  truncated: boolean;
+  pending: boolean;
+};
+
+/**
+ * The projects at and below `under` ("" for every one, the root first), in path order after
+ * `after`, at most PROJECTS_PAGE. "no-project" when `under` names none. DO SQL only.
+ */
+export function readProjects(
+  sql: SqlStorage,
+  under: string,
+  after: string | undefined,
+): ProjectList | "no-project" {
+  if (
+    under !== "" &&
+    sql.exec("SELECT 1 FROM record_projects WHERE path = ?", under).toArray()
+      .length === 0
+  )
+    return "no-project";
+  const b = below(under, "c.path");
+  const rows = sql
+    .exec<{ body: string; below: number }>(
+      `SELECT body, (SELECT count(*) FROM record_projects d WHERE CASE WHEN c.path = '' THEN d.path != ''
+         ELSE d.path > c.path || '/' AND d.path < c.path || '0' END) AS below
+       FROM record_projects c WHERE (c.path = ? OR (${b.where})) AND (? IS NULL OR c.path > ?) ORDER BY c.path LIMIT ?`,
+      under,
+      ...b.args,
+      after ?? null,
+      after ?? null,
+      PROJECTS_PAGE + 1,
+    )
+    .toArray();
+  const projects = rows.slice(0, PROJECTS_PAGE).map((r) => ({
+    ...(JSON.parse(r.body) as Omit<Project, "below">),
+    below: r.below,
+  }));
+  const body = sql
+    .exec<{ body: string }>("SELECT body FROM record_summary WHERE id = 1")
+    .toArray()[0]?.body;
+  return {
+    projects,
+    next:
+      rows.length > PROJECTS_PAGE
+        ? (projects[projects.length - 1]?.path ?? null)
+        : null,
+    truncated:
+      body === undefined
+        ? false
+        : (JSON.parse(body) as { projects_truncated?: boolean })
+            .projects_truncated === true,
+    pending: recordStale(sql),
+  };
+}
+
+/** Where a new project's status file goes: the status file name (the first `status:` name), or null when the config turns status files off. DO SQL only. */
+export function statusName(sql: SqlStorage): string | null {
+  const row = sql
+    .exec<{ config: string | null }>(
+      "SELECT config FROM record_summary WHERE id = 1",
+    )
+    .toArray()[0];
+  const p = storedConfig(row?.config ?? null);
+  return (
+    listOf(p, "status")
+      .map((f) => f.replace(/^\/+|\/+$/g, ""))
+      .find((f) => f !== "" && !f.includes("/")) ?? null
+  );
 }

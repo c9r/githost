@@ -103,6 +103,7 @@ import {
 import { exportRoutes, restoreRoutes } from "./repo/export-routes";
 import { assignableHere, type CollabCtx, dispatch } from "./issues/http";
 import { issueRoutes } from "./issues/routes";
+import { projectRoutes } from "./projects/routes";
 import { conversationRoutes } from "./conversations/routes";
 
 /** A percent-encoded segment decoded, or as it is when it isn't valid. */
@@ -721,10 +722,32 @@ async function repoRoutes(
       ).map(shownLogRow),
     );
   }
-  if (a === "record" && b === "board" && rest[2] === "columns") {
+  // A repository's issues, projects, plans, statuses and decisions are read from its files by
+  // convention, .githost/config only overriding (repo/record.ts, docs/api/record.md): every route
+  // here answers for every repository. `record/board`, `record/schema`, `record/counts` and
+  // `record` itself are the old names, kept until v0.9.0 (CHANGELOG).
+  const legacy = a === "record";
+  const area =
+    legacy && b === "board"
+      ? "board"
+      : legacy && (b === "schema" || b === "counts")
+        ? `issues/${b}`
+        : a === "issues" && (b === "schema" || b === "counts")
+          ? `issues/${b}`
+          : a;
+  const projectParam = () => (q.get("project") ?? "").replace(/^\/+|\/+$/g, "");
+  const noProject = (project: string) =>
+    fail(
+      404,
+      `no project at ${project}: a project is a folder holding a STATUS.md or PLAN.md`,
+    );
+  const issuesOff =
+    "issues are turned off in this repository (`issues: []` in .githost/config)";
+  const columnsAt = legacy ? 2 : 1;
+  if (area === "board" && rest[columnsAt] === "columns") {
     // A board's columns (conversations/routes.ts changeColumns): POST adds one, PATCH …/<value>
     // renames one, each a commit to the project's schema file as the caller.
-    const value = rest.slice(3).join("/");
+    const value = rest.slice(columnsAt + 1).join("/");
     const res = await dispatch(
       conversationRoutes,
       m,
@@ -733,31 +756,18 @@ async function repoRoutes(
     );
     if (res !== null) return res;
   }
-  if (a === "record" && b === "board" && m === "GET") {
-    // A board (repo/record.ts readBoard, docs/API.md "The board"): one Repo DO read of the issue
-    // index, a project's issues and those below it, in columns of at most 50 cards.
+  if (area === "board" && rest.length === columnsAt && m === "GET") {
+    // A board (repo/record.ts readBoard, docs/api/record.md "The board"): one Repo DO read of the
+    // issue index, a project's issues and those below it, in columns of at most 50 cards.
     need(c, "contents:read");
-    const project = (q.get("project") ?? "").replace(/^\/+|\/+$/g, "");
+    const project = projectParam();
     // `due=<date>`: only cards with a `due` on or before it.
     const due = q.get("due") ?? undefined;
     if (due !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(due))
       fail(422, "due must be a date: YYYY-MM-DD");
     const r = await c.stub.recordBoard(project, due);
-    if (r === null)
-      return fail(
-        404,
-        "this repository has no record: add .githost/config to its default branch",
-      );
-    if (r === "no-project")
-      return fail(
-        404,
-        `no project at ${project}: a project is a directory holding a status or plan file (.githost/config)`,
-      );
-    if (r === "no-board")
-      return fail(
-        404,
-        "no board: add `issues:` and `board: {column, order}` to .githost/config",
-      );
+    if (r === "no-project") return noProject(project);
+    if (r === "no-board") return fail(404, issuesOff);
     // Each card: may the viewer's path grants write its file (the Move menu shows only where they
     // may)? Every card, without any. Pure: no subrequest.
     const scopes =
@@ -782,49 +792,29 @@ async function repoRoutes(
       })),
     });
   }
-  if (a === "record" && b === "schema" && m === "GET") {
+  if (area === "issues/schema" && rest.length === 2 && m === "GET") {
     // A project's issue schema (repo/issue-schema.ts, docs/api/record.md "Issue schemas"): its
     // file, up the project tree, or the default, with the text to commit. One Repo DO read.
     need(c, "contents:read");
-    const project = (q.get("project") ?? "").replace(/^\/+|\/+$/g, "");
+    const project = projectParam();
     const r = await c.stub.recordSchema(project);
-    if (r === null)
-      fail(
-        404,
-        "this repository has no record: add .githost/config to its default branch",
-      );
-    if (r === "no-project")
-      fail(
-        404,
-        `no project at ${project}: a project is a directory holding a status or plan file (.githost/config)`,
-      );
-    if (r === "no-issues")
-      fail(404, "no issues: add `issues:` to .githost/config");
+    if (typeof r === "string")
+      return r === "no-project" ? noProject(project) : fail(404, issuesOff);
     return json(r);
   }
-  if (a === "record" && b === "counts" && m === "GET") {
+  if (area === "issues/counts" && rest.length === 2 && m === "GET") {
     // What a project's issues' front matter holds, counted (repo/record.ts readValueCounts,
     // docs/api/record.md "Value counts"): one Repo DO read of the index's counts.
     need(c, "contents:read");
-    const project = (q.get("project") ?? "").replace(/^\/+|\/+$/g, "");
+    const project = projectParam();
     const r = await c.stub.recordCounts(project);
-    if (r === null)
-      fail(
-        404,
-        "this repository has no record: add .githost/config to its default branch",
-      );
-    if (r === "no-project")
-      fail(
-        404,
-        `no project at ${project}: a project is a directory holding a status or plan file (.githost/config)`,
-      );
-    if (r === "no-issues")
-      fail(404, "no issues: add `issues:` to .githost/config");
+    if (r === "no-project") return noProject(project);
+    if (r === "no-issues") return fail(404, issuesOff);
     return json(r);
   }
-  if (a === "record" && b === "conversation" && m === "GET") {
-    // An issue file and a page of its comments (repo/record.ts readConversation, docs/api/record.md
-    // "Conversations"): one Repo DO read of the issue index.
+  if (legacy && b === "conversation" && m === "GET") {
+    // The old form of GET …/conversations/file:<path> (repo/record.ts readConversation), kept one
+    // release: one Repo DO read of the issue index.
     need(c, "contents:read");
     const path = (q.get("path") ?? "").replace(/^\/+/, "");
     if (path === "") fail(400, "path is required: the issue file's path");
@@ -832,7 +822,7 @@ async function repoRoutes(
     if (r === null)
       fail(
         404,
-        `no issue at ${path}: an issue is a Markdown file in a folder \`issues:\` names in .githost/config`,
+        `no issue at ${path}: an issue is a Markdown file in a project's issues/ folder`,
       );
     return json(r);
   }
@@ -853,16 +843,44 @@ async function repoRoutes(
     if (r === null)
       fail(
         404,
-        `no decision at ${path}: a decision is a Markdown file in a folder \`decisions:\` names in .githost/config`,
+        `no decision at ${path}: a decision is a Markdown file in a project's decisions/ folder`,
       );
     return json(r);
   }
-  if (a === "record" && b === undefined && m === "GET") {
-    // The record (repo/record.ts, docs/api/record.md "Record"): one Repo DO read, computed after ref
-    // updates, never here. The root's page, or `?project=<path>`'s. for_you: the "For you"
-    // lines, for the repository's administrators only.
+  if (a === "projects" && b === undefined && m === "GET") {
+    // Projects (repo/record.ts readProjects and readProject, docs/api/record.md "Projects"): the
+    // list, or with `path` one project's page (`path=` the root's, which every repository has: a
+    // query survives the trailing-slash normalization a path segment wouldn't, and names no
+    // folder). One Repo DO read, computed after ref updates, never here.
     need(c, "contents:read");
-    const project = (q.get("project") ?? "").replace(/^\/+|\/+$/g, "");
+    const path = q.get("path")?.replace(/^\/+|\/+$/g, "");
+    if (path === undefined) {
+      const under = (q.get("under") ?? "").replace(/^\/+|\/+$/g, "");
+      const r = await c.stub.projectList(under, q.get("after") ?? undefined);
+      if (r === "no-project") return noProject(under);
+      return json(r);
+    }
+    const r = await c.stub.projectRead(
+      { login: viewerLogin(c), owner: c.auth.role() === "admin" },
+      path,
+    );
+    if (r === "no-project") return noProject(path);
+    return json(r);
+  }
+  if (a === "projects" && b === undefined && m === "POST") {
+    const res = await dispatch(
+      projectRoutes,
+      m,
+      "/projects",
+      collabCtx(req, c, url),
+    );
+    if (res !== null) return res;
+  }
+  if (legacy && b === undefined && m === "GET") {
+    // The old summary (repo/record.ts readRecord), kept one release: GET …/projects?path= is the
+    // project's page now, and GET …/branches the branches. One Repo DO read.
+    need(c, "contents:read");
+    const project = projectParam();
     const r = await c.stub.recordSummary(
       {
         login: viewerLogin(c),
@@ -870,16 +888,7 @@ async function repoRoutes(
       },
       project,
     );
-    if (r === null)
-      fail(
-        404,
-        "this repository has no record: add .githost/config to its default branch",
-      );
-    if (r === "no-project")
-      fail(
-        404,
-        `no project at ${project}: a project is a directory holding a status or plan file (.githost/config)`,
-      );
+    if (r === "no-project") return noProject(project);
     return json(r);
   }
   if (a !== undefined && CODE_AREAS.has(a)) {

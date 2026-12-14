@@ -1,20 +1,18 @@
 ---
 /**
- * A record section whose place .githost/config doesn't name: no guessing, just the line that
- * would turn it on.
+ * A record section with nothing to show yet: what it is, and the one step that starts it. Its
+ * parts are found by convention (STATUS.md, issues/), so the step is a file, never a setting.
  */
 interface Props {
-  key: string;
-  example: string;
   what: string;
+  step: string;
 }
-const { key, example, what } = Astro.props;
+const { what, step } = Astro.props;
 ---
 <section class="unset" aria-label={what}>
-  <p class="small muted">{what}. Name it in <code>.githost/config</code> to show it here:</p>
-  <pre class="cmd"><code>{key}: {example}</code></pre>
+  <p class="small muted">{what}. {step}</p>
 </section>
 <style>
   .unset { border: 1px dashed var(--border-default); border-radius: var(--radius-2, 6px); padding: var(--space-3) var(--space-4); display: grid; gap: var(--space-2); }
-  .unset p, .unset pre { margin: 0; }
+  .unset p { margin: 0; }
 </style>

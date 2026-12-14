@@ -25,7 +25,7 @@ use gix::ObjectId;
 use gix::bstr::{BString, ByteSlice};
 use serde_json::{Value, json};
 
-use super::{Res, config};
+use super::{Res, config, markdown};
 
 mod issues;
 
@@ -33,6 +33,9 @@ mod issues;
 const MAX_BRANCHES: usize = 100;
 /// Tips read at all; more are left out of everything.
 const MAX_TIPS: usize = 10_000;
+/// The places a repository's files are found in when `.githost/config` doesn't name them (or
+/// there's no config): the status and plan file names, and the issue and decision folders.
+const CONVENTION: [(&str, &str); 4] = [("status", "STATUS.md"), ("plan", "PLAN.md"), ("issues", "issues"), ("decisions", "decisions")];
 /// A project's branch when `.githost/config` names none.
 const DEFAULT_BRANCH: &str = "project/{name}";
 /// Ahead and behind stop counting here, per side: lower bounds past it (`capped`).
@@ -103,7 +106,10 @@ pub fn record(g: &gix::Repository, o: &Value) -> Res<Value> {
             .collect()
     };
     let head_name = o.get("head").and_then(Value::as_str).map(str::to_string);
-    let mut r = Rec { g, commits: HashMap::new(), reaches: HashMap::new(), budget: TREE_BUDGET, entry_budget: ENTRY_BUDGET, attributed: HashMap::new() };
+    // Link templates for rendered status documents (`links`: blob, tree and raw, each with `{ref}`
+    // and `{path}`), as the README's: without them, relative links are left as written.
+    let links = ["blob", "tree", "raw"].map(|k| o.get("links").and_then(|l| l.get(k)).and_then(Value::as_str).map(str::to_string));
+    let mut r = Rec { g, commits: HashMap::new(), reaches: HashMap::new(), budget: TREE_BUDGET, entry_budget: ENTRY_BUDGET, attributed: HashMap::new(), links };
     // Tips with their commit times; ones that don't read as commits are left out.
     let mut tips: Vec<(String, ObjectId, i64)> = Vec::new();
     for (name, id) in pairs("tips") {
@@ -119,19 +125,26 @@ pub fn record(g: &gix::Repository, o: &Value) -> Res<Value> {
             "branches_total": tips.len(), "activity": r.activity(&tips, None, &HashSet::new(), None)?, "for_you": []}));
     };
 
-    // The places, from .githost/config at the default branch's tip.
+    // The places: by convention, each overridden by `.githost/config` at the default branch's tip
+    // when it has one (config.rs). A key that's absent means the convention; `issues: []` turns
+    // that part off; a config that doesn't parse leaves everything out, as before.
     let root = r.tree_of(head)?;
-    let Some((mode, githost_tree)) = r.entry(Some(root), ".githost")? else {
-        return Ok(json!({"githost": false, "built_from": head.to_string()}));
+    let githost_tree = match r.entry(Some(root), ".githost")? {
+        Some((mode, id)) if mode.is_tree() => Some(id),
+        _ => None,
     };
-    if !mode.is_tree() {
-        return Ok(json!({"githost": false, "built_from": head.to_string()}));
-    }
-    let parsed = match r.blob_at(head, ".githost/config")? {
-        Some(b) => config::parse(&String::from_utf8_lossy(&b)),
+    let parsed = match githost_tree {
+        Some(_) => match r.blob_at(head, ".githost/config")? {
+            Some(b) => config::parse(&String::from_utf8_lossy(&b)),
+            None => json!({"keys": {}, "builtins": {}, "warnings": []}),
+        },
         None => json!({"keys": {}, "builtins": {}, "warnings": []}),
     };
-    let names = |key: &str| -> Vec<String> { config::list(&parsed, key).unwrap_or_default().into_iter().map(|p| p.trim_matches('/').to_string()).filter(|p| !p.is_empty()).collect() };
+    let broken = parsed.get("error").is_some();
+    let names = |key: &str| -> Vec<String> {
+        let given = config::list(&parsed, key).or_else(|| (!broken).then(|| CONVENTION.iter().filter(|(k, _)| *k == key).map(|(_, v)| v.to_string()).collect()));
+        given.unwrap_or_default().into_iter().map(|p| p.trim_matches('/').to_string()).filter(|p| !p.is_empty()).collect()
+    };
     // `status:` and `plan:` are file names (or lists, tried in order). The root is a project; any
     // directory below holding one is too; `projects: {include, exclude}` are globs from the root.
     let status_names = names("status");
@@ -141,18 +154,51 @@ pub fn record(g: &gix::Repository, o: &Value) -> Res<Value> {
     // own directory name, at any depth). A value without `{name}` turns it off; a branch that
     // doesn't exist just leaves the project's `branch` null.
     let branch_pattern = match config::list(&parsed, "branch") {
-        None if parsed.get("error").is_none() => Some(DEFAULT_BRANCH.to_string()),
+        None if !broken => Some(DEFAULT_BRANCH.to_string()),
         None => None,
         Some(l) => l.into_iter().next().filter(|b| b.contains("{name}")),
     };
     let markers: Vec<String> = status_names.iter().chain(plan_names.iter()).cloned().collect();
     let default_name = head_name.as_deref().unwrap_or("").trim_start_matches("refs/heads/").to_string();
+    // Detection reuses the last pass's projects when no marker file came or went since (`places`,
+    // which the Repo DO keeps and sends back): a push costs a diff of what it changed, never a
+    // walk of the whole tree.
+    let sig = json!([markers, globs.0, globs.1]).to_string();
     r.limits(DETECT_TREES, DETECT_ENTRIES);
-    let (detected, projects_truncated) = r.detect(head, &markers, &globs)?;
+    let kept = match o.get("places") {
+        Some(m) if m.get("sig").and_then(Value::as_str) == Some(sig.as_str()) => {
+            let from = m.get("from").and_then(Value::as_str).and_then(|h| ObjectId::from_hex(h.as_bytes()).ok());
+            let projects: Option<Vec<String>> = m.get("projects").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect());
+            match (from, projects, m.get("truncated").and_then(Value::as_bool)) {
+                (Some(from), Some(p), Some(t)) if r.markers_kept(from, root, &markers)? => Some((p, t)),
+                _ => None,
+            }
+        }
+        _ => None,
+    };
+    r.limits(DETECT_TREES, DETECT_ENTRIES);
+    let (detected, projects_truncated) = match kept {
+        Some(k) => k,
+        None => r.detect(head, &markers, &globs)?,
+    };
+    let places_memo = json!({"from": head.to_string(), "sig": sig, "projects": detected, "truncated": projects_truncated});
     // The index's places (record/issues.rs): `issues:` and `decisions:`, the first folder of each.
     let index: Vec<(issues::Kind, String)> =
         [(issues::Kind::Issue, "issues"), (issues::Kind::Decision, "decisions")].into_iter().filter_map(|(k, key)| names(key).first().map(|d| (k, d.clone()))).collect();
-    let places = Places { status: r.first_file(head, "", &status_names)?, status_names: status_names.clone(), projects: detected.clone(), index: index.clone() };
+    let root_status = r.first_file(head, "", &status_names)?;
+    // A repository with none of the files (no config, no project below the root, no status, plan,
+    // issue or decision folder at the root) has nothing to summarize: its pass stops here, at the
+    // cost of the root's entries and the push's diff.
+    let mut has_parts = githost_tree.is_some() || detected.len() > 1 || root_status.is_some() || r.first_file(head, "", &plan_names)?.is_some();
+    for (_, d) in &index {
+        has_parts = has_parts || r.entry_path(Some(root), d)?.is_some_and(|e| e.0.is_tree());
+    }
+    let config = json!({"tree": githost_tree.map(|t| t.to_string()), "parsed": parsed, "status": status_names, "plan": plan_names});
+    if !has_parts {
+        return Ok(json!({"githost": true, "config": config, "places": places_memo, "markdown_version": markdown::VERSION, "built_from": head.to_string(), "ref": head_name, "status": null, "plan": null,
+            "issues": null, "projects": [], "projects_truncated": false, "notes": [], "branches": [], "branches_total": tips.len(), "activity": [], "for_you": []}));
+    }
+    let places = Places { status: root_status, status_names: status_names.clone(), projects: detected.clone(), index: index.clone() };
     // The issue index (record/issues.rs): asked for with every pass, so it costs no engine call of
     // its own. `summary: false` asks for the index alone (a rebuild's later pages).
     let issues = if index.is_empty() {
@@ -179,7 +225,7 @@ pub fn record(g: &gix::Repository, o: &Value) -> Res<Value> {
         r.issues(head, &index, &detected, &sources, from, ask.get("sig").and_then(Value::as_str), &prev_sources, ask.get("cursor").and_then(Value::as_str))?
     };
     if o.get("summary") == Some(&Value::Bool(false)) {
-        return Ok(json!({"githost": true, "built_from": head.to_string(), "issues": issues}));
+        return Ok(json!({"githost": true, "places": places_memo, "built_from": head.to_string(), "issues": issues}));
     }
     r.limits(WALK_TREES, WALK_ENTRIES);
     let walk = r.default_walk(head, &places)?;
@@ -292,8 +338,7 @@ pub fn record(g: &gix::Repository, o: &Value) -> Res<Value> {
         notes.push(json!({"path": path, "project": places.project_of(&path), "heading": r.heading(head, &path)?, "last": r.commit(id)?}));
     }
     let plan = r.plan(head, "", &plan_names)?;
-    let config = json!({"tree": githost_tree.to_string(), "parsed": parsed, "status": status_names, "plan": plan_names});
-    Ok(json!({"githost": true, "config": config, "built_from": head.to_string(), "ref": head_name, "status": status, "plan": plan, "issues": issues,
+    Ok(json!({"githost": true, "config": config, "places": places_memo, "markdown_version": markdown::VERSION, "built_from": head.to_string(), "ref": head_name, "status": status, "plan": plan, "issues": issues,
         "projects": projects, "projects_truncated": projects_truncated, "notes": notes,
         "branches": branches, "branches_total": tips.len(), "activity": activity, "for_you": for_you}))
 }
@@ -412,6 +457,35 @@ fn byline(l: &str) -> bool {
     !inner.is_empty() && (emphasized || parens)
 }
 
+/// The first paragraph of Markdown that says something: from the first line that isn't empty, a
+/// heading, a rule or a byline (a line wholly in emphasis or parentheses, like
+/// `*design-director, 2026-12-11*`), its soft-wrapped lines joined with spaces, up to a blank line or
+/// the start of another block. Past STATUS_LINE characters it ends at the last sentence that fits
+/// (`. `, `! ` or `? `), else it's cut with "…".
+fn first_paragraph(text: &str) -> Option<String> {
+    let mut lines = text.lines().map(str::trim).skip_while(|l| l.is_empty() || l.starts_with('#') || *l == "---" || byline(l));
+    let mut out = lines.next()?.to_string();
+    let block = |l: &str| {
+        l.is_empty() || l.starts_with(['#', '>', '|']) || ["- ", "* ", "+ ", "```", "---"].iter().any(|m| l.starts_with(m)) || l.split_once(". ").is_some_and(|(n, _)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    };
+    for l in lines {
+        if block(l) || out.chars().count() > STATUS_LINE {
+            break;
+        }
+        out.push(' ');
+        out.push_str(l);
+    }
+    if out.chars().count() <= STATUS_LINE {
+        return Some(out);
+    }
+    let head: String = out.chars().take(STATUS_LINE).collect();
+    let end = ["。", ". ", "! ", "? "].iter().filter_map(|p| head.rfind(p).map(|i| i + p.trim_end().len())).max();
+    Some(match end {
+        Some(i) if i > 0 => head[..i].to_string(),
+        _ => truncate(&out, STATUS_LINE),
+    })
+}
+
 /// A file at a commit: missing, too large to read (its size), or its bytes.
 enum File {
     Missing,
@@ -462,6 +536,8 @@ struct Rec<'a> {
     /// The deepest project each attributed commit counts toward (`Places::hit`), as the walks find
     /// them: activity rows read their `project` here before diffing again.
     attributed: HashMap<ObjectId, String>,
+    /// Link templates for rendered documents: blob, tree, raw.
+    links: [Option<String>; 3],
 }
 
 /// What a base reaches (`Rec::reach`): its commits in the order reached, each with its parents.
@@ -585,16 +661,14 @@ impl Rec<'_> {
         })
     }
 
-    /// The first line of a document that says something: not empty, a heading, a rule, or a byline
-    /// (a line wholly in emphasis or parentheses, like `*design-director, 2026-12-11*`). ≤ STATUS_LINE.
+    /// A document's first paragraph that says something (`first_paragraph`), ≤ STATUS_LINE.
     fn status_line(&self, commit: ObjectId, path: &str) -> Res<Option<String>> {
         let b = match self.file_at(commit, path)? {
             File::Bytes(b) => b,
             File::Missing => return Ok(None),
             File::TooLarge(n) => return Ok(Some(too_large_line(path, n))),
         };
-        let text = String::from_utf8_lossy(&b);
-        Ok(text.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with('#') && *l != "---" && !byline(l)).map(|l| truncate(l, STATUS_LINE)))
+        Ok(first_paragraph(&String::from_utf8_lossy(&b)))
     }
 
     /// A document's first heading, else its first line, else its file name.
@@ -628,7 +702,30 @@ impl Rec<'_> {
         while end > 0 && end < b.len() && (b[end] & 0xC0) == 0x80 {
             end -= 1;
         }
-        Ok(json!({"path": path, "branch": branch, "markdown": String::from_utf8_lossy(&b[..end]), "truncated": truncated, "last": last}))
+        let src = String::from_utf8_lossy(&b[..end]);
+        let html = self.render(commit, path, branch, &src)?;
+        Ok(json!({"path": path, "branch": branch, "markdown": src, "html": html, "truncated": truncated, "last": last}))
+    }
+
+    /// A document's Markdown as the README's is rendered (markdown.rs, sanitized), its relative
+    /// links resolved against its folder at `commit` on `branch`.
+    fn render(&self, commit: ObjectId, path: &str, branch: &str, src: &str) -> Res<String> {
+        let dir = path.rsplit_once('/').map_or("", |(d, _)| d).to_string();
+        let root = self.g.find_commit(commit)?.tree()?;
+        let at = |t: &Option<String>| t.as_ref().map(|t| t.replace("{ref}", &markdown::encode_path(&format!("refs/heads/{branch}"))));
+        let [blob, tree, raw] = [at(&self.links[0]), at(&self.links[1]), at(&self.links[2])];
+        let resolve = |url: &str, kind: markdown::Target| -> Option<String> {
+            let target = markdown::join(&dir, url);
+            let t = match kind {
+                markdown::Target::Image => raw.as_ref()?,
+                markdown::Target::Link => {
+                    let is_dir = target.is_empty() || url.ends_with('/') || root.clone().lookup_entry_by_path(&target).ok().flatten().is_some_and(|e| e.mode().is_tree());
+                    if is_dir { tree.as_ref()? } else { blob.as_ref()? }
+                }
+            };
+            Some(t.replace("{path}", &markdown::encode_path(&target)))
+        };
+        Ok(markdown::render(src, &resolve))
     }
 
     /// The commits `base` reaches, breadth first by parents, never by date, at most MARK_COUNT:
@@ -858,6 +955,22 @@ impl Rec<'_> {
         }
         out.projects = projects;
         Ok(out)
+    }
+
+    /// Whether no file named in `markers` came or went between a commit and the tree `now`: a
+    /// diff of what changed, within the current budget. False when the diff ran out (a push over
+    /// DIFF_FILES files, or the budget) or the commit can't be read: detection runs again.
+    fn markers_kept(&mut self, from: ObjectId, now: ObjectId, markers: &[String]) -> Res<bool> {
+        let Ok(c) = self.g.find_commit(from) else { return Ok(false) };
+        let then = c.tree_id()?.detach();
+        if then == now {
+            return Ok(true);
+        }
+        let changed = self.diff(Some(now), Some(then))?;
+        if changed.len() >= DIFF_FILES || self.budget == 0 || self.entry_budget == 0 {
+            return Ok(false);
+        }
+        Ok(!changed.iter().any(|(p, new, old)| new.is_some() != old.is_some() && markers.iter().any(|m| p.rsplit('/').next() == Some(m.as_str()))))
     }
 
     /// The project directories at a commit: the root always (a repository with `.githost/` is a
@@ -1322,7 +1435,7 @@ mod tests {
         r.commit("STATUS.md", "# root\n", "many");
         let g = open(&r);
         let head = g.head_id().unwrap().detach();
-        let mut rec = Rec { g: &g, commits: HashMap::new(), reaches: HashMap::new(), budget: 0, entry_budget: 0, attributed: HashMap::new() };
+        let mut rec = Rec { g: &g, commits: HashMap::new(), reaches: HashMap::new(), budget: 0, entry_budget: 0, attributed: HashMap::new(), links: [None, None, None] };
         let markers = vec!["STATUS.md".to_string()];
         let none = (Vec::new(), Vec::new());
         rec.limits(1_000, 1_000);
@@ -1466,7 +1579,7 @@ mod tests {
             base = commit_at(&r, &format!("e{i}"), &format!("base {i}"), &format!("1999-0{}-01T00:00:00Z", i.min(9)));
         }
         let g = open(&r);
-        let mut rec = Rec { g: &g, commits: HashMap::new(), reaches: HashMap::new(), budget: TREE_BUDGET, entry_budget: ENTRY_BUDGET, attributed: HashMap::new() };
+        let mut rec = Rec { g: &g, commits: HashMap::new(), reaches: HashMap::new(), budget: TREE_BUDGET, entry_budget: ENTRY_BUDGET, attributed: HashMap::new(), links: [None, None, None] };
         assert_eq!(rec.ahead_behind(tip, base).unwrap(), (1, 8, false, false), "one commit ahead, eight behind");
         assert_eq!(rec.own_last(tip, base).unwrap(), Some(tip));
         // The other way round: the branch's clock behind.
@@ -1999,19 +2112,28 @@ mod tests {
     }
 
     #[test]
-    fn places_come_from_the_config_only() {
+    fn places_come_by_convention_and_the_config_overrides() {
         let r = Repo::new("record-places");
         r.write("STATUS.md", "# S\n\nstatus\n");
         r.write("work/teams/a/STATUS.md", "# A\n\nteam a\n");
         r.commit("projects/p/STATUS.md", "# P\n\np\n", "one");
-        // No .githost/: no record.
-        assert_eq!(run(&r, "refs/heads/main", &[])["githost"], false);
-        // No keys: no status, and the root the only project; still notes and branches.
+        let paths = |v: &Value| v["projects"].as_array().unwrap().iter().map(|p| p["path"].clone()).collect::<Vec<_>>();
+        // No .githost/: the convention, STATUS.md and PLAN.md.
+        let v = run(&r, "refs/heads/main", &[]);
+        assert_eq!((v["githost"].clone(), v["status"]["path"].clone()), (json!(true), json!("STATUS.md")));
+        assert_eq!(paths(&v), vec![json!(""), json!("projects/p"), json!("work/teams/a")]);
+        assert_eq!(v["config"]["tree"], Value::Null);
+        assert_eq!(v["status"]["html"], "<h1 id=\"user-content-s\">S</h1>\n<p>status</p>\n", "rendered as a README is");
+        assert_eq!(v["markdown_version"], markdown::VERSION);
+        // A config without keys reads as the convention.
         r.commit(".githost/config", "# nothing yet\n", "config");
         let v = run(&r, "refs/heads/main", &[]);
-        let paths = |v: &Value| v["projects"].as_array().unwrap().iter().map(|p| p["path"].clone()).collect::<Vec<_>>();
-        assert_eq!((v["githost"].clone(), v["status"].clone(), paths(&v)), (json!(true), Value::Null, vec![json!("")]));
+        assert_eq!(paths(&v), vec![json!(""), json!("projects/p"), json!("work/teams/a")]);
         assert_eq!(v["branches"].as_array().unwrap().len(), 1);
+        // A key turns its part off with an empty list.
+        r.commit(".githost/config", "status: []\n", "off");
+        let v = run(&r, "refs/heads/main", &[]);
+        assert_eq!((v["status"].clone(), paths(&v)), (Value::Null, vec![json!("")]));
         // Another folder, and a status list whose first file is missing.
         r.write("work/teams/a/NOW.md", "# A now\n\nnow a\n");
         r.commit(".githost/config", "status: [NOW.md, STATUS.md]\nprojects:\n  include: [\"work/**\"]\n", "config 2");
@@ -2029,6 +2151,78 @@ mod tests {
         let v = run(&r, "refs/heads/main", &[]);
         assert_eq!((v["status"].clone(), paths(&v)), (Value::Null, vec![json!("")]), "the places are absent; the root is still a project");
         assert_eq!(v["config"]["parsed"]["error"], "line 1: a value can't start with * (quote it)");
+    }
+
+    #[test]
+    fn a_repository_without_the_files_stops_at_the_root() {
+        let r = Repo::new("record-none");
+        r.write("src/lib.rs", "fn main() {}\n");
+        r.commit("README.md", "# Code\n", "one");
+        let v = run(&r, "refs/heads/main", &[]);
+        assert_eq!(v["githost"], true);
+        assert_eq!((v["status"].clone(), v["plan"].clone(), v["issues"].clone()), (Value::Null, Value::Null, Value::Null));
+        for k in ["projects", "notes", "branches", "activity", "for_you"] {
+            assert_eq!(v[k], json!([]), "{k}");
+        }
+        assert_eq!(v["places"]["projects"], json!([""]));
+        // An issues folder at the root is a part: the pass runs whole.
+        r.commit("issues/first.md", "---\nstate: todo\n---\n# First\n", "issue");
+        let v = run(&r, "refs/heads/main", &[]);
+        assert_eq!(v["projects"].as_array().unwrap().len(), 1);
+        assert_eq!(v["branches"].as_array().unwrap().len(), 1);
+        assert!(v["issues"].is_object(), "{v}");
+    }
+
+    #[test]
+    fn a_status_line_is_its_first_paragraph_joined() {
+        assert_eq!(first_paragraph("# T\n\n*by me*\n\nThe page ships\non Friday.\n\nMore.\n").as_deref(), Some("The page ships on Friday."));
+        assert_eq!(first_paragraph("Lead line\n- an item\n").as_deref(), Some("Lead line"));
+        let long = format!("{} Second sentence that runs {}\n", "First sentence.", "on ".repeat(80));
+        assert_eq!(first_paragraph(&long).as_deref(), Some("First sentence."), "cut at the last sentence that fits");
+        let word = "x".repeat(300);
+        assert_eq!(first_paragraph(&word).map(|s| s.chars().count()), Some(STATUS_LINE + 1), "no sentence: cut with …");
+        assert_eq!(first_paragraph("# Only a heading\n"), None);
+    }
+
+    #[test]
+    fn a_plain_repository_gains_a_project_and_an_issue() {
+        let r = Repo::new("record-gains");
+        r.commit("README.md", "code\n", "code");
+        let g = open(&r);
+        let ask = |places: &Value| {
+            let tip = r.git(&["rev-parse", "main"]).trim().to_string();
+            record(&g, &json!({"head": "refs/heads/main", "tips": [["refs/heads/main", tip]], "places": places})).unwrap()
+        };
+        let v = ask(&Value::Null);
+        r.commit("projects/web-ui/STATUS.md", "# Web UI\n\nJust started.\n", "project");
+        r.commit("issues/first-bug.md", "---\nstate: todo\n---\n# First bug\n", "issue");
+        let v = ask(&v["places"]);
+        let ps: Vec<_> = v["projects"].as_array().unwrap().iter().map(|p| (p["path"].clone(), p["parent"].clone(), p["status_line"].clone())).collect();
+        assert_eq!(ps, vec![(json!(""), Value::Null, Value::Null), (json!("projects/web-ui"), json!(""), json!("Just started."))], "{}", v["places"]);
+    }
+
+    #[test]
+    fn detection_is_kept_until_a_marker_comes_or_goes() {
+        let r = Repo::new("record-kept");
+        r.commit("a/STATUS.md", "# A\n", "one");
+        let g = open(&r);
+        let ask = |places: &Value| {
+            let tip = r.git(&["rev-parse", "main"]).trim().to_string();
+            record(&g, &json!({"head": "refs/heads/main", "tips": [["refs/heads/main", tip]], "places": places})).unwrap()
+        };
+        let v = ask(&Value::Null);
+        assert_eq!(v["places"]["projects"], json!(["", "a"]));
+        // A memo the pass can tell apart: kept while no STATUS.md or PLAN.md comes or goes.
+        let mut memo = v["places"].clone();
+        memo["projects"] = json!(["", "a", "kept"]);
+        r.commit("a/notes.md", "# Notes\n", "two");
+        assert_eq!(ask(&memo)["places"]["projects"], json!(["", "a", "kept"]));
+        r.commit("b/PLAN.md", "# B\n", "three");
+        assert_eq!(ask(&memo)["places"]["projects"], json!(["", "a", "b"]), "a new marker: detected again");
+        // Another config (another signature): detected again.
+        let mut other = memo.clone();
+        other["sig"] = json!("[]");
+        assert_eq!(ask(&other)["places"]["projects"], json!(["", "a", "b"]));
     }
 
     #[test]

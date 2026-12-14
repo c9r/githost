@@ -4,9 +4,9 @@
 // computed after the pushes and read in one Repo DO call, says who wrote what: the status
 // document, projects with their branch's ahead/behind, notes, every branch, activity across
 // branches (the merge queue's left out), and "for you" lines filtered for each viewer. A later
-// push shows within seconds. Only a repository with .githost/ has a record; what it reads comes from
-// .githost/config: every directory holding a status file is a project, nested, the root
-// included, and `?project=` reads one project's page.
+// push shows within seconds. Every repository answers, its parts read by convention (a folder
+// holding a STATUS.md or PLAN.md is a project, nested, the root included) and .githost/config
+// overriding; `?project=` (and …/projects?path=) reads one project's page.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { must, type Helpers, type Principal } from "./types.ts";
@@ -281,22 +281,47 @@ export async function run(t: Helpers) {
     await git(work, "commit", "-qm", msg, `--author=${author}`);
     return git(work, "rev-parse", "HEAD");
   };
-  // Before .githost/: a repository like any other, with no record.
+  // Before any status file: a repository like any other, whose parts are empty.
   put("README.md", "hello\n");
   const p0 = await commit("plain", stranger);
   await git(work, "push", "-q", remote(R, sync), "main");
-  await check("record: a repository without .githost/ has none", async () => {
-    await poll(
-      () => call("GET", path),
-      (r) => r.status === 404,
-      "404 without .githost/",
-    );
-    eq(
-      (await ok<{ record: boolean }>("GET", `/api/repos/${R}`)).record,
-      false,
-      "GET repo: record",
-    );
-  });
+  await check(
+    "record: a repository without the files answers, every part empty",
+    async () => {
+      const r = await poll(
+        () =>
+          call<Record_ | null>("GET", path).then(
+            (x) => x.json ?? ({} as Record_),
+          ),
+        (v) => !v.pending && v.built_from === p0,
+        "an empty summary",
+      );
+      eq(
+        [r.status, r.plan, r.project, r.projects, r.notes, r.branches],
+        [null, null, null, [], [], []],
+        "nothing to read",
+      );
+      const root = await call<{ project: unknown; status: unknown }>(
+        "GET",
+        `/api/repos/${R}/projects?path=`,
+      );
+      eq(
+        [root.status, root.json.project, root.json.status],
+        [200, null, null],
+        "the root's page answers, empty",
+      );
+      const list = await ok<{ projects: unknown[]; next: string | null }>(
+        "GET",
+        `/api/repos/${R}/projects`,
+      );
+      eq([list.projects, list.next], [[], null], "no projects");
+      eq(
+        (await call("GET", `/api/repos/${R}/projects/nope`)).status,
+        404,
+        "no such project",
+      );
+    },
+  );
   // Status files make projects; project/<name> is a project's branch.
   put(".githost/config", "status: STATUS.md\nbranch: project/{name}\n");
   put(
@@ -333,7 +358,7 @@ export async function run(t: Helpers) {
   await check(
     "record: the summary is computed after pushes to several branches, by commit author",
     async () => {
-      // Until the compute after the push, the last one's answer stands (404: no .githost/ yet).
+      // Until the compute after the push, the last one's answer stands (empty: no files yet).
       const r = await poll(
         () =>
           call<Record_ | null>("GET", path).then(
@@ -348,12 +373,12 @@ export async function run(t: Helpers) {
         [
           {
             status: ["STATUS.md"],
-            plan: [],
+            plan: ["PLAN.md"],
             include: [],
             exclude: [],
             branch: "project/{name}",
-            issues: null,
-            decisions: null,
+            issues: "issues",
+            decisions: "decisions",
           },
           null,
           [],
@@ -363,7 +388,7 @@ export async function run(t: Helpers) {
       eq(
         [r.plan, must(r.projects[0], "the first project").plan],
         [null, null],
-        "no plan: key, no plans",
+        "no PLAN.md, no plans",
       );
       // The root holds a status file, so it is a project; its sub-projects are the top ones.
       eq(
@@ -630,6 +655,75 @@ export async function run(t: Helpers) {
     },
   );
 
+  await check(
+    "projects: the list and a project's page, the old route's answer without branches",
+    async () => {
+      const list = await ok<{
+        projects: { path: string; below: number }[];
+        next: string | null;
+        truncated: boolean;
+      }>("GET", `/api/repos/${R}/projects`);
+      eq(
+        list.projects.map((p) => [p.path, p.below]),
+        [
+          ["", 3],
+          ["projects/alpha", 0],
+          ["projects/beta", 1],
+          ["projects/beta/parts/gauge", 0],
+        ],
+        "every project, in path order, the root first",
+      );
+      eq([list.next, list.truncated], [null, false], "one page");
+      const under = await ok<{ projects: { path: string }[] }>(
+        "GET",
+        `/api/repos/${R}/projects?under=projects/beta`,
+      );
+      eq(
+        under.projects.map((p) => p.path),
+        ["projects/beta", "projects/beta/parts/gauge"],
+        "under a project",
+      );
+      const paged = await ok<{ projects: { path: string }[] }>(
+        "GET",
+        `/api/repos/${R}/projects?after=projects/alpha`,
+      );
+      eq(
+        paged.projects[0]?.path,
+        "projects/beta",
+        "after a path: the next page",
+      );
+      const old = await ok<Record<string, unknown>>(
+        "GET",
+        `${path}?project=projects/beta`,
+      );
+      const now = await ok<Record<string, unknown>>(
+        "GET",
+        `/api/repos/${R}/projects?path=projects/beta`,
+      );
+      const {
+        branches: _b,
+        branches_total: _t,
+        branches_truncated: _x,
+        ...rest
+      } = old;
+      eq(now, rest, "projects?path= is the old page, less branches");
+      const root = await ok<{
+        project: { path: string } | null;
+        status: { path: string; html?: string } | null;
+      }>("GET", `/api/repos/${R}/projects?path=`);
+      eq(
+        [root.project?.path, root.status?.path],
+        ["", "STATUS.md"],
+        "`path=` is the root",
+      );
+      expect(
+        root.status?.html?.includes("<h2") === true &&
+          root.status.html.includes("Name the host."),
+        `the status comes rendered: ${root.status?.html ?? "none"}`,
+      );
+    },
+  );
+
   await check("record: an outsider is refused, a reader allowed", async () => {
     eq(
       (await call("GET", path, { auth: bearer(out) })).status,
@@ -705,7 +799,12 @@ export async function run(t: Helpers) {
           `${path}/board${p === undefined ? "" : `?project=${encodeURIComponent(p)}`}`,
           auth !== undefined ? { auth } : undefined,
         );
-      eq((await board()).status, 404, "no board: without `issues:`");
+      const empty = await board();
+      eq(
+        [empty.status, empty.json.columns.flatMap((c) => c.cards)],
+        [200, []],
+        "a board without issue files: empty",
+      );
       await git(work, "checkout", "-q", "main");
       put(
         ".githost/config",
@@ -1467,7 +1566,8 @@ export async function run(t: Helpers) {
         "an agent's commit maps to its login",
       );
       // Its history: the push's two commits, newest first, each naming its comment and who pushed
-      // it. The issue predates the first indexed push, so its earlier history is said to be in git.
+      // it. Issue folders are read from the repository's first push (by convention, before any
+      // config named one), so the push that added it was indexed: nothing earlier is missing.
       eq(
         [
           v.history.entries
@@ -1481,10 +1581,10 @@ export async function run(t: Helpers) {
             [["issues/root-2/2026-12-02-bot.md"], "Bot", sync.name, {}],
             [["issues/root-2/2026-12-01-pat.md"], "Pat Doe", sync.name, {}],
           ],
-          "not_indexed",
+          null,
           "issues/root-2.md",
         ],
-        "the issue's history: each commit, its comment, who pushed it; earlier history is in git",
+        "the issue's history: each commit, its comment, who pushed it, from its first",
       );
       const card = (await call<Board>("GET", `${path}/board`)).json.columns
         .flatMap((c) => c.cards)
@@ -1690,7 +1790,11 @@ export async function run(t: Helpers) {
           `/api/repos/${R}/decisions/${p}`,
           auth !== undefined ? { auth } : undefined,
         );
-      eq((await rec()).decisions, null, "no `decisions:`, no decisions");
+      eq(
+        [(await rec()).decisions?.open, (await rec()).decisions?.decided],
+        [[], []],
+        "no decision files, no decisions",
+      );
       await git(work, "checkout", "-q", "main");
       put(
         ".githost/config",
@@ -2088,6 +2192,95 @@ export async function run(t: Helpers) {
         `sync pushed just now, matched case aside and with "@": ${JSON.stringify(k.assignees_active)}`,
       );
       eq(k.assignees_active["nobody-here"], null, "never updated a ref here");
+    },
+  );
+
+  await check(
+    "projects: any repository makes a project or an issue with no setup, one commit as the caller",
+    async () => {
+      const P = `${R}-plain`;
+      await ok("POST", "/api/repos", {
+        body: { name: P, writers: [sync.name], readers: [kim.name] },
+      });
+      const plain = join(tmp, "record-plain");
+      await git(tmp, "init", "-q", "-b", "main", plain);
+      writeFileSync(join(plain, "README.md"), "code\n");
+      await git(plain, "add", ".");
+      await git(plain, "commit", "-qm", "code", `--author=${stranger}`);
+      await git(plain, "push", "-q", remote(P, sync), "main");
+      const made = await call<{ path: string; commit: string }>(
+        "POST",
+        `/api/repos/${P}/projects`,
+        { auth: bearer(sync), body: { name: "Web UI", parent: "projects" } },
+      );
+      eq(
+        [made.status, made.json.path],
+        [201, "projects/web-ui/STATUS.md"],
+        "a project: its folder and status file",
+      );
+      eq(
+        (
+          await call("POST", `/api/repos/${P}/projects`, {
+            auth: bearer(sync),
+            body: { name: "web ui", parent: "projects" },
+          })
+        ).status,
+        409,
+        "the folder holds one already",
+      );
+      eq(
+        (
+          await call("POST", `/api/repos/${P}/projects`, {
+            auth: bearer(kim),
+            body: { name: "Mine" },
+          })
+        ).status,
+        403,
+        "a reader can't",
+      );
+      eq(
+        (
+          await call("POST", `/api/repos/${P}/projects`, {
+            auth: bearer(sync),
+            body: { name: "x", parent: "../up" },
+          })
+        ).status,
+        422,
+        "a parent with .. is refused",
+      );
+      const issue = await call<{ subject: string; commit: string | null }>(
+        "POST",
+        `/api/repos/${P}/conversations`,
+        { auth: bearer(sync), body: { title: "First bug" } },
+      );
+      eq(
+        [issue.status, issue.json.subject, typeof issue.json.commit],
+        [201, "file:issues/first-bug.md", "string"],
+        "an issue file, its folder made by the same commit",
+      );
+      const page = await poll(
+        () =>
+          ok<{
+            projects: { path: string; status_line: string | null }[];
+          }>("GET", `/api/repos/${P}/projects?path=`),
+        (v) => v.projects.length === 1,
+        "the new project on the root's page",
+      );
+      eq(
+        page.projects.map((p) => [p.path, p.status_line]),
+        [["projects/web-ui", "Just started."]],
+        "the project, after the pass",
+      );
+      const board = await poll(
+        () => ok<Board>("GET", `/api/repos/${P}/board`),
+        (b) => b.columns.some((c) => c.cards.length > 0),
+        "the issue on the board",
+      );
+      eq(
+        board.columns.flatMap((c) => c.cards.map((k) => k.path)),
+        ["issues/first-bug.md"],
+        "the issue on the root's board",
+      );
     },
   );
 }

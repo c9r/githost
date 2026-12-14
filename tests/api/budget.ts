@@ -950,12 +950,20 @@ export async function budgetChecks(h: Helpers) {
         `/api/repos/${name}/record/schema`,
         `/api/repos/${name}/decisions/decisions/x.md`,
         `/api/repos/${encodeURIComponent(big)}/record`,
+        `/api/repos/${name}/projects`,
+        `/api/repos/${name}/projects?path=`,
+        `/api/repos/${name}/projects?path=projects/x`,
+        `/api/repos/${encodeURIComponent(big)}/projects?path=`,
+        `/api/repos/${name}/board`,
+        `/api/repos/${name}/issues/schema`,
+        `/api/repos/${name}/issues/counts`,
       ]) {
         const g = await call("GET", path, admin);
-        // A repository without .githost/ has no record (404), nor projects, at the same cost as one with.
+        // Every repository answers, its parts empty without their files, at the same cost; only a
+        // project, issue or decision that isn't there is a 404.
         expect(
           g.status === 200 ||
-            (/\/(record(\/(board|conversation|counts|schema))?(\?|$)|decisions\/)/.test(
+            (/(project=projects\/x|projects\?path=projects\/x|conversation\?path=|decisions\/x\.md)/.test(
               path,
             ) &&
               g.status === 404),

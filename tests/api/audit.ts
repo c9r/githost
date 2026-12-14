@@ -34,7 +34,7 @@ export function routeOf(method: string, path: string): string | null {
     return `${method} /api/user/decisions`;
   else return null;
   if (
-    !/^\/(conversations|issues|pulls|labels|milestones|assignees|branches\/.+\/protection|rules\/branches|rulesets|protected|merge-queue|overlaps|commits\/[^/]+\/pulls$|watches)(\/|$)/.test(
+    !/^\/(conversations|issues|pulls|labels|milestones|assignees|branches\/.+\/protection|rules\/branches|rulesets|protected|merge-queue|overlaps|commits\/[^/]+\/pulls$|watches|projects|board$)(\/|$)/.test(
       p,
     )
   )
@@ -167,6 +167,14 @@ export const CEILINGS: Record<string, number> = {
   "GET {repo}/assignees/{login}": 4,
   "GET {repo}/branches/{branch}/protection": 3,
   "GET {repo}/issues": 4,
+  // An issue folder's schema and value counts (repo/record.ts): authorize ≤3 + one Repo DO read.
+  "GET {repo}/issues/schema": 4,
+  "GET {repo}/issues/counts": 4,
+  // Projects (repo/record.ts readProjects, readProject; projects/routes.ts): authorize ≤3 + one
+  // Repo DO read, whatever the repository; making one adds its target read and one commit.
+  "GET {repo}/projects": 4,
+  "POST {repo}/projects": 5,
+  "GET {repo}/board": 4,
   "GET {repo}/issues/{n}": 5, // + the issue file by its number on a miss (Repo DO numberedIssue)
   "GET {repo}/issues/{n}/comments": 5, // as GET issue
   "GET {repo}/issues/{n}/events": 5,
@@ -453,6 +461,11 @@ export const ROUTES = [
   "POST /pulls/comments/{n}/reactions",
   // Overlap (V3, overlap/store.ts): who else is changing these files.
   "GET /overlaps",
+  "GET /projects",
+  "POST /projects",
+  "GET /board",
+  "GET /issues/schema",
+  "GET /issues/counts",
   "GET /conversations",
   "GET /conversations/{subject}",
   "POST /conversations",
