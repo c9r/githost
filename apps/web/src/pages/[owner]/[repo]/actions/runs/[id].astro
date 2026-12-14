@@ -125,7 +125,7 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
         {runTook === DIDNT_START ? <div><dt>Started</dt><dd>Canceled · {runTook}</dd></div> : <>
           {started && <div><dt>Started</dt><dd><Time at={started} /></dd></div>}
           {/* A live run's time is as of this page: Reload beside it, not a loose line under the card. */}
-          <div><dt>{live ? "Running for" : "Took"}</dt><dd class="num">{runTook || "not started"}{live && <a href={here}>Reload</a>}</dd></div>
+          <div><dt>{live ? "Running for" : "Took"}</dt><dd class="num">{runTook || "not started"}{live && <a class="link" href={here}>Reload</a>}</dd></div>
         </>}
         <div><dt>Branch</dt><dd><Ref name={run.head_branch} href={actionsPath(name, { branch: run.head_branch })} max={0} /></dd></div>
         <div><dt>Commit</dt><dd><Oid oid={run.head_sha} href={commitPath(name, run.head_sha)} /></dd></div>
