@@ -80,6 +80,8 @@ export function kindOf(reason: string): SettleKind {
     return "comment";
   if (reason === "watch") return "watch";
   if (reason === "goal") return "goal";
+  // A message settles like a comment: a burst of them is one delivery.
+  if (reason === "message") return "comment";
   if (reason === "next") return "board";
   return "file";
 }
@@ -92,6 +94,8 @@ export type Change =
   | { kind: "mentioned" }
   /** A session's goal now (`owner/name#12`, `owner/name:path`), or "" cleared. */
   | { kind: "goal"; to: string }
+  /** A message (events/messages.ts): its whole text. */
+  | { kind: "message"; text: string }
   | { kind: "edited"; field: "title" | "body" | "labels" | "milestone" }
   | { kind: "state"; to: "open" | "closed" | "decided" }
   /** A decision asked of you (`for:`), or no longer. */
@@ -154,6 +158,7 @@ export interface Settled {
  */
 const PRIORITY = [
   "goal",
+  "message",
   "delegated",
   "decision",
   "review_requested",
@@ -183,7 +188,7 @@ export function slotKey(
     : threadKey(
         repo.full_name,
         subject.type,
-        subject.number ?? subject.path ?? subject.url,
+        subject.number ?? subject.path ?? subject.id ?? subject.url,
       );
 }
 
@@ -744,6 +749,8 @@ function changeOf(
       return { kind: "next", on: to === "1" };
     case "goal":
       return { kind: "goal", to };
+    case "message":
+      return { kind: "message", text: to };
     default:
       return { kind: "event", reason };
   }
@@ -777,6 +784,8 @@ function say(c: Change): string {
       return c.on ? "you're next" : "no longer next";
     case "goal":
       return c.to === "" ? "goal cleared" : `goal: ${c.to}`;
+    case "message":
+      return "message";
     case "event":
       return c.reason.replace(/_/g, " ");
   }
@@ -829,6 +838,12 @@ export interface Line {
   change: string;
   /** What to read, where it's a real range: a watch's before..after and its paths. */
   range?: { seen: string; now: string; paths: string[] } | undefined;
+  /** A message's sender (reason `message`): a person, or an agent and who made it. */
+  from?:
+    | { login: string; kind: "user" | "agent"; owner?: string | undefined }
+    | undefined;
+  /** A message's whole text (reason `message`). */
+  text?: string | undefined;
 }
 
 export interface AgentDelivery {
@@ -849,6 +864,7 @@ const LINE_TYPES: Record<string, string> = {
   File: "issue",
   PullRequest: "pull_request",
   Session: "session",
+  Message: "message",
   Commit: "watch",
 };
 
@@ -870,7 +886,7 @@ export function inScope(col: string, scope: Scope): [string, string[]] {
 }
 
 /**
- * A subject with no repository (a session's goal, subject type Session): its slot and thread
+ * A subject with no repository (a session's goal, subject type Session; a message, Message): its slot and thread
  * carry this, repo_name ''. It needs no readability check (no tenant), is out of GitHub's list
  * as an account notice is, and only the recipient's own channel offers it.
  */
@@ -899,8 +915,9 @@ export function readyLines(
       subject: string;
       repo: string;
       watch: string | null;
+      actor: string | null;
     }>(
-      `SELECT s.key, s.fired, s.change, th.id, th.reason, th.subject, th.repo, th.watch ${READY} AND ${w}
+      `SELECT s.key, s.fired, s.change, th.id, th.reason, th.subject, th.repo, th.watch, th.actor ${READY} AND ${w}
        ORDER BY th.updated_at, th.id LIMIT ?`,
       t,
       ...wa,
@@ -917,6 +934,11 @@ export function readyLines(
       r.change !== null ? (JSON.parse(r.change) as NetChange) : undefined;
     const w =
       r.watch !== null ? (JSON.parse(r.watch) as WatchMatch) : undefined;
+    const message = change?.items.find(
+      (c): c is Extract<Change, { kind: "message" }> => c.kind === "message",
+    );
+    const actor =
+      r.actor !== null ? (JSON.parse(r.actor) as ActorRef) : undefined;
     return {
       key: r.key,
       token: r.fired,
@@ -944,6 +966,17 @@ export function readyLines(
           : r.reason.replace(/_/g, " "),
       ...(w !== undefined
         ? { range: { seen: w.before, now: w.after, paths: w.paths } }
+        : {}),
+      ...(message !== undefined && actor !== undefined
+        ? {
+            from: {
+              login: actor.login,
+              kind:
+                actor.type === "Bot" ? ("agent" as const) : ("user" as const),
+              ...(actor.owner !== undefined ? { owner: actor.owner } : {}),
+            },
+            text: message.text,
+          }
         : {}),
     };
   });
@@ -991,8 +1024,9 @@ export function ackDelivery(sql: SqlStorage, id: string, scope?: Scope): void {
       token,
       r.key,
     );
-    // A goal heard is read (events/goal.ts): the next change counts from it, so a goal set and
-    // then cleared is two lines, not none. Only when nothing newer waits in the slot.
+    // A goal or message heard is read (events/goal.ts, events/messages.ts): the next change
+    // counts from it, so a goal set and then cleared is two lines, not none. Only when nothing
+    // newer waits in the slot.
     if (r.repo_name === "" && r.fired === token) {
       sql.exec(
         "UPDATE slots SET seen = now, by = '[]' WHERE key = ? AND due IS NULL",

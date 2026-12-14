@@ -5,9 +5,11 @@
 // session to wake, and whether this delivery should wake it, is the wake consumer's to judge (the
 // runner's): the Inbox knows only that something waits and who caused it.
 //
-// The message: { agent, authors, at }. `authors` are the logins that caused the settled lines,
-// lowercased, deduplicated, at most WAKE_AUTHORS; a line with no known author adds none. A person's
-// Inbox sends one too, once, since a person doesn't take; the consumer ignores logins it has no
+// The message: { agent, authors, reasons, at }. `authors` are the logins that caused the settled
+// lines, lowercased, deduplicated, at most WAKE_AUTHORS; a line with no known author adds none.
+// `reasons` are the lines' reasons, deduplicated, so a reason can carry a rule of its own: a
+// `message` wakes whenever its sender may message the agent at all (events/messages.ts: the same
+// root), where other reasons wake only from inside the agent's tree. A person's Inbox sends one too, once, since a person doesn't take; the consumer ignores logins it has no
 // session for.
 //
 // The first take after a wake was said puts { agent, took: true } on the same queue, so the
@@ -60,7 +62,7 @@ export function tookNow(
 }
 
 /**
- * The wake to send now, or undefined: something settled (`authors` from its lines), no take is
+ * The wake to send now, or undefined: something settled (`authors` and `reasons` from its lines), no take is
  * waiting, none began within WAKE_AFTER_MS, and no wake was said since the last take. Marks it
  * said. DO-local; the caller sends it (one subrequest).
  */
@@ -70,6 +72,7 @@ export function wakeDue(
   waiting: boolean,
   causedBy: (string | undefined)[],
   at: number,
+  reasons: string[],
 ): WakeMessage | undefined {
   if (waiting) return undefined;
   const row = sql
@@ -95,5 +98,10 @@ export function wakeDue(
         .map((a) => a.toLowerCase()),
     ),
   ].slice(0, WAKE_AUTHORS);
-  return { agent: login.toLowerCase(), authors, at };
+  return {
+    agent: login.toLowerCase(),
+    authors,
+    reasons: [...new Set(reasons)].sort(),
+    at,
+  };
 }

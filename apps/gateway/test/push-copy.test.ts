@@ -50,6 +50,23 @@ describe("push copy", () => {
     ).toMatch(/^Goal closed: confirm it/);
   });
 
+  it("a message: its first line as the title, with no repository; the body names its sender", () => {
+    const m = s({
+      repo: { id: 0, full_name: "", visibility: "private" },
+      subject: {
+        type: "Message",
+        id: "a1",
+        title: "Rebase onto main, please.",
+        url: "/agents/notify-lead",
+      },
+      reason: "message",
+      items: [{ kind: "message", text: "Rebase onto main, please." }],
+      by: ["notify-lead"],
+    });
+    expect(titleOf(m)).toBe("Rebase onto main, please.");
+    expect(bodyOf(m)).toBe("Message · from notify-lead");
+  });
+
   it("title: the subject as people know it, only the title cut", () => {
     expect(titleOf(s({}))).toBe("atlas #12 Cache lookups for an hour");
     const long = titleOf(

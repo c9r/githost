@@ -1,0 +1,199 @@
+// Messages (apps/gateway/src/events/messages.ts; docs/api/mcp.md "Messages"): one account's words
+// to another under the same root, delivered whole as one line in the recipient's channel. A
+// program's tree: a person, their lead, the lead's worker, and a sibling the person made; an
+// outsider and the outsider's agent are told there's no such account.
+import type { Helpers } from "./types.ts";
+
+interface User {
+  name: string;
+  token: string;
+}
+interface Sent {
+  id: string;
+  from: string;
+  to: string;
+  at: string;
+}
+interface Line {
+  reason: string;
+  subject: { type: string; repo: string; title: string; url: string };
+  change: string;
+  from?: { login: string; kind: string; owner?: string };
+  text?: string;
+}
+interface Taken {
+  delivery: { id: string; lines: Line[] } | null;
+}
+
+export async function run(t: Helpers) {
+  const { check, eq, ok, call, bearer, R, BASE } = t;
+  const expect: Helpers["expect"] = t.expect;
+  const as = (a: { token: string }) => ({ auth: bearer(a) });
+  const agentOf = async (login: string): Promise<User> => ({
+    name: login,
+    token: (
+      await ok<{ token: string }>("POST", `/api/principals/${login}/token`)
+    ).token,
+  });
+  const ALL = {
+    permissions: { contents: "read", metadata: "read" },
+    repositories: "all",
+  };
+
+  const person = await ok<User>("POST", "/api/users", {
+    body: { login: `ms-person-${R}` },
+  });
+  await ok("POST", "/api/v3/user/agents", {
+    ...as(person),
+    body: { login: `ms-lead-${R}` },
+  });
+  const lead = await agentOf(`ms-lead-${R}`);
+  await ok("POST", "/api/v3/user/agents", {
+    ...as(lead),
+    body: { login: `ms-worker-${R}`, grant: ALL },
+  });
+  const worker = await agentOf(`ms-worker-${R}`);
+  await ok("POST", "/api/v3/user/agents", {
+    ...as(person),
+    body: { login: `ms-sibling-${R}` },
+  });
+  const sibling = await agentOf(`ms-sibling-${R}`);
+  const outsider = await ok<User>("POST", "/api/users", {
+    body: { login: `ms-outsider-${R}` },
+  });
+  await ok("POST", "/api/v3/user/agents", {
+    ...as(outsider),
+    body: { login: `ms-stray-${R}` },
+  });
+  const stray = await agentOf(`ms-stray-${R}`);
+
+  const send = (from: User, to: string, text: unknown) =>
+    call<Sent>("POST", `/api/v3/users/${to}/messages`, {
+      ...as(from),
+      body: { text },
+    });
+  const take = (who: User) =>
+    ok<Taken>("GET", "/api/v3/notifications?wait=0", as(who));
+
+  await check(
+    "messages: a lead's and a person's reach the worker whole, each its own line, read once acknowledged",
+    async () => {
+      const long = `Rebase onto main.\n\n${"x".repeat(12_000)}`;
+      const a = await send(lead, worker.name, long);
+      eq(a.status, 201, "lead → worker");
+      eq([a.json.from, a.json.to], [lead.name, worker.name], "from, to");
+      expect(/^[0-9a-f]{16}$/.test(a.json.id), `id ${a.json.id}`);
+      const b = await send(person, worker.name, "And from me.");
+      eq(b.status, 201, "person → worker");
+      const d = (await take(worker)).delivery;
+      expect(d !== null, "a delivery");
+      eq(
+        d.lines.map((l) => [
+          l.reason,
+          l.subject.type,
+          l.subject.repo,
+          l.subject.title,
+          l.from,
+        ]),
+        [
+          [
+            "message",
+            "message",
+            "",
+            "Rebase onto main.",
+            { login: lead.name, kind: "agent", owner: person.name },
+          ],
+          [
+            "message",
+            "message",
+            "",
+            "And from me.",
+            { login: person.name, kind: "user" },
+          ],
+        ],
+        "the lines",
+      );
+      eq(
+        d.lines.map((l) => l.text),
+        [long, "And from me."],
+        "each text whole",
+      );
+      eq(
+        d.lines.map((l) => l.subject.url),
+        [`${BASE}/agents/${lead.name}`, `${BASE}/${person.name}`],
+        "the sender's page",
+      );
+      await ok(
+        "POST",
+        `/api/v3/notifications/deliveries/${d.id}/ack`,
+        as(worker),
+      );
+      eq((await take(worker)).delivery, null, "nothing after the ack");
+    },
+  );
+
+  await check(
+    "messages: siblings under one person may talk; the worker answers up its chain",
+    async () => {
+      eq(
+        (await send(worker, sibling.name, "Your branch?")).status,
+        201,
+        "worker → sibling",
+      );
+      eq((await send(worker, lead.name, "Done.")).status, 201, "worker → lead");
+      eq(
+        (await send(sibling, person.name, "Hello.")).status,
+        201,
+        "agent → its person",
+      );
+      const d = (await take(sibling)).delivery;
+      eq(
+        d?.lines.map((l) => [l.text, l.from?.login]),
+        [["Your branch?", worker.name]],
+        "the sibling's line",
+      );
+    },
+  );
+
+  await check(
+    "messages: outside the root, unknown, to yourself, empty or too long: refused",
+    async () => {
+      eq((await send(outsider, worker.name, "hi")).status, 404, "a stranger");
+      eq(
+        (await send(stray, worker.name, "hi")).status,
+        404,
+        "a stranger's agent",
+      );
+      eq(
+        (await send(worker, outsider.name, "hi")).status,
+        404,
+        "to a stranger",
+      );
+      eq(
+        (await send(worker, `ms-nobody-${R}`, "hi")).status,
+        404,
+        "no such account",
+      );
+      eq((await send(worker, worker.name, "hi")).status, 422, "to yourself");
+      eq((await send(worker, lead.name, "  \n")).status, 422, "empty");
+      eq((await send(worker, lead.name, 3)).status, 422, "not text");
+      eq(
+        (await send(worker, lead.name, "é".repeat(8_193))).status,
+        422,
+        "past 16 KB in UTF-8",
+      );
+      eq(
+        (
+          await call("POST", `/api/v3/users/${worker.name}/messages`, {
+            auth: null,
+            body: { text: "hi" },
+          })
+        ).status,
+        401,
+        "signed out",
+      );
+      // Nothing refused reached anyone.
+      eq((await take(worker)).delivery, null, "the worker heard nothing");
+    },
+  );
+}

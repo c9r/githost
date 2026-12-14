@@ -14,9 +14,10 @@ const cut = (s: string, n: number): string =>
 
 /** "atlas #12 Cache lookups for an hour", "plans · launch/STATUS.md": the title only is cut. */
 export function titleOf(s: Settled): string {
+  // A subject with no repository (a goal, a message): its title alone.
   const repo = s.repo.full_name.split("/").pop();
   const head =
-    repo === undefined
+    repo === undefined || repo === ""
       ? ""
       : s.subject.number !== undefined
         ? `${repo} #${s.subject.number} `
@@ -68,6 +69,9 @@ export function whyOf(
       return "Goal closed: confirm it";
     case "goal":
       return "Your goal";
+    case "message":
+      // The title is the message's first line; the body names its sender ("Message · from bo").
+      return "Message";
     case "subscribed":
     case "manual":
       return "Subscribed";
@@ -121,6 +125,8 @@ export function changeOf(c: Change, reason: string): string | undefined {
       return c.on ? "you're next" : "no longer next";
     case "goal":
       return c.to === "" ? "cleared" : c.to;
+    case "message":
+      return undefined;
     case "event":
       return c.reason.replace(/_/g, " ");
   }
