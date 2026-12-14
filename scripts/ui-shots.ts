@@ -771,10 +771,16 @@ try {
       ? session
       : await post("/api/session", { name: as[0], token: as[1] });
   const viewerCookie = `githost_session=${viewer.session}`;
+  // --only narrows --readme and --changelog too: retake one page's pictures, keep the rest.
+  const only = (s: Shot) => ONLY === undefined || ONLY.includes(s.id);
   const list = README
-    ? shots(seed).filter((s) => README_SHOTS.some((r) => r.id === s.id))
+    ? shots(seed).filter(
+        (s) => README_SHOTS.some((r) => r.id === s.id) && only(s),
+      )
     : CHANGELOG
-      ? shots(seed).filter((s) => CHANGELOG_SHOTS.some((c) => c.id === s.id))
+      ? shots(seed).filter(
+          (s) => CHANGELOG_SHOTS.some((c) => c.id === s.id) && only(s),
+        )
       : (STATES_ONLY || ROWS_ONLY) && !SHOOT && ONLY === undefined
         ? []
         : shots(seed).filter((s) => ONLY === undefined || ONLY.includes(s.id));
@@ -1377,6 +1383,7 @@ async function readmeImages(dir: string) {
       : [`${r.to}.${theme}.webp`];
   for (const r of README_SHOTS)
     for (const theme of THEMES) {
+      if (ONLY !== undefined && !ONLY.includes(r.id)) continue;
       const from = `${r.id}.${theme}.${r.width}.png`;
       const [to, thumb] = files(r, theme);
       // The hero is its clip; a grid image is its whole page, and its thumbnail the clip at 16:10.
