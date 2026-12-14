@@ -485,12 +485,18 @@ export async function run(t: Helpers): Promise<void> {
         "/api/v3/notifications?wait=40",
         { auth: bearer({ token: own }) },
       );
-      await new Promise((r) => setTimeout(r, 500));
-      await ok("POST", `/api/runner/sessions/${started.id}/state`, {
-        auth: bearer(runner),
-        body: { state: "asleep" },
-      });
-      // That take belonged to the session: it ends now, with nothing handed to a dead client.
+      // Reported asleep until the take ends. The report is idempotent, so no guess at when the take
+      // has parked in the Inbox: one sent before it parked is simply sent again.
+      let ended: { delivery: unknown } | undefined;
+      void open.then((x) => (ended = x));
+      for (let i = 0; ended === undefined && i < 10; i++) {
+        await ok("POST", `/api/runner/sessions/${started.id}/state`, {
+          auth: bearer(runner),
+          body: { state: "asleep" },
+        });
+        await Promise.race([open, new Promise((r) => setTimeout(r, 1_000))]);
+      }
+      // That take belonged to the session: it ends, with nothing handed to a dead client.
       assert.deepEqual(await open, { delivery: null });
       assert.ok(Date.now() - t0 < 20_000, "ended well before its 40 s wait");
 
