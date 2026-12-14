@@ -44,12 +44,12 @@ const open = pull.state === "open" && !pull.merged;
 // While the branch conflicts with its base, or required checks fail, it's the author's move, whatever
 // the reviews say (the API's waiting_on agrees once it knows about checks; until then the blockers
 // decide here). A conflict leads: nothing else settles until the branch is updated.
-// A draft leads all of these: it waits on its author marking it ready, and no one's review or merge
-// is what's waiting (the API's waiting_on still says reviewers on a draft; the page knows better).
+// A draft leads all of these: it waits on its author marking it ready (the API's waiting_on says
+// author for a draft; the page only words it as a draft).
 const draft = open && pull.draft;
 const conflict = open && !draft && pull.mergeable === false;
 const failing = open && !draft && !conflict && checksFailing(pull);
-const w = draft || conflict || failing ? { kind: "author" as const, logins: [pull.user.login] } : pull.waiting_on;
+const w = conflict || failing ? { kind: "author" as const, logins: [pull.user.login] } : pull.waiting_on;
 const waitLine = !open || !w || w.kind === "nobody" ? null
   : w.kind === "author" ? (draft ? `${pull.user.login} is still working on it` : failing ? "Required checks are failing" : authorMove(pull.user.login, pull.base.ref, conflict))
   : w.kind === "reviewers" ? (w.logins.length ? `Ready for review: ${names(w.logins)}` : "Ready for review")

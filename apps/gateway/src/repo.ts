@@ -1863,8 +1863,8 @@ export class Repo extends CountedDurableObject<Env> {
       )
       .toArray();
     const row = this.sql
-      .exec<{ checked: string | null; checks: string | null }>(
-        "SELECT checked, checks FROM reviews WHERE id = ?",
+      .exec<{ checked: string | null; checks: string | null; draft: number }>(
+        "SELECT checked, checks, draft FROM reviews WHERE id = ?",
         id,
       )
       .one();
@@ -1882,6 +1882,7 @@ export class Repo extends CountedDurableObject<Env> {
       ...r,
       verdicts,
       commentCount,
+      draft: row.draft !== 0,
       mergeable: fresh ? c.mergeable : "unknown",
       conflicts: fresh ? c.conflicts : null,
       size: at ? c.size : null,

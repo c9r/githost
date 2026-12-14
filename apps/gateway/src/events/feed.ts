@@ -50,6 +50,9 @@ export type IndexedReview = ReviewRow & {
     at: number;
   }[];
   commentCount: number;
+  /** A draft pull request. Rows indexed before it was carried have none: read as not a draft
+   * (collab migration 6 sent every draft again). */
+  draft?: boolean;
   /** "clean", "fast-forward", "conflict", "unknown" (its check is pending), or "error" (its check failed on its last try). */
   mergeable: string;
   conflicts: string[] | null;
