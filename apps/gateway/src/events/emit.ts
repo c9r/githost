@@ -550,6 +550,18 @@ export function pruneOutbox(
   return due.length > 0 ? Math.min(...due) : null;
 }
 
+/**
+ * The highest seq this outbox has given an event (0 for none): what a snapshot read now is as of.
+ * Every event already emitted has a seq at most this; every later one, a higher one.
+ */
+export function lastSeq(sql: SqlStorage): number {
+  const top =
+    sql
+      .exec<{ s: number | null }>("SELECT MAX(seq) AS s FROM repo_events")
+      .one().s ?? 0;
+  return Math.max(top, prunedThrough(sql));
+}
+
 /** The highest event seq the outbox has deleted (0 for none): a cursor below it has a gap. */
 export function prunedThrough(sql: SqlStorage): number {
   return metaNumber(sql, "events_pruned_through") ?? 0;

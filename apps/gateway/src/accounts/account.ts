@@ -13,6 +13,7 @@ import {
   ensureEventTables,
   type EventActor,
   Outbox,
+  lastSeq,
   orgIdentity,
   setOrgIdentity,
 } from "../events/emit";
@@ -150,6 +151,8 @@ export interface AccountInfo {
  * H6): each repository makes at most 50 a day, but anyone can make many repositories. Past it, inviting is 422.
  */
 export const MAX_HELD_INVITATIONS = 100;
+/** Team memberships a Tenant's resync takes a call (teamPage). */
+export const TEAM_PAGE_MAX = 500;
 
 export type OrgInviteOutcome =
   | { added: "member" | "owner" }
@@ -2516,6 +2519,35 @@ export class Account extends CountedDurableObject<Env> {
           .map((l) => [l.toLowerCase(), this.membershipOf(a, l)]),
       );
     return view;
+  }
+
+  /**
+   * A page of this org's team memberships, ordered by (team id, login), after `after`: what a
+   * Tenant's resync sets its copy to (tenant.ts resyncTeams). `seq` is the org's last event seq when
+   * read, so the Tenant applies the page as of then: an event before it changes nothing, one after
+   * it wins. `done` when the page reaches the end. Local SQL only.
+   */
+  teamPage(
+    after: [number, string] | null,
+    limit: number,
+  ): { seq: number; rows: { tid: number; login: string }[]; done: boolean } {
+    const n = Math.max(1, Math.min(limit, TEAM_PAGE_MAX));
+    const [t, l] = after ?? [-1, ""];
+    const rows = this.sql
+      .exec<{ tid: number; login: string }>(
+        `SELECT t.tid, m.login_lc AS login FROM team_members m JOIN teams t ON t.slug = m.slug
+          WHERE t.tid IS NOT NULL AND (t.tid > ?1 OR (t.tid = ?1 AND m.login_lc > ?2))
+          ORDER BY t.tid, m.login_lc LIMIT ?3`,
+        t,
+        l,
+        n + 1,
+      )
+      .toArray();
+    return {
+      seq: lastSeq(this.sql),
+      rows: rows.slice(0, n),
+      done: rows.length <= n,
+    };
   }
 
   private membershipOf(a: AccountInfo, login: string): OwnerView["membership"] {
