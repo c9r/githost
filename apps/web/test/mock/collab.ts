@@ -225,8 +225,10 @@ export function collab({
         parts[k]?.status === 200 && Array.isArray(parts[k].body)
           ? (parts[k].body as Record<string, unknown>[])
           : [];
-      const at = (e: Record<string, unknown>) =>
-        Date.parse(String(e.created_at ?? e.submitted_at ?? 0));
+      const at = (e: Record<string, unknown>) => {
+        const t = e.created_at ?? e.submitted_at;
+        return typeof t === "string" ? Date.parse(t) : 0;
+      };
       const head = [
         ...rows("comments").map((c) => ({
           ...c,
