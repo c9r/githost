@@ -14,14 +14,14 @@ if (out !== undefined && out !== "") {
   const watch = fs.watch;
   const watchFile = fs.watchFile;
   const pwatch = fsp.watch;
-  fs.watch = ((path: fs.PathLike, ...rest: unknown[]) => {
+  fs.watch = (path: fs.PathLike, ...rest: unknown[]) => {
     note("fs.watch", path);
     return Reflect.apply(watch, fs, [path, ...rest]) as fs.FSWatcher;
-  }) as typeof fs.watch;
-  fs.watchFile = ((path: fs.PathLike, ...rest: unknown[]) => {
+  };
+  fs.watchFile = (path: fs.PathLike, ...rest: unknown[]) => {
     note("fs.watchFile", path);
     return Reflect.apply(watchFile, fs, [path, ...rest]) as fs.StatWatcher;
-  }) as typeof fs.watchFile;
+  };
   fsp.watch = ((path: fs.PathLike, ...rest: unknown[]) => {
     note("fs/promises.watch", path);
     return Reflect.apply(pwatch, fsp, [path, ...rest]) as ReturnType<
