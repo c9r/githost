@@ -106,8 +106,8 @@ export async function events(
 }
 
 /**
- * A member (`rid` 0) or collaborator (`rid`, the repository's id, and `seq`, its `member removed`
- * event's) of `owner`'s tenant was just removed: their home tenant drops what it holds now, in
+ * A member (`rid` 0) or collaborator (`rid`, the repository's id) of `owner`'s tenant was just
+ * removed, by the event `seq` (the org's `member_removed`, the repository's `member removed`): their home tenant drops what it holds now, in
  * this request (program reads.md, "Leaving hides at once"), so their next read already lacks it.
  * Living elsewhere, their home hides its copies; living in the repository's own tenant, that
  * tenant revokes the grant its reads rank by, which otherwise waits for the event. One directory
@@ -129,7 +129,7 @@ export async function hideRemoved(
   if (home === undefined || t === undefined) return;
   if (home !== t)
     await tenantStub(env, home).hide(home, login, t, rid, Date.now());
-  else if (rid !== 0 && seq !== undefined)
+  else if (seq !== undefined)
     await tenantStub(env, t).revoke(t, rid, login, seq);
 }
 
