@@ -21,6 +21,8 @@ import {
   AGENT_TOOLS,
   CONNECTOR_TOOLS,
   DECISION_VIEW,
+  FOR_YOU_VIEW,
+  PROJECT_VIEW,
   type Plan,
   type Tool,
   type ToolCtx,
@@ -29,6 +31,8 @@ import {
 } from "./tools";
 import { seal, sealSecret, unseal } from "../signin/seal";
 import decisionView from "./views/decision.html";
+import forYouView from "./views/for-you.html";
+import projectView from "./views/project.html";
 
 /** The 2026 revision, and the 2025 ones githost answers with the handshake. */
 export const MODERN = "2026-07-28";
@@ -530,16 +534,19 @@ async function handle(
           `method not found: ${method}`,
         );
       if (method === "resources/list")
-        return ok({ resources: [DECISION_RESOURCE] });
+        return ok({
+          resources: VIEWS.map(({ text: _text, ...r }) => r),
+        });
       const uri = typeof params.uri === "string" ? params.uri : "";
-      if (uri !== DECISION_VIEW)
+      const view = VIEWS.find((v) => v.uri === uri);
+      if (view === undefined)
         return rpcError(200, id, -32002, `resource not found: ${uri}`);
       return ok({
         contents: [
           {
             uri,
             mimeType: VIEW_MIME,
-            text: decisionView,
+            text: view.text,
             _meta: VIEW_META,
           },
         ],
@@ -564,22 +571,32 @@ const VIEW_META = {
     prefersBorder: false,
   },
 };
-const DECISION_RESOURCE = {
-  uri: DECISION_VIEW,
-  name: "decision",
-  title: "A decision",
-  mimeType: VIEW_MIME,
-  _meta: VIEW_META,
-};
+/** The views' pages, each a tool's (`Tool.resource`): built by views/build.ts. */
+const VIEWS = [
+  {
+    uri: DECISION_VIEW,
+    name: "decision",
+    title: "A decision",
+    text: decisionView,
+  },
+  {
+    uri: FOR_YOU_VIEW,
+    name: "for-you",
+    title: "What needs you",
+    text: forYouView,
+  },
+  { uri: PROJECT_VIEW, name: "project", title: "A project", text: projectView },
+].map((v) => ({ ...v, mimeType: VIEW_MIME, _meta: VIEW_META }));
 
 function describe(t: Tool) {
   // A view's tool names its page under both keys (hosts read one or the other); an app-only one
   // is hidden from the model.
+  const page = t.resource ?? DECISION_VIEW;
   const meta =
     t.view === "show"
-      ? { ui: { resourceUri: DECISION_VIEW }, "ui/resourceUri": DECISION_VIEW }
+      ? { ui: { resourceUri: page }, "ui/resourceUri": page }
       : t.view === "app"
-        ? { ui: { resourceUri: DECISION_VIEW, visibility: ["app"] } }
+        ? { ui: { resourceUri: page, visibility: ["app"] } }
         : undefined;
   return {
     name: t.name,

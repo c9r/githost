@@ -55,6 +55,8 @@ export type Tool = {
    * only by a view (`_meta.ui.visibility: ["app"]`). Listed only to clients that draw views.
    */
   view?: "show" | "app" | undefined;
+  /** A view tool's page (a ui:// resource); the decision view's when unset. */
+  resource?: string | undefined;
   /** The route to call, or why the arguments can't be used. */
   plan(args: Args, ctx: ToolCtx): Plan | string | Promise<Plan | string>;
   /** The routes after the first, each decided from the one before (reads before their write): a fixed count. */
@@ -2486,5 +2488,571 @@ const viewDecide: Tool = {
   },
 };
 
+// ---- For you, and a project at a glance (mcp-for-you-project-views) ----
+
+/** The For you view (for-you.ts) and the project view (project.ts). */
+export const FOR_YOU_VIEW = "ui://githost/for-you";
+export const PROJECT_VIEW = "ui://githost/project";
+/** Rows a For you page shows: an inline view on a phone is about 200 px and doesn't scroll. */
+export const FOR_YOU_PAGE = 3;
+/** What each source of For you is read for, newest first: a page past these isn't offered. */
+const FOR_YOU_READ = 30;
+/** A seen binding's purpose (view_mark_seen), apart from a decision's. */
+const SEEN_USE = "githost view-mark-seen v1";
+
+type ForYouItem = {
+  kind: "decision" | "review" | "goal_done";
+  title: string;
+  repo: string;
+  page: string;
+  at: string;
+  path?: string;
+  options?: string[];
+  recommend?: string | null;
+  asked_by?: string | null;
+  number?: number;
+  author?: string;
+  binding?: string;
+};
+
+/** What a call's steps have read so far: each `then` step sees only the route before it. */
+const gathered = new WeakMap<Args, Record<string, unknown>>();
+const scratch = (a: Args): Record<string, unknown> => {
+  let g = gathered.get(a);
+  if (g === undefined) {
+    g = {};
+    gathered.set(a, g);
+  }
+  return g;
+};
+
+const isoOf = (v: unknown): string =>
+  typeof v === "number"
+    ? new Date(v).toISOString()
+    : typeof v === "string"
+      ? v
+      : "";
+
+/** The person's For you, merged from its sources, newest first. */
+function forYouItems(g: Record<string, unknown>, ctx: ToolCtx): ForYouItem[] {
+  const me = typeof g.me === "string" ? g.me.toLowerCase() : "";
+  const out: ForYouItem[] = [];
+  for (const d of (g.decisions as Record<string, unknown>[] | undefined) ??
+    []) {
+    if (typeof d.repo !== "string" || typeof d.path !== "string") continue;
+    const asker: unknown = d.asked_by;
+    const by =
+      typeof asker === "object" && asker !== null
+        ? (asker as { login?: unknown; name?: unknown })
+        : null;
+    out.push({
+      kind: "decision",
+      title: typeof d.title === "string" ? d.title : d.path,
+      repo: d.repo,
+      path: d.path,
+      page: typeof d.page === "string" ? d.page : "",
+      at: isoOf(d.updated),
+      options: Array.isArray(d.options)
+        ? d.options.filter((x): x is string => typeof x === "string")
+        : [],
+      recommend: typeof d.recommend === "string" ? d.recommend : null,
+      asked_by:
+        by === null
+          ? null
+          : typeof by.login === "string"
+            ? by.login
+            : typeof by.name === "string"
+              ? by.name
+              : null,
+    });
+  }
+  // Review requests: pull requests waiting on their reviewers, the person among them.
+  for (const r of (g.reviews as Record<string, unknown>[] | undefined) ?? []) {
+    const w = r.waitingOn as { kind?: unknown; logins?: unknown } | null;
+    const logins = Array.isArray(w?.logins)
+      ? w.logins.filter((x): x is string => typeof x === "string")
+      : [];
+    if (
+      w?.kind !== "reviewers" ||
+      !logins.some((l) => l.toLowerCase() === me) ||
+      typeof r.repo !== "string" ||
+      typeof r.id !== "number"
+    )
+      continue;
+    out.push({
+      kind: "review",
+      title: typeof r.title === "string" ? r.title : `#${r.id}`,
+      repo: r.repo,
+      number: r.id,
+      author: typeof r.author === "string" ? r.author : "",
+      page: `${ctx.links}/${r.repo}/pull/${r.id}`,
+      at: isoOf(r.updatedAt),
+    });
+  }
+  // Goals the person set that are claimed done: their unread goal_closed notifications.
+  for (const n of (g.goals as Record<string, unknown>[] | undefined) ?? []) {
+    if (n.reason !== "goal_closed") continue;
+    const subject = n.subject as { title?: unknown; url?: unknown } | null;
+    const repo = (n.repository as { full_name?: unknown } | null)?.full_name;
+    if (typeof repo !== "string") continue;
+    out.push({
+      kind: "goal_done",
+      title: typeof subject?.title === "string" ? subject.title : "A goal",
+      repo,
+      page:
+        typeof subject?.url === "string" ? subject.url : `${ctx.links}/${repo}`,
+      at: isoOf(n.updated_at),
+    });
+  }
+  return out.sort((x, y) => (x.at < y.at ? 1 : x.at > y.at ? -1 : 0));
+}
+
+/** The page of For you this call shows. */
+function forYouPage(a: Args, g: Record<string, unknown>, ctx: ToolCtx) {
+  const page = typeof a.page === "number" ? a.page : 1;
+  const all = forYouItems(g, ctx);
+  const shown = all.slice((page - 1) * FOR_YOU_PAGE, page * FOR_YOU_PAGE);
+  return {
+    page,
+    shown,
+    more: all.length > page * FOR_YOU_PAGE,
+    total: all.length,
+  };
+}
+
+/** The next shown decision without its file read yet (its blob, for a binding), or the result. */
+async function forYouNext(a: Args, ctx: ToolCtx): Promise<Plan | Result> {
+  const g = scratch(a);
+  const { shown } = forYouPage(a, g, ctx);
+  const read = (g.read as Record<string, unknown> | undefined) ?? {};
+  g.read = read;
+  const next = shown.find(
+    (i) => i.kind === "decision" && !Object.hasOwn(read, `${i.repo} ${i.path}`),
+  );
+  if (next !== undefined) {
+    const key = `${next.repo} ${next.path}`;
+    g.pending = key;
+    const plan = await decision.plan({ repo: next.repo, path: next.path }, ctx);
+    if (typeof plan !== "string") return plan;
+    read[key] = null;
+    return forYouNext(a, ctx);
+  }
+  return forYouResult(a, ctx);
+}
+
+/** A decision page read for a For you row: its blob and whether this person may decide it. */
+function forYouRead(a: Args, status: number, data: unknown): void {
+  const g = scratch(a);
+  const read = (g.read as Record<string, unknown> | undefined) ?? {};
+  g.read = read;
+  if (typeof g.pending !== "string") return;
+  const d = data as { oid?: unknown; viewer?: { can_decide?: unknown } } | null;
+  read[g.pending] =
+    status === 200 &&
+    d !== null &&
+    typeof d.oid === "string" &&
+    d.viewer?.can_decide === true
+      ? d.oid
+      : null;
+  delete g.pending;
+}
+
+async function forYouResult(a: Args, ctx: ToolCtx): Promise<Result> {
+  const g = scratch(a);
+  const { page, shown, more, total } = forYouPage(a, g, ctx);
+  const read = (g.read as Record<string, unknown> | undefined) ?? {};
+  const grant = connectorScope()?.grant;
+  // Each decision row carries its own binding, sealed over what that row showed.
+  const items: ForYouItem[] = [];
+  for (const i of shown) {
+    const oid = i.kind === "decision" ? read[`${i.repo} ${i.path}`] : undefined;
+    const binding =
+      typeof oid === "string" &&
+      ctx.secret !== undefined &&
+      grant !== undefined &&
+      i.path !== undefined
+        ? await seal(
+            ctx.secret,
+            BINDING_USE,
+            { g: grant, r: i.repo, p: i.path, o: oid, opts: i.options ?? [] },
+            BINDING_MS,
+          )
+        : undefined;
+    items.push(binding !== undefined ? { ...i, binding } : i);
+  }
+  gathered.delete(a);
+  const lines = items.map(
+    (i) =>
+      `${i.kind === "decision" ? "Decide" : i.kind === "review" ? "Review" : "Confirm done"}: ${i.title} (${i.repo}) ${i.page}`,
+  );
+  return toolResult(
+    false,
+    { items, page, more, total },
+    items.length === 0
+      ? "Nothing needs you right now."
+      : `${lines.join("\n")}${more ? `\n${total - page * FOR_YOU_PAGE} more: page ${page + 1}` : ""}`,
+  );
+}
+
+const showForYou: Tool = {
+  name: "show_for_you",
+  title: "Show what needs you",
+  description: `Shows what needs you across your programs as a view: decisions asked of you (each answerable in place), review requests waiting on you, and goals you set that are claimed done, newest first, ${FOR_YOU_PAGE} at a time (\`page\` for more). Every row links to its page. Showing it marks nothing as seen.`,
+  inputSchema: object(
+    {
+      page: {
+        type: "integer",
+        minimum: 1,
+        maximum: Math.ceil((3 * FOR_YOU_READ) / FOR_YOU_PAGE),
+      },
+    },
+    [],
+  ),
+  annotations: { title: "Show what needs you", ...READ },
+  write: false,
+  view: "show",
+  resource: FOR_YOU_VIEW,
+  plan(a) {
+    scratch(a);
+    return { method: "GET", path: "/api/v3/user" };
+  },
+  then: [
+    (status, data, a) => {
+      const login = (data as { login?: unknown } | null)?.login;
+      if (status !== 200 || typeof login !== "string")
+        return failed(status, data, "show_for_you");
+      scratch(a).me = login;
+      return {
+        method: "GET",
+        path: `/api/user/decisions${qs({ state: "open", per_page: FOR_YOU_READ })}`,
+      };
+    },
+    (status, data, a) => {
+      if (status === 200)
+        scratch(a).decisions =
+          (data as { items?: unknown } | null)?.items ?? [];
+      return {
+        method: "GET",
+        path: `/api/pulls${qs({ state: "open,approved", order: "waiting", limit: FOR_YOU_READ })}`,
+      };
+    },
+    (status, data, a) => {
+      if (status === 200)
+        scratch(a).reviews = (data as { pulls?: unknown } | null)?.pulls ?? [];
+      return {
+        method: "GET",
+        path: `/api/v3/notifications${qs({ per_page: 50 })}`,
+      };
+    },
+    (status, data, a, ctx) => {
+      if (status === 200 && Array.isArray(data)) scratch(a).goals = data;
+      return forYouNext(a, ctx);
+    },
+    // A decision page per decision shown, at most FOR_YOU_PAGE.
+    ...Array.from(
+      { length: FOR_YOU_PAGE - 1 },
+      (): Step => (status, data, a, ctx) => {
+        forYouRead(a, status, data);
+        return forYouNext(a, ctx);
+      },
+    ),
+  ],
+  shape(status, data, a, ctx) {
+    forYouRead(a, status, data);
+    return forYouResult(a, ctx);
+  },
+};
+
+/** A status file's opening: its first paragraph, past any heading. */
+function openingOf(md: unknown): string {
+  if (typeof md !== "string") return "";
+  const paras = md
+    .replace(/^---\n[\s\S]*?\n---\n/, "")
+    .split(/\n\s*\n/)
+    .map((p) => p.trim())
+    .filter((p) => p !== "" && !p.startsWith("#"));
+  return (paras[0] ?? "").slice(0, 600);
+}
+
+/** A plan's outline: its second-level headings. */
+const outlineOf = (md: unknown): string[] =>
+  typeof md !== "string"
+    ? []
+    : [...md.matchAll(/^##\s+(.+)$/gm)]
+        .map((m) => (m[1] ?? "").trim())
+        .slice(0, 12);
+
+/** A free read, where a fixed chain of routes has nothing to fetch at a step. */
+const NOTHING: Plan = { method: "GET", path: "/api/v3/rate_limit" };
+
+/** The board's column for work under way. */
+const DOING = /^(doing|in progress|in-progress|wip)$/i;
+
+const showProject: Tool = {
+  name: "show_project",
+  title: "Show a project",
+  description:
+    "Shows where a project stands as a view: its status's opening, its plan's outline, its board's counts with what's in Doing and who has it, and what changed since you last looked. Read-only, with links to the project and its board. Showing it doesn't mark it seen: that's the view's Mark seen.",
+  inputSchema: object({ repo: S.repo, project: PROJECT }, ["repo", "project"]),
+  annotations: { title: "Show a project", ...READ },
+  write: false,
+  view: "show",
+  resource: PROJECT_VIEW,
+  plan(a) {
+    const r = repoOf(a);
+    if (typeof r === "string") return r;
+    const path = str(a, "project") ?? "";
+    if (path === "")
+      return "project must be a project's path in the program repository";
+    scratch(a);
+    return { method: "GET", path: `/api/repos/${r.api}` };
+  },
+  then: [
+    (status, data, a) => {
+      const id = (data as { id?: unknown } | null)?.id;
+      if (status !== 200) return failed(status, data, "show_project");
+      if (typeof id === "number") scratch(a).id = id;
+      const r = repoOf(a) as Exclude<ReturnType<typeof repoOf>, string>;
+      return {
+        method: "GET",
+        path: `/api/repos/${r.api}/record${qs({ project: str(a, "project") })}`,
+      };
+    },
+    (status, data, a) => {
+      if (status !== 200) return failed(status, data, "show_project");
+      const g = scratch(a);
+      g.record = data;
+      const r = repoOf(a) as Exclude<ReturnType<typeof repoOf>, string>;
+      // A fixed count of routes: with no plan file, a free read stands in for its blob.
+      const plan = (data as { plan?: { path?: unknown } | null }).plan;
+      g.hasPlan = typeof plan?.path === "string";
+      return typeof plan?.path === "string"
+        ? {
+            method: "GET",
+            path: `/api/repos/${r.api}/blob${qs({ path: plan.path })}`,
+          }
+        : NOTHING;
+    },
+    (status, data, a) => {
+      const g = scratch(a);
+      const r = repoOf(a) as Exclude<ReturnType<typeof repoOf>, string>;
+      if (g.hasPlan === true && status === 200)
+        g.plan = (data as { content?: unknown } | null)?.content;
+      return {
+        method: "GET",
+        path: `/api/repos/${r.api}/record/board${qs({ project: str(a, "project") })}`,
+      };
+    },
+    (status, data, a) => {
+      const g = scratch(a);
+      if (
+        status === 200 &&
+        (data as { columns?: unknown } | null)?.columns !== undefined
+      )
+        g.board = data;
+      // Where the person last looked, without moving it: `at: 0` reads the marker.
+      if (typeof g.id !== "number") return NOTHING;
+      g.thing = `record:${g.id}/${str(a, "project") ?? ""}`;
+      return {
+        method: "PUT",
+        path: `/api/v3/user/marks/${(g.thing as string).split("/").map(encodeURIComponent).join("/")}`,
+        body: { at: 0 },
+      };
+    },
+  ],
+  async shape(status, data, a, ctx) {
+    const g = scratch(a);
+    gathered.delete(a);
+    const r = repoOf(a) as Exclude<ReturnType<typeof repoOf>, string>;
+    const project = str(a, "project") ?? "";
+    const rec = (g.record ?? {}) as {
+      status?: { path?: unknown; markdown?: unknown } | null;
+      plan?: { path?: unknown; heading?: unknown } | null;
+      project?: { status_line?: unknown } | null;
+      activity?: {
+        subject?: unknown;
+        date?: unknown;
+        author?: unknown;
+        sha?: unknown;
+      }[];
+    };
+    const seen =
+      typeof g.thing === "string" && status === 200
+        ? ((data as { previous?: unknown } | null)?.previous ?? null)
+        : null;
+    const seenAt = typeof seen === "string" ? Date.parse(seen) : Number.NaN;
+    const activity = Array.isArray(rec.activity) ? rec.activity : [];
+    const changed = activity
+      .filter(
+        (c) =>
+          typeof c.date === "string" &&
+          (Number.isNaN(seenAt) || Date.parse(c.date) > seenAt),
+      )
+      .slice(0, 10)
+      .map((c) => ({ subject: c.subject, date: c.date, author: c.author }));
+    const newest = Math.max(
+      0,
+      ...activity.map((c) => {
+        const t = typeof c.date === "string" ? Date.parse(c.date) : 0;
+        return Number.isNaN(t) ? 0 : t;
+      }),
+    );
+    const board = g.board as
+      | {
+          columns?: {
+            value?: unknown;
+            count?: unknown;
+            cards?: { title?: unknown; path?: unknown; assignees?: unknown }[];
+          }[];
+        }
+      | undefined;
+    const doingCol = board?.columns?.find(
+      (c) => typeof c.value === "string" && DOING.test(c.value),
+    );
+    const grant = connectorScope()?.grant;
+    // Mark seen moves the person's marker to the newest change this view showed, and no further.
+    const binding =
+      typeof g.thing === "string" &&
+      newest > 0 &&
+      ctx.secret !== undefined &&
+      grant !== undefined
+        ? await seal(
+            ctx.secret,
+            SEEN_USE,
+            { g: grant, t: g.thing, at: newest },
+            BINDING_MS,
+          )
+        : "";
+    const pageUrl = `${ctx.links}${r.page}/projects/${segments(project)}`;
+    const opening = openingOf(rec.status?.markdown);
+    const out = {
+      repo: r.full,
+      project,
+      page: pageUrl,
+      board_page: `${pageUrl}/board`,
+      status: {
+        path: typeof rec.status?.path === "string" ? rec.status.path : null,
+        opening:
+          opening !== ""
+            ? opening
+            : typeof rec.project?.status_line === "string"
+              ? rec.project.status_line
+              : "",
+      },
+      plan: {
+        path: typeof rec.plan?.path === "string" ? rec.plan.path : null,
+        outline: outlineOf(g.plan),
+      },
+      board:
+        board?.columns === undefined
+          ? null
+          : {
+              columns: board.columns.map((c) => ({
+                value: c.value ?? null,
+                count: c.count ?? 0,
+              })),
+              doing: (doingCol?.cards ?? []).slice(0, 5).map((c) => ({
+                title: c.title,
+                assignees: Array.isArray(c.assignees) ? c.assignees : [],
+                page:
+                  typeof c.path === "string"
+                    ? `${ctx.links}${r.page}/issues/${segments(c.path)}`
+                    : pageUrl,
+              })),
+            },
+      changed,
+      seen_at: seen,
+      binding,
+    };
+    return toolResult(
+      false,
+      out,
+      `${project} in ${r.full}: ${out.status.opening.split("\n")[0] ?? ""} ${pageUrl}`,
+    );
+  },
+};
+
+const isSeenBinding = (
+  v: Record<string, unknown>,
+): v is { g: string; t: string; at: number } =>
+  typeof v.g === "string" &&
+  typeof v.t === "string" &&
+  typeof v.at === "number";
+
+const viewMarkSeen: Tool = {
+  name: "view_mark_seen",
+  title: "Mark seen (from the view)",
+  description:
+    "The project view's Mark seen: records that you've seen what the view showed, up to its newest change, as you. Only for the view that drew it.",
+  inputSchema: object(
+    { binding: { type: "string", description: "The view's binding." } },
+    ["binding"],
+  ),
+  annotations: {
+    title: "Mark seen (from the view)",
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false,
+  },
+  write: true,
+  view: "app",
+  resource: PROJECT_VIEW,
+  async plan(a, ctx) {
+    if (ctx.secret === undefined) return "views can't mark anything seen here";
+    const v = await unseal<Record<string, unknown>>(
+      ctx.secret,
+      SEEN_USE,
+      str(a, "binding"),
+    );
+    if (v === undefined || !isSeenBinding(v))
+      return "binding isn't one githost drew in the last 15 minutes: show the project again";
+    // The token verifies with this call: whose binding it is is checked in shape, before it counts.
+    return { method: "GET", path: "/api/v3/user" };
+  },
+  then: [
+    async (status, data, a, ctx) => {
+      if (status !== 200) return failed(status, data, "view_mark_seen");
+      const v = await unseal<Record<string, unknown>>(
+        ctx.secret!,
+        SEEN_USE,
+        str(a, "binding"),
+      );
+      const grant = connectorScope()?.grant;
+      if (
+        v === undefined ||
+        !isSeenBinding(v) ||
+        grant === undefined ||
+        v.g !== grant
+      )
+        return refusal(
+          "view_mark_seen",
+          "not_yours",
+          "that view was drawn for another connection: show the project again",
+        );
+      return {
+        method: "PUT",
+        path: `/api/v3/user/marks/${v.t.split("/").map(encodeURIComponent).join("/")}`,
+        body: { at: v.at },
+      };
+    },
+  ],
+  shape(status, data) {
+    if (status !== 200) return failed(status, data, "view_mark_seen");
+    const at = (data as { at?: unknown } | null)?.at;
+    return toolResult(
+      false,
+      { seen: true, at: typeof at === "string" ? at : null },
+      "marked seen",
+    );
+  },
+};
+
 /** The view tools, for a connection whose client draws views. */
-export const VIEW_TOOLS: Tool[] = [showDecision, viewDecide];
+export const VIEW_TOOLS: Tool[] = [
+  showDecision,
+  viewDecide,
+  showForYou,
+  showProject,
+  viewMarkSeen,
+];
