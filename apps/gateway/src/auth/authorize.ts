@@ -10,7 +10,7 @@ import type { AccessAlso, AccessAnswer } from "../repo";
 import { ACCEPTANCE_ORG, loginShaped, type RepoName } from "../accounts/names";
 import { parseToken } from "../accounts/tokens";
 import { type Env, repoStub, sha256Hex, accountStubByLogin } from "../env";
-import type { Kind, Principal } from "../registry";
+import type { Kind, Principal } from "../directory/directory";
 import type { Action, Role } from "./actions";
 import type { Reader } from "../events/feed";
 import {

@@ -34,8 +34,10 @@ interface ReadCtx {
   /** Bookmarks the client sent, by database. */
   from: Partial<Record<Database, string>>;
   sessions: Map<Database, D1DatabaseSession>;
-  /** Bookmarks of this request's writes (from the writer DOs), by database. */
+  /** Bookmarks of this request's writes, by database. */
   wrote: Partial<Record<Database, string>>;
+  /** How many write batches this request made (tests/api's read audit: no read may write). */
+  writes: number;
 }
 const als = new AsyncLocalStorage<ReadCtx>();
 
@@ -57,6 +59,7 @@ export function withReads<T>(req: Request, fn: () => T): T {
       from: parse(req.headers.get(BOOKMARK_HEADER)),
       sessions: new Map(),
       wrote: {},
+      writes: 0,
     },
     fn,
   );
@@ -75,6 +78,11 @@ export function bookmark(): string | null {
     all[db] = newer(all[db], b);
   const parts = Object.entries(all).map(([k, v]) => `${k}=${v}`);
   return parts.length > 0 ? parts.join(",") : null;
+}
+
+/** How many write batches this request has made so far (0 outside a request). */
+export function writes(): number {
+  return als.getStore()?.writes ?? 0;
 }
 
 /** Bookmarks order as strings (D1's are fixed-width hex). */
@@ -229,6 +237,8 @@ export async function write(
     [d1Expected(db)],
   );
   try {
+    const c = als.getStore();
+    if (c !== undefined) c.writes++;
     const out = await s.batch([guard, ...qs].map((q) => prepare(s, q)));
     wrote(db, s.getBookmark());
     return out.slice(1).map((r) => r.results);

@@ -17,7 +17,7 @@ import { tokenHandles } from "../auth/can";
 import { grantIds } from "../auth/authorize";
 import { type Env, accountStub, accountStubByLogin } from "../env";
 import type { RepoListItem } from "../events/feed";
-import type { AccountRef, Principal } from "../registry";
+import type { AccountRef, Principal } from "../directory/directory";
 import {
   fullUser,
   iso,

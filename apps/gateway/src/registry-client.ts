@@ -1,25 +1,17 @@
-// The Registry from a Worker (program reads.md): reads from DB_ACCOUNTS through the request's
-// session (src/d1.ts), one query each; writes through the Registry DO, whose answer carries the
-// bookmark the response passes on. Only a write's own checks ask the DO (accountsForWrite).
+// The directory's reads (program reads.md): from D1 through the request's session (src/d1.ts),
+// one query each. Its writes are in src/directory/*-d1.ts and src/signin/signin-d1.ts, and a
+// write's own checks read the primary (accountsForWrite there).
 
-import { query, type Query, wrote } from "./d1";
+import { query } from "./d1";
 import type * as SignIn from "./signin/signin";
-import { settingsFrom } from "./signin/signin-ops";
-import { MAX_IDENTITIES } from "./signin/signin-sql";
-import { registry } from "./env";
-import type { AccountItem, AccountRef, Written } from "./registry";
+import { MAX_IDENTITIES, settingsFrom } from "./signin/signin-ops";
+import {
+  type AccountItem,
+  type AccountRef,
+  accountsQuery,
+  MAX_LOGINS,
+} from "./directory/accounts-d1";
 import type { RepoListItem } from "./events/feed";
-
-/** At most this many logins per lookup (callers page above it). */
-export const MAX_LOGINS = 1000;
-
-export function accountsQuery(logins: string[]): Query<AccountRef[]> {
-  return {
-    // The owner's type by a self-join: always the owner's current row, null once it's renamed or deleted.
-    sql: "SELECT a.id, a.login, a.type, a.owner, o.type AS ownerType FROM accounts a LEFT JOIN accounts o ON o.login_lc = lower(a.owner) WHERE a.login_lc IN (SELECT lower(value) FROM json_each(?))",
-    params: [JSON.stringify(logins.slice(0, MAX_LOGINS))],
-  };
-}
 
 /**
  * lookupAccounts, and for each agent its chain's logins (V2: its creator, theirs, …, ≤ 8, nearest
@@ -114,29 +106,6 @@ export async function directoryRepoPage(
     openReviews: 0,
     description: r.description,
   }));
-}
-
-/**
- * Accounts by login from the Registry DO itself, for a write that validates an account an earlier
- * request may just have made (a replica can lag it; the client may send no bookmark). Writes are
- * rare and already call a DO; reads never come here. One DO call.
- */
-export async function accountsForWrite(
-  env: Parameters<typeof registry>[0],
-  logins: string[],
-): Promise<AccountRef[]> {
-  if (logins.length === 0) return [];
-  return registry(env).accountsForWrite(logins);
-}
-
-/** A Registry write's value; its bookmark goes on the response (src/d1.ts). One DO call. */
-export async function registryWrite<T>(
-  env: Parameters<typeof registry>[0],
-  f: (r: ReturnType<typeof registry>) => Promise<Written<T>>,
-): Promise<T> {
-  const w = await f(registry(env));
-  wrote("accounts", w.bookmark);
-  return w.value;
 }
 
 /**

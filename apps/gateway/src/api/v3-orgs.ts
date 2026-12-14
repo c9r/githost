@@ -23,7 +23,7 @@ import type { Role } from "../auth/actions";
 import { tokenScope } from "../auth/can";
 import { repoStub, accountStub } from "../env";
 import { actorOf, type EventActor } from "../events/emit";
-import type { AccountRef } from "../registry";
+import type { AccountRef } from "../directory/directory";
 import { orgShape, orgView, teamShape } from "./v3-accounts";
 import { inviteMemberOrAdd } from "./v3-invitations";
 import { repoShape, simpleUser, textOrNull } from "./shapes";
@@ -42,7 +42,8 @@ import {
   type V3Ctx,
 } from "./v3";
 import { param } from "./param";
-import { accountsForWrite, lookupAccounts } from "../registry-client";
+import { accountsForWrite } from "../directory/accounts-d1";
+import { lookupAccounts } from "../registry-client";
 import { tenantStub } from "../env";
 import { ownValue } from "../own";
 

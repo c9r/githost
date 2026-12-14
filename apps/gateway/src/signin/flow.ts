@@ -43,8 +43,9 @@ import {
   type ProviderId,
 } from "./providers";
 import { safeNext } from "./next";
-import { registryWrite, signinUnchanged } from "../registry-client";
-import type { SignInResolved } from "../registry";
+import { signinUnchanged } from "../registry-client";
+import { signinJoin, signinLink, signinResolve } from "./signin-d1";
+import type { SignInResolved } from "../signin/signin-d1";
 import { randomToken, seal, sha256b64url, unseal } from "./seal";
 
 const FLOW_COOKIE = "githost_signin";
@@ -359,7 +360,7 @@ async function callback(
     if (!a.viaCookie || a.account === null || a.account.login !== flow.l)
       return redirect(errorPage("link", "session"), [done]);
     const me = a.account.login;
-    const r = await registryWrite(env, (g) => g.signinLink(me, ext));
+    const r = await signinLink(env, me, ext, ext.email);
     return redirect(
       r === "other"
         ? errorPage("link", "linked_other")
@@ -374,13 +375,13 @@ async function callback(
   // The claim code was checked at the start; again here, in case it was rotated or removed since.
   if (claim && !(await claimCurrent(env, flow.c)))
     return redirect(errorPage("claim", "code"), [done]);
-  // A returning sign-in with nothing to record reads D1 alone: the Registry is written only when
+  // A returning sign-in with nothing to record reads D1 alone: it writes only when
   // something changes (a new identity, a claim, a day-old stamp, a new email).
   const known = claim ? undefined : await signinUnchanged(env.accounts, ext);
   const r: SignInResolved =
     known !== undefined
       ? { login: known, claimed: false }
-      : await registryWrite(env, (g) => g.signinResolve(ext, { claim }));
+      : await signinResolve(env, ext, { claim });
   if (r.login !== null) {
     if (claim && !r.claimed)
       return redirect(errorPage("claim", "claimed"), [done]);
@@ -461,9 +462,9 @@ async function join(
     return redirect(errorPage("claim", "code"), [
       clearCookie(JOIN_COOKIE, origin),
     ]);
-  const r = await registryWrite(env, (g) =>
-    g.signinJoin(login, pending.ext, { claim: claimHash !== undefined }),
-  );
+  const r = await signinJoin(env, login, pending.ext, {
+    claim: claimHash !== undefined,
+  });
   if ("error" in r) {
     if (r.error === "taken") return redirect(back("taken"));
     const done = clearCookie(JOIN_COOKIE, origin);

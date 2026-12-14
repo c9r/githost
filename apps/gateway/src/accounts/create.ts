@@ -1,7 +1,6 @@
-// Creating accounts and repositories: claim the name in the Registry, then set up the Durable
-// Object. Two calls each (three for a repository with grants), whatever the program's size.
+// Creating accounts and repositories: claim the name in D1 (src/directory/), then set up the
+// Durable Object. A fixed handful of calls each, whatever the program's size.
 import type { Role } from "../auth/actions";
-import { legacyRole } from "../auth/authorize";
 import { type Env, repoStub, accountStub, accountStubByLogin } from "../env";
 import type { Actor } from "../repo";
 import type { Collaborator } from "../repo/access";
@@ -16,7 +15,14 @@ import {
   type RepoRef,
   repoRef,
 } from "./names";
-import { registryWrite } from "../registry-client";
+import { createAccountWithOwner } from "../directory/accounts-d1";
+import {
+  createRepo as claimRepo,
+  markDeleting,
+  releaseRepo,
+  settleRepo,
+  unmarkDeleting,
+} from "../directory/repos-d1";
 
 export async function createAccount(
   env: Env,
@@ -36,15 +42,13 @@ export async function createAccount(
     budget?: number | undefined;
   },
 ): Promise<number | undefined> {
-  const made = await registryWrite(env, (r) =>
-    r.createAccountWithOwner({
-      login: a.login,
-      type: a.type,
-      owner: a.owner,
-      siteAdmin: a.siteAdmin,
-      creatorId: a.creator?.id,
-    }),
-  );
+  const made = await createAccountWithOwner(env, {
+    login: a.login,
+    type: a.type,
+    owner: a.owner,
+    siteAdmin: a.siteAdmin,
+    creatorId: a.creator?.id,
+  });
   if (made === undefined) return undefined;
   await accountStub(env, { id: made.id, login: a.login }).create({
     ...a,
@@ -56,7 +60,7 @@ export async function createAccount(
   return made.id;
 }
 
-/** The built-in org's Account DO, made on first use (its Registry row exists from the start). */
+/** The built-in org's Account DO, made on first use (its directory row exists from the start, migration 0012). */
 export async function ensureAcceptanceOrg(env: Env): Promise<void> {
   await accountStubByLogin(env, ACCEPTANCE_ORG).create({
     id: 1,
@@ -99,17 +103,15 @@ export async function createRepo(
   const limit = anyLimits(env, "repositories")
     ? await accountStubByLogin(env, owner).repoLimit()
     : null;
-  const r = await registryWrite(env, (x) =>
-    x.createRepo(
-      owner,
-      name,
-      handle,
-      o.grants.map((g) => ({ login: g.login, role: legacyRole(g.role)! })),
-      limit?.max,
-      o.ownedBy,
-      o.visibility ?? "private",
-    ),
-  );
+  const r = await claimRepo(env, {
+    owner,
+    name,
+    handle,
+    grantees: o.grants.map((g) => g.login),
+    max: limit?.max,
+    ownedBy: o.ownedBy,
+    visibility: o.visibility ?? "private",
+  });
   if ("error" in r)
     return r.error === "limit"
       ? { refused: limit!.refusal }
@@ -139,14 +141,18 @@ export async function createRepo(
     collaborators,
     { ...o.by, repo: rn.handle },
   );
+  // Ready from here; a request that ends before this leaves it to the sweep (src/directory/sweep.ts).
+  await settleRepo(env, r.id);
   return rn;
 }
 
 /**
- * Delete a repository: the Repo DO first (so it answers 404 from then on), then the name in the
- * Registry and, for an org's repository, the org's team lists. 3 calls, the last two in parallel.
- * "busy": the Repo DO couldn't send its events (the queue refused) or, with plans, couldn't
- * tell the owner's account; nothing was deleted, and the caller answers 503 with Retry-After.
+ * Delete a repository: its row is marked `deleting` (so the name stays taken), the Repo DO deletes
+ * (so it answers 404 from then on), then the row and, for an org's repository, the org's team lists
+ * go, those two in parallel. 4 calls. "busy": the Repo DO couldn't send its events (the queue
+ * refused) or, with plans, couldn't tell the owner's account; the row is `ready` again, nothing was
+ * deleted, and the caller answers 503 with Retry-After. A request that ends partway leaves the row
+ * `deleting`, and the sweep finishes it.
  */
 export async function deleteRepo(
   env: Env,
@@ -154,13 +160,18 @@ export async function deleteRepo(
   ownerType: string,
   by: Actor,
 ): Promise<"ok" | "missing" | "busy"> {
+  const row = await markDeleting(env, repo.full.toLowerCase());
+  if (row === undefined) return "missing";
   const r = await repoStub(env, repo.full).deleteRepo(by);
-  if (r !== "ok") return r;
+  if (r === "busy") {
+    await unmarkDeleting(env, row.id);
+    return r;
+  }
   await Promise.all([
-    registryWrite(env, (r) => r.deleteRepo(repo.full.toLowerCase())),
+    releaseRepo(env, row.id),
     ownerType === "Organization"
       ? accountStubByLogin(env, repo.owner).forgetRepo(repo.full)
       : null,
   ]);
-  return "ok";
+  return r;
 }

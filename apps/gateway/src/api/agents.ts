@@ -52,7 +52,7 @@ import {
   type V3Ctx,
 } from "./v3";
 import { param } from "./param";
-import { registryWrite } from "../registry-client";
+import { setCreator, setRetired, setRevoked } from "../directory/accounts-d1";
 import { tenantStub } from "../env";
 
 const MAX_NAME = 255;
@@ -589,7 +589,7 @@ async function revokeAgent(c: V3Ctx): Promise<Response> {
   );
   await Promise.all([
     list.markAgent(login, true),
-    registryWrite(c.env, (r) => r.setRevoked(login, true)),
+    setRevoked(c.env, login, true),
   ]);
   return new Response(null, { status: 204 });
 }
@@ -632,7 +632,7 @@ async function retireAgent(c: V3Ctx): Promise<Response> {
   if ("check" in r) return ghFail(403, "Forbidden");
   const a = r.account;
   if (!r.already)
-    await registryWrite(c.env, (x) => x.setRetired(a.login, a.retiredAt!));
+    await setRetired(c.env, a.login, a.retiredAt!);
   // Its runner ends its session and deletes its folder, keeping its work first.
   if (r.runnerJob !== undefined)
     await runnerQueueStub(c.env, r.runnerJob.runner).enqueue(
@@ -725,7 +725,7 @@ async function adoptAgent(c: V3Ctx): Promise<Response> {
   const to = { id: me.id, login: me.login, type: "User" as const };
   if (!(await stub.reparent(to, []))) ghFail(404, "Not Found");
   await Promise.all([
-    registryWrite(c.env, (r) => r.setCreator([a.login], me.id)),
+    setCreator(c.env, [a.login], me.id),
     accountStubByLogin(c.env, ownerLogin).setAgentsCreator([a.login], me.login),
   ]);
   return ghJson({ ...shape(me.login), chain: [to] });
@@ -742,7 +742,7 @@ async function restoreAgent(c: V3Ctx): Promise<Response> {
     ghFail(404, "Not Found");
   await Promise.all([
     list.markAgent(login, false),
-    registryWrite(c.env, (r) => r.setRevoked(login, false)),
+    setRevoked(c.env, login, false),
   ]);
   return ghJson(
     agentShape(c.origin, owner, {

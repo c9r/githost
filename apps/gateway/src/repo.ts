@@ -29,7 +29,7 @@ import type {
   DecisionKind,
   PrincipalRef,
 } from "./auth/can";
-import type { Kind } from "./registry";
+import type { Kind } from "./directory/directory";
 import type { IndexedReview, RepoSummaryRow } from "./events/feed";
 import { advertisePage, lsRefsPage, validRefName, ZERO_ID } from "./wire";
 import * as cg from "./commitwasm";
@@ -815,6 +815,16 @@ export class Repo extends CountedDurableObject<Env> {
   }
 
   // ---- access (platform: repo/access.ts) ----
+
+  /**
+   * The id this repository was created with, or undefined if it hasn't been: the directory's sweep
+   * (src/directory/sweep.ts) settles a create whose request ended after initRepo, and releases one
+   * that ended before it.
+   */
+  async createdId(): Promise<number | undefined> {
+    if (readMeta(this.sql) === undefined) return undefined;
+    return repoIdentity(this.sql)?.id;
+  }
 
   /** Create the repository: its access table, and the names it goes by. False if it exists. */
   async initRepo(

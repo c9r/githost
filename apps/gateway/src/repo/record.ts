@@ -30,7 +30,7 @@ import {
   SCHEMA_NAMES,
   resolveParent,
 } from "./issue-schema";
-import type { AccountRef } from "../registry";
+import type { AccountRef } from "../directory/directory";
 import { lookupAccounts } from "../registry-client";
 
 /** How long after a ref update the summary is computed (later updates in the window ride along). */

@@ -11,7 +11,7 @@
 import { conditionalTag, ifNoneMatchHas, weakTag } from "./etag";
 import { type Env, publicOrigin, repoStub, accountStubByLogin } from "../env";
 import { scopedParts, USER_ENDPOINTS } from "../accounts/names";
-import type { Kind, Principal } from "../registry";
+import type { Kind, Principal } from "../directory/directory";
 import {
   parseRepo,
   type RepoName,

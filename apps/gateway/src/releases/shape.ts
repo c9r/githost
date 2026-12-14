@@ -1,7 +1,7 @@
 // GitHub's release and release-asset JSON (REST responses and `release` webhook payloads).
 // Pure: the Repo DO builds the event payload with these inside its transaction, the routes build
 // responses with them. `origin` is the host's public origin, `full` the repository's owner/name.
-import type { Kind } from "../registry";
+import type { Kind } from "../directory/directory";
 import type { AssetRow, Release } from "./store";
 
 export interface Base {

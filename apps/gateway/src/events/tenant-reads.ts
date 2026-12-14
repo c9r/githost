@@ -7,7 +7,7 @@
 import { type Env, tenantStub } from "../env";
 import { query } from "../d1";
 import { tenantsOfLogins } from "../registry-client";
-import type { PrincipalItem } from "../registry";
+import type { PrincipalItem } from "../directory/directory";
 import type { Subject } from "../auth/can";
 import { ACCEPTANCE_TENANT, CursorGone } from "../tenant";
 import type { EventQuery, OutEvent, Reader } from "./feed";

@@ -8,7 +8,7 @@
 // access.
 import { simpleUser } from "../api/shapes";
 import { type Env } from "../env";
-import type { AccountRef } from "../registry";
+import type { AccountRef } from "../directory/directory";
 import { lookupAccounts } from "../registry-client";
 
 const NOREPLY = /^(?:(\d+)\+)?([^@+\s]+)@(?:users\.)?noreply\.(.+)$/;

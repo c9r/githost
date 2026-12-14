@@ -20,9 +20,15 @@ export interface UnsettledRepo {
   full_name_lc: string;
   handle: string;
   state: "pending" | "deleting";
+  /** The owner's login and type (null once the owner is gone). */
+  owner: string;
+  owner_type: "User" | "Bot" | "Organization" | null;
 }
 
-/** Rows the sweep takes per run: one call each, plus its read and its write, within 16. */
+/**
+ * Rows the sweep reads per run. Its calls are bounded apart from this (SWEEP_CALLS, sweep.ts): a
+ * pending row costs one, a deleting one one or two.
+ */
 export const SWEEP_ROWS = 12;
 /** How long a create or delete may take before the sweep finishes it. */
 export const SWEEP_AFTER_MS = 5 * 60_000;
@@ -140,7 +146,8 @@ function markDeletingQuery(
 ): Query<{ id: number; handle: string }[]> {
   return {
     sql:
-      "UPDATE repos SET state = 'deleting', at = ? WHERE full_name_lc = ? " +
+      "UPDATE repos SET state = 'deleting', at = ? " +
+      "WHERE full_name_lc = ? AND state IN ('ready', 'deleting') " +
       "RETURNING id, handle",
     params: [at, fullLc],
   };
@@ -179,8 +186,9 @@ function unsettledQuery(
 ): Query<UnsettledRepo[]> {
   return {
     sql:
-      "SELECT id, full_name_lc, handle, state FROM repos " +
-      "WHERE state = ? AND at < ? ORDER BY at LIMIT ?",
+      "SELECT r.id, r.full_name_lc, r.handle, r.state, r.owner, a.type AS owner_type " +
+      "FROM repos r LEFT JOIN accounts a ON a.id = r.owner_id " +
+      "WHERE r.state = ? AND r.at < ? ORDER BY r.at LIMIT ?",
     params: [state, before, SWEEP_ROWS],
   };
 }
@@ -311,13 +319,38 @@ export async function releaseRepo(
   env: object,
   id: number,
 ): Promise<string | undefined> {
-  const [gone] = await write(env, "accounts", [
+  const [gone] = await write(env, "accounts", releaseQueries(id));
+  return gone[0]?.handle;
+}
+
+function releaseQueries(
+  id: number,
+): readonly [
+  Query<{ handle: string }[]>,
+  Query<{ id: number }[]>,
+  Query<{ id: number }[]>,
+  Query<{ id: number }[]>,
+] {
+  return [
     deleteRepoQuery(id),
     deleteRepoRowsQuery("repo_facts", id),
     deleteRepoRowsQuery("repo_tenants", id),
     deleteRepoRowsQuery("repo_vis", id),
-  ] as const);
-  return gone[0]?.handle;
+  ];
+}
+
+/** The sweep's write: settle some repositories and release others, in one batch. */
+export async function finishRepos(
+  env: object,
+  settle: readonly number[],
+  release: readonly number[],
+): Promise<void> {
+  if (settle.length === 0 && release.length === 0) return;
+  const at = Date.now();
+  await write(env, "accounts", [
+    ...settle.map((id) => settleQuery(id, at)),
+    ...release.flatMap((id) => releaseQueries(id)),
+  ]);
 }
 
 /** Creates and deletes that didn't finish within SWEEP_AFTER_MS, oldest first, ≤ SWEEP_ROWS. */

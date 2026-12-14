@@ -9,7 +9,7 @@ import {
   MAX_REFS,
   references,
 } from "./refs";
-import type { Kind } from "../registry";
+import type { Kind } from "../directory/directory";
 import type { Actor } from "../repo";
 import type { FacetChange } from "../events/emit";
 

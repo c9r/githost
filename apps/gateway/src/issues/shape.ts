@@ -3,7 +3,7 @@ import { repoHtmlUrl } from "../accounts/names";
 import { authorUser, type CollabCtx, iso, user } from "./http";
 import { nodeId } from "../api/graphql/ids";
 import type { Conversation, Subject } from "../conversations/model";
-import type { Kind } from "../registry";
+import type { Kind } from "../directory/directory";
 import type {
   CommentData,
   IssueData,

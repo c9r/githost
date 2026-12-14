@@ -13,10 +13,10 @@
 import type { ChainLink, Subject } from "../auth/can";
 import type { AccountInfo } from "./account";
 import { type Env, repoStub, accountStubByLogin, ownerStub } from "../env";
-import { registryWrite } from "../registry-client";
+import { setCreator } from "../directory/accounts-d1";
 import type { EventActor } from "../events/emit";
 import { inboxStub } from "../events/notify";
-import type { Kind } from "../registry";
+import type { Kind } from "../directory/directory";
 import type { OpenWork } from "../search/involve";
 import { parseRepo } from "./names";
 
@@ -211,7 +211,7 @@ export async function moveChildren(
       logins.map((l) => accountStubByLogin(env, l).reparent(s.to!, toChain)),
     )
   ).filter(Boolean).length;
-  await registryWrite(env, (r) => r.setCreator(logins, s.to!.id));
+  await setCreator(env, logins, s.to!.id);
   if (agent.owner !== null)
     await ownerStub(env, agent.owner, agent.ownerId).setAgentsCreator(
       logins,

@@ -20,7 +20,7 @@ import { ownValue } from "../own";
 import { feedRow, NOT_IN_FEED, type OutEvent } from "../events/feed";
 import { actorId, REPO_EVENTS_MAX } from "../events/emit";
 import { normalizePattern, validPattern } from "../patterns";
-import type { AccountRef } from "../registry";
+import type { AccountRef } from "../directory/directory";
 import type { Actor } from "../repo";
 import { permissionsOf } from "./permissions";
 import { iso, repoShape, simpleUser } from "./shapes";
@@ -42,11 +42,8 @@ import {
   type V3Ctx,
 } from "./v3";
 import { param } from "./param";
-import {
-  accountsForWrite,
-  lookupAccounts,
-  lookupAccountsWithChain,
-} from "../registry-client";
+import { accountsForWrite } from "../directory/accounts-d1";
+import { lookupAccounts, lookupAccountsWithChain } from "../registry-client";
 import { hideRemoved, tenantOfRepo } from "../events/tenant-reads";
 import { ACCEPTANCE_TENANT, bySourceRole, type PeopleSource } from "../tenant";
 

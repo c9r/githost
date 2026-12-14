@@ -7,8 +7,14 @@
 import { Conflict, primary, type Query, Refused, refuse, write } from "../d1";
 import { makeAccountQueries } from "../directory/accounts-d1";
 import type * as SignIn from "./signin";
-import { settingsFrom } from "./signin-ops";
-import { MAX_IDENTITIES, MAX_INVITES } from "./signin-sql";
+import {
+  admit,
+  MAX_IDENTITIES,
+  MAX_INVITES,
+  type PolicyChange,
+  settingsFrom,
+  type UnlinkRef,
+} from "./signin-ops";
 
 const lc = (s: string): string => s.toLowerCase();
 
@@ -29,17 +35,6 @@ const USABLE_J =
 export type SignInResolved =
   | { login: string; claimed: boolean }
   | { login: null; admit: SignIn.Admission; claimable: boolean };
-
-/** What a person names when unlinking: the provider and the subject the list shows. */
-export interface UnlinkRef {
-  readonly provider: string;
-  readonly subject: string;
-}
-
-/** A policy change: `verifiedEmail` left out keeps what's stored. */
-export type PolicyChange = Omit<SignIn.Policy, "verifiedEmail"> & {
-  verifiedEmail?: boolean;
-};
 
 const keyOf = (r: SignIn.IdentityRef): string[] => [
   r.provider,
@@ -240,6 +235,10 @@ function useInviteQuery(
   };
 }
 
+/**
+ * Use up an open invite for `email` when the identity is this person's (linked by this batch, or
+ * before: an open invite for their own email is theirs either way).
+ */
 function inviteOnLinkQuery(
   login: string,
   email: string,
@@ -251,9 +250,9 @@ function inviteOnLinkQuery(
       "UPDATE SignInInvite SET usedBy = ?, usedAt = ? WHERE email = ? AND usedBy IS NULL " +
       "AND EXISTS (SELECT 1 FROM SignInIdentity WHERE " +
       IDENTITY_KEY +
-      " AND loginLc = ? AND lastUsedAt = ?) " +
+      " AND loginLc = ?) " +
       "RETURNING email",
-    params: [login, now, email, ...keyOf(ref), lc(login), now],
+    params: [login, now, email, ...keyOf(ref), lc(login)],
   };
 }
 
@@ -353,37 +352,6 @@ function deleteInviteQuery(ref: SignIn.InviteRef): Query<{ email: string }[]> {
 }
 
 // ---- admission ----
-
-/**
- * May this new person join? Never with a verified email another account already signs in with
- * (they sign in as before and link instead); then the claim, or the instance's policy.
- */
-function admit(
-  s: SignIn.Settings,
-  ext: SignIn.External,
-  claim: boolean,
-  inUse: boolean,
-  invite: SignIn.InviteVal | undefined,
-): SignIn.Admission {
-  if (inUse) return { ok: false, reason: "email_in_use" };
-  if (claim) return { ok: true, email: ext.email };
-  if (s.join === "open" && !s.verifiedEmail)
-    return { ok: true, email: ext.email };
-  if (ext.emails.length === 0)
-    return { ok: false, reason: "email_unverified" };
-  if (s.join === "open") return { ok: true, email: ext.email };
-  if (s.join === "domains") {
-    const hit = ext.emails.find((e) =>
-      s.domains.includes(e.slice(e.lastIndexOf("@") + 1)),
-    );
-    return hit !== undefined
-      ? { ok: true, email: hit }
-      : { ok: false, reason: "domain" };
-  }
-  return invite !== undefined
-    ? { ok: true, email: invite.email }
-    : { ok: false, reason: "invite" };
-}
 
 /**
  * What decides whether a new person may join, read on the primary in one batch: the settings,
@@ -541,7 +509,7 @@ export async function signinLink(
     personQuery(login),
     linkIdentityQuery(def, now, o.person === true),
     ...(email !== null && email !== ""
-      ? [inviteOnLinkQuery(login, email, ref, def.lastUsedAt ?? now)]
+      ? [inviteOnLinkQuery(login, email, ref, now)]
       : []),
   ] as const);
   if (made.length > 0) return "ok";

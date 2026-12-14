@@ -15,7 +15,7 @@ import type { Authenticated } from "../auth/authorize";
 import { type Env, json, publicOrigin, accountStubByLogin } from "../env";
 import { actorOf } from "../events/emit";
 import { body, fail, intParam, optStr, str } from "./http";
-import { accountsForWrite } from "../registry-client";
+import { accountsForWrite } from "../directory/accounts-d1";
 
 /** POST /api/orgs: registry lookup + create (2) + base role + the owners. */
 // The creator owns it at once (one call to its memberships copy). Owners a site admin names are

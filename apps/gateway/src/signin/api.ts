@@ -12,12 +12,16 @@
 //   DELETE /api/admin/signin/invites/<email>
 
 import type { Authenticated } from "../auth/authorize";
-import { type Env, json, registry } from "../env";
+import { type Env, json } from "../env";
+import { signinIdentities, signinSettings } from "../registry-client";
 import {
-  registryWrite,
-  signinIdentities,
-  signinSettings,
-} from "../registry-client";
+  setInstanceName,
+  setSigninPolicy,
+  signinAdmin,
+  signinInvite,
+  signinUninvite,
+  signinUnlink,
+} from "./signin-d1";
 import { body, fail, str } from "../api/http";
 import {
   MAX_DOMAINS,
@@ -97,12 +101,11 @@ export async function signInRoutes(
       parts.length === 4 &&
       m === "DELETE"
     ) {
-      const r = await registryWrite(env, (g) =>
-        g.signinUnlink(
-          a!.login,
-          { provider, subject },
-          providers(env).map((p) => ({ provider: p.id, issuer: issuerOf(p) })),
-        ),
+      const r = await signinUnlink(
+        env,
+        a!.login,
+        { provider, subject },
+        providers(env).map((p) => ({ provider: p.id, issuer: issuerOf(p) })),
       );
       if (r === "missing") fail(404, "no such linked identity");
       if (r === "last")
@@ -125,7 +128,7 @@ export async function signInRoutes(
     const name =
       normalizeName(str(v.name, "name", 1000)) ??
       fail(400, "name must be 1 to 60 characters");
-    const s = await registryWrite(env, (g) => g.setInstanceName(name));
+    const s = await setInstanceName(env, name);
     return json({ name: s.name });
   }
   if (parts[0] === "admin" && parts[1] === "signin") {
@@ -133,7 +136,7 @@ export async function signInRoutes(
     const by = auth.principal!.name;
     if (parts.length === 2 && m === "GET")
       return json({
-        ...(await registry(env).signinAdmin()),
+        ...(await signinAdmin(env)),
         providers: publicProviders(env),
       });
     if (parts.length === 2 && m === "PUT") {
@@ -167,13 +170,11 @@ export async function signInRoutes(
             ? v.verifiedEmail
             : fail(400, "verifiedEmail must be true or false");
       return json(
-        await registryWrite(env, (g) =>
-          g.setSigninPolicy({
-            join,
-            domains,
-            ...(verifiedEmail !== undefined ? { verifiedEmail } : {}),
-          }),
-        ),
+        await setSigninPolicy(env, {
+          join,
+          domains,
+          ...(verifiedEmail !== undefined ? { verifiedEmail } : {}),
+        }),
       );
     }
     if (parts[2] === "invites" && parts.length === 3 && m === "POST") {
@@ -195,7 +196,7 @@ export async function signInRoutes(
           ? null
           : str(v.usedBy, "usedBy", 100);
       const createdAt = time(v.createdAt, "createdAt");
-      const r = await registry(env).signinInvite({
+      const r = await signinInvite(env, {
         email: email,
         invitedBy,
         ...(createdAt !== undefined ? { createdAt } : {}),
@@ -216,7 +217,7 @@ export async function signInRoutes(
       m === "DELETE"
     ) {
       const email = normalizeEmail(parts[3]) ?? fail(404, "no such invite");
-      if (!(await registry(env).signinUninvite({ email: email })))
+      if (!(await signinUninvite(env, { email: email })))
         fail(404, "no such invite");
       return new Response(null, { status: 204 });
     }

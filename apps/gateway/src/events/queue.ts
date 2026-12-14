@@ -28,8 +28,9 @@ import {
   type RepoEvent,
   type StateMessage,
 } from "./emit";
-import type { RepoFactsChange, VisibilityChange } from "../registry";
-import { registryWrite, tenantsOfLogins } from "../registry-client";
+import type { RepoFactsChange, VisibilityChange } from "../directory/facts-d1";
+import { indexFacts } from "../directory/facts-d1";
+import { tenantsOfLogins } from "../registry-client";
 
 /** Queue names (wrangler.jsonc). */
 export const Q = {
@@ -371,7 +372,7 @@ export async function indexConsumer(
   const vis = visibilityChanges(ready);
   const facts = factChanges(ready);
   if (vis.length > 0 || facts.length > 0)
-    await registryWrite(env, (r) => r.indexFacts(facts, vis));
+    await indexFacts(env, facts, vis);
 }
 
 /** Repository search's facts from a batch's state messages: the newest `v` per repository id (S2). */

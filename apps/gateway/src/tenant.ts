@@ -30,9 +30,14 @@ import tenant0015 from "../migrations/tenant/0015-team-resync.sql";
 import tenant0016 from "../migrations/tenant/0016-seq-marks.sql";
 import tenant0017 from "../migrations/tenant/0017-feed-agent-nocase.sql";
 import tenant0018 from "../migrations/tenant/0018-org-first-seen.sql";
-import { registry, repoStub, tenantStub, accountStubByLogin } from "./env";
+import { repoStub, tenantStub, accountStubByLogin } from "./env";
 import kinds0001 from "../migrations/kinds/0001-tenant.sql";
-import { REACH_PAGE, REACH_RESEND_MS } from "./registry";
+import {
+  forgetFacts,
+  REACH_PAGE,
+  REACH_RESEND_MS,
+  setReach,
+} from "./directory/facts-d1";
 import type { RepoRow as SearchRepoRow, Search } from "./search/meta";
 import {
   actorId,
@@ -557,7 +562,7 @@ export class Tenant extends CountedDurableObject<Env> {
     });
     if (changed.length > 0) {
       try {
-        await registry(this.env).setReach(self, changed);
+        await setReach(this.env, self, changed);
       } catch (e) {
         console.error(`tenant ${self}: sending repository counts failed`, e);
         return false;
@@ -615,7 +620,7 @@ export class Tenant extends CountedDurableObject<Env> {
       )
       .toArray()
       .map((r) => r.id);
-    if (ids.length > 0) await registry(this.env).forgetFacts(ids);
+    if (ids.length > 0) await forgetFacts(this.env, ids);
     if (ids.length < FACTS_PAGE)
       this.sql.exec("DELETE FROM tenant_meta WHERE k = 'private_after'");
     else
