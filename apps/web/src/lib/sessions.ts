@@ -171,6 +171,27 @@ export function usd(n: number): string {
   return `$${n.toLocaleString("en-US", { minimumFractionDigits: cents ? 2 : 0, maximumFractionDigits: cents ? 2 : 0 })}`;
 }
 
+/**
+ * A budget in words, the same everywhere: "$12.40 spent of $50.00", then what's left ("$37.60
+ * left") or, as turns overshoot, what's over ("$0.37 over"). Handed down counts as gone.
+ */
+export function budgetWords(b: Budget): {
+  spent: string;
+  rest: string;
+  over: boolean;
+} {
+  const total = b.budget ?? 0;
+  const gone = b.spent + b.allotted;
+  const over = gone > total;
+  return {
+    spent: `${usd(b.spent)} spent of ${usd(total)}`,
+    rest: over
+      ? `${usd(gone - total)} over`
+      : `${usd(b.headroom ?? total - gone)} left`,
+    over,
+  };
+}
+
 const budgetBase = (agent: string) =>
   `/users/${encodeURIComponent(agent)}/budget`;
 

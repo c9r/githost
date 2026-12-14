@@ -12,7 +12,7 @@ import StateLabel from "../StateLabel.astro";
 import Time from "../Time.astro";
 import { issuePath, sessionPath, sessionsPath } from "../../lib/format";
 import { issueFilePath } from "../../lib/record";
-import { goalWords, usageWords, usd, type AgentSession, type Budget, type Compact, type Usage } from "../../lib/sessions";
+import { budgetWords, goalWords, usageWords, usd, type AgentSession, type Budget, type Compact, type Usage } from "../../lib/sessions";
 
 interface Props {
   agent: string;
@@ -37,6 +37,7 @@ const state = exhausted ? "exhausted" : compact.state;
 const since = exhausted ? (budget.exhaustedAt ?? compact.since) : compact.since;
 const goal = live?.goal ?? null;
 const limited = budget !== null && budget.budget !== null;
+const words = budget !== null ? budgetWords(budget) : { spent: "", rest: "", over: false };
 ---
 <section class="sc" aria-labelledby="sc-h">
   <h2 id="sc-h" class="sc-h">Session</h2>
@@ -61,9 +62,9 @@ const limited = budget !== null && budget.budget !== null;
   )}
   {limited && budget.budget !== null && (
     <div id="budget" class="sc-budget">
-      <p class="sc-use"><span class="sc-use-k">Budget</span> {budget.headroom !== null && budget.headroom > 0 ? <>{usd(budget.headroom)} left of {usd(budget.budget)}</> : <>{usd(budget.budget)}, all spent</>}</p>
-      <p class="sc-use">{usd(budget.spent)} spent, as reported{budget.allotted > 0 && <>; {usd(budget.allotted)} given to the agents it made</>}</p>
-      <div class="sc-meter" aria-hidden="true"><span style={`--spent: ${Math.min(1, budget.budget > 0 ? (budget.spent + budget.allotted) / budget.budget : 1)}`} class:list={{ out: exhausted }}></span></div>
+      <p class="sc-use"><span class="sc-use-k">Budget</span> {words.spent}</p>
+      <p class="sc-use">{words.rest}, as reported{budget.allotted > 0 && <>; {usd(budget.allotted)} given to the agents it made</>}</p>
+      <div class="sc-meter" aria-hidden="true"><span style={`--spent: ${Math.min(1, budget.budget > 0 ? (budget.spent + budget.allotted) / budget.budget : 1)}`} class:list={{ out: exhausted || words.over }}></span></div>
     </div>
   )}
   {(canAct || (canFund && limited)) && (
@@ -97,7 +98,7 @@ const limited = budget !== null && budget.budget !== null;
   /* What's gone of the budget, spent and handed down: a quiet bar that backs up the words. */
   .sc-meter { height: 4px; margin-top: var(--space-1); border-radius: 2px; background: var(--border-muted); overflow: hidden; }
   .sc-meter span { display: block; height: 100%; width: calc(var(--spent) * 100%); background: var(--fg-muted); }
-  .sc-meter span.out { background: var(--fg-danger); }
+  .sc-meter span.out { background: var(--fg-attention); }
   .sc-acts { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-1); }
   .sc-acts form { display: contents; }
 </style>

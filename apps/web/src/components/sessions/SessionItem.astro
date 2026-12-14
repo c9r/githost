@@ -39,7 +39,7 @@ const ran = ended && s.endedAt !== null && state !== "failed" ? span(new Date(s.
       {ended ? (
         <span class="sep-item"><span class:list={{ "session-failed": state === "failed" }}>{endedWords(s, renewedBy)}</span>{failedWhy(s) !== null && <>: {failedWhy(s)}</>}{s.endedAt !== null && <> <Time at={s.endedAt} /></>}</span>
       ) : (
-        <><StateLabel kind="session" state={state} size="sm" /><span class="sep-item">since <Time at={s.since} /></span></>
+        <><StateLabel kind="session" state={state} size="sm" /><span class="sep-item">since <Time at={state === "exhausted" && budget !== null && budget.exhaustedAt !== null ? budget.exhaustedAt : s.since} /></span></>
       )}
       {ran !== "" && <span class="sep-item">ran {ran}</span>}
       <span class="sep-item">on {runner ?? <span class="mono">{s.runner.slice(0, 8)}</span>}</span>

@@ -18,7 +18,7 @@ import SessionItem from "../../components/sessions/SessionItem.astro";
 import { ApiError } from "../../lib/api";
 import { latest, tally } from "../../lib/feed";
 import { agentPath, loginParam, profilePath, repoPath, sessionPath, sessionsPath } from "../../lib/format";
-import { fundAgent, goalInput, listRunners, loadBudget, loadSessions, usd, parseGoal, renewSession, setGoal, startSession, stopSession, wakeSession, type Goal, type Runner } from "../../lib/sessions";
+import { budgetWords, fundAgent, goalInput, listRunners, loadBudget, loadSessions, usd, parseGoal, renewSession, setGoal, startSession, stopSession, wakeSession, type Goal, type Runner } from "../../lib/sessions";
 import { PROFILE_TABS, type ProfileTabKey } from "../../lib/nav";
 import { flash, load } from "../../lib/page";
 import { loadAccount } from "../../lib/users";
@@ -386,7 +386,7 @@ const creds = `${tabPath()}#credentials`;
             <h3 id="fund-h" class="sess-form-h">Fund {name}</h3>
             <div class="field">
               <label for="fund-amount">Amount, in dollars</label>
-              <input id="fund-amount" name="amount" type="text" inputmode="decimal" class="fund-amount" required autocomplete="off" placeholder="10.00" aria-describedby="fund-hint" />
+              <span class="fund-field"><span class="fund-cur" aria-hidden="true">$</span><input id="fund-amount" name="amount" type="text" inputmode="decimal" class="fund-amount" required autocomplete="off" aria-describedby="fund-hint" /></span>
               <span class="hint" id="fund-hint">{budget.exhausted ? `${name} has spent its budget and waits. Funding it lets it go on in the same session, with its memory.` : `Its budget grows by this much: ${usd(budget.headroom ?? 0)} is left now.`}</span>
             </div>
           </div>
@@ -400,7 +400,7 @@ const creds = `${tabPath()}#credentials`;
         <div><dt>Budget</dt><dd>{usd(budget.budget)}</dd></div>
         <div><dt>Spent</dt><dd>{usd(budget.spent)}<span class="muted">as reported</span></dd></div>
         {budget.allotted > 0 && <div><dt>Given to its agents</dt><dd>{usd(budget.allotted)}</dd></div>}
-        <div><dt>Left</dt><dd>{budget.exhausted ? <span class="danger-ink">none: out of budget{budget.exhaustedAt !== null && <> <Time at={budget.exhaustedAt} /></>}</span> : usd(budget.headroom ?? 0)}</dd></div>
+        <div><dt>Left</dt><dd>{usd(Math.max(0, budget.headroom ?? 0))}{budgetWords(budget).over && <span class="out-ink">· {budgetWords(budget).rest}</span>}{budget.exhausted && <span class="out-ink">· out since {budget.exhaustedAt !== null ? <Time at={budget.exhaustedAt} /> : "its last turn"}</span>}</dd></div>
         {budget.unpriced.length > 0 && <div><dt>Priced at the dearest model</dt><dd>{budget.unpriced.join(", ")}</dd></div>}
       </dl>
       {ledger.length > 0 && (
@@ -412,7 +412,7 @@ const creds = `${tabPath()}#credentials`;
                 {e.kind === "spend" && e.session !== null && <> in <a href={sessionPath(name, e.session)}>a session</a></>}
                 {e.by !== null && e.kind !== "spend" && <span class="muted"> by {e.by}</span>}
               </span>
-              <span class={`ledger-amt mono${e.kind === "spend" || e.kind === "allot" || e.kind === "return" ? " out" : ""}`}>{e.kind === "spend" || e.kind === "allot" || e.kind === "return" ? "−" : "+"}{usd(e.amount)}</span>
+              <span class={`ledger-amt${e.kind === "spend" || e.kind === "allot" || e.kind === "return" ? " out" : ""}`}>{e.kind === "spend" || e.kind === "allot" || e.kind === "return" ? "−" : "+"}{usd(e.amount)}</span>
               <span class="ledger-when muted"><Time at={e.at} /></span>
             </li>
           ))}
@@ -424,13 +424,17 @@ const creds = `${tabPath()}#credentials`;
 <style>
   .sess-form-h { margin: 0; font-size: var(--text-md); }
   .sess-list { list-style: none; margin: 0; padding: 0; }
-  .fund-amount { max-width: 10rem; }
-  .danger-ink { color: var(--fg-danger); }
+  /* A dollar amount: the $ sits inside the field's left edge, so the number typed reads as money. */
+  .fund-field { position: relative; display: inline-block; max-width: 10rem; }
+  .fund-cur { position: absolute; left: var(--space-3); top: 50%; transform: translateY(-50%); color: var(--fg-muted); pointer-events: none; }
+  .fund-amount { width: 100%; padding-left: calc(var(--space-3) + 1ch); }
+  .out-ink { color: var(--fg-attention); }
   .ledger-sec { margin-top: var(--space-6); }
   .ledger-sum { padding: var(--space-4) var(--card-pad); }
   .ledger { list-style: none; margin: 0; padding: 0; }
   .ledger-row { display: grid; grid-template-columns: minmax(0, 1fr) auto 6rem; align-items: baseline; gap: var(--space-3); font-size: var(--text-sm); }
-  .ledger-amt { font-variant-numeric: tabular-nums; text-align: right; }
+  /* Body figures, tabular: a mono face draws the minus sign as short as a hyphen. */
+  .ledger-amt { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
   .ledger-when { font-size: var(--text-meta); text-align: right; }
   .pf-stats-note {
     margin: var(--space-2) 0 0;
