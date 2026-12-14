@@ -192,11 +192,15 @@ const created = subject.created !== null ? Date.parse(subject.created) : NaN;
 <style>
   /* Both sides changed it: said in the attention color, as on its card. */
   .issue-diverged { color: var(--fg-attention); }
-  /* Convert to issue: after a checklist line, on its line; shown on hover or focus where there's a
-     fine pointer, always on touch. */
-  .issue-doc :global(form.convert) { display: inline; margin-inline-start: var(--space-2); }
+  /* Convert to issue. Where there's a fine pointer it follows its checklist line, shown on hover or
+     focus; on touch it's always there, on a row of its own under the line, its words where the
+     line's wrapped text starts. */
   .issue-doc :global(.convert-b) { font-size: var(--text-sm); color: var(--fg-muted); }
+  .issue-doc :global(form.convert) { display: block; }
+  .issue-doc :global(form.convert .convert-b) { padding-inline: 0; }
   @media (hover: hover) and (pointer: fine) {
+    .issue-doc :global(form.convert) { display: inline; margin-inline-start: var(--space-2); }
+    .issue-doc :global(form.convert .convert-b) { padding-inline: var(--space-2); }
     .issue-doc :global(li:not(:hover):not(:focus-within) > form.convert) { opacity: 0; }
   }
   .issue-file { overflow-wrap: anywhere; }
