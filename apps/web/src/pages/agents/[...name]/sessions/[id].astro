@@ -168,7 +168,8 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
   .tx-n { justify-self: end; padding-right: var(--space-3); font-family: var(--font-mono); font-size: var(--text-xs); color: var(--fg-subtle); text-decoration: none; font-variant-numeric: tabular-nums; }
   a.tx-n:hover { color: var(--fg-default); text-decoration: underline; }
   .tx-t { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--fg-subtle); font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .tx-body { min-width: 0; margin: 0; }
+  .tx-body { min-width: 0; margin: 0; overflow-wrap: anywhere; }
+  .tx-act .tx-body > span { min-width: 0; }
   .tx-body p { margin: 0; }
   .tx-text { white-space: pre-wrap; overflow-wrap: anywhere; }
   .tx-said .tx-text { font-size: var(--text-body); line-height: var(--lh-body); color: var(--fg-default); }
