@@ -1,5 +1,5 @@
 // The Workers of `pnpm acceptance:serve`: the gateway's and the web UI's Build Output
-// (`cf build --mode local` and `astro build --mode local`, .cloudflare/output/v1/) run in one
+// (`cf build --mode local` and `astro build`, .cloudflare/output/v1/) run in one
 // Miniflare, in serve's own process.
 //
 // Why Miniflare directly, not `cf dev` or `vite preview` (program projects/selfhost/notebooks/deps.md,
