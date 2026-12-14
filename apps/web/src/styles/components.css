@@ -645,10 +645,14 @@
   background: var(--bgc);
   color: var(--fg-default);
 }
-/* Focused after a post (data-focus-on-load) so a screen reader reads the outcome, a flash is a
-   status, not a control: its own border is all it draws, never a second ring outside it. */
+/* Focused on load (data-focus-on-load) so a screen reader reads it at once, a flash (the outcome
+   of a post) or a confirm (the question the page asks) is not a control: its own edges are all it
+   draws, never a second ring outside them. A confirm's ring, in accent around a danger head and
+   rounded over its list's square row edges, read as a blue frame pasted on. Keyboard focus
+   moves on to its buttons, which keep theirs. */
 .flash[tabindex="-1"]:focus,
-.notice[tabindex="-1"]:focus {
+.notice[tabindex="-1"]:focus,
+.confirm[tabindex="-1"]:focus {
   outline: none;
   box-shadow: none;
 }
@@ -1698,7 +1702,14 @@ a.set-name:hover {
 .set-sheet > .confirm,
 .set-rows > li > .confirm {
   border-width: 1px 0 0;
+  border-radius: 0;
   box-shadow: none;
+}
+/* Flush in its list, a row among rows: its head is square too (Sheet corners round a sheet's
+   first part, which here would curve away from the rows above it). */
+.set-sheet > .confirm > .confirm-head,
+.set-rows > li > .confirm > .confirm-head {
+  border-radius: 0;
 }
 @media (max-width: 33.99rem) {
   .set-row {
