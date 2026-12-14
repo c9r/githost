@@ -28,6 +28,8 @@ export interface Env {
   EVENT_SHARDS?: string;
   CI_QUEUE?: Queue<QueueBody>;
   COLLAB_QUEUE?: Queue<QueueBody>;
+  /** register.ts's `pushed` reactions (pushhooks/consumer.ts). */
+  PUSHED_QUEUE?: Queue<QueueBody>;
   NOTIFY_QUEUE?: Queue<NotifyMessage>;
   NOTIFY_DELIVER?: Queue<unknown>;
   /** An agent has a delivery waiting and isn't taking (events/wake.ts); the runner consumes it. */

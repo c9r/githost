@@ -42,6 +42,8 @@ export const Q = {
   notifyDeliver: "githost-notify-deliver",
   hooks: "githost-hooks",
   hookDeliveries: "githost-hook-deliveries",
+  /** register.ts's `pushed` reactions (pushhooks/consumer.ts). */
+  pushed: "githost-pushed",
   search: "githost-search",
   dead: "githost-dead",
   /** notify's wake (events/wake.ts), consumed by the runner's (runners/wake-consumer.ts). */
@@ -55,6 +57,7 @@ type Binding =
   | "COLLAB_QUEUE"
   | "NOTIFY_QUEUE"
   | "HOOKS_QUEUE"
+  | "PUSHED_QUEUE"
   | "SEARCH_INDEX";
 
 /** A route's queue producer binding, when this deployment has it: the index's of the router's own shard (events/shards.ts). */
@@ -149,6 +152,15 @@ export const ROUTES: Route[] = [
   {
     binding: "HOOKS_QUEUE",
     wants: (b) => isRepoEvent(b) && !b.type.includes("."),
+  },
+  // register.ts's `pushed` reactions (pushhooks/consumer.ts): pushes whose Repo DO found a
+  // `pushed` hook for the ref (a hook's own push never says so: no loops).
+  {
+    binding: "PUSHED_QUEUE",
+    wants: (b) =>
+      isRepoEvent(b) &&
+      b.type === "push" &&
+      (b.payload as { pushed_hooks?: unknown }).pushed_hooks === true,
   },
   // Search indexes the default branch's code and commits: pushes that move it (merges included)
   // and a created repository. Issue and pull request text needs no queue (the Repo DO's triggers

@@ -5,7 +5,13 @@
 // register.ts refuses the push that brings it; an admin's .githost/-only push gets past a broken
 // hook; `-o githost.hooks=skip` is an admin's; every run is on GET …/push-hooks. Subrequests: a push
 // nothing matches makes exactly a push's without hooks (no Loader call); one that matches, one more.
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import type { Helpers } from "./types.ts";
 
@@ -915,6 +921,151 @@ export async function pushHooks(t: Helpers) {
         ),
         JSON.stringify(removed),
       );
+    },
+  );
+
+  // `pushed` reactions (pushhooks/pushed.ts): after a push lands, a hook notifies and comments from
+  // the queue; past a cap it fails, naming the cap; every reaction is on the runs as `pushed`; the
+  // job stays within its 4 subrequests.
+  await check(
+    "pushed hooks react after a push: a notice named for the hook, a comment as register.ts[hook], caps as errors",
+    async () => {
+      const P = `ph-pushed-${base}`;
+      await ok("POST", "/api/repos", {
+        body: { name: P, writers: [admin.name, writer.name], readers: [] },
+      });
+      await ok("PUT", `/api/repos/${P}/grants/${admin.name}`, {
+        body: { role: "admin" },
+      });
+      const PV3 = `/api/v3/repos/acceptance/${P}`;
+      const pd = await clone("pushed-admin", admin, P);
+      write(pd, "README.md", "pushed\n");
+      await git(pd, "add", "-A");
+      await git(pd, "commit", "-qm", "start");
+      expect(
+        (await sh("git", ["push", "-q", "origin", "HEAD:main"], pd)).code === 0,
+        "start",
+      );
+      await git(pd, "checkout", "-q", "-b", "feature");
+      write(pd, "feature.md", "a feature\n");
+      await git(pd, "add", "-A");
+      await git(pd, "commit", "-qm", "feature");
+      expect(
+        (await sh("git", ["push", "-q", "origin", "feature"], pd)).code === 0,
+        "feature",
+      );
+      const pr = await ok<{ number: number }>("POST", `${PV3}/pulls`, {
+        auth: bearer(admin),
+        body: { title: "the feature", head: "feature", base: "main" },
+      });
+      await git(pd, "checkout", "-q", "main");
+      write(
+        pd,
+        ".githost/register.ts",
+        `export function register(on: Function): void {
+  on("pushed", { ref: "refs/heads/main", paths: ["docs/**"], content: true }, function docsChanged($: any, e: any) {
+    $.log("docs:", e.changes.map((c: any) => c.path).join(" "));
+    $.notify("${admin.name}", e.pusher.name + " changed the docs", { key: "docs" });
+    $.comment({ pull: ${pr.number} }, "The docs moved to " + e.new.slice(0, 7) + ": " + e.changes[0].new.trim());
+  });
+  on("pushed", { paths: ["docs/**"] }, function crowd($: any) {
+    $.notify(Array.from({ length: 51 }, (_: unknown, i: number) => "u" + i), "too many");
+  });
+}
+`,
+      );
+      await git(pd, "add", "-A");
+      await git(pd, "commit", "-qm", "pushed hooks");
+      const reg = await sh("git", ["push", "origin", "HEAD:main"], pd);
+      expect(reg.code === 0, reg.stderr);
+      // The writer changes the docs: the push lands at once; the reactions come from the queue.
+      const wp = await clone("pushed-writer", writer, P);
+      write(wp, "docs/guide.md", "how to use it\n");
+      await git(wp, "add", "-A");
+      await git(wp, "commit", "-qm", "docs");
+      const pushed = await sh("git", ["push", "origin", "HEAD:main"], wp);
+      expect(pushed.code === 0, pushed.stderr);
+      const head = (await git(wp, "rev-parse", "HEAD")).trim();
+      type Run = Runs["runs"][number] & { event: string; after: string };
+      let runs: Run[] = [];
+      for (let i = 0; i < 240; i++) {
+        runs = (
+          await ok<{ runs: Run[] }>("GET", `${PV3}/push-hooks?per_page=30`, {
+            auth: bearer(admin),
+          })
+        ).runs.filter((r) => r.event === "pushed" && r.after === head);
+        if (runs.length >= 2) break;
+        await new Promise((r) => setTimeout(r, 250));
+      }
+      const by = (h: string) => runs.find((r) => r.hook === h);
+      eq(
+        [by("docsChanged")?.outcome, by("docsChanged")?.message],
+        ["pass", "docsChanged: docs: docs/guide.md"],
+        JSON.stringify(
+          (
+            await ok<{ runs: Run[] }>("GET", `${PV3}/push-hooks?per_page=30`, {
+              auth: bearer(admin),
+            })
+          ).runs,
+        ),
+      );
+      eq(
+        [by("crowd")?.outcome, by("crowd")?.message],
+        ["threw", "threw: $.notify: at most 50 recipients a notice (51 given)"],
+        JSON.stringify(runs),
+      );
+      eq(runs.length, 2, `each hook reacts once: ${JSON.stringify(runs)}`);
+      // The comment, once, as the hooks' identity, naming the hook and the push.
+      type Comment = { body: string; user: { login: string } };
+      const comments = (
+        await ok<Comment[]>("GET", `${PV3}/issues/${pr.number}/comments`, {
+          auth: bearer(admin),
+        })
+      ).filter((c) => c.body.startsWith("The docs moved"));
+      eq(comments.length, 1, JSON.stringify(comments));
+      eq(comments[0]?.user.login, "register.ts[hook]", "the comment's author");
+      eq(
+        comments[0]?.body,
+        `The docs moved to ${head.slice(0, 7)}: how to use it\n\n<sub>register.ts's hook docsChanged, on ${writer.name}'s push</sub>`,
+        "the comment's body",
+      );
+      // The notice: the admin's inbox, reason hook, titled with what the hook said.
+      type Thread = {
+        reason: string;
+        subject: { title: string; type: string };
+      };
+      let notice: Thread | undefined;
+      for (let i = 0; i < 120 && notice === undefined; i++) {
+        notice = (
+          await ok<Thread[]>("GET", "/api/v3/notifications?all=true", {
+            auth: bearer(admin),
+          })
+        ).find((x) => x.reason === "hook");
+        if (notice === undefined) await new Promise((r) => setTimeout(r, 250));
+      }
+      expect(notice !== undefined, "no notice with reason hook");
+      eq(
+        notice.subject.title,
+        `${writer.name} changed the docs`,
+        JSON.stringify(notice),
+      );
+      // The job's subrequests, from serve's log (a host this run started).
+      const log = join(tmp, "serve.log");
+      if (existsSync(log)) {
+        const costs = [
+          ...readFileSync(log, "utf8").matchAll(
+            /audit queue githost-pushed(?:-preview)? (\S+) (\d+)/g,
+          ),
+        ].map((m) => Number(m[2]));
+        expect(
+          costs.length > 0,
+          "no githost-pushed invocations in serve's log",
+        );
+        expect(
+          costs.every((n) => n <= 4),
+          `a pushed job: ${Math.max(...costs)} subrequests, ceiling 4`,
+        );
+      }
     },
   );
 }

@@ -61,6 +61,8 @@
       { "binding": "WAKE", "queue": "githost-wake" },
       { "binding": "HOOKS_QUEUE", "queue": "githost-hooks" },
       { "binding": "HOOK_DELIVERIES", "queue": "githost-hook-deliveries" },
+      // register.ts's `pushed` reactions (src/pushhooks/consumer.ts).
+      { "binding": "PUSHED_QUEUE", "queue": "githost-pushed" },
       // Search (owned by the search stream): the router sends it `push` envelopes.
       { "binding": "SEARCH_INDEX", "queue": "githost-search" },
     ],
@@ -104,6 +106,14 @@
       // collab (src/pulls/consumer.ts): pushes to branches with outgoing fork pull requests.
       {
         "queue": "githost-collab",
+        "max_batch_size": 1,
+        "max_batch_timeout": 0,
+        "max_retries": 10,
+        "dead_letter_queue": "githost-dead",
+      },
+      // register.ts's `pushed` reactions (src/pushhooks/consumer.ts): one push a job, ≤ 4 calls.
+      {
+        "queue": "githost-pushed",
         "max_batch_size": 1,
         "max_batch_timeout": 0,
         "max_retries": 10,

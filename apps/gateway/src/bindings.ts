@@ -24,6 +24,7 @@ export const BINDINGS: Record<string, BindingKind> = {
   WAKE: "service",
   HOOKS_QUEUE: "service",
   HOOK_DELIVERIES: "service",
+  PUSHED_QUEUE: "service",
   SEARCH_INDEX: "service",
   // Rate limits: anonymous API callers (auth/authorize.ts), one call each.
   ANON_LIMITER: "service",

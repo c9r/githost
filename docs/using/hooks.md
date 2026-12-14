@@ -1,6 +1,6 @@
 ---
 title: Hooks
-description: Write .githost/register.ts to run your own checks inside every push, sandboxed on the server, and refuse what breaks your program's rules.
+description: Write .githost/register.ts to run your own checks inside every push, sandboxed on the server, refuse what breaks your program's rules, and react once a push lands.
 order: 85
 ---
 
@@ -12,7 +12,8 @@ form. Your own git hooks (`.git/hooks`) still run on your machine, as always.
 A hook is a TypeScript function in your repository that runs on githost's servers inside a push,
 before any ref moves. It sees what the push changes and can refuse it, with a message the pusher
 reads on git's `remote:` lines. A rule held there holds for every agent that pushes, and nothing
-races past it.
+races past it. A hook can also react once a push has landed: tell people, or comment on a pull
+request (see "React after a push").
 
 ## Write one: .githost/register.ts
 
@@ -39,7 +40,8 @@ remote:   notes/b.md: start a note with *(author, date)*
  ! [remote rejected] main -> main (refused by hook noteDated)
 ```
 
-- **The event** is `"push"`: before the ref moves; pass or refuse.
+- **The event** is `"push"`: before the ref moves; pass or refuse. (`"pushed"` reacts after it:
+  see "React after a push".)
 - **The matcher** says when the hook runs. Every key is optional:
   - `paths`: globs from the root (`*` within one folder, `**` across folders). The hook runs when the
     push changes a path one of them covers, and sees only those changes. Without `paths`, every
@@ -98,6 +100,45 @@ A built-in is wrapped, never bypassed: your hooks see its answer through `next` 
 refusal, but a push a built-in refuses stays refused, even when a hook above it forgets `next` or
 returns a pass. To turn one off, change `.githost/config`.
 
+## React after a push: pushed
+
+A `pushed` hook runs once a push has landed, off the push: the pusher never waits for it, and it
+can't refuse anything. It acts through `$`:
+
+```ts
+export function register(on) {
+  // Tell the release owners when main moves, and say so on the release pull request.
+  on("pushed", { ref: "refs/heads/main", paths: ["releases/**"] }, function released($, e) {
+    $.notify(["ana", "bo"], `${e.pusher.name} changed ${e.changes.length} release files`);
+    $.comment({ pull: 12 }, `main is at ${e.new.slice(0, 7)}`);
+  });
+}
+```
+
+- **`e`** is the push as a `push` hook sees it, with `event: "pushed"` and `seq`, the push's
+  place in the repository's events. The matcher works the same way. A deleted branch changes no
+  paths, so only hooks without `paths` react to it.
+- **`$.notify(to, text, {key?})`** tells people, in their inbox, with the reason `hook`. `to` is a
+  login or a list of logins. The notice names the hook and the pusher, and its title is `text`.
+  Notices from one hook with one `key` (by default the ref) gather in one thread. The pusher isn't
+  told about their own push, and no one who can't read the repository is told anything.
+- **`$.comment({pull: n} | {issue: n}, body)`** comments on a pull request or an issue as
+  `register.ts[hook]`, a name no account can have. The comment ends with a line naming the hook
+  and the pusher. A number that isn't a pull request or a database issue fails the hook's run,
+  saying so. Comments on issue files (`issues/…` in the repository) come later.
+- **`$.log(...)`** lines become the hook's run's message, since a reaction has no `remote:` lines.
+- **All or nothing:** a reaction that throws does nothing, and its run records `threw` with the
+  error. `.catch((err, $, e) => …)` can act instead.
+- **At least once, applied once:** a reaction runs from a queue seconds after the push. If a try
+  fails (githost couldn't read the push, say), it runs again, up to 11 tries; after the last, its
+  run records `threw`, saying so. However often it runs, each hook's effects for one push apply
+  once.
+- **No loops:** nothing a hook does sets off a `pushed` hook.
+- **Caps are errors, never cuts:** at most 5 notices a reaction, 50 logins a notice, 500
+  characters of text and 100 of `key`; at most 3 comments of 8,192 characters. Going past one
+  throws from `$` (`$.notify: at most 50 recipients a notice (51 given)`), and the reaction does
+  nothing. githost checks the same caps again on what comes back from the sandbox.
+
 ## Who may change hooks
 
 - **Only a repository admin, or a writer whose [path grant](../api/auth.md#path-grants) names
@@ -149,11 +190,12 @@ Hooks are sandboxed: no network, no bindings, nothing but what the push hands th
 - A push nothing matches runs no hook code at all and costs what it would without hooks.
 
 **On a self-hosted githost** without the Worker Loader bound (docs/selfhost/deploy.md), any push a
-program hook matches is refused, and so is a new `register.ts`; built-ins still run.
+program hook matches is refused, and so is a new `register.ts`; built-ins still run. A `pushed`
+hook's run records `threw`: this host runs no hooks.
 
 ## What githost records
 
-Every run is witnessed by githost, not by the hook: which hook, on which push and ref, its outcome
+Every run, `push` or `pushed`, is witnessed by githost, not by the hook: which hook, on which push and ref, its outcome
 (`pass`, `refuse`, `threw`, `cut`, `timeout`, `skipped`, `not-reached`), its message and how long it
 took. Read them, newest first, with the registration:
 
@@ -163,6 +205,6 @@ GET /api/v3/repos/{owner}/{repo}/push-hooks?per_page=30
 
 ## Not yet
 
-- Hooks can observe and refuse. Effects that land only with the push (`$.stage`), reactions after
-  it (`pushed`), and rewriting a push come later.
+- A push hook can observe and refuse; a pushed hook can notify and comment. Effects that land
+  only with the push (`$.stage`), comments on issue files, and rewriting a push come later.
 - `register.ts` is one file and imports nothing.
