@@ -20,6 +20,7 @@ import {
   MAX_CHAIN,
   type PrincipalRef,
   sameId,
+  samePrincipal,
 } from "../auth/can";
 import type { Kind } from "../registry";
 import { readMeta } from "./access";
@@ -258,7 +259,7 @@ export function legacyVerdictCounts(
   );
 }
 
-/** A Decider's id: null for an actor whose id isn't known, which matches no principal (sameId). */
+/** A Decider's id: null for an actor whose id isn't known (matched by login only where no id is either: samePrincipal). */
 const deciderId = (id: number | null | undefined): number | null => id ?? null;
 
 /** A Decider's owner (a Bot's), and the owner's id only alongside it. */
@@ -923,7 +924,7 @@ export function actOn(
     case "take_back": {
       // Back to the one taking it back; the hops after theirs are undone (kept in the events).
       const from = d.holder;
-      const mine = d.chain.findIndex((h) => sameId(h.from.id, who.id));
+      const mine = d.chain.findIndex((h) => samePrincipal(h.from, who));
       db.sql.exec(
         "DELETE FROM decision_hops WHERE decision = ? AND seq > ?",
         d.id,
@@ -1072,7 +1073,7 @@ export function viewerOf(
     ? [d.asked_by, ...suggestions]
         .filter(
           (x, i, all) =>
-            !sameId(x.id, who.id) &&
+            !samePrincipal(x, who) &&
             !inChain.has(x.id) &&
             all.findIndex((y) => y.id === x.id) === i,
         )
@@ -1094,7 +1095,7 @@ export function viewerOf(
           allowed: true,
           suggested,
           asker:
-            inChain.has(d.asked_by.id) || sameId(d.asked_by.id, who.id)
+            inChain.has(d.asked_by.id) || samePrincipal(d.asked_by, who)
               ? null
               : d.asked_by,
         }

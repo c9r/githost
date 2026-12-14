@@ -744,7 +744,10 @@ export const sameId = (a: number | null, b: number | null): boolean =>
   a !== null && a === b;
 
 /** The same principal: by id when either is known, else by login (any case). */
-export const samePrincipal = (a: PrincipalRef, b: PrincipalRef): boolean =>
+export const samePrincipal = (
+  a: Pick<PrincipalRef, "id" | "login">,
+  b: Pick<PrincipalRef, "id" | "login">,
+): boolean =>
   a.id !== null || b.id !== null
     ? sameId(a.id, b.id)
     : a.login.toLowerCase() === b.login.toLowerCase();
@@ -844,26 +847,28 @@ export function canDecide(
     reason,
   });
   // An actor without an account id (the site administrator's token, a job) may act where its
-  // role lets it, but holds nothing: sameId never matches a missing id. The /decisions routes
-  // refuse a caller without one first (api/decisions.ts needUser).
+  // role lets it. It is matched as a principal is (samePrincipal): by id when either side has
+  // one, so it never matches an account's place in a decision, and by login only against a place
+  // that has no id either (its own; "admin" is a reserved login no account takes). The
+  // /decisions routes refuse a caller without one first (api/decisions.ts needUser).
   if (who.type === "Anonymous") return no(403, "sign in to decide");
   if (d.state !== "open")
     return no(409, `this decision is already ${d.state.replace("_", " ")}`);
   if (act === "take_back") {
     // Anyone earlier in the chain (whoever delegated it) takes it back while it is open.
-    if (!d.chain.some((h) => sameId(h.from.id, who.id)))
+    if (!d.chain.some((h) => samePrincipal(h.from, who)))
       return no(
         403,
         "only someone who delegated this decision can take it back",
       );
     return { ok: true, counts: false };
   }
-  if (!sameId(who.id, d.holder.id))
+  if (!samePrincipal(who, d.holder))
     return no(403, `this decision is ${d.holder.login}'s to make`);
   if (act === "delegate") {
     const to = opts.to;
     if (to === undefined) return no(422, "delegate: name who decides (to)");
-    if (sameId(to.id, who.id))
+    if (samePrincipal(to, who))
       return no(422, "delegate: you already decide this");
     if (d.chain.length >= MAX_CHAIN)
       return no(
