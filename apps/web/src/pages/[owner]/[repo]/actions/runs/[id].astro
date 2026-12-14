@@ -249,6 +249,6 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
   .job-card > :global(.jc-state) { align-self: center; } /* a box among words: centered on them */
   .job-name { font-weight: var(--fw-medium); overflow-wrap: anywhere; flex: 1 1 8rem; color: var(--fg-default); text-decoration: none; }
   .job-name:is(:hover, :focus-visible) { color: var(--fg-accent); text-decoration: underline; }
-  .needs, .failed-at { flex-basis: 100%; }
-  .failed-at { color: var(--fg-danger); }
+  /* Where it failed, on the name's edge: past the 16px state icon and the row's gap. */
+  .failed-at { flex-basis: 100%; padding-left: calc(16px + var(--space-2)); color: var(--fg-danger); }
 </style>
