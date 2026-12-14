@@ -183,6 +183,7 @@ const WHY: Record<string, string> = {
   watch: "your watch",
   next: "you're next",
   goal_closed: "a goal you set was closed: confirm it",
+  goal: "your goal changed",
 };
 
 /** Why it's yours: githost's reason in words, or its own name for one this version doesn't know. */
@@ -193,6 +194,8 @@ function subjectRef(s: Subject): string {
   const repo = flat(s.repo, 80);
   const title = flat(s.title, 72);
   const quoted = title === "" ? "" : ` "${title}"`;
+  // A subject outside any repository (the agent's session): its title names it.
+  if (repo === "") return title === "" ? flat(s.type, 30) : `"${title}"`;
   if (s.number !== undefined) return `${repo}#${s.number}${quoted}`;
   if (s.path !== undefined) return `${repo}:${flat(s.path, 120)}${quoted}`;
   const kind =
@@ -345,6 +348,9 @@ export function renderGoal(s: Session): string {
 }
 
 /** A goal set after the session started; the one it started with came in its first prompt. */
+const isSession = (s: Session | null | undefined): s is Session =>
+  s !== null && s !== undefined;
+
 const changed = (s: Session): boolean =>
   s.goalVersion !== undefined ? s.goalVersion > 0 : s.goalSetAt !== s.startedAt;
 
@@ -485,7 +491,17 @@ export class Courier {
       await this.acknowledge(d.id);
       return;
     }
-    const drop = await this.port.submit(render(d));
+    // The goal was just said (or the transcript has it), from the session itself: a goal line
+    // would only repeat it. Kept where the session couldn't be read.
+    const lines = isSession(this.session)
+      ? d.lines.filter((l) => l.reason !== "goal")
+      : d.lines;
+    if (lines.length === 0 && d.more === 0) {
+      this.held = undefined;
+      await this.acknowledge(d.id);
+      return;
+    }
+    const drop = await this.port.submit(render({ ...d, lines }));
     if (drop !== undefined) {
       // Not acknowledged: githost keeps it, and this copy offers it again when
       // a turn ends (or a later copy takes it when the lease runs out).
