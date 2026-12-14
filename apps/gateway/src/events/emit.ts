@@ -84,6 +84,11 @@ export type NotifySpec = {
   state?: FacetChange | undefined;
   /** The actor's own facets, when it changed its own part (unassigned itself): carried by its look. */
   look?: FacetChange | undefined;
+  /**
+   * A further slice of an event's participants (`githost.notify_part`, emit): the event itself
+   * carries the first, and the actor's look; a part tells only its own participants.
+   */
+  part?: boolean | undefined;
 };
 
 /** Facets of a subject's state (events/slots.ts) after an event, and before it where the emitter knows. */
@@ -363,17 +368,81 @@ export function touchState(sql: SqlStorage): void {
 
 /** Append an event. Call inside the transaction that made the change. Returns its seq. */
 export function emit(sql: SqlStorage, ev: NewEvent): number {
-  sql.exec(
-    "INSERT INTO repo_events (type, action, actor, at, payload, notify) VALUES (?, ?, ?, ?, ?, ?)",
+  const at = ev.at ?? Date.now();
+  const [first, ...rest] =
+    ev.notify !== undefined ? notifyParts(ev.notify) : [undefined];
+  const insert = (
+    type: string,
+    action: string | null,
+    payload: JsonObject,
+    notify: NotifySpec | undefined,
+  ) => {
+    sql.exec(
+      "INSERT INTO repo_events (type, action, actor, at, payload, notify) VALUES (?, ?, ?, ?, ?, ?)",
+      type,
+      action,
+      JSON.stringify(ev.actor),
+      at,
+      JSON.stringify(payload),
+      notify !== undefined ? JSON.stringify(notify) : null,
+    );
+    return sql.exec<{ s: number }>("SELECT last_insert_rowid() AS s").one().s;
+  };
+  const seq = insert(
     ev.type,
     ev.action ?? null,
-    JSON.stringify(ev.actor),
-    ev.at ?? Date.now(),
-    JSON.stringify(ev.payload),
-    ev.notify !== undefined ? JSON.stringify(ev.notify) : null,
+    ev.payload as JsonObject,
+    first,
+  );
+  // The participants past one message's room, each slice an event of its own that only notify
+  // reads (events/queue.ts ROUTES; never in the feed or webhooks): everyone named is told.
+  rest.forEach((n, i) =>
+    insert(
+      NOTIFY_PART,
+      ev.type,
+      { of: seq, part: i + 2, parts: rest.length + 1 },
+      n,
+    ),
   );
   touchState(sql);
-  return sql.exec<{ s: number }>("SELECT last_insert_rowid() AS s").one().s;
+  return seq;
+}
+
+/** An event's further slice of participants (emit, notifyParts): notify's alone. */
+export const NOTIFY_PART = "githost.notify_part";
+/**
+ * The most a notify spec takes of one envelope (MAX_MESSAGE): the rest is the event's payload,
+ * which fit() truncates first, and the envelope's own fields.
+ */
+export const NOTIFY_ROOM = 64_000;
+
+/**
+ * `n` as specs of at most NOTIFY_ROOM bytes each, participants in order and split between them:
+ * one, `n` itself, when it fits. The first keeps the actor's look; the others are parts.
+ */
+export function notifyParts(n: NotifySpec): NotifySpec[] {
+  if (byteSize(n) <= NOTIFY_ROOM) return [n];
+  const { look: _l, ...rest } = n;
+  const base = byteSize({ ...rest, participants: [], part: true });
+  const out: NotifySpec[] = [];
+  let slice: NotifySpec["participants"] = [];
+  let size = base;
+  for (const p of n.participants) {
+    const k = byteSize(p) + 1;
+    if (slice.length > 0 && size + k > NOTIFY_ROOM) {
+      out.push({ ...rest, participants: slice });
+      slice = [];
+      size = base;
+    }
+    slice.push(p);
+    size += k;
+  }
+  out.push({ ...rest, participants: slice });
+  return out.map((s, i) =>
+    i === 0
+      ? { ...s, ...(n.look !== undefined ? { look: n.look } : {}) }
+      : { ...s, part: true },
+  );
 }
 
 type Row = {
@@ -489,7 +558,7 @@ export function recentEvents(
 }
 
 /** Fit an envelope in one queue message: past the cap the payload is `{truncated: true}`. */
-function fit(ev: RepoEvent | OrgEvent): RepoEvent | OrgEvent {
+export function fit(ev: RepoEvent | OrgEvent): RepoEvent | OrgEvent {
   if (byteSize(ev) <= MAX_MESSAGE) return ev;
   // The snapshot goes first (the item's next event carries a new one), then the payload, then notify.
   if ("involved" in ev && ev.involved !== undefined) {
