@@ -109,6 +109,9 @@ export async function tokenRoutes(
       403,
       "fine-grained tokens can't manage tokens; use a session or a full-access token",
     );
+  // A session's token lives as long as the session: a token it made would outlive it.
+  if (auth.actor.session !== undefined)
+    fail(403, "a session token can't manage tokens");
   const stub = accountStub(env, login);
   const target =
     auth.account !== null &&

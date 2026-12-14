@@ -10,6 +10,7 @@ import sessions0001 from "../../migrations/sessions/0001-sessions.sql";
 import sessions0002 from "../../migrations/sessions/0002-unheard.sql";
 import sessions0003 from "../../migrations/sessions/0003-goal-set.sql";
 import sessions0004 from "../../migrations/sessions/0004-goal-version.sql";
+import sessions0005 from "../../migrations/sessions/0005-session-tokens.sql";
 import type { Goal, SessionState } from "./runners";
 
 export const migrations: readonly Migration[] = [
@@ -17,6 +18,7 @@ export const migrations: readonly Migration[] = [
   { aspect: "sessions", version: 2, name: "unheard", sql: sessions0002 },
   { aspect: "sessions", version: 3, name: "goal-set", sql: sessions0003 },
   { aspect: "sessions", version: 4, name: "goal-version", sql: sessions0004 },
+  { aspect: "sessions", version: 5, name: "session-tokens", sql: sessions0005 },
 ];
 
 /** Sessions an agent keeps (newest); older ended ones go as new ones start. */
@@ -350,4 +352,45 @@ export function setListed(sql: SqlStorage, login: string, c: Compact): boolean {
       login.toLowerCase(),
     ).rowsWritten > 0
   );
+}
+
+/** Expired session tokens one mint deletes. */
+const PRUNE_TOKENS = 20;
+
+/** Keep a session token's hash; expired ones go a few at a time. */
+export function addToken(
+  sql: SqlStorage,
+  hash: string,
+  session: string,
+  now: number,
+  expiresAt: number,
+): void {
+  sql.exec(
+    "DELETE FROM session_tokens WHERE hash IN (SELECT hash FROM session_tokens WHERE expires_at <= ? LIMIT ?)",
+    now,
+    PRUNE_TOKENS,
+  );
+  sql.exec(
+    "INSERT INTO session_tokens (hash, session, created_at, expires_at) VALUES (?, ?, ?, ?)",
+    hash,
+    session,
+    now,
+    expiresAt,
+  );
+}
+
+/** The session a token stands for, if it hasn't expired and the session hasn't ended. */
+export function tokenSession(
+  sql: SqlStorage,
+  hash: string,
+  now: number,
+): string | undefined {
+  return sql
+    .exec<{ session: string }>(
+      `SELECT t.session FROM session_tokens t JOIN sessions s ON s.id = t.session
+       WHERE t.hash = ? AND t.expires_at > ? AND s.state != 'ended'`,
+      hash,
+      now,
+    )
+    .toArray()[0]?.session;
 }

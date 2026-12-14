@@ -133,6 +133,7 @@ A runner calls `/api/runner/…` with `Authorization: Bearer <its credential>`. 
 | `POST /api/runner/jobs/<id>/ack` `{"ok", …}` | `{"job", "sessions"}`: the job done, and the sessions its answer moved. A repeated ack changes nothing. |
 | `POST /api/runner/sessions/<id>/state` `{"state"}` | The session went to sleep (`asleep`) or is running again (`running`). |
 | `POST /api/runner/report` `{"sessions", "folders", "disk_free"}` | `{"stop", "unknown"}`: the reconcile, below. |
+| `POST /api/runner/sessions/<id>/token` | `{"token", "expires_at"}`: the session's token for the next hour, [below](#session-tokens). |
 | `PUT /api/runner/sessions/<id>/transcript?offset=N[&final=1]` (raw bytes) | `{"bytes", "final"}`: an append to the session's transcript, [below](#transcripts). |
 
 **Jobs.** A job is `{id, kind, agent: {login, name?, email?}, session, ends?, goal?, message?,
@@ -172,6 +173,23 @@ reports `ended`, with why, those it can no longer resume.
 Each call is two subrequests inside githost (the owner's account, which checks the credential,
 and the runner's queue), whatever the runner holds. A transcript append is five: those two, the
 agent's account twice, and one stored part.
+
+## Session tokens
+
+A session acts as its agent with a session token (`gha_…`), which the session's runner mints:
+`POST /api/runner/sessions/<id>/token` answers `{"token", "expires_at"}`, with `expires_at` in
+Unix seconds, an hour away. The runner mints the next one before that and hands it to the
+session. The token works with git (HTTP Basic, the agent's login and the token), the API and
+`/mcp`, with the agent's own reach, and `GET /api/me` says which `session` it is.
+
+It works until the hour is up or the session has ended, whichever is first. While the session is
+`stopping`, it still works, so the agent can push its work before the runner acks the stop. Once
+the session has ended, every use is 401 and minting another is 409. A session token can't create
+or rotate the agent's tokens (403): they would outlive the session.
+
+It can create agents (`POST /api/v3/user/agents`): a lead in a session starts workers, and
+they outlive the session by design, as things it made. Each new agent's initial token is that
+agent's own, never the session's.
 
 ## Transcripts
 
