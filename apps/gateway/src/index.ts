@@ -56,6 +56,7 @@ import {
 export { Registry } from "./registry";
 export { Repo } from "./repo";
 export { Account } from "./accounts/account";
+export { AccountDomain } from "./account/account-domain";
 export { Inbox } from "./events/inbox";
 export { RunnerQueue } from "./runners/runner-queue";
 import { isRunnerApi, runnerApi } from "./runners/runner-api";
