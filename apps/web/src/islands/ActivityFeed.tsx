@@ -85,7 +85,7 @@ function Mark({ name, kind }: { name: string; kind?: string | undefined }) {
 /** A ref as a chip, middle-shortened, full in its title. */
 const Chip = ({ name, full }: { name: string; full: string }) => (
   <span className="ref" title={full}>
-    {middleRef(name)}
+    <span className="ref-t">{middleRef(name)}</span>
   </span>
 );
 
