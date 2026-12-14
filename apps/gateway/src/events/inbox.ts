@@ -61,6 +61,7 @@ import { warnIfLarge } from "../storagewatch";
 import push0001 from "../../migrations/push/0001-devices.sql";
 import push0002 from "../../migrations/push/0002-mutes.sql";
 import push0003 from "../../migrations/push/0003-viewing.sql";
+import push0004 from "../../migrations/push/0004-repo-mutes-lowercase.sql";
 import stats0001 from "../../migrations/stats/0001-counts.sql";
 import { readStats, type StatsHour } from "./stats";
 import { markViewing } from "../push/presence";
@@ -259,6 +260,12 @@ export const INBOX_MIGRATIONS: readonly Migration[] = [
   { aspect: "push", version: 1, name: "devices", sql: push0001 },
   { aspect: "push", version: 2, name: "mutes", sql: push0002 },
   { aspect: "push", version: 3, name: "viewing", sql: push0003 },
+  {
+    aspect: "push",
+    version: 4,
+    name: "repo-mutes-lowercase",
+    sql: push0004,
+  },
   { aspect: "notify", version: 1, name: "slots", sql: notify0001 },
   { aspect: "notify", version: 2, name: "rings", sql: notify0002 },
   { aspect: "stats", version: 1, name: "counts", sql: stats0001 },

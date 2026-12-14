@@ -12,7 +12,10 @@ export type MuteKind = "thread" | "repo";
 
 export interface Mute {
   kind: MuteKind;
-  /** The thread's key (`acme/atlas|Issue|12`) or the repository's full name. */
+  /**
+   * The thread's key (`Acme/atlas|Issue|12`, as stored) or the repository's full name in lowercase:
+   * names are case-insensitive, so a repository mute holds however its name was typed.
+   */
   target: string;
   repo: string;
   label: string;
@@ -20,7 +23,11 @@ export interface Mute {
 }
 
 /** A subject's key begins with its repository's full name and a bar (events/inbox.ts deliver). */
-const prefixOf = (repo: string) => `${repo}|`;
+const prefixOf = (repo: string) => `${repo.toLowerCase()}|`;
+
+/** A mute's target as stored: a repository's name lowercased, a thread's key as it is. */
+const targetOf = (kind: MuteKind, target: string) =>
+  kind === "repo" ? target.toLowerCase() : target;
 
 /** Is this subject, or its repository, muted? One indexed read. */
 export function isMuted(sql: SqlStorage, key: string, repo: string): boolean {
@@ -29,7 +36,7 @@ export function isMuted(sql: SqlStorage, key: string, repo: string): boolean {
       .exec(
         "SELECT 1 FROM mutes WHERE (kind = 'thread' AND target = ?) OR (kind = 'repo' AND target = ?) LIMIT 1",
         key,
-        repo,
+        repo.toLowerCase(),
       )
       .toArray().length > 0
   );
@@ -61,11 +68,13 @@ export function getMute(
   kind: MuteKind,
   target: string,
 ): Mute | undefined {
-  return mutes(sql).find((m) => m.kind === kind && m.target === target);
+  const t = targetOf(kind, target);
+  return mutes(sql).find((m) => m.kind === kind && m.target === t);
 }
 
 /** Mute (idempotent: muting again keeps the first time), then drop what was waiting. */
-export function mute(sql: SqlStorage, m: Mute): Mute {
+export function mute(sql: SqlStorage, given: Mute): Mute {
+  const m = { ...given, target: targetOf(given.kind, given.target) };
   sql.exec(
     "INSERT OR IGNORE INTO mutes (kind, target, repo_name, label, created_at) VALUES (?, ?, ?, ?, ?)",
     m.kind,
@@ -84,8 +93,11 @@ export function unmute(
   target: string,
 ): boolean {
   return (
-    sql.exec("DELETE FROM mutes WHERE kind = ? AND target = ?", kind, target)
-      .rowsWritten > 0
+    sql.exec(
+      "DELETE FROM mutes WHERE kind = ? AND target = ?",
+      kind,
+      targetOf(kind, target),
+    ).rowsWritten > 0
   );
 }
 
@@ -104,7 +116,7 @@ export function clearMuted(
     sql.exec("DELETE FROM push_queue WHERE key = ?", target);
   else
     sql.exec(
-      "DELETE FROM push_queue WHERE substr(key, 1, ?) = ?",
+      "DELETE FROM push_queue WHERE lower(substr(key, 1, ?)) = ?",
       prefixOf(target).length,
       prefixOf(target),
     );
@@ -114,6 +126,6 @@ export function clearMuted(
 export function dropMutedPushes(sql: SqlStorage): void {
   sql.exec(
     `DELETE FROM push_queue WHERE key IN (SELECT target FROM mutes WHERE kind = 'thread')
-       OR EXISTS (SELECT 1 FROM mutes m WHERE m.kind = 'repo' AND substr(push_queue.key, 1, length(m.target) + 1) = m.target || '|')`,
+       OR EXISTS (SELECT 1 FROM mutes m WHERE m.kind = 'repo' AND lower(substr(push_queue.key, 1, length(m.target) + 1)) = m.target || '|')`,
   );
 }
