@@ -18,11 +18,11 @@ interface Props {
   /** The body's HTML from the gateway (body_html), its suggestion blocks marked. */
   html?: string | undefined;
   /** For a suggestion: the lines it would replace (from the comment's anchor), and the file. */
-  original?: string[] | null;
+  original?: string[] | null | undefined;
   /** Highlighting for `original`, line by line (null where none). */
-  originalTokens?: (Tokens | null)[];
+  originalTokens?: (Tokens | null)[] | undefined;
   path?: string;
-  empty?: string;
+  empty?: string | undefined;
 }
 const { text, html, original, originalTokens, path, empty = "No description provided." } = Astro.props;
 const hl = !!originalTokens?.some(Boolean);
@@ -54,7 +54,7 @@ const repo = Astro.params.repo;
           <table class:list={["code", hl && "hl"]}>
             <caption class="sr-only">Suggested change: removed lines, then added lines</caption>
             <tbody>
-              {(original ?? []).map((l, i) => <tr class="del"><td class="mk"><span aria-hidden="true">−</span><span class="sr-only">removed</span></td><td><Hl tokens={originalTokens?.[i]} text={l} /></td></tr>)}
+              {(original ?? []).map((l, i) => <tr class="del"><td class="mk"><span aria-hidden="true">−</span><span class="sr-only">removed</span></td><td><Hl tokens={originalTokens?.[i] ?? null} text={l} /></td></tr>)}
               {p.lines.map((l) => <tr class="add"><td class="mk"><span aria-hidden="true">+</span><span class="sr-only">added</span></td><td>{l}</td></tr>)}
               {p.lines.length === 0 && <tr><td class="mk"></td><td class="muted">(removes the lines)</td></tr>}
             </tbody>

@@ -8,7 +8,7 @@
 import { short } from "../lib/format";
 interface Props {
   oid: string | null | undefined;
-  href?: string;
+  href?: string | undefined;
 }
 const { oid, href } = Astro.props;
 ---

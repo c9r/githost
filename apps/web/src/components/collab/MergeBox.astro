@@ -14,6 +14,7 @@ import type { Blocker, Can, Pull, PullOverlap, PullReview, RequiredCheck } from 
 import { blockerChecks, checksFailing, headBranch, kindOf, ms, queueAbilities } from "../../lib/collab";
 import { ordinal } from "../../lib/collab-forms";
 import { commitPath, jobPath, queuePath, short, treePath } from "../../lib/format";
+import type { IconName } from "../icons";
 import Icon from "../Icon.astro";
 import Oid from "../Oid.astro";
 import Time from "../Time.astro";
@@ -57,7 +58,9 @@ const repeats = blockers.some((b) => norm(b.hint) === norm(can.why));
 // A required check githost must run that only a report answers (rule required_check_source):
 // "gate must be run by githost" / "builder-7 reported it; …". Waiting, not failing: amber.
 const reportedOnly = required.filter((x) => x.state === "reported");
-const sourceRow = () => {
+/** A blocker as the merge box lists it. */
+type Row = { cls: string; icon: IconName; lead: string; names: string[]; tail: string };
+const sourceRow = (): Row => {
   const names = reportedOnly.map((x) => x.context);
   const by = [...new Set(reportedOnly.map((x) => x.reported_by?.login).filter(Boolean))].join(" and ");
   const one = names.length <= 1;
@@ -71,14 +74,14 @@ const sourceRow = () => {
       : "A reported result doesn't count for this check. Push, and the workflow runs it.",
   };
 };
-const rowOf = (b: Blocker) =>
+const rowOf = (b: Blocker): Row =>
   b.rule === "required_check_source"
     ? sourceRow()
     : b.rule === "required_status_checks"
     ? { cls: b.reason === "checks failing" ? "bad" : "wait", icon: b.reason === "checks failing" ? "x-circle" : "clock", lead: b.reason === "checks failing" ? (blockerChecks(b).length === 1 ? "Required check failing" : "Required checks failing") : "Required checks running", names: blockerChecks(b), tail: "" }
     : b.rule === "strict"
       ? { cls: "wait", icon: "alert", lead: "", names: [], tail: `Behind ${pull.base.ref}: ${b.hint}.` }
-      : { cls: "wait", icon: "alert", lead: "", names: [], tail: `${b.reason[0].toUpperCase()}${b.reason.slice(1)}: ${b.hint}.` };
+      : { cls: "wait", icon: "alert", lead: "", names: [], tail: `${b.reason.charAt(0).toUpperCase()}${b.reason.slice(1)}: ${b.hint}.` };
 const approved = reviews.filter((r) => r.state === "APPROVED");
 const changes = reviews.filter((r) => r.state === "CHANGES_REQUESTED");
 const conflict = pull.mergeable === false;
@@ -218,7 +221,7 @@ const reviewHead = q === null && !can.ok && !pull.draft && !conflict && !failing
           <li class={r.cls} data-blocker={b.rule}>
             <span class="disc" aria-hidden="true"><Icon name={r.icon} /></span>
             <div class="mb-row">
-              <span class="mb-row-t">{r.lead || (b.rule === "strict" ? `Behind ${pull.base.ref}` : `${b.reason[0].toUpperCase()}${b.reason.slice(1)}`)}</span>
+              <span class="mb-row-t">{r.lead || (b.rule === "strict" ? `Behind ${pull.base.ref}` : `${b.reason.charAt(0).toUpperCase()}${b.reason.slice(1)}`)}</span>
               <span class="mb-row-d">
                 {r.lead && r.names.length > 0 && <>At <span class="mono">{headShort}</span>: {r.names.map((n, i) => { const h = hrefOf(n); return <>{i > 0 && ", "}{h ? <a href={h} class="mono">{n}</a> : <span class="mono">{n}</span>}</>; })}. </>}
                 {r.tail}
@@ -243,7 +246,7 @@ const reviewHead = q === null && !can.ok && !pull.draft && !conflict && !failing
               {alsoShown.map((o) => (
                 <li>
                   <p class="meta-line">
-                    <Who name={o.agent.login} kind={o.agent.type === "Bot" ? "agent" : "user"} size={16} forWhom={o.on_behalf_of?.login ?? null} />
+                    <Who name={o.agent.login} kind={o.agent.type === "Bot" ? "agent" : "user"} size={16} forWhom={o.on_behalf_of?.login} />
                     {o.branch && <><span aria-hidden="true">·</span><a class="mono" href={treePath(repo, o.branch)}>{o.branch}</a></>}
                     {o.pull_request && <><span aria-hidden="true">·</span><a href={o.pull_request.html_url}>#{o.pull_request.number}</a></>}
                     <span aria-hidden="true">·</span><span>pushed <Time at={ms(o.pushed_at)} /></span>

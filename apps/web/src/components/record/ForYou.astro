@@ -20,14 +20,12 @@ interface Props {
   issues?: Card[] | undefined;
   /** The page's project, for the board link beside the issues. */
   project?: string | undefined;
-  /** The default branch, for issues read from it. */
-  base?: string | undefined;
   /** The viewer: their own decision with feedback waiting reads "Feedback on: <title>". */
   me?: string | undefined;
   id: string;
   class?: string;
 }
-const { repo, rows, decisions = [], issues = [], project = "", base = "main", me, id, class: cls } = Astro.props;
+const { repo, rows, decisions = [], issues = [], project = "", me, id, class: cls } = Astro.props;
 const feedbackFor = (d: Decision) => d.feedback !== null && me !== undefined && d.asked_by !== null && d.asked_by.login === me;
 const head = rows.slice(0, 5);
 const rest = rows.slice(5);

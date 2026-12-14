@@ -62,9 +62,6 @@ const awaiting = undecided.filter((r) => !onAuthorsMove(r));
 const onAuthor = undecided.filter(onAuthorsMove);
 const truncated = page.cursor !== null;
 const motion = blocked.length + onAuthor.length + drafts.length;
-// An empty "Ready for review" doesn't hold the second place above groups that have rows: it
-// becomes one muted line after them. With nothing open at all it stays, with how to open one.
-const awaitingInPlace = awaiting.length > 0 || motion === 0;
 
 // Since you last looked: the person's own read marker (FEED_MARK), kept server-side so a phone and a
 // laptop share one place. PUT with at 0 reads it without moving it (markers only move forward); a
@@ -268,7 +265,7 @@ const cloneCommand = `git clone ${Astro.url.protocol}//${Astro.url.host}/${me?.n
                           : r.state === "rejected" ? "Has changes requested" : "Has new review comments since the last push"}</p>
                       </div>
                       <div class="item-act">{failingRequired(r).length > 0
-                        ? <a class="btn btn-sm" href={failingRequired(r).length === 1 ? (failingRequired(r)[0].url ?? `${reviewPath(r.repo, r.id)}#checks`) : `${reviewPath(r.repo, r.id)}#checks`}>{failingRequired(r).length === 1 ? "View check" : "View checks"}<span class="sr-only"> {r.title}</span></a>
+                        ? <a class="btn btn-sm" href={(failingRequired(r).length === 1 ? failingRequired(r)[0]?.url : undefined) ?? `${reviewPath(r.repo, r.id)}#checks`}>{failingRequired(r).length === 1 ? "View check" : "View checks"}<span class="sr-only"> {r.title}</span></a>
                         : <a class="btn btn-sm" href={`${reviewPath(r.repo, r.id)}#comments`}>View comments<span class="sr-only"> {r.title}</span></a>}</div>
                     </li>
                   ))}

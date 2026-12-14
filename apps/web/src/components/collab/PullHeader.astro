@@ -26,9 +26,9 @@ interface Props {
   tab: "conversation" | "commits" | "files";
   note?: { kind: "ok" | "bad"; text: string } | null;
   /** Show an Edit button (the title and description), to the author and triagers. */
-  editHref?: string;
+  editHref?: string | undefined;
   /** The viewer's login: the Next line says when the move is theirs. */
-  me?: string;
+  me?: string | undefined;
   /** The viewer may review: a pull ready for review with no one named wants their view too. */
   canWeighIn?: boolean;
   /** Counts the page knows better than the pull's own fields (e.g. after loading the list). */

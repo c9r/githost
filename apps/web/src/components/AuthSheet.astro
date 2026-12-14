@@ -13,7 +13,7 @@ interface Props {
   title: string;
   pageTitle?: string;
   /** One line under the heading. */
-  sub?: string;
+  sub?: string | undefined;
 }
 const { title, pageTitle, sub } = Astro.props;
 ---

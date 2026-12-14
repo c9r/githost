@@ -15,7 +15,7 @@ interface Props {
   /** Anchor prefix of each file's diff: `#${idPrefix}${i}`. Default "f". */
   idPrefix?: string;
   /** The count when the list is a page of more. Default files.length. */
-  total?: number;
+  total?: number | undefined;
   /** After the count, e.g. " · page 1 of 3". */
   note?: string;
 }

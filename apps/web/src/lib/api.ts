@@ -199,6 +199,7 @@ export interface RepoDetail {
   /** `owner/name`, and the owning account (`acceptance` for acceptance repositories). */
   full_name?: string;
   owner?: string;
+  visibility: "private" | "public";
   /** The repository's stored id: what a read marker names it by, so a rename keeps it. */
   id?: number;
   url: string;
@@ -318,8 +319,7 @@ export interface Blame {
   /** `account`: the author's account where the email names one (a claim; docs/API.md). */
   commits: Record<
     string,
-    Commit & {
-      pushedBy?: undefined;
+    Omit<Commit, "pushedBy"> & {
       account?: { login: string; type: "User" | "Bot" } | null;
     }
   >;
@@ -658,6 +658,8 @@ export interface CodeSearch {
     name: string;
     path: string;
     sha: string;
+    /** The contents API URL, `?ref=` the commit searched. */
+    url: string;
     html_url: string;
     score: number;
     language: string | null;
@@ -915,8 +917,9 @@ export class ApiError extends Error {
   }
 }
 
-/** The engine refused a walk over its caps (blame, log, compare): a 422 whose error is its "Timeout: …". */
-export function overCap(e: unknown): e is ApiError {
+/** The engine refused a walk over its caps (blame, log, compare): a 422 whose error is its "Timeout: …".
+ *  Not a type guard: false says nothing about whether `e` is an ApiError. */
+export function overCap(e: unknown): boolean {
   return (
     e instanceof ApiError &&
     e.status === 422 &&
@@ -1143,13 +1146,13 @@ export function api(
       runs: (
         r: string,
         q: {
-          workflow?: string | number;
-          actor?: string;
-          branch?: string;
-          status?: string;
-          event?: string;
-          page?: number;
-          per_page?: number;
+          workflow?: string | number | undefined;
+          actor?: string | undefined;
+          branch?: string | undefined;
+          status?: string | undefined;
+          event?: string | undefined;
+          page?: number | undefined;
+          per_page?: number | undefined;
         } = {},
       ) => {
         const { workflow, ...rest } = q;
@@ -1589,21 +1592,36 @@ export function api(
     /** 204; 422 for acceptance repositories; 503 (Retry-After) when it can't be deleted just now (nothing removed). */
     deleteRepo: (r: string) => call<void>("DELETE", repo(r)),
     refs: (r: string) => call<Ref[]>("GET", `${repo(r)}/refs`),
-    log: (r: string, q: { limit?: number; before?: number } = {}) =>
-      call<LogEntry[]>("GET", `${repo(r)}/log`, q),
+    log: (
+      r: string,
+      q: { limit?: number | undefined; before?: number | undefined } = {},
+    ) => call<LogEntry[]>("GET", `${repo(r)}/log`, q),
     commits: (
       r: string,
-      q: { ref?: string; limit?: number; after?: string } = {},
+      q: {
+        ref?: string | undefined;
+        limit?: number | undefined;
+        after?: string | undefined;
+      } = {},
     ) => call<Commit[]>("GET", `${repo(r)}/commits`, q),
     commit: (r: string, oid: string, q?: { hl?: 1 }) =>
       call<CommitDetail>("GET", `${repo(r)}/commits/${seg(oid)}`, q),
     /** The pull requests that landed as this commit (merge, squash or rebase), and open ones headed at it. */
     commitPulls: (r: string, oid: string) =>
       call<Pull[]>("GET", `${v3(r)}/commits/${seg(oid)}/pulls`),
-    tree: (r: string, q: { ref?: string; path?: string; limit?: number }) =>
-      call<Tree>("GET", `${repo(r)}/tree`, q),
+    tree: (
+      r: string,
+      q: {
+        ref?: string | undefined;
+        path?: string | undefined;
+        limit?: number | undefined;
+      },
+    ) => call<Tree>("GET", `${repo(r)}/tree`, q),
     /** The directory's README, or null when it has none. */
-    readme: (r: string, q: { ref?: string; path?: string }) =>
+    readme: (
+      r: string,
+      q: { ref?: string | undefined; path?: string | undefined },
+    ) =>
       call<Readme>("GET", `${repo(r)}/readme`, q).catch((e) => {
         if (
           e instanceof ApiError &&
@@ -1620,7 +1638,7 @@ export function api(
         `${repo(r)}/record`,
         project !== "" ? { project } : undefined,
       ),
-    blob: (r: string, q: { ref?: string; path: string }) =>
+    blob: (r: string, q: { ref?: string | undefined; path: string }) =>
       call<Blob>("GET", `${repo(r)}/blob`, q),
     /** One decision file, with what this viewer may do (docs/api/record.md "Decisions"): 404 when there's none at `path`. */
     /** Issue files and database issues together, with both states' counts (docs/api/record.md "Conversations, one model"): one Repo DO read. */
@@ -1751,16 +1769,16 @@ export function api(
         files?: { [path: string]: string | null };
       }>("POST", `${v3(r)}/files`, undefined, body),
     /** The file as highlighted HTML lines (text escaped by the engine); `lines: null` if not highlighted. */
-    highlight: (r: string, q: { ref?: string; path: string }) =>
+    highlight: (r: string, q: { ref?: string | undefined; path: string }) =>
       call<Highlight>("GET", `${repo(r)}/highlight`, q),
 
     /** Pull requests across every repository the caller reads: one page (limit ≤ 100), `cursor` for the next. */
     reviewIndex: (
       q: {
-        state?: string;
-        order?: "recent" | "waiting";
-        limit?: number;
-        after?: string;
+        state?: string | undefined;
+        order?: "recent" | "waiting" | undefined;
+        limit?: number | undefined;
+        after?: string | undefined;
         repo?: string;
       } = {},
     ) => call<ReviewPage>("GET", "/pulls", q),
@@ -1771,7 +1789,12 @@ export function api(
     /** History of a file or directory; `next` is the cursor for the following page. */
     history: async (
       r: string,
-      q: { ref?: string; path: string; limit?: number; cursor?: string },
+      q: {
+        ref?: string | undefined;
+        path: string;
+        limit?: number | undefined;
+        cursor?: string | undefined;
+      },
     ): Promise<HistoryPage> => {
       const { data, headers } = await send<Commit[]>(
         "GET",
@@ -1815,8 +1838,14 @@ export function api(
         trimmed: headers.get("x-githost-members") === "trimmed",
       };
     },
-    blame: (r: string, q: { ref?: string; path: string; ranges?: string }) =>
-      call<Blame>("GET", `${repo(r)}/blame`, q),
+    blame: (
+      r: string,
+      q: {
+        ref?: string | undefined;
+        path: string;
+        ranges?: string | undefined;
+      },
+    ) => call<Blame>("GET", `${repo(r)}/blame`, q),
     branches: (r: string, q: { page?: number; per_page?: number } = {}) =>
       call<Branches>("GET", `${repo(r)}/branches`, q),
     /** A page of tags, newest first, each with its release (one call). */

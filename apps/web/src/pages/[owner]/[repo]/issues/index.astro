@@ -25,8 +25,9 @@ import { flash, load } from "../../../../lib/page";
 const name = repoParam(Astro.params);
 const { api } = Astro.locals;
 const sp = Astro.url.searchParams;
+const state: "open" | "closed" | "all" = sp.get("state") === "closed" ? "closed" : sp.get("state") === "all" ? "all" : "open";
 const f: ListFilter = {
-  state: sp.get("state") === "closed" ? "closed" : sp.get("state") === "all" ? "all" : "open",
+  state,
   label: sp.get("label") ?? undefined,
   assignee: sp.get("assignee") ?? undefined,
   milestone: sp.get("milestone") ?? undefined,
@@ -40,7 +41,7 @@ const PER = 50; // the conversations list's page (conversations/model.ts PAGE)
 const data = await load(Astro, () =>
   Promise.all([
     api.repo(name),
-    api.conversations(name, { state: f.state, label: f.label, assignee: f.assignee, milestone: f.milestone, author: f.author, cursor: (pageNo - 1) * PER }),
+    api.conversations(name, { state, label: f.label, assignee: f.assignee, milestone: f.milestone, author: f.author, cursor: (pageNo - 1) * PER }),
     api.labels(name),
     api.milestones(name, "all"),
     api.assignees(name),
@@ -121,7 +122,7 @@ const caption = `${f.state === "all" ? "All" : f.state === "open" ? "Open" : "Cl
             <span>{i.kind === "file" ? i.path : `#${i.number ?? 0}`}</span>
             {i.author !== null && (i.created !== null || i.author.login !== null) && <><span class="sep" aria-hidden="true">·</span>
               {/* One phrase, so the meta line's separator spacing doesn't open a gap before "by". */}
-              <span class="opened-by">opened{i.created !== null && <> <Time at={ms(i.created)} /></>} by {i.author.login !== null ? <Who name={i.author.login} kind={i.author.kind} size={16} /> : i.author.name}</span></>}
+              <span class="opened-by">opened{i.created !== null && <> <Time at={ms(i.created)} /></>} by {i.author.login !== null ? <Who name={i.author.login} kind={i.author.kind ?? undefined} size={16} /> : i.author.name}</span></>}
           </Fragment>
           {i.assignees.length > 0 || i.comments > 0 ? (
             <Fragment slot="side">

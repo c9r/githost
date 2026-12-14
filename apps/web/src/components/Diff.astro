@@ -14,7 +14,7 @@ interface Props {
   /** The files beside a FileTree, as on a pull request's Files changed (compare). */
   tree?: boolean;
   /** With `tree`: the count when the files are the first of more. */
-  total?: number;
+  total?: number | undefined;
 }
 const { files, comments = [], idPrefix = "f", tree = false, total } = Astro.props;
 const adds = files.reduce((s, f) => s + f.additions, 0);

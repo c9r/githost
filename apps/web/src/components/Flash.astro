@@ -19,7 +19,7 @@ interface Props {
   class?: string;
 }
 const { variant = "default", title, focus = false, live = focus, class: cls } = Astro.props;
-const icon: Record<string, IconName> = { default: "info", success: "check-circle", danger: "alert", attention: "alert" };
+const icon: Record<NonNullable<Props["variant"]>, IconName> = { default: "info", success: "check-circle", danger: "alert", attention: "alert" };
 const role = live ? (variant === "danger" ? "alert" : "status") : undefined;
 ---
 <div class:list={["flash", `flash-${variant === "default" ? "accent" : variant}`, cls]} role={role} {...(focus ? { tabindex: "-1", "data-focus-on-load": "" } : {})}>

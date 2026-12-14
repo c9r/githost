@@ -21,8 +21,8 @@ interface Props {
   title: string;
   class?: string;
   /** The tone of the "why" line's icon: whose move or what blocks. */
-  whyTone?: "author" | "reviewers" | "merger" | "bad" | "ok" | null;
-  whyIcon?: IconName | null;
+  whyTone?: "author" | "reviewers" | "merger" | "bad" | "ok" | null | undefined;
+  whyIcon?: IconName | null | undefined;
   /** The move is the viewer's own: the sentence carries weight. */
   whyMine?: boolean;
   /** A place in line (the merge queue page): the disc carries the number instead of the state. */

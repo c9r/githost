@@ -119,7 +119,7 @@ const safe = (u: string | null) => (u && (u.startsWith("/") || /^https?:\/\//.te
           <li class="check-row">
             <StateLabel kind="run" state={r.void ? "waiting" : r.state} label={r.void ? `${ciWord(r.state)} · not counted` : ciWord(r.state)} size="sm" />
             <span class="check-name">{href ? <a href={href}>{r.name}</a> : r.name}{requiredNames.has(r.name) && <> <Label size="sm">Required</Label></>}{r.void && <span class="check-void small"> · githost must run it</span>}{r.detail && <span class="muted small"> · {r.run ? r.detail : <q class="check-said">{r.detail}</q>}</span>}</span>
-            <span class="check-side small muted">{r.run ? <span class="nowrap">run by githost</span> : <span class="check-by">reported by <Who name={r.by.login} kind={r.by.type} size={16} forWhom={r.by.agent_owner?.login ?? owners.get(r.by.login) ?? null} /></span>}{r.took && <span class="nowrap">· {r.took}</span>}</span>
+            <span class="check-side small muted">{r.run ? <span class="nowrap">run by githost</span> : <span class="check-by">reported by <Who name={r.by.login} kind={r.by.type === "Bot" ? "Bot" : "User"} size={16} forWhom={r.by.agent_owner?.login ?? owners.get(r.by.login)} /></span>}{r.took && <span class="nowrap">· {r.took}</span>}</span>
             {canApprove && r.approve && (
               <form method="post" action={runPath(repo, r.approve)}><input type="hidden" name="action" value="approve" /><Button type="submit" size="sm" icon="check">Approve and run</Button></form>
             )}
@@ -141,7 +141,7 @@ const safe = (u: string | null) => (u && (u.startsWith("/") || /^https?:\/\//.te
           <li class="box-row check-row">
             <StateLabel kind="run" state={r.void ? "waiting" : r.state} label={r.void ? `${ciWord(r.state)} · not counted` : ciWord(r.state)} size="sm" />
             <span class="check-name">{href ? <a href={href}>{r.name}</a> : r.name}{requiredNames.has(r.name) && <> <Label size="sm">Required</Label></>}{r.void && <span class="check-void small"> · githost must run it</span>}{r.detail && <span class="muted small"> · {r.run ? r.detail : <q class="check-said">{r.detail}</q>}</span>}</span>
-            <span class="check-side small muted">{r.run ? <span class="nowrap">run by githost</span> : <span class="check-by">reported by <Who name={r.by.login} kind={r.by.type} size={16} forWhom={r.by.agent_owner?.login ?? owners.get(r.by.login) ?? null} /></span>}{r.took && <span class="nowrap">· {r.took}</span>}</span>
+            <span class="check-side small muted">{r.run ? <span class="nowrap">run by githost</span> : <span class="check-by">reported by <Who name={r.by.login} kind={r.by.type === "Bot" ? "Bot" : "User"} size={16} forWhom={r.by.agent_owner?.login ?? owners.get(r.by.login)} /></span>}{r.took && <span class="nowrap">· {r.took}</span>}</span>
             {canApprove && r.approve && (
               <form method="post" action={runPath(repo, r.approve)}><input type="hidden" name="action" value="approve" /><Button type="submit" size="sm" icon="check">Approve and run</Button></form>
             )}

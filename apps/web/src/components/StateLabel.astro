@@ -23,7 +23,7 @@ interface Props {
   state: State | string;
   kind?: StateKind;
   /** The word shown; defaults to the state, in words. */
-  label?: string;
+  label?: string | undefined;
   size?: "sm" | "md";
   /** For a page whose island keeps the label current (the session page). */
   id?: string;

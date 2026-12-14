@@ -11,7 +11,7 @@ interface Props {
   variant?: "default" | "accent" | "success" | "danger" | "done" | "attention";
   size?: "sm" | "md";
   title?: string;
-  class?: string;
+  class?: string | undefined;
 }
 const { variant = "default", size = "md", title, class: cls } = Astro.props;
 ---

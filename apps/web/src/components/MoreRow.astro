@@ -58,7 +58,7 @@ const action = kind === "earlier" ? "Show" : "Load more";
       el.id = "more-live";
       el.className = "sr-only";
       el.setAttribute("aria-live", "polite");
-      document.body.append(el);
+      document.body.appendChild(el);
     }
     return el;
   })();
