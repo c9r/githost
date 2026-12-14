@@ -194,7 +194,10 @@ export function refuse(
 ): Query<{ reason: string }[]> {
   // `cond` is SQL from a constant in code (never a value: those are bound in `params`).
   return {
-    sql: "INSERT INTO refusals (reason) SELECT ? WHERE " + cond + " RETURNING reason",
+    sql:
+      "INSERT INTO refusals (reason) SELECT ? WHERE " +
+      cond +
+      " RETURNING reason",
     params: [reason, ...params],
   };
 }

@@ -1,11 +1,7 @@
 // Repository search over DB_ACCOUNTS (S2, projects/platform/notebooks/search.md): the directory's
 // repo_facts (written from Repo DO state messages, by repository id, an hour's step for pushed_at),
 // where repos_fts follows by triggers, even through INSERT OR REPLACE.
-import {
-  env,
-  runInDurableObject,
-  SELF,
-} from "cloudflare:test";
+import { env, runInDurableObject, SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { forgetFacts, indexFacts } from "../src/directory/facts-d1";
 import { releaseRepo } from "../src/directory/repos-d1";
@@ -80,7 +76,8 @@ describe("repository search (S2)", () => {
     // Created private (the acceptance interface's): no facts in the directory; its tenant has them.
     expect(await row(a)).toBeNull();
     // Turned public: a row at once, filled by the next state message. A late, older event never undoes a newer one.
-    await indexFacts(e, 
+    await indexFacts(
+      e,
       [],
       [
         { id: a, seq: 3, public: true },
@@ -175,7 +172,11 @@ describe("repository search (S2)", () => {
       (await search("srs pushed:>2020-01-01")).rows.map((r) => r.repo),
     ).toEqual(["srs-a"]);
     // Turned public again: the row is kept, and the index doesn't grow.
-    await indexFacts(e, [], [{ id: await idOf("srs-a"), seq: 9, public: true }]);
+    await indexFacts(
+      e,
+      [],
+      [{ id: await idOf("srs-a"), seq: 9, public: true }],
+    );
     expect(await ftsCount()).toBe(before);
     await e.accounts.prepare(
       "INSERT INTO repos_fts (repos_fts) VALUES ('integrity-check')",

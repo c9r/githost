@@ -25,8 +25,6 @@ function normalizeName(n: string): string | undefined {
     : undefined;
 }
 
-
-
 /** The settings from their stored values (JSON-decoded, by key), as D1 holds them. */
 function settingsFrom(get: (key: string) => unknown): SignIn.Settings {
   const join = get("join");
@@ -47,7 +45,6 @@ function settingsFrom(get: (key: string) => unknown): SignIn.Settings {
 type PolicyChange = Omit<SignIn.Policy, "verifiedEmail"> & {
   verifiedEmail?: boolean;
 };
-
 
 /** A domain as an administrator may list it: `example.com`, lowercased; undefined if it isn't one. */
 function normalizeDomain(d: string): string | undefined {

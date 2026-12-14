@@ -37,7 +37,7 @@ describe("sign-in reads D1, and writes only on change", () => {
     expect(u.status).toBe(201);
     const me = ext("401", "dee@example.org");
     // Unknown to D1: signinResolve answers.
-    expect(await signinUnchanged(env.accounts, me)).toBeUndefined();
+    expect(await signinUnchanged(env.DB_ACCOUNTS, me)).toBeUndefined();
     expect(
       await signinLink(env, "sd-dee", me, me.email, {
         at: { createdAt: 1000, lastUsedAt: 2000 },
@@ -45,23 +45,27 @@ describe("sign-in reads D1, and writes only on change", () => {
       }),
     ).toBe("ok");
     // Last used long ago: this sign-in stamps it.
-    expect(await signinUnchanged(env.accounts, me)).toBeUndefined();
+    expect(await signinUnchanged(env.DB_ACCOUNTS, me)).toBeUndefined();
     const r = await signinResolve(env, me, { claim: false });
     expect(r).toEqual({ login: "sd-dee", claimed: false });
     // D1's primary has the stamp, so the next sign-in reads D1 alone.
-    expect(await signinUnchanged(env.accounts, me)).toBe("sd-dee");
-    expect(await signinUnchanged(env.accounts, { ...me, email: null })).toBe(
+    expect(await signinUnchanged(env.DB_ACCOUNTS, me)).toBe("sd-dee");
+    expect(await signinUnchanged(env.DB_ACCOUNTS, { ...me, email: null })).toBe(
       "sd-dee",
     );
     // A new email, or a day on: signinResolve records it.
     expect(
-      await signinUnchanged(env.accounts, {
+      await signinUnchanged(env.DB_ACCOUNTS, {
         ...me,
         email: "dee@example.com",
       }),
     ).toBeUndefined();
     expect(
-      await signinUnchanged(env.accounts, me, Date.now() + LAST_USED_STEP_MS),
+      await signinUnchanged(
+        env.DB_ACCOUNTS,
+        me,
+        Date.now() + LAST_USED_STEP_MS,
+      ),
     ).toBeUndefined();
   });
 
@@ -86,7 +90,7 @@ describe("sign-in reads D1, and writes only on change", () => {
         }),
       ).toBe("ok");
     await signinResolve(env, drop, { claim: false });
-    expect(await signinUnchanged(env.accounts, drop)).toBe("sd-ula");
+    expect(await signinUnchanged(env.DB_ACCOUNTS, drop)).toBe("sd-ula");
     const both = [
       { provider: "github", issuer: "https://github.com" },
       { provider: "google", issuer: "https://accounts.google.com" },
@@ -99,9 +103,11 @@ describe("sign-in reads D1, and writes only on change", () => {
         both,
       ),
     ).toBe("ok");
-    expect(await signinUnchanged(env.accounts, drop)).toBeUndefined();
-    const row = await env.accounts.withSession("first-primary")
-      .prepare("SELECT 1 FROM SignInIdentity WHERE provider = ? AND subject = ?")
+    expect(await signinUnchanged(env.DB_ACCOUNTS, drop)).toBeUndefined();
+    const row = await env.DB_ACCOUNTS.withSession("first-primary")
+      .prepare(
+        "SELECT 1 FROM SignInIdentity WHERE provider = ? AND subject = ?",
+      )
       .bind(drop.provider, drop.subject)
       .first();
     expect(row).toBeNull();

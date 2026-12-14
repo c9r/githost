@@ -78,9 +78,7 @@ function emailInUseQuery(emails: readonly string[]): Query<{ one: number }[]> {
   };
 }
 
-function openInviteQuery(
-  emails: readonly string[],
-): Query<SignIn.InviteVal[]> {
+function openInviteQuery(emails: readonly string[]): Query<SignIn.InviteVal[]> {
   return {
     sql:
       "SELECT " +
@@ -282,8 +280,7 @@ function identityOfQuery(
   ref: UnlinkRef,
 ): Query<{ provider: string }[]> {
   return {
-    sql:
-      "SELECT provider FROM SignInIdentity WHERE loginLc = ? AND provider = ? AND subject = ?",
+    sql: "SELECT provider FROM SignInIdentity WHERE loginLc = ? AND provider = ? AND subject = ?",
     params: [lc(login), ref.provider, ref.subject],
   };
 }
@@ -446,10 +443,7 @@ export async function signinJoin(
             " IS NOT ? OR EXISTS (SELECT 1 FROM SignInIdentity WHERE email IN (SELECT value FROM json_each(?)))",
           [a.policy, JSON.stringify(ext.emails)],
         ),
-        ...makeAccountQueries(
-          { login, type: "User", siteAdmin: o.claim },
-          at,
-        ),
+        ...makeAccountQueries({ login, type: "User", siteAdmin: o.claim }, at),
         insertIdentityQuery({ ...keyOfDef(ext), login, email }, at),
         ...(email !== null && email !== ""
           ? [useInviteQuery(login, email, at)]

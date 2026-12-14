@@ -98,9 +98,7 @@ export function insertAccountTenantQuery(
 }
 
 /** A root account's own tenant. */
-export function insertTenantQuery(
-  login: string,
-): Query<{ id: number }[]> {
+export function insertTenantQuery(login: string): Query<{ id: number }[]> {
   return {
     sql:
       "INSERT OR IGNORE INTO tenants (id, kind) " +

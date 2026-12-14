@@ -1489,10 +1489,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     const limit = limitParam(url, PAGE, PAGE);
     return namePage(
       url,
-      await exportAccounts(env, 
-        url.searchParams.get("after") ?? "",
-        limit,
-      ),
+      await exportAccounts(env, url.searchParams.get("after") ?? "", limit),
       limit,
     );
   }

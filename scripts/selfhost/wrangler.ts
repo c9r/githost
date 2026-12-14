@@ -341,7 +341,9 @@ export function recordingWrangler({
         );
       d.migrated = (d.migrated ?? 0) + 1;
       save();
-      return ok(`Migrations to be applied: none pending for ${name}\n✅ ${name} is up to date`);
+      return ok(
+        `Migrations to be applied: none pending for ${name}\n✅ ${name} is up to date`,
+      );
     }
     if (c0 === "d1" && c1 === "info") {
       rec("read");

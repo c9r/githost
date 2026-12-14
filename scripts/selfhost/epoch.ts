@@ -29,7 +29,7 @@ export function epochRefusal(
     return undefined;
   return (
     `this instance keeps its directory (accounts, repositories, sign-in) in the Registry Durable Object, and ${version} keeps it in D1: there is no upgrade in place.\n` +
-    "  Move it instead: with the release it runs now, `pnpm backup` the instance; deploy this release as a new instance (`pnpm selfhost` with new resource names); then restore the backup into it (docs/selfhost/backup.md, \"Restore a whole instance\").\n" +
+    '  Move it instead: with the release it runs now, `pnpm backup` the instance; deploy this release as a new instance (`pnpm selfhost` with new resource names); then restore the backup into it (docs/selfhost/backup.md, "Restore a whole instance").\n' +
     "  Nothing was built, applied or deployed."
   );
 }

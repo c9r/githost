@@ -371,8 +371,7 @@ export async function indexConsumer(
   // messages carry (the newest per repository): one call, if any.
   const vis = visibilityChanges(ready);
   const facts = factChanges(ready);
-  if (vis.length > 0 || facts.length > 0)
-    await indexFacts(env, facts, vis);
+  if (vis.length > 0 || facts.length > 0) await indexFacts(env, facts, vis);
 }
 
 /** Repository search's facts from a batch's state messages: the newest `v` per repository id (S2). */

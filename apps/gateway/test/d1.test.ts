@@ -120,7 +120,9 @@ describe("the directory's writes under concurrency", () => {
     );
     expect(made.filter((m) => !("error" in m))).toHaveLength(1);
     expect(
-      made.filter((m) => "error" in m).map((m) => ("error" in m ? m.error : "")),
+      made
+        .filter((m) => "error" in m)
+        .map((m) => ("error" in m ? m.error : "")),
     ).toEqual(Array(7).fill("exists"));
   });
 
@@ -139,9 +141,9 @@ describe("the directory's writes under concurrency", () => {
       ),
     );
     expect(made.filter((m) => !("error" in m))).toHaveLength(2);
-    expect(made.filter((m) => "error" in m && m.error === "limit")).toHaveLength(
-      4,
-    );
+    expect(
+      made.filter((m) => "error" in m && m.error === "limit"),
+    ).toHaveLength(4);
   });
 
   it("a create is pending until settled; a delete holds the name until released", async () => {

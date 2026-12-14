@@ -631,8 +631,7 @@ async function retireAgent(c: V3Ctx): Promise<Response> {
     );
   if ("check" in r) return ghFail(403, "Forbidden");
   const a = r.account;
-  if (!r.already)
-    await setRetired(c.env, a.login, a.retiredAt!);
+  if (!r.already) await setRetired(c.env, a.login, a.retiredAt!);
   // Its runner ends its session and deletes its folder, keeping its work first.
   if (r.runnerJob !== undefined)
     await runnerQueueStub(c.env, r.runnerJob.runner).enqueue(

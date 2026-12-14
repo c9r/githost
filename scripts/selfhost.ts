@@ -521,8 +521,9 @@ try {
         sql,
       ]);
       if (q.code === 0)
-        return (JSON.parse(q.stdout) as { results?: Record<string, unknown>[] }[])
-          .flatMap((r) => r.results ?? []);
+        return (
+          JSON.parse(q.stdout) as { results?: Record<string, unknown>[] }[]
+        ).flatMap((r) => r.results ?? []);
       if (isNotFound(q)) return [];
       return fail(
         `wrangler d1 execute ${rn(accountsDb.name)} (${what}) failed:\n${said(q)}`,
@@ -935,7 +936,15 @@ try {
   for (const d of res.d1) {
     say(`  wrangler d1 migrations apply ${rn(d.name)} --remote`);
     await must(
-      ["d1", "migrations", "apply", rn(d.name), "--remote", "-c", gatewayCfgName],
+      [
+        "d1",
+        "migrations",
+        "apply",
+        rn(d.name),
+        "--remote",
+        "-c",
+        gatewayCfgName,
+      ],
       { cwd: gatewayDir, show: !dryRun },
     );
   }
