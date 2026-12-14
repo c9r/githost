@@ -6,7 +6,8 @@
 //   brings everyone else's files) never refuses;
 // - on the default branch, a push is judged on old → new;
 // - a token's paths narrow further, and say so;
-// - POST /files (and so MCP commit_files) refuses the same way;
+// - POST /files (and so MCP commit_files) refuses the same way, and so do merging a pull
+//   request and entering the merge queue, judged on the pull request's changes;
 // - reads aren't narrowed; a writer with no paths pays nothing (no header to the engine).
 import type { Helpers } from "./types.ts";
 
@@ -384,6 +385,55 @@ export async function run(t: Helpers): Promise<void> {
         403,
         `POST /files outside the worker's grant: ${files.text}`,
       );
+    },
+  );
+
+  await check(
+    "path grants: merging and entering the merge queue are judged on the pull request's changes",
+    async () => {
+      // The lead opens two pull requests: one changes README.md, the other projects/geo/ only.
+      // The geo writer can't merge or queue the first (the 403 names the path and the grant), and
+      // merges the second.
+      const pr = async (branch: string, path: string) => {
+        await git(W, "checkout", "-q", "-B", branch, "origin/main");
+        await put(W, path, `${branch}\n`);
+        await commit(W, branch);
+        await git(
+          W,
+          "push",
+          "-q",
+          remote(R, lead),
+          `HEAD:refs/heads/${branch}`,
+        );
+        return (
+          await ok<{ number: number }>("POST", `${V}/pulls`, {
+            auth: bearer(lead),
+            body: { title: branch, head: branch, base: "main" },
+          })
+        ).number;
+      };
+      await git(W, "fetch", "-q", "origin");
+      const out = await pr("pg-readme", "README.md");
+      const inside = await pr("pg-geo", "projects/geo/merged.md");
+      const m = await call("PUT", `${V}/pulls/${out}/merge`, {
+        auth: bearer(w),
+        body: {},
+      });
+      eq(m.status, 403, `merging README.md: ${m.text}`);
+      expect(
+        m.text.includes("README.md") && m.text.includes(`${w.name}'s grant`),
+        `the refusal names the path and the grant: ${m.text}`,
+      );
+      const q = await call("PUT", `${V}/pulls/${out}/queue`, {
+        auth: bearer(w),
+        body: {},
+      });
+      eq(q.status, 403, `queueing README.md: ${q.text}`);
+      const g = await call("PUT", `${V}/pulls/${inside}/merge`, {
+        auth: bearer(w),
+        body: {},
+      });
+      eq(g.status, 200, `merging projects/geo/ only: ${g.text}`);
     },
   );
 

@@ -1042,14 +1042,15 @@ export function landJob(
 /**
  * Land entry `n`: fast-forward its base from the group's base to its head (compare-and-swap),
  * merged by the enqueuer, through mergePull, so the pull request closes as any merge does.
- * `mayMerge`: the enqueuer may still merge into the base (authorizeAs, in the consumer).
+ * `mayMerge`: the enqueuer may still merge into the base (authorizeAs, in the consumer), or why
+ * not when their path grants don't cover the pull request's changes.
  * `merge`: pulls/store.ts mergePull (passed in: store.ts imports this module).
  */
 export function land(
   db: PullDb,
   n: number,
   gen: number,
-  mayMerge: boolean,
+  mayMerge: boolean | string,
   now: number,
   merge: (
     db: PullDb,
@@ -1088,10 +1089,15 @@ export function land(
     schedule(db.sql, e.base, now);
     return "removed" as const;
   };
-  if (!mayMerge)
+  if (mayMerge === false)
     return fail(
       "BRANCH_PROTECTIONS",
       `${e.enqueuer}, who added it, can no longer merge into ${branch(e.base)}`,
+    );
+  if (typeof mayMerge === "string")
+    return fail(
+      "BRANCH_PROTECTIONS",
+      `${e.enqueuer}, who added it: ${mayMerge}`,
     );
   const p = db.sql
     .exec<{ head: string; state: string }>(

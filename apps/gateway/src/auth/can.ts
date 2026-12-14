@@ -418,6 +418,37 @@ export function pathsWritable(
   return { ok: true };
 }
 
+/**
+ * A caller's path check for writes whose paths are read only when they matter (a merge's, an
+ * enqueue's, a queue landing's: the engine lists them). `needed`: whether this write must read
+ * its paths at all (a path grant, or the hooks rule on the default branch for a non-admin);
+ * `check`: pathsWritable on them.
+ */
+export interface PathGate {
+  needed(toDefault: boolean): boolean;
+  check(
+    changed: readonly string[],
+    complete: boolean,
+    toDefault: boolean,
+  ): { ok: true } | PathRefusal;
+}
+
+/** The PathGate for `s` on `r` (none to check without a policy). */
+export function pathGate(
+  s: Subject,
+  r: RepoPolicy | null,
+  role: Role | null,
+): PathGate {
+  if (r === null) return { needed: () => false, check: () => ({ ok: true }) };
+  const limited = pathScopes(s, r).length > 0;
+  const at = role ?? "read";
+  return {
+    needed: (toDefault) => limited || (toDefault && at !== "admin"),
+    check: (changed, complete, toDefault) =>
+      pathsWritable(s, r, at, changed, { complete, toDefault }),
+  };
+}
+
 function tokenCoversRepo(t: TokenLimits, r: RepoPolicy): boolean {
   if (t.repositories === "all") return true;
   const full = lc(`${r.owner}/${r.name}`);
