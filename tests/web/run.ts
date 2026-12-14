@@ -6899,6 +6899,105 @@ try {
   );
 
   await check(
+    "runners and sessions: register a runner (credential once), start an agent on it, its Sessions tab and session page (transcript, acts), stop it, the runner's page, remove it; an org's runners; axe-clean",
+    async () => {
+      const list = "/settings/runners";
+      for (const path of [list, `${list}?new=1`]) {
+        const r = await b.get(path);
+        expect(r.status === 200, `${path}: ${r.status}`);
+        expect(r.html.includes(">Runners<"), `${path}: no Runners in the settings nav`);
+        const v = await audit(path, r.html);
+        expect(v.length === 0, `${path}: ${v.join("\n    ")}`);
+      }
+      const made = await b.post(list, { action: "register", name: "web box", capacity: "2" });
+      const token = /value="(ghn_[^"]+)"/.exec(made.html)?.[1];
+      expect(made.status === 200 && token !== undefined, `register: ${made.status}, no credential shown`);
+      expect(made.html.includes("githostd join --host"), "register: no command to start the runner");
+      expect(!made.html.includes(`githostd join --host ${token}`) && !/githostd[^<]*ghn_/.test(made.html), "the credential is in the command");
+      const id = new RegExp(`href="${list}/([0-9a-f]{16})"`).exec((await b.get(list)).html)?.[1];
+      expect(id !== undefined, "the runner isn't listed");
+      const runner = (method: string, path: string, body?: object | Uint8Array) =>
+        fetch(`${BASE}/api/runner${path}`, {
+          method,
+          headers: { authorization: `Bearer ${token}`, "content-type": body instanceof Uint8Array ? "application/octet-stream" : "application/json" },
+          body: body === undefined ? null : body instanceof Uint8Array ? body : JSON.stringify(body),
+        }).then(async (r) => (r.status === 200 ? ((await r.json()) as Record<string, unknown>) : { status: r.status }));
+
+      const ok = (x: Page, what: string) => expect(x.status === 303 && x.location!.includes("done="), `${what}: ${x.status} ${x.location}`);
+      const agent = await b.post("/settings/agents", { action: "create", login: "ada-runs" });
+      expect(agent.status === 303, `create ada-runs: ${agent.status}`);
+      const tab = "/agents/ada-runs?tab=sessions";
+      let r = await b.get(tab);
+      expect(r.status === 200 && r.html.includes("No sessions yet") && r.html.includes("Start a session"), `${tab}: ${r.status}`);
+      for (const path of [tab, `${tab}&start=1`]) {
+        const v = await audit(path, (await b.get(path)).html);
+        expect(v.length === 0, `${path}: ${v.join("\n    ")}`);
+      }
+      expect((await b.get(`${tab}&start=1`)).html.includes("web box"), "the Start form doesn't offer the runner");
+      const bad = await b.post(tab, { action: "start", runner: id!, goal: "not a goal", message: "" });
+      expect(bad.status === 303 && (bad.location ?? "").includes("failed="), `a bad goal: ${bad.status} ${bad.location}`);
+      const started = await b.post(tab, { action: "start", runner: id!, goal: "", message: "Read the index first." });
+      const page = started.location?.split("?")[0] ?? "";
+      expect(started.status === 303 && /^\/agents\/ada-runs\/sessions\/[0-9a-f]{20}$/.test(page), `start: ${started.status} ${started.location}`);
+      const sid = page.split("/").at(-1)!;
+      r = await b.get(page);
+      expect(r.status === 200 && r.html.includes("starting"), `${page} while starting: ${r.status}`);
+      const job = (await runner("POST", "/jobs/take", { wait: 0 })).job as { id: string } | null;
+      expect(job !== null, "the runner got no start job");
+      await runner("POST", `/jobs/${job!.id}/ack`, { ok: true, native_id: "n-1", workdir: "/tmp/ada-runs" });
+      const t = new Date().toISOString();
+      const lines = [
+        { type: "user", timestamp: t, message: { role: "user", content: "Read the index first." } },
+        { type: "assistant", timestamp: t, message: { role: "assistant", content: [{ type: "text", text: "Reading the index." }, { type: "tool_use", id: "tu1", name: "Bash", input: { command: "ls docs" } }] } },
+        { type: "user", timestamp: t, message: { role: "user", content: [{ type: "tool_result", tool_use_id: "tu1", content: "index.md" }] } },
+      ];
+      await runner("PUT", `/sessions/${sid}/transcript?offset=0`, new TextEncoder().encode(lines.map((l) => `${JSON.stringify(l)}\n`).join("")));
+      r = await b.get(page);
+      expect(r.status === 200 && r.html.includes("running") && r.html.includes("Reading the index.") && r.html.includes("ls docs"), `${page}: the transcript isn't on the page`);
+      let v = await audit(page, r.html);
+      expect(v.length === 0, `${page}: ${v.join("\n    ")}`);
+      r = await b.get(tab);
+      expect(r.html.includes("Read the index first.") && r.html.includes("web box") && r.html.includes("Renew"), `${tab}: the running session isn't listed`);
+      for (const path of [`${tab}&confirm=stop`, `${tab}&confirm=renew`, `${tab}&goal=1`]) {
+        const c = await b.get(path);
+        v = await audit(path, c.html);
+        expect(c.status === 200 && v.length === 0, `${path}: ${c.status} ${v.join("\n    ")}`);
+      }
+      expect((await b.get(`${tab}&confirm=stop`)).html.includes("ended/ada-runs/"), "Stop doesn't say where running work goes");
+      const agents = await b.get("/agents");
+      expect(agents.html.includes(`/agents/ada-runs/sessions/`) || agents.html.includes("ada-runs?tab=sessions"), "the Agents list doesn't show ada-runs running");
+      ok(await b.post(tab, { action: "stop", session: sid }), "stop");
+      const stop = (await runner("POST", "/jobs/take", { wait: 0 })).job as { id: string } | null;
+      expect(stop !== null, "the runner got no stop job");
+      await runner("POST", `/jobs/${stop!.id}/ack`, { ok: true, kept: [] });
+      r = await b.get(tab);
+      expect(r.html.includes("Stopped by ada"), `${tab}: the session doesn't say who stopped it`);
+
+      const one = `${list}/${id}`;
+      for (const path of [one, `${one}?confirm=remove`]) {
+        const p = await b.get(path);
+        v = await audit(path, p.html);
+        expect(p.status === 200 && v.length === 0, `${path}: ${p.status} ${v.join("\n    ")}`);
+      }
+      expect((await b.get(one)).html.includes("Recent jobs"), `${one}: no jobs`);
+      ok(await b.post(one, { action: "remove", id: id!, name: "web box" }), "remove the runner");
+      expect(!(await b.get(list)).html.includes("web box"), "the removed runner is still listed");
+
+      const org = "/orgs/guild/settings/runners";
+      r = await b.get(org);
+      expect(r.status === 200 && r.html.includes("guild's runners"), `${org}: ${r.status}`);
+      v = await audit(org, r.html);
+      expect(v.length === 0, `${org}: ${v.join("\n    ")}`);
+      const om = await b.post(org, { action: "register", name: "guild box", capacity: "1" });
+      expect(om.status === 200 && om.html.includes("ghn_"), `${org} register: ${om.status}`);
+      const oid = new RegExp(`href="${org}/([0-9a-f]{16})"`).exec((await b.get(org)).html)?.[1];
+      expect(oid !== undefined, "guild's runner isn't listed");
+      expect((await b.get(`${org}/${oid}`)).status === 200, "guild's runner page");
+      expect((await b.get("/orgs/guild/settings")).html.includes(`href="${org}"`), "guild's settings don't link its runners");
+    },
+  );
+
+  await check(
     "subrequests: every page under a fixed ceiling, the shell's calls included, and no page's count grows with data",
     async () => {
       // The worst case: more repositories than a page lists, many issues, a long pull request

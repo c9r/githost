@@ -60,7 +60,7 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
     <div class="stack">
       {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
       <PageHeader title={title}>
-        <StateLabel kind="session" slot="status" state={state} />
+        <span slot="status" id="ss-state"><StateLabel kind="session" state={state} /></span>
         {canAct && (
           <Fragment slot="actions">
             {s.state === "asleep" && (
@@ -70,7 +70,7 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
             {s.state !== "stopping" && <Button variant="outline-danger" href={sessionsPath(name, { confirm: "stop" })}>Stop…</Button>}
           </Fragment>
         )}
-        <Fragment slot="description">A session of <a href={agentPath(name)}>{name}</a>'s, on {runner ?? <span class="mono">{s.runner.slice(0, 8)}</span>}</Fragment>
+        <Fragment slot="description"><a href={agentPath(name)}>{name}</a>'s session on {runner ?? <span class="mono">{s.runner.slice(0, 8)}</span>}</Fragment>
       </PageHeader>
       {state === "unheard" && (
         <Flash variant="danger" title="Unreachable.">
@@ -97,8 +97,7 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
             <li class="ss-act">
               <span class="disc tone-done" aria-hidden="true"><Icon name={a.icon} size={14} /></span>
               <span class="ss-act-what">{a.verb} <a href={a.href}>{a.what}{a.code !== undefined && <> <span class="mono">{a.code}</span></>}</a></span>
-              <a class="ss-act-line" href={`#${a.code !== undefined ? `c-${a.code}` : `act-${a.key}`}`}>{lineOf.has(a.key) ? `after line ${lineOf.get(a.key)}` : "in the transcript"}</a>
-              <span class="ss-act-when"><Time at={a.at} /></span>
+              <span class="ss-act-meta"><a class="ss-act-line" href={`#${a.code !== undefined ? `c-${a.code}` : `act-${a.key}`}`}>{lineOf.has(a.key) ? `after line ${lineOf.get(a.key)}` : "in the transcript"}</a> <span class="ss-act-when"><Time at={a.at} /></span></span>
             </li>
           ))}
         </ul>
@@ -122,9 +121,14 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
   /* The transcript's island sits between its head and its sheet: the head takes the sheet's inset itself. */
   .ss-tx-h { padding-inline: var(--head-inset); }
   .ss-acts { list-style: none; margin: 0; padding: 0; }
-  .ss-act { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); padding: var(--space-2) var(--card-pad); font-size: var(--text-sm); }
+  .ss-act { display: grid; grid-template-columns: 1.75rem minmax(0, 1fr) auto; align-items: center; gap: var(--space-1) var(--space-3); padding: var(--space-2) var(--card-pad); font-size: var(--text-sm); }
+  .ss-act-meta { display: flex; gap: var(--space-3); align-items: baseline; white-space: nowrap; }
+  @media (max-width: 33.99rem) {
+    .ss-act { grid-template-columns: 1.75rem minmax(0, 1fr); align-items: start; }
+    .ss-act-meta { grid-column: 2; }
+  }
   .ss-act + .ss-act { border-top: 1px solid var(--border-muted); }
-  .ss-act-what { flex: 1 1 20rem; min-width: 0; overflow-wrap: anywhere; }
+  .ss-act-what { min-width: 0; overflow-wrap: anywhere; }
   .ss-act-what a { color: var(--fg-default); font-weight: var(--fw-medium); text-decoration: underline; text-decoration-color: var(--border-default); }
   .ss-act-what a:hover { color: var(--fg-accent); text-decoration-color: currentColor; }
   .ss-act-line, .ss-act-when { font-size: var(--text-meta); color: var(--fg-muted); }

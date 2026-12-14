@@ -45,7 +45,7 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
   /** ISO time `m` minutes before the story's now. */
   const ago = (m: number) => new Date(T0 - m * M).toISOString();
 
-  async function call(method: string, path: string, body: unknown, token: string, raw?: Uint8Array): Promise<J> {
+  async function call(method: string, path: string, body: unknown, token: string, raw?: Uint8Array<ArrayBuffer>): Promise<J> {
     const r = await fetch(a.base + path, {
       method,
       headers: { authorization: `Bearer ${token}`, "content-type": raw !== undefined ? "application/octet-stream" : "application/json" },
@@ -81,7 +81,7 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
     ids.offline = String(off.id);
   });
   if (runner === "") return ids;
-  const R = (method: string, path: string, body?: unknown, raw?: Uint8Array) => call(method, `/api/runner${path}`, body, runnerToken, raw);
+  const R = (method: string, path: string, body?: unknown, raw?: Uint8Array<ArrayBuffer>) => call(method, `/api/runner${path}`, body, runnerToken, raw);
   /** Take the next job and answer it. */
   const answer = async (body: J): Promise<J> => {
     const { job } = (await R("POST", "/jobs/take", { wait: 0 })) as { job: J | null };
