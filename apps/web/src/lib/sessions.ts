@@ -47,6 +47,39 @@ export interface AgentSession {
   endedBy: string | null;
   /** Running, but nothing has taken its deliveries since then. */
   unheardSince: number | null;
+  /** The role it was started in, and the guide githost read for it, pinned to a commit. */
+  role: Role | null;
+  /** What its harness says it used, turn by turn (docs/api/runners.md "Usage"); null before a report. */
+  usage: Usage | null;
+  /** A start that resumes an earlier conversation: that session, whether it did, and why not. */
+  resumes: string | null;
+  resumed: boolean | null;
+  freshWhy: string | null;
+}
+
+export interface Role {
+  role: string;
+  /** The program's repository, owner/name. */
+  program: string;
+  commit: string;
+  /** The files the guide was read from, the role's own first. */
+  files: string[];
+}
+
+/** Token sums by model. */
+export interface Usage {
+  /** The latest turn's state: working, or idle (waiting for its next message). */
+  activity: "working" | "idle" | null;
+  activitySince: number | null;
+  reportedAt: number | null;
+  models: {
+    model: string;
+    /** Read afresh or written to the cache: input's price and up. */
+    uncached: number;
+    /** Read from the cache. */
+    cached: number;
+    output: number;
+  }[];
 }
 
 export interface Compact {
@@ -98,7 +131,67 @@ export function sessionOf(s: Json): AgentSession {
     endedWhy: str(s.ended_why),
     endedBy: str(s.ended_by),
     unheardSince: time(s.unheard_since),
+    role: roleOf(s.guide),
+    usage: usageOf(s.reported_usage),
+    resumes: str(s.resumes),
+    resumed: typeof s.resumed === "boolean" ? s.resumed : null,
+    freshWhy: str(s.fresh_why),
   };
+}
+
+export function roleOf(v: unknown): Role | null {
+  if (typeof v !== "object" || v === null) return null;
+  const g = v as Json;
+  const role = str(g.role);
+  const program = str(g.program);
+  const commit = str(g.commit);
+  if (role === null || program === null || commit === null) return null;
+  const files = Array.isArray(g.files)
+    ? g.files.filter((f): f is string => typeof f === "string")
+    : [];
+  return { role, program, commit, files };
+}
+
+const num = (v: unknown): number =>
+  typeof v === "number" && Number.isFinite(v) ? v : 0;
+
+/** A session's reported usage, or the agent's (its sums by model, a bare list: no activity). */
+export function usageOf(v: unknown): Usage | null {
+  if (typeof v !== "object" || v === null) return null;
+  const u: Json = Array.isArray(v) ? { models: v } : (v as Json);
+  const models = Array.isArray(u.models) ? (u.models as unknown[]) : [];
+  if (Array.isArray(v) && models.length === 0) return null;
+  const a = str(u.activity);
+  return {
+    activity: a === "working" || a === "idle" ? a : null,
+    activitySince: time(u.activity_since),
+    reportedAt: time(u.reported_at),
+    models: models
+      .filter((m): m is Json => typeof m === "object" && m !== null)
+      .map((m) => ({
+        model: txt(m.model, "a model"),
+        uncached: num(m.uncached_input_tokens),
+        cached: num(m.cached_input_tokens),
+        output: num(m.output_tokens),
+      })),
+  };
+}
+
+/** "1.2 M", "50 k", "312": a token count as a person reads it. */
+export function tokens(n: number): string {
+  if (n >= 1e9) return `${(n / 1e9).toFixed(n >= 1e10 ? 0 : 1)} B`;
+  if (n >= 1e6) return `${(n / 1e6).toFixed(n >= 1e7 ? 0 : 1)} M`;
+  if (n >= 1e3) return `${(n / 1e3).toFixed(n >= 1e4 ? 0 : 1)} k`;
+  return String(n);
+}
+
+/** Use in words, by what it costs: "180 k tokens in, 6.1 M from the cache, 50 k out". */
+export function usageWords(
+  used: readonly { uncached: number; cached: number; output: number }[],
+): string {
+  const sum = (k: "uncached" | "cached" | "output") =>
+    used.reduce((a, m) => a + m[k], 0);
+  return `${tokens(sum("uncached"))} tokens in, ${tokens(sum("cached"))} from the cache, ${tokens(sum("output"))} out`;
 }
 
 export function compactOf(v: unknown): Compact {
@@ -117,11 +210,19 @@ const agentBase = (agent: string) =>
 export async function loadSessions(
   api: Api,
   agent: string,
-): Promise<{ compact: Compact; sessions: AgentSession[] } | null> {
+): Promise<{
+  compact: Compact;
+  sessions: AgentSession[];
+  usage: Usage | null;
+} | null> {
   try {
     const r = await api.v3<Json>(agentBase(agent));
     const list = Array.isArray(r.sessions) ? (r.sessions as Json[]) : [];
-    return { compact: compactOf(r), sessions: list.map(sessionOf) };
+    return {
+      compact: compactOf(r),
+      sessions: list.map(sessionOf),
+      usage: usageOf(r.reported_usage),
+    };
   } catch (e) {
     if (e instanceof ApiError && (e.status === 403 || e.status === 404))
       return null;

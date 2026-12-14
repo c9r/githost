@@ -7,12 +7,14 @@
 //     page) and a comment it made on its goal issue.
 //   scout: asleep after a turn; an older session that failed to start.
 //   planner: starting (its start job not yet taken).
+//   builder-7 works in a role, "builder", read from atlas's roles/builder.md, and its plugin reports
+//   what each turn used (docs/api/runners.md "Roles", "Usage").
 //
 // The host's clock (PUT /api/dev/clock) dates each step in the story, so its times read as hours and
 // days; the transcript's own timestamps follow the same clock. Each part is a step: one that fails
 // warns on stderr and the rest go on; a seed step never aborts the shoot.
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -137,7 +139,12 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
     await R("POST", `/jobs/${String(job.id)}/ack`, { ok: true, ...body });
     return job;
   };
-  const start = async (agent: string, goal: J | null, message: string | null) =>
+  const start = async (
+    agent: string,
+    goal: J | null,
+    message: string | null,
+    as?: { role: string; program: string },
+  ) =>
     String(
       (
         await call(
@@ -147,6 +154,7 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
             runner,
             ...(goal !== null ? { goal } : {}),
             ...(message !== null && message !== "" ? { message } : {}),
+            ...(as !== undefined ? as : {}),
           },
           ines,
         )
@@ -155,6 +163,48 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
   const report = (sessions: J[], folders: J[]) =>
     R("POST", "/report", { sessions, folders, disk_free: 182_400_000_000 });
   const goal = { repo: "acceptance/atlas", number: a.issue };
+
+  // The program's guide for builders: roles/builder.md in ines's program repository, pushed before
+  // any session (docs/api/runners.md "Roles").
+  let role: string | undefined;
+  let program: string | undefined;
+  await step("the builder role", async () => {
+    await clock(4 * 24 * 60);
+    await call(
+      "POST",
+      "/api/repos",
+      {
+        name: "program",
+        writers: [a.human.name],
+        readers: ["builder-7", "scout", "planner"],
+      },
+      a.admin,
+    );
+    const { dir, git } = cloneRepo(a.base, "program", a.human.name, ines);
+    git("checkout", "-q", "-b", "main");
+    mkdirSync(join(dir, "repo", "roles"), { recursive: true });
+    writeFileSync(
+      join(dir, "repo", "roles", "builder.md"),
+      "# Builder\n\nYou build what your goal issue asks, on a branch of your own (`agents/<you>/<topic>`),\nand say on the issue what you changed and what's left. Push small commits; a reviewer reads them.\n",
+    );
+    writeFileSync(
+      join(dir, "repo", "CLAUDE.md"),
+      "# The launch program\n\natlas and orbit, the geocoding and routing services. Goals are atlas's issues.\n",
+    );
+    git("add", "-A");
+    git(
+      "-c",
+      `user.name=${a.human.name}`,
+      "-c",
+      `user.email=${a.human.name}@noreply.githost`,
+      "commit",
+      "-qm",
+      "The program: its guide and the builder's role",
+    );
+    git("push", "-q", "origin", "main");
+    program = "acceptance/program";
+    role = "builder";
+  });
 
   // builder-7: stopped three days ago, renewed yesterday, running now.
   let first = "";
@@ -182,7 +232,14 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
     await answer({ kept: [] });
     ids.sessions.ended = first;
     await clock(26 * 60);
-    second = await start("builder-7", goal, null);
+    second = await start(
+      "builder-7",
+      goal,
+      null,
+      role !== undefined && program !== undefined
+        ? { role, program }
+        : undefined,
+    );
     await clock(26 * 60 - 1);
     await answer({
       native_id: "9e2a7c41-55d3-4f0e-8b6a-2c8d4e1f7a39",
@@ -510,6 +567,77 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
     );
   });
 
+  // What builder-7's plugin reported, turn by turn: the renewed-from session's day, then the live one's.
+  await step("builder-7's reported use", async () => {
+    const tok = String(
+      (
+        await call(
+          "POST",
+          "/api/principals/builder-7/token",
+          undefined,
+          a.admin,
+        )
+      ).token,
+    );
+    let n = 0;
+    const turn = (
+      at: number,
+      state: "working" | "idle",
+      input: number,
+      output: number,
+      read: number,
+    ) => ({
+      turn: `t${String(++n).padStart(4, "0")}-${at}`,
+      state,
+      at: ago(at),
+      usage: [
+        {
+          model: "claude-opus-5-5",
+          input_tokens: input,
+          output_tokens: output,
+          cache_creation_input_tokens: Math.round(read / 9),
+          cache_read_input_tokens: read,
+        },
+      ],
+    });
+    const send = (session: string, turns: J[]) =>
+      call(
+        "POST",
+        `/api/v3/users/builder-7/sessions/${session}/usage`,
+        { turns },
+        tok,
+      );
+    await clock(3 * 60);
+    if (second !== "")
+      await send(
+        second,
+        [26 * 60 - 10, 24 * 60, 20 * 60, 12 * 60, 3 * 60].map((m, i) =>
+          turn(
+            m,
+            i === 4 ? "idle" : "working",
+            4_000 + i * 900,
+            2_400 + i * 300,
+            180_000 + i * 60_000,
+          ),
+        ),
+      );
+    const live = ids.sessions.live;
+    await clock(9);
+    if (live !== undefined)
+      await send(
+        live,
+        [93, 85, 60, 30, 9].map((m, i) =>
+          turn(
+            m,
+            "working",
+            3_000 + i * 700,
+            1_800 + i * 500,
+            220_000 + i * 90_000,
+          ),
+        ),
+      );
+  });
+
   // planner: starting, its job waiting for the runner.
   await step("planner's start", async () => {
     await clock(2);
@@ -543,6 +671,40 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
 
   await clock(a.holdClock === true ? 0 : null);
   return ids;
+}
+
+/** A clone of `repo` as `who`, in a temp dir, and git run in it. */
+function cloneRepo(base: string, repo: string, who: string, token: string) {
+  const dir = mkdtempSync(join(tmpdir(), "seed-runners-"));
+  const env = {
+    ...process.env,
+    GIT_TERMINAL_PROMPT: "0",
+    GIT_CONFIG_NOSYSTEM: "1",
+    HOME: dir,
+  };
+  const real = join(
+    execFileSync("git", ["--exec-path"], { encoding: "utf8" }).trim(),
+    "git",
+  );
+  const GIT = existsSync(real) ? real : "git";
+  execFileSync(
+    GIT,
+    [
+      "clone",
+      "-q",
+      base.replace("://", `://${who}:${token}@`) + `/${repo}.git`,
+      "repo",
+    ],
+    { cwd: dir, env, stdio: "ignore" },
+  );
+  const git = (...args: string[]) =>
+    execFileSync(GIT, args, {
+      cwd: join(dir, "repo"),
+      env,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    }).trim();
+  return { dir, git };
 }
 
 // Run on its own against a served, seeded host: BASE, ACCEPTANCE_TOKEN, and the seed file.

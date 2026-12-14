@@ -138,7 +138,7 @@ const creds = `${tabPath()}#credentials`;
     {account?.creator && <><dt>Made by</dt><dd><a href={profilePath(account.creator)}>{account.creator}</a></dd></>}
     {account && account.chain.length > 0 && <><dt>Limited to</dt><dd>what {account.chain.map((l, i) => <>{i > 0 && ", "}<a href={profilePath(l)}>{l}</a></>)} can do</dd></>}
   </Fragment>
-  {sess !== null && <SessionCard slot="aside" agent={name} compact={compact} live={live} runner={live ? runnerName(live.runner) : null} canAct={canAct} />}
+  {sess !== null && <SessionCard slot="aside" agent={name} compact={compact} live={live} runner={live ? runnerName(live.runner) : null} usage={sess.usage} canAct={canAct} />}
   {account?.stopped && (
     <Flash variant="attention" title="Stopped." class="profile-flash">
       Its creator left {account.stopped.org}, so {name} can do nothing there. An owner of {account.stopped.org} can adopt it to bring it back.
