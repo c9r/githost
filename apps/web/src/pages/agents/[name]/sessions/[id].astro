@@ -17,7 +17,8 @@ import { agentPath, agentsPath, issuePath, runnersPath, sessionPath, sessionsPat
 import { flash, load } from "../../../../lib/page";
 import { issueFilePath } from "../../../../lib/record";
 import { endedWords, goalWords, listRunners, loadSessions, readTranscript, shownState, transcriptApi, type Runner } from "../../../../lib/sessions";
-import { sessionActs } from "../../../../lib/transcript";
+import { anchor, parse, sessionActs } from "../../../../lib/transcript";
+import Icon from "../../../../components/Icon.astro";
 import { loadAccount } from "../../../../lib/users";
 
 const name = Astro.params.name!;
@@ -46,7 +47,10 @@ const newer = sess.sessions.find((x) => x.renews === s.id);
 const older = s.renews !== null ? sess.sessions.find((x) => x.id === s.renews) : undefined;
 const here = sessionPath(name, id);
 const acts = sessionActs(feed.events, { id, start: s.startedAt, end: s.endedAt, url: here });
-const title = s.goal !== null ? goalWords(s.goal) : "Session";
+// The line each act follows, where the first page reaches it (the island places the rest).
+const lineOf = new Map<string, number>();
+if (offset === 0) for (const [n, as] of anchor(parse(page.text).rows, acts)) for (const a of as) lineOf.set(a.key, n);
+const title = s.goal !== null ? goalWords(s.goal) : (s.message?.split("\n")[0] ?? "Session");
 const goalHref = s.goal === null ? null : "number" in s.goal ? issuePath(s.goal.repo, s.goal.number) : issueFilePath(s.goal.repo, s.goal.path);
 const note = flash(Astro.url);
 const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString());
@@ -66,7 +70,7 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
             {s.state !== "stopping" && <Button variant="outline-danger" href={sessionsPath(name, { confirm: "stop" })}>Stop…</Button>}
           </Fragment>
         )}
-        <Fragment slot="description">{name}'s session on {runner ?? <span class="mono">{s.runner.slice(0, 8)}</span>}, started by {s.startedBy} <Time at={s.startedAt} /></Fragment>
+        <Fragment slot="description">{name}'s session on {runner ?? <span class="mono">{s.runner.slice(0, 8)}</span>}, started by {s.startedBy}{" "}<Time at={s.startedAt} /></Fragment>
       </PageHeader>
       {state === "unheard" && (
         <Flash variant="danger" title="Unreachable.">
@@ -87,11 +91,12 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
     {acts.length > 0 && (
       <section aria-labelledby="acts-h" class="stack">
         <h2 id="acts-h">What it did</h2>
-        <ul class="sheet sheet-rows ss-acts ink-links">
+        <ul class="sheet sheet-rows ss-acts">
           {acts.map((a) => (
             <li class="ss-act">
+              <span class="disc tone-done" aria-hidden="true"><Icon name={a.icon} size={14} /></span>
               <span class="ss-act-what">{a.verb} <a href={a.href}>{a.what}{a.code !== undefined && <> <span class="mono">{a.code}</span></>}</a></span>
-              <a class="ss-act-line" href={`#${a.code !== undefined ? `c-${a.code}` : `act-${a.key}`}`}>in the transcript</a>
+              <a class="ss-act-line" href={`#${a.code !== undefined ? `c-${a.code}` : `act-${a.key}`}`}>{lineOf.has(a.key) ? `after line ${lineOf.get(a.key)}` : "in the transcript"}</a>
               <span class="ss-act-when"><Time at={a.at} /></span>
             </li>
           ))}
@@ -100,7 +105,7 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
     )}
 
     <section aria-labelledby="tx-h" class="stack">
-      <h2 id="tx-h">Transcript</h2>
+      <h2 id="tx-h" class="ss-tx-h">Transcript</h2>
       {page.text === "" && !isLive && offset === 0 ? (
         <Blankslate icon="history" title="No transcript" level={3}>This session sent no transcript. A runner keeps one when <code>transcripts</code> is <code>keep</code>, the default for sessions githost starts.</Blankslate>
       ) : (
@@ -111,13 +116,18 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
 </Layout>
 <style>
   .ss-sum { padding: var(--space-4) var(--card-pad); }
-  .ss-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 28ch; }
+  .ss-path { overflow: clip; text-overflow: ellipsis; white-space: nowrap; max-width: 28ch; }
   .ss-inline { display: contents; }
+  /* The transcript's island sits between its head and its sheet: the head takes the sheet's inset itself. */
+  .ss-tx-h { padding-inline: var(--head-inset); }
   .ss-acts { list-style: none; margin: 0; padding: 0; }
-  .ss-act { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-3); padding: var(--space-2) var(--card-pad); font-size: var(--text-sm); }
+  .ss-act { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); padding: var(--space-2) var(--card-pad); font-size: var(--text-sm); }
   .ss-act + .ss-act { border-top: 1px solid var(--border-muted); }
   .ss-act-what { flex: 1 1 20rem; min-width: 0; overflow-wrap: anywhere; }
+  .ss-act-what a { color: var(--fg-default); font-weight: var(--fw-medium); text-decoration: underline; text-decoration-color: var(--border-default); }
+  .ss-act-what a:hover { color: var(--fg-accent); text-decoration-color: currentColor; }
   .ss-act-line, .ss-act-when { font-size: var(--text-meta); color: var(--fg-muted); }
+  .ss-act-line:hover { color: var(--fg-accent); }
 </style>
 <style is:global>
   /* The transcript: one sheet of rows, each a line of the harness's log: its number, how far into

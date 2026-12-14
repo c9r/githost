@@ -4,15 +4,37 @@
  * the host is shown plainly ("session · claude.ai") and the link is never fetched or previewed;
  * it opens in the reader's own browser, with no referrer.
  *
+ * A session githost ran links to its page here, at the commit's line when `commit` is given.
+ *
  * @example <Session url="https://claude.ai/code/session_01Hq7Vx3Mz" />
+ * @example <Session url="https://githost.example/agents/builder-7/sessions/9b1f0c2a7d4e5f6a8b9c" commit={sha} />
  */
 import Icon from "./Icon.astro";
-interface Props { url: string; /** Shown after the host, e.g. "by builder-7". */ note?: string; class?: string }
-const { url, note, class: cls } = Astro.props;
+interface Props {
+  url: string;
+  /** Shown after the host, e.g. "by builder-7". */
+  note?: string;
+  class?: string;
+  /** The commit this link is for: a githost session's page opens at the line where it was pushed. */
+  commit?: string | undefined;
+}
+const { url, note, class: cls, commit } = Astro.props;
 let host = "";
-try { host = new URL(url).host.replace(/^www\./, ""); } catch { host = ""; }
+let own: { agent: string; path: string } | null = null;
+try {
+  const u = new URL(url);
+  host = u.host.replace(/^www\./, "");
+  // A session githost ran names its own page (/agents/<agent>/sessions/<id>): on this host, it's
+  // the session's transcript here, linked as any page of ours is.
+  const m = /^\/agents\/([^/]+)\/sessions\/([0-9a-f]{20})\/?$/.exec(u.pathname);
+  if (m && u.host === Astro.url.host) own = { agent: decodeURIComponent(m[1]!), path: u.pathname };
+} catch { host = ""; }
 ---
-{host && (
+{own ? (
+  <a class:list={["session", cls]} href={`${own.path}${commit ? `#c-${commit.slice(0, 7)}` : ""}`}>
+    <Icon name="history" size={16} /><span>session <span class="session-dot" aria-hidden="true">·</span> <span class="session-host">{own.agent}</span></span>{note && <span class="session-note"> {note}</span>}
+  </a>
+) : host && (
   <a class:list={["session", cls]} href={url} rel="nofollow noopener noreferrer external" title={url}>
     <Icon name="link-external" size={16} /><span>session <span class="session-dot" aria-hidden="true">·</span> <span class="session-host">{host}</span></span>{note && <span class="session-note"> {note}</span>}
   </a>

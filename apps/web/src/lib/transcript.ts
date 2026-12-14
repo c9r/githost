@@ -196,8 +196,8 @@ export function anchor<A extends Act>(rows: Row[], acts: A[]): Map<number, A[]> 
   for (const a of acts) {
     let n: number | null = null;
     for (const r of rows) {
-      const at = r.kind === "tool" ? (r.resultAt ?? r.at) : r.at;
-      if (at !== null && at <= a.at) n = r.n;
+      // A tool's act (a push from Bash) happens while it runs: it follows the tool's start.
+      if (r.at !== null && r.at <= a.at) n = r.n;
     }
     if (n === null) continue;
     out.set(n, [...(out.get(n) ?? []), a]);

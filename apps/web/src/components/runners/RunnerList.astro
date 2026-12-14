@@ -1,0 +1,120 @@
+---
+/**
+ * Runners in settings, a person's or an organization's (as GitHub's self-hosted runners): each
+ * machine's name, whether it's online, how many sessions it takes at once; New runner registers
+ * one and shows its credential once, with the command that starts it. The pages own the layout
+ * (SettingsLayout for a person, the org's Settings tab) and the POST (lib/sessions.ts runnersPost).
+ *
+ * @example <RunnerList runners={runners} here="/settings/runners" showForm={false} />
+ */
+import Button from "../Button.astro";
+import CloneUrl from "../CloneUrl.astro";
+import Flash from "../Flash.astro";
+import Icon from "../Icon.astro";
+import Label from "../Label.astro";
+import StateLabel from "../StateLabel.astro";
+import Time from "../Time.astro";
+import { online, type Runner } from "../../lib/sessions";
+
+interface Props {
+  runners: Runner[];
+  /** This page (the list), for the form and the rows' links. */
+  here: string;
+  showForm: boolean;
+  formError?: string | null | undefined;
+  /** A runner just registered, and its credential (shown once). */
+  created?: { runner: Runner; token: string } | null | undefined;
+  /** The host's address, for the command. */
+  host: string;
+  /** Whose: "you" or the organization's login. */
+  whose: string;
+}
+const { runners, here, showForm, formError, created, host, whose } = Astro.props;
+const now = Date.now();
+---
+{created && (
+  <Flash variant="success" title={`Runner “${created.runner.name}” registered.`} focus>
+    <div class="rl-once stack-sm">
+      <p>Copy its credential now: it's shown only this once. It can only take {whose === "you" ? "your" : `${whose}'s`} agents' work, nothing else.</p>
+      <CloneUrl id="runner-token" url={created.token} label="Runner credential" labelHidden copyLabel="Copy the credential" />
+      <p>On the machine, join it to githost (it asks for the credential), then start it:</p>
+      <pre class="rl-cmd"><code>githostd join --host {host}{"\n"}githostd run</code></pre>
+    </div>
+  </Flash>
+)}
+
+{showForm && (
+  <section class="set-sec" aria-labelledby="new-runner-h">
+    <h2 id="new-runner-h">New runner</h2>
+    <form method="post" action={here} class="set-sheet">
+      <div class="set-body stack">
+        {formError && <Flash variant="danger" title="Couldn't save." focus>{formError}</Flash>}
+        <div class="rl-two">
+          <div class="field">
+            <label for="runner-name">Name</label>
+            <input id="runner-name" name="name" type="text" required maxlength="100" autocomplete="off" placeholder="studio laptop" aria-describedby="runner-name-hint" />
+            <span class="hint" id="runner-name-hint">The machine's name, so you know which one runs what.</span>
+          </div>
+          <div class="field">
+            <label for="runner-capacity">Sessions at once</label>
+            <input id="runner-capacity" name="capacity" type="number" min="1" max="64" value="4" required aria-describedby="runner-capacity-hint" />
+            <span class="hint" id="runner-capacity-hint">At most 64. githost never gives it more.</span>
+          </div>
+        </div>
+      </div>
+      <div class="set-foot">
+        <Button href={here}>Cancel</Button>
+        <Button type="submit" variant="primary" name="action" value="register">Register runner</Button>
+      </div>
+    </form>
+  </section>
+)}
+
+<section aria-labelledby="runners-h" class="set-sec">
+  <div class="set-head">
+    <h2 id="runners-h">{whose === "you" ? "Your runners" : `${whose}'s runners`}</h2>
+    {runners.length > 0 && <p class="set-count">{runners.filter((r) => online(r, now)).length} online</p>}
+  </div>
+  <div class="set-sheet">
+    {runners.length === 0 ? (
+      <p class="set-empty"><Icon name="device-desktop" /> No runners yet. Register the machine that should run {whose === "you" ? "your" : `${whose}'s`} agents: it takes their sessions when it's on, and nothing listens on a port.</p>
+    ) : (
+      <ul class="set-rows" aria-labelledby="runners-h">
+        {runners.map((r) => {
+          const on = online(r, now);
+          const last = r.seenAt ?? r.lastUsedAt;
+          return (
+            <li>
+              <div class="set-row">
+                <div class="set-who">
+                  <span class="set-icon" aria-hidden="true"><Icon name="device-desktop" /></span>
+                  <div class="set-row-main">
+                    <p class="set-row-h"><a href={`${here}/${encodeURIComponent(r.id)}`} class="rl-name">{r.name}</a> <Label size="sm">{r.kind}</Label></p>
+                    <p class="set-row-d rl-meta">
+                      <StateLabel kind="runner" state={on ? "online" : "offline"} size="sm" />
+                      <span>{last !== null ? <>last heard from <Time at={last} /></> : "hasn't been heard from"}</span>
+                      <span>up to {r.capacity} {r.capacity === 1 ? "session" : "sessions"} at once</span>
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    )}
+  </div>
+</section>
+<style>
+  .rl-two { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: var(--space-4); }
+  .rl-once p { margin: 0; }
+  .rl-cmd { margin: 0; padding: var(--space-2) var(--space-3); background: var(--bg-inset); border-radius: var(--radius-control); font-size: var(--text-meta); overflow-x: auto; white-space: pre; }
+  .rl-name { font-weight: var(--fw-medium); }
+  /* Each "·" belongs to the item after it and is clipped where that item starts a line (ui.md, "Separators"). */
+  .rl-meta { --sep-gap: calc(var(--space-2) * 2 + 0.35em); display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--sep-gap); clip-path: inset(-3px); }
+  .rl-meta > * { position: relative; }
+  .rl-meta > span:not(.state)::before { content: "·"; position: absolute; right: 100%; width: var(--sep-gap); text-align: center; color: var(--fg-subtle); }
+  @media (max-width: 33.99rem) {
+    .rl-two { grid-template-columns: minmax(0, 1fr); }
+  }
+</style>

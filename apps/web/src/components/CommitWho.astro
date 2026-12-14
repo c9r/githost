@@ -45,7 +45,7 @@ const linked = Astro.locals.me !== null;
   )}
   {!pusher && <span class="cw-none" title="This commit arrived in the same push as a newer one; the ref log names who pushed it.">within a push</span>}
   {when && <span class="cw-when"><Time at={at} /></span>}
-  {session && sessionUrl && <Session url={sessionUrl} />}
+  {session && sessionUrl && <Session url={sessionUrl} commit={c.oid} />}
 </span>
 <style>
   /* Each separator belongs to the item after it and sits in the gap before it; an item that starts a

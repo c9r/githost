@@ -58,6 +58,7 @@ import type { Browser } from "playwright-core";
 import { startFakeRunner } from "../api/fake-runner.ts";
 import type { FakeRunner } from "../api/fake-runner.ts";
 import { seedCi } from "../../scripts/seed-ci.ts";
+import { seedRunners } from "../../scripts/seed-runners.ts";
 import type { Dispatch } from "../../scripts/seed-ci.ts";
 import { servePort } from "../port.ts";
 import {
@@ -459,6 +460,13 @@ try {
         runner,
         holdClock: true,
       });
+    demo.runners = await seedRunners({
+      base: BASE,
+      admin: TOKEN,
+      human: { name: demo.human, token: demo.token },
+      issue: Number(demo.issues?.diacritics ?? 1),
+      holdClock: true,
+    });
     writeFileSync(seedFile, JSON.stringify(demo));
     say("seeded");
   }

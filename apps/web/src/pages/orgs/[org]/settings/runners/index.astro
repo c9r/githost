@@ -1,0 +1,53 @@
+---
+// An organization's runners, for its owners (its Settings tab): the same as your own (Settings →
+// Runners), registered at /orgs/<org>/runners. Calls: the org, the list.
+import Flash from "../../../../../components/Flash.astro";
+import RunnerList from "../../../../../components/runners/RunnerList.astro";
+import ProfileLayout from "../../../../../layouts/ProfileLayout.astro";
+import { orgSettingsPath, runnersPath } from "../../../../../lib/format";
+import { orgTabs } from "../../../../../lib/nav";
+import { loadOrg } from "../../../../../lib/orgs";
+import { flash } from "../../../../../lib/page";
+import { listRunners, runnersPost, type Runner } from "../../../../../lib/sessions";
+import Button from "../../../../../components/Button.astro";
+
+const org = Astro.params.org!;
+const { api } = Astro.locals;
+const o = await loadOrg(api, org);
+if (!o || o.viewerRole !== "owner") return Astro.rewrite("/404");
+const here = runnersPath(o.login);
+let formError: string | null = null;
+let created: { runner: Runner; token: string } | null = null;
+if (Astro.request.method === "POST") {
+  const r = await runnersPost(api, o.login, await Astro.request.formData());
+  if ("redirect" in r) return Astro.redirect(r.redirect, 303);
+  if ("formError" in r) formError = r.formError;
+  else created = { runner: r.created, token: r.token };
+}
+const runners = await listRunners(api, o.login);
+const showForm = (Astro.url.searchParams.get("new") === "1" && created === null) || formError !== null;
+const note = flash(Astro.url);
+const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: t.href, icon: t.icon, current: t.key === "settings" }));
+---
+<ProfileLayout login={o.login} name={o.name} kind="Organization" title={`Runners · ${o.login}`} tabs={tabs}>
+  <div class="stack-lg">
+    <div class="ro-head">
+      <nav aria-label="Settings" class="small ro-back"><a href={orgSettingsPath(o.login)}>← Settings</a></nav>
+      <div class="ro-title">
+        <h2 class="ro-h">Runners</h2>
+        {!showForm && <Button size="sm" variant="primary" href={`${here}?new=1`} icon="plus">New runner</Button>}
+      </div>
+      <p class="ro-d">Machines that run {o.login}'s agents' sessions. A runner takes work from githost when it's on; nothing listens on a port.</p>
+    </div>
+    {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
+    <RunnerList runners={runners} here={here} showForm={showForm} formError={formError} created={created} host={Astro.url.origin} whose={o.login} />
+  </div>
+</ProfileLayout>
+<style>
+  .ro-head { display: flex; flex-direction: column; gap: var(--space-1); padding-inline: var(--head-inset); }
+  .ro-back a { color: var(--fg-muted); text-decoration: none; }
+  .ro-back a:is(:hover, :focus-visible) { color: var(--fg-accent); text-decoration: underline; }
+  .ro-title { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
+  .ro-h { margin: 0; font-size: var(--text-lg); }
+  .ro-d { margin: 0; color: var(--fg-muted); font-size: var(--text-sm); }
+</style>

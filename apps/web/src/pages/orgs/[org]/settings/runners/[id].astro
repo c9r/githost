@@ -1,0 +1,48 @@
+---
+// One of an organization's runners, for its owners. Calls: the org, the runner.
+import Flash from "../../../../../components/Flash.astro";
+import RunnerView from "../../../../../components/runners/RunnerView.astro";
+import ProfileLayout from "../../../../../layouts/ProfileLayout.astro";
+import { ApiError } from "../../../../../lib/api";
+import { runnersPath } from "../../../../../lib/format";
+import { orgTabs } from "../../../../../lib/nav";
+import { loadOrg } from "../../../../../lib/orgs";
+import { flash } from "../../../../../lib/page";
+import { loadRunner, runnersPost } from "../../../../../lib/sessions";
+
+const org = Astro.params.org!;
+const id = Astro.params.id!;
+const { api } = Astro.locals;
+const o = await loadOrg(api, org);
+if (!o || o.viewerRole !== "owner") return Astro.rewrite("/404");
+const here = runnersPath(o.login, id);
+if (Astro.request.method === "POST") {
+  const r = await runnersPost(api, o.login, await Astro.request.formData());
+  if ("redirect" in r) return Astro.redirect(r.redirect, 303);
+}
+let runner;
+try {
+  runner = await loadRunner(api, o.login, id);
+} catch (e) {
+  if (e instanceof ApiError && (e.status === 404 || e.status === 403)) return Astro.rewrite("/404");
+  throw e;
+}
+const note = flash(Astro.url);
+const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: t.href, icon: t.icon, current: t.key === "settings" }));
+---
+<ProfileLayout login={o.login} name={o.name} kind="Organization" title={`${runner.name} · Runners · ${o.login}`} tabs={tabs}>
+  <div class="stack-lg">
+    <div class="ro-head">
+      <nav aria-label="Runners" class="small ro-back"><a href={runnersPath(o.login)}>← Runners</a></nav>
+      <h2 class="ro-h">{runner.name}</h2>
+    </div>
+    {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
+    <RunnerView r={runner} here={here} list={runnersPath(o.login)} confirm={Astro.url.searchParams.get("confirm")} />
+  </div>
+</ProfileLayout>
+<style>
+  .ro-head { display: flex; flex-direction: column; gap: var(--space-1); padding-inline: var(--head-inset); }
+  .ro-back a { color: var(--fg-muted); text-decoration: none; }
+  .ro-back a:is(:hover, :focus-visible) { color: var(--fg-accent); text-decoration: underline; }
+  .ro-h { margin: 0; font-size: var(--text-lg); }
+</style>
