@@ -8,7 +8,7 @@ import {
   SELF,
 } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { accountStub } from "../src/env";
+import { accountStub, repoStub } from "../src/env";
 import * as TranscriptsSql from "../src/runners/transcripts-sql";
 
 const ADMIN = {
@@ -398,5 +398,64 @@ describe("how long a transcript is kept", () => {
         sql.exec("SELECT count(*) AS n FROM transcript_gone").one().n,
       ).toBe(1);
     });
+  });
+});
+
+describe("a program's .githost/config says how its sessions' transcripts are kept", () => {
+  /** The goal repository's config as a record compute stored it. */
+  const config = (repo: string, keys: Record<string, unknown>) =>
+    runInDurableObject(repoStub(env, repo), (_, state) => {
+      state.storage.sql.exec(
+        "INSERT OR REPLACE INTO record_summary (id, githost, config, body, tips, gen, computed_at) VALUES (1, 1, ?, '{}', '{}', 1, 0)",
+        JSON.stringify({ keys, warnings: [] }),
+      );
+    });
+  async function startOn(p: string, repo: string) {
+    const person = await user(p);
+    const agent = `${p}-agent`;
+    await ok("POST", "/api/v3/user/agents", { login: agent }, person);
+    const r = await ok("POST", "/api/v3/user/runners", { name: "box" }, person);
+    const runner = as(String(r.token));
+    const s = await ok(
+      "POST",
+      `/api/v3/users/${agent}/sessions`,
+      { runner: r.id, goal: { repo, number: 1 } },
+      person,
+    );
+    const job = (await ok("POST", "/api/runner/jobs/take", { wait: 0 }, runner))
+      .job as J;
+    await ok(
+      "POST",
+      `/api/runner/jobs/${String(job.id)}/ack`,
+      { ok: true },
+      runner,
+    );
+    return { agent, runner, session: String(s.id), job };
+  }
+
+  it("transcripts: off keeps none: the job says so, and an upload is closed", async () => {
+    await config("tr-off/notes", { transcripts: "off" });
+    const { runner, session, job } = await startOn("tr-off", "tr-off/notes");
+    expect(job.transcripts).toBe(false);
+    expect(await put(runner, session, 0, "x\n")).toMatchObject({
+      status: 409,
+      json: { final: true },
+    });
+  });
+
+  it("transcripts_days sets how long; without a config, 90 days", async () => {
+    await config("tr-days/notes", { transcripts_days: 7 });
+    const a = await startOn("tr-days", "tr-days/notes");
+    expect(a.job.transcripts).toBeUndefined();
+    const b = await startOn("tr-dflt", "tr-dflt/notes");
+    for (const [x, days] of [
+      [a, 7],
+      [b, null],
+    ] as const)
+      await runInDurableObject(accountStub(env, x.agent), (_, state) => {
+        expect(TranscriptsSql.keepDays(state.storage.sql, x.session)).toBe(
+          days,
+        );
+      });
   });
 });

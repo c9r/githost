@@ -2143,6 +2143,11 @@ export class Repo extends CountedDurableObject<Env> {
   }
 
   /** GET /api/repos/:repo/record/counts[?project=] (repo/record.ts readValueCounts): DO SQL only. */
+  /** What .githost/config says of transcripts (runners/sessions-routes.ts, at a start): DO SQL only. */
+  transcriptsConfig(): ReturnType<typeof record.transcriptsConfig> {
+    return record.transcriptsConfig(this.sql);
+  }
+
   async recordCounts(
     project = "",
   ): Promise<record.ValueCounts | null | "no-project" | "no-issues"> {

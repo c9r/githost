@@ -19,7 +19,7 @@
 import { iso } from "../api/shapes";
 import { ghBody, ghFail, ghJson, type Route, type V3Ctx } from "../api/v3";
 import type { SessionCaller, SessionRefusal } from "../accounts/account";
-import { accountStub, runnerQueueStub } from "../env";
+import { accountStub, repoStub, runnerQueueStub } from "../env";
 import { goalDelivery } from "../events/goal";
 import { inboxStub } from "../events/notify";
 import type { EnqueueRefusal } from "./runner-queue-sql";
@@ -220,6 +220,11 @@ async function open(
   const named = reposOf(b.repos);
   // A renew stays on its session's runner: the agent's record says which (its refusal otherwise).
   const runner = o.runner ?? runnerOf(b.runner);
+  // The goal's repository says how its sessions' transcripts are kept (.githost/config).
+  const transcripts =
+    goal !== undefined && goal !== null
+      ? await repoStub(c.env, goal.repo).transcriptsConfig()
+      : undefined;
   const started = await agent.startSession({
     id,
     runner,
@@ -227,6 +232,7 @@ async function open(
     goal,
     message,
     renews: o.renews,
+    transcripts,
   });
   if ("refused" in started) return agentRefused(started.refused);
   const repos = named ?? (started.goal !== null ? [started.goal.repo] : []);
@@ -236,6 +242,8 @@ async function open(
       agent: started.jobAgent,
       session: id,
       by: by.login,
+      // Its program keeps no transcripts: the runner uploads none.
+      ...(started.transcripts ? {} : { transcripts: false }),
       ...(repos.length > 0
         ? { repos: repos.map((r) => ({ url: `${c.origin}/${r}.git` })) }
         : {}),

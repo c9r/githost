@@ -132,7 +132,7 @@ export const CEILINGS: Record<string, number> = {
   "GET /api/v3/repos/{o}/{r}/notifications": 4,
   "GET /api/v3/repos/{o}/{r}/teams": 6,
   "POST /api/v3/user/runners": 3,
-  "POST /api/v3/users/{u}/sessions": 3,
+  "POST /api/v3/users/{u}/sessions": 5, // verify, the goal repo's config, the agent, the runner's queue, an undo
   "PATCH /api/v3/users/{u}/sessions/{id}": 4, // verify, the agent, its Inbox (the goal line, events/goal.ts), an asleep one's runner queue
   "GET /api/v3/user": 2, // verify; a token that doesn't verify is charged to its IP too (H4 4a: +1 ANON_LIMITER call)
   // Plans (api/plan.ts): authenticate 1 + the Account DO 1 (an agent's owner is asked by its DO, not here).

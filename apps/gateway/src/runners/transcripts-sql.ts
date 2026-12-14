@@ -80,6 +80,8 @@ export interface Transcript {
   readonly parts: number;
   readonly run: number;
   readonly finalAt: number | null;
+  /** Its program keeps no transcripts (`transcripts: off`): nothing is taken. */
+  readonly off: boolean;
 }
 
 type PartDb = { start: number; length: number; merged: number };
@@ -97,19 +99,21 @@ export function get(sql: SqlStorage, session: string): Transcript {
       parts: number;
       run: number;
       final_at: number | null;
+      keep_days: number | null;
     }>(
-      "SELECT bytes, kept_from, parts, run, final_at FROM transcripts WHERE session = ?",
+      "SELECT bytes, kept_from, parts, run, final_at, keep_days FROM transcripts WHERE session = ?",
       session,
     )
     .toArray()[0];
   return r === undefined
-    ? { bytes: 0, keptFrom: 0, parts: 0, run: 0, finalAt: null }
+    ? { bytes: 0, keptFrom: 0, parts: 0, run: 0, finalAt: null, off: false }
     : {
         bytes: r.bytes,
         keptFrom: r.kept_from,
         parts: r.parts,
         run: r.run,
         finalAt: r.final_at,
+        off: r.keep_days === 0,
       };
 }
 
@@ -121,7 +125,7 @@ export function check(
   start: number,
   length: number,
 ): { ok: true } | { have: number } | { refused: Refusal } {
-  if (t.finalAt !== null) return { refused: "closed" };
+  if (t.finalAt !== null || t.off) return { refused: "closed" };
   if (start !== t.bytes) return { have: t.bytes };
   if (length > MAX_PIECE || (length > 0 && t.parts >= MAX_PARTS))
     return { refused: "too-big" };
@@ -370,6 +374,34 @@ export function expire(
     )
     .one().at;
   return { next, dropped: due.length > 0 };
+}
+
+/**
+ * A new session's transcript, kept `days` (null: TRANSCRIPT_DAYS), or none at all (0: the
+ * program's `transcripts: off`).
+ */
+export function begin(
+  sql: SqlStorage,
+  session: string,
+  days: number | null,
+): void {
+  sql.exec(
+    "INSERT OR IGNORE INTO transcripts (session, keep_days) VALUES (?, ?)",
+    session,
+    days,
+  );
+}
+
+/** A session's keep_days, as begin set it (null: the default, or no row). */
+export function keepDays(sql: SqlStorage, session: string): number | null {
+  return (
+    sql
+      .exec<{ d: number | null }>(
+        "SELECT keep_days AS d FROM transcripts WHERE session = ?",
+        session,
+      )
+      .toArray()[0]?.d ?? null
+  );
 }
 
 /** When a session's transcript expires, if its session ended at `endedAt`. */
