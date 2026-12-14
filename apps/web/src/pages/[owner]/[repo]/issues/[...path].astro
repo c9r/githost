@@ -17,6 +17,6 @@ if (!path.endsWith(".md")) return Astro.rewrite("/404");
 const view = await issueView(Astro, name, path);
 if (view instanceof Response) return view;
 ---
-<Layout title={`${view.conv.subject.title} · ${view.repo.name}`} repo={{ name, tab: "issues", detail: { ...view.repo, record: true } }}>
+<Layout title={`${view.conv.subject.title} · ${view.repo.name}`} repo={{ name, tab: "issues", detail: view.repo }}>
   <IssueFile name={name} repo={view.repo} conv={view.conv} doc={view.doc} note={flash(Astro.url)} />
 </Layout>

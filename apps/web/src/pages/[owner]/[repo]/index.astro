@@ -1,30 +1,91 @@
 ---
 /**
- * A repository's root. A program repository's (one with `.githost/`) is its Overview: where it
- * stands, its projects, who's working where, and what's for you (RecordHome); its Code is /tree.
- * Any other repository's, or any root asked for at a ref (`?ref=`), is Code's front page (CodeHome).
+ * A repository's Overview, its root: the most important of each of its own parts, each shown
+ * because its files are there and as far as they go. Its description and README; how to start with
+ * it (empty, the way to a first push; otherwise a quiet Clone in About); who has access; recent
+ * ref updates and open pull requests; and, where the files hold them, For you, the status,
+ * projects, latest changes and notes. Code's front page is /tree; a root asked for at a ref
+ * (`?ref=`, an older link) goes there.
  */
 import Layout from "../../../layouts/Layout.astro";
-import CodeHome from "../../../components/CodeHome.astro";
 import RecordHome from "../../../components/record/RecordHome.astro";
+import RecentPushes from "../../../components/collab/RecentPushes.astro";
+import RepoPulls from "../../../components/repo/RepoPulls.astro";
+import RepoReadme from "../../../components/repo/RepoReadme.astro";
+import RepoSide from "../../../components/repo/RepoSide.astro";
+import RepoStart from "../../../components/repo/RepoStart.astro";
 import { viewerCan } from "../../../lib/can";
-import { codeHomeData } from "../../../lib/code-home";
-import { repoParam } from "../../../lib/format";
+import { ApiError } from "../../../lib/api";
+import { cloneUrl, repoParam, treePath } from "../../../lib/format";
 import { load } from "../../../lib/page";
+import { recentPushes } from "../../../lib/propose";
 import { projectView } from "../../../lib/record-views";
 
 const name = repoParam(Astro.params);
 const { api } = Astro.locals;
-const asked = Astro.url.searchParams.get("ref") || undefined;
+const asked = Astro.url.searchParams.get("ref");
+if (asked !== null && asked !== "") return Astro.redirect(treePath(name, asked), 301);
 const repo = await load(Astro, () => api.repo(name));
 if (repo instanceof Response) return repo;
-const overview = repo.record === true && asked === undefined ? await projectView(Astro, name, "", repo) : undefined;
-if (overview instanceof Response) return overview;
-const code = overview === undefined ? await codeHomeData(Astro, name, asked, repo) : undefined;
-if (code instanceof Response) return code;
+// One fixed set of reads, side by side: refs, the ref log, open pull requests, the README, and the
+// status and projects where there are any (projectView: its summary, the
+// status rendered, the read marker, the watches). An empty repository has no README: null.
+const reads = await load(Astro, () =>
+  Promise.all([
+    api.refs(name),
+    // Recent activity shows 5; the rest finds the viewer's recently pushed branches (lib/propose.ts).
+    api.log(name, { limit: 30 }),
+    api.pulls(name, { state: "open", sort: "updated", per_page: 100 }),
+    api.readme(name, {}).catch((e: unknown) => {
+      if (e instanceof ApiError && e.status === 404) return null;
+      throw e;
+    }),
+    projectView(Astro, name, "", repo, "none"),
+  ]),
+);
+if (reads instanceof Response) return reads;
+const [refs, log, openPullsPage, readme, parts] = reads;
+if (parts instanceof Response) return parts;
+const code = { refs, log, openPulls: openPullsPage, readme };
+const url = cloneUrl(repo.url, Astro.url.origin);
+// Nothing pushed yet: no branch.
+const empty = !refs.some((r) => r.name.startsWith("refs/heads/"));
+const ref = repo.defaultBranch ?? "";
+const side = { name, repo, refs: code.refs, log: code.log, openPulls: code.openPulls, description: repo.description ?? null, url: empty ? undefined : url, pulls: false };
+// "Compare & pull request" for the viewer's own recent pushes, as on Code.
+const pushes = viewerCan(repo, "contents:write") ? recentPushes(Astro.locals.me?.name, code.log, code.refs, code.openPulls.items.map((p) => p.head.ref), repo.defaultBranch) : { shown: [], more: 0 };
+// Just after a push the status and projects may still be being read: the rest of the page doesn't wait.
+const reading = parts !== null && parts.record.pending;
+const own = parts !== null && !parts.record.pending ? parts : null;
+const openPulls = code.openPulls.next === null ? { openPulls: code.openPulls.items.length } : {};
 ---
-{overview !== undefined ? (
-  <Layout title={`Overview · ${repo.name}`} repo={{ name, tab: "record", detail: { ...repo, record: true }, primary: true }}>
-    <RecordHome repo={name} record={overview.record} statusHtml={overview.statusHtml} seenAt={overview.seenAt} watches={overview.watches} planHtml={overview.planHtml} board={overview.board} canWrite={viewerCan(repo, "contents:write")} />
-  </Layout>
-) : code !== undefined && <CodeHome name={name} asked={asked} {...code} />}
+<Layout title={`Overview · ${repo.name}`} repo={{ name, tab: "overview", detail: repo, ...openPulls, primary: true }}>
+  {own !== null ? (
+    <RecordHome repo={name} record={own.record} statusHtml={own.statusHtml} seenAt={own.seenAt} watches={own.watches} planHtml={own.planHtml} board={own.board} canWrite={viewerCan(repo, "contents:write")}>
+      <RecentPushes slot="before" repo={name} base={repo.defaultBranch} pushes={pushes} />
+      <RepoSide slot="side" {...side} />
+      <Fragment slot="after">
+        {code.readme !== null && <RepoReadme name={name} ref={ref} readme={code.readme} />}
+        <RepoPulls name={name} openPulls={code.openPulls} />
+      </Fragment>
+    </RecordHome>
+  ) : (
+    <div class="cols">
+      <div class="stack-lg main">
+        <RecentPushes repo={name} base={repo.defaultBranch} pushes={pushes} />
+        {reading && <p class="small muted reading" role="status">Reading the status and projects from the latest push: reload in a moment.</p>}
+        {empty ? <RepoStart name={name} repo={repo} url={url} /> : code.readme !== null ? <RepoReadme name={name} ref={ref} readme={code.readme} /> : (
+          <p class="muted no-readme">No README yet. A README.md at the top says what {repo.name} is, and shows here. <a href={treePath(name, ref)}>Browse the files</a></p>
+        )}
+        <RepoPulls name={name} openPulls={code.openPulls} />
+      </div>
+      <aside class="stack-lg" aria-label="About this repository">
+        <RepoSide {...side} />
+      </aside>
+    </div>
+  )}
+</Layout>
+<style>
+  .no-readme,
+  .reading { margin: 0; }
+</style>

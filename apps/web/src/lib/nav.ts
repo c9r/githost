@@ -132,12 +132,10 @@ export interface RepoTabContext {
   permissions?: RepoPermissions | null;
   openPulls?: number | null;
   openIssues?: number | null;
-  /** The repository has `.githost/config`, so a record (RepoDetail.record, from the record summary). */
-  record?: boolean | undefined;
 }
 
 export type RepoTabKey =
-  | "record"
+  | "overview"
   | "code"
   | "issues"
   | "pulls"
@@ -160,15 +158,16 @@ export interface RepoTab {
  * pages land. Settings: the read-only settings page, for administrators.
  */
 export const REPO_TABS: readonly RepoTab[] = [
-  /** A program repository's Overview: where it stands, its projects, who's working where, recent notes, For you. */
+  /** The repository's front page: what it is, how to start with it, who has access, what happened
+   *  lately, and each part its files hold (a status, a plan, issues, decisions), as far as they go. */
   {
-    key: "record",
+    key: "overview",
     label: "Overview",
     icon: "book",
     href: repoPath,
-    enabled: (c) => c.record === true,
+    enabled: true,
   },
-  { key: "code", label: "Code", icon: "code", href: repoPath, enabled: true },
+  { key: "code", label: "Code", icon: "code", href: codeHome, enabled: true },
   {
     key: "issues",
     label: "Issues",
@@ -185,13 +184,13 @@ export const REPO_TABS: readonly RepoTab[] = [
     count: (c) => c.openPulls,
     enabled: true,
   },
-  /** A program repository's projects (its folders with a status or plan), and the board of all of them. */
+  /** The repository's projects (its folders with a status or plan), and the board of all of them. */
   {
     key: "projects",
     label: "Projects",
     icon: "table",
     href: (r) => `${repoPath(r)}/projects`,
-    enabled: (c) => c.record === true,
+    enabled: true,
   },
   {
     key: "actions",
@@ -216,19 +215,16 @@ export function repoTabs(
     typeof t.enabled === "function" ? t.enabled(ctx) : t.enabled,
   ).map((t) => ({
     ...t,
-    // A program repository's root is its Overview, so Code opens on the tree at the default branch.
-    url:
-      t.key === "code" && ctx.record === true
-        ? codeHome(ctx.name, true)
-        : t.href(ctx.name),
+    url: t.href(ctx.name),
     n: t.count?.(ctx) ?? null,
   }));
 }
 
-/** Code's front page (tree and README): the repository's root, or for a program repository, whose
- *  root is its Overview, /tree (the default branch). */
-export const codeHome = (repo: string, record: boolean | undefined): string =>
-  record === true ? `${repoPath(repo)}/tree` : repoPath(repo);
+/** Code's front page (tree and README) at the default branch: /tree, since a repository's root is
+ *  its Overview. */
+export function codeHome(repo: string): string {
+  return `${repoPath(repo)}/tree`;
+}
 
 /** The Code tab's own sub-navigation. Files is the repository's front page (tree and README). */
 export type CodeViewKey =
@@ -251,7 +247,7 @@ export const CODE_VIEWS: readonly {
     key: "files",
     label: "Files",
     icon: "file-directory-fill",
-    href: repoPath,
+    href: codeHome,
     enabled: true,
   },
   {

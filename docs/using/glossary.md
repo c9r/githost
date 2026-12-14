@@ -100,8 +100,9 @@ landed in order. [Pull requests](pull-requests.md#the-merge-queue)
 the pull request, and never refuses because of it.
 [Pull requests](pull-requests.md#overlaps-who-else-is-changing-these-files)
 
-**Overview tab.** A program repository's first tab: where it stands, what's for you, its
-projects, and what changed lately. [Overview](record.md#for-you-asking-people-for-a-decision)
+**Overview tab.** Every repository's first tab: its description and README, how to clone and
+push to it, who has access and what happened lately, and, where its files hold them, where its
+work stands, what's for you, its projects and what changed. [Overview](record.md#for-you-asking-people-for-a-decision)
 
 **Plan.** The file that says what a project intends, and why; `.githost/config` names it.
 [Status and plans](../program/status-and-plans.md)

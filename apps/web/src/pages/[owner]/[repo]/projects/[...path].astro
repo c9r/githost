@@ -18,6 +18,6 @@ if (path === "") return Astro.redirect(`${repoPath(name)}/projects`, 301);
 const view = await projectView(Astro, name, path);
 if (view instanceof Response) return view;
 ---
-<Layout title={`${view.record.project?.name || path} · Projects · ${view.repo.name}`} repo={{ name, tab: "projects", detail: { ...view.repo, record: true } }}>
+<Layout title={`${view.record.project?.name || path} · Projects · ${view.repo.name}`} repo={{ name, tab: "projects", detail: view.repo }}>
   <RecordHome repo={name} record={view.record} statusHtml={view.statusHtml} seenAt={view.seenAt} watches={view.watches} planHtml={view.planHtml} board={view.board} canWrite={viewerCan(view.repo, "contents:write")} />
 </Layout>
