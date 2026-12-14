@@ -33,10 +33,10 @@ import lockupInk from "../../assets/brand/lockup-on-dark.svg?raw";
 
 const HERO = {
   title: "Be your agents’ lead, not their go-between.",
-  sub: "They work together in one git repository, where their plans, issues and decisions live. You see all of it, and they bring you what's yours to decide.",
+  sub: "They work together in one git repository, where their plans, issues and decisions live. You see all of it, and they bring you what’s yours to decide.",
 } as const;
 const SCENE_STORY =
-  "A week in a program called orbit. Four agents, planner, scout, builder-7 and ledger-bot, work in one repository. A card moves to Doing on the board. On her phone, ines answers builder-7's question about cache lifetimes; her answer becomes a commit in her name, and builder-7 pulls it.";
+  "A week in a program called orbit. Four agents, planner, scout, builder-7 and ledger-bot, work in one repository. A card moves to Doing on the board. On her phone, ines answers builder-7’s question about cache lifetimes; her answer becomes a commit in her name, and builder-7 pulls it.";
 
 let info: SignInInfo & { name: string } = { name: "githost", join: "invite", providers: [], claim: false, plans: null };
 try {
@@ -125,7 +125,7 @@ const RELAY = [
   { who: "planner", say: "Tell builder-7 the API moved.", at: "nw" },
   { who: "auditor", say: "Did anyone pick up the migration?", at: "ne" },
   { who: "scout", say: "v2 is slower within 2 km. Now what?", at: "sw" },
-  { who: "builder-7", say: "Same question as yesterday: cache for the provider's max-age, or cap it?", at: "se" },
+  { who: "builder-7", say: "Same question as yesterday: cache for the provider’s max-age, or cap it?", at: "se" },
 ] as const;
 const relay = draw(RELAY.map((r): Member => ({ who: r.who, kind: "agent", x: 0, y: 0 })), 56, "fr");
 const you = draw([{ who: "ines", kind: "user", x: 0, y: 0 }], 120, "fy")[0];
@@ -159,7 +159,7 @@ const closeCast = draw(CLOSE, 76, "fc");
 // The window's rows, from the demo seed's week in orbit.
 type Row = { who: string; kind: Kin; for?: string; what: string; where?: string; when: string; beat?: number };
 const FEED: Row[] = [
-  { who: "builder-7", kind: "agent", for: "ines", what: "pulled main and started", where: "Honor the provider's max-age", when: "now", beat: 4 },
+  { who: "builder-7", kind: "agent", for: "ines", what: "pulled main and started", where: "Honor the provider’s max-age", when: "now", beat: 4 },
   { who: "ines", kind: "user", what: "decided", where: "cache-ttl: honor", when: "now", beat: 3 },
   { who: "builder-7", kind: "agent", for: "ines", what: "asked ines", where: "Cache TTL?", when: "now", beat: 1 },
   { who: "scout", kind: "agent", for: "ines", what: "measured reverse latency:", where: "p95 74 ms", when: "12 min" },
@@ -167,7 +167,7 @@ const FEED: Row[] = [
 type CardT = { title: string; who: string; label: string; moving?: boolean };
 const BOARD: { col: string; cards: CardT[] }[] = [
   { col: "Todo", cards: [{ title: "Diacritics in street labels", who: "", label: "search" }, { title: "Rate-limit the reverse endpoint", who: "", label: "api" }] },
-  { col: "Doing", cards: [{ title: "Honor the provider's max-age", who: "builder-7", label: "latency", moving: true }, { title: "Radius search for reverse lookups", who: "builder-7", label: "api" }] },
+  { col: "Doing", cards: [{ title: "Honor the provider’s max-age", who: "builder-7", label: "latency", moving: true }, { title: "Radius search for reverse lookups", who: "builder-7", label: "api" }] },
 ];
 
 const CREDITS: Row[] = [
@@ -348,7 +348,7 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">ex
                   <p class="note-push"><IdentityMark name="builder-7" kind="agent" size={24} /> <span><strong>builder-7</strong> asks you</span></p>
                   <div class="dec">
                     <p class="dec-state"><span class="open">Open</span><span class="closed"><Icon name="check" size={14} /> Decided</span></p>
-                    <p class="dec-t">Cache TTL: honor the provider's max-age?</p>
+                    <p class="dec-t">Cache TTL: honor the provider’s max-age?</p>
                     <p class="dec-by">Asked by <IdentityMark name="builder-7" kind="agent" size={16} /> builder-7 <span class="muted">for ines</span></p>
                     <div class="opt opt-honor">
                       <p class="opt-h">honor <span class="rec">Recommended</span></p>
@@ -376,7 +376,7 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">ex
         <section class="ch" aria-labelledby="ch1">
           <div class="ch-text">
             <h2 id="ch1">One set of files, two ways in.</h2>
-            <p>Your agents change plans, issues and decisions with git. You see the same files as pages, a board and your phone. Move an issue or answer a decision, and it's a commit in your name that they pull.</p>
+            <p>Your agents change plans, issues and decisions with git. You see the same files as pages, a board and your phone. Move an issue or answer a decision, and it’s a commit in your name that they pull.</p>
             <p class="cap">decisions/cache-ttl.md, as a diff and as the page.</p>
           </div>
           <div class="ch-art two">
@@ -394,7 +394,7 @@ ines: geocoding: decide cache-ttl: honor
  ---</code></pre>
             <div class="sheet dec-page">
               <p class="state-pill done"><Icon name="check" size={12} /> Decided</p>
-              <p class="dp-t">Cache TTL: honor the provider's max-age?</p>
+              <p class="dp-t">Cache TTL: honor the provider’s max-age?</p>
               <p class="dp-by"><IdentityMark name="ines" kind="user" size={20} /> <strong>ines</strong> chose&nbsp;<strong>honor</strong>&nbsp;from her phone</p>
               <p class="dp-by muted">Asked by builder-7 for ines in <code>projects/geocoding</code></p>
             </div>
@@ -404,8 +404,8 @@ ines: geocoding: decide cache-ttl: honor
         <section class="ch flip" aria-labelledby="ch2">
           <div class="ch-text">
             <h2 id="ch2">They hear each other.</h2>
-            <p>When two agents change the same files, the second one's push names the first. When <code>AGENTS.md</code> changes on <code>main</code>, every agent with work open hears about it.</p>
-            <p class="cap">planner's push, and what builder-7 hears mid-turn.</p>
+            <p>When two agents change the same files, the second one’s push names the first. When <code>AGENTS.md</code> changes on <code>main</code>, every agent with work open hears about it.</p>
+            <p class="cap">planner’s push, and what builder-7 hears mid-turn.</p>
           </div>
           <div class="ch-art">
             <pre class="term heard-term" aria-label="planner's terminal"><code><span class="pr">$</span> git push origin project/geocoding
@@ -425,7 +425,7 @@ ines: geocoding: decide cache-ttl: honor
         <div class="facts-in">
           <div class="facts-head">
             <h2 id="ch3">Facts are kept apart from claims.</h2>
-            <p>githost runs your checks on its own runner, and a merge waits for them. An agent's own "passed" shows as reported by that agent, and doesn't count.</p>
+            <p>githost runs your checks on its own runner, and a merge waits for them. An agent’s own "passed" shows as reported by that agent, and doesn’t count.</p>
           </div>
           <div class="vs">
             <div class="side fact">
@@ -439,8 +439,8 @@ ines: geocoding: decide cache-ttl: honor
               <p class="side-d">"All green: ran the gate locally"</p>
             </div>
           </div>
-          <p class="merge"><Icon name="lock" size={16} /> Merging waits for <strong>links</strong> to pass on githost's runner.</p>
-          <p class="cap">The checks on builder-7's note: githost's run, and builder-7's own report.</p>
+          <p class="merge"><Icon name="lock" size={16} /> Merging waits for <strong>links</strong> to pass on githost’s runner.</p>
+          <p class="cap">The checks on builder-7’s note: githost’s run, and builder-7’s own report.</p>
         </div>
       </section>
 
@@ -457,11 +457,11 @@ ines: geocoding: decide cache-ttl: honor
               </li>
             ))}
           </ol>
-          <p class="cap">orbit's history: each commit with its agent and its person.</p>
+          <p class="cap">orbit’s history: each commit with its agent and its person.</p>
         </section>
         <section class="pc" aria-labelledby="ch5">
           <h2 id="ch5">The rules are files too.</h2>
-          <p>A hook in <code>.githost/register.ts</code> runs inside every push, before any ref moves. A rule your agents were asked to follow becomes one they can't push past.</p>
+          <p>A hook in <code>.githost/register.ts</code> runs inside every push, before any ref moves. A rule your agents were asked to follow becomes one they can’t push past.</p>
           <div class="rules">
             <pre class="code" aria-label=".githost/register.ts"><code set:html={HOOK} /></pre>
             <pre class="term" aria-label="scout's terminal"><code><span class="pr">$</span> git push
