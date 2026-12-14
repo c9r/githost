@@ -20,11 +20,12 @@ import WatchButton from "../WatchButton.astro";
 import ForYou from "./ForYou.astro";
 import Changes from "./Changes.astro";
 import ProjectRow from "./ProjectRow.astro";
+import ProjectMap from "./ProjectMap.astro";
 import BoardColumns from "./BoardColumns.astro";
 import type { Readme, Watch } from "../../lib/api";
 import { findWatch, folderGlob } from "../../lib/watch";
-import { blobPath, branchesPath, comparePath } from "../../lib/format";
-import { boardPath, docName, plain, projectAheadCapped, projectLine, projectsPath, recordPath, shortRef, whoName, type Board, type Record } from "../../lib/record";
+import { blobPath } from "../../lib/format";
+import { boardPath, docName, recordPath, shortRef, whoName, type Board, type Record } from "../../lib/record";
 
 interface Props {
   /** The repository ("owner/name"). */
@@ -175,6 +176,8 @@ const crumbs = path
           </div>
         )}
       </section>) : <Unset key="status" example="STATUS.md" what="Status: the file that says where the work stands" />}
+      {/* Stacked (one column), the map follows the status rather than ending the page. */}
+      {side && projects.length > 0 && <div class="map-here"><ProjectMap repo={name} projects={projects} base={ref} board={record.issues !== null} id="map-here-h" /></div>}
 
       {steering && record.plan && (
         <section class="stack" aria-labelledby="plan-h">
@@ -257,25 +260,9 @@ const crumbs = path
 
     {side && (
       <aside class="stack-lg" aria-label="About this repository">
+        {projects.length > 0 && <div class="map-side"><ProjectMap repo={name} projects={projects} base={ref} board={record.issues !== null} id="map-h" /></div>}
         <slot name="side" />
-        {projects.length > 0 && <section class="panel panel-pad stack map" aria-labelledby="map-h">
-          <div class="section-head"><h2 id="map-h">Projects</h2><a class="small" href={projectsPath(name)}>All projects</a></div>
-          <ul class="map-list">
-            {projects.slice(0, 8).map((p) => {
-              const line = projectLine(p);
-              return (
-                <li>
-                  <a class="map-name" href={recordPath(name, p.path)}><Icon name="file-directory-fill" class="dir-icon" />{p.name}</a>
-                  {line !== null && <p class="small muted clamp">{plain(line)}</p>}
-                  {p.branch !== null && (p.branch.ahead > 0 || projectAheadCapped(p)) && (
-                    <p class="small muted"><a href={comparePath(name, ref, shortRef(p.branch.name))}>{`${p.branch.ahead}${projectAheadCapped(p) ? "+" : ""} ${p.branch.ahead === 1 && !projectAheadCapped(p) ? "change" : "changes"}`}</a>{` not yet on ${ref}`}</p>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-          <p class="small map-links">{record.issues !== null && <a href={boardPath(name)}>Board, every project</a>}<a href={branchesPath(name)}>Branches</a></p>
-        </section>}
+
       </aside>
     )}
   </div>
@@ -299,15 +286,12 @@ const crumbs = path
   /* A reading measure: the box takes the column, the status's lines stay readable. */
   .status-body > :global(*) { max-width: 46rem; }
   .status-file { color: inherit; }
-  /* The root's map: each project's name and its status line. */
-  .map h2 { margin: 0; }
-  .map-list { list-style: none; margin: 0 0 var(--space-4); padding: 0; display: grid; gap: var(--space-3); }
-  .map-list li { min-width: 0; overflow-wrap: anywhere; }
-  .map-list p { margin: var(--space-1) 0 0; }
-  .map-name { font-weight: var(--fw-semibold); }
-  .map-name :global(.octicon) { margin-right: var(--space-2); position: relative; top: calc((16px - 1cap) / 2); color: var(--fg-muted); }
-  /* The map's way out, set apart from the last project by a rule. */
-  .map-links { margin: 0; padding-top: var(--space-3); border-top: 1px solid var(--border-muted); display: flex; flex-wrap: wrap; column-gap: var(--space-4); row-gap: var(--space-1); }
+  /* The map: in the side column beside the page, after the status once the page is one column. */
+  .map-here { display: none; }
+  @media (max-width: 63.24rem) {
+    .map-here { display: block; }
+    .map-side { display: none; }
+  }
   pre.status-body { white-space: pre-wrap; }
   .status-body.thin { max-height: 14rem !important; }
   .plan { display: grid; gap: var(--space-2); }

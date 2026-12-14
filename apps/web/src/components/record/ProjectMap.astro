@@ -1,0 +1,54 @@
+---
+/**
+ * The Overview's map of a repository's projects, a line each: its name, its status line (whole
+ * sentences), and changes on its branch not yet on the base. The side column holds it beside the
+ * page; stacked, it follows the status.
+ *
+ * @example <ProjectMap repo={name} projects={projects} base="main" board id="map-h" />
+ */
+import Icon from "../Icon.astro";
+import { branchesPath, comparePath } from "../../lib/format";
+import { boardPath, plain, projectAheadCapped, projectLine, projectsPath, recordPath, shortRef, type RecordProject } from "../../lib/record";
+interface Props {
+  repo: string;
+  projects: RecordProject[];
+  /** The base branch, short. */
+  base: string;
+  /** The repository keeps issues, so it has a board. */
+  board: boolean;
+  /** The heading's id: unique on the page. */
+  id: string;
+}
+const { repo: name, projects, base: ref, board, id } = Astro.props;
+---
+{/* Not a landmark: the page draws it twice (beside, or after the status) and shows one. */}
+<div class="panel panel-pad stack map">
+  <div class="section-head"><h2 id={id}>Projects</h2><a class="small" href={projectsPath(name)}>All projects</a></div>
+  <ul class="map-list">
+    {projects.slice(0, 8).map((p) => {
+      const line = projectLine(p);
+      return (
+        <li>
+          <a class="map-name" href={recordPath(name, p.path)}><Icon name="file-directory-fill" class="dir-icon" />{p.name}</a>
+          {line !== null && <p class="small muted clamp">{plain(line)}</p>}
+          {p.branch !== null && (p.branch.ahead > 0 || projectAheadCapped(p)) && (
+            <p class="small muted"><a href={comparePath(name, ref, shortRef(p.branch.name))}>{`${p.branch.ahead}${projectAheadCapped(p) ? "+" : ""} ${p.branch.ahead === 1 && !projectAheadCapped(p) ? "change" : "changes"}`}</a>{` not yet on ${ref}`}</p>
+          )}
+        </li>
+      );
+    })}
+  </ul>
+  <p class="small map-links">{board && <a href={boardPath(name)}>Board, every project</a>}<a href={branchesPath(name)}>Branches</a></p>
+</div>
+<style>
+  .section-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); }
+  .map h2 { margin: 0; }
+  .map-list { list-style: none; margin: 0 0 var(--space-4); padding: 0; display: grid; gap: var(--space-3); }
+  .map-list li { min-width: 0; overflow-wrap: anywhere; }
+  .map-list p { margin: var(--space-1) 0 0; }
+  .map-name { font-weight: var(--fw-semibold); }
+  .map-name :global(.octicon) { margin-right: var(--space-2); position: relative; top: calc((16px - 1cap) / 2); color: var(--fg-muted); }
+  .clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
+  /* The map's way out, set apart from the last project by a rule. */
+  .map-links { margin: 0; padding-top: var(--space-3); border-top: 1px solid var(--border-muted); display: flex; flex-wrap: wrap; column-gap: var(--space-4); row-gap: var(--space-1); }
+</style>
