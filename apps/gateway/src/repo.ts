@@ -2909,7 +2909,9 @@ export class Repo extends CountedDurableObject<Env> {
           now,
         );
       }
-      // Objects kept packs hold were left out, so it overlaps none of them.
+      // Objects kept packs hold were left out, so it overlaps none of them. `merge` names what it
+      // holds, so a push the engine checked against the packs it replaced isn't counted as
+      // overlapping it (insertPack's `known`).
       if (out.objects > 0)
         this.insertPack(
           key,
@@ -2919,6 +2921,7 @@ export class Repo extends CountedDurableObject<Env> {
           "githost",
           undefined,
           cut,
+          merge,
         );
       return true;
     });
