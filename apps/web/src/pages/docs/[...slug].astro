@@ -61,6 +61,8 @@ const toc =
             return { ...h, depth: h.depth === 3 && under === "" ? 2 : h.depth, under: "" };
           })
       : [];
+// An endpoint path in the outline breaks after a "/", "?" or "&", never mid-word (<wbr> in the template).
+const parts = (t: string): string[] => t.split(/(?<=[/?&])/);
 ---
 <Layout title={page.id === "index" ? "Docs" : `${page.title} · Docs`} description={page.description} readerHeader="Docs" crumbs={page.id === "index" ? [] : crumbs}>
   <div class:list={["docs", { "has-toc": toc.length > 0 }]}>
@@ -81,7 +83,7 @@ const toc =
         <nav class="docs-toc" aria-labelledby="docs-toc-title">
           <h2 id="docs-toc-title">On this page</h2>
           <ul>
-            {toc.map((h) => <li class={`d${h.depth}`} data-under={h.depth === 3 && h.under !== "" ? h.under : undefined}><a href={`#${h.slug}`}>{h.text}</a></li>)}
+            {toc.map((h) => <li class={`d${h.depth}`} data-under={h.depth === 3 && h.under !== "" ? h.under : undefined}><a href={`#${h.slug}`}>{parts(h.text).map((p, i) => <>{i > 0 && <wbr />}{p}</>)}</a></li>)}
           </ul>
         </nav>
       )}
