@@ -493,6 +493,7 @@ async function queueStep(env: Env, e: RepoEvent): Promise<void> {
                   : { ref: headRef, oid: headTip ?? ZERO_ID },
               pusher: { name: job.enqueuer.name, kind: job.enqueuer.kind },
               admin: false,
+              registering: () => stub.pushHookRegistering(),
               bundleCode: async (bundle) => {
                 const code = await stub.pushHookBundle(bundle);
                 if (code === null)

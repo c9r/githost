@@ -110,6 +110,26 @@ hooks"), and so is a push that brings a new `register.ts`. Pushes no hook matche
 without `register.ts`, and the built-ins (keep-comments) work either way, since githost runs those
 itself. Local development (`pnpm acceptance:serve`) binds it.
 
+**Check on the first deploy with it on.** Cloudflare's Dynamic Workers docs state the CPU
+(`cpuMs`) and subrequest limits per call, which githost sets (50 ms, none), but not a dynamic
+isolate's memory, nor whether its startup counts toward `cpuMs`. Locally neither is enforced.
+Before strangers' repositories run hooks, push two hostile `register.ts` to a test repository and
+read the results in `GET …/push-hooks` and the Workers dashboard:
+
+- **Memory:** a hook that allocates 200 MB (`new Uint8Array(200e6).fill(1)`). Expected: the
+  push is refused ("couldn't run"), and the next push still works.
+- **Startup:** a `register.ts` whose top level spins for 2 s. githost imports `register.ts` on the
+  first call rather than at startup, so its top level should run under `cpuMs`: expected, the
+  push is refused within the 50 ms limit, not after seconds, and the dashboard shows no
+  invocation's CPU above it. If instead the CPU shows the full 2 s (startup outside `cpuMs`),
+  each cold isolate can cost up to the platform's startup limit. In that case, keep hooks off for
+  strangers until githost's runtime refuses a `register.ts` with top-level code (only
+  declarations and `export function register` outside functions), and say so in
+  docs/using/hooks.md.
+- **Cost:** each new `register.ts` is a new Dynamic Worker for the day (billed past 1,000 a month),
+  and a repository registers at most 100 a day (docs/using/hooks.md, "Limits"). Hook runs aren't
+  metered by plans yet.
+
 ## Plans and limits (off by default)
 
 githost is one product. A host with no `PLANS` var has no plans, no limits and no metering: everything above, unchanged. An operator who wants quotas sets `PLANS`, whether that's a service for other people (githost.ai is one) or a self-hosted instance that wants fair shares and no billing. Each plan is a named set of limits, and every account (a user or an org) has one: the `default` until it's changed. Billing (Stripe) is a separate switch on top: plans with a `stripePrice`, plus Stripe's secrets. Plans without prices are quotas with no billing. The code is in `apps/gateway/src/plans/`. What is metered, and how warnings and refusals read, is in [Plan and usage](../api/billing.md#plan-and-usage-plans-a-githost-extension).

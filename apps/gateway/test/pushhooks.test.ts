@@ -79,6 +79,7 @@ function input(
     admin: false,
     skip: false,
     bundleCode: async () => r.code,
+    registering: async () => ({ ok: true, count: 1, limit: 100, resets: 0 }),
     ...more,
   };
 }

@@ -713,6 +713,7 @@ export async function receivePack(
     // change to the hooks is one a grant naming .githost/ allows.
     hooksGranted: scopes.length > 0,
     skip: skipOpt === "skip",
+    registering: () => stub.pushHookRegistering(),
     bundleCode: async (bundle) => {
       const code = await stub.pushHookBundle(bundle);
       if (code === null) throw new Error("the registration changed meanwhile");

@@ -132,6 +132,11 @@ Hooks are sandboxed: no network, no bindings, nothing but what the push hands th
   refusal is at most 2,000 characters, and a push shows at most 20 log lines of 200. githost holds
   these itself, whatever the code in the sandbox does, and shows a terminal's control characters
   as `�`.
+- **Registering:** a repository registers at most 100 new `register.ts` a day (UTC). Past that,
+  a push that brings another is refused, saying when the count starts again. Removing
+  `register.ts`, editing only `.githost/config`, and `-o githost.hooks=skip` register nothing, so
+  an admin's way out stays open. `GET /repos/{owner}/{repo}/push-hooks` shows today's count as
+  `registering`.
 - **State:** a hook's module may stay loaded between pushes to the same repository, so its
   globals can outlive a push. Never another repository's: each one's hooks load on their own.
 - A push nothing matches runs no hook code at all and costs what it would without hooks.
