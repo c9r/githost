@@ -17,8 +17,7 @@ import {
 } from "./push";
 import type { EngineHooks, Registration } from "./types";
 
-/** The name a hook's own writes carry: no account can have it (`[` isn't in a login). */
-export const HOOK_ACTOR = "register.ts[hook]";
+export { HOOK_ACTOR } from "./types";
 
 /** What the Repo DO hands the queue's job for one push event (Repo.pushedJob). */
 export interface PushedJob {
@@ -157,5 +156,12 @@ export async function react(
     hooks.map((i) => job.reg.hooks[i]?.name ?? `#${i}`),
     HOOKS_WALL_MS,
   );
-  return [...outcomes.values(), ...checked.runs];
+  // A reaction has no remote: lines to log to: a hook's $.log lines are its run's message, when
+  // nothing else is (checkPushed has capped and cleaned them).
+  const runs = checked.runs.map((r) => {
+    if (r.message !== null) return r;
+    const said = checked.logs.filter((l) => l.startsWith(`${r.hook}: `));
+    return said.length === 0 ? r : { ...r, message: said.join("\n") };
+  });
+  return [...outcomes.values(), ...runs];
 }

@@ -67,6 +67,28 @@ describe("push copy", () => {
     expect(bodyOf(m)).toBe("Message · from notify-lead");
   });
 
+  it("a hook's notice: the title is what it said, the body names the hook", () => {
+    const notice = s({
+      reason: "hook",
+      subject: {
+        type: "Hook",
+        path: "tell|release",
+        title: "v2 is out",
+        url: "/acme/atlas/commit/abc",
+      },
+      items: [{ kind: "said", hook: "tell", text: "v2 is out" }],
+      by: ["register.ts[hook]"],
+    });
+    expect(titleOf(notice)).toBe("atlas · v2 is out");
+    expect(bodyOf(notice)).toBe("register.ts's hook tell");
+    expect(
+      bodyOf({
+        ...notice,
+        actor: { login: "register.ts[hook]", type: "Bot", owner: "builder-1" },
+      }),
+    ).toBe("register.ts's hook tell, on builder-1's push");
+  });
+
   it("title: the subject as people know it, only the title cut", () => {
     expect(titleOf(s({}))).toBe("atlas #12 Cache lookups for an hour");
     const long = titleOf(

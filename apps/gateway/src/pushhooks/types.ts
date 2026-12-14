@@ -261,4 +261,12 @@ export interface SandboxPushedResult {
     effects: Effect[];
   }[];
   logs: string[];
+  /** register.ts itself threw: every hook fails with this. */
+  error?: string;
 }
+
+/**
+ * The actor a `pushed` hook's own writes and notices carry: no account can have it (`[` isn't in
+ * a login). Its notices carry the pusher as `by` (events/notify.ts names it as the actor's owner).
+ */
+export const HOOK_ACTOR = "register.ts[hook]";

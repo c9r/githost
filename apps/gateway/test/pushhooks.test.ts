@@ -154,7 +154,9 @@ describe("push hooks", () => {
     );
     expect(
       await bad(`export function register(on) { on("pull", () => {}); }`),
-    ).toMatch(/on\("pull"\): register.ts can use the event "push"/);
+    ).toMatch(
+      /on\("pull"\): register.ts can use the events "push" and "pushed"/,
+    );
     expect(
       await bad(
         `export function register(on) { on("push", { path: ["x"] }, () => {}); }`,
