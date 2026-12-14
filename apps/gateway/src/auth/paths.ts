@@ -7,7 +7,7 @@
 /** Entries in one grant's `paths`, at most (the engine takes as many: pathgrant.rs ENTRIES). */
 export const MAX_GRANT_PATHS = 64;
 /** An entry's length, at most. */
-const MAX_PATH = 400;
+export const MAX_PATH = 400;
 
 /**
  * A grant's `paths` from the API: the list, normalized and without repeats, or the refusal's words.
@@ -36,6 +36,9 @@ function invalidEntry(e: string): string | null {
   if (/[*?[\]\\]/.test(e)) return "has a wildcard; name the folder instead";
   for (let i = 0; i < e.length; i++)
     if (e.charCodeAt(i) < 0x20) return "has a control character";
+  // Half a surrogate pair isn't text, and JSON would carry it as a six-byte escape, past what the
+  // claims seal's bound allows per character (auth/claims.ts MAX_SEAL_BYTES).
+  if (/\p{Cs}/u.test(e)) return "has half of a surrogate pair";
   const parts = (e.endsWith("/") ? e.slice(0, -1) : e).split("/");
   if (parts.some((p) => p === "" || p === "." || p === ".."))
     return "has an empty, . or .. segment";

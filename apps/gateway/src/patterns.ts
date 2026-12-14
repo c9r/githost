@@ -1,15 +1,22 @@
 // Ref patterns for writer scoping and protected refs (docs/api/repositories.md, "Ref patterns").
 
+/** A pattern's length as written, at most. */
+export const MAX_PATTERN = 256;
+/** What normalizePattern may put in front of a pattern. */
+const SHORT_PREFIX = "refs/heads/";
+/** A pattern's length once normalized, at most: what a token's `refs` stores and its seal carries. */
+export const MAX_NORMALIZED_PATTERN = SHORT_PREFIX.length + MAX_PATTERN;
+
 /** `main` → `refs/heads/main`; patterns starting with `refs/` are kept. */
 export function normalizePattern(p: string): string {
-  return p.startsWith("refs/") ? p : `refs/heads/${p}`;
+  return p.startsWith("refs/") ? p : SHORT_PREFIX + p;
 }
 
 export function validPattern(p: unknown): p is string {
   return (
     typeof p === "string" &&
     p.length > 0 &&
-    p.length <= 256 &&
+    p.length <= MAX_PATTERN &&
     !/[\s\\\0]/.test(p)
   );
 }

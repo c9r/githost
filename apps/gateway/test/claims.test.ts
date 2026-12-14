@@ -10,13 +10,24 @@ import {
   CLAIMS_MS,
   CLAIMS_SKEW_MS,
   MAX_CLAIMS_CHAIN,
+  MAX_CLAIMS_NAME,
   MAX_CLAIMS_QUEUES,
+  MAX_SEAL_AUD,
   MAX_SEAL_BYTES,
+  MAX_TOKEN_PATH_LENGTH,
   MAX_TOKEN_PATHS,
+  MAX_TOKEN_REF_LENGTH,
   MAX_TOKEN_REFS,
   MAX_TOKEN_REPOS,
   SEAL_PREFIX,
+  TOKEN_SCOPES,
 } from "../src/auth/claims";
+import {
+  presentedTokens,
+  TOKEN_PLACES,
+  type TokenPlace,
+} from "../src/auth/credentials";
+import { MAX_LOGIN } from "../src/accounts/names";
 import {
   getAuthClaims,
   openSealWith,
@@ -512,6 +523,96 @@ describe("the claims seal", () => {
     }
   });
 
+  it("mints and opens a principal at every cap, within a bound under Cloudflare's 128 KiB of headers", async () => {
+    at(T0);
+    // Cloudflare's limit on a request's headers; the seal rides in one (auth/claims.ts).
+    expect(MAX_SEAL_BYTES).toBeLessThan(128 * 1024);
+    // A 3-byte UTF-8 character: the most JSON spends per character that creation lets in.
+    const wide = "€";
+    const longest = (length: number, i: number) =>
+      (String(i) + "/").padEnd(length, wide);
+    const atCaps: Claims.Principal = {
+      kind: "connector",
+      id: Number.MAX_SAFE_INTEGER,
+      login: wide.repeat(MAX_LOGIN),
+      owner: Number.MAX_SAFE_INTEGER,
+      chain: Array.from(
+        { length: MAX_CLAIMS_CHAIN },
+        (_, i) => Number.MAX_SAFE_INTEGER - i,
+      ),
+      token: {
+        id: wide.repeat(MAX_CLAIMS_NAME),
+        scopes: Object.fromEntries(
+          TOKEN_SCOPES.map((name) => [name, "write"] as const),
+        ),
+        repos: Array.from(
+          { length: MAX_TOKEN_REPOS },
+          (_, i) => Number.MAX_SAFE_INTEGER - i,
+        ),
+        refs: Array.from({ length: MAX_TOKEN_REFS }, (_, i) =>
+          longest(MAX_TOKEN_REF_LENGTH, i),
+        ),
+        paths: Array.from({ length: MAX_TOKEN_PATHS }, (_, i) =>
+          longest(MAX_TOKEN_PATH_LENGTH, i),
+        ),
+      },
+      siteAdmin: false,
+      session: wide.repeat(MAX_CLAIMS_NAME),
+    };
+    const aud = Array.from({ length: MAX_SEAL_AUD }, (_, i) =>
+      (i + 1).toString(16).padStart(16, "f"),
+    );
+    const rid = wide.repeat(MAX_CLAIMS_NAME);
+    const seal = await mintClaims(env, { sub: atCaps, aud, rid });
+    // The bound is tight: within 1% of the largest seal, so it measures this case and no other.
+    expect(seal.length).toBeLessThanOrEqual(MAX_SEAL_BYTES);
+    expect(seal.length).toBeGreaterThan(MAX_SEAL_BYTES * 0.99);
+    for (const self of aud)
+      expect(await getAuthClaims(env, requestWith(seal), self)).toEqual(atCaps);
+  });
+
+  it("refuses at mint a name, ref or path past what the bound assumes", async () => {
+    at(T0);
+    const token: Claims.Token = {
+      id: "tok-4",
+      scopes: {},
+      repos: "all",
+      refs: null,
+      paths: null,
+    };
+    for (const sub of [
+      { ...connector, login: "x".repeat(MAX_LOGIN + 1) },
+      { ...agent, session: "s".repeat(MAX_CLAIMS_NAME + 1) },
+      {
+        ...connector,
+        token: { ...token, id: "i".repeat(MAX_CLAIMS_NAME + 1) },
+      },
+      {
+        ...connector,
+        token: { ...token, refs: ["r".repeat(MAX_TOKEN_REF_LENGTH + 1)] },
+      },
+      {
+        ...connector,
+        token: { ...token, paths: ["p".repeat(MAX_TOKEN_PATH_LENGTH + 1)] },
+      },
+      // JSON writes each as a 6-byte escape: a control character, half a surrogate pair.
+      { ...connector, token: { ...token, refs: ["refs/heads/\u0001"] } },
+      { ...connector, token: { ...token, paths: ["docs/\ud800"] } },
+    ])
+      expect(
+        await refusalOf(mintClaims(env, { sub, aud: [REPO], rid: RID })),
+      ).toEqual({ status: 500, type: "bad-claims" });
+    expect(
+      await refusalOf(
+        mintClaims(env, {
+          sub: user,
+          aud: [REPO],
+          rid: "r".repeat(MAX_CLAIMS_NAME + 1),
+        }),
+      ),
+    ).toEqual({ status: 500, type: "bad-claims" });
+  });
+
   it("names every narrowing column of TokenRow in Token claims (checked at compile time)", () => {
     // TokenRow's columns that don't narrow what the token may do: its name and lifecycle, which
     // Account checks at verify, and `full`, which a seal states as `token: null`.
@@ -739,7 +840,37 @@ describe("the gateway's refuseOutsideSeal", () => {
   });
 });
 
+/** Headers that present `seal` in `place`, for each place auth/credentials.ts presentedTokens reads. */
+const sealIn = {
+  bearer: (seal) => ({ Authorization: "Bearer " + seal }),
+  token: (seal) => ({ Authorization: "token " + seal }),
+  basic: (seal) => ({ Authorization: "Basic " + btoa("ana:" + seal) }),
+  "host-cookie": (seal) => ({ Cookie: "a=b; __Host-githost_session=" + seal }),
+  // Behind a first session cookie that credential() would read: every cookie is checked.
+  cookie: (seal) => ({ Cookie: "githost_session=x; githost_session=" + seal }),
+} satisfies Record<TokenPlace, (seal: string) => Record<string, string>>;
+
 describe("the gateway's public entry", () => {
+  it("answers 401 to a seal in every place a token arrives, before any route reads it", async () => {
+    const seal = await mintClaims(workerEnv, {
+      sub: user,
+      aud: [REPO],
+      rid: RID,
+    });
+    for (const place of TOKEN_PLACES) {
+      const headers = sealIn[place](seal);
+      // The headers put the seal where presentedTokens says `place` is.
+      expect(
+        presentedTokens(new Request("http://h/", { headers })).tokens,
+      ).toContainEqual(expect.objectContaining({ place, token: seal }));
+      const refusedSeal = await SELF.fetch("http://h/api/v3/user", { headers });
+      expect(refusedSeal.status, place).toBe(401);
+      expect(await refusedSeal.json(), place).toMatchObject({
+        message: "A seal is never accepted from outside",
+      });
+    }
+  });
+
   it("answers 401 to a seal from outside before any route reads it", async () => {
     const seal = await mintClaims(workerEnv, {
       sub: user,

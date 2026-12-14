@@ -2,16 +2,20 @@
 // only by the Account Domain's verify routes and runner verify (src/runner/), after they verify
 // the raw token; service claims only through auth/service-claims.ts. .oxlintrc.json lets only
 // those import this module, and test/claims.test.ts fails if another does.
+import { MAX_LOGIN } from "../accounts/names";
 import { OBJECT_NAME } from "../env";
 import { HttpError } from "../util/http-error";
 import { b64url } from "./b64url";
 import {
   CLAIMS_MS,
   MAX_CLAIMS_CHAIN,
+  MAX_CLAIMS_NAME,
   MAX_CLAIMS_QUEUES,
   MAX_SEAL_AUD,
   MAX_SEAL_BYTES,
+  MAX_TOKEN_PATH_LENGTH,
   MAX_TOKEN_PATHS,
+  MAX_TOKEN_REF_LENGTH,
   MAX_TOKEN_REFS,
   MAX_TOKEN_REPOS,
   type MintParams,
@@ -50,8 +54,21 @@ function badMint(message: string): HttpError {
   return new HttpError({ status: 500, type: "bad-claims", message });
 }
 
+/**
+ * Whether `text` is within what MAX_SEAL_BYTES assumes of a string: at most `max` UTF-16 units, and
+ * none of the characters JSON writes as a 6-byte escape (a control character, half a surrogate pair).
+ */
+function withinBound(text: string, max: number): boolean {
+  if (text.length > max || /\p{Cs}/u.test(text)) return false;
+  for (let i = 0; i < text.length; i++)
+    if (text.charCodeAt(i) < 0x20) return false;
+  return true;
+}
+
 /** Why `token` is over its caps (auth/claims.ts MAX_TOKEN_*, TOKEN_SCOPES), or null. */
 function tokenOverCaps(token: Token): string | null {
+  if (!withinBound(token.id, MAX_CLAIMS_NAME))
+    return "a token's id is over " + String(MAX_CLAIMS_NAME) + " characters";
   for (const name of Object.keys(token.scopes))
     if (!TOKEN_SCOPES.includes(name))
       return "a token's scope " + JSON.stringify(name) + " isn't a permission";
@@ -61,11 +78,38 @@ function tokenOverCaps(token: Token): string | null {
     return "a token names at most " + String(MAX_TOKEN_REFS) + " ref patterns";
   if (token.paths !== null && token.paths.length > MAX_TOKEN_PATHS)
     return "a token names at most " + String(MAX_TOKEN_PATHS) + " paths";
+  if (
+    token.refs !== null &&
+    token.refs.some((ref) => !withinBound(ref, MAX_TOKEN_REF_LENGTH))
+  )
+    return (
+      "a token's ref patterns are " +
+      String(MAX_TOKEN_REF_LENGTH) +
+      " characters of text at most"
+    );
+  if (
+    token.paths !== null &&
+    token.paths.some((path) => !withinBound(path, MAX_TOKEN_PATH_LENGTH))
+  )
+    return (
+      "a token's paths are " +
+      String(MAX_TOKEN_PATH_LENGTH) +
+      " characters of text at most"
+    );
   return null;
 }
 
 /** Why `principal` can't be sealed, or null. */
 function principalRefusal(principal: Principal): string | null {
+  if (!withinBound(principal.login, MAX_LOGIN))
+    return "a seal's login is over " + String(MAX_LOGIN) + " characters";
+  if (
+    principal.session !== undefined &&
+    !withinBound(principal.session, MAX_CLAIMS_NAME)
+  )
+    return (
+      "a seal's session is over " + String(MAX_CLAIMS_NAME) + " characters"
+    );
   if (principal.chain.length > MAX_CLAIMS_CHAIN)
     return "a seal's chain names at most " + String(MAX_CLAIMS_CHAIN);
   // Site admin rides only on a person's full credential: a session or a full-access token.
@@ -81,8 +125,9 @@ function principalRefusal(principal: Principal): string | null {
  * A seal of `sub` for the objects `aud` names, signed with the first of `keys`: mintClaims with
  * the keys given, so a test can mint under a rotation's other slot. `exp` is this isolate's clock
  * plus CLAIMS_MS; no caller sets it, so none can extend a seal. Refused (HttpError 500
- * bad-claims): an aud that isn't 1 to MAX_SEAL_AUD object names (env.ts OBJECT_NAME), a chain
- * over MAX_CLAIMS_CHAIN, queues over MAX_CLAIMS_QUEUES, a token over its caps, siteAdmin on
+ * bad-claims): an aud that isn't 1 to MAX_SEAL_AUD object names (env.ts OBJECT_NAME), a name
+ * (login, token id, session, rid) or a token's ref or path over its length, a chain over
+ * MAX_CLAIMS_CHAIN, queues over MAX_CLAIMS_QUEUES, a token over its caps, siteAdmin on
  * anything but a user's full credential, or a seal over MAX_SEAL_BYTES. Over a cap is refused,
  * not cut: a cut chain would name a different chain.
  */
@@ -96,6 +141,10 @@ async function mintClaimsWith(
   if (aud.length === 0 || aud.length > MAX_SEAL_AUD)
     throw badMint(
       "a seal's aud names 1 to " + String(MAX_SEAL_AUD) + " objects",
+    );
+  if (!withinBound(rid, MAX_CLAIMS_NAME))
+    throw badMint(
+      "a seal's rid is over " + String(MAX_CLAIMS_NAME) + " characters",
     );
   for (const name of aud)
     if (!OBJECT_NAME.test(name))

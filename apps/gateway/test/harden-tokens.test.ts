@@ -3,6 +3,9 @@
 // administrator may ask for it (program repo, projects/managed/notebooks/hardening.md).
 import { SELF } from "cloudflare:test";
 import { expect, it } from "vitest";
+import { MAX_GRANT_REFS, MAX_GRANT_REPOS } from "../src/accounts/grant";
+import { MAX_GRANT_PATHS, MAX_PATH } from "../src/auth/paths";
+import { MAX_PATTERN } from "../src/patterns";
 
 const ADMIN = {
   authorization: "Bearer test-admin",
@@ -47,4 +50,50 @@ it("a fine-grained token can't rotate itself into a full-access token", async ()
     (await call("POST", "/api/principals/narrow-ana/token", as(u.token)))
       .status,
   ).toBe(201);
+});
+
+it("refuses at creation a token past any cap its claims seal's bound assumes (auth/claims.ts MAX_SEAL_BYTES)", async () => {
+  const u = await (
+    await call("POST", "/api/users", ADMIN, { login: "capped-ana" })
+  ).json<{ token: string }>();
+  const mint = (fields: Record<string, unknown>) =>
+    call("POST", "/api/v3/user/tokens", as(u.token), {
+      name: "capped",
+      permissions: { contents: "write" },
+      ...fields,
+    });
+  const many = (n: number, length: number) =>
+    Array.from({ length: n }, (_, i) => (String(i) + "/").padEnd(length, "€"));
+  // At every cap: made.
+  expect(
+    (
+      await mint({
+        paths: many(MAX_GRANT_PATHS, MAX_PATH),
+        refs: many(MAX_GRANT_REFS, MAX_PATTERN),
+      })
+    ).status,
+  ).toBe(201);
+  // One past each: refused, 400 for a ref pattern no API takes and 422 for the rest.
+  for (const [fields, status] of [
+    [{ paths: many(MAX_GRANT_PATHS + 1, 8) }, 422],
+    [{ paths: many(1, MAX_PATH + 1) }, 422],
+    [{ paths: ["docs/\ud800"] }, 422],
+    [{ refs: many(MAX_GRANT_REFS + 1, 8) }, 422],
+    [{ refs: many(1, MAX_PATTERN + 1) }, 400],
+    [{ refs: ["main\u0001"] }, 422],
+    [{ refs: ["main\ud800"] }, 422],
+    [
+      {
+        repositories: Array.from(
+          { length: MAX_GRANT_REPOS + 1 },
+          (_, i) => "capped-ana/r" + String(i),
+        ),
+      },
+      422,
+    ],
+  ] as const)
+    expect(
+      (await mint(fields)).status,
+      JSON.stringify(fields).slice(0, 80),
+    ).toBe(status);
 });
