@@ -1,0 +1,58 @@
+---
+/**
+ * The ref context over a repository's files: one row with the branch picker, the path inside the
+ * repository (each folder a link, the repository's name first), and the page's actions at the
+ * right end (Watch, Clone), on one center line. GitHub's code view sets it this way: what you are
+ * looking at, and where, said once. The commit and History are the FileList's first row.
+ *
+ * @example <RefBar repo={name} current="refs/heads/main" branches={["main"]} tags={[]} defaultBranch="main"
+ *   href={(r) => treePath(name, r)} all={branchesPath(name)} path="src/lib"><CloneMenu … /></RefBar>
+ */
+import BranchPicker from "./BranchPicker.astro";
+import { treePath } from "../lib/format";
+interface Props {
+  repo: string;
+  /** The ref shown, as BranchPicker takes it. */
+  current: string;
+  /** The ref the path's links stay on (short or full name, or a commit id). */
+  ref: string;
+  branches: string[];
+  tags: string[];
+  defaultBranch: string | null;
+  href: (ref: string) => string;
+  all?: string;
+  /** The folder or file shown, inside the repository; "" at the root (no path is shown). */
+  path?: string;
+}
+const { repo, current, ref, branches, tags, defaultBranch, href, all, path = "" } = Astro.props;
+const parts = path === "" ? [] : path.split("/");
+const short = repo.slice(repo.indexOf("/") + 1);
+---
+<div class="refbar">
+  <BranchPicker current={current} branches={branches} tags={tags} defaultBranch={defaultBranch} href={href} all={all} />
+  {parts.length > 0 && (
+    <nav class="refbar-path" aria-label="Path">
+      <ol>
+        <li><a href={treePath(repo, ref)}>{short}</a></li>
+        {parts.map((p, i) => (
+          <li>{i === parts.length - 1 ? <span aria-current="page">{p}</span> : <a href={treePath(repo, ref, parts.slice(0, i + 1).join("/"))}>{p}</a>}</li>
+        ))}
+      </ol>
+    </nav>
+  )}
+  {Astro.slots.has("default") && <div class="refbar-act"><slot /></div>}
+</div>
+<style>
+  /* One line: picker, path, actions. Every control is a 28px small button, so the row centers them
+     and the path's text on one middle. At 390 the actions wrap under, still at the right. */
+  .refbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); min-width: 0; }
+  .refbar-path { min-width: 0; flex: 0 1 auto; }
+  .refbar-path ol { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; align-items: baseline; font-size: var(--text-md); }
+  .refbar-path li { min-width: 0; overflow-wrap: anywhere; }
+  .refbar-path li + li::before { content: "/"; padding-inline: var(--space-1); color: var(--fg-muted); }
+  .refbar-path a { color: var(--fg-accent); text-decoration: none; }
+  .refbar-path li:first-child a { font-weight: var(--fw-semibold); }
+  .refbar-path a:hover { text-decoration: underline; }
+  .refbar-path [aria-current] { font-weight: var(--fw-semibold); color: var(--fg-default); }
+  .refbar-act { display: flex; align-items: center; gap: var(--space-2); margin-left: auto; }
+</style>

@@ -1,64 +1,69 @@
 ---
+/**
+ * A folder at a ref (Code → Files below the front page): the ref context in one row (RefBar:
+ * the branch picker, the path, Watch and Clone), then the folder's entries under its latest commit
+ * and History (FileList), as the front page shows the root.
+ */
 import CloneMenu from "../../../components/CloneMenu.astro";
+import FileList from "../../../components/FileList.astro";
 import Flash from "../../../components/Flash.astro";
-import Icon from "../../../components/Icon.astro";
-import PageHeader from "../../../components/PageHeader.astro";
+import RefBar from "../../../components/RefBar.astro";
 import WatchButton from "../../../components/WatchButton.astro";
-import Oid from "../../../components/Oid.astro";
 import Layout from "../../../layouts/Layout.astro";
-import type { Tree, Watch } from "../../../lib/api";
+import type { Commit, Tree, Watch } from "../../../lib/api";
 import { findWatch, folderGlob, watchable, watchRef } from "../../../lib/watch";
 import { ApiError } from "../../../lib/api";
-import { archivePath, blobPath, bytes, cloneUrl, commitPath, commitsPath, refName, treeApiPath, treePath, repoParam } from "../../../lib/format";
+import { archivePath, blobPath, branchesPath, cloneUrl, refName, treeApiPath, treePath, repoParam } from "../../../lib/format";
 import { load } from "../../../lib/page";
 
 /** Most entries the page lists of a directory (as GitHub's contents API); the rest: API or clone. */
 const PAGE_MAX = 1000;
 const name = repoParam(Astro.params);
 const path = (Astro.url.searchParams.get("path") ?? "").replace(/^\/+|\/+$/g, "");
-const repo = await load(Astro, () => Astro.locals.api.repo(name));
-if (repo instanceof Response) return repo;
+const { api } = Astro.locals;
+const loaded = await load(Astro, () => Promise.all([api.repo(name), api.refs(name)]));
+if (loaded instanceof Response) return loaded;
+const [repo, refs] = loaded;
 const ref = Astro.url.searchParams.get("ref") ?? repo.defaultBranch ?? "";
 // The viewer's watches here, beside the tree: Watch on this folder shows whether they already do.
 const canWatch = Astro.locals.me !== null && ref !== "" && watchable(ref);
-const watches = canWatch ? Astro.locals.api.watches(name).catch((): Watch[] => []) : Promise.resolve<Watch[]>([]);
+const watches = canWatch ? api.watches(name).catch((): Watch[] => []) : Promise.resolve<Watch[]>([]);
+// The folder's latest commit heads the list. Below the root it's the newest commit that changed
+// the folder; none in the stretch the history walks leaves the row out (History still finds it).
+const latest: Promise<Commit | null> =
+  ref === ""
+    ? Promise.resolve(null)
+    : (path === "" ? api.commits(name, { ref, limit: 1 }) : api.history(name, { ref, path, limit: 1 }).then((h) => h.commits))
+        .then((cs) => cs[0] ?? null)
+        .catch(() => null);
 let tree: Tree | null = null;
 if (ref) {
   try {
-    tree = await Astro.locals.api.tree(name, { ref, path: path || undefined, limit: PAGE_MAX });
+    tree = await api.tree(name, { ref, path: path || undefined, limit: PAGE_MAX });
   } catch (e) {
     if (!(e instanceof ApiError && e.status === 404)) throw e;
     if (path) return Astro.redirect(blobPath(name, ref, path), 303);
     return Astro.rewrite("/404");
   }
 }
-const parts = path ? path.split("/") : [];
-const entries = tree ? [...tree.entries].sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : a.type === "tree" ? -1 : 1)) : [];
-const parent = parts.slice(0, -1).join("/");
-// The icon says folder or file; what else an entry is, in words beside its name.
-const kindOf = (e: { type: string; mode: string }) => (e.type === "commit" ? "submodule" : e.mode === "120000" ? "symlink" : e.mode === "100755" ? "executable" : undefined);
+const branches = refs.filter((r) => r.name.startsWith("refs/heads/")).map((r) => refName(r.name));
+const tags = refs.filter((r) => r.name.startsWith("refs/tags/")).map((r) => refName(r.name));
+const current = refs.find((r) => r.name === ref || refName(r.name) === ref)?.name ?? ref;
 const more = tree?.truncated ? (tree.total ?? 0) - tree.entries.length : 0;
 const n = (x: number) => x.toLocaleString("en");
 const glob = folderGlob(path);
 const on = watchRef(ref, repo.defaultBranch);
 const base = repo.defaultBranch ?? "main";
 const watching = findWatch(await watches, glob, on, base) !== undefined;
+const head = await latest;
 ---
-<Layout title={`${path || "Files"} · ${name}`} repo={{ name, tab: "code", code: "files" }}>
-  <PageHeader title="Files" named>{tree && <Fragment slot="description">at <span class="ref"><span class="ref-t">{refName(ref)}</span></span> · <Oid oid={tree.commit} href={commitPath(name, tree.commit)} /></Fragment>}</PageHeader>
+<Layout title={`${path || "Files"} · ${name}`} repo={{ name, tab: "code", code: "files", detail: repo, primary: true }}>
   {!tree ? <p class="empty">This repository is empty.</p> : (
     <div class="stack">
-      <div class="row small treebar">
-        <a href={commitsPath(name, { ref, path: path || null })}>History{path ? " of this directory" : ""}</a>
-        <span class="treebar-act">
-          {canWatch && <WatchButton repo={name} glob={glob} ref={on} base={base} watching={watching} what={path !== "" ? path : "everything here"} />}
-          <CloneMenu url={cloneUrl(repo.url, Astro.url.origin)} tarGz={archivePath(name, ref, "tar.gz")} zip={archivePath(name, ref, "zip")} />
-        </span>
-      </div>
-      <nav aria-label="Path" class="pathnav mono">
-        <a href={treePath(name, ref)}>{name}</a>
-        {parts.map((p, i) => <> / {i === parts.length - 1 ? <span aria-current="page">{p}</span> : <a href={treePath(name, ref, parts.slice(0, i + 1).join("/"))}>{p}</a>}</>)}
-      </nav>
+      <RefBar repo={name} current={current} ref={ref} branches={branches} tags={tags} defaultBranch={repo.defaultBranch} href={(r) => treePath(name, r, path)} all={branchesPath(name)} path={path}>
+        {canWatch && <WatchButton repo={name} glob={glob} ref={on} base={base} watching={watching} what={path !== "" ? path : "everything here"} />}
+        <CloneMenu url={cloneUrl(repo.url, Astro.url.origin)} tarGz={archivePath(name, ref, "tar.gz")} zip={archivePath(name, ref, "zip")} />
+      </RefBar>
       {more > 0 && (
         <Flash variant="attention" title={`Showing the first ${n(tree.entries.length)} of ${n(tree.total!)} entries, by name.`}>
           The other {n(more)} aren't listed here: folders past the cut too, so the folders-first order
@@ -66,38 +71,8 @@ const watching = findWatch(await watches, glob, on, base) !== undefined;
           (up to 10,000), v3 <code>git/trees</code> (up to 100,000), or a clone.
         </Flash>
       )}
-      <div class="table-wrap">
-        <table class="data">
-          <caption class="sr-only">Contents of {path || "the repository root"}</caption>
-          <thead><tr><th scope="col">Name</th><th scope="col" class="num">Size</th></tr></thead>
-          <tbody>
-            {path && <tr><td colspan="2"><a class="up" href={treePath(name, ref, parent)}><Icon name="arrow-left" size={16} />Up to {parent === "" ? name : parent.split("/").pop()}</a></td></tr>}
-            {entries.map((e) => (
-              <tr>
-                <th scope="row" class="mono entry">
-                  <Icon name={e.type === "tree" ? "file-directory-fill" : "file"} size={16} class={e.type === "tree" ? "dir" : undefined} />
-                  {e.type === "tree" ? <a href={treePath(name, ref, e.path)}>{e.name}</a> : e.type === "blob" ? <a href={blobPath(name, ref, e.path)}>{e.name}</a> : <span>{e.name}</span>}
-                  {kindOf(e) !== undefined && <span class="kind">{kindOf(e)}</span>}
-                  {e.type === "tree" && <span class="sr-only"> (folder)</span>}
-                </th>
-                <td class="num muted">{bytes(e.size)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      {more > 0 && <p class="muted small more">{n(more)} more {more === 1 ? "entry" : "entries"} not listed; see above.</p>}
+      <FileList repo={name} ref={ref} path={path} entries={tree.entries} latest={head} />
+      {more > 0 && <p class="muted small">{n(more)} more {more === 1 ? "entry" : "entries"} not listed; see above.</p>}
     </div>
   )}
 </Layout>
-<style>
-  .pathnav { font-size: 0.95rem; }
-  .treebar { justify-content: space-between; flex-wrap: wrap; }
-  .treebar-act { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2); }
-  .more { margin-top: 0.75rem; }
-  .entry { display: flex; align-items: baseline; gap: var(--space-2); }
-  .entry :global(svg) { flex: none; align-self: center; color: var(--fg-muted); }
-  .entry :global(svg.dir) { color: var(--fg-accent); }
-  .kind { font-family: var(--font-sans); font-size: var(--text-meta); font-weight: normal; color: var(--fg-subtle); }
-  .up { display: inline-flex; align-items: center; gap: var(--space-2); }
-</style>

@@ -66,6 +66,7 @@ import {
   squareRule,
   centerRule,
   h1Rule,
+  rowRule,
 } from "./rule.ts";
 import type { Overflow } from "./rule.ts";
 import {
@@ -618,6 +619,11 @@ try {
                     baselines.push(
                       `${p.id} (${p.path}) ${theme} ${width}: one h1 per page, not ${v.selector}: ${v.text}`,
                     );
+                if (RULE !== "overflow")
+                  for (const v of await page.evaluate(rowRule, {}))
+                    baselines.push(
+                      `${p.id} (${p.path}) ${theme} ${width}: a table row: ${v.selector} (${v.text})`,
+                    );
                 return;
               }
               const shot = await fullShot(page);
@@ -711,6 +717,10 @@ try {
               for (const v of await page.evaluate(h1Rule))
                 baselines.push(
                   `${p.id} (${p.path}) ${theme} ${width}: one h1 per page, not ${v.selector}: ${v.text}`,
+                );
+              for (const v of await page.evaluate(rowRule, {}))
+                baselines.push(
+                  `${p.id} (${p.path}) ${theme} ${width}: a table row: ${v.selector} (${v.text})`,
                 );
             } finally {
               await page.close();

@@ -74,7 +74,7 @@ export const CEILINGS: Record<string, number> = {
   "[owner]/[repo]/settings/index.astro": 6,
   // Watch or Unwatch: the session's calls, then at most your watches here and one write.
   "[owner]/[repo]/watch.ts": 4,
-  "[owner]/[repo]/tree.astro": 7, // repo, the tree, the viewer's watches here (Watch), plus the shell's fixed calls
+  "[owner]/[repo]/tree.astro": 8, // repo, refs (the branch picker), the tree, the folder's latest commit (one history page of 1), the viewer's watches here (Watch), plus the shell's fixed calls; the header has the repo (was 7, with no picker or latest commit)
   "activity.astro": 3,
   "agents/[name].astro": 5,
   "agents/index.astro": 5, // +1 your organizations, for the Yours · <org> switcher (4b)

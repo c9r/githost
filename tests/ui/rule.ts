@@ -1064,3 +1064,71 @@ export function h1Rule(): Inset[] {
     },
   ];
 }
+
+// A table's rows (lead, 2026-12-13): every body row is one band, whatever its cells hold. A cell
+// stays a table cell (a th or td made a flex box leaves the table: the row's height and background
+// stop at it), paints no background of its own (the row's color would change partway across), and
+// every row whose cells each hold one line is as tall as the table's other one-line rows (a name
+// in a th and a size in a td once set two heights, by font). Tables laid out as cards (at 390) are
+// skipped: their rows are blocks on purpose. Only data tables (table.data): code (a diff, blame)
+// paints its gutters and lines.
+export function rowRule({ tolerance = 1 } = {}): Inset[] {
+  const out: Inset[] = [];
+  const name = (el: Element) =>
+    `${el.closest("table")?.querySelector("caption")?.textContent.trim().slice(0, 32) ?? "table"}: ${el.tagName.toLowerCase()}`;
+  for (const table of document.querySelectorAll("table.data")) {
+    if (!table.checkVisibility()) continue;
+    const rows = [...table.querySelectorAll(":scope > tbody > tr")].filter(
+      (tr) => getComputedStyle(tr).display === "table-row",
+    );
+    const oneLine: { tr: Element; h: number }[] = [];
+    for (const tr of rows) {
+      let single = true;
+      for (const cell of tr.children) {
+        const cs = getComputedStyle(cell);
+        if (cs.display !== "table-cell") {
+          out.push({
+            selector: `${name(cell)} is display: ${cs.display}, not a table cell`,
+            text: cell.textContent.trim().slice(0, 40),
+            offset: 0,
+          });
+          continue;
+        }
+        const bg = cs.backgroundColor;
+        if (
+          bg !== "rgba(0, 0, 0, 0)" &&
+          bg !== "transparent" &&
+          bg !== getComputedStyle(tr).backgroundColor
+        )
+          out.push({
+            selector: `${name(cell)} paints its own background (${bg}) across part of its row`,
+            text: cell.textContent.trim().slice(0, 40),
+            offset: 0,
+          });
+        const range = document.createRange();
+        range.selectNodeContents(cell);
+        const tops = new Set(
+          [...range.getClientRects()]
+            .filter((r) => r.height > 0 && r.width > 0)
+            .map((r) => Math.round(r.bottom)),
+        );
+        const lh = parseFloat(cs.lineHeight);
+        const line = Number.isNaN(lh) ? parseFloat(cs.fontSize) * 1.25 : lh;
+        if (range.getBoundingClientRect().height > line * 1.5 || tops.size > 3)
+          single = false;
+      }
+      if (single) oneLine.push({ tr, h: tr.getBoundingClientRect().height });
+    }
+    const hs = oneLine.map((r) => r.h).sort((a, b) => a - b);
+    const mid = hs[Math.floor(hs.length / 2)];
+    if (oneLine.length < 2 || mid === undefined) continue;
+    for (const r of oneLine)
+      if (Math.abs(r.h - mid) > tolerance)
+        out.push({
+          selector: `${name(r.tr)} a one-line row ${r.h.toFixed(1)}px tall where the others are ${mid.toFixed(1)}px`,
+          text: r.tr.textContent.trim().replace(/\s+/g, " ").slice(0, 40),
+          offset: Math.round((r.h - mid) * 10) / 10,
+        });
+  }
+  return out;
+}
