@@ -287,7 +287,7 @@ const viewWidths = [
 ].filter((w) => w > 0);
 const WIDTHS =
   README || CHANGELOG
-    ? [1440, 1024, 390]
+    ? [1440, 1280, 1024, 390]
     : viewWidths.length > 0
       ? viewWidths
       : [1440, 390];
@@ -479,13 +479,14 @@ const README_SHOTS: {
     thumb: true,
     clip: { x: 92, y: 200, w: 930, h: 556 },
   },
-  // The board's head and its columns' tops, at 1024 so its cards read at the README's 420 wide.
+  // The board's head and its columns' tops, at 1280: the page's full width, where every column
+  // (the states, the unlisted one, and done folded) shows whole.
   {
     id: "board",
-    width: 1024,
+    width: 1280,
     to: "board",
     thumb: true,
-    clip: { x: 0, y: 170, w: 1024, h: 640 },
+    clip: { x: 0, y: 170, w: 1280, h: 720 },
   },
   // From the path above the question through both options: who it asks, what, and the choices.
   {
@@ -538,7 +539,7 @@ const CHANGELOG_SHOTS: {
   // The columns' tops: the long Todo column would make it tall and small on a phone.
   {
     id: "board",
-    width: 1024,
+    width: 1280,
     el: ".board-cols",
     to: "board",
     pad: 24,

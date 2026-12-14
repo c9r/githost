@@ -7,8 +7,8 @@ docs:
   href: "/docs/program/issues"
 shot:
   name: board
-  alt: "The orbit program's board: a Todo column of seven issues and a Doing column of four, each card with its title, its assignee's critter and name, its project, and its label; Done is folded, with four."
-  width: 2048
+  alt: "The orbit program's board: Todo and Doing with four issues each, Blocked with one, and Waiting, a state none of its projects lists, with one; each card with its title, its assignee's critter and name, its project and its label. Done is folded at the end, with three."
+  width: 2560
   height: 900
 ---
 
