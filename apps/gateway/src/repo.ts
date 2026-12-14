@@ -4685,13 +4685,20 @@ export class Repo extends CountedDurableObject<Env> {
   queueBuildJob(
     n: number,
     gen: number,
-  ): (queue.BuildJob & { key: string; packs: string[] }) | undefined {
+  ):
+    | (queue.BuildJob & {
+        key: string;
+        packs: string[];
+        hooks: MergeHooks | null;
+      })
+    | undefined {
     const j = queue.buildJob(this.sql, n, gen);
     const key = this.meta("key");
     if (j === undefined || key === undefined) return undefined;
     return {
       ...j,
       key,
+      hooks: this.mergeHooks(j.base),
       packs: this.sql
         .exec<{ key: string }>("SELECT key FROM packs ORDER BY seq")
         .toArray()
@@ -4708,8 +4715,14 @@ export class Repo extends CountedDurableObject<Env> {
     gen: number,
     r: queue.BuildResult,
     pack: { key: string; objects: number; bytes: number } | null,
+    pushHooks?: PushHooksWrite,
   ): Promise<Result<ReturnType<typeof queue.built>>> {
     const out = await this.tx((db, now) => {
+      // Push hooks judged the group (pulls/consumer.ts): its runs, witnessed here. The base moves
+      // only when the group lands, so no registration is written (a group that would change the
+      // hooks is refused: the queue merges as no admin).
+      if (pushHooks !== undefined)
+        ph.writePushHooks(this.sql, pushHooks, () => false, now);
       const j = r.ok ? queue.buildJob(this.sql, n, gen) : undefined;
       const packed = pack !== null && pack.objects > 0 && j !== undefined;
       if (packed) {

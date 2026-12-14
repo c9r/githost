@@ -32,7 +32,9 @@ const removedWhy: Record<string, string> = {
   MERGE_CONFLICT: "it conflicted with the pull requests ahead of it",
   ALREADY_MERGED: "it was merged",
   QUEUE_CLEARED: "the queue was turned off",
-  BRANCH_PROTECTIONS: "whoever queued it may no longer merge",
+  // A rule of the repository: whoever queued it may no longer merge, or a push hook refused it
+  // (the entry's detail says which).
+  BRANCH_PROTECTIONS: "a rule of the repository refused it",
   UNKNOWN_REMOVAL_REASON: "its head changed",
 };
 const ev = e.event === "edited" && e.rename ? "renamed" : pull && e.event === "closed" && e.commit_id ? "merged" : e.event;
@@ -79,7 +81,7 @@ const icon: IconName | undefined = ev === "cross-referenced" ? (src?.pull_reques
       {ev === "auto_merge_disabled" && <>turned off auto-merge{from !== undefined && <> set by <Who name={from.login} kind={kindOf(from)} size={16} />, who was retired</>}</>}
       {from !== undefined && (ev === "assigned" || ev === "review_requested" ? <>, handed back from <Who name={from.login} kind={kindOf(from)} size={16} /></> : ev === "unassigned" || ev === "review_request_removed" ? <>, who was retired</> : "")}
       {ev === "auto_merge_refused" && <>'s auto-merge was refused by a push hook{e.reason && <span class="ev-why">{e.reason}</span>}</>}
-      {ev === "removed_from_merge_queue" && <>removed this from the merge queue{e.reason && removedWhy[e.reason] ? <>: {removedWhy[e.reason]}</> : ""}</>}
+      {ev === "removed_from_merge_queue" && <>removed this from the merge queue{e.reason && removedWhy[e.reason] ? <>: {removedWhy[e.reason]}</> : ""}{e.reason === "BRANCH_PROTECTIONS" && e.detail && <span class="ev-why">{e.detail}</span>}</>}
       {" "}<span class="muted"><Time at={ms(e.created_at)} /></span>
     </p>
   </li>
