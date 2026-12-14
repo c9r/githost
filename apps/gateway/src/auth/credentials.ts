@@ -1,4 +1,5 @@
 // The ways in (MODEL.md §3): Bearer, `token`, HTTP Basic, and the session cookie.
+import type { Request } from "@cloudflare/workers-types";
 import { type Env, timingSafeEqual } from "../env";
 import { isJobToken } from "./jobtoken";
 import { parseToken } from "../accounts/tokens";

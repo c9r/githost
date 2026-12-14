@@ -6,6 +6,7 @@ import { expect, it } from "vitest";
 import { MAX_GRANT_REFS, MAX_GRANT_REPOS } from "../src/accounts/grant";
 import { MAX_GRANT_PATHS, MAX_PATH } from "../src/auth/paths";
 import { MAX_PATTERN } from "../src/patterns";
+import { utf8Length } from "../src/util/utf8";
 
 const ADMIN = {
   authorization: "Bearer test-admin",
@@ -62,8 +63,19 @@ it("refuses at creation a token past any cap its claims seal's bound assumes (au
       permissions: { contents: "write" },
       ...fields,
     });
-  const many = (n: number, length: number) =>
-    Array.from({ length: n }, (_, i) => (String(i) + "/").padEnd(length, "€"));
+  // `n` entries of exactly `bytes` bytes of UTF-8, multi-byte: 4-, 3- and 2-byte characters. Caps
+  // count bytes, as the seal's bound does, not characters.
+  const exactly = (prefix: string, bytes: number) => {
+    let text = prefix + "😀";
+    while (utf8Length(text) + 3 <= bytes) text += "€";
+    if (utf8Length(text) + 2 <= bytes) text += "é";
+    if (utf8Length(text) < bytes) text += "a";
+    return text;
+  };
+  const many = (n: number, bytes: number) =>
+    Array.from({ length: n }, (_, i) => exactly(String(i) + "/", bytes));
+  expect(many(2, MAX_PATH).map(utf8Length)).toEqual([MAX_PATH, MAX_PATH]);
+  expect(utf8Length(exactly("main/", MAX_PATTERN + 1))).toBe(MAX_PATTERN + 1);
   // At every cap: made.
   expect(
     (
@@ -77,9 +89,12 @@ it("refuses at creation a token past any cap its claims seal's bound assumes (au
   for (const [fields, status] of [
     [{ paths: many(MAX_GRANT_PATHS + 1, 8) }, 422],
     [{ paths: many(1, MAX_PATH + 1) }, 422],
+    // 400 characters, 1200 bytes: under the cap as characters, over it as bytes.
+    [{ paths: ["€".repeat(MAX_PATH)] }, 422],
     [{ paths: ["docs/\ud800"] }, 422],
     [{ refs: many(MAX_GRANT_REFS + 1, 8) }, 422],
     [{ refs: many(1, MAX_PATTERN + 1) }, 400],
+    [{ refs: ["€".repeat(MAX_PATTERN)] }, 400],
     [{ refs: ["main\u0001"] }, 422],
     [{ refs: ["main\ud800"] }, 422],
     [

@@ -14,9 +14,9 @@ import {
   MAX_CLAIMS_QUEUES,
   MAX_SEAL_AUD,
   MAX_SEAL_BYTES,
-  MAX_TOKEN_PATH_LENGTH,
+  MAX_TOKEN_PATH_BYTES,
   MAX_TOKEN_PATHS,
-  MAX_TOKEN_REF_LENGTH,
+  MAX_TOKEN_REF_BYTES,
   MAX_TOKEN_REFS,
   MAX_TOKEN_REPOS,
   SEAL_PREFIX,
@@ -45,6 +45,7 @@ import {
   tenantDoName,
 } from "../src/env";
 import { formatAuthorization } from "../src/util/domain-fetch";
+import { utf8Length } from "../src/util/utf8";
 import { HttpError } from "../src/util/http-error";
 
 const env = { INTERNAL_SECRET: "claims-test-secret" };
@@ -52,6 +53,18 @@ const T0 = 1_800_000_000_000;
 const RID = "req-1";
 const REPO = repoDoName(7);
 const RUNNER = "0123456789abcdef";
+
+/**
+ * `prefix` filled out to exactly `bytes` bytes of UTF-8 with 4-, 3- and 2-byte characters (a
+ * surrogate pair among them), ASCII only for a last byte.
+ */
+function multiByte(prefix: string, bytes: number): string {
+  let text = prefix + "😀";
+  while (utf8Length(text) + 3 <= bytes) text += "€";
+  if (utf8Length(text) + 2 <= bytes) text += "é";
+  if (utf8Length(text) < bytes) text += "a";
+  return text;
+}
 
 const userToken: Claims.Token = {
   id: "tok-1",
@@ -523,14 +536,33 @@ describe("the claims seal", () => {
     }
   });
 
+  it("counts UTF-8 bytes as TextEncoder does, without encoding", () => {
+    const encoder = new TextEncoder();
+    for (const text of [
+      "",
+      "main",
+      "é€😀",
+      "\ud800",
+      "a\udc00b",
+      multiByte("docs/", 400),
+      multiByte("docs/", 401),
+    ])
+      expect(utf8Length(text), JSON.stringify(text)).toBe(
+        encoder.encode(text).length,
+      );
+    expect(utf8Length(multiByte("docs/", 400))).toBe(400);
+    expect(utf8Length(multiByte("docs/", 401))).toBe(401);
+  });
+
   it("mints and opens a principal at every cap, within a bound under Cloudflare's 128 KiB of headers", async () => {
     at(T0);
     // Cloudflare's limit on a request's headers; the seal rides in one (auth/claims.ts).
     expect(MAX_SEAL_BYTES).toBeLessThan(128 * 1024);
-    // A 3-byte UTF-8 character: the most JSON spends per character that creation lets in.
+    // A 3-byte UTF-8 character: the most JSON spends per character of a name. A ref's or path's
+    // cap is in bytes, and `"` is the most JSON spends per byte: 2, as `\"`.
     const wide = "€";
-    const longest = (length: number, i: number) =>
-      (String(i) + "/").padEnd(length, wide);
+    const longest = (bytes: number, i: number) =>
+      (String(i) + "/").padEnd(bytes, '"');
     const atCaps: Claims.Principal = {
       kind: "connector",
       id: Number.MAX_SAFE_INTEGER,
@@ -550,10 +582,10 @@ describe("the claims seal", () => {
           (_, i) => Number.MAX_SAFE_INTEGER - i,
         ),
         refs: Array.from({ length: MAX_TOKEN_REFS }, (_, i) =>
-          longest(MAX_TOKEN_REF_LENGTH, i),
+          longest(MAX_TOKEN_REF_BYTES, i),
         ),
         paths: Array.from({ length: MAX_TOKEN_PATHS }, (_, i) =>
-          longest(MAX_TOKEN_PATH_LENGTH, i),
+          longest(MAX_TOKEN_PATH_BYTES, i),
         ),
       },
       siteAdmin: false,
@@ -569,6 +601,68 @@ describe("the claims seal", () => {
     expect(seal.length).toBeGreaterThan(MAX_SEAL_BYTES * 0.99);
     for (const self of aud)
       expect(await getAuthClaims(env, requestWith(seal), self)).toEqual(atCaps);
+  });
+
+  it("mints and opens a principal whose refs and paths are multi-byte at exactly their byte caps", async () => {
+    at(T0);
+    const refs = Array.from({ length: MAX_TOKEN_REFS }, (_, i) =>
+      multiByte("refs/heads/" + String(i) + "/", MAX_TOKEN_REF_BYTES),
+    );
+    const paths = Array.from({ length: MAX_TOKEN_PATHS }, (_, i) =>
+      multiByte(String(i) + "/", MAX_TOKEN_PATH_BYTES),
+    );
+    for (const text of [...refs, ...paths])
+      expect(utf8Length(text)).toBe(
+        text.startsWith("refs/") ? MAX_TOKEN_REF_BYTES : MAX_TOKEN_PATH_BYTES,
+      );
+    const sub: Claims.Principal = {
+      ...connector,
+      token: { ...userToken, refs, paths },
+    };
+    const seal = await mintClaims(env, { sub, aud: [REPO], rid: RID });
+    expect(seal.length).toBeLessThanOrEqual(MAX_SEAL_BYTES);
+    expect(await getAuthClaims(env, requestWith(seal), REPO)).toEqual(sub);
+  });
+
+  it("refuses at mint a token row stored before creation counted bytes, never cutting its narrowing", async () => {
+    at(T0);
+    // 400 characters were 400 at most before: as "€", 1200 bytes, past the byte cap. Such a row's
+    // token must not seal (a cut list would be a wider token), and the refusal says why.
+    const stored: Claims.Token = {
+      ...userToken,
+      paths: ["docs/", "€".repeat(MAX_TOKEN_PATH_BYTES)],
+    };
+    const refusal = mintClaims(env, {
+      sub: { ...connector, token: stored },
+      aud: [REPO],
+      rid: RID,
+    });
+    await expect(refusal).rejects.toThrow(
+      "a token's paths are " +
+        String(MAX_TOKEN_PATH_BYTES) +
+        " bytes of UTF-8 text at most",
+    );
+    expect(await refusalOf(refusal)).toEqual({
+      status: 500,
+      type: "bad-claims",
+    });
+    // One byte over is enough, for refs as for paths.
+    for (const token of [
+      { ...userToken, paths: [multiByte("docs/", MAX_TOKEN_PATH_BYTES + 1)] },
+      {
+        ...userToken,
+        refs: [multiByte("refs/heads/", MAX_TOKEN_REF_BYTES + 1)],
+      },
+    ])
+      expect(
+        await refusalOf(
+          mintClaims(env, {
+            sub: { ...connector, token },
+            aud: [REPO],
+            rid: RID,
+          }),
+        ),
+      ).toEqual({ status: 500, type: "bad-claims" });
   });
 
   it("refuses at mint a name, ref or path past what the bound assumes", async () => {
@@ -589,11 +683,11 @@ describe("the claims seal", () => {
       },
       {
         ...connector,
-        token: { ...token, refs: ["r".repeat(MAX_TOKEN_REF_LENGTH + 1)] },
+        token: { ...token, refs: ["r".repeat(MAX_TOKEN_REF_BYTES + 1)] },
       },
       {
         ...connector,
-        token: { ...token, paths: ["p".repeat(MAX_TOKEN_PATH_LENGTH + 1)] },
+        token: { ...token, paths: ["p".repeat(MAX_TOKEN_PATH_BYTES + 1)] },
       },
       // JSON writes each as a 6-byte escape: a control character, half a surrogate pair.
       { ...connector, token: { ...token, refs: ["refs/heads/\u0001"] } },

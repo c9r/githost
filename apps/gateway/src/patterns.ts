@@ -1,10 +1,17 @@
 // Ref patterns for writer scoping and protected refs (docs/api/repositories.md, "Ref patterns").
+import { utf8Length } from "./util/utf8";
 
-/** A pattern's length as written, at most. */
+/**
+ * A pattern's length as written, in UTF-8 bytes, at most: bytes, because a token carries its ref
+ * patterns in every claims seal, whose bound (auth/claims.ts MAX_SEAL_BYTES) is in bytes.
+ */
 export const MAX_PATTERN = 256;
 /** What normalizePattern may put in front of a pattern. */
 const SHORT_PREFIX = "refs/heads/";
-/** A pattern's length once normalized, at most: what a token's `refs` stores and its seal carries. */
+/**
+ * A pattern's length once normalized, in UTF-8 bytes, at most: what a token's `refs` stores and
+ * its seal carries. The prefix is ASCII, a byte a character.
+ */
 export const MAX_NORMALIZED_PATTERN = SHORT_PREFIX.length + MAX_PATTERN;
 
 /** `main` → `refs/heads/main`; patterns starting with `refs/` are kept. */
@@ -16,7 +23,7 @@ export function validPattern(p: unknown): p is string {
   return (
     typeof p === "string" &&
     p.length > 0 &&
-    p.length <= MAX_PATTERN &&
+    utf8Length(p) <= MAX_PATTERN &&
     !/[\s\\\0]/.test(p)
   );
 }

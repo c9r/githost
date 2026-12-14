@@ -1,7 +1,7 @@
 // base64url without padding, as tokens carry it (jobtoken.ts, ci/dispatchtoken.ts, engine-auth.ts).
 // No imports, so modules every app loads (budget.ts, through engine-auth.ts) can use it.
 
-/** Bytes per String.fromCharCode call: spreading a whole claims seal (~96 KiB) overflows the stack. */
+/** Bytes per String.fromCharCode call: spreading a whole claims seal (up to ~86 KiB) overflows the stack. */
 const CHUNK = 8192;
 
 /** `b` as a binary string, a chunk at a time. */

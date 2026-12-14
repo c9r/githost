@@ -1,6 +1,7 @@
 // The claims seal's key (auth/claims.ts). Only claims-mint.ts and claims-auth.ts import this
 // (.oxlintrc.json): with the key, any module could sign a seal by hand and step around mintClaims's
 // boundary.
+import type { CryptoKey } from "@cloudflare/workers-types";
 import { HttpError } from "../util/http-error";
 import type * as Claims from "./claims";
 
