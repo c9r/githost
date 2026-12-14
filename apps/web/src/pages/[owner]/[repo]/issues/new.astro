@@ -127,7 +127,7 @@ const body = values.body !== "" || Astro.request.method === "POST" ? values.body
     <label for="assignees_text">Assignees</label>
     <input id="assignees_text" name="assignees_text" type="text" value={values.assignees.join(", ")} autocomplete="off" list="assignees-known" aria-describedby="assignees-hint" />
     <datalist id="assignees-known">{people.items.map((u) => <option value={u.login} />)}</datalist>
-    <span class="hint" id="assignees-hint">Logins, separated by commas. More than {people.items.length} people can be assigned here, so type a name.</span>
+    <span class="hint" id="assignees-hint">Logins, separated by commas. Start typing to see suggestions.</span>
   </div>
           ) : people.items.length > 0 && (
             <fieldset class="stack-sm"><legend>Assignees</legend>
@@ -168,7 +168,7 @@ const body = values.body !== "" || Astro.request.method === "POST" ? values.body
                 <label for="labels">Labels</label>
                 <input id="labels" name="labels" type="text" value={values.labels} autocomplete="off" list="labels-known" aria-describedby="labels-hint" />
                 <datalist id="labels-known">{labels.items.map((l) => <option value={l.name} />)}</datalist>
-                <span class="hint" id="labels-hint">Names, separated by commas. There are more than {labels.items.length} labels here, so type a name.</span>
+                <span class="hint" id="labels-hint">Names, separated by commas. Start typing to see suggestions.</span>
               </div>
             ) : labels !== undefined && labels.items.length > 0 && (
               <fieldset class="stack-sm"><legend>Labels</legend>
@@ -180,7 +180,7 @@ const body = values.body !== "" || Astro.request.method === "POST" ? values.body
     <label for="assignees_text">Assignees</label>
     <input id="assignees_text" name="assignees_text" type="text" value={values.assignees.join(", ")} autocomplete="off" list="assignees-known" aria-describedby="assignees-hint" />
     <datalist id="assignees-known">{people.items.map((u) => <option value={u.login} />)}</datalist>
-    <span class="hint" id="assignees-hint">Logins, separated by commas. More than {people.items.length} people can be assigned here, so type a name.</span>
+    <span class="hint" id="assignees-hint">Logins, separated by commas. Start typing to see suggestions.</span>
   </div>
           ) : people.items.length > 0 && (
               <fieldset class="stack-sm"><legend>Assignees</legend>
@@ -192,7 +192,7 @@ const body = values.body !== "" || Astro.request.method === "POST" ? values.body
                 <label for="milestone">Milestone</label>
                 <input id="milestone" name="milestone" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" list="milestones-known" aria-describedby="milestone-hint" />
                 <datalist id="milestones-known">{milestones.items.map((m) => <option value={String(m.number)} label={m.title} />)}</datalist>
-                <span class="hint" id="milestone-hint">Its number, or leave it empty. There are more than {milestones.items.length} open milestones, so type one.</span>
+                <span class="hint" id="milestone-hint">Its number, or leave it empty. Start typing to see suggestions.</span>
               </div>
             ) : milestones !== undefined && milestones.items.length > 0 && (
               <fieldset class="stack-sm"><legend>Milestone</legend>
