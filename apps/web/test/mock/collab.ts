@@ -209,11 +209,44 @@ export function collab({
   };
   const b = /^\/(issues|pulls)\/(\d+)\/(page|lists)$/.exec(rest);
   if (b?.[1] === "issues" && b[3] === "page")
-    return bundle([
-      ["issue", `/issues/${b[2]}`],
-      ["comments", `/issues/${b[2]}/comments`],
-      ["events", `/issues/${b[2]}/events`],
-    ]);
+    return (async () => {
+      // The issue, and its timeline's window (lib/timeline.ts) as the gateway gives it: comments
+      // ("commented"), a pull request's reviews ("reviewed") and events in time order, those that
+      // repeat an entry left out; short here, so the head is all of it.
+      const parts = (await (
+        await bundle([
+          ["issue", `/issues/${b[2]}`],
+          ["comments", `/issues/${b[2]}/comments`],
+          ["events", `/issues/${b[2]}/events`],
+          ["reviews", `/pulls/${b[2]}/reviews`],
+        ])
+      ).json()) as Record<string, { status: number; body: unknown }>;
+      const rows = (k: string) =>
+        parts[k]?.status === 200 && Array.isArray(parts[k].body)
+          ? (parts[k].body as Record<string, unknown>[])
+          : [];
+      const at = (e: Record<string, unknown>) =>
+        Date.parse(String(e.created_at ?? e.submitted_at ?? 0));
+      const head = [
+        ...rows("comments").map((c) => ({
+          ...c,
+          event: "commented",
+          actor: c.user,
+        })),
+        ...rows("events").filter(
+          (e) => !["opened", "created", "submitted"].includes(String(e.event)),
+        ),
+        ...rows("reviews").map((r) => ({ ...r, event: "reviewed" })),
+      ].sort((x, y) => at(x) - at(y));
+      return json({
+        issue: parts.issue,
+        timeline: {
+          status: 200,
+          body: { head, slice: [], tail: [], total: head.length, at: null },
+          link: null,
+        },
+      });
+    })();
   if (b?.[1] === "issues" && b[3] === "lists")
     return bundle([
       ["labels", "/labels"],

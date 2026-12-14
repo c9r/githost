@@ -148,3 +148,40 @@ tr.more-row > td { padding: 0; }
   font-size: var(--text-meta);
   color: var(--fg-muted);
 }
+
+/* Where Load more's new entries start. The first one takes focus (MoreRow's script; without
+   JavaScript, the link's #<list>-chunk), so a keyboard or screen reader lands on it; focus the
+   page moved draws no ring (a ring means you put it there). The landing shows quietly instead:
+   a card's edge in accent easing back to its own, or a row's ground in accent easing out (as
+   .fresh). :target marks it without JavaScript, .more-landed with it; with reduced motion the
+   card keeps a quiet accent edge and the row its tint, without moving. */
+[data-more-chunk][tabindex="-1"]:focus {
+  outline: none;
+  box-shadow: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  :is(:target, .more-landed)[data-more-chunk] .comment {
+    animation: more-landed-edge 3s ease-out;
+  }
+  :is(:target, .more-landed)[data-more-chunk]:not(:has(.comment)) {
+    animation: more-landed-ground 3s ease-out;
+  }
+  @keyframes more-landed-edge {
+    from {
+      border-color: var(--fg-accent);
+    }
+  }
+  @keyframes more-landed-ground {
+    from {
+      background-color: var(--bg-accent-subtle);
+    }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(:target, .more-landed)[data-more-chunk] .comment {
+    border-color: color-mix(in oklab, var(--fg-accent) 45%, var(--border-surface));
+  }
+  :is(:target, .more-landed)[data-more-chunk]:not(:has(.comment)) {
+    background-color: var(--bg-accent-subtle);
+  }
+}
