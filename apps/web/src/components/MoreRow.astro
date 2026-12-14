@@ -89,6 +89,8 @@ const action = kind === "earlier" ? "Show" : "Load more";
       row.replaceWith(...nodes, ...(nextRow ? [document.importNode(nextRow, true)] : []));
       const first = nodes[0];
       if (first !== undefined) {
+        // Marked where the new entries start (paging.css .more-landed), as :target does without JavaScript.
+        first.classList.add("more-landed");
         first.tabIndex = -1;
         first.focus({ preventScroll: false });
       }
