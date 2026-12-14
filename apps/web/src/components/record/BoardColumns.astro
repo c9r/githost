@@ -12,6 +12,7 @@
  */
 import BoardCard from "./BoardCard.astro";
 import Icon from "../Icon.astro";
+import Popover from "../Popover.astro";
 import { plural } from "../../lib/format";
 import { closedOf, inOrder, place, titleOf } from "../../lib/board-order";
 import { shortRef, type Board } from "../../lib/record";
@@ -116,8 +117,8 @@ const renaming = (v: string) => edit?.open?.op === "rename" && edit.open.from ==
       <div class="board-slot">
         {col}
         {edit !== undefined && renamable && (
-          <details class="col-edit" open={refused !== undefined}>
-            <summary class="btn btn-sm btn-invisible col-edit-b" aria-label={`Rename column “${label(value)}”`}><Icon name="pencil" /></summary>
+          <Popover class="col-edit" label={`Rename column “${label(value)}”`} buttonClass="btn btn-sm btn-invisible col-edit-b" align="end" open={refused !== undefined}>
+            <Icon slot="button" name="pencil" />
             {note?.can === true ? (
               <form method="post" action={edit.action} class="col-edit-form stack-sm">
                 <input type="hidden" name="op" value="rename" />
@@ -134,7 +135,7 @@ const renaming = (v: string) => edit?.open?.op === "rename" && edit.open.from ==
                 <p class="small muted">{note?.said}</p>
               </div>
             )}
-          </details>
+          </Popover>
         )}
       </div>
     );
@@ -173,16 +174,16 @@ const renaming = (v: string) => edit?.open?.op === "rename" && edit.open.from ==
   /* Renaming: a pencil at the head's right, quiet until the column is hovered or holds focus (on
      touch, always); its form drops below it, over the cards, as the Move menu's does. */
   .board-slot { position: relative; min-width: 0; }
-  .col-edit { position: absolute; top: var(--space-2); right: var(--space-2); z-index: 2; }
-  .col-edit[open] { z-index: 4; }
-  .col-edit-b { list-style: none; padding-inline: var(--space-1); color: var(--fg-muted); }
-  .col-edit-b::-webkit-details-marker { display: none; }
-  .col-edit[open] > .col-edit-b { background: var(--bg-hover); }
+  /* A Popover (in the top layer, so the column can't clip it). Rendered open after a refused
+     rename, it stands under its button over the column, its field focused. */
+  .board-slot :global(.col-edit) { position: absolute; top: var(--space-2); right: var(--space-2); z-index: 2; }
+  .board-slot :global(.col-edit:has(> .pop-panel:not([popover]))) { z-index: 4; }
+  .board-slot :global(.col-edit-b) { padding-inline: var(--space-1); color: var(--fg-muted); }
   @media (pointer: fine) {
-    .col-edit:not([open]) { opacity: 0; }
-    .board-slot:hover .col-edit, .board-slot:focus-within .col-edit { opacity: 1; }
+    .board-slot :global(.col-edit:not(:has(> .pop-panel:is(:popover-open, :not([popover]))))) { opacity: 0; }
+    .board-slot:hover :global(.col-edit), .board-slot:focus-within :global(.col-edit) { opacity: 1; }
   }
-  .col-edit-form { position: absolute; right: 0; top: calc(100% + 4px); width: min(18rem, calc(100vw - 2 * var(--space-4))); padding: var(--space-3); background: var(--bg-canvas); border: 1px solid var(--border-default); border-radius: var(--radius-container); box-shadow: var(--shadow-overlay, var(--shadow-card)); }
+  .col-edit-form { width: min(18rem, calc(100vw - 2 * var(--space-4))); padding: var(--space-3); }
   /* The stack spaces the form's parts; a paragraph adds none of its own below. */
   .col-edit-form p { margin-bottom: 0; }
   .col-edit-form label, .col-edit-h { font-weight: var(--fw-semibold); font-size: var(--text-sm); }

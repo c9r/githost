@@ -1,0 +1,54 @@
+---
+/**
+ * A button and a floating panel: the panel is a native popover (popover="auto"), so the browser
+ * does the rest with no JavaScript. Enter or Space opens it, Tab moves from the button into it,
+ * Escape or a tap anywhere else closes it and gives focus back to the button, and only one is
+ * open at a time. The panel sits in the top layer, anchored to its button (anchor positioning,
+ * flipping to stay on screen), so nothing that clips or scrolls can cut it off. Layout's script
+ * also closes it when focus leaves it for somewhere else.
+ *
+ * `open` renders the panel showing, under its button, with no popover: for when the server wants
+ * it open (a refused form, shown again with its reason). There's no attribute that renders a
+ * popover open. Give the field to fix `data-focus-on-load`.
+ *
+ * Menu is a Popover holding a list. Use Popover itself for a form or a picker.
+ *
+ * @example
+ * <Popover label="Rename column “Doing”" buttonClass="btn btn-sm btn-invisible" align="end">
+ *   <Icon slot="button" name="pencil" />
+ *   <form method="post" class="my-form">…</form>
+ * </Popover>
+ */
+interface Props {
+  /** The button's accessible name; leave it out when the button's own text says it. */
+  label?: string;
+  /** The button's classes (a `.btn` or `.icon-btn` style). */
+  buttonClass?: string;
+  /** Which edge of the button the panel lines up with. Default "start". */
+  align?: "start" | "end";
+  /** Render the panel showing, in place, with no popover (see above). */
+  open?: boolean;
+  /** Put focus on the button when the page loads (after a post that came back to it). */
+  focus?: boolean;
+  /** The panel's classes: its padding and width. */
+  panelClass?: string;
+  class?: string;
+}
+const { label, buttonClass, align = "start", open = false, focus = false, panelClass, class: cls } = Astro.props;
+const id = `pop-${crypto.randomUUID().slice(0, 8)}`;
+---
+<div class:list={["popover", cls]}>
+  <button
+    type="button"
+    class:list={["pop-btn", buttonClass]}
+    popovertarget={open ? undefined : id}
+    aria-expanded={open ? "true" : undefined}
+    aria-label={label}
+    {...(focus ? { "data-focus-on-load": "" } : {})}
+  >
+    <slot name="button" />
+  </button>
+  <div id={id} class:list={["pop-panel", `align-${align}`, panelClass]} popover={open ? undefined : "auto"}>
+    <slot />
+  </div>
+</div>

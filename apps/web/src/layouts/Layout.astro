@@ -139,13 +139,13 @@ const current: SectionKey | null = section === "reviews" || section === "pulls" 
         );
       }
 
-      // 3. Menus. A popover closes when focus leaves the menu, its button or its panel, for
-      //    somewhere else (the browser leaves an auto popover open). Only when focus goes
-      //    somewhere: a tap on the panel's own text moves it nowhere, and a tap outside is the
-      //    browser's light dismiss.
+      // 3. Popovers (Popover.astro, and Menu on it). One closes when focus leaves it, its button
+      //    or its panel, for somewhere else (the browser leaves an auto popover open). Only when
+      //    focus goes somewhere: a tap on the panel's own text moves it nowhere, and a tap outside
+      //    is the browser's light dismiss.
       const openPanel = (el: Element) => {
-        const menu = el.closest(".menu");
-        const panel = menu?.querySelector<HTMLElement>(":scope > .menu-panel[popover]");
+        const menu = el.closest(".popover");
+        const panel = menu?.querySelector<HTMLElement>(":scope > .pop-panel[popover]");
         return menu === null || menu === undefined || panel === null || panel === undefined || !panel.matches(":popover-open")
           ? null
           : { menu, panel };
@@ -156,7 +156,7 @@ const current: SectionKey | null = section === "reviews" || section === "pulls" 
         if (open === null || !(to instanceof Node) || open.menu.contains(to)) return;
         open.panel.hidePopover();
       });
-      // Arrow keys walk an open menu: Down and Up between its items (Down from the button goes to
+      // Arrow keys walk an open menu (a Popover that's a Menu; a form's fields keep their own): Down and Up between its items (Down from the button goes to
       // the first), Home and End to the ends. Safari's plain Tab skips links, so with its default
       // settings this is how a keyboard gets through a menu of links. A text field in the panel
       // (the branch filter) keeps its own Home and End.
@@ -164,7 +164,7 @@ const current: SectionKey | null = section === "reviews" || section === "pulls" 
         if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Home" && e.key !== "End") return;
         const t = e.target;
         const open = t instanceof HTMLElement ? openPanel(t) : null;
-        if (open === null || !(t instanceof HTMLElement)) return;
+        if (open === null || !(t instanceof HTMLElement) || !open.menu.classList.contains("menu")) return;
         if (t instanceof HTMLInputElement && (e.key === "Home" || e.key === "End")) return;
         const items = Array.from(
           open.panel.querySelectorAll<HTMLElement>("a[href], button:not([disabled]), input:not([type='hidden'])"),

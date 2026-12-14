@@ -10,7 +10,7 @@
  *
  * @example <BoardCard repo="acme/plans" card={card} base="main" page="" me="ada" />
  */
-import Icon from "../Icon.astro";
+import Menu from "../Menu.astro";
 import Due from "./Due.astro";
 import Label from "../Label.astro";
 import Time from "../Time.astro";
@@ -93,8 +93,7 @@ const at = card.updated === null ? Number.NaN : Date.parse(card.updated);
   )}
   {card.labels.length > 0 && <p class="board-card-l">{card.labels.map((l) => <Label size="sm">{l}</Label>)}</p>}
   {steer !== undefined && (
-    <details class="board-move">
-      <summary class="btn btn-sm btn-invisible board-move-b" aria-label={`Move “${card.title}”`} {...(steer.focus ? { "data-focus-on-load": "" } : {})}><Icon name="kebab-horizontal" /></summary>
+    <Menu label={`Move “${card.title}”`} icon="kebab-horizontal" align="end" summaryClass="btn btn-sm btn-invisible board-move-b" class="board-move" focus={steer.focus}>
       <form method="post" action={steer.action} class="board-move-menu">
         <input type="hidden" name="path" value={card.path} />
         {steer.lane === undefined && (
@@ -116,7 +115,7 @@ const at = card.updated === null ? Number.NaN : Date.parse(card.updated);
         )}
         <p class="board-move-note small muted">Saved as a commit by you.</p>
       </form>
-    </details>
+    </Menu>
   )}
 </li>
 <style>
@@ -136,17 +135,15 @@ const at = card.updated === null ? Number.NaN : Date.parse(card.updated);
   /* Steering: the Move menu at the top right, above the stretched link. With a fine pointer it
      shows when the card is hovered or holds focus (so Tab still reaches it); on touch, always. */
   .board-card.steer { padding-right: calc(var(--space-3) + 2rem); }
-  .board-move { position: absolute; top: calc(var(--space-2)); right: var(--space-2); z-index: 2; }
-  .board-move-b { list-style: none; padding-inline: var(--space-1); color: var(--fg-muted); }
-  .board-move-b::-webkit-details-marker { display: none; }
-  /* Open, it stands over the cards after it and their menus, its button pressed. */
-  .board-move[open] > .board-move-b { background: var(--bg-hover); }
-  .board-move[open] { z-index: 4; }
+  /* A Menu (a popover, in the top layer, so no card after it covers it). Its button sits at the
+     card's top right, above the stretched link. */
+  .board-card :global(.board-move) { position: absolute; top: calc(var(--space-2)); right: var(--space-2); z-index: 2; }
+  .board-card :global(.board-move-b) { padding-inline: var(--space-1); color: var(--fg-muted); }
   @media (pointer: fine) {
-    .board-move:not([open]) { opacity: 0; }
-    .board-card:hover .board-move, .board-card:focus-within .board-move { opacity: 1; }
+    .board-card :global(.board-move:not(:has(:popover-open))) { opacity: 0; }
+    .board-card:hover :global(.board-move), .board-card:focus-within :global(.board-move) { opacity: 1; }
   }
-  .board-move-menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 3; display: grid; min-width: 13rem; padding: var(--space-1); background: var(--bg-canvas); border: 1px solid var(--border-default); border-radius: var(--radius-container); box-shadow: var(--shadow-overlay, var(--shadow-card)); }
+  .board-move-menu { display: grid; min-width: 13rem; padding: 0 var(--space-1); }
   .board-move-menu button { all: unset; box-sizing: border-box; padding: var(--space-2) var(--space-3); border-radius: var(--radius-control); font-size: var(--text-sm); cursor: pointer; }
   .board-move-menu button:hover, .board-move-menu button:focus-visible { background: var(--bg-hover); }
   .board-move-menu button:focus-visible { outline: var(--focus-width) solid var(--focus-color); outline-offset: -2px; }
