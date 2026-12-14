@@ -319,11 +319,7 @@ describe("tenant team resync", () => {
     ]);
     const left = await runInDurableObject(t, (tn: Tenant, s) => {
       const before = s.storage.sql.exec("SELECT seq FROM seq_early").toArray();
-      (
-        tn as unknown as {
-          applied(rid: number, seq: number | null, now: number): void;
-        }
-      ).applied(777001, 5, Date.now());
+      tn["applied"](777001, 5, Date.now());
       return {
         before,
         after: s.storage.sql.exec("SELECT seq FROM seq_early").toArray(),
