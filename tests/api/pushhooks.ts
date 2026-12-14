@@ -1195,7 +1195,7 @@ export async function pushHooks(t: Helpers) {
       if (existsSync(log)) {
         const costs = [
           ...readFileSync(log, "utf8").matchAll(
-            /audit queue githost-pushed(?:-preview)? (\S+) (\d+)/g,
+            /audit queue githost-pushed(?:-\d+)?(?:-preview)? (\S+) (\d+)/g,
           ),
         ].map((m) => Number(m[2]));
         console.log(`  pushed jobs' subrequests, most: ${Math.max(...costs)}`);
