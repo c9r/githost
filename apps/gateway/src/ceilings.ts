@@ -20,6 +20,9 @@ export const CEILINGS = {
   // Alarm ≤ 14: DELIVER_HOMES receives, the facts query, forgetFacts, the reach page, and a resync
   // page or the quiet-loss check's CHECK_CALLS (3) sources.
   Tenant: 16,
+  // The Tenant rebuilt as a Domain (src/tenant/): its edge's routes make none so far; its alarm
+  // drains what the declared costs allow (src/queue).
+  TenantDomain: 16,
   // Alarm ≤ 10: settle's one readersOf, one wake (events/wake.ts: settle's or the wake pass's,
   // never both), then the push pass's PUSH_PER_TURN sends, one fetch each.
   // RPC ≤ 2: deliver settles inline (one readersOf, one wake) only with NOTIFY_SETTLE=0; else
