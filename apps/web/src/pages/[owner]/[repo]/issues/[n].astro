@@ -3,6 +3,8 @@
 // and the sidebar (assignees, labels, milestone). Every control shows only to someone who may use
 // it; where one is withheld, a line says why. A pull request's number redirects to its page.
 import { issueEntries } from "../../../../lib/entries";
+import MoreRow from "../../../../components/MoreRow.astro";
+import { windowRows, windowEntries, windowRuns, chunkAttrs, isCommented, isReviewed, TIMELINE_FROM, TIMELINE_CHUNK } from "../../../../lib/timeline";
 import Box from "../../../../components/Box.astro";
 import Button from "../../../../components/Button.astro";
 import Flash from "../../../../components/Flash.astro";
@@ -15,10 +17,10 @@ import IssueState from "../../../../components/collab/IssueState.astro";
 import NextBand from "../../../../components/collab/NextBand.astro";
 import IdentityMark from "../../../../components/IdentityMark.astro";
 import Icon from "../../../../components/Icon.astro";
-import { menuQuery, menusOf } from "../../../../lib/paging";
+import { intParam, menuQuery, menusOf, withParam } from "../../../../lib/paging";
 import Sidebar from "../../../../components/collab/Sidebar.astro";
 import Layout from "../../../../layouts/Layout.astro";
-import { abilities, kindOf, ms, names, ownersOf } from "../../../../lib/collab";
+import { abilities, kindOf, ms, names, ownersOf, type IssueEvent } from "../../../../lib/collab";
 import { after, failure, issueAction } from "../../../../lib/collab-forms";
 import { issuePath, newIssuePath, plural, pullPath, repoParam } from "../../../../lib/format";
 import { flash, load } from "../../../../lib/page";
@@ -40,30 +42,39 @@ if (Astro.request.method === "POST") {
 }
 
 const menuQ = menuQuery(Astro.url);
+const timelineFrom = intParam(Astro.url, TIMELINE_FROM);
 const data = await load(Astro, () =>
   // The repository, the conversation (…/issues/:n/page) and the sidebar's menus (…/issues/:n/lists).
-  Promise.all([api.repo(name), api.issuePage(name, n), api.triageLists(name, n, menuQ)]),
+  Promise.all([api.repo(name), api.issuePage(name, n, { from: timelineFrom }), api.triageLists(name, n, menuQ)]),
 );
 if (data instanceof Response) return data;
-const [repo, { issue, comments, events }, { labels, milestones, assignees: people }] = data;
+const [repo, { issue, timeline: win }, { labels, milestones, assignees: people }] = data;
 if (issue.pull_request) return Astro.redirect(pullPath(name, issue.number), 301);
 const can = abilities(me, repo, issue);
 const note = flash(Astro.url);
 const isAuthor = (login: string) => login === issue.user.login;
 const msNames = new Map(milestones.items.map((m) => [m.number, m.title]));
-const timeline = issueEntries(comments.items, events.items);
+// The conversation's window (lib/timeline.ts): its ends, the slice Load more asked for, and
+// what's between as a count and a link; each run drawn by issueEntries. What the page derives
+// (who took part, linked pull requests) comes from the entries it holds.
+const held = windowEntries(win);
+const comments = held.filter(isCommented);
+const events = held.filter((e): e is IssueEvent => !isCommented(e) && !isReviewed(e));
+const timeline = windowRuns(windowRows(win, (f) => withParam(Astro.url, TIMELINE_FROM, f, TIMELINE_CHUNK)), (run) =>
+  issueEntries(run.filter(isCommented), run.filter((e): e is IssueEvent => !isCommented(e) && !isReviewed(e))),
+);
 const editing = Astro.url.searchParams.get("edit") === "1" && can.can_edit.ok;
 // A comment's Edit and Delete: its author, or someone with write access (the API's rule: triage).
 const mayChange = (login: string) => me !== null && (me.name === login || can.can_label.ok);
 const editComment = Astro.url.searchParams.get("edit-comment");
 const deleteComment = Astro.url.searchParams.get("delete-comment");
 // Whom each agent here acts for, from its account (agent_owner on what it wrote).
-const owners = ownersOf(undefined, [issue.user, ...comments.items.map((c) => c.user)]);
+const owners = ownersOf(undefined, [issue.user, ...comments.map((c) => c.user)]);
 // The pull requests that named this issue, newest first, from the conversation already loaded. A
 // source's state shows when the API gives it; until then a linked pull counts as in motion.
-type Src = NonNullable<(typeof events.items)[number]["source"]>["issue"] & { state?: string; pull_request?: { url: string; merged_at?: string | null } };
+type Src = NonNullable<IssueEvent["source"]>["issue"] & { state?: string; pull_request?: { url: string; merged_at?: string | null } };
 const linked = new Map<number, { src: Src; by: string; at: number }>();
-for (const e of events.items) {
+for (const e of events) {
   const src = e.source?.issue as Src | undefined;
   // This repository's own pull requests only: the source's page is this repository's pull path.
   const here = (u: string) => { try { return new URL(u).pathname; } catch { return u; } };
@@ -82,7 +93,7 @@ const meName = me?.name;
 const assigned = issue.assignees.map((a) => a.login);
 const isMine = !!meName && assigned.includes(meName);
 const open = issue.state === "open";
-const participants = [...new Map([issue.user, ...comments.items.map((c) => c.user)].map((u) => [u.login, u])).values()];
+const participants = [...new Map([issue.user, ...comments.map((c) => c.user)].map((u) => [u.login, u])).values()];
 ---
 <Layout title={`${issue.title} · Issue #${issue.number} · ${name}`} repo={{ name, tab: "issues", detail: repo }}>
   <div class="stack-lg">
@@ -132,13 +143,15 @@ const participants = [...new Map([issue.user, ...comments.items.map((c) => c.use
         <section aria-labelledby="conv-h" class="conv" id="comments">
           <h2 id="conv-h" class="sr-only">Conversation</h2>
           <Comment id="issue-body" user={issue.user} forWhom={owners.get(issue.user.login)} at={issue.created_at} verb="opened this" body={issue.body} html={issue.body_html} reactions={issue.reactions} target={`issue:${issue.number}`} canReact={can.can_comment.ok} isAuthor actions={can.can_edit.ok ? { edit: `${here}?edit=1` } : undefined} />
-          <ol class="conv-list">
-            {timeline.map((it) => it.k === "comment" ? (
-              <li class="tl-c"><Comment id={`issuecomment-${it.c.id}`} user={it.c.user} forWhom={owners.get(it.c.user.login)} at={it.c.created_at} edited={ms(it.c.updated_at) > ms(it.c.created_at) ? it.c.updated_at : null} body={it.c.body} html={it.c.body_html}
+          <ol class="conv-list" data-more-list="timeline">
+            {timeline.map((x) => "more" in x ? (
+              <MoreRow list="timeline" n={x.more.n} noun={["item", "items"]} href={x.more.href} kind={x.more.kind} tone="rail" />
+            ) : ((it, chunk) => it.k === "comment" ? (
+              <li class="tl-c" {...chunkAttrs(chunk)}><Comment id={`issuecomment-${it.c.id}`} user={it.c.user} forWhom={owners.get(it.c.user.login)} at={it.c.created_at} edited={ms(it.c.updated_at) > ms(it.c.created_at) ? it.c.updated_at : null} body={it.c.body} html={it.c.body_html}
                 actions={mayChange(it.c.user.login) ? { edit: `${here}?edit-comment=${it.c.id}#issuecomment-${it.c.id}`, remove: `${here}?delete-comment=${it.c.id}#issuecomment-${it.c.id}-delete` } : undefined}
                 editing={mayChange(it.c.user.login) && editComment === String(it.c.id) ? { action: here, entry: String(it.c.id), cancel: `${here}#issuecomment-${it.c.id}` } : undefined}
                 deleting={mayChange(it.c.user.login) && deleteComment === String(it.c.id) ? { action: here, entry: String(it.c.id), cancel: `${here}#issuecomment-${it.c.id}`, consequence: "It's gone for everyone, with its reactions." } : undefined} reactions={it.c.reactions} target={`comment:${it.c.id}`} canReact={can.can_comment.ok} isAuthor={isAuthor(it.c.user.login)} /></li>
-            ) : it.k === "event" ? <EventRow repo={name} e={it.e} milestones={msNames} /> : null)}
+            ) : it.k === "event" ? <EventRow repo={name} e={it.e} milestones={msNames} chunk={chunk} /> : null)(x.it, x.chunk))}
           </ol>
         </section>
         {me ? (

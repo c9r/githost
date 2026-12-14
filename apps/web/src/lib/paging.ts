@@ -99,6 +99,12 @@ export function paged<T>(
 }
 
 /** A positive page number from a query parameter (`?page=3`), else 1. */
+/** A whole number at least 0 from the query (`timeline_from`), or null when absent or not one. */
+export function intParam(url: URL, name: string): number | null {
+  const v = url.searchParams.get(name) ?? "";
+  return /^\d{1,9}$/.test(v) ? Number(v) : null;
+}
+
 export function pageParam(url: URL, name = "page"): number {
   const v = Number(url.searchParams.get(name) ?? 1);
   return Number.isInteger(v) && v >= 1 && v <= 100_000 ? v : 1;

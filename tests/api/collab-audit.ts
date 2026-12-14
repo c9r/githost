@@ -136,9 +136,10 @@ export async function collabAudit(t: Helpers) {
           auth: bearer(reader),
         });
         await ok("GET", p("/assignees?per_page=100"), { auth: bearer(reader) });
-        // The issue page's bundles: 100 comments naming 20 issues each, 30 labels, 10 assignees.
+        // The issue page's bundles: 100 comments naming 20 issues each, 30 labels, 10 assignees;
+        // the conversation's window with a Load more slice (head, slice and tail in one call).
         await ok("GET", p(`/issues/${n1}/page`), { auth: bearer(reader) });
-        await ok("GET", p(`/issues/${n1}/page?page=2`), {
+        await ok("GET", p(`/issues/${n1}/page?timeline_from=50`), {
           auth: bearer(reader),
         });
         await ok("GET", p(`/issues/${n1}/lists`), { auth: bearer(reader) });
