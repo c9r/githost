@@ -11,6 +11,7 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
+- **Fix — search:** a site administrator's `GET /search/repositories` no longer counts and sorts every public repository in D1. Each search walks an index, at most 5,000 rows (the most recently pushed; with words, the newest matches; with `user:`, the owner's), and counts at most 1,000 (GitHub's limit on results), with `incomplete_results: true` when either left something out. **Migrations:** DB_ACCOUNTS migration 10 adds `repo_recency` and its triggers, and fills it from `repo_facts` once. No action needed.
 - **Fix — listings:** a capped list either holds everything or says it was cut. `GET /api/user/decisions` says `incomplete_results: true` past 500 repositories holding decisions asked of you, and looks in those the Inbox names rather than the first 500 you read. `…/overlaps` answers `x-githost-truncated: true` when more share the paths than it lists, and the MCP `overlaps` tool says `truncated`. The MCP `repos` tool gives `next_after` for the next page. `GET /api/agents` says `reposMore: true` when a principal shares more repositories than it lists. Tokens: an account holds at most 500 live personal tokens (a new one past that is refused with 422), the list shows every live one first, and says `x-githost-truncated: true` when older ended ones were cut; Settings › Tokens says so too. Connections: an account holds at most 100 at once; a 101st is refused with `invalid_grant`. No action needed.
 ## v0.7.16 (2026-12-14, 233b56b1)
 

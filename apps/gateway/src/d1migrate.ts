@@ -18,6 +18,7 @@ import accounts0006 from "../migrations/d1-accounts/0006-creator.sql";
 import accounts0007 from "../migrations/d1-accounts/0007-retired.sql";
 import accounts0008 from "../migrations/d1-accounts/0008-reach.sql";
 import accounts0009 from "../migrations/d1-accounts/0009-lookups.sql";
+import accounts0010 from "../migrations/d1-accounts/0010-recency.sql";
 
 export interface D1Migration {
   version: number;
@@ -37,6 +38,7 @@ export const D1_MIGRATIONS = {
     { version: 7, name: "retired", sql: accounts0007 },
     { version: 8, name: "reach", sql: accounts0008 },
     { version: 9, name: "lookups", sql: accounts0009 },
+    { version: 10, name: "recency", sql: accounts0010 },
   ],
 } as const satisfies Record<string, readonly D1Migration[]>;
 

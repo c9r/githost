@@ -12,7 +12,12 @@ import { repoStub } from "../src/env";
 import { PUSHED_AT_STEP_MS, type StateMessage } from "../src/events/emit";
 import { factChanges } from "../src/events/queue";
 import type { Repo } from "../src/repo";
-import { reposQueries, searchRepos } from "../src/search/repos";
+import {
+  DIRECTORY_WALK,
+  reposQueries,
+  SEARCH_RESULTS,
+  searchRepos,
+} from "../src/search/repos";
 import { parseMeta, REPO_FIELDS } from "../src/search/metaquery";
 
 const e = env;
@@ -189,6 +194,60 @@ describe("repository search (S2)", () => {
       "srs-a",
     ]);
   });
+
+  it("over the whole directory, counts at most SEARCH_RESULTS and walks at most DIRECTORY_WALK, saying when either left something out", async () => {
+    await reg().accountsForWrite(["acceptance"]);
+    const n = DIRECTORY_WALK + 100;
+    const base = 9_000_000;
+    // n public repositories straight into the mirror (the triggers fill repo_recency): pushed in
+    // id order, so the newest DIRECTORY_WALK by recency are the last ones, and the oldest 100
+    // (pushed before 2001) lie past the walk.
+    const seq = (sel: string) =>
+      `WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM c WHERE i < ${n}) ${sel}`;
+    await e.DB_ACCOUNTS.batch([
+      e.DB_ACCOUNTS.prepare(
+        seq(
+          `INSERT INTO repos (id, full_name_lc, owner, name, handle, created_at) SELECT ${base} + i, 'capdir/r' || i, 'capdir', 'r' || i, 'capdir/r' || i, 0 FROM c`,
+        ),
+      ),
+      e.DB_ACCOUNTS.prepare(
+        seq(
+          `INSERT INTO repo_facts (id, name, description, pushed_at) SELECT ${base} + i, 'r' || i, 'capdir walk', CASE WHEN i <= 100 THEN 946684800000 - 1000 + i ELSE 4000000000000 + i END FROM c`,
+        ),
+      ),
+    ]);
+    try {
+      // Everything, by recency: the first SEARCH_RESULTS are exact; the total is capped and says so.
+      const all = await search("user:capdir");
+      expect(all.total).toBe(SEARCH_RESULTS);
+      expect(all.incomplete).toBe(true);
+      const recent = await search("");
+      expect(recent.rows[0]?.id).toBe(base + n);
+      expect(recent.incomplete).toBe(true);
+      // Only the oldest 100 match, past the walk: none found, and the answer says the walk stopped.
+      const old = await search("pushed:<2001-01-01");
+      expect(old.rows.filter((r) => r.owner === "capdir")).toEqual([]);
+      expect(old.incomplete).toBe(true);
+    } finally {
+      await e.DB_ACCOUNTS.batch([
+        e.DB_ACCOUNTS.prepare(
+          "DELETE FROM repo_facts WHERE id > ? AND id <= ?",
+        ).bind(base, base + n),
+        e.DB_ACCOUNTS.prepare(
+          "DELETE FROM repos WHERE id > ? AND id <= ?",
+        ).bind(base, base + n),
+      ]);
+    }
+    expect(
+      (
+        await e.DB_ACCOUNTS.prepare(
+          "SELECT count(*) AS n FROM repo_recency WHERE id > ?",
+        )
+          .bind(base)
+          .first<{ n: number }>()
+      )?.n,
+    ).toBe(0);
+  }, 60_000);
 
   it("asks one batch, sorted and paged in SQL", () => {
     const q = parseMeta("atlas user:Ann created:>2020-01-01", REPO_FIELDS, [

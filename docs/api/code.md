@@ -167,7 +167,10 @@ Words match repository names and descriptions, as whole words or prefixes. Quali
 searchable by name as soon as it's created, before anything is pushed; a new description is
 found a few seconds after it's saved. `pushed_at` moves in steps of an hour: a repository pushed
 to every minute shows the first push of each hour (the cost of not writing the shared list on
-every push). Repositories from before this release show their description, default branch and
+every push). A site administrator searches every public repository on the instance: each search
+looks at the 5,000 most recently pushed (or, with words, the 5,000 newest matches, or with `user:`
+5,000 of the owner's) and counts at most 1,000, and says `incomplete_results: true` when either
+left something out; narrow the query to see past them. Repositories from before this release show their description, default branch and
 `pushed_at` from their next event (a push, an edit, an issue); after an upgrade, descriptions are
 filled in within minutes.
 
