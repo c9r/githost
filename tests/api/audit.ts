@@ -270,12 +270,13 @@ export const CEILINGS: Record<string, number> = {
   "PUT {repo}/branches/{branch}/protection": 3,
   "PUT {repo}/issues/{n}/lock": 4,
   "PUT {repo}/protected": 2,
-  "PUT {repo}/pulls/{n}/merge": 10,
+  // Push hooks (pulls/merge.ts) add ≤2 to a merge: a Loader call and the code on a cold isolate.
+  "PUT {repo}/pulls/{n}/merge": 12,
   "PUT {repo}/pulls/{n}/reviews/{n}/dismissals": 6,
   "PUT {repo}/pulls/{n}/threads/{n}/resolution": 6,
   "PUT {v3}/branches/{branch}/protection": 4,
   "PUT {v3}/issues/{n}/lock": 4,
-  "PUT {v3}/pulls/{n}/merge": 8,
+  "PUT {v3}/pulls/{n}/merge": 10,
   "PUT {v3}/pulls/{n}/threads/{n}/resolution": 6,
   // Measured once each (their cost doesn't depend on size):
   "DELETE {v3}/issues/{n}/labels": 4,
@@ -321,9 +322,9 @@ export const QUEUE_CEILINGS: Record<string, number> = {
   // and per incoming fork, FORK_LINKS_ON_DELETE (5) each: 10 by construction. test:api measures 5
   // (one of each kind, three repositories); the ceiling is the code's bound, not driven.
   "repository.deleted": 10,
-  // One due pull per message: job 1 + authorizeAs 3 + mergePullNow ≤ 8 + autoMergeMissed ≤ 1 (collab-engine);
-  // test:api measures 9. #51 lowers mergePullNow to ≤ 6 and this to 10.
-  "collab.auto_merge": 10,
+  // One due pull per message: job 1 + authorizeAs 3 + mergePullNow ≤ 8 (push hooks' Loader and code
+  // included) + autoMergeMissed or autoMergeRefused ≤ 1.
+  "collab.auto_merge": 13,
   // A public repository's issue naming others: one Repo DO call per target, at most MAX_FOREIGN_REFS (3).
   "collab.cross_reference_out": 3,
   // The merge queue's steps (pulls/queue.ts), one entry each: build = queueBuildJob, engine merge,
