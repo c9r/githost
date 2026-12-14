@@ -231,7 +231,27 @@ export type Body = {
   glowBlend?: "multiply" | "normal" | undefined;
   /** Write paths at icon resolution (for under 40px): the same geometry, a fraction of the bytes. */
   coarse?: boolean | undefined;
+  /**
+   * Draw the glow without a filter, as soft halos (radial gradients) about as wide as the blur of this
+   * standard deviation would spread it. A blur filter is repainted whole on every frame that changes,
+   * which no browser does at a display's rate over a wide scene; halos cost what plain shapes cost.
+   */
+  halo?: number | undefined;
 };
+
+/**
+ * The falloff of a blurred light, as a radial gradient's stops: from the light's core out to where a
+ * blur of about the halo's softness would fade it to nothing.
+ */
+const HALO_STOPS: [number, number][] = [
+  [0, 1],
+  [0.22, 0.93],
+  [0.42, 0.72],
+  [0.6, 0.38],
+  [0.76, 0.14],
+  [0.9, 0.03],
+  [1, 0],
+];
 
 /** One colony as SVG content (no <svg> wrapper). `id` prefixes its defs; the caller adds blur(`${id}b`). */
 export function colony(o: Body, mode: Mode, id: string) {
@@ -256,6 +276,32 @@ export function colony(o: Body, mode: Mode, id: string) {
     stemParts = "",
     lights = "",
     glowParts = "";
+  // The glow: blurred by a filter, or (o.halo) drawn as halos that fall off as that blur would. A
+  // blurred disk of radius r is about as bright at its center as 1 - e^(-r²/2σ²) and fades out by
+  // r + 2σ, though a small one's visible spread is less (so the halo's reach shrinks with the light,
+  // or a colony's small tail lights read as blobs); a blurred line of width w peaks at about w / 2.5σ.
+  const sd = o.halo;
+  const haloIds = new Map<string, string>();
+  const haloOf = (c: string) => {
+    let h = haloIds.get(c);
+    if (h === undefined) haloIds.set(c, (h = `${id}h${haloIds.size}`));
+    return `url(#${h})`;
+  };
+  /** A glowing disk: a circle under the filter, or its halo. */
+  const disk = (cx: number, cy: number, rad: number, c: string, op = 1) =>
+    sd === undefined
+      ? `<circle cx="${f(cx)}" cy="${f(cy)}" r="${f(rad)}" fill="${c}"${op === 1 ? "" : ` opacity="${f(op)}"`}/>`
+      : `<circle cx="${f(cx)}" cy="${f(cy)}" r="${f(rad + 2 * sd * Math.min(1, rad / (3 * sd)))}" fill="${haloOf(c)}" opacity="${f(op * (1 - Math.exp(-(rad * rad) / (2 * sd * sd))))}"/>`;
+  /** A glowing patch rx by ry in its own frame (a lip's line, a cup's shadow), as a halo. */
+  const patch = (
+    cx: number,
+    cy: number,
+    rx: number,
+    ry: number,
+    c: string,
+    op: number,
+  ) =>
+    `<ellipse cx="${f(cx)}" cy="${f(cy)}" rx="${f(rx + 2 * (sd ?? 0))}" ry="${f(ry + 2 * (sd ?? 0))}" fill="${haloOf(c)}" opacity="${f(op)}"/>`;
   if (o.taper === true) {
     const N = o.coarse === true ? 40 : 120,
       L: Pt[] = [],
@@ -279,7 +325,13 @@ export function colony(o: Body, mode: Mode, id: string) {
   const h0 = sp.at(0),
     fr = (Math.atan2(h0.t[1], h0.t[0]) * 180) / Math.PI - 90;
   lights += `<ellipse cx="${f(h0.p[0])}" cy="${f(h0.p[1])}" rx="${f(S * 2.2)}" ry="${f(S * 3.2)}" transform="rotate(${f(fr)} ${f(h0.p[0])} ${f(h0.p[1])})" fill="${day ? "#fffaf0" : CREATURE.night.float}"${day ? ` stroke="rgba(230,140,30,.55)" stroke-width="${f(S * 0.14)}"` : ""}/>${day ? `<ellipse cx="${f(h0.p[0] - S * 0.5)}" cy="${f(h0.p[1] - S * 0.8)}" rx="${f(S * 0.8)}" ry="${f(S * 1.1)}" fill="#fffdf6"/>` : ""}`;
-  glowParts += `<circle cx="${f(h0.p[0])}" cy="${f(h0.p[1])}" r="${f(S * (day ? 4 : 7))}" fill="${day ? "#ff9f1a" : CREATURE.night.float}"${day ? ` opacity=".55"` : ""}/>`;
+  glowParts += disk(
+    h0.p[0],
+    h0.p[1],
+    S * (day ? 4 : 7),
+    day ? "#ff9f1a" : CREATURE.night.float,
+    day ? 0.55 : 1,
+  );
   if (day && o.wash === true)
     glowParts += `<path d="${sp.d}" fill="none" stroke="#cfeaf2" stroke-width="${f(S * 16)}" stroke-linecap="round" opacity=".55"/>`;
   // the swimming bells: glass cups in two files along the head, each contracting in turn
@@ -319,11 +371,18 @@ export function colony(o: Body, mode: Mode, id: string) {
     if (day) {
       bells += `<g transform="${gtr}"><path d="${cup}" fill="${glass}"/><path d="${ridge(0.72)}" fill="none" stroke="rgba(20,90,125,.16)" stroke-width="${f(S * 0.1)}"/><path d="${ridge(0.42)}" fill="none" stroke="rgba(20,90,125,.12)" stroke-width="${f(S * 0.09)}"/><path d="${cup}" fill="none" stroke="rgba(25,100,140,.5)" stroke-width="${f(S * 0.11)}"/><path d="${shine}" fill="none" stroke="#fff" stroke-width="${f(S * 0.42)}" stroke-linecap="round"/><path d="M${f(-w * 0.27)},${f(-h * 0.25)} Q${f(-w * 0.1)},${f(-h * 0.41)} ${f(w * 0.06)},${f(-h * 0.4)}" fill="none" stroke="rgba(18,70,100,.22)" stroke-width="${f(S * 0.08)}" stroke-linecap="round"/><path d="${lip}" fill="none" stroke="rgba(30,150,200,${f(0.55 + 0.35 * pulse)})" stroke-width="${f(S * 0.24)}" stroke-linecap="round"/></g>`;
       // daylight through glass: a caustic shadow on the page, below and behind
-      glowParts += `<g transform="translate(${f(S * 2.5)},${f(S * 4)}) ${gtr}"><path d="${cup}" fill="${CREATURE.day.caustic}" opacity=".3"/><path d="${lip}" fill="none" stroke="#5cc0e6" stroke-width="${f(S * 0.8)}" opacity=".35"/></g>`;
+      glowParts +=
+        sd === undefined
+          ? `<g transform="translate(${f(S * 2.5)},${f(S * 4)}) ${gtr}"><path d="${cup}" fill="${CREATURE.day.caustic}" opacity=".3"/><path d="${lip}" fill="none" stroke="#5cc0e6" stroke-width="${f(S * 0.8)}" opacity=".35"/></g>`
+          : `<g transform="translate(${f(S * 2.5)},${f(S * 4)}) ${gtr}">${patch(0, 0, w * 0.4, h * 0.4, CREATURE.day.caustic, 0.24)}${patch(0, h * 0.48, w * 0.42, S * 0.4, "#5cc0e6", 0.35 * Math.min(1, (S * 0.8) / (2.5 * sd)))}</g>`;
     } else {
       bells += `<g transform="${gtr}" style="mix-blend-mode:screen"><path d="${cup}" fill="${glass}"/><path d="${cup}" fill="none" stroke="rgba(215,243,255,.55)" stroke-width="${f(S * 0.2)}"/><path d="${ridge(0.72)}" fill="none" stroke="rgba(190,235,255,.28)" stroke-width="${f(S * 0.16)}"/><path d="${ridge(0.42)}" fill="none" stroke="rgba(190,235,255,.18)" stroke-width="${f(S * 0.14)}"/><path d="${shine}" fill="none" stroke="rgba(255,255,255,.85)" stroke-width="${f(S * 0.32)}" stroke-linecap="round"/><path d="${lip}" fill="none" stroke="rgba(225,248,255,${f(0.75 + 0.25 * pulse)})" stroke-width="${f(S * 0.42)}" stroke-linecap="round"/></g>`;
     }
-    glowParts += `<g transform="${gtr}"><path d="${lip}" fill="none" stroke="${glowC}" stroke-width="${f(S * 2.2)}" opacity="${f(day ? 0.06 + 0.2 * pulse : 0.35 + 0.4 * pulse)}"/></g>`;
+    const lipOp = day ? 0.06 + 0.2 * pulse : 0.35 + 0.4 * pulse;
+    glowParts +=
+      sd === undefined
+        ? `<g transform="${gtr}"><path d="${lip}" fill="none" stroke="${glowC}" stroke-width="${f(S * 2.2)}" opacity="${f(lipOp)}"/></g>`
+        : `<g transform="${gtr}">${patch(0, h * 0.46, w * 0.42, S * 1.1, glowC, lipOp * Math.min(1, (S * 2.2) / (2.5 * sd)))}</g>`;
   }
   // the long body: repeated groups, each an individual with its light
   const tail = o.tail ?? 1;
@@ -376,13 +435,39 @@ export function colony(o: Body, mode: Mode, id: string) {
     if (day)
       lights += `<circle cx="${f(gx)}" cy="${f(gy)}" r="${f(pw * 1.2 * (0.85 + 0.3 * lum))}" fill="${sat(lc)}" opacity="${f(Math.min(1, 0.16 * lum))}"/>`;
     else
-      glowParts += `<circle cx="${f(gx)}" cy="${f(gy)}" r="${f(pw * (o.lightGlow ?? 2.6) * (0.8 + 0.45 * lum))}" fill="${sat(lc)}" opacity="${f(Math.min(1, 0.9 * lum))}"/>`;
+      glowParts += disk(
+        gx,
+        gy,
+        pw * (o.lightGlow ?? 2.6) * (0.8 + 0.45 * lum),
+        sat(lc),
+        Math.min(1, 0.9 * lum),
+      );
   }
-  const glow = `<g filter="url(#${id}b)" opacity=".9"${day ? ` style="mix-blend-mode:${o.glowBlend ?? "multiply"}"` : ""}>${glowParts}${day ? "" : `<path d="${sp.d}" fill="none" stroke="${stem}" stroke-width="${f(S * 1.6)}" opacity=".22"/>`}</g>`;
+  // by night the stem glows along its length: under the filter a stroke; as a halo, ten nested bands
+  // out to 4σ, each weighted so that together they fall off as the blur's bell curve does, and the
+  // outermost edge is too faint to show as a step
+  const stemPeak = 0.22 * Math.min(1, (S * 1.6) / (2.5 * (sd ?? 1)));
+  const bell = (d: number) => Math.exp(-(d * d) / (2 * (sd ?? 1) * (sd ?? 1)));
+  const stemGlow = day
+    ? ""
+    : sd === undefined
+      ? `<path d="${sp.d}" fill="none" stroke="${stem}" stroke-width="${f(S * 1.6)}" opacity=".22"/>`
+      : Array.from({ length: 10 }, (_, k) => {
+          const reach = (k + 1) * 0.4 * sd;
+          const weight = bell(k * 0.4 * sd) - bell(reach);
+          return `<path d="${sp.d}" fill="none" stroke="${stem}" stroke-width="${f(S * 1.6 + 2 * reach)}" stroke-linecap="round" opacity="${(stemPeak * weight).toFixed(4)}"/>`;
+        }).join("");
+  const glow = `<g${sd === undefined ? ` filter="url(#${id}b)"` : ""} opacity=".9"${day ? ` style="mix-blend-mode:${o.glowBlend ?? "multiply"}"` : ""}>${glowParts}${stemGlow}</g>`;
+  const halos = [...haloIds]
+    .map(
+      ([c, h]) =>
+        `<radialGradient id="${h}">${HALO_STOPS.map(([at, a]) => `<stop offset="${at}" stop-color="${c}" stop-opacity="${a}"/>`).join("")}</radialGradient>`,
+    )
+    .join("");
   const grad = day
     ? `<stop offset="0" stop-color="#ffffff" stop-opacity=".55"/><stop offset=".7" stop-color="#cfe9f3" stop-opacity=".3"/><stop offset="1" stop-color="#9fd0e4" stop-opacity=".45"/>`
     : `<stop offset="0" stop-color="#9adfff" stop-opacity=".03"/><stop offset=".7" stop-color="#9adfff" stop-opacity=".1"/><stop offset="1" stop-color="#c8efff" stop-opacity=".32"/>`;
-  return `<defs><radialGradient id="${id}g" cx=".5" cy=".42" r=".62">${grad}</radialGradient></defs>${glow}${back}${stemParts}${bells}${lights}`;
+  return `<defs><radialGradient id="${id}g" cx=".5" cy=".42" r=".62">${grad}</radialGradient>${halos}</defs>${glow}${back}${stemParts}${bells}${lights}`;
 }
 
 // ——— the mark ———
@@ -936,7 +1021,16 @@ export const HERO = { width: 1440, height: 560 } as const;
 /**
  * The front page's colony: one long colony crossing the page, two far ones behind, and the water's motes
  * (marine snow falling by night, bubbles rising by day). Server-render it at STILL.hero for the page without
- * JavaScript; the live island re-renders it each frame. It scales to any width (viewBox, slice).
+ * JavaScript. It scales to any width (viewBox, slice).
+ *
+ * With `halo: true` it uses no SVG filter at all: the glow is drawn as halos (see Body.halo), and the
+ * far colonies lose their depth blur, which the caller gives back by softening their layer (a CSS
+ * blur of about 2 units, which a browser applies to a layer on its GPU). Filters are what make a wide
+ * scene slow to paint: seconds for its first frame on a loaded machine, too slow to ever move.
+ *
+ * To move it, draw it in two layers: `layer: "far"` once, and `layer: "near"` (the main colony and
+ * the motes) each frame, both with `halo: true`. A still drawn that way and a moving one are the same
+ * creature.
  */
 export function hero(
   mode: Mode,
@@ -945,12 +1039,19 @@ export function hero(
     width?: number | string | undefined;
     height?: number | string | undefined;
     background?: boolean | undefined;
+    /** The glow as halos, without a blur filter (see Body.halo). */
+    halo?: boolean | undefined;
+    /** Only the far colonies, or only the main colony and the motes; both by default. */
+    layer?: "far" | "near" | undefined;
   } = {},
 ) {
   const day = mode === "day",
     t = o.t ?? STILL.hero,
     ph = (2 * Math.PI * t) / LOOP;
   const id = o.id ?? "lrhero" + (day ? "d" : "n");
+  const halo = o.halo === true ? 10 : undefined,
+    far_ = o.layer !== "near",
+    near = o.layer !== "far";
   const people = (n: number) =>
     Array.from({ length: n }, (_, i) => (i % 3 === 0 ? PERSON : AGENT));
   const far = (
@@ -977,11 +1078,12 @@ export function hero(
       tentLen: 0.8,
       spread: 0.42,
       taper: !day,
+      halo,
     };
     // The invisible full-canvas rect widens the group's paint bounds. Without it,
     // Chrome clips the nested blurs at large sizes and a hard square shows around
     // the far colony's head (front-a, 2026-12-13).
-    return `<g opacity="${op}" filter="url(#${id}f${k})"><rect x="-200" y="-200" width="1840" height="960" fill="#000" fill-opacity="0"/>${colony(body, mode, `${id}${k}`).replace(new RegExp(`${id}${k}b`, "g"), `${id}b`)}</g>`;
+    return `<g opacity="${op}"${halo === undefined ? ` filter="url(#${id}f${k})"><rect x="-200" y="-200" width="1840" height="960" fill="#000" fill-opacity="0"/>` : ">"}${colony(body, mode, `${id}${k}`).replace(new RegExp(`${id}${k}b`, "g"), `${id}b`)}</g>`;
   };
   const ctrl: Pt[] = [
     [180, 110],
@@ -1032,46 +1134,55 @@ export function hero(
     spread: 0.42,
     stemW: 0.45,
     t,
+    halo,
   };
   const bg =
     o.background === false
       ? ""
       : `<rect width="1440" height="560" fill="${day ? CREATURE.day.ground : CREATURE.night.deep}"/>`;
-  return `${svgOpen("0 0 1440 560", [o.width ?? "100%", o.height ?? "100%"], o, ' preserveAspectRatio="xMidYMid slice"')}<defs>${blur(id + "b", 10)}<filter id="${id}f1"><feGaussianBlur stdDeviation="${day ? 1.4 : 2.2}"/></filter><filter id="${id}f2"><feGaussianBlur stdDeviation="${day ? 1.4 : 1.2}"/></filter></defs>${bg}
-${far(
-  1,
-  51,
-  [
-    [980, 40],
-    [990, 80],
-    [1030, 110],
-    [1110, 118],
-    [1180, 100],
-    [1260, 115],
-    [1330, 140],
-  ],
-  1.5,
-  day ? 0.35 : 0.45,
-  12,
-  1.3,
-)}
-${far(
-  2,
-  77,
-  [
-    [300, 380],
-    [312, 420],
-    [350, 450],
-    [430, 462],
-    [500, 445],
-    [570, 460],
-    [640, 490],
-  ],
-  1.9,
-  day ? 0.45 : 0.55,
-  12,
-  2.6,
-)}
-${motes}
-${colony(main, mode, id)}</svg>`;
+  return `${svgOpen("0 0 1440 560", [o.width ?? "100%", o.height ?? "100%"], o, ' preserveAspectRatio="xMidYMid slice"')}<defs>${halo !== undefined ? "" : blur(id + "b", 10)}${halo === undefined && far_ ? `<filter id="${id}f1"><feGaussianBlur stdDeviation="${day ? 1.4 : 2.2}"/></filter><filter id="${id}f2"><feGaussianBlur stdDeviation="${day ? 1.4 : 1.2}"/></filter>` : ""}</defs>${bg}
+${
+  far_
+    ? far(
+        1,
+        51,
+        [
+          [980, 40],
+          [990, 80],
+          [1030, 110],
+          [1110, 118],
+          [1180, 100],
+          [1260, 115],
+          [1330, 140],
+        ],
+        1.5,
+        day ? 0.35 : 0.45,
+        12,
+        1.3,
+      )
+    : ""
+}
+${
+  far_
+    ? far(
+        2,
+        77,
+        [
+          [300, 380],
+          [312, 420],
+          [350, 450],
+          [430, 462],
+          [500, 445],
+          [570, 460],
+          [640, 490],
+        ],
+        1.9,
+        day ? 0.45 : 0.55,
+        12,
+        2.6,
+      )
+    : ""
+}
+${near ? motes : ""}
+${near ? colony(main, mode, id) : ""}</svg>`;
 }
