@@ -65,6 +65,11 @@ describe("tenant team resync", () => {
     const t = tenantStub(env, T);
     await runInDurableObject(t, (_t: Tenant, s) => {
       const sql = s.storage.sql;
+      // The tenant's own id, as its first ingest sets it: the org it resyncs is the one with it.
+      sql.exec(
+        "INSERT OR IGNORE INTO tenant_meta (k, v) VALUES ('tenant', ?)",
+        String(T),
+      );
       sql.exec(
         "INSERT INTO accounts (login, id, type, bot_owner, seq) VALUES (?, ?, 'Organization', NULL, 1)",
         org,
@@ -570,5 +575,71 @@ describe("tenant team resync", () => {
     );
     expect(at).not.toBeNull();
     expect(at!).toBeGreaterThanOrEqual(now + CHECK_EVERY_MS - 1000);
+  });
+
+  it("a person's tenant resyncs no org: a gap in its own account events, with another org in its accounts, writes no members", async () => {
+    const org = "foreign-org";
+    const owner = await post("/api/users", { login: `${org}-owner` }, ADMIN);
+    const made = await post(
+      "/api/orgs",
+      { login: org, baseRole: "read" },
+      { authorization: `Bearer ${String(owner.token)}` },
+    );
+    const orgId = Number(made.id);
+    const person = 9110;
+    const t = tenantStub(env, person);
+    const old = Date.now() - GAP_MS - 5000;
+    await runInDurableObject(t, (_t: Tenant, s) => {
+      const sql = s.storage.sql;
+      sql.exec(
+        "INSERT OR IGNORE INTO tenant_meta (k, v) VALUES ('tenant', ?)",
+        String(person),
+      );
+      sql.exec(
+        "INSERT INTO accounts (login, id, type, bot_owner, seq) VALUES ('pat', ?, 'User', NULL, 1)",
+        person,
+      );
+      // An Organization row that isn't this tenant's own (how one would get here doesn't matter).
+      sql.exec(
+        "INSERT INTO accounts (login, id, type, bot_owner, seq) VALUES (?, ?, 'Organization', NULL, 1) ON CONFLICT (login) DO NOTHING",
+        org,
+        orgId,
+      );
+      // Tracked from the person's own account events (as before the fix), with a gap now old.
+      sql.exec(
+        "INSERT OR REPLACE INTO tenant_meta (k, v) VALUES ('org_applied', '1')",
+      );
+      sql.exec("INSERT INTO seq_early (rid, seq, at) VALUES (0, 3, ?)", old);
+      sql.exec(
+        "INSERT INTO jobs (kind, arg) VALUES ('members', '') ON CONFLICT (kind, arg) DO NOTHING",
+      );
+      return s.storage.setAlarm(Date.now());
+    });
+    await runDurableObjectAlarm(t);
+    await runDurableObjectAlarm(t);
+    const after = await runInDurableObject(t, (_t: Tenant, s) => {
+      const sql = s.storage.sql;
+      return {
+        members: sql.exec("SELECT login FROM org_members").toArray(),
+        base: sql.exec("SELECT base FROM org_base").toArray(),
+        tracked: sql
+          .exec("SELECT 1 FROM tenant_meta WHERE k = 'org_applied'")
+          .toArray().length,
+        marks: sql.exec("SELECT 1 FROM seq_early WHERE rid = 0").toArray()
+          .length,
+        jobs: sql
+          .exec(
+            "SELECT kind FROM jobs WHERE kind IN ('members', 'teams', 'sync')",
+          )
+          .toArray(),
+      };
+    });
+    expect(after).toEqual({
+      members: [],
+      base: [],
+      tracked: 0,
+      marks: 0,
+      jobs: [],
+    });
   });
 });
