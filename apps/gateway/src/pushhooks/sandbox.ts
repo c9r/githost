@@ -409,6 +409,7 @@ export function sandboxRuntime(): Runtime {
           seq: input.seq,
           truncated: false,
           changes: changesFor(input.changes, i, h.content),
+          pulls: input.pulls.map((p) => ({ ...p })),
         });
         const t = Date.now();
         try {

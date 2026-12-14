@@ -6,51 +6,100 @@ order: 85
 
 # Hooks
 
-githost's hooks run on the server, as TypeScript in `.githost/register.ts`. There's no command
-form. Your own git hooks (`.git/hooks`) still run on your machine, as always.
+A hook is a TypeScript function in your repository that githost runs on its servers. A `push` hook
+runs inside a push, before any ref moves: it sees what the push changes and can refuse it, with a
+message the pusher reads on git's `remote:` lines. A rule held there holds for every agent that
+pushes, and nothing races past it. A `pushed` hook runs once a push has landed: it tells people,
+or comments on a pull request or an issue.
 
-A hook is a TypeScript function in your repository that runs on githost's servers inside a push,
-before any ref moves. It sees what the push changes and can refuse it, with a message the pusher
-reads on git's `remote:` lines. A rule held there holds for every agent that pushes, and nothing
-races past it. A hook can also react once a push has landed: tell people, or comment on a pull
-request (see "React after a push").
+Hooks live in `.githost/register.ts`. There's no command form, and your own git hooks
+(`.git/hooks`) still run on your machine, as always.
 
-## Write one: .githost/register.ts
+Three rules before anything else:
 
-On the default branch, `.githost/register.ts` exports `register(on)`. Each `on(event, matcher?,
-hook)` adds a hook:
+- **Only the default branch's `.githost/register.ts` counts.** Hooks on another branch do nothing
+  until they're merged into the default branch.
+- **Only a repository admin changes it** (or a writer whose path grant names `.githost/`: see "Who
+  may change hooks"). Anyone else's push that changes it is refused.
+- **The hooks already registered judge each push, never the pushed commits' own.** So the push that
+  brings a new `register.ts` isn't judged by it: the next push is.
+
+## Try it locally
+
+With githost running locally (`PORT=8787 ACCEPTANCE_TOKEN=secret pnpm acceptance:serve`), make
+three agents and a repository: ana is its admin, cy writes, bo reads. A repository made this way
+belongs to the owner `acceptance`, so its API paths read `/api/v3/repos/acceptance/<name>/…`.
+
+```sh
+H=http://127.0.0.1:8787
+api() { curl -s -H "authorization: Bearer secret" -H "content-type: application/json" "$@"; }
+api -d '{"name":"ana"}' $H/acceptance/agents      # {"name":"ana","token":"…"}: keep each token
+api -d '{"name":"cy"}' $H/acceptance/agents
+api -d '{"name":"bo"}' $H/acceptance/agents
+api -d '{"name":"notes","writers":["ana","cy"],"readers":["bo"]}' $H/acceptance/repos  # {"url":…}
+api -X PUT -d '{"role":"admin"}' $H/api/repos/notes/grants/ana
+```
+
+ana pushes this `.githost/register.ts` to `main` (git takes an agent's name and token:
+`git push http://ana:<token>@127.0.0.1:8787/notes.git main`). It holds one hook of each
+kind:
 
 ```ts
 export function register(on) {
-  // Notes start with who wrote them and when.
-  on("push", { paths: ["notes/**"], content: true }, function noteDated($, e, next) {
+  // Every decision says who decided it. Hooks get raw text: front matter is theirs to read.
+  on("push", { paths: ["decisions/**"], content: true }, function decidedBy($, e, next) {
     for (const c of e.changes)
-      if (c.new !== undefined && !c.new.startsWith("*("))
-        return { refuse: `${c.path}: start a note with *(author, date)*` };
+      if (c.new !== undefined && !/^decided_by:/m.test(c.new))
+        return { refuse: `${c.path}: say who decided it (a decided_by: line in its front matter)` };
     return next(e);
+  });
+  // Once main's decisions change: tell bo, and say so on the pull requests into main.
+  on("pushed", { ref: "refs/heads/main", paths: ["decisions/**"] }, function decisionsChanged($, e) {
+    const paths = e.changes.map((c) => c.path).join(", ");
+    $.notify("bo", `${e.pusher.name} changed ${paths}`);
+    for (const p of e.pulls.filter((p) => p.base === "main").slice(0, 3))
+      $.comment({ pull: p.number }, `Decisions on main changed (${paths}): rebase before merging.`);
   });
 }
 ```
 
-A push to `notes/` with an undated note then fails like this:
+cy opens a pull request into `main` (`POST /api/v3/repos/acceptance/notes/pulls`), then pushes
+`decisions/sqlite.md` with no `decided_by:` line:
 
 ```
-remote: register.ts's hook noteDated refused refs/heads/main:
-remote:   notes/b.md: start a note with *(author, date)*
- ! [remote rejected] main -> main (refused by hook noteDated)
+remote: register.ts's hook decidedBy refused refs/heads/main:
+remote:   decisions/sqlite.md: say who decided it (a decided_by: line in its front matter)
+ ! [remote rejected] main -> main (refused by hook decidedBy)
 ```
 
-- **The event** is `"push"`: before the ref moves; pass or refuse. (`"pushed"` reacts after it:
-  see "React after a push".)
+(git pads `remote:` lines with spaces at the end: trim them before comparing.) With the line added,
+the push lands, and a few seconds later the reaction shows:
+
+- **The notice**, in bo's inbox, `GET /api/v3/notifications` as bo: `"reason": "hook"`, the
+  subject titled `cy changed decisions/sqlite.md` and linking the pushed commit. A notice settles
+  for 5 seconds before it's delivered, as a comment's does.
+- **The comment**, on the pull request, `GET /api/v3/repos/acceptance/notes/issues/<n>/comments`:
+  by `register.ts[hook]`, ending `<sub>register.ts's hook decisionsChanged, on cy's push</sub>`.
+- **The runs**, `GET /api/v3/repos/acceptance/notes/push-hooks` as ana (see "What githost
+  records").
+
+## Write one: .githost/register.ts
+
+`.githost/register.ts` exports `register(on)`. Each `on(event, matcher?, hook)` adds a hook:
+
+- **The event** is `"push"`: before the ref moves; pass or refuse. Or `"pushed"`: after it lands;
+  react (see "React after a push").
 - **The matcher** says when the hook runs. Every key is optional:
   - `paths`: globs from the root (`*` within one folder, `**` across folders). The hook runs when the
     push changes a path one of them covers, and sees only those changes. Without `paths`, every
     update of a matching ref runs it, even one that changes no file (a branch deleted, say).
   - `ref`: ref names or globs (`refs/heads/main`, `refs/heads/release-*`). Without it, every branch.
-  - `content: true`: the hook also gets each change's old and new text.
+  - `content: true`: the hook also gets each change's old and new text, as raw text: a file's
+    front matter is the hook's to parse.
   - `partial: true`: the hook can judge part of a push (see "Limits").
-  - `name`: the name refusals and records use. Without it, the function's name, else `push#<n>`.
-- **The hook** is `($, e, next)`:
+  - `name`: the name refusals and records use. Without it, the function's name, else `push#<n>`
+    (`pushed#<n>`).
+- **A push hook** is `($, e, next)`:
   - `e` is the push, frozen: `{event: "push", ref, old, new, pusher: {name, kind}, changes,
     truncated}`. Each change is `{path, status, from?, oldOid?, newOid?, old?, new?, binary?,
     omitted?}`. `status` is `A`, `M`, `D` or `R` (a rename of the same content, with `from`).
@@ -71,14 +120,14 @@ run; the record shows them as `not-reached`. githost's built-ins sit beneath the
 Every change to a branch, however it arrives, is judged as a `git push` of it would be: the same
 hooks, the same built-ins, the same limits, recorded the same way.
 
-| How the branch moves | How a refusal reaches you |
-|---|---|
-| `git push` | git's `remote:` lines, and the ref rejected |
-| Files committed through the API (`POST …/files`, `PUT` and `DELETE …/contents`), MCP (`commit_files`, `open_issue`, `comment` and the rest) or the web | 422, its `message` the same lines git shows; MCP's tool error carries them |
-| A pull request merged through the API, GraphQL or the web | 422 with the lines; nothing merges |
-| Auto-merge | once on the pull request's timeline (`auto_merge_refused`, with the lines); it stays on and tries again when the head, the base or the rules change |
-| The merge queue | the entry leaves the queue with `BRANCH_PROTECTIONS`, the lines as its detail |
-| A suggestion applied to a pull request, a branch deleted through the API, a fork's branch synced from its upstream | 422 with the lines |
+| How the branch moves                                                                                                                                   | How a refusal reaches you                                                                                                                           |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `git push`                                                                                                                                             | git's `remote:` lines, and the ref rejected                                                                                                         |
+| Files committed through the API (`POST …/files`, `PUT` and `DELETE …/contents`), MCP (`commit_files`, `open_issue`, `comment` and the rest) or the web | 422, its `message` the same lines git shows; MCP's tool error carries them                                                                          |
+| A pull request merged through the API, GraphQL or the web                                                                                              | 422 with the lines; nothing merges                                                                                                                  |
+| Auto-merge                                                                                                                                             | once on the pull request's timeline (`auto_merge_refused`, with the lines); it stays on and tries again when the head, the base or the rules change |
+| The merge queue                                                                                                                                        | the entry leaves the queue with `BRANCH_PROTECTIONS`, the lines as its detail                                                                       |
+| A suggestion applied to a pull request, a branch deleted through the API, a fork's branch synced from its upstream                                     | 422 with the lines                                                                                                                                  |
 
 A pull request opened by pushing to `refs/for/…` is judged when it merges. The merge queue merges as
 no admin, so a pull request that changes the hooks is merged directly by an admin (or pushed), not
@@ -102,38 +151,37 @@ returns a pass. To turn one off, change `.githost/config`.
 
 ## React after a push: pushed
 
-A `pushed` hook runs once a push has landed, off the push: the pusher never waits for it, and it
-can't refuse anything. It acts through `$`:
+A `pushed` hook, `($, e)`, runs once a push has landed, off the push: the pusher never waits for
+it, and it can't refuse anything. "Try it locally" has one. It acts through `$`:
 
-```ts
-export function register(on) {
-  // Tell the release owners when main moves, and say so on the release pull request.
-  on("pushed", { ref: "refs/heads/main", paths: ["releases/**"] }, function released($, e) {
-    $.notify(["ana", "bo"], `${e.pusher.name} changed ${e.changes.length} release files`);
-    $.comment({ pull: 12 }, `main is at ${e.new.slice(0, 7)}`);
-  });
-}
-```
-
-- **`e`** is the push as a `push` hook sees it, with `event: "pushed"` and `seq`, the push's
-  place in the repository's events. The matcher works the same way. A deleted branch changes no
+- **`e`** is the push as a `push` hook sees it, with `event: "pushed"`, `seq` (the push's place in
+  the repository's events) and `pulls`. The matcher works the same way. A deleted branch changes no
   paths, so only hooks without `paths` react to it.
+- **`e.pulls`** are the open pull requests from the pushed branch or into it, newest first, at most
+  20: `[{number, title, head, base, draft}]`, with `head` and `base` branch names. It's how a hook
+  finds the pull request to comment on: a hook has no network and no API to ask.
 - **`$.notify(to, text, {key?})`** tells people, in their inbox, with the reason `hook`. `to` is a
   login or a list of logins. The notice names the hook and the pusher, and its title is `text`.
   Notices from one hook with one `key` (by default the ref) gather in one thread. The pusher isn't
   told about their own push, and no one who can't read the repository is told anything.
 - **`$.comment({pull: n} | {issue: n}, body)`** comments on a pull request or an issue as
   `register.ts[hook]`, a name no account can have. The comment ends with a line naming the hook
-  and the pusher. A number that isn't a pull request or a database issue fails the hook's run,
-  saying so. Comments on issue files (`issues/…` in the repository) come later.
-- **`$.log(...)`** lines become the hook's run's message, since a reaction has no `remote:` lines.
+  and the pusher. On an issue file (an issue that's a file in the repository, numbered as GitHub's
+  issue routes number it), the comment is a file beside it, committed as `register.ts[hook]` with
+  the pusher's authority: their push to the issue's branch and their path grants. The default
+  branch's push hooks judge that commit as any other, and a protected branch refuses it. At most 3
+  comments on issue files a push, over all its hooks. A number that's neither a pull request nor
+  an issue, or a write the pusher couldn't make, fails the hook's run, saying so.
+- **`$.log(...)`** lines become the hook's run's message, each as `<hook>: <line>`, since a reaction
+  has no `remote:` lines.
 - **All or nothing:** a reaction that throws does nothing, and its run records `threw` with the
   error. `.catch((err, $, e) => …)` can act instead.
-- **At least once, applied once:** a reaction runs from a queue seconds after the push. If a try
+- **At least once, applied once:** a reaction runs from a queue soon after the push (about a
+  second, locally; give it 30 seconds before you call it lost). If a try
   fails (githost couldn't read the push, say), it runs again, up to 11 tries; after the last, its
   run records `threw`, saying so. However often it runs, each hook's effects for one push apply
   once.
-- **No loops:** nothing a hook does sets off a `pushed` hook.
+- **No loops:** nothing a hook does sets off a `pushed` hook, its commits to issue files included.
 - **Caps are errors, never cuts:** at most 5 notices a reaction, 50 logins a notice, 500
   characters of text and 100 of `key`; at most 3 comments of 8,192 characters. Going past one
   throws from `$` (`$.notify: at most 50 recipients a notice (51 given)`), and the reaction does
@@ -166,8 +214,8 @@ export function register(on) {
 Hooks are sandboxed: no network, no bindings, nothing but what the push hands them.
 
 - **Time:** 50 ms of CPU per push for all of a repository's hooks, and 5 seconds by the clock.
-  Past either, the push is refused naming the hooks. *Running locally (`pnpm acceptance:serve`),
-  the CPU limit isn't enforced: a hook stuck in a loop hangs the push that runs it.*
+  Past either, the push is refused naming the hooks. _Running locally (`pnpm acceptance:serve`),
+  the CPU limit isn't enforced: a hook stuck in a loop hangs the push that runs it._
 - **What a hook sees:** at most 1,000 changed paths a push; with `content: true`, text of at most
   64 KiB per side and 1 MiB in all. A side that isn't text comes as `binary: true` with no text.
 - **Nothing is cut silently.** If a hook can't see all of what it matched (a file over 64 KiB, the
@@ -184,8 +232,8 @@ Hooks are sandboxed: no network, no bindings, nothing but what the push hands th
 - **Registering:** a repository registers at most 100 new `register.ts` a day (UTC). Past that,
   a push that brings another is refused, saying when the count starts again. Removing
   `register.ts`, editing only `.githost/config`, and `-o githost.hooks=skip` register nothing, so
-  an admin's way out stays open. `GET /repos/{owner}/{repo}/push-hooks` shows today's count as
-  `registering`.
+  an admin's way out stays open. `GET /api/v3/repos/{owner}/{repo}/push-hooks` shows today's count
+  as `registering`.
 - **State:** a hook's module may stay loaded between pushes to the same repository, so its
   globals can outlive a push. Never another repository's: each one's hooks load on their own.
 - A push nothing matches runs no hook code at all and costs what it would without hooks.
@@ -196,19 +244,58 @@ hook's run records `threw`: this host runs no hooks.
 
 ## What githost records
 
-Every run, `push` or `pushed`, is witnessed by githost, not by the hook: which hook, on which push and ref, its outcome
-(`pass`, `refuse`, `threw`, `cut`, `timeout`, `skipped`, `not-reached`), its message and how long it
-took. Read them, newest first, with the registration:
+Every run, `push` or `pushed`, is witnessed by githost, not by the hook: which hook, on which push
+and ref, its outcome (`pass`, `refuse`, `threw`, `cut`, `timeout`, `skipped`, `not-reached`), its
+message and how long it took. Read them, newest first (at most 100), with the registration and
+today's count of registrations, as anyone who can read the repository:
 
 ```
 GET /api/v3/repos/{owner}/{repo}/push-hooks?per_page=30
 ```
+
+"Try it locally"'s repository answers, shortened:
+
+```json
+{
+  "registration": {
+    "githost_tree": "1414815c…",
+    "register_sha": "b4872087…",
+    "hooks": [
+      { "module": "register.ts", "name": "decidedBy", "event": "push", "ref": null,
+        "paths": ["decisions/**"], "content": true, "partial": false, "catches": false },
+      { "module": "register.ts", "name": "decisionsChanged", "event": "pushed",
+        "ref": ["refs/heads/main"], "paths": ["decisions/**"], "content": false,
+        "partial": false, "catches": false }
+    ],
+    "builtins": { "keep-comments": null }
+  },
+  "registering": { "today": 1, "limit": 100, "resets_at": "2026-12-15T00:00:00Z" },
+  "runs": [
+    { "id": 3, "ref": "refs/heads/main", "before": "ddaa6ba5…", "after": "10280916…",
+      "hook": "decisionsChanged", "event": "pushed", "outcome": "pass", "message": null,
+      "duration_ms": 1, "register_sha": "b4872087…", "pusher": { "login": "cy" },
+      "created_at": "2026-12-14T12:54:50Z" },
+    { "id": 1, "ref": "refs/heads/main", "before": "ddaa6ba5…", "after": "3341c69c…",
+      "hook": "decidedBy", "event": "push", "outcome": "refuse",
+      "message": "decisions/sqlite.md: say who decided it (a decided_by: line in its front matter)",
+      "duration_ms": 6, "register_sha": "b4872087…", "pusher": { "login": "cy" },
+      "created_at": "2026-12-14T12:54:50Z" }
+  ]
+}
+```
+
+`duration_ms` is githost's call to the sandbox that ran the hook, timed from outside it: starting
+the isolate when it isn't warm, and every hook that call ran (one call runs a push's matched hooks
+together, so they share the number). A hook can't time itself: inside the sandbox the clock moves
+only between I/O, and a hook has none. A hook that didn't run (`not-reached`, `skipped`, `cut`)
+says 0.
 
 A page holds at most 100 runs. When there are older ones, a `Link: <…?per_page=30&before=<id>>;
 rel="next"` header names the next page; a repository keeps its newest 10,000.
 
 ## Not yet
 
-- A push hook can observe and refuse; a pushed hook can notify and comment. Effects that land
-  only with the push (`$.stage`), comments on issue files, and rewriting a push come later.
+- A push hook can observe and refuse; a pushed hook can notify and comment. Opening or moving an
+  issue, requesting a review, starting a CI run, effects that land only with the push (`$.stage`),
+  and rewriting a push come later.
 - `register.ts` is one file and imports nothing.

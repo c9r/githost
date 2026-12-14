@@ -67,6 +67,9 @@ function job(r: Awaited<ReturnType<typeof registered>>, ref = update.ref) {
     code: r.code,
     hooks: pushedHooks(r.reg, ref),
     files: [],
+    pulls: [
+      { number: 9, title: "Faster tiles", head: "tiles", base: "main", draft: false },
+    ],
   } satisfies PushedJob;
 }
 
@@ -180,6 +183,20 @@ describe("pushed reactions", () => {
         ms: expect.any(Number) as number,
         effects: [{ kind: "comment", on: { issue: 2 }, body: "handled first" }],
       },
+    ]);
+  });
+
+  it("a reaction sees the open pull requests from or into its ref, to comment on", async () => {
+    const r = await registered(`
+      export function register(on) {
+        on("pushed", function onPull($, e) {
+          const p = e.pulls.find((p) => p.head === "tiles");
+          if (p !== undefined) $.comment({ pull: p.number }, "seen " + p.title + " into " + p.base);
+        });
+      }`);
+    const runs = await react(env, job(r), update);
+    expect(runs[0]?.effects).toEqual([
+      { kind: "comment", on: { pull: 9 }, body: "seen Faster tiles into main" },
     ]);
   });
 

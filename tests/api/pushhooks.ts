@@ -966,7 +966,9 @@ export async function pushHooks(t: Helpers) {
   on("pushed", { ref: "refs/heads/main", paths: ["docs/**"], content: true }, function docsChanged($: any, e: any) {
     $.log("docs:", e.changes.map((c: any) => c.path).join(" "));
     $.notify("${admin.name}", e.pusher.name + " changed the docs", { key: "docs" });
-    $.comment({ pull: ${pr.number} }, "The docs moved to " + e.new.slice(0, 7) + ": " + e.changes[0].new.trim());
+    // The pull request from feature into main: found in e.pulls, not hardcoded.
+    const pr = e.pulls.find((p: any) => p.head === "feature");
+    $.comment({ pull: pr.number }, "The docs moved to " + e.new.slice(0, 7) + ": " + e.changes[0].new.trim());
   });
   on("pushed", { paths: ["docs/**"] }, function crowd($: any) {
     $.notify(Array.from({ length: 51 }, (_: unknown, i: number) => "u" + i), "too many");
@@ -1032,7 +1034,7 @@ export async function pushHooks(t: Helpers) {
       // The notice: the admin's inbox, reason hook, titled with what the hook said.
       type Thread = {
         reason: string;
-        subject: { title: string; type: string };
+        subject: { title: string; type: string; url: string };
       };
       let notice: Thread | undefined;
       for (let i = 0; i < 120 && notice === undefined; i++) {
@@ -1048,6 +1050,10 @@ export async function pushHooks(t: Helpers) {
         notice.subject.title,
         `${writer.name} changed the docs`,
         JSON.stringify(notice),
+      );
+      expect(
+        notice.subject.url.endsWith(`/acceptance/${P}/commit/${head}`),
+        `the notice links the push's commit: ${notice.subject.url}`,
       );
       // The job's subrequests, from serve's log (a host this run started).
       const log = join(tmp, "serve.log");
