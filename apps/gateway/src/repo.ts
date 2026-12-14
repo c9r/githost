@@ -147,6 +147,7 @@ import { type Base as ShapeBase, releaseJson } from "./releases/shape";
 import {
   actorOf,
   emit,
+  type EventActor,
   type NewEvent,
   type NotifySpec,
   Outbox,
@@ -1132,7 +1133,12 @@ export class Repo extends CountedDurableObject<Env> {
         this.sql.exec(
           "UPDATE reviews SET dirty = dirty + 1 WHERE state NOT IN ('merged', 'closed')",
         );
-        automerge.autoMergeDueWhere(this.sql, "all", now);
+        automerge.autoMergeDueWhere(
+          this.sql,
+          "all",
+          now,
+          actorOf(a.name, a.kind, a.id ?? 0),
+        );
         // A merge queue taken off a rule clears it; one changed may start or land something.
         for (const base of queue.queuedBases(this.sql))
           queue.tick(this.db, base, now);
@@ -3009,7 +3015,12 @@ export class Repo extends CountedDurableObject<Env> {
     // The record summary is computed again (repo/record.ts; armed by the next flush).
     if (u.ref.startsWith("refs/heads/")) record.bumpRecordGen(this.sql);
     // A base that moved may clear an auto-merge's last blocker (strict: behind).
-    automerge.autoMergeDueWhere(this.sql, { target: u.ref }, now);
+    automerge.autoMergeDueWhere(
+      this.sql,
+      { target: u.ref },
+      now,
+      actorOf(a.name, a.kind, a.id ?? 0),
+    );
     // A merge queue's base that moved outside the queue: its groups are built again (one
     // indexed read when the ref has no queue).
     queue.baseMoved(this.db, u.ref, u.new, now);
@@ -4537,6 +4548,21 @@ export class Repo extends CountedDurableObject<Env> {
   }
 
   /** `collab.mergeable` `page` (pulls/mergeable.ts): queue the next page of a base's checks. */
+  /**
+   * `collab.mergeable` `auto` and `head`: the next page of pull requests to reconsider for
+   * auto-merge, or to refresh after their head's checks changed, and a step for the rest.
+   */
+  async mergeableContinue(
+    step: Extract<mergeable.MergeableStep, { op: "auto" | "head" }>,
+    actor: EventActor,
+  ): Promise<void> {
+    await this.tx((db, now) => {
+      if (step.op === "auto")
+        automerge.autoMergeDueWhere(db.sql, step.where, now, actor, step.after);
+      else pulls.headChecksChanged(db.sql, step.sha, step.after);
+    });
+  }
+
   async mergeablePage(
     a: Pick<Actor, "name" | "kind" | "id">,
     step: Extract<mergeable.MergeableStep, { op: "page" }>,

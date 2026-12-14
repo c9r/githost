@@ -8,7 +8,7 @@
 // base. No subrequests here: everything is the DO's own tables.
 import { mergeDecisionHolds } from "../repo/decisions";
 import type { Actor } from "../repo";
-import { actorOf, emit as emitRaw } from "../events/emit";
+import { actorOf, emit as emitRaw, type EventActor } from "../events/emit";
 import {
   type ActingFor,
   actingFor,
@@ -21,6 +21,7 @@ import type { Kind } from "../registry";
 import { ZERO_ID } from "../wire";
 import { readMeta } from "../repo/access";
 import { gate } from "./gate";
+import { emitActorStep } from "./mergeable";
 import { dequeue, enqueueDue, queueOf } from "./queue";
 import type { MergeMethod, PullDb } from "./store";
 
@@ -219,11 +220,17 @@ export function autoMergeDue(sql: SqlStorage, n: number, now: number): boolean {
   }
 }
 
-/** The same for pull requests with auto-merge on that a change touches (bounded). */
+/**
+ * The same for pull requests with auto-merge on that a change touches: AUTO_MERGE_SCAN of them
+ * numbered above `after`, and, past them, one `collab.mergeable` `auto` step as `actor` for the
+ * rest (pulls/mergeable.ts), so every one is reconsidered, a page an invocation.
+ */
 export function autoMergeDueWhere(
   sql: SqlStorage,
   where: "all" | { target: string } | { head: string },
   now: number,
+  actor: EventActor,
+  after = 0,
 ): void {
   try {
     const [w, args]: [string, unknown[]] =
@@ -234,11 +241,18 @@ export function autoMergeDueWhere(
           : ["AND head = ?", [where.head]];
     const ids = sql
       .exec<{ id: number }>(
-        `SELECT id FROM reviews WHERE auto_merge IS NOT NULL AND state NOT IN ('merged', 'closed') ${w} ORDER BY id LIMIT ${AUTO_MERGE_SCAN}`,
+        `SELECT id FROM reviews WHERE auto_merge IS NOT NULL AND state NOT IN ('merged', 'closed') AND id > ? ${w} ORDER BY id LIMIT ?`,
+        after,
         ...args,
+        AUTO_MERGE_SCAN + 1,
       )
-      .toArray();
-    for (const { id } of ids) autoMergeDue(sql, id, now);
+      .toArray()
+      .map((r) => r.id);
+    const page = ids.slice(0, AUTO_MERGE_SCAN);
+    for (const id of page) autoMergeDue(sql, id, now);
+    const last = page.at(-1);
+    if (ids.length > AUTO_MERGE_SCAN && last !== undefined)
+      emitActorStep(sql, actor, { op: "auto", where, after: last }, now);
   } catch {
     // no pull tables yet
   }

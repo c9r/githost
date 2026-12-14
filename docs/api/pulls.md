@@ -371,7 +371,8 @@ may merge into the base) → `200 pull`, whose `auto_merge` is GitHub's `{"enabl
 merged, closed or a draft. The repository then merges it **as the enabler**, with the enabler's
 merge blockers, as soon as it has none: re-checked when a review is submitted or dismissed, a
 check on the head changes, a thread is resolved, the head or base moves, or the protection rule
-changes. If a merge attempt fails (say the base moved and it now conflicts), auto-merge stays on
+changes. A change that touches many pull requests re-checks them all, 20 at a time, each page a
+moment after the last. If a merge attempt fails (say the base moved and it now conflicts), auto-merge stays on
 and the next change re-checks it. **Deliberate difference from GitHub:** GitHub refuses to enable
 auto-merge on a pull request that could merge now ("clean status"); here the request is accepted
 and the pull request merges at once through the same path, so an agent can always say "merge
