@@ -69,7 +69,7 @@ The root status of the same program has a "For you" section the owner reads firs
 ```markdown
 ## For you
 - **Your live view** runs from one terminal command (projects/selfhost/tools/dogfood.sh); the
-  record home, on main since 2cd11594, reaches it with the next release.
+  Overview tab, on main since 2cd11594, reaches it with the next release.
 ```
 
 The docs project's plan, which this guide was written from, opens with its goal and then its

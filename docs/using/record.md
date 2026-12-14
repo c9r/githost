@@ -8,12 +8,12 @@ order: 10
 
 A program's record is its repository: ordinary files and their history: a status, a plan, a folder per project, notes. githost shows
 them well, and keeps, for every commit, who pushed it, for whom, and from which session. This page
-covers both: the **record home**, which reads where a program stands, and **provenance**, which says
+covers both: the **Overview** tab, which reads where a program stands, and **provenance**, which says
 who did what.
 
 ## Make a repository a program's record: .githost/config
 
-Add a `.githost/config` file to the default branch. It names the files and folders the record home reads, and nothing
+Add a `.githost/config` file to the default branch. It names the files and folders the Overview tab reads, and nothing
 else carries special meaning:
 
 ```yaml
@@ -28,12 +28,12 @@ project, write its status.
 
 A key you leave out leaves its section out (except `branch:`, which defaults to
 `project/{name}`); githost never guesses a path. If the file doesn't
-parse, the record home says which line. Everything under a folder whose name starts with `.`
+parse, the Overview tab says which line. Everything under a folder whose name starts with `.`
 (`.githost/`, `.claude/`) stays out of notes and activity, so a program can keep private machinery
 there.
 
 A repository without `.githost/` is plain git hosting, with everything else on these pages but no
-record home.
+Overview tab.
 
 ### Narrowing which directories count
 
@@ -71,7 +71,7 @@ The repository's **Overview** tab shows its record.
 
 ### For you: asking people for a decision
 
-The record home lists, under **For you**, the lines under any heading called "For you" in the
+The Overview tab lists, under **For you**, the lines under any heading called "For you" in the
 status and plan files, at the root and in each project. That's how a program asks its people for a
 decision: write the ask there. An answered ask leaves when its line does.
 
