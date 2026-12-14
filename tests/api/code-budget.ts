@@ -306,6 +306,8 @@ export async function run(t: Helpers) {
     "h.txt",
     Array.from({ length: 300 }, (_, i) => `line ${i}`).join("\n") + "\n",
   );
+  // A README past the 512 KiB the engine renders.
+  put("long/README.md", "A long README line of words.\n".repeat(20_000));
   const base = await commit("wide and deep");
   // The 600 commits below go in through one `git fast-import`: committed one at a time (add, commit,
   // rev-parse) they took about 4 minutes, most of the forks part
@@ -666,6 +668,60 @@ export async function run(t: Helpers) {
       await get(`${V()}/zipball/wide-change`);
       await get(`${V()}/blame/h.txt?ref=main`);
       await get(`${V()}/readme`);
+      // Past the caps, said as GitHub says it (Link headers) or, where GitHub says nothing, in
+      // x-githost-truncated. The first commit changes over 3,000 files: 300 at first, Link to
+      // pages of 100 up to 3,000, stats over every file.
+      const first = await get(`${V()}/commits/${base}`);
+      const fc = first.json<{
+        files: unknown[];
+        stats: { additions: number };
+      }>();
+      eq(
+        [
+          fc.files.length,
+          fc.stats.additions > 3000,
+          /per_page=100&page=4>; rel="next"/.test(
+            first.res.headers.get("link") ?? "",
+          ),
+          /per_page=100&page=30>; rel="last"/.test(
+            first.res.headers.get("link") ?? "",
+          ),
+          /^3000 of 30\d\d files listed$/.test(
+            first.res.headers.get("x-githost-truncated") ?? "",
+          ),
+        ],
+        [300, true, true, true, true],
+        `commit past 300 files ${first.res.headers.get("link")} ${first.res.headers.get("x-githost-truncated")}`,
+      );
+      const p30 = await get(`${V()}/commits/${base}?per_page=100&page=30`);
+      const p31 = await get(`${V()}/commits/${base}?per_page=100&page=31`);
+      eq(
+        [
+          p30.json<{ files: unknown[] }>().files.length,
+          /rel="next"/.test(p30.res.headers.get("link") ?? ""),
+          p31.json<{ files: unknown[] }>().files.length,
+          p30.json<{ stats: unknown }>().stats,
+        ],
+        [100, false, 0, fc.stats],
+        "commit files paged to GitHub's 3,000",
+      );
+      const wide = await get(`${V()}/compare/main...wide-change?per_page=1`);
+      eq(
+        wide.res.headers.get("x-githost-truncated"),
+        "300 of 401 files listed",
+        "compare past 300 files",
+      );
+      const long = await get(`${V()}/readme/long`, rita, {
+        accept: "application/vnd.github.html+json",
+      });
+      eq(
+        [
+          long.res.headers.get("x-githost-truncated"),
+          long.body.toString().includes("longer than githost renders"),
+        ],
+        ["the first 512 KiB rendered", true],
+        "README past 512 KiB",
+      );
       // Revalidation: content-addressed reads answer 304 before the engine (auth + state; auth
       // alone for objects named by sha), never more than their 200.
       const blob = tree.tree.find((e) => e.path === "big.txt")!.sha;
@@ -1148,6 +1204,7 @@ const CEILINGS: Record<string, number> = {
   "GET {v3}/tarball/{x}": 6,
   "GET {v3}/zipball/{x}": 6,
   "GET {v3}/readme": 7,
+  "GET {v3}/readme/{x}": 7,
   // Tags, releases and assets.
   "GET {v3}/tags": 4,
   "GET {v3}/git/refs/tags": 4,
