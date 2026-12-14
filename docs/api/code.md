@@ -68,13 +68,18 @@ page costs the same. A bare `page=N` works while it lies within one request's wa
 ### `GET /api/v3/repos/{owner}/{repo}/commits/{ref}`
 One commit with `"stats"` and `"files"`: GitHub's file shape, `{"sha", "filename", "status":
 "added"|"removed"|"modified"|"renamed"|"copied", "additions", "deletions", "changes",
-"blob_url", "raw_url", "contents_url", "patch"?, "previous_filename"?}`, at most 300.
+"blob_url", "raw_url", "contents_url", "patch"?, "previous_filename"?}`. As GitHub: the first
+300 files, and past them `Link` headers (`rel="next"`, `rel="last"`) to the rest in pages of 100
+(`?per_page=` at most 100, and `?page=`), up to 3,000 files. `stats` counts every file. A commit
+of more than 3,000 files says so in `x-githost-truncated: 3000 of <n> files listed`.
 
 ### `GET /api/v3/repos/{owner}/{repo}/compare/{base}...{head}?page=1&per_page=250`
 `{"url", "html_url", "permalink_url", "diff_url", "patch_url", "base_commit": {"sha", "url"},
 "merge_base_commit": {"sha", "url"}, "status", "ahead_by", "behind_by", "total_commits",
 "commits": [commit], "files": [file]}`. Commits are oldest first, ≤250 a page, with Link
-paging. Files are on page 1 only (≤300). `base_commit` and `merge_base_commit` carry only
+paging. Files are on page 1 only (≤300), as on GitHub; past 300, `x-githost-truncated` says
+`300 of <n> files listed`. Counting stops at 100,000 commits: past it the header says `ahead_by`,
+`behind_by` and `total_commits` are lower bounds. `base_commit` and `merge_base_commit` carry only
 `sha` and `url`. `owner:branch` is accepted, and the owner ignored. 404 when there is no common
 ancestor.
 
@@ -84,7 +89,9 @@ one), as the archive endpoint above. `ref` defaults to the default branch.
 
 ### `GET /api/v3/repos/{owner}/{repo}/readme` and `…/readme/{dir}?ref=<ref>`
 The README as a contents file (as `contents/{path}`). With `Accept: application/vnd.github.html`,
-the rendering above inside `<div id="readme" class="markdown-body">`; with
+the rendering above inside `<div id="readme" class="markdown-body">`, of the first 512 KiB:
+a longer README ends with a line saying so, and `x-githost-truncated: the first 512 KiB rendered`;
+with
 `application/vnd.github.raw`, the bytes. 404 when there is none.
 
 ### `GET /api/v3/repos/{owner}/{repo}/blame/{path}?ref=&ranges=` (our addition)

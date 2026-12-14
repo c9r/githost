@@ -372,9 +372,9 @@ async function readmeAt(
   r: { ref: string; oid: string },
   dir: string,
 ): Promise<Response> {
-  let v: { path: string; html: string };
+  let v: { path: string; html: string; truncated?: boolean };
   try {
-    v = await codeJson<{ path: string; html: string }>(
+    v = await codeJson<{ path: string; html: string; truncated?: boolean }>(
       c.env,
       c.repo.key,
       "readme",
@@ -390,9 +390,18 @@ async function readmeAt(
       c.req.headers.get("accept") ?? "",
     )
   ) {
+    // Past 512 KiB the engine renders the first 512 KiB: the page says so, and so does a header.
+    const cut = v.truncated === true;
     return new Response(
-      `<div id="readme" class="markdown-body">${v.html}</div>`,
-      { headers: { "content-type": "text/html; charset=utf-8" } },
+      `<div id="readme" class="markdown-body">${v.html}${cut ? `<p><em>This README is longer than githost renders (512 KiB): the rest is in the file.</em></p>` : ""}</div>`,
+      {
+        headers: {
+          "content-type": "text/html; charset=utf-8",
+          ...(cut
+            ? { "x-githost-truncated": "the first 512 KiB rendered" }
+            : {}),
+        },
+      },
     );
   }
   return contentsAt(c, s, r, v.path);
@@ -554,20 +563,86 @@ async function listCommits(c: V3Ctx): Promise<Response> {
   return v3json(await commitsOut(c, h.commits), 200, headers);
 }
 
+/** A commit's files GitHub lists at most, over all its pages. */
+const COMMIT_FILES_MAX = 3000;
+/** The engine's `diff` page, at most (crates/engine/src/api.rs MAX_DIFF_PAGE). */
+const DIFF_PAGE = 100;
+
+/**
+ * GET a commit, as GitHub: its first 300 files without `page` or `per_page`, and with Link headers
+ * to the rest (pages of at most 100) up to 3,000. `stats` count every file. Past 3,000 files
+ * `x-githost-truncated` says how many there are. A cut commit is one more engine call (`diff`,
+ * for the page asked or for the stats).
+ */
 async function oneCommit(c: V3Ctx): Promise<Response> {
   const ref = param(c, "ref");
+  const q = c.url.searchParams;
+  const paged = q.has("page") || q.has("per_page");
+  const perPage = paged
+    ? Math.min(Math.max(numberOr(q.get("per_page"), DIFF_PAGE), 1), DIFF_PAGE)
+    : 300;
+  const page = paged ? Math.max(numberOr(q.get("page"), 1), 1) : 1;
   const s = await c.stub.stateFor([ref]);
   const r = resolve(s, ref);
-  return cached(c, `commit ${r.oid}`, async () => {
+  return cached(c, `commit ${r.oid} ${page} ${perPage}`, async () => {
     const x = await engineCall<
-      EngineCommit & { files: EngineFile[]; stats: unknown }
+      EngineCommit & {
+        files: EngineFile[];
+        stats: { additions: number; deletions: number; total: number };
+        filesTruncated?: boolean;
+        totalFiles?: number;
+      }
     >(c, s, "commit", { oid: r.oid });
     const [out] = await commitsOut(c, [x]);
-    return v3json({
-      ...out,
-      stats: x.stats,
-      files: x.files.map((f) => fileOut(c, x.oid, f)),
-    });
+    let files = x.files;
+    let stats = x.stats;
+    const total = x.totalFiles ?? files.length;
+    if (paged || x.filesTruncated === true) {
+      // The page asked for (none past GitHub's 3,000), and the sums over every file.
+      const from = (page - 1) * perPage;
+      const want = Math.max(0, Math.min(perPage, COMMIT_FILES_MAX - from));
+      const d = await engineCall<{
+        files: EngineFile[];
+        additions?: number;
+        deletions?: number;
+      }>(c, s, "diff", {
+        head: r.oid,
+        page: paged && want > 0 ? page : 1,
+        perPage: paged ? want : 0,
+        stats: true,
+      });
+      if (paged) files = want > 0 ? d.files : [];
+      const additions = d.additions ?? stats.additions;
+      const deletions = d.deletions ?? stats.deletions;
+      stats = { additions, deletions, total: additions + deletions };
+    }
+    const headers: Record<string, string> = {};
+    const listed = Math.min(total, COMMIT_FILES_MAX);
+    const shown = paged ? page * perPage : perPage;
+    if (shown < listed) {
+      const at = (p: number, n: number) => {
+        const u = new URL(c.url);
+        u.searchParams.set("per_page", String(n));
+        u.searchParams.set("page", String(p));
+        return u.href;
+      };
+      // Without paging the first page is 300 files: the next is page 4 of 100.
+      const n = paged ? perPage : DIFF_PAGE;
+      const next = paged ? page + 1 : shown / DIFF_PAGE + 1;
+      headers.link = `<${at(next, n)}>; rel="next", <${at(Math.ceil(listed / n), n)}>; rel="last"`;
+    }
+    if (total > COMMIT_FILES_MAX)
+      headers["x-githost-truncated"] =
+        `${COMMIT_FILES_MAX} of ${total} files listed`;
+    return v3json(
+      {
+        ...out,
+        stats,
+        files: files.map((f) => fileOut(c, x.oid, f)),
+      },
+      200,
+      headers,
+    );
   });
 }
 
@@ -621,6 +696,9 @@ async function compareAt(
     totalCommits: number;
     commits: EngineCommit[];
     files: EngineFile[] | null;
+    filesTruncated?: boolean;
+    totalFiles?: number;
+    countsCapped?: boolean;
   }>(c, s, "compare", { base: base.oid, head: head.oid, page, perPage });
   if (v.mergeBase === null && base.oid !== head.oid)
     v3fail(404, `No common ancestor between ${names.base} and ${names.head}.`);
@@ -635,6 +713,19 @@ async function compareAt(
     next.searchParams.set("per_page", String(perPage));
     headers.link = `<${next.href}>; rel="next"`;
   }
+  // GitHub lists a comparison's first 300 files and says nothing of the rest; githost says so.
+  // Counting stops at 100,000 commits: the counts are then lower bounds.
+  const cuts = [
+    ...(v.filesTruncated === true && v.files !== null
+      ? [`${v.files.length} of ${v.totalFiles ?? "more"} files listed`]
+      : []),
+    ...(v.countsCapped === true
+      ? [
+          "ahead_by, behind_by and total_commits are lower bounds (counting stops at 100,000)",
+        ]
+      : []),
+  ];
+  if (cuts.length > 0) headers["x-githost-truncated"] = cuts.join("; ");
   return v3json(
     {
       url: `${l.api}/compare/${c.params.basehead}`,
