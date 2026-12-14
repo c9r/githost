@@ -12,7 +12,7 @@ export interface Env {
   REGISTRY: DurableObjectNamespace<Registry>;
   REPO: DurableObjectNamespace<Repo>;
   ACCOUNT: DurableObjectNamespace<Account>;
-  PACKS: R2Bucket;
+  packs: R2Bucket;
   /** One per tenant, a root project (src/tenant.ts): its index and its people's views, by `t<accountId>`. */
   TENANT: DurableObjectNamespace<Tenant>;
   /** Per-account notification inboxes (src/events/inbox.ts), filled by `notify-deliver`. */
@@ -20,7 +20,7 @@ export interface Env {
   /** One per registered runner, by `idFromName(runner id)`: its jobs and sessions (src/runners). */
   RUNNER_QUEUE: DurableObjectNamespace<RunnerQueue>;
   /** The global read copy (program reads.md; src/mirror.ts): the Registry's directory. */
-  DB_ACCOUNTS: D1Database;
+  accounts: D1Database;
   /** Queues (MODEL.md §5, src/events/queue.ts). Repo DOs produce to EVENTS; the router to the rest. */
   EVENTS?: Queue<QueueBody>;
   INDEX_QUEUE?: Queue<QueueBody>;
@@ -29,11 +29,11 @@ export interface Env {
   /** register.ts's `pushed` reactions (pushhooks/consumer.ts). */
   PUSHED_QUEUE?: Queue<QueueBody>;
   NOTIFY_QUEUE?: Queue<NotifyMessage>;
-  NOTIFY_DELIVER?: Queue<unknown>;
+  NotifyDeliverQueue?: Queue<unknown>;
   /** An agent has a delivery waiting and isn't taking (events/wake.ts); the runner consumes it. */
-  WAKE?: Queue<unknown>;
+  WakeQueue?: Queue<unknown>;
   HOOKS_QUEUE?: Queue<QueueBody>;
-  HOOK_DELIVERIES?: Queue<unknown>;
+  HookDeliveriesQueue?: Queue<unknown>;
   /** Webhook retry delays in seconds, comma-separated (default 60,300,1800,7200,21600). */
   HOOK_BACKOFF?: string;
   /** `allow`: webhooks may deliver to loopback and private addresses (hooks/target.ts). Off by default. */
@@ -59,16 +59,16 @@ export interface Env {
   SETUP_TOKEN?: string;
   /** Shared secret between the gateway and the engine. */
   INTERNAL_SECRET?: string;
-  /** Where the engine listens locally (a native process). Unused when ENGINE is bound. */
+  /** Where the engine listens locally (a native process). Unused when EngineDomain is bound. */
   ENGINE_URL: string;
   /**
    * Push hooks (src/pushhooks/): runs a repository's .githost/register.ts in a Dynamic Worker, no
    * network, no bindings. Unbound, a push any program hook matches is refused (fail closed).
    * Dynamic Workers are Workers Paid, billed per use: binding it in production is the owner's call.
    */
-  LOADER?: WorkerLoader;
+  HookLoader?: WorkerLoader;
   /** Production: the engine as a Container, one instance per repository (src/container.ts). */
-  ENGINE?: DurableObjectNamespace<Engine>;
+  EngineDomain?: DurableObjectNamespace<Engine>;
   /** Identifies this serve run, so its readiness probe can't be answered by another process. */
   RUN_ID?: string;
   /** Origin clients reach the host at (repo URLs are built from it); default: the request's. */
@@ -90,13 +90,13 @@ export interface Env {
   /** CI: where the runner listens locally (a native process, scripts/serve.ts). Unused when RUNNER is bound. */
   RUNNER_URL?: string;
   /** CI, production: the runner as a Container, one instance per dispatch (src/ci/runner.ts). */
-  RUNNER?: DurableObjectNamespace<Runner>;
+  RunnerDomain?: DurableObjectNamespace<Runner>;
   /** Secret: keys that sign jobs' GITHUB_TOKENs, JSON [{kid, key (base64, ≥ 32 bytes)}]; the first signs (src/auth/jobtoken.ts). */
   JOB_TOKEN_KEYS?: string;
   /** The web UI Worker (apps/web). Optional so the gateway runs without it. */
-  WEB?: Fetcher;
+  WebService?: Fetcher;
   /** Rate limits: anonymous callers per IP (the Workers rate-limiting binding; accounts/ratelimit.ts). */
-  ANON_LIMITER?: RateLimit;
+  AnonLimiter?: RateLimit;
   /**
    * Plans (src/plans, docs/selfhost/deploy.md "Plans and limits"): JSON plan definitions.
    * Unset: no plans, no limits, no metering; githost as self-hosters know it.

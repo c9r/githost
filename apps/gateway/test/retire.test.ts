@@ -499,7 +499,7 @@ describe("retiring, through the API", () => {
 
     const heirs = () =>
       ownersAndAdmins(
-        e.DB_ACCOUNTS,
+        e.accounts,
         [],
         [],
         [],

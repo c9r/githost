@@ -646,9 +646,10 @@ export class Tenant extends CountedDurableObject<Env> {
     const got =
       ids.length > 0
         ? (
-            await this.env.DB_ACCOUNTS.prepare(
-              "SELECT id, description FROM repo_facts WHERE id IN (SELECT value FROM json_each(?))",
-            )
+            await this.env.accounts
+              .prepare(
+                "SELECT id, description FROM repo_facts WHERE id IN (SELECT value FROM json_each(?))",
+              )
               .bind(JSON.stringify(ids))
               .all<{ id: number; description: string | null }>()
           ).results

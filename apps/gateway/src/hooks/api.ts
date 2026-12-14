@@ -171,7 +171,7 @@ async function updated(
 
 /** Queue a ping or a redelivery: one send to `hook-deliveries`. */
 async function enqueue(c: V3Ctx, m: DeliveryMessage): Promise<void> {
-  const queue = c.env.HOOK_DELIVERIES;
+  const queue = c.env.HookDeliveriesQueue;
   if (queue === undefined)
     return ghFail(503, "webhook deliveries are not configured");
   await queue.send(m, { contentType: "json" });

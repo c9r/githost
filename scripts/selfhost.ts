@@ -484,7 +484,7 @@ try {
   for (const n of verdict.notes ?? []) say(`  ${n}`);
   if (!verdict.ok) fail(verdict.message);
   // Accounts that hold a login this release reserves: one D1 query on the accounts read copy.
-  const accountsDb = res.d1.find((d) => d.binding === "DB_ACCOUNTS");
+  const accountsDb = res.d1.find((d) => d.binding === "accounts");
   if (instanceExists && accountsDb !== undefined) {
     const q = await wr.run([
       "d1",
@@ -879,7 +879,7 @@ try {
 
   // ---- 7. Deploy ----
 
-  // The gateway binds the web Worker (WEB) and the web Worker binds the gateway's UiApi entrypoint.
+  // The gateway binds the web Worker (WebService) and the web Worker binds the gateway's UiApi entrypoint.
   // The first time, neither exists: deploy the gateway without WEB, then the web UI, then the
   // gateway again. After that, the gateway first (the web UI may call what it adds), then the web UI.
   const deploy = async (dir: string, cfgName: string, extra: string[] = []) => {

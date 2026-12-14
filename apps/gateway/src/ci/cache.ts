@@ -705,8 +705,8 @@ export async function cacheInternal(
       maxParts: number;
       evicted: string[];
     };
-    if (c.evicted.length > 0) await env.PACKS.delete(c.evicted);
-    const up = await env.PACKS.createMultipartUpload(c.key);
+    if (c.evicted.length > 0) await env.packs.delete(c.evicted);
+    const up = await env.packs.createMultipartUpload(c.key);
     return json(
       {
         cacheId: c.id,
@@ -737,7 +737,7 @@ export async function cacheInternal(
   if (rest.length === 1 && method === "GET") {
     const r = await ci("cacheDownload", { jobId, id });
     if (isErr(r)) return out(r);
-    const obj = await env.PACKS.get((r as { key: string }).key);
+    const obj = await env.packs.get((r as { key: string }).key);
     if (obj === null) return bad(404, "the cache entry's archive is missing");
     return new Response(obj.body, {
       headers: {
@@ -763,10 +763,9 @@ export async function cacheInternal(
     // The reservation's size, in parts: nothing past it is taken (the cap was checked there).
     if (!Number.isInteger(part) || part < 1 || part > up.maxParts)
       return bad(413, `this entry was reserved for ${up.maxParts} parts`);
-    const p = await env.PACKS.resumeMultipartUpload(
-      up.key,
-      up.uploadId,
-    ).uploadPart(part, req.body);
+    const p = await env.packs
+      .resumeMultipartUpload(up.key, up.uploadId)
+      .uploadPart(part, req.body);
     return json({ partNumber: p.partNumber, etag: p.etag });
   }
   if (
@@ -780,7 +779,7 @@ export async function cacheInternal(
     const up = await opened(v.uploadId);
     if (up === undefined)
       return bad(403, "uploadId isn't this cache entry's upload");
-    const upload = env.PACKS.resumeMultipartUpload(up.key, up.uploadId);
+    const upload = env.packs.resumeMultipartUpload(up.key, up.uploadId);
     if (rest[1] === "abort") {
       await upload.abort().catch(() => {});
       return out(await ci("cacheAbort", { id, jobId }));
@@ -798,7 +797,7 @@ export async function cacheInternal(
     const obj = await upload.complete(parts);
     const r = await ci("cacheDone", { id, jobId, size: obj.size });
     if (isErr(r)) {
-      await env.PACKS.delete(up.key);
+      await env.packs.delete(up.key);
       return out(r);
     }
     return json(r);
@@ -818,7 +817,7 @@ export function cacheRoutes(h: ApiHelpers, R: string): Route[] {
       keys: string[];
       remaining: number;
     }>(c, "cacheDelete", args);
-    await c.env.PACKS.delete(r.keys);
+    await c.env.packs.delete(r.keys);
     return args.id !== undefined
       ? new Response(null, { status: 204 })
       : h.jsonRes({

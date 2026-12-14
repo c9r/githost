@@ -1,6 +1,6 @@
 // The engine in production: a Cloudflare Container driven by a Durable Object (the Durable
 // Object Container API, `ctx.container`). One instance per repository (`getByName(repo)`), so
-// each repository's pack cache stays warm on one container's disk. Locally there is no ENGINE
+// each repository's pack cache stays warm on one container's disk. Locally there is no EngineDomain
 // binding; the engine is a native process at ENGINE_URL (scripts/serve.ts), behind the same
 // HTTP interface. See ARCHITECTURE.md, "Engine interface", and docs/selfhost/deploy.md.
 //

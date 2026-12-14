@@ -43,8 +43,8 @@ async function registered(code: string, builtins = true) {
 /** A Loader whose `get` calls are counted. */
 function counting() {
   let calls = 0;
-  const loader = env.LOADER;
-  if (loader === undefined) throw new Error("tests bind LOADER");
+  const loader = env.HookLoader;
+  if (loader === undefined) throw new Error("tests bind HookLoader");
   const counted: WorkerLoader = {
     get: (...a: Parameters<WorkerLoader["get"]>) => (calls++, loader.get(...a)),
     load: (...a: Parameters<WorkerLoader["load"]>) => (
@@ -52,7 +52,7 @@ function counting() {
       loader.load(...a)
     ),
   };
-  return { env: { ...env, LOADER: counted }, calls: () => calls };
+  return { env: { ...env, HookLoader: counted }, calls: () => calls };
 }
 
 function change(

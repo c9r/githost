@@ -102,7 +102,7 @@ function patchGlobalFetch() {
 }
 
 /**
- * A request to the engine: in production through the ENGINE Container binding (the instance
+ * A request to the engine: in production through the EngineDomain Container binding (the instance
  * for the repository in the path; counted as a DO call by the budgeted binding), locally to
  * ENGINE_URL (counted here). One subrequest either way.
  *
@@ -115,7 +115,7 @@ export async function engineFetch(
   url: string,
   init?: RequestInit,
 ): Promise<Response> {
-  const ns = (env as { ENGINE?: DurableObjectNamespace }).ENGINE;
+  const ns = (env as { EngineDomain?: DurableObjectNamespace }).EngineDomain;
   const secrets = env as { INTERNAL_SECRET?: string };
   const headers = new Headers(init?.headers);
   // The repository: in the path (`/repos/<repo>/…`), or for `/engine/<area>/…` calls, whose body

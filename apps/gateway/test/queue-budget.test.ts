@@ -282,7 +282,7 @@ describe("queue consumers: worst-case subrequests per invocation, held to fixed 
       } = {
         sendBatch: async (ms) => void again.push(...ms.map((m) => m.body)),
       };
-      const e = envWith({ NOTIFY_DELIVER: deliver, NOTIFY_QUEUE: notify });
+      const e = envWith({ NotifyDeliverQueue: deliver, NOTIFY_QUEUE: notify });
       const budget = new Budget(1000);
       await runWith(budget, () =>
         consumerOf(Q.notify)(
@@ -366,7 +366,7 @@ describe("queue consumers: worst-case subrequests per invocation, held to fixed 
       } = {
         sendBatch: async (ms) => void again.push(...ms.map((m) => m.body)),
       };
-      const e = envWith({ NOTIFY_DELIVER: deliver, NOTIFY_QUEUE: notify });
+      const e = envWith({ NotifyDeliverQueue: deliver, NOTIFY_QUEUE: notify });
       const budget = new Budget(1000);
       await runWith(budget, () =>
         consumerOf(Q.notify)(
@@ -543,7 +543,7 @@ describe("queue consumers: worst-case subrequests per invocation, held to fixed 
         } = {
           sendBatch: (ms) => Promise.all(ms.map((m) => sink.send(m.body))),
         };
-        return envWith({ NOTIFY_DELIVER: sink, NOTIFY_QUEUE: again });
+        return envWith({ NotifyDeliverQueue: sink, NOTIFY_QUEUE: again });
       },
     );
     // 61 deliveries an event (its 60 readers and the actor's look), in two pages (PER_EVENT people,
@@ -569,7 +569,7 @@ describe("queue consumers: worst-case subrequests per invocation, held to fixed 
       Array.from({ length: N }, (_, i) =>
         ev(i % 5, { seq: 100 + i, id: `qa-h${i}` }),
       ),
-      (sink) => envWith({ HOOK_DELIVERIES: sink }),
+      (sink) => envWith({ HookDeliveriesQueue: sink }),
     );
     expect(h.runs).toBe(Math.ceil(N / HOOK_EVENTS));
     expect(

@@ -14,7 +14,7 @@ describe("internal search segment routes", () => {
       body: "GHSEG-bytes",
     });
     expect(put.status).toBe(201);
-    const obj = await env.PACKS.get("search/r1/123-abc.seg");
+    const obj = await env.packs.get("search/r1/123-abc.seg");
     expect(await obj?.text()).toBe("GHSEG-bytes");
     const get = await SELF.fetch(base, { headers: H });
     expect(get.status).toBe(200);

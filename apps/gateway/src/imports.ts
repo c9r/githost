@@ -123,7 +123,7 @@ export async function importRoutes(
   const [id, what, n] = rest.map((x) => (x === "" ? undefined : x));
   if (id === undefined && req.method === "POST") {
     const uuid = crypto.randomUUID();
-    const up = await env.PACKS.createMultipartUpload(
+    const up = await env.packs.createMultipartUpload(
       importKey(`${who.repo}/${uuid}`),
     );
     return json({ id: `${uuid}.${b64url(up.uploadId)}`, partSize: PART }, 201);
@@ -131,7 +131,7 @@ export async function importRoutes(
   const s = id === undefined ? null : parseId(id);
   if (s === null) return err(404, "unknown import");
   const key = importKey(`${who.repo}/${s.uuid}`);
-  const upload = env.PACKS.resumeMultipartUpload(key, s.uploadId);
+  const upload = env.packs.resumeMultipartUpload(key, s.uploadId);
 
   if (what === "parts" && n !== undefined && req.method === "PUT") {
     const part = Number(n);
@@ -185,7 +185,7 @@ export async function importRoutes(
       },
     );
     const checked = await res.json<Checked>();
-    const dropUpload = () => env.PACKS.delete(key).catch(() => {});
+    const dropUpload = () => env.packs.delete(key).catch(() => {});
     if (checked.error !== null) {
       await dropUpload();
       return err(422, `import rejected: ${checked.error}`);

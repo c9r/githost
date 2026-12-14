@@ -24,7 +24,7 @@ function fakeEngine() {
   return {
     calls,
     env: envWith({
-      ENGINE: ns,
+      EngineDomain: ns,
       ENGINE_URL: "http://engine",
       INTERNAL_SECRET: "s",
     }),
@@ -37,7 +37,7 @@ describe("prewarm", () => {
   it("never warms for an anonymous caller (crawlers of public repositories)", async () => {
     const { calls, env } = fakeEngine();
     prewarm(
-      budgeted(env, new Budget(16, true), { ENGINE: "durable-object" }),
+      budgeted(env, new Budget(16, true), { EngineDomain: "durable-object" }),
       "r9000",
       { type: "Anonymous" },
     );
@@ -48,7 +48,7 @@ describe("prewarm", () => {
   it("sends one warm request to the repository's engine, then none within the minute", async () => {
     const { calls, env } = fakeEngine();
     const b = new Budget(16, true);
-    const e = budgeted(env, b, { ENGINE: "durable-object" });
+    const e = budgeted(env, b, { EngineDomain: "durable-object" });
     prewarm(e, "r9001", USER);
     prewarm(e, "r9001", USER);
     prewarm(e, "r9002", USER);
@@ -67,7 +67,7 @@ describe("prewarm", () => {
       vi.setSystemTime(Date.now() + 10 * PREWARM_EVERY_MS);
       const { calls, env } = fakeEngine();
       const e = budgeted(env, new Budget(1000, true), {
-        ENGINE: "durable-object",
+        EngineDomain: "durable-object",
       });
       for (let n = 0; n < PREWARM_BUDGET + 10; n++) prewarm(e, `r95${n}`, USER);
       await new Promise((r) => setTimeout(r, 0));
@@ -83,7 +83,9 @@ describe("prewarm", () => {
 
   it("never throws into the caller, even past the request's budget", async () => {
     const { calls, env } = fakeEngine();
-    const e = budgeted(env, new Budget(0, true), { ENGINE: "durable-object" });
+    const e = budgeted(env, new Budget(0, true), {
+      EngineDomain: "durable-object",
+    });
     expect(() => prewarm(e, "r9003", USER)).not.toThrow();
     await new Promise((r) => setTimeout(r, 0));
     expect(calls).toEqual([]);

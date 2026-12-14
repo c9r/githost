@@ -162,7 +162,7 @@ function harness(repo: string, g: Map<string, Node>) {
     ENGINE_URL: "http://engine",
     INTERNAL_SECRET: "s",
     REPO: repos,
-    ENGINE: engines,
+    EngineDomain: engines,
     SEARCH_INDEX: searchIndex,
   });
   return {

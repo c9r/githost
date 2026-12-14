@@ -26,7 +26,7 @@ describe("an org notice past NOTICE_RECIPIENTS owners", () => {
     for (const login of owners) await stub.setMember(login, "owner", SYSTEM);
     const sent: string[] = [];
     await runInDurableObject(stub, async (a: Account) => {
-      const q = a["env"].NOTIFY_DELIVER;
+      const q = a["env"].NotifyDeliverQueue;
       if (q === undefined) throw new Error("no NOTIFY_DELIVER");
       const spy = vi.spyOn(q, "sendBatch").mockImplementation(async (msgs) => {
         for (const m of msgs) sent.push((m.body as { login: string }).login);

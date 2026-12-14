@@ -40,7 +40,7 @@ describe("the Repo alarm's passes", () => {
         );
       // A merged pack past its grace, for collection, the pass after the repack.
       const gone = "r99101/old.pack";
-      await env.PACKS.put(`packs/${gone}`, "x");
+      await env.packs.put(`packs/${gone}`, "x");
       sql.exec(
         "INSERT INTO pack_garbage (key, at) VALUES (?, ?)",
         gone,
@@ -57,7 +57,7 @@ describe("the Repo alarm's passes", () => {
         sql.exec("SELECT count(*) AS n FROM pack_garbage").one().n,
         "collection ran after the failed repack",
       ).toBe(0);
-      expect(await env.PACKS.head(`packs/${gone}`)).toBeNull();
+      expect(await env.packs.head(`packs/${gone}`)).toBeNull();
       const at = await state.storage.getAlarm();
       expect(at, "the alarm comes back for the repack").not.toBeNull();
       expect(at ?? Infinity).toBeLessThanOrEqual(Date.now() + ALARM_RETRY_MS);

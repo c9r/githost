@@ -15,7 +15,8 @@ import { reposQueries } from "../src/search/repos";
 
 const plan = async (sql: string, params: unknown[]) =>
   (
-    await env.DB_ACCOUNTS.prepare(`EXPLAIN QUERY PLAN ${sql}`)
+    await env.accounts
+      .prepare(`EXPLAIN QUERY PLAN ${sql}`)
       .bind(...params)
       .all<{ detail: string }>()
   ).results.map((r) => r.detail);

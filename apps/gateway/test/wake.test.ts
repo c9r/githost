@@ -299,7 +299,7 @@ describe("the Inbox's wake, end to end in the DO", () => {
       },
     };
     await runInDurableObject(stub, async (o: Inbox, state) => {
-      Reflect.set(o, "env", { ...Reflect.get(o, "env"), WAKE: queue });
+      Reflect.set(o, "env", { ...Reflect.get(o, "env"), WakeQueue: queue });
       tookNow(state.storage.sql, login, now - 2 * WAKE_AFTER_MS);
       deliverSlot(
         state.storage.sql,

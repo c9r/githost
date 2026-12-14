@@ -359,7 +359,7 @@ export async function ciInternal(
         | CiError;
       if (isErr(res)) return out(res);
       if (res.store)
-        await env.PACKS.put(liveKey(res.key, id, seq), body, {
+        await env.packs.put(liveKey(res.key, id, seq), body, {
           httpMetadata: { contentType: "text/plain; charset=utf-8" },
         });
       return json({ cancel: res.cancel });
@@ -382,7 +382,7 @@ export async function ciInternal(
         await req.body.cancel();
         return json({ cancel: true });
       }
-      await env.PACKS.put(logKey(allowed.key, id), req.body, {
+      await env.packs.put(logKey(allowed.key, id), req.body, {
         httpMetadata: { contentType: "text/plain; charset=utf-8" },
       });
       const done = (await ci("logStored", { repo: full, id }, $)) as

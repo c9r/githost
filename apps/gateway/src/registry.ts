@@ -251,21 +251,21 @@ export class Registry extends CountedDurableObject<Env> {
     applyAspectMigrations(ctx.storage, REGISTRY_MIGRATIONS);
     // DB_ACCOUNTS, the read copy this DO writes (src/d1migrate.ts): current before any call.
     void ctx.blockConcurrencyWhile(() =>
-      migrateD1(this.sql, env.DB_ACCOUNTS, "accounts").catch((e) =>
+      migrateD1(this.sql, env.accounts, "accounts").catch((e) =>
         console.error("DB_ACCOUNTS migration", e),
       ),
     );
     this.mirror = new Mirror(
       ctx,
-      () => this.env.DB_ACCOUNTS,
+      () => this.env.accounts,
       REGISTRY_MIRROR,
-      () => migrateD1(this.sql, this.env.DB_ACCOUNTS, "accounts"),
+      () => migrateD1(this.sql, this.env.accounts, "accounts"),
     );
   }
 
   override async alarm(): Promise<void> {
     await this.mirror.alarm();
-    this.mirror.d1SizeCheck("DB_ACCOUNTS", Date.now(), D1_SPLIT_BYTES);
+    this.mirror.d1SizeCheck("accounts", Date.now(), D1_SPLIT_BYTES);
     // Past 2 GB, a daily warning naming the largest tables (src/storagewatch.ts): the split trigger.
     await warnIfLarge(this.ctx.storage, "the Registry DO");
   }
@@ -300,7 +300,7 @@ export class Registry extends CountedDurableObject<Env> {
   private async written<T>(value: T): Promise<Written<T>> {
     const bookmark = await this.mirror.flush();
     // The directory database's growth trigger, from the size the drain just read (no I/O).
-    this.mirror.d1SizeCheck("DB_ACCOUNTS", Date.now(), D1_SPLIT_BYTES);
+    this.mirror.d1SizeCheck("accounts", Date.now(), D1_SPLIT_BYTES);
     return { value, bookmark };
   }
 
@@ -343,7 +343,7 @@ export class Registry extends CountedDurableObject<Env> {
    * drains one flush's worth of the outbox (bounded); the caller repeats until `pending` is 0.
    */
   async sync(): Promise<MirrorStatus> {
-    await migrateD1(this.sql, this.env.DB_ACCOUNTS, "accounts");
+    await migrateD1(this.sql, this.env.accounts, "accounts");
     await this.mirror.syncStep();
     return this.mirror.status();
   }
@@ -586,7 +586,7 @@ export class Registry extends CountedDurableObject<Env> {
    * Repository search's facts, from the index consumer, in one call per batch off the request path:
    * visibility changes (`publicized`/`privatized` events, by event `seq`) and facts (state
    * messages, by their `v`); a late change never undoes a newer one. Only public repositories have
-   * a facts row, so only theirs reach DB_ACCOUNTS: turning private deletes it (and the mirror
+   * a facts row, so only theirs reach the `accounts` D1: turning private deletes it (and the mirror
    * deletes D1's), turning public makes it, which the Repo DO's next state message fills.
    */
   async indexFacts(

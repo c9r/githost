@@ -105,7 +105,7 @@ export async function internal(
     if (!validImportObject(imp))
       return new Response("not found\n", { status: 404 });
     if (!(await allowed(imp, false))) return forbidden();
-    const obj = await env.PACKS.get(importKey(imp));
+    const obj = await env.packs.get(importKey(imp));
     if (obj === null) return new Response("not found\n", { status: 404 });
     return objectResponse(obj);
   }
@@ -132,26 +132,26 @@ export async function internal(
         });
   };
   if (!isUpload && req.method === "GET") {
-    const obj = await env.PACKS.get(packKey(key));
+    const obj = await env.packs.get(packKey(key));
     if (obj === null) return new Response("not found\n", { status: 404 });
     return objectResponse(obj);
   }
   if (!isUpload && req.method === "PUT") {
     const len = sized();
     if (len instanceof Response) return len;
-    await env.PACKS.put(packKey(key), req.body);
+    await env.packs.put(packKey(key), req.body);
     return new Response(null, { status: 201 });
   }
   if (!isUpload && req.method === "DELETE") {
-    await env.PACKS.delete(packKey(key));
+    await env.packs.delete(packKey(key));
     return new Response(null, { status: 204 });
   }
   if (isUpload && uploadId === undefined && req.method === "POST") {
-    const up = await env.PACKS.createMultipartUpload(packKey(key));
+    const up = await env.packs.createMultipartUpload(packKey(key));
     return json({ uploadId: up.uploadId }, 201);
   }
   if (uploadId !== undefined) {
-    const up = env.PACKS.resumeMultipartUpload(packKey(key), uploadId);
+    const up = env.packs.resumeMultipartUpload(packKey(key), uploadId);
     if (part !== undefined && part !== "complete" && req.method === "PUT") {
       const len = sized();
       if (len instanceof Response) return len;

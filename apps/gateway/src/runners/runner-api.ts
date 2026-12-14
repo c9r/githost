@@ -336,7 +336,7 @@ async function transcript(
   );
   if (!("key" in c)) return answer(c);
   if (bytes.byteLength > 0)
-    await env.PACKS.put(c.key, bytes, {
+    await env.packs.put(c.key, bytes, {
       httpMetadata: { contentType: "application/x-ndjson" },
     });
   const r = await agent.transcriptAppend(

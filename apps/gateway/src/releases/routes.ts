@@ -490,7 +490,7 @@ async function deleteRelease(c: V3Ctx): Promise<Response> {
   if (ids === undefined) return ghError(404, "Not Found");
   // At most MAX_ASSETS keys: one batched R2 delete.
   if (ids.length > 0)
-    await c.env.PACKS.delete(ids.map((a) => assetKey(c.repo.key, id, a)));
+    await c.env.packs.delete(ids.map((a) => assetKey(c.repo.key, id, a)));
   return new Response(null, { status: 204 });
 }
 
@@ -567,7 +567,7 @@ async function uploadAsset(c: V3Ctx): Promise<Response> {
     );
   const r = await reserve(c, id, len, null);
   if (r instanceof Response) return r;
-  await c.env.PACKS.put(assetKey(c.repo.key, id, r.asset.id), c.req.body, {
+  await c.env.packs.put(assetKey(c.repo.key, id, r.asset.id), c.req.body, {
     httpMetadata: { contentType: r.asset.contentType },
   });
   const done = await c.stub.finishAsset(r.asset.id, len);
@@ -595,7 +595,7 @@ async function startMultipart(c: V3Ctx): Promise<Response> {
   const r = await reserve(c, id, size, null);
   if (r instanceof Response) return r;
   const key = assetKey(c.repo.key, id, r.asset.id);
-  const up = await c.env.PACKS.createMultipartUpload(key, {
+  const up = await c.env.packs.createMultipartUpload(key, {
     httpMetadata: { contentType: r.asset.contentType },
   });
   const again = await c.stub.reserveAsset(actorOf(c), id, {
@@ -639,10 +639,9 @@ async function uploadPart(c: V3Ctx): Promise<Response> {
   const a = id !== undefined ? await c.stub.asset(id) : undefined;
   if (a === undefined || a.state !== "starter" || a.uploadId === null)
     return ghError(404, "no upload in progress for this asset");
-  const p = await c.env.PACKS.resumeMultipartUpload(
-    assetKey(c.repo.key, a.release, a.id),
-    a.uploadId,
-  ).uploadPart(n, c.req.body);
+  const p = await c.env.packs
+    .resumeMultipartUpload(assetKey(c.repo.key, a.release, a.id), a.uploadId)
+    .uploadPart(n, c.req.body);
   return json({ part_number: p.partNumber, etag: p.etag });
 }
 
@@ -667,15 +666,14 @@ async function completeMultipart(c: V3Ctx): Promise<Response> {
   const a = id !== undefined ? await c.stub.asset(id) : undefined;
   if (a === undefined || a.state !== "starter" || a.uploadId === null)
     return ghError(404, "no upload in progress for this asset");
-  const obj = await c.env.PACKS.resumeMultipartUpload(
-    assetKey(c.repo.key, a.release, a.id),
-    a.uploadId,
-  ).complete(
-    parts.map((p) => ({
-      partNumber: p.part_number,
-      etag: p.etag,
-    })),
-  );
+  const obj = await c.env.packs
+    .resumeMultipartUpload(assetKey(c.repo.key, a.release, a.id), a.uploadId)
+    .complete(
+      parts.map((p) => ({
+        partNumber: p.part_number,
+        etag: p.etag,
+      })),
+    );
   const done = await c.stub.finishAsset(a.id, obj.size);
   if (done === undefined) return ghError(404, "Not Found");
   const r = await c.stub.getRelease({ id: a.release }, true);
@@ -704,7 +702,7 @@ async function streamAsset(
   a: AssetRow,
   req: Request,
 ): Promise<Response> {
-  const obj = await env.PACKS.get(assetKey(repo, a.release, a.id));
+  const obj = await env.packs.get(assetKey(repo, a.release, a.id));
   if (obj === null) return ghError(404, "Not Found");
   return new Response(req.method === "HEAD" ? null : obj.body, {
     headers: {
@@ -775,10 +773,11 @@ async function deleteAsset(c: V3Ctx): Promise<Response> {
   if (a === undefined) return ghError(404, "Not Found");
   const key = assetKey(c.repo.key, a.release, a.id);
   if (a.uploadId !== null)
-    await c.env.PACKS.resumeMultipartUpload(key, a.uploadId)
+    await c.env.packs
+      .resumeMultipartUpload(key, a.uploadId)
       .abort()
       .catch(() => {});
-  await c.env.PACKS.delete(key);
+  await c.env.packs.delete(key);
   return new Response(null, { status: 204 });
 }
 

@@ -46,7 +46,7 @@ export interface RateState {
   refused: "primary" | "secondary" | undefined;
   /** Seconds to wait (secondary refusals). */
   retryAfter: number;
-  /** Anonymous: counted by the ANON_LIMITER binding, which says only yes or no (no used/remaining). */
+  /** Anonymous: counted by the AnonLimiter binding, which says only yes or no (no used/remaining). */
   anonymous?: true | undefined;
 }
 
@@ -60,7 +60,7 @@ export interface Limits {
   windowS: number;
   /** A job token (GITHUB_TOKEN), per job, per window. */
   job: number;
-  /** Anonymous callers per IP per minute (the ANON_LIMITER binding's config holds the real one). */
+  /** Anonymous callers per IP per minute (the AnonLimiter binding's config holds the real one). */
   anon: number;
   /** Web UI page views per account per window: far past browsing, so a person never meets it; it binds scrapers. */
   web: number;
@@ -330,7 +330,7 @@ export function exempt(
   };
 }
 
-/** An anonymous caller, from the ANON_LIMITER binding's answer (`ok`): per IP, per minute. */
+/** An anonymous caller, from the AnonLimiter binding's answer (`ok`): per IP, per minute. */
 export function anonymous(
   limits: Limits,
   resource: Resource,

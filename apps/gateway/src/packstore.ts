@@ -47,7 +47,7 @@ export function readPack(
       async pull(c) {
         if (left <= 0) return c.close();
         if (reader === undefined) {
-          const obj = await env.PACKS.get(packKey(key), {
+          const obj = await env.packs.get(packKey(key), {
             range: { offset, length },
           });
           if (obj === null) return c.error(new Error(`missing pack ${key}`));
@@ -108,7 +108,7 @@ export function sliced(
 
 /** Delete packs in one batched call (R2 takes up to 1000 keys). */
 export async function deletePacks(env: Env, keys: string[]): Promise<void> {
-  if (keys.length > 0) await env.PACKS.delete(keys.map(packKey));
+  if (keys.length > 0) await env.packs.delete(keys.map(packKey));
 }
 
 /**

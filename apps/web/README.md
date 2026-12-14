@@ -2,8 +2,8 @@
 
 Astro 7.4, server-rendered on a Worker (`@astrojs/cloudflare`), React only for the live
 activity feed (`src/islands/ActivityFeed.tsx`). The gateway forwards every path that isn't
-git, `/api`, `/acceptance` or `/internal` here through its `WEB` service binding; this Worker
-reads and writes only through the JSON API (`docs/API.md`) over its `API` binding, as the
+git, `/api`, `/acceptance` or `/internal` here through its `WebService` service binding; this Worker
+reads and writes only through the JSON API (`docs/API.md`) over its `GatewayService` binding, as the
 signed-in person (session token in the `githost_session` HttpOnly cookie).
 
 - Actions (comment, approve/reject, merge, sign in/out) are plain HTML form posts that

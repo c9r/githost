@@ -8,26 +8,26 @@ describe("subrequest budget", () => {
     const b = new Budget(16, true);
     const e = budgeted(env, b, {
       REGISTRY: "durable-object",
-      PACKS: "r2",
+      packs: "r2",
     });
     const stub = e.REGISTRY.get(e.REGISTRY.idFromName("registry"));
     expect(b.used).toBe(0);
     await stub.accountsForWrite(["nope"]);
-    await e.PACKS.head("nothing");
+    await e.packs.head("nothing");
     expect(b.used).toBe(2);
   });
 
   it("throws past the budget in enforce mode, and only counts otherwise", async () => {
     const strict = budgeted(env, new Budget(2, true), {
-      PACKS: "r2",
+      packs: "r2",
     });
-    await strict.PACKS.head("a");
-    await strict.PACKS.head("b");
-    expect(() => strict.PACKS.head("c")).toThrow(SubrequestBudgetExceeded);
+    await strict.packs.head("a");
+    await strict.packs.head("b");
+    expect(() => strict.packs.head("c")).toThrow(SubrequestBudgetExceeded);
     const counting = new Budget(1, false);
-    const loose = budgeted(env, counting, { PACKS: "r2" });
-    await loose.PACKS.head("a");
-    await loose.PACKS.head("b");
+    const loose = budgeted(env, counting, { packs: "r2" });
+    await loose.packs.head("a");
+    await loose.packs.head("b");
     expect(counting.used).toBe(2);
   });
 

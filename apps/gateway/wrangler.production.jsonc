@@ -15,8 +15,8 @@
       { "name": "REPO", "class_name": "Repo" },
       { "name": "INBOX", "class_name": "Inbox" },
       { "name": "TENANT", "class_name": "Tenant" },
-      { "name": "ENGINE", "class_name": "Engine" },
-      { "name": "RUNNER", "class_name": "Runner" },
+      { "name": "EngineDomain", "class_name": "Engine" },
+      { "name": "RunnerDomain", "class_name": "Runner" },
       { "name": "RUNNER_QUEUE", "class_name": "RunnerQueue" },
       { "name": "ACCOUNT", "class_name": "Account" }
     ]
@@ -63,11 +63,11 @@
       { "binding": "CI_QUEUE", "queue": "githost-ci" },
       { "binding": "COLLAB_QUEUE", "queue": "githost-collab" },
       { "binding": "NOTIFY_QUEUE", "queue": "githost-notify" },
-      { "binding": "NOTIFY_DELIVER", "queue": "githost-notify-deliver" },
+      { "binding": "NotifyDeliverQueue", "queue": "githost-notify-deliver" },
       // An agent with a delivery waiting and no one taking (src/events/wake.ts): the runner consumes it.
-      { "binding": "WAKE", "queue": "githost-wake" },
+      { "binding": "WakeQueue", "queue": "githost-wake" },
       { "binding": "HOOKS_QUEUE", "queue": "githost-hooks" },
-      { "binding": "HOOK_DELIVERIES", "queue": "githost-hook-deliveries" },
+      { "binding": "HookDeliveriesQueue", "queue": "githost-hook-deliveries" },
       { "binding": "PUSHED_QUEUE", "queue": "githost-pushed" },
       { "binding": "SEARCH_INDEX", "queue": "githost-search" }
     ],
@@ -94,19 +94,19 @@
       { "queue": "githost-dead", "max_batch_size": 8, "max_batch_timeout": 1, "max_retries": 10 }
     ]
   },
-  "services": [{ "binding": "WEB", "service": "githost-web" }],
+  "services": [{ "binding": "WebService", "service": "githost-web" }],
   // Pack objects under packs/, temporary fetch packs under tmp/, CI logs under ci/ (lifecycle
   // rules: docs/selfhost/deploy.md; ci/live/ parts expire after 7 days).
   // Anonymous /api/v3 and /api/graphql callers, per IP (src/auth/authorize.ts; docs/selfhost/deploy.md
   // "Rate limits"). The binding's period is 10 or 60 s: 60 a minute, not GitHub's 60 an hour.
-  "ratelimits": [{ "name": "ANON_LIMITER", "namespace_id": "1001", "simple": { "limit": 60, "period": 60 } }],
+  "ratelimits": [{ "name": "AnonLimiter", "namespace_id": "1001", "simple": { "limit": 60, "period": 60 } }],
   // Global read copies (program reads.md; src/mirror.ts). Ids are the owner's, at deploy
   // (docs/selfhost/deploy.md "D1": create it, enable read replication). Their writer DOs apply the
   // migrations (src/d1migrate.ts); there is no `wrangler d1 migrations apply` step.
   "d1_databases": [
-    { "binding": "DB_ACCOUNTS", "database_name": "githost-accounts", "database_id": "00000000-0000-0000-0000-000000000000" }
+    { "binding": "accounts", "database_name": "githost-accounts", "database_id": "00000000-0000-0000-0000-000000000000" }
   ],
-  "r2_buckets": [{ "binding": "PACKS", "bucket_name": "githost-packs" }],
+  "r2_buckets": [{ "binding": "packs", "bucket_name": "githost-packs" }],
   "rules": [
     { "type": "CompiledWasm", "globs": ["**/*.wasm"], "fallthrough": true },
     // Migration SQL (migrations/<aspect>/NNNN-name.sql), imported as strings (src/migrate.ts).

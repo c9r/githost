@@ -470,7 +470,7 @@ describe("ciConsumer", () => {
     const counted = budgeted(env, budget, {
       REPO: "durable-object",
       REGISTRY: "durable-object",
-      PACKS: "r2",
+      packs: "r2",
     });
     await ciConsumer(b, counted);
     expect(budget.used).toBe(MAX_REPOS);

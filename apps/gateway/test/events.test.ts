@@ -145,11 +145,11 @@ describe("queues", () => {
   it("notify skips the actor unless a participant is marked self (ci_activity)", async () => {
     const out: { login: string; reason: string }[] = [];
     const e = envWith({
-      DB_ACCOUNTS: NO_DIRECTORY,
+      accounts: NO_DIRECTORY,
       TENANT: tenantAnswering((xs) =>
         Object.fromEntries(xs.map((x) => [x.repo, x.logins])),
       ),
-      NOTIFY_DELIVER: sink(out),
+      NotifyDeliverQueue: sink(out),
     });
     const ev = (self: boolean): RepoEvent => ({
       seq: 1,
@@ -256,11 +256,11 @@ describe("queues", () => {
       }),
     };
     const e = envWith({
-      DB_ACCOUNTS: directory,
+      accounts: directory,
       TENANT: tenantAnswering((xs) =>
         Object.fromEntries(xs.map((x) => [x.repo, x.logins])),
       ),
-      NOTIFY_DELIVER: sink(out),
+      NotifyDeliverQueue: sink(out),
     });
     const ev: RepoEvent = {
       seq: 1,
@@ -289,7 +289,7 @@ describe("queues", () => {
     const out: { login: string; reason: string }[] = [];
     const calls: unknown[] = [];
     const e = envWith({
-      DB_ACCOUNTS: NO_DIRECTORY,
+      accounts: NO_DIRECTORY,
       TENANT: tenantAnswering((xs) => {
         calls.push(xs);
         const r: Readers = Object.fromEntries(
@@ -298,7 +298,7 @@ describe("queues", () => {
         r.teams = { t: { "acme/docs": ["ann", "bob", "me"] } };
         return r;
       }),
-      NOTIFY_DELIVER: sink(out),
+      NotifyDeliverQueue: sink(out),
     });
     const ev: RepoEvent = {
       seq: 1,
@@ -341,7 +341,7 @@ describe("queues", () => {
     const out: { login: string }[] = [];
     let applied = 0;
     const e = envWith({
-      DB_ACCOUNTS: NO_DIRECTORY,
+      accounts: NO_DIRECTORY,
       TENANT: tenantAnswering((xs) => {
         const r: Readers = {};
         for (const x of xs)
@@ -350,7 +350,7 @@ describe("queues", () => {
           else r[x.repo] = applied > 0 ? x.logins : [];
         return r;
       }),
-      NOTIFY_DELIVER: sink(out),
+      NotifyDeliverQueue: sink(out),
     });
     const ev: RepoEvent = {
       seq: 3,
@@ -389,7 +389,7 @@ describe("queues", () => {
     const out: { login: string }[] = [];
     const asked: (number | undefined)[] = [];
     const e = envWith({
-      DB_ACCOUNTS: NO_DIRECTORY,
+      accounts: NO_DIRECTORY,
       // An index that never catches up: every ask with a seq is behind.
       TENANT: tenantAnswering((xs) => {
         const r: Readers = {};
@@ -400,7 +400,7 @@ describe("queues", () => {
         }
         return r;
       }),
-      NOTIFY_DELIVER: sink(out),
+      NotifyDeliverQueue: sink(out),
     });
     const ev: RepoEvent = {
       seq: 9,

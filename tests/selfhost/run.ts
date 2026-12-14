@@ -251,7 +251,7 @@ await check(
       "apps/gateway/wrangler.selfhost-dry-run-first.jsonc",
     );
     assert(
-      !(first.services ?? []).some((s) => s.binding === "WEB"),
+      !(first.services ?? []).some((s) => s.binding === "WebService"),
       "the first gateway deploy binds WEB",
     );
   },
@@ -261,7 +261,7 @@ await check(
 const fixture = structuredClone(production);
 fixture.d1_databases = [
   {
-    binding: "DB_ACCOUNTS",
+    binding: "accounts",
     database_name: "githost-accounts",
     database_id: "00000000-0000-0000-0000-000000000000",
   },
