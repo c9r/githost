@@ -472,7 +472,7 @@ function gatewayText(): Record<string, string> {
  */
 async function startGateway(): Promise<void> {
   miniflare = await startWorkers({
-    projects: [
+    workers: [
       { dir: gatewayDir, text: gatewayText() },
       { dir: webDir, text: {} },
     ],

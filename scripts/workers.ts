@@ -107,32 +107,32 @@ export interface Project {
 }
 
 /**
- * Start the projects' default Workers in one Miniflare on 127.0.0.1:`port`, the first one
- * receiving requests, with Durable Objects, D1, R2 and the rest persisted under `persist`.
+ * Start `workers` in one Miniflare on 127.0.0.1:`port`, the first one receiving requests, with
+ * Durable Objects, D1, R2 and the rest persisted under `persist`. A Project is read from its Build
+ * Output; any other Worker is given as Miniflare takes it (a test's mock of another Worker).
  */
 export async function startWorkers({
-  projects,
+  workers,
   port,
   persist,
-  extra = [],
   onLog,
 }: {
-  projects: readonly Project[];
-  /** Workers given as Miniflare takes them, after the projects' (a test's mock of another Worker). */
-  extra?: readonly WorkerOptions[] | undefined;
+  workers: readonly (Project | WorkerOptions)[];
   port: number;
   persist: string;
   onLog: (line: string) => void;
 }): Promise<Miniflare> {
-  const workers = await Promise.all(
-    projects.map(async (p) =>
-      workerOptions((await readBuildOutput(p.dir)).workers.default, p.text),
+  const options = await Promise.all(
+    workers.map(async (w) =>
+      "dir" in w
+        ? workerOptions((await readBuildOutput(w.dir)).workers.default, w.text)
+        : w,
     ),
   );
   const mf = new Miniflare({
     host: "127.0.0.1",
     port,
-    workers: [...workers, ...extra],
+    workers: options,
     resourcePersistencePath: persist,
     // Nothing in another process to find, and no registry folder to watch.
     enableDevRegistry: false,
