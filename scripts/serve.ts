@@ -511,6 +511,10 @@ function startWrangler(): ChildProcess {
         // The config files' watcher off (wrangler's own switch); scripts/wrangler-nowatch.ts, above,
         // turns off the rest.
         WRANGLER_CI_DISABLE_CONFIG_WATCHING: "true",
+        // No devtools inspector (patches/wrangler*.patch): its proxy sends every console line to
+        // Node over a loopback connection of its own. --inspector-port above stays for a wrangler
+        // without the patch.
+        GITHOST_WRANGLER_NO_INSPECTOR: "1",
       },
       stdio: ["ignore", "pipe", "pipe"],
       detached: true,
