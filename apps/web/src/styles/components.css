@@ -1335,14 +1335,13 @@ legend {
 .ref > .octicon {
   align-self: center;
 }
-/* Blue means followable: a ref that links is follow-colored mono text, with no chip; one that
-   doesn't link keeps the neutral chip. */
+/* A ref is always the chip, so a column of refs reads as one kind of thing (the ref log mixed
+   chips with bare blue links). One that links says so in its words: clay, underlined on hover. */
 a.ref {
   color: var(--fg-accent);
-  background: none;
-  padding: 0;
+  text-decoration: none;
 }
-a.ref:hover {
+a.ref:is(:hover, :focus-visible) {
   text-decoration: underline;
 }
 .oid {

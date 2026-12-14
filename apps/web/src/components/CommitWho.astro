@@ -59,6 +59,9 @@ const linked = Astro.locals.me !== null;
   .cw-who { display: inline-flex; min-width: 0; line-height: 1.5rem; /* a 24px line, as tall as the session link, so every row in a list is one height */ }
   /* The author is ink whether or not the host saw it push: a name, not meta. */
   .cw-who :global(.who > span:not(.mark, .who-for, .sr-only)) { color: var(--fg-default); font-weight: var(--fw-medium); }
-  .cw-by a { color: var(--fg-default); text-decoration-line: underline; text-decoration-color: var(--border-default); }
-  .cw-by a:hover { color: var(--fg-accent); text-decoration-color: currentColor; }
+  /* Who pushed, and for whom, are names like the author's: ink at medium weight, underlined only on
+     hover, as Who draws a name. "pushed by planner for ines" and "planner for ines" read alike. */
+  .cw .cw-by a { color: var(--fg-default); font-weight: var(--fw-medium); }
+  .cw .cw-by a:not(:hover, :focus-visible) { text-decoration-line: none; }
+  .cw .cw-by a:is(:hover, :focus-visible) { color: var(--fg-accent); text-decoration-line: underline; }
 </style>

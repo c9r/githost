@@ -376,6 +376,8 @@ table.code tr.hunk td {
   color: var(--fg-muted);
   padding-top: var(--space-1);
   padding-bottom: var(--space-1);
+  /* The "@@" line starts where its file head's path does (.file > header), not 8px left of it. */
+  padding-inline-start: var(--space-4);
 }
 /* Diffs on phones (below 640px): code lines soft-wrap, so nothing hides off the edge. The line
    numbers and the +/- marker stay in their cells; a continuation line hangs 2ch further in than
@@ -387,6 +389,9 @@ table.code tr.hunk td {
     overflow-wrap: anywhere;
     padding-left: calc(var(--space-2) + 2ch);
     text-indent: -2ch;
+  }
+  .file .body table.code tr.hunk > td:last-child {
+    padding-left: calc(var(--space-4) + 2ch);
   }
   /* An added file has no old lines: its empty old-number column gives its width to the code. */
   .file .body table.code.only-new :is(td.ln:first-child, th:first-child) { display: none; }
