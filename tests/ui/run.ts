@@ -305,7 +305,9 @@ const cleanup = () => {
 const closeBrowser = (): Promise<void> =>
   Promise.race([
     Promise.all(
-      [browser, ...browsers.splice(0)].map((x) => x?.close().catch(() => {})),
+      [browser, ...browsers.splice(0)]
+        .filter((x) => x !== undefined)
+        .map((x) => x.close().catch(() => {})),
     ),
     new Promise((r) => setTimeout(r, 5000)),
   ]).then(() => {

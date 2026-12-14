@@ -279,16 +279,17 @@ async function webkitShot(
       [...document.images].map((img) => img.decode().catch(() => undefined)),
     ),
   );
-  const shot = await page
-    .screenshot({
+  let shot: Buffer;
+  try {
+    shot = await page.screenshot({
       fullPage: full === true,
       ...(clip !== undefined ? { clip } : {}),
       animations: "disabled",
       caret: "hide",
-    })
-    .finally(async () => {
-      if (full === true && vp !== null) await page.setViewportSize(vp);
     });
+  } finally {
+    if (full === true && vp !== null) await page.setViewportSize(vp);
+  }
   if (above === undefined) return shot;
   const img = PNG.sync.read(shot),
     top = PNG.sync.read(above);
