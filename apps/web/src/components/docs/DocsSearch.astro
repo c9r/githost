@@ -33,7 +33,18 @@ const { q = "", id = "docs-q", label = "Search the docs" } = Astro.props;
     if (form.closest("[data-docs-search-page]") !== null) continue;
     let timer = 0;
     let asked = "";
-    const close = () => { live.hidden = true; };
+    // The field says whether its results are showing, and which list they are.
+    list.id = `${input.id}-results`;
+    input.setAttribute("aria-controls", list.id);
+    input.setAttribute("aria-expanded", "false");
+    const close = () => {
+      live.hidden = true;
+      input.setAttribute("aria-expanded", "false");
+    };
+    const show = () => {
+      live.hidden = false;
+      input.setAttribute("aria-expanded", "true");
+    };
     input.addEventListener("input", () => {
       clearTimeout(timer);
       const q = input.value.trim();
@@ -46,7 +57,7 @@ const { q = "", id = "docs-q", label = "Search the docs" } = Astro.props;
         const { hits, total } = (await res.json()) as Result;
         renderResults(list, hits, q);
         status.textContent = total === 0 ? `No pages match “${q}”.` : `${total} ${total === 1 ? "result" : "results"}${total > hits.length ? `, top ${hits.length}` : ""}. Enter shows them all.`;
-        live.hidden = false;
+        show();
       }, 120);
     });
     // Arrow keys move between the box and the results; Escape closes.
@@ -57,6 +68,16 @@ const { q = "", id = "docs-q", label = "Search the docs" } = Astro.props;
       else if (e.key === "ArrowDown" && !live.hidden && links.length > 0) { links[Math.min(at + 1, links.length - 1)]!.focus(); e.preventDefault(); }
       else if (e.key === "ArrowUp" && at >= 0) { (at === 0 ? input : links[at - 1]!).focus(); e.preventDefault(); }
     });
-    document.addEventListener("click", (e) => { if (e.target instanceof Node && !form.contains(e.target)) close(); });
+    // Closed by focus leaving the box and its results for somewhere else, and by a press anywhere
+    // else: pointerdown, not click, since iOS doesn't send a tap on something that isn't a control
+    // up to the document as a click.
+    form.addEventListener("focusout", (e) => {
+      // Focus moving to an ancestor is a click on a result WebKit doesn't focus: let it land.
+      const to = e.relatedTarget;
+      if (to instanceof Node && !form.contains(to) && !to.contains(form)) close();
+    });
+    document.addEventListener("pointerdown", (e) => {
+      if (e.target instanceof Node && !form.contains(e.target)) close();
+    });
   }
 </script>
