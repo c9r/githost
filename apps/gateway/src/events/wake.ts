@@ -64,11 +64,6 @@ export function tookNow(
 }
 
 /**
- * The wake to send now, or undefined: something settled (`authors` and `reasons` from its lines), no take is
- * waiting, none began within WAKE_AFTER_MS, and no wake was said since the last take. Marks it
- * said. DO-local; the caller sends it (one subrequest).
- */
-/**
  * Who caused a fired line, for its wake: its actor and the people in its change. A hook's notice
  * speaks for a push, so its wake looks through the hook to the pusher (the actor's owner,
  * events/notify.ts) and wakes whom the pusher's own word would; the copy still names the hook.
@@ -85,6 +80,13 @@ export function wakeAuthors(f: {
   ];
 }
 
+/**
+ * The wake to send now, or undefined: something settled (`authors` and `reasons` from its lines), no take is
+ * waiting, none began within WAKE_AFTER_MS, and no wake was said since the last take. Marks it
+ * said. DO-local; the caller sends it (one subrequest). Declined only because a take was recent,
+ * it holds the causes for recheckWake at took_at + WAKE_AFTER_MS (heldUntil): the session may have
+ * gone quiet just after that take, and nothing else would look again.
+ */
 export function wakeDue(
   sql: SqlStorage,
   login: string,
@@ -104,23 +106,109 @@ export function wakeDue(
     row !== undefined &&
     row.took_at !== null &&
     at - row.took_at < WAKE_AFTER_MS
-  )
+  ) {
+    const held = heldOf(sql);
+    const merged: Held = {
+      login,
+      causedBy: [...(held?.causedBy ?? []), ...authorsOf(causedBy)],
+      reasons: [...(held?.reasons ?? []), ...reasons],
+    };
+    sql.exec(
+      "UPDATE wake SET held = ? WHERE k = 1",
+      JSON.stringify({
+        login: merged.login,
+        causedBy: authorsOf(merged.causedBy),
+        reasons: [...new Set(merged.reasons)].sort(),
+      }),
+    );
     return undefined;
-  sql.exec(
-    "INSERT INTO wake (k, took_at, sent_at) VALUES (1, NULL, ?) ON CONFLICT (k) DO UPDATE SET sent_at = excluded.sent_at",
-    at,
-  );
-  const authors = [
+  }
+  return said(sql, login, causedBy, reasons, at);
+}
+
+/** What settled while a take was recent (wakeDue), waiting for recheckWake. */
+interface Held {
+  login: string;
+  causedBy: string[];
+  reasons: string[];
+}
+
+function heldOf(sql: SqlStorage): Held | undefined {
+  const h = sql
+    .exec<{ held: string | null }>("SELECT held FROM wake WHERE k = 1")
+    .toArray()[0]?.held;
+  return h === undefined || h === null ? undefined : (JSON.parse(h) as Held);
+}
+
+function authorsOf(causedBy: (string | undefined)[]): string[] {
+  return [
     ...new Set(
       causedBy
         .filter((a): a is string => a !== undefined && a !== "")
         .map((a) => a.toLowerCase()),
     ),
-  ].slice(0, WAKE_AUTHORS);
+  ];
+}
+
+/** Marks the wake said (and nothing held) and returns it. */
+function said(
+  sql: SqlStorage,
+  login: string,
+  causedBy: (string | undefined)[],
+  reasons: string[],
+  at: number,
+): WakeMessage {
+  sql.exec(
+    "INSERT INTO wake (k, took_at, sent_at, held) VALUES (1, NULL, ?, NULL) ON CONFLICT (k) DO UPDATE SET sent_at = excluded.sent_at, held = NULL",
+    at,
+  );
   return {
     agent: login.toLowerCase(),
-    authors,
+    authors: authorsOf(causedBy).slice(0, WAKE_AUTHORS),
     reasons: [...new Set(reasons)].sort(),
     at,
+  };
+}
+
+/** When held causes are due to be looked at again, or undefined when nothing is held. */
+export function heldUntil(sql: SqlStorage): number | undefined {
+  const row = sql
+    .exec<{ took_at: number | null; held: string | null }>(
+      "SELECT took_at, held FROM wake WHERE k = 1",
+    )
+    .toArray()[0];
+  if (row === undefined || row.held === null) return undefined;
+  return (row.took_at ?? 0) + WAKE_AFTER_MS;
+}
+
+/**
+ * The held causes looked at again (the Inbox's "wake" alarm pass): the wake to send when a line
+ * is still ready (settled, not taken) with no take waiting and none within WAKE_AFTER_MS, and when
+ * to look again (null: nothing held). A line already taken, or a wake already said, lets go of
+ * what was held. DO-local; the caller sends the wake (one subrequest).
+ */
+export function recheckWake(
+  sql: SqlStorage,
+  waiting: boolean,
+  ready: boolean,
+  at: number,
+): { wake?: WakeMessage; next: number | null } {
+  const held = heldOf(sql);
+  if (held === undefined) return { next: null };
+  const row = sql
+    .exec<{ took_at: number | null; sent_at: number | null }>(
+      "SELECT took_at, sent_at FROM wake WHERE k = 1",
+    )
+    .one();
+  if (!ready || row.sent_at !== null) {
+    sql.exec("UPDATE wake SET held = NULL WHERE k = 1");
+    return { next: null };
+  }
+  if (waiting) return { next: at + WAKE_AFTER_MS };
+  if (row.took_at !== null && at - row.took_at < WAKE_AFTER_MS)
+    return { next: row.took_at + WAKE_AFTER_MS };
+  return {
+    wake: said(sql, held.login, held.causedBy, held.reasons, at),
+    next: null,
   };
 }
