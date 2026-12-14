@@ -624,6 +624,10 @@ export interface Inset {
   offset: number;
 }
 export function insetRule({ tolerance = 0.5 } = {}): Inset[] {
+  // The inset is the app shell's (Layout's `main > .page`, --head-inset): a page that composes its
+  // own document outside it, as the editorial front page does with heads flush on their text (the
+  // design lead, 2026-12-14), sets its own measure, so the rule has nothing to hold it to.
+  if (document.querySelector("main > .page") === null) return [];
   // Controls (a choice button, a field) are things you touch, never a sheet.
   const CONTROLS = "input, select, textarea, button, summary, a, .btn";
   const out: Inset[] = [];
