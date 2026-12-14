@@ -555,13 +555,15 @@ export async function judge(x: JudgeInput): Promise<Judged> {
       r.ref,
       r.hooks.flatMap((i) => reg.hooks[i]?.name ?? []),
       HOOKS_WALL_MS,
+      r.builtin === null ? null : BUILTIN,
     );
     let v: Verdict =
       got === null
         ? { refuse: "the hooks gave no answer", by: MODULE }
         : got.verdict;
-    // Wrapped, never bypassed: a built-in's refusal stands whatever the program's hooks answered.
-    if (v === null && r.builtin !== null) v = r.builtin;
+    // Wrapped, never bypassed: a built-in's refusal stands whatever the program's hooks answered,
+    // and is said in the gateway's own words (never the sandbox's text under the built-in's name).
+    if ((v === null || v.by === BUILTIN) && r.builtin !== null) v = r.builtin;
     for (const h of got?.runs ?? [])
       out.runs.push(run(r, h.hook, h.outcome, h.message, h.ms));
     out.lines.push(...(got?.logs ?? []).map((l) => `${MODULE}: ${l}`));
