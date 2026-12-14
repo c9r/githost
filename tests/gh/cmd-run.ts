@@ -105,10 +105,14 @@ export default async function run(t: GhCtx) {
         "-i",
         "1",
       ]);
-      // --exit-status: gh exits non-zero unless the run succeeded (gh() rejects on that).
+      // --exit-status: gh exits non-zero unless the run succeeded (gh() rejects on that). The run
+      // races watch: drawn while going, its job reads "build (ID …)"; done before the first draw,
+      // "build in 6s (ID …)"; done before watch starts, gh says so and draws nothing.
+      const out = r.stdout + r.stderr;
       expect(
-        r.stdout.includes("build (ID") && r.stdout.includes("✓ main CI"),
-        `watch:\n${r.stdout.slice(-800)}`,
+        (/build( in \S+)? \(ID/.test(out) && out.includes("✓ main CI")) ||
+          out.includes("has already completed with 'success'"),
+        `watch:\n${out.slice(-800)}`,
       );
       eq(
         (await rest<WorkflowRun>(`repos/${full}/actions/runs/${id}`))
