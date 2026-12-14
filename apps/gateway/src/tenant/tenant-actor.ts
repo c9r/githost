@@ -13,7 +13,7 @@ const tenantPolicies: Queue.Policies<TenantMessage> = {};
 
 /** Dispatch a message to the aspect its prefix names. */
 async function receiveTenantMessage(
-  _access: { readonly context: Tenant.Context },
+  _access: Queue.ReceiveAccess<Tenant.Context>,
   message: TenantMessage,
 ): Promise<void> {
   throw new Error("Unknown actor-queue prefix: " + String(message));
