@@ -5,7 +5,7 @@
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { tenantStub } from "../src/env";
-import type { Tenant } from "../src/tenant";
+import { GAP_MS, type Tenant } from "../src/tenant";
 import migration12 from "../migrations/tenant/0012-access-login-case.sql";
 import type {
   OrgEvent,
@@ -938,5 +938,65 @@ describe("tenant index: leaving the org ends team memberships, whatever order th
   });
   it("a team membership after rejoining still counts, even when the removal comes late", async () => {
     expect(await run(9084, [12, 13, 10, 5])).toEqual(["u"]);
+  });
+});
+describe("tenant index: notify waits for a gap-free prefix, not the highest seq seen", () => {
+  const T = tenant(9060);
+  const name = "acme/gaps";
+  const ev = (seq: number, rid = 61): RepoEvent => ({
+    seq,
+    id: `${rid}:${seq}`,
+    repo: { id: rid, full_name: name, visibility: "private", tenant: 9060 },
+    type: seq === 1 ? "repository" : "push",
+    action: seq === 1 ? "created" : null,
+    actor: { id: 0, login: "o", type: "User" },
+    at: at(),
+    payload:
+      seq === 1
+        ? { collaborators: [{ login: "ann", role: "admin", refs: null }] }
+        : { ref: "refs/heads/main" },
+  });
+  const behind = async (seq: number) =>
+    (
+      (await T.stub().readersOf([{ repo: name, logins: ["ann"], seq }])) as {
+        behind?: string[];
+      }
+    ).behind?.includes(name) ?? false;
+
+  it("an event's notifications wait while one before it is still on its way, then go", async () => {
+    await T.ingest([ev(1)]);
+    await T.ingest([ev(3)]); // 2 is late
+    expect(await behind(4)).toBe(true); // seen 3, but 2 isn't applied
+    expect(await behind(2)).toBe(false);
+    await T.ingest([ev(2)]);
+    expect(await behind(4)).toBe(false);
+    await T.ingest([ev(2), ev(3)]); // redelivered: nothing moves back
+    expect(await behind(4)).toBe(false);
+  });
+
+  it("a gap older than GAP_MS (an event lost) holds nothing back", async () => {
+    await T.ingest([ev(6)]); // 4 and 5 never come
+    expect(await behind(7)).toBe(true);
+    await runInDurableObject(T.stub(), (_: Tenant, state) => {
+      state.storage.sql.exec("UPDATE seq_early SET at = at - ?", GAP_MS + 1000);
+    });
+    expect(await behind(7)).toBe(false);
+    // The next event moves the prefix past the gap, and on from there.
+    await T.ingest([ev(7)]);
+    expect(await behind(8)).toBe(false);
+    await runInDurableObject(T.stub(), (_: Tenant, state) => {
+      expect(
+        state.storage.sql
+          .exec<{ p: number }>(
+            "SELECT applied_seq AS p FROM repos WHERE id = 61",
+          )
+          .one().p,
+      ).toBe(7);
+      expect(
+        state.storage.sql
+          .exec("SELECT 1 FROM seq_early WHERE rid = 61")
+          .toArray(),
+      ).toEqual([]);
+    });
   });
 });

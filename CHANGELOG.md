@@ -12,6 +12,7 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 ## Unreleased
 
 - **Feature — issues:** `due` joins the default issue schema: the date someone needs the work by (`x-githost: {due: …}` renames it). Cards, conversations and MCP's issue reads say `due` and `past_due` (open, with its date passed). A parent names its open children due after it (`late`). The board read takes `?due=<date>`. A date never reorders a board, and nothing is sent when one passes.
+- **Fix — notifications:** notify waits for a repository's tenant to apply the events before the one it delivers, so it asks about the right readers. It counted the highest event the tenant had seen, and queues deliver out of order, so it could go ahead while an earlier event, such as a new collaborator's grant, was still on its way. It also waited eight seconds at most, then delivered to the readers known: a busy index could leave a just-added person untold, or tell a just-removed one. The tenant now tracks how far each repository is applied without a gap, and notify waits up to two minutes, twice as long each try. A gap a minute old (an event lost to the dead-letter queue) holds nothing back. **Migrations:** tenant migration 14 adds `applied_seq` and `seq_early`. No action needed.
 
 ## v0.7.19 (2026-12-14, b775ff9d)
 

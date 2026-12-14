@@ -91,8 +91,16 @@ class Packer {
   }
 }
 
-/** Retries while the repository's Tenant catches up on a repository's earlier events (then it delivers anyway). */
+/**
+ * Retries while the repository's Tenant catches up on a repository's earlier events, then it
+ * delivers anyway, to the readers the Tenant knows then: CATCH_UP_TRIES − 1 retries, of the
+ * consumer's max_retries (10). Each waits twice the last, up to CATCH_UP_MAX_S: 2 + 4 + 8 + 16 +
+ * 30 + 30 + 30 s, two minutes in all, so an index that lags a burst still gets the readers right.
+ */
 const CATCH_UP_TRIES = 8;
+export const CATCH_UP_MAX_S = 30;
+export const catchUpDelay = (attempts: number): number =>
+  Math.min(2 ** attempts, CATCH_UP_MAX_S);
 
 export async function notifyConsumer(
   batch: MessageBatch<QueueBody | InvolveMessage>,
@@ -259,7 +267,7 @@ export async function notifyConsumer(
   const resumes: { m: Message<NotifyBody>; after: string }[] = [];
   plan.forEach(({ m, want, cut: peopleCut }) => {
     if (want.seq !== undefined && behind.has(want.repo))
-      return m.retry({ delaySeconds: 1 });
+      return m.retry({ delaySeconds: catchUpDelay(m.attempts) });
     const ev = m.body;
     const repo = handleOf(ev.repo.full_name);
     const ok = new Set(readers[repo] ?? []);

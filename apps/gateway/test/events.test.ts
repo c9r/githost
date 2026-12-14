@@ -29,7 +29,7 @@ import { fakeBatch, fakeMessage } from "./batch";
 import { stringMatching } from "./matchers";
 import { envWith, NO_DIRECTORY, sink, tenantAnswering } from "./env-with";
 import { ROUTE_SENDS, ROUTER_BATCH, ROUTES, router } from "../src/events/queue";
-import { notifyConsumer } from "../src/events/notify";
+import { catchUpDelay, notifyConsumer } from "../src/events/notify";
 import { MAX_TEAM_MENTIONS, mentions, teamMentions } from "../src/issues/store";
 import {
   backoff,
@@ -296,7 +296,7 @@ describe("queues", () => {
     const m = fakeMessage(ev, 1);
     await notifyConsumer(fakeBatch("githost-notify", [m]), e);
     expect([m.retried, out.map((d) => d.login)]).toEqual([
-      { delaySeconds: 1 },
+      { delaySeconds: 2 },
       [],
     ]);
     applied = 2;
@@ -305,6 +305,52 @@ describe("queues", () => {
     expect([again.retried, out.map((d) => d.login)]).toEqual([
       null,
       // In recipient order (events/notify.ts keyOf): the actor's look, then the author.
+      ["a", "author"],
+    ]);
+  });
+
+  it("notify's wait for the tenant grows, and ends: past CATCH_UP_TRIES it delivers to the readers known", async () => {
+    expect([1, 2, 3, 4, 5, 6, 7].map(catchUpDelay)).toEqual([
+      2, 4, 8, 16, 30, 30, 30,
+    ]);
+    const out: { login: string }[] = [];
+    const asked: (number | undefined)[] = [];
+    const e = envWith({
+      DB_ACCOUNTS: NO_DIRECTORY,
+      // An index that never catches up: every ask with a seq is behind.
+      TENANT: tenantAnswering((xs) => {
+        const r: Readers = {};
+        for (const x of xs) {
+          asked.push(x.seq);
+          if (x.seq !== undefined) (r.behind ??= []).push(x.repo);
+          else r[x.repo] = x.logins;
+        }
+        return r;
+      }),
+      NOTIFY_DELIVER: sink(out),
+    });
+    const ev: RepoEvent = {
+      seq: 9,
+      id: "g:9",
+      repo: { id: 1, full_name: "acceptance/g", visibility: "private" },
+      type: "issue_comment",
+      action: "created",
+      actor: { id: 0, login: "a", type: "User" },
+      at: new Date().toISOString(),
+      payload: {},
+      notify: {
+        subject: { type: "Issue", number: 1, title: "t", url: "/x" },
+        participants: [{ login: "author", reason: "author" }],
+      },
+    };
+    const seventh = fakeMessage(ev, 7);
+    await notifyConsumer(fakeBatch("githost-notify", [seventh]), e);
+    expect([seventh.retried, out.length]).toEqual([{ delaySeconds: 30 }, 0]);
+    const eighth = fakeMessage(ev, 8);
+    await notifyConsumer(fakeBatch("githost-notify", [eighth]), e);
+    expect([eighth.retried, asked, out.map((d) => d.login)]).toEqual([
+      null,
+      [9, undefined],
       ["a", "author"],
     ]);
   });
