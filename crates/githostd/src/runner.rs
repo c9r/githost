@@ -344,12 +344,16 @@ impl Runner {
             ("GITHOST_URL", host.to_string()),
             ("GITHOST_AGENT", s.agent.login.clone()),
             ("GITHOST_SESSION", s.nonce.clone()),
-            // Git asks the runner for the agent's credential on githost, and only there.
-            ("GIT_CONFIG_COUNT", "2".into()),
-            ("GIT_CONFIG_KEY_0", format!("credential.{host}.helper")),
-            ("GIT_CONFIG_VALUE_0", helper),
-            ("GIT_CONFIG_KEY_1", format!("credential.{host}.useHttpPath")),
-            ("GIT_CONFIG_VALUE_1", "false".into()),
+            // Git asks the runner for the agent's credential on githost, and only there. The
+            // empty helper first clears every helper configured before it (system, global, the
+            // repository's), so nothing else, like the person's keychain, answers for githost.
+            ("GIT_CONFIG_COUNT", "3".into()),
+            ("GIT_CONFIG_KEY_0", "credential.helper".into()),
+            ("GIT_CONFIG_VALUE_0", String::new()),
+            ("GIT_CONFIG_KEY_1", format!("credential.{host}.helper")),
+            ("GIT_CONFIG_VALUE_1", helper),
+            ("GIT_CONFIG_KEY_2", format!("credential.{host}.useHttpPath")),
+            ("GIT_CONFIG_VALUE_2", "false".into()),
             ("GIT_AUTHOR_NAME", name.clone()),
             ("GIT_AUTHOR_EMAIL", email.clone()),
             ("GIT_COMMITTER_NAME", name),
@@ -364,7 +368,22 @@ impl Runner {
         // A temporary folder of the session's own: zsh writes here-documents under TMPPREFIX
         // (/tmp/zsh by default), which the sandbox refuses.
         let tmp = self.tmp_dir(s)?;
-        env.insert("TMPPREFIX".into(), format!("{}/zsh", tmp.display()).into());
+        // Everything else the session's shell depends on, set here: the daemon's environment
+        // may be another session's (session_env).
+        let person = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+        for (k, v) in crate::session_env::vars(
+            &crate::session_env::Paths {
+                tmp: &tmp,
+                files: &dir,
+                workdir: &s.workdir,
+            },
+            &person,
+            &self.cfg.blank_env,
+        )
+        .map_err(|e| format!("the session's environment: {e}"))?
+        {
+            env.insert(k, v.into());
+        }
         let mut sandbox = json!({
             "enabled": true,
             "filesystem": {

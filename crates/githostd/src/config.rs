@@ -32,6 +32,9 @@ pub struct Config {
     pub setting_sources: Option<String>,
     /// Load only githost's MCP server (`--strict-mcp-config`), not the person's.
     pub strict_mcp: bool,
+    /// More variable names to set empty in sessions, beside session_env::BLANK: what another
+    /// session's daemon environment may carry on this machine.
+    pub blank_env: Vec<String>,
     /// Environment variables carried from the runner's own environment into sessions, beyond the
     /// basics (PATH, HOME, USER, LOGNAME, SHELL, LANG, TMPDIR, CLAUDE_CONFIG_DIR). Anything named
     /// here reaches the agent: a credential named here works from wherever the agent sends it.
@@ -67,6 +70,7 @@ impl Default for Config {
             resume_repeats_flags: false,
             setting_sources: Some("project,local".into()),
             strict_mcp: true,
+            blank_env: Vec::new(),
             pass_env: Vec::new(),
             min_free_bytes: 5 << 30,
             reclaim_grace_secs: 24 * 3600,
