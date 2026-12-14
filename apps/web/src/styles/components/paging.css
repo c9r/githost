@@ -53,18 +53,11 @@
 }
 .pg-step:first-child { margin-right: var(--space-2); }
 .pg-step:last-child { margin-left: var(--space-2); }
-/* A phone keeps every number and shows Previous and Next as their chevrons (the word stays for
-   screen readers), so the row fits 390 on one line. */
+/* A phone keeps every number and shows Previous and Next as their chevrons (the word is
+   still each one's name, in its sr-only twin), so the row fits 390 on one line. */
 @media (max-width: 543.98px) {
   .pg-step { padding: 0 var(--space-2); }
-  .pg-word {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
+  .pg-word { display: none; }
   .pg-step:first-child { margin-right: 0; }
   .pg-step:last-child { margin-left: 0; }
 }

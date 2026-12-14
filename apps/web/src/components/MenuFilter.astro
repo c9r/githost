@@ -44,7 +44,7 @@ const note =
         ? `${tallyText(total)} ${word} matching "${value}".`
         : null;
 ---
-<form method="get" action={`${Astro.url.pathname}#${hash}`} class="menu-filter" role="search" aria-label={label}>
+<form method="get" action={`${Astro.url.pathname}#${hash}`} class="menu-filter">
   {keep.map(([k, v]) => <input type="hidden" name={k} value={v} />)}
   <div class="menu-filter-row">
     <Icon name="search" />

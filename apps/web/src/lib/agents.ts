@@ -82,10 +82,7 @@ export async function listMyAgents(
   api: Api,
   page = 1,
 ): Promise<Paged<OwnedAgent>> {
-  return (
-    (await listAgents(api, null, page)) ??
-    paged([], new Headers(), 1, 50)
-  );
+  return (await listAgents(api, null, page)) ?? paged([], new Headers(), 1, 50);
 }
 
 export async function createAgent(
