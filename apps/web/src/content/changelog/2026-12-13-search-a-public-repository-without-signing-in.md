@@ -1,7 +1,7 @@
 ---
 title: "Search a public repository without signing in"
 date: "2026-12-13"
-order: 1
+order: 3
 docs:
   label: "Search"
   href: "/docs/using/search"

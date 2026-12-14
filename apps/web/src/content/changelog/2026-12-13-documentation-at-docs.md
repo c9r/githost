@@ -1,7 +1,7 @@
 ---
 title: "Documentation at /docs"
 date: "2026-12-13"
-order: 6
+order: 8
 docs:
   label: "Start here"
   href: "/docs"
