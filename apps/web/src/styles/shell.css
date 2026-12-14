@@ -40,9 +40,9 @@
 .brand-name {
   letter-spacing: -0.01em;
 }
-/* The identity's lockup: the curl-G and the wordmark, its ascender 20px high (brand-lead), 18px on phones
+/* The identity's lockup: the G critter and the wordmark, its ascender 20px high (brand-lead), 18px on phones
    (in the drawer); the dark drawing in dark. The drawing's height is 1.817 × the ascender (133 of 73.2 units).
-   The curl-G overshoots the baseline and the ascender exactly as the word's o and s do: 1.2 of the lockup's
+   The G overshoots the baseline and the ascender exactly as the word's o and s do: 1.2 of the lockup's
    units each way (0.33px at 1x). The same as the font (the owner). Its viewBox keeps the g's descender, so a centered box puts the word's baseline below the
    nav's: it is lifted onto that baseline (measured with Red Hat Text beside it: 4.5px at 20px, 3.5px at
    18px). No settle: the brand's motion waits for an arrival to tie it to. */
