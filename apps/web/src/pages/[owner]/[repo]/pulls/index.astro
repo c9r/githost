@@ -7,7 +7,7 @@ import Button from "../../../../components/Button.astro";
 import Flash from "../../../../components/Flash.astro";
 import PageHeader from "../../../../components/PageHeader.astro";
 import Pagination from "../../../../components/Pagination.astro";
-import SubNav from "../../../../components/SubNav.astro";
+import ListState from "../../../../components/ListState.astro";
 import IssueLabel from "../../../../components/collab/IssueLabel.astro";
 import ListSheet from "../../../../components/collab/ListSheet.astro";
 import PullRow from "../../../../components/collab/PullRow.astro";
@@ -64,7 +64,7 @@ const caption = `${state === "all" ? "All" : state === "open" ? "Open" : "Closed
         {canOpen ? "Push a branch, then open one from it." : "No one has proposed a change here yet."}
       </Blankslate>
     ) : <ListSheet caption={caption} empty={list.items.length === 0}>
-      <SubNav slot="tabs" label="Pull request state" items={[
+      <ListState slot="tabs" label="Pull request state" items={[
         { label: "Open", href: at("open"), icon: "git-pull-request", count: nOpen, current: state === "open" },
         { label: "Closed", href: at("closed"), icon: "check", count: nClosed, current: state === "closed" },
         { label: "All", href: at("all"), current: state === "all" },

@@ -13,7 +13,7 @@ import Icon from "./Icon.astro";
 import Label from "./Label.astro";
 import Oid from "./Oid.astro";
 import Ref from "./Ref.astro";
-import SubNav from "./SubNav.astro";
+import ListState from "./ListState.astro";
 import Time from "./Time.astro";
 import Who from "./Who.astro";
 import ListRow from "./collab/ListRow.astro";
@@ -105,7 +105,7 @@ const many = !within || /(^|\s)repo:/.test(q);
 
   <section class="sr-sheet" aria-labelledby="results-h">
     <div class="sr-head">
-      <SubNav label="Search type" items={kinds.map((k) => ({ label: k.label, href: tabHref(k.key), icon: k.icon, current: k.key === K.key }))} />
+      <ListState label="Search type" items={kinds.map((k) => ({ label: k.label, href: tabHref(k.key), icon: k.icon, current: k.key === K.key }))} />
       {result && (
         <div class="sr-count">
           <h2 id="results-h" aria-live="polite">{total === 0 ? "No results" : `${total.toLocaleString("en")} ${total === 1 ? K.noun[0] : K.noun[1]}`}</h2>
@@ -273,22 +273,10 @@ const many = !within || /(^|\s)repo:/.test(q);
   .sr-field > :global(svg) { position: absolute; left: var(--space-3); color: var(--fg-muted); pointer-events: none; }
   .sr-field input { flex: 1; min-width: 0; height: var(--control-lg); padding-left: 2.25rem; font-size: var(--text-body); box-shadow: var(--shadow-card); }
   .sr-hint { margin: 0; font-size: var(--text-meta); color: var(--fg-muted); max-width: 70rem; }
-  /* The results: one sheet, the kinds as tabs in its head (as a list's states are), the count at its right. */
+  /* The results: one sheet, the kinds in its head, as a list's states are, the count at its right. */
   .sr-sheet { border: 1px solid var(--border-surface); border-radius: var(--radius-container); background: var(--bg-canvas); box-shadow: var(--shadow-card); min-width: 0; }
-  .sr-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-4); padding: var(--space-2) var(--sheet-inset); padding-inline-start: calc(var(--sheet-inset) - var(--space-2)); border-bottom: 1px solid var(--border-default); background: var(--bg-subtle); }
-  /* Four tabs don't fit a phone: they wrap to a second line rather than scroll out of sight (lead, 2026-12-12). */
-  .sr-head :global(.subnav ul) { gap: var(--space-1); border: 0; background: transparent; flex-wrap: wrap; overflow: visible; }
-  @media (max-width: 33.99rem) {
-    /* The library's phone rule gives four tabs equal columns, which cuts "Pull requests": here they wrap at their own width instead. */
-    .sr-head :global(.subnav) { overflow: visible; mask-image: none; }
-    .sr-head :global(.subnav ul) { display: flex; }
-  }
-  .sr-head :global(.subnav li + li) { border-left: 0; }
-  /* The tabs' padding hangs outside the inset, so the first tab's icon starts at it. */
-  .sr-head :global(.subnav a) { border: 0; background: transparent; color: var(--fg-muted); font-weight: var(--fw-medium); padding: var(--space-2); min-height: 2rem; box-shadow: inset 0 -2px 0 transparent; }
-  .sr-head :global(.subnav a:hover) { color: var(--fg-default); background: transparent; }
-  .sr-head :global(.subnav a[aria-current="page"]) { background: transparent; color: var(--fg-default); box-shadow: inset 0 -2px 0 var(--fg-accent); }
-  .sr-head :global(.subnav a .octicon) { color: inherit; }
+  .sr-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-4); padding: var(--space-2) var(--sheet-inset); border-bottom: 1px solid var(--border-default); background: var(--bg-subtle); }
+  /* The kinds are ListState, which wraps on a phone rather than hiding a kind off the edge. */
   .sr-count { display: flex; align-items: baseline; gap: var(--space-2); }
   .sr-count h2 { margin: 0; font-size: var(--text-sm); font-weight: var(--fw-medium); }
   .sr-page { font-size: var(--text-sm); color: var(--fg-muted); }

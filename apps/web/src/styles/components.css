@@ -432,6 +432,42 @@
   /* The strip scrolls, so it clips anything outside a tab: the halo goes inside, under the ring. */
   box-shadow: inset 0 0 0 calc(var(--focus-width) + 5px) color-mix(in oklab, var(--focus-color) 22%, transparent);
 }
+/* A strip that doesn't fit: a chevron button over each faded side with more (UnderlineNav), so a
+   tab cut by the edge reads as "more this way", never as the strip's end. It scrolls the strip. */
+.tabstrip {
+  position: relative;
+  min-width: 0;
+}
+.tabstrip-more {
+  display: none;
+  position: absolute;
+  top: 50%;
+  translate: 0 -50%;
+  align-items: center;
+  justify-content: center;
+  width: var(--control-sm);
+  height: var(--control-sm);
+  padding: 0;
+  border: 1px solid var(--border-default);
+  border-radius: 50%;
+  background: var(--bg-canvas);
+  color: var(--fg-default);
+  box-shadow: var(--shadow-card);
+  cursor: pointer;
+}
+.tabstrip-more:hover {
+  background: var(--bg-hover);
+}
+.tabstrip-more[data-dir="start"] {
+  left: 0;
+}
+.tabstrip-more[data-dir="end"] {
+  right: 0;
+}
+.tabstrip:has(> .underline-nav:is([data-more="end"], [data-more="both"])) > .tabstrip-more[data-dir="end"],
+.tabstrip:has(> .underline-nav:is([data-more="start"], [data-more="both"])) > .tabstrip-more[data-dir="start"] {
+  display: inline-flex;
+}
 /* Reserve the bold width so the row doesn't shift when the current tab changes. */
 .underline-nav-label {
   display: inline-grid;
@@ -444,7 +480,58 @@
   overflow: hidden;
 }
 
-/* ---- SubNav (segmented links between views) */
+/* ---- ListState (a list's state: Open / Closed / All, in the list's head). A choice within the
+   list, so not a tab: no underline. The chosen state sits on a quiet neutral pill in ink, weight
+   500; the others are muted words. Counts stay on each. Wraps rather than scrolls: a list has few
+   states, and none is ever hidden off an edge. */
+.lstate ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+.lstate a {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-height: var(--control-sm);
+  padding: 0 var(--space-2);
+  padding-block: max(0px, calc((var(--control-sm) - 1lh) / 2));
+  border-radius: var(--radius-control);
+  color: var(--fg-muted);
+  white-space: nowrap;
+  text-decoration: none;
+}
+.lstate a > .octicon { align-self: baseline; position: relative; top: calc((16px - 1cap) / 2); margin-block-start: calc(1cap - 16px); flex-shrink: 0; color: inherit; } /* an icon among words: on their baseline, its middle on their cap height's */
+.lstate a:hover {
+  color: var(--fg-default);
+  text-decoration: none;
+}
+.lstate a[aria-current="page"] {
+  background: var(--bg-neutral);
+  color: var(--fg-default);
+  font-weight: var(--fw-medium);
+}
+.lstate a:focus-visible {
+  outline-offset: 0;
+}
+/* The chosen state's weight doesn't move the row: each label reserves its medium width. */
+.lstate-label {
+  display: inline-grid;
+}
+.lstate-label::after {
+  content: attr(data-text);
+  font-weight: var(--fw-medium);
+  height: 0;
+  visibility: hidden;
+  overflow: hidden;
+}
+
+/* ---- SubNav: a segmented control, which switches between views of one thing (a file's Code or
+   Blame; Unified or Split). Never a filter (ListState, menus) and never navigation between pages
+   of a repository (UnderlineNav). */
 .subnav ul {
   /* baseline: a control on a line of its own; no text shares its line, so its baseline never shows. */
   list-style: none;

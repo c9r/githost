@@ -1,0 +1,33 @@
+---
+/**
+ * A list's state toggle: Open 12 · Closed 40 · All, in the list's own head (ListSheet's `tabs`
+ * slot). A choice within this list, so it reads as one: the chosen state on a quiet filled pill in
+ * ink, the others muted words, each with its count. No underline (that's a tab, which navigates
+ * between pages, flush on its divider: UnderlineNav) and no bordered group (a segmented control
+ * switches between views of one thing). Each state is a link with its own URL; the chosen one is
+ * aria-current="page". docs/contributing/ui.md "Tabs, states, filters and views".
+ *
+ * @example <ListState label="Issue state" items={[{ label: "Open", href: "?state=open", count: 12, current: true }]} />
+ */
+import type { IconName } from "./icons";
+import Counter from "./Counter.astro";
+import Icon from "./Icon.astro";
+interface Props {
+  /** The landmark's name ("Issue state"). */
+  label: string;
+  items: { label: string; href: string; icon?: IconName; count?: number | null; current?: boolean }[];
+  class?: string;
+}
+const { label, items, class: cls } = Astro.props;
+---
+<nav class:list={["lstate", cls]} aria-label={label}>
+  <ul>
+    {items.map((t) => (
+      <li>
+        <a href={t.href} aria-current={t.current ? "page" : undefined}>
+          {t.icon && <Icon name={t.icon} />}<span class="lstate-label" data-text={t.label}>{t.label}</span>{t.count != null && <Counter n={t.count} />}
+        </a>
+      </li>
+    ))}
+  </ul>
+</nav>

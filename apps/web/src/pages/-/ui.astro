@@ -34,6 +34,7 @@ import RepoHeader from "../../components/RepoHeader.astro";
 import Specimen from "../../components/Specimen.astro";
 import StateLabel from "../../components/StateLabel.astro";
 import SubNav from "../../components/SubNav.astro";
+import ListState from "../../components/ListState.astro";
 import Time from "../../components/Time.astro";
 import UnderlineNav from "../../components/UnderlineNav.astro";
 import Who from "../../components/Who.astro";
@@ -226,7 +227,7 @@ const iconNames = Object.keys(ICONS) as IconName[];
 
     <section id="navigation" aria-labelledby="navigation-h">
       <h2 id="navigation-h">Navigation</h2>
-      <Specimen title="UnderlineNav" note="tabs between pages: repository, profile, organization" wide>
+      <Specimen title="UnderlineNav" note="tabs move between pages: the repository, its Code views, a profile; underlined, flush on the divider; chevrons over a side with more" wide>
         <UnderlineNav label="Example tabs" items={[{ label: "Code", href: "#navigation", icon: "code", current: true }, { label: "Issues", href: "#navigation", icon: "issue-opened", count: 12, countLabel: "open" }, { label: "Pull requests", href: "#navigation", icon: "git-pull-request", count: 3, countLabel: "open" }, { label: "Actions", href: "#navigation", icon: "play" }, { label: "Settings", href: "#navigation", icon: "gear" }]} />
       </Specimen>
       <Specimen title="The current-item bar" note="one rule for every selected tab: a flat 2px clay bar; the header's sections use it too">
@@ -234,9 +235,11 @@ const iconNames = Object.keys(ICONS) as IconName[];
           <nav class="sections" aria-label="Example sections"><ul><li><a href="#navigation">Overview</a></li><li><a href="#navigation" aria-current="page">Repositories</a></li><li><a href="#navigation">Agents</a></li><li><a href="#navigation">Activity</a></li></ul></nav>
         </div>
       </Specimen>
-      <Specimen title="SubNav" note="segmented links between views of one thing, and state filters; the current one on the selected fill">
-        <SubNav label="Example views" items={[{ label: "Files", href: "#navigation", icon: "file-directory-fill", current: true }, { label: "Commits", href: "#navigation", icon: "git-commit" }, { label: "Ref log", href: "#navigation", icon: "history" }]} />
-        <SubNav label="Example filter" items={[{ label: "Open", href: "#navigation", count: 4 }, { label: "Closed", href: "#navigation", count: 28, current: true }, { label: "All", href: "#navigation" }]} />
+      <Specimen title="ListState" note="a list's state, a choice within the list, in its own head: the chosen one on a quiet pill in ink, the others muted; never an underline">
+        <ListState label="Example state" items={[{ label: "Open", href: "#navigation", icon: "issue-opened", count: 4, current: true }, { label: "Closed", href: "#navigation", icon: "issue-closed", count: 28 }, { label: "All", href: "#navigation" }]} />
+      </Specimen>
+      <Specimen title="SubNav" note="a segmented control: switches between views of one thing (a file's Code or Blame); never a filter, never navigation">
+        <SubNav label="Example views" items={[{ label: "Code", href: "#navigation", icon: "code", current: true }, { label: "Blame", href: "#navigation", icon: "history" }]} />
       </Specimen>
       <Specimen title="Breadcrumbs and Pagination" note="where a page sits; cursor paging">
         <Breadcrumbs items={[{ label: "Agents", href: "#navigation" }, { label: "builder-7", href: "#navigation" }, { label: "Tokens" }]} />

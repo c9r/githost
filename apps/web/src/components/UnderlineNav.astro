@@ -1,8 +1,15 @@
 ---
 /**
- * Tabs that navigate between pages: the repository tabs, a profile's sections. The current one
- * is underlined and aria-current="page". On narrow screens the row scrolls sideways rather than
- * wrapping or clipping. (Tabs that switch content in place are not used: every view has a URL.)
+ * Tabs that navigate between pages: the repository tabs, the Code tab's views, a profile's
+ * sections, a pull request's. The current one is underlined, flush on the divider under the strip,
+ * and aria-current="page". (Tabs that switch content in place are not used: every view has a URL.
+ * A list's state is ListState; views of one thing are a SubNav.)
+ *
+ * On narrow screens the strip scrolls sideways rather than wrapping. A side with more tabs fades,
+ * and a chevron button sits over the fade, so a tab cut by the edge never reads as the end of the
+ * strip; it scrolls the strip by most of its width. The buttons are for pointers: a keyboard moves
+ * through the tabs themselves (each scrolls into view as it takes focus), so they are out of the
+ * tab order and hidden from assistive technology. The Layout script marks the sides with more.
  *
  * @example <UnderlineNav label="Repository" items={[{ label: "Code", href: "/acceptance/atlas", icon: "code", current: true }]} />
  */
@@ -26,15 +33,19 @@ interface Props {
 }
 const { label, items, class: cls } = Astro.props;
 ---
-<nav class:list={["underline-nav", cls]} aria-label={label}>
-  <ul>
-    {items.map((t) => (
-      <li>
-        <a href={t.href} aria-current={t.current ? "page" : undefined}>
-          {t.icon && <Icon name={t.icon} />}<span class="underline-nav-label" data-text={t.label}>{t.label}</span>
-          {t.count != null && t.count > 0 && <Counter n={t.count} srLabel={t.countLabel} />}
-        </a>
-      </li>
-    ))}
-  </ul>
-</nav>
+<div class:list={["tabstrip", cls]}>
+  <nav class="underline-nav" aria-label={label}>
+    <ul>
+      {items.map((t) => (
+        <li>
+          <a href={t.href} aria-current={t.current ? "page" : undefined}>
+            {t.icon && <Icon name={t.icon} />}<span class="underline-nav-label" data-text={t.label}>{t.label}</span>
+            {t.count != null && t.count > 0 && <Counter n={t.count} srLabel={t.countLabel} />}
+          </a>
+        </li>
+      ))}
+    </ul>
+  </nav>
+  <button type="button" class="tabstrip-more" data-dir="start" tabindex="-1" aria-hidden="true"><Icon name="chevron-left" /></button>
+  <button type="button" class="tabstrip-more" data-dir="end" tabindex="-1" aria-hidden="true"><Icon name="chevron-right" /></button>
+</div>

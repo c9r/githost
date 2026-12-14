@@ -5,7 +5,7 @@
 import IdentityMark from "../../components/IdentityMark.astro";
 import Label from "../../components/Label.astro";
 import PageHeader from "../../components/PageHeader.astro";
-import SubNav from "../../components/SubNav.astro";
+import ListState from "../../components/ListState.astro";
 import Time from "../../components/Time.astro";
 import Layout from "../../layouts/Layout.astro";
 import type { EventPage, GitEvent, Principal } from "../../lib/api";
@@ -61,7 +61,7 @@ const access = (p: Principal) => VERB.map(([role, verb]) => ({ verb, repos: (p.r
   </PageHeader>
   <div class="ag">
     {orgs.length > 0 && (
-      <SubNav label="Whose repositories" class="code-nav" items={[
+      <ListState label="Whose repositories" items={[
         { label: "Yours", href: "/agents", current: org === null },
         ...orgs.map((o) => ({ label: o, href: `/agents?org=${encodeURIComponent(o)}`, current: org === o })),
       ]} />

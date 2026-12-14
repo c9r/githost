@@ -732,52 +732,27 @@ main:focus {
   /* Focused only programmatically (skip link); the content itself is the cue. */
   outline: none;
 }
-/* The Code tab's views (Files, Branches, Tags…) sit under the repository tabs as a second, quieter
-   level: plain links on the page, the current one a sand pill. A bordered button group there read
-   as a toolbar of actions and outweighed the page's own title. */
-/* Components own no outer margin; what places them spaces them. The layout puts the Code views
-   in .page (not a stack), so it gives the space below them. */
+/* The Code tab's views (Files, Branches, Tags…) are tabs too: they move between pages. A second,
+   quieter strip under the repository's tabs, flush on its own divider: shorter tabs in muted words,
+   the current one in ink with the underline. Components own no outer margin; the layout puts the
+   Code tabs in .page (not a stack), so it gives the space below them. */
 .page > .code-nav {
   margin-bottom: var(--space-5);
+  border-bottom: 1px solid var(--border-muted);
 }
-.subnav.code-nav ul {
-  border: 0;
-  border-radius: 0;
-  overflow: visible;
+.code-nav .underline-nav ul {
   gap: var(--space-1);
 }
-.subnav.code-nav li + li {
-  border-left: 0;
-}
-.subnav.code-nav a {
-  min-height: var(--control-sm, 1.75rem);
-  border-radius: var(--radius-control);
+.code-nav .underline-nav a {
+  min-height: 2.5rem;
+  padding-block: max(0px, calc((2.5rem - 1lh) / 2));
   color: var(--fg-muted);
-  font-weight: var(--fw-regular, 400);
+  font-size: var(--text-sm);
 }
-.subnav.code-nav a:hover {
+.code-nav .underline-nav a:hover,
+.code-nav .underline-nav a[aria-current="page"] {
   color: var(--fg-default);
 }
-.subnav.code-nav a[aria-current="page"] {
-  color: var(--fg-default);
-  font-weight: var(--fw-medium);
-}
-/* Overflowing (phones), the views are one row that scrolls sideways, as the repository tabs are:
-   SubNav's script centers the current one and marks the side with more, which fades the same way. */
-.subnav.code-nav {
-  overflow-x: auto;
-  scrollbar-width: none;
-  position: relative;
-}
-.page > .subnav.code-nav ul:has(> li) {
-  flex-wrap: nowrap;
-}
-.subnav.code-nav li {
-  flex-shrink: 0;
-}
-.subnav.code-nav[data-more="end"] { mask-image: linear-gradient(to right, #000 calc(100% - 5rem), transparent calc(100% - 1.5rem)); }
-.subnav.code-nav[data-more="start"] { mask-image: linear-gradient(to left, #000 calc(100% - 5rem), transparent calc(100% - 1.5rem)); }
-.subnav.code-nav[data-more="both"] { mask-image: linear-gradient(to right, transparent 1.5rem, #000 5rem, #000 calc(100% - 5rem), transparent calc(100% - 1.5rem)); }
 
 .breadcrumbs ol {
   list-style: none;
@@ -870,6 +845,7 @@ main:focus {
   .settings-nav a[aria-current="page"],
   .menu-list a[aria-current="page"],
   .subnav a[aria-current="page"],
+  .lstate a[aria-current="page"],
   .icon-btn[aria-current="page"] {
     forced-color-adjust: none;
     background: SelectedItem;
@@ -878,7 +854,8 @@ main:focus {
   .nav-list a[aria-current="page"] .octicon,
   .settings-nav a[aria-current="page"] .octicon,
   .menu-list a[aria-current="page"] .octicon,
-  .subnav a[aria-current="page"] .octicon {
+  .subnav a[aria-current="page"] .octicon,
+  .lstate a[aria-current="page"] .octicon {
     color: inherit;
   }
 }

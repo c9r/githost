@@ -10,7 +10,7 @@ import IdentityMark from "../../../../components/IdentityMark.astro";
 import Menu from "../../../../components/Menu.astro";
 import PageHeader from "../../../../components/PageHeader.astro";
 import Pagination from "../../../../components/Pagination.astro";
-import SubNav from "../../../../components/SubNav.astro";
+import ListState from "../../../../components/ListState.astro";
 import Time from "../../../../components/Time.astro";
 import Who from "../../../../components/Who.astro";
 import IssueLabel from "../../../../components/collab/IssueLabel.astro";
@@ -80,7 +80,7 @@ const caption = `${f.state === "all" ? "All" : f.state === "open" ? "Open" : "Cl
 
     {filtered && <p class="small">Showing issues {desc}. <a href={repoIssuesPath(name, { state: f.state })}>Clear filters</a></p>}
     <ListSheet caption={caption} empty={list.subjects.length === 0}>
-      <SubNav slot="tabs" label="Issue state" items={[
+      <ListState slot="tabs" label="Issue state" items={[
         { label: "Open", href: at({ state: "open" }), icon: "issue-opened", count: nOpen, current: f.state === "open" },
         { label: "Closed", href: at({ state: "closed" }), icon: "issue-closed", count: nClosed, current: f.state === "closed" },
         { label: "All", href: at({ state: "all" }), current: f.state === "all" },

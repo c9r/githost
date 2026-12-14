@@ -4710,7 +4710,8 @@ try {
       }
       const counted = (html: string, word: string, n: number) =>
         new RegExp(
-          `${word}<span class="counter"><span class="sr-only">, </span>${n}</span>`,
+          // The label may sit in its own span (ListState reserves its chosen weight with one).
+          `${word}(?:</span>)?<span class="counter"><span class="sr-only">, </span>${n}</span>`,
         ).test(html);
       const page = "/acceptance/isl/issues";
       const r = await b.get(page);
@@ -4725,7 +4726,7 @@ try {
       );
       expect(
         counted(r.html, "Open", 3) && counted(r.html, "Closed", 1),
-        `both states counted: ${(r.html.match(/(Open|Closed)<span class="counter">.{0,60}/g) ?? []).join(" | ")}`,
+        `both states counted: ${(r.html.match(/(Open|Closed)(?:<\/span>)?<span class="counter">.{0,60}/g) ?? []).join(" | ")}`,
       );
       expect(
         /href="\/acceptance\/isl\/record\/projects\/web\/issues\/tabs\.md"/.test(

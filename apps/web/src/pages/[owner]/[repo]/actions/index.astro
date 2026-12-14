@@ -15,7 +15,7 @@ import ListRow from "../../../../components/collab/ListRow.astro";
 import ListSheet from "../../../../components/collab/ListSheet.astro";
 import Icon from "../../../../components/Icon.astro";
 import { lookOf } from "../../../../components/states";
-import SubNav from "../../../../components/SubNav.astro";
+import ListState from "../../../../components/ListState.astro";
 import Time from "../../../../components/Time.astro";
 import Who from "../../../../components/Who.astro";
 import Layout from "../../../../layouts/Layout.astro";
@@ -81,7 +81,7 @@ const title = wf ? wf.name : "All workflows";
           {canWrite ? <>Add a workflow under <code>.github/workflows/</code> and push: it runs on pushes and pull requests, and its jobs report here and as checks on the commit.</> : "This repository has no workflows yet."}
         </Blankslate>
       ) : <ListSheet caption={`${total_count} ${total_count === 1 ? "run" : "runs"}${wf ? ` of ${wf.name}` : ""}, newest first`} empty={runs.length === 0}>
-        <SubNav slot="tabs" label="Filter runs by status" items={statuses.map((s) => ({ label: s.label, href: at({ status: s.v }), current: filter.status === s.v }))} />
+        <ListState slot="tabs" label="Filter runs by status" items={statuses.map((s) => ({ label: s.label, href: at({ status: s.v }), current: filter.status === s.v }))} />
         <form slot="filters" method="get" action={actionsPath(name)} class="run-search" role="search" aria-label="Filter runs by branch and actor">
           {filter.workflow && <input type="hidden" name="workflow" value={filter.workflow} />}
           {filter.status && <input type="hidden" name="status" value={filter.status} />}
