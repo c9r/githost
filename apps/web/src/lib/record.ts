@@ -87,10 +87,10 @@ export type RecordBranch = {
   last: Commit;
 };
 /**
- * A change in the record's activity: the branch it's on and, on the root's page, the deepest
- * project it counts toward ("" the root project; absent from older summaries).
+ * A change in the record's activity: the branch it's on, and the deepest project it counts toward
+ * ("" the root project; docs/api/record.md "Activity's project").
  */
-export type RecordActivity = Commit & { branch: string; project?: string };
+export type RecordActivity = Commit & { branch: string; project: string };
 
 /** Who decided: the commit that set `decided`, and who pushed it as githost saw it (docs/api/record.md "Decisions"). */
 export type DecidedBy = {
