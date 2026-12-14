@@ -80,14 +80,14 @@ export async function overlap(t: Helpers) {
   const ana = await ok<Account>("POST", "/api/users", {
     body: { login: `ov-ana-${base}` },
   });
-  const botLogin = `ov-bot-${base}`;
-  await ok("POST", "/api/v3/user/agents", {
-    auth: bearer(ana),
-    body: { login: botLogin },
-  });
+  const { login: botLogin } = await ok<{ login: string }>(
+    "POST",
+    "/api/v3/user/agents",
+    { auth: bearer(ana), body: { login: `ov-bot-${base}` } },
+  );
   const minted = await ok<{ token: string }>(
     "POST",
-    `/api/v3/users/${botLogin}/tokens`,
+    `/api/v3/users/${encodeURIComponent(botLogin)}/tokens`,
     {
       auth: bearer(ana),
       body: {
@@ -98,16 +98,17 @@ export async function overlap(t: Helpers) {
       },
     },
   );
-  const bot = { name: botLogin, token: minted.token };
+  // Basic for an owned agent ignores the username (the token alone identifies it): the bare name serves the git URL.
+  const bot = { name: `ov-bot-${base}`, token: minted.token };
   // A second agent of ana's (the same-owner rule: both agents hear, ana doesn't).
-  const bot2Login = `ov-bot2-${base}`;
-  await ok("POST", "/api/v3/user/agents", {
-    auth: bearer(ana),
-    body: { login: bot2Login },
-  });
+  const { login: bot2Login } = await ok<{ login: string }>(
+    "POST",
+    "/api/v3/user/agents",
+    { auth: bearer(ana), body: { login: `ov-bot2-${base}` } },
+  );
   const minted2 = await ok<{ token: string }>(
     "POST",
-    `/api/v3/users/${bot2Login}/tokens`,
+    `/api/v3/users/${encodeURIComponent(bot2Login)}/tokens`,
     {
       auth: bearer(ana),
       body: {
@@ -118,7 +119,7 @@ export async function overlap(t: Helpers) {
       },
     },
   );
-  const bot2 = { name: bot2Login, token: minted2.token };
+  const bot2 = { name: `ov-bot2-${base}`, token: minted2.token };
   await ok("POST", "/api/repos", {
     body: {
       name: R,

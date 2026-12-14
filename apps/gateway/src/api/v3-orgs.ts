@@ -14,7 +14,7 @@ import {
   type RepoRef,
   scopedParts,
   slugify,
-  validLogin,
+  validAccountLogin,
   validRepoName,
   validTeamSlug,
 } from "../accounts/names";
@@ -81,7 +81,7 @@ const BASE = ["none", "read", "write", "admin"] as const;
 
 const login = (c: V3Ctx) => {
   const v = param(c, "username");
-  return validLogin(v) || v.toLowerCase() === ACCEPTANCE_ORG
+  return validAccountLogin(v) || v.toLowerCase() === ACCEPTANCE_ORG
     ? v
     : ghFail(404, "Not Found");
 };

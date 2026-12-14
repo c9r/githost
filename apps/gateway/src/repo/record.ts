@@ -450,13 +450,16 @@ function indexEmails(i: RawIssues | null): string[] {
   });
 }
 
-/** The login an email claims: `<name>@agents.invalid` (an agent's commits), else a noreply or githost address (pulls/people.ts). */
+/** The login an email claims: `<name>@agents.invalid` or an owned agent's `<owner>/<name>@agents.invalid` (an agent's commits), else a noreply or githost address (pulls/people.ts). */
 export function claimedLogin(
   email: string,
   origin: string | undefined,
 ): string | undefined {
   const e = email.trim().toLowerCase();
-  const agent = /^([a-z0-9](?:[a-z0-9-]{0,38}))@agents\.invalid$/.exec(e)?.[1];
+  const agent =
+    /^([a-z0-9][a-z0-9-]{0,38}(?:\/[a-z0-9][a-z0-9._-]{0,38})?)@agents\.invalid$/.exec(
+      e,
+    )?.[1];
   if (agent !== undefined) return agent;
   // Without the instance's public origin, githost writes its noreply addresses under `localhost`
   // (accounts/git-identity.ts noreplyHost), so those are read.

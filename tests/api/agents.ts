@@ -96,10 +96,11 @@ export async function agentsChecks(h: Helpers) {
       const ana = await ok<Account>("POST", "/api/users", {
         body: { login: `ana-${R}` },
       });
-      const bot = `ana-bot-${R}`;
+      const name = `ana-bot-${R}`;
+      const bot = `${ana.name}/${name}`;
       const made = await call<Agent>("POST", v3("/user/agents"), {
         auth: bearer(ana),
-        body: { login: bot, name: "Ana's bot" },
+        body: { login: name, name: "Ana's bot" },
       });
       eq(made.status, 201, `create: ${made.text}`);
       eq(
@@ -121,7 +122,7 @@ export async function agentsChecks(h: Helpers) {
         (
           await call("POST", v3("/user/agents"), {
             auth: bearer(ana),
-            body: { login: bot },
+            body: { login: name },
           })
         ).status,
         422,
@@ -131,11 +132,11 @@ export async function agentsChecks(h: Helpers) {
         (
           await call("POST", v3("/user/agents"), {
             auth: bearer(ana),
-            body: { login: ana.name },
+            body: { login: "repos" },
           })
         ).status,
         422,
-        "a taken login",
+        "a /users/{u}/… endpoint word",
       );
       eq(
         (
@@ -180,18 +181,23 @@ export async function agentsChecks(h: Helpers) {
         },
       });
       const mint = (b?: Record<string, unknown>) =>
-        call<AgentToken>("POST", v3(`/users/${bot}/tokens`), {
-          auth: bearer(ana),
-          body: b ?? {
-            name: "ci",
-            permissions: { contents: "write", metadata: "read" },
-            repositories: [`${ana.name}/x`],
-            expires_at: null,
+        call<AgentToken>(
+          "POST",
+          v3(`/users/${encodeURIComponent(bot)}/tokens`),
+          {
+            auth: bearer(ana),
+            body: b ?? {
+              name: "ci",
+              permissions: { contents: "write", metadata: "read" },
+              repositories: [`${ana.name}/x`],
+              expires_at: null,
+            },
           },
-        });
+        );
       const t1 = await mint();
       eq([t1.status, t1.json.expires_at], [201, null], `mint: ${t1.text}`);
-      const agent = { name: bot, token: t1.json.token };
+      // Basic for an owned agent ignores the username: the token alone identifies it.
+      const agent = { name, token: t1.json.token };
       const url = (a: Account) =>
         `http://${a.name}:${encodeURIComponent(a.token)}@127.0.0.1:${PORT}/${ana.name}/x.git`;
       const w = join(tmp, `agent-w-${R}`);
@@ -236,9 +242,13 @@ export async function agentsChecks(h: Helpers) {
         "agent reads the repo over the API",
       );
 
-      const rv = await call("DELETE", v3(`/user/agents/${bot}`), {
-        auth: bearer(ana),
-      });
+      const rv = await call(
+        "DELETE",
+        v3(`/user/agents/${encodeURIComponent(bot)}`),
+        {
+          auth: bearer(ana),
+        },
+      );
       eq(rv.status, 204, `revoke: ${rv.text}`);
       await sh("sh", ["-c", "echo 2 > f && git commit -qam two"], w);
       const p = await sh(
@@ -282,7 +292,7 @@ export async function agentsChecks(h: Helpers) {
 
       const back = await call<Agent>(
         "POST",
-        v3(`/user/agents/${bot}/restore`),
+        v3(`/user/agents/${encodeURIComponent(bot)}/restore`),
         { auth: bearer(ana) },
       );
       eq(
@@ -301,7 +311,7 @@ export async function agentsChecks(h: Helpers) {
         w,
         "push",
         "-q",
-        url({ name: bot, token: t2.json.token }),
+        url({ name, token: t2.json.token }),
         "HEAD:refs/heads/main",
       );
 
@@ -309,14 +319,17 @@ export async function agentsChecks(h: Helpers) {
         body: { login: `eve2-${R}` },
       });
       eq(
-        (await call("DELETE", v3(`/user/agents/${bot}`), { auth: bearer(eve) }))
-          .status,
+        (
+          await call("DELETE", v3(`/user/agents/${encodeURIComponent(bot)}`), {
+            auth: bearer(eve),
+          })
+        ).status,
         404,
         "someone else's agent",
       );
       eq(
         (
-          await call("POST", v3(`/users/${bot}/tokens`), {
+          await call("POST", v3(`/users/${encodeURIComponent(bot)}/tokens`), {
             auth: bearer(eve),
             body: { name: "x" },
           })
@@ -389,7 +402,7 @@ export async function agentsChecks(h: Helpers) {
       );
       eq(
         [...p1.json, ...p2.json].map((a) => a.login),
-        [...logins].sort(),
+        logins.map((l) => `${cy.name}/${l}`).sort(),
         "every agent once, by login",
       );
       const p3 = await ok<Agent[]>(
@@ -399,7 +412,10 @@ export async function agentsChecks(h: Helpers) {
       );
       eq(
         p3.map((a) => a.login),
-        [...logins].sort().slice(60, 90),
+        logins
+          .map((l) => `${cy.name}/${l}`)
+          .sort()
+          .slice(60, 90),
         "page=3 of 30",
       );
     },
@@ -430,12 +446,13 @@ export async function agentsChecks(h: Helpers) {
         auth: bearer(mem),
         body: { state: "active" },
       });
-      const bot = `aorg-bot-${R}`;
+      const name = `aorg-bot-${R}`;
+      const bot = `${org}/${name}`;
       eq(
         (
           await call("POST", v3(`/orgs/${org}/agents`), {
             auth: bearer(mem),
-            body: { login: bot },
+            body: { login: name },
           })
         ).status,
         403,
@@ -443,7 +460,7 @@ export async function agentsChecks(h: Helpers) {
       );
       const made = await call<Agent>("POST", v3(`/orgs/${org}/agents`), {
         auth: bearer(own),
-        body: { login: bot },
+        body: { login: name },
       });
       eq(
         [made.status, made.json.agent_owner],
@@ -474,9 +491,20 @@ export async function agentsChecks(h: Helpers) {
         404,
         "the acceptance org has no list",
       );
+      eq(made.json.login, bot, "the response's login is the full login");
       eq(
         (
-          await call("POST", v3(`/users/${bot}/tokens`), {
+          await call("POST", v3(`/orgs/${org}/teams`), {
+            auth: bearer(own),
+            body: { name },
+          })
+        ).status,
+        422,
+        "a team can't take an agent's name",
+      );
+      eq(
+        (
+          await call("POST", v3(`/users/${encodeURIComponent(bot)}/tokens`), {
             auth: bearer(own),
             body: { name: "t", permissions: { metadata: "read" } },
           })
@@ -486,27 +514,39 @@ export async function agentsChecks(h: Helpers) {
       );
       eq(
         (
-          await call("DELETE", v3(`/orgs/${org}/agents/${bot}`), {
-            auth: bearer(mem),
-          })
+          await call(
+            "DELETE",
+            v3(`/orgs/${org}/agents/${encodeURIComponent(bot)}`),
+            {
+              auth: bearer(mem),
+            },
+          )
         ).status,
         403,
         "member can't revoke",
       );
       eq(
         (
-          await call("DELETE", v3(`/orgs/${org}/agents/${bot}`), {
-            auth: bearer(own),
-          })
+          await call(
+            "DELETE",
+            v3(`/orgs/${org}/agents/${encodeURIComponent(bot)}`),
+            {
+              auth: bearer(own),
+            },
+          )
         ).status,
         204,
         "owner revokes",
       );
       eq(
         (
-          await call<Agent>("POST", v3(`/orgs/${org}/agents/${bot}/restore`), {
-            auth: bearer(own),
-          })
+          await call<Agent>(
+            "POST",
+            v3(`/orgs/${org}/agents/${encodeURIComponent(bot)}/restore`),
+            {
+              auth: bearer(own),
+            },
+          )
         ).json.revoked,
         false,
         "owner restores",
@@ -515,7 +555,7 @@ export async function agentsChecks(h: Helpers) {
   );
 
   await check(
-    "agents: a person's agent's repositories are listed for that person (owner = admin); an org's agent's for nobody",
+    "agents: a repository an agent creates is its owner's (owner/repo), and the agent administers it; an org's agent's is the org's",
     async () => {
       const ivy = await ok<Account>("POST", "/api/users", {
         body: { login: `ivy-${R}` },
@@ -525,47 +565,72 @@ export async function agentsChecks(h: Helpers) {
         auth: bearer(ivy),
         body: { login: iorg },
       });
-      const own = `ivy-bot-${R}`;
-      const orgs = `iorg-bot-${R}`;
-      await ok("POST", v3("/user/agents"), {
-        auth: bearer(ivy),
-        body: { login: own },
-      });
-      await ok("POST", v3(`/orgs/${iorg}/agents`), {
-        auth: bearer(ivy),
-        body: { login: orgs },
-      });
-      await ok("POST", "/api/repos", { body: { owner: own, name: "work" } });
-      await ok("POST", "/api/repos", { body: { owner: orgs, name: "work" } });
-      const mine = () =>
-        ok<Repo[]>("GET", v3("/user/repos?per_page=100"), {
+      const own = (
+        await ok<Agent>("POST", v3("/user/agents"), {
           auth: bearer(ivy),
-        });
+          body: { login: `ivy-bot-${R}` },
+        })
+      ).login;
+      const orgs = (
+        await ok<Agent>("POST", v3(`/orgs/${iorg}/agents`), {
+          auth: bearer(ivy),
+          body: { login: `iorg-bot-${R}` },
+        })
+      ).login;
+      // A full-access credential, as creating repositories needs (the administrator rotates it in).
+      const tokenOf = async (login: string) =>
+        (
+          await ok<{ token: string }>(
+            "POST",
+            `/api/principals/${encodeURIComponent(login)}/token`,
+          )
+        ).token;
+      const mk = (login: string) => tokenOf(login).then((token) => ({ token }));
+      const made = await ok<Repo>("POST", v3("/user/repos"), {
+        auth: bearer(await mk(own)),
+        body: { name: "work" },
+      });
+      eq(
+        made.full_name,
+        `${ivy.name}/work`,
+        "the agent's repository is its owner's",
+      );
+      const madeOrg = await ok<Repo>("POST", v3("/user/repos"), {
+        auth: bearer(await mk(orgs)),
+        body: { name: "work" },
+      });
+      eq(
+        madeOrg.full_name,
+        `${iorg}/work`,
+        "an org's agent's repository is the org's",
+      );
       const seen = await until(
-        mine,
-        (rs: Repo[]) => rs.some((r) => r.full_name === `${own}/work`),
-        "index: agent's repo for its owner",
+        () =>
+          ok<Repo[]>("GET", v3("/user/repos?per_page=100"), {
+            auth: bearer(ivy),
+          }),
+        (rs: Repo[]) => rs.some((r) => r.full_name === `${ivy.name}/work`),
+        "index: the agent's repo for its owner",
       );
       eq(
-        seen.find((r) => r.full_name === `${own}/work`)!.permissions.admin,
+        seen.find((r) => r.full_name === `${ivy.name}/work`)!.permissions.admin,
         true,
         "the owner administers it",
       );
       eq(
-        (await call("GET", v3(`/repos/${own}/work`), { auth: bearer(ivy) }))
-          .status,
+        (
+          await call(
+            "GET",
+            v3(
+              `/repos/${ivy.name}/work/collaborators/${encodeURIComponent(own)}/permission`,
+            ),
+            {
+              auth: bearer(ivy),
+            },
+          )
+        ).status,
         200,
-        "and can() agrees",
-      );
-      expect(
-        !seen.some((r) => r.full_name === `${orgs}/work`),
-        "an org-owned agent's repository gives the org's owner no reach",
-      );
-      eq(
-        (await call("GET", v3(`/repos/${orgs}/work`), { auth: bearer(ivy) }))
-          .status,
-        404,
-        "nor does can()",
+        "the agent's own role there reads back by its full login",
       );
     },
   );

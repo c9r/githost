@@ -98,8 +98,8 @@ describe("tenants in the directory", () => {
     const org_id = await idOf("ten-org");
     expect(await tenantOfAccount("ten-ann")).toBe(ann_id);
     expect(await tenantOfAccount("ten-org")).toBe(org_id);
-    expect(await tenantOfAccount("ten-bot")).toBe(ann_id);
-    expect(await tenantOfAccount("ten-obot")).toBe(org_id);
+    expect(await tenantOfAccount("ten-ann/ten-bot")).toBe(ann_id);
+    expect(await tenantOfAccount("ten-org/ten-obot")).toBe(org_id);
     expect(await tenantOfAccount("ten-acc")).toBe(await idOf("acceptance"));
     expect(
       await d1("SELECT kind, replicas FROM tenants WHERE id = ?", ann_id),
@@ -110,7 +110,7 @@ describe("tenants in the directory", () => {
     expect(
       await d1(
         "SELECT 1 AS x FROM tenants WHERE id = ?",
-        await idOf("ten-bot"),
+        await idOf("ten-ann/ten-bot"),
       ),
     ).toBeNull();
 
@@ -157,7 +157,7 @@ describe("tenants in the directory", () => {
     ).toBe(org_id);
     expect(
       await runInDurableObject(
-        acct("ten-obot"),
+        acct("ten-org/ten-obot"),
         (_i, s) => orgIdentity(s.storage.sql)?.tenant,
       ),
     ).toBe(org_id);
@@ -740,7 +740,7 @@ describe("principals from tenants (GET /api/agents)", () => {
       "cy sees the collaborators",
     );
     expect(repoNames(mine, "pr-cy")).toEqual(["pr-cy/notes:admin"]);
-    expect(repoNames(mine, "pr-cybot")).toEqual([]);
+    expect(repoNames(mine, "pr-cy/pr-cybot")).toEqual([]);
     expect(repoNames(mine, "pr-dee")).toEqual(["pr-cy/notes:writer"]);
     expect(mine.map((x) => x.name)).not.toContain("pr-olga");
     // dee's space: dee and the owner of what dee reads elsewhere; eve is on cy's repository, not dee's.
@@ -828,7 +828,7 @@ describe("principals from tenants (GET /api/agents)", () => {
     const org = await until(
       () => settle("/api/agents?org=pq-org", B),
       (ps) =>
-        ["pq-ann", "pq-bob", "pq-obot"].every((n) =>
+        ["pq-ann", "pq-bob", "pq-org/pq-obot"].every((n) =>
           ps.some((x) => x.name === n),
         ),
       "the org's people",

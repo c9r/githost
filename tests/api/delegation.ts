@@ -96,11 +96,11 @@ export async function run(t: Helpers) {
   const ana = await ok<{ name: string; token: string }>("POST", "/api/users", {
     body: { login: `dl-ana-${R}` },
   });
-  const anaBotLogin = `dl-anabot-${R}`;
-  await ok("POST", "/api/v3/user/agents", {
-    auth: bearer(ana),
-    body: { login: anaBotLogin },
-  });
+  const { login: anaBotLogin } = await ok<{ login: string }>(
+    "POST",
+    "/api/v3/user/agents",
+    { auth: bearer(ana), body: { login: `dl-anabot-${R}` } },
+  );
   const repo = `dl-${R}`;
   await ok("POST", "/api/repos", {
     body: {
@@ -118,7 +118,7 @@ export async function run(t: Helpers) {
   });
   const minted = await ok<{ token: string }>(
     "POST",
-    `/api/v3/users/${anaBotLogin}/tokens`,
+    `/api/v3/users/${encodeURIComponent(anaBotLogin)}/tokens`,
     {
       auth: bearer(ana),
       body: {
@@ -153,7 +153,15 @@ export async function run(t: Helpers) {
     writeFileSync(join(work, `${name}.txt`), `${name}\n`);
     await git(work, "add", ".");
     await git(work, "commit", "-qm", name);
-    await git(work, "push", "-q", remote(repo, who), `${name}:${name}`);
+    // Basic for an owned agent ignores the username (and `owner/name` can't sit in a URL's userinfo).
+    const basicName = who.name.slice(who.name.lastIndexOf("/") + 1);
+    await git(
+      work,
+      "push",
+      "-q",
+      remote(repo, { name: basicName, token: who.token }),
+      `${name}:${name}`,
+    );
     await git(work, "checkout", "-q", "main");
     return (
       await ok<{ number: number }>("POST", `${V}/pulls`, {

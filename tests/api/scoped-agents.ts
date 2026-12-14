@@ -1,0 +1,330 @@
+// Scoped agents (program project/platform issues/scoped-agents.md; ARCHITECTURE.md "Agents"): an
+// agent a user or organization owns is `owner/name`. What its owner and the agent rely on:
+// - POST /user/agents {login: "rev"} makes `owner/rev`, a Bot with agent_owner; a name that is one
+//   of GitHub's /users/{u}/… endpoints is refused;
+// - /users/owner%2Frev and /users/owner/rev both resolve, with gh, Octokit and plain HTTP, while
+//   /users/owner/repos is still the owner's repositories;
+// - the agent signs in by its token alone: Basic's username is ignored, so git works with any;
+// - its POST /user/repos creates in its owner's account;
+// - an organization's teams and agents share one set of names;
+// - `@owner/name` reaches the agent, and a bare name in the owner's repositories is the owner's
+//   agent before a user of that name; MCP's tools act as `owner/name`.
+import {
+  Client,
+  StreamableHTTPClientTransport,
+} from "@modelcontextprotocol/client";
+import { Octokit } from "@octokit/rest";
+import { findGh, run as runCmd } from "./v3.ts";
+import type { Helpers } from "./types.ts";
+
+interface Agent {
+  login: string;
+  type: string;
+  agent_owner: { login: string; type: string | null } | null;
+}
+interface Repo {
+  full_name: string;
+  owner: { login: string };
+}
+interface Thread {
+  reason: string;
+  repository: { full_name: string };
+  subject: { url: string };
+}
+
+export async function run(t: Helpers): Promise<void> {
+  const { BASE, check, eq, ok, call, git, tmp, mk, bearer, until } = t;
+  const expect: Helpers["expect"] = t.expect;
+  const owner = await mk("sco", "human");
+  // A person whose login is also the name of one of owner's agents: names only, never access.
+  const namesake = await mk("scn", "human");
+  const make = (login: string) =>
+    call<Agent>("POST", "/api/v3/user/agents", {
+      auth: bearer(owner),
+      body: { login },
+    });
+  const tokenOf = (login: string) =>
+    ok<{ token: string }>(
+      "POST",
+      `/api/principals/${encodeURIComponent(login)}/token`,
+    );
+  const rev = `${owner.name}/rev`;
+  const kin = `${owner.name}/${namesake.name}`;
+  let revToken = "";
+  let kinToken = "";
+
+  await check(
+    "scoped agents: an owner's agent is owner/name, a Bot whose owner says so",
+    async () => {
+      const made = await make("rev");
+      eq(made.status, 201, `made: ${made.text}`);
+      eq(
+        [made.json.login, made.json.type, made.json.agent_owner?.login],
+        [rev, "Bot", owner.name],
+        "the agent",
+      );
+      // A full login names the same agent; one naming another owner is refused.
+      const kinMade = await make(kin);
+      eq(kinMade.status, 201, `owner/name as given: ${kinMade.text}`);
+      eq(kinMade.json.login, kin, "the full login, as given");
+      eq((await make(`${namesake.name}/x`)).status, 422, "another's owner");
+      const reserved = await make("repos");
+      eq(reserved.status, 422, `a /users/{u}/… word: ${reserved.text}`);
+      expect(/reserved/.test(reserved.text), reserved.text);
+      revToken = (await tokenOf(rev)).token;
+      kinToken = (await tokenOf(kin)).token;
+    },
+  );
+
+  await check(
+    "scoped agents: /users/owner%2Fname and /users/owner/name both resolve; /users/owner/repos doesn't move",
+    async () => {
+      const enc = await ok<Agent>(
+        "GET",
+        `/api/v3/users/${encodeURIComponent(rev)}`,
+      );
+      const lit = await ok<Agent>("GET", `/api/v3/users/${rev}`);
+      eq([enc.login, lit.login], [rev, rev], "both forms");
+      const repos = await call<unknown[]>(
+        "GET",
+        `/api/v3/users/${owner.name}/repos`,
+      );
+      eq(
+        [repos.status, Array.isArray(repos.json)],
+        [200, true],
+        "the owner's repositories",
+      );
+      // Its tokens, by its owner, in both forms.
+      for (const p of [encodeURIComponent(rev), rev])
+        eq(
+          (
+            await call("GET", `/api/v3/users/${p}/tokens`, {
+              auth: bearer(owner),
+            })
+          ).status,
+          200,
+          `tokens at /users/${p}`,
+        );
+    },
+  );
+
+  await check(
+    "scoped agents: Octokit and gh read both /users forms",
+    async () => {
+      const kit = new Octokit({
+        baseUrl: `${BASE}/api/v3`,
+        auth: owner.token,
+        log: { debug() {}, info() {}, warn() {}, error() {} },
+      });
+      const a = await kit.request("GET /users/{username}", { username: rev });
+      eq(a.data.login, rev, "Octokit /users/{username} (encoded)");
+      const b = await kit.request(`GET /users/${rev}`);
+      eq((b.data as { login: string }).login, rev, "Octokit literal path");
+      const gh = await findGh();
+      if (gh === null) return;
+      const env = {
+        GH_HOST: new URL(BASE).host,
+        GH_ENTERPRISE_TOKEN: revToken,
+        GH_CONFIG_DIR: `${tmp}/gh-scoped`,
+        GH_NO_UPDATE_NOTIFIER: "1",
+        GH_PROMPT_DISABLED: "1",
+        NO_COLOR: "1",
+      };
+      for (const path of [
+        `users/${encodeURIComponent(rev)}`,
+        `users/${rev}`,
+        "user",
+      ]) {
+        const r = await runCmd(
+          gh,
+          ["api", `${BASE}/api/v3/${path}`, "--jq", ".login"],
+          env,
+        );
+        eq([r.code, r.stdout.trim()], [0, rev], `gh api ${path} (${r.stderr})`);
+      }
+    },
+  );
+
+  let repo = "";
+  await check(
+    "scoped agents: the token alone signs in; the agent's repositories are its owner's",
+    async () => {
+      for (const user of ["anyone", "rev", rev])
+        eq(
+          (
+            await ok<{ login: string }>("GET", "/api/v3/user", {
+              auth: `Basic ${Buffer.from(`${user}:${revToken}`).toString("base64")}`,
+            })
+          ).login,
+          rev,
+          `Basic as ${user}`,
+        );
+      const made = await call<Repo>("POST", "/api/v3/user/repos", {
+        auth: `Bearer ${revToken}`,
+        body: { name: `sc-${t.R}`, private: false, auto_init: true },
+      });
+      eq(made.status, 201, `created: ${made.text}`);
+      eq(
+        [made.json.full_name, made.json.owner.login],
+        [`${owner.name}/sc-${t.R}`, owner.name],
+        "in its owner's account",
+      );
+      repo = made.json.full_name;
+      // git with a username that isn't the agent's at all.
+      const dir = `${tmp}/scoped-${t.R}`;
+      const url = `http://x:${encodeURIComponent(revToken)}@127.0.0.1:${t.PORT}/${repo}.git`;
+      await git(tmp, "clone", "-q", url, dir);
+      await git(
+        dir,
+        "-c",
+        "user.name=rev",
+        "-c",
+        "user.email=rev@x.invalid",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "by rev",
+      );
+      await git(dir, "push", "-q", "origin", "HEAD");
+      const branch = await ok<{ commit: { sha: string } }>(
+        "GET",
+        `/api/v3/repos/${repo}/branches/main`,
+      );
+      eq(
+        branch.commit.sha,
+        (await git(dir, "rev-parse", "HEAD")).trim(),
+        "the push landed",
+      );
+    },
+  );
+
+  await check(
+    "scoped agents: an organization's teams and agents share one set of names",
+    async () => {
+      const org = `sco-org-${t.R}`;
+      await ok("POST", "/api/orgs", {
+        auth: bearer(owner),
+        body: { login: org },
+      });
+      const team = await call("POST", `/api/v3/orgs/${org}/teams`, {
+        auth: bearer(owner),
+        body: { name: "devs" },
+      });
+      eq(team.status, 201, `team: ${team.text}`);
+      const agent = await call<Agent>("POST", `/api/v3/orgs/${org}/agents`, {
+        auth: bearer(owner),
+        body: { login: "devs" },
+      });
+      eq(agent.status, 422, `an agent named as a team: ${agent.text}`);
+      const ok2 = await call<Agent>("POST", `/api/v3/orgs/${org}/agents`, {
+        auth: bearer(owner),
+        body: { login: "ops" },
+      });
+      eq([ok2.status, ok2.json.login], [201, `${org}/ops`], ok2.text);
+      const team2 = await call("POST", `/api/v3/orgs/${org}/teams`, {
+        auth: bearer(owner),
+        body: { name: "ops" },
+      });
+      eq(team2.status, 422, `a team named as an agent: ${team2.text}`);
+    },
+  );
+
+  await check(
+    "scoped agents: @owner/name and a bare name in the owner's repository reach the owner's agent (MCP)",
+    async () => {
+      const c = new Client({ name: "githost-tests", version: "1" });
+      await c.connect(
+        new StreamableHTTPClientTransport(new URL(`${BASE}/mcp`), {
+          requestInit: { headers: { authorization: `Bearer ${revToken}` } },
+        }),
+      );
+      try {
+        const opened = (await c.callTool({
+          name: "open_issue",
+          arguments: {
+            repo,
+            title: "Mentions",
+            markdown: `For @${namesake.name} and @${owner.name}/rev.`,
+          },
+        })) as {
+          isError?: boolean;
+          structuredContent: { number?: number; url?: string };
+        };
+        expect(opened.isError !== true, JSON.stringify(opened));
+      } finally {
+        await c.close();
+      }
+      const issues = await ok<{ number: number; user: { login: string } }[]>(
+        "GET",
+        `/api/v3/repos/${repo}/issues`,
+      );
+      const issue = issues.find((i) => i.user.login === rev);
+      expect(
+        issue !== undefined,
+        `opened as ${rev}: ${JSON.stringify(issues)}`,
+      );
+      const on = (l: Thread[]) =>
+        l.find(
+          (x) =>
+            x.repository.full_name === repo &&
+            x.subject.url.endsWith(`/${issue.number}`),
+        );
+      // The bare name is owner's agent here, not the person of that name.
+      const kinInbox = await until(
+        () =>
+          ok<Thread[]>("GET", "/api/v3/notifications?all=true", {
+            auth: `Bearer ${kinToken}`,
+          }),
+        (l) => on(l) !== undefined,
+        "the owner's agent of the bare name hears of it",
+      );
+      eq(on(kinInbox)?.reason, "mention", "as a mention");
+      const person = await ok<Thread[]>(
+        "GET",
+        "/api/v3/notifications?all=true",
+        { auth: bearer(namesake) },
+      );
+      eq(on(person), undefined, "the person of that name doesn't");
+      // `@owner/name`, from its owner: the agent hears of it.
+      const byOwner = await ok<{ number: number }>(
+        "POST",
+        `/api/v3/repos/${repo}/issues`,
+        {
+          auth: bearer(owner),
+          body: { title: "For rev", body: `Over to @${rev}.` },
+        },
+      );
+      const revInbox = await until(
+        () =>
+          ok<Thread[]>("GET", "/api/v3/notifications?all=true", {
+            auth: `Bearer ${revToken}`,
+          }),
+        (l) =>
+          l.some(
+            (x) =>
+              x.repository.full_name === repo &&
+              x.subject.url.endsWith(`/${byOwner.number}`),
+          ),
+        "@owner/name reaches the agent",
+      );
+      eq(
+        revInbox.find((x) => x.subject.url.endsWith(`/${byOwner.number}`))
+          ?.reason,
+        "mention",
+        "as a mention",
+      );
+      // The issue's HTML links the agent's page.
+      const html = await ok<{ body_html: string }>(
+        "GET",
+        `/api/v3/repos/${repo}/issues/${issue.number}`,
+        { headers: { accept: "application/vnd.github.html+json" } },
+      );
+      expect(
+        html.body_html.includes(`href="/agents/${kin}"`) &&
+          html.body_html.includes(`href="/agents/${rev}"`),
+        html.body_html,
+      );
+    },
+  );
+}

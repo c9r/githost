@@ -70,7 +70,7 @@ describe("an agent named like an Object property", () => {
     const r = await call("GET", "/api/v3/user/agents", undefined, own);
     expect(r.status, r.text).toBe(200);
     const rows = JSON.parse(r.text) as Record<string, unknown>[];
-    const c = rows.find((a) => a.login === "constructor");
+    const c = rows.find((a) => a.login === "ok-ada/constructor");
     expect(c, r.text).toBeDefined();
     expect(c?.repos_count, r.text).toBe(0);
   });

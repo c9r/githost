@@ -280,25 +280,31 @@ export async function run(t: Helpers): Promise<void> {
         201,
         `a lead with no agent grant of its own may give any: ${wide.text}`,
       );
-      const worker = `pgwk-${t.R}`;
-      const made = await call("POST", "/api/v3/user/agents", {
-        auth: bearer(lw),
-        body: {
-          login: worker,
-          grant: {
-            permissions: { contents: "write", metadata: "read" },
-            repositories: [`acceptance/${R}`],
-            paths: ["projects/geo/tiles/"],
+      const workerName = `pgwk-${t.R}`;
+      const made = await call<{ login: string }>(
+        "POST",
+        "/api/v3/user/agents",
+        {
+          auth: bearer(lw),
+          body: {
+            login: workerName,
+            grant: {
+              permissions: { contents: "write", metadata: "read" },
+              repositories: [`acceptance/${R}`],
+              paths: ["projects/geo/tiles/"],
+            },
           },
         },
-      });
+      );
       eq(made.status, 201, `the worker: ${made.text}`);
+      // An owned agent's login is `owner/name`: the full login in paths and messages.
+      const worker = made.json.login;
       const sub = await call("POST", "/api/v3/user/agents", {
         // A full-access credential, as making an agent needs (the administrator rotates it in).
         auth: bearer(
           await ok<{ token: string }>(
             "POST",
-            `/api/principals/${worker}/token`,
+            `/api/principals/${encodeURIComponent(worker)}/token`,
           ),
         ),
         body: {
@@ -321,19 +327,24 @@ export async function run(t: Helpers): Promise<void> {
         ),
         `names the path: ${sub.text}`,
       );
-      await ok("PUT", `/api/repos/${R}/grants/${worker}`, {
+      await ok("PUT", `/api/repos/${R}/grants/${encodeURIComponent(worker)}`, {
         body: { role: "write" },
       });
-      const tok = await ok<Token>("POST", `/api/v3/users/${worker}/tokens`, {
-        auth: bearer(lw),
-        body: {
-          name: "work",
-          permissions: { contents: "write", metadata: "read" },
-          repositories: [`acceptance/${R}`],
-          expires_at: null,
+      const tok = await ok<Token>(
+        "POST",
+        `/api/v3/users/${encodeURIComponent(worker)}/tokens`,
+        {
+          auth: bearer(lw),
+          body: {
+            name: "work",
+            permissions: { contents: "write", metadata: "read" },
+            repositories: [`acceptance/${R}`],
+            expires_at: null,
+          },
         },
-      });
-      const wk = { name: worker, token: tok.token };
+      );
+      // Basic ignores an owned agent's username: the bare name serves the git URL.
+      const wk = { name: workerName, token: tok.token };
       await git(
         W,
         "fetch",

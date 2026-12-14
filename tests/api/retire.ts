@@ -65,7 +65,10 @@ export async function run(t: Helpers) {
   const agentOf = async (login: string): Promise<Actor> => ({
     name: login,
     token: (
-      await ok<{ token: string }>("POST", `/api/principals/${login}/token`)
+      await ok<{ token: string }>(
+        "POST",
+        `/api/principals/${encodeURIComponent(login)}/token`,
+      )
     ).token,
   });
   const ALL = {
@@ -82,23 +85,25 @@ export async function run(t: Helpers) {
   const person = await ok<User>("POST", "/api/users", {
     body: { login: `rt-person-${R}` },
   });
-  const leadLogin = `rt-lead-${R}`;
-  await ok("POST", "/api/v3/user/agents", {
-    ...as(person),
-    body: { login: leadLogin },
-  });
+  const leadLogin = (
+    await ok<Agent>("POST", "/api/v3/user/agents", {
+      ...as(person),
+      body: { login: `rt-lead-${R}` },
+    })
+  ).login;
   const lead = await agentOf(leadLogin);
-  const pleadLogin = `rt-plead-${R}`;
-  await ok("POST", "/api/v3/user/agents", {
-    ...as(lead),
-    body: { login: pleadLogin, grant: ALL },
-  });
+  const pleadLogin = (
+    await ok<Agent>("POST", "/api/v3/user/agents", {
+      ...as(lead),
+      body: { login: `rt-plead-${R}`, grant: ALL },
+    })
+  ).login;
   const plead = await agentOf(pleadLogin);
-  const workerLogin = `rt-worker-${R}`;
   const made = await ok<Agent>("POST", "/api/v3/user/agents", {
     ...as(plead),
-    body: { login: workerLogin, grant: ALL },
+    body: { login: `rt-worker-${R}`, grant: ALL },
   });
+  const workerLogin = made.login;
   const worker = await agentOf(workerLogin);
   const stranger = await ok<User>("POST", "/api/users", {
     body: { login: `rt-stranger-${R}` },
@@ -108,17 +113,19 @@ export async function run(t: Helpers) {
     permissions: { contents: "read", metadata: "read" },
     repositories: "all",
   };
-  const subLogin = `rt-sub-${R}`;
-  await ok("POST", "/api/v3/user/agents", {
-    ...as(worker),
-    body: { login: subLogin, grant: NARROW },
-  });
+  const subLogin = (
+    await ok<Agent>("POST", "/api/v3/user/agents", {
+      ...as(worker),
+      body: { login: `rt-sub-${R}`, grant: NARROW },
+    })
+  ).login;
   const sub = await agentOf(subLogin);
-  const subsubLogin = `rt-subsub-${R}`;
-  await ok("POST", "/api/v3/user/agents", {
-    ...as(sub),
-    body: { login: subsubLogin, grant: NARROW },
-  });
+  const subsubLogin = (
+    await ok<Agent>("POST", "/api/v3/user/agents", {
+      ...as(sub),
+      body: { login: `rt-subsub-${R}`, grant: NARROW },
+    })
+  ).login;
 
   const repo = `rt-${R}`;
   await ok("POST", "/api/repos", {
@@ -137,7 +144,12 @@ export async function run(t: Helpers) {
     await git(work, "commit", "-q", "-m", file);
   };
   const push = async (who: Actor, ref: string) => {
-    const r = await sh("git", ["push", remote(repo, who), ref], work);
+    // Basic for an owned agent ignores the username; `owner/name` can't sit in a URL's userinfo.
+    const user = {
+      name: who.name.slice(who.name.lastIndexOf("/") + 1),
+      token: who.token,
+    };
+    const r = await sh("git", ["push", remote(repo, user), ref], work);
     eq(r.code, 0, `push ${ref} as ${who.name}: ${r.stderr}`);
   };
   await commit("README");
@@ -207,13 +219,13 @@ export async function run(t: Helpers) {
     // 201 with the invitation to accept, or 204 (no body: null) when added at once.
     const inv = await ok<{ id: number } | null>(
       "PUT",
-      `${S}/collaborators/${login}`,
+      `${S}/collaborators/${encodeURIComponent(login)}`,
       { ...as(stranger), body: { permission: "push" } },
     );
     if (inv !== null)
       await ok(
         "PATCH",
-        `/api/v3/users/${login}/repository_invitations/${inv.id}`,
+        `/api/v3/users/${encodeURIComponent(login)}/repository_invitations/${inv.id}`,
         as(person),
       );
   }
@@ -241,8 +253,13 @@ export async function run(t: Helpers) {
     "the worker's involvement index",
   );
   eq(
-    (await call("DELETE", `${S}/collaborators/${pleadLogin}`, as(stranger)))
-      .status,
+    (
+      await call(
+        "DELETE",
+        `${S}/collaborators/${encodeURIComponent(pleadLogin)}`,
+        as(stranger),
+      )
+    ).status,
     204,
     "the project lead loses its role there",
   );
@@ -252,13 +269,18 @@ export async function run(t: Helpers) {
     async () => {
       const r = await call(
         "POST",
-        `/api/v3/users/${workerLogin}/retire`,
+        `/api/v3/users/${encodeURIComponent(workerLogin)}/retire`,
         as(stranger),
       );
       eq(r.status, 403, `a stranger: ${r.text}`);
       eq(
-        (await call("POST", `/api/v3/users/${pleadLogin}/retire`, as(worker)))
-          .status,
+        (
+          await call(
+            "POST",
+            `/api/v3/users/${encodeURIComponent(pleadLogin)}/retire`,
+            as(worker),
+          )
+        ).status,
         403,
         "an agent retires its creator",
       );
@@ -283,7 +305,7 @@ export async function run(t: Helpers) {
     async () => {
       const r = await call<Agent>(
         "POST",
-        `/api/v3/users/${workerLogin}/retire`,
+        `/api/v3/users/${encodeURIComponent(workerLogin)}/retire`,
         as(plead),
       );
       eq(r.status, 202, `retire: ${r.text}`);
@@ -305,7 +327,7 @@ export async function run(t: Helpers) {
       );
       const again = await call<Agent>(
         "POST",
-        `/api/v3/users/${workerLogin}/retire`,
+        `/api/v3/users/${encodeURIComponent(workerLogin)}/retire`,
         as(lead),
       );
       eq(
@@ -320,7 +342,12 @@ export async function run(t: Helpers) {
     "retire: its open work moves to the project lead, a bounded page at a time, and the cascade clears",
     async () => {
       const page = await poll(
-        () => ok<Agent>("GET", `/api/v3/users/${workerLogin}`, as(person)),
+        () =>
+          ok<Agent>(
+            "GET",
+            `/api/v3/users/${encodeURIComponent(workerLogin)}`,
+            as(person),
+          ),
         (u) => u.cascade === null,
         "the hand-back finishes",
       );
@@ -400,13 +427,23 @@ export async function run(t: Helpers) {
       const links = (u: Agent) => (u.chain ?? []).map((l) => l.login);
       const up = [pleadLogin, leadLogin, person.name];
       const s1 = await poll(
-        () => ok<Agent>("GET", `/api/v3/users/${subLogin}`, as(person)),
+        () =>
+          ok<Agent>(
+            "GET",
+            `/api/v3/users/${encodeURIComponent(subLogin)}`,
+            as(person),
+          ),
         (u) => u.creator?.login === pleadLogin,
         "the sub-agent moves up",
       );
       eq(links(s1), up, "its chain");
       const s2 = await poll(
-        () => ok<Agent>("GET", `/api/v3/users/${subsubLogin}`, as(person)),
+        () =>
+          ok<Agent>(
+            "GET",
+            `/api/v3/users/${encodeURIComponent(subsubLogin)}`,
+            as(person),
+          ),
         (u) => links(u)[1] === pleadLogin,
         "its own agent's chain follows",
       );
@@ -509,7 +546,7 @@ export async function run(t: Helpers) {
         (
           await call(
             "POST",
-            `/api/v3/user/agents/${workerLogin}/restore`,
+            `/api/v3/user/agents/${encodeURIComponent(workerLogin)}/restore`,
             as(person),
           )
         ).status,
@@ -522,7 +559,13 @@ export async function run(t: Helpers) {
       });
       eq(again.status, 422, `the login: ${again.text}`);
       eq(
-        (await ok<Agent>("GET", `/api/v3/users/${workerLogin}`, as(person))).id,
+        (
+          await ok<Agent>(
+            "GET",
+            `/api/v3/users/${encodeURIComponent(workerLogin)}`,
+            as(person),
+          )
+        ).id,
         made.id,
         "the account stays, under its name",
       );

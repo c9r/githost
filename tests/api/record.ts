@@ -253,11 +253,11 @@ export async function run(t: Helpers) {
   const ana = await ok<Principal & { login?: string }>("POST", "/api/users", {
     body: { login: `rec-ana-${base}` },
   });
-  const botLogin = `rec-bot-${base}`;
-  await ok("POST", "/api/v3/user/agents", {
-    auth: bearer(ana),
-    body: { login: botLogin },
-  });
+  const { login: botLogin } = await ok<{ login: string }>(
+    "POST",
+    "/api/v3/user/agents",
+    { auth: bearer(ana), body: { login: `rec-bot-${base}` } },
+  );
   const kim = await mk("rec-kim");
   const out = await mk("rec-out");
   await ok("POST", "/api/repos", {

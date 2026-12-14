@@ -81,10 +81,16 @@ it("accounts endpoints stay within their measured subrequest counts", async () =
   );
   await call("agents list", "GET", "/api/v3/user/agents", me);
   await call("org agents list", "GET", "/api/v3/orgs/bud-orgp/agents", me);
-  await call("agent token mint", "POST", "/api/v3/users/bud-obot/tokens", me, {
-    name: "t",
-    permissions: { metadata: "read" },
-  });
+  await call(
+    "agent token mint",
+    "POST",
+    "/api/v3/users/bud-orgp%2Fbud-obot/tokens",
+    me,
+    {
+      name: "t",
+      permissions: { metadata: "read" },
+    },
+  );
   await call(
     "org agent revoke",
     "DELETE",
@@ -97,8 +103,18 @@ it("accounts endpoints stay within their measured subrequest counts", async () =
     "/api/v3/orgs/bud-orgp/agents/bud-obot/restore",
     me,
   );
-  await call("admin rotate", "POST", "/api/principals/bud-bot/token", ADMIN);
-  await call("admin revoke", "DELETE", "/api/principals/bud-bot/token", ADMIN);
+  await call(
+    "admin rotate",
+    "POST",
+    "/api/principals/bud0%2Fbud-bot/token",
+    ADMIN,
+  );
+  await call(
+    "admin revoke",
+    "DELETE",
+    "/api/principals/bud0%2Fbud-bot/token",
+    ADMIN,
+  );
   await call(
     "admin agent create, owned, no token",
     "POST",
