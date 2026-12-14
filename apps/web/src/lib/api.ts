@@ -3,6 +3,7 @@
 // session as a bearer token; in the browser (islands) it uses same-origin fetch and the cookie.
 import { BOOKMARK_HEADER, type Bookmarks } from "./bookmark";
 import type { Budget } from "../../../gateway/src/budget";
+import type { SubjectPage } from "../../../gateway/src/conversations/model";
 import {
   collabApi,
   type CommitProvenance,
@@ -1527,6 +1528,18 @@ export function api(
     blob: (r: string, q: { ref?: string; path: string }) =>
       call<Blob>("GET", `${repo(r)}/blob`, q),
     /** One decision file, with what this viewer may do (docs/api/record.md "Decisions"): 404 when there's none at `path`. */
+    /** Issue files and database issues together, with both states' counts (docs/api/record.md "Conversations, one model"): one Repo DO read. */
+    conversations: (
+      r: string,
+      q: {
+        state: "open" | "closed" | "all";
+        label?: string | undefined;
+        assignee?: string | undefined;
+        author?: string | undefined;
+        milestone?: string | undefined;
+        cursor?: number | undefined;
+      },
+    ) => call<SubjectPage>("GET", `${repo(r)}/conversations`, q),
     /** A project's board (docs/api/record.md): 404 without `issues:` and `board:`, or when `project` names none. */
     board: (r: string, project = "") =>
       call<Board>(

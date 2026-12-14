@@ -4,7 +4,7 @@
  * by the engine after ref updates, read in one bounded request.
  */
 import { ApiError, type Api } from "./api";
-import { repoPath } from "./format";
+import { blobPath, repoPath } from "./format";
 
 export type Who = {
   login: string | null;
@@ -260,6 +260,16 @@ export function plain(line: string): string {
 /** A byline ("*design-director, 2026-12-11*") says who wrote it, not where it stands. */
 export const isByline = (line: string | null): boolean =>
   line !== null && line !== "" && /^\s*[*_(][^*_]*[*_)]\s*$/.test(line);
+
+/**
+ * An issue file's page. Until the issue-file page lands, the file itself on the branch it's read
+ * from (the default when `branch` is null).
+ */
+export const issueFilePath = (
+  repo: string,
+  path: string,
+  branch: string,
+): string => blobPath(repo, branch, path);
 
 /** A project's Record page: the root at /record, a project at /record/<its path>. */
 export const recordPath = (repo: string, project = ""): string =>

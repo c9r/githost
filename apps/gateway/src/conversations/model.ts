@@ -144,7 +144,14 @@ export type SubjectFilter = {
   kind: "file" | "issue" | undefined;
   /** A project path ("" the root): its issue files and those below it; database issues only at the root. */
   project: string | undefined;
+  /** A login, `none` (no one) or `*` (anyone). */
   assignee: string | undefined;
+  /** A label's name, any case. */
+  label: string | undefined;
+  /** The opener's login: a database issue's author, an issue file's from the commit that added it. */
+  author: string | undefined;
+  /** Database issues only: a milestone's number, `none` or `*`. Issue files have none, so a number or `*` leaves them out. */
+  milestone: string | undefined;
   /** updated: newest activity first; board: the board's order (rank, then newest), file subjects only. */
   sort: "updated" | "board";
   /** An offset, as the previous page's `next` gave it. */
@@ -155,6 +162,8 @@ export type SubjectPage = {
   subjects: Subject[];
   next: string | null;
   pending: boolean;
+  /** Open and closed subjects under the same filter, whatever the page's state. */
+  counts: { open: number; closed: number };
 };
 
 /** Subjects and comments a page holds at most. */

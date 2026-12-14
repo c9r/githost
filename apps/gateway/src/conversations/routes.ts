@@ -64,11 +64,20 @@ function filterOf(url: URL): SubjectFilter {
     fail(422, "sort must be updated or board");
   if (!Number.isInteger(cursor) || cursor < 0 || cursor % PAGE !== 0)
     fail(422, "cursor must be a page's `next`");
+  const milestone = query(url, "milestone");
+  if (
+    milestone !== undefined &&
+    !/^(?:none|\*|[1-9][0-9]{0,9})$/.test(milestone)
+  )
+    fail(422, "milestone must be a number, none or *");
   return {
     state: state as SubjectFilter["state"],
     kind: kind as SubjectFilter["kind"],
     project: query(url, "project")?.replace(/^\/+|\/+$/g, ""),
     assignee: query(url, "assignee"),
+    label: query(url, "label"),
+    author: query(url, "author"),
+    milestone,
     sort: sort as SubjectFilter["sort"],
     cursor,
   };

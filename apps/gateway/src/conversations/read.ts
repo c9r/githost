@@ -290,20 +290,28 @@ export function listSubjects(sql: SqlStorage, f: SubjectFilter): SubjectPage {
   // One schema for the page: the filtered project's (the root's when none). A subproject with a
   // schema of its own is listed by its parent's keys here; its board reads its own.
   const keys = record.issueKeys(sql, f.project ?? "");
-  const files = keys !== null && f.kind !== "issue";
+  // Issue files have no milestone: a milestone filter leaves them out, except "none".
+  const files =
+    keys !== null &&
+    f.kind !== "issue" &&
+    (f.milestone === undefined || f.milestone === "none");
   const issues =
     f.kind !== "file" &&
     f.sort !== "board" &&
     (f.project === undefined || f.project === "");
-  const parts: string[] = [];
-  const args: (string | number | null)[] = [];
-  const state = (closed: string) =>
-    f.state === "all"
-      ? ""
-      : f.state === "closed"
-        ? ` AND ${closed}`
-        : ` AND NOT (${closed})`;
+  // Each part's rows, and its filter without the state, so the same filter also counts both states.
+  type Part = {
+    select: string;
+    from: string;
+    /** Whether a row is closed, and what that expression binds. */
+    closed: string;
+    closedArgs: (string | null)[];
+    args: (string | number | null)[];
+  };
+  const parts: Part[] = [];
   const who = f.assignee?.replace(/^@/, "").toLowerCase();
+  const label = f.label?.toLowerCase();
+  const author = f.author?.replace(/^@/, "").toLowerCase();
   if (files) {
     // Keys go into JSON paths, so only record.ts's KEY-checked names are used.
     const col = `COALESCE(json_extract(i.front, '$."${keys.column}"[0]'), json_extract(i.front, '$."${keys.column}"'))`;
@@ -311,51 +319,101 @@ export function listSubjects(sql: SqlStorage, f: SubjectFilter): SubjectPage {
     const lists = (k: string) =>
       `CASE json_type(i.front, '$.${k}') WHEN 'array' THEN json_extract(i.front, '$.${k}') WHEN 'text' THEN json_array(json_extract(i.front, '$.${k}')) ELSE '[]' END`;
     let where = "i.kind = 'issue'";
-    const whereArgs: (string | number | null)[] = [];
+    const args: (string | number | null)[] = [];
     if (f.project !== undefined && f.project !== "") {
       where += " AND (i.project = ? OR (i.project > ? AND i.project < ?))";
-      whereArgs.push(f.project, `${f.project}/`, `${f.project}0`);
+      args.push(f.project, `${f.project}/`, `${f.project}0`);
     }
-    if (who !== undefined) {
+    if (who === "none")
+      where += ` AND json_array_length(${lists("assignees")}) = 0`;
+    else if (who === "*")
+      where += ` AND json_array_length(${lists("assignees")}) > 0`;
+    else if (who !== undefined) {
       where += ` AND EXISTS (SELECT 1 FROM json_each(${lists("assignees")}) a WHERE lower(ltrim(a.value, '@')) = ?)`;
-      whereArgs.push(who);
+      args.push(who);
+    }
+    if (label !== undefined) {
+      where += ` AND EXISTS (SELECT 1 FROM json_each(${lists("labels")}) l WHERE lower(l.value) = ?)`;
+      args.push(label);
+    }
+    if (author !== undefined) {
+      where += " AND lower(i.asked_author) = ?";
+      args.push(author);
     }
     // Without a closing value (a schema with no state enum) nothing is closed: x IS NULL is false.
-    where += state(`COALESCE(${col}, '') IS ?`);
-    if (f.state !== "all") whereArgs.push(keys.closed);
-    // Bound in the SQL's order: the closed column, then the WHERE.
-    args.push(keys.closed, ...whereArgs);
-    parts.push(
-      `SELECT 'file' AS kind, i.path, NULL AS number, i.project, i.branch, i.title, ${col} AS col, ${rnk} AS rnk,
+    parts.push({
+      select: `SELECT 'file' AS kind, i.path, NULL AS number, i.project, i.branch, i.title, ${col} AS col, ${rnk} AS rnk,
          COALESCE(${col}, '') IS ? AS closed, ${lists("assignees")} AS assignees, ${lists("labels")} AS labels,
          i.asked_author AS author, NULL AS author_kind, cp.agent AS pusher, i.asked_at AS created,
          MAX(i.at, COALESCE((SELECT MAX(COALESCE(c.asked_at, c.at)) FROM record_issues c WHERE c.kind = 'comment' AND c.issue = i.path), 0)) AS updated,
-         (SELECT COUNT(*) FROM record_issues c WHERE c.kind = 'comment' AND c.issue = i.path) AS comments
-       FROM record_issues i LEFT JOIN commit_pushes cp ON cp.oid = i.asked_sha WHERE ${where}`,
-    );
+         (SELECT COUNT(*) FROM record_issues c WHERE c.kind = 'comment' AND c.issue = i.path) AS comments`,
+      from: `FROM record_issues i LEFT JOIN commit_pushes cp ON cp.oid = i.asked_sha WHERE ${where}`,
+      closed: `COALESCE(${col}, '') IS ?`,
+      closedArgs: [keys.closed],
+      args,
+    });
   }
   if (issues) {
     let where = "n.pull = 0";
-    if (f.state !== "all") {
-      where += " AND n.state = ?";
-      args.push(f.state);
-    }
-    if (who !== undefined) {
+    const args: (string | number | null)[] = [];
+    if (who === "none")
+      where +=
+        " AND NOT EXISTS (SELECT 1 FROM issue_assignees a WHERE a.issue = n.number)";
+    else if (who === "*")
+      where +=
+        " AND EXISTS (SELECT 1 FROM issue_assignees a WHERE a.issue = n.number)";
+    else if (who !== undefined) {
       where +=
         " AND EXISTS (SELECT 1 FROM issue_assignees a WHERE a.issue = n.number AND lower(a.login) = ?)";
       args.push(who);
     }
-    parts.push(
-      `SELECT 'issue' AS kind, NULL AS path, n.number, NULL AS project, NULL AS branch, n.title, NULL AS col, NULL AS rnk,
+    if (label !== undefined) {
+      where +=
+        " AND EXISTS (SELECT 1 FROM issue_labels il JOIN labels l ON l.id = il.label WHERE il.issue = n.number AND l.name = ?)";
+      args.push(label);
+    }
+    if (author !== undefined) {
+      where += " AND lower(n.author) = ?";
+      args.push(author);
+    }
+    if (f.milestone === "none") where += " AND n.milestone IS NULL";
+    else if (f.milestone === "*") where += " AND n.milestone IS NOT NULL";
+    else if (f.milestone !== undefined) {
+      where += " AND n.milestone = ?";
+      args.push(Number(f.milestone));
+    }
+    parts.push({
+      select: `SELECT 'issue' AS kind, NULL AS path, n.number, NULL AS project, NULL AS branch, n.title, NULL AS col, NULL AS rnk,
          n.state = 'closed' AS closed,
          (SELECT json_group_array(login) FROM (SELECT login FROM issue_assignees WHERE issue = n.number ORDER BY login)) AS assignees,
          (SELECT json_group_array(name) FROM (SELECT l.name FROM issue_labels il JOIN labels l ON l.id = il.label WHERE il.issue = n.number ORDER BY l.name)) AS labels,
          n.author, n.author_kind, NULL AS pusher, n.created_at AS created, n.updated_at AS updated,
-         (SELECT COUNT(*) FROM comments c WHERE c.review = n.number AND c.path IS NULL) AS comments
-       FROM issues n WHERE ${where}`,
-    );
+         (SELECT COUNT(*) FROM comments c WHERE c.review = n.number AND c.path IS NULL) AS comments`,
+      from: `FROM issues n WHERE ${where}`,
+      closed: "n.state = 'closed'",
+      closedArgs: [],
+      args,
+    });
   }
-  if (parts.length === 0) return { subjects: [], next: null, pending: false };
+  if (parts.length === 0)
+    return {
+      subjects: [],
+      next: null,
+      pending: false,
+      counts: { open: 0, closed: 0 },
+    };
+  const state = (p: Part) =>
+    f.state === "all"
+      ? ""
+      : f.state === "closed"
+        ? ` AND ${p.closed}`
+        : ` AND NOT (${p.closed})`;
+  // Bound in the SQL's order: the select's `closed`, the WHERE, then the state filter.
+  const bound = (p: Part) => [
+    ...p.closedArgs,
+    ...p.args,
+    ...(f.state === "all" ? [] : p.closedArgs),
+  ];
   const order =
     f.sort === "board"
       ? // The board's order: numeric ranks first, lower first; then the rest by path.
@@ -364,10 +422,17 @@ export function listSubjects(sql: SqlStorage, f: SubjectFilter): SubjectPage {
       : "updated DESC, kind, path, number DESC";
   const rows = sql
     .exec<Row>(
-      `SELECT * FROM (${parts.join(" UNION ALL ")}) ORDER BY ${order} LIMIT ? OFFSET ?`,
-      ...args,
+      `SELECT * FROM (${parts.map((p) => `${p.select} ${p.from}${state(p)}`).join(" UNION ALL ")}) ORDER BY ${order} LIMIT ? OFFSET ?`,
+      ...parts.flatMap(bound),
       PAGE + 1,
       f.cursor,
+    )
+    .toArray();
+  // Both states' counts under the same filter: the state tabs' numbers.
+  const tally = sql
+    .exec<{ closed: number; n: number }>(
+      `SELECT closed, COUNT(*) AS n FROM (${parts.map((p) => `SELECT ${p.closed} AS closed ${p.from}`).join(" UNION ALL ")}) GROUP BY closed`,
+      ...parts.flatMap((p) => [...p.closedArgs, ...p.args]),
     )
     .toArray();
   const more = rows.length > PAGE;
@@ -377,6 +442,10 @@ export function listSubjects(sql: SqlStorage, f: SubjectFilter): SubjectPage {
     pending: files
       ? record.issuesBuilding(sql) || record.recordStale(sql)
       : false,
+    counts: {
+      open: tally.find((t) => t.closed !== 1)?.n ?? 0,
+      closed: tally.find((t) => t.closed === 1)?.n ?? 0,
+    },
   };
 }
 
