@@ -13,7 +13,7 @@ import Icon from "./Icon.astro";
 interface Props {
   variant?: "default" | "primary" | "danger" | "outline-danger" | "invisible" | "link";
   size?: "sm" | "md" | "lg";
-  href?: string;
+  href?: string | undefined;
   type?: "button" | "submit" | "reset";
   name?: string;
   value?: string;

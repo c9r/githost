@@ -184,6 +184,8 @@ const RULES: readonly Rule[] = [
       "scripts/notify-stats.ts",
       "scripts/stripe-check.ts",
       "scripts/fmt-rebase.ts",
+      // The .astro type check: it runs in tsc's suite (pnpm typecheck), which runs for every change.
+      "apps/astro-check/",
     ],
     suites: [],
   },

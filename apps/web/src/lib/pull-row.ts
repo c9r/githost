@@ -23,7 +23,7 @@ export interface WaitInput {
   waitingOn: WaitingOn | undefined;
   /** A draft: its author's to mark ready, before anyone else's move. The API's waiting_on says
    *  author for a draft too; this says which of the author's moves it is. */
-  draft?: boolean;
+  draft?: boolean | undefined;
   /** Known to conflict with its base. */
   conflict: boolean;
   /** Its place in its base's merge queue, when it's in one. */

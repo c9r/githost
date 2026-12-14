@@ -47,10 +47,13 @@ if (req === "") {
   }
 // The form may go to githost and the client alone: a directive in the page's own policy (Astro's
 // security.csp, astro.config.ts), which a header set here would be replaced by.
-if (request !== undefined)
+if (request !== undefined) {
+  // Always set: astro.config.ts turns security.csp on, and without it the form couldn't post.
+  if (Astro.csp === undefined) throw new Error("security.csp is off: the consent form needs its form-action directive");
   Astro.csp.insertDirective(`form-action 'self' ${request.redirect_origin}`);
+}
 Astro.response.headers.set("cache-control", "no-store");
-const login = me?.login ?? "you";
+const login = me?.name ?? "you";
 ---
 <AuthSheet title={request !== undefined ? `Connect ${request.client_name}?` : req === "" ? "No connection request" : "Can't connect this app"} pageTitle="Connect an app">
   {request === undefined ? (

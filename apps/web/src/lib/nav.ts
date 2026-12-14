@@ -129,9 +129,9 @@ export function avatarMenu(me: Me): MenuLink[] {
 export interface RepoTabContext {
   name: string;
   role: string | null;
-  permissions?: RepoPermissions | null;
-  openPulls?: number | null;
-  openIssues?: number | null;
+  permissions?: RepoPermissions | null | undefined;
+  openPulls?: number | null | undefined;
+  openIssues?: number | null | undefined;
 }
 
 export type RepoTabKey =

@@ -131,7 +131,7 @@ const ROLE: Record<string, string> = { reader: "Reads", writer: "Writes", admin:
 const ROLE_NAME: Record<string, string> = { read: "Read", triage: "Triage", write: "Write", maintain: "Maintain", admin: "Admin" };
 const creds = `${tabPath()}#credentials`;
 ---
-<ProfileLayout login={p.name} kind={account?.type ?? p.kind} name={account?.name ?? undefined} owner={account?.owner && account.owner !== "acceptance" ? account.owner : undefined} title={tab === "overview" ? name : `${name} · ${tab}`} labels={labels} tabs={tabs}>
+<ProfileLayout login={p.name} kind={account?.type ?? p.kind} name={account?.name ?? null} owner={account?.owner && account.owner !== "acceptance" ? account.owner : null} title={tab === "overview" ? name : `${name} · ${tab}`} labels={labels} tabs={tabs}>
   <Fragment slot="facts">
     <dt>Since</dt><dd><Time at={p.createdAt} /></dd>
     <dt>Repositories</dt><dd>{everywhere ? "all" : (p.repos ?? []).length}</dd>

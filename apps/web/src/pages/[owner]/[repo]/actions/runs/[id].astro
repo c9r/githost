@@ -3,7 +3,6 @@
 // the jobs it `needs`), and for writers re-run / re-run failed / cancel. Earlier attempts with
 // ?attempt=<n>. Three API calls (the repository for the caller's role, the run, its jobs), plus
 // one to act.
-import Box from "../../../../../components/Box.astro";
 import Button from "../../../../../components/Button.astro";
 import Flash from "../../../../../components/Flash.astro";
 import Icon from "../../../../../components/Icon.astro";
@@ -114,14 +113,14 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
       </PageHeader>
       {waiting && (
         <Flash variant="attention" title="This run is from a fork and hasn't started.">
-          It comes from a pull request from a fork by <Who name={run.actor.login} kind={run.actor.type} />, who can't write to this repository, so its workflows start once someone who can approves them.
+          It comes from a pull request from a fork by <Who name={run.actor.login} kind={run.actor.type === "Bot" ? "Bot" : "User"} />, who can't write to this repository, so its workflows start once someone who can approves them.
           {writer ? " Read the pull request's changes first: approved, they run with no secrets and a read-only token, but they run." : " Someone with write access approves it."}
           {" "}Agents: <code>POST {ciApiPath(name)}/actions/runs/{run.id}/approve</code>.
         </Flash>
       )}
       {attempt && <Flash variant="attention" title="Earlier attempt">This is attempt {attempt} of {run.run_attempt}. <a href={here}>See the latest attempt</a>.</Flash>}
       <dl class="summary sum panel">
-        <div><dt>Triggered by</dt><dd><Who name={run.triggering_actor.login} kind={run.triggering_actor.type} /><span class="muted">on {run.event.replace(/_/g, " ")}</span></dd></div>
+        <div><dt>Triggered by</dt><dd><Who name={run.triggering_actor.login} kind={run.triggering_actor.type === "Bot" ? "Bot" : "User"} /><span class="muted">on {run.event.replace(/_/g, " ")}</span></dd></div>
         {runTook === DIDNT_START ? <div><dt>Started</dt><dd>Canceled · {runTook}</dd></div> : <>
           {started && <div><dt>Started</dt><dd><Time at={started} /></dd></div>}
           {/* A live run's time is as of this page: Reload beside it, not a loose line under the card. */}

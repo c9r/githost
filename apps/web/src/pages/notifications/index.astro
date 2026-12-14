@@ -159,7 +159,6 @@ const REASON: Record<string, string> = {
   invitation: "invited",
   subscribed: "watching",
 };
-const PARTICIPATING = new Set(["author", "comment", "mention", "review_requested", "assign", "state_change", "team_mention"]);
 
 const views = [
   { label: "Unread", href: here({ view: null, page: null }), icon: "inbox" as const, current: view === "unread" },
@@ -239,7 +238,7 @@ const unreadAll = recent.filter((t) => t.unread).length;
                     {more !== "" && <p class="nt-preview">{more}</p>}
                     <p class="meta">
                       <span>Message</span>
-                      {t.actor && <span class="nt-dot by">from&nbsp;<Who name={t.actor.login} kind={t.actor.type === "Bot" ? "Bot" : "User"} size={16} forWhom={t.actor.owner !== undefined && t.actor.owner.toLowerCase() !== Astro.locals.me?.name.toLowerCase() ? t.actor.owner : null} /></span>}
+                      {t.actor && <span class="nt-dot by">from&nbsp;<Who name={t.actor.login} kind={t.actor.type === "Bot" ? "Bot" : "User"} size={16} forWhom={t.actor.owner !== undefined && t.actor.owner.toLowerCase() !== Astro.locals.me?.name.toLowerCase() ? t.actor.owner : undefined} /></span>}
                       <span class="nt-dot"><Time at={Date.parse(t.updated_at)} /></span>
                     </p>
                   </div>

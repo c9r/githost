@@ -27,11 +27,11 @@ interface Props {
   /** The document title; " · githost" is appended. */
   title: string;
   /** Which global section the page belongs to (highlighted in the header). */
-  section?: SectionKey | "reviews" | "pulls" | null;
+  section?: SectionKey | "reviews" | "pulls" | null | undefined;
   /** Breadcrumbs above the page header (pages outside a repository). */
   crumbs?: Crumb[];
   /** Render the repository header and tabs: a page inside a repository. */
-  repo?: RepoHeaderProps;
+  repo?: RepoHeaderProps | undefined;
   /** Narrow, centered column (sign-in, errors). */
   narrow?: boolean;
   /** A sentence on what the page is, for link previews and search engines (public pages). */

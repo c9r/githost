@@ -99,7 +99,7 @@ const created = subject.created !== null ? Date.parse(subject.created) : NaN;
         <Fragment slot="status"><StateLabel kind="issue" state={subject.state} label={subject.column !== null ? titleOf(subject.column) : undefined} /></Fragment>
         <Fragment slot="description">
           {/* Who it's for is the sidebar's Assignees: the head says who opened it, when, and where it lives. */}
-          {subject.author !== null && <>Opened by <Who name={userOf(subject.author).login} kind={subject.author.kind} size={16} link={false} /></>}
+          {subject.author !== null && <>Opened by <Who name={userOf(subject.author).login} kind={subject.author.kind ?? undefined} size={16} link={false} /></>}
           {Number.isFinite(created) && <>{" "}<Time at={created} /></>}
           {subject.author !== null || Number.isFinite(created) ? " · " : ""}<a class="issue-file" href={blobPath(name, branch, path)} title="The issue's file"><code>{path}</code></a>
           {subject.diverged && (subject.branch !== null

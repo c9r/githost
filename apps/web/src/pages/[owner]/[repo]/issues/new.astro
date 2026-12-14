@@ -76,7 +76,8 @@ if (repo instanceof Response) return repo;
 // A repository that keeps issue files (`issues:`) files one; any other, a database issue.
 const record = repo.record === true ? await loadRecord(api, name) : null;
 const files = record !== null && record.issues !== null;
-const data = await load(Astro, () => (files ? Promise.all([api.assignees(name)]) : Promise.all([api.assignees(name), api.labels(name), api.milestones(name)])));
+// Issue files take no labels or milestone: those calls aren't made.
+const data = await load(Astro, () => Promise.all([api.assignees(name), files ? undefined : api.labels(name), files ? undefined : api.milestones(name)]));
 if (data instanceof Response) return data;
 const [people, labels, milestones] = data;
 // Triage rights decide whether labels, assignees and milestone are offered on a database issue (a

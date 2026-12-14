@@ -6,13 +6,11 @@
 import Flash from "../../../components/Flash.astro";
 import FileHead from "../../../components/FileHead.astro";
 import Time from "../../../components/Time.astro";
-import Who from "../../../components/Who.astro";
 import IdentityMark from "../../../components/IdentityMark.astro";
 import Session from "../../../components/Session.astro";
 import Layout from "../../../layouts/Layout.astro";
 import RefBar from "../../../components/RefBar.astro";
-import { blamePath, blobPath, branchesPath, commitPath, commitsPath, identityHue, plural, rawPath, refName, subject, treePath, repoParam } from "../../../lib/format";
-import type { CommitProvenance } from "../../../lib/collab";
+import { blamePath, branchesPath, commitPath, commitsPath, identityHue, plural, rawPath, refName, subject, treePath, repoParam } from "../../../lib/format";
 import { ApiError, overCap, type Blame } from "../../../lib/api";
 import { load } from "../../../lib/page";
 
@@ -26,7 +24,7 @@ const data = await load(Astro, () =>
     Astro.locals.api.refs(name),
     Astro.locals.api.blob(name, { ref: ref || undefined, path }),
     // Over the engine's caps blame answers 422 with GitHub's "Timeout" and the reason: shown here.
-    Astro.locals.api.blame(name, { ref: ref || undefined, path }).catch((e) => (overCap(e) ? e : Promise.reject(e))),
+    Astro.locals.api.blame(name, { ref: ref || undefined, path }).catch((e: unknown) => (e instanceof ApiError && overCap(e) ? e : Promise.reject(e))),
   ]),
 );
 if (data instanceof Response) return data;
@@ -45,9 +43,10 @@ const html = hl?.lines && text && hl.oid === blob.oid && hl.lines.length === tex
 const authors = new Set(Object.values(blame.commits).map((c) => c.author.name)).size;
 // Provenance per commit (joined by blame itself, no extra call): who pushed it, for whom, and the
 // session behind it. Author and committer stay claims; the pusher is what githost saw.
-type C = (typeof blame.commits)[string] & { provenance?: CommitProvenance };
 const prov = (oid: string) => {
-  const c = blame.commits[oid] as C;
+  const c = blame.commits[oid];
+  // Every range names a commit in `commits`: the engine sends them together.
+  if (c === undefined) throw new Error(`blame: range commit ${oid} missing from commits`);
   const p = c.provenance;
   const who = p?.pushed_by?.login ?? c.account?.login ?? c.author.name;
   const kind = p?.pushed_by ? (p.pushed_by.kind === "agent" ? "agent" : "user") : c.account?.type === "Bot" ? "agent" : "user";

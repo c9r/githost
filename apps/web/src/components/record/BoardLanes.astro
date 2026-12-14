@@ -20,7 +20,7 @@ interface Props {
   base: string;
   me?: string | undefined;
   /** Moving, for someone who may: where Move posts, and the card just moved (its menu takes focus). */
-  steer?: { action: string; focus?: string | undefined };
+  steer?: { action: string; focus?: string | undefined } | undefined;
 }
 const { repo, board, base, me, steer } = Astro.props;
 const lanes = lanesOf(board);

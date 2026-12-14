@@ -13,7 +13,7 @@ import Icon from "./Icon.astro";
 interface Props {
   url: string;
   /** Shown after the host, e.g. "by builder-7". */
-  note?: string;
+  note?: string | undefined;
   class?: string;
   /** The commit this link is for: a githost session's page opens at the line where it was pushed. */
   commit?: string | undefined;

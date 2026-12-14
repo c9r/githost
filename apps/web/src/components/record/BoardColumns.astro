@@ -26,7 +26,7 @@ interface Props {
   /** Heading level for the column titles. */
   level?: 2 | 3;
   /** Reordering, for someone who may: where Move posts, and the card just moved (its menu takes focus). */
-  steer?: { action: string; focus?: string | undefined };
+  steer?: { action: string; focus?: string | undefined } | undefined;
   /**
    * Changing the columns, for someone who may write the schema file: where the forms post, and the
    * form to show open again (with what was typed and why it wasn't done) after one that failed.

@@ -17,6 +17,8 @@ const path = projectOf((Astro.params.path ?? "").replace(/^\/+|\/+$/g, ""));
 if (path === "") return Astro.redirect(`${repoPath(name)}/projects`, 301);
 const view = await projectView(Astro, name, path);
 if (view instanceof Response) return view;
+// Null only with missing: "none" (the Overview's); here a project without a record is a 404.
+if (view === null) return Astro.rewrite("/404");
 ---
 <Layout title={`${view.record.project?.name || path} · Projects · ${view.repo.name}`} repo={{ name, tab: "projects", detail: view.repo }}>
   <RecordHome repo={name} record={view.record} statusHtml={view.statusHtml} seenAt={view.seenAt} watches={view.watches} planHtml={view.planHtml} board={view.board} canWrite={viewerCan(view.repo, "contents:write")} />

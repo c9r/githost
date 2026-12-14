@@ -10,7 +10,7 @@ import { middleRef, refName } from "../lib/format";
 interface Props {
   /** A full ref (`refs/heads/main`) or a short name (`main`, `refs/heads/*`). */
   name: string;
-  href?: string;
+  href?: string | undefined;
   /** Longest shown, in characters, before shortening. Default 28; 0 for never. */
   max?: number;
 }

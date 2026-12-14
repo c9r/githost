@@ -16,8 +16,12 @@ interface Props {
   where?: (branch: string) => string | null;
 }
 const { repo, rows, where = () => null } = Astro.props;
-const people = new Map<string, RecordActivity[]>();
-for (const r of rows) people.set(whoName(r.author), [...(people.get(whoName(r.author)) ?? []), r]);
+// Each person's rows, never empty: the first names them.
+const people = new Map<string, [RecordActivity, ...RecordActivity[]]>();
+for (const r of rows) {
+  const had = people.get(whoName(r.author));
+  people.set(whoName(r.author), had === undefined ? [r] : [...had, r]);
+}
 const merged = (rows: RecordActivity[]) =>
   rows.filter((r) => r.merge).map((r) => /Merge (?:remote-tracking )?branch '(?:origin\/)?(?:project\/)?([^']+)'/.exec(r.subject)?.[1] ?? r.sha.slice(0, 7));
 ---
@@ -26,7 +30,7 @@ const merged = (rows: RecordActivity[]) =>
     <li class="change-person">
       <IdentityMark name={whoName(mine[0].author)} kind={mine[0].author.kind === "unknown" ? undefined : mine[0].author.kind} size={20} />
       <div class="change-body">
-      <Who name={whoName(mine[0].author)} kind={mine[0].author.kind === "unknown" ? null : mine[0].author.kind} forWhom={mine[0].author.owner} link={false} mark={false} />
+      <Who name={whoName(mine[0].author)} kind={mine[0].author.kind === "unknown" ? undefined : mine[0].author.kind} forWhom={mine[0].author.owner ?? undefined} link={false} mark={false} />
       <ul class="change-rows">
         {mine.filter((r) => !r.merge).map((r) => (
           <li>

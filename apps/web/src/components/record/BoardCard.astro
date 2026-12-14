@@ -48,7 +48,7 @@ interface Props {
     focus: boolean;
     /** In an assignee's lane: whose lane it's in (null: nobody's) and whom it can go to instead. Rank moves are the board by state's. */
     lane?: { from: string | null; to: string[] } | undefined;
-  };
+  } | undefined;
 }
 const { repo, card, base, page, me, next = false, nextWord = "Next", stateWord, steer } = Astro.props;
 const branch = card.branch !== null ? shortRef(card.branch) : null;

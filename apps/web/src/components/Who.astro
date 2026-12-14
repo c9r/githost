@@ -15,18 +15,18 @@ import IdentityMark from "./IdentityMark.astro";
 import Label from "./Label.astro";
 interface Props {
   name: string;
-  kind?: Kind | "User" | "Bot" | "Organization" | null;
+  kind?: Kind | "User" | "Bot" | "Organization" | undefined;
   /** Link the name to the identity's page. Default true. */
   link?: boolean;
   /** Show an "agent" Label after an agent's name (people and organizations get none). */
   showKind?: boolean;
   size?: 16 | 20 | 24 | 32 | 48 | 64;
   /** Whom an agent acts for (provenance's on_behalf_of, or its account's owner): "builder-7 for ines". */
-  forWhom?: string | null;
+  forWhom?: string | undefined;
   /** Draw the mark. Off where the row already leads with the identity's critter (People). Default true. */
   mark?: boolean;
 }
-const { name, kind, link: linkProp = true, showKind = false, size = 20, forWhom = null, mark = true } = Astro.props;
+const { name, kind, link: linkProp = true, showKind = false, size = 20, forWhom, mark = true } = Astro.props;
 // Profiles need an account: signed out, a name is text.
 const link = linkProp && Astro.locals.me !== null;
 const agent = kind === "agent" || kind === "Bot";
@@ -35,7 +35,7 @@ const agent = kind === "agent" || kind === "Bot";
   {mark && <IdentityMark name={name} kind={kind} size={size} />}
   {link ? <a href={accountPath(name, kind)} title={name}>{name}</a> : <span>{name}</span>}
   {agent && (showKind ? <Label size="sm" class="kind-label">agent</Label> : <span class="sr-only"> (agent)</span>)}
-  {agent && forWhom && <span class="who-for">for {link ? <a href={profilePath(forWhom)}>{forWhom}</a> : forWhom}</span>}
+  {agent && forWhom !== undefined && <span class="who-for">for {link ? <a href={profilePath(forWhom)}>{forWhom}</a> : forWhom}</span>}
 </span>
 <style>
   /* For whom an agent acts: part of who it is, said quietly after its name. */

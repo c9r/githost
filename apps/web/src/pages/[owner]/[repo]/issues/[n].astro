@@ -87,6 +87,8 @@ const pullWord = (x: Src) => (x.pull_request?.merged_at ? "merged" : x.state ===
 const byAssignee = (p: { by: string }) => Number(issue.assignees.some((u) => u.login === p.by));
 pulls.sort((a, b) => byAssignee(b) - byAssignee(a));
 const moving = pulls.filter((p) => p.src.state !== "closed");
+// With exactly two linked, the band names the second too.
+const alsoMoving = moving.length === 2 ? moving[1] : undefined;
 // Whose move on an issue: the viewer's when it's assigned to them; else a linked pull request in
 // motion (who's on it, where); else whom it's assigned to; else that no one is on it yet.
 const meName = me?.name;
@@ -121,7 +123,7 @@ const participants = [...new Map([issue.user, ...comments.map((c) => c.user)].ma
             </NextBand>
           ) : moving[0] ? (
             <NextBand tone="progress" icon="git-pull-request">
-              <span>Linked pull request: <a href={pullPath(name, moving[0].src.number)}>{moving[0].src.title} <span class="muted">#{moving[0].src.number}</span></a> by {moving[0].by}.{moving.length > 1 ? <> {moving.length === 2 ? `Also mentioned in #${moving[1].src.number} by ${moving[1].by}.` : `${moving.length - 1} more pull requests mention it.`}</> : null}</span>
+              <span>Linked pull request: <a href={pullPath(name, moving[0].src.number)}>{moving[0].src.title} <span class="muted">#{moving[0].src.number}</span></a> by {moving[0].by}.{alsoMoving !== undefined ? <> Also mentioned in #{alsoMoving.src.number} by {alsoMoving.by}.</> : moving.length > 2 ? <> {moving.length - 1} more pull requests mention it.</> : null}</span>
             </NextBand>
           ) : assigned.length ? (
             <NextBand tone="author" icon="person"><span>Assigned to {names(assigned)}.</span></NextBand>

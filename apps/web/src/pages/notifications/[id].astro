@@ -73,7 +73,7 @@ const user: User | null =
     : null;
 const name = from?.login ?? "someone";
 // An agent of yours is "scout"; someone else's, "scout for ines".
-const forWhom = from?.owner !== undefined && from.owner.toLowerCase() !== Astro.locals.me?.name.toLowerCase() ? from.owner : null;
+const forWhom = from?.owner !== undefined && from.owner.toLowerCase() !== Astro.locals.me?.name.toLowerCase() ? from.owner : undefined;
 ---
 <Layout title={`${t.subject.title} · Message from ${name}`} section={null} crumbs={[{ label: "Notifications", href: notificationsPath() }, { label: "Message" }]} narrow>
   <PageHeader title={`Message from ${name}`}>

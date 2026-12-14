@@ -25,7 +25,7 @@ export interface Props {
   tab: RepoTabKey | null;
   /** On the Code tab: which view (renders the Code sub-navigation at the top of the page). */
   code?: CodeViewKey;
-  detail?: RepoDetail;
+  detail?: RepoDetail | undefined;
   /** Open (and approved, unmerged) pull requests, for the tab's counter. */
   openPulls?: number;
   /** The repository's name is the page's h1 (the Code tab's front page). */
@@ -40,11 +40,10 @@ if (!detail || openPulls === undefined) {
   // One item per page, so the Link header's last page is the count (branch and refs/for pull requests alike).
   if (p.status === "fulfilled" && p.value) openPulls = p.value.items.length ? p.value.last ?? 1 : 0;
 }
-const ext = detail as (RepoDetail & { owner?: string | { login: string }; visibility?: "private" | "public"; full_name?: string }) | undefined;
 const slash = name.indexOf("/");
-const owner = typeof ext?.owner === "string" ? ext.owner : (ext?.owner?.login ?? (slash > 0 ? name.slice(0, slash) : null));
+const owner = detail?.owner ?? (slash > 0 ? name.slice(0, slash) : null);
 const short = slash > 0 ? name.slice(slash + 1) : name;
-const visibility = ext?.visibility ?? "private";
+const visibility = detail?.visibility ?? "private";
 const role = detail?.role ?? null;
 // A role is shown only to someone who holds one: the gateway hides the grants (null) from a viewer
 // reading only because the repository is public, who holds none ("Public" says why they can read).
@@ -56,13 +55,14 @@ const Title = primary ? "h1" : "p";
 // Plan page, the inbox and each push say so. The API gives these to administrators only.
 const over = (detail?.plan_warnings ?? []).filter((w) => w.level >= 100);
 const overLine = (() => {
-  if (!over.length || !owner) return null;
+  const first = over[0];
+  if (first === undefined || owner === null) return null;
   const ci = over.some((w) => w.code === "ci_minutes_warning");
   const storage = over.some((w) => w.code === "storage_warning");
   const what = [ci && "CI minutes", storage && "storage"].filter(Boolean).join(" and ");
   const waits = ci && storage ? "pushes and CI wait" : storage ? "pushes wait" : "CI waits";
-  const pct = Math.round((over[0].refused_at / over[0].included) * 100);
-  return `${owner} is over its ${over[0].plan} plan's ${what}; ${waits} past ${pct}%.`;
+  const pct = Math.round((first.refused_at / first.included) * 100);
+  return `${owner} is over its ${first.plan} plan's ${what}; ${waits} past ${pct}%.`;
 })();
 ---
 <div class="repo-header">

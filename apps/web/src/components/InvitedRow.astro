@@ -22,7 +22,7 @@ interface Props {
   /** The role offered, as words ("Write", "Member"); `owner` shows a label instead. */
   role?: string;
   owner?: boolean;
-  inviter?: string | null;
+  inviter?: string | null | undefined;
   created: number;
   expires?: number | null;
   /** Where Cancel… goes (the page with ?confirm=). */
@@ -43,7 +43,7 @@ const who = login ?? "someone";
 <li>
   <div class="set-row">
     <div class="set-who">
-      {kind && login ? <IdentityMark name={login} kind={kind} size={32} /> : <span class="set-icon" aria-hidden="true"><Icon name="mail" /></span>}
+      {kind && login ? <IdentityMark name={login} kind={kind === "Bot" ? "Bot" : "User"} size={32} /> : <span class="set-icon" aria-hidden="true"><Icon name="mail" /></span>}
       <div class="set-row-main">
         <p class="set-row-h">
           {login && kind ? <a href={profilePath(login)} class="set-name">{login}</a> : <span class="set-name">{who}</span>}

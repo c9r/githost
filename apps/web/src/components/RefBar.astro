@@ -21,7 +21,7 @@ interface Props {
   tags: string[];
   defaultBranch: string | null;
   href: (ref: string) => string;
-  all?: string;
+  all?: string | undefined;
   /** The folder or file shown, inside the repository; "" at the root (no path is shown). */
   path?: string;
   /** The path's last part is the page's h1 (a file's name; not when a document brings its own). */

@@ -23,7 +23,7 @@ interface Props {
   /** The page's title (also its h1, written by the page). */
   title: string;
   /** Repository settings: the repository's name and, if loaded, its detail. Omit for the viewer's own settings. */
-  repo?: { name: string; detail?: RepoDetail };
+  repo?: { name: string; detail?: RepoDetail | undefined } | undefined;
   /** The current entry's key ("general", "access", "branches"; "profile", "tokens", "agents"). */
   current: string;
 }

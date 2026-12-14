@@ -33,10 +33,10 @@ interface Props {
   canReact?: boolean;
   isAuthor?: boolean;
   /** Shown when there's no body; "" with a null body shows no body at all (a card around a thread). */
-  empty?: string;
+  empty?: string | undefined;
   variant?: "default" | "success" | "danger";
   /** Whom the author acts for, when it's an agent and that's known: "builder-7 for ines". */
-  forWhom?: string | null;
+  forWhom?: string | undefined;
   /** A label in the head saying what this comment is, such as "The assignee's account". */
   note?: string | undefined;
   /** When it was last edited, if after it was written: a muted "· edited" after the time. */
@@ -49,7 +49,7 @@ interface Props {
   /** Confirm the deletion: `action=delete-comment` and `entry`, posted to `action`; `consequence` in words. */
   deleting?: { action: string; entry: string; cancel: string; consequence: string } | undefined;
 }
-const { id, user, at, verb = "commented", body, html, reactions, target, canReact = false, isAuthor = false, empty, variant = "default", forWhom = null, note, edited = null, actions, editing, deleting } = Astro.props;
+const { id, user, at, verb = "commented", body, html, reactions, target, canReact = false, isAuthor = false, empty, variant = "default", forWhom, note, edited = null, actions, editing, deleting } = Astro.props;
 const editedAt = edited !== null ? ms(edited) : NaN;
 // A review that is only its verdict (no body, nothing below it) is a row, not a card with an empty
 // body: it gets a row's padding and centers its line, whether or not it has a border.

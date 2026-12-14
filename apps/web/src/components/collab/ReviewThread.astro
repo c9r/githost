@@ -37,7 +37,7 @@ interface Props {
   /** Show the file, line and the diff hunk above the comments (the conversation view). */
   context?: boolean;
   /** The lines a suggestion replaces, when the page knows them better than the diff hunk. */
-  original?: string[];
+  original?: string[] | undefined;
   head?: string;
   author?: string;
   /** The file's highlighting by line (the Files tab, with hl=1): absent, everything is plain. */

@@ -23,9 +23,9 @@ interface Props {
   /** Where choosing a ref goes: given "main" or "refs/tags/v1.0.0". */
   href: (ref: string) => string;
   /** A link to every branch (the branches page), at the list's foot. */
-  all?: string;
+  all?: string | undefined;
   /** What the list is for, as its heading and the button's accessible description. */
-  label?: string;
+  label?: string | undefined;
   align?: "start" | "end";
   /** Render the panel in place, showing, with no popover (the component library shows it this way). */
   open?: boolean;

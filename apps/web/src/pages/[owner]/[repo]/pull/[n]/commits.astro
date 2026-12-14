@@ -26,7 +26,9 @@ if (data instanceof Response) return data;
 const [repo, pull, w] = data;
 const listed = w.total.n;
 // The API lists a pull request's first 250 commits (as GitHub does); the pull says how many it has.
-const cut = pull.commits > listed;
+// Null when the API didn't count them: then what's listed is all we know.
+const total = Math.max(pull.commits ?? listed, listed);
+const cut = total > listed;
 type Row = { c: PullCommit; chunk?: true; first?: true } | { more: NonNullable<typeof w.more>; kind: "next" } | { more: NonNullable<typeof w.earlier>; kind: "earlier" };
 const rows: Row[] = [
   ...w.head.map((c) => ({ c })),
@@ -38,7 +40,7 @@ const rows: Row[] = [
 ---
 <Layout title={`Commits · ${pull.title} · Pull request #${pull.number} · ${name}`} repo={{ name, tab: "pulls", detail: repo }}>
   <div class="stack-lg">
-    <PullHeader me={Astro.locals.me?.name} repo={name} pull={pull} tab="commits" note={flash(Astro.url)} commits={Math.max(pull.commits, listed)} />
+    <PullHeader me={Astro.locals.me?.name} repo={name} pull={pull} tab="commits" note={flash(Astro.url)} commits={total} />
     {listed === 0 ? (
       <Blankslate level={2} icon="git-commit" title={pull.merged ? "Its commits are in the base branch" : "No commits beyond the base"}>
         {pull.merged ? <>Merged{pull.merge_commit_sha && <> as <Oid oid={pull.merge_commit_sha} href={commitPath(name, pull.merge_commit_sha)} /></>}: its commits are in the history of {pull.base.ref}.</> : <>The head is already in {pull.base.ref}.</>}
@@ -46,7 +48,7 @@ const rows: Row[] = [
     ) : (
       <section class="stack-sm" aria-labelledby="commits-h">
         <div class="sec-head"><h2 id="commits-h">Commits, oldest first</h2></div>
-        {cut && <p class="sec-sub">The first {listed} of {pull.commits} commits are listed. The rest are in <a href={commitsPath(name, { ref: pull.head.ref })}>{pull.head.ref}'s history</a>.</p>}
+        {cut && <p class="sec-sub">The first {listed} of {total} commits are listed. The rest are in <a href={commitsPath(name, { ref: pull.head.ref })}>{pull.head.ref}'s history</a>.</p>}
         <ol class="box box-rows" data-more-list="commits">
           {rows.map((r) => "more" in r ? (
             <MoreRow list="commits" n={r.more.n} noun={["commit", "commits"]} kind={r.kind} href={withParam(Astro.url, "commits_page", r.more.page, r.kind === "next" ? "commits-chunk" : "commits-h")} />
@@ -55,7 +57,7 @@ const rows: Row[] = [
               <div class="box-row-main">
                 <p class="c-title"><a href={commitPath(name, c.sha)}>{subject(c.commit.message)}</a></p>
                 <p class="box-row-meta">
-                  {c.author ? <Who name={c.author.login} kind={kindOf(c.author)} size={16} showKind forWhom={c.provenance?.pushed_by?.login === c.author.login ? c.provenance?.on_behalf_of?.login : null} /> : <span>{c.commit.author.name}</span>} committed <Time at={ms(c.commit.committer.date)} />
+                  {c.author ? <Who name={c.author.login} kind={kindOf(c.author)} size={16} showKind forWhom={c.provenance?.pushed_by?.login === c.author.login ? c.provenance?.on_behalf_of?.login : undefined} /> : <span>{c.commit.author.name}</span>} committed <Time at={ms(c.commit.committer.date)} />
                   {/* Provenance: who githost saw push it, when that isn't the author it claims. */}
                   {c.provenance?.pushed_by && c.provenance.pushed_by.login !== c.author?.login && <>{" "}<span class="c-pushed">· pushed by <Who name={c.provenance.pushed_by.login} kind={c.provenance.pushed_by.kind} size={16} forWhom={c.provenance.on_behalf_of?.login} /></span></>}
                 </p>

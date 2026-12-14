@@ -112,7 +112,7 @@ const title = wf ? wf.name : "All workflows";
                 <span>{r.event.replace(/_/g, " ")}</span><span class="sep" aria-hidden="true">·</span>
                 <Ref name={r.head_branch} href={at({ branch: r.head_branch })} /><span class="sep" aria-hidden="true">·</span>
                 <Oid oid={r.head_sha} href={commitPath(name, r.head_sha)} /><span class="sep" aria-hidden="true">·</span>
-                <Who name={r.actor.login} kind={r.actor.type} size={16} />
+                <Who name={r.actor.login} kind={r.actor.type === "Bot" ? "Bot" : "User"} size={16} />
                 {started && <><span class="sep" aria-hidden="true">·</span><Time at={started} /></>}
                 {r.run_attempt > 1 && <><span class="sep" aria-hidden="true">·</span><span>attempt {r.run_attempt}</span></>}
               </Fragment>

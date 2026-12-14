@@ -9,15 +9,15 @@ import StateLabel from "../../../../../components/StateLabel.astro";
 import Time from "../../../../../components/Time.astro";
 import JobLog from "../../../../../islands/JobLog";
 import Layout from "../../../../../layouts/Layout.astro";
-import { ciApiPath, ciState, ciWord, commitPath, jobPath, ms, runPath, settledSteps, took as tookOf, DIDNT_START, repoParam } from "../../../../../lib/format";
+import { ciApiPath, ciState, ciWord, commitPath, ms, runPath, settledSteps, took as tookOf, DIDNT_START, repoParam } from "../../../../../lib/format";
 import { load } from "../../../../../lib/page";
 
 const name = repoParam(Astro.params);
 const id = Astro.params.id!;
 const { api } = Astro.locals;
 const job = await load(Astro, () => api.ci.job(name, id));
-const jobTook = tookOf(job.started_at, job.completed_at, job.status === "completed", job.conclusion);
 if (job instanceof Response) return job;
+const jobTook = tookOf(job.started_at, job.completed_at, job.status === "completed", job.conclusion);
 const data = await load(Astro, () =>
   Promise.all([
     api.ci.run(name, job.run_id),

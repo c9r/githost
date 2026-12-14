@@ -11,7 +11,7 @@ import type { Tally } from "../lib/paging";
 interface Props {
   n: number | Tally;
   /** Words after the number for screen readers ("open", "unread"). */
-  srLabel?: string;
+  srLabel?: string | undefined;
   /** Show "max+" above this. Default 99. */
   max?: number;
   /** "primary" for a solid counter (needs attention). */

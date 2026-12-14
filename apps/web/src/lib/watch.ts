@@ -15,11 +15,11 @@ const kept = (g: string): string => (g.endsWith("/") ? `${g}**` : g);
  * page shows the default branch, else the branch shown. */
 export function watchRef(
   shown: string,
-  defaultBranch: string | undefined,
+  defaultBranch: string | null,
 ): string | undefined {
   const short = (r: string) => r.replace(/^refs\/heads\//, "");
   return shown === "" ||
-    defaultBranch === undefined ||
+    defaultBranch === null ||
     short(shown) === short(defaultBranch)
     ? undefined
     : short(shown);
