@@ -243,6 +243,13 @@ export type Body = {
  * The falloff of a blurred light, as a radial gradient's stops: from the light's core out to where a
  * blur of about the halo's softness would fade it to nothing.
  */
+/**
+ * The glow group's opacity, which halos carry each on their own: an opacity on the group would make
+ * a browser draw the whole glow apart and blend it back on every frame, which doubled the cost of
+ * painting a moving colony in Chrome (measured on the front page, 2026-12-14).
+ */
+const HALO_GROUP = 0.9;
+
 const HALO_STOPS: [number, number][] = [
   [0, 1],
   [0.22, 0.93],
@@ -291,7 +298,7 @@ export function colony(o: Body, mode: Mode, id: string) {
   const disk = (cx: number, cy: number, rad: number, c: string, op = 1) =>
     sd === undefined
       ? `<circle cx="${f(cx)}" cy="${f(cy)}" r="${f(rad)}" fill="${c}"${op === 1 ? "" : ` opacity="${f(op)}"`}/>`
-      : `<circle cx="${f(cx)}" cy="${f(cy)}" r="${f(rad + 2 * sd * Math.min(1, rad / (3 * sd)))}" fill="${haloOf(c)}" opacity="${f(op * (1 - Math.exp(-(rad * rad) / (2 * sd * sd))))}"/>`;
+      : `<circle cx="${f(cx)}" cy="${f(cy)}" r="${f(rad + 2 * sd * Math.min(1, rad / (3 * sd)))}" fill="${haloOf(c)}" opacity="${f(HALO_GROUP * op * (1 - Math.exp(-(rad * rad) / (2 * sd * sd))))}"/>`;
   /** A glowing patch rx by ry in its own frame (a lip's line, a cup's shadow), as a halo. */
   const patch = (
     cx: number,
@@ -301,7 +308,7 @@ export function colony(o: Body, mode: Mode, id: string) {
     c: string,
     op: number,
   ) =>
-    `<ellipse cx="${f(cx)}" cy="${f(cy)}" rx="${f(rx + 2 * (sd ?? 0))}" ry="${f(ry + 2 * (sd ?? 0))}" fill="${haloOf(c)}" opacity="${f(op)}"/>`;
+    `<ellipse cx="${f(cx)}" cy="${f(cy)}" rx="${f(rx + 2 * (sd ?? 0))}" ry="${f(ry + 2 * (sd ?? 0))}" fill="${haloOf(c)}" opacity="${f(HALO_GROUP * op)}"/>`;
   if (o.taper === true) {
     const N = o.coarse === true ? 40 : 120,
       L: Pt[] = [],
@@ -455,9 +462,9 @@ export function colony(o: Body, mode: Mode, id: string) {
       : Array.from({ length: 10 }, (_, k) => {
           const reach = (k + 1) * 0.4 * sd;
           const weight = bell(k * 0.4 * sd) - bell(reach);
-          return `<path d="${sp.d}" fill="none" stroke="${stem}" stroke-width="${f(S * 1.6 + 2 * reach)}" stroke-linecap="round" opacity="${(stemPeak * weight).toFixed(4)}"/>`;
+          return `<path d="${sp.d}" fill="none" stroke="${stem}" stroke-width="${f(S * 1.6 + 2 * reach)}" stroke-linecap="round" opacity="${(HALO_GROUP * stemPeak * weight).toFixed(4)}"/>`;
         }).join("");
-  const glow = `<g${sd === undefined ? ` filter="url(#${id}b)"` : ""} opacity=".9"${day ? ` style="mix-blend-mode:${o.glowBlend ?? "multiply"}"` : ""}>${glowParts}${stemGlow}</g>`;
+  const glow = `<g${sd === undefined ? ` filter="url(#${id}b)" opacity=".9"` : ""}${day ? ` style="mix-blend-mode:${o.glowBlend ?? "multiply"}"` : ""}>${glowParts}${stemGlow}</g>`;
   const halos = [...haloIds]
     .map(
       ([c, h]) =>
