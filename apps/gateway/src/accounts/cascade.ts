@@ -22,6 +22,11 @@ export interface CascadeState {
   by: EventActor;
   started_at: number;
   after: number;
+  /**
+   * Bumped by each addChild while the cascade runs: a page that finds it changed after its calls
+   * keeps the rewound cursor, whatever id joined (program issues/do-revoke-cascade-cursor.md).
+   */
+  gen?: number;
 }
 
 /** What the agent's page and GET /users/:agent show while one runs here. */
