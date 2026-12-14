@@ -37,6 +37,7 @@ import {
   reclaimPick,
   repackMax,
   repackPlan,
+  validPackKey,
 } from "./packstore";
 import { engineFetch } from "./budget";
 import { BYTES, OBJECTS } from "./engine-size";
@@ -521,6 +522,12 @@ const PACK_GRACE_MS = 15 * 60_000;
 const RECLAIM_EVERY_MS = 24 * 3600_000;
 /** A rewrite refused because a root moved, or failed, is tried again after this. */
 const RECLAIM_RETRY_MS = 10 * 60_000;
+/**
+ * The orphan sweep (orphanPage): a pack in R2 that no row names is deleted once it's older than
+ * this (`ORPHAN_AGE_MS` shortens it in tests), well past any push or merge still on its way to
+ * the list. A pass runs twice this long after the work that marks it due.
+ */
+const ORPHAN_AGE_MS = 24 * 3600_000;
 
 /** Ref updates in one push past which only the default branch and the first few get events. */
 export const MAX_PUSH_EVENTS = 20;
@@ -1469,6 +1476,10 @@ export class Repo extends CountedDurableObject<Env> {
     this.sql.exec("INSERT OR REPLACE INTO meta VALUES (?, ?)", k, v);
   }
 
+  private deleteMeta(k: string): void {
+    this.sql.exec("DELETE FROM meta WHERE k = ?", k);
+  }
+
   /** Append an event (inside the caller's transaction), attributed to `a`. */
   private emit(
     a: Actor,
@@ -2014,8 +2025,10 @@ export class Repo extends CountedDurableObject<Env> {
     await retain(this.ctx.storage, "tree_mirror", Date.now(), (t) =>
       this.mirrorPass(t),
     );
-    // One engine call for packs a turn: a repack, else a reclaim step (CEILINGS.Repo).
-    if (!(await this.repack())) await this.reclaim();
+    // One call for packs a turn: a repack, else a reclaim step, else a page of the orphan sweep
+    // (CEILINGS.Repo).
+    if (!(await this.repack()) && !(await this.reclaim()))
+      await this.orphanPage();
     await this.collectPacks();
     await this.sweep();
     await this.reportStorage();
@@ -2802,12 +2815,15 @@ export class Repo extends CountedDurableObject<Env> {
    * pack_garbage and leaves R2 with the merged packs (collectPacks). A failure is logged and
    * retried after RECLAIM_RETRY_MS, so a repository that can't be scanned costs one call then.
    */
-  private async reclaim(): Promise<void> {
+  private async reclaim(): Promise<boolean> {
     const repo = this.meta("key");
     const next = this.reclaimNext();
     const now = Date.now();
-    if (repo === undefined || next === null) return;
-    if (next > now) return this.alarmBy(next);
+    if (repo === undefined || next === null) return false;
+    if (next > now) {
+      await this.alarmBy(next);
+      return false;
+    }
     const packs = this.packList();
     const pick = reclaimPick(this.packLive(), repackMax(this.env));
     const call = (action: string, body: unknown) =>
@@ -2952,6 +2968,103 @@ export class Repo extends CountedDurableObject<Env> {
       console.error(`reclaim ${repo}: ${(e as Error).message}`);
     }
     await this.scheduleReclaim();
+    return true;
+  }
+
+  /**
+   * Work that stores a pack before listing it is starting (a push, a merge, an API commit), and
+   * may fail between the two: the orphan sweep looks once its pack would have aged.
+   */
+  private orphansDue(): void {
+    const now = String(Date.now());
+    this.setMeta("orphans_last", now);
+    if (this.meta("orphans_due") !== undefined) return;
+    this.setMeta("orphans_due", now);
+    void this.scheduleOrphans();
+  }
+
+  private orphanAge(): number {
+    const v = Number(this.env.ORPHAN_AGE_MS);
+    return Number.isFinite(v) && v > 0 ? v : ORPHAN_AGE_MS;
+  }
+
+  /** When the orphan sweep's next page is due, or undefined when no pass is. */
+  private orphansNext(): number | undefined {
+    const due = this.meta("orphans_due");
+    if (due === undefined) return undefined;
+    // A pass under way pages on at once. A new one waits twice the age, so the pack of the push
+    // that marked it, uploaded a little after, is past the age by then. Work marks a pass only
+    // when none is due, so a busy repository lists its packs once per two ages at most.
+    if (this.meta("orphans_cursor") !== undefined) return 0;
+    return Number(due) + 2 * this.orphanAge();
+  }
+
+  private async scheduleOrphans(): Promise<void> {
+    const next = this.orphansNext();
+    if (next !== undefined) await this.alarmBy(Math.max(next, Date.now()));
+  }
+
+  /**
+   * One page of the orphan sweep: one R2 list (≤ 1000 keys) under the repository's packs/ prefix.
+   * A pack no row names (packs, pack_garbage, pack_releases) and older than ORPHAN_AGE_MS is one a
+   * push or merge stored and never listed (its engine call or its Worker failed after the
+   * upload). It goes to pack_garbage, so collectPacks deletes it after the grace, through the
+   * network's ledger in a fork network, which keeps any key a fork holds.
+   */
+  private async orphanPage(): Promise<void> {
+    const key = this.meta("key");
+    const next = this.orphansNext();
+    const now = Date.now();
+    if (key === undefined || next === undefined) return;
+    if (next > now) return this.alarmBy(next);
+    const cursor = this.meta("orphans_cursor");
+    const page = await this.env.PACKS.list({
+      prefix: `packs/${key}/`,
+      limit: 1000,
+      ...(cursor !== undefined ? { cursor } : {}),
+    });
+    const named = (k: string) =>
+      this.sql
+        .exec(
+          "SELECT 1 FROM packs WHERE key = ? UNION ALL SELECT 1 FROM pack_garbage WHERE key = ? UNION ALL SELECT 1 FROM pack_releases WHERE key = ? LIMIT 1",
+          k,
+          k,
+          k,
+        )
+        .toArray().length > 0;
+    const old = now - this.orphanAge();
+    const orphans = page.objects
+      .filter((o) => o.uploaded.getTime() < old)
+      .map((o) => o.key.slice("packs/".length))
+      .filter((k) => validPackKey(k) && !named(k));
+    this.ctx.storage.transactionSync(() => {
+      // Already past the grace: nothing has read it for a day, so this turn's collection takes it.
+      for (const k of orphans)
+        this.sql.exec(
+          "INSERT OR REPLACE INTO pack_garbage (key, at) VALUES (?, ?)",
+          k,
+          now - PACK_GRACE_MS,
+        );
+      if (page.truncated) this.setMeta("orphans_cursor", page.cursor);
+      else {
+        this.deleteMeta("orphans_cursor");
+        // Work since the pass was marked may have left a pack too young for it: mark the next.
+        const last = this.meta("orphans_last");
+        const due = this.meta("orphans_due");
+        if (
+          last !== undefined &&
+          due !== undefined &&
+          Number(last) > Number(due)
+        )
+          this.setMeta("orphans_due", last);
+        else this.deleteMeta("orphans_due");
+      }
+    });
+    if (orphans.length > 0)
+      console.log(
+        `orphans ${key}: ${orphans.length} unlisted packs to collect (${orphans.slice(0, 3).join(", ")}${orphans.length > 3 ? ", …" : ""})`,
+      );
+    await this.scheduleOrphans();
   }
 
   /** Delete merged packs from R2 once no fetch can still be reading them: one batched call. */
@@ -3479,6 +3592,7 @@ export class Repo extends CountedDurableObject<Env> {
    * branch with its tip (what a new branch's changed paths are compared against: overlap.rs).
    */
   pushStart(): PushStart {
+    this.orphansDue();
     const ref = this.headRef();
     const registration = ph.readRegistration(this.sql);
     return {
@@ -3941,6 +4055,7 @@ export class Repo extends CountedDurableObject<Env> {
    * Permission, protection and rate limits are the caller's (code/files.ts), as for a push.
    */
   async commitFiles(a: Actor, req: CommitRequest): Promise<CommitResult> {
+    this.orphansDue();
     const run = this.commits.then(() => this.commitNow(a, req));
     this.commits = run.catch(() => {});
     return run;
@@ -4681,6 +4796,7 @@ export class Repo extends CountedDurableObject<Env> {
     review: ReviewRow | undefined;
     blockers?: Blocker[];
   }> {
+    this.orphansDue();
     const target = pulls.review(this.sql, id)?.target;
     const intoDefault = target !== undefined && target === this.headRef();
     const { rewritten, ...mm } = m;

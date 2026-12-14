@@ -14,7 +14,8 @@
 //
 // GET /api/dev/r2?prefix=<p> (administrator, same switch) lists up to 100 object keys under a
 // non-empty prefix (and their sizes): one R2 list, so tests can see that a deletion's sweep has run,
-// and what a repository's packs weigh (tests/api/plans.ts).
+// and what a repository's packs weigh (tests/api/plans.ts). PUT /api/dev/r2?key=packs/<repo>/<id>.pack
+// stores the body there: a pack no repository lists, as a failed push or merge leaves one.
 
 import { type Env, json } from "./env";
 
@@ -60,12 +61,21 @@ export async function devClock(
 }
 
 export async function devR2(
+  req: Request,
   url: URL,
   env: Env,
   isAdmin: boolean,
 ): Promise<Response> {
   if (!devClockEnabled(env)) return json({ error: "not found" }, 404);
   if (!isAdmin) return json({ error: "unauthorized" }, 401);
+  if (req.method === "PUT") {
+    // What a push or merge leaves when it fails after its upload (tests/api/orphans.ts).
+    const key = url.searchParams.get("key") ?? "";
+    if (!/^packs\/[^/]+\/[A-Za-z0-9-]+\.pack$/.test(key))
+      return json({ error: "key must be packs/<repo>/<id>.pack" }, 400);
+    await env.PACKS.put(key, await req.arrayBuffer());
+    return json({ key }, 201);
+  }
   const prefix = url.searchParams.get("prefix") ?? "";
   if (prefix === "") return json({ error: "prefix is required" }, 400);
   const l = await env.PACKS.list({ prefix, limit: 100 });

@@ -75,6 +75,8 @@ export interface Env {
   PUBLIC_ORIGIN?: string;
   /** The repack merge cap R_max in bytes (src/packstore.ts repackMax; default 4 GiB). The engine reads the same value. */
   REPACK_MAX_BYTES?: string;
+  /** The orphan sweep's age in ms (src/repo.ts orphanPage; default a day): tests shorten it. */
+  ORPHAN_AGE_MS?: string | undefined;
   /** "1": enforce production's body caps locally (src/limits.ts). */
   STRICT?: string;
   /** "enforce": fail a request past the subrequest budget (src/budget.ts); otherwise only count. */
