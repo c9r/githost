@@ -125,20 +125,15 @@ async function until<T>(
   secs: number,
   f: () => Promise<T | undefined>,
 ): Promise<T> {
+  // `undefined` is "not yet" and is asked again; anything `f` throws (a refused request, a 5xx, a
+  // dropped connection) fails at once with its own message rather than as a timeout.
   const deadline = Date.now() + secs * 1000;
-  let last: unknown;
   while (Date.now() < deadline) {
-    try {
-      const v = await f();
-      if (v !== undefined) return v;
-    } catch (e) {
-      last = e;
-    }
+    const v = await f();
+    if (v !== undefined) return v;
     await sleep(500);
   }
-  throw new Error(
-    `timed out after ${secs} s waiting for ${what}${last instanceof Error ? ` (${last.message})` : ""}`,
-  );
+  throw new Error(`timed out after ${secs} s waiting for ${what}`);
 }
 
 function git(cwd: string, ...args: string[]): string {
@@ -423,8 +418,14 @@ async function main(): Promise<void> {
   let session = "";
   const state = async (): Promise<Sessions> =>
     ok<Sessions>("GET", sessionsPath, person.token);
+  // A transcript githost hasn't got yet is "not yet" to the caller; githost failing is an error.
+  const readTranscript = async (path: string): Promise<Answer<unknown>> => {
+    const a = await call("GET", path, person.token);
+    must(a.status < 500, `GET ${path} → ${a.status}: ${a.text.slice(0, 300)}`);
+    return a;
+  };
   const transcript = async (): Promise<Answer<unknown>> =>
-    call("GET", `${sessionsPath}/${session}/transcript?offset=0`, person.token);
+    readTranscript(`${sessionsPath}/${session}/transcript?offset=0`);
 
   await check(
     "start: the start act runs a session on githostd, and it goes running",
@@ -675,10 +676,8 @@ async function main(): Promise<void> {
       );
       // Its transcript on githost starts at the resume: the new prompt, not the old lines.
       const t = await until("its transcript", 60, async () => {
-        const a = await call(
-          "GET",
+        const a = await readTranscript(
           `${sessionsPath}/${s2.id}/transcript?offset=0`,
-          person.token,
         );
         return a.text.includes("done for now") ? a : undefined;
       });
