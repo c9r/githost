@@ -13,6 +13,7 @@ import sessions0004 from "../../migrations/sessions/0004-goal-version.sql";
 import sessions0005 from "../../migrations/sessions/0005-session-tokens.sql";
 import sessions0006 from "../../migrations/sessions/0006-kept.sql";
 import sessions0007 from "../../migrations/sessions/0007-listed-runner.sql";
+import sessions0008 from "../../migrations/sessions/0008-agents-by-creator.sql";
 import type { Goal, KeptWork, SessionState } from "./runners";
 
 export const migrations: readonly Migration[] = [
@@ -23,6 +24,12 @@ export const migrations: readonly Migration[] = [
   { aspect: "sessions", version: 5, name: "session-tokens", sql: sessions0005 },
   { aspect: "sessions", version: 6, name: "kept", sql: sessions0006 },
   { aspect: "sessions", version: 7, name: "listed-runner", sql: sessions0007 },
+  {
+    aspect: "sessions",
+    version: 8,
+    name: "agents-by-creator",
+    sql: sessions0008,
+  },
 ];
 
 /** Sessions an agent keeps (newest); older ended ones go as new ones start. */

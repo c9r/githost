@@ -2648,7 +2648,13 @@ export class Account extends CountedDurableObject<Env> {
    * One page of agents by login, after `after` (the Link header's cursor: a primary-key seek), or
    * `offset` rows in (GitHub's `page=`). At most 101 rows cross the call either way.
    */
-  agents(after: string, limit: number, offset = 0): OwnedAgent[] {
+  agents(
+    after: string,
+    limit: number,
+    offset = 0,
+    /** Only the agents this agent made (its list of them: GET /user/agents as an agent). */
+    creator?: string,
+  ): OwnedAgent[] {
     return this.sql
       .exec<{
         login: string;
@@ -2660,7 +2666,10 @@ export class Account extends CountedDurableObject<Env> {
         session_state: string | null;
         session_since: number | null;
       }>(
-        "SELECT login, id, name, created_at, revoked, creator_login, session_state, session_since FROM agents WHERE login_lc > ? ORDER BY login_lc LIMIT ? OFFSET ?",
+        creator === undefined
+          ? "SELECT login, id, name, created_at, revoked, creator_login, session_state, session_since FROM agents WHERE login_lc > ? ORDER BY login_lc LIMIT ? OFFSET ?"
+          : "SELECT login, id, name, created_at, revoked, creator_login, session_state, session_since FROM agents WHERE lower(creator_login) = ? AND creator_login IS NOT NULL AND login_lc > ? ORDER BY lower(creator_login), login_lc LIMIT ? OFFSET ?",
+        ...(creator === undefined ? [] : [creator.toLowerCase()]),
         after.toLowerCase(),
         Math.max(1, Math.min(limit, 101)),
         Math.max(0, Math.min(offset, MAX_AGENTS)),
