@@ -1,18 +1,16 @@
-// UI tests: build the Astro Worker, run it in workerd (wrangler dev) against a mock of the JSON
-// API (test/mock), drive it with a real Chrome, and require every page to be axe-clean
+// UI tests: build the Astro Worker, run it in workerd (one Miniflare, scripts/workers.ts) against a
+// mock of the JSON API (test/mock), drive it with a real Chrome, and require every page to be axe-clean
 // (WCAG 2.2 A/AA plus best practices) in both light and dark themes.
 //
 // The in-browser checks are opt-in: they run only with UI_TEST_BROWSER=1 (scripts/gate.ts sets it
 // when the change touches pages), so a bare `node --test` starts no Chrome. Then the platform
 // browser ($PROGRAM_BROWSER) when set, else a local Chrome ($CHROME_PATH or the usual install
 // locations); without either they skip. UI_TEST_AXE_OFF=rule,rule turns named axe rules off.
-import { execFileSync, spawn } from "node:child_process";
-import type { ChildProcess } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
-import { createRequire } from "node:module";
+import { createRequire, stripTypeScriptTypes } from "node:module";
+import type { Miniflare } from "miniflare";
 import type * as Playwright from "playwright-core";
-import { createServer } from "node:net";
-import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, before, describe, test } from "node:test";
@@ -20,6 +18,7 @@ import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import type { Browser, BrowserContext } from "playwright-core";
 import { MOVED, docsHref, movedTo } from "../src/lib/docs/sections.ts";
+import { startWorkers } from "../../../scripts/workers.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const app = join(here, "..");
@@ -89,14 +88,6 @@ function findChrome() {
   return candidates.find((p) => p !== undefined && existsSync(p));
 }
 
-const freePort = () =>
-  new Promise<number>((resolve) => {
-    const s = createServer().listen(0, "127.0.0.1", () => {
-      const { port } = s.address() as AddressInfo;
-      s.close(() => resolve(port));
-    });
-  });
-
 const PAGES: readonly (readonly [path: string, heading: string])[] = [
   ["/signin", "Sign in"],
   ["/", "Home"],
@@ -143,7 +134,7 @@ const PAGES: readonly (readonly [path: string, heading: string])[] = [
 ];
 
 const chromePath = findChrome();
-let server: ChildProcess | undefined;
+let server: Miniflare | undefined;
 let base: string;
 let browser: Browser | undefined;
 let browserError = "no Chrome found (set CHROME_PATH)";
@@ -166,51 +157,46 @@ before(async () => {
       stdio: ["ignore", "inherit", "inherit"],
     },
   );
-  const port = await freePort();
-  base = `http://127.0.0.1:${port}`;
-  server = spawn(
-    process.execPath,
-    [
-      join(app, "node_modules/wrangler/bin/wrangler.js"),
-      "dev",
-      "-c",
-      join(here, "mock/wrangler.jsonc"),
-      "-c",
-      join(app, "dist/server/wrangler.json"),
-      "--ip",
-      "127.0.0.1",
-      "--port",
-      String(port),
-      "--persist-to",
-      join(state, "wrangler"),
-      "--show-interactive-dev-session=false",
-    ],
-    {
-      cwd: app,
-      env: {
-        ...process.env,
-        WRANGLER_SEND_METRICS: "false",
-        WRANGLER_LOG_PATH: join(state, "logs"),
-        XDG_CONFIG_HOME: join(state, "config"),
-        // No network, as scripts/serve.ts: no banner update check, and no fetch of the `Request.cf`
-        // object from workers.cloudflare.com, which waits up to 3 s on each start where it's refused.
-        WRANGLER_HIDE_BANNER: "true",
-        CLOUDFLARE_CF_FETCH_ENABLED: "false",
-      },
-      stdio: ["ignore", "pipe", "pipe"],
-    },
-  );
+  // The mock gateway first, as the real one is: it gets every request and passes all but /api to
+  // the UI. Its TypeScript is stripped, not bundled: each file is a module of its own.
+  const mock = (file: string) => ({
+    type: "esm" as const,
+    contents: stripTypeScriptTypes(
+      readFileSync(join(here, "mock", file), "utf8"),
+    ),
+  });
   let out = "";
-  server.stdout!.on("data", (d) => (out += d));
-  server.stderr!.on("data", (d) => (out += d));
+  server = await startWorkers({
+    workers: [
+      {
+        config: {
+          name: "githost-gateway",
+          compatibilityDate: "2026-12-01",
+          env: { WebService: { type: "worker", worker: "githost-web" } },
+          manifest: {
+            mainModule: "api.ts",
+            modules: {
+              "api.ts": mock("api.ts"),
+              "collab.ts": mock("collab.ts"),
+            },
+          },
+        },
+      },
+      { dir: app, text: {} },
+    ],
+    port: 0,
+    persist: join(state, "workers"),
+    onLog: (l) => (out += `${l}\n`),
+  });
+  base = (await server.ready).origin;
   const deadline = Date.now() + 60_000;
   for (;;) {
     try {
       const res = await fetch(`${base}/signin`);
       if (res.ok) break;
     } catch {}
-    if (Date.now() > deadline || server.exitCode !== null)
-      throw new Error(`wrangler dev didn't come up:\n${out}`);
+    if (Date.now() > deadline)
+      throw new Error(`the UI didn't come up:\n${out}`);
     await new Promise((r) => setTimeout(r, 250));
   }
   const programBrowser = process.env.PROGRAM_BROWSER ?? "";
@@ -249,12 +235,8 @@ before(async () => {
 
 after(async () => {
   await browser?.close();
-  if (server !== undefined && server.exitCode === null) {
-    const exited = new Promise((r) => server!.once("exit", r));
-    server.kill("SIGTERM");
-    await Promise.race([exited, new Promise((r) => setTimeout(r, 10_000))]);
-  }
-  // wrangler's persisted state (DO and R2 storage): runs left behind fill the disk.
+  await server?.dispose();
+  // The Workers' persisted state (DO and R2 storage): runs left behind fill the disk.
   rmSync(state, { recursive: true, force: true, maxRetries: 3 });
 });
 
@@ -516,8 +498,9 @@ void describe("docs", () => {
   });
 
   void test("every docs page has its h1, and every /docs link and #anchor in it resolves", () => {
-    // The prerendered pages, as built (build.format "file": /docs/api/auth is docs/api/auth.html).
-    const root = join(app, "dist/client");
+    // The prerendered pages, as built (build.format "file": /docs/api/auth is docs/api/auth.html),
+    // among the Build Output's assets.
+    const root = join(app, ".cloudflare/output/v1/workers/default/assets");
     const files: string[] = [];
     const walk = (dir: string): void => {
       for (const e of readdirSync(dir, { withFileTypes: true }))
