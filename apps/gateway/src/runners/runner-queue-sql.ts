@@ -380,6 +380,15 @@ export function enqueue(
     if (spec.kind === "start" && live.length >= MAX_LIVE_SESSIONS)
       return { refused: "full" };
   } else {
+    // A retire for a session this queue has forgotten (ended past ENDED_KEEP_MS) still deletes the
+    // agent's folder: the session is noted again, ended, for the job to name.
+    if (spec.kind === "retire" && session(sql, spec.session) === undefined)
+      sql.exec(
+        "INSERT INTO sessions (id, agent, state, since, why) VALUES (?, ?, 'ended', ?, 'forgotten')",
+        spec.session,
+        agent,
+        now,
+      );
     const s = session(sql, spec.session);
     if (s === undefined || s.agent !== agent) return { refused: "no-session" };
     // A retire also deletes an ended session's folder.
