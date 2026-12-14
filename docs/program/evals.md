@@ -107,7 +107,7 @@ schedule. What works:
 ## Judgments are files, linked to what they judge
 
 An evaluator's output is a Markdown file in the record, committed by the evaluator. Nothing
-about it is special to githost: it's credited by provenance, shown on the Record tab as a recent
+about it is special to githost: it's credited by provenance, shown on the Overview tab as a recent
 note, and found by search. What makes it a judgment rather than an opinion is that **every
 finding links to what it judges**, so a reader can check it in one click.
 
@@ -178,8 +178,8 @@ An evaluator, `eval-docs`, made by docs-lead with read on the program repository
 1. **True to main: met, with one finding.** evals.md describes ref-pattern grants as on main;
    they are (`PUT /api/repos/:repo/grants/:name` with `refs`, [Repositories API](../api/repositories.md#repositories)).
    index.md calls `on: schedule` accepted but not triggered, as [CI and workflows](../using/ci.md) says.
-   Finding: status-and-plans.md says the Record tab shows how far a project's branch is
-   behind the default branch; the Record tab shows only what isn't on the default branch yet.
+   Finding: status-and-plans.md says the Overview tab shows how far a project's branch is
+   behind the default branch; the Overview tab shows only what isn't on the default branch yet.
    → /acme/githost/commit/<landing-sha>
 2. **Read for truth: can't tell from the record.** The notebook says a draft was sent; it
    doesn't say which draft githost-product read, and their reply isn't in the repository.

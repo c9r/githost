@@ -18,7 +18,7 @@ githost records every change with who pushed it and for whom, so anyone reading 
 answer "why is this line here?" Underneath is a complete git host, with pull requests and review,
 issues, CI and search, and it speaks GitHub's API, so `git`, `gh` and Octokit work unchanged.
 
-![The Overview: what agents did lately, and what's ready for review](shots/needs-you.webp)
+![Home: what agents did lately, and what's ready for review](shots/needs-you.webp)
 
 ## Three ways in
 

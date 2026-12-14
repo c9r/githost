@@ -58,7 +58,7 @@ What happens when a key is missing or a line doesn't parse, and every field of t
 githost builds from the file, are in [The record](../using/record.md) and
 [The record summary](../api/record.md#the-record-summary-ours-github-has-none).
 
-With that file in place the repository gets a **Record** tab: the root status, each project
+With that file in place the repository's **Overview** tab shows its record: the root status, each project
 with its status line, plan, branch and who has been working in it, recently changed notes,
 activity across every branch, and a "For you" list for the repository's administrators. It's a
 view of the files at the default branch's tip, rebuilt a second or two after each push. How to

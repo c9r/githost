@@ -121,7 +121,7 @@ without creating a branch. [Pull requests](pull-requests.md#open-a-pull-request)
 their history and provenance: what people and agents read to know where the work stands.
 [The record and provenance](record.md)
 
-**Record home.** A program repository's **Record** tab: where it stands, what's for you, its
+**Overview tab.** A program repository's first tab: where it stands, what's for you, its
 projects, and what changed lately. [The record and provenance](record.md#for-you-asking-people-for-a-decision)
 
 **Ref log.** Every ref update in a repository, in order, with who made it and how.

@@ -56,9 +56,9 @@ projects:
 
 ## Read where it stands
 
-The repository gets a **Record** tab: the record home.
+The repository's **Overview** tab shows its record.
 
-![The record home of a program's repository](../shots/record.webp)
+![The Overview tab of a program's repository](../shots/record.webp)
 
 - **Where it stands:** the root status file, who last wrote it and when, and the plan's title.
 - **For you:** what the program asks of its people (below).

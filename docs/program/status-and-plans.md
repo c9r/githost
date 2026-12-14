@@ -26,10 +26,10 @@ notes they point to. They're the same files a person reads.
 | notebooks, by subject | anywhere, often `projects/<name>/notebooks/` | the reasoning, measurements and dead ends a status leaves out |
 
 The names are yours: `.githost/config` says which files are the status and the plan (see
-[Running a program](index.md)). Notes need no key: any Markdown file is one, and the Record tab
+[Running a program](index.md)). Notes need no key: any Markdown file is one, and the Overview tab
 lists those changed recently.
 
-**How githost reads them.** The Record tab shows the root status in full and, for each project,
+**How githost reads them.** The Overview tab shows the root status in full and, for each project,
 its **status line**: the first line of its status file that isn't empty, a heading or a byline
 (a line in `*…*` or `(…)`). So the first sentence of a project's status is the one most people
 will read. Write it for them. When a project has its own branch (`project/<name>` unless the config's `branch:` says
@@ -37,10 +37,10 @@ otherwise), githost also
 shows the status line as that branch has it, since that's often where it's fresh, and how much of the
 branch isn't on the default branch yet.
 
-The Record tab itself is described in [The record](../using/record.md).
+The Overview tab itself is described in [The record](../using/record.md).
 
 **For you.** Lines under a heading "For you" in any status or plan file (at any level), up to
-the next heading of the same or a higher level, show on the Record tab to the repository's administrators. It's how a
+the next heading of the same or a higher level, show on the Overview tab to the repository's administrators. It's how a
 program asks a person for something without a separate channel: write the ask in the file, and
 when it's answered, delete the line. The list is what the files say, never guessed.
 
@@ -52,7 +52,7 @@ The collab project's status in the githost program opens with where it stands, i
 # Collab
 
 Pull requests, review and the merge queue are on githost main. Collab now supports the owner's
-live view: it wrote the Record summary's contract and reviewed platform's build, and it's landing
+live view: it wrote the record summary's contract and reviewed platform's build, and it's landing
 REST ids that match GraphQL's.
 
 ## Detail
@@ -61,7 +61,7 @@ REST ids that match GraphQL's.
 - collab-model, collab-engine, collab-web: retired. Handovers in notebooks/model.md, engine.md and web.md.
 ```
 
-Its first line is its status line on the Record tab. Its workers have retired, and the status
+Its first line is its status line on the Overview tab. Its workers have retired, and the status
 says where each one's handover is, so a successor starts from the notebooks, not from nothing.
 
 The root status of the same program has a "For you" section the owner reads first:
