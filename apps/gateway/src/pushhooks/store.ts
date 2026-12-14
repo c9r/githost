@@ -131,7 +131,7 @@ export function listRuns(sql: SqlStorage, limit: number): RunRow[] {
     .toArray()
     .map((r) => ({
       ...r,
-      event: "push" as const,
+      event: r.event as Run["event"],
       outcome: r.outcome as Run["outcome"],
     }));
 }

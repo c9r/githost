@@ -3704,6 +3704,9 @@ export class Repo extends CountedDurableObject<Env> {
           if (e.kind === "comment") {
             const n = "pull" in e.on ? e.on.pull : e.on.issue;
             try {
+              // GitHub's way: a pull request is an issue too, but {pull: n} means one.
+              if ("pull" in e.on && issues.issueRow(this.sql, n)?.pull !== 1)
+                throw new Error("not a pull request");
               issues.addComment(
                 this.db,
                 hookActor,

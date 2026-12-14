@@ -92,6 +92,7 @@ import {
 import { ciConsumer } from "./ci/consumer";
 import { MAX_REPOS } from "./ci/trigger";
 import { collabConsumer } from "./pulls/consumer";
+import { pushedConsumer } from "./pushhooks/consumer";
 import type { QueueBody } from "./events/emit";
 import { BOOKMARK_HEADER, bookmark, withReads } from "./d1";
 import { mcp } from "./mcp/mcp";
@@ -497,6 +498,7 @@ export const BATCHES: Record<string, number> = {
   [Q.index]: INDEX_BATCH,
   [Q.ci]: MAX_REPOS,
   [Q.collab]: 1,
+  [Q.pushed]: 1,
   [Q.notify]: NOTIFY_BATCH,
   [Q.notifyDeliver]: NOTIFY_DELIVER_BATCH,
   [Q.hooks]: HOOK_EVENTS,
@@ -510,6 +512,7 @@ export const CONSUMERS: Record<string, Consumer> = {
   [Q.index]: indexConsumer,
   [Q.ci]: ciConsumer,
   [Q.collab]: collabConsumer,
+  [Q.pushed]: pushedConsumer,
   [Q.notify]: notifyConsumer,
   [Q.notifyDeliver]: checked(isDeliverBody, notifyDeliverConsumer),
   [Q.hooks]: hooksConsumer,

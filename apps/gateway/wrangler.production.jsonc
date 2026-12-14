@@ -68,6 +68,7 @@
       { "binding": "WAKE", "queue": "githost-wake" },
       { "binding": "HOOKS_QUEUE", "queue": "githost-hooks" },
       { "binding": "HOOK_DELIVERIES", "queue": "githost-hook-deliveries" },
+      { "binding": "PUSHED_QUEUE", "queue": "githost-pushed" },
       { "binding": "SEARCH_INDEX", "queue": "githost-search" }
     ],
     "consumers": [
@@ -75,6 +76,8 @@
       { "queue": "githost-index", "max_batch_size": 6, "max_batch_timeout": 1, "max_retries": 10, "dead_letter_queue": "githost-dead" },
       { "queue": "githost-ci", "max_batch_size": 8, "max_batch_timeout": 1, "max_retries": 5, "dead_letter_queue": "githost-dead" },
       { "queue": "githost-collab", "max_batch_size": 1, "max_batch_timeout": 1, "max_retries": 10, "dead_letter_queue": "githost-dead" },
+      // register.ts's `pushed` reactions (src/pushhooks/consumer.ts): one push a job, ≤ 4 calls.
+      { "queue": "githost-pushed", "max_batch_size": 1, "max_batch_timeout": 1, "max_retries": 10, "dead_letter_queue": "githost-dead" },
       // Notifications: ≤ 6 events, in ≤ 6 tenants → ≤ 300 deliveries; deliveries: one inbox call each.
       { "queue": "githost-notify", "max_batch_size": 6, "max_batch_timeout": 1, "max_retries": 10, "dead_letter_queue": "githost-dead" },
       { "queue": "githost-notify-deliver", "max_batch_size": 10, "max_batch_timeout": 1, "max_retries": 10, "dead_letter_queue": "githost-dead" },

@@ -147,13 +147,15 @@ function ev(i: number, over: Partial<RepoEvent> = {}): RepoEvent {
     action: null,
     actor: { id: 1, login: "qa-actor", type: "Bot", kind: "agent" },
     at: new Date().toISOString(),
-    // Every route wants it: a push to the default branch naming outgoing fork pulls, with participants.
+    // Every route wants it: a push to the default branch naming outgoing fork pulls and a
+    // `pushed` hook, with participants.
     payload: {
       ref: "refs/heads/main",
       before: A,
       after: B,
       default_branch: "main",
       outgoing_pulls: [{ number: 1 }],
+      pushed_hooks: true,
     },
     notify: {
       subject: { type: "PullRequest", number: 1, title: "qa", url: "/qa" },
