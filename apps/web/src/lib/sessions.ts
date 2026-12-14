@@ -1,0 +1,257 @@
+// An agent's sessions and the runners they run on (docs/api/runners.md), read and written through
+// /api/v3. This adapter is the only place that knows the shapes. Each call is one subrequest.
+import { ApiError, type Api } from "./api";
+
+type Json = Record<string, unknown>;
+
+/** A goal: an issue (a number in a repository) or an issue file (a path in one). */
+export type Goal = { repo: string; number: number } | { repo: string; path: string };
+
+export type SessionState = "starting" | "running" | "asleep" | "stopping" | "ended";
+/** The agent's compact state: its live session's, `unheard` while nothing takes its deliveries, or `none`. */
+export type CompactState = "starting" | "running" | "unheard" | "asleep" | "stopping" | "none";
+
+export interface AgentSession {
+  id: string;
+  agent: string;
+  runner: string;
+  harness: string;
+  state: SessionState;
+  since: number;
+  startedAt: number;
+  startedBy: string;
+  goal: Goal | null;
+  message: string | null;
+  goalSetAt: number | null;
+  goalSetBy: string | null;
+  /** The session this one renewed. */
+  renews: string | null;
+  nativeId: string | null;
+  workdir: string | null;
+  endedAt: number | null;
+  endedWhy: string | null;
+  /** Who asked it to end (stop, renew, retire), where the API says. */
+  endedBy: string | null;
+  /** Running, but nothing has taken its deliveries since then. */
+  unheardSince: number | null;
+}
+
+export interface Compact {
+  state: CompactState;
+  since: number | null;
+  session: string | null;
+}
+
+const str = (v: unknown): string | null => (typeof v === "string" && v !== "" ? v : null);
+const time = (v: unknown): number | null => (typeof v === "string" ? Date.parse(v) : null);
+
+export function goalOf(v: unknown): Goal | null {
+  if (typeof v !== "object" || v === null) return null;
+  const o = v as Json;
+  if (typeof o.repo !== "string") return null;
+  if (typeof o.number === "number") return { repo: o.repo, number: o.number };
+  if (typeof o.path === "string") return { repo: o.repo, path: o.path };
+  return null;
+}
+
+export function sessionOf(s: Json): AgentSession {
+  return {
+    id: String(s.id),
+    agent: String(s.agent ?? ""),
+    runner: String(s.runner ?? ""),
+    harness: String(s.harness ?? ""),
+    state: (str(s.state) ?? "ended") as SessionState,
+    since: time(s.since) ?? 0,
+    startedAt: time(s.started_at) ?? 0,
+    startedBy: String(s.started_by ?? ""),
+    goal: goalOf(s.goal),
+    message: str(s.message),
+    goalSetAt: time(s.goal_set_at),
+    goalSetBy: str(s.goal_set_by),
+    renews: str(s.renews),
+    nativeId: str(s.native_id),
+    workdir: str(s.workdir),
+    endedAt: time(s.ended_at),
+    endedWhy: str(s.ended_why),
+    endedBy: str(s.ended_by),
+    unheardSince: time(s.unheard_since),
+  };
+}
+
+export function compactOf(v: unknown): Compact {
+  const o = (typeof v === "object" && v !== null ? v : {}) as Json;
+  return { state: (str(o.state) ?? "none") as CompactState, since: time(o.since), session: str(o.session) };
+}
+
+const agentBase = (agent: string) => `/users/${encodeURIComponent(agent)}/sessions`;
+
+/** The agent's compact state and its sessions, newest first; null when the viewer may not see them. */
+export async function loadSessions(api: Api, agent: string): Promise<{ compact: Compact; sessions: AgentSession[] } | null> {
+  try {
+    const r = await api.v3<Json>(agentBase(agent));
+    const list = Array.isArray(r.sessions) ? (r.sessions as Json[]) : [];
+    return { compact: compactOf(r), sessions: list.map(sessionOf) };
+  } catch (e) {
+    if (e instanceof ApiError && (e.status === 403 || e.status === 404)) return null;
+    throw e;
+  }
+}
+
+export const startSession = async (api: Api, agent: string, b: { runner: string; goal: Goal | null; message: string | null }) =>
+  sessionOf(await api.v3send<Json>("POST", agentBase(agent), { runner: b.runner, ...(b.goal ? { goal: b.goal } : {}), ...(b.message ? { message: b.message } : {}) }));
+export const setGoal = async (api: Api, agent: string, id: string, goal: Goal | null, message: string | null) =>
+  sessionOf(await api.v3send<Json>("PATCH", `${agentBase(agent)}/${encodeURIComponent(id)}`, { goal, ...(message ? { message } : {}) }));
+export const renewSession = async (api: Api, agent: string, id: string, b: { goal?: Goal | null | undefined; message: string | null }) =>
+  sessionOf(await api.v3send<Json>("POST", `${agentBase(agent)}/${encodeURIComponent(id)}/renew`, { ...(b.goal !== undefined ? { goal: b.goal } : {}), ...(b.message ? { message: b.message } : {}) }));
+export const stopSession = (api: Api, agent: string, id: string) => api.v3send<Json>("POST", `${agentBase(agent)}/${encodeURIComponent(id)}/stop`);
+export const wakeSession = (api: Api, agent: string, id: string) => api.v3send<Json>("POST", `${agentBase(agent)}/${encodeURIComponent(id)}/wake`);
+
+/** The transcript's API path (the island reads it from the browser, same origin). */
+export const transcriptApi = (agent: string, id: string) => `/api/v3${agentBase(agent)}/${encodeURIComponent(id)}/transcript`;
+
+export interface TranscriptPage {
+  text: string;
+  /** Where the next read starts; null when this page reached the end of what's stored. */
+  next: number | null;
+  /** How long the transcript is so far, in bytes. */
+  bytes: number;
+  /** This read reaches the end of a closed transcript. */
+  complete: boolean;
+}
+
+/** A page of the transcript from byte `offset`; an empty page when there's none yet. */
+export async function readTranscript(api: Api, agent: string, id: string, offset = 0): Promise<TranscriptPage> {
+  try {
+    const { text, headers } = await api.v3text(`${agentBase(agent)}/${encodeURIComponent(id)}/transcript?offset=${offset}`);
+    return pageOf(text, headers, offset);
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 404) return { text: "", next: null, bytes: 0, complete: false };
+    throw e;
+  }
+}
+
+/** The page's facts from its headers (shared with the island). */
+export function pageOf(text: string, headers: Headers, offset: number): TranscriptPage {
+  const link = headers.get("link") ?? "";
+  const m = /<[^>]*[?&]offset=(\d+)[^>]*>;\s*rel="next"/.exec(link);
+  const bytes = Number(headers.get("x-githost-transcript-bytes") ?? offset + new TextEncoder().encode(text).length);
+  return { text, next: m ? Number(m[1]) : null, bytes, complete: headers.get("x-githost-transcript-complete") === "true" };
+}
+
+/** Runners (the owner's: a person's or an organization's). */
+export interface Runner {
+  id: string;
+  name: string;
+  kind: string;
+  capacity: number;
+  owner: string;
+  createdAt: number | null;
+  createdBy: string | null;
+  lastUsedAt: number | null;
+  /** The detail's: when it last reported. */
+  seenAt: number | null;
+  diskFree: number | null;
+  sessions: { id: string; agent: string; state: string; since: number | null; why: string | null }[];
+  folders: { agent: string; bytes: number; at: number | null }[];
+  jobs: { id: string; kind: string; agent: string; session: string | null; state: string; tries: number; createdAt: number | null; doneAt: number | null; error: string | null }[];
+}
+
+export function runnerOf(r: Json): Runner {
+  const arr = (v: unknown) => (Array.isArray(v) ? (v as Json[]) : []);
+  return {
+    id: String(r.id),
+    name: String(r.name ?? ""),
+    kind: String(r.kind ?? "local"),
+    capacity: Number(r.capacity ?? 0),
+    owner: String(r.owner ?? ""),
+    createdAt: time(r.created_at),
+    createdBy: str(r.created_by),
+    lastUsedAt: time(r.last_used_at),
+    seenAt: time(r.seen_at),
+    diskFree: typeof r.disk_free === "number" ? r.disk_free : null,
+    sessions: arr(r.sessions).map((s) => ({ id: String(s.id), agent: String(s.agent), state: String(s.state), since: time(s.since), why: str(s.why) })),
+    folders: arr(r.folders).map((f) => ({ agent: String(f.agent), bytes: Number(f.bytes ?? 0), at: time(f.at) })),
+    jobs: arr(r.jobs).map((j) => {
+      const result = (typeof j.result === "object" && j.result !== null ? j.result : {}) as Json;
+      return { id: String(j.id), kind: String(j.kind), agent: String(j.agent ?? ""), session: str(j.session), state: String(j.state ?? ""), tries: Number(j.tries ?? 0), createdAt: time(j.created_at), doneAt: time(j.done_at), error: str(result.error) };
+    }),
+  };
+}
+
+/** Where an owner's runners are: a person's (`null`: the viewer) or an organization's. */
+const runnersBase = (org: string | null) => (org === null ? "/user/runners" : `/orgs/${encodeURIComponent(org)}/runners`);
+
+export async function listRunners(api: Api, org: string | null): Promise<Runner[]> {
+  const r = await api.v3<Json>(runnersBase(org));
+  return (Array.isArray(r.runners) ? (r.runners as Json[]) : []).map(runnerOf);
+}
+export const loadRunner = async (api: Api, org: string | null, id: string) => runnerOf(await api.v3<Json>(`${runnersBase(org)}/${encodeURIComponent(id)}`));
+export async function registerRunner(api: Api, org: string | null, name: string, capacity: number): Promise<{ runner: Runner; token: string }> {
+  const r = await api.v3send<Json>("POST", runnersBase(org), { name, capacity });
+  return { runner: runnerOf(r), token: String(r.token ?? "") };
+}
+export const setCapacity = async (api: Api, org: string | null, id: string, capacity: number) =>
+  runnerOf(await api.v3send<Json>("PATCH", `${runnersBase(org)}/${encodeURIComponent(id)}`, { capacity }));
+export const removeRunner = (api: Api, org: string | null, id: string) => api.v3send<void>("DELETE", `${runnersBase(org)}/${encodeURIComponent(id)}`);
+
+/** Reported within this long: online (the runner reports every few minutes). */
+export const ONLINE_MS = 10 * 60_000;
+export const online = (r: Pick<Runner, "seenAt" | "lastUsedAt">, now: number) => {
+  const t = r.seenAt ?? r.lastUsedAt;
+  return t !== null && now - t < ONLINE_MS;
+};
+
+/** The goal in words: `atlas#12`, or the issue file's path. */
+export function goalWords(g: Goal): string {
+  const repo = g.repo.startsWith("acceptance/") ? g.repo.slice("acceptance/".length) : g.repo;
+  return "number" in g ? `${repo}#${g.number}` : `${repo}: ${g.path}`;
+}
+
+/**
+ * The goal as typed in a form: `owner/repo#12`, or `owner/repo/path/to/issue.md` (an issue file).
+ * Empty: no goal. undefined: not a goal.
+ */
+export function parseGoal(v: string): Goal | null | undefined {
+  const t = v.trim();
+  if (t === "") return null;
+  const n = /^([^/\s#]+\/[^/\s#]+)#(\d+)$/.exec(t);
+  if (n) return { repo: n[1]!, number: Number(n[2]) };
+  const p = /^([^/\s#]+\/[^/\s#]+)\/(\S+\.md)$/.exec(t);
+  if (p) return { repo: p[1]!, path: p[2]! };
+  return undefined;
+}
+export const goalInput = (g: Goal | null) => (g === null ? "" : "number" in g ? `${g.repo}#${g.number}` : `${g.repo}/${g.path}`);
+
+/** The state a session shows: an ended one that never started reads "failed to start", a running one nothing hears "unheard". */
+export function shownState(s: AgentSession): string {
+  if (s.state === "ended" && s.endedWhy?.startsWith("failed") === true) return "failed";
+  if (s.state === "running" && s.unheardSince !== null) return "unheard";
+  return s.state;
+}
+
+/**
+ * How it ended, in words: "Stopped by ines", "Renewed by ines", "Retired", "Failed to start: …".
+ * `renewedBy`: who started the session that renewed it (its newer session's started_by).
+ */
+export function endedWords(s: AgentSession, renewedBy: string | null): string {
+  const why = s.endedWhy ?? "";
+  const by = (who: string | null) => (who ? ` by ${who}` : "");
+  if (why === "stopped") return `Stopped${by(s.endedBy)}`;
+  if (why === "renewed") return `Renewed${by(renewedBy ?? s.endedBy)}`;
+  if (why === "retired") return `Retired${by(s.endedBy)}`;
+  if (why.startsWith("failed")) return `Failed to start${why.length > "failed".length ? `: ${why.replace(/^failed:?\s*/, "")}` : ""}`;
+  if (why === "") return "Ended";
+  return `Ended on the runner: ${why.replace(/^ended on the runner:?\s*/, "") || "no reason given"}`;
+}
+
+/** Bytes in words: "182 GB", "412 MB". */
+export function bytesWords(n: number): string {
+  const u = ["bytes", "KB", "MB", "GB", "TB"];
+  let i = 0;
+  let v = n;
+  while (v >= 1000 && i < u.length - 1) {
+    v /= 1000;
+    i++;
+  }
+  return i === 0 ? `${n} bytes` : `${v >= 100 ? Math.round(v) : v.toFixed(1).replace(/\.0$/, "")} ${u[i]}`;
+}

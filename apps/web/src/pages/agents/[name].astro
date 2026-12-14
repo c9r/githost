@@ -12,9 +12,12 @@ import Icon from "../../components/Icon.astro";
 import Time from "../../components/Time.astro";
 import ActivityFeed from "../../islands/ActivityFeed.tsx";
 import ProfileLayout from "../../layouts/ProfileLayout.astro";
+import SessionCard from "../../components/sessions/SessionCard.astro";
+import SessionItem from "../../components/sessions/SessionItem.astro";
 import { ApiError } from "../../lib/api";
 import { latest, tally } from "../../lib/feed";
-import { agentPath, profilePath, repoPath } from "../../lib/format";
+import { agentPath, profilePath, repoPath, sessionPath, sessionsPath } from "../../lib/format";
+import { goalInput, listRunners, loadSessions, parseGoal, renewSession, setGoal, startSession, stopSession, wakeSession, type Goal, type Runner } from "../../lib/sessions";
 import { PROFILE_TABS, type ProfileTabKey } from "../../lib/nav";
 import { flash, load } from "../../lib/page";
 import { loadAccount } from "../../lib/users";
@@ -37,7 +40,41 @@ const isSelf = me?.name === name;
 // A new token is shown once, in this response; it never goes into a URL or a redirect.
 let newToken: string | null = null;
 if (Astro.request.method === "POST") {
-  const action = String((await Astro.request.formData()).get("action") ?? "");
+  const form = await Astro.request.formData();
+  const action = String(form.get("action") ?? "");
+  // Sessions (docs/api/runners.md): start, change the goal, renew, stop and wake. The server decides
+  // who may; its refusal comes back as a flash on the Sessions tab.
+  if (["start", "goal", "renew", "stop", "wake"].includes(action)) {
+    const field = (k: string) => String(form.get(k) ?? "").trim();
+    const back = (q: Record<string, string>) => Astro.redirect(sessionsPath(name, q), 303);
+    const goal = parseGoal(field("goal"));
+    const message = field("message") || null;
+    const id = field("session");
+    if (goal === undefined) return back({ ...(action === "start" ? { start: "1" } : action === "goal" ? { goal: "1" } : { confirm: action }), failed: "A goal is an issue, as owner/repo#12, or an issue file, as owner/repo/path/to/issue.md." });
+    try {
+      if (action === "start") {
+        const s = await startSession(api, name, { runner: field("runner"), goal, message });
+        return Astro.redirect(`${sessionPath(name, s.id)}?${new URLSearchParams({ done: `Started. ${name} starts when ${field("runner-name") || "the runner"} next takes work.` })}`, 303);
+      }
+      if (action === "goal") {
+        await setGoal(api, name, id, goal, message);
+        return back({ done: goal === null ? `${name}'s goal is cleared.` : `${name}'s goal is set. A running session reads it at its next turn; an asleep one is woken to it.` });
+      }
+      if (action === "renew") {
+        const s = await renewSession(api, name, id, { goal, message });
+        return Astro.redirect(`${sessionPath(name, s.id)}?${new URLSearchParams({ done: `Renewed. The old session is stopping, its work kept; this one starts from ${name}'s record.` })}`, 303);
+      }
+      if (action === "stop") {
+        await stopSession(api, name, id);
+        return back({ done: `Stopping. ${name}'s session ends once its runner has kept its work.` });
+      }
+      await wakeSession(api, name, id);
+      return back({ done: `Waking ${name}.` });
+    } catch (e) {
+      if (!(e instanceof ApiError) || e.status >= 500) throw e;
+      return back({ failed: `That didn't work: ${e.message}.` });
+    }
+  }
   try {
     if (action === "rotate" && (isAdmin || isSelf)) {
       newToken = (await api.rotateToken(name)).token;
@@ -54,18 +91,41 @@ if (Astro.request.method === "POST") {
 }
 const confirm = Astro.url.searchParams.get("confirm");
 const tabParam = Astro.url.searchParams.get("tab");
-const tab: ProfileTabKey = tabParam === "repositories" || tabParam === "activity" ? tabParam : "overview";
+const tab: ProfileTabKey | "sessions" = tabParam === "repositories" || tabParam === "activity" || tabParam === "sessions" ? tabParam : "overview";
 const note = flash(Astro.url);
-const data = await load(Astro, () => Promise.all([api.agent(name), latest((q) => api.activity(name, q), 50), early !== undefined ? early : loadAccount(api, name)]));
+const data = await load(Astro, () => Promise.all([api.agent(name), latest((q) => api.activity(name, q), 50), early !== undefined ? early : loadAccount(api, name), loadSessions(api, name)]));
 if (data instanceof Response) return data;
-const [p, feed, account] = data;
+const [p, feed, account, sess] = data;
+// Sessions: shown to whoever may see them (its person, its chain, an administrator, itself); the
+// agent itself reads its own but doesn't act on them.
+const sessions = sess?.sessions ?? [];
+const compact = sess?.compact ?? { state: "none" as const, since: null, session: null };
+const live = sessions.find((x) => x.id === compact.session) ?? sessions.find((x) => x.state !== "ended");
+const canAct = sess !== null && !isSelf;
+// The owner's runners name each session's runner and fill the Start form: one call, on the
+// Sessions tab only. A person's are theirs to read; an organization's, its owners'.
+const owner = account?.owner ?? null;
+let runners: Runner[] = [];
+if (sess !== null && (tab === "sessions" || live !== undefined) && owner !== null) {
+  try {
+    runners = await listRunners(api, owner === me?.name ? null : owner);
+  } catch (e) {
+    if (!(e instanceof ApiError) || e.status >= 500) throw e;
+  }
+}
+const runnerName = (id: string) => runners.find((r) => r.id === id)?.name ?? null;
+const sessionForm = tab === "sessions" && canAct ? (Astro.url.searchParams.get("start") ? "start" : Astro.url.searchParams.get("goal") && live ? "goal" : null) : null;
+const goalText = (g: Goal | null | undefined) => goalInput(g ?? null);
 const counts = new Map<string, { words: [string, string]; n: number }>();
 for (const e of feed.events) {
   const t = tally(e);
   if (t) counts.set(t[0], { words: t, n: (counts.get(t[0])?.n ?? 0) + 1 });
 }
 const everywhere = !!p.admin || p.kind === "admin";
-const tabs = PROFILE_TABS.map((t) => ({ label: t.label, href: tabPath(t.key), icon: t.icon, current: t.key === tab, count: t.key === "repositories" && !everywhere ? (p.repos ?? []).length : null }));
+const tabs = [
+  ...PROFILE_TABS.map((t) => ({ label: t.label, href: tabPath(t.key), icon: t.icon, current: t.key === tab, count: t.key === "repositories" && !everywhere ? (p.repos ?? []).length : null })),
+  ...(sess !== null ? [{ label: "Sessions", href: sessionsPath(name), icon: "history" as const, current: tab === "sessions", count: null }] : []),
+];
 const labels = [...(p.admin ? [{ text: "administrator" }] : []), ...(p.revoked ? [{ text: "revoked", variant: "danger" as const }] : [])];
 const ROLE: Record<string, string> = { reader: "Reads", writer: "Writes", admin: "Administers" };
 const ROLE_NAME: Record<string, string> = { read: "Read", triage: "Triage", write: "Write", maintain: "Maintain", admin: "Admin" };
@@ -78,6 +138,7 @@ const creds = `${tabPath()}#credentials`;
     {account?.creator && <><dt>Made by</dt><dd><a href={profilePath(account.creator)}>{account.creator}</a></dd></>}
     {account && account.chain.length > 0 && <><dt>Limited to</dt><dd>what {account.chain.map((l, i) => <>{i > 0 && ", "}<a href={profilePath(l)}>{l}</a></>)} can do</dd></>}
   </Fragment>
+  {sess !== null && <SessionCard slot="aside" agent={name} compact={compact} live={live} runner={live ? runnerName(live.runner) : null} canAct={canAct} />}
   {account?.stopped && (
     <Flash variant="attention" title="Stopped." class="profile-flash">
       Its creator left {account.stopped.org}, so {name} can do nothing there. An owner of {account.stopped.org} can adopt it to bring it back.
@@ -188,8 +249,108 @@ const creds = `${tabPath()}#credentials`;
       )}
     </section>
   )}
+  {tab === "sessions" && (
+    <section aria-labelledby="sess-h" class="pf-sec">
+      <div class="pf-head">
+        <h2 id="sess-h">Sessions</h2>
+        {sessions.length > 0 && <span class="pf-sub">newest first</span>}
+        {canAct && sessionForm === null && confirm === null && (live
+          ? <Button size="sm" href={sessionsPath(name, { goal: "1" })} icon="pencil">Change goal…</Button>
+          : <Button size="sm" variant="primary" href={sessionsPath(name, { start: "1" })} icon="play">Start a session…</Button>)}
+      </div>
+
+      {canAct && confirm === "stop" && live && (
+        <Confirm id="stop" level={3} title={`Stop ${name}'s session?`} action={sessionsPath(name)} value="stop" confirm="Yes, stop it" cancel={sessionsPath(name)}>
+          <Fragment slot="fields"><input type="hidden" name="session" value={live.id} /></Fragment>
+          {runnerName(live.runner) ?? "Its runner"} ends it now, even in the middle of a turn. Its work is kept: before the session ends, anything uncommitted or unpushed in its folder is pushed to a branch <code>ended/{name}/…</code> in the repository it was in. Until then it reads Stopping, and can still push.
+        </Confirm>
+      )}
+      {canAct && confirm === "renew" && live && (
+        <Confirm id="renew" level={3} neutral title={`Renew ${name}?`} action={sessionsPath(name)} value="renew" confirm="Renew" cancel={sessionsPath(name)}>
+          <Fragment slot="fields">
+            <input type="hidden" name="session" value={live.id} />
+            <div class="field">
+              <label for="renew-goal">Goal</label>
+              <input id="renew-goal" name="goal" type="text" class="mono" value={goalText(live.goal)} autocomplete="off" spellcheck="false" placeholder="owner/repo#12" aria-describedby="renew-goal-hint" />
+              <span class="hint" id="renew-goal-hint">An issue, <code>owner/repo#12</code>, or an issue file, <code>owner/repo/path/to/issue.md</code>. Empty: no goal.</span>
+            </div>
+            <div class="field">
+              <label for="renew-message">First words <span class="muted">(optional)</span></label>
+              <textarea id="renew-message" name="message" rows="3" maxlength="10000" aria-describedby="renew-message-hint"></textarea>
+              <span class="hint" id="renew-message-hint">What the fresh session hears first.</span>
+            </div>
+          </Fragment>
+          This session ends as Stop ends it, its work kept, and a fresh one starts on {runnerName(live.runner) ?? "the same runner"}, in the same folder. The fresh session starts from {name}'s record (its goal, issues and pushed work), not from this conversation.
+        </Confirm>
+      )}
+
+      {sessionForm === "start" && (
+        <form method="post" action={sessionsPath(name)} class="set-sheet" aria-labelledby="start-h">
+          <div class="set-body stack">
+            <h3 id="start-h" class="sess-form-h">Start a session</h3>
+            {runners.length === 0 ? (
+              <p class="muted">{owner === me?.name ? <>You have no runners yet. <a href="/settings/runners?new=1">Register one</a> on the machine that should run {name}.</> : <>No runner of {owner ?? "its owner"}'s is readable here.</>}</p>
+            ) : (
+              <div class="field">
+                <label for="start-runner">Runner</label>
+                <select id="start-runner" name="runner" required>
+                  {runners.map((r, i) => <option value={r.id} selected={i === 0}>{r.name} · up to {r.capacity} at once</option>)}
+                </select>
+              </div>
+            )}
+            <div class="field">
+              <label for="start-goal">Goal <span class="muted">(optional)</span></label>
+              <input id="start-goal" name="goal" type="text" class="mono" autocomplete="off" spellcheck="false" placeholder="owner/repo#12" aria-describedby="start-goal-hint" />
+              <span class="hint" id="start-goal-hint">An issue, <code>owner/repo#12</code>, or an issue file, <code>owner/repo/path/to/issue.md</code>.</span>
+            </div>
+            <div class="field">
+              <label for="start-message">First words <span class="muted">(optional)</span></label>
+              <textarea id="start-message" name="message" rows="3" maxlength="10000" aria-describedby="start-message-hint"></textarea>
+              <span class="hint" id="start-message-hint">What the session hears first.</span>
+            </div>
+          </div>
+          <div class="set-foot">
+            <Button href={sessionsPath(name)}>Cancel</Button>
+            <Button type="submit" variant="primary" name="action" value="start" disabled={runners.length === 0}>Start session</Button>
+          </div>
+        </form>
+      )}
+      {sessionForm === "goal" && live && (
+        <form method="post" action={sessionsPath(name)} class="set-sheet" aria-labelledby="goal-h">
+          <input type="hidden" name="session" value={live.id} />
+          <div class="set-body stack">
+            <h3 id="goal-h" class="sess-form-h">Change {name}'s goal</h3>
+            <div class="field">
+              <label for="goal-goal">Goal</label>
+              <input id="goal-goal" name="goal" type="text" class="mono" value={goalText(live.goal)} autocomplete="off" spellcheck="false" placeholder="owner/repo#12" aria-describedby="goal-goal-hint" />
+              <span class="hint" id="goal-goal-hint">An issue, <code>owner/repo#12</code>, or an issue file, <code>owner/repo/path/to/issue.md</code>. Empty: no goal.</span>
+            </div>
+            <div class="field">
+              <label for="goal-message">Words to go with it <span class="muted">(optional)</span></label>
+              <textarea id="goal-message" name="message" rows="3" maxlength="10000"></textarea>
+            </div>
+            <p class="hint">{live.state === "asleep" ? `${name} is asleep: it's woken to the new goal.` : `${name} reads it at its next turn.`}</p>
+          </div>
+          <div class="set-foot">
+            <Button href={sessionsPath(name)}>Cancel</Button>
+            <Button type="submit" variant="primary" name="action" value="goal">Set goal</Button>
+          </div>
+        </form>
+      )}
+
+      {sessions.length === 0 ? (
+        <Blankslate icon="history" title="No sessions yet" level={3}>A session is one conversation {name} has, on a runner. {canAct ? "Start one to have githost run it." : ""}</Blankslate>
+      ) : (
+        <ul class="sheet sheet-rows sess-list" aria-labelledby="sess-h">
+          {sessions.map((x) => <SessionItem s={x} runner={runnerName(x.runner)} renewedBy={sessions.find((y) => y.renews === x.id)?.startedBy ?? null} />)}
+        </ul>
+      )}
+    </section>
+  )}
 </ProfileLayout>
 <style>
+  .sess-form-h { margin: 0; font-size: var(--text-md); }
+  .sess-list { list-style: none; margin: 0; padding: 0; }
   .pf-stats-note {
     margin: var(--space-2) 0 0;
     font-size: var(--text-meta);

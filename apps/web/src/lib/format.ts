@@ -164,6 +164,15 @@ export const repoParam = (p: Record<string, string | undefined>) =>
 export const profilePath = (login: string) => `/${seg(login)}`;
 /** `/agents/<login>`: an agent's page. A user's login here answers 301 to profilePath. */
 export const agentPath = (login: string) => `/agents/${seg(login)}`;
+/** An agent's Sessions tab, with an optional form or confirmation (`start`, `goal`, `confirm=stop`). Target: `/agents/<name>?tab=sessions…`. */
+export const sessionsPath = (login: string, q: Record<string, string> = {}) =>
+  `${agentPath(login)}?${new URLSearchParams({ tab: "sessions", ...q })}`;
+/** One session's page: its facts and its transcript. Target: `/agents/<name>/sessions/<id>`. */
+export const sessionPath = (login: string, id: string) =>
+  `${agentPath(login)}/sessions/${seg(id)}`;
+/** Runners in settings: yours (`/settings/runners`) or an organization's (`/orgs/<org>/settings/runners`); one runner with `id`. */
+export const runnersPath = (org?: string | null, id?: string | null) =>
+  `${org ? `/orgs/${seg(org)}/settings/runners` : "/settings/runners"}${id ? `/${seg(id)}` : ""}`;
 /** An account's page when its kind is known: an agent's at agentPath, anyone else's at profilePath. */
 export const accountPath = (login: string, kind?: string | null) =>
   kind === "agent" || kind === "Bot" ? agentPath(login) : profilePath(login);
