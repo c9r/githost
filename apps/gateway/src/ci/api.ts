@@ -17,7 +17,7 @@ import { type Annotation, apiAnnotations } from "./annotations";
 import { artifactRoutes } from "./artifacts";
 import { cacheRoutes } from "./cache";
 import { liveKey, logKey } from "./names";
-import { cancelRun, trySend } from "./runner";
+import { cancelRun, SEND_IN_REQUEST_MS, trySend } from "./runner";
 import { type ZipEntry, zipStream } from "./zip";
 import {
   CHECK_CONCLUSIONS,
@@ -252,7 +252,7 @@ async function send(c: CiCtx, d: Dispatch): Promise<void> {
     await op(c, "dispatchFailed", { id: d.dispatchId, error: d.held });
     return;
   }
-  const error = await trySend(c.env, d);
+  const error = await trySend(c.env, d, SEND_IN_REQUEST_MS);
   if (error !== undefined && typeof error === "object")
     await op(c, "dispatchRefused", {
       id: d.dispatchId,

@@ -3879,8 +3879,8 @@ export async function ciAlarm(
   // or it waits for whatever alarm another pass sets next, and an idle repository may set none.
   // Then throw on, for the Repo DO's alarm to log.
   try {
-    const { trySend } = await import("./runner");
-    await s.retryDispatches((d) => trySend(env, d));
+    const { SEND_IN_ALARM_MS, trySend } = await import("./runner");
+    await s.retryDispatches((d) => trySend(env, d, SEND_IN_ALARM_MS));
     await s.watchdog();
   } catch (e) {
     const retry = Date.now() + CI_ALARM_RETRY_MS;
