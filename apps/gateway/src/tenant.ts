@@ -901,7 +901,7 @@ export class Tenant extends CountedDurableObject<Env> {
       }
       const org = this.sql
         .exec<{ login: string }>(
-          "SELECT login FROM accounts WHERE type = 'Organization' ORDER BY id = ? DESC, login LIMIT 1",
+          "SELECT login FROM accounts WHERE id = ? AND type = 'Organization'",
           this.self(),
         )
         .toArray()[0]?.login;
@@ -2966,6 +2966,13 @@ export class Tenant extends CountedDurableObject<Env> {
    * administrator, and none of those, lost, gives anyone access.
    */
   private orgApplied(seq: number | null, now: number): void {
+    // Only an org's own tenant has an org to resync: a person's account events carry the person
+    // as their organization too, and are tracked nowhere.
+    if (!this.isOrgTenant()) {
+      this.sql.exec("DELETE FROM tenant_meta WHERE k = 'org_applied'");
+      this.sql.exec("DELETE FROM seq_early WHERE rid = 0");
+      return;
+    }
     const m = this.meta("org_applied");
     if (m === undefined) {
       // Tracking starts with the first event seen (tenants from before begin there).
@@ -2979,6 +2986,14 @@ export class Tenant extends CountedDurableObject<Env> {
       this.sql.exec(
         "INSERT INTO jobs (kind, arg) VALUES ('members', '') ON CONFLICT (kind, arg) DO UPDATE SET after = ''",
       );
+  }
+
+  /** Whether this tenant is an org's: its own account (id = the tenant's) is an Organization here. */
+  private isOrgTenant(): boolean {
+    return this.has(
+      "SELECT 1 FROM accounts WHERE id = ? AND type = 'Organization'",
+      this.self(),
+    );
   }
 
   /** Gaps GAP_MS old, given up on even with no event since (a repository gone quiet after a loss). */
@@ -3008,7 +3023,7 @@ export class Tenant extends CountedDurableObject<Env> {
       after === undefined && this.meta("org_applied") !== undefined
         ? this.sql
             .exec<{ login: string }>(
-              "SELECT login FROM accounts WHERE type = 'Organization' ORDER BY id = ? DESC, login LIMIT 1",
+              "SELECT login FROM accounts WHERE id = ? AND type = 'Organization'",
               this.self(),
             )
             .toArray()[0]?.login
@@ -3044,6 +3059,12 @@ export class Tenant extends CountedDurableObject<Env> {
         now,
       );
     const applied = Number(this.meta("org_applied") ?? 0);
+    // A call that failed is skipped until the next sweep, and said.
+    for (const r of [orgSeq, ...seqs])
+      if (r.status === "rejected")
+        console.error(
+          `tenant ${this.self()}: quiet-loss check: ${String(r.reason)}`,
+        );
     if (
       orgSeq.status === "fulfilled" &&
       orgSeq.value !== null &&
