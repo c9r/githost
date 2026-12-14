@@ -70,11 +70,22 @@ describe("a supervisor's tools", () => {
         (await ok("POST", "/api/users", { login: "sv-ada" }, ADMIN)).token,
       ),
     );
-    await ok("POST", "/api/v3/user/agents", { login: "sv-lead" }, person);
+    await ok(
+      "POST",
+      "/api/v3/user/agents",
+      { login: "sv-ada/sv-lead" },
+      person,
+    );
     const lead = as(
       String(
-        (await ok("POST", "/api/principals/sv-lead/token", undefined, ADMIN))
-          .token,
+        (
+          await ok(
+            "POST",
+            "/api/principals/sv-ada%2Fsv-lead/token",
+            undefined,
+            ADMIN,
+          )
+        ).token,
       ),
     );
     const reg = await ok(
@@ -112,7 +123,7 @@ describe("a supervisor's tools", () => {
 
     // Made and started in one act; the runner hasn't called in, so it waits there.
     const started = await tool(lead, "start_agent", {
-      agent: "sv-sub",
+      agent: "sv-ada/sv-sub",
       grant: { permissions: { issues: "write" }, repositories: [] },
       message: "Read the plan first.",
     });
@@ -121,7 +132,7 @@ describe("a supervisor's tools", () => {
       made: true,
       session: {
         state: "starting",
-        started_by: "sv-lead",
+        started_by: "sv-ada/sv-lead",
         message: "Read the plan first.",
       },
       runner: { name: "box", online: false },
@@ -130,14 +141,14 @@ describe("a supervisor's tools", () => {
     expect(started.cost).toBeLessThanOrEqual(11);
     const id = String((started.out.session as J).id);
     // Starting it again: it's live already.
-    const again = await tool(lead, "start_agent", { agent: "sv-sub" });
+    const again = await tool(lead, "start_agent", { agent: "sv-ada/sv-sub" });
     expect(again.error).toBe(true);
     expect(again.out.status).toBe(409);
 
     // The runner takes it and it runs.
     const job = (await ok("POST", "/api/runner/jobs/take", { wait: 0 }, runner))
       .job as J;
-    expect(job).toMatchObject({ kind: "start", by: "sv-lead" });
+    expect(job).toMatchObject({ kind: "start", by: "sv-ada/sv-lead" });
     await ok(
       "POST",
       `/api/runner/jobs/${String(job.id)}/ack`,
@@ -148,15 +159,15 @@ describe("a supervisor's tools", () => {
     const mine = await tool(lead, "agents", {});
     expect(mine.out.agents).toEqual([
       expect.objectContaining({
-        login: "sv-sub",
-        creator: "sv-lead",
+        login: "sv-ada/sv-sub",
+        creator: "sv-ada/sv-lead",
         state: "running",
       }),
     ]);
     expect(mine.cost).toBeLessThanOrEqual(3);
 
     const goal = await tool(lead, "set_goal", {
-      agent: "sv-sub",
+      agent: "sv-ada/sv-sub",
       goal: { repo: "sv-ada/notes", number: 3 },
       message: "This one next.",
     });
@@ -164,7 +175,7 @@ describe("a supervisor's tools", () => {
     expect(goal.text).toMatch(/^Goal set; it hears it now/);
     expect(goal.cost).toBeLessThanOrEqual(6);
 
-    const one = await tool(lead, "agent", { agent: "sv-sub" });
+    const one = await tool(lead, "agent", { agent: "sv-ada/sv-sub" });
     expect(one.cost).toBeLessThanOrEqual(2);
     expect(one.out).toMatchObject({
       state: "running",
@@ -173,7 +184,7 @@ describe("a supervisor's tools", () => {
         {
           id,
           goal: { repo: "sv-ada/notes", number: 3 },
-          goal_set_by: "sv-lead",
+          goal_set_by: "sv-ada/sv-lead",
           message: "This one next.",
         },
       ],
@@ -192,7 +203,7 @@ describe("a supervisor's tools", () => {
       },
     );
     expect(put.status).toBe(200);
-    const t = await tool(lead, "transcript", { agent: "sv-sub" });
+    const t = await tool(lead, "transcript", { agent: "sv-ada/sv-sub" });
     expect(t.out).toMatchObject({
       session: id,
       offset: 0,
@@ -204,7 +215,7 @@ describe("a supervisor's tools", () => {
     });
     expect(t.cost).toBeLessThanOrEqual(12);
     const t2 = await tool(lead, "transcript", {
-      agent: "sv-sub",
+      agent: "sv-ada/sv-sub",
       session: id,
       offset: 16,
     });
@@ -212,7 +223,7 @@ describe("a supervisor's tools", () => {
 
     // Renewed: a fresh session on its runner, its goal carried over.
     const fresh = await tool(lead, "renew_agent", {
-      agent: "sv-sub",
+      agent: "sv-ada/sv-sub",
       message: "Start clean.",
     });
     expect(fresh.error, fresh.text).toBe(false);
@@ -224,7 +235,7 @@ describe("a supervisor's tools", () => {
     expect((fresh.out.session as J).id).not.toBe(id);
     expect(fresh.cost).toBeLessThanOrEqual(8);
 
-    const stop = await tool(lead, "stop_agent", { agent: "sv-sub" });
+    const stop = await tool(lead, "stop_agent", { agent: "sv-ada/sv-sub" });
     expect(stop.error, stop.text).toBe(false);
     expect(stop.out.session).toMatchObject({ state: "stopping" });
     expect(stop.cost).toBeLessThanOrEqual(6);
@@ -233,12 +244,12 @@ describe("a supervisor's tools", () => {
     const other = as(
       String((await ok("POST", "/api/users", { login: "sv-bo" }, ADMIN)).token),
     );
-    const nosy = await tool(other, "retire_agent", { agent: "sv-sub" });
+    const nosy = await tool(other, "retire_agent", { agent: "sv-ada/sv-sub" });
     expect(nosy.error).toBe(true);
 
-    const gone = await tool(lead, "retire_agent", { agent: "sv-sub" });
+    const gone = await tool(lead, "retire_agent", { agent: "sv-ada/sv-sub" });
     expect(gone.error, gone.text).toBe(false);
-    expect(gone.text).toMatch(/^Retired sv-sub/);
+    expect(gone.text).toMatch(/^Retired sv-ada\/sv-sub/);
     expect(gone.cost).toBeLessThanOrEqual(6);
     expect(
       (await tool(lead, "stop_agent", { agent: "nobody-here" })).error,
@@ -251,11 +262,22 @@ describe("a supervisor's tools", () => {
         (await ok("POST", "/api/users", { login: "wh-ada" }, ADMIN)).token,
       ),
     );
-    await ok("POST", "/api/v3/user/agents", { login: "wh-lead" }, person);
+    await ok(
+      "POST",
+      "/api/v3/user/agents",
+      { login: "wh-ada/wh-lead" },
+      person,
+    );
     const lead = as(
       String(
-        (await ok("POST", "/api/principals/wh-lead/token", undefined, ADMIN))
-          .token,
+        (
+          await ok(
+            "POST",
+            "/api/principals/wh-ada%2Fwh-lead/token",
+            undefined,
+            ADMIN,
+          )
+        ).token,
       ),
     );
     await ok(
@@ -277,7 +299,7 @@ describe("a supervisor's tools", () => {
       person,
     );
     const made = await tool(lead, "start_agent", {
-      agent: "wh-sub",
+      agent: "wh-ada/wh-sub",
       grant: {
         permissions: { issues: "read" },
         repositories: ["wh-ada/plan"],
@@ -288,25 +310,31 @@ describe("a supervisor's tools", () => {
     expect(made.error, made.text).toBe(false);
     const sub = as(
       String(
-        (await ok("POST", "/api/principals/wh-sub/token", undefined, ADMIN))
-          .token,
+        (
+          await ok(
+            "POST",
+            "/api/principals/wh-ada%2Fwh-sub/token",
+            undefined,
+            ADMIN,
+          )
+        ).token,
       ),
     );
     const me = await tool(sub, "whoami", {});
     expect(me.error, me.text).toBe(false);
     expect(me.out).toMatchObject({
-      login: "wh-sub",
+      login: "wh-ada/wh-sub",
       type: "Bot",
       owner: { login: "wh-ada", id: anyId, type: "User" },
-      creator: { login: "wh-lead", id: anyId },
+      creator: { login: "wh-ada/wh-lead", id: anyId },
       chain: [
-        { login: "wh-lead", id: anyId, type: "Bot" },
+        { login: "wh-ada/wh-lead", id: anyId, type: "Bot" },
         { login: "wh-ada", id: anyId, type: "User" },
       ],
       session: {
         id: (made.out.session as J).id,
         state: "starting",
-        started_by: "wh-lead",
+        started_by: "wh-ada/wh-lead",
         brief: "Index what's there; ask before you delete.",
         goal: {
           repo: "wh-ada/plan",
@@ -329,11 +357,22 @@ describe("a supervisor's tools", () => {
         (await ok("POST", "/api/users", { login: "us-ada" }, ADMIN)).token,
       ),
     );
-    await ok("POST", "/api/v3/user/agents", { login: "us-lead" }, person);
+    await ok(
+      "POST",
+      "/api/v3/user/agents",
+      { login: "us-ada/us-lead" },
+      person,
+    );
     const lead = as(
       String(
-        (await ok("POST", "/api/principals/us-lead/token", undefined, ADMIN))
-          .token,
+        (
+          await ok(
+            "POST",
+            "/api/principals/us-ada%2Fus-lead/token",
+            undefined,
+            ADMIN,
+          )
+        ).token,
       ),
     );
     const reg = await ok(
@@ -344,7 +383,7 @@ describe("a supervisor's tools", () => {
     );
     const runner = as(String(reg.token));
     const started = await tool(lead, "start_agent", {
-      agent: "us-sub",
+      agent: "us-ada/us-sub",
       grant: { permissions: { issues: "read" }, repositories: [] },
     });
     const id = String((started.out.session as J).id);
@@ -413,7 +452,7 @@ describe("a supervisor's tools", () => {
     });
     expect(again.out).toEqual({ recorded: 1, repeats: 1 });
 
-    const one = await tool(lead, "agent", { agent: "us-sub" });
+    const one = await tool(lead, "agent", { agent: "us-ada/us-sub" });
     expect(one.out.reported_usage).toEqual([
       {
         model: "claude-haiku-5-5",
@@ -438,7 +477,7 @@ describe("a supervisor's tools", () => {
     });
     const mine = await tool(lead, "agents", {});
     expect((mine.out.agents as J[])[0]).toMatchObject({
-      login: "us-sub",
+      login: "us-ada/us-sub",
       reported_usage: {
         requests: 7,
         input_tokens: 3010,
@@ -448,7 +487,7 @@ describe("a supervisor's tools", () => {
     });
     // Only the agent reports its own: its supervisor can't.
     const forged = await SELF.fetch(
-      `http://h/api/v3/users/us-sub/sessions/${id}/usage`,
+      `http://h/api/v3/users/us-ada%2Fus-sub/sessions/${id}/usage`,
       {
         method: "POST",
         headers: lead,

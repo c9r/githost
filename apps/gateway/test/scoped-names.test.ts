@@ -4,10 +4,11 @@ import {
   loginShaped,
   scopedLogin,
   scopedParts,
+  USER_ENDPOINTS,
   validAccountLogin,
   validAgentName,
 } from "../src/accounts/names";
-import { scopedUserPath } from "../src/api/v3";
+import { ROUTES, scopedUserPath } from "../src/api/v3";
 
 describe("scoped agents: names", () => {
   it("an owned agent's login is owner/name, split at its one slash", () => {
@@ -56,5 +57,15 @@ describe("scoped agents: /users/owner/name", () => {
       "/users/acme%2Freviewer",
     );
     expect(scopedUserPath("/repos/acme/reviewer")).toBe("/repos/acme/reviewer");
+  });
+});
+
+describe("scoped agents: reserved names", () => {
+  it("every /users/:login/<word> route's word is reserved, so /users/owner/<word> is never an agent", () => {
+    const words = ROUTES.map(
+      (r) => /^\/users\/:[^/]+\/([^/:]+)/.exec(r.pattern)?.[1],
+    ).filter((w) => w !== undefined);
+    expect(words.length).toBeGreaterThan(0);
+    for (const w of words) expect(USER_ENDPOINTS.has(w), w).toBe(true);
   });
 });

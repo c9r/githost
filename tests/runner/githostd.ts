@@ -261,7 +261,7 @@ async function main(): Promise<void> {
   );
   await ok(
     "PUT",
-    `/api/v3/repos/${repo.full_name}/collaborators/${made.login}`,
+    `/api/v3/repos/${repo.full_name}/collaborators/${encodeURIComponent(made.login)}`,
     person.token,
     {
       permission: "push",
@@ -512,7 +512,8 @@ async function main(): Promise<void> {
       const author = git(check, "log", "-1", fmt, "refs/e2e/kept");
       const own = git(check, "log", "-1", fmt, "origin/topic");
       must(
-        author === own && author.includes(`+${agent.login}@noreply.`),
+        author === own &&
+          author.includes(`+${agent.login.replace("/", ".")}@noreply.`),
         `the ended commit's author is ${author}; the agent's own commit's is ${own}`,
       );
       must(
