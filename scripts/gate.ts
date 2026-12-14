@@ -133,8 +133,10 @@ const SUITES: Suite[] = [
   { name: "tsc", cmd: ["pnpm", "typecheck"] },
   // The format (oxfmt, .oxfmtrc.json): `pnpm fmt` fixes it, scripts/fmt-rebase.ts carries a branch over the reformat.
   { name: "fmt", cmd: ["pnpm", "fmt:check"], build: false },
-  // oxlint, type-aware: the whole of .oxlintrc.json.
-  { name: "lint", cmd: ["pnpm", "lint"], build: false },
+  // oxlint, type-aware: the whole of .oxlintrc.json. After the build, which writes Astro's
+  // generated types (apps/web/.astro): run beside it, a fresh checkout linted the content
+  // collections as `any` (scripts/astro-types.ts).
+  { name: "lint", cmd: ["pnpm", "lint"] },
   // apps/web's in-browser checks (apps/web/test/ui.test.ts: axe and keyboard) run, in the platform
   // browser, only when the change touches pages (PAGE_PATHS); a page-free change starts no Chrome.
   {

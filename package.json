@@ -16,7 +16,7 @@
     "selfhost": "node scripts/selfhost.ts",
     "test:selfhost": "node tests/selfhost/run.ts",
     "test:api": "node tests/api/run.ts --serve",
-    "typecheck": "tsc -p . && tsc -p tests/ui && pnpm -r typecheck",
+    "typecheck": "node scripts/astro-types.ts && tsc -p . && tsc -p tests/ui && pnpm -r typecheck",
     "test": "cargo test --workspace && pnpm -r test",
     "test:web": "node tests/web/run.ts --serve",
     "test:serve": "node tests/serve/run.ts",
@@ -26,7 +26,7 @@
     "test:ui": "node tests/ui/run.ts --serve --rule all --every-page",
     "ui:rule": "node tests/ui/run.ts --serve --rule all",
     "ui:same": "node scripts/ui-same.ts",
-    "lint": "oxlint",
+    "lint": "node scripts/astro-types.ts && oxlint",
     "fmt": "oxfmt '**/*.ts' '**/*.tsx'",
     "fmt:check": "oxfmt --check '**/*.ts' '**/*.tsx'"
   },
