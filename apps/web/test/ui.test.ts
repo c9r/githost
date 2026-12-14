@@ -115,8 +115,9 @@ const PAGES: readonly (readonly [path: string, heading: string])[] = [
     `/acceptance/atlas/commit/${"a1".repeat(20)}`,
     "parse: split on commas outside quotes",
   ],
-  ["/acceptance/atlas/tree?ref=refs/heads/main", "Files"],
-  ["/acceptance/atlas/tree?ref=refs/heads/main&path=src", "Files"],
+  // A folder is the repository's page, as its front page is: its name is the h1.
+  ["/acceptance/atlas/tree?ref=refs/heads/main", "atlas"],
+  ["/acceptance/atlas/tree?ref=refs/heads/main&path=src", "atlas"],
   ["/acceptance/atlas/blob?ref=refs/heads/main&path=README.md", "README.md"],
   ["/acceptance/atlas/pulls", "Pull requests"],
   ["/acceptance/atlas/pulls?state=all", "Pull requests"],
