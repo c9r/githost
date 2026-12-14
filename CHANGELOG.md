@@ -11,6 +11,8 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
+## v0.7.15 (2026-12-14, eb0967df)
+
 - **Fix — boards:** a state set that its schema doesn't list is a column of its own, named by it, before the closed one, with "Not one of this project's states" under its head, so "No state" means none was set. A folded column's marker sits inside the column in every browser.
 - **Fix — privacy:** a tenant's copy of a repository's visibility and name took whichever event the queue delivered last. Queues don't keep order (batches run concurrently, and a retry comes later), so a repository made public and then private again within moments could stay public in its tenant: listed to everyone, and its notifications sent to people named in it who couldn't read it. The same could put back a renamed repository's old name. Each is now set only by a newer event than the one that set it last. **Migrations:** tenant migration 11 adds `vis_seq` and `name_seq`. A repository already wrong is put right by its next visibility change. No action needed.
 - **Feature — issues:** an issue file's conversation has a timeline, from the index's history: closed, reopened, moved between states, assigned, labeled and reordered, each by its commit's author. `events_earlier` says when the timeline is cut, and git's log of the file has the rest. Reading a conversation marks the reader as viewing it, as a pull request does (one more call: the read makes 5 at most).
