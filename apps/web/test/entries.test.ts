@@ -2,54 +2,20 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { issueEntries, pullEntries } from "../src/lib/entries.ts";
-import type {
-  IssueComment,
-  IssueEvent,
-  PullReview,
-  Reactions,
-  User,
-} from "../src/lib/collab.ts";
-
+// Plain fixtures with the fields the loaders read: the app's types come with its Workers-typed API.
 const at = (m: number) => new Date(Date.UTC(2026, 11, 14, 9, m)).toISOString();
-const user: User = { login: "ada", type: "User" };
-const reactions: Reactions = {
-  total_count: 0,
-  "+1": 0,
-  "-1": 0,
-  laugh: 0,
-  hooray: 0,
-  confused: 0,
-  heart: 0,
-  rocket: 0,
-  eyes: 0,
-};
 const ev = (
   id: number,
   event: string,
   m: number,
   commit_id: string | null = null,
-): IssueEvent => ({ id, event, created_at: at(m), commit_id, actor: null });
-const comment = (id: number, m: number): IssueComment => ({
+) => ({ id, event, created_at: at(m), commit_id });
+const comment = (id: number, m: number) => ({ id, created_at: at(m) });
+const review = (id: number, m: number, state: string, body: string | null) => ({
   id,
-  body: "hi",
-  user,
-  created_at: at(m),
-  updated_at: at(m),
-  reactions,
-});
-const review = (
-  id: number,
-  m: number,
-  state: PullReview["state"],
-  body: string | null,
-): PullReview => ({
-  id,
-  user,
-  body,
   state,
-  commit_id: null,
+  body,
   submitted_at: at(m),
-  revision: 1,
 });
 
 void test("an issue's entries leave out its opening and come in time order", () => {
