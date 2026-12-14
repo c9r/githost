@@ -146,7 +146,10 @@ repos?, lease_until}`. Its `kind` is one of:
 - `start`: start a session for the agent, in its folder.
 - `wake`: resume its sleeping session.
 - `fresh`: renew: end the live session `ends` and start the new one `session` in the same folder.
-- `stop`: end the session, keeping its work.
+- `stop`: end the session, keeping its work. Work it hadn't pushed goes to a new branch,
+  `ended/<agent>/<time>` (a time such as `20261214T231507Z`). An agent may create its own
+  ended branch in any repository it may write to, even outside its ref scope, but never update,
+  force or delete one, nor touch another's. Branch protection and path grants still apply.
 - `retire`: end it and delete the agent's folder, its work kept first. Retiring an agent
   (`POST /api/v3/users/<agent>/retire`) queues it on the runner of its newest session. Its
   session token still works while that session stops, so the runner can push its work.

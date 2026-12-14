@@ -816,3 +816,119 @@ describe("an action that isn't one", () => {
     expect(can(ada, userRepo(), "contents:write").ok).toBe(true);
   });
 });
+
+describe("an agent's ended work, refs/heads/ended/<login>/<time>", () => {
+  const scoped = orgRepo({
+    baseRole: null,
+    collaborators: grants({
+      alice: { role: "write", refs: ["refs/heads/agents/alice/**"] },
+      rita: { role: "read", refs: undefined },
+      "acme/reviewer": { role: "write", refs: ["refs/heads/x/**"] },
+    }),
+  });
+  const alice = bot("alice", "acme");
+  const create = { create: true };
+  const at = (s: Subject, ref: string, opts = {}) =>
+    can(s, scoped, "contents:write", ref, opts);
+
+  it("its own new ref, outside its ref scope, with minutes or seconds", () => {
+    expect(at(alice, "refs/heads/ended/alice/20261214T1200Z", create).ok).toBe(
+      true,
+    );
+    expect(
+      at(alice, "refs/heads/ended/Alice/20261214T120059Z", create).ok,
+    ).toBe(true);
+    expect(
+      at(
+        bot("acme/reviewer", "acme"),
+        "refs/heads/ended/acme/reviewer/20261214T1200Z",
+        create,
+      ).ok,
+    ).toBe(true);
+    // The rest of its scope is as it was.
+    expect(at(alice, "refs/heads/feature", create)).toMatchObject({
+      ok: false,
+      status: 403,
+    });
+  });
+  it("never updates, forces or deletes one", () => {
+    expect(at(alice, "refs/heads/ended/alice/20261214T1200Z")).toMatchObject({
+      ok: false,
+      status: 403,
+    });
+    expect(
+      at(alice, "refs/heads/ended/alice/20261214T1200Z", { delete: true }),
+    ).toMatchObject({ ok: false, status: 403 });
+  });
+  it("never another's, and only with a time", () => {
+    for (const ref of [
+      "refs/heads/ended/bob/20261214T1200Z",
+      "refs/heads/ended/alice/today",
+      "refs/heads/ended/alice",
+      "refs/heads/ended/20261214T1200Z",
+      "refs/heads/ended/alice/x/20261214T1200Z",
+    ])
+      expect(at(alice, ref, create), ref).toMatchObject({
+        ok: false,
+        status: 403,
+      });
+  });
+  it("only where it may write at all, and protection still applies", () => {
+    expect(
+      at(bot("rita", "acme"), "refs/heads/ended/rita/20261214T1200Z", create),
+    ).toMatchObject({ ok: false, status: 403 });
+    const lock: ProtectionSummary = {
+      pattern: "refs/heads/ended/**",
+      pr: false,
+      bypass: [],
+      enforceAdmins: true,
+      lock: true,
+      deletions: false,
+      forcePushes: false,
+      linearHistory: false,
+    };
+    const locked = orgRepo({
+      ...scoped,
+      protected: ["refs/heads/ended/**"],
+      protection: [lock],
+    });
+    expect(
+      can(
+        alice,
+        locked,
+        "contents:write",
+        "refs/heads/ended/alice/20261214T1200Z",
+        create,
+      ),
+    ).toMatchObject({
+      ok: false,
+      status: 403,
+      reason: "protected: the branch is locked",
+    });
+  });
+  it("a fine-grained token's own refs still narrow it", () => {
+    const narrowed = bot("alice", "acme", {
+      token: {
+        id: "t1",
+        permissions: { contents: "write" },
+        repositories: "all",
+        expiresAt: null,
+        refs: ["refs/heads/x"],
+      },
+    });
+    expect(
+      at(narrowed, "refs/heads/ended/alice/20261214T1200Z", create),
+    ).toMatchObject({ ok: false, status: 403 });
+  });
+  it("is the agents' rule: a person's writes there are as anywhere", () => {
+    const admin = user("root", { siteAdmin: true });
+    expect(
+      can(
+        admin,
+        scoped,
+        "contents:write",
+        "refs/heads/ended/alice/20261214T1200Z",
+      ).ok,
+    ).toBe(true);
+  });
+});

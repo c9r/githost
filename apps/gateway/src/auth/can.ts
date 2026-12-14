@@ -162,6 +162,36 @@ export interface ProtectionSummary {
 /** `delete`: the write deletes the ref (its own check: allow_deletions). */
 export interface CanOpts {
   delete?: boolean | undefined;
+  /** The ref doesn't exist yet (a push's old id is zero): what `refs/heads/ended/*` takes. */
+  create?: boolean | undefined;
+}
+
+/**
+ * An agent's ended work (program projects/runner/notebooks/server.md): when its session stops,
+ * the runner keeps what wasn't pushed at `refs/heads/ended/<login>/<time>`, with a time such as
+ * `20261213T2315Z` or `20261213T231507Z`. An agent may only create its own there, never update,
+ * force or delete one, and only where it may write at all; there its grant's and chain's ref
+ * limits don't apply (a fine-grained token's own refs, branch protection and path grants do).
+ */
+const ENDED = "refs/heads/ended/";
+const ENDED_TIME = /^\d{8}T\d{4}(?:\d{2})?Z$/;
+
+/** For an agent's write under refs/heads/ended/: null when it may, else why not. */
+function endedRefusal(s: Subject, ref: string, opts: CanOpts): Decision | null {
+  const rest = ref.slice(ENDED.length);
+  const cut = rest.lastIndexOf("/");
+  const login = rest.slice(0, cut);
+  const time = rest.slice(cut + 1);
+  const hint = `push to ${ENDED}${s.login}/<yyyymmddThhmmssZ>, a new ref`;
+  if (cut <= 0 || lc(login) !== lc(s.login) || !ENDED_TIME.test(time))
+    return deny(403, `${ENDED}* takes only an agent's own ended work`, hint);
+  if (opts.create !== true || opts.delete === true)
+    return deny(
+      403,
+      `ended work is kept as it was: ${ENDED}* is never updated or deleted`,
+      hint,
+    );
+  return null;
 }
 
 export type Decision =
@@ -625,7 +655,22 @@ export function can(
     if (ref.startsWith("refs/reviews/"))
       return deny(403, "refs/reviews/* is managed by the server");
   }
-  const outside = refScopes(s, r).find((scope) => !matchesAny(ref, scope));
+  // An agent's ended work, beside its ref scope: its own new ref only, wherever it may write.
+  const ended =
+    rule.ref === "write" && s.type === "Bot" && ref.startsWith(ENDED);
+  if (ended) {
+    const no = endedRefusal(s, ref, opts);
+    if (no !== null) return no;
+  }
+  // There, a fine-grained token's own refs still narrow it (its holder chose them); the grant's,
+  // the collaborator's and the chain's ref limits don't.
+  const outside = (
+    ended
+      ? s.token?.refs !== undefined
+        ? [s.token.refs]
+        : []
+      : refScopes(s, r)
+  ).find((scope) => !matchesAny(ref, scope));
   if (outside !== undefined)
     return deny(
       403,
