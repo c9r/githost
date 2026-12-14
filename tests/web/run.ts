@@ -2896,6 +2896,51 @@ try {
   );
 
   await check(
+    "Convert to draft and Ready for review, for whoever may edit it; a reader sees neither",
+    async () => {
+      const p2 = `/acceptance/atlas/pull/${r2.number}`;
+      const draftOf = async () =>
+        (await api<Pull>("GET", `/api/repos/atlas/pulls/${r2.number}`)).draft;
+      const open = await b.get(p2);
+      expect(
+        open.html.includes('value="draft"') &&
+          !open.html.includes('value="ready"'),
+        "an open pull request offers Convert to draft",
+      );
+      let r = await b.post(p2, { action: "draft" });
+      expect(said(r, "done") === "Converted to draft.", `draft: ${r.location}`);
+      expect((await draftOf()) === true, "not a draft");
+      const shown = await b.get(r.location ?? p2);
+      expect(
+        shown.html.includes('value="ready"') &&
+          !shown.html.includes('value="draft"'),
+        "a draft offers Ready for review",
+      );
+      const v = await audit(p2, shown.html);
+      expect(v.length === 0, v.join("\n    "));
+      const c = browser();
+      await c.post("/signin", { name: "critic", token: critic.token });
+      const read = await c.get(p2);
+      expect(
+        read.status === 200 && !read.html.includes('value="ready"'),
+        "a reader is offered Ready for review",
+      );
+      const refused = await c.post(p2, { action: "ready" });
+      expect(
+        said(refused, "failed") !== "",
+        `a reader marked it ready: ${refused.location}`,
+      );
+      expect((await draftOf()) === true, "a reader's post changed it");
+      r = await b.post(p2, { action: "ready" });
+      expect(
+        said(r, "done") === "Marked ready for review.",
+        `ready: ${r.location}`,
+      );
+      expect((await draftOf()) === false, "still a draft");
+    },
+  );
+
+  await check(
     "a conflicting review shows its conflicts and refuses to merge",
     async () => {
       const p2 = `/acceptance/atlas/pull/${r2.number}`;

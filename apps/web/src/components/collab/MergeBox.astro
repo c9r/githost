@@ -35,8 +35,10 @@ interface Props {
   overlaps?: PullOverlap[];
   /** The base's required checks with their sources (…/pulls/:n/page): who reported one githost must run. */
   required?: RequiredCheck[];
+  /** The viewer may change it (its author, or triage): a draft offers "Ready for review". */
+  canDraft?: boolean;
 }
-const { repo, pull, reviews, can, canComment = false, checks = [], statuses = [], counts = false, overlaps = [], required = [] } = Astro.props;
+const { repo, pull, reviews, can, canComment = false, checks = [], statuses = [], counts = false, overlaps = [], required = [], canDraft = false } = Astro.props;
 // On a merge queue base, "behind" doesn't apply: the queue builds each pull request on the base as it is.
 const blockers = (pull.merge_blockers ?? []).filter((b) => b.scope === "pull" && !(pull.merge_queue_required && b.rule === "strict"));
 const reviewBlock = blockers.filter((b) => b.rule === "required_pull_request_reviews");
@@ -210,7 +212,18 @@ const reviewHead = q === null && !can.ok && !conflict && !failing && (changes.le
           </li>
         );
       })}
-      {pull.draft && <li class="wait"><span class="disc" aria-hidden="true"><Icon name="git-pull-request-draft" /></span><div class="mb-row"><span class="mb-row-t">Draft</span><span class="mb-row-d">This is a draft pull request.</span></div></li>}
+      {pull.draft && (
+        <li class:list={["wait", { "has-act": canDraft }]}>
+          <span class="disc" aria-hidden="true"><Icon name="git-pull-request-draft" /></span>
+          <div class="mb-row"><span class="mb-row-t">Draft</span><span class="mb-row-d">{canDraft ? "Still in progress: it can't merge until it's ready for review." : "This is a draft pull request."}</span></div>
+          {canDraft && (
+            <form method="post" class="row-act">
+              <input type="hidden" name="action" value="ready" />
+              <button type="submit" class="btn btn-sm">Ready for review</button>
+            </form>
+          )}
+        </li>
+      )}
       {conflict ? (
         <li class="bad"><span class="disc" aria-hidden="true"><Icon name="alert" /></span><div class="mb-row"><span class="mb-row-t">Conflicts</span><span class="mb-row-d">Has conflicts with <span class="ref"><span class="ref-t">{pull.base.ref}</span></span>{pull.conflicts?.length ? <> in <span class="mono">{pull.conflicts.join(", ")}</span></> : ""}.</span></div></li>
       ) : clean ? (
@@ -312,6 +325,13 @@ const reviewHead = q === null && !can.ok && !conflict && !failing && (changes.le
   .mb-open > .mb-checks { padding: var(--space-2) 0; gap: 0; }
   .mb-open > .mb-checks > li { display: grid; grid-template-columns: 1.75rem minmax(0, 1fr); gap: var(--space-3); align-items: start; padding: var(--space-2) var(--card-pad); }
   .mb-open > .mb-checks > li.mb-checkrow { display: block; margin-top: var(--space-2); padding-top: var(--space-3); border-top: 1px solid var(--border-muted); }
+  /* A row with its own act (a draft's "Ready for review"): the button at the row's end; on a phone, under its words. */
+  .mb-open > .mb-checks > li.has-act { grid-template-columns: 1.75rem minmax(0, 1fr) auto; align-items: center; }
+  .row-act { margin: 0; }
+  @media (max-width: 47.99rem) {
+    .mb-open > .mb-checks > li.has-act { grid-template-columns: 1.75rem minmax(0, 1fr); }
+    .mb-open > .mb-checks > li.has-act > .row-act { grid-column: 2; }
+  }
   .mb-row { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
   /* Which commit the rows below are about: the merge group (it decides landing), then this head. */
   .mb-open > .mb-checks > li.mb-subh { display: flex; gap: var(--space-2); align-items: baseline; padding-bottom: 0; font-size: var(--text-meta); color: var(--fg-muted); }

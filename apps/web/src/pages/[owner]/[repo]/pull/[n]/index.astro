@@ -131,6 +131,8 @@ const addBlocks = changed ? Math.round((5 * (pull.additions ?? 0)) / Math.max(ch
 const delBlocks = changed ? Math.min(5 - addBlocks, Math.round((5 * (pull.deletions ?? 0)) / Math.max(changed, 5)) || (pull.deletions ? 1 : 0)) : 0;
 const blocks = [...Array(addBlocks).fill("add"), ...Array(delBlocks).fill("del"), ...Array(Math.max(0, 5 - addBlocks - delBlocks)).fill("none")];
 const editing = Astro.url.searchParams.get("edit") === "1" && can.can_edit.ok;
+// Draft or ready: whoever may edit it (the author, or triage), while it's open.
+const mayDraft = can.can_edit.ok && pull.state === "open" && !pull.merged;
 const requested = pull.requested_reviewers.filter((u) => !latest.has(u.login));
 // Reviewers who only commented (no verdict that still counts), listed once each, as GitHub does.
 const commenters = [...new Map(reviews.items.filter((r) => r.state === "COMMENTED" && r.user.login !== pull.user.login && !latest.has(r.user.login)).map((r) => [r.user.login, r.user])).values()].filter((u) => !requested.some((q) => q.login === u.login));
@@ -180,7 +182,7 @@ const commenters = [...new Map(reviews.items.filter((r) => r.state === "COMMENTE
         <div class="gutter-item station">
           <span class:list={["station-icon", `tone-${tone}`]} aria-hidden="true"><Icon name={pull.merged ? "git-merge" : pull.state === "closed" ? "git-pull-request-closed" : tone === "success" ? "check" : tone === "danger" ? "x" : "git-pull-request"} /></span>
           <div class="station-card">
-            <MergeBox repo={name} pull={pull} reviews={counting} can={can.can_merge} canComment={can.can_comment.ok} checks={checks?.check_runs ?? []} statuses={status?.statuses ?? []} counts={reviewAct} overlaps={overlaps} required={requiredChecks}>
+            <MergeBox repo={name} pull={pull} reviews={counting} can={can.can_merge} canComment={can.can_comment.ok} checks={checks?.check_runs ?? []} statuses={status?.statuses ?? []} counts={reviewAct} overlaps={overlaps} required={requiredChecks} canDraft={mayDraft}>
               {pull.state === "open" && !pull.merged && ((checks?.check_runs.length ?? 0) + (status?.statuses.length ?? 0)) > 0 && <ChecksSummary slot="checks" row repo={name} checks={checks?.check_runs ?? []} statuses={status?.statuses ?? []} required={requiredChecks} owners={owners} canApprove={!!me && viewerCan(repo, "actions:write")} />}
             </MergeBox>
             {(pull.state !== "open" || pull.merged) && <ChecksSummary repo={name} checks={checks?.check_runs ?? []} statuses={status?.statuses ?? []} owners={owners} canApprove={!!me && viewerCan(repo, "actions:write")} />}
@@ -225,6 +227,13 @@ const commenters = [...new Map(reviews.items.filter((r) => r.state === "COMMENTE
               {requested.map((u) => <li class="side-pair"><Who name={u.login} kind={kindOf(u)} showKind /><StateLabel state="pending" label="review requested" size="sm" /></li>)}
             </ul>
           )}
+          {/* GitHub's place for it: still in progress, it leaves the reviewers' queue until it's ready again. */}
+          {mayDraft && !pull.draft && (
+            <form method="post" class="to-draft muted small">
+              <input type="hidden" name="action" value="draft" />
+              <span class="lead-in">Still in progress?</span> <button type="submit" class="btn btn-link">Convert to draft</button>
+            </form>
+          )}
         </section>
         <section class="side-sec" aria-labelledby="side-people">
           <h2 id="side-people" class="side-h">Participants <span class="count-quiet">{participants.length}</span></h2>
@@ -268,6 +277,8 @@ const commenters = [...new Map(reviews.items.filter((r) => r.state === "COMMENTE
   .ds-b.ds-del { background: var(--bg-danger-emphasis); }
   .ds-meta { font-size: var(--text-meta); color: var(--fg-muted); }
   .ds-meta a { color: inherit; }
+  .to-draft { margin-top: var(--space-2); }
+  .to-draft .btn-link { display: inline-flex; align-items: center; min-block-size: 1.5rem; padding: 0; font-size: var(--text-meta); } /* 24px: axe's target size */
   .sessions li { display: flex; flex-direction: column; gap: 2px; }
   .session-by { font-size: var(--text-meta); color: var(--fg-subtle); padding-left: calc(16px + var(--space-1)); }
 </style>

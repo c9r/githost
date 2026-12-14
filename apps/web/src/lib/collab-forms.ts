@@ -302,6 +302,17 @@ export async function pullAction(
         anchor: "merge",
       };
     }
+    case "ready":
+    case "draft": {
+      const draft = action === "draft";
+      await api.setDraft(repo, n, draft);
+      return {
+        done: draft
+          ? "Converted to draft."
+          : "Marked ready for review.",
+        anchor: "merge",
+      };
+    }
     case "dequeue": {
       const queued = formText(form, "queued") === "1";
       await api.dequeue(repo, n, queued);
