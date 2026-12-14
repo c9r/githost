@@ -2,6 +2,7 @@
 // One issue: its description and conversation (comments and events in time order), reactions,
 // and the sidebar (assignees, labels, milestone). Every control shows only to someone who may use
 // it; where one is withheld, a line says why. A pull request's number redirects to its page.
+import { issueEntries } from "../../../../lib/entries";
 import Box from "../../../../components/Box.astro";
 import Button from "../../../../components/Button.astro";
 import Flash from "../../../../components/Flash.astro";
@@ -50,11 +51,7 @@ const can = abilities(me, repo, issue);
 const note = flash(Astro.url);
 const isAuthor = (login: string) => login === issue.user.login;
 const msNames = new Map(milestones.items.map((m) => [m.number, m.title]));
-type Item = { k: "c"; at: number; c: (typeof comments.items)[number] } | { k: "e"; at: number; e: (typeof events.items)[number] };
-const timeline: Item[] = [
-  ...comments.items.map((c) => ({ k: "c" as const, at: ms(c.created_at), c })),
-  ...events.items.filter((e) => e.event !== "opened").map((e) => ({ k: "e" as const, at: ms(e.created_at), e })),
-].sort((a, b) => a.at - b.at);
+const timeline = issueEntries(comments.items, events.items);
 const editing = Astro.url.searchParams.get("edit") === "1" && can.can_edit.ok;
 // A comment's Edit and Delete: its author, or someone with write access (the API's rule: triage).
 const mayChange = (login: string) => me !== null && (me.name === login || can.can_label.ok);
@@ -136,12 +133,12 @@ const participants = [...new Map([issue.user, ...comments.items.map((c) => c.use
           <h2 id="conv-h" class="sr-only">Conversation</h2>
           <Comment id="issue-body" user={issue.user} forWhom={owners.get(issue.user.login)} at={issue.created_at} verb="opened this" body={issue.body} html={issue.body_html} reactions={issue.reactions} target={`issue:${issue.number}`} canReact={can.can_comment.ok} isAuthor actions={can.can_edit.ok ? { edit: `${here}?edit=1` } : undefined} />
           <ol class="conv-list">
-            {timeline.map((it) => it.k === "c" ? (
+            {timeline.map((it) => it.k === "comment" ? (
               <li class="tl-c"><Comment id={`issuecomment-${it.c.id}`} user={it.c.user} forWhom={owners.get(it.c.user.login)} at={it.c.created_at} edited={ms(it.c.updated_at) > ms(it.c.created_at) ? it.c.updated_at : null} body={it.c.body} html={it.c.body_html}
                 actions={mayChange(it.c.user.login) ? { edit: `${here}?edit-comment=${it.c.id}#issuecomment-${it.c.id}`, remove: `${here}?delete-comment=${it.c.id}#issuecomment-${it.c.id}-delete` } : undefined}
                 editing={mayChange(it.c.user.login) && editComment === String(it.c.id) ? { action: here, entry: String(it.c.id), cancel: `${here}#issuecomment-${it.c.id}` } : undefined}
                 deleting={mayChange(it.c.user.login) && deleteComment === String(it.c.id) ? { action: here, entry: String(it.c.id), cancel: `${here}#issuecomment-${it.c.id}`, consequence: "It's gone for everyone, with its reactions." } : undefined} reactions={it.c.reactions} target={`comment:${it.c.id}`} canReact={can.can_comment.ok} isAuthor={isAuthor(it.c.user.login)} /></li>
-            ) : <EventRow repo={name} e={it.e} milestones={msNames} />)}
+            ) : it.k === "event" ? <EventRow repo={name} e={it.e} milestones={msNames} /> : null)}
           </ol>
         </section>
         {me ? (
