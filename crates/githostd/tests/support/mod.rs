@@ -1,0 +1,298 @@
+//! Test support: a fake githost. Real git serves the repositories (`git receive-pack
+//! --stateless-rpc` and `git upload-pack`, behind Basic auth), so a pack githostd writes is
+//! checked by git itself (receive.fsckObjects). The runner API (`/api/runner/*`) is a scripted
+//! queue of jobs that records every call. Only tests run git; githostd never does in ended work.
+#![allow(dead_code)]
+
+use std::collections::{BTreeMap, VecDeque};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::{Arc, Condvar, Mutex};
+
+pub fn tmp(tag: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("githostd-test-{tag}-{}-{}", std::process::id(), rand()));
+    std::fs::create_dir_all(&d).unwrap();
+    d.canonicalize().unwrap()
+}
+
+fn rand() -> u64 {
+    let mut b = [0u8; 8];
+    std::fs::File::open("/dev/urandom").unwrap().read_exact(&mut b).unwrap();
+    u64::from_le_bytes(b)
+}
+
+/// Run git in `dir` with no global or system config; panics with stderr on failure.
+pub fn git(dir: &Path, args: &[&str]) -> String {
+    let o = Command::new("git")
+        .current_dir(dir)
+        .args(args)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_AUTHOR_NAME", "t")
+        .env("GIT_AUTHOR_EMAIL", "t@t")
+        .env("GIT_COMMITTER_NAME", "t")
+        .env("GIT_COMMITTER_EMAIL", "t@t")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "git {args:?} in {}: {}", dir.display(), String::from_utf8_lossy(&o.stderr));
+    String::from_utf8_lossy(&o.stdout).trim().to_string()
+}
+
+#[derive(Default)]
+pub struct State {
+    /// login → token that git and the API accept for that agent.
+    pub tokens: BTreeMap<String, String>,
+    /// Jobs to hand out, in order.
+    pub jobs: VecDeque<serde_json::Value>,
+    /// Every API call: (method, path, body).
+    pub calls: Vec<(String, String, serde_json::Value)>,
+    /// Transcript bytes by session.
+    pub transcripts: BTreeMap<String, Vec<u8>>,
+    pub finals: Vec<String>,
+    pub minted: usize,
+}
+
+pub struct Fake {
+    pub url: String,
+    pub repos: PathBuf,
+    pub runner_token: String,
+    pub state: Arc<(Mutex<State>, Condvar)>,
+    server: Arc<tiny_http::Server>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Drop for Fake {
+    fn drop(&mut self) {
+        self.server.unblock();
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+        let _ = std::fs::remove_dir_all(&self.repos);
+    }
+}
+
+impl Fake {
+    pub fn start() -> Fake {
+        let server = Arc::new(tiny_http::Server::http("127.0.0.1:0").unwrap());
+        let url = format!("http://127.0.0.1:{}", server.server_addr().to_ip().unwrap().port());
+        let repos = tmp("repos");
+        let state: Arc<(Mutex<State>, Condvar)> = Arc::default();
+        let runner_token = "runner-token-0123456789".to_string();
+        let (s2, st2, r2, rt2) = (server.clone(), state.clone(), repos.clone(), runner_token.clone());
+        let thread = std::thread::spawn(move || {
+            for rq in s2.incoming_requests() {
+                let (st, r, rt) = (st2.clone(), r2.clone(), rt2.clone());
+                std::thread::spawn(move || handle(rq, &st, &r, &rt));
+            }
+        });
+        Fake { url, repos, runner_token, state, server, thread: Some(thread) }
+    }
+
+    /// A bare repository `<name>.git` with one commit on main; returns its clone URL.
+    pub fn repo(&self, name: &str) -> String {
+        let bare = self.repos.join(format!("{name}.git"));
+        git(&self.repos, &["init", "-q", "--bare", "-b", "main", bare.to_str().unwrap()]);
+        git(&bare, &["config", "receive.fsckObjects", "true"]);
+        let seed = tmp("seed");
+        git(&seed, &["init", "-q", "-b", "main"]);
+        std::fs::write(seed.join("README.md"), "hello\n").unwrap();
+        std::fs::write(seed.join(".gitignore"), "build/\n*.log\n").unwrap();
+        std::fs::create_dir_all(seed.join("src")).unwrap();
+        std::fs::write(seed.join("src/lib.rs"), "fn main() {}\n").unwrap();
+        git(&seed, &["add", "-A"]);
+        git(&seed, &["commit", "-q", "-m", "seed"]);
+        git(&seed, &["push", "-q", bare.to_str().unwrap(), "main"]);
+        let _ = std::fs::remove_dir_all(&seed);
+        format!("{}/{name}.git", self.url)
+    }
+
+    pub fn bare(&self, name: &str) -> PathBuf {
+        self.repos.join(format!("{name}.git"))
+    }
+
+    pub fn agent(&self, login: &str, token: &str) {
+        self.state.0.lock().unwrap().tokens.insert(login.into(), token.into());
+    }
+
+    pub fn push_job(&self, job: serde_json::Value) {
+        let (m, cv) = &*self.state;
+        m.lock().unwrap().jobs.push_back(job);
+        cv.notify_all();
+    }
+
+    pub fn calls(&self, path_prefix: &str) -> Vec<(String, String, serde_json::Value)> {
+        self.state.0.lock().unwrap().calls.iter().filter(|c| c.1.starts_with(path_prefix)).cloned().collect()
+    }
+
+    /// Wait until a call matching `pred` has been recorded.
+    pub fn wait_call(&self, secs: u64, pred: impl Fn(&(String, String, serde_json::Value)) -> bool) -> (String, String, serde_json::Value) {
+        let (m, cv) = &*self.state;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(secs);
+        let mut g = m.lock().unwrap();
+        loop {
+            if let Some(c) = g.calls.iter().find(|c| pred(c)) {
+                return c.clone();
+            }
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            assert!(!left.is_zero(), "timed out waiting for a call; calls so far: {:#?}", g.calls);
+            g = cv.wait_timeout(g, left).unwrap().0;
+        }
+    }
+}
+
+fn basic_login(rq: &tiny_http::Request) -> Option<(String, String)> {
+    let h = rq.headers().iter().find(|h| h.field.equiv("Authorization"))?;
+    let v = h.value.as_str().strip_prefix("Basic ")?;
+    let raw = unb64(v)?;
+    let s = String::from_utf8(raw).ok()?;
+    let (u, p) = s.split_once(':')?;
+    Some((u.into(), p.into()))
+}
+
+fn bearer(rq: &tiny_http::Request) -> Option<String> {
+    let h = rq.headers().iter().find(|h| h.field.equiv("Authorization"))?;
+    h.value.as_str().strip_prefix("Bearer ").map(str::to_string)
+}
+
+fn unb64(s: &str) -> Option<Vec<u8>> {
+    const T: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = Vec::new();
+    let mut buf = 0u32;
+    let mut n = 0;
+    for c in s.bytes().filter(|&c| c != b'=') {
+        buf = buf << 6 | T.iter().position(|&t| t == c)? as u32;
+        n += 6;
+        if n >= 8 {
+            n -= 8;
+            out.push((buf >> n) as u8);
+        }
+    }
+    Some(out)
+}
+
+fn respond(rq: tiny_http::Request, status: u16, ctype: &str, body: Vec<u8>) {
+    let h = tiny_http::Header::from_bytes("Content-Type", ctype).unwrap();
+    let _ = rq.respond(tiny_http::Response::from_data(body).with_status_code(status).with_header(h));
+}
+
+fn json(rq: tiny_http::Request, status: u16, v: serde_json::Value) {
+    respond(rq, status, "application/json", serde_json::to_vec(&v).unwrap());
+}
+
+fn handle(mut rq: tiny_http::Request, st: &Arc<(Mutex<State>, Condvar)>, repos: &Path, runner_token: &str) {
+    let url = rq.url().to_string();
+    let (path, query) = url.split_once('?').unwrap_or((&url, ""));
+    let path = path.to_string();
+    let method = rq.method().to_string();
+    let mut body = Vec::new();
+    rq.as_reader().read_to_end(&mut body).unwrap();
+
+    if let Some(rest) = path.strip_prefix("/api/runner/") {
+        if bearer(&rq).as_deref() != Some(runner_token) {
+            return json(rq, 401, serde_json::json!({"error": "runner token"}));
+        }
+        let v: serde_json::Value = if rest.contains("/transcript") { serde_json::json!({"bytes": body.len(), "query": query}) } else { serde_json::from_slice(&body).unwrap_or(serde_json::Value::Null) };
+        let (m, cv) = &**st;
+        if rest == "jobs/take" {
+            let wait = v["wait"].as_u64().unwrap_or(0).min(5);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(wait);
+            let mut g = m.lock().unwrap();
+            g.calls.push((method.clone(), path.clone(), v.clone()));
+            cv.notify_all();
+            loop {
+                if let Some(j) = g.jobs.pop_front() {
+                    drop(g);
+                    return json(rq, 200, serde_json::json!({"job": j}));
+                }
+                let left = deadline.saturating_duration_since(std::time::Instant::now());
+                if left.is_zero() {
+                    drop(g);
+                    return json(rq, 200, serde_json::json!({"job": null}));
+                }
+                g = cv.wait_timeout(g, left).unwrap().0;
+            }
+        }
+        let mut g = m.lock().unwrap();
+        g.calls.push((method.clone(), path.clone(), v.clone()));
+        cv.notify_all();
+        if let Some(s) = rest.strip_prefix("sessions/") {
+            if let Some(sid) = s.strip_suffix("/token") {
+                g.minted += 1;
+                let token = format!("tok-{sid}-{}", g.minted);
+                // The agent is whoever the test registered for this session's agent; accept the new token for it.
+                let login = g.tokens.keys().find(|l| sid.contains(l.as_str())).cloned();
+                if let Some(l) = login {
+                    g.tokens.insert(l, token.clone());
+                }
+                drop(g);
+                return json(rq, 200, serde_json::json!({"token": token, "expires_at": now() + 3600}));
+            }
+            if let Some(sid) = s.strip_suffix("/transcript") {
+                let off: usize = query.split('&').find_map(|kv| kv.strip_prefix("offset=")).and_then(|x| x.parse().ok()).unwrap_or(0);
+                let t = g.transcripts.entry(sid.to_string()).or_default();
+                if off != t.len() {
+                    let have = t.len();
+                    drop(g);
+                    return json(rq, 409, serde_json::json!({"error": "offset", "have": have}));
+                }
+                t.extend_from_slice(&body);
+                if query.contains("final=1") {
+                    g.finals.push(sid.to_string());
+                }
+                return json(rq, 200, serde_json::json!({}));
+            }
+            return json(rq, 200, serde_json::json!({}));
+        }
+        if rest == "report" {
+            return json(rq, 200, serde_json::json!({"stop": [], "forget": []}));
+        }
+        return json(rq, 200, serde_json::json!({}));
+    }
+
+    // Git over smart HTTP: /<name>.git/info/refs?service=… and /<name>.git/git-…-pack.
+    let Some((login, pass)) = basic_login(&rq) else {
+        let h = tiny_http::Header::from_bytes("WWW-Authenticate", "Basic realm=\"githost\"").unwrap();
+        let _ = rq.respond(tiny_http::Response::empty(401).with_header(h));
+        return;
+    };
+    if st.0.lock().unwrap().tokens.get(&login) != Some(&pass) {
+        return respond(rq, 401, "text/plain", b"bad credentials".to_vec());
+    }
+    let (repo, op) = match path.find(".git/") {
+        Some(i) => (&path[1..i + 4], &path[i + 5..]),
+        None => return respond(rq, 404, "text/plain", vec![]),
+    };
+    let bare = repos.join(repo);
+    if !bare.is_dir() {
+        return respond(rq, 404, "text/plain", vec![]);
+    }
+    let service = if op == "info/refs" { query.strip_prefix("service=").unwrap_or("").to_string() } else { op.to_string() };
+    let sub = match service.as_str() {
+        "git-receive-pack" => "receive-pack",
+        "git-upload-pack" => "upload-pack",
+        _ => return respond(rq, 403, "text/plain", vec![]),
+    };
+    let mut cmd = Command::new("git");
+    cmd.env("GIT_CONFIG_NOSYSTEM", "1").env("GIT_CONFIG_GLOBAL", "/dev/null").arg(sub).arg("--stateless-rpc");
+    if op == "info/refs" {
+        cmd.arg("--advertise-refs");
+    }
+    let mut child = cmd.arg(&bare).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+    child.stdin.take().unwrap().write_all(&body).unwrap();
+    let out = child.wait_with_output().unwrap();
+    let mut b = Vec::new();
+    if op == "info/refs" {
+        let line = format!("# service={service}\n");
+        b.extend(format!("{:04x}{line}0000", line.len() + 4).as_bytes());
+        b.extend(out.stdout);
+        respond(rq, 200, &format!("application/x-{service}-advertisement"), b);
+    } else {
+        respond(rq, 200, &format!("application/x-{service}-result"), out.stdout);
+    }
+}
+
+pub fn now() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64
+}

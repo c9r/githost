@@ -568,6 +568,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "githostd"
+version = "0.1.0"
+dependencies = [
+ "githost-commit",
+ "githost-wire",
+ "gix",
+ "libc",
+ "serde",
+ "serde_json",
+ "tiny_http",
+ "ureq",
+]
+
+[[package]]
 name = "gix"
 version = "0.91.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
