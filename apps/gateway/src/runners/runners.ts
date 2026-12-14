@@ -59,6 +59,17 @@ export interface JobAgent {
   readonly email: string;
 }
 
+/** One repository's work at a session's end, as the runner kept it (or couldn't). */
+export interface KeptWork {
+  readonly repo: string;
+  readonly ref?: string;
+  readonly sha?: string;
+  /** Not kept: nothing to keep, skipped, or failed. */
+  readonly result?: "nothing" | "skipped" | "failed";
+  /** Why, in a few short lines. */
+  readonly notes?: readonly string[];
+}
+
 /** A job as a runner takes it. */
 export interface Job {
   readonly id: string;
@@ -72,6 +83,9 @@ export interface Job {
   /** The starter's words to the session, if any. */
   readonly message?: string;
   readonly repos?: readonly { readonly url: string; readonly dir?: string }[];
+  /** Whose act queued it (who started, stopped, renewed, woke or retired it); none for a wake
+   * a delivery asked for. */
+  readonly by?: string;
   /** When the lease lapses and the job is offered again (ms). */
   readonly lease_until: number;
 }
@@ -86,11 +100,8 @@ export interface JobResult {
   readonly workdir?: string;
   readonly error?: string;
   /** Ended work pushed before a stop, fresh or retire: what was kept where. */
-  readonly kept?: readonly {
-    readonly repo: string;
-    readonly ref: string;
-    readonly sha: string;
-  }[];
+  /** Each repository's work: kept at `ref` (`sha`), or not, with `result` and why in `notes`. */
+  readonly kept?: readonly KeptWork[];
   /** Processes the runner ended after the session. */
   readonly swept?: readonly {
     readonly pid: number;

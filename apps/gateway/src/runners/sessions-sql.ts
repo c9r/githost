@@ -384,11 +384,13 @@ export function tokenSession(
   sql: SqlStorage,
   hash: string,
   now: number,
+  /** Only a stopping session's (a retired agent's last push of its work). */
+  stopping = false,
 ): string | undefined {
   return sql
     .exec<{ session: string }>(
       `SELECT t.session FROM session_tokens t JOIN sessions s ON s.id = t.session
-       WHERE t.hash = ? AND t.expires_at > ? AND s.state != 'ended'`,
+       WHERE t.hash = ? AND t.expires_at > ? AND s.state ${stopping ? "= 'stopping'" : "!= 'ended'"}`,
       hash,
       now,
     )

@@ -92,6 +92,10 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/users/maya-scr
 `goal` is an issue, `{"repo", "number"}`, or an issue file, `{"repo", "path"}`; `message` (up
 to 10,000 characters) is what the session hears first. Both are optional.
 
+`repos` (up to 10, each `"owner/name"`) names the repositories the runner clones into the agent's
+folder; left out, it's the goal's repository. The job says who asked for it (`by`), so the
+session hears whose words its first message is.
+
 An ended session says why (`ended_why`) and, when someone stopped or renewed it, who
 (`ended_by`; null when the runner ended it on its own).
 
@@ -143,14 +147,16 @@ repos?, lease_until}`. Its `kind` is one of:
 - `wake`: resume its sleeping session.
 - `fresh`: renew: end the live session `ends` and start the new one `session` in the same folder.
 - `stop`: end the session, keeping its work.
-- `retire`: end it and delete the agent's folder, its work kept first.
+- `retire`: end it and delete the agent's folder, its work kept first. Retiring an agent
+  (`POST /api/v3/users/<agent>/retire`) queues it on the runner of its newest session. Its
+  session token still works while that session stops, so the runner can push its work.
 
 Jobs come in order, one at a time per agent, so a stop never overtakes its start. A `start` or
 `wake` waits while the runner's running sessions fill its capacity, without holding up the
 others. A lease that lapses offers the job again; after ten leases without an answer it fails.
 
-**Answers.** An ack is `{"ok", "native_id"?, "workdir"?, "error"?, "kept"?: [{"repo", "ref",
-"sha"}], "swept"?: [{"pid", "command"}], "reclaimed"?: {"bytes", "path"}}`. A start or fresh that
+**Answers.** An ack is `{"ok", "native_id"?, "workdir"?, "error"?, "kept"?: [{"repo", "ref"?,
+"sha"?, "result"?: "nothing"|"skipped"|"failed", "notes"?}], "swept"?: [{"pid", "command"}], "reclaimed"?: {"bytes", "path"}}`. A start or fresh that
 succeeded has its session running (with the harness's `native_id`); one that failed ends it, with
 the `error` as why. A stop, fresh or retire ends the session it stops; until it's answered the
 session is `stopping`, so the agent can still push its work.

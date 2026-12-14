@@ -264,6 +264,118 @@ describe("starting an agent on a runner", () => {
     );
   });
 
+  it("the start job carries who started it and the repositories to clone, by default the goal's", async () => {
+    const { person, agent, runnerId, runner } = await setup("ss-repo");
+    const s = await ok(
+      "POST",
+      `/api/v3/users/${agent}/sessions`,
+      { runner: runnerId, goal: { repo: "ss-repo/notes", number: 1 } },
+      person,
+    );
+    const job = (await take(runner))!;
+    expect(job).toMatchObject({
+      by: "ss-repo",
+      repos: [{ url: "http://h/ss-repo/notes.git" }],
+    });
+    await ack(runner, job, { ok: true });
+    // Named, they're the ones cloned.
+    const fresh = await ok(
+      "POST",
+      `/api/v3/users/${agent}/sessions/${String(s.id)}/renew`,
+      { repos: ["ss-repo/notes", "ss-repo/site", "ss-repo/notes"] },
+      person,
+    );
+    expect((await take(runner))!).toMatchObject({
+      kind: "fresh",
+      session: fresh.id,
+      repos: [
+        { url: "http://h/ss-repo/notes.git" },
+        { url: "http://h/ss-repo/site.git" },
+      ],
+    });
+    expect(
+      (
+        await call(
+          "POST",
+          `/api/v3/users/${agent}/sessions/${String(fresh.id)}/renew`,
+          { repos: ["../etc"] },
+          person,
+        )
+      ).status,
+    ).toBe(422);
+  });
+
+  it("retiring the agent retires it on its runner: its session ends and its folder goes", async () => {
+    const { person, agent, runnerId, runner } = await setup("ss-ret");
+    const s = await ok(
+      "POST",
+      `/api/v3/users/${agent}/sessions`,
+      { runner: runnerId },
+      person,
+    );
+    await ack(runner, (await take(runner))!, { ok: true, workdir: "/w/a" });
+    await ok(
+      "POST",
+      "/api/runner/report",
+      {
+        sessions: [{ session: s.id, agent, state: "running" }],
+        folders: [{ agent, bytes: 10 }],
+      },
+      runner,
+    );
+    const token = String(
+      (
+        await ok(
+          "POST",
+          `/api/runner/sessions/${String(s.id)}/token`,
+          {},
+          runner,
+        )
+      ).token,
+    );
+    const agentToken = await tokenFor(agent);
+    expect(
+      (await call("POST", `/api/v3/users/${agent}/retire`, undefined, person))
+        .status,
+    ).toBe(202);
+    // Retired: its own token no longer works, but its session's does while it stops, so the
+    // runner can push its work before deleting its folder.
+    expect((await call("GET", "/api/me", undefined, agentToken)).status).toBe(
+      401,
+    );
+    expect((await call("GET", "/api/me", undefined, as(token))).status).toBe(
+      200,
+    );
+    const job = (await take(runner))!;
+    expect(job).toMatchObject({ kind: "retire", session: s.id, by: "ss-ret" });
+    await ack(runner, job, {
+      ok: true,
+      kept: [
+        {
+          repo: "ss-ret/notes",
+          ref: "refs/heads/ended/x/20261214T1200Z",
+          sha: "a".repeat(40),
+        },
+        { repo: "ss-ret/site", result: "failed", notes: ["push refused"] },
+      ],
+    });
+    const view = await ok(
+      "GET",
+      `/api/v3/user/runners/${runnerId}`,
+      undefined,
+      person,
+    );
+    expect(view.folders).toEqual([]);
+    expect((await call("GET", "/api/me", undefined, as(token))).status).toBe(
+      401,
+    );
+    expect(((await sessions(person, agent)).sessions as J[])[0]).toMatchObject({
+      state: "ended",
+      ended_why: "retired",
+      ended_by: "ss-ret",
+    });
+  });
+
   it("renews: the old session stops and the new one starts in its folder, on its runner", async () => {
     const { person, agent, runnerId, runner } = await setup("ss-ren");
     const goal = { repo: "ss-ren/notes", number: 3 };
