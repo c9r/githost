@@ -924,9 +924,10 @@ export class Tenant extends CountedDurableObject<Env> {
         );
         // Gone, or this name is another repository's now: nothing here to set.
         if (page === null || page.id !== rid) return (drop(), true);
-        this.ctx.storage.transactionSync(() =>
-          this.applyRepoPage(rid, at, page),
-        );
+        this.ctx.storage.transactionSync(() => {
+          if (this.jobMoved(j)) return;
+          this.applyRepoPage(rid, at, page);
+        });
         return true;
       }
       const org = this.orgLogin();
@@ -937,6 +938,7 @@ export class Tenant extends CountedDurableObject<Env> {
           RESYNC_PAGE,
         );
         this.ctx.storage.transactionSync(() => {
+          if (this.jobMoved(j)) return;
           // The org's own row too: its `created` event, lost, would leave its repositories
           // without their org (RANK_SQL's member term).
           if (j.after === "")
@@ -951,7 +953,10 @@ export class Tenant extends CountedDurableObject<Env> {
         after,
         TEAM_RESYNC_PAGE,
       );
-      this.ctx.storage.transactionSync(() => this.applyTeamPage(after, page));
+      this.ctx.storage.transactionSync(() => {
+        if (this.jobMoved(j)) return;
+        this.applyTeamPage(after, page);
+      });
       return true;
     } catch (e) {
       if (isNamed(e, "SubrequestBudgetExceeded")) throw e;
@@ -964,6 +969,25 @@ export class Tenant extends CountedDurableObject<Env> {
       );
       return false;
     }
+  }
+
+  /**
+   * Whether a resync's job was started over (a loss noticed meanwhile: ingest, noteLost) or is gone
+   * since its page was asked for: the page then applies nothing, and the job's next page starts
+   * where the restart put it. Applying it would write the page's cursor over the restart, and a
+   * loss in rows the old pass had covered would never be repaired (program
+   * issues/do-tenant-resync-restart.md). Inside the page's transaction.
+   */
+  private jobMoved(j: { kind: string; arg: string; after: string }): boolean {
+    return (
+      this.sql
+        .exec<{ after: string }>(
+          "SELECT after FROM jobs WHERE kind = ? AND arg = ?",
+          j.kind,
+          j.arg,
+        )
+        .toArray()[0]?.after !== j.after
+    );
   }
 
   /**
