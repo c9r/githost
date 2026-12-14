@@ -144,7 +144,8 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
         <ol class="stages">
           {stages.map((group, i) => (
             <li class="stage">
-              <h3 class="stage-title small muted">{i === 0 ? "Start" : `Then (stage ${i + 1})`}</h3>
+              {/* The columns and their arrows show the order: the stage's name is for assistive tech. */}
+              <h3 class="stage-title sr-only">{i === 0 ? "First" : `Then, stage ${i + 1}`}</h3>
               <ul class="stage-jobs">
                 {group.map((j) => {
                   const js = ciState(j.status, j.conclusion);
@@ -158,7 +159,7 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
                         const at = js === "failure" || js === "timed_out" || js === "cancelled" ? settledSteps(j).find((x) => x.conclusion === "failure" || x.conclusion === "timed_out" || x.conclusion === "cancelled") : null;
                         return at ? <span class="small failed-at">{js === "cancelled" ? "stopped" : "failed"} at {at.name}</span> : null;
                       })()}
-                      {j.needs.length > 0 && <span class="small muted needs">after {j.needs.join(", ")}</span>}
+                      {/* "after build" said what the arrow into the card says. */}
                     </li>
                   );
                 })}

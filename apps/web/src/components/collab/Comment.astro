@@ -9,7 +9,6 @@ import type { Reactions as R, User } from "../../lib/collab";
 import { kindOf, ms } from "../../lib/collab";
 import IdentityMark from "../IdentityMark.astro";
 import Label from "../Label.astro";
-import StateLabel from "../StateLabel.astro";
 import Time from "../Time.astro";
 import Who from "../Who.astro";
 import Body from "./Body.astro";
@@ -45,8 +44,8 @@ const bare = !body?.trim() && empty === "" && !Astro.slots.has("default") && !ta
   <article class="comment" id={id} aria-labelledby={`${id}-h`}>
     <header class="comment-head">
       <p class="comment-who" id={`${id}-h`}><Who name={user.login} kind={kindOf(user)} showKind forWhom={forWhom} /> <span class="comment-verb">{verb}{at !== null && <>{" "}<a href={`#${id}`}><Time at={ms(at)} /></a></>}</span></p>
-      {variant === "success" && <StateLabel kind="review" state="approved" size="sm" />}
-      {variant === "danger" && <StateLabel kind="review" state="rejected" label="changes requested" size="sm" />}
+      {/* A review's verb says its verdict ("requested changes at 62409087") and its card's edge
+          carries the tone: a "changes requested" badge beside the verb said it again. */}
       {isAuthor && <Label size="sm">Author</Label>}
       {note !== undefined && <Label size="sm">{note}</Label>}
     </header>
