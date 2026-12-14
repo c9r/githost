@@ -28,6 +28,8 @@ export interface SeedRunnersArgs {
 
 export interface SeedRunnersIds {
   runner: string | undefined;
+  /** The runner's credential (a local seed's; lets a test go on appending to the live transcript). */
+  runnerToken: string | undefined;
   offline: string | undefined;
   /** builder-7's running session, its stopped one, and scout's asleep one. */
   sessions: { live: string | undefined; ended: string | undefined; asleep: string | undefined };
@@ -36,7 +38,7 @@ export interface SeedRunnersIds {
 type J = Record<string, unknown>;
 
 export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
-  const ids: SeedRunnersIds = { runner: undefined, offline: undefined, sessions: { live: undefined, ended: undefined, asleep: undefined } };
+  const ids: SeedRunnersIds = { runner: undefined, runnerToken: undefined, offline: undefined, sessions: { live: undefined, ended: undefined, asleep: undefined } };
   const seedNow = process.env.SEED_NOW ?? "";
   const T0 = seedNow !== "" ? Date.parse(seedNow) : Date.now();
   const M = 60_000;
@@ -73,6 +75,7 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
     runner = String(r.id);
     runnerToken = String(r.token);
     ids.runner = runner;
+    ids.runnerToken = runnerToken;
     await clock(2 * 24 * 60);
     const off = await call("POST", "/api/v3/user/runners", { name: "build box", capacity: 8 }, ines);
     ids.offline = String(off.id);
@@ -158,7 +161,7 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
     user(at(94), "Read the issue again: the fold has to happen before the index lookup, not after.");
     said(at(93, 0), "Starting fresh from the record. I'll read the issue and the current lookup path before changing anything.");
     run(at(93, 20), "Bash", { command: `gh issue view ${a.issue} --repo acceptance/atlas`, description: "Read the goal issue" }, "title:\tDiacritics break lookups\nstate:\tOPEN\n--\n`GET /?q=Zürich` returns 404 while `?q=Zurich` finds the place.\n\nSeen by the routing agents 41 times in the last day.", at(93, 25));
-    run(at(92, 50), "Read", { file_path: "/Users/ines/githost/agents/builder-7/atlas/src/lookup.ts" }, "  1\timport { index } from \"./index\";\n  2\t\n  3\texport function lookup(q: string) {\n  4\t  const hit = index.get(q);\n  5\t  return hit ?? index.get(fold(q));\n  6\t}");
+    run(at(93, 40), "Read", { file_path: "/Users/ines/githost/agents/builder-7/atlas/src/lookup.ts" }, "  1\timport { index } from \"./index\";\n  2\t\n  3\texport function lookup(q: string) {\n  4\t  const hit = index.get(q);\n  5\t  return hit ?? index.get(fold(q));\n  6\t}");
     said(at(92), "The fallback folds only after a miss, so a stored name with diacritics never matches a folded query. Folding both sides before the lookup fixes it; the index has to be built folded too.");
     run(at(90), "Edit", { file_path: "/Users/ines/githost/agents/builder-7/atlas/src/lookup.ts", old_string: "  const hit = index.get(q);\n  return hit ?? index.get(fold(q));", new_string: "  return index.get(fold(q));" }, "The file /Users/ines/githost/agents/builder-7/atlas/src/lookup.ts has been updated.");
     run(at(88), "Bash", { command: "pnpm test lookup", description: "Run the lookup tests" }, " ✓ lookup › finds Zurich (2 ms)\n ✓ lookup › finds Zürich (1 ms)\n ✓ lookup › finds São Paulo (1 ms)\n\nTest Files  1 passed (1)\n     Tests  3 passed (3)", at(87, 30));
@@ -200,6 +203,18 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
   await step("planner's start", async () => {
     await clock(2);
     await start("planner", { repo: "acceptance/atlas", number: a.issue }, null);
+  });
+
+  // The runner's latest report, a minute ago: it's online.
+  await step("the runner's report", async () => {
+    await clock(1);
+    await report(
+      [
+        { session: ids.sessions.live ?? "", agent: "builder-7", state: "running", native_id: "b7d3f2e0-1c4a-4e9b-a6f8-3d5e7c9a1b24" },
+        { session: ids.sessions.asleep ?? "", agent: "scout", state: "asleep", native_id: "5f8e1a2b-7c3d-4e6f-9a0b-1c2d3e4f5a6b" },
+      ].filter((x) => x.session !== ""),
+      [{ agent: "builder-7", bytes: 412_000_000 }, { agent: "scout", bytes: 38_000_000 }],
+    );
   });
 
   await clock(a.holdClock === true ? 0 : null);
