@@ -1,5 +1,5 @@
 ---
-title: "Hooks: your own rules, inside every push"
+title: "Refuse a push that breaks your rules"
 date: "2026-12-13"
 order: 1
 docs:
