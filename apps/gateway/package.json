@@ -3,8 +3,16 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "typecheck": "tsc --noEmit && tsc --noEmit -p test && tsc --noEmit -p src/mcp/views",
-    "test": "vitest run"
+    "typecheck": "tsc --noEmit && tsc --noEmit -p test && tsc --noEmit -p src/mcp/views && tsc --noEmit -p checks",
+    "test": "vitest run",
+    "check:bindings": "node --test checks/bindings.ts"
+  },
+  "dependencies": {
+    "@noble/hashes": "catalog:",
+    "graphql": "catalog:",
+    "sucrase": "catalog:",
+    "tweetnacl": "catalog:",
+    "yaml": "catalog:"
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "catalog:",
@@ -15,12 +23,5 @@
     "typescript": "catalog:",
     "vitest": "catalog:",
     "wrangler": "catalog:"
-  },
-  "dependencies": {
-    "@noble/hashes": "catalog:",
-    "graphql": "catalog:",
-    "sucrase": "catalog:",
-    "tweetnacl": "catalog:",
-    "yaml": "catalog:"
   }
 }

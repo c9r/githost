@@ -90,21 +90,22 @@ export default defineConfig(({ mode }) => {
   for (const b of r.r2) env[b.binding] = bindings.r2({ name: b.name });
   for (const q of r.queues.producers)
     env[q.binding] = bindings.queue({ name: q.queue });
-  // The web Worker, bound one way: web binds nothing back (carrier.md, the gateway as entry).
-  // An instance's first deploy has no web Worker yet; selfhost deploys web first, then this.
-  if (instance === undefined || instance.withWeb)
-    for (const s of r.services)
-      env[s.binding] = bindings.worker({
-        worker: instance?.web ?? s.service,
-        ...(s.entrypoint !== undefined ? { exportName: s.entrypoint } : {}),
-      });
+  // The web Worker, bound one way: web binds nothing back (carrier.md, the gateway as entry), so
+  // an instance deploys web first, then the gateway.
+  for (const s of r.services)
+    env[s.binding] = bindings.worker({
+      worker: instance?.web ?? s.service,
+      ...(s.entrypoint !== undefined ? { exportName: s.entrypoint } : {}),
+    });
   for (const l of r.ratelimits)
     env[l.binding] = bindings.rateLimit({
       namespace: l.namespaceId,
       simple: { limit: l.limit, period: l.period },
     });
-  // Push hooks (src/pushhooks/): a repository's .githost/register.ts runs in a Dynamic Worker.
-  env.HookLoader = bindings.workerLoader();
+  // Push hooks (src/pushhooks/): a repository's .githost/register.ts runs in a Dynamic Worker,
+  // billed per use. On unless an instance turns them off; then registered hooks are skipped and
+  // recorded, and a new register.ts is refused (src/pushhooks/push.ts HOOKS_OFF).
+  if (instance?.hooks !== false) env.HookLoader = bindings.workerLoader();
 
   if (production) {
     env.ENGINE_URL = bindings.text("http://engine");

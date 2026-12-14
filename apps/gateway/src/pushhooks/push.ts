@@ -223,6 +223,8 @@ export async function register(
       const a = await admit();
       if (!a.ok) return pastRegistering(a);
     }
+    if (env.HookLoader === undefined)
+      return `${HOOKS_OFF}, so register.ts can't be registered. Its operator can turn them on ("hooks": true in the instance's githost.config.jsonc).`;
     const got = await callLoader<unknown>(
       env,
       repoKey,
@@ -264,6 +266,12 @@ export interface HookWorker extends Rpc.WorkerEntrypointBranded {
 }
 
 export class HooksTimedOut extends Error {}
+
+/**
+ * Why hooks didn't run on an instance that turned them off (its `hooks` flag, which leaves the
+ * Worker Loader unbound): registered hooks are skipped and recorded, a new register.ts is refused.
+ */
+export const HOOKS_OFF = "hooks are off on this instance";
 
 /** One call to `bundle`'s Dynamic Worker: no network, no bindings, CPU-capped; raced against HOOKS_WALL_MS. */
 export async function callLoader<T>(
@@ -538,6 +546,17 @@ export async function judge(x: JudgeInput): Promise<Judged> {
     });
   }
   if (toRun.length === 0) return out;
+  // Hooks registered before the instance turned them off: skipped and recorded, never a refusal
+  // (built-ins are the gateway's own and still judge).
+  if (x.env.HookLoader === undefined) {
+    for (const r of toRun) {
+      for (const i of r.hooks)
+        out.runs.push(run(r, reg.hooks[i]?.name ?? "", "skipped", HOOKS_OFF));
+      out.lines.push(`hooks skipped for ${r.ref}: ${HOOKS_OFF}`);
+      if (r.builtin !== null) refuse(r.ref, r.builtin);
+    }
+    return out;
+  }
   const bundle = reg.bundle;
   let results: unknown;
   const t = Date.now();
