@@ -1703,7 +1703,7 @@ export function api(
         next: given(link)
           ? new URL(link, "http://x").searchParams.get("after")
           : null,
-        trimmed: headers.get("x-githost-people") === "trimmed",
+        trimmed: headers.get("x-githost-members") === "trimmed",
       };
     },
     blame: (r: string, q: { ref?: string; path: string; ranges?: string }) =>

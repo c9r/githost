@@ -29,7 +29,7 @@ async function call(
   return {
     status: r.status,
     link: r.headers.get("link"),
-    people: r.headers.get("x-githost-people"),
+    people: r.headers.get("x-githost-members"),
     json: (text !== "" ? JSON.parse(text) : null) as never as Record<
       string,
       unknown
