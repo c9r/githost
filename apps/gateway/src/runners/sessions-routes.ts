@@ -1,0 +1,317 @@
+// Starting an agent, and its sessions (program projects/runner/notebooks/server.md). Starting is
+// an act of its own, recorded on the session: "started by X, goal Y, on runner Z". Whoever may
+// run the agent (its person, anyone in its chain, an administrator) starts, stops, renews and
+// wakes it; the agent itself may read its own.
+//
+//   GET  /users/:agent/sessions                  → {state, since, sessions}, newest first
+//   POST /users/:agent/sessions {runner, goal?, message?}            → 201 the session, starting
+//   POST /users/:agent/sessions/:id/renew {goal?, message?}         → 201 the new session
+//   POST /users/:agent/sessions/:id/stop                            → 202 the session, stopping
+//   POST /users/:agent/sessions/:id/wake                            → 202
+//
+// Each: the caller's verify, the agent's Account DO (which tells the owner's list, in its own
+// invocation), the runner's queue, and at most one more agent call to undo when the runner
+// refuses: ≤ 4 subrequests.
+import { iso } from "../api/shapes";
+import { ghBody, ghFail, ghJson, type Route, type V3Ctx } from "../api/v3";
+import type { SessionCaller, SessionRefusal } from "../accounts/account";
+import { accountStub, runnerQueueStub } from "../env";
+import type { EnqueueRefusal } from "./runner-queue-sql";
+import type { Goal } from "./runners";
+import type { Compact, SessionRow } from "./sessions-sql";
+
+/** Most a starter's first words to a session may be. */
+export const MAX_MESSAGE = 10_000;
+
+const sessionId = () =>
+  [...crypto.getRandomValues(new Uint8Array(10))]
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+
+export const sessionOut = (agent: string, s: SessionRow) => ({
+  id: s.id,
+  agent,
+  runner: s.runner,
+  harness: s.harness,
+  state: s.state,
+  since: iso(s.since),
+  started_at: iso(s.startedAt),
+  started_by: s.startedBy,
+  goal: s.goal,
+  message: s.message,
+  renews: s.renews,
+  native_id: s.nativeId,
+  workdir: s.workdir,
+  ended_at: iso(s.endedAt),
+  ended_why: s.endedWhy,
+});
+
+export const compactOut = (c: Compact) => ({
+  state: c.state,
+  since: iso(c.since),
+  session: c.session,
+});
+
+function caller(c: V3Ctx): SessionCaller {
+  const a = c.auth?.account ?? null;
+  if (a === null && !c.subject.siteAdmin)
+    return ghFail(401, "Requires authentication");
+  return { login: a?.login ?? "", siteAdmin: c.subject.siteAdmin };
+}
+
+function goalOf(v: unknown): Goal | null {
+  if (v === undefined || v === null) return null;
+  if (typeof v === "object" && !Array.isArray(v)) {
+    const o = v as Record<string, unknown>;
+    if (typeof o.repo === "string" && /^[^/\s]+\/[^/\s]+$/.test(o.repo)) {
+      if (
+        typeof o.number === "number" &&
+        Number.isInteger(o.number) &&
+        o.number >= 1 &&
+        o.path === undefined
+      )
+        return { repo: o.repo, number: o.number };
+      if (
+        typeof o.path === "string" &&
+        o.path !== "" &&
+        o.path.length <= 500 &&
+        o.number === undefined
+      )
+        return { repo: o.repo, path: o.path };
+    }
+  }
+  return ghFail(
+    422,
+    'goal is an issue: {"repo": "owner/name", "number"} or an issue file {"repo", "path"}',
+  );
+}
+
+function messageOf(v: unknown): string | null {
+  if (v === undefined || v === null) return null;
+  return typeof v === "string" && v.length <= MAX_MESSAGE
+    ? v
+    : ghFail(422, `message is text, at most ${MAX_MESSAGE} characters`);
+}
+
+const runnerOf = (v: unknown): string =>
+  typeof v === "string" && /^[0-9a-f]{16}$/.test(v)
+    ? v
+    : ghFail(422, "runner is required: a runner's id");
+
+const idParam = (c: V3Ctx): string => {
+  const id = c.params.session_id ?? "";
+  return /^[0-9a-f]{20}$/.test(id) ? id : ghFail(404, "Not Found");
+};
+
+/** The agent's refusal, as an answer. Not allowed reads as no such agent, as elsewhere. */
+function agentRefused(r: SessionRefusal): never {
+  switch (r) {
+    case "not-agent":
+    case "not-allowed":
+      return ghFail(404, "Not Found");
+    case "revoked":
+      return ghFail(422, "this agent is revoked, retired or stopped");
+    case "busy":
+      return ghFail(409, "this agent has a live session: stop or renew it");
+    case "no-session":
+      return ghFail(404, "no such live session");
+    case "wrong-runner":
+      return ghFail(422, "a renewed session stays on its runner");
+  }
+}
+
+function runnerRefusalText(r: EnqueueRefusal): [number, string] {
+  switch (r) {
+    case "revoked":
+    case "wrong-owner":
+      return [422, "no such runner for this agent's owner"];
+    case "busy":
+      return [
+        409,
+        "this agent's last session on that runner is still stopping",
+      ];
+    case "full":
+      return [503, "that runner holds as many jobs or sessions as it may"];
+    default:
+      return [409, `the runner refused: ${r}`];
+  }
+}
+
+async function list(c: V3Ctx): Promise<Response> {
+  const by = caller(c);
+  const login = c.params.agent ?? "";
+  const before = Number(c.url.searchParams.get("before") ?? "");
+  const limit = Number(c.url.searchParams.get("per_page") ?? "30");
+  const out = await accountStub(c.env, login).sessionList(
+    by,
+    Number.isInteger(limit) && limit > 0 ? limit : 30,
+    Number.isFinite(before) && before > 0 ? before : undefined,
+  );
+  if (out === null) return ghFail(404, "Not Found");
+  return ghJson({
+    ...compactOut(out.compact),
+    sessions: out.sessions.map((s) => sessionOut(login, s)),
+  });
+}
+
+/** Start, or with `renews`, renew: record it on the agent, then queue the job on its runner. */
+async function open(
+  c: V3Ctx,
+  o: { runner: string | null; renews: string | null },
+): Promise<Response> {
+  const by = caller(c);
+  const login = c.params.agent ?? "";
+  const b = await ghBody(c.req);
+  const goal = goalOf(b.goal);
+  const message = messageOf(b.message);
+  const agent = accountStub(c.env, login);
+  const id = sessionId();
+  // A renew stays on its session's runner: the agent's record says which (its refusal otherwise).
+  const runner = o.runner ?? runnerOf(b.runner);
+  const started = await agent.startSession({
+    id,
+    runner,
+    by,
+    goal,
+    message,
+    renews: o.renews,
+  });
+  if ("refused" in started) return agentRefused(started.refused);
+  const queued = await runnerQueueStub(c.env, runner).enqueue(
+    {
+      kind: o.renews !== null ? "fresh" : "start",
+      agent: {
+        login: started.agent.login,
+        ...(started.agent.name !== "" ? { name: started.agent.name } : {}),
+      },
+      session: id,
+      ...(o.renews !== null ? { ends: o.renews } : {}),
+      ...(goal !== null ? { goal } : {}),
+      ...(message !== null ? { message } : {}),
+    },
+    started.owner,
+  );
+  if ("refused" in queued) {
+    const [status, text] = runnerRefusalText(queued.refused);
+    await agent.undoStart(
+      id,
+      `refused by the runner: ${queued.refused}`,
+      started.renewed !== null
+        ? {
+            id: started.renewed.id,
+            state: started.renewed.state,
+            since: started.renewed.since,
+          }
+        : null,
+    );
+    return ghFail(status, text);
+  }
+  const now = Date.now();
+  return ghJson(
+    sessionOut(started.agent.login, {
+      id,
+      runner,
+      runnerOwner: started.owner,
+      harness: "claude-code",
+      state: "starting",
+      since: now,
+      startedAt: now,
+      startedBy: by.login,
+      goal,
+      message,
+      renews: o.renews,
+      nativeId: null,
+      workdir: null,
+      endedAt: null,
+      endedWhy: null,
+    }),
+    201,
+  );
+}
+
+async function renew(c: V3Ctx): Promise<Response> {
+  const old = idParam(c);
+  // The runner is the old session's: read it (one call) before the start records anything.
+  const by = caller(c);
+  const view = await accountStub(c.env, c.params.agent ?? "").sessionList(
+    by,
+    5,
+  );
+  const s = view?.sessions.find((x) => x.id === old);
+  if (s === undefined) return ghFail(404, "no such live session");
+  return open(c, { runner: s.runner, renews: old });
+}
+
+async function stop(c: V3Ctx): Promise<Response> {
+  const by = caller(c);
+  const id = idParam(c);
+  const agent = accountStub(c.env, c.params.agent ?? "");
+  const s = await agent.stopSession(id, by);
+  if ("refused" in s) return agentRefused(s.refused);
+  if (s.state !== "stopping") {
+    const queued = await runnerQueueStub(c.env, s.runner).enqueue(
+      { kind: "stop", agent: { login: s.agent }, session: id },
+      s.owner,
+    );
+    // The runner has no live session to stop (it ended there, or the runner is gone): it's over.
+    if ("refused" in queued)
+      await agent.sessionMoved({
+        session: id,
+        runner: s.runner,
+        state: "ended",
+        why: `stopped; the runner had nothing to stop (${queued.refused})`,
+        nativeId: null,
+        workdir: null,
+      });
+  }
+  return ghJson({ id, state: "stopping" }, 202);
+}
+
+async function wake(c: V3Ctx): Promise<Response> {
+  const by = caller(c);
+  const id = idParam(c);
+  const s = await accountStub(c.env, c.params.agent ?? "").wakeable(id, by);
+  if ("refused" in s) return agentRefused(s.refused);
+  const queued = await runnerQueueStub(c.env, s.runner).enqueue(
+    { kind: "wake", agent: { login: s.agent }, session: id },
+    s.owner,
+  );
+  if ("refused" in queued) {
+    const [status, text] = runnerRefusalText(queued.refused);
+    return ghFail(status, text);
+  }
+  return ghJson({ id, waking: true }, 202);
+}
+
+export const routes: Route[] = [
+  {
+    method: "GET",
+    pattern: "/users/:agent/sessions",
+    action: "user",
+    handler: list,
+  },
+  {
+    method: "POST",
+    pattern: "/users/:agent/sessions",
+    action: "user",
+    handler: (c) => open(c, { runner: null, renews: null }),
+  },
+  {
+    method: "POST",
+    pattern: "/users/:agent/sessions/:session_id/renew",
+    action: "user",
+    handler: renew,
+  },
+  {
+    method: "POST",
+    pattern: "/users/:agent/sessions/:session_id/stop",
+    action: "user",
+    handler: stop,
+  },
+  {
+    method: "POST",
+    pattern: "/users/:agent/sessions/:session_id/wake",
+    action: "user",
+    handler: wake,
+  },
+];

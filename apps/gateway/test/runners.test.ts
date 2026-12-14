@@ -2,10 +2,17 @@
 // holds its credential; the runner takes, leases and acks jobs from its own queue, says when a
 // session sleeps, and reconciles with a report. Each protocol call is the owner's Account DO and
 // the runner's queue, one call each.
-import { env, runInDurableObject, SELF } from "cloudflare:test";
+import {
+  env,
+  runDurableObjectAlarm,
+  runInDurableObject,
+  SELF,
+} from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { runnerQueueStub } from "../src/env";
-import type { RunnerQueue } from "../src/runners/runner-queue";
+import { type RunnerQueue, TELL_PER_ALARM } from "../src/runners/runner-queue";
+import { lastInvocation } from "../src/budget";
+import { CEILINGS } from "../src/ceilings";
 import * as Q from "../src/runners/runner-queue-sql";
 import { LEASE_MS, MAX_TRIES, type JobSpec } from "../src/runners/runners";
 
@@ -48,7 +55,12 @@ async function registered(login: string, capacity = 2) {
     as(tok),
   );
   expect(r.status, JSON.stringify(r.json)).toBe(201);
-  return { person: tok, id: String(r.json.id), runner: String(r.json.token) };
+  return {
+    person: tok,
+    id: String(r.json.id),
+    runner: String(r.json.token),
+    owner: login,
+  };
 }
 
 const start = (agent: string, session: string): JobSpec => ({
@@ -209,13 +221,15 @@ describe("registering a runner", () => {
 
 describe("the runner protocol", () => {
   it("takes, leases and acks a job; a session sleeps and wakes; a stop ends it", async () => {
-    const { id, runner } = await registered("rn-dee");
+    const { owner, id, runner } = await registered("rn-dee");
     const q = runnerQueueStub(env, id);
     expect(
       (await call("POST", "/api/runner/jobs/take", { wait: 0 }, as(runner)))
         .json,
     ).toEqual({ job: null });
-    expect("id" in (await q.enqueue(start("rn-dee-a", "s-1")))).toBe(true);
+    expect("id" in (await q.enqueue(start("rn-dee-a", "s-1"), owner))).toBe(
+      true,
+    );
     const took = await call(
       "POST",
       "/api/runner/jobs/take",
@@ -278,11 +292,14 @@ describe("the runner protocol", () => {
       ).status,
     ).toBe(404);
     // A wake: taken, the session runs again.
-    await q.enqueue({
-      kind: "wake",
-      agent: { login: "rn-dee-a" },
-      session: "s-1",
-    });
+    await q.enqueue(
+      {
+        kind: "wake",
+        agent: { login: "rn-dee-a" },
+        session: "s-1",
+      },
+      owner,
+    );
     const wake = (
       await call("POST", "/api/runner/jobs/take", { wait: 0 }, as(runner))
     ).json.job as J;
@@ -294,11 +311,14 @@ describe("the runner protocol", () => {
       as(runner),
     );
     // A stop: stopping until acked, then ended.
-    await q.enqueue({
-      kind: "stop",
-      agent: { login: "rn-dee-a" },
-      session: "s-1",
-    });
+    await q.enqueue(
+      {
+        kind: "stop",
+        agent: { login: "rn-dee-a" },
+        session: "s-1",
+      },
+      owner,
+    );
     const before = await q.view();
     expect(before!.sessions[0]).toMatchObject({ id: "s-1", state: "stopping" });
     const stop = (
@@ -324,7 +344,7 @@ describe("the runner protocol", () => {
   });
 
   it("a take waits for a job to be queued", async () => {
-    const { id, runner } = await registered("rn-eve");
+    const { owner, id, runner } = await registered("rn-eve");
     const waiting = call(
       "POST",
       "/api/runner/jobs/take",
@@ -332,36 +352,42 @@ describe("the runner protocol", () => {
       as(runner),
     );
     await new Promise((r) => setTimeout(r, 200));
-    await runnerQueueStub(env, id).enqueue(start("rn-eve-a", "s-e"));
+    await runnerQueueStub(env, id).enqueue(start("rn-eve-a", "s-e"), owner);
     const r = await waiting;
     expect((r.json.job as J).session).toBe("s-e");
   });
 
   it("refuses a second live session for an agent, and jobs for sessions it doesn't hold", async () => {
-    const { id } = await registered("rn-fay");
+    const { owner, id } = await registered("rn-fay");
     const q = runnerQueueStub(env, id);
-    await q.enqueue(start("rn-fay-a", "s-f1"));
-    expect(await q.enqueue(start("rn-fay-a", "s-f2"))).toEqual({
+    await q.enqueue(start("rn-fay-a", "s-f1"), owner);
+    expect(await q.enqueue(start("rn-fay-a", "s-f2"), owner)).toEqual({
       refused: "busy",
     });
-    expect(await q.enqueue(start("rn-fay-b", "s-f1"))).toEqual({
+    expect(await q.enqueue(start("rn-fay-b", "s-f1"), owner)).toEqual({
       refused: "session-exists",
     });
     expect(
-      await q.enqueue({
-        kind: "stop",
-        agent: { login: "rn-fay-b" },
-        session: "s-f1",
-      }),
+      await q.enqueue(
+        {
+          kind: "stop",
+          agent: { login: "rn-fay-b" },
+          session: "s-f1",
+        },
+        owner,
+      ),
     ).toEqual({
       refused: "no-session",
     });
     expect(
-      await q.enqueue({
-        kind: "wake",
-        agent: { login: "rn-fay-a" },
-        session: "zz",
-      }),
+      await q.enqueue(
+        {
+          kind: "wake",
+          agent: { login: "rn-fay-a" },
+          session: "zz",
+        },
+        owner,
+      ),
     ).toEqual({
       refused: "no-session",
     });
@@ -379,7 +405,7 @@ describe("the runner protocol", () => {
           ["g-b", "s-b"],
           ["g-c", "s-c"],
         ] as const) {
-          const j = Q.enqueue(sql, start(agent, s), t);
+          const j = Q.enqueue(sql, start(agent, s), t, Q.runner(sql)!.owner);
           const taken = Q.takeJob(sql, t);
           expect(taken?.session).toBe(s);
           Q.ackJob(sql, (j as { id: string }).id, { ok: true }, t);
@@ -441,7 +467,12 @@ describe("a runner that restarts", () => {
           ["k-b", "s-kb"],
           ["k-c", "s-kc"],
         ] as const) {
-          const j = Q.enqueue(sql, start(agent, s), t) as { id: string };
+          const j = Q.enqueue(
+            sql,
+            start(agent, s),
+            t,
+            Q.runner(sql)!.owner,
+          ) as { id: string };
           Q.takeJob(sql, t);
           Q.ackJob(sql, j.id, { ok: true, native_id: `n-${s}` }, t);
         }
@@ -517,8 +548,13 @@ describe("the queue's order", () => {
       (_q: RunnerQueue, state) => {
         const sql = state.storage.sql;
         const t = Date.now();
-        const a = Q.enqueue(sql, start("h-a", "s-ha"), t) as { id: string };
-        Q.enqueue(sql, start("h-b", "s-hb"), t);
+        const a = Q.enqueue(
+          sql,
+          start("h-a", "s-ha"),
+          t,
+          Q.runner(sql)!.owner,
+        ) as { id: string };
+        Q.enqueue(sql, start("h-b", "s-hb"), t, Q.runner(sql)!.owner);
         expect(Q.takeJob(sql, t)?.session).toBe("s-ha");
         // h-a's start holds the one place: h-b's start waits.
         expect(Q.takeJob(sql, t)).toBeNull();
@@ -527,6 +563,7 @@ describe("the queue's order", () => {
           sql,
           { kind: "stop", agent: { login: "h-a" }, session: "s-ha" },
           t,
+          Q.runner(sql)!.owner,
         );
         expect(Q.takeJob(sql, t)).toBeNull();
         // Answered after its stop was queued: the session stays stopping, which frees the place.
@@ -549,7 +586,7 @@ describe("the queue's order", () => {
       (_q: RunnerQueue, state) => {
         const sql = state.storage.sql;
         let t = Date.now();
-        Q.enqueue(sql, start("i-a", "s-i"), t);
+        Q.enqueue(sql, start("i-a", "s-i"), t, Q.runner(sql)!.owner);
         for (let i = 0; i < MAX_TRIES; i++) {
           expect(Q.takeJob(sql, t)?.session).toBe("s-i");
           expect(Q.takeJob(sql, t + LEASE_MS - 1)).toBeNull();
@@ -570,14 +607,24 @@ describe("the queue's order", () => {
       (_q: RunnerQueue, state) => {
         const sql = state.storage.sql;
         const t = Date.now();
-        const bad = Q.enqueue(sql, start("j-a", "s-j0"), t) as { id: string };
+        const bad = Q.enqueue(
+          sql,
+          start("j-a", "s-j0"),
+          t,
+          Q.runner(sql)!.owner,
+        ) as { id: string };
         Q.takeJob(sql, t);
         Q.ackJob(sql, bad.id, { ok: false, error: "no claude" }, t);
         expect(Q.session(sql, "s-j0")).toMatchObject({
           state: "ended",
           why: "failed: no claude",
         });
-        const ok = Q.enqueue(sql, start("j-a", "s-j1"), t) as { id: string };
+        const ok = Q.enqueue(
+          sql,
+          start("j-a", "s-j1"),
+          t,
+          Q.runner(sql)!.owner,
+        ) as { id: string };
         Q.takeJob(sql, t);
         Q.ackJob(sql, ok.id, { ok: true }, t);
         const fresh = Q.enqueue(
@@ -589,6 +636,7 @@ describe("the queue's order", () => {
             ends: "s-j1",
           },
           t,
+          Q.runner(sql)!.owner,
         ) as { id: string };
         expect(Q.session(sql, "s-j1")?.state).toBe("stopping");
         expect(Q.takeJob(sql, t)).toMatchObject({
@@ -607,5 +655,34 @@ describe("the queue's order", () => {
         });
       },
     );
+  });
+});
+
+describe("the queue's outbox", () => {
+  it("tells TELL_PER_ALARM moves an alarm turn, one Account call each, within its ceiling, and sets the alarm while any are left", async () => {
+    const { id } = await registered("rn-out");
+    const stub = runnerQueueStub(env, id);
+    await runInDurableObject(stub, async (_q: RunnerQueue, state) => {
+      await state.storage.setAlarm(Date.now());
+      for (let i = 0; i < TELL_PER_ALARM + 2; i++)
+        state.storage.sql.exec(
+          "INSERT INTO outbox (session, agent, state, since) VALUES (?, ?, 'running', 0)",
+          `s-out-${i}`,
+          `out-agent-${i}`,
+        );
+    });
+    expect(await runDurableObjectAlarm(stub)).toBe(true);
+    await runInDurableObject(stub, async (q: RunnerQueue, state) => {
+      expect(Q.untold(state.storage.sql, 100).length).toBe(2);
+      const b = lastInvocation(q);
+      expect(b?.label).toBe("RunnerQueue.alarm");
+      expect(b?.used).toBe(TELL_PER_ALARM);
+      expect(b!.used).toBeLessThanOrEqual(CEILINGS.RunnerQueue);
+      expect(await state.storage.getAlarm()).not.toBeNull();
+    });
+    expect(await runDurableObjectAlarm(stub)).toBe(true);
+    await runInDurableObject(stub, (_q: RunnerQueue, state) => {
+      expect(Q.untold(state.storage.sql, 100)).toEqual([]);
+    });
   });
 });

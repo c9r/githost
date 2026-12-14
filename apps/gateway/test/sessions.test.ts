@@ -1,0 +1,335 @@
+// Starting an agent on a runner (program projects/runner/notebooks/server.md): an act of its own,
+// "started by X, goal Y, on runner Z", recorded on the session in the agent's Account DO; at most
+// one live session per agent; the runner's answers reach the agent's record and its compact state,
+// and the owner's list shows that state without fetching sessions.
+import { SELF } from "cloudflare:test";
+import { describe, expect, it } from "vitest";
+
+const ADMIN = {
+  authorization: "Bearer test-admin",
+  "content-type": "application/json",
+};
+const as = (token: string) => ({
+  authorization: `Bearer ${token}`,
+  "content-type": "application/json",
+});
+type J = Record<string, unknown>;
+
+async function call(
+  method: string,
+  path: string,
+  body?: unknown,
+  headers: Record<string, string> = ADMIN,
+) {
+  const r = await SELF.fetch(`http://h${path}`, {
+    method,
+    headers,
+    body: body === undefined ? null : JSON.stringify(body),
+  });
+  const text = await r.text();
+  return {
+    status: r.status,
+    json: (text !== "" ? JSON.parse(text) : null) as J,
+  };
+}
+async function ok(
+  method: string,
+  path: string,
+  body: unknown,
+  headers: Record<string, string>,
+) {
+  const r = await call(method, path, body, headers);
+  expect(r.status, `${method} ${path}: ${JSON.stringify(r.json)}`).toBeLessThan(
+    300,
+  );
+  return r.json;
+}
+const user = async (login: string) =>
+  as(String((await ok("POST", "/api/users", { login }, ADMIN)).token));
+const tokenFor = async (agent: string) =>
+  as(
+    String(
+      (await ok("POST", `/api/principals/${agent}/token`, undefined, ADMIN))
+        .token,
+    ),
+  );
+
+/** A person, their agent, and their runner. */
+async function setup(p: string, capacity = 2) {
+  const person = await user(p);
+  const agent = `${p}-agent`;
+  await ok("POST", "/api/v3/user/agents", { login: agent }, person);
+  const r = await ok(
+    "POST",
+    "/api/v3/user/runners",
+    { name: "box", capacity },
+    person,
+  );
+  return { person, agent, runnerId: String(r.id), runner: as(String(r.token)) };
+}
+
+const take = async (runner: Record<string, string>) =>
+  (await ok("POST", "/api/runner/jobs/take", { wait: 0 }, runner))
+    .job as J | null;
+const ack = (runner: Record<string, string>, job: J, body: J) =>
+  ok("POST", `/api/runner/jobs/${String(job.id)}/ack`, body, runner);
+const sessions = async (who: Record<string, string>, agent: string) =>
+  ok("GET", `/api/v3/users/${agent}/sessions`, undefined, who);
+async function listed(person: Record<string, string>, agent: string) {
+  const rows = (await ok(
+    "GET",
+    "/api/v3/user/agents",
+    undefined,
+    person,
+  )) as unknown as J[];
+  return rows.find((r) => r.login === agent)?.session as J | undefined;
+}
+
+describe("starting an agent on a runner", () => {
+  it("records who started it, its goal and words, on which runner; the runner's answers reach the agent and its owner's list", async () => {
+    const { person, agent, runnerId, runner } = await setup("ss-maya");
+    expect(await listed(person, agent)).toEqual({ state: "none", since: null });
+    const s = await ok(
+      "POST",
+      `/api/v3/users/${agent}/sessions`,
+      {
+        runner: runnerId,
+        goal: { repo: "ss-maya/notes", number: 7 },
+        message: "Start with the index.",
+      },
+      person,
+    );
+    expect(s).toMatchObject({
+      agent,
+      runner: runnerId,
+      state: "starting",
+      started_by: "ss-maya",
+      goal: { repo: "ss-maya/notes", number: 7 },
+      message: "Start with the index.",
+      renews: null,
+    });
+    const id = String(s.id);
+    expect(id).toMatch(/^[0-9a-f]{20}$/);
+    expect(await listed(person, agent)).toMatchObject({ state: "starting" });
+    // One live session per agent.
+    const again = await call(
+      "POST",
+      `/api/v3/users/${agent}/sessions`,
+      { runner: runnerId },
+      person,
+    );
+    expect(again.status).toBe(409);
+    // The runner's job carries the start.
+    const job = (await take(runner))!;
+    expect(job).toMatchObject({
+      kind: "start",
+      agent: { login: agent },
+      session: id,
+      goal: { repo: "ss-maya/notes", number: 7 },
+      message: "Start with the index.",
+    });
+    await ack(runner, job, {
+      ok: true,
+      native_id: "cc-1",
+      workdir: "/w/agent",
+    });
+    const after = await sessions(person, agent);
+    expect(after).toMatchObject({ state: "running", session: id });
+    expect((after.sessions as J[])[0]).toMatchObject({
+      id,
+      state: "running",
+      native_id: "cc-1",
+      workdir: "/w/agent",
+    });
+    expect(await listed(person, agent)).toMatchObject({ state: "running" });
+    // Asleep, as the runner says.
+    await ok(
+      "POST",
+      `/api/runner/sessions/${id}/state`,
+      { state: "asleep" },
+      runner,
+    );
+    expect(await listed(person, agent)).toMatchObject({ state: "asleep" });
+    // The agent reads its own sessions, but can't start itself.
+    const self = await tokenFor(agent);
+    expect((await sessions(self, agent)).state).toBe("asleep");
+    // A wake, by its person.
+    expect(
+      (
+        await call(
+          "POST",
+          `/api/v3/users/${agent}/sessions/${id}/wake`,
+          undefined,
+          person,
+        )
+      ).status,
+    ).toBe(202);
+    const w = (await take(runner))!;
+    expect(w).toMatchObject({ kind: "wake", session: id });
+    await ack(runner, w, { ok: true });
+    expect(await listed(person, agent)).toMatchObject({ state: "running" });
+    // Stop: stopping until the runner answers, then ended, with why.
+    expect(
+      (
+        await call(
+          "POST",
+          `/api/v3/users/${agent}/sessions/${id}/stop`,
+          undefined,
+          person,
+        )
+      ).status,
+    ).toBe(202);
+    expect((await sessions(person, agent)).state).toBe("stopping");
+    const st = (await take(runner))!;
+    expect(st).toMatchObject({ kind: "stop", session: id });
+    await ack(runner, st, { ok: true });
+    const ended = await sessions(person, agent);
+    expect(ended.state).toBe("none");
+    expect((ended.sessions as J[])[0]).toMatchObject({
+      state: "ended",
+      ended_why: "stopped",
+    });
+    expect(await listed(person, agent)).toMatchObject({ state: "none" });
+  });
+
+  it("renews: the old session stops and the new one starts in its folder, on its runner", async () => {
+    const { person, agent, runnerId, runner } = await setup("ss-ren");
+    const s = await ok(
+      "POST",
+      `/api/v3/users/${agent}/sessions`,
+      { runner: runnerId },
+      person,
+    );
+    await ack(runner, (await take(runner))!, { ok: true, native_id: "old" });
+    const fresh = await ok(
+      "POST",
+      `/api/v3/users/${agent}/sessions/${String(s.id)}/renew`,
+      { message: "Bring your record current first." },
+      person,
+    );
+    expect(fresh).toMatchObject({
+      state: "starting",
+      renews: s.id,
+      runner: runnerId,
+    });
+    const job = (await take(runner))!;
+    expect(job).toMatchObject({
+      kind: "fresh",
+      session: fresh.id,
+      ends: s.id,
+      message: "Bring your record current first.",
+    });
+    await ack(runner, job, { ok: true, native_id: "new" });
+    const all = (await sessions(person, agent)).sessions as J[];
+    expect(all.map((x) => [x.id, x.state, x.ended_why])).toEqual([
+      [fresh.id, "running", null],
+      [s.id, "ended", "renewed"],
+    ]);
+  });
+
+  it("only its person or chain may start it, and only on its owner's runner; a refused start leaves nothing live", async () => {
+    const { person, agent, runnerId } = await setup("ss-own");
+    const other = await setup("ss-other");
+    // Someone else: as for no such agent.
+    expect(
+      (
+        await call(
+          "POST",
+          `/api/v3/users/${agent}/sessions`,
+          { runner: runnerId },
+          other.person,
+        )
+      ).status,
+    ).toBe(404);
+    expect(
+      (
+        await call(
+          "GET",
+          `/api/v3/users/${agent}/sessions`,
+          undefined,
+          other.person,
+        )
+      ).status,
+    ).toBe(404);
+    // Its person, on someone else's runner: refused, and nothing is left live.
+    const wrong = await call(
+      "POST",
+      `/api/v3/users/${agent}/sessions`,
+      { runner: other.runnerId },
+      person,
+    );
+    expect(wrong.status).toBe(422);
+    const after = await sessions(person, agent);
+    expect(after.state).toBe("none");
+    expect((after.sessions as J[])[0]).toMatchObject({
+      state: "ended",
+      ended_why: "refused by the runner: wrong-owner",
+    });
+    expect(await take(other.runner)).toBeNull();
+    // Bad input.
+    expect(
+      (await call("POST", `/api/v3/users/${agent}/sessions`, {}, person))
+        .status,
+    ).toBe(422);
+    expect(
+      (
+        await call(
+          "POST",
+          `/api/v3/users/${agent}/sessions`,
+          { runner: runnerId, goal: { repo: "x" } },
+          person,
+        )
+      ).status,
+    ).toBe(422);
+    // A person isn't started.
+    expect(
+      (
+        await call(
+          "POST",
+          "/api/v3/users/ss-own/sessions",
+          { runner: runnerId },
+          person,
+        )
+      ).status,
+    ).toBe(404);
+    // Its own start now goes.
+    expect(
+      (
+        await call(
+          "POST",
+          `/api/v3/users/${agent}/sessions`,
+          { runner: runnerId },
+          person,
+        )
+      ).status,
+    ).toBe(201);
+  });
+
+  it("an agent starts an agent it made, on its person's runner", async () => {
+    const { person, agent, runnerId, runner } = await setup("ss-tree");
+    const lead = await tokenFor(agent);
+    const sub = `${agent}-sub`;
+    await ok(
+      "POST",
+      "/api/v3/user/agents",
+      {
+        login: sub,
+        grant: { permissions: { contents: "read" }, repositories: [] },
+      },
+      lead,
+    );
+    const s = await ok(
+      "POST",
+      `/api/v3/users/${sub}/sessions`,
+      { runner: runnerId },
+      lead,
+    );
+    expect(s).toMatchObject({ agent: sub, started_by: agent });
+    expect((await take(runner))!).toMatchObject({
+      kind: "start",
+      agent: { login: sub },
+    });
+    // The person sees it too, and its list row.
+    expect((await sessions(person, sub)).state).toBe("starting");
+  });
+});

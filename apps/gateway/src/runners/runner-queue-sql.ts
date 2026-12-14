@@ -3,6 +3,7 @@
 // subrequests, and each reads at most a bounded number of rows (the caps in runners.ts).
 import type { Migration } from "../migrate";
 import queue0001 from "../../migrations/runner-queue/0001-queue.sql";
+import queue0002 from "../../migrations/runner-queue/0002-outbox.sql";
 import {
   type Job,
   type JobKind,
@@ -20,6 +21,7 @@ import {
 
 export const migrations: readonly Migration[] = [
   { aspect: "runner-queue", version: 1, name: "queue", sql: queue0001 },
+  { aspect: "runner-queue", version: 2, name: "outbox", sql: queue0002 },
 ];
 
 type R<T> = T & Record<string, SqlStorageValue>;
@@ -167,7 +169,13 @@ export function moveSession(
   id: string,
   state: SessionState,
   now: number,
-  o: { nativeId?: string | undefined; why?: string | undefined } = {},
+  o: {
+    nativeId?: string | undefined;
+    workdir?: string | undefined;
+    why?: string | undefined;
+    /** A move githost asked for (a stop, a renew): the agent's record has it already. */
+    quiet?: boolean;
+  } = {},
 ): QueueSession | undefined {
   const before = session(sql, id);
   if (before === undefined) return undefined;
@@ -175,12 +183,15 @@ export function moveSession(
   // keeps the session stopping (its native id noted), for the stop to end.
   if (before.state === "ended") return undefined;
   if (before.state === "stopping" && state !== "ended") {
-    if (o.nativeId !== undefined)
+    if (o.nativeId !== undefined) {
       sql.exec(
         "UPDATE sessions SET native_id = ? WHERE id = ?",
         o.nativeId,
         id,
       );
+      if (o.quiet !== true)
+        tell(sql, { ...before, nativeId: o.nativeId }, o.workdir);
+    }
     return undefined;
   }
   if (before.state === state && o.nativeId === undefined) return undefined;
@@ -193,7 +204,66 @@ export function moveSession(
     state === "ended" ? (o.why ?? null) : null,
     id,
   );
-  return session(sql, id);
+  const after = session(sql, id)!;
+  if (o.quiet !== true) tell(sql, after, o.workdir);
+  return after;
+}
+
+// ---- the outbox: moves on their way to each agent's Account DO ----
+
+export interface Told {
+  readonly seq: number;
+  readonly session: string;
+  readonly agent: string;
+  readonly state: SessionState;
+  readonly why: string | null;
+  readonly nativeId: string | null;
+  readonly workdir: string | null;
+}
+
+function tell(
+  sql: SqlStorage,
+  s: QueueSession,
+  workdir: string | undefined,
+): void {
+  sql.exec(
+    "INSERT INTO outbox (session, agent, state, since, why, native_id, workdir) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    s.id,
+    s.agent,
+    s.state,
+    s.since,
+    s.why,
+    s.nativeId,
+    workdir ?? null,
+  );
+}
+
+/** The oldest moves not yet told, at most `n`. */
+export function untold(sql: SqlStorage, n: number): Told[] {
+  return sql
+    .exec<{
+      seq: number;
+      session: string;
+      agent: string;
+      state: string;
+      why: string | null;
+      native_id: string | null;
+      workdir: string | null;
+    }>("SELECT * FROM outbox ORDER BY seq LIMIT ?", n)
+    .toArray()
+    .map((r) => ({
+      seq: r.seq,
+      session: r.session,
+      agent: r.agent,
+      state: r.state as SessionState,
+      why: r.why,
+      nativeId: r.native_id,
+      workdir: r.workdir,
+    }));
+}
+
+export function told(sql: SqlStorage, seq: number): void {
+  sql.exec("DELETE FROM outbox WHERE seq = ?", seq);
 }
 
 // ---- jobs ----
@@ -257,6 +327,7 @@ export function recentJobs(sql: SqlStorage, limit: number): StoredJob[] {
 
 export type EnqueueRefusal =
   | "revoked"
+  | "wrong-owner"
   | "full"
   | "busy"
   | "no-session"
@@ -271,9 +342,13 @@ export function enqueue(
   sql: SqlStorage,
   spec: JobSpec,
   now: number,
+  /** The agent's owner (person or org): a runner runs only its own owner's agents. */
+  agentOwner: string,
 ): { id: string } | { refused: EnqueueRefusal } {
   const r = runner(sql);
   if (r === undefined || r.revokedAt !== null) return { refused: "revoked" };
+  if (r.owner.toLowerCase() !== agentOwner.toLowerCase())
+    return { refused: "wrong-owner" };
   const open =
     sql
       .exec<{ n: number }>(
@@ -317,9 +392,9 @@ export function enqueue(
       now,
     );
   if (spec.kind === "fresh" && spec.ends !== undefined)
-    moveSession(sql, spec.ends, "stopping", now);
+    moveSession(sql, spec.ends, "stopping", now, { quiet: true });
   if (spec.kind === "stop" || spec.kind === "retire")
-    moveSession(sql, spec.session, "stopping", now);
+    moveSession(sql, spec.session, "stopping", now, { quiet: true });
   return { id };
 }
 
@@ -407,7 +482,7 @@ function finish(
     j.id,
   );
   const moved: (QueueSession | undefined)[] = [];
-  const opts = { nativeId: result.native_id };
+  const opts = { nativeId: result.native_id, workdir: result.workdir };
   switch (j.kind) {
     case "start":
       moved.push(

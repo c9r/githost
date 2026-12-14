@@ -106,15 +106,33 @@ import * as AccountActor from "./account-actor";
 import * as QueueOps from "./queue/queue-ops";
 import * as QueueSql from "./queue/queue-sql";
 import * as RunnersSql from "../runners/runners-sql";
+import * as SessionsSql from "../runners/sessions-sql";
 import {
+  type Goal,
   MAX_RUNNERS,
   mintRunnerToken,
   type RunnerCaller,
   type RunnerKind,
   type RunnerRow,
+  type SessionState,
 } from "../runners/runners";
 
 export type AccountType = "User" | "Bot" | "Organization";
+
+/** Who asks to start, stop, renew or read an agent's sessions. */
+export interface SessionCaller {
+  login: string;
+  siteAdmin: boolean;
+}
+
+/** Why an agent's Account DO refused a session change. */
+export type SessionRefusal =
+  | "not-agent"
+  | "not-allowed"
+  | "revoked"
+  | "busy"
+  | "no-session"
+  | "wrong-runner";
 
 /**
  * An account's tenant (program reads.md "Tenants"): users and organizations are their own; a Bot
@@ -225,6 +243,8 @@ export interface OwnedAgent {
   revoked: boolean;
   /** V2: who made it (a person, or another of this owner's agents); null on rows from before. */
   creator?: string | null;
+  /** Its compact session state (src/runners): `none` until it has had a session. */
+  session?: { state: string; since: number | null };
 }
 
 /** V2: where an agent's chain caps a role it held (the narrowing walk; never silent). */
@@ -581,6 +601,8 @@ export const ACCOUNT_MIGRATIONS: readonly Migration[] = [
   ...RunnersSql.migrations,
   // users-and-agents: a person's kind is "user" in rows stored as "human".
   { aspect: "kinds", version: 1, name: "user", sql: kinds0001 },
+  // An agent's sessions and compact state; an owner's list of its agents' compact states.
+  ...SessionsSql.migrations,
 ];
 
 /** How long a revoked or expired personal access token is kept after it ended (docs/selfhost/retention.md). */
@@ -2509,8 +2531,10 @@ export class Account extends CountedDurableObject<Env> {
         created_at: number;
         revoked: number;
         creator_login: string | null;
+        session_state: string | null;
+        session_since: number | null;
       }>(
-        "SELECT login, id, name, created_at, revoked, creator_login FROM agents WHERE login_lc > ? ORDER BY login_lc LIMIT ? OFFSET ?",
+        "SELECT login, id, name, created_at, revoked, creator_login, session_state, session_since FROM agents WHERE login_lc > ? ORDER BY login_lc LIMIT ? OFFSET ?",
         after.toLowerCase(),
         Math.max(1, Math.min(limit, 101)),
         Math.max(0, Math.min(offset, MAX_AGENTS)),
@@ -2523,6 +2547,10 @@ export class Account extends CountedDurableObject<Env> {
         createdAt: r.created_at,
         revoked: r.revoked !== 0,
         creator: r.creator_login ?? null,
+        session: {
+          state: r.session_state ?? "none",
+          since: r.session_since,
+        },
       }));
   }
 
@@ -3557,6 +3585,212 @@ export class Account extends CountedDurableObject<Env> {
     return r === undefined
       ? null
       : { runner: r.id, owner: { login: a.login, id: a.id, type: a.type } };
+  }
+
+  // ---- sessions (src/runners/sessions-sql.ts; program projects/runner/notebooks/server.md) ----
+
+  /** Who may start, stop or renew this agent's sessions: its person, anyone in its chain, an administrator. */
+  private mayRun(a: AccountInfo, by: SessionCaller): boolean {
+    if (by.siteAdmin) return true;
+    const lc = by.login.toLowerCase();
+    if (a.ownerType !== "Organization" && (a.owner ?? "").toLowerCase() === lc)
+      return true;
+    return a.chain.some((l) => l.login.toLowerCase() === lc);
+  }
+
+  /** The owner's list shows this agent's compact state: one call to the owner's Account DO. */
+  private async listCompact(
+    a: AccountInfo,
+    c: SessionsSql.Compact | undefined,
+  ): Promise<void> {
+    if (c === undefined || a.owner === null) return;
+    await this.env.ACCOUNT.get(
+      this.env.ACCOUNT.idFromName(a.owner.toLowerCase()),
+    ).agentSessionState(a.login, c);
+  }
+
+  /**
+   * Start a session of this agent on `runner` (or, with `renews`, a fresh one replacing that
+   * live session, which goes to stopping): recorded here as starting, with who started it, its goal
+   * and first words. The caller queues the job on the runner, and undoes this (undoStart) if the
+   * runner refuses. One call: the owner's list hears its compact state.
+   */
+  async startSession(o: {
+    id: string;
+    runner: string;
+    by: SessionCaller;
+    goal: Goal | null;
+    message: string | null;
+    renews: string | null;
+  }): Promise<
+    | {
+        ok: true;
+        agent: { login: string; name: string };
+        owner: string;
+        renewed: SessionsSql.SessionRow | null;
+      }
+    | { refused: SessionRefusal }
+  > {
+    const a = this.info();
+    if (a === undefined || a.type !== "Bot" || a.owner === null)
+      return { refused: "not-agent" };
+    if (!this.mayRun(a, o.by)) return { refused: "not-allowed" };
+    if (a.revokedAt !== null || a.retiredAt !== null || a.stopped !== undefined)
+      return { refused: "revoked" };
+    const now = Date.now();
+    const live = SessionsSql.live(this.sql);
+    let renewed: SessionsSql.SessionRow | null = null;
+    if (o.renews === null) {
+      if (live !== undefined) return { refused: "busy" };
+    } else {
+      if (
+        live === undefined ||
+        live.id !== o.renews ||
+        live.state === "starting"
+      )
+        return { refused: "no-session" };
+      if (live.runner !== o.runner) return { refused: "wrong-runner" };
+      renewed = live;
+    }
+    let c: SessionsSql.Compact | undefined;
+    this.ctx.storage.transactionSync(() => {
+      if (renewed !== null)
+        SessionsSql.move(this.sql, renewed.id, "stopping", now);
+      SessionsSql.insert(this.sql, {
+        id: o.id,
+        runner: o.runner,
+        runnerOwner: a.owner!,
+        startedBy: o.by.login,
+        goal: o.goal,
+        message: o.message,
+        renews: o.renews,
+        now,
+      });
+      c = SessionsSql.recompact(this.sql);
+    });
+    await this.listCompact(a, c);
+    return {
+      ok: true,
+      agent: { login: a.login, name: a.name },
+      owner: a.owner,
+      renewed,
+    };
+  }
+
+  /** The runner refused the job: the session never started, and a renewed one is as it was. */
+  async undoStart(
+    id: string,
+    why: string,
+    renewed: { id: string; state: SessionState; since: number } | null,
+  ): Promise<void> {
+    let c: SessionsSql.Compact | undefined;
+    this.ctx.storage.transactionSync(() => {
+      SessionsSql.move(this.sql, id, "ended", Date.now(), { why });
+      if (renewed !== null) SessionsSql.revert(this.sql, renewed);
+      c = SessionsSql.recompact(this.sql);
+    });
+    const a = this.info();
+    if (a !== undefined) await this.listCompact(a, c);
+  }
+
+  /**
+   * Have this agent's session `id` stop: stopping until its runner answers (its tokens still
+   * valid, so it can push its work). The runner it's on, or a refusal. One call: the owner's list.
+   */
+  async stopSession(
+    id: string,
+    by: SessionCaller,
+  ): Promise<
+    | { runner: string; agent: string; owner: string; state: string }
+    | { refused: SessionRefusal }
+  > {
+    const a = this.info();
+    if (a === undefined || a.type !== "Bot" || a.owner === null)
+      return { refused: "not-agent" };
+    if (!this.mayRun(a, by)) return { refused: "not-allowed" };
+    const s = SessionsSql.get(this.sql, id);
+    if (s === undefined || s.state === "ended")
+      return { refused: "no-session" };
+    if (s.state !== "stopping") {
+      SessionsSql.move(this.sql, id, "stopping", Date.now());
+      await this.listCompact(a, SessionsSql.recompact(this.sql));
+    }
+    return { runner: s.runner, agent: a.login, owner: a.owner, state: s.state };
+  }
+
+  /** May `by` wake this agent's session `id`? The runner it's on, if it's asleep or running. */
+  wakeable(
+    id: string,
+    by: SessionCaller,
+  ):
+    | { runner: string; agent: string; owner: string }
+    | { refused: SessionRefusal } {
+    const a = this.info();
+    if (a === undefined || a.type !== "Bot" || a.owner === null)
+      return { refused: "not-agent" };
+    if (!this.mayRun(a, by)) return { refused: "not-allowed" };
+    const s = SessionsSql.get(this.sql, id);
+    if (s === undefined || (s.state !== "asleep" && s.state !== "running"))
+      return { refused: "no-session" };
+    return { runner: s.runner, agent: a.login, owner: a.owner };
+  }
+
+  /**
+   * A session moved on its runner (the runner's queue tells, from its outbox). Applied unless the
+   * session is ended here; the owner's list hears of a changed compact state (one call).
+   */
+  async sessionMoved(m: {
+    session: string;
+    runner: string;
+    state: SessionState;
+    why: string | null;
+    nativeId: string | null;
+    workdir: string | null;
+  }): Promise<boolean> {
+    const s = SessionsSql.get(this.sql, m.session);
+    // Only the runner the session is on speaks for it.
+    if (s === undefined || s.runner !== m.runner) return false;
+    let c: SessionsSql.Compact | undefined;
+    this.ctx.storage.transactionSync(() => {
+      SessionsSql.move(this.sql, m.session, m.state, Date.now(), {
+        why: m.why,
+        nativeId: m.nativeId,
+        workdir: m.workdir,
+      });
+      c = SessionsSql.recompact(this.sql);
+    });
+    const a = this.info();
+    if (a !== undefined) await this.listCompact(a, c);
+    return true;
+  }
+
+  /** Its sessions, newest first, for whoever may run it or the agent itself; null otherwise. */
+  sessionList(
+    by: SessionCaller,
+    limit: number,
+    before?: number,
+  ): {
+    compact: SessionsSql.Compact;
+    sessions: SessionsSql.SessionRow[];
+  } | null {
+    const a = this.info();
+    if (a === undefined || a.type !== "Bot") return null;
+    if (!this.mayRun(a, by) && by.login.toLowerCase() !== a.login.toLowerCase())
+      return null;
+    return {
+      compact: SessionsSql.compact(this.sql),
+      sessions: SessionsSql.list(this.sql, limit, before),
+    };
+  }
+
+  /** The compact state (lists, the agent's page). */
+  sessionCompact(): SessionsSql.Compact {
+    return SessionsSql.compact(this.sql);
+  }
+
+  /** On an owner's Account DO: an agent's compact state in its list. */
+  agentSessionState(login: string, c: SessionsSql.Compact): boolean {
+    return SessionsSql.setListed(this.sql, login, c);
   }
 
   // ---- billing (src/billing: an aspect of this DO; off unless Stripe is configured) ----

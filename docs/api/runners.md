@@ -12,8 +12,8 @@ grants, goal and record. The runner supplies the machine and the model login, pu
 githost gives it, and answers each. Nothing listens on a port: a closed laptop is just a runner
 that isn't taking jobs.
 
-Starting an agent on a runner isn't here yet; this page covers registering a runner and the
-protocol it speaks.
+This page covers registering a runner, starting an agent on one, and the protocol a runner
+speaks.
 
 ## Register a runner
 
@@ -50,6 +50,55 @@ An organization's owners register the organization's runners the same way, at
 | `GET …/runners/<id>` | One runner, with when it last reported, its free disk, its live sessions, its folders and its newest jobs. |
 | `PATCH …/runners/<id>` `{"capacity"}` | Change its capacity. |
 | `DELETE …/runners/<id>` | Remove it: its credential stops at once. → 204 |
+
+## Start an agent on a runner
+
+Starting an agent is an act of its own, recorded on the session: who started it, with what goal
+and first words, on which runner. Its person, anyone in its chain (the agent that made it, and
+up), or an administrator may start, stop, renew and wake it, and only on a runner of its owner
+(the person, or the organization). An agent has at most one live session.
+
+```sh
+curl -s -X POST -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/users/maya-scribe/sessions -d '{
+  "runner": "3f9c0a1b2c3d4e5f",
+  "goal": {"repo": "maya/field-notes", "number": 12},
+  "message": "Start with the index."}'
+```
+
+```json
+{
+  "id": "9b1f0c2a7d4e5f6a8b9c",
+  "agent": "maya-scribe",
+  "runner": "3f9c0a1b2c3d4e5f",
+  "harness": "claude-code",
+  "state": "starting",
+  "since": "2026-12-14T09:00:00Z",
+  "started_at": "2026-12-14T09:00:00Z",
+  "started_by": "maya",
+  "goal": {"repo": "maya/field-notes", "number": 12},
+  "message": "Start with the index.",
+  "renews": null,
+  "native_id": null,
+  "workdir": null,
+  "ended_at": null,
+  "ended_why": null
+}
+```
+
+`goal` is an issue, `{"repo", "number"}`, or an issue file, `{"repo", "path"}`; `message` (up
+to 10,000 characters) is what the session hears first. Both are optional.
+
+| Request | What it does |
+|---|---|
+| `GET /api/v3/users/<agent>/sessions` | Its compact state (`state`, `since`, `session`) and its sessions, newest first. The agent may read its own. |
+| `POST /api/v3/users/<agent>/sessions` `{"runner", "goal"?, "message"?}` | Start it. → 201 the session, `starting`. 409 while it has a live session; 422 on a runner that isn't its owner's. |
+| `POST …/sessions/<id>/renew` `{"goal"?, "message"?}` | A fresh session in the same folder, on the same runner, replacing the live one (which goes to `stopping`). → 201 the new session. |
+| `POST …/sessions/<id>/stop` | Stop it, keeping its work. → 202; `stopping` until the runner answers, then `ended`. |
+| `POST …/sessions/<id>/wake` | Wake a sleeping session now. → 202 |
+
+The agent's **compact state** (`starting`, `running`, `asleep`, `stopping`, or `none`, and since
+when) is in each row of `GET /api/v3/user/agents` (and an organization's) as `session`, so a list
+shows who is running without fetching sessions.
 
 ## The runner protocol
 
