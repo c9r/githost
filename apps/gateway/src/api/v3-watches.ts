@@ -8,6 +8,7 @@
 // - GET /user/watches: the caller's watches everywhere, with when each last rang: one Inbox read.
 import type { RepoRef } from "../events/emit";
 import type { InboxWatch } from "../events/inbox";
+import { tokenScope } from "../auth/can";
 import { inboxStub } from "../events/notify";
 import { linkNext, pageOf, perPage } from "../events/paging";
 import { repositoryObject } from "../hooks/store";
@@ -157,9 +158,11 @@ async function listHere(c: V3Ctx, one: boolean): Promise<Response> {
 async function listMine(c: V3Ctx): Promise<Response> {
   const n = perPage(c.url, 30);
   const page = pageOf(c.url);
+  // A fine-grained token limited to some repositories lists only their watches, like every list.
   const ws = (await inboxStub(c.env, c.subject.login).watches(
     n,
     page,
+    tokenScope(c.subject.token),
   )) as InboxWatch[];
   return ghJson(
     ws.map((w) => watchOut(c.origin, w.repo, w, w.last_rang_at)),

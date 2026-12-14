@@ -536,8 +536,12 @@ export class Inbox extends CountedDurableObject<Env> {
     );
   }
 
-  /** This principal's watches, by repository then id, a page at a time (≤ 100). */
-  watches(perPage: number, page: number): InboxWatch[] {
+  /**
+   * This principal's watches, by repository then id, a page at a time (≤ 100); with `scope` (a
+   * fine-grained token's repositories), only theirs.
+   */
+  watches(perPage: number, page: number, scope?: Scope): InboxWatch[] {
+    const [w, wa] = inScope("repo_name", scope);
     return this.sql
       .exec<{
         repo: string;
@@ -548,7 +552,8 @@ export class Inbox extends CountedDurableObject<Env> {
         updated_at: number;
         last_rang_at: number | null;
       }>(
-        "SELECT repo, id, ref, paths, created_at, updated_at, last_rang_at FROM watches ORDER BY repo_name, id LIMIT ? OFFSET ?",
+        `SELECT repo, id, ref, paths, created_at, updated_at, last_rang_at FROM watches WHERE ${w} ORDER BY repo_name, id LIMIT ? OFFSET ?`,
+        ...wa,
         Math.min(Math.max(perPage, 1), 100),
         (Math.max(1, page) - 1) * perPage,
       )

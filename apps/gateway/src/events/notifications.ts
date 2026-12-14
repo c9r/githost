@@ -6,6 +6,7 @@ import { conditional, ghFail, ghJson, type Route, type V3Ctx } from "../api/v3";
 import { linkNext, pageOf, perPage } from "./paging";
 import { repositoryObject } from "../hooks/store";
 import type { Thread } from "./inbox";
+import { tokenScope } from "../auth/can";
 import type { Scope } from "./slots";
 import { inboxStub } from "./notify";
 import { isJsonObject, type Json, type JsonObject } from "../json";
@@ -131,10 +132,7 @@ async function list(c: V3Ctx, repo: string | undefined): Promise<Response> {
  * owner's other credentials. Passed in the one Inbox call: no subrequest.
  */
 function scopeOf(c: V3Ctx): Scope {
-  const t = c.subject.token;
-  return t === null || t.repositories === "all"
-    ? undefined
-    : t.repositories.map((r) => r.toLowerCase());
+  return tokenScope(c.subject.token);
 }
 
 async function markAll(c: V3Ctx, repo: string | undefined): Promise<Response> {

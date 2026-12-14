@@ -10,6 +10,7 @@ import {
   validTeamSlug,
 } from "../accounts/names";
 import { isRole, type Role } from "../auth/actions";
+import { tokenScope } from "../auth/can";
 import type { Authenticated } from "../auth/authorize";
 import { accountStub, type Env, json, publicOrigin } from "../env";
 import { actorOf } from "../events/emit";
@@ -242,6 +243,8 @@ export async function orgRoutes(
         b,
         url.searchParams.get("after") ?? "",
         limit,
+        // A fine-grained token limited to some repositories lists only those, like every list.
+        tokenScope(me.token),
       );
       return rs === null ? fail(404, "no such team") : json(rs);
     }

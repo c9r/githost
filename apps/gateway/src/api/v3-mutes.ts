@@ -7,6 +7,7 @@
 // - GET /user/mutes (ours): everything muted, newest first; DELETE /user/mutes?kind=&target= unmutes.
 
 import type { Mute } from "../events/mutes";
+import { tokenScope } from "../auth/can";
 import { inboxStub } from "../events/notify";
 import { iso } from "./shapes";
 import {
@@ -141,8 +142,17 @@ export const routes: Route[] = [
     method: "GET",
     pattern: "/user/mutes",
     action: "user",
-    handler: async (c) =>
-      ghJson((await inboxStub(c.env, login(c)).mutes()).map(muteOut)),
+    handler: async (c) => {
+      // A fine-grained token limited to some repositories lists only their mutes, like every list.
+      const scope = tokenScope(c.subject.token);
+      const ms = await inboxStub(c.env, login(c)).mutes();
+      return ghJson(
+        (scope === undefined
+          ? ms
+          : ms.filter((m) => scope.includes(m.repo.toLowerCase()))
+        ).map(muteOut),
+      );
+    },
   },
   {
     method: "DELETE",

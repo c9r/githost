@@ -134,6 +134,8 @@ export const CEILINGS: Record<string, number> = {
   "GET /api/v3/user/notices": 2,
   // Watches and read markers (api/v3-watches.ts, events/notifications.ts): authenticate 1 + the Inbox DO 1.
   "GET /api/v3/user/watches": 2,
+  // Mutes (api/v3-mutes.ts): authenticate 1 + the Inbox DO 1; a scoped token's filter is in the handler.
+  "GET /api/v3/user/mutes": 2,
   "PUT /api/v3/user/marks/{thing}": 2,
   "GET /api/v3/orgs/{org}/plan": 2,
   "GET /api/v3/user/agents": 3,
