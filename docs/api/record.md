@@ -647,9 +647,9 @@ type Event = { kind: "closed" | "reopened" | "moved" | "reordered" | "labeled" |
   only `none` keeps them. `sort=board` is the board's order (ranks as
   numbers, lower first; a missing or non-numeric rank after, by path), issue files only; `project` is that project's issue files and those below it (database
   issues have no project). `state` defaults to `open`; `next` is the next page's `cursor`.
-  A page reads every issue file by one schema, the `project` filter's (the root's without one):
-  an issue below it in a subproject with a schema of its own is open, closed and ranked here by
-  that page's keys. Its own project's page and board use its own.
+  Each issue file is open or closed, and in its column, by its own project's schema, as the board
+  reads it: a subproject whose schema closes at `shipped` is closed there. Ranks and due dates
+  read by the page's keys, the `project` filter's (the root's without one).
 - `GET …/conversations/<subject>[?cursor=]` answers `{subject: Subject & {front}, entries: Entry[],
   events: Event[], events_earlier, count, next, pending, viewer: {write, comment, triage}}`. `front` is a file's
   front matter, whole: keys beyond state, assignees, labels and rank pass through. `entries` is
@@ -843,8 +843,8 @@ write by number costs that read again after its commit (ceilings: 5 for a read, 
 
 `GET /issues` lists the numbered issue files beside the database's issues and pull requests, as
 one list: one sort (`created` is the number, `updated` the file's last change or comment,
-`comments` its comment count), one page, one `Link`. The filters reach the files: `state` (by the
-root's schema, as the Issues tab reads it), `labels` (all of them), `assignee` (a login, `none` or
+`comments` its comment count), one page, one `Link`. The filters reach the files: `state` (by each
+file's own project's schema, as the board and the Issues tab read it), `labels` (all of them), `assignee` (a login, `none` or
 `*`), `creator` (the author of the commit that added the file), `mentioned` (in its text) and
 `since`. A file has no milestone, so `milestone` other than `none`, or `pulls=true`, leaves files
 out. Still one Repo DO read.
