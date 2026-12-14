@@ -327,6 +327,8 @@ async function main(): Promise<void> {
     report_secs: 5,
     min_free_bytes: 0,
     pass_env: ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM"],
+    // githost's plugin, as the person's config names it: the fake takes deliveries as it does.
+    plugin_dir: join(root, "plugins", "githost"),
   });
   writeFileSync(join(home, "config.json"), JSON.stringify(cfg, null, 2));
   const runners = await ok<{ runners: Runner[] }>(
@@ -353,6 +355,7 @@ async function main(): Promise<void> {
       ],
       leave: ["sleep", "600"],
       probeMcp: true,
+      takesDeliveries: true,
       idleMs: 2500,
     }),
   );

@@ -85,6 +85,12 @@ type Script = {
    * supervisor does for about an hour with a finished, unattached background session.
    */
   stayAlive?: boolean;
+  /**
+   * With `--plugin-dir`, take (and ack) a delivery through githost's MCP server at the turn's
+   * start and end, as githost's plugin long-polls `take_delivery` while a session lives. githost
+   * wakes only an agent whose deliveries have been taken from (notify's wake rule).
+   */
+  takesDeliveries?: boolean;
 };
 
 // Never the person's real ~/.claude: the fake runs only with a config dir of the test's own.
@@ -268,6 +274,50 @@ function parse(argv: string[]): Parsed {
   return out;
 }
 
+/** A `tools/call` with the helper's headers: the tool's structured result, or undefined. */
+async function callTool(
+  url: string,
+  headers: Record<string, string>,
+  name: string,
+  args: Record<string, unknown>,
+): Promise<Record<string, unknown> | undefined> {
+  try {
+    const r = await fetch(url, {
+      method: "POST",
+      headers: {
+        ...headers,
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+        "mcp-protocol-version": "2025-06-18",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 2,
+        method: "tools/call",
+        params: { name, arguments: args },
+      }),
+    });
+    const text = await r.text();
+    // JSON, or one server-sent event carrying it.
+    const body = text.trimStart().startsWith("{")
+      ? text
+      : (text
+          .split("\n")
+          .find((l) => l.startsWith("data:"))
+          ?.slice(5) ?? "");
+    const msg = JSON.parse(body) as {
+      result?: {
+        structuredContent?: Record<string, unknown>;
+        isError?: boolean;
+      };
+    };
+    if (msg.result?.isError === true) return undefined;
+    return msg.result?.structuredContent;
+  } catch {
+    return undefined;
+  }
+}
+
 /** An MCP `initialize` with the helper's headers: the HTTP status the server answers. */
 async function probe(
   url: string,
@@ -318,6 +368,7 @@ async function session(id: string): Promise<void> {
     message: row.runs === 1 ? row.prompt : (row.next ?? "(resumed)"),
   });
   // Connecting to MCP servers runs each one's headersHelper.
+  const connected: { url: string; headers: Record<string, string> }[] = [];
   if (row.flags.mcpConfig !== undefined && knobs.skipMcp !== true) {
     const mcp = readJson<{
       mcpServers?: Record<string, { headersHelper?: string; url?: string }>;
@@ -340,6 +391,8 @@ async function session(id: string): Promise<void> {
       }
       const auth = typeof headers.Authorization === "string";
       line({ type: "mcp", server: name, ok: r.status === 0 && auth });
+      if (auth && s.url !== undefined && name === "githost")
+        connected.push({ url: s.url, headers });
       if (probing && auth && s.url !== undefined) {
         line({
           type: "mcp_probe",
@@ -350,6 +403,26 @@ async function session(id: string): Promise<void> {
     }
   }
   const script = readJson<Script>(join(row.cwd, ".fake-claude.json"), {});
+  // githost's plugin: one take (and its ack), as its long-poll loop does while the session lives.
+  const plugin = async (): Promise<void> => {
+    const g = connected.at(0);
+    if (
+      script.takesDeliveries !== true ||
+      row.flags.pluginDir === undefined ||
+      g === undefined
+    )
+      return;
+    const took = await callTool(g.url, g.headers, "take_delivery", { wait: 0 });
+    const d = took?.delivery as { id?: string } | null | undefined;
+    if (typeof d?.id === "string")
+      await callTool(g.url, g.headers, "ack_delivery", { id: d.id });
+    line({
+      type: "plugin_take",
+      ok: took !== undefined,
+      delivery: d?.id ?? null,
+    });
+  };
+  await plugin();
   for (const [f, content] of Object.entries(script.write ?? {})) {
     writeFileSync(join(row.cwd, f), content);
   }
@@ -413,6 +486,7 @@ async function session(id: string): Promise<void> {
   }
   if (script.busyMs !== undefined) sleepMs(script.busyMs);
   line({ type: "assistant", message: "done for now" });
+  await plugin();
   if (script.stayAlive === true) {
     withRoster((rows) => {
       const r = rows.find((x) => x.id === id);
