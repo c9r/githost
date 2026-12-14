@@ -289,7 +289,7 @@ export function pend(
       JSON.stringify({
         name: p.name,
         kind: p.kind,
-        id: p.id ?? 0,
+        id: p.id ?? null,
         owner: p.owner ?? null,
       }),
       now,

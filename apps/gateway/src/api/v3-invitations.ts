@@ -99,11 +99,7 @@ export async function inviteOrAdd(
     paths: grant.paths,
     id: a.id,
   };
-  // An id of 0 is none (a deferred item: 0 should not mean absent).
-  const ag = await agentOwner(c, a, [
-    c.subject.id === 0 ? null : c.subject.id,
-    c.policy!.ownerId,
-  ]);
+  const ag = await agentOwner(c, a, [c.subject.id, c.policy!.ownerId]);
   if (ag.direct) return { added: await c.repo.setCollaborator(col, by) };
   const out = await c.repo.inviteCollaborator(
     { ...col, owner: ag.owner },
@@ -264,7 +260,7 @@ async function deleteRepoInvitation(c: V3Ctx): Promise<Response> {
 /** Accepting and declining are the invitee's own: a session or a full-access token, never a fine-grained one. */
 function ownCredential(c: V3Ctx): void {
   // An id of 0 is none (the anonymous subject's, or an account without one yet).
-  if (c.subject.type === "Anonymous" || c.subject.id === 0)
+  if (c.subject.type === "Anonymous" || c.subject.id === null)
     ghFail(401, "Requires authentication");
   if (c.subject.token !== null || c.subject.job !== undefined)
     ghFail(
@@ -282,8 +278,10 @@ async function invitee(
   c: V3Ctx,
 ): Promise<{ id: number; login: string; type: string }> {
   const u = c.params.username;
+  const me = c.subject.id;
+  if (me === null) return ghFail(401, "Requires authentication");
   if (u === undefined || u.toLowerCase() === c.subject.login.toLowerCase())
-    return c.subject;
+    return { id: me, login: c.subject.login, type: c.subject.type };
   const p = await accountStub(c.env, u).profile();
   if (p === null || p.type !== "Bot" || p.owner === null)
     return ghFail(404, "Not Found");
@@ -304,7 +302,7 @@ async function invitee(
  * with its `invitee` (≤ 100); or an agent's (`/users/:agent/…`). 1 call (2–3 for an agent's).
  */
 async function listUserInvitations(c: V3Ctx): Promise<Response> {
-  if (c.subject.id === 0) ghFail(401, "Requires authentication");
+  if (c.subject.id === null) ghFail(401, "Requires authentication");
   const who = await invitee(c);
   const held = (await accountStub(c.env, who.login).repoInvitations()).filter(
     (h) => mayAnswer(h, who),
@@ -399,10 +397,7 @@ export async function inviteMemberOrAdd(
   by: EventActor,
 ): Promise<{ added: true } | { invitation: OrgInvitation }> {
   // An id of 0 is none, as in inviteOrAdd.
-  const ag = await agentOwner(c, a, [
-    c.subject.id === 0 ? null : c.subject.id,
-    org.id,
-  ]);
+  const ag = await agentOwner(c, a, [c.subject.id, org.id]);
   if (ag.direct)
     return (
       await setMembership(c.env, org.login, a.login, role, by), { added: true }
@@ -477,7 +472,7 @@ export async function inviteMemberOrAdd(
 /** GitHub's org membership, active or pending. */
 export function membershipShape(
   origin: string,
-  org: OrgRef,
+  org: { id: number | null; login: string },
   user: { id: number; login: string; type: string },
   role: "member" | "owner",
   state: "active" | "pending",
@@ -580,7 +575,7 @@ const heldOrg = (h: OrgInvitationHeld): OrgRef => ({
  * Paged by `page`/`per_page` (100 a page by default). 1–3 calls (2 more for an agent's).
  */
 async function listUserMemberships(c: V3Ctx): Promise<Response> {
-  if (c.subject.id === 0) ghFail(401, "Requires authentication");
+  if (c.subject.id === null) ghFail(401, "Requires authentication");
   const who = await invitee(c);
   const state = c.url.searchParams.get("state");
   const me = accountStub(c.env, who.login);
@@ -663,7 +658,7 @@ async function heldFor(
 
 /** `GET /user/memberships/orgs/:org`: the caller's membership, active, or pending (an invitation). 1–2 calls. */
 async function getUserMembership(c: V3Ctx): Promise<Response> {
-  if (c.subject.id === 0) ghFail(401, "Requires authentication");
+  if (c.subject.id === null) ghFail(401, "Requires authentication");
   const who = await invitee(c);
   const h = await heldFor(c, who, c.params.org ?? "");
   if (h !== null)
@@ -682,7 +677,7 @@ async function getUserMembership(c: V3Ctx): Promise<Response> {
   return ghJson(
     membershipShape(
       c.origin,
-      { id: o?.id ?? 0, login: m.org },
+      { id: o?.id ?? null, login: m.org },
       who,
       m.role,
       "active",

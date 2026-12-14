@@ -17,7 +17,8 @@ import { type Involved, itemOf } from "../search/involve";
 
 /** GitHub's account type, plus `kind` (ours: agent, human or admin) for today's feed. */
 export interface EventActor {
-  id: number;
+  /** The account's id; null for none (anonymous, the site administrator's token, a job, or not known). Events stored before ids were nullable say 0: read them through `actorId`. */
+  id: number | null;
   login: string;
   type: "User" | "Bot";
   kind?: string | undefined;
@@ -220,7 +221,18 @@ export const MAX_BATCH_MESSAGES = 100;
 const enc = new TextEncoder();
 export const byteSize = (v: unknown) => enc.encode(JSON.stringify(v)).length;
 
-export const actorOf = (login: string, kind: string, id = 0): EventActor => ({
+/**
+ * An event actor's account id, null for none. The one place an id of 0 still means none: events
+ * stored or queued before ids were nullable (feeds keep them) say 0 for "no account".
+ */
+export const actorId = (a: EventActor): number | null =>
+  a.id === null || a.id === 0 ? null : a.id;
+
+export const actorOf = (
+  login: string,
+  kind: string,
+  id: number | null = null,
+): EventActor => ({
   id,
   login,
   type: kind === "agent" ? "Bot" : "User",

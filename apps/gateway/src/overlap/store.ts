@@ -76,7 +76,8 @@ export function oidsOf(
 export interface Pusher {
   name: string;
   kind: string;
-  id?: number | undefined;
+  /** null: no account id. Rows queued before ids were nullable say 0; events read it through actorId. */
+  id?: number | null | undefined;
   owner?: string | null | undefined;
 }
 
@@ -261,7 +262,7 @@ export function record(
     JSON.stringify({
       name: p.name,
       kind: p.kind,
-      id: p.id ?? 0,
+      id: p.id ?? null,
       owner: p.owner ?? null,
     }),
     isDefault ? 1 : 0,
@@ -324,7 +325,7 @@ export function watchMerge(
       JSON.stringify({
         name: p.name,
         kind: p.kind,
-        id: p.id ?? 0,
+        id: p.id ?? null,
         owner: p.owner ?? null,
       }),
       now,

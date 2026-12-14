@@ -122,7 +122,7 @@ export async function handPage(
       repo: rn.handle,
       name: s.by.login,
       kind: kindOf(s.by.type),
-      ...(s.by.id > 0 ? { id: s.by.id } : {}),
+      ...(s.by.id !== null ? { id: s.by.id } : {}),
     };
     try {
       const r = await repoStub(env, rn.full).handBack(

@@ -253,10 +253,10 @@ async function listAgents(c: V3Ctx): Promise<Response> {
   const more = rows.length > pg.perPage;
   // What each can reach and when it last pushed: one call to the owner's tenant (every agent of
   // one owner lives there): an org's id, or the caller's for a person's.
-  // An id of 0 is none (a deferred item: 0 should not mean absent): no stats then.
+  // None for a caller with no account: no stats then.
   const t = owner.id ?? c.subject.id;
   const stats: Record<string, Stats> =
-    page.length > 0 && t !== 0
+    page.length > 0 && t !== null
       ? await tenantStub(c.env, t).agentStats(
           page.map((a) => ({ login: a.login, id: a.id })),
         )
@@ -318,10 +318,7 @@ async function treeOf(
     owner = {
       login: caller.owner,
       type: caller.ownerType === "Organization" ? "Organization" : "User",
-      // An owner id of 0 is none, as null is (a deferred item: 0 should not mean absent).
-      ...(caller.ownerId === null || caller.ownerId === 0
-        ? {}
-        : { id: caller.ownerId }),
+      ...(caller.ownerId === null ? {} : { id: caller.ownerId }),
     };
   } else {
     if (c.params.org !== undefined && caller?.type === "Bot")
@@ -560,8 +557,7 @@ async function adoptAgent(c: V3Ctx): Promise<Response> {
   const owner: Owner = {
     login: ownerLogin,
     type: a.ownerType === "Organization" ? "Organization" : "User",
-    // An owner id of 0 is none, as null is (a deferred item: 0 should not mean absent).
-    ...(a.ownerId === null || a.ownerId === 0 ? {} : { id: a.ownerId }),
+    ...(a.ownerId === null ? {} : { id: a.ownerId }),
   };
   const shape = (creator: string) =>
     agentShape(c.origin, owner, {

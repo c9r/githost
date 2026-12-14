@@ -40,6 +40,7 @@ import core0003 from "../../migrations/core/0003-author-chain.sql";
 import core0004 from "../../migrations/core/0004-merged-oid.sql";
 import core0005 from "../../migrations/core/0005-pack-cuts.sql";
 import decisions0002 from "../../migrations/decisions/0002-by-chain.sql";
+import decisions0003 from "../../migrations/decisions/0003-null-ids.sql";
 import record0001 from "../../migrations/record/0001-summary.sql";
 import tree0001 from "../../migrations/tree/0001-mirror.sql";
 import record0002 from "../../migrations/record/0002-projects.sql";
@@ -258,4 +259,5 @@ export const REPO_MIGRATIONS: readonly Migration[] = [
   { aspect: "ci", version: 6, name: "actor-owner", sql: ci0006 },
   { aspect: "access", version: 4, name: "paths", sql: access0004 },
   { aspect: "core", version: 5, name: "pack-cuts", sql: core0005 },
+  { aspect: "decisions", version: 3, name: "null-ids", sql: decisions0003 },
 ];

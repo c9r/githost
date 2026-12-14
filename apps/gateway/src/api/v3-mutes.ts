@@ -20,7 +20,7 @@ import {
 } from "./v3";
 
 function login(c: V3Ctx): string {
-  if (c.subject.type === "Anonymous" || c.subject.id === 0)
+  if (c.subject.type === "Anonymous" || c.subject.id === null)
     return ghFail(401, "Requires authentication");
   return c.subject.login;
 }

@@ -26,7 +26,7 @@ import type { Env } from "../env";
 import { repoStub } from "../env";
 import { authorizeAs } from "../auth/authorize";
 import { changedPaths, type EngineMerge, mergePullNow } from "./merge";
-import type { QueueBody, RepoEvent } from "../events/emit";
+import { actorId, type QueueBody, type RepoEvent } from "../events/emit";
 import { MAX_FOREIGN_REFS } from "../issues/store";
 import type { Kind } from "../registry";
 import { forkDeleted, forkPushOf, syncForkPulls } from "./forks";
@@ -63,7 +63,7 @@ const actorOf = (e: RepoEvent, repo: string) => ({
   repo,
   name: e.actor.login,
   kind: e.actor.kind as Kind,
-  ...(e.actor.id !== 0 ? { id: e.actor.id } : {}),
+  ...(actorId(e.actor) !== null ? { id: actorId(e.actor)! } : {}),
 });
 
 export async function collabConsumer(
@@ -330,7 +330,7 @@ async function mergeableStep(
       {
         name: e.actor.login,
         kind: e.actor.kind as Kind,
-        ...(e.actor.id !== 0 ? { id: e.actor.id } : {}),
+        ...(actorId(e.actor) !== null ? { id: actorId(e.actor)! } : {}),
       },
       step,
     );
@@ -372,11 +372,7 @@ async function queueStep(env: Env, e: RepoEvent): Promise<void> {
   if (p.op === "land") {
     const [job, auth] = await Promise.all([
       stub.queueLandJob(p.number, p.gen),
-      authorizeAs(
-        env,
-        { login: e.actor.login, id: e.actor.id !== 0 ? e.actor.id : null },
-        rn,
-      ),
+      authorizeAs(env, { login: e.actor.login, id: actorId(e.actor) }, rn),
     ]);
     if (job === undefined) return;
     // The enqueuer's path grants (and the hooks rule) cover the pull request's changes, as at

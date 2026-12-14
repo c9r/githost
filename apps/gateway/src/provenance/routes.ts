@@ -74,7 +74,7 @@ async function attach(c: V3Ctx): Promise<Response> {
   const oids = [...new Set(list.map((o) => o.toLowerCase()))];
   const actor = { repo: c.repo.handle, ...c.auth.actor };
   const who = {
-    id: c.auth.subject.id === 0 ? null : c.auth.subject.id,
+    id: c.auth.subject.id,
     admin: c.can("members:admin"),
   };
   const r = await c.stub.attachSessions(actor, who, oids, s.href);

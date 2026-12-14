@@ -66,7 +66,8 @@ export type Membership = {
 
 /** Who is asking, from the credential (Account DO). */
 export interface Subject {
-  id: number;
+  /** The account's id; null for a caller with no account: anonymous, the site administrator's token, a job. */
+  id: number | null;
   login: string;
   type: "User" | "Bot" | "Anonymous";
   siteAdmin: boolean;
@@ -732,10 +733,21 @@ export function queueOwns(r: RepoPolicy, ref: string): boolean {
 
 /** A principal as delegation records it: the stable id first; the login for display. */
 export interface PrincipalRef {
-  id: number;
+  /** null: not known by id yet (matched by login), as for an ask of a login with no account. */
+  id: number | null;
   login: string;
   type?: "User" | "Bot";
 }
+
+/** Two ids name the same account: both known and equal (two missing ids name nobody in common). */
+export const sameId = (a: number | null, b: number | null): boolean =>
+  a !== null && a === b;
+
+/** The same principal: by id when either is known, else by login (any case). */
+export const samePrincipal = (a: PrincipalRef, b: PrincipalRef): boolean =>
+  a.id !== null || b.id !== null
+    ? sameId(a.id, b.id)
+    : a.login.toLowerCase() === b.login.toLowerCase();
 
 export type DecisionKind = "review" | "merge" | "run_approval" | "ask";
 export type DecisionAct = "approve" | "feedback" | "delegate" | "take_back";
@@ -757,7 +769,8 @@ export interface DecisionFacts {
 
 /** Who is acting: from authorize() (role from roleOf, so a delegation never raises it). */
 export interface Decider {
-  id: number;
+  /** null: a caller with no account (anonymous, the site administrator's token, a job). */
+  id: number | null;
   login: string;
   type: "User" | "Bot" | "Anonymous";
   /** A Bot's owner login. */
@@ -830,7 +843,7 @@ export function canDecide(
     status,
     reason,
   });
-  if (who.type === "Anonymous" || who.id === 0)
+  if (who.type === "Anonymous" || who.id === null)
     return no(403, "sign in to decide");
   if (d.state !== "open")
     return no(409, `this decision is already ${d.state.replace("_", " ")}`);
@@ -848,15 +861,16 @@ export function canDecide(
   if (act === "delegate") {
     const to = opts.to;
     if (to === undefined) return no(422, "delegate: name who decides (to)");
-    if (to.id === who.id) return no(422, "delegate: you already decide this");
+    if (sameId(to.id, who.id))
+      return no(422, "delegate: you already decide this");
     if (d.chain.length >= MAX_CHAIN)
       return no(
         422,
         `delegate: a decision is delegated at most ${MAX_CHAIN} times`,
       );
     if (
-      to.id === d.asked_of.id ||
-      d.chain.some((h) => h.from.id === to.id || h.to.id === to.id)
+      samePrincipal(to, d.asked_of) ||
+      d.chain.some((h) => samePrincipal(h.from, to) || samePrincipal(h.to, to))
     )
       return no(422, `delegate: ${to.login} already had this decision`);
     return { ok: true, counts: false };

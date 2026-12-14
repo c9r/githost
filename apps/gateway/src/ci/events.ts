@@ -80,7 +80,7 @@ export function emit(sql: SqlStorage, ev: CiEvent, at = Date.now()): void {
     type: ev.type,
     action: ev.action,
     actor: {
-      id: 0,
+      id: null,
       login: ev.actor.login,
       type: ev.actor.type === "Bot" ? "Bot" : "User",
     },

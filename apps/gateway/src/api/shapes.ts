@@ -18,7 +18,7 @@ export function provisionalId(login: string): number {
     h ^= ch.charCodeAt(0);
     h = Math.imul(h, 0x01000193) >>> 0;
   }
-  // 0 is no id (simpleUser and repoShape read it so), so a hash of 0 becomes 1.
+  // GitHub's ids are positive (and repoShape reads a repository id of 0 as none), so a hash of 0 becomes 1.
   const id = h & 0x3fffffff;
   return id === 0 ? 1 : id;
 }
@@ -27,7 +27,8 @@ export const nodeId = (prefix: string, id: number) =>
   btoa(`${prefix}_${id}`).replace(/=+$/, "");
 
 export interface AccountLike {
-  id?: number | undefined;
+  /** null or absent: no id yet (a login not registered), shown by a provisional one. */
+  id?: number | null | undefined;
   login: string;
   type: "User" | "Bot" | "Organization";
   siteAdmin?: boolean | undefined;
@@ -58,8 +59,7 @@ export function agentOwner(
 
 /** GitHub's "simple user" (owner, actor, collaborator...). */
 export function simpleUser(origin: string, a: AccountLike) {
-  // An id of 0 is no id yet, as undefined is (a deferred item: 0 should not mean absent).
-  const id = a.id === undefined || a.id === 0 ? provisionalId(a.login) : a.id;
+  const id = a.id ?? provisionalId(a.login);
   const api = `${origin}/api/v3/${a.type === "Organization" ? "orgs" : "users"}/${encodeURIComponent(a.login)}`;
   const users = `${origin}/api/v3/users/${encodeURIComponent(a.login)}`;
   return {

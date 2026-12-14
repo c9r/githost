@@ -34,6 +34,7 @@ import { accountStub, registry, repoStub, tenantStub } from "./env";
 import { REACH_PAGE, REACH_RESEND_MS } from "./registry";
 import type { RepoRow as SearchRepoRow, Search } from "./search/meta";
 import {
+  actorId,
   handleOf,
   isOrgEvent,
   type OrgEvent,
@@ -370,8 +371,8 @@ const ownerOf = (handle: string) =>
   handle.includes("/")
     ? handle.slice(0, handle.indexOf("/")).toLowerCase()
     : "acceptance";
-/** The actor's account id for the feed: null for the built-in administrator, which has none (0). */
-const agentId = (ev: RepoEvent) => (ev.actor.id !== 0 ? ev.actor.id : null);
+/** The actor's account id for the feed: null for one with none (the built-in administrator). */
+const agentId = (ev: RepoEvent) => actorId(ev.actor);
 const kindOf = (ev: RepoEvent) =>
   ev.actor.kind ?? (ev.actor.type === "Bot" ? "agent" : "human");
 /** A login from an event's payload, lowercased; null when there isn't one. */

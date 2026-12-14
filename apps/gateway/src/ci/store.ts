@@ -1262,7 +1262,8 @@ export class CiStore {
     }
     if (p === null) return false;
     const subject: Subject = {
-      id: 0,
+      // Matched by login and chain here: the policy's rows name logins.
+      id: null,
       login,
       type: chain.length > 0 ? "Bot" : "User",
       siteAdmin: false,

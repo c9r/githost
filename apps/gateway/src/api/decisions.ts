@@ -50,13 +50,12 @@ const actorOf = (c: V3Ctx) => ({
 });
 const iso = (ms: number | null | undefined) =>
   ms == null ? null : new Date(ms).toISOString();
-type P = { id: number; login: string; type?: string };
+type P = { id: number | null; login: string; type?: string | undefined };
 const who = (c: V3Ctx, p: P | null) =>
   p === null
     ? null
     : simpleUser(c.origin, {
-        // An id of 0 is none (matched by login; a deferred item: 0 should not mean absent).
-        id: p.id === 0 ? undefined : p.id,
+        id: p.id ?? undefined,
         login: p.login,
         type: p.type === "Bot" ? "Bot" : "User",
       });
@@ -137,7 +136,7 @@ const str = (v: unknown, field: string, max: number): string | null => {
 
 function needUser(c: V3Ctx): void {
   // An id of 0 is none (the anonymous subject's, or an account without one yet).
-  if (c.subject.type === "Anonymous" || c.subject.id === 0)
+  if (c.subject.type === "Anonymous" || c.subject.id === null)
     ghFail(401, "Requires authentication");
 }
 

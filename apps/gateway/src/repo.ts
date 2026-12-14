@@ -146,6 +146,7 @@ import {
 } from "./releases/store";
 import { type Base as ShapeBase, releaseJson } from "./releases/shape";
 import {
+  actorId,
   actorOf,
   emit,
   type EventActor,
@@ -349,8 +350,8 @@ export interface Actor {
   repo: string;
   name: string;
   kind: Kind;
-  /** The actor's account id, when the caller knows it (authorize's subject); events carry it. */
-  id?: number;
+  /** The actor's account id, when the caller knows it (authorize's subject; null: it has none); events carry it. */
+  id?: number | null;
   /** A Bot actor's owner login (delegation's author rule: auth/can.ts isAuthorish). */
   owner?: string | null;
   /** That owner's account id (provenance's on_behalf_of), when known. */
@@ -1496,7 +1497,7 @@ export class Repo extends CountedDurableObject<Env> {
     emit(this.sql, {
       type,
       action: (action as string | undefined) ?? null,
-      actor: actorOf(a.name, a.kind, a.id ?? 0),
+      actor: actorOf(a.name, a.kind, a.id ?? null),
       payload: rest,
       at,
       ...(notify !== undefined ? { notify } : {}),
@@ -3176,8 +3177,10 @@ export class Repo extends CountedDurableObject<Env> {
         repo: this.meta("name") ?? "",
         name: p.name,
         kind: p.kind as Kind,
-        // overlap/store.ts stores a pusher without an id as 0.
-        ...(p.id !== undefined && p.id !== 0 ? { id: p.id } : {}),
+        // Rows queued before ids were nullable say 0 for none (actorId).
+        ...(actorId({ id: p.id ?? null, login: p.name, type: "User" }) !== null
+          ? { id: p.id! }
+          : {}),
         owner: p.owner ?? null,
       },
       type,
@@ -5172,12 +5175,12 @@ export class Repo extends CountedDurableObject<Env> {
     d: dec.DecisionRecord | null,
     calls: { n: number },
   ): Promise<PrincipalRef> {
-    // An asker not yet known by id has id 0.
+    // An asker not yet known by id has a null id.
     if (
       d !== null &&
       (login === "@asker" ||
         login.toLowerCase() === d.asked_by.login.toLowerCase()) &&
-      d.asked_by.id !== 0
+      d.asked_by.id !== null
     )
       return d.asked_by;
     // An asker not yet known by id (a request made for the author, a grant from before ids): look them up.

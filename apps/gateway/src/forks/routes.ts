@@ -99,7 +99,7 @@ async function createFork(c: V3Ctx): Promise<Response> {
   const refused =
     s.token !== null ? fineGrainedWrite(s.token, "create-repository") : null;
   if (refused !== null) return ghError(403, refused);
-  const login = s.type === "Anonymous" || s.id === 0 ? undefined : s.login; // the built-in admin has no namespace
+  const login = s.type === "Anonymous" || s.id === null ? undefined : s.login; // the built-in admin has no namespace
   const owner =
     typeof v.organization === "string" && v.organization !== ""
       ? v.organization
