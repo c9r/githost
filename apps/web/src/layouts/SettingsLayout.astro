@@ -77,7 +77,8 @@ const here = links.find((l) => l.key === current);
 <style>
   .settings {
     display: grid;
-    grid-template-columns: minmax(0, 14rem) minmax(0, 48rem);
+    /* The sheets take the rest of the column (ui.md, "Widths"); a field keeps a reading width. */
+    grid-template-columns: minmax(0, 14rem) minmax(0, 1fr);
     gap: var(--space-7);
     align-items: start;
   }

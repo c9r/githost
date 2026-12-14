@@ -43,8 +43,8 @@ export const CEILINGS: Record<string, number> = {
   "[owner]/[repo]/releases/tag/[...tag].astro": 6, // the release by tag (html+json), the tag's commit (one commits call), plus the shell's and page's fixed calls
   "[owner]/[repo]/people.astro": 5, // GET …/collaborators?affiliation=all (a page of 100 with sources, one call), plus the shell's and page's fixed calls
   "[owner]/[repo]/tags.astro": 5, // GET /api/repos/:repo/tags (tags, dates and releases in one call), plus the shell's and page's fixed calls
-  "[owner]/[repo]/blame.astro": 7,
-  "[owner]/[repo]/blob.astro": 8, // the blob, its highlighting, and the latest commit that touched it (one history call, limit 1), the viewer's watches here (Watch), plus the shell's fixed calls
+  "[owner]/[repo]/blame.astro": 8, // the repository and its refs (the branch picker), the blob, its blame, its highlighting, the header's open pull request count, plus the shell's fixed calls (was 7, with no picker)
+  "[owner]/[repo]/blob.astro": 9, // the repository's refs (the branch picker, +1), the blob, its highlighting, and the latest commit that touched it (one history call, limit 1), the viewer's watches here (Watch), plus the shell's fixed calls
   "[owner]/[repo]/commit/[oid].astro": 8, // the commit, its check runs and statuses, the pull request it landed (GET …/commits/:sha/pulls), plus the shell's fixed calls
   "[owner]/[repo]/commits.astro": 8,
   "[owner]/[repo]/compare.astro": 9, // refs, repo, compare, the open pull request for this head and base (branches, writers), plus the shell's and page's fixed calls; a refused "Create pull request" post adds POST /pulls

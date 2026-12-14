@@ -1,5 +1,6 @@
 ---
-// Blame: who last changed each line of a file. Three API calls (the file, its blame, its
+// Blame: who last changed each line of a file, in the file page's frame (RefBar, then one box).
+// Five API calls (the repository and its refs for the branch picker, the file, its blame, its
 // highlighting); the engine caches blame by (commit, path) and highlighting by blob, so revisiting
 // is cheap.
 import Flash from "../../../components/Flash.astro";
@@ -9,7 +10,8 @@ import Who from "../../../components/Who.astro";
 import IdentityMark from "../../../components/IdentityMark.astro";
 import Session from "../../../components/Session.astro";
 import Layout from "../../../layouts/Layout.astro";
-import { blamePath, blobPath, commitPath, commitsPath, identityHue, plural, rawPath, refName, subject, treePath, repoParam } from "../../../lib/format";
+import RefBar from "../../../components/RefBar.astro";
+import { blamePath, blobPath, branchesPath, commitPath, commitsPath, identityHue, plural, rawPath, refName, subject, treePath, repoParam } from "../../../lib/format";
 import type { CommitProvenance } from "../../../lib/collab";
 import { ApiError, overCap, type Blame } from "../../../lib/api";
 import { load } from "../../../lib/page";
@@ -20,13 +22,15 @@ const path = Astro.url.searchParams.get("path") ?? "";
 if (!path) return Astro.redirect(treePath(name, ref), 303);
 const data = await load(Astro, () =>
   Promise.all([
+    Astro.locals.api.repo(name),
+    Astro.locals.api.refs(name),
     Astro.locals.api.blob(name, { ref: ref || undefined, path }),
     // Over the engine's caps blame answers 422 with GitHub's "Timeout" and the reason: shown here.
     Astro.locals.api.blame(name, { ref: ref || undefined, path }).catch((e) => (overCap(e) ? e : Promise.reject(e))),
   ]),
 );
 if (data instanceof Response) return data;
-const [blob, blameOr] = data;
+const [repo, refs, blob, blameOr] = data;
 // Over the engine's caps (a long history): the page's own words and the ways on, not the API's.
 const timedOut = overCap(blameOr);
 const blame: Blame = blameOr instanceof ApiError ? { ref, commit: "", path, lines: 0, ranges: [], commits: {} } : blameOr;
@@ -68,10 +72,11 @@ const people = [...byWho.values()].sort((a, b) => b.lines - a.lines);
 // A commit's provenance shows where its lines first appear; later, its mark and subject alone.
 const seen = new Set<string>();
 ---
-<Layout title={`Blame ${parts.at(-1)} · ${name}`} repo={{ name, tab: "code", code: "files" }}>
-  <FileHead repo={name} ref={shownRef} path={path} view="blame" meta={timedOut ? undefined : [plural(blame.lines, "line"), `${plural(Object.keys(blame.commits).length, "commit")} by ${plural(authors, "author")}`, hl?.language].filter(Boolean).join(" · ")} />
+<Layout title={`Blame ${parts.at(-1)} · ${name}`} repo={{ name, tab: "code", code: "files", detail: repo }}>
   <div class="stack">
+    <RefBar repo={name} current={refs.find((r) => r.name === shownRef || refName(r.name) === shownRef)?.name ?? shownRef} ref={shownRef} branches={refs.filter((r) => r.name.startsWith("refs/heads/")).map((r) => refName(r.name))} tags={refs.filter((r) => r.name.startsWith("refs/tags/")).map((r) => refName(r.name))} defaultBranch={repo.defaultBranch} href={(r) => blamePath(name, r, path)} all={branchesPath(name)} path={path} title />
     <section class="file" aria-label={`Blame of ${path}`}>
+        <FileHead repo={name} ref={shownRef} path={path} view="blame" history meta={timedOut ? undefined : [plural(blame.lines, "line"), `${plural(Object.keys(blame.commits).length, "commit")} by ${plural(authors, "author")}`, hl?.language].filter(Boolean).join(" · ")} />
       {timedOut ? (
         <Flash variant="attention" live title="This file's history is too long to blame in one go.">
           Follow its changes in <a href={commitsPath(name, { ref: shownRef, path })}>the history of this file</a>, or read <a href={rawPath(name, shownRef, path)}>the raw file</a>.

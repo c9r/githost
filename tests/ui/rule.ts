@@ -1134,3 +1134,95 @@ export function rowRule({ tolerance = 1 } = {}): Inset[] {
   }
   return out;
 }
+
+// Widths (design-head, 2026-12-13): a box takes its column's width; the reading measure belongs to
+// the text inside it. A sheet whose row stops well short of the page column's right edge leaves an
+// empty strip under the bars and headers that span the column, and reads as broken on a wide
+// window. A row is the sheet and whatever sits beside it (a sidebar, an outline, the next lane of
+// a board); a card at 760px with its outline beside it and nothing past the outline still fails.
+// Not flagged: a narrow page (.page.narrow), a dialog or menu, a control, a sheet inside a sheet,
+// and a card centered on its own (an error page). A narrow card that fills a narrow column of its
+// own (the sign-in sheet in .auth) takes its column and passes as it is. `slack` px.
+export function widthRule({ slack = 96 } = {}): Inset[] {
+  const out: Inset[] = [];
+  const page = document.querySelector("main .page:not(.narrow)");
+  if (page === null) return out;
+  const probe = document.createElement("div");
+  probe.style.background = "var(--bg-canvas)";
+  document.body.append(probe);
+  const canvas = getComputedStyle(probe).backgroundColor;
+  probe.remove();
+  const isSheet = (el: Element): boolean => {
+    const s = getComputedStyle(el);
+    return (
+      s.backgroundColor === canvas &&
+      parseFloat(s.borderTopWidth) > 0 &&
+      parseFloat(s.borderTopLeftRadius) > 0
+    );
+  };
+  const name = (el: Element): string =>
+    [el.tagName.toLowerCase(), ...el.classList].join(".");
+  for (const el of page.querySelectorAll("*")) {
+    if (!isSheet(el) || !el.checkVisibility()) continue;
+    // A control (a button, a link styled as one, a field) is as wide as its words, not a box.
+    // /-/ui's specimens show each piece alone, at its own width.
+    if (el.matches("a, button, input, select, textarea, summary")) continue;
+    if (el.closest("dialog, [popover], .menu, .specimen-pane") !== null)
+      continue;
+    const parent = el.parentElement;
+    if (parent === null) continue;
+    // A sheet inside a sheet answers to its outer sheet, not to the column.
+    let inner = false;
+    for (
+      let up: Element | null = parent;
+      up !== null && up !== page;
+      up = up.parentElement
+    ) {
+      if (isSheet(up)) inner = true;
+    }
+    if (inner) continue;
+    // Measured against the page's column, not the parent: a wrapper capped at a width (an
+    // article at 44rem) is the same fault one level up.
+    const pr = page.getBoundingClientRect();
+    const pgs = getComputedStyle(page);
+    const r = el.getBoundingClientRect();
+    const edge = pr.right - parseFloat(pgs.paddingRight);
+    if (edge - r.right <= slack) continue;
+    // A card centered on its own (an error, a sign-in) stands alone on purpose.
+    const left = r.left - (pr.left + parseFloat(pgs.paddingLeft));
+    if (Math.abs(left - (edge - r.right)) < 2) continue;
+    // What sits beside it, at any level up to the page (a sidebar, an outline, the next lane of a
+    // board), carries the row on toward the edge; the row must reach it. A card at 760px with its
+    // outline beside it and nothing past the outline still leaves the strip empty.
+    let reach = r.right;
+    for (
+      let at: Element = el;
+      at !== page && at.parentElement !== null;
+      at = at.parentElement
+    ) {
+      // Beside the ancestor's whole height: a short sidebar still owns its track beside a long
+      // main column.
+      const self = at;
+      const box = at.getBoundingClientRect();
+      for (const c of at.parentElement.children) {
+        if (c === self || !c.checkVisibility()) continue;
+        const q = c.getBoundingClientRect();
+        if (
+          q.left >= r.right - 1 &&
+          q.top < box.bottom &&
+          q.bottom > box.top &&
+          q.width > 0
+        )
+          reach = Math.max(reach, q.right);
+      }
+    }
+    const gap = edge - reach;
+    if (gap <= slack) continue;
+    out.push({
+      selector: `${name(parent)} > ${name(el)}`,
+      text: el.textContent.trim().replace(/\s+/g, " ").slice(0, 40),
+      offset: Math.round(gap),
+    });
+  }
+  return out;
+}

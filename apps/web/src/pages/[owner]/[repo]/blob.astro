@@ -3,7 +3,8 @@ import Document from "../../../components/Document.astro";
 import FileHead from "../../../components/FileHead.astro";
 import LatestCommit from "../../../components/LatestCommit.astro";
 import Layout from "../../../layouts/Layout.astro";
-import { blobPath, blamePath, commitPath, bytes, commitsPath, rawPath, refName, treePath, repoParam } from "../../../lib/format";
+import RefBar from "../../../components/RefBar.astro";
+import { blobPath, branchesPath, bytes, commitsPath, rawPath, refName, treePath, repoParam } from "../../../lib/format";
 import { frontMatter, splitTitle } from "../../../lib/doc";
 import { load } from "../../../lib/page";
 import WatchButton from "../../../components/WatchButton.astro";
@@ -25,13 +26,17 @@ const canWatch = Astro.locals.me !== null && watchable(ref);
 // The repository too, handed to the header (so it needn't ask) and naming the default branch Watch compares with.
 const data = await load(Astro, () => Promise.all([
   Astro.locals.api.repo(name),
+  // The branch picker's branches and tags, as a folder's page has them.
+  Astro.locals.api.refs(name),
   canWatch ? Astro.locals.api.watches(name).catch((): Watch[] => []) : Promise.resolve<Watch[]>([]),
   Astro.locals.api.blob(name, { ref: ref || undefined, path }),
   Astro.locals.api.history(name, { ref: ref || undefined, path, limit: 1 }).catch(() => null),
   markdown && !plain ? Astro.locals.api.readme(name, { ref: ref || undefined, path }).catch(() => null) : Promise.resolve(null),
 ]));
 if (data instanceof Response) return data;
-const [repo, watches, blob, hist, rendered] = data;
+const [repo, refs, watches, blob, hist, rendered] = data;
+const shown = ref || (repo.defaultBranch ?? "");
+const current = refs.find((r) => r.name === shown || refName(r.name) === shown)?.name ?? shown;
 const base = repo.defaultBranch ?? "main";
 // The branch shown, by name when the link named one (the page doesn't load the repository to know
 // whether that's the default); findWatch tells a default-branch watch from either way.
@@ -55,28 +60,31 @@ const raw = rawPath(name, ref, path);
 const image = /\.(png|jpe?g|gif|webp|avif|svg|ico)$/i.test(path);
 ---
 <Layout title={`${parts.at(-1)} · ${name}`} repo={{ name, tab: "code", code: "files", detail: repo }}>
-  <FileHead repo={name} ref={ref} path={path} view={preview ? "preview" : "code"} markdown={markdown} titled={titled} meta={[lines ? `${lines.length} lines` : null, hl?.language, bytes(blob.size)].filter(Boolean).join(" · ")}>
-    {canWatch && <WatchButton slot="actions" size="md" repo={name} glob={fileGlob(path)} ref={on} base={base} watching={findWatch(watches, fileGlob(path), on, base) !== undefined} what={path} />}
-  </FileHead>
-  {preview ? (
-    <Document html={preview.html} facts={frontMatter(blob.encoding === "utf-8" ? blob.content : null)} commit={latest} commitHref={latest ? commitPath(name, latest.oid) : null} truncated={preview.truncated ? `${blobPath(name, ref, path)}&plain=1` : null} />
-  ) : (
   <div class="stack">
+    <RefBar repo={name} current={current} ref={shown} branches={refs.filter((r) => r.name.startsWith("refs/heads/")).map((r) => refName(r.name))} tags={refs.filter((r) => r.name.startsWith("refs/tags/")).map((r) => refName(r.name))} defaultBranch={repo.defaultBranch} href={(r) => blobPath(name, r, path)} all={branchesPath(name)} path={path} title={!titled}>
+      {canWatch && <WatchButton repo={name} glob={fileGlob(path)} ref={on} base={base} watching={findWatch(watches, fileGlob(path), on, base) !== undefined} what={path} />}
+    </RefBar>
     <section class="file" aria-label={`Contents of ${path}`}>
-      {latest && <LatestCommit repo={name} commit={latest} />}
-      <h2 class="sr-only">Contents</h2>
-      <div class="body" tabindex="0" role="region" aria-label="File contents, scrollable">
-        {lines ? (
-          <table class="code hl"><tbody>{html
-            ? html.map((l, i) => <tr id={`L${i + 1}`}><td class="ln">{i + 1}</td><td set:html={l} /></tr>)
-            : lines.map((l, i) => <tr id={`L${i + 1}`}><td class="ln">{i + 1}</td><td>{l}</td></tr>)}</tbody></table>
-        ) : image ? (
-          <div class="image-view"><img src={raw} alt={`${parts.at(-1) ?? path}, as an image`} /></div>
-        ) : <p class="panel-pad muted">{blob.binary ? "Binary file, not shown." : "File too large to show here."} Use the raw link to download it.</p>}
-      </div>
+      {latest && <LatestCommit repo={name} commit={latest} history={commitsPath(name, { ref: ref || null, path })} />}
+      <FileHead repo={name} ref={ref} path={path} view={preview ? "preview" : "code"} markdown={markdown} history={latest === null} meta={[lines ? `${lines.length} lines` : null, hl?.language, bytes(blob.size)].filter(Boolean).join(" · ")} />
+      {preview ? (
+        <Document html={preview.html} facts={frontMatter(blob.encoding === "utf-8" ? blob.content : null)} truncated={preview.truncated ? `${blobPath(name, ref, path)}&plain=1` : null} />
+      ) : (
+        <>
+          <h2 class="sr-only">Contents</h2>
+          <div class="body" tabindex="0" role="region" aria-label="File contents, scrollable">
+            {lines ? (
+              <table class="code hl"><tbody>{html
+                ? html.map((l, i) => <tr id={`L${i + 1}`}><td class="ln">{i + 1}</td><td set:html={l} /></tr>)
+                : lines.map((l, i) => <tr id={`L${i + 1}`}><td class="ln">{i + 1}</td><td>{l}</td></tr>)}</tbody></table>
+            ) : image ? (
+              <div class="image-view"><img src={raw} alt={`${parts.at(-1) ?? path}, as an image`} /></div>
+            ) : <p class="panel-pad muted">{blob.binary ? "Binary file, not shown." : "File too large to show here."} Use the raw link to download it.</p>}
+          </div>
+        </>
+      )}
     </section>
   </div>
-  )}
 </Layout>
 <style>
   /* An image file, at its size up to the column, on a quiet ground (transparency reads against it). */

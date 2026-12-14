@@ -3,7 +3,8 @@
  * The ref context over a repository's files: one row with the branch picker, the path inside the
  * repository (each folder a link, the repository's name first), and the page's actions at the
  * right end (Watch, Clone), on one center line. GitHub's code view sets it this way: what you are
- * looking at, and where, said once. The commit and History are the FileList's first row.
+ * looking at, and where, said once. The commit and History are the box's first row (FileList, a
+ * file's box). A file's page shows the same row, its name last.
  *
  * @example <RefBar repo={name} current="refs/heads/main" branches={["main"]} tags={[]} defaultBranch="main"
  *   href={(r) => treePath(name, r)} all={branchesPath(name)} path="src/lib"><CloneMenu … /></RefBar>
@@ -23,8 +24,11 @@ interface Props {
   all?: string;
   /** The folder or file shown, inside the repository; "" at the root (no path is shown). */
   path?: string;
+  /** The path's last part is the page's h1 (a file's name; not when a document brings its own). */
+  title?: boolean;
 }
-const { repo, current, ref, branches, tags, defaultBranch, href, all, path = "" } = Astro.props;
+const { repo, current, ref, branches, tags, defaultBranch, href, all, path = "", title = false } = Astro.props;
+const Last = title ? "h1" : "span";
 const parts = path === "" ? [] : path.split("/");
 const short = repo.slice(repo.indexOf("/") + 1);
 ---
@@ -35,7 +39,7 @@ const short = repo.slice(repo.indexOf("/") + 1);
       <ol>
         <li><a href={treePath(repo, ref)}>{short}</a></li>
         {parts.map((p, i) => (
-          <li>{i === parts.length - 1 ? <span aria-current="page">{p}</span> : <a href={treePath(repo, ref, parts.slice(0, i + 1).join("/"))}>{p}</a>}</li>
+          <li>{i === parts.length - 1 ? <Last class="refbar-here" aria-current="page">{p}</Last> : <a href={treePath(repo, ref, parts.slice(0, i + 1).join("/"))}>{p}</a>}</li>
         ))}
       </ol>
     </nav>
@@ -53,6 +57,6 @@ const short = repo.slice(repo.indexOf("/") + 1);
   .refbar-path a { color: var(--fg-accent); text-decoration: none; }
   .refbar-path li:first-child a { font-weight: var(--fw-semibold); }
   .refbar-path a:hover { text-decoration: underline; }
-  .refbar-path [aria-current] { font-weight: var(--fw-semibold); color: var(--fg-default); }
+  .refbar-path .refbar-here { display: inline; margin: 0; font: inherit; font-weight: var(--fw-semibold); color: var(--fg-default); }
   .refbar-act { display: flex; align-items: center; gap: var(--space-2); margin-left: auto; }
 </style>
