@@ -93,7 +93,11 @@ export type Change =
   /** A session's goal now (`owner/name#12`, `owner/name:path`), or "" cleared. */
   | { kind: "goal"; to: string }
   | { kind: "edited"; field: "title" | "body" | "labels" | "milestone" }
-  | { kind: "state"; to: "open" | "closed" }
+  | { kind: "state"; to: "open" | "closed" | "decided" }
+  /** A decision asked of you (`for:`), or no longer. */
+  | { kind: "asked"; on: boolean }
+  /** Feedback added to a decision you asked. */
+  | { kind: "feedback" }
   | {
       kind: "head";
       from: string;
@@ -710,7 +714,14 @@ function changeOf(
     case "milestone":
       return { kind: "edited", field: k };
     case "state":
-      return { kind: "state", to: to === "closed" ? "closed" : "open" };
+      return {
+        kind: "state",
+        to: to === "closed" || to === "decided" ? to : "open",
+      };
+    case "asked":
+      return { kind: "asked", on: to === "1" };
+    case "feedback":
+      return { kind: "feedback" };
     case "head":
       return { kind: "head", from, to };
     case "range":
@@ -745,7 +756,11 @@ function say(c: Change): string {
     case "edited":
       return `${c.field} edited`;
     case "state":
-      return c.to === "closed" ? "closed" : "reopened";
+      return c.to === "open" ? "reopened" : c.to;
+    case "asked":
+      return c.on ? "decision asked of you" : "no longer asked of you";
+    case "feedback":
+      return "feedback";
     case "head":
       return `head ${short(c.from)}..${short(c.to)}`;
     case "range":

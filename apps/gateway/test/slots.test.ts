@@ -1398,3 +1398,81 @@ describe("a session's goal (events/goal.ts)", () => {
     ).toBeUndefined();
   });
 });
+
+describe("decision files (repo/record-notify.ts)", () => {
+  it("asked, then reworded within the settle, is one line; feedback and a decision reach the asker", async () => {
+    const { login, run } = inbox();
+    await run((sql) => {
+      const file = (
+        v: number,
+        reason: string,
+        now: Record<string, string>,
+        was: Record<string, string>,
+      ): SlotDelivery => ({
+        ...d(login, reason, v, now, was, "ana"),
+        subject: {
+          type: "File",
+          path: "decisions/cache.md",
+          title: "Cache the tiles?",
+          url: "/acme/web/blob?path=decisions%2Fcache.md",
+        },
+      });
+      deliverSlot(
+        sql,
+        file(
+          1,
+          "decision",
+          { asked: "1", body: "a" },
+          { asked: "0", body: "a" },
+        ),
+        T,
+        SETTLE,
+      );
+      deliverSlot(
+        sql,
+        file(2, "decision", { body: "b" }, { body: "a" }),
+        T + 10_000,
+        SETTLE,
+      );
+      const fired = fireDue(sql, T + 120_000);
+      expect(fired.map((f) => [f.reason, f.change.text])).toEqual([
+        ["decision", "decision asked of you, body edited by ana"],
+      ]);
+    });
+    const asker = inbox();
+    await asker.run((sql) => {
+      const file = (
+        v: number,
+        reason: string,
+        now: Record<string, string>,
+        was: Record<string, string>,
+      ): SlotDelivery => ({
+        ...d(asker.login, reason, v, now, was, "bo"),
+        subject: {
+          type: "File",
+          path: "decisions/cache.md",
+          title: "Cache the tiles?",
+          url: "u",
+        },
+      });
+      deliverSlot(
+        sql,
+        file(1, "comment", { feedback: "c3" }, { feedback: "" }),
+        T,
+        SETTLE,
+      );
+      deliverSlot(
+        sql,
+        file(2, "state_change", { state: "decided" }, { state: "open" }),
+        T + 5_000,
+        SETTLE,
+      );
+      expect(
+        fireDue(sql, T + 120_000).map((f) => [f.reason, f.change.text]),
+      ).toEqual([
+        // The thread keeps the stronger reason; the line says both.
+        ["comment", "feedback, decided by bo"],
+      ]);
+    });
+  });
+});
