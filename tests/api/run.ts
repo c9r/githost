@@ -2733,6 +2733,39 @@ async function main() {
           );
         },
       );
+    // The orphan sweep: a pack a failed push or merge left in R2, which nothing lists, is deleted
+    // once it's old enough; a young one and listed packs stay. Its own host, with an 8-second "day"
+    // (tests/api/orphans.ts).
+    if (server !== null)
+      await check(
+        "forks: a pack a failed push or merge left in R2 is deleted by the orphan sweep; a fork's packs stay (own host)",
+        async () => {
+          const r = await new Promise<{ code: number | null; out: string }>(
+            (resolve) => {
+              const c = spawn(
+                process.execPath,
+                [join(root, "tests/api/orphans.ts"), "--serve"],
+                {
+                  cwd: root,
+                  env: { ...process.env, PORT: "", ACCEPTANCE_TOKEN: TOKEN },
+                  stdio: ["ignore", "pipe", "pipe"],
+                },
+              );
+              let out = "";
+              c.stdout.on("data", (d: Buffer) => (out += d));
+              c.stderr.on("data", (d: Buffer) => (out += d));
+              c.on("exit", (code) => resolve({ code, out }));
+            },
+          );
+          expect(
+            r.code === 0,
+            `orphans.ts exited ${r.code}:\n${r.out
+              .split("\n")
+              .filter((l) => /PASS|FAIL|Error/.test(l))
+              .join("\n")}`,
+          );
+        },
+      );
   } // part "forks"
 
   // ---- part "fetch": filters, deepen-not and the Worker's incremental fetches, with real git

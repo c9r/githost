@@ -362,8 +362,8 @@ async function route(req: Request, env: Env): Promise<Response> {
   if (isAcceptanceApi(req.method, path)) return acceptance(req, env, url);
   if (path === "/api/dev/clock")
     return devClock(req, env, isAdminRequest(req, env));
-  if (path === "/api/dev/r2" && req.method === "GET")
-    return devR2(url, env, isAdminRequest(req, env));
+  if (path === "/api/dev/r2" && (req.method === "GET" || req.method === "PUT"))
+    return devR2(req, url, env, isAdminRequest(req, env));
   // githost as the OAuth authorization server for /mcp (oauth/oauth.ts): metadata, authorize, token, connections.
   if (isOAuthPath(path)) return oauth(req, env, url);
   // githost's MCP server (mcp/mcp.ts): each tool is a route here, called in-process, inside one meter.

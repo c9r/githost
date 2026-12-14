@@ -458,6 +458,8 @@ function startWrangler(): ChildProcess {
       ...varIfSet("CI_MAX_INFLIGHT_DISPATCHES"),
       // The repack merge cap in bytes (apps/gateway/src/packstore.ts; default 4 GiB); the engine reads the same variable.
       ...varIfSet("REPACK_MAX_BYTES", "GITHOST_REPACK_MAX_BYTES"),
+      // How old an unlisted pack in R2 must be before the orphan sweep collects it (ms; default a day). Tests only.
+      ...varIfSet("ORPHAN_AGE_MS", "GITHOST_ORPHAN_AGE_MS"),
       // Rate limits, tests only (tests/api/limits.ts): JSON overrides of the defaults (apps/gateway/src/accounts/ratelimit.ts). Never in production.
       ...varIfSet("RATE_LIMITS", "GITHOST_RATE_LIMITS"),
       // Sign-in providers (docs/selfhost/signin.md): AUTH_* and ADMIN_CLAIM pass through as given (tests/signin
