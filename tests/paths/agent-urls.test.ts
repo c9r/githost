@@ -15,12 +15,12 @@ const LOGINS = [
   "q/a?b#c",
 ];
 
-test("the gateway's agentPage is the web's agentPath", () => {
+void test("the gateway's agentPage is the web's agentPath", () => {
   for (const login of LOGINS)
     assert.equal(agentPage(login), agentPath(login), login);
 });
 
-test("an owned agent's page is /agents/<owner>/<name>, each segment encoded", () => {
+void test("an owned agent's page is /agents/<owner>/<name>, each segment encoded", () => {
   assert.equal(agentPage("acme/reviewer"), "/agents/acme/reviewer");
   assert.equal(agentPage("x/y z"), "/agents/x/y%20z");
   assert.equal(agentPage("q/a?b#c"), "/agents/q/a%3Fb%23c");
