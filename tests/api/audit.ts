@@ -152,7 +152,7 @@ export const CEILINGS: Record<string, number> = {
   "DELETE {repo}/issues/{n}/assignees": 5,
   "DELETE {repo}/issues/{n}/labels/{name}": 5,
   "DELETE {repo}/issues/{n}/reactions/{id}": 4,
-  "DELETE {repo}/issues/comments/{n}": 5,
+  "DELETE {repo}/issues/comments/{n}": 9, // a comment file: the id read, then DELETE …/entries/{entry}
   "DELETE {repo}/pulls/{n}/requested_reviewers": 6, // as {v3}: the same handler
   "DELETE {repo}/pulls/{n}/threads/{n}/resolution": 6,
   "DELETE {v3}/branches/{branch}/protection": 2,
@@ -160,8 +160,8 @@ export const CEILINGS: Record<string, number> = {
   "DELETE {v3}/pulls/{n}/requested_reviewers": 6,
   "DELETE {v3}/pulls/{n}/threads/{n}/resolution": 6,
   // The same handlers as their {repo} forms, audited there at the worst case (tests/api/conversation.ts calls these).
-  "DELETE {v3}/issues/comments/{n}": 5,
-  "PATCH {v3}/issues/comments/{n}": 6,
+  "DELETE {v3}/issues/comments/{n}": 9,
+  "PATCH {v3}/issues/comments/{n}": 10,
   "POST {v3}/pulls/{n}/comments": 8,
   "GET {repo}/assignees": 4,
   "GET {repo}/assignees/{login}": 4,
@@ -239,14 +239,14 @@ export const CEILINGS: Record<string, number> = {
   "PATCH {repo}/conversations/{subject}/entries/{entry}": 8, // as PATCH: a comment file's read and commit, ≤ 2 rounds
   "DELETE {repo}/conversations/{subject}/entries/{entry}": 8,
   "PATCH {repo}/issues/{n}": 11, // an issue file: the miss, the file, its conversation's PATCH (≤ 5 past auth), the file again
-  "PATCH {repo}/issues/comments/{n}": 6,
+  "PATCH {repo}/issues/comments/{n}": 10, // a comment file: the id read, PATCH …/entries/{entry}, the read again
   "PATCH {repo}/labels/{name}": 4,
   "PATCH {repo}/pulls/{n}": 7,
   "PATCH {v3}/issues/{n}": 11,
   "PATCH {v3}/pulls/{n}": 7,
   "POST {repo}/issues": 6,
   "POST {repo}/issues/{n}/assignees": 6,
-  "POST {repo}/issues/{n}/comments": 9, // an issue file: the miss, the file, its conversation's POST entries (≤ 4 past auth)
+  "POST {repo}/issues/{n}/comments": 10, // an issue file: the miss, the file, its conversation's POST entries (≤ 4 past auth), the new comment's id
   "POST {repo}/issues/{n}/labels": 5,
   "POST {repo}/issues/{n}/reactions": 6,
   "POST {repo}/issues/comments/{n}/reactions": 6,
@@ -260,7 +260,7 @@ export const CEILINGS: Record<string, number> = {
   // Push hooks on the head branch's move: a Loader call, the code on a cold isolate, the runs: +3.
   "POST {repo}/pulls/{n}/suggestions": 12,
   "POST {v3}/issues": 6,
-  "POST {v3}/issues/{n}/comments": 9,
+  "POST {v3}/issues/{n}/comments": 10,
   "POST {v3}/issues/{n}/labels": 5,
   "POST {v3}/labels": 4,
   "POST {v3}/milestones": 4,

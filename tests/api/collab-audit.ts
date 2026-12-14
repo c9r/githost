@@ -589,16 +589,21 @@ export async function collabAudit(t: Helpers) {
         200,
         "its comments",
       );
+      const y = await call<{ id: number }>("POST", `${issue}/comments`, {
+        ...as,
+        body: { body: "y" },
+      });
+      eq(y.status, 201, "a comment by number");
+      // The comment file by its REST id: read, edited and deleted through its conversation.
+      const byId = `/api/repos/${C}/issues/comments/${y.json.id}`;
+      eq((await call("GET", byId, as)).status, 200, "the comment file by id");
       eq(
-        (
-          await call("POST", `${issue}/comments`, {
-            ...as,
-            body: { body: "y" },
-          })
-        ).status,
-        201,
-        "a comment by number",
+        (await call("PATCH", byId, { ...as, body: { body: "y, edited" } }))
+          .status,
+        200,
+        "edited by id",
       );
+      eq((await call("DELETE", byId, as)).status, 204, "deleted by id");
       eq(
         (await call("PATCH", issue, { ...as, body: { state: "open" } })).status,
         200,

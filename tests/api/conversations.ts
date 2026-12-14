@@ -1432,6 +1432,56 @@ export async function run(t: Helpers) {
         [201, ["Seen it.", "Fixed on main."]],
         `a comment by number is a comment file: ${said.text}`,
       );
+      // A comment file's id names that file while it's there: deleting one before it leaves the
+      // next one's id on the next one, and the deleted one's id names nothing.
+      type Said = { id: number; body: string; githost: { path: string } };
+      const third = await ok<Said>("POST", `${issues}/${n}/comments`, {
+        ...as,
+        body: { body: "Third." },
+      });
+      const cached = await ok<Said[]>("GET", `${issues}/${n}/comments`, as);
+      const fixed = must(
+        cached.find((c) => c.body === "Fixed on main."),
+        "the second comment",
+      );
+      const gone = await call("DELETE", `${issues}/comments/${fixed.id}`, as);
+      const byStale = await call<Said>(
+        "PATCH",
+        `${issues}/comments/${third.id}`,
+        { ...as, body: { body: "Third, edited." } },
+      );
+      const again = await call("PATCH", `${issues}/comments/${fixed.id}`, {
+        ...as,
+        body: { body: "Back?" },
+      });
+      const read = await call<Said>(
+        "GET",
+        `${issues}/comments/${third.id}`,
+        as,
+      );
+      eq(
+        [
+          cached.find((c) => c.body === "Third.")?.id === third.id,
+          gone.status,
+          byStale.status,
+          byStale.json.githost.path === third.githost.path,
+          again.status,
+          read.json.body,
+          (await ok<Said[]>("GET", `${issues}/${n}/comments`, as)).map(
+            (c) => c.body,
+          ),
+        ],
+        [
+          true,
+          204,
+          200,
+          true,
+          404,
+          "Third, edited.",
+          ["Seen it.", "Third, edited."],
+        ],
+        `a comment file's id outlives the comments before it: ${byStale.text}`,
+      );
       const retitled = await call("PATCH", `${issues}/${n}`, {
         ...as,
         body: { title: "Renamed" },

@@ -73,6 +73,40 @@ export function readConversation(
     : issueConversation(sql, id.number, cursor);
 }
 
+/** An index entry as a conversation's, with its author's kind (`asked_author`'s). */
+function fileEntry(e: record.Entry, kind: string | null): Entry {
+  return {
+    id: e.path,
+    author:
+      e.author === null
+        ? null
+        : {
+            login: e.author.login,
+            name: e.author.name,
+            kind: kind === "user" || kind === "agent" ? kind : null,
+            pushed_by: e.author.pushed_by,
+          },
+    at: e.author?.at ?? null,
+    markdown: e.markdown,
+    truncated: e.truncated,
+    edited: e.edited,
+  };
+}
+
+/**
+ * The comment file a REST id names (record.ts fileCommentById), as a conversation entry with its
+ * issue file's path and number; null when the id names no comment the index holds. One read.
+ */
+export function fileComment(
+  sql: SqlStorage,
+  id: number,
+): { issue: string; number: number | null; entry: Entry } | null {
+  const c = record.fileCommentById(sql, id);
+  return c === null
+    ? null
+    : { issue: c.issue, number: c.number, entry: fileEntry(c.entry, c.kind) };
+}
+
 function fileConversation(
   sql: SqlStorage,
   path: string,
@@ -93,25 +127,8 @@ function fileConversation(
       .toArray()
       .map((r) => [r.path, r]),
   );
-  const entry = (e: record.Entry): Entry => {
-    const kind = rows.get(e.path)?.kind;
-    return {
-      id: e.path,
-      author:
-        e.author === null
-          ? null
-          : {
-              login: e.author.login,
-              name: e.author.name,
-              kind: kind === "user" || kind === "agent" ? kind : null,
-              pushed_by: e.author.pushed_by,
-            },
-      at: e.author?.at ?? null,
-      markdown: e.markdown,
-      truncated: e.truncated,
-      edited: e.edited,
-    };
-  };
+  const entry = (e: record.Entry): Entry =>
+    fileEntry(e, rows.get(e.path)?.kind ?? null);
   const opening = entry(c.opening);
   const comments = c.comments.map(entry);
   const column = first(c.front[keys?.column ?? "state"]);
