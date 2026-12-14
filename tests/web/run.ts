@@ -2171,7 +2171,7 @@ try {
       // A user's profile is /<login>, as on GitHub: it renders there, says User, and its forms post
       // there. /agents/<login> answers 301 to it, keeping ?tab=.
       await api("POST", "/api/principals", {
-        body: { name: "una", kind: "human" },
+        body: { name: "una", kind: "user" },
       });
       const una = await b.get("/una");
       expect(
