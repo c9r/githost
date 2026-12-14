@@ -13,7 +13,7 @@ import type { Env } from "../env";
 import { repoStub, tenantStub } from "../env";
 import { tenantOfRepo } from "../events/tenant-reads";
 import type { Kind } from "../registry";
-import type { RepoEvent } from "../events/emit";
+import { actorId, type RepoEvent } from "../events/emit";
 import { parseRepo, storageKey } from "../accounts/names";
 
 /** Handles (`name` for acceptance repositories, else `owner/name`) name Repo DOs by full name. */
@@ -67,7 +67,7 @@ export async function forkDeleted(env: Env, e: RepoEvent): Promise<void> {
   const a = {
     name: e.actor.login,
     kind: e.actor.kind as Kind,
-    ...(e.actor.id !== 0 ? { id: e.actor.id } : {}),
+    ...(actorId(e.actor) !== null ? { id: actorId(e.actor)! } : {}),
   };
   for (const o of l.outgoing_pulls.slice(0, FORK_LINKS_ON_DELETE)) {
     const r = await stubOf(env, o.base).collab(
@@ -100,7 +100,7 @@ export function forkPushOf(e: RepoEvent): ForkPush | undefined {
     head: p.after,
     agent: e.actor.login,
     agentKind: e.actor.kind as Kind,
-    ...(e.actor.id !== 0 ? { agentId: e.actor.id } : {}),
+    ...(actorId(e.actor) !== null ? { agentId: actorId(e.actor)! } : {}),
     pulls: p.outgoing_pulls,
   };
 }

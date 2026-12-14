@@ -34,7 +34,7 @@ import { connectorScope } from "../oauth/scope";
 export { ACCEPTANCE_ORG };
 
 export const ANONYMOUS: Subject = {
-  id: 0,
+  id: null,
   login: "",
   type: "Anonymous",
   siteAdmin: false,
@@ -44,7 +44,7 @@ export const ANONYMOUS: Subject = {
   token: null,
 };
 export const SITE_ADMIN: Subject = {
-  id: 0,
+  id: null,
   login: "admin",
   type: "User",
   siteAdmin: true,
@@ -273,7 +273,7 @@ export async function chargeDeferred(env: Env): Promise<void> {
 function jobAuth(c: JobClaims): Authenticated {
   return {
     subject: {
-      id: 0,
+      id: null,
       login: JOB_ACTOR,
       type: "Bot",
       siteAdmin: false,
@@ -793,7 +793,7 @@ export async function subjectHere(
   }
   const s = a.subject;
   const login =
-    s.type === "Anonymous" || (s.siteAdmin && s.id === 0) ? null : s.login;
+    s.type === "Anonymous" || (s.siteAdmin && s.id === null) ? null : s.login;
   const got =
     part !== null && login !== null
       ? await facts(part.owner, login)

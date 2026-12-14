@@ -15,8 +15,7 @@ async function getUser(c: V3Ctx): Promise<Response> {
   const a = c.auth?.account ?? null;
   return ghJson(
     fullUser(c.origin, {
-      // An id of 0 is none (the anonymous subject's; a deferred item: 0 should not mean absent).
-      id: s.id === 0 ? undefined : s.id,
+      id: s.id ?? undefined,
       login: s.login,
       type: s.type === "Bot" ? "Bot" : "User",
       siteAdmin: s.siteAdmin,

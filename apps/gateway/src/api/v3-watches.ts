@@ -26,7 +26,7 @@ const R = "/repos/:owner/:repo";
 
 /** A repository route's caller must be someone: a watch is theirs. */
 function signedIn(c: V3Ctx): string {
-  if (c.subject.type === "Anonymous" || c.subject.id === 0)
+  if (c.subject.type === "Anonymous" || c.subject.id === null)
     ghFail(401, "Requires authentication");
   return c.subject.login;
 }

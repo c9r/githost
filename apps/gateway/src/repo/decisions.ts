@@ -19,6 +19,7 @@ import {
   type DecisionKind,
   MAX_CHAIN,
   type PrincipalRef,
+  sameId,
 } from "../auth/can";
 import type { Kind } from "../registry";
 import { readMeta } from "./access";
@@ -106,14 +107,14 @@ export interface DecisionRecord {
 export interface DecisionDb {
   sql: SqlStorage;
   emit(
-    a: { repo: string; name: string; kind: Kind; id?: number },
+    a: { repo: string; name: string; kind: Kind; id?: number | null },
     type: string,
     data: Record<string, unknown>,
     at?: number,
   ): void;
   /** Append to an issue or pull request's timeline (issues/store.ts timeline). */
   timeline(
-    a: { repo: string; name: string; kind: Kind; id?: number },
+    a: { repo: string; name: string; kind: Kind; id?: number | null },
     n: number,
     event: string,
     data: Record<string, unknown>,
@@ -130,13 +131,13 @@ type DecisionRow = {
   title: string;
   question: string | null;
   state: DecisionRecord["state"];
-  asked_by_id: number;
+  asked_by_id: number | null;
   asked_by_login: string;
   asked_by_type: string;
-  asked_of_id: number;
+  asked_of_id: number | null;
   asked_of_login: string;
   asked_of_type: string;
-  holder_id: number;
+  holder_id: number | null;
   holder_login: string;
   holder_type: string;
   author_login: string | null;
@@ -156,16 +157,20 @@ type DecisionRow = {
   updated_at: number;
 };
 type HopRow = {
-  from_id: number;
+  from_id: number | null;
   from_login: string;
   from_type: string;
-  to_id: number;
+  to_id: number | null;
   to_login: string;
   to_type: string;
   note: string | null;
   at: number;
 };
-const p = (id: number, login: string, type: string | null): PrincipalRef => ({
+const p = (
+  id: number | null,
+  login: string,
+  type: string | null,
+): PrincipalRef => ({
   id,
   login,
   type: type === "Bot" ? "Bot" : "User",
@@ -253,12 +258,8 @@ export function legacyVerdictCounts(
   );
 }
 
-/**
- * A Decider's id: an actor whose id isn't known (absent, or 0) is -1, which matches no principal
- * (a principal's 0 means "match by login", which a decider without an id mustn't get).
- */
-const deciderId = (id: number | undefined): number =>
-  id === undefined || id === 0 ? -1 : id;
+/** A Decider's id: null for an actor whose id isn't known, which matches no principal (sameId). */
+const deciderId = (id: number | null | undefined): number | null => id ?? null;
 
 /** A Decider's owner (a Bot's), and the owner's id only alongside it. */
 function deciderOwner(
@@ -320,8 +321,8 @@ export function decisionDbOf(db: Db): DecisionDb {
   };
 }
 
-/** A login's pinned id from the access table (0: not known yet, pinned when they act). */
-function idOf(sql: SqlStorage, login: string): number {
+/** A login's pinned id from the access table (null: not known yet, pinned when they act). */
+function idOf(sql: SqlStorage, login: string): number | null {
   try {
     return (
       sql
@@ -329,10 +330,10 @@ function idOf(sql: SqlStorage, login: string): number {
           "SELECT account_id AS id FROM collaborators WHERE login_lc = ?",
           login.toLowerCase(),
         )
-        .toArray()[0]?.id ?? 0
+        .toArray()[0]?.id ?? null
     );
   } catch {
-    return 0;
+    return null;
   }
 }
 
@@ -496,7 +497,7 @@ export type Actor = {
   name: string;
   kind: Kind;
   // id, owner and ownerId as the stores' actors (and authorize.ts's) say them.
-  id?: number;
+  id?: number | null;
   owner?: string | null;
   ownerId?: number | null;
   chain?: { id: number; login: string; type: "User" | "Bot" }[] | undefined;
@@ -588,7 +589,7 @@ export function withDelegators(d: DecisionRecord) {
 /** A list's filters; null: not filtered by it. */
 export interface ListFilter {
   state: "open" | "closed" | "all";
-  /** The holder: by id (0: match by login only). Each filter: undefined filters nothing. */
+  /** The holder: by id, and by login where the row has no id yet. Each filter: undefined filters nothing. */
   holder: PrincipalRef | undefined;
   kind: DecisionKind | undefined;
   subject: number | undefined;
@@ -606,7 +607,7 @@ export function listDecisions(
   else if (f.state === "closed") where.push("state != 'open'");
   if (f.holder !== undefined) {
     where.push(
-      "(holder_id = ? OR (holder_id = 0 AND lower(holder_login) = ?))",
+      "(holder_id = ? OR (holder_id IS NULL AND lower(holder_login) = ?))",
     );
     args.push(f.holder.id, f.holder.login.toLowerCase());
   }
@@ -693,7 +694,7 @@ function emitDecision(
     {
       action,
       decision: withDelegators(d),
-      actor_id: a.id ?? 0,
+      actor_id: a.id ?? null,
       on_behalf_of: d.chain[0]?.from ?? null,
       chain: d.chain,
       note: d.note,
@@ -755,7 +756,7 @@ export function askDecision(
 ): { decision: DecisionRecord; created: boolean } {
   const dup = db.sql
     .exec<DecisionRow>(
-      "SELECT * FROM decisions WHERE kind = ? AND subject = ? AND state = 'open' AND (asked_of_id = ? AND asked_of_id != 0 OR lower(asked_of_login) = ?) AND (question IS ? OR question = ?) LIMIT 1",
+      "SELECT * FROM decisions WHERE kind = ? AND subject = ? AND state = 'open' AND (asked_of_id = ? OR lower(asked_of_login) = ?) AND (question IS ? OR question = ?) LIMIT 1",
       q.kind,
       q.subject,
       q.asked_of.id,
@@ -874,9 +875,10 @@ export function actOn(
   now: number,
 ): ActOutcome {
   let d = getDecision(db.sql, input.id) ?? refuse(404, "decision not found");
-  // An id not known yet (0) is pinned the first time its login acts.
+  // An id not known yet (null) is pinned the first time its login acts.
   if (
-    d.holder.id === 0 &&
+    d.holder.id === null &&
+    who.id !== null &&
     d.holder.login.toLowerCase() === who.login.toLowerCase()
   ) {
     db.sql.exec(
@@ -884,7 +886,7 @@ export function actOn(
       who.id,
       d.id,
     );
-    if (d.asked_of.id === 0)
+    if (d.asked_of.id === null)
       db.sql.exec(
         "UPDATE decisions SET asked_of_id = ? WHERE id = ?",
         who.id,
@@ -921,7 +923,7 @@ export function actOn(
     case "take_back": {
       // Back to the one taking it back; the hops after theirs are undone (kept in the events).
       const from = d.holder;
-      const mine = d.chain.findIndex((h) => h.from.id === who.id);
+      const mine = d.chain.findIndex((h) => sameId(h.from.id, who.id));
       db.sql.exec(
         "DELETE FROM decision_hops WHERE decision = ? AND seq > ?",
         d.id,
@@ -1004,7 +1006,7 @@ export function settleBy(
     const cur = getDecision(db.sql, id)!;
     const who = actorDecider(a);
     const pinned =
-      cur.holder.id === 0
+      cur.holder.id === null
         ? { ...cur, holder: { ...cur.holder, id: who.id } }
         : cur;
     if (
@@ -1018,7 +1020,7 @@ export function settleBy(
     db.sql.exec(
       "UPDATE decisions SET state = ?, decided_by_id = ?, decided_by_login = ?, decided_at = ?, updated_at = ? WHERE id = ?",
       state,
-      a.id ?? 0,
+      a.id ?? null,
       a.name,
       now,
       now,
@@ -1070,7 +1072,7 @@ export function viewerOf(
     ? [d.asked_by, ...suggestions]
         .filter(
           (x, i, all) =>
-            x.id !== who.id &&
+            !sameId(x.id, who.id) &&
             !inChain.has(x.id) &&
             all.findIndex((y) => y.id === x.id) === i,
         )
@@ -1092,7 +1094,7 @@ export function viewerOf(
           allowed: true,
           suggested,
           asker:
-            inChain.has(d.asked_by.id) || d.asked_by.id === who.id
+            inChain.has(d.asked_by.id) || sameId(d.asked_by.id, who.id)
               ? null
               : d.asked_by,
         }
@@ -1136,7 +1138,7 @@ export function rawDecisionDb(sql: SqlStorage): DecisionDb {
       emitRepoEvent(sql, {
         type,
         action: action ?? null,
-        actor: eventActor(a.name, a.kind, a.id ?? 0),
+        actor: eventActor(a.name, a.kind, a.id ?? null),
         payload,
         at: at ?? Date.now(),
         ...(notify !== undefined ? { notify } : {}),
@@ -1188,7 +1190,7 @@ export function askRunApproval(
     repo: full,
     name: pr.author,
     kind: au?.kind ?? "human",
-    id: au?.id ?? 0,
+    id: au?.id ?? null,
   };
   askDecision(
     rawDecisionDb(sql),
@@ -1199,7 +1201,7 @@ export function askRunApproval(
       ref: null,
       title: `${run.workflow} for pull request #${pr.number}`,
       asked_by: {
-        id: au?.id ?? 0,
+        id: au?.id ?? null,
         login: pr.author,
         type: au?.kind === "agent" ? "Bot" : "User",
       },
@@ -1284,8 +1286,8 @@ export function approveRun(
     const d = getDecision(sql, r.id)!;
     // The holder decides as itself (its chain recorded); anyone else with write answers it directly.
     const asHolder =
-      d.holder.id === who.id ||
-      (d.holder.id === 0 &&
+      sameId(d.holder.id, who.id) ||
+      (d.holder.id === null &&
         d.holder.login.toLowerCase() === who.login.toLowerCase());
     const f = asHolder
       ? facts({ ...d, holder: { ...d.holder, id: who.id } })

@@ -418,7 +418,7 @@ function collabCtx(req: Request, c: Ctx, url: URL): Omit<CollabCtx, "params"> {
     actor: actor(c),
     admin: c.p.admin,
     // An id of 0 (anonymous) means none (the deferred id-0 item: kept as it was).
-    actorId: c.auth.subject.id !== 0 ? c.auth.subject.id : null,
+    actorId: c.auth.subject.id,
     can: (action: Action, ref?: string) => c.auth.can(action, ref).ok,
     decide: (action: Action, ref?: string) => c.auth.can(action, ref),
     teams: teamsOf(c.auth.subject, c.ref.owner),

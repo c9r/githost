@@ -42,7 +42,7 @@ export function collabCtxV3(c: V3Ctx): CollabCtx {
         : {}),
     },
     admin: c.subject.siteAdmin,
-    actorId: c.subject.id === 0 ? null : c.subject.id,
+    actorId: c.subject.id,
     can: (action, r) => c.can(action, r).ok,
     decide: (action, r) => c.can(action, r),
     teams: teamsOf(c.subject, p.owner),

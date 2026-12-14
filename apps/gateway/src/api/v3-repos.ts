@@ -18,7 +18,7 @@ import {
 import { accountStub, repoStub, tenantStub } from "../env";
 import { ownValue } from "../own";
 import { feedRow, NOT_IN_FEED, type OutEvent } from "../events/feed";
-import { REPO_EVENTS_MAX } from "../events/emit";
+import { actorId, REPO_EVENTS_MAX } from "../events/emit";
 import { normalizePattern, validPattern } from "../patterns";
 import type { AccountRef } from "../registry";
 import type { Actor } from "../repo";
@@ -404,15 +404,15 @@ async function listCollaborators(c: V3Ctx): Promise<Response> {
     ghFail(422, "follow the Link header's next to page further");
   const n = skip + pg.perPage;
   // The owner's tenant: its id, as events() takes it; the built-in org's, and a Bot owner's (its person's) by name.
-  // The owner's id is its tenant unless it's none (not kept, or 0) or the owner is a Bot.
-  const ownerTenant = pol.ownerId ?? 0;
+  // The owner's id is its tenant unless it's none (not kept) or the owner is a Bot.
+  const ownerTenant = pol.ownerId ?? null;
   const botOwned = pol.botOwner !== undefined;
   let tid: Promise<number | undefined> | undefined;
   const tenant = () =>
     (tid ??=
       c.full!.owner.toLowerCase() === ACCEPTANCE_ORG
         ? Promise.resolve(ACCEPTANCE_TENANT)
-        : ownerTenant !== 0 && !botOwned
+        : ownerTenant !== null && !botOwned
           ? Promise.resolve(ownerTenant)
           : tenantOfRepo(c.env, c.full!.handle));
   // The direct grants past the cursor, one more than the page reaches: the page's share of them,
@@ -863,8 +863,7 @@ async function repoEvents(c: V3Ctx): Promise<Response> {
       at: Date.parse(ev.at),
       repo: c.full!.handle,
       agent: ev.actor.login,
-      // An id of 0 is none (a deferred item: 0 should not mean absent).
-      agent_id: ev.actor.id === 0 ? null : ev.actor.id,
+      agent_id: actorId(ev.actor),
       kind: ev.actor.kind ?? (ev.actor.type === "Bot" ? "agent" : "human"),
       type: row.type,
     });

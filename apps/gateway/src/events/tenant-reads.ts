@@ -21,7 +21,7 @@ export { CursorGone };
  */
 export function homeOf(s: Subject): number | undefined {
   if (s.type === "Anonymous") return undefined;
-  if (s.id === 0) return ACCEPTANCE_TENANT;
+  if (s.id === null) return ACCEPTANCE_TENANT;
   if (s.type === "Bot") return s.ownerId;
   return s.id;
 }
@@ -52,7 +52,7 @@ export const tenantOfAccount = (
   env: object,
   a: { id?: number | null | undefined; login: string; type: string },
 ) =>
-  a.type !== "Bot" && typeof a.id === "number" && a.id > 0
+  a.type !== "Bot" && typeof a.id === "number"
     ? Promise.resolve(a.id)
     : tenantOfLogin(env, a.login);
 

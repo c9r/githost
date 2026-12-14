@@ -186,7 +186,7 @@ function emitStep(
   emitRaw(sql, {
     type: "collab.queue",
     action: step.op,
-    actor: actorOf(e.enqueuer, e.enqueuer_kind, e.enqueuer_id ?? 0),
+    actor: actorOf(e.enqueuer, e.enqueuer_kind, e.enqueuer_id ?? null),
     payload: step,
     at: now,
   });

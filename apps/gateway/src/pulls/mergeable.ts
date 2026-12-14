@@ -40,7 +40,7 @@ function emitStep(
   step: MergeableStep,
   now: number,
 ): void {
-  emitActorStep(sql, actorOf(a.name, a.kind, a.id ?? 0), step, now);
+  emitActorStep(sql, actorOf(a.name, a.kind, a.id ?? null), step, now);
 }
 
 /** Queue one step as `actor` (a continuation's: whoever's change it pages, or githost's own). */

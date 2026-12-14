@@ -78,7 +78,7 @@ const deviceOut = (d: Device) => ({
 });
 
 function login(c: V3Ctx): string {
-  if (c.subject.type === "Anonymous" || c.subject.id === 0)
+  if (c.subject.type === "Anonymous" || c.subject.id === null)
     return ghFail(422, "the administrator token has no devices of its own");
   return c.subject.login;
 }
