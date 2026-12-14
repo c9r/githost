@@ -131,8 +131,9 @@ GET /api/v3/repos/{owner}/{repo}/push-hooks?per_page=30
   answers 422 with the same lines git shows; auto-merge says it on the pull request and waits for a
   change; the merge queue removes the entry (`BRANCH_PROTECTIONS`, with the lines). The queue merges
   as no admin, so a pull request that changes the hooks lands by an admin's merge or push, not
-  through it. Suggestions applied to a pull request, branch deletions through the API and a fork's
-  sync come next. Pull requests opened with `refs/for/…` are judged when they merge.
+  through it. Suggestions applied to a pull request, branches deleted through the API and a fork's
+  branch synced from its upstream are judged too. Pull requests opened with `refs/for/…` are judged
+  when they merge.
 - Hooks can observe and refuse. Effects that land only with the push (`$.stage`), reactions after
   it (`pushed`), and rewriting a push come later.
 - `register.ts` is one file and imports nothing.

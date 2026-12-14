@@ -782,7 +782,10 @@ fn suggest(cfg: &Cfg, repo: &str, g: gix::Repository, o: &Value) -> Res<Out> {
         Applied::Conflict { path, reason } => Ok(Out::Json(409, json!({"error": "conflict", "path": path, "reason": reason}))),
         Applied::Commit(c) => {
             let pack = store_pack(cfg, repo, o, c, &[head])?;
-            Ok(Out::Json(200, json!({"oid": c.to_string(), "pack": pack})))
+            let mut v = json!({"oid": c.to_string(), "pack": pack});
+            // Push hooks on the head branch's move (the gateway judges it before it lands).
+            merge_hooks(&g, o, head, c, &mut v);
+            Ok(Out::Json(200, v))
         }
     }
 }

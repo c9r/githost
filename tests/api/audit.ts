@@ -257,7 +257,8 @@ export const CEILINGS: Record<string, number> = {
   "POST {repo}/pulls/{n}/comments/{n}/replies": 5,
   "POST {repo}/pulls/{n}/requested_reviewers": 7,
   "POST {repo}/pulls/{n}/reviews": 8,
-  "POST {repo}/pulls/{n}/suggestions": 9,
+  // Push hooks on the head branch's move: a Loader call, the code on a cold isolate, the runs: +3.
+  "POST {repo}/pulls/{n}/suggestions": 12,
   "POST {v3}/issues": 6,
   "POST {v3}/issues/{n}/comments": 9,
   "POST {v3}/issues/{n}/labels": 5,
