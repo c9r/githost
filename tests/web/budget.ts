@@ -59,7 +59,7 @@ export const CEILINGS: Record<string, number> = {
   // card's blob read and the /files commit, and redirects before the README; a refused one renders.
   "[owner]/[repo]/projects/[...path]/board.astro": 8,
   "[owner]/[repo]/board/[...path].astro": 3, // where the boards were: a 301, past the shell's fixed calls
-  "[owner]/[repo]/issues/[n].astro": 6, // repo, …/issues/:n/page (issue, comments, events), …/issues/:n/lists (menus), plus the shell's and page's fixed calls (was 10: one call per list)
+  "[owner]/[repo]/issues/[n].astro": 6, // repo, …/issues/:n/page (issue, its timeline's window: head, Load more slice, tail), …/issues/:n/lists (menus), plus the shell's and page's fixed calls (was 10: one call per list)
   "[owner]/[repo]/issues/index.astro": 10,
   "[owner]/[repo]/issues/new.astro": 7,
   "[owner]/[repo]/log.astro": 5,

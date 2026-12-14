@@ -190,8 +190,21 @@ reaction` (`200` if the caller already reacted so). `{"id", "node_id", "user", "
 "created_at"}`. List filters by `?content=`. Only the reaction's author (or an admin)
 deletes it.
 
-#### `GET /api/repos/:repo/issues/:number/events` (and `/timeline`)
-The issue's timeline: `{"id", "actor", "event", "created_at", "commit_id", …}` with `label`,
+#### `GET /api/repos/:repo/issues/:number/timeline`
+The conversation as GitHub's timeline gives it, oldest first, paged (`Link`, and `x-total-count`
+with how many entries there are): each comment (`"event": "commented"`, the comment's fields with
+its author as `actor`), each submitted review on a pull request (`"event": "reviewed"`, the
+review's fields) and each event below. Events that repeat an entry are left out: `opened` (the
+description), a comment's `created`, a review's `submitted`; so is an empty `COMMENTED` review
+with no line comments. Ties at the same millisecond go comment, event, review, then by id.
+
+The issue and pull request pages read it through `GET …/issues/:number/page` (ours): the issue,
+and `timeline: {head, slice, tail, total, at}`, the conversation's first 50 entries, its last 50,
+and with `?timeline_from=k` the 100 from entry `k` (Load more), in one Repo DO call whatever the
+conversation's length; `at` says where the slice and tail start, so what's between is a count.
+
+#### `GET /api/repos/:repo/issues/:number/events`
+The issue's events: `{"id", "actor", "event", "created_at", "commit_id", …}` with `label`,
 `assignee`, `requested_reviewer`, `rename`, `milestone` or `state_reason` where they apply.
 `assignee` and `requested_reviewer` are user objects whose `type` is `Bot` for agents. A merged
 pull request shows a `merged` event (with the merge `commit_id`) immediately before its `closed`.

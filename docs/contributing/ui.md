@@ -782,6 +782,9 @@ so and reaches the rest. What it does depends on what the list is to the page; t
   (an "N earlier · Show" row above it when slices were skipped), at `#<list>-chunk`; with
   JavaScript a click fetches the same URL, one request per click, and moves its slice
   (`data-more-chunk`) and next row into the list (`data-more-list`), focusing the first new item.
+  A conversation (`lib/timeline.ts`) is the same on the rail: its first 50 entries and last 50
+  from one bundle call (`…/issues/:n/page`, `?timeline_from=`), "152 more items · Load more"
+  between; line comments outside a review go in the run their time falls in.
 - **A menu** (labels, milestones, assignees, hand-to, branch and check-name suggestions): once it
   has more than its first page, `MenuFilter` at its top narrows it on the server (the API's `q`,
   ours: `labels_q`, `milestones_q`, `assignees_q` on the issue page's `…/lists` bundle), saying
@@ -899,7 +902,7 @@ Each page's ceiling (the shell's 2 included), measured at the worst case:
 
 The issue and pull request pages read their collab data in bundles: fixed gateway routes that
 run existing GETs in one invocation (`…/pulls/:n/page`: the pull, its reviews and review comments
-from one Repo DO call; `…/issues/:n/page`: issue, comments, events; `…/issues/:n/lists`: labels,
+from one Repo DO call; `…/issues/:n/page`: the issue and its timeline's window, head, Load more slice and tail, from one Repo DO call; `…/issues/:n/lists`: labels,
 open milestones, assignees; their gateway ceilings are in tests/api/audit.ts). The pull request
 page went from 15 to 9 (repo + those three, where it made ten calls), the issue page from 10 to 6
 (repo + the last two, where it made seven), and the Files changed tab from 8 to 6 (repo, `…/pulls/:n/page`

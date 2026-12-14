@@ -3431,7 +3431,7 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
       type Html = { body: string | null; body_html?: string };
       const page = await ok<{
         issue: { body: Html };
-        comments: { body: Html[] };
+        timeline: { body: { head: Html[] } };
       }>("GET", mapi(`/issues/${is.number}/page`), { auth: bearer(rita) });
       const h = page.issue.body.body_html ?? "";
       for (const want of [
@@ -3445,7 +3445,7 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
       expect(!h.includes("<script"), `no script: ${h}`);
       // A suggestion block is cut out of the HTML and marked, for the page to draw as a change.
       eq(
-        (page.comments.body[0]?.body_html ?? "").split(
+        (page.timeline.body.head[0]?.body_html ?? "").split(
           "<!--githost:suggestion-->",
         ),
         ["<p>Try:</p>\n", "<p><em>done</em></p>\n"],

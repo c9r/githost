@@ -3,6 +3,8 @@
 // threads), and events in time order; the merge box and the review form; the sidebar (reviewers,
 // assignees, labels, milestone). Forms post back here, including the Overview's quick
 // actions (approve, reject, merge, comment with `return`).
+import MoreRow from "../../../../../components/MoreRow.astro";
+import { windowRows, windowEntries, isCommented, isReviewed, TIMELINE_FROM, TIMELINE_CHUNK, type Commented, type TimelineEntry, type WindowRow } from "../../../../../lib/timeline";
 import Box from "../../../../../components/Box.astro";
 import Button from "../../../../../components/Button.astro";
 import IdentityMark from "../../../../../components/IdentityMark.astro";
@@ -17,11 +19,11 @@ import ChecksSummary from "../../../../../components/ChecksSummary.astro";
 import PullHeader from "../../../../../components/collab/PullHeader.astro";
 import ReviewForm from "../../../../../components/collab/ReviewForm.astro";
 import ReviewThread from "../../../../../components/collab/ReviewThread.astro";
-import { menuQuery, menusOf } from "../../../../../lib/paging";
+import { intParam, menuQuery, menusOf, withParam } from "../../../../../lib/paging";
 import Sidebar from "../../../../../components/collab/Sidebar.astro";
 import Icon from "../../../../../components/Icon.astro";
 import Layout from "../../../../../layouts/Layout.astro";
-import { abilities, kindOf, ms, ownersOf, type PullReview } from "../../../../../lib/collab";
+import { abilities, kindOf, ms, ownersOf, type IssueEvent, type PullReview } from "../../../../../lib/collab";
 import Session from "../../../../../components/Session.astro";
 import { after, failure, issueAction, mergeFailure, pullAction } from "../../../../../lib/collab-forms";
 import { commitPath, pullCommitsPath, pullFilesPath, pullPath, short, repoParam } from "../../../../../lib/format";
@@ -51,13 +53,20 @@ if (Astro.request.method === "POST") {
 }
 
 const menuQ = menuQuery(Astro.url);
+const timelineFrom = intParam(Astro.url, TIMELINE_FROM);
 const data = await load(Astro, () =>
   // The repository, the pull with its reviews (…/pulls/:n/page), the conversation (…/issues/:n/page)
   // and the sidebar's menus (…/issues/:n/lists): four calls.
-  Promise.all([api.repo(name), api.pullPage(name, n), api.issuePage(name, n), api.triageLists(name, n, menuQ)]),
+  Promise.all([api.repo(name), api.pullPage(name, n), api.issuePage(name, n, { from: timelineFrom }), api.triageLists(name, n, menuQ)]),
 );
 if (data instanceof Response) return data;
-const [repo, { pull, reviews, reviewComments, overlaps, requiredChecks, pending }, { issue, comments, events }, { labels, milestones, assignees: people }] = data;
+const [repo, { pull, reviews, reviewComments, overlaps, requiredChecks, pending }, { issue, timeline: win }, { labels, milestones, assignees: people }] = data;
+// The conversation's window (lib/timeline.ts): its ends, the slice Load more asked for, and what's
+// between as a count and a link. What the page derives comes from the entries it holds.
+const windowed = windowRows(win, (f) => withParam(Astro.url, TIMELINE_FROM, f, TIMELINE_CHUNK));
+const heldEntries = windowEntries(win);
+const comments = heldEntries.filter(isCommented);
+const events = heldEntries.filter((e): e is IssueEvent => !isCommented(e) && !isReviewed(e));
 const can = abilities(me, repo, pull, reviews.items);
 // A comment's ⋯ menu (Edit, Delete): its author's, or anyone's who may triage, as on the issue page.
 const mayChange = (login: string) => me !== null && (me.name === login || can.can_label.ok);
@@ -72,7 +81,7 @@ const note = flash(Astro.url);
 const head = pull.head.sha;
 // Provenance (GET pull's, inside …/pulls/:n/page: 0 calls): whom each agent that pushed acts for,
 // and the sessions of the pushes to this branch, which say why.
-const owners = ownersOf(pull.provenance, [pull.user, ...comments.items.map((c) => c.user), ...reviews.items.map((r) => r.user), ...reviewComments.items.map((c) => c.user)]);
+const owners = ownersOf(pull.provenance, [pull.user, ...comments.map((c) => c.user), ...reviews.items.map((r) => r.user), ...reviewComments.items.map((c) => c.user)]);
 const sessions = pull.provenance?.sessions ?? [];
 // The review or merge decision the viewer holds on this pull, if any: its `viewer` fields drive the
 // decision (one call; none if it fails).
@@ -98,22 +107,54 @@ for (const r of [...reviews.items].sort((a, b) => ms(a.submitted_at) - ms(b.subm
 const mine = me !== null ? latest.get(me.name) : undefined;
 const counting = [...latest.values()].filter((r) => r.state === "CHANGES_REQUESTED" || r.commit_id === head);
 
-type Item =
-  | { k: "c"; at: number; c: (typeof comments.items)[number] }
-  | { k: "e"; at: number; e: (typeof events.items)[number] }
+type Chunk = false | "first" | "rest";
+type Item = (
+  | { k: "c"; at: number; c: Commented }
+  | { k: "e"; at: number; e: IssueEvent }
   | { k: "r"; at: number; r: PullReview }
-  | { k: "t"; at: number; t: (typeof ts)[number] };
-const mergedAs = new Set(events.items.filter((e) => e.event === "merged" && e.commit_id).map((e) => e.commit_id!));
-const timeline: Item[] = [
-  ...comments.items.map((c) => ({ k: "c" as const, at: ms(c.created_at), c })),
-  // A merge is recorded as `merged` then `closed`; the merge alone tells it.
-  // One merge is said once, by the Merged card that ends the timeline (who, into, as). The API sends
-  // it as GitHub does: merged, closed and referenced, all with the merge commit, in no promised
-  // order; none of them gets a row of its own.
-  ...events.items.filter((e) => !["opened", "submitted", "created"].includes(e.event) && !(pull.merged && (e.event === "merged" || ((e.event === "closed" || e.event === "referenced") && mergedAs.has(e.commit_id ?? ""))))).map((e) => ({ k: "e" as const, at: ms(e.created_at), e })),
-  ...reviews.items.filter((r) => r.state !== "COMMENTED" || r.body || byReview.has(r.id)).map((r) => ({ k: "r" as const, at: ms(r.submitted_at), r })),
-  ...loose.map((t) => ({ k: "t" as const, at: ms(t.root.created_at), t })),
-].sort((a, b) => a.at - b.at);
+  | { k: "t"; at: number; t: (typeof ts)[number] }
+) & { chunk: Chunk };
+const mergedAs = new Set(events.filter((e) => e.event === "merged" && e.commit_id).map((e) => e.commit_id!));
+// A merge is recorded as `merged` then `closed`; the merge alone tells it.
+// One merge is said once, by the Merged card that ends the timeline (who, into, as). The API sends
+// it as GitHub does: merged, closed and referenced, all with the merge commit, in no promised
+// order; none of them gets a row of its own.
+const mergeRow = (e: IssueEvent) => pull.merged && (e.event === "merged" || ((e.event === "closed" || e.event === "referenced") && mergedAs.has(e.commit_id ?? "")));
+const itemOf = (e: TimelineEntry, chunk: Chunk): Item[] =>
+  isCommented(e) ? [{ k: "c", at: ms(e.created_at), c: e, chunk }]
+  : isReviewed(e) ? [{ k: "r", at: ms(e.submitted_at), r: e, chunk }]
+  : mergeRow(e) ? [] : [{ k: "e", at: ms(e.created_at), e, chunk }];
+// The window's runs of entries between its "more" rows. Line comments outside any review (loose
+// threads) aren't timeline entries: each goes into the run whose time it falls in (the first run
+// reaches back to the start, the last to now), or into what's between when it falls there.
+type Run = { k: "run"; items: Item[]; slice: boolean } | { k: "more"; row: Extract<WindowRow, { k: "more" }> };
+const runs: Run[] = [];
+for (const row of windowed) {
+  if (row.k === "more") runs.push({ k: "more", row });
+  else {
+    const last = runs.at(-1);
+    const slice = row.chunk !== false;
+    const run = last?.k === "run" && last.slice === slice ? last : (runs.push({ k: "run", items: [], slice }), runs.at(-1) as Extract<Run, { k: "run" }>);
+    run.items.push(...itemOf(row.e, row.chunk));
+  }
+}
+const entryRuns = runs.filter((r): r is Extract<Run, { k: "run" }> => r.k === "run");
+if (entryRuns.length === 0) {
+  entryRuns.push({ k: "run", items: [], slice: false });
+  runs.push(entryRuns[0]!);
+}
+entryRuns.forEach((run, i) => {
+  const lo = i === 0 ? -Infinity : (run.items[0]?.at ?? Infinity);
+  const hi = i === entryRuns.length - 1 ? Infinity : (run.items.at(-1)?.at ?? -Infinity);
+  for (const t of loose) {
+    const at = ms(t.root.created_at);
+    if (at >= lo && at <= hi) run.items.push({ k: "t", at, t, chunk: false });
+  }
+  run.items.sort((a, b) => a.at - b.at);
+  if (run.slice) run.items.forEach((it, j) => (it.chunk = j === 0 ? "first" : "rest"));
+});
+// A Load more slice's item: marked for MoreRow, the first carrying the anchor its link lands on.
+const chunkAttrs = (it: Item) => (it.chunk === false ? {} : { "data-more-chunk": "", ...(it.chunk === "first" ? { id: TIMELINE_CHUNK, tabindex: -1 } : {}) });
 const verb = (r: PullReview) =>
   r.state === "APPROVED" ? "approved these changes" : r.state === "CHANGES_REQUESTED" ? "requested changes" : r.state === "DISMISSED" ? "reviewed (dismissed)" : "reviewed";
 // The merge station's tone, for its icon on the rail: what the merge box's first line says.
@@ -124,7 +165,7 @@ const tone = pull.merged ? "done" : pull.state === "closed" ? "danger" : countin
 // The merge station leads to the act: a reviewer who could unblock it is sent to the review form.
 const reviewAct = !!me && pull.state === "open" && !pull.merged && !can.can_merge.ok && (held?.viewer ? held.viewer.approve.allowed || held.viewer.feedback.allowed : can.can_review.ok);
 // Everyone who has spoken here, agents and people, in order of first appearance.
-const participants = [...new Map([pull.user, ...comments.items.map((c) => c.user), ...reviews.items.map((r) => r.user), ...reviewComments.items.map((c) => c.user)].map((u) => [u.login, u])).values()];
+const participants = [...new Map([pull.user, ...comments.map((c) => c.user), ...reviews.items.map((r) => r.user), ...reviewComments.items.map((c) => c.user)].map((u) => [u.login, u])).values()];
 // The diffstat's five blocks, GitHub's way: added, deleted, and the rest unchanged.
 const changed = (pull.additions ?? 0) + (pull.deletions ?? 0);
 const addBlocks = changed ? Math.round((5 * (pull.additions ?? 0)) / Math.max(changed, 5)) : 0;
@@ -153,28 +194,30 @@ const commenters = [...new Map(reviews.items.filter((r) => r.state === "COMMENTE
         <section aria-labelledby="conv-h" class="conv" id="comments">
           <h2 id="conv-h" class="sr-only">Conversation</h2>
           <Comment id="issue-body" user={pull.user} forWhom={owners.get(pull.user.login)} at={pull.created_at} verb="opened this" body={pull.body} html={pull.body_html} reactions={issue.reactions} target={`issue:${pull.number}`} canReact={can.can_comment.ok} isAuthor actions={can.can_edit.ok ? { edit: `${here}?edit=1` } : undefined} />
-          <ol class="conv-list">
-            {timeline.map((it) =>
+          <ol class="conv-list" data-more-list="timeline">
+            {runs.flatMap((run) => (run.k === "more" ? [{ more: run.row }] : run.items.map((it) => ({ it })))).map((x) => "more" in x ? (
+              <MoreRow list="timeline" n={x.more.n} noun={["item", "items"]} href={x.more.href} kind={x.more.kind} tone="rail" />
+            ) : ((it: Item) =>
               it.k === "c" ? (
-                <li><Comment id={`issuecomment-${it.c.id}`} user={it.c.user} forWhom={owners.get(it.c.user.login)} at={it.c.created_at} edited={ms(it.c.updated_at) > ms(it.c.created_at) ? it.c.updated_at : null} body={it.c.body} html={it.c.body_html}
+                <li {...chunkAttrs(it)}><Comment id={`issuecomment-${it.c.id}`} user={it.c.user} forWhom={owners.get(it.c.user.login)} at={it.c.created_at} edited={ms(it.c.updated_at) > ms(it.c.created_at) ? it.c.updated_at : null} body={it.c.body} html={it.c.body_html}
                   actions={mayChange(it.c.user.login) ? { edit: `${here}?edit-comment=${it.c.id}#issuecomment-${it.c.id}`, remove: `${here}?delete-comment=${it.c.id}#issuecomment-${it.c.id}-delete` } : undefined}
                   editing={mayChange(it.c.user.login) && editComment === String(it.c.id) ? { action: here, entry: String(it.c.id), cancel: `${here}#issuecomment-${it.c.id}` } : undefined}
                   deleting={mayChange(it.c.user.login) && deleteComment === String(it.c.id) ? { action: here, entry: String(it.c.id), cancel: `${here}#issuecomment-${it.c.id}`, consequence: "It's gone for everyone, with its reactions." } : undefined}
                   reactions={it.c.reactions} target={`comment:${it.c.id}`} canReact={can.can_comment.ok} isAuthor={it.c.user.login === pull.user.login} /></li>
               ) : it.k === "r" ? (
-                <li>
+                <li {...chunkAttrs(it)}>
                   <Comment id={`pullrequestreview-${it.r.id}`} user={it.r.user} forWhom={owners.get(it.r.user.login)} at={it.r.submitted_at} verb={`${verb(it.r)}${it.r.commit_id ? ` at ${short(it.r.commit_id)}` : ""}`} body={it.r.body} html={it.r.body_html} empty="" variant={it.r.state === "APPROVED" ? "success" : it.r.state === "CHANGES_REQUESTED" ? "danger" : "default"} actions={mayReview(it.r) ? { edit: `${here}?edit-review=${it.r.id}#pullrequestreview-${it.r.id}` } : undefined} editing={mayReview(it.r) && editReview === String(it.r.id) ? { action: here, entry: String(it.r.id), cancel: `${here}#pullrequestreview-${it.r.id}`, value: "edit-review" } : undefined}>
                     {(byReview.get(it.r.id) ?? []).map((t) => <ReviewThread thread={t} canReply={can.can_comment} canApply={can.can_apply_suggestion} context head={head} author={pull.user.login} owners={owners} change={lineChange} />)}
                   </Comment>
                 </li>
               ) : it.k === "t" ? (
-                <li>
+                <li {...chunkAttrs(it)}>
                   <Comment id={`line-thread-${it.t.root.id}`} user={it.t.root.user} forWhom={owners.get(it.t.root.user.login)} at={it.t.root.created_at} edited={ms(it.t.root.updated_at) > ms(it.t.root.created_at) ? it.t.root.updated_at : null} verb="commented on a line" body={null} empty="" isAuthor={it.t.root.user.login === pull.user.login}>
                     <ReviewThread thread={it.t} canReply={can.can_comment} canApply={can.can_apply_suggestion} context head={head} author={pull.user.login} owners={owners} rootNamed change={lineChange} />
                   </Comment>
                 </li>
-              ) : <EventRow repo={name} e={it.e} milestones={new Map(milestones.items.map((m) => [m.number, m.title]))} pull />,
-            )}
+              ) : <EventRow repo={name} e={it.e} milestones={new Map(milestones.items.map((m) => [m.number, m.title]))} pull chunk={it.chunk} />
+            )(x.it))}
           </ol>
         </section>
         <div class="gutter-item station">

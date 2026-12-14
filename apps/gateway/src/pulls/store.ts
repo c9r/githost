@@ -1221,6 +1221,22 @@ export function verdicts(
   };
 }
 
+/** Pull request `n`'s reviews by id (a timeline page's), in no particular order. */
+export function verdictsByIds(
+  sql: SqlStorage,
+  n: number,
+  ids: number[],
+): VerdictRow[] {
+  if (ids.length === 0) return [];
+  return sql
+    .exec<VerdictRow>(
+      `SELECT ${VERDICT_COLS} FROM verdicts WHERE review = ? AND id IN (SELECT value FROM json_each(?))`,
+      n,
+      JSON.stringify(ids),
+    )
+    .toArray();
+}
+
 export function verdictById(
   sql: SqlStorage,
   n: number,

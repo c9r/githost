@@ -2,6 +2,7 @@
 // /api/repos/:repo/{issues,pulls,labels,milestones,assignees} (docs/api/pulls.md, "Issues and pull
 // requests"), the client calls the pages make, and what the viewer may do on each.
 import type { Kind, Me, RepoDetail } from "./api";
+import type { TimelineWindow } from "./timeline";
 
 export interface User {
   login: string;
@@ -541,21 +542,24 @@ export function collabApi({ call, list, repo, seg, error }: Wire) {
     ) => list<Issue>(`${repo(r)}/issues`, q),
     issue: (r: string, i: number | string) =>
       call<Issue>("GET", `${repo(r)}/issues/${n(i)}`),
-    /** An issue's conversation in one call (one subrequest): the issue, a page of comments, its events. */
+    /** An issue's or pull request's conversation in one call (one subrequest): the issue, and
+     *  its timeline's window (lib/timeline.ts): its ends, and with `from` the slice Load more
+     *  asked for. */
     issuePage: async (
       r: string,
       i: number | string,
-      q: { page?: number } = {},
+      q: { from?: number | null } = {},
     ) => {
       const b = await call<Record<string, Part>>(
         "GET",
         `${repo(r)}/issues/${n(i)}/page`,
-        q.page !== undefined && q.page !== 0 ? { page: q.page } : undefined,
+        q.from !== undefined && q.from !== null
+          ? { timeline_from: q.from }
+          : undefined,
       );
       return {
         issue: one<Issue>(b.issue),
-        comments: many<IssueComment>(b.comments, q.page ?? 1),
-        events: many<IssueEvent>(b.events),
+        timeline: one<TimelineWindow>(b.timeline),
       };
     },
     /** The repository's labels, open milestones and assignees in one call, for the triage sidebar's
