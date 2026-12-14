@@ -5245,6 +5245,74 @@ export async function ciChecks(t: Helpers) {
     );
 
     await check(
+      "ci: a runner that takes a dispatch and never answers holds nothing: the request answers within its bound, other work goes on, the alarm resends",
+      async () => {
+        const A = `/api/v3/repos/acceptance/${E}`;
+        runner.hang = true;
+        try {
+          let t0 = Date.now();
+          const d = await call(
+            "POST",
+            `${A}/actions/workflows/e2e.yml/dispatches`,
+            { auth: bearer(alice), body: { ref: "main" } },
+          );
+          const took = Date.now() - t0;
+          eq(d.status, 204, `dispatch while the runner hangs ${d.text}`);
+          // SEND_IN_REQUEST_MS (apps/gateway/src/ci/runner.ts) is 10 s; the rest is a loaded machine's margin.
+          expect(took < 40_000, `the dispatch request took ${took} ms`);
+          const run = must(
+            (
+              await ok<Runs>("GET", `${A}/actions/runs`, {
+                auth: bearer(rita),
+              })
+            ).workflow_runs[0],
+            "the queued run",
+          );
+          eq(run.status, "queued", "queued, waiting for a runner");
+          expect(
+            /no answer in 10 s/.test(run.waiting_for_runner?.last_error ?? ""),
+            `last error ${run.waiting_for_runner?.last_error}`,
+          );
+          // Meanwhile, nothing else waits on it: a repository is made and pushed to at once.
+          const other = `${R}-beside`;
+          t0 = Date.now();
+          await ok("POST", "/api/repos", {
+            body: { name: other, writers: [alice.name], readers: [] },
+          });
+          const bw = join(tmp, "ci-beside");
+          await git(tmp, "init", "-q", "-b", "main", bw);
+          await git(bw, "commit", "-q", "--allow-empty", "-m", "beside");
+          await git(bw, "push", "-q", remote(other, alice), "main");
+          const beside = Date.now() - t0;
+          expect(
+            beside < 30_000,
+            `creating a repository and pushing to it took ${beside} ms`,
+          );
+          // The alarm's retry waits SEND_IN_ALARM_MS (60 s) on a runner that still hangs, then tries again.
+          runner.hang = false;
+          let done = run;
+          for (
+            const t1 = Date.now();
+            Date.now() - t1 < 300_000;
+            await new Promise((r) => setTimeout(r, 1000))
+          ) {
+            done = await ok<WorkflowRun>("GET", `${A}/actions/runs/${run.id}`, {
+              auth: bearer(rita),
+            });
+            if (done.status === "completed") break;
+          }
+          eq(
+            [done.status, done.conclusion, done.waiting_for_runner],
+            ["completed", "failure", null],
+            "the alarm resent it once the runner answered, and it ran (e2e.yml fails by design)",
+          );
+        } finally {
+          runner.hang = false;
+        }
+      },
+    );
+
+    await check(
       "ci: end to end: a push runs its workflow, and the check run lands on the pushed sha",
       async () => {
         const w = join(tmp, "e2e");

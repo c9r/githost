@@ -39,12 +39,49 @@ const INSTANCE = "standard-2";
 
 export class RunnerUnavailable extends Error {}
 
-/** One subrequest to the runner for `dispatchId` (its container in production). */
+/**
+ * How long a runner call may take before it counts as unreachable. A runner answers a dispatch
+ * at once (it registers the run and works after). One that accepts and never answers would
+ * otherwise hold the call, and whatever awaits it, for as long as the connection stays open.
+ * Timed out, a dispatch stays pending for the alarm's retry, with the same dispatch id, which
+ * the runner's registration dedupes; a container still starting goes on starting meanwhile
+ * (`Runner.fetch` keeps its start), so the retry finds it up.
+ *
+ * A request (workflow_dispatch, a re-run, a cancel) waits SEND_IN_REQUEST_MS: it answers as
+ * GitHub does whether or not a runner took the run, so it never waits long for one. The alarm
+ * waits SEND_IN_ALARM_MS, long enough for a container's start (`Runner.start` allows 30 s).
+ */
+export const SEND_IN_REQUEST_MS = 10_000;
+export const SEND_IN_ALARM_MS = 60_000;
+
+/** `p`, or RunnerUnavailable once `ms` has passed. */
+async function bounded<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    return await Promise.race([
+      p,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () =>
+            reject(
+              new RunnerUnavailable(`${what}: no answer in ${ms / 1000} s`),
+            ),
+          ms,
+        );
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** One subrequest to the runner for `dispatchId` (its container in production), answered within `waitMs`. */
 export async function runnerFetch(
   env: Env,
   dispatchId: string,
   path: "/dispatch" | "/cancel",
   body: unknown,
+  waitMs: number,
 ): Promise<Response> {
   // A container serves one dispatch and takes that dispatch's own secret; a native runner, the one.
   const secret = await runnerSecret(
@@ -61,29 +98,29 @@ export async function runnerFetch(
     body: JSON.stringify(body),
   };
   if (env.RUNNER !== undefined)
-    return env.RUNNER.get(env.RUNNER.idFromName(dispatchId)).fetch(
-      new Request(`http://runner${path}`, init),
+    return bounded(
+      env.RUNNER.get(env.RUNNER.idFromName(dispatchId)).fetch(
+        new Request(`http://runner${path}`, init),
+      ),
+      waitMs,
+      "the runner's container",
     );
   const runnerUrl = env.RUNNER_URL;
   if (runnerUrl === undefined || runnerUrl === "")
     throw new RunnerUnavailable("no runner is configured (RUNNER_URL)");
   try {
-    return await fetch(`${runnerUrl.replace(/\/+$/, "")}${path}`, init);
+    // A signal, which closes the connection as well.
+    return await fetch(`${runnerUrl.replace(/\/+$/, "")}${path}`, {
+      ...init,
+      signal: AbortSignal.timeout(waitMs),
+    });
   } catch (e) {
-    throw new RunnerUnavailable(`runner unreachable: ${(e as Error).message}`);
+    throw new RunnerUnavailable(
+      (e as Error).name === "TimeoutError"
+        ? `the runner: no answer in ${waitMs / 1000} s`
+        : `runner unreachable: ${(e as Error).message}`,
+    );
   }
-}
-
-/** Send a dispatch; true when the runner accepted it (202). */
-export async function dispatch(env: Env, d: Dispatch): Promise<boolean> {
-  const res = await runnerFetch(
-    env,
-    d.dispatchId,
-    "/dispatch",
-    await withToken(env, d),
-  );
-  await res.body?.cancel();
-  return res.ok;
 }
 
 /** A final refusal (never retried): what it says, the check run's title, and its context. */
@@ -109,6 +146,7 @@ const FINAL_STATUSES = new Set([400, 404, 405, 413, 415, 422]);
 export async function trySend(
   env: Env,
   d: Dispatch,
+  waitMs: number,
   origin?: string,
 ): Promise<string | undefined | Refusal> {
   if (plansOn(env)) {
@@ -131,6 +169,7 @@ export async function trySend(
       d.dispatchId,
       "/dispatch",
       await withToken(env, d),
+      waitMs,
     );
     const text = res.ok ? "" : (await res.text()).slice(0, 200);
     if (res.ok) await res.body?.cancel();
@@ -169,7 +208,13 @@ export async function cancelRun(
   runId: number,
 ): Promise<void> {
   try {
-    const res = await runnerFetch(env, dispatchId, "/cancel", { runId });
+    const res = await runnerFetch(
+      env,
+      dispatchId,
+      "/cancel",
+      { runId },
+      SEND_IN_REQUEST_MS,
+    );
     await res.body?.cancel();
   } catch {
     // the callback reply carries it

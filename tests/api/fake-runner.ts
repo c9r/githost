@@ -23,6 +23,8 @@ export interface FakeRunner<D extends object = Record<string, unknown>> {
   forward: ((body: Record<string, unknown>) => string | null) | null;
   /** Refuse dispatches (503), as a runner that is still starting. */
   down: boolean;
+  /** Take dispatches and never answer, as a runner that hangs (each held until `close`). */
+  hang: boolean;
   close: () => void;
 }
 
@@ -42,6 +44,7 @@ export async function startFakeRunner<
     url: "",
     forward: null,
     down: false,
+    hang: false,
     close: () => {},
   };
   const server = createServer((req, res) => {
@@ -52,6 +55,10 @@ export async function startFakeRunner<
       if (req.headers["x-githost-secret"] !== runnerSecret)
         return ((res.statusCode = 403), res.end());
       // `down`: refuse dispatches as a runner that is still starting would (the gateway keeps them pending).
+      if (state.hang && req.url === "/dispatch") {
+        state.dispatches.push(JSON.parse(body) as D);
+        return;
+      }
       if (state.down && req.url === "/dispatch")
         return ((res.statusCode = 503), res.end("starting"));
       const v = (body !== "" ? JSON.parse(body) : {}) as Record<
@@ -96,6 +103,6 @@ export async function startFakeRunner<
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   state.url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  state.close = () => server.close();
+  state.close = () => (server.closeAllConnections(), server.close());
   return state;
 }
