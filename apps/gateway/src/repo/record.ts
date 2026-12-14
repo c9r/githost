@@ -2653,6 +2653,8 @@ export type Entry = {
   markdown: string;
   /** Cut at 16 KiB: the whole file is at `path` (GET …/contents). */
   truncated: boolean;
+  /** When it last changed, if that was after the commit that added it (an edit); null otherwise. */
+  edited: string | null;
 };
 /** One commit in an issue's history (docs/api/record.md "History"). */
 export type HistoryEntry = {
@@ -2764,6 +2766,8 @@ type EntryRow = {
   asked_author: string | null;
   asked_at: number | null;
   agent: string | null;
+  /** When the file last changed (its own last commit). */
+  at: number;
 };
 
 function entryOf(r: EntryRow): Entry {
@@ -2774,6 +2778,8 @@ function entryOf(r: EntryRow): Entry {
     author: askerOf(r.asked_author, r.asked_at, r.agent),
     markdown: truncated ? body.slice(0, -1) : body,
     truncated,
+    // Changed since the commit that added it: an edit, by git or through githost.
+    edited: r.asked_at !== null && r.at > r.asked_at ? when(r.at) : null,
   };
 }
 
@@ -2807,7 +2813,7 @@ export function readConversation(
   if (issue === undefined) return null;
   const page = sql
     .exec<EntryRow & { total: number; sort: string }>(
-      `SELECT c.path, c.body, c.asked_author, c.asked_at, cp.agent, c.sort,
+      `SELECT c.path, c.body, c.asked_author, c.asked_at, cp.agent, c.at, c.sort,
          (SELECT COUNT(*) FROM record_issues WHERE kind = 'comment' AND issue = ?) AS total
        FROM record_issues c LEFT JOIN commit_pushes cp ON cp.oid = c.asked_sha
        WHERE c.kind = 'comment' AND c.issue = ? AND c.sort > ?
@@ -3363,13 +3369,15 @@ export type Noted = {
   author: Who;
   /** The project branch it went on; null for the default branch. */
   branch: string | null;
-  files: { path: string; text: string }[];
+  /** Each file it wrote, with its text; null for a file it deleted. */
+  files: { path: string; text: string | null }[];
 };
 
 /**
  * Read-your-writes for a commit githost made (conversations/routes.ts), in the same Repo DO call
  * that committed it: its issue and comment files go into the index through the same row writer as
- * a diff (putIssueFile), the schema counts moved as a diff moves them. Meta isn't touched, so the
+ * a diff (putIssueFile), the schema counts moved as a diff moves them; a comment file it deleted
+ * leaves the index, and an edited one keeps who added it. Meta isn't touched, so the
  * next record pass still diffs from its own tip and overwrites these rows with what it reads. A
  * file that isn't an issue or a comment on an indexed issue is left for that pass.
  */
@@ -3388,7 +3396,22 @@ export function noteCommitted(sql: SqlStorage, n: Noted): void {
     author: { name: n.author.name, email: n.author.email },
   };
   const branch = n.branch ?? undefined;
-  for (const f of n.files) {
+  for (const file of n.files) {
+    if (file.text === null) {
+      // A deleted comment file leaves its issue's conversation now; anything else waits for the pass.
+      const gone = sql
+        .exec<{ issue: string | null; branch: string | null }>(
+          "SELECT issue, branch FROM record_issues WHERE path = ? AND kind = 'comment'",
+          file.path,
+        )
+        .toArray()[0];
+      if (gone === undefined || gone.branch !== n.branch) continue;
+      noteWas(sql, file.path);
+      if (gone.issue !== null) noteWas(sql, gone.issue);
+      sql.exec("DELETE FROM record_issues WHERE path = ?", file.path);
+      continue;
+    }
+    const f = { path: file.path, text: file.text };
     const head = frontMatter(text16(f.text));
     const { front } = head;
     const { body, cut } = bodyOf(f.text);
@@ -3404,6 +3427,14 @@ export function noteCommitted(sql: SqlStorage, n: Noted): void {
       // Only where the index reads its issue from: else this would overwrite another branch's row.
       if (parent.branch !== n.branch) continue;
       // What the record pass's diff compares with (record-notify.ts): before this note.
+      // An edited comment keeps who added it (keptAdder); this commit is its last change.
+      const known =
+        sql
+          .exec<{ n: number }>(
+            "SELECT count(*) AS n FROM record_issues WHERE path = ? AND kind = 'comment'",
+            f.path,
+          )
+          .one().n > 0;
       noteWas(sql, f.path);
       noteWas(sql, `${dir}.md`);
       putIssueFile(
@@ -3419,7 +3450,8 @@ export function noteCommitted(sql: SqlStorage, n: Noted): void {
           branch,
           body,
           body_truncated: cut,
-          added_by: added,
+          ...(known ? {} : { added_by: added }),
+          changed_by: added,
         },
         n.at,
         n.sha,
@@ -3473,6 +3505,7 @@ export function noteCommitted(sql: SqlStorage, n: Noted): void {
         body_truncated: cut,
         // An existing issue keeps the adding commit it was indexed with (keptAdder).
         ...(was === undefined ? { added_by: added } : {}),
+        changed_by: added,
       },
       n.at,
       n.sha,

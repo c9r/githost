@@ -170,6 +170,8 @@ of their own.
 | `issue` (`repo`, `subject`, `cursor`) | `POST /api/v3/notifications/read` (its notification is read), then `GET /api/repos/:repo/conversations/<subject>` |
 | `open_issue` (`repo`, `title`, `markdown`, `project`, `assignees`, `labels`, or `issues` for several) | `POST /api/repos/:repo/conversations`: an issue file committed as you, or a database issue where the repository has no `issues:`; several files in one commit with `issues` (up to 20). Its text names possible duplicates: open issues with similar titles (`similar`) |
 | `comment` (`repo`, `subject`, `markdown`) | `POST /api/repos/:repo/conversations/<subject>/entries`: a comment file committed as you, or a database comment |
+| `edit_comment` (`repo`, `subject`, `entry`, `markdown`) | `PATCH /api/repos/:repo/conversations/<subject>/entries/<entry>`: a comment replaced, as a commit as you or the comment row |
+| `delete_comment` (`repo`, `subject`, `entry`) | `DELETE /api/repos/:repo/conversations/<subject>/entries/<entry>`: a comment file removed in a commit as you, or the comment row |
 | `promote` (`repo`, `subject`, `item`, `title`, `markdown`) | `POST /api/repos/:repo/conversations/<subject>/promote`: a checklist item made a child issue, the child file, and the item made a plain link to it (no box), in one commit as you |
 | `commit_files` (`repo`, `branch`, `expect`, `from`, `message`, `edits`) | `POST /api/v3/repos/{owner}/{repo}/files` |
 | `ask_decision` (`repo`, `path`, `title`, `question`, `options`, `recommend`, `for`, `means`, `message`) | `POST …/files`: a new decision file on the default branch (below) |

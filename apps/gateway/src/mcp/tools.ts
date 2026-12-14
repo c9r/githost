@@ -1980,6 +1980,92 @@ const comment: Tool = {
   },
 };
 
+const ENTRY = {
+  type: "string",
+  description:
+    "The comment: its `id` from `issue` (a comment file's path, or a database comment's number). Not the opening entry: that is the issue, edited as the issue.",
+};
+
+const editComment: Tool = {
+  name: "edit_comment",
+  title: "Edit a comment",
+  description:
+    "Replaces a comment's text as you. On an issue file, a commit as you to the comment file; on a database issue, the comment row. Whoever may write the issue may edit any comment on it: the history keeps who wrote what.",
+  inputSchema: object(
+    {
+      repo: S.repo,
+      subject: SUBJECT,
+      entry: ENTRY,
+      markdown: { type: "string" },
+    },
+    ["repo", "subject", "entry", "markdown"],
+  ),
+  annotations: {
+    title: "Edit a comment",
+    readOnlyHint: false,
+    destructiveHint: true,
+    idempotentHint: true,
+    openWorldHint: false,
+  },
+  write: true,
+  plan(a) {
+    const r = repoOf(a);
+    if (typeof r === "string") return r;
+    const subject = str(a, "subject");
+    const entry = str(a, "entry");
+    const markdown = str(a, "markdown");
+    if (subject === undefined || entry === undefined || markdown === undefined)
+      return "subject, entry and markdown are required";
+    return {
+      method: "PATCH",
+      path: `${conversationPath(r, subject)}/entries/${encodeURIComponent(entry)}`,
+      body: { markdown },
+    };
+  },
+  shape(status, data) {
+    if (status !== 200 || data === null || typeof data !== "object")
+      return failed(status, data, "edit_comment");
+    return toolResult(false, { ...data }, "edited");
+  },
+};
+
+const deleteComment: Tool = {
+  name: "delete_comment",
+  title: "Delete a comment",
+  description:
+    "Deletes a comment as you. On an issue file, a commit as you that removes the comment file (its history keeps it); on a database issue, the comment row.",
+  inputSchema: object({ repo: S.repo, subject: SUBJECT, entry: ENTRY }, [
+    "repo",
+    "subject",
+    "entry",
+  ]),
+  annotations: {
+    title: "Delete a comment",
+    readOnlyHint: false,
+    destructiveHint: true,
+    idempotentHint: true,
+    openWorldHint: false,
+  },
+  write: true,
+  plan(a) {
+    const r = repoOf(a);
+    if (typeof r === "string") return r;
+    const subject = str(a, "subject");
+    const entry = str(a, "entry");
+    if (subject === undefined || entry === undefined)
+      return "subject and entry are required";
+    return {
+      method: "DELETE",
+      path: `${conversationPath(r, subject)}/entries/${encodeURIComponent(entry)}`,
+    };
+  },
+  shape(status, data) {
+    if (status !== 200 || data === null || typeof data !== "object")
+      return failed(status, data, "delete_comment");
+    return toolResult(false, { ...data }, "deleted");
+  },
+};
+
 const promote: Tool = {
   name: "promote",
   title: "Make a checklist item a child issue",
@@ -2035,6 +2121,8 @@ export const AGENT_TOOLS: Tool[] = [
   issue,
   openIssue,
   comment,
+  editComment,
+  deleteComment,
   promote,
   repos,
   record,

@@ -248,6 +248,8 @@ export const CEILINGS: Record<string, number> = {
   "MCP tools/call issue": 7, // POST /api/v3/notifications/read (2), then GET /api/repos/{r}/conversations/{subject} (5, presence included)
   "MCP tools/call open_issue": 7, // POST …/conversations: the target, then ≤ 3 commits (a taken name the next)
   "MCP tools/call comment": 7, // POST …/conversations/{subject}/entries: the same
+  "MCP tools/call edit_comment": 8, // PATCH …/conversations/{subject}/entries/{entry}: as PATCH
+  "MCP tools/call delete_comment": 8, // DELETE …/entries/{entry}: the same
   "MCP tools/call promote": 8, // POST …/conversations/{subject}/promote: as PATCH
   "MCP tools/call decision": 4, // GET /api/repos/{r}/decisions/{path}
   "MCP tools/call ask_decision": 5, // POST …/files, one new file

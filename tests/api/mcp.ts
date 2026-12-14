@@ -42,6 +42,8 @@ const TOOLS = [
   "issue",
   "open_issue",
   "comment",
+  "edit_comment",
+  "delete_comment",
   "promote",
   "repos",
   "record",
@@ -72,6 +74,8 @@ const TOOLS = [
 const WRITES = [
   "open_issue",
   "comment",
+  "edit_comment",
+  "delete_comment",
   "promote",
   "commit_files",
   "ask_decision",
@@ -558,6 +562,67 @@ export async function run(t: Helpers): Promise<void> {
           ).out,
         (o) => o.isError !== true && o.structuredContent.count === 1,
         "the comment read back",
+      );
+      // edit_comment, then delete_comment: the comment file, by the id `comment` answered.
+      const { out: edited } = await tool<{ entry: string; commit: string }>(
+        w,
+        "edit_comment",
+        {
+          repo,
+          subject: first,
+          entry: said.structuredContent.entry,
+          markdown: "On it, today.",
+        },
+      );
+      expect(
+        edited.isError !== true &&
+          edited.structuredContent.entry === said.structuredContent.entry &&
+          /^[0-9a-f]{40}$/.test(edited.structuredContent.commit),
+        `edit_comment: ${edited.content[0]?.text}`,
+      );
+      await poll(
+        async () =>
+          (
+            await tool<{ entries: { id: string; markdown: string }[] }>(
+              rd,
+              "issue",
+              { repo, subject: first },
+            )
+          ).out,
+        (o) =>
+          o.isError !== true &&
+          o.structuredContent.entries.some(
+            (e) =>
+              e.id === said.structuredContent.entry &&
+              e.markdown.includes("On it, today."),
+          ),
+        "the edit read back",
+      );
+      const { out: notYours } = await tool(rd, "delete_comment", {
+        repo,
+        subject: first,
+        entry: said.structuredContent.entry,
+      });
+      expect(
+        notYours.isError === true,
+        "a reader may not delete a comment on a file",
+      );
+      const { out: gone } = await tool(w, "delete_comment", {
+        repo,
+        subject: first,
+        entry: said.structuredContent.entry,
+      });
+      expect(gone.isError !== true, `delete_comment: ${gone.content[0]?.text}`);
+      await poll(
+        async () =>
+          (
+            await tool<{ count: number }>(rd, "issue", {
+              repo,
+              subject: first,
+            })
+          ).out,
+        (o) => o.isError !== true && o.structuredContent.count === 0,
+        "the deletion read back",
       );
       const { out: refused } = await tool(rd, "comment", {
         repo,

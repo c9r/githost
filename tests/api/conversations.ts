@@ -16,6 +16,7 @@ interface Entry {
   at: string | null;
   markdown: string;
   truncated: boolean;
+  edited: string | null;
 }
 interface Subject {
   id: string;
@@ -460,6 +461,120 @@ export async function run(t: Helpers) {
       "both comments are there",
     );
   });
+
+  await check(
+    "conversations: a comment is edited and deleted in place, as a commit or its row",
+    async () => {
+      const said = await post(
+        `/${enc("file:issues/old-thing.md")}/entries`,
+        { markdown: "Typo hree." },
+        writer,
+      );
+      eq(said.status, 201, `comment: ${said.text}`);
+      const entry = said.json.entry ?? "";
+      const at = `${api}/${enc("file:issues/old-thing.md")}/entries/${enc(entry)}`;
+      const ed = await call<{ entry: string; commit: string | null }>(
+        "PATCH",
+        at,
+        { auth: bearer(writer), body: { markdown: "Typo here." } },
+      );
+      eq(
+        [ed.status, ed.json.entry, typeof ed.json.commit],
+        [200, entry, "string"],
+        `edit: ${ed.text}`,
+      );
+      const v = (
+        await until(
+          () => read("file:issues/old-thing.md"),
+          (x) =>
+            x.status === 200 &&
+            x.json.entries.some(
+              (e) => e.id === entry && e.markdown === "Typo here.\n",
+            ),
+          "the edit indexed",
+        )
+      ).json;
+      eq(
+        v.entries.find((e) => e.id === entry)?.edited !== null,
+        true,
+        "marked edited",
+      );
+      // By its file name alone, too; a reader is refused; a file outside the folder isn't a comment.
+      const name = entry.slice(entry.lastIndexOf("/") + 1);
+      const byName = `${api}/${enc("file:issues/old-thing.md")}/entries/${enc(name)}`;
+      eq(
+        (
+          await call("DELETE", byName, {
+            auth: bearer(reader),
+          })
+        ).status,
+        403,
+        "a reader may not delete a comment",
+      );
+      eq(
+        (
+          await call(
+            "DELETE",
+            `${api}/${enc("file:issues/old-thing.md")}/entries/${enc("issues/cache-miss.md")}`,
+            { auth: bearer(writer) },
+          )
+        ).status,
+        404,
+        "another issue is not a comment",
+      );
+      const del = await call<{ entry: string; commit: string | null }>(
+        "DELETE",
+        byName,
+        { auth: bearer(writer) },
+      );
+      eq([del.status, del.json.entry], [200, entry], `delete: ${del.text}`);
+      await until(
+        () => read("file:issues/old-thing.md"),
+        (x) =>
+          x.status === 200 &&
+          x.json.count === 2 &&
+          !x.json.entries.some((e) => e.id === entry),
+        "the deletion indexed",
+      );
+      // A database comment: by its id, through the issue's own route.
+      const own = await call<{ id: number }>(
+        "POST",
+        `/api/repos/${R}/issues/${db.number}/comments`,
+        { auth: bearer(writer), body: { body: "Rows too." } },
+      );
+      eq(own.status, 201, `db comment: ${own.text}`);
+      const dbAt = `${api}/${enc(`issue:${db.number}`)}/entries/${own.json.id}`;
+      eq(
+        (
+          await call("PATCH", dbAt, {
+            auth: bearer(writer),
+            body: { markdown: "Rows, too." },
+          })
+        ).status,
+        200,
+        "a database comment edited",
+      );
+      eq(
+        (await read(`issue:${db.number}`)).json.entries.find(
+          (e) => e.id === String(own.json.id),
+        )?.markdown,
+        "Rows, too.",
+        "read back",
+      );
+      eq(
+        (await call("DELETE", dbAt, { auth: bearer(writer) })).status,
+        200,
+        "a database comment deleted",
+      );
+      eq(
+        (await read(`issue:${db.number}`)).json.entries.some(
+          (e) => e.id === String(own.json.id),
+        ),
+        false,
+        "gone",
+      );
+    },
+  );
 
   await check(
     "conversations: open, close and reopen an issue file; other front matter kept",

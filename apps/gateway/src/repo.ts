@@ -2094,11 +2094,10 @@ export class Repo extends CountedDurableObject<Env> {
         req.ref === this.headRef()
           ? null
           : req.ref.replace(/^refs\/heads\//, ""),
-      files: req.edits.flatMap((e) =>
-        e.content === null
-          ? []
-          : [{ path: e.path, text: dec.decode(e.content) }],
-      ),
+      files: req.edits.map((e) => ({
+        path: e.path,
+        text: e.content === null ? null : dec.decode(e.content),
+      })),
     });
     return r;
   }
