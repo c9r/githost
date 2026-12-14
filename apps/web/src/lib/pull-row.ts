@@ -75,7 +75,7 @@ export function waitOf(p: WaitInput): Wait | null {
   if (p.conflict)
     return {
       text: authorMove(p.author, p.base, true),
-      tone: "author",
+      tone: "bad",
       icon: "x-circle",
       mine: false,
       check: null,
