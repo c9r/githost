@@ -137,7 +137,15 @@ An upload never completed expires with R2's lifecycle rule for `tmp/`
 - `GET …/rules/branches/{branch}` (anyone who can read): the rules that apply to a branch, as
   GitHub's rule objects (`pull_request`, `required_status_checks`, `non_fast_forward`,
   `deletion`, `required_linear_history`, `update` for a locked branch), each with its
-  `pattern`; `[]` if unprotected. Ask this before pushing.
+  `pattern` and `ruleset_id`; `[]` if unprotected. Ask this before pushing.
+- `GET /api/v3/repos/{owner}/{repo}/rulesets` and `…/rulesets/{id}` (anyone who can read):
+  each protected pattern's rule as GitHub's repository ruleset, always `active`, targeting
+  `refs/heads/<pattern>`, with the rule objects above (the list leaves out `conditions` and
+  `rules`, as GitHub's does). Its id is stable for the pattern. `bypass_actors` (for those who
+  may change the rule) lists the bypass teams and, where admins aren't enforced, the admin role;
+  bypass users aren't ruleset actors on GitHub, so they stay in the `pull_request` rule. Rulesets
+  are read-only here: a rule is written through `PUT …/branches/{branch}/protection`, which takes
+  the same settings, `merge_queue` included.
 - **A required check's source** is GitHub's `app_id` on `checks` (`integration_id` in the
   `required_status_checks` rule of `GET …/rules/branches/{branch}`). `15368`, GitHub Actions'
   id, means githost's runner: only the check run githost's runner made for a workflow job of

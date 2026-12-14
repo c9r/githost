@@ -360,8 +360,8 @@ commit authored by the pull request's author; `rebase` replays the commits (fast
 possible); the committer is the merger, and the ref update is attributed to them. `sha` must
 be the current head (409 otherwise). 405 when closed, merged, a draft, or conflicting
 (`"conflicts": [path]`); 409 if the base moved meanwhile (retry). On a **protected** base the
-reviews rule holds: the pull request must be approved at its current head by someone other than
-its author. Anyone who can write may then merge it, its author too.
+reviews rule holds: the pull request must be approved at its current head, and the merger
+must be one who approved it (never the author).
 
 #### `PUT|DELETE /api/repos/:repo/pulls/:number/auto-merge` (also under `/api/v3`)
 GitHub enables auto-merge only through GraphQL (`enablePullRequestAutoMerge`); here it's REST.
@@ -391,8 +391,8 @@ GitHub's merge queue in GitHub's shapes.
 "max_entries_to_build", "max_entries_to_merge", "min_entries_to_merge",
 "min_entries_to_merge_wait_minutes", "merge_method": "MERGE"|"SQUASH"|"REBASE"}`. These are GitHub's
 ruleset rule parameters, all seven required (`PUT …/branches/{branch}/protection`). GitHub sets
-this in a ruleset; here it belongs to the branch's rule. `GET /rules/branches/{branch}` reports
-it as `{"type": "merge_queue", "parameters"}`.
+this in a ruleset; here it belongs to the branch's rule. `GET /rules/branches/{branch}` and the
+branch's ruleset (`GET …/rulesets/{id}`) report it as `{"type": "merge_queue", "parameters"}`.
 
 **Entering.** On such a branch, a direct merge is blocked for everyone except admins when admins
 aren't enforced. The blocker is `merge_queue`, scope `you`, so `mergeable_state` doesn't change.
