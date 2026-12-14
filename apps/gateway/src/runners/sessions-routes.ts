@@ -10,6 +10,7 @@
 //   POST /users/:agent/sessions/:id/stop                            → 202 the session, stopping
 //   POST /users/:agent/sessions/:id/wake                            → 202
 //   GET  /users/:agent/sessions/:id/transcript?offset=N[&limit=B] → its transcript from N, a page at a time
+//   POST /users/:agent/sessions/:id/usage {turns}                 → what its harness used, as reported
 //
 // Each: the caller's verify, the agent's Account DO (which tells the owner's list, in its own
 // invocation), the runner's queue, and at most one more agent call to undo when the runner
@@ -26,6 +27,14 @@ import type { EnqueueRefusal } from "./runner-queue-sql";
 import type { Goal, RunnerPick } from "./runners";
 import type { Compact, SessionRow } from "./sessions-sql";
 import { MAX_BYTES } from "./transcripts-sql";
+import {
+  type Activity,
+  MAX_MODELS,
+  MAX_TURNS,
+  type ModelTokens,
+  type Tokens,
+  type Turn,
+} from "./usage-sql";
 
 /** Most a starter's first words to a session may be. */
 export const MAX_MESSAGE = 10_000;
@@ -69,6 +78,22 @@ export const sessionOut = (agent: string, s: SessionRow) => ({
               },
       }
     : {}),
+  // Listed: what its harness reported it used (githost's plugin, turn by turn), as reported, and
+  // what the session is doing; null before its first report.
+  ...(s.usage !== undefined
+    ? {
+        reported_usage:
+          s.usage === null
+            ? null
+            : {
+                turns: s.usage.reports,
+                activity: s.usage.activity,
+                activity_since: iso(s.usage.activitySince),
+                reported_at: iso(s.usage.reportedAt),
+                models: modelsOut(s.usage.models),
+              },
+      }
+    : {}),
   renews: s.renews,
   native_id: s.nativeId,
   workdir: s.workdir,
@@ -91,6 +116,17 @@ export const pickedOut = (p: RunnerPick) => ({
   sessions: p.live,
   capacity: p.capacity,
 });
+
+/** Token counts as the Messages API names them, with the requests that made them. */
+export const tokensOut = (t: Tokens) => ({
+  requests: t.requests,
+  input_tokens: t.input,
+  output_tokens: t.output,
+  cache_creation_input_tokens: t.cacheCreation,
+  cache_read_input_tokens: t.cacheRead,
+});
+export const modelsOut = (ms: readonly ModelTokens[]) =>
+  ms.map((m) => ({ model: m.model, ...tokensOut(m) }));
 
 export const compactOut = (c: Compact) => ({
   state: c.state,
@@ -223,6 +259,8 @@ async function list(c: V3Ctx): Promise<Response> {
   if (out === null) return ghFail(404, "Not Found");
   return ghJson({
     ...compactOut(out.compact),
+    // Its reported usage across all its sessions, by model.
+    reported_usage: modelsOut(out.usage),
     sessions: out.sessions.map((s) => sessionOut(login, s)),
   });
 }
@@ -496,7 +534,98 @@ async function transcript(c: V3Ctx): Promise<Response> {
   return new Response(readable, { headers });
 }
 
+const count = (v: unknown, k: string): number =>
+  v === undefined || v === null
+    ? 0
+    : typeof v === "number" && Number.isSafeInteger(v) && v >= 0
+      ? v
+      : ghFail(422, `${k} is a count, 0 or more`);
+
+/** One turn of a usage report, checked. */
+function turnOf(v: unknown): Turn {
+  const o =
+    v !== null && typeof v === "object" && !Array.isArray(v)
+      ? (v as Record<string, unknown>)
+      : ghFail(422, "each turn is an object");
+  const turn =
+    typeof o.turn === "string" && o.turn !== "" && o.turn.length <= 200
+      ? o.turn
+      : ghFail(422, "turn is the turn's id, at most 200 characters");
+  const state: Activity =
+    o.state === "working" || o.state === "idle"
+      ? o.state
+      : ghFail(422, 'state is "working" or "idle"');
+  const at =
+    typeof o.at === "string" && !Number.isNaN(Date.parse(o.at))
+      ? Date.parse(o.at)
+      : ghFail(422, "at is when the turn ended, ISO 8601");
+  const raw = o.usage ?? [];
+  if (!Array.isArray(raw) || raw.length > MAX_MODELS)
+    return ghFail(422, `usage is a list of at most ${MAX_MODELS} models`);
+  const usage = raw.map((u: unknown): ModelTokens => {
+    const m =
+      u !== null && typeof u === "object" && !Array.isArray(u)
+        ? (u as Record<string, unknown>)
+        : ghFail(422, "each usage is an object");
+    if (typeof m.model !== "string" || m.model === "" || m.model.length > 100)
+      return ghFail(422, "model is the model's id");
+    return {
+      model: m.model,
+      requests: count(m.requests, "requests"),
+      input: count(m.input_tokens, "input_tokens"),
+      output: count(m.output_tokens, "output_tokens"),
+      cacheCreation: count(
+        m.cache_creation_input_tokens,
+        "cache_creation_input_tokens",
+      ),
+      cacheRead: count(m.cache_read_input_tokens, "cache_read_input_tokens"),
+    };
+  });
+  return { turn, state, at, usage };
+}
+
+/**
+ * A session's usage, turn by turn, from githost's plugin in it: recorded as reported (usage-sql.ts).
+ * Only the agent itself, and with a session token only its own session. The verify, the agent,
+ * and its owner's list: ≤ 3 subrequests.
+ */
+async function usage(c: V3Ctx): Promise<Response> {
+  const a = c.auth?.account ?? null;
+  if (a === null) return ghFail(401, "Requires authentication");
+  const id = idParam(c);
+  const b = await ghBody(c.req);
+  if (!Array.isArray(b.turns) || b.turns.length > MAX_TURNS)
+    return ghFail(422, `turns is a list of at most ${MAX_TURNS} turns`);
+  const turns = (b.turns as unknown[]).map(turnOf);
+  // `/user/sessions/:id/usage`: the caller's own.
+  const out = await accountStub(c.env, c.params.agent ?? a.login).sessionUsage(
+    { login: a.login, session: c.auth?.actor.session },
+    id,
+    turns,
+  );
+  if ("refused" in out)
+    return out.refused === "not-allowed"
+      ? ghFail(
+          403,
+          "only the agent reports its own usage, from its own session",
+        )
+      : ghFail(404, "Not Found");
+  return ghJson(out);
+}
+
 export const routes: Route[] = [
+  {
+    method: "POST",
+    pattern: "/users/:agent/sessions/:session_id/usage",
+    action: "user",
+    handler: usage,
+  },
+  {
+    method: "POST",
+    pattern: "/user/sessions/:session_id/usage",
+    action: "user",
+    handler: usage,
+  },
   {
     method: "GET",
     pattern: "/users/:agent/sessions/:session_id/transcript",

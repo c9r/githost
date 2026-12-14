@@ -133,6 +133,8 @@ export const CEILINGS: Record<string, number> = {
   "GET /api/v3/repos/{o}/{r}/teams": 6,
   "POST /api/v3/user/runners": 3,
   "POST /api/v3/users/{u}/sessions": 5, // verify, the goal repo's config, the agent, the runner's queue, an undo
+  "POST /api/v3/users/{u}/sessions/{id}/usage": 3, // verify, the agent, its owner's list (runners/usage-sql.ts)
+  "POST /api/v3/user/sessions/{id}/usage": 3, // the same, the caller's own
   "PATCH /api/v3/users/{u}/sessions/{id}": 4, // verify, the agent, its Inbox (the goal line, events/goal.ts), an asleep one's runner queue
   "GET /api/v3/user": 2, // verify; a token that doesn't verify is charged to its IP too (H4 4a: +1 ANON_LIMITER call)
   // Plans (api/plan.ts): authenticate 1 + the Account DO 1 (an agent's owner is asked by its DO, not here).
@@ -262,6 +264,7 @@ export const CEILINGS: Record<string, number> = {
   "MCP tools/call renew_agent": 8, // GET …/sessions, then POST …/renew: verify, the agent's read, the goal's config, the start, the queue, an undo
   "MCP tools/call retire_agent": 6, // POST /api/v3/users/{u}/retire
   "MCP tools/call transcript": 12, // GET …/sessions, then GET …/transcript: verify, the agent, ≤ 8 R2 reads
+  "MCP tools/call report_usage": 3, // POST /api/v3/user/sessions/{id}/usage
   "MCP tools/call whoami": 13, // GET /api/me (2), GET …/sessions?per_page=1, the goal's conversation (5), then its project's GET /api/repos/{r}/record?project= (4)
   "MCP tools/call session": 7, // GET /api/v3/user (2), GET /api/v3/users/{u}/sessions, then the goal's GET /api/repos/{r}/conversations/{s}
   "MCP tools/call pull_files": 5, // GET /api/repos/{r}/pulls/{n}/files
@@ -353,6 +356,10 @@ export function routeOf(method: string, path: string): string | null {
       .replace(/\/agents\/[^/]+/, "/agents/{a}")
       .replace(/\/threads\/[^/]+/, "/threads/{id}")
       .replace(/^(\/users\/\{u\}\/sessions)\/[^/]+$/, "$1/{id}")
+      .replace(
+        /^(\/(?:users\/\{u\}|user)\/sessions)\/[^/]+\/usage$/,
+        "$1/{id}/usage",
+      )
       .replace(/^\/user\/marks\/.+$/, "/user/marks/{thing}")
       .replace(/\/deliveries\/[0-9a-f]{16}\/ack$/, "/deliveries/{id}/ack")
       .replace(/\/(hooks|deliveries)\/\d+/g, "/$1/{n}")

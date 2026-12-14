@@ -72,6 +72,7 @@ const TOOLS = [
   "ack_delivery",
   "session",
   "whoami",
+  "report_usage",
   // A supervisor's (src/mcp/supervise.ts; apps/gateway/test/supervise.test.ts).
   "start_agent",
   "agents",
@@ -96,6 +97,7 @@ const WRITES = [
   "unwatch",
   "read_notification",
   "ack_delivery",
+  "report_usage",
   "start_agent",
   "set_goal",
   "stop_agent",

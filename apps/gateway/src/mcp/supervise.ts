@@ -84,6 +84,7 @@ function sessionView(s: J): J {
         }
       : {}),
     ...(s.transcript !== undefined ? { transcript: s.transcript } : {}),
+    ...(isObj(s.reported_usage) ? { reported_usage: s.reported_usage } : {}),
   };
 }
 
@@ -255,6 +256,8 @@ const agents: Tool = {
       ...(r.revoked === true ? { revoked: true } : {}),
       state: isObj(r.session) ? r.session.state : "none",
       since: isObj(r.session) ? r.session.since : null,
+      // What its harness reported it used, summed, and whether it's working or idle.
+      ...(isObj(r.reported_usage) ? { reported_usage: r.reported_usage } : {}),
     }));
     const last = rows.at(-1);
     return toolResult(false, {
@@ -284,6 +287,7 @@ const agent: Tool = {
       state: data.state,
       since: data.since,
       session: data.session,
+      reported_usage: data.reported_usage,
       sessions: Array.isArray(data.sessions)
         ? (data.sessions as unknown[]).filter(isObj).map(sessionView)
         : [],

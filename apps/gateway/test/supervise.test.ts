@@ -322,4 +322,146 @@ describe("a supervisor's tools", () => {
     expect(ada.out).toMatchObject({ login: "wh-ada", type: "User" });
     expect(ada.out.session).toBeUndefined();
   });
+
+  it("usage: the plugin reports turns as the agent; each counts once; the supervisor sees it, as reported", async () => {
+    const person = as(
+      String(
+        (await ok("POST", "/api/users", { login: "us-ada" }, ADMIN)).token,
+      ),
+    );
+    await ok("POST", "/api/v3/user/agents", { login: "us-lead" }, person);
+    const lead = as(
+      String(
+        (await ok("POST", "/api/principals/us-lead/token", undefined, ADMIN))
+          .token,
+      ),
+    );
+    const reg = await ok(
+      "POST",
+      "/api/v3/user/runners",
+      { name: "box", capacity: 1 },
+      person,
+    );
+    const runner = as(String(reg.token));
+    const started = await tool(lead, "start_agent", {
+      agent: "us-sub",
+      grant: { permissions: { issues: "read" }, repositories: [] },
+    });
+    const id = String((started.out.session as J).id);
+    const job = (await ok("POST", "/api/runner/jobs/take", { wait: 0 }, runner))
+      .job as J;
+    await ok(
+      "POST",
+      `/api/runner/jobs/${String(job.id)}/ack`,
+      { ok: true },
+      runner,
+    );
+    const sub = as(
+      String(
+        (
+          await ok(
+            "POST",
+            `/api/runner/sessions/${id}/token`,
+            undefined,
+            runner,
+          )
+        ).token,
+      ),
+    );
+    const turn = (n: number, state: string, at: string, out = 100) => ({
+      turn: `t-${n}`,
+      state,
+      at,
+      usage: [
+        {
+          model: "claude-opus-5-5",
+          requests: 2,
+          input_tokens: 1000,
+          output_tokens: out,
+          cache_read_input_tokens: 5000,
+          cache_creation_input_tokens: 300,
+        },
+        ...(n === 2
+          ? [
+              {
+                model: "claude-haiku-5-5",
+                requests: 1,
+                input_tokens: 10,
+                output_tokens: 5,
+              },
+            ]
+          : []),
+      ],
+    });
+    const first = await tool(sub, "report_usage", {
+      session: id,
+      turns: [
+        turn(1, "working", "2026-12-14T10:00:00Z"),
+        turn(2, "idle", "2026-12-14T10:01:00Z", 50),
+      ],
+    });
+    expect(first.error, first.text).toBe(false);
+    expect(first.out).toEqual({ recorded: 2, repeats: 0 });
+    expect(first.cost).toBeLessThanOrEqual(3);
+    // A retry, and an older turn sent late: counted once, and the newer state stands.
+    const again = await tool(sub, "report_usage", {
+      session: id,
+      turns: [
+        turn(2, "idle", "2026-12-14T10:01:00Z", 50),
+        turn(0, "working", "2026-12-14T09:59:00Z"),
+      ],
+    });
+    expect(again.out).toEqual({ recorded: 1, repeats: 1 });
+
+    const one = await tool(lead, "agent", { agent: "us-sub" });
+    expect(one.out.reported_usage).toEqual([
+      {
+        model: "claude-haiku-5-5",
+        requests: 1,
+        input_tokens: 10,
+        output_tokens: 5,
+        cache_creation_input_tokens: 0,
+        cache_read_input_tokens: 0,
+      },
+      {
+        model: "claude-opus-5-5",
+        requests: 6,
+        input_tokens: 3000,
+        output_tokens: 250,
+        cache_creation_input_tokens: 900,
+        cache_read_input_tokens: 15000,
+      },
+    ]);
+    expect((one.out.sessions as J[])[0]!.reported_usage).toMatchObject({
+      turns: 3,
+      activity: "idle",
+    });
+    const mine = await tool(lead, "agents", {});
+    expect((mine.out.agents as J[])[0]).toMatchObject({
+      login: "us-sub",
+      reported_usage: {
+        requests: 7,
+        input_tokens: 3010,
+        output_tokens: 255,
+        activity: "idle",
+      },
+    });
+    // Only the agent reports its own: its supervisor can't.
+    const forged = await SELF.fetch(
+      `http://h/api/v3/users/us-sub/sessions/${id}/usage`,
+      {
+        method: "POST",
+        headers: lead,
+        body: JSON.stringify({
+          turns: [turn(9, "idle", "2026-12-14T11:00:00Z")],
+        }),
+      },
+    );
+    expect(forged.status).toBe(403);
+    const bad = await tool(sub, "report_usage", {
+      session: id,
+      turns: [{ turn: "x", state: "busy", at: "2026-12-14T11:00:00Z" }],
+    });
+    expect(bad.error).toBe(true);
+  });
 });
