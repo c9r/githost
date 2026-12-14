@@ -11,6 +11,8 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
+## v0.7.19 (2026-12-14, 77d251de)
+
 - **Notifications — issue files:** a push that changes an issue file tells the people it concerns, as a database issue's change does: an assignee added or removed (`assign`), the assignees when the body changes or a comment file is added, each assignee's confirmer when the issue closes (`goal_closed`), and a card's assignees when it becomes the top of its column (`next`). The thread is the file (`File`, keyed by path). Writes through the API notify the same way. Each push also sends a `githost.record` feed event with its tallies: issues opened, moved, closed, assigned and commented, decisions asked and answered, and notes written ([Notifications from issue files](docs/api/record.md)). No action needed.
 
 ## v0.7.18 (2026-12-14, fe629ed3)
