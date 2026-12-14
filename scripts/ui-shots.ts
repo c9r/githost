@@ -168,6 +168,9 @@ const SHOOT = flag("--shoot");
 // "" (not given, or given empty): the installed Chrome.
 const EXECUTABLE = opt("--executable") ?? "";
 const ONLY = opt("--only")?.split(",");
+// --webkit: the pages in WebKit, Safari's engine (the owner reads githost in Safari), through the
+// platform's endpoint ($PROGRAM_WEBKIT) or a local Playwright WebKit; captions say so.
+const WEBKIT = flag("--webkit");
 // --states: the interaction-state crops (STATE_TARGETS); alone, or with --only, those pages too.
 const STATES_ONLY = flag("--states");
 // --readme: the README's images alone (README_SHOTS), written to docs/screenshots/.
@@ -808,11 +811,17 @@ try {
     process.exitCode = bad > 0 ? 1 : 0;
   } else {
     mkdirSync(out, { recursive: true });
-    const { chromium } = await import("playwright-core");
-    const cdp = env("PROGRAM_BROWSER");
-    browser =
-      cdp !== undefined && EXECUTABLE === ""
-        ? await chromium.connectOverCDP(cdp, { timeout: 180_000 }) // the platform's headless Chrome, outside the sandbox: on a loaded machine it can take over 30 s to start, after a seed that took minutes
+    const { chromium, webkit } = await import("playwright-core");
+    const cdp = env("PROGRAM_BROWSER"),
+      wk = env("PROGRAM_WEBKIT");
+    // The platform's browsers run outside the sandbox: on a loaded machine one can take over 30 s
+    // to start, after a seed that took minutes.
+    browser = WEBKIT
+      ? wk !== undefined
+        ? await webkit.connect(wk, { timeout: 180_000 })
+        : await webkit.launch()
+      : cdp !== undefined && EXECUTABLE === ""
+        ? await chromium.connectOverCDP(cdp, { timeout: 180_000 }) // the platform's headless Chrome
         : await chromium.launch(
             EXECUTABLE !== ""
               ? { executablePath: EXECUTABLE }
@@ -967,7 +976,7 @@ try {
             ? undefined
             : await captionBand(width, [
                 s.title,
-                `githost ${onMain ? "main " : ""}${sha.slice(0, 7)}${dirty ? " with uncommitted changes" : ""} · ${theme === "dark" ? "night" : "day"} · ${width} wide at 1x${s.focus !== undefined ? " · the first screen, focused" : " · full page"}`,
+                `githost ${onMain ? "main " : ""}${sha.slice(0, 7)}${dirty ? " with uncommitted changes" : ""} · ${theme === "dark" ? "night" : "day"} · ${width} wide at 1x${WEBKIT ? " · WebKit" : ""}${s.focus !== undefined ? " · the first screen, focused" : " · full page"}`,
                 s.path,
               ]);
         writeFileSync(

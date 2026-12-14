@@ -15,6 +15,8 @@
 //                                             --debug lists every component measured, passing or not;
 //                                             margins lists outer margins that add to a parent's gap
 //   [--only ui,needs-you] [--plant shift|baseline|overflow] [--base URL --seed FILE] [--keep]
+//   [--engines chromium|chromium,webkit]      the DOM checks in WebKit too: by default whenever
+//                                             $PROGRAM_WEBKIT is set (the platform's WebKit endpoint)
 //   --every-page                              every page scripts/ui-pages.ts lists (not only the nine key
 //                                             pages), with its expected status, signed out where it says
 //   --visual-only                             pixels alone: skip the overflow and line checks
@@ -176,6 +178,23 @@ const THEMES = given(RULE)
   ? (["light"] as const)
   : (["light", "dark"] as const);
 const WIDTHS = [1440, 390];
+// --engines: which browsers measure. The gate's checks run in Chromium and, wherever the platform
+// gives an endpoint ($PROGRAM_WEBKIT), WebKit too; comparing pixels (ui-same) is Chromium's alone.
+type Engine = "chromium" | "webkit";
+const ENGINES_OPT = opt("--engines")?.split(",");
+if (
+  ENGINES_OPT !== undefined &&
+  (!ENGINES_OPT.includes("chromium") ||
+    ENGINES_OPT.some((e) => e !== "chromium" && e !== "webkit"))
+) {
+  console.error("--engines: chromium, or chromium,webkit");
+  process.exit(2);
+}
+const wantWebkit =
+  given(RULE) &&
+  (ENGINES_OPT !== undefined
+    ? ENGINES_OPT.includes("webkit")
+    : given(process.env.PROGRAM_WEBKIT));
 
 /** The pages, from the seed's ids. `mask`: selectors hidden in the shot (what the seed can't freeze). */
 const PAGES = (s: { pulls: Record<string, string | number> }): UiPage[] => [
@@ -269,6 +288,8 @@ let BASE = opt("--base") ?? "",
 let server: ChildProcess | undefined,
   runner: FakeRunner<Dispatch> | undefined,
   browser: Browser | undefined;
+// Browsers besides Chromium (WebKit), closed with it.
+const browsers: Browser[] = [];
 // The seed's temp dir, while there is one.
 let work = "";
 const cleanup = () => {
@@ -282,14 +303,14 @@ const cleanup = () => {
 // browser can't hold the exit. A connected platform browser also ends when its socket closes.
 // Nothing retries a capture.
 const closeBrowser = (): Promise<void> =>
-  browser !== undefined
-    ? Promise.race([
-        browser.close().catch(() => {}),
-        new Promise((r) => setTimeout(r, 5000)),
-      ]).then(() => {
-        browser = undefined;
-      })
-    : Promise.resolve();
+  Promise.race([
+    Promise.all(
+      [browser, ...browsers.splice(0)].map((x) => x?.close().catch(() => {})),
+    ),
+    new Promise((r) => setTimeout(r, 5000)),
+  ]).then(() => {
+    browser = undefined;
+  });
 process.on("exit", () => {
   cleanup();
   console.log(
@@ -318,7 +339,7 @@ try {
   const PROGRAM_BROWSER = process.env.PROGRAM_BROWSER,
     executable = opt("--executable");
   const b = given(PROGRAM_BROWSER)
-    ? await chromium.connectOverCDP(PROGRAM_BROWSER)
+    ? await chromium.connectOverCDP(PROGRAM_BROWSER, { timeout: 180_000 })
     : await chromium.launch(
         given(executable)
           ? { executablePath: executable }
@@ -326,6 +347,26 @@ try {
       );
   browser = b;
   const version = b.version();
+  // The same views in WebKit, Safari's engine (the owner reads githost in Safari): through the
+  // platform's endpoint ($PROGRAM_WEBKIT, at the Playwright version $PROGRAM_WEBKIT_PLAYWRIGHT
+  // names), else a local Playwright WebKit when --engines asks for it. The checks measure the DOM,
+  // so they hold in any engine; ui-same's pixels stay Chromium's (its captures are DevTools frames).
+  const ENGINES: { engine: Engine; browser: Browser }[] = [
+    { engine: "chromium", browser: b },
+  ];
+  if (wantWebkit) {
+    const { webkit } = await import("playwright-core");
+    const PROGRAM_WEBKIT = process.env.PROGRAM_WEBKIT;
+    const w = given(PROGRAM_WEBKIT)
+      ? await webkit.connect(PROGRAM_WEBKIT, { timeout: 180_000 })
+      : await webkit.launch();
+    browsers.push(w);
+    ENGINES.push({ engine: "webkit", browser: w });
+    say(`webkit ${w.version()} beside chromium ${version}`);
+  } else if (given(RULE))
+    say(
+      "webkit: not run (no $PROGRAM_WEBKIT; --engines chromium,webkit runs a local Playwright WebKit)",
+    );
 
   // 1. The gate's own proof (not in --rule: it captures).
   const st = given(RULE) || flag("--no-selftest") ? [] : await selfTest(b);
@@ -522,251 +563,261 @@ try {
       .catch(() => undefined);
     await warm.close();
   }
-  const overflowed = (p: UiPage, theme: string, width: number, o: Overflow) =>
-    `${p.id} (${p.path}) ${theme} ${width}: ${o.scrollWidth}px wide in a ${o.width}px viewport${o.culprits.length > 0 ? `\n    past the edge: ${o.culprits.join("; ")}` : ""}`;
+  const overflowed = (p: UiPage, view: string, o: Overflow) =>
+    `${p.id} (${p.path}) ${view}: ${o.scrollWidth}px wide in a ${o.width}px viewport${o.culprits.length > 0 ? `\n    past the edge: ${o.culprits.join("; ")}` : ""}`;
   const written: string[] = [],
     changed: string[] = [],
     retaken: string[] = [];
   await Promise.all(
-    THEMES.flatMap((theme) =>
-      WIDTHS.map(async (width) => {
-        const ctx = await b.newContext({
-          viewport: { width, height: width < 600 ? 844 : 900 },
-          deviceScaleFactor: 1,
-          colorScheme: theme,
-          reducedMotion: "reduce",
-        });
-        ctx.setDefaultTimeout(120_000); // a loaded machine (the gate runs beside its other suites)
-        await ctx.addCookies([
-          { name: "githost_session", value: session.session, url: BASE },
-        ]);
-        // Signed-out pages in a context of their own, so pages can load side by side.
-        const anon = await b.newContext({
-          viewport: { width, height: width < 600 ? 844 : 900 },
-          deviceScaleFactor: 1,
-          colorScheme: theme,
-          reducedMotion: "reduce",
-        });
-        anon.setDefaultTimeout(120_000);
-        try {
-          await pool(pages, CONCURRENCY, async (p) => {
-            const name = `${p.id}.${theme}.${width}`;
-            const page = await (p.auth === false ? anon : ctx).newPage();
-            page.on("console", (m) => {
-              if (/Content Security Policy/i.test(m.text()))
-                refused.push(`${name} (${p.path}): ${m.text()}`);
-            });
-            try {
-              await holdClock();
-              const res = await page.goto(BASE + p.path, { waitUntil: "load" });
-              if (res?.status() !== (p.status ?? 200)) {
-                visual.push(
-                  `${name}: ${p.path} answered ${res?.status()}, expected ${p.status ?? 200}`,
-                );
-                return;
-              }
-              await normalize(page, {
-                now: Date.parse(SEED_NOW),
-                mask: p.mask,
-                hide: p.hide,
-              });
-              if (given(PLANT))
-                await page.addStyleTag({ content: PLANTS[PLANT] ?? "" });
-              if (RULE === "margins") {
-                // A probe, not a check: listed, never failed.
-                for (const v of await page.evaluate(marginsRule))
-                  console.log(
-                    `  margin ${p.id} ${theme} ${width}: ${v.margin}px beside a ${v.gap}px gap: ${v.selector} (in ${v.parent})`,
-                  );
-                return;
-              }
-              if (given(RULE)) {
-                if (RULE !== "baseline") {
-                  const o = await page.evaluate(overflowRule);
-                  if (o !== null)
-                    overflows.push(overflowed(p, theme, width, o));
-                }
-                await openDetails(page);
-                if (RULE !== "overflow")
-                  for (const v of await page.evaluate(baselineRule, {
-                    debug: flag("--debug"),
-                  }))
-                    if (v.ok)
-                      console.log(
-                        `  ok ${p.id} ${theme} ${width}: ${v.offset}px ${v.selector} "${v.text}"`,
-                      );
-                    else
-                      baselines.push(
-                        `${p.id} (${p.path}) ${theme} ${width}: ${v.offset > 0 ? "+" : ""}${v.offset}px ${v.mark === true ? "off the name's middle" : v.row === true ? "off the row's baseline" : "off the line's baseline"}: ${v.selector} "${v.text}"`,
-                      );
-                if (RULE !== "overflow")
-                  for (const v of await page.evaluate(insetRule, {}))
-                    baselines.push(
-                      `${p.id} (${p.path}) ${theme} ${width}: ${v.offset > 0 ? "+" : ""}${v.offset}px a head off its sheet's inset: ${v.selector} ${v.text}`,
-                    );
-                if (RULE !== "overflow")
-                  for (const v of await page.evaluate(squareRule))
-                    baselines.push(
-                      `${p.id} (${p.path}) ${theme} ${width}: a square sheet: ${v.selector} ${v.text}`,
-                    );
-                if (RULE !== "overflow")
-                  for (const v of await page.evaluate(centerRule, {}))
-                    baselines.push(
-                      `${p.id} (${p.path}) ${theme} ${width}: ${v.offset > 0 ? "+" : ""}${v.offset}px a control's words off its middle: ${v.selector} ${v.text}`,
-                    );
-                if (RULE !== "overflow")
-                  for (const v of await page.evaluate(h1Rule))
-                    baselines.push(
-                      `${p.id} (${p.path}) ${theme} ${width}: one h1 per page, not ${v.selector}: ${v.text}`,
-                    );
-                if (RULE !== "overflow")
-                  for (const v of await page.evaluate(rowRule, {}))
-                    baselines.push(
-                      `${p.id} (${p.path}) ${theme} ${width}: a table row: ${v.selector} (${v.text})`,
-                    );
-                return;
-              }
-              const shot = await fullShot(page);
-              // Under load a page once came out with none of normalize()'s changes (live times, raw ids,
-              // smoothed text): fail loudly rather than compare an unnormalized page.
-              if (!(await normalized(page)))
-                throw new Error(
-                  `${name}: the page lost its normalization before it was captured (it reloaded?)`,
-                );
-              let png = pack(shot);
-              const file = `${name}.png`;
-              if (UPDATE) {
-                // Rewrite only what changed: an unchanged page leaves its file (and git) alone.
-                const old = existsSync(join(BASELINES, file))
-                  ? readFileSync(join(BASELINES, file))
-                  : null;
-                if (old === null || compare(png, old).pixels !== 0) {
-                  writeFileSync(join(BASELINES, file), png);
-                  changed.push(file);
-                }
-                written.push(file);
-              } else if (!existsSync(join(BASELINES, file))) {
-                writeFileSync(join(diffDir, `${name}.actual.png`), png);
-                visual.push(
-                  `${name}: no baseline ${join(BASE_NAME, file)}\n    actual   ${join(diffDir, `${name}.actual.png`)}`,
-                );
-              } else {
-                let r = compare(png, readFileSync(join(BASELINES, file)));
-                // A whole load can draw differently under load (every glyph's anti-aliasing once), and
-                // frames of that load agree with each other: a mismatch is shot again on a fresh load,
-                // and fails only if that one differs too (a real change differs on every load).
-                if (!r.ok) {
-                  const first = r.why;
-                  await holdClock();
-                  await page.goto(BASE + p.path, { waitUntil: "load" });
-                  await normalize(page, {
-                    now: Date.parse(SEED_NOW),
-                    mask: p.mask,
-                    hide: p.hide,
-                  });
-                  if (given(PLANT))
-                    await page.addStyleTag({ content: PLANTS[PLANT] ?? "" });
-                  const again = pack(await fullShot(page));
-                  if (!(await normalized(page)))
-                    throw new Error(
-                      `${name}: the page lost its normalization before it was captured (it reloaded?)`,
-                    );
-                  r = compare(again, readFileSync(join(BASELINES, file)));
-                  if (r.ok) retaken.push(`${name} (first load: ${first})`);
-                  else png = again;
-                }
-                if (!r.ok) {
-                  writeFileSync(join(diffDir, `${name}.actual.png`), png);
-                  writeFileSync(
-                    join(diffDir, `${name}.baseline.png`),
-                    readFileSync(join(BASELINES, file)),
-                  );
-                  if (r.diff !== null)
-                    writeFileSync(join(diffDir, `${name}.diff.png`), r.diff);
-                  visual.push(
-                    `${name} (${p.path}): ${r.why}\n` +
-                      (r.diff !== null
-                        ? `    diff     ${join(diffDir, `${name}.diff.png`)}\n`
-                        : "") +
-                      `    actual   ${join(diffDir, `${name}.actual.png`)}\n    baseline ${join(diffDir, `${name}.baseline.png`)}`,
-                  );
-                }
-              }
-              if (flag("--visual-only")) return;
-              // Overflow as the page loads (menus opened all at once could reach past an edge, which a
-              // reader never sees); then every <details> open, so their contents are measured too.
-              const o = await page.evaluate(overflowRule);
-              if (o !== null) overflows.push(overflowed(p, theme, width, o));
-              await openDetails(page);
-              for (const v of await page.evaluate(baselineRule, {}))
-                baselines.push(
-                  `${p.id} (${p.path}) ${theme} ${width}: ${v.offset > 0 ? "+" : ""}${v.offset}px ${v.mark === true ? "off the name's middle" : v.row === true ? "off the row's baseline" : "off the line's baseline"}: ${v.selector} "${v.text}"`,
-                );
-              for (const v of await page.evaluate(insetRule, {}))
-                baselines.push(
-                  `${p.id} (${p.path}) ${theme} ${width}: ${v.offset > 0 ? "+" : ""}${v.offset}px a head off its sheet's inset: ${v.selector} ${v.text}`,
-                );
-              for (const v of await page.evaluate(squareRule))
-                baselines.push(
-                  `${p.id} (${p.path}) ${theme} ${width}: a square sheet: ${v.selector} ${v.text}`,
-                );
-              for (const v of await page.evaluate(centerRule, {}))
-                baselines.push(
-                  `${p.id} (${p.path}) ${theme} ${width}: ${v.offset > 0 ? "+" : ""}${v.offset}px a control's words off its middle: ${v.selector} ${v.text}`,
-                );
-              for (const v of await page.evaluate(h1Rule))
-                baselines.push(
-                  `${p.id} (${p.path}) ${theme} ${width}: one h1 per page, not ${v.selector}: ${v.text}`,
-                );
-              for (const v of await page.evaluate(rowRule, {}))
-                baselines.push(
-                  `${p.id} (${p.path}) ${theme} ${width}: a table row: ${v.selector} (${v.text})`,
-                );
-            } finally {
-              await page.close();
-            }
+    ENGINES.flatMap(({ engine, browser: eb }) =>
+      THEMES.flatMap((theme) =>
+        WIDTHS.map(async (width) => {
+          // How a failure names its view: "light 390", and "light 390 webkit" in WebKit.
+          const view = `${theme} ${width}${engine === "chromium" ? "" : ` ${engine}`}`;
+          const ctx = await eb.newContext({
+            viewport: { width, height: width < 600 ? 844 : 900 },
+            deviceScaleFactor: 1,
+            colorScheme: theme,
+            reducedMotion: "reduce",
           });
-          for (const p of rulePages) {
-            if (p.auth === false) await ctx.clearCookies();
-            const page = await ctx.newPage();
-            try {
-              await holdClock();
-              const res = await page.goto(BASE + p.path, { waitUntil: "load" });
-              if (res?.status() !== (p.status ?? 200)) {
-                overflows.push(
-                  `${p.id} (${p.path}) ${theme} ${width}: answered ${res?.status()}, expected ${p.status ?? 200}`,
-                );
-                continue;
+          ctx.setDefaultTimeout(120_000); // a loaded machine (the gate runs beside its other suites)
+          await ctx.addCookies([
+            { name: "githost_session", value: session.session, url: BASE },
+          ]);
+          // Signed-out pages in a context of their own, so pages can load side by side.
+          const anon = await eb.newContext({
+            viewport: { width, height: width < 600 ? 844 : 900 },
+            deviceScaleFactor: 1,
+            colorScheme: theme,
+            reducedMotion: "reduce",
+          });
+          anon.setDefaultTimeout(120_000);
+          try {
+            await pool(pages, CONCURRENCY, async (p) => {
+              const name = `${p.id}.${theme}.${width}${engine === "chromium" ? "" : `.${engine}`}`;
+              const page = await (p.auth === false ? anon : ctx).newPage();
+              page.on("console", (m) => {
+                if (/Content Security Policy/i.test(m.text()))
+                  refused.push(`${name} (${p.path}): ${m.text()}`);
+              });
+              try {
+                await holdClock();
+                const res = await page.goto(BASE + p.path, {
+                  waitUntil: "load",
+                });
+                if (res?.status() !== (p.status ?? 200)) {
+                  visual.push(
+                    `${name}: ${p.path} answered ${res?.status()}, expected ${p.status ?? 200}`,
+                  );
+                  return;
+                }
+                await normalize(page, {
+                  now: Date.parse(SEED_NOW),
+                  mask: p.mask,
+                  hide: p.hide,
+                });
+                if (given(PLANT))
+                  await page.addStyleTag({ content: PLANTS[PLANT] ?? "" });
+                if (RULE === "margins") {
+                  // A probe, not a check: listed, never failed.
+                  for (const v of await page.evaluate(marginsRule))
+                    console.log(
+                      `  margin ${p.id} ${view}: ${v.margin}px beside a ${v.gap}px gap: ${v.selector} (in ${v.parent})`,
+                    );
+                  return;
+                }
+                if (given(RULE)) {
+                  if (RULE !== "baseline") {
+                    const o = await page.evaluate(overflowRule);
+                    if (o !== null) overflows.push(overflowed(p, view, o));
+                  }
+                  await openDetails(page);
+                  if (RULE !== "overflow")
+                    for (const v of await page.evaluate(baselineRule, {
+                      debug: flag("--debug"),
+                    }))
+                      if (v.ok)
+                        console.log(
+                          `  ok ${p.id} ${view}: ${v.offset}px ${v.selector} "${v.text}"`,
+                        );
+                      else
+                        baselines.push(
+                          `${p.id} (${p.path}) ${view}: ${v.offset > 0 ? "+" : ""}${v.offset}px ${v.mark === true ? "off the name's middle" : v.row === true ? "off the row's baseline" : "off the line's baseline"}: ${v.selector} "${v.text}"`,
+                        );
+                  if (RULE !== "overflow")
+                    for (const v of await page.evaluate(insetRule, {}))
+                      baselines.push(
+                        `${p.id} (${p.path}) ${view}: ${v.offset > 0 ? "+" : ""}${v.offset}px a head off its sheet's inset: ${v.selector} ${v.text}`,
+                      );
+                  if (RULE !== "overflow")
+                    for (const v of await page.evaluate(squareRule))
+                      baselines.push(
+                        `${p.id} (${p.path}) ${view}: a square sheet: ${v.selector} ${v.text}`,
+                      );
+                  if (RULE !== "overflow")
+                    for (const v of await page.evaluate(centerRule, {}))
+                      baselines.push(
+                        `${p.id} (${p.path}) ${view}: ${v.offset > 0 ? "+" : ""}${v.offset}px a control's words off its middle: ${v.selector} ${v.text}`,
+                      );
+                  if (RULE !== "overflow")
+                    for (const v of await page.evaluate(h1Rule))
+                      baselines.push(
+                        `${p.id} (${p.path}) ${view}: one h1 per page, not ${v.selector}: ${v.text}`,
+                      );
+                  if (RULE !== "overflow")
+                    for (const v of await page.evaluate(rowRule, {}))
+                      baselines.push(
+                        `${p.id} (${p.path}) ${view}: a table row: ${v.selector} (${v.text})`,
+                      );
+                  return;
+                }
+                const shot = await fullShot(page);
+                // Under load a page once came out with none of normalize()'s changes (live times, raw ids,
+                // smoothed text): fail loudly rather than compare an unnormalized page.
+                if (!(await normalized(page)))
+                  throw new Error(
+                    `${name}: the page lost its normalization before it was captured (it reloaded?)`,
+                  );
+                let png = pack(shot);
+                const file = `${name}.png`;
+                if (UPDATE) {
+                  // Rewrite only what changed: an unchanged page leaves its file (and git) alone.
+                  const old = existsSync(join(BASELINES, file))
+                    ? readFileSync(join(BASELINES, file))
+                    : null;
+                  if (old === null || compare(png, old).pixels !== 0) {
+                    writeFileSync(join(BASELINES, file), png);
+                    changed.push(file);
+                  }
+                  written.push(file);
+                } else if (!existsSync(join(BASELINES, file))) {
+                  writeFileSync(join(diffDir, `${name}.actual.png`), png);
+                  visual.push(
+                    `${name}: no baseline ${join(BASE_NAME, file)}\n    actual   ${join(diffDir, `${name}.actual.png`)}`,
+                  );
+                } else {
+                  let r = compare(png, readFileSync(join(BASELINES, file)));
+                  // A whole load can draw differently under load (every glyph's anti-aliasing once), and
+                  // frames of that load agree with each other: a mismatch is shot again on a fresh load,
+                  // and fails only if that one differs too (a real change differs on every load).
+                  if (!r.ok) {
+                    const first = r.why;
+                    await holdClock();
+                    await page.goto(BASE + p.path, { waitUntil: "load" });
+                    await normalize(page, {
+                      now: Date.parse(SEED_NOW),
+                      mask: p.mask,
+                      hide: p.hide,
+                    });
+                    if (given(PLANT))
+                      await page.addStyleTag({ content: PLANTS[PLANT] ?? "" });
+                    const again = pack(await fullShot(page));
+                    if (!(await normalized(page)))
+                      throw new Error(
+                        `${name}: the page lost its normalization before it was captured (it reloaded?)`,
+                      );
+                    r = compare(again, readFileSync(join(BASELINES, file)));
+                    if (r.ok) retaken.push(`${name} (first load: ${first})`);
+                    else png = again;
+                  }
+                  if (!r.ok) {
+                    writeFileSync(join(diffDir, `${name}.actual.png`), png);
+                    writeFileSync(
+                      join(diffDir, `${name}.baseline.png`),
+                      readFileSync(join(BASELINES, file)),
+                    );
+                    if (r.diff !== null)
+                      writeFileSync(join(diffDir, `${name}.diff.png`), r.diff);
+                    visual.push(
+                      `${name} (${p.path}): ${r.why}\n` +
+                        (r.diff !== null
+                          ? `    diff     ${join(diffDir, `${name}.diff.png`)}\n`
+                          : "") +
+                        `    actual   ${join(diffDir, `${name}.actual.png`)}\n    baseline ${join(diffDir, `${name}.baseline.png`)}`,
+                    );
+                  }
+                }
+                if (flag("--visual-only")) return;
+                // Overflow as the page loads (menus opened all at once could reach past an edge, which a
+                // reader never sees); then every <details> open, so their contents are measured too.
+                const o = await page.evaluate(overflowRule);
+                if (o !== null) overflows.push(overflowed(p, view, o));
+                await openDetails(page);
+                for (const v of await page.evaluate(baselineRule, {}))
+                  baselines.push(
+                    `${p.id} (${p.path}) ${view}: ${v.offset > 0 ? "+" : ""}${v.offset}px ${v.mark === true ? "off the name's middle" : v.row === true ? "off the row's baseline" : "off the line's baseline"}: ${v.selector} "${v.text}"`,
+                  );
+                for (const v of await page.evaluate(insetRule, {}))
+                  baselines.push(
+                    `${p.id} (${p.path}) ${view}: ${v.offset > 0 ? "+" : ""}${v.offset}px a head off its sheet's inset: ${v.selector} ${v.text}`,
+                  );
+                for (const v of await page.evaluate(squareRule))
+                  baselines.push(
+                    `${p.id} (${p.path}) ${view}: a square sheet: ${v.selector} ${v.text}`,
+                  );
+                for (const v of await page.evaluate(centerRule, {}))
+                  baselines.push(
+                    `${p.id} (${p.path}) ${view}: ${v.offset > 0 ? "+" : ""}${v.offset}px a control's words off its middle: ${v.selector} ${v.text}`,
+                  );
+                for (const v of await page.evaluate(h1Rule))
+                  baselines.push(
+                    `${p.id} (${p.path}) ${view}: one h1 per page, not ${v.selector}: ${v.text}`,
+                  );
+                for (const v of await page.evaluate(rowRule, {}))
+                  baselines.push(
+                    `${p.id} (${p.path}) ${view}: a table row: ${v.selector} (${v.text})`,
+                  );
+              } finally {
+                await page.close();
               }
-              await page.evaluate(() => document.fonts.ready);
-              const o = await page.evaluate(overflowRule);
-              if (o !== null) overflows.push(overflowed(p, theme, width, o));
-            } catch (e) {
-              overflows.push(
-                `${p.id} (${p.path}) ${theme} ${width}: ${message(e).split("\n")[0]}`,
-              );
-            } finally {
-              await page.close();
-              if (p.auth === false)
-                await ctx.addCookies([
-                  {
-                    name: "githost_session",
-                    value: session.session,
-                    url: BASE,
-                  },
-                ]);
+            });
+            for (const p of rulePages) {
+              if (p.auth === false) await ctx.clearCookies();
+              const page = await ctx.newPage();
+              try {
+                await holdClock();
+                const res = await page.goto(BASE + p.path, {
+                  waitUntil: "load",
+                });
+                if (res?.status() !== (p.status ?? 200)) {
+                  overflows.push(
+                    `${p.id} (${p.path}) ${view}: answered ${res?.status()}, expected ${p.status ?? 200}`,
+                  );
+                  continue;
+                }
+                await page.evaluate(() => document.fonts.ready);
+                const o = await page.evaluate(overflowRule);
+                if (o !== null) overflows.push(overflowed(p, view, o));
+              } catch (e) {
+                overflows.push(
+                  `${p.id} (${p.path}) ${view}: ${message(e).split("\n")[0]}`,
+                );
+              } finally {
+                await page.close();
+                if (p.auth === false)
+                  await ctx.addCookies([
+                    {
+                      name: "githost_session",
+                      value: session.session,
+                      url: BASE,
+                    },
+                  ]);
+              }
             }
+          } finally {
+            await anon.close();
+            await ctx.close();
           }
-        } finally {
-          await anon.close();
-          await ctx.close();
-        }
-      }),
+        }),
+      ),
     ),
   );
-  const shots = pages.length * THEMES.length * WIDTHS.length;
+  const shots = pages.length * THEMES.length * WIDTHS.length * ENGINES.length;
   const views =
-    (pages.length + rulePages.length) * THEMES.length * WIDTHS.length;
+    (pages.length + rulePages.length) *
+    THEMES.length *
+    WIDTHS.length *
+    ENGINES.length;
   if (UPDATE) {
     // Baselines no page makes any more go, so the folder holds only what is checked.
     if (ONLY === undefined)
