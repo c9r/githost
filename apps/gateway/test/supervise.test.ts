@@ -26,6 +26,9 @@ async function ok(method: string, path: string, body: unknown, headers: H) {
   return (text !== "" ? JSON.parse(text) : null) as J;
 }
 
+/** Any id: the ids are the registry's, whatever they are (typed, so lint sees no `any`). */
+const anyId: unknown = expect.any(Number);
+
 let seq = 0;
 /** One tools/call, as `who`: its result's structured content, whether it erred, and its cost. */
 async function tool(who: H, name: string, args: J) {
@@ -294,11 +297,11 @@ describe("a supervisor's tools", () => {
     expect(me.out).toMatchObject({
       login: "wh-sub",
       type: "Bot",
-      owner: { login: "wh-ada", id: expect.any(Number), type: "User" },
-      creator: { login: "wh-lead", id: expect.any(Number) },
+      owner: { login: "wh-ada", id: anyId, type: "User" },
+      creator: { login: "wh-lead", id: anyId },
       chain: [
-        { login: "wh-lead", id: expect.any(Number), type: "Bot" },
-        { login: "wh-ada", id: expect.any(Number), type: "User" },
+        { login: "wh-lead", id: anyId, type: "Bot" },
+        { login: "wh-ada", id: anyId, type: "User" },
       ],
       session: {
         id: (made.out.session as J).id,
