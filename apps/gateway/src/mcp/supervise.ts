@@ -85,6 +85,7 @@ function sessionView(s: J): J {
       : {}),
     ...(s.transcript !== undefined ? { transcript: s.transcript } : {}),
     ...(isObj(s.reported_usage) ? { reported_usage: s.reported_usage } : {}),
+    ...(typeof s.role === "string" ? { role: s.role } : {}),
   };
 }
 
@@ -128,8 +129,21 @@ function startBody(a: Args): J | string {
   }
   if (a.repos !== undefined) b.repos = a.repos;
   if (a.runner !== undefined) b.runner = a.runner;
+  if (a.role !== undefined) b.role = a.role;
+  if (a.program !== undefined) b.program = a.program;
   return b;
 }
+
+const ROLE_ARG = {
+  type: "string",
+  description:
+    "Its role: the file roles/<role>.md in its program's repository, which it reads as its guide with the program's CLAUDE.md, at the commit it starts on.",
+};
+const PROGRAM_ARG = {
+  type: "string",
+  description:
+    "The program's repository (\"owner/name\") its role is read from. Default: the goal's repository.",
+};
 
 const startAgent = stateful<StartState>({
   name: "start_agent",
@@ -161,6 +175,8 @@ const startAgent = stateful<StartState>({
         type: "string",
         description: "A runner's id, to choose it yourself.",
       },
+      role: ROLE_ARG,
+      program: PROGRAM_ARG,
     },
     ["agent"],
   ),
@@ -372,8 +388,13 @@ const renewAgent = onLive({
   name: "renew_agent",
   title: "Renew an agent",
   description:
-    "A fresh session for a report, in the same folder on the same runner, replacing its live one: a clean context with the work in place. Its goal carries over unless you give one (null clears it).",
-  properties: { goal: GOAL, message: MESSAGE },
+    "A fresh session for a report, in the same folder on the same runner, replacing its live one: a clean context with the work in place. Its goal and role carry over unless you give them (null clears either); its role's guide is read again, as the program has it now.",
+  properties: {
+    goal: GOAL,
+    message: MESSAGE,
+    role: ROLE_ARG,
+    program: PROGRAM_ARG,
+  },
   annotations: { ...WRITE_ONCE },
   act: (agent, session, a) => ({
     method: "POST",
@@ -381,6 +402,8 @@ const renewAgent = onLive({
     body: {
       ...(a.goal !== undefined ? { goal: a.goal } : {}),
       ...(typeof a.message === "string" ? { message: a.message } : {}),
+      ...(a.role !== undefined ? { role: a.role } : {}),
+      ...(typeof a.program === "string" ? { program: a.program } : {}),
     },
   }),
   ok: [201],

@@ -4,8 +4,8 @@
 // wakes it; the agent itself may read its own.
 //
 //   GET  /users/:agent/sessions                  → {state, since, sessions}, newest first
-//   POST /users/:agent/sessions {runner?, goal?, message?}           → 201 the session, starting
-//   PATCH /users/:agent/sessions/:id {goal, message?}               → the session, its goal set anew
+//   POST /users/:agent/sessions {runner?, goal?, message?, role?, program?} → 201 the session, starting
+//   PATCH /users/:agent/sessions/:id {goal, message?} | {role, program?} → the session, its goal or role set anew
 //   POST /users/:agent/sessions/:id/renew {goal?, message?}         → 201 the new session
 //   POST /users/:agent/sessions/:id/stop                            → 202 the session, stopping
 //   POST /users/:agent/sessions/:id/wake                            → 202
@@ -15,7 +15,9 @@
 // Each: the caller's verify, the agent's Account DO (which tells the owner's list, in its own
 // invocation), the runner's queue, and at most one more agent call to undo when the runner
 // refuses: ≤ 4 subrequests. PATCH (a goal set anew) has no undo, and tells the agent's Inbox
-// instead (events/goal.ts): ≤ 4. A transcript page: the verify, the agent, and ≤ PAGE_PARTS (8) R2
+// instead (events/goal.ts): ≤ 4. A start or renew with a role reads its guide from its program
+// first (guide.ts, ≤ 6 more); a PATCH with a role reads the session, the guide, sets it on the
+// agent and tells its Inbox: ≤ 10. A transcript page: the verify, the agent, and ≤ PAGE_PARTS (8) R2
 // gets: ≤ 10.
 import { iso } from "../api/shapes";
 import { ghBody, ghFail, ghJson, type Route, type V3Ctx } from "../api/v3";
@@ -25,8 +27,9 @@ import { goalDelivery } from "../events/goal";
 import { inboxStub } from "../events/notify";
 import type { EnqueueRefusal } from "./runner-queue-sql";
 import type { Goal, RunnerPick } from "./runners";
-import type { Compact, SessionRow } from "./sessions-sql";
+import type { Compact, GuideRow, SessionRow } from "./sessions-sql";
 import { MAX_BYTES } from "./transcripts-sql";
+import { type Guide, readGuide, ROLE } from "./guide";
 import {
   type Activity,
   MAX_MODELS,
@@ -101,7 +104,78 @@ export const sessionOut = (agent: string, s: SessionRow) => ({
   ended_why: s.endedWhy,
   // Running, but nothing has taken its deliveries since then (its plugin died or never loaded).
   unheard_since: iso(s.unheardAt),
+  // Its role (V11), and the guide read for it from its program at a commit: the text while it lives.
+  ...(s.guide !== undefined
+    ? { role: s.guide?.role ?? null, guide: guideOut(s.guide) }
+    : {}),
 });
+
+export const guideOut = (g: GuideRow | null) =>
+  g === null
+    ? null
+    : {
+        role: g.role,
+        program: g.program,
+        commit: g.commit,
+        files: g.files,
+        cut: g.cut,
+        text: g.text,
+        set_at: iso(g.setAt),
+        set_by: g.setBy,
+      };
+
+/** `role`: a role's name; undefined when left out (null: none). */
+function roleOf(v: unknown): string | null | undefined {
+  if (v === undefined) return undefined;
+  if (v === null) return null;
+  return typeof v === "string" && ROLE.test(v)
+    ? v
+    : ghFail(
+        422,
+        "role is a role's name: the file roles/<role>.md in its program",
+      );
+}
+
+/** `program`: the program's repository, `owner/name`; undefined when left out. */
+function programOf(v: unknown): string | undefined {
+  if (v === undefined || v === null) return undefined;
+  return typeof v === "string" && /^[^/\s]+\/[^/\s]+$/.test(v)
+    ? v
+    : ghFail(422, 'program is a repository, "owner/name"');
+}
+
+/**
+ * The guide for `role` from its program: `program` given, else the goal's repository. A refusal
+ * is the answer, naming what's missing. ≤ 6 subrequests (guide.ts).
+ */
+async function guideFor(
+  c: V3Ctx,
+  role: string,
+  program: string | undefined,
+  goal: Goal | null,
+): Promise<Guide> {
+  const repo = program ?? goal?.repo;
+  if (repo === undefined)
+    return ghFail(
+      422,
+      "a role is read from its program's repository: give program (owner/name), or a goal there",
+    );
+  const g = await readGuide(c.env, c.req, repo, role);
+  if (!("refused" in g)) return g;
+  switch (g.refused) {
+    case "bad-role":
+    case "bad-program":
+      return ghFail(422, "role or program isn't a valid name");
+    case "no-program":
+    case "unreadable":
+      return ghFail(422, `no program repository ${repo} that you can read`);
+    case "no-role":
+      return ghFail(
+        422,
+        `no role ${role} in ${repo}: ${g.detail ?? ""} isn't there on its default branch`,
+      );
+  }
+}
 
 /**
  * The runner the owner's pick chose, as the start's answer shows it: `online` (it called in the
@@ -268,7 +342,12 @@ async function list(c: V3Ctx): Promise<Response> {
 /** Start, or with `renews`, renew: record it on the agent, then queue the job on its runner. */
 async function open(
   c: V3Ctx,
-  o: { runner: string | null; renews: string | null },
+  o: {
+    runner: string | null;
+    renews: string | null;
+    /** A renew's old session: its goal, role and program, which carry over unless given. */
+    prior?: { goal: Goal | null; guide: GuideRow | null } | undefined;
+  },
 ): Promise<Response> {
   const by = caller(c);
   const login = c.params.agent ?? "";
@@ -283,6 +362,21 @@ async function open(
   // A renew stays on its session's runner: the agent's record says which (its refusal otherwise).
   // Named none, the owner's pick: an online runner with room, else the one seen last.
   const asked = o.runner ?? runnerOf(b.runner);
+  // Its role (V11): its guide read now from its program at its tip; a renew re-reads its old
+  // session's role, from its program, unless given another (null: none).
+  const roleAsked = roleOf(b.role);
+  const role =
+    roleAsked !== undefined ? roleAsked : (o.prior?.guide?.role ?? null);
+  const guide =
+    role !== null
+      ? await guideFor(
+          c,
+          role,
+          programOf(b.program) ??
+            (roleAsked === undefined ? o.prior?.guide?.program : undefined),
+          goal !== undefined ? goal : (o.prior?.goal ?? null),
+        )
+      : undefined;
   // The goal's repository says how its sessions' transcripts are kept (.githost/config).
   const transcripts =
     goal !== undefined && goal !== null
@@ -296,6 +390,7 @@ async function open(
     message,
     renews: o.renews,
     transcripts,
+    guide,
   });
   if ("refused" in started) return agentRefused(started.refused);
   const runner = started.runner;
@@ -357,6 +452,15 @@ async function open(
         goalVersion: 0,
         endedBy: null,
         kept: null,
+        guide:
+          guide !== undefined
+            ? {
+                ...guide,
+                text: guide.text,
+                setAt: now,
+                setBy: by.login,
+              }
+            : null,
       }),
       // Picked: how its runner stands, so the starter knows whether it starts now or waits.
       ...(started.picked !== null ? { picked: pickedOut(started.picked) } : {}),
@@ -375,7 +479,11 @@ async function renew(c: V3Ctx): Promise<Response> {
   );
   const s = view?.sessions.find((x) => x.id === old);
   if (s === undefined) return ghFail(404, "no such live session");
-  return open(c, { runner: s.runner, renews: old });
+  return open(c, {
+    runner: s.runner,
+    renews: old,
+    prior: { goal: s.goal, guide: s.guide ?? null },
+  });
 }
 
 async function stop(c: V3Ctx): Promise<Response> {
@@ -408,11 +516,62 @@ async function stop(c: V3Ctx): Promise<Response> {
  * hears with it. An asleep session is woken to hear it; a running one reads it at its next turn
  * (the plugin re-reads its session before each delivery).
  */
+/**
+ * A live session's role set anew (V11), the goal's way: its guide read now from its program (given,
+ * else the session's own, else its goal's repository), and one line in the agent's Inbox, unless
+ * it set it itself. The verify, the session's read, the guide (≤ 6), the agent, its Inbox: ≤ 10.
+ */
+async function setRole(
+  c: V3Ctx,
+  by: SessionCaller,
+  id: string,
+  b: Record<string, unknown>,
+): Promise<Response> {
+  const agent = accountStub(c.env, c.params.agent ?? "");
+  const role = roleOf(b.role) ?? null;
+  let guide: Guide | null = null;
+  if (role !== null) {
+    const view = await agent.sessionList(by, 5);
+    const s = view?.sessions.find((x) => x.id === id);
+    if (s === undefined) return ghFail(404, "no such live session");
+    guide = await guideFor(
+      c,
+      role,
+      programOf(b.program) ?? s.guide?.program,
+      s.goal,
+    );
+  }
+  const out = await agent.setSessionRole(id, by, guide);
+  if ("refused" in out) return agentRefused(out.refused);
+  const now = Date.now();
+  if (by.login.toLowerCase() !== out.agent.toLowerCase())
+    await inboxStub(c.env, out.agent).deliver({
+      login: out.agent,
+      event: `role:${id}:${now}`,
+      subject: {
+        type: "Session",
+        title: role === null ? "Role cleared" : `Role: ${role}`,
+        url: `/agents/${out.agent}#role`,
+      },
+      reason: "goal",
+      actor: { login: by.login, type: "User" },
+      state: {
+        v: now,
+        now: { role: guide === null ? "" : `${guide.role}@${guide.commit}` },
+        was: { role: out.was ?? "" },
+      },
+      at: now,
+    });
+  return ghJson(sessionOut(out.agent, out.session));
+}
+
 async function setGoal(c: V3Ctx): Promise<Response> {
   const by = caller(c);
   const id = idParam(c);
   const b = await ghBody(c.req);
-  if (!("goal" in b)) return ghFail(422, "goal is required (null clears it)");
+  if (!("goal" in b) && !("role" in b))
+    return ghFail(422, "goal or role is required (null clears it)");
+  if (!("goal" in b)) return setRole(c, by, id, b);
   const goal = goalOf(b.goal);
   const message = messageOf(b.message);
   const out = await accountStub(c.env, c.params.agent ?? "").setSessionGoal(

@@ -122,6 +122,29 @@ The agent's **compact state** (`starting`, `running`, `unheard`, `asleep`, `stop
 `none`, and since when) is in each row of `GET /api/v3/user/agents` (and an organization's) as `session`, so a list
 shows who is running without fetching sessions.
 
+## Roles
+
+A start (and `start_agent`) may name a `role`, read from the program's repository: `program`
+(`"owner/name"`), else the goal's repository. githost reads the session's guide there at the tip
+of the default branch and pins it to that commit:
+
+1. the role's file, `<roles>/<role>.md`, where `.githost/config` names the folder as `roles:`
+   (`roles` without one);
+2. githost's own section: what an agent can do on githost, versioned with githost;
+3. the program's `CLAUDE.md`, with its `@path` imports read in place, one level deep and at most
+   four. Claude Code loads CLAUDE.md only from a session's folder and its parents, and a runner
+   starts a session in the agent's folder, so the guide carries the program's.
+
+At most 64 KB: a longer guide is cut on a line and says so at the cut. A missing role, or a role
+with no program to read it from, is a 422 naming what's missing. The caller must be able to read
+the program's repository.
+
+Each session in `GET …/sessions` shows `role` and `guide` `{role, program, commit, files, cut,
+text, set_at, set_by}` (null without a role). The text is kept while the session lives, for
+githost's plugin to give the agent, at start and after every compaction. A renew reads the role
+again, as the program has it now. `PATCH …/sessions/<id> {"role", "program"?}` sets a live
+session's role anew (null clears it), and the agent hears it as one line, as it does a new goal.
+
 ## Waking
 
 A sleeping session wakes when something it should hear arrives. When an agent has a delivery
