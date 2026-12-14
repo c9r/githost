@@ -1,0 +1,13 @@
+diff --git a/wrangler-dist/cli.js b/wrangler-dist/cli.js
+index fb3eb0d46cc10dab370af789560f8f9e30b88b6e..48141e6cd16fd940b0e64dbbe1081b1c3643daeb 100644
+--- a/wrangler-dist/cli.js
++++ b/wrangler-dist/cli.js
+@@ -97413,6 +97413,8 @@ var init_ProxyController = __esmMin((() => {
+ 				httpsCert: cert?.cert,
+ 				httpsKey: cert?.key,
+ 				stripDisablePrettyError: false,
++				// githost: no per-request log through the Node loopback (see patches/README.md).
++				logRequests: false,
+ 				unsafeLocalExplorer: false,
+ 				unsafeImageUrlTransformationsPassthrough: true,
+ 				workers: [{
