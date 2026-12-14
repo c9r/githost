@@ -13,7 +13,7 @@
 // - await QueueOps.scheduleNextAlarm (fetch, alarm): storage calls, which keep the input gate shut.
 // - await QueueOps.drain (alarm): the alarm isn't re-entrant; requests run meanwhile, and each
 //   message's receiver accounts for its own awaits.
-// - await storage.deleteAll / deleteAlarm (deleteTenant): after them the cached context is cleared,
+// - await storage.deleteAll (deleteTenant): after it the cached context is cleared,
 //   so a request that ran meanwhile and read it can't write through it again (its next init finds
 //   no entity row).
 import type { DurableObjectState } from "@cloudflare/workers-types";
@@ -119,7 +119,6 @@ function cacheTenantContext(
 ): Tenant.Context {
   const context: Tenant.Context = {
     env: domain.env,
-    state: domain.ctx,
     storage: domain.ctx.storage,
     sql: domain.ctx.storage.sql,
     entity,
@@ -246,8 +245,8 @@ async function deleteTenant(
   access: Tenant.ContextAccess,
 ): Promise<Response> {
   requireService(access.claims, "delete");
+  // deleteAll also deletes the alarm (compatibility date 2026-02-24 onward).
   await domain.ctx.storage.deleteAll();
-  await domain.ctx.storage.deleteAlarm();
   domain.context = undefined;
   return new Response(null, { status: 204 });
 }

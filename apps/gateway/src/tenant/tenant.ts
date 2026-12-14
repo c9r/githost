@@ -1,8 +1,6 @@
 // The Tenant Domain's types (backend-types): its entity, Context and access shapes.
 // program projects/platform/notebooks/tenant-domain.md.
 import type {
-  DurableObjectNamespace,
-  DurableObjectState,
   DurableObjectStorage,
   SqlStorage,
   SqlStorageValue,
@@ -41,7 +39,6 @@ type TenantKind = "User" | "Organization";
  */
 interface TenantContext {
   readonly env: Env;
-  readonly state: DurableObjectState<{}>;
   readonly storage: DurableObjectStorage;
   readonly sql: SqlStorage;
   entity: TenantVal;
@@ -57,7 +54,7 @@ interface TenantContextAccess {
 
 /** For callers outside the Domain: the namespace, and the seal to send (backend-client). */
 interface TenantDomainAccess {
-  readonly TenantDomain: DurableObjectNamespace;
+  readonly TenantDomain: Env["TenantDomain"];
   readonly token: string | undefined;
 }
 
