@@ -1,4 +1,5 @@
 ---
+import type { CommitCheckState } from "../../../../../lib/api";
 // A pull request's conversation: the description, then comments, reviews (with their line
 // threads), and events in time order; the merge box and the review form; the sidebar (reviewers,
 // assignees, labels, milestone). Forms post back here, including the Overview's quick
@@ -89,11 +90,12 @@ const held = me ? (await api.decisionsOn(name, n).catch(() => [])).find((d) => d
 // The head's checks (two calls; none shown if they fail).
 // (A queued pull request's merge group checks come with its entry, in the pull: no call.)
 const [checks, status] = await Promise.all([api.ci.checkRuns(name, head).catch(() => null), api.ci.status(name, head).catch(() => null)]);
-// Past 100 check runs: the rest are a link to the head commit's checks, and the line and state
-// come from the host's roll-up of them all (one more call, only then).
+// The checks come failing first; the passing fold into one line linked to the head commit's checks.
+// Past 100 check runs the line, the state and the folded count come from the host's roll-up of
+// them all (one more call, only then).
 const checksHidden = checks !== null ? Math.max(0, checks.total_count - checks.check_runs.length) : 0;
 const checksMore = checksHidden > 0 ? { n: exactly(checksHidden), href: `${commitPath(name, head)}#checks`, load: false } : null;
-const checksRollup = checksHidden > 0 ? ((await api.ci.commitStates(name, [head]).catch(() => ({}) as Record<string, never>))[head] ?? null) : null;
+const checksRollup = checksHidden > 0 ? ((await api.ci.commitStates(name, [head]).catch((): Record<string, CommitCheckState> => ({})))[head] ?? null) : null;
 const ts = threads(reviewComments.items, head);
 const byReview = new Map<number, typeof ts>();
 for (const t of ts) {
@@ -200,9 +202,9 @@ const commenters = [...new Map(reviews.items.filter((r) => r.state === "COMMENTE
           <span class:list={["station-icon", `tone-${tone}`]} aria-hidden="true"><Icon name={pull.merged ? "git-merge" : pull.state === "closed" ? "git-pull-request-closed" : tone === "draft" ? "git-pull-request-draft" : tone === "success" ? "check" : tone === "danger" ? "x" : "git-pull-request"} /></span>
           <div class="station-card">
             <MergeBox repo={name} pull={pull} reviews={counting} can={can.can_merge} canComment={can.can_comment.ok} checks={checks?.check_runs ?? []} statuses={status?.statuses ?? []} counts={reviewAct} overlaps={overlaps} required={requiredChecks} canDraft={mayDraft}>
-              {pull.state === "open" && !pull.merged && ((checks?.check_runs.length ?? 0) + (status?.statuses.length ?? 0)) > 0 && <ChecksSummary slot="checks" row repo={name} checks={checks?.check_runs ?? []} more={checksMore} rollup={checksRollup} statuses={status?.statuses ?? []} required={requiredChecks} owners={owners} canApprove={!!me && viewerCan(repo, "actions:write")} />}
+              {pull.state === "open" && !pull.merged && ((checks?.check_runs.length ?? 0) + (status?.statuses.length ?? 0)) > 0 && <ChecksSummary slot="checks" row repo={name} checks={checks?.check_runs ?? []} more={checksMore} rollup={checksRollup} fold={{ href: `${commitPath(name, head)}#checks` }} statuses={status?.statuses ?? []} required={requiredChecks} owners={owners} canApprove={!!me && viewerCan(repo, "actions:write")} />}
             </MergeBox>
-            {(pull.state !== "open" || pull.merged) && <ChecksSummary repo={name} checks={checks?.check_runs ?? []} more={checksMore} rollup={checksRollup} statuses={status?.statuses ?? []} owners={owners} canApprove={!!me && viewerCan(repo, "actions:write")} />}
+            {(pull.state !== "open" || pull.merged) && <ChecksSummary repo={name} checks={checks?.check_runs ?? []} more={checksMore} rollup={checksRollup} fold={{ href: `${commitPath(name, head)}#checks` }} statuses={status?.statuses ?? []} owners={owners} canApprove={!!me && viewerCan(repo, "actions:write")} />}
           </div>
         </div>
         {me && <div class="gutter-item">

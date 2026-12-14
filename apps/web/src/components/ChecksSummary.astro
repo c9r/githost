@@ -17,7 +17,7 @@
  * @example <ChecksSummary repo={name} checks={checks.check_runs} statuses={status.statuses} canApprove={writer} />
  */
 import type { CheckRun, CommitCheckState, CommitStatus } from "../lib/api";
-import type { Tally } from "../lib/paging";
+import { exactly, type Tally } from "../lib/paging";
 import MoreRow from "./MoreRow.astro";
 import { RUNNER_APP_ID, type RequiredCheck } from "../lib/collab";
 import { ciState, ciWord, jobPath, runPath, took as tookOf } from "../lib/format";
@@ -52,8 +52,13 @@ interface Props {
   chunk?: CheckRun[];
   more?: { n: Tally | null; href: string; load: boolean } | null;
   rollup?: CommitCheckState | null;
+  /** Fold the passing checks into one line ("124 successful or neutral checks · Show all", to
+   *  `href`), listing only those that aren't passing: where the list says why a merge waits. The
+   *  checks arrive failing first (…/check-runs?sort=state), so none that isn't passing is cut
+   *  unless more than a page of them are, and then a row says how many more. */
+  fold?: { href: string } | null;
 }
-const { repo, checks, statuses, level = 2, canApprove = false, row = false, required = [], owners = new Map(), link = true, chunk = [], more = null, rollup = null } = Astro.props;
+const { repo, checks, statuses, level = 2, canApprove = false, row = false, required = [], owners = new Map(), link = true, chunk = [], more = null, rollup = null, fold = null } = Astro.props;
 const requiredNames = new Set(required.map((x) => x.context));
 // Required checks githost must run (app_id 15368): a report of one is shown, and never counts.
 const runnerOnly = new Set(required.filter((x) => x.app_id === RUNNER_APP_ID).map((x) => x.context));
@@ -127,6 +132,17 @@ const order = (s: string) => (BAD.has(s) || s === CANCELED ? 0 : WAIT.has(s) ? 1
 const byOrder = (a: Row, b: Row) => Number(!!a.void) - Number(!!b.void) || order(a.state) - order(b.state) || a.name.localeCompare(b.name);
 rows.sort(byOrder);
 chunkRows.sort(byOrder);
+// Folded: only the rows that aren't passing (and reports that don't count) are listed; the passing
+// are one line, and so are any not passing past what one read holds.
+// A short list (10 or fewer, all read) stays whole: a fold there would hide more than it saves.
+const folding = fold !== null && (cut || rows.length > 10) ? fold : null;
+const shown = folding === null ? rows : rows.filter((r) => r.void || order(r.state) < 2);
+const shownBad = shown.filter((r) => !r.void && order(r.state) < 2).length;
+const notPassingCut = folding !== null && cut && rollup !== null ? Math.max(0, rollup.failing + rollup.pending - shownBad) : 0;
+// Passing: the roll-up's when the list is cut (less the reports shown above, which it counts), else the rows folded.
+const passing = folding === null ? 0 : cut && rollup !== null ? Math.max(0, rollup.total - rollup.failing - rollup.pending - shown.filter((r) => r.void && order(r.state) >= 2).length) : rows.length - shown.length;
+// Without the roll-up a fold can't say what the cut rows are: they stay "N more checks".
+const moreRow = folding !== null && rollup !== null ? null : more;
 const safe = (u: string | null) => (u && (u.startsWith("/") || /^https?:\/\//.test(u)) ? u : null);
 ---
 {rows.length > 0 && row && (
@@ -136,7 +152,7 @@ const safe = (u: string | null) => (u && (u.startsWith("/") || /^https?:\/\//.te
       <h3 class="checks-req-t">Checks</h3>
       <p class="checks-req-d">{roll}</p>
     <ul class="checks-req-list" data-more-list="checks">
-      {[...rows.map((r) => ({ r, ch: false as false | "first" | "rest" })), ...chunkRows.map((r, i) => ({ r, ch: (i === 0 ? "first" : "rest") as false | "first" | "rest" }))].map(({ r, ch }) => {
+      {[...shown.map((r) => ({ r, ch: false as false | "first" | "rest" })), ...chunkRows.map((r, i) => ({ r, ch: (i === 0 ? "first" : "rest") as false | "first" | "rest" }))].map(({ r, ch }) => {
         const href = link ? safe(r.href) : null;
         return (
           <li class="check-row" data-more-chunk={ch ? "" : undefined} id={ch === "first" ? "checks-chunk" : undefined} tabindex={ch === "first" ? -1 : undefined}>
@@ -149,7 +165,9 @@ const safe = (u: string | null) => (u && (u.startsWith("/") || /^https?:\/\//.te
           </li>
         );
       })}
-      {more !== null && <MoreRow list="checks" n={more.n} noun={["check", "checks"]} href={more.href} kind={more.load ? "next" : "elsewhere"} />}
+      {moreRow !== null && <MoreRow list="checks" n={moreRow.n} noun={["check", "checks"]} href={moreRow.href} kind={moreRow.load ? "next" : "elsewhere"} />}
+      {notPassingCut > 0 && folding !== null && <MoreRow list="checks" n={exactly(notPassingCut)} noun={["check failing or in progress", "checks failing or in progress"]} href={folding.href} kind="elsewhere" />}
+      {passing > 0 && folding !== null && <MoreRow list="checks" n={exactly(passing)} noun={["successful or neutral check", "successful or neutral checks"]} href={folding.href} kind="folded" />}
     </ul>
     </div>
   </div>
@@ -159,10 +177,10 @@ const safe = (u: string | null) => (u && (u.startsWith("/") || /^https?:\/\//.te
   <Box title="Checks" level={level} flush class="checks" id="checks">
     <p class="checks-roll"><StateLabel kind="run" state={overall} label={overall === "failure" ? "failing" : overall === CANCELED ? "canceled" : overall === "in_progress" ? (waiting ? "running" : "waiting") : overall === "success" ? "passing" : "neutral"} size="sm" /> <span>{roll}</span></p>
     <ul class="box-rows" data-more-list="checks">
-      {[...rows.map((r) => ({ r, ch: false as false | "first" | "rest" })), ...chunkRows.map((r, i) => ({ r, ch: (i === 0 ? "first" : "rest") as false | "first" | "rest" }))].map(({ r, ch }) => {
+      {[...shown.map((r) => ({ r, ch: false as false | "first" | "rest" })), ...chunkRows.map((r, i) => ({ r, ch: (i === 0 ? "first" : "rest") as false | "first" | "rest" }))].map(({ r, ch }) => {
         const href = link ? safe(r.href) : null;
         return (
-          <li class="box-row check-row" data-more-chunk={ch ? "" : undefined} id={ch === "first" ? "checks-chunk" : undefined} tabindex={ch === "first" ? -1 : undefined}>
+          <li class:list={["box-row", "check-row", { "check-ok": !r.void && order(r.state) >= 2 }]} data-more-chunk={ch ? "" : undefined} id={ch === "first" ? "checks-chunk" : undefined} tabindex={ch === "first" ? -1 : undefined}>
             <StateLabel kind="run" state={r.void ? "waiting" : r.state} label={r.void ? `${ciWord(r.state)} · not counted` : ciWord(r.state)} size="sm" />
             <span class="check-name">{href ? <a href={href}>{r.name}</a> : r.name}{requiredNames.has(r.name) && <> <Label size="sm">Required</Label></>}{r.void && <span class="check-void small"> · githost must run it</span>}{r.detail && <span class="muted small"> · {r.run ? r.detail : <q class="check-said">{r.detail}</q>}</span>}</span>
             <span class="check-side small muted">{r.run ? <span class="nowrap">run by githost</span> : <span class="check-by">reported by <Who name={r.by.login} kind={r.by.type === "Bot" ? "Bot" : "User"} size={16} forWhom={r.by.agent_owner?.login ?? owners.get(r.by.login)} /></span>}{r.took && <span class="nowrap">· {r.took}</span>}</span>
@@ -172,7 +190,9 @@ const safe = (u: string | null) => (u && (u.startsWith("/") || /^https?:\/\//.te
           </li>
         );
       })}
-      {more !== null && <MoreRow list="checks" n={more.n} noun={["check", "checks"]} href={more.href} kind={more.load ? "next" : "elsewhere"} />}
+      {moreRow !== null && <MoreRow list="checks" n={moreRow.n} noun={["check", "checks"]} href={moreRow.href} kind={moreRow.load ? "next" : "elsewhere"} />}
+      {notPassingCut > 0 && folding !== null && <MoreRow list="checks" n={exactly(notPassingCut)} noun={["check failing or in progress", "checks failing or in progress"]} href={folding.href} kind="elsewhere" />}
+      {passing > 0 && folding !== null && <MoreRow list="checks" n={exactly(passing)} noun={["successful or neutral check", "successful or neutral checks"]} href={folding.href} kind="folded" />}
     </ul>
   </Box>
 )}
@@ -203,6 +223,11 @@ const safe = (u: string | null) => (u && (u.startsWith("/") || /^https?:\/\//.te
     .check-row { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: baseline; }
     /* The "N more checks" row spans the list, as a row of its own. */
     .checks-req-list > :global(.more-row), :global(.checks .box-rows > .more-row) { grid-column: 1 / -1; }
+  }
+  /* On a phone the passing rows (a long run of them on a commit with many checks) are one line
+     each, the state and the name: who reported each and how long it took are a tap away. */
+  @media (max-width: 47.99rem) {
+    .check-ok .check-side { display: none; }
   }
   .check-side { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-2); }
   .check-void { color: var(--fg-attention); font-weight: var(--fw-normal); }

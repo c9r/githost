@@ -31,8 +31,9 @@ interface Props {
   href?: string | undefined;
   /** "next" (default): the row after what's shown. "earlier": a row above a slice opened without
    *  JavaScript, back to what's between the first page and this slice. "elsewhere": the rest is on
-   *  another page ("12 more checks · Show all"), a plain link. */
-  kind?: "next" | "earlier" | "elsewhere";
+   *  another page ("12 more checks · Show all"), a plain link. "folded": like elsewhere, for rows
+   *  folded away rather than cut ("124 successful or neutral checks · Show all"), so without "more". */
+  kind?: "next" | "earlier" | "elsewhere" | "folded";
   as?: "li" | "div" | "tr";
   colspan?: number;
   tone?: "sheet" | "rail";
@@ -40,9 +41,10 @@ interface Props {
 }
 const { list, n, noun = ["item", "items"], href, kind = "next", as: Tag = "li", colspan = 1, tone = "sheet", id } = Astro.props;
 const word = n !== null && n.exact && n.n === 1 ? noun[0] : noun[1];
-const seen = n === null ? `More ${noun[1]}` : kind === "earlier" ? `${tallyText(n)} earlier ${word}` : `${tallyText(n)} more ${word}`;
-const heard = n === null ? `More ${noun[1]}` : `${tallySpoken(n)} ${kind === "earlier" ? "earlier " : "more "}${word}`;
-const action = kind === "earlier" ? "Show" : kind === "elsewhere" ? "Show all" : "Load more";
+const lead = kind === "earlier" ? "earlier " : kind === "folded" ? "" : "more ";
+const seen = n === null ? `More ${noun[1]}` : `${tallyText(n)} ${lead}${word}`;
+const heard = n === null ? `More ${noun[1]}` : `${tallySpoken(n)} ${lead}${word}`;
+const action = kind === "earlier" ? "Show" : kind === "elsewhere" || kind === "folded" ? "Show all" : "Load more";
 ---
 {Tag === "tr" ? (
   <tr class:list={["more-row", `more-${tone}`]} id={id} data-more-row={kind}><td colspan={colspan}><div class="more-in"><span class="more-count"><span aria-hidden="true">{seen}</span><span class="sr-only">{heard}</span></span>{href !== undefined && <span class="more-dot" aria-hidden="true">·</span>}{href !== undefined && <a class="more-load" href={href} data-more-load={kind === "next" ? list : undefined} rel="nofollow">{action}</a>}</div></td></tr>

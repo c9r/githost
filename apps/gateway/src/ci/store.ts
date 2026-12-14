@@ -353,6 +353,13 @@ const CHECK_SELECT = `SELECT c.*, COALESCE(a.type, 'Bot') AS creator_type, a.own
 const LATEST_CHECK =
   "(c.kind = 'check' AND c.id = (SELECT MAX(d.id) FROM ci_checks d WHERE d.suite_id = c.suite_id AND d.name = c.name AND d.kind = 'check')" +
   " OR c.kind = 'job' AND c.attempt = (SELECT attempt FROM ci_runs WHERE id = c.run_id))";
+/**
+ * Ours: a check run's place when a list is ordered by state (`sort=state`): failing first (as the
+ * rollup counts failing), then in progress, then neutral and skipped, then successful. The same as the rollup's failing and pending; so a page
+ * of a commit's many checks never hides a failure behind a later one.
+ */
+const CHECK_STATE_RANK =
+  "CASE WHEN c.status <> 'completed' THEN 1 WHEN c.conclusion IN ('failure', 'timed_out', 'action_required', 'cancelled') THEN 0 WHEN c.conclusion = 'success' THEN 3 ELSE 2 END";
 /** A status row with its creator, for statusShape. */
 const STATUS_SELECT = `SELECT s.*, s.created_at AS updated_at, COALESCE(a.type, 'Bot') AS creator_type, a.owner AS creator_owner, a.owner_type AS creator_owner_type FROM ci_statuses s LEFT JOIN ci_actors a ON a.login = s.creator`;
 /** Each context's latest status at its commit. */
@@ -2930,6 +2937,7 @@ export class CiStore {
       status?: string | undefined;
       latest: boolean;
       app_id?: string | undefined;
+      byState?: boolean | undefined;
     },
     limit: number,
     offset: number,
@@ -2959,6 +2967,7 @@ export class CiStore {
       check_name?: string | undefined;
       status?: string | undefined;
       latest: boolean;
+      byState?: boolean | undefined;
     },
     limit: number,
     offset: number,
@@ -2983,7 +2992,7 @@ export class CiStore {
       .one().n;
     const rows = this.sql
       .exec<CheckRow>(
-        `${CHECK_SELECT} WHERE ${w} ORDER BY c.id DESC LIMIT ? OFFSET ?`,
+        `${CHECK_SELECT} WHERE ${w} ORDER BY ${f.byState === true ? `${CHECK_STATE_RANK}, c.name, ` : ""}c.id DESC LIMIT ? OFFSET ?`,
         ...a,
         limit,
         offset,

@@ -54,7 +54,7 @@ const wfLast = Math.max(1, Math.ceil(wfTotal / 100));
 // only for someone who can push it.
 const none = workflows.length === 0 && total_count === 0;
 const canWrite = viewerCan(repo, "contents:write");
-const at = (over: Partial<typeof filter> & { page?: number }) => actionsPath(name, { ...filter, page: undefined, ...over });
+const at = (over: Partial<typeof filter> & { page?: number | undefined }) => actionsPath(name, { ...filter, page: undefined, ...over });
 const wf = workflows.find((w) => String(w.id) === filter.workflow || w.path.endsWith(`/${filter.workflow}`));
 const statuses = [
   { v: "", label: "All" },

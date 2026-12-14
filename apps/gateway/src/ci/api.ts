@@ -732,10 +732,14 @@ function checkFilter(c: CiCtx) {
   const status = queryParam(q, "status");
   if (status !== undefined && !CHECK_STATUSES.includes(status))
     fail(422, "status must be queued, in_progress or completed");
+  // Ours: sort=state orders by state (failing, in progress, neutral, successful), then name.
+  const sort = queryParam(q, "sort");
+  if (sort !== undefined && sort !== "state") fail(422, "sort must be state");
   return {
     check_name: queryParam(q, "check_name"),
     status,
     latest: filter === "latest",
+    byState: sort === "state",
   };
 }
 

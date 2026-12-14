@@ -1921,6 +1921,68 @@ export async function ciChecks(t: Helpers) {
       [c.id],
       "by name",
     );
+    // Ours: sort=state lists failing first, then in progress, then the rest, whatever their age.
+    for (const [name, body] of [
+      ["sort-bad", { status: "completed", conclusion: "failure" }],
+      ["sort-ok", { status: "completed", conclusion: "success" }],
+      ["sort-wait", { status: "in_progress" }],
+    ] as const)
+      await api<CheckRun>(
+        "POST",
+        "/check-runs",
+        alice,
+        { name, head_sha: c1, ...body },
+        201,
+      );
+    const byState = (
+      await api<CheckRuns>(
+        "GET",
+        `/commits/${c1}/check-runs?sort=state&per_page=100`,
+        rita,
+        undefined,
+        200,
+      )
+    ).json.check_runs;
+    const rank = (x: CheckRun) =>
+      x.status !== "completed"
+        ? 1
+        : ["failure", "timed_out", "action_required", "cancelled"].includes(
+              x.conclusion ?? "",
+            )
+          ? 0
+          : x.conclusion === "success"
+            ? 3
+            : 2;
+    eq(
+      byState.map(rank),
+      byState.map(rank).toSorted((a, b) => a - b),
+      "by state: failing, in progress, neutral, successful",
+    );
+    eq(
+      ["sort-bad", "sort-wait", "sort-ok"]
+        .map((n) => byState.findIndex((x) => x.name === n))
+        .every((i, k, a) => i >= 0 && (k === 0 || a[k - 1]! < i)),
+      true,
+      "the newest success after an older failure",
+    );
+    await api(
+      "GET",
+      `/commits/${c1}/check-runs?sort=newest`,
+      rita,
+      undefined,
+      422,
+    );
+    // Settle them, so the commit's state is as the later checks expect.
+    for (const x of byState.filter(
+      (x) => x.name === "sort-bad" || x.name === "sort-wait",
+    ))
+      await api<CheckRun>(
+        "PATCH",
+        `/check-runs/${x.id}`,
+        alice,
+        { conclusion: "success" },
+        200,
+      );
     eq(
       (
         await api<CheckSuites>(
