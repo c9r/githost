@@ -82,7 +82,9 @@ const CACHE = process.env.BATTERY_CACHE ?? path.join(tmpdir(), "battery-cache");
 const LOCK_REF = "refs/locks/battery-large";
 const LOCK_STALE_MS = 30 * 60_000;
 const CONC = Number(process.env.BATTERY_CONCURRENCY ?? 5);
-const ROUNDS = 3;
+// Rounds of the race: five, so a loser that fails on anything but the compare-and-swap shows
+// within a run (one failed at round 4 under load).
+const ROUNDS = 5;
 const SERVE_TIMEOUT_MS = Number(
   process.env.BATTERY_SERVE_TIMEOUT_MS ?? 600_000,
 );
@@ -1142,19 +1144,35 @@ async function manyPushesPhase(S: State, tmp: string) {
   });
   const src = path.join(tmp, "many-src");
   const early = path.join(tmp, "many-early");
+  const pushes: { sha: string; code: number; stderr: string }[] = [];
   await check(
     `many pushes: ${MANY_PUSHES} sequential pushes of one commit each`,
     async () => {
       await gitOk(["clone", "-q", need(url, "many url"), src]);
       await gitOk(["checkout", "-q", "-b", "main"], { cwd: src });
       const t0 = performance.now();
+      // Every push runs, whatever an earlier one answered: a failed push's commit rides on the
+      // next one, and the log check below tells a refusal from a push answered ok and then lost.
       for (let i = 0; i < MANY_PUSHES; i++) {
-        await commitFile(src, `f${i % 17}.txt`, `push ${i}\n`, `push ${i}`);
-        await gitOk(["push", "-q", "origin", "main"], { cwd: src });
+        const sha = await commitFile(
+          src,
+          `f${i % 17}.txt`,
+          `push ${i}\n`,
+          `push ${i}`,
+        );
+        const r = await git(["push", "-q", "origin", "main"], { cwd: src });
+        pushes.push({ sha, code: r.code, stderr: r.stderr });
         if (i === 9) await gitOk(["clone", "-q", url!, early]);
       }
       info(
         `${MANY_PUSHES} pushes: ${((performance.now() - t0) / MANY_PUSHES).toFixed(0)} ms each`,
+      );
+      const failed = pushes.flatMap((p, i) =>
+        p.code === 0 ? [] : [`push ${i}: ${oneLine(p.stderr, 160)}`],
+      );
+      expect(
+        failed.length === 0,
+        `${MANY_PUSHES - failed.length} of ${MANY_PUSHES} pushes exited 0; ${failed.join("; ")}`,
       );
     },
   );
@@ -1198,7 +1216,27 @@ async function manyPushesPhase(S: State, tmp: string) {
   });
   await check("many pushes: the log has every update", async () => {
     const log = await getLog(need(S.repos.many, "many repo").name);
-    expect(log.length === MANY_PUSHES, `log has ${log.length} entries`);
+    const logged = new Set(log.map((e) => e.new));
+    // The failure that matters most: a push answered ok whose update isn't in the log.
+    const lost = pushes.flatMap((p, i) =>
+      p.code === 0 && !logged.has(p.sha) ? [i] : [],
+    );
+    expect(
+      lost.length === 0,
+      `pushes answered ok but missing from the log: ${lost.join(", ")}`,
+    );
+    // A push that exited nonzero yet updated the ref was applied and reported failed.
+    const applied = pushes.flatMap((p, i) =>
+      p.code !== 0 && logged.has(p.sha) ? [i] : [],
+    );
+    expect(
+      applied.length === 0,
+      `pushes applied but answered with an error: ${applied.join(", ")}`,
+    );
+    expect(
+      log.length === MANY_PUSHES,
+      `log has ${log.length} of ${MANY_PUSHES} entries`,
+    );
   });
 }
 
