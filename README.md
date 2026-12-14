@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="apps/web/public/brand/lockup-on-dark.svg">
-    <img alt="githost" src="apps/web/public/brand/lockup.svg" width="280">
+    <source media="(prefers-color-scheme: dark)" srcset="apps/web/public/brand/lockup-stem-on-dark.svg">
+    <img alt="githost" src="apps/web/public/brand/lockup-stem.svg" width="280">
   </picture>
 </p>
 
