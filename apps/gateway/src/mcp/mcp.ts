@@ -24,6 +24,7 @@ import {
   FOR_YOU_VIEW,
   PROJECT_VIEW,
   type Plan,
+  stagesOf,
   type Tool,
   type ToolCtx,
   toolResult,
@@ -515,18 +516,20 @@ async function handle(
         return { status: res.status, data, headers: res.headers };
       };
       return deps.limited(tool.write, false, async () => {
-        const plan = await tool.plan(args, ctx);
+        // One call's stages: a stateful tool's are fresh, with their own state.
+        const run = stagesOf(tool);
+        const plan = await run.plan(args, ctx);
         if (typeof plan === "string")
           return ok(toolResult(true, { error: plan }, plan));
         let r = await call(plan);
         if (r === null) return unauthorized(id, "bad credentials", metadata);
-        for (const step of tool.then ?? []) {
+        for (const step of run.then ?? []) {
           const next = await step(r.status, r.data, args, ctx);
           if (!("method" in next)) return ok(next);
           r = await call(next);
           if (r === null) return unauthorized(id, "bad credentials", metadata);
         }
-        return ok(await tool.shape(r.status, r.data, args, ctx, r.headers));
+        return ok(await run.shape(r.status, r.data, args, ctx, r.headers));
       });
     }
     case "resources/list":

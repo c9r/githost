@@ -9,6 +9,7 @@ import {
   failed,
   object,
   READ,
+  stateful,
   toolResult,
   WRITE_ONCE,
   type Plan,
@@ -114,7 +115,8 @@ function standing(d: J): string {
 // ---- start_agent ----
 
 /** What start_agent asked for, between its create and its start (keyed by that call's args). */
-const startOf = new WeakMap<Args, J>();
+/** What one call of start_agent keeps for its second route: the start, when the agent is made first. */
+type StartState = { body: J | undefined };
 
 function startBody(a: Args): J | string {
   const b: J = {};
@@ -128,7 +130,7 @@ function startBody(a: Args): J | string {
   return b;
 }
 
-const startAgent: Tool = {
+const startAgent = stateful<StartState>({
   name: "start_agent",
   title: "Start an agent",
   description:
@@ -163,8 +165,9 @@ const startAgent: Tool = {
   ),
   annotations: { title: "Start an agent", ...WRITE_ONCE },
   write: true,
+  state: () => ({ body: undefined }),
   // Made, then started: the create (when there's a grant), then the start. Two routes at most.
-  plan(a) {
+  plan(a, _ctx, st) {
     const agent = agentOf(a);
     if (agent === null) return "agent is a login";
     const body = startBody(a);
@@ -172,7 +175,7 @@ const startAgent: Tool = {
     if (a.grant === undefined)
       return { method: "POST", path: sessionsPath(agent), body };
     if (!isObj(a.grant)) return "grant is an object";
-    startOf.set(a, body);
+    st.body = body;
     return {
       method: "POST",
       path: "/api/v3/user/agents",
@@ -184,11 +187,10 @@ const startAgent: Tool = {
     };
   },
   then: [
-    (status, data, a): Plan | Result => {
-      const body = startOf.get(a);
+    (status, data, _a, _ctx, st): Plan | Result => {
+      const body = st.body;
       // Started directly: this was the start's answer.
       if (body === undefined) return shapeStart(status, data);
-      startOf.delete(a);
       if (status !== 201 || !isObj(data) || typeof data.login !== "string")
         return failed(status, data, "start_agent: making it");
       // The login it was made with: an owned agent's is its owner's `owner/name`.
@@ -196,7 +198,7 @@ const startAgent: Tool = {
     },
   ],
   shape: (status, data) => shapeStart(status, data, true),
-};
+});
 
 function shapeStart(status: number, data: unknown, made = false): Result {
   if (status !== 201 || !isObj(data))
@@ -444,9 +446,10 @@ const retireAgent: Tool = {
 export const TRANSCRIPT_BYTES = 40_000;
 
 /** The session a transcript read is of, between its steps (keyed by that call's args). */
-const readOf = new WeakMap<Args, string>();
+/** What one call of transcript read: the session it reads from. */
+type TranscriptState = { session: string | undefined };
 
-const transcript: Tool = {
+const transcript = stateful<TranscriptState>({
   name: "transcript",
   title: "A report's transcript",
   description:
@@ -468,6 +471,7 @@ const transcript: Tool = {
   ),
   annotations: { title: "A report's transcript", ...READ },
   write: false,
+  state: () => ({ session: undefined }),
   // Which session (the one named, if the agent has it, else the newest), then the read.
   plan(a) {
     const login = agentOf(a);
@@ -487,7 +491,7 @@ const transcript: Tool = {
     return { method: "GET", path: `${sessionsPath(login)}?per_page=1` };
   },
   then: [
-    (status, data, a) => {
+    (status, data, a, _ctx, st) => {
       if (status !== 200 || !isObj(data))
         return failed(status, data, "transcript");
       const top: unknown = Array.isArray(data.sessions)
@@ -501,7 +505,7 @@ const transcript: Tool = {
           `transcript: ${String(a.agent)} has had no session`,
         );
       const offset = typeof a.offset === "number" ? a.offset : 0;
-      readOf.set(a, id);
+      st.session = id;
       return {
         method: "GET",
         path: `${sessionsPath(String(a.agent))}/${id}/transcript?offset=${offset}&limit=${TRANSCRIPT_BYTES}`,
@@ -509,7 +513,7 @@ const transcript: Tool = {
       };
     },
   ],
-  shape(status, data, a, _ctx, headers) {
+  shape(status, data, a, _ctx, headers, st) {
     if (status !== 200 || typeof data !== "string")
       return failed(status, data, "transcript");
     const from = Math.max(
@@ -525,8 +529,7 @@ const transcript: Tool = {
     const next = from + (cut >= 0 ? enc.encode(text).length : all);
     const complete =
       headers.get("x-githost-transcript-complete") === "true" && next >= bytes;
-    const session = readOf.get(a) ?? null;
-    readOf.delete(a);
+    const session = st.session ?? null;
     return toolResult(false, {
       agent: a.agent,
       session,
@@ -539,7 +542,7 @@ const transcript: Tool = {
       text,
     });
   },
-};
+});
 
 /** The supervisor's tools, after the agents' own (tools/list is deterministic). */
 export const SUPERVISOR_TOOLS: Tool[] = [

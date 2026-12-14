@@ -37,14 +37,38 @@ export type Result = {
   structuredContent: Record<string, unknown>;
   isError?: true;
 };
-/** A route after the first: decided from the last one's answer, or the result without another. */
-export type Step = (
+/**
+ * A route after the first: decided from the last one's answer, or the result without another.
+ * `state` is the call's own (stateful()); a tool without it has none.
+ */
+export type Step<S = void> = (
   status: number,
   data: unknown,
   args: Args,
   ctx: ToolCtx,
+  state: S,
 ) => Plan | Result | Promise<Plan | Result>;
-export type Tool = {
+/** What one call of a tool runs, in order: its first route, the routes after it, and its answer. */
+export type Stages<S = void> = {
+  /** The route to call, or why the arguments can't be used. */
+  plan: (
+    args: Args,
+    ctx: ToolCtx,
+    state: S,
+  ) => Plan | string | Promise<Plan | string>;
+  /** The routes after the first, each decided from the one before (reads before their write): a fixed count. */
+  then?: readonly Step<S>[] | undefined;
+  shape: (
+    status: number,
+    data: unknown,
+    args: Args,
+    ctx: ToolCtx,
+    headers: Headers,
+    state: S,
+  ) => Result | Promise<Result>;
+};
+/** What a tool is, apart from what it runs. */
+type About = {
   name: string;
   title: string;
   description: string;
@@ -59,18 +83,41 @@ export type Tool = {
   view?: "show" | "app" | undefined;
   /** A view tool's page (a ui:// resource); the decision view's when unset. */
   resource?: string | undefined;
-  /** The route to call, or why the arguments can't be used. */
-  plan(args: Args, ctx: ToolCtx): Plan | string | Promise<Plan | string>;
-  /** The routes after the first, each decided from the one before (reads before their write): a fixed count. */
-  then?: readonly Step[] | undefined;
-  shape(
-    status: number,
-    data: unknown,
-    args: Args,
-    ctx: ToolCtx,
-    headers: Headers,
-  ): Result | Promise<Result>;
 };
+/** A tool whose routes need nothing from each other but the last answer. */
+export type StatelessTool = About & Stages;
+/**
+ * A tool: its stages, or, for one whose routes build on what the earlier ones found, `call`, which
+ * starts each call with state of its own (stateful()). Run them through stagesOf().
+ */
+export type Tool = StatelessTool | (About & { call: () => Stages });
+
+/** What one call of `t` runs: its stages, or a fresh call's. */
+export const stagesOf = (t: Tool): Stages => ("call" in t ? t.call() : t);
+
+/**
+ * A tool whose steps share what they learn: `state()` makes it anew for each call, and plan,
+ * every step and shape get that call's, typed as S. Nothing outlives the call.
+ */
+export function stateful<S>(t: About & Stages<S> & { state: () => S }): Tool {
+  const { state, plan, then, shape, ...about } = t;
+  return {
+    ...about,
+    call(): Stages {
+      const s = state();
+      return {
+        plan: (args, ctx) => plan(args, ctx, s),
+        then: then?.map(
+          (step): Step =>
+            (status, data, args, ctx) =>
+              step(status, data, args, ctx, s),
+        ),
+        shape: (status, data, args, ctx, headers) =>
+          shape(status, data, args, ctx, headers, s),
+      };
+    },
+  };
+}
 
 /** The most a result's text may be: under claude.ai's ~150,000 characters and Claude Code's 25,000-token default, with room. */
 export const MAX_TEXT = 90_000;
@@ -1008,7 +1055,7 @@ const DECISION_PATH = {
 const decisionPage = (ctx: ToolCtx, r: { page: string }, path: string) =>
   `${ctx.links}${r.page}/decisions/${segments(path)}`;
 
-const decision: Tool = {
+const decision: StatelessTool = {
   name: "decision",
   title: "A decision",
   description:
@@ -1728,8 +1775,8 @@ type SessionRead = {
   goal_version?: number;
   message: string | null;
 };
-/** Each call's session, between the step that reads it and `shape` (keyed by that call's args). */
-const sessionOf = new WeakMap<Args, SessionRead>();
+/** What one call of `session` read: the live session, between the step that reads it and `shape`. */
+type SessionState = { read: SessionRead | undefined };
 
 function liveSession(data: unknown): SessionRead | null {
   if (data === null || typeof data !== "object") return null;
@@ -1771,7 +1818,7 @@ function liveSession(data: unknown): SessionRead | null {
 const goalSubject = (g: NonNullable<SessionRead["goal"]>) =>
   g.number !== undefined ? `issue:${g.number}` : `file:${g.path ?? ""}`;
 
-const session: Tool = {
+const session = stateful<SessionState>({
   name: "session",
   title: "Your session",
   description:
@@ -1779,6 +1826,7 @@ const session: Tool = {
   inputSchema: object({}, []),
   annotations: { title: "Your session", ...READ },
   write: false,
+  state: () => ({ read: undefined }),
   // Who you are, your newest session, and its goal's title: three routes.
   plan: () => ({ method: "GET", path: "/api/v3/user" }),
   then: [
@@ -1794,22 +1842,21 @@ const session: Tool = {
         path: `/api/v3/users/${encodeURIComponent(login)}/sessions?per_page=1`,
       };
     },
-    (status, data, a) => {
+    (status, data, _a, _ctx, st) => {
       if (status !== 200) return failed(status, data, "session");
       const s = liveSession(data);
       if (s === null) return toolResult(false, { session: null });
       if (s.goal === null) return toolResult(false, { session: s });
       const r = repoOf({ repo: s.goal.repo });
       if (typeof r === "string") return toolResult(false, { session: s });
-      sessionOf.set(a, s);
+      st.read = s;
       return { method: "GET", path: conversationPath(r, goalSubject(s.goal)) };
     },
   ],
-  shape(status, data, a, ctx) {
-    const s = sessionOf.get(a);
+  shape(status, data, a, ctx, _headers, st) {
+    const s = st.read;
     if (s === undefined || s.goal === null)
       return failed(status, data, "session");
-    sessionOf.delete(a);
     const r = repoOf({ repo: s.goal.repo }) as Exclude<
       ReturnType<typeof repoOf>,
       string
@@ -1830,14 +1877,18 @@ const session: Tool = {
       },
     });
   },
-};
+});
 
 // ---- whoami (program projects/platform/issues/runner-identity.md): who you are, and what for ----
 
-/** What whoami has gathered, between its steps (keyed by that call's args). */
-const whoOf = new WeakMap<Args, Record<string, unknown>>();
+/** What one call of whoami has gathered, route by route: the answer, and its session and goal. */
+type WhoState = {
+  who: Record<string, unknown>;
+  session: Record<string, unknown>;
+  goal: Record<string, unknown>;
+};
 
-const whoami: Tool = {
+const whoami = stateful<WhoState>({
   name: "whoami",
   title: "Who you are",
   description:
@@ -1846,9 +1897,10 @@ const whoami: Tool = {
   annotations: { title: "Who you are", ...READ },
   write: false,
   // You (/api/me), your newest session, the goal's conversation, then its project: four routes.
+  state: () => ({ who: {}, session: {}, goal: {} }),
   plan: () => ({ method: "GET", path: "/api/me" }),
   then: [
-    (status, data, a) => {
+    (status, data, _a, _ctx, w) => {
       if (status !== 200 || data === null || typeof data !== "object")
         return failed(status, data, "whoami");
       const me = data as Record<string, unknown>;
@@ -1863,19 +1915,16 @@ const whoami: Tool = {
       };
       if (me.type !== "Bot" || typeof me.login !== "string")
         return toolResult(false, who);
-      whoOf.set(a, who);
+      w.who = who;
       return {
         method: "GET",
         path: `/api/v3/users/${encodeURIComponent(me.login)}/sessions?per_page=1`,
       };
     },
-    (status, data, a, ctx) => {
-      const who = whoOf.get(a) ?? {};
+    (status, data, _a, ctx, w) => {
+      const who = w.who;
       const s = status === 200 ? liveSession(data) : null;
-      if (s === null) {
-        whoOf.delete(a);
-        return toolResult(false, { ...who, session: null });
-      }
+      if (s === null) return toolResult(false, { ...who, session: null });
       const session: Record<string, unknown> = {
         id: s.id,
         state: s.state,
@@ -1888,21 +1937,19 @@ const whoami: Tool = {
         url: `${ctx.links}/agents/${String(who.login)}/sessions/${s.id}`,
       };
       who.session = session;
+      w.session = session;
       const r = s.goal !== null ? repoOf({ repo: s.goal.repo }) : "";
-      if (s.goal === null || typeof r === "string") {
-        whoOf.delete(a);
+      if (s.goal === null || typeof r === "string")
         return toolResult(false, who);
-      }
-      session.goal = {
+      w.goal = {
         ...s.goal,
         url: `${ctx.links}${subjectPage(r, goalSubject(s.goal))}`,
       };
+      session.goal = w.goal;
       return { method: "GET", path: conversationPath(r, goalSubject(s.goal)) };
     },
-    (status, data, a, ctx) => {
-      const who = whoOf.get(a) ?? {};
-      const session = who.session as Record<string, unknown>;
-      const goal = session.goal as Record<string, unknown>;
+    (status, data, _a, ctx, w) => {
+      const { who, goal } = w;
       const sub =
         status === 200 && data !== null && typeof data === "object"
           ? (data as { subject?: Record<string, unknown> }).subject
@@ -1914,10 +1961,8 @@ const whoami: Tool = {
       }
       const project = typeof sub?.project === "string" ? sub.project : null;
       const r = repoOf({ repo: goal.repo });
-      if (project === null || typeof r === "string") {
-        whoOf.delete(a);
+      if (project === null || typeof r === "string")
         return toolResult(false, who);
-      }
       who.project = {
         path: project,
         page: `${ctx.links}${under(`${r.page}/record`, project)}`,
@@ -1928,9 +1973,8 @@ const whoami: Tool = {
       };
     },
   ],
-  shape(status, data, a) {
-    const who = whoOf.get(a) ?? {};
-    whoOf.delete(a);
+  shape(status, data, _a, _ctx, _headers, w) {
+    const { who } = w;
     const p = (
       status === 200 && data !== null && typeof data === "object"
         ? (data as { project?: { status_line?: unknown; name?: unknown } })
@@ -1945,7 +1989,7 @@ const whoami: Tool = {
       };
     return toolResult(false, who);
   },
-};
+});
 
 /** What an agent's token sees, in this order (tools/list is deterministic). */
 // ---- conversations (conversations/routes.ts): issues wherever they live, read and written as you ----
@@ -2409,14 +2453,14 @@ const programStatus: Tool = {
 };
 
 /** `record`'s kinds of read, each one of the agents' read tools (a Map: own keys only). */
-const READS = new Map<string, Tool>([
+const READS = new Map<string, StatelessTool>([
   ["file", readFile],
   ["tree", listTree],
   ["history", log],
   ["diff", compare],
 ]);
 
-const readsOf = (a: Args): Tool | undefined => {
+const readsOf = (a: Args): StatelessTool | undefined => {
   const kind = a.read;
   return typeof kind === "string" ? READS.get(kind) : undefined;
 };
@@ -2763,15 +2807,26 @@ type ForYouItem = {
   binding?: string;
 };
 
-/** What a call's steps have read so far: each `then` step sees only the route before it. */
-const gathered = new WeakMap<Args, Record<string, unknown>>();
-const scratch = (a: Args): Record<string, unknown> => {
-  let g = gathered.get(a);
-  if (g === undefined) {
-    g = {};
-    gathered.set(a, g);
-  }
-  return g;
+/** JSON objects in a list an API answered, the rest dropped. */
+const rowsOf = (v: unknown): Record<string, unknown>[] =>
+  Array.isArray(v)
+    ? v.filter(
+        (x): x is Record<string, unknown> =>
+          typeof x === "object" && x !== null && !Array.isArray(x),
+      )
+    : [];
+
+/** What one call of show_for_you has gathered, route by route. */
+type ForYouState = {
+  /** The person's login, lowercased. */
+  me: string;
+  decisions: Record<string, unknown>[];
+  reviews: Record<string, unknown>[];
+  goals: Record<string, unknown>[];
+  /** The shown decisions' files read so far, by `<repo> <path>`. */
+  read: Map<string, ReadFile>;
+  /** The file being read now. */
+  pending: string | undefined;
 };
 
 const isoOf = (v: unknown): string =>
@@ -2782,11 +2837,10 @@ const isoOf = (v: unknown): string =>
       : "";
 
 /** The person's For you, merged from its sources, newest first. */
-function forYouItems(g: Record<string, unknown>, ctx: ToolCtx): ForYouItem[] {
-  const me = typeof g.me === "string" ? g.me.toLowerCase() : "";
+function forYouItems(g: ForYouState, ctx: ToolCtx): ForYouItem[] {
+  const me = g.me;
   const out: ForYouItem[] = [];
-  for (const d of (g.decisions as Record<string, unknown>[] | undefined) ??
-    []) {
+  for (const d of g.decisions) {
     if (typeof d.repo !== "string" || typeof d.path !== "string") continue;
     const asker: unknown = d.asked_by;
     const by =
@@ -2815,7 +2869,7 @@ function forYouItems(g: Record<string, unknown>, ctx: ToolCtx): ForYouItem[] {
     });
   }
   // Review requests: pull requests waiting on their reviewers, the person among them.
-  for (const r of (g.reviews as Record<string, unknown>[] | undefined) ?? []) {
+  for (const r of g.reviews) {
     const w = r.waitingOn as { kind?: unknown; logins?: unknown } | null;
     const logins = Array.isArray(w?.logins)
       ? w.logins.filter((x): x is string => typeof x === "string")
@@ -2838,7 +2892,7 @@ function forYouItems(g: Record<string, unknown>, ctx: ToolCtx): ForYouItem[] {
     });
   }
   // Goals the person set that are claimed done: their unread goal_closed notifications.
-  for (const n of (g.goals as Record<string, unknown>[] | undefined) ?? []) {
+  for (const n of g.goals) {
     if (n.reason !== "goal_closed") continue;
     const subject = n.subject as { title?: unknown; url?: unknown } | null;
     const repo = (n.repository as { full_name?: unknown } | null)?.full_name;
@@ -2856,7 +2910,7 @@ function forYouItems(g: Record<string, unknown>, ctx: ToolCtx): ForYouItem[] {
 }
 
 /** The page of For you this call shows. */
-function forYouPage(a: Args, g: Record<string, unknown>, ctx: ToolCtx) {
+function forYouPage(a: Args, g: ForYouState, ctx: ToolCtx) {
   const page = typeof a.page === "number" ? a.page : 1;
   const all = forYouItems(g, ctx);
   const shown = all.slice((page - 1) * FOR_YOU_PAGE, page * FOR_YOU_PAGE);
@@ -2870,21 +2924,15 @@ function forYouPage(a: Args, g: Record<string, unknown>, ctx: ToolCtx) {
 
 /** A shown decision's file as read: its blob and options, or null when this person can't decide it. */
 type ReadFile = { oid: string; options: string[] } | null;
-/** The decision files read so far in one call of show_for_you, by `<repo> <path>`. */
-const filesRead = new WeakMap<Args, Map<string, ReadFile>>();
-const readOf = (a: Args): Map<string, ReadFile> => {
-  const known = filesRead.get(a);
-  if (known !== undefined) return known;
-  const read = new Map<string, ReadFile>();
-  filesRead.set(a, read);
-  return read;
-};
 
 /** The next shown decision without its file read yet (its blob, for a binding), or the result. */
-async function forYouNext(a: Args, ctx: ToolCtx): Promise<Plan | Result> {
-  const g = scratch(a);
+async function forYouNext(
+  a: Args,
+  ctx: ToolCtx,
+  g: ForYouState,
+): Promise<Plan | Result> {
   const { shown } = forYouPage(a, g, ctx);
-  const read = readOf(a);
+  const read = g.read;
   const next = shown.find(
     (i) => i.kind === "decision" && !read.has(`${i.repo} ${i.path}`),
   );
@@ -2894,23 +2942,21 @@ async function forYouNext(a: Args, ctx: ToolCtx): Promise<Plan | Result> {
     const plan = await decision.plan({ repo: next.repo, path: next.path }, ctx);
     if (typeof plan !== "string") return plan;
     read.set(key, null);
-    return forYouNext(a, ctx);
+    return forYouNext(a, ctx, g);
   }
-  return forYouResult(a, ctx);
+  return forYouResult(a, ctx, g);
 }
 
 /** A decision page read for a For you row: its blob and whether this person may decide it. */
-function forYouRead(a: Args, status: number, data: unknown): void {
-  const g = scratch(a);
-  const read = readOf(a);
-  if (typeof g.pending !== "string") return;
+function forYouRead(g: ForYouState, status: number, data: unknown): void {
+  if (g.pending === undefined) return;
   const d = data as {
     oid?: unknown;
     options?: unknown;
     viewer?: { can_decide?: unknown };
   } | null;
   // The options shown and sealed are this read's, with its oid: the feed's card may lag the file.
-  read.set(
+  g.read.set(
     g.pending,
     status === 200 &&
       d !== null &&
@@ -2924,13 +2970,16 @@ function forYouRead(a: Args, status: number, data: unknown): void {
         }
       : null,
   );
-  delete g.pending;
+  g.pending = undefined;
 }
 
-async function forYouResult(a: Args, ctx: ToolCtx): Promise<Result> {
-  const g = scratch(a);
+async function forYouResult(
+  a: Args,
+  ctx: ToolCtx,
+  g: ForYouState,
+): Promise<Result> {
   const { page, shown, more, total } = forYouPage(a, g, ctx);
-  const read = readOf(a);
+  const read = g.read;
   const grant = connectorScope()?.grant;
   // Each decision row carries its own binding, sealed over what that row showed.
   const items: ForYouItem[] = [];
@@ -2956,8 +3005,6 @@ async function forYouResult(a: Args, ctx: ToolCtx): Promise<Result> {
         : i,
     );
   }
-  gathered.delete(a);
-  filesRead.delete(a);
   const lines = items.map(
     (i) =>
       `${i.kind === "decision" ? "Decide" : i.kind === "review" ? "Review" : "Confirm done"}: ${i.title} (${i.repo}) ${i.page}`,
@@ -2971,7 +3018,7 @@ async function forYouResult(a: Args, ctx: ToolCtx): Promise<Result> {
   );
 }
 
-const showForYou: Tool = {
+const showForYou = stateful<ForYouState>({
   name: "show_for_you",
   title: "Show what needs you",
   description: `Shows what needs you across your programs as a view: decisions asked of you (each answerable in place), review requests waiting on you, and goals you set that are claimed done, newest first, ${FOR_YOU_PAGE} at a time (\`page\` for more). Every row links to its page. Showing it marks nothing as seen.`,
@@ -2989,56 +3036,60 @@ const showForYou: Tool = {
   write: false,
   view: "show",
   resource: FOR_YOU_VIEW,
-  plan(a) {
-    scratch(a);
-    return { method: "GET", path: "/api/v3/user" };
-  },
+  state: () => ({
+    me: "",
+    decisions: [],
+    reviews: [],
+    goals: [],
+    read: new Map(),
+    pending: undefined,
+  }),
+  plan: () => ({ method: "GET", path: "/api/v3/user" }),
   then: [
-    (status, data, a) => {
+    (status, data, _a, _ctx, g) => {
       const login = (data as { login?: unknown } | null)?.login;
       if (status !== 200 || typeof login !== "string")
         return failed(status, data, "show_for_you");
-      scratch(a).me = login;
+      g.me = login.toLowerCase();
       return {
         method: "GET",
         path: `/api/user/decisions${qs({ state: "open", per_page: FOR_YOU_READ })}`,
       };
     },
-    (status, data, a) => {
+    (status, data, _a, _ctx, g) => {
       if (status === 200)
-        scratch(a).decisions =
-          (data as { items?: unknown } | null)?.items ?? [];
+        g.decisions = rowsOf((data as { items?: unknown } | null)?.items);
       return {
         method: "GET",
         path: `/api/pulls${qs({ state: "open,approved", order: "waiting", limit: FOR_YOU_READ })}`,
       };
     },
-    (status, data, a) => {
+    (status, data, _a, _ctx, g) => {
       if (status === 200)
-        scratch(a).reviews = (data as { pulls?: unknown } | null)?.pulls ?? [];
+        g.reviews = rowsOf((data as { pulls?: unknown } | null)?.pulls);
       return {
         method: "GET",
         path: `/api/v3/notifications${qs({ per_page: 50 })}`,
       };
     },
-    (status, data, a, ctx) => {
-      if (status === 200 && Array.isArray(data)) scratch(a).goals = data;
-      return forYouNext(a, ctx);
+    (status, data, a, ctx, g) => {
+      if (status === 200) g.goals = rowsOf(data);
+      return forYouNext(a, ctx, g);
     },
     // A decision page per decision shown, at most FOR_YOU_PAGE.
     ...Array.from(
       { length: FOR_YOU_PAGE - 1 },
-      (): Step => (status, data, a, ctx) => {
-        forYouRead(a, status, data);
-        return forYouNext(a, ctx);
+      (): Step<ForYouState> => (status, data, a, ctx, g) => {
+        forYouRead(g, status, data);
+        return forYouNext(a, ctx, g);
       },
     ),
   ],
-  shape(status, data, a, ctx) {
-    forYouRead(a, status, data);
-    return forYouResult(a, ctx);
+  shape(status, data, a, ctx, _headers, g) {
+    forYouRead(g, status, data);
+    return forYouResult(a, ctx, g);
   },
-};
+});
 
 /** A status file's opening: its first paragraph, past any heading. */
 function openingOf(md: unknown): string {
@@ -3065,7 +3116,40 @@ const NOTHING: Plan = { method: "GET", path: "/api/v3/rate_limit" };
 /** The board's column for work under way. */
 const DOING = /^(doing|in progress|in-progress|wip)$/i;
 
-const showProject: Tool = {
+/** A project's record page, as show_project reads it (GET /api/repos/:repo/record?project=). */
+type ProjectRecord = {
+  status?: { path?: unknown; markdown?: unknown } | null;
+  plan?: { path?: unknown; heading?: unknown } | null;
+  project?: { status_line?: unknown } | null;
+  activity?: {
+    subject?: unknown;
+    date?: unknown;
+    author?: unknown;
+    sha?: unknown;
+  }[];
+};
+/** A project's board, as show_project reads it (GET /api/repos/:repo/record/board?project=). */
+type ProjectBoard = {
+  columns?: {
+    value?: unknown;
+    count?: unknown;
+    cards?: { title?: unknown; path?: unknown; assignees?: unknown }[];
+  }[];
+};
+/** What one call of show_project has gathered, route by route. */
+type ProjectState = {
+  /** The repository's id, for the person's marker. */
+  id: number | undefined;
+  record: ProjectRecord;
+  /** The plan file's text, when the project has one. */
+  plan: string | undefined;
+  hasPlan: boolean;
+  board: ProjectBoard | undefined;
+  /** The marker's thing: `record:<repo id>/<project>`. */
+  thing: string | undefined;
+};
+
+const showProject = stateful<ProjectState>({
   name: "show_project",
   title: "Show a project",
   description:
@@ -3075,6 +3159,14 @@ const showProject: Tool = {
   write: false,
   view: "show",
   resource: PROJECT_VIEW,
+  state: () => ({
+    id: undefined,
+    record: {},
+    plan: undefined,
+    hasPlan: false,
+    board: undefined,
+    thing: undefined,
+  }),
   plan(a) {
     const r = repoOf(a);
     if (typeof r === "string") return r;
@@ -3085,23 +3177,22 @@ const showProject: Tool = {
       path.split("/").some((x) => x === "" || x === "." || x === "..")
     )
       return "project must be a project's path in the program repository";
-    scratch(a);
     return { method: "GET", path: `/api/repos/${r.api}` };
   },
   then: [
-    (status, data, a) => {
+    (status, data, a, _ctx, g) => {
       const id = (data as { id?: unknown } | null)?.id;
       if (status !== 200) return failed(status, data, "show_project");
-      if (typeof id === "number") scratch(a).id = id;
+      if (typeof id === "number") g.id = id;
       const r = repoOf(a) as Exclude<ReturnType<typeof repoOf>, string>;
       return {
         method: "GET",
         path: `/api/repos/${r.api}/record${qs({ project: str(a, "project") })}`,
       };
     },
-    (status, data, a) => {
-      if (status !== 200) return failed(status, data, "show_project");
-      const g = scratch(a);
+    (status, data, a, _ctx, g) => {
+      if (status !== 200 || data === null || typeof data !== "object")
+        return failed(status, data, "show_project");
       g.record = data;
       const r = repoOf(a) as Exclude<ReturnType<typeof repoOf>, string>;
       // A fixed count of routes: with no plan file, a free read stands in for its blob.
@@ -3114,51 +3205,39 @@ const showProject: Tool = {
           }
         : NOTHING;
     },
-    (status, data, a) => {
-      const g = scratch(a);
+    (status, data, a, _ctx, g) => {
       const r = repoOf(a) as Exclude<ReturnType<typeof repoOf>, string>;
-      if (g.hasPlan === true && status === 200)
-        g.plan = (data as { content?: unknown } | null)?.content;
+      const content = (data as { content?: unknown } | null)?.content;
+      if (g.hasPlan && status === 200 && typeof content === "string")
+        g.plan = content;
       return {
         method: "GET",
         path: `/api/repos/${r.api}/record/board${qs({ project: str(a, "project") })}`,
       };
     },
-    (status, data, a) => {
-      const g = scratch(a);
+    (status, data, a, _ctx, g) => {
       if (
         status === 200 &&
         (data as { columns?: unknown } | null)?.columns !== undefined
       )
-        g.board = data;
+        g.board = data as ProjectBoard;
       // Where the person last looked, without moving it: `at: 0` reads the marker.
-      if (typeof g.id !== "number") return NOTHING;
-      g.thing = `record:${g.id}/${str(a, "project") ?? ""}`;
+      if (g.id === undefined) return NOTHING;
+      const thing = `record:${g.id}/${str(a, "project") ?? ""}`;
+      g.thing = thing;
       return {
         method: "PUT",
-        path: `/api/v3/user/marks/${(g.thing as string).split("/").map(encodeURIComponent).join("/")}`,
+        path: `/api/v3/user/marks/${thing.split("/").map(encodeURIComponent).join("/")}`,
         body: { at: 0 },
       };
     },
   ],
-  async shape(status, data, a, ctx) {
-    const g = scratch(a);
-    gathered.delete(a);
+  async shape(status, data, a, ctx, _headers, g) {
     const r = repoOf(a) as Exclude<ReturnType<typeof repoOf>, string>;
     const project = str(a, "project") ?? "";
-    const rec = (g.record ?? {}) as {
-      status?: { path?: unknown; markdown?: unknown } | null;
-      plan?: { path?: unknown; heading?: unknown } | null;
-      project?: { status_line?: unknown } | null;
-      activity?: {
-        subject?: unknown;
-        date?: unknown;
-        author?: unknown;
-        sha?: unknown;
-      }[];
-    };
+    const rec = g.record;
     const seen =
-      typeof g.thing === "string" && status === 200
+      g.thing !== undefined && status === 200
         ? ((data as { previous?: unknown } | null)?.previous ?? null)
         : null;
     const seenAt = typeof seen === "string" ? Date.parse(seen) : Number.NaN;
@@ -3178,22 +3257,14 @@ const showProject: Tool = {
         return Number.isNaN(t) ? 0 : t;
       }),
     );
-    const board = g.board as
-      | {
-          columns?: {
-            value?: unknown;
-            count?: unknown;
-            cards?: { title?: unknown; path?: unknown; assignees?: unknown }[];
-          }[];
-        }
-      | undefined;
+    const board = g.board;
     const doingCol = board?.columns?.find(
       (c) => typeof c.value === "string" && DOING.test(c.value),
     );
     const grant = connectorScope()?.grant;
     // Mark seen moves the person's marker to the newest change this view showed, and no further.
     const binding =
-      typeof g.thing === "string" &&
+      g.thing !== undefined &&
       newest > 0 &&
       ctx.secret !== undefined &&
       grant !== undefined
@@ -3251,7 +3322,7 @@ const showProject: Tool = {
       `${project} in ${r.full}: ${out.status.opening.split("\n")[0] ?? ""} ${pageUrl}`,
     );
   },
-};
+});
 
 const isSeenBinding = (
   v: Record<string, unknown>,
