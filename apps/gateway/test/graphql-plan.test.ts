@@ -45,6 +45,23 @@ describe("gh's texts plan within the budget", () => {
   it("pr checks: the pull's view once (head checks, required contexts)", () => {
     expect(plan(GH.prChecks, V).subrequests).toBe(3 + 7);
   });
+  it("pr checks past 100 contexts: the view reads the cursor's page, at no extra call", () => {
+    const p = plan(GH.prChecks, { ...V, endCursor: "Y3Vyc29yOjk5" });
+    expect([p.subrequests, p.contextsAfter, p.errors]).toEqual([
+      3 + 7,
+      "Y3Vyc29yOjk5",
+      [],
+    ]);
+    const two = `query($a: String, $b: String) { repository(owner:"a", name:"b") { pullRequest(number: 1) { commits(last: 1) { nodes { commit { statusCheckRollup { x: contexts(first: 1, after: $a) { totalCount } y: contexts(first: 1, after: $b) { totalCount } } } } } } } }`;
+    expect(
+      plan(two, { a: null, b: "Y3Vyc29yOjk5" }).errors.map(
+        (e) => e.extensions.type,
+      ),
+    ).toEqual(["RESOURCE_LIMITS_EXCEEDED"]);
+    expect(plan(two, { a: "Y3Vyc29yOjk5", b: "Y3Vyc29yOjk5" }).errors).toEqual(
+      [],
+    );
+  });
   it("past the view: comments after a cursor, another commit's checks", () => {
     const pr = (sel: string) =>
       `query${sel.includes("$after") ? "($after: String)" : ""} { repository(owner:"a", name:"b") { pullRequest(number: 1) { ${sel} } } }`;
@@ -59,7 +76,7 @@ describe("gh's texts plan within the budget", () => {
     const other = pr(
       `reviews(first: 1) { nodes { commit { statusCheckRollup { state } } } }`,
     );
-    expect(plan(other).subrequests).toBe(3 + 7 + 2);
+    expect(plan(other).subrequests).toBe(3 + 7 + 1);
   });
   it("issue and pr lists: one list call whatever the page size", () => {
     expect(plan(GH.issueList, V).subrequests).toBe(4);

@@ -33,6 +33,7 @@ A pull request asked for by number or id is read through `GET /api/v3/repos/{own
 - `pull`, `reviews`, `review_comments`, `comments`: each `{status, body, link}` as its own GET would answer it (GET pull with `viewer`; the first 100 reviews, review comments and conversation comments);
 - `comments_last`: `{offset, body}`, at least the last 100 conversation comments, from `offset`;
 - `check_runs` and `status`: the head commit's, as `GET …/commits/{sha}/check-runs?per_page=100` (latest) and `…/status?per_page=100` answer them; null without `checks:read`;
+- `rollup`: the head commit's, as `GET …/commits/{sha}/rollup?offset=<checks_offset>` answers it (docs/api/ci.md): counts over every check run and status, and 100 contexts from `?checks_offset=` (default 0); null without `checks:read`. `statusCheckRollup`'s `state` and counts come from it, so a failing check past the first 100 makes it `FAILURE`. Its `contexts` page forward: a request's `contexts(after:)` cursor goes to the view as `checks_offset`, so `gh pr checks` reads every page within its 10. Every `contexts` in one request asks from the same cursor, and `before` isn't served;
 - `required_checks`: the base branch's required checks at the head, null without `checks:read`:
   `[{context, app_id, state, satisfied_by, reported_by}]`. `app_id` is the source the rule wants
   (15368: githost's runner; null: any). `state` is one of `success`, `pending`, `failure`,

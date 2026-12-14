@@ -473,6 +473,45 @@ export interface PullView {
   statuses: StatusJson[] | null;
   /** The base's required contexts. */
   requiredChecks: string[];
+  /** The head's rollup (GET …/commits/:sha/rollup); null without checks:read. */
+  rollup: RollupJson | null;
+}
+
+/**
+ * A commit's checks rolled up (GET …/commits/:sha/rollup, ours): counts by state over every latest
+ * check run and status, and a page of contexts from `offset` (check runs, then statuses).
+ */
+export interface RollupJson {
+  checkRunsTotal: number;
+  statusesTotal: number;
+  checkCounts: { status: string; conclusion: string | null; count: number }[];
+  statusCounts: { state: string; count: number }[];
+  offset: number;
+  checkRuns: CheckRunJson[];
+  statuses: StatusJson[];
+}
+export function rollupJson(v: unknown): RollupJson | null {
+  const o = obj(v);
+  if (o === null) return null;
+  return {
+    checkRunsTotal: num(o.check_runs_total) ?? 0,
+    statusesTotal: num(o.statuses_total) ?? 0,
+    checkCounts: list(o.check_counts, (x) => {
+      const c = obj(x);
+      return {
+        status: str(c?.status) ?? "",
+        conclusion: str(c?.conclusion),
+        count: num(c?.count) ?? 0,
+      };
+    }),
+    statusCounts: list(o.status_counts, (x) => {
+      const c = obj(x);
+      return { state: str(c?.state) ?? "", count: num(c?.count) ?? 0 };
+    }),
+    offset: num(o.offset) ?? 0,
+    checkRuns: list(o.check_runs, checkRunJson),
+    statuses: list(o.statuses, statusJson),
+  };
 }
 export function pullView(v: Obj, pull: PullJson): PullView {
   const reviews = obj(v.reviews);
@@ -496,5 +535,6 @@ export function pullView(v: Obj, pull: PullJson): PullView {
     requiredChecks: list(v.required_checks, (x) => str(obj(x)?.context)).filter(
       (c): c is string => c !== null,
     ),
+    rollup: rollupJson(v.rollup),
   };
 }

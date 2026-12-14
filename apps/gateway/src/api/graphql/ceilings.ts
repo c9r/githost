@@ -29,5 +29,6 @@ export const GRAPHQL_CEILINGS: Record<string, number> = {
   PullRequestAutoMerge: 7,
   PullRequestForRun: 4,
   PullRequestCommentEnds: 10, // + the pull's view 7: first 100 and last 100 comments in it
+  PullRequestRollup: 10, // the tests' own: a head's rollup state and counts, and a contexts page past 100 (+ the pull's view 7)
   ViewerAndRepo: 3, // gh api graphql: { viewer { login } repository { nameWithOwner isPrivate } }
 };

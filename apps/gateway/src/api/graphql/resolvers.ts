@@ -12,7 +12,6 @@ import { nodeId, parseNodeId, type NodeType } from "./ids";
 import type { Plan } from "./plan";
 import {
   type CheckRunJson,
-  checkRunJson,
   type CommentJson,
   commentJson,
   type ConversationJson,
@@ -36,8 +35,9 @@ import {
   repoJson,
   type ReviewJson,
   reviewJson,
+  type RollupJson,
+  rollupJson,
   type StatusJson,
-  statusJson,
   str,
   type UserJson,
 } from "./rest";
@@ -921,10 +921,12 @@ export class PullRequestNode extends Conversation {
    */
   async loadPage() {
     if (this.page !== undefined) return this.page;
+    // The rollup's contexts from the request's one contexts cursor (plan.ts), in the same call.
+    const after = this.ctx.plan.contextsAfter;
     const b = await this.ctx.dispatch.ok(
       this.scope,
       "GET",
-      `/pulls/${this.number}/view`,
+      `/pulls/${this.number}/view${typeof after === "string" ? `?checks_offset=${offsetAfter(after)}` : ""}`,
     );
     const v = isObj(b) ? b : {};
     // The pull part: `{status, body}`, as GET pull answers.
@@ -1215,20 +1217,9 @@ export class PullRequestNode extends Conversation {
   async requiredChecks(): Promise<Set<string>> {
     return new Set((await this.loadPage()).requiredChecks);
   }
-  /** The head commit's latest check runs and combined status (the view's), or none without checks:read. */
-  async headChecks(): Promise<
-    | {
-        check_runs: CheckRunJson[];
-        statuses: StatusJson[];
-      }
-    | undefined
-  > {
-    const page = await this.loadPage();
-    if (page.checkRuns === null && page.statuses === null) return undefined;
-    return {
-      check_runs: page.checkRuns ?? [],
-      statuses: page.statuses ?? [],
-    };
+  /** The head commit's checks rolled up (the view's), or none without checks:read. */
+  async headChecks(): Promise<RollupJson | undefined> {
+    return (await this.loadPage()).rollup ?? undefined;
   }
 }
 
@@ -1422,53 +1413,33 @@ export class CommitNode {
   url() {
     return `${repoHtmlUrl(this.ctx.origin, this.scope.auth.policy!)}/commit/${this.sha}`;
   }
-  /** GET …/commits/:sha/check-runs and …/statuses (100 each, the latest status per context). */
+  /**
+   * The commit's checks rolled up: state and counts over every check run and status, and the
+   * page of contexts the request's cursor asks for (plan.ts contextsAfter). A pull request's head
+   * commit has it in the pull's view; another commit is GET …/commits/:sha/rollup, one call.
+   */
   async statusCheckRollup() {
-    // A pull request's head commit (the only one PullRequest.commits gives): from its view.
     const fromView =
       this.pr !== undefined ? await this.pr.headChecks() : undefined;
     if (this.pr !== undefined && fromView === undefined)
       throw new GqlFail("FORBIDDEN", "Resource not accessible by integration");
-    if (fromView !== undefined) {
-      const latest = fromView.statuses;
-      const contexts = [
-        ...fromView.check_runs.map(
-          (c) => new CheckRunNode(this.ctx, this.scope, c, this.pr),
+    const after = this.ctx.plan.contextsAfter;
+    const r =
+      fromView ??
+      rollupJson(
+        await this.ctx.dispatch.ok(
+          this.scope,
+          "GET",
+          `/commits/${this.sha}/rollup?per_page=100&offset=${typeof after === "string" ? offsetAfter(after) : 0}`,
         ),
-        ...latest.map((s) => new StatusContextNode(this.scope, s, this.pr)),
-      ];
-      return new RollupNode(
-        this.scope,
-        this.sha,
-        contexts,
-        fromView.check_runs,
-        latest,
       );
-    }
-    const [runs, statuses] = await Promise.all([
-      this.ctx.dispatch.ok(
-        this.scope,
-        "GET",
-        `/commits/${this.sha}/check-runs?per_page=100`,
+    if (r === null)
+      throw new GqlFail("UNPROCESSABLE", "the commit's checks didn't load");
+    return new RollupNode(this.scope, this.sha, r, [
+      ...r.checkRuns.map(
+        (c) => new CheckRunNode(this.ctx, this.scope, c, this.pr),
       ),
-      this.ctx.dispatch.ok(
-        this.scope,
-        "GET",
-        `/commits/${this.sha}/statuses?per_page=100`,
-      ),
-    ]);
-    const checks = list(obj(runs)?.check_runs, checkRunJson);
-    const latest = new Map<string | null, StatusJson>();
-    for (const s of list(statuses, statusJson))
-      if (!latest.has(s.context)) latest.set(s.context, s);
-    const contexts = [
-      ...checks.map((c) => new CheckRunNode(this.ctx, this.scope, c, this.pr)),
-      ...[...latest.values()].map(
-        (s) => new StatusContextNode(this.scope, s, this.pr),
-      ),
-    ];
-    return new RollupNode(this.scope, this.sha, contexts, checks, [
-      ...latest.values(),
+      ...r.statuses.map((s) => new StatusContextNode(this.scope, s, this.pr)),
     ]);
   }
 }
@@ -1487,48 +1458,72 @@ class RollupNode {
   constructor(
     private scope: RepoScope,
     private sha: string,
-    private contexts_: (CheckRunNode | StatusContextNode)[],
-    private checks: CheckRunJson[],
-    private statuses: StatusJson[],
+    private r: RollupJson,
+    /** The page of contexts from `r.offset`: check runs, then statuses. */
+    private page: (CheckRunNode | StatusContextNode)[],
   ) {}
   id() {
     return nodeId("Commit", repoKey(this.scope), `rollup:${this.sha}`);
   }
+  /** Over every check run and status, from their counts: never only the first page's. */
   state() {
+    const checks = this.r.checkCounts.filter((c) => c.count > 0);
+    const statuses = this.r.statusCounts.filter((s) => s.count > 0);
     const bad =
-      this.checks.some(
+      checks.some(
         (c) => c.status === "completed" && CHECK_BAD.has(c.conclusion ?? ""),
-      ) ||
-      this.statuses.some((s) => s.state === "failure" || s.state === "error");
+      ) || statuses.some((s) => s.state === "failure" || s.state === "error");
     if (bad)
-      return this.statuses.some((s) => s.state === "error") &&
-        !this.checks.some((c) => CHECK_BAD.has(c.conclusion ?? ""))
+      return statuses.some((s) => s.state === "error") &&
+        !checks.some((c) => CHECK_BAD.has(c.conclusion ?? ""))
         ? "ERROR"
         : "FAILURE";
     const pending =
-      this.checks.some((c) => c.status !== "completed") ||
-      this.statuses.some((s) => s.state === "pending");
+      checks.some((c) => c.status !== "completed") ||
+      statuses.some((s) => s.state === "pending");
     return pending ? "PENDING" : "SUCCESS";
   }
   contexts(a: PageArgs) {
-    const conn = sliceConnection(this.contexts_, a) as Connection<unknown> &
+    const total = this.r.checkRunsTotal + this.r.statusesTotal;
+    let offset = offsetAfter(a.after);
+    let items = this.page;
+    if (offset !== this.r.offset)
+      throw new GqlFail(
+        "UNPROCESSABLE",
+        "Every `contexts` in a request must ask from the same cursor; split the query.",
+      );
+    if (typeof a.first === "number") items = items.slice(0, a.first);
+    else if (typeof a.last === "number") {
+      // The last N, when the page in hand reaches the end; past it, page forward with `after`.
+      if (offset + items.length < total)
+        throw new GqlFail(
+          "UNPROCESSABLE",
+          `This commit has ${total} check contexts: page them with \`first\` and \`after\`.`,
+        );
+      const from = Math.max(0, items.length - a.last);
+      items = items.slice(from);
+      offset += from;
+    }
+    const conn = connection(items, offset, total) as Connection<unknown> &
       Record<string, unknown>;
-    const by = (xs: string[]) =>
+    const by = (xs: { state: string; count: number }[]) =>
       [
         ...xs.reduce(
-          (m, k) => m.set(k, (m.get(k) ?? 0) + 1),
+          (m, x) => m.set(x.state, (m.get(x.state) ?? 0) + x.count),
           new Map<string, number>(),
         ),
       ].map(([state, count]) => ({ state, count }));
     return {
       ...conn,
-      checkRunCount: this.checks.length,
+      checkRunCount: this.r.checkRunsTotal,
       checkRunCountsByState: by(
-        this.checks.map((c) =>
-          c.status === "completed"
-            ? (up(c.conclusion) ?? "COMPLETED")
-            : (up(c.status) ?? "QUEUED"),
-        ),
+        this.r.checkCounts.map((c) => ({
+          state:
+            c.status === "completed"
+              ? (up(c.conclusion) ?? "COMPLETED")
+              : (up(c.status) ?? "QUEUED"),
+          count: c.count,
+        })),
       ).filter((x) =>
         [
           "REQUESTED",
@@ -1539,9 +1534,12 @@ class RollupNode {
           "PENDING",
         ].includes(x.state),
       ),
-      statusContextCount: this.statuses.length,
+      statusContextCount: this.r.statusesTotal,
       statusContextCountsByState: by(
-        this.statuses.map((s) => up(s.state) ?? "PENDING"),
+        this.r.statusCounts.map((s) => ({
+          state: up(s.state) ?? "PENDING",
+          count: s.count,
+        })),
       ),
     };
   }
