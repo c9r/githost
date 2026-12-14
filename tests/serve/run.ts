@@ -12,6 +12,8 @@
 //      assets) mid-run reloads nothing, and every request in flight is answered.
 //   5. An engine built from other sources (scripts/build.ts staleBinary) is refused: serve exits
 //      and says to rebuild, rather than serving code that isn't this checkout's.
+//   6. Nothing watches: no process of the serve opens a file watcher (checked before 5, while the
+//      first serve still runs).
 // It starts its own serve on a free port (tests/port.ts). Node built-ins only.
 import { execFileSync, spawn } from "node:child_process";
 import http from "node:http";
@@ -115,6 +117,7 @@ const engineBin = join(targetDir, "release/githost-engine");
 if (existsSync(engineBin)) rmSync(engineBin);
 
 const log = createWriteStream(join(tmp, "serve.log"));
+const watchTrace = join(tmp, "watches");
 await serveSlot();
 const child = spawn(process.execPath, [join(root, "scripts/serve.ts")], {
   cwd: root,
@@ -124,6 +127,10 @@ const child = spawn(process.execPath, [join(root, "scripts/serve.ts")], {
     PORT: String(PORT),
     ACCEPTANCE_TOKEN: TOKEN,
     GITHOST_BIN_CACHE: "off",
+    // Every Node process of the serve notes each file watcher it opens (check 6).
+    NODE_OPTIONS:
+      `${process.env.NODE_OPTIONS ?? ""} --import ${JSON.stringify(join(root, "tests/serve/watch-trace.ts"))}`.trim(),
+    GITHOST_WATCH_TRACE: watchTrace,
   },
   stdio: ["ignore", "pipe", "pipe"],
   detached: true,
@@ -338,6 +345,16 @@ await check(
     );
   },
 );
+
+// 6. No file watchers: a serve watches nothing, not even what wrangler watches without reloading
+// (its dev registry). Each watcher is a handle, and many serves at once on one machine ran out of
+// them (EMFILE). By now the serve has started, served and seen its watched files change.
+await check("no file watchers: no process of the serve opened one", () => {
+  const opened = existsSync(watchTrace)
+    ? readFileSync(watchTrace, "utf8").trim()
+    : "";
+  expect(opened === "", `serve opened file watchers:\n${opened}`);
+});
 
 stop();
 
