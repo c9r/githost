@@ -15,6 +15,7 @@ import sessions0006 from "../../migrations/sessions/0006-kept.sql";
 import sessions0007 from "../../migrations/sessions/0007-listed-runner.sql";
 import sessions0008 from "../../migrations/sessions/0008-agents-by-creator.sql";
 import sessions0009 from "../../migrations/sessions/0009-guides.sql";
+import sessions0010 from "../../migrations/sessions/0010-resume.sql";
 import type { Goal, KeptWork, SessionState } from "./runners";
 import type { SessionUsage } from "./usage-sql";
 
@@ -33,6 +34,7 @@ export const migrations: readonly Migration[] = [
     sql: sessions0008,
   },
   { aspect: "sessions", version: 9, name: "guides", sql: sessions0009 },
+  { aspect: "sessions", version: 10, name: "resume", sql: sessions0010 },
 ];
 
 /** Sessions an agent keeps (newest); older ended ones go as new ones start. */
@@ -52,6 +54,12 @@ export interface SessionRow {
   readonly message: string | null;
   /** The session this one renewed (a fresh start), if any. */
   readonly renews: string | null;
+  /** The stopped session whose conversation this one resumes (V8a), if any. */
+  readonly resumes: string | null;
+  /** Whether it did: null until its runner answers, or for a session that resumes none. */
+  readonly resumed: boolean | null;
+  /** It started fresh instead: the runner's why. */
+  readonly freshWhy: string | null;
   readonly nativeId: string | null;
   readonly workdir: string | null;
   readonly endedAt: number | null;
@@ -170,6 +178,9 @@ type Db = {
   goal: string | null;
   message: string | null;
   renews: string | null;
+  resumes: string | null;
+  resumed: number | null;
+  fresh_why: string | null;
   native_id: string | null;
   workdir: string | null;
   ended_at: number | null;
@@ -194,6 +205,9 @@ const rowOf = (r: Db): SessionRow => ({
   goal: r.goal !== null ? (JSON.parse(r.goal) as Goal) : null,
   message: r.message,
   renews: r.renews,
+  resumes: r.resumes,
+  resumed: r.resumed === null ? null : r.resumed !== 0,
+  freshWhy: r.fresh_why,
   nativeId: r.native_id,
   workdir: r.workdir,
   endedAt: r.ended_at,
@@ -249,11 +263,12 @@ export function insert(
     goal: Goal | null;
     message: string | null;
     renews: string | null;
+    resumes?: string | null | undefined;
     now: number;
   },
 ): void {
   sql.exec(
-    "INSERT INTO sessions (id, runner, runner_owner, state, since, started_at, started_by, goal, message, renews) VALUES (?, ?, ?, 'starting', ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO sessions (id, runner, runner_owner, state, since, started_at, started_by, goal, message, renews, resumes) VALUES (?, ?, ?, 'starting', ?, ?, ?, ?, ?, ?, ?)",
     s.id,
     s.runner,
     s.runnerOwner,
@@ -263,6 +278,7 @@ export function insert(
     s.goal !== null ? JSON.stringify(s.goal) : null,
     s.message,
     s.renews,
+    s.resumes ?? null,
   );
   // Keep the newest KEEP_SESSIONS: a few ended ones go each time one starts.
   sql.exec(
@@ -334,6 +350,17 @@ export function move(
   if (to === "ended")
     sql.exec("UPDATE session_guides SET text = NULL WHERE session = ?", id);
   return get(sql, id);
+}
+
+/** A resuming session's runner answered: it resumed (`why` "resumed"), or started fresh and why. */
+export function setResumed(sql: SqlStorage, id: string, why: string): void {
+  const fresh = why.startsWith("fresh: ") ? why.slice(7) : null;
+  sql.exec(
+    "UPDATE sessions SET resumed = ?, fresh_why = ? WHERE id = ? AND resumes IS NOT NULL AND resumed IS NULL",
+    why === "resumed" ? 1 : 0,
+    why === "resumed" ? null : (fresh ?? why),
+    id,
+  );
 }
 
 /** A live session's goal and first words, set anew by `by`. False if it isn't live. */

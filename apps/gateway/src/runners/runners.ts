@@ -54,8 +54,19 @@ export interface RunnerCaller {
   };
 }
 
-/** What githost asks a runner to do. `fresh` is renew: end the live session, start a new one in its folder. */
-export const JOB_KINDS = ["start", "wake", "fresh", "stop", "retire"] as const;
+/**
+ * What githost asks a runner to do. `fresh` is renew: end the live session, start a new one in its
+ * folder. `resume`: start a stopped agent's new session by resuming its last one's conversation
+ * (`resumes`, `native_id`) in its folder, or fresh there when it can't, saying why.
+ */
+export const JOB_KINDS = [
+  "start",
+  "wake",
+  "fresh",
+  "stop",
+  "retire",
+  "resume",
+] as const;
 export type JobKind = (typeof JOB_KINDS)[number];
 
 /** A goal: an issue (a number in a repository) or an issue file (a path in one). */
@@ -94,6 +105,9 @@ export interface Job {
   readonly session: string;
   /** `fresh`: the session it ends. */
   readonly ends?: string;
+  /** `resume`: the stopped session whose conversation it resumes, and that one's native id. */
+  readonly resumes?: string;
+  readonly native_id?: string;
   readonly goal?: Goal;
   /** The starter's words to the session, if any. */
   readonly message?: string;
@@ -116,6 +130,9 @@ export interface JobResult {
   readonly native_id?: string;
   readonly workdir?: string;
   readonly error?: string;
+  /** `resume`: whether it resumed the old conversation; if not, why it started fresh. */
+  readonly resumed?: boolean;
+  readonly why?: string;
   /** Ended work pushed before a stop, fresh or retire: what was kept where. */
   /** Each repository's work: kept at `ref` (`sha`), or not, with `result` and why in `notes`. */
   readonly kept?: readonly KeptWork[];

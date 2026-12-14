@@ -37,7 +37,7 @@ export const MAX_LIVE_SESSIONS = 200;
 export const ENDED_KEEP_MS = 30 * 86_400_000;
 
 /** Jobs that take a place among the runner's running sessions: they wait while it's full. */
-const NEEDS_ROOM: readonly JobKind[] = ["start", "wake"];
+const NEEDS_ROOM: readonly JobKind[] = ["start", "wake", "resume"];
 
 export interface RunnerInfo {
   readonly id: string;
@@ -160,7 +160,7 @@ function busy(sql: SqlStorage): number {
   return (
     sql
       .exec<{ n: number }>(
-        "SELECT (SELECT count(*) FROM sessions WHERE state = 'running') + (SELECT count(*) FROM jobs WHERE state = 'leased' AND kind = 'start') AS n",
+        "SELECT (SELECT count(*) FROM sessions WHERE state = 'running') + (SELECT count(*) FROM jobs WHERE state = 'leased' AND kind IN ('start', 'resume')) AS n",
       )
       .toArray()[0]?.n ?? 0
   );
@@ -206,7 +206,8 @@ export function moveSession(
     state,
     now,
     o.nativeId ?? null,
-    state === "ended" ? (o.why ?? null) : null,
+    // Ended: why. Running from a resume: whether it resumed ("resumed", or "fresh: <why>").
+    state === "ended" || state === "running" ? (o.why ?? null) : null,
     id,
   );
   const after = session(sql, id)!;
@@ -367,18 +368,19 @@ export function enqueue(
       .toArray()[0]?.n ?? 0;
   if (open >= MAX_OPEN_JOBS) return { refused: "full" };
   const agent = spec.agent.login.toLowerCase();
-  const opens = spec.kind === "start" || spec.kind === "fresh";
+  const opens =
+    spec.kind === "start" || spec.kind === "fresh" || spec.kind === "resume";
+  const starts = spec.kind === "start" || spec.kind === "resume";
   if (opens) {
     if (session(sql, spec.session) !== undefined)
       return { refused: "session-exists" };
     const live = liveSessions(sql);
     // One live session per agent (its Account DO holds the same rule for the agent as a whole).
     const mine = live.find((s) => s.agent === agent);
-    if (spec.kind === "start" && mine !== undefined) return { refused: "busy" };
+    if (starts && mine !== undefined) return { refused: "busy" };
     if (spec.kind === "fresh" && (mine === undefined || mine.id !== spec.ends))
       return { refused: "no-session" };
-    if (spec.kind === "start" && live.length >= MAX_LIVE_SESSIONS)
-      return { refused: "full" };
+    if (starts && live.length >= MAX_LIVE_SESSIONS) return { refused: "full" };
   } else {
     // A retire for a session this queue has forgotten (ended past ENDED_KEEP_MS) still deletes the
     // agent's folder: the session is noted again, ended, for the job to name.
@@ -515,6 +517,22 @@ function finish(
   const moved: (QueueSession | undefined)[] = [];
   const opts = { nativeId: result.native_id, workdir: result.workdir };
   switch (j.kind) {
+    case "resume":
+      // Running either way: resumed, or fresh in its folder; the agent's record hears which.
+      moved.push(
+        result.ok
+          ? moveSession(sql, j.session, "running", now, {
+              ...opts,
+              why:
+                result.resumed === true
+                  ? "resumed"
+                  : `fresh: ${result.why ?? "the runner started it fresh"}`,
+            })
+          : moveSession(sql, j.session, "ended", now, {
+              why: `failed: ${result.error ?? "the runner couldn't start it"}`,
+            }),
+      );
+      break;
     case "start":
       moved.push(
         result.ok

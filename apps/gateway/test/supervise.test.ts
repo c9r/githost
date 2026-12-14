@@ -503,4 +503,121 @@ describe("a supervisor's tools", () => {
     });
     expect(bad.error).toBe(true);
   });
+
+  it("resume: a stopped report started again resumes its last conversation on its runner, or starts fresh saying why", async () => {
+    const person = as(
+      String(
+        (await ok("POST", "/api/users", { login: "rs-ada" }, ADMIN)).token,
+      ),
+    );
+    await ok("POST", "/api/v3/user/agents", { login: "rs-lead" }, person);
+    const lead = as(
+      String(
+        (
+          await ok(
+            "POST",
+            "/api/principals/rs-ada%2Frs-lead/token",
+            undefined,
+            ADMIN,
+          )
+        ).token,
+      ),
+    );
+    const box = await ok(
+      "POST",
+      "/api/v3/user/runners",
+      { name: "box", capacity: 2 },
+      person,
+    );
+    const runner = as(String(box.token));
+    // A second runner, online and with room: the pick would choose it, but a resume stays on box.
+    const other = as(
+      String(
+        (
+          await ok(
+            "POST",
+            "/api/v3/user/runners",
+            { name: "other", capacity: 4 },
+            person,
+          )
+        ).token,
+      ),
+    );
+    const take = async (r: H) =>
+      (await ok("POST", "/api/runner/jobs/take", { wait: 0 }, r)).job as J;
+    const ack = (r: H, job: J, body: J) =>
+      ok("POST", `/api/runner/jobs/${String(job.id)}/ack`, body, r);
+    const newest = async () =>
+      (
+        (await tool(lead, "agent", { agent: "rs-ada/rs-sub" })).out
+          .sessions as J[]
+      )[0]!;
+
+    const started = await tool(lead, "start_agent", {
+      agent: "rs-ada/rs-sub",
+      grant: { permissions: { issues: "read" }, repositories: [] },
+      runner: String(box.id),
+    });
+    expect(started.error, started.text).toBe(false);
+    const first = String((started.out.session as J).id);
+    await ack(runner, await take(runner), { ok: true, native_id: "conv-1" });
+    await tool(lead, "stop_agent", { agent: "rs-ada/rs-sub" });
+    await ack(runner, await take(runner), { ok: true });
+    expect(await newest()).toMatchObject({
+      id: first,
+      state: "ended",
+      ended_why: "stopped",
+    });
+
+    // Started again: it resumes conversation conv-1 on box, whatever the pick would say.
+    await take(other).catch(() => null);
+    const again = await tool(lead, "start_agent", { agent: "rs-ada/rs-sub" });
+    expect(again.error, again.text).toBe(false);
+    const second = String((again.out.session as J).id);
+    expect(again.out.session).toMatchObject({ resumes: first, resumed: null });
+    const job = await take(runner);
+    expect(job).toMatchObject({
+      kind: "resume",
+      session: second,
+      resumes: first,
+      native_id: "conv-1",
+    });
+    await ack(runner, job, { ok: true, native_id: "conv-1", resumed: true });
+    expect(await newest()).toMatchObject({
+      id: second,
+      state: "running",
+      resumes: first,
+      resumed: true,
+    });
+
+    // Stopped again, and its folder gone: started fresh in its place, saying why.
+    await tool(lead, "stop_agent", { agent: "rs-ada/rs-sub" });
+    await ack(runner, await take(runner), { ok: true });
+    const third = await tool(lead, "start_agent", { agent: "rs-ada/rs-sub" });
+    const j3 = await take(runner);
+    expect(j3).toMatchObject({ kind: "resume", resumes: second });
+    await ack(runner, j3, {
+      ok: true,
+      native_id: "conv-2",
+      resumed: false,
+      why: "its folder was reclaimed",
+    });
+    expect(await newest()).toMatchObject({
+      id: String((third.out.session as J).id),
+      state: "running",
+      resumed: false,
+      fresh_why: "its folder was reclaimed",
+    });
+
+    // Asked for fresh: a plain start.
+    await tool(lead, "stop_agent", { agent: "rs-ada/rs-sub" });
+    await ack(runner, await take(runner), { ok: true });
+    const fresh = await tool(lead, "start_agent", {
+      agent: "rs-ada/rs-sub",
+      fresh: true,
+      runner: String(box.id),
+    });
+    expect(fresh.out.session).not.toHaveProperty("resumes");
+    expect(await take(runner)).toMatchObject({ kind: "start" });
+  });
 });

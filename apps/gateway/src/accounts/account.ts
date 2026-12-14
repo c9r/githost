@@ -3966,6 +3966,8 @@ export class Account extends CountedDurableObject<Env> {
     renews: string | null;
     /** Its role's guide (runners/guide.ts), read by the caller at the program's tip. */
     guide?: Guide | undefined;
+    /** Start fresh even when its last session was stopped and could be resumed. */
+    fresh?: boolean | undefined;
   }): Promise<
     | {
         ok: true;
@@ -3981,6 +3983,8 @@ export class Account extends CountedDurableObject<Env> {
         /** The runner it's on, and, when the owner's pick chose it, how that runner stands. */
         runner: string;
         picked: RunnerPick | null;
+        /** V8a: the stopped session it resumes, on that one's runner, and its native id. */
+        resumes: { id: string; nativeId: string } | null;
       }
     | { refused: SessionRefusal }
   > {
@@ -3990,15 +3994,29 @@ export class Account extends CountedDurableObject<Env> {
     if (!this.mayRun(a, o.by)) return { refused: "not-allowed" };
     if (a.revokedAt !== null || a.retiredAt !== null || a.stopped !== undefined)
       return { refused: "revoked" };
+    // V8a: a stopped agent started again resumes its last session's conversation, on the runner
+    // that holds its folder, unless the caller asks for it fresh or names another runner.
+    const last =
+      o.renews === null && o.fresh !== true
+        ? SessionsSql.list(this.sql, 1)[0]
+        : undefined;
+    const resumes =
+      last !== undefined &&
+      last.state === "ended" &&
+      last.endedWhy === "stopped" &&
+      last.nativeId !== null &&
+      (o.runner === null || o.runner === last.runner)
+        ? { id: last.id, nativeId: last.nativeId, runner: last.runner }
+        : null;
     let picked: RunnerPick | null = null;
-    if (o.runner === null) {
+    if (o.runner === null && resumes === null) {
       // Before anything is read here: what follows sees this DO as it is after the call.
       picked = await this.env.ACCOUNT.get(
         this.env.ACCOUNT.idFromName(a.owner.toLowerCase()),
       ).pickRunner();
       if (picked === null) return { refused: "no-runner" };
     }
-    const runner = o.runner ?? picked!.id;
+    const runner = o.runner ?? resumes?.runner ?? picked!.id;
     const now = Date.now();
     const live = SessionsSql.live(this.sql);
     let renewed: SessionsSql.SessionRow | null = null;
@@ -4029,6 +4047,7 @@ export class Account extends CountedDurableObject<Env> {
         goal,
         message: o.message,
         renews: o.renews,
+        resumes: resumes?.id ?? null,
         now,
       });
       if (o.guide !== undefined)
@@ -4062,6 +4081,10 @@ export class Account extends CountedDurableObject<Env> {
       renewed,
       runner,
       picked,
+      resumes:
+        resumes !== null
+          ? { id: resumes.id, nativeId: resumes.nativeId }
+          : null,
     };
   }
 
@@ -4232,8 +4255,11 @@ export class Account extends CountedDurableObject<Env> {
     if (s === undefined || s.runner !== m.runner) return false;
     let c: SessionsSql.Compact | undefined;
     this.ctx.storage.transactionSync(() => {
+      // A resuming session's runner says whether it resumed, as its first move's why.
+      if (m.state === "running" && m.why !== null && s.resumes !== null)
+        SessionsSql.setResumed(this.sql, m.session, m.why);
       SessionsSql.move(this.sql, m.session, m.state, Date.now(), {
-        why: m.why,
+        why: m.state === "ended" ? m.why : null,
         nativeId: m.nativeId,
         workdir: m.workdir,
         kept: m.kept,

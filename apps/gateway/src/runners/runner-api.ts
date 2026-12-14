@@ -91,6 +91,8 @@ function resultOf(b: Record<string, unknown>): JobResult {
     native_id?: string;
     workdir?: string;
     error?: string;
+    resumed?: boolean;
+    why?: string;
     kept?: KeptWork[];
     swept?: { pid: number; command: string }[];
     reclaimed?: { bytes: number; path: string };
@@ -101,6 +103,9 @@ function resultOf(b: Record<string, unknown>): JobResult {
   if (workdir !== undefined) r.workdir = workdir;
   const error = str(b.error, 2000);
   if (error !== undefined) r.error = error;
+  if (typeof b.resumed === "boolean") r.resumed = b.resumed;
+  const why = str(b.why, 500);
+  if (why !== undefined) r.why = why;
   if (Array.isArray(b.kept))
     r.kept = b.kept.slice(0, 50).flatMap((k: unknown) => {
       if (typeof k !== "object" || k === null) return [];

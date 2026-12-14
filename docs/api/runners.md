@@ -78,6 +78,9 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/users/maya-scr
   "goal": {"repo": "maya/field-notes", "number": 12},
   "message": "Start with the index.",
   "renews": null,
+  "resumes": null,
+  "resumed": null,
+  "fresh_why": null,
   "native_id": null,
   "workdir": null,
   "ended_at": null,
@@ -103,6 +106,14 @@ owner with no runner at all is refused.
 folder; left out, it's the goal's repository. The job says who asked for it (`by`), so the
 session hears whose words its first message is.
 
+**Resuming.** An agent whose last session was stopped resumes it: a start with no `fresh`
+continues the stopped conversation (its `native_id`) on the runner that held it, with its memory,
+and the new session says which it resumes in `resumes`. The runner answers whether it could:
+`resumed` is true, or false with `fresh_why` saying why it started fresh in the same folder
+instead (its folder reclaimed, the conversation gone, the harness refusing it). `"fresh": true`
+starts fresh from the agent's record on purpose, on any runner. A session that ended any other way
+(failed, renewed, retired) starts fresh, and `resumes` is null.
+
 An ended session says why (`ended_why`) and, when someone stopped or renewed it, who
 (`ended_by`; null when the runner ended it on its own). `kept` says what its runner kept of its
 work: each repository's ended branch (`{"repo", "ref", "sha"}`), or why its work wasn't kept
@@ -111,7 +122,7 @@ work: each repository's ended branch (`{"repo", "ref", "sha"}`), or why its work
 | Request | What it does |
 |---|---|
 | `GET /api/v3/users/<agent>/sessions` | Its compact state (`state`, `since`, `session`) and its sessions, newest first. The agent may read its own. |
-| `POST /api/v3/users/<agent>/sessions` `{"runner"?, "goal"?, "message"?}` | Start it. → 201 the session, `starting`. 409 while it has a live session; 422 on a runner that isn't its owner's, or, with no `runner`, when its owner has none. |
+| `POST /api/v3/users/<agent>/sessions` `{"runner"?, "goal"?, "message"?, "fresh"?}` | Start it, resuming its stopped session where its runner holds it ([above](#start-an-agent-on-a-runner)). → 201 the session, `starting`. 409 while it has a live session; 422 on a runner that isn't its owner's, or, with no `runner`, when its owner has none. |
 | `PATCH …/sessions/<id>` `{"goal", "message"?}` | Set a live session's goal (an issue, an issue file, or `null`) and the words that go with it, recorded as `goal_set_at` and `goal_set_by`, with `goal_version` one more (0 at start). An asleep session is woken to it (`"waking": true` in the answer); a running one hears it as a `goal` notification in its own channel (docs/api/mcp.md), within about 5 seconds, unless the agent set the goal itself. → the session |
 | `POST …/sessions/<id>/renew` `{"goal"?, "message"?}` | A fresh session in the same folder, on the same runner, replacing the live one (which goes to `stopping`). Left out, `goal` carries over; `null` clears it. → 201 the new session. |
 | `POST …/sessions/<id>/stop` | Stop it, keeping its work. → 202; `stopping` until the runner answers, then `ended`. |
@@ -176,10 +187,13 @@ against the caller's address, as an anonymous request does; past 60 a minute, th
 | `POST /api/runner/sessions/<id>/token` | `{"token", "expires_at"}`: the session's token for the next hour, [below](#session-tokens). |
 | `PUT /api/runner/sessions/<id>/transcript?offset=N[&final=1]` (raw bytes) | `{"bytes", "final"}`: an append to the session's transcript, [below](#transcripts). |
 
-**Jobs.** A job is `{id, kind, agent: {login, name?, email?}, session, ends?, goal?, message?,
-repos?, lease_until}`. Its `kind` is one of:
+**Jobs.** A job is `{id, kind, agent: {login, name?, email?}, session, ends?, resumes?,
+native_id?, goal?, message?, repos?, lease_until}`. Its `kind` is one of:
 
 - `start`: start a session for the agent, in its folder.
+- `resume`: start the session `session` by resuming the stopped session `resumes`, the harness's
+  conversation `native_id`, in the agent's folder; or, when it can't, start fresh there and say
+  why.
 - `wake`: resume its sleeping session.
 - `fresh`: renew: end the live session `ends` and start the new one `session` in the same folder.
 - `stop`: end the session, keeping its work. Work it hadn't pushed goes to a new branch,
@@ -190,13 +204,14 @@ repos?, lease_until}`. Its `kind` is one of:
   (`POST /api/v3/users/<agent>/retire`) queues it on the runner of its newest session. Its
   session token still works while that session stops, so the runner can push its work.
 
-Jobs come in order, one at a time per agent, so a stop never overtakes its start. A `start` or
-`wake` waits while the runner's running sessions fill its capacity, without holding up the
+Jobs come in order, one at a time per agent, so a stop never overtakes its start. A `start`,
+`resume` or `wake` waits while the runner's running sessions fill its capacity, without holding up the
 others. A lease that lapses offers the job again; after ten leases without an answer it fails.
 
 **Answers.** An ack is `{"ok", "native_id"?, "workdir"?, "error"?, "kept"?: [{"repo", "ref"?,
-"sha"?, "result"?: "nothing"|"skipped"|"failed", "notes"?}], "swept"?: [{"pid", "command"}], "reclaimed"?: {"bytes", "path"}}`. A start or fresh that
-succeeded has its session running (with the harness's `native_id`); one that failed ends it, with
+"sha"?, "result"?: "nothing"|"skipped"|"failed", "notes"?}], "swept"?: [{"pid", "command"}], "reclaimed"?: {"bytes", "path"}, "resumed"?, "why"?}`. A resume's ack says
+whether it resumed (`resumed`) and, when not, `why` (at most 500 characters). A start, resume or
+fresh that succeeded has its session running (with the harness's `native_id`); one that failed ends it, with
 the `error` as why. A stop, fresh or retire ends the session it stops; until it's answered the
 session is `stopping`, so the agent can still push its work.
 
