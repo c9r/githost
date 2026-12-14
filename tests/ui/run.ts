@@ -68,6 +68,7 @@ import {
   overflowRule,
   squareRule,
   centerRule,
+  seatRule,
   h1Rule,
   rowRule,
   widthRule,
@@ -295,7 +296,12 @@ const browsers: Browser[] = [];
 // The seed's temp dir, while there is one.
 let work = "";
 const cleanup = () => {
-  server?.kill("SIGTERM");
+  if (server?.pid !== undefined)
+    try {
+      process.kill(-server.pid, "SIGKILL");
+    } catch {
+      // Already gone.
+    }
   if (work !== "")
     rmSync(work, { recursive: true, force: true, maxRetries: 3 });
   work = "";
@@ -382,7 +388,7 @@ try {
     say(
       st.length > 0
         ? "self-test FAILED"
-        : "self-test passed: a name 3px low, an ellipsis ref off its baseline, a mark's letter 3px below its name's baseline, a count 3px low, an icon 3px low, a label centered on a chip in a row, a page wider than its viewport, a 1px shift and a faint fill each fail; a planted late raster is retaken, a page that never settles fails capture; clean controls pass",
+        : "self-test passed: a name 3px low, an ellipsis ref off its baseline, a mark's letter 3px below its name's baseline, a count 3px low, an icon 3px low, a label centered on a chip in a row, a pill hanging under its heading, a page wider than its viewport, a 1px shift and a faint fill each fail; a planted late raster is retaken, a page that never settles fails capture; clean controls pass",
     );
 
   // 2. A seeded host.
@@ -403,6 +409,9 @@ try {
         INTERNAL_SECRET: runner.secret,
       },
       stdio: ["ignore", "pipe", "pipe"],
+      // Its own process group, stopped whole by cleanup(): serve.ts's wrangler and engine would
+      // outlive it when a seed fails or the gate exits before serve.ts has stopped them.
+      detached: true,
     });
     server = srv;
     srv.stderr.on("data", () => {});
@@ -673,6 +682,11 @@ try {
                         `${p.id} (${p.path}) ${view}: ${v.offset > 0 ? "+" : ""}${v.offset}px a control's words off its middle: ${v.selector} ${v.text}`,
                       );
                   if (RULE !== "overflow")
+                    for (const v of await page.evaluate(seatRule, {}))
+                      baselines.push(
+                        `${p.id} (${p.path}) ${view}: a pill out of its line: ${v.selector} ${v.text}`,
+                      );
+                  if (RULE !== "overflow")
                     for (const v of await page.evaluate(h1Rule))
                       baselines.push(
                         `${p.id} (${p.path}) ${view}: one h1 per page, not ${v.selector}: ${v.text}`,
@@ -776,6 +790,10 @@ try {
                 for (const v of await page.evaluate(centerRule, {}))
                   baselines.push(
                     `${p.id} (${p.path}) ${view}: ${v.offset > 0 ? "+" : ""}${v.offset}px a control's words off its middle: ${v.selector} ${v.text}`,
+                  );
+                for (const v of await page.evaluate(seatRule, {}))
+                  baselines.push(
+                    `${p.id} (${p.path}) ${view}: a pill out of its line: ${v.selector} ${v.text}`,
                   );
                 for (const v of await page.evaluate(h1Rule))
                   baselines.push(
