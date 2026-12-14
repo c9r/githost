@@ -185,7 +185,7 @@ async function signRaw(key: CryptoKey, payload: unknown): Promise<string> {
   return body + "." + b64url(mac);
 }
 
-async function hmacKey(raw: BufferSource): Promise<CryptoKey> {
+async function hmacKey(raw: Uint8Array): Promise<CryptoKey> {
   return await crypto.subtle.importKey(
     "raw",
     raw,
@@ -838,7 +838,9 @@ describe("the claims seal", () => {
     const encoder = new TextEncoder();
     const base = await hmacKey(encoder.encode(env.INTERNAL_SECRET));
     const derived = await hmacKey(
-      await crypto.subtle.sign("HMAC", base, encoder.encode(CLAIMS_LABEL)),
+      new Uint8Array(
+        await crypto.subtle.sign("HMAC", base, encoder.encode(CLAIMS_LABEL)),
+      ),
     );
     const payload = {
       v: 1,
