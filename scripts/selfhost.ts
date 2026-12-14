@@ -435,13 +435,23 @@ try {
   // Reads this run will make, started together: each `cf` takes about a second, mostly its own
   // start. A prefetched answer stands until the run's first write, after which every read is live.
   const ahead = new Map<string, Promise<CfResult>>();
-  const WRITES = new Set(["create", "edit", "replace", "put", "delete", "update"]);
+  const WRITES = new Set([
+    "create",
+    "edit",
+    "replace",
+    "put",
+    "delete",
+    "update",
+  ]);
   const prefetch = (args: string[]) => {
     if (!ahead.has(args.join("\0"))) ahead.set(args.join("\0"), cf.run(args));
   };
   const run = (args: string[], opts?: RunOptions): Promise<CfResult> => {
     if (args.some((a) => WRITES.has(a)) || args[0] === "deploy") ahead.clear();
-    return (opts === undefined ? ahead.get(args.join("\0")) : undefined) ?? cf.run(args, opts);
+    return (
+      (opts === undefined ? ahead.get(args.join("\0")) : undefined) ??
+      cf.run(args, opts)
+    );
   };
   const must = async (args: string[], opts?: RunOptions) => {
     const r = await run(args, opts);
@@ -462,9 +472,9 @@ try {
   const d1ByName = async (
     name: string,
   ): Promise<{ uuid: string; name: string } | undefined> =>
-    (
-      await mustJson<{ uuid: string; name: string }[]>(d1ListArgs(name))
-    ).find((d) => d.name === name);
+    (await mustJson<{ uuid: string; name: string }[]>(d1ListArgs(name))).find(
+      (d) => d.name === name,
+    );
 
   // ---- 2b. Version: what runs now, and whether this checkout may go over it ----
 
@@ -554,7 +564,9 @@ try {
       fail(`cf r2 objects get ${recordPath} failed:\n${said(r)}`);
   }
   /** The gateway's secrets' names, or undefined when it doesn't exist yet. */
-  const secretsOf = async (worker: string): Promise<Set<string> | undefined> => {
+  const secretsOf = async (
+    worker: string,
+  ): Promise<Set<string> | undefined> => {
     const list = await found<{ name: string }[]>(secretsArgs(worker));
     return list === undefined ? undefined : new Set(list.map((x) => x.name));
   };
@@ -870,7 +882,8 @@ try {
   step("Secrets");
   // Every value made or given here is kept in the secrets folder (scripts/selfhost/secrets.ts)
   // before the deploy that uploads it: Cloudflare never hands one back.
-  const secretsDir = given(flags["secrets-dir"]) ??
+  const secretsDir =
+    given(flags["secrets-dir"]) ??
     (dryRun ? `${flags.state}.secrets` : defaultSecretsDir(cfg.host));
   if (!dryRun && inside(secretsDir, root))
     fail(
@@ -1152,8 +1165,7 @@ try {
       if ((await ask("Delete them? Type yes:")).trim() !== "yes")
         fail("nothing deleted.");
     }
-    for (const d of d1Unused)
-      await must(["d1", "delete", d.uuid, "--force"]);
+    for (const d of d1Unused) await must(["d1", "delete", d.uuid, "--force"]);
     for (const n of leftover.queues)
       await must(["queues", "delete", haveQueues.get(n) ?? "", "--force"]);
     say(`  deleted ${named.length}`);
@@ -1245,7 +1257,10 @@ async function signinStatus(
 
 /** The Worker name in apps/web's Build Output, or undefined when there's none. */
 function webBuildName(webDir: string): string | undefined {
-  const f = join(webDir, ".cloudflare/output/v1/workers/default/worker.config.json");
+  const f = join(
+    webDir,
+    ".cloudflare/output/v1/workers/default/worker.config.json",
+  );
   if (!existsSync(f)) return undefined;
   return (JSON.parse(readFileSync(f, "utf8")) as { name?: string }).name;
 }

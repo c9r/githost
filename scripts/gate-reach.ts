@@ -157,7 +157,6 @@ const RULES: readonly Rule[] = [
       "tests/selfhost/",
       "scripts/selfhost.ts",
       "scripts/selfhost/",
-      "scripts/deploy-dry-run.ts",
     ],
     suites: ["selfhost"],
   },

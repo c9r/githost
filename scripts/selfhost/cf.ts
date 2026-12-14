@@ -126,7 +126,9 @@ export function realCf({
     spawnCf(args, {
       ...opts,
       env: {
-        ...(accountId !== undefined ? { CLOUDFLARE_ACCOUNT_ID: accountId } : {}),
+        ...(accountId !== undefined
+          ? { CLOUDFLARE_ACCOUNT_ID: accountId }
+          : {}),
         ...opts.env,
       },
     });
@@ -236,7 +238,9 @@ function instanceSecrets(instanceFile: string, worker: string): string[] {
  */
 export function declaredSecrets(deployOutput: string): string[] {
   return [
-    ...deployOutput.matchAll(/env\.([A-Za-z_][A-Za-z0-9_]*) \("\(hidden\)"\)\s+Secret\b/g),
+    ...deployOutput.matchAll(
+      /env\.([A-Za-z_][A-Za-z0-9_]*) \("\(hidden\)"\)\s+Secret\b/g,
+    ),
   ].map((m) => m[1] ?? "");
 }
 

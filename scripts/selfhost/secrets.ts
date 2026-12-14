@@ -85,6 +85,5 @@ export function keepSecrets(
   chmodSync(tmp, 0o600);
   renameSync(tmp, f);
   const readme = join(dir, "README.md");
-  if (!existsSync(readme))
-    writeFileSync(readme, README(host), { mode: 0o600 });
+  if (!existsSync(readme)) writeFileSync(readme, README(host), { mode: 0o600 });
 }
