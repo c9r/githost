@@ -86,7 +86,11 @@ export type RecordBranch = {
   behind_capped?: boolean;
   last: Commit;
 };
-export type RecordActivity = Commit & { branch: string };
+/**
+ * A change in the record's activity: the branch it's on and, on the root's page, the deepest
+ * project it counts toward ("" the root project; absent from older summaries).
+ */
+export type RecordActivity = Commit & { branch: string; project?: string };
 
 /** Who decided: the commit that set `decided`, and who pushed it as githost saw it (docs/api/record.md "Decisions"). */
 export type DecidedBy = {
