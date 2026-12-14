@@ -46,9 +46,6 @@ const columns = max !== undefined ? board.columns.filter((c) => !folded(c.value)
 const doneCount = board.columns.find((c) => folded(c.value))?.count ?? 0;
 // The add control stands where a new column goes: before the closed one, else at the end.
 const addAt = edit === undefined || max !== undefined ? -1 : done !== null && columns.some((c) => c.value === done) ? columns.findIndex((c) => c.value === done) : columns.length;
-// Its track is as wide as it needs (the button, or its form); the columns share the rest.
-const tracks = (n: number) => (n > 0 ? `repeat(${n}, minmax(16rem, 1fr))` : "");
-const style = addAt >= 0 ? `--board-tracks: ${[tracks(addAt), "max-content", tracks(columns.length - addAt)].filter((t) => t !== "").join(" ")}` : undefined;
 // What a rename would do, said before anyone confirms. It moves the column's issues this schema
 // governs (a project below with its own states keeps its own). One of those read from a project's
 // branch can't move in the same commit, so the rename is refused: the note says where they are and
@@ -73,7 +70,7 @@ const renameNote = (c: Board["columns"][number], value: string): { said: string;
 const renaming = (v: string) => edit?.open?.op === "rename" && edit.open.from === v ? edit.open : undefined;
 const adding = edit?.open?.op === "add" ? edit.open : undefined;
 ---
-<div class:list={["board-cols", { compact: max !== undefined }]} style={style}>
+<div class:list={["board-cols", { compact: max !== undefined }]}>
   {columns.flatMap((c, i) => {
     const id = `col-${board.project.replace(/\W+/g, "-")}-${i}`;
     const cards = max !== undefined ? c.cards.slice(0, max) : c.cards;
@@ -145,9 +142,9 @@ const adding = edit?.open?.op === "add" ? edit.open : undefined;
         )}
       </div>
     );
-    return i === addAt && edit !== undefined ? [<div class="board-slot"><BoardAddColumn action={edit.action} before={done !== null ? label(done) : null} open={adding} /></div>, slot] : [slot];
+    return i === addAt && edit !== undefined ? [<div class="board-slot add"><BoardAddColumn action={edit.action} before={done !== null ? label(done) : null} open={adding} /></div>, slot] : [slot];
   })}
-  {addAt === columns.length && edit !== undefined && <div class="board-slot"><BoardAddColumn action={edit.action} before={done !== null ? label(done) : null} open={adding} /></div>}
+  {addAt === columns.length && edit !== undefined && <div class="board-slot add"><BoardAddColumn action={edit.action} before={done !== null ? label(done) : null} open={adding} /></div>}
 </div>
 {max !== undefined && doneCount > 0 && <p class="small muted board-done">{doneCount} {label(done)} · on the board</p>}
 <style>
@@ -157,8 +154,10 @@ const adding = edit?.open?.op === "add" ? edit.open : undefined;
   .board-cols { display: grid; gap: var(--space-4); align-items: start; }
   @media (min-width: 720px) {
     .board-cols { display: flex; align-items: flex-start; overflow-x: auto; padding-bottom: var(--space-2); }
-    .board-cols > .board-col { flex: 1 1 0; min-width: 16rem; }
-    .board-cols > details.board-col:not([open]) { flex: 0 0 auto; min-width: 0; }
+    .board-cols > .board-slot { flex: 1 1 0; min-width: 16rem; }
+    .board-cols > .board-slot:has(> details.board-col:not([open])) { flex: 0 0 auto; min-width: 0; }
+    /* Add column: as wide as its button, or its form. */
+    .board-cols > .board-slot.add { flex: 0 0 auto; min-width: 0; }
   }
   .board-col { display: grid; gap: var(--space-2); align-content: start; padding: var(--space-3); background: var(--bg-subtle); border-radius: var(--radius-container); }
   .board-col-h { display: flex; align-items: baseline; gap: var(--space-2); margin: 0; font-size: var(--text-md); font-weight: var(--fw-semibold); }
@@ -178,9 +177,6 @@ const adding = edit?.open?.op === "add" ? edit.open : undefined;
   .board-col > p { margin: 0; }
   .board-done { margin: var(--space-2) 0 0; }
   /* A board whose columns can change: the add control's track as wide as it needs. */
-  @media (min-width: 720px) {
-    .board-cols[style] { grid-template-columns: var(--board-tracks); }
-  }
   /* Renaming: a pencil at the head's right, quiet until the column is hovered or holds focus (on
      touch, always); its form drops below it, over the cards, as the Move menu's does. */
   .board-slot { position: relative; min-width: 0; }
