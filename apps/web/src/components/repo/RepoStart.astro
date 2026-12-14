@@ -1,0 +1,53 @@
+---
+/**
+ * An empty repository's way to its first push, Home's first run in the same words: the URL to
+ * clone, then for whoever can push, a token (git asks for a name and one), the push, and an agent
+ * as the other way in. A reader sees what's here to clone.
+ *
+ * @example <RepoStart name={name} repo={repo} url={url} />
+ */
+import Button from "../Button.astro";
+import CloneUrl from "../CloneUrl.astro";
+import Step from "../Step.astro";
+import Steps from "../Steps.astro";
+import type { RepoDetail } from "../../lib/api";
+import { COPY } from "../../lib/brand-copy";
+import { viewerCan } from "../../lib/can";
+import { repoSettingsPath, settingsPath } from "../../lib/format";
+import { AGENT_WORDS, CLONE_AS_AGENT, SIGN_IN_AS_YOU } from "../../lib/start";
+interface Props {
+  name: string;
+  repo: RepoDetail;
+  url: string;
+}
+const { name, repo, url } = Astro.props;
+const writer = viewerCan(repo, "contents:write");
+const admin = viewerCan(repo, "administration:write");
+---
+<section class="sheet start" aria-labelledby="start-h">
+  <h2 id="start-h">{COPY.emptyRepo.title}</h2>
+  <p class="start-lede">{COPY.emptyRepo.body}</p>
+  <CloneUrl id="start-clone" url={url} label="Clone" size="md" class="start-clone" />
+  {writer && (
+    <Steps>
+      <Step n={1} title="Make a token">
+        <p>{SIGN_IN_AS_YOU} If you joined with GitHub, Google or single sign-on, you have none yet: make one under Settings › Tokens, with Contents read and write. It's shown once.</p>
+        <Button slot="action" href={`${settingsPath("tokens")}?new=1#new`} icon="key">New token</Button>
+      </Step>
+      <Step n={2} title="Push the first commit">
+        <p>From a repository of your own with a commit in it:</p>
+        <CloneUrl id="start-push" url={`git push ${url} HEAD:main`} label="Push command" labelHidden copyLabel="Copy the push command" size="md" />
+      </Step>
+      <Step n={3} title="Or have an agent push">
+        <p>{AGENT_WORDS} {admin ? <>Then add it under <a href={repoSettingsPath(name, "access")}>Access</a>, as a writer.</> : <>Someone who administers {repo.name} adds it as a writer.</>} {CLONE_AS_AGENT} <a href="/docs/start/agent">Quickstart for agents</a></p>
+        <Button slot="action" href="/settings/agents#new" icon="cpu">New agent</Button>
+      </Step>
+    </Steps>
+  )}
+</section>
+<style>
+  .start { padding: var(--space-5) var(--card-pad); display: flex; flex-direction: column; gap: var(--space-2); }
+  .start h2 { margin: 0; font-size: var(--text-lg); }
+  .start-lede { margin: 0; color: var(--fg-muted); font-size: var(--text-sm); }
+  .start :global(.start-clone) { margin: var(--space-2) 0 var(--space-3); max-width: 42rem; }
+</style>

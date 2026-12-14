@@ -5,7 +5,7 @@ import { load } from "./page";
 import { issueFilePath, loadRecord, shortRef, type Board } from "./record";
 
 /**
- * The loads behind a program repository's pages, shared by the routes that show them: the
+ * The loads behind the pages for a repository's status, projects and issue files, shared by the routes that show them: the
  * Overview (the repository's root, `/<owner>/<repo>`), a project (`/projects/<path>`) and an issue
  * file (`/issues/<path>.md`). Each returns the page's data, or a Response (a redirect after a form,
  * or the not-found page) for the route to return as it is.
@@ -17,6 +17,8 @@ export async function projectView(
   name: string,
   project: string,
   known?: RepoDetail,
+  /** The repository's Overview draws what's there: no status, plan or projects is null, not a 404. */
+  missing: "404" | "none" = "404",
 ) {
   const { api } = Astro.locals;
   const data = await load(Astro, () =>
@@ -27,7 +29,7 @@ export async function projectView(
   );
   if (data instanceof Response) return data;
   const [repo, record] = data;
-  if (record === null) return Astro.rewrite("/404");
+  if (record === null) return missing === "none" ? null : Astro.rewrite("/404");
   // The status as the engine renders it (the web app renders no Markdown of its own), from the branch it was read on.
   const ref = shortRef(
     record.status?.branch ?? record.ref ?? repo.defaultBranch ?? "main",

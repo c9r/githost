@@ -23,8 +23,8 @@ export interface CodeHomeData {
 }
 
 /**
- * Code's front page reads, for the repository's root (any repository but a program's, whose root
- * is its Overview) and for /tree at the top of a program repository. `asked` is `?ref=`, if any; the
+ * Code's front page reads, for /tree and for the Overview (refs, ref log, pull requests, README).
+ * `asked` is `?ref=`, if any; the
  * repository (and its refs) come in when the page has read them already, so nothing is read twice.
  * An empty repository has no tree: null, and the page shows how to push the first branch instead.
  */
@@ -51,7 +51,11 @@ export async function codeHomeData(
       api.pulls(name, { state: "open", sort: "updated", per_page: 100 }),
       orEmpty(api.tree(name, at)),
       orEmpty(api.commits(name, { ...at, limit: 1 })),
-      orEmpty(api.readme(name, at)),
+      // A ref without a README has none to show: null, not the page's 404 (api.readme says so).
+      api.readme(name, at).catch((e: unknown) => {
+        if (e instanceof ApiError && e.status === 404) return null;
+        throw e;
+      }),
     ]),
   );
   if (data instanceof Response) return data;

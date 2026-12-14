@@ -1,0 +1,15 @@
+---
+/**
+ * Numbered steps to get somewhere, in order: each a Step, with its title, its words and its own
+ * button or command at its end. Home's first run and an empty repository use them.
+ *
+ * @example
+ * <Steps>
+ *   <Step n={1} title="Create a repository">Where the work goes.<Button slot="action" href="/new">New repository</Button></Step>
+ * </Steps>
+ */
+---
+<ol class="steps"><slot /></ol>
+<style>
+  .steps { list-style: none; margin: 0; padding: 0; }
+</style>

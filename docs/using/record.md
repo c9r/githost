@@ -31,8 +31,8 @@ parse, the Overview tab says which line. Everything under a folder whose name st
 (`.githost/`, `.claude/`) stays out of notes and activity, so a program can keep private machinery
 there.
 
-A repository without `.githost/` is plain git hosting, with everything else on these pages but no
-Overview tab.
+Every repository has an Overview tab. Without a status or plan it shows the README, how to clone
+and push, who has access and what happened lately; each part a program keeps adds its own section.
 
 ### Narrowing which directories count
 
