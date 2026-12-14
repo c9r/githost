@@ -11,7 +11,7 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
-- **Feature — issues:** a comment is edited or deleted where it lives: `PATCH` or `DELETE …/conversations/<subject>/entries/<entry>`, and MCP's `edit_comment` and `delete_comment`. On an issue file it's a commit as you to the comment file; on a database issue, the comment row. A comment changed after it was written reads `edited`.
+- **Feature — issues:** a comment is edited or deleted where it lives: `PATCH` or `DELETE …/conversations/<subject>/entries/<entry>`, and MCP's `edit_comment` and `delete_comment`. On an issue file it's a commit as you to the comment file; on a database issue, the comment row. A comment changed after it was written reads `edited`. On both kinds of issue page, a comment's ⋯ menu offers Edit and Delete to whoever may change it, and an edited one says so after its time.
 
 ## v0.7.20 (2026-12-14, b1694b90)
 

@@ -63,6 +63,12 @@ const crumbs = [
   ...(project !== "" ? [{ label: projectName, href: recordPath(name, project) }] : []),
   { label: "Board", href: boardPath(name, project) },
 ];
+// A comment's Edit and Delete: whoever may write the issue file may change its comments.
+const here = issueFilePath(name, path);
+const editKey = Astro.url.searchParams.get("edit-comment");
+const deleteKey = Astro.url.searchParams.get("delete-comment");
+const keyOf = (id: string) => id.split("/").pop() ?? id;
+const anchorOf = (id: string) => `c-${keyOf(id).replace(/\.md$/, "")}`;
 const created = subject.created !== null ? Date.parse(subject.created) : NaN;
 ---
   <article class="issue stack-lg">
@@ -121,7 +127,10 @@ const created = subject.created !== null ? Date.parse(subject.created) : NaN;
         {comments.length > 0 && (
           <section class="stack" aria-label="Comments">
             {comments.map((c) => (
-              <Comment id={`c-${c.id.split("/").pop()?.replace(/\.md$/, "") ?? ""}`} user={userOf(c.author)} at={c.at} body={c.markdown} note={c === closing ? "The assignee's account" : undefined}>
+              <Comment id={anchorOf(c.id)} user={userOf(c.author)} at={c.at} edited={c.edited} body={c.markdown} note={c === closing ? "The assignee's account" : undefined}
+                actions={viewer.write && !c.truncated ? { edit: `${here}?edit-comment=${encodeURIComponent(keyOf(c.id))}#${anchorOf(c.id)}`, remove: `${here}?delete-comment=${encodeURIComponent(keyOf(c.id))}#${anchorOf(c.id)}-delete` } : undefined}
+                editing={viewer.write && editKey === keyOf(c.id) ? { action: here, entry: c.id, cancel: `${here}#${anchorOf(c.id)}` } : undefined}
+                deleting={viewer.write && deleteKey === keyOf(c.id) ? { action: here, entry: c.id, cancel: `${here}#${anchorOf(c.id)}`, consequence: "It's removed in a commit by you. The file's history keeps it." } : undefined}>
                 {c === closing && doneWhen && <p class="closing-foot small muted"><Icon name="info" /> githost ran no check named in “Done when”.</p>}
                 {c.truncated && <p class="small"><a href={blobPath(name, branch, c.id)}>Read the whole comment</a></p>}
               </Comment>
