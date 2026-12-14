@@ -11,7 +11,7 @@ const message = error instanceof Error ? error.message : String(error ?? "unknow
   <ErrorState status={500} title="Something went wrong" icon="alert">
     <p>This page couldn't be built. Reloading may work; if it keeps happening, this is the message to report:</p>
     <pre class="err-msg" role="alert">{message}</pre>
-    <Fragment slot="actions"><Button variant="primary" href={dashboardPath()}>Go to Overview</Button><Button href={reposPath()}>Repositories</Button></Fragment>
+    <Fragment slot="actions"><Button variant="primary" href={dashboardPath()}>Go home</Button><Button href={reposPath()}>Repositories</Button></Fragment>
   </ErrorState>
 </Layout>
 <style>

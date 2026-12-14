@@ -31,9 +31,11 @@ import {
 } from "./format";
 import type { IconName } from "../components/icons";
 
-/** The global sections, shown in the navigation drawer (and, wide, beside the brand). */
-/** No "Pull requests" section: the words mean one repository's tab. Every pull request across your
- *  repositories is /pulls, reached from the Overview ("All pull requests"), which it belongs to. */
+/** The global sections, shown in the navigation drawer (and, wide, beside the brand). Home has no
+ *  item: the brand is its link ("githost, Home"), as GitHub's mark is, and a repository's first tab
+ *  is its Overview, so the word means one thing. No "Pull requests" section either: the words mean
+ *  one repository's tab. Every pull request across your repositories is /pulls, reached from Home
+ *  ("All pull requests"), which it belongs to. */
 export type SectionKey = "home" | "repos" | "agents" | "activity";
 export interface Section {
   key: SectionKey;
@@ -41,8 +43,13 @@ export interface Section {
   href: string;
   icon: IconName;
 }
+export const HOME: Section = {
+  key: "home",
+  label: "Home",
+  href: dashboardPath(),
+  icon: "home",
+};
 export const SECTIONS: readonly Section[] = [
-  { key: "home", label: "Overview", href: dashboardPath(), icon: "inbox" },
   { key: "repos", label: "Repositories", href: reposPath(), icon: "repo" },
   { key: "agents", label: "Agents", href: agentsPath(), icon: "people" },
   { key: "activity", label: "Activity", href: activityPath(), icon: "pulse" },
@@ -152,10 +159,10 @@ export interface RepoTab {
  * pages land. Settings: the read-only settings page, for administrators.
  */
 export const REPO_TABS: readonly RepoTab[] = [
-  /** The repository read as a record: where it stands, its projects, who's working where, recent notes, For you. */
+  /** A program repository's Overview: where it stands, its projects, who's working where, recent notes, For you. */
   {
     key: "record",
-    label: "Record",
+    label: "Overview",
     icon: "book",
     href: (r) => `${repoPath(r)}/record`,
     enabled: (c) => c.record === true,
@@ -200,12 +207,6 @@ export function repoTabs(
     typeof t.enabled === "function" ? t.enabled(ctx) : t.enabled,
   ).map((t) => ({
     ...t,
-    // In a record repository the code tab browses notes as much as code (brand home-copy): Files.
-    label: t.key === "code" && ctx.record === true ? "Files" : t.label,
-    icon:
-      t.key === "code" && ctx.record === true
-        ? ("file-directory-fill" as const)
-        : t.icon,
     url: t.href(ctx.name),
     n: t.count?.(ctx) ?? null,
   }));

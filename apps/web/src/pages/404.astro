@@ -9,6 +9,6 @@ Astro.response.status = 404;
 <Layout title="Not found">
   <ErrorState status={404} title={COPY.notFound.title} icon="search">
     <p>{COPY.notFound.body}</p>
-    <Fragment slot="actions"><Button variant="primary" href={dashboardPath()}>Go to Overview</Button><Button href={reposPath()}>Repositories</Button></Fragment>
+    <Fragment slot="actions"><Button variant="primary" href={dashboardPath()}>Go home</Button><Button href={reposPath()}>Repositories</Button></Fragment>
   </ErrorState>
 </Layout>

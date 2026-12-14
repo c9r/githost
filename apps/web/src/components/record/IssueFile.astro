@@ -59,7 +59,7 @@ const total = children?.total ?? 0;
 const childPath = (id: string) => issueFilePath(name, id.replace(/^file:/, ""));
 const projectName = project !== "" ? (project.split("/").at(-1) ?? project) : (name.split("/").pop() ?? name);
 const crumbs = [
-  { label: "Record", href: recordPath(name) },
+  { label: "Overview", href: recordPath(name) },
   ...(project !== "" ? [{ label: projectName, href: recordPath(name, project) }] : []),
   { label: "Board", href: boardPath(name, project) },
 ];

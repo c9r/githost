@@ -94,7 +94,7 @@ if (view instanceof Response) return view;
     <IssueFile name={name} repo={view.repo} conv={view.conv} doc={view.doc} note={flash(Astro.url)} />
   </Layout>
 ) : (
-  <Layout title={`${project ? `${view.record.project?.name || project} · ` : ""}Record · ${view.repo.name}`} repo={{ name, tab: "record", detail: { ...view.repo, record: true }, primary: project === "" }}>
+  <Layout title={`${project ? `${view.record.project?.name || project} · ` : ""}Overview · ${view.repo.name}`} repo={{ name, tab: "record", detail: { ...view.repo, record: true }, primary: project === "" }}>
     <RecordHome repo={name} record={view.record} statusHtml={view.statusHtml} seenAt={view.seenAt} watches={view.watches} planHtml={view.planHtml} board={view.board} canWrite={viewerCan(view.repo, "contents:write")} />
   </Layout>
 )}

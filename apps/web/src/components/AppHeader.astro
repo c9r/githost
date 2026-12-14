@@ -18,7 +18,7 @@
  * adds Get started where joining is open. The signed-out group keeps its width either way, so
  * nothing shifts when the island swaps in.
  */
-import { avatarMenu, createMenu, SECTIONS, type SectionKey } from "../lib/nav";
+import { avatarMenu, createMenu, HOME, SECTIONS, type SectionKey } from "../lib/nav";
 import { dashboardPath, notificationsPath, repoSearchPath, searchPath } from "../lib/format";
 import Button from "./Button.astro";
 import Icon from "./Icon.astro";
@@ -64,7 +64,7 @@ const canJoin =
 const create = me ? createMenu(me) : [];
 const mine = me ? avatarMenu(me) : [];
 /** Narrow screens show the current section beside the brand (the inline sections are in the drawer). The drawer marks it with aria-current. */
-const current = SECTIONS.find((s) => s.key === section) ?? null;
+const current = section === HOME.key ? HOME : (SECTIONS.find((s) => s.key === section) ?? null);
 const title = current?.label ?? label;
 const q = path === "/search" ? (Astro.url.searchParams.get("q") ?? "") : "";
 ---
@@ -75,7 +75,7 @@ const q = path === "/search" ? (Astro.url.searchParams.get("q") ?? "") : "";
         <summary class="icon-btn" aria-label="Open navigation"><Icon name="three-bars" /></summary>
         <div class="drawer-panel">
           <div class="drawer-head">
-            <a class="brand" href={dashboardPath()} aria-label="githost, Overview"><span class="brand-lockup on-light" set:html={lockupPaper} /><span class="brand-lockup on-dark" set:html={lockupInk} /></a>
+            <a class="brand" href={dashboardPath()} aria-label="githost, Home" aria-current={section === HOME.key ? "page" : undefined}><span class="brand-lockup on-light" set:html={lockupPaper} /><span class="brand-lockup on-dark" set:html={lockupInk} /></a>
             <button type="button" class="icon-btn" data-close-menu hidden aria-label="Close navigation"><Icon name="x" /></button>
           </div>
           <nav aria-label="Main menu">
@@ -88,7 +88,7 @@ const q = path === "/search" ? (Astro.url.searchParams.get("q") ?? "") : "";
         </div>
       </details>
     )}
-    <a class="brand" href={dashboardPath()} aria-label={full ? "githost, Overview" : "githost"}><span class="brand-lockup on-light" set:html={lockupPaper} /><span class="brand-lockup on-dark" set:html={lockupInk} /><span class="brand-name sr-only">githost</span></a>
+    <a class="brand" href={dashboardPath()} aria-label={full ? "githost, Home" : "githost"} aria-current={full && section === HOME.key ? "page" : undefined}><span class="brand-lockup on-light" set:html={lockupPaper} /><span class="brand-lockup on-dark" set:html={lockupInk} /><span class="brand-name sr-only">githost</span></a>
     {full && title !== undefined && <span class="section-title">{title}</span>}
     {full && (
       <nav class="sections" aria-label="Main">

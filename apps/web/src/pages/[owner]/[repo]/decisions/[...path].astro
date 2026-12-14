@@ -145,7 +145,7 @@ const parts = doc !== null ? decisionHtml(doc.html, d.options) : null;
 // The rest of an option's section, shown outside its button (nothing inside a button can be tapped), only where there's more.
 const about = (o: string): string | undefined => parts?.more.get(o);
 const crumbs = [
-  { label: "Record", href: recordPath(name) },
+  { label: "Overview", href: recordPath(name) },
   ...(project !== "" ? [{ label: project.split("/").at(-1) ?? project, href: recordPath(name, project) }] : []),
 ];
 // The trail ends at the project: the page's own title is the h1 right under it.

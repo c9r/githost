@@ -159,7 +159,7 @@ const columns = board?.columns ?? [];
 const total = columns.reduce((n, c) => n + c.count, 0);
 const steer = canSteer ? { action: here, focus: error === undefined ? movedCard?.path : undefined } : undefined;
 const crumbs = [
-  { label: "Record", href: recordPath(name) },
+  { label: "Overview", href: recordPath(name) },
   ...(project !== "" ? [{ label: projectName, href: recordPath(name, project) }] : []),
   { label: "Board" },
 ];
