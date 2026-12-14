@@ -58,8 +58,9 @@ interface TokenRef {
 
 /** A fine-grained token's narrowing; a full token has none. */
 interface TokenLimits {
-  readonly permissions: Readonly<Record<string, string>>;
-  readonly repositories: "all" | readonly string[];
+  readonly permissions: Readonly<Record<string, "read" | "write">>;
+  /** Repository ids (the gateway resolves names before it asks). */
+  readonly repositories: "all" | readonly number[];
   readonly refs: readonly string[] | null;
   readonly paths: readonly string[] | null;
 }

@@ -20,3 +20,11 @@ CREATE TABLE Token (
 ) STRICT;
 -- Retention (docs/RETENTION.md): ended personal tokens go 90 days after they ended, oldest first.
 CREATE INDEX TokenEnded ON Token (min(coalesce(revokedAt, expiresAt), coalesce(expiresAt, revokedAt))) WHERE kind = 'p';
+-- The retention pass's wake mark (one row per account at most): when ended tokens are next due to
+-- go, and the generation of the one message that will come for them. A cause sets an earlier due
+-- time with a new generation and enqueues; a message whose generation isn't the row's is stale.
+CREATE TABLE CredentialRetention (
+  accountId INTEGER PRIMARY KEY NOT NULL,
+  dueAt INTEGER NOT NULL,
+  generation INTEGER NOT NULL
+) STRICT;
