@@ -132,11 +132,12 @@ if (sess !== null && (tab === "sessions" || live !== undefined) && owner !== nul
 }
 const runnerName = (id: string) => runners.find((r) => r.id === id)?.name ?? null;
 // Its budget, from the sessions list; with none, nothing shows. Its ledger only on the Sessions tab:
-// one call there.
+// one call there, made whether or not it has a budget, so the page's count doesn't turn on its data.
 const budget = sess?.budget ?? null;
 const limited = budget !== null && budget.budget !== null;
 const canFund = sess !== null && !isSelf;
-const ledger = tab === "sessions" && limited ? ((await loadBudget(api, name, 10))?.ledger ?? []) : [];
+const ledgerRead = tab === "sessions" && sess !== null ? await loadBudget(api, name, 10) : null;
+const ledger = limited ? (ledgerRead?.ledger ?? []) : [];
 const fundForm = tab === "sessions" && canFund && limited && Astro.url.searchParams.get("fund") !== null;
 const LEDGER: Record<string, string> = { set: "Budget set", spend: "Spent", allot: "Given to", release: "Released by", fund: "Funded", return: "Returned to its creator", returned: "Returned by" };
 const sessionForm = tab === "sessions" && canAct ? (Astro.url.searchParams.get("start") ? "start" : Astro.url.searchParams.get("goal") && live ? "goal" : null) : null;
@@ -377,7 +378,7 @@ const creds = `${tabPath()}#credentials`;
     <section aria-labelledby="ledger-h" class="pf-sec ledger-sec">
       <div class="pf-head">
         <h2 id="ledger-h">Budget</h2>
-        <span class="pf-sub">in notional dollars, at list prices</span>
+        <span class="pf-sub">in notional dollars, priced from what its sessions reported</span>
         {canFund && !fundForm && <Button size="sm" variant={budget.exhausted ? "primary" : "default"} href={`${sessionsPath(name, { fund: "1" })}#fund`}>Fund…</Button>}
       </div>
       {fundForm && (
