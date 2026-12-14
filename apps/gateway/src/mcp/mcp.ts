@@ -29,6 +29,7 @@ import {
   toolResult,
   VIEW_TOOLS,
 } from "./tools";
+import { SUPERVISOR_TOOLS } from "./supervise";
 import { seal, sealSecret, unseal } from "../signin/seal";
 import decisionView from "./views/decision.html";
 import forYouView from "./views/for-you.html";
@@ -175,8 +176,11 @@ function unauthorized(
  * The tools a credential sees: an agent's token, the agents' tools; a person's connection, its own,
  * and the view tools when its client draws views.
  */
+/** An agent's: its own tools, then a supervisor's (mcp/supervise.ts). */
+const AGENT_ALL = [...AGENT_TOOLS, ...SUPERVISOR_TOOLS];
+
 function toolsFor(connector: boolean, views: boolean): Tool[] {
-  if (!connector) return AGENT_TOOLS;
+  if (!connector) return AGENT_ALL;
   return views ? [...CONNECTOR_TOOLS, ...VIEW_TOOLS] : CONNECTOR_TOOLS;
 }
 
@@ -501,11 +505,13 @@ async function handle(
         }
         const body = await res.text();
         let data: unknown = null;
-        try {
-          data = body !== "" ? JSON.parse(body) : null;
-        } catch {
-          data = { message: body.slice(0, 2000) };
-        }
+        if (plan.raw === true && res.ok) data = body;
+        else
+          try {
+            data = body !== "" ? JSON.parse(body) : null;
+          } catch {
+            data = { message: body.slice(0, 2000) };
+          }
         return { status: res.status, data, headers: res.headers };
       };
       return deps.limited(tool.write, false, async () => {

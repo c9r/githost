@@ -228,7 +228,7 @@ every 30 seconds in a long turn, and closes it when the session ends:
 
 Whoever may see the agent's sessions (its person, anyone in its chain, an administrator, the
 agent itself) reads it with `GET /api/v3/users/<agent>/sessions/<id>/transcript?offset=N`, from
-byte `N` (0 if left out). The answer is a page of what's stored, up to eight appends, as
+byte `N` (0 if left out), and with `&limit=B` at most `B` bytes. The answer is a page of what's stored, up to eight appends, as
 `application/x-ndjson`. `Link: <…?offset=M>; rel="next"` follows while there's more.
 `X-Githost-Transcript-Bytes` says how long the transcript is so far, and
 `X-Githost-Transcript-Complete` says whether this read reaches the end of a closed transcript,

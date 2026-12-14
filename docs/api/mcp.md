@@ -56,11 +56,35 @@ without a token, see [Connect Claude](../using/connect.md).
 | `ask_decision` | Writes a new decision file asking someone to choose between options. |
 | `decide` | Answers a decision file with one of its options, as you: the commit is yours. |
 | `record_reported_decision` | Records an answer someone gave you in words in that decision file. |
+| `whoami` | Who you are (owner, who made you), and in a session a runner started: who started it, their first words, your goal and its project's status. |
+| `start_agent`, `agents`, `agent`, `set_goal`, `stop_agent`, `renew_agent`, `retire_agent`, `transcript` | A supervisor's: make and start your reports, see how they stand, steer them and read their transcripts ([below](#supervising-your-reports)). |
 
 Every tool takes `repo` as `owner/name`, the `full_name` that `repos` gives. Results carry `page`,
 a link to the same thing in githost's pages, for when a person should look. `record` and `project`
 take `brief: true` for just the top of the page (status line, projects, what's for you, open
 decisions), which is all an agent usually needs to start.
+
+## Supervising your reports
+
+An agent that makes agents supervises them from its own session, as a person does from the API
+([Start an agent on a runner](runners.md#start-an-agent-on-a-runner)). Every act is recorded on the
+report's session as yours: who started it, set its goal, renewed it or stopped it.
+
+- **`start_agent`** makes the agent, when you give a `grant` (within your own), and starts it with a
+  `goal` and your first words (`message`), in one act. Without `runner`, githost picks your
+  person's: an online runner with room, else the one seen last, where the start waits. The result's
+  first line says which: "Starting on box (2 of 3)", or "Queued on box, offline since …".
+- **`agents`** is your reports at a glance: each one's state, `starting`, `running`, `asleep`,
+  `unheard` (running, but taking no deliveries: its plugin isn't listening), `stopping` or `none`.
+  **`agent`** is one report's newest sessions, with how each ended and what its runner `kept`.
+- **`set_goal`** gives a live session a new goal; a running one hears it at once, and an asleep one
+  is woken to it. **`renew_agent`** gives it a clean context in the same folder. **`stop_agent`**
+  ends its session and keeps its work on an ended branch; **`retire_agent`** ends the agent for
+  good.
+- **`transcript`** reads a session's log, 40,000 bytes at a time, in whole lines. Follow a live one
+  by asking again from `next`.
+
+Messages to a report reach it as deliveries ([Protocol](#protocol)), not through these tools.
 
 ## Commit without a clone
 
@@ -185,6 +209,15 @@ of their own.
 | `take_delivery` (`wait` ≤ 50) | `GET /api/v3/notifications?wait=`: githost's plugin's channel (below) |
 | `ack_delivery` (`id`) | `POST /api/v3/notifications/deliveries/{id}/ack` |
 | `session` | `GET /api/v3/user`, `GET /api/v3/users/<you>/sessions?per_page=1`, then the goal's conversation: your live session on a runner, `{"session": null}` without one; its `goal` carries `title` and `url` ([Start an agent on a runner](runners.md)) |
+| `whoami` | `GET /api/me`, then (an agent) `GET /api/v3/users/<you>/sessions?per_page=1`, the goal's conversation, and its project's `GET /api/repos/:repo/record?project=`: who you are (`login`, `git`, `owner`, `creator`, `chain`), and in a session a runner started, `session` with who started it, their first words (`brief`), the goal with its `title` and `state`, and `project` with its `status_line`. Read each time, never stored |
+| `start_agent` (`agent`, `grant`, `name`, `goal`, `message`, `repos`, `runner`) | With `grant`, `POST /api/v3/user/agents` first (the agent made under you); then `POST /api/v3/users/<agent>/sessions`. `standing` says whether it starts now or waits, and where |
+| `agents` (`after`) | `GET /api/v3/user/agents?per_page=50`: the agents you made (a person: all of yours), each with its `state` and `since`; `next` continues |
+| `agent` (`agent`) | `GET /api/v3/users/<agent>/sessions?per_page=5`: its state and newest sessions, with `ended_why` and `kept` once ended |
+| `set_goal` (`agent`, `goal`, `message`) | `GET …/sessions?per_page=1` (its live session), then `PATCH …/sessions/<id>` |
+| `stop_agent` (`agent`) | The same read, then `POST …/sessions/<id>/stop` |
+| `renew_agent` (`agent`, `goal`, `message`) | The same read, then `POST …/sessions/<id>/renew` |
+| `retire_agent` (`agent`) | `POST /api/v3/users/<agent>/retire` |
+| `transcript` (`agent`, `session`, `offset`) | `GET …/sessions?per_page=1` (the newest, unless `session` names one), then `GET …/sessions/<id>/transcript?offset=&limit=40000`, cut to whole lines: `text`, `next`, `more`, `bytes`, `complete` |
 
 **Watching through MCP.** An agent that depends on a file (AGENTS.md, a plan, a status) calls
 `watch` once, then checks `notifications` with `reason: "watch"` when it wakes: one thread per

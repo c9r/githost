@@ -28,6 +28,8 @@ export type Plan = {
   body?: unknown;
   /** The Accept header, when the route shapes its answer by it. Default: application/json. */
   accept?: string;
+  /** The answer is text, not JSON: `data` is its body as a string. */
+  raw?: boolean;
 };
 type Args = Record<string, unknown>;
 export type Result = {
@@ -220,16 +222,19 @@ function briefOf(d: Record<string, unknown>): Record<string, unknown> {
     decisions: d.decisions,
   };
 }
-const object = (properties: Record<string, unknown>, required: string[]) => ({
+export const object = (
+  properties: Record<string, unknown>,
+  required: string[],
+) => ({
   type: "object",
   properties,
   required,
   additionalProperties: false,
 });
-const READ = { readOnlyHint: true, openWorldHint: false };
+export const READ = { readOnlyHint: true, openWorldHint: false };
 
 /** An error from the route, as a tool error the model can act on. */
-function failed(status: number, data: unknown, what: string): Result {
+export function failed(status: number, data: unknown, what: string): Result {
   const d = (data !== null && typeof data === "object" ? data : {}) as Record<
     string,
     unknown
@@ -1827,6 +1832,121 @@ const session: Tool = {
   },
 };
 
+// ---- whoami (program projects/platform/issues/runner-identity.md): who you are, and what for ----
+
+/** What whoami has gathered, between its steps (keyed by that call's args). */
+const whoOf = new WeakMap<Args, Record<string, unknown>>();
+
+const whoami: Tool = {
+  name: "whoami",
+  title: "Who you are",
+  description:
+    "Who you are and what you're for: your login, git identity, owner, and chain (who made you, and who made them); and, in a session a runner started, who started it, their first words to you (your brief), your goal with its title and state, and its project's status line. Read from the record each time, so it's current after a goal changes.",
+  inputSchema: object({}, []),
+  annotations: { title: "Who you are", ...READ },
+  write: false,
+  // You (/api/me), your newest session, the goal's conversation, then its project: four routes.
+  plan: () => ({ method: "GET", path: "/api/me" }),
+  then: [
+    (status, data, a) => {
+      if (status !== 200 || data === null || typeof data !== "object")
+        return failed(status, data, "whoami");
+      const me = data as Record<string, unknown>;
+      const who: Record<string, unknown> = {
+        login: me.login,
+        name: me.name,
+        type: me.type,
+        git: me.git,
+        ...(me.type === "Bot"
+          ? { owner: me.owner, creator: me.creator, chain: me.chain }
+          : {}),
+      };
+      if (me.type !== "Bot" || typeof me.login !== "string")
+        return toolResult(false, who);
+      whoOf.set(a, who);
+      return {
+        method: "GET",
+        path: `/api/v3/users/${encodeURIComponent(me.login)}/sessions?per_page=1`,
+      };
+    },
+    (status, data, a, ctx) => {
+      const who = whoOf.get(a) ?? {};
+      const s = status === 200 ? liveSession(data) : null;
+      if (s === null) {
+        whoOf.delete(a);
+        return toolResult(false, { ...who, session: null });
+      }
+      const session: Record<string, unknown> = {
+        id: s.id,
+        state: s.state,
+        started_by: s.started_by,
+        started_at: s.started_at,
+        brief: s.message,
+        goal: s.goal,
+        goal_set_by: s.goal_set_by,
+        goal_set_at: s.goal_set_at,
+        url: `${ctx.links}/agents/${String(who.login)}/sessions/${s.id}`,
+      };
+      who.session = session;
+      const r = s.goal !== null ? repoOf({ repo: s.goal.repo }) : "";
+      if (s.goal === null || typeof r === "string") {
+        whoOf.delete(a);
+        return toolResult(false, who);
+      }
+      session.goal = {
+        ...s.goal,
+        url: `${ctx.links}${subjectPage(r, goalSubject(s.goal))}`,
+      };
+      return { method: "GET", path: conversationPath(r, goalSubject(s.goal)) };
+    },
+    (status, data, a, ctx) => {
+      const who = whoOf.get(a) ?? {};
+      const session = who.session as Record<string, unknown>;
+      const goal = session.goal as Record<string, unknown>;
+      const sub =
+        status === 200 && data !== null && typeof data === "object"
+          ? (data as { subject?: Record<string, unknown> }).subject
+          : undefined;
+      // The goal can't be read (gone, or not yours to read): the session still says it.
+      if (sub !== undefined) {
+        goal.title = sub.title;
+        goal.state = sub.state;
+      }
+      const project = typeof sub?.project === "string" ? sub.project : null;
+      const r = repoOf({ repo: goal.repo });
+      if (project === null || typeof r === "string") {
+        whoOf.delete(a);
+        return toolResult(false, who);
+      }
+      who.project = {
+        path: project,
+        page: `${ctx.links}${under(`${r.page}/record`, project)}`,
+      };
+      return {
+        method: "GET",
+        path: `/api/repos/${r.api}/record${qs({ project: orUndefined(project) })}`,
+      };
+    },
+  ],
+  shape(status, data, a) {
+    const who = whoOf.get(a) ?? {};
+    whoOf.delete(a);
+    const p = (
+      status === 200 && data !== null && typeof data === "object"
+        ? (data as { project?: { status_line?: unknown; name?: unknown } })
+            .project
+        : undefined
+    ) as { status_line?: unknown; name?: unknown } | null | undefined;
+    if (p !== null && p !== undefined)
+      who.project = {
+        ...(who.project as Record<string, unknown>),
+        name: p.name,
+        status_line: p.status_line,
+      };
+    return toolResult(false, who);
+  },
+};
+
 /** What an agent's token sees, in this order (tools/list is deterministic). */
 // ---- conversations (conversations/routes.ts): issues wherever they live, read and written as you ----
 
@@ -1835,7 +1955,7 @@ const SUBJECT = {
   description:
     "The issue: `file:<path>` for an issue file (issues/<slug>.md), or `issue:<n>` for a database issue. From `issues`.",
 };
-const WRITE_ONCE = {
+export const WRITE_ONCE = {
   readOnlyHint: false,
   destructiveHint: false,
   idempotentHint: false,
@@ -2271,6 +2391,7 @@ export const AGENT_TOOLS: Tool[] = [
   takeDelivery,
   ackDelivery,
   session,
+  whoami,
 ];
 
 // ---- the owner's connector (mcp.md, "The owner's connector surface") ----

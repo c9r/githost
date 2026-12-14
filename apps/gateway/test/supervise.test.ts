@@ -1,0 +1,322 @@
+// A supervisor's MCP tools (src/mcp/supervise.ts): a lead agent makes and starts a report, sees
+// how it stands, sets its goal, reads its transcript, stops and retires it, each tool the REST
+// routes it names, called as the lead, within its ceiling: the same numbers as tests/api/budget.ts.
+import { SELF } from "cloudflare:test";
+import { describe, expect, it } from "vitest";
+
+const ADMIN = {
+  authorization: "Bearer test-admin",
+  "content-type": "application/json",
+};
+type H = Record<string, string>;
+type J = Record<string, unknown>;
+const as = (token: string): H => ({
+  authorization: `Bearer ${token}`,
+  "content-type": "application/json",
+});
+
+async function ok(method: string, path: string, body: unknown, headers: H) {
+  const r = await SELF.fetch(`http://h${path}`, {
+    method,
+    headers,
+    body: body === undefined ? null : JSON.stringify(body),
+  });
+  const text = await r.text();
+  expect(r.status, `${method} ${path}: ${text}`).toBeLessThan(300);
+  return (text !== "" ? JSON.parse(text) : null) as J;
+}
+
+let seq = 0;
+/** One tools/call, as `who`: its result's structured content, whether it erred, and its cost. */
+async function tool(who: H, name: string, args: J) {
+  const r = await SELF.fetch("http://h/mcp", {
+    method: "POST",
+    headers: {
+      authorization: who.authorization!,
+      accept: "application/json, text/event-stream",
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: ++seq,
+      method: "tools/call",
+      params: { name, arguments: args },
+    }),
+  });
+  const body = await r.json<{
+    result?: {
+      structuredContent: J;
+      isError?: boolean;
+      content: { text: string }[];
+    };
+    error?: unknown;
+  }>();
+  expect(body.result, JSON.stringify(body)).toBeDefined();
+  return {
+    out: body.result!.structuredContent,
+    text: body.result!.content[0]!.text,
+    error: body.result!.isError === true,
+    cost: Number(r.headers.get("x-githost-subrequests")),
+  };
+}
+
+describe("a supervisor's tools", () => {
+  it("make and start a report, see it, set its goal, read its transcript, stop and retire it", async () => {
+    const person = as(
+      String(
+        (await ok("POST", "/api/users", { login: "sv-ada" }, ADMIN)).token,
+      ),
+    );
+    await ok("POST", "/api/v3/user/agents", { login: "sv-lead" }, person);
+    const lead = as(
+      String(
+        (await ok("POST", "/api/principals/sv-lead/token", undefined, ADMIN))
+          .token,
+      ),
+    );
+    const reg = await ok(
+      "POST",
+      "/api/v3/user/runners",
+      { name: "box", capacity: 2 },
+      person,
+    );
+    const runner = as(String(reg.token));
+
+    // Listed among an agent's tools.
+    const list = await SELF.fetch("http://h/mcp", {
+      method: "POST",
+      headers: {
+        authorization: lead.authorization!,
+        accept: "application/json, text/event-stream",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 0, method: "tools/list" }),
+    });
+    const names = (
+      await list.json<{ result: { tools: { name: string }[] } }>()
+    ).result.tools.map((t) => t.name);
+    for (const n of [
+      "start_agent",
+      "agents",
+      "agent",
+      "set_goal",
+      "stop_agent",
+      "renew_agent",
+      "retire_agent",
+      "transcript",
+    ])
+      expect(names).toContain(n);
+
+    // Made and started in one act; the runner hasn't called in, so it waits there.
+    const started = await tool(lead, "start_agent", {
+      agent: "sv-sub",
+      grant: { permissions: { issues: "write" }, repositories: [] },
+      message: "Read the plan first.",
+    });
+    expect(started.error, started.text).toBe(false);
+    expect(started.out).toMatchObject({
+      made: true,
+      session: {
+        state: "starting",
+        started_by: "sv-lead",
+        message: "Read the plan first.",
+      },
+      runner: { name: "box", online: false },
+    });
+    expect(started.text).toMatch(/^Queued on box, which hasn't called in yet/);
+    expect(started.cost).toBeLessThanOrEqual(11);
+    const id = String((started.out.session as J).id);
+    // Starting it again: it's live already.
+    const again = await tool(lead, "start_agent", { agent: "sv-sub" });
+    expect(again.error).toBe(true);
+    expect(again.out.status).toBe(409);
+
+    // The runner takes it and it runs.
+    const job = (await ok("POST", "/api/runner/jobs/take", { wait: 0 }, runner))
+      .job as J;
+    expect(job).toMatchObject({ kind: "start", by: "sv-lead" });
+    await ok(
+      "POST",
+      `/api/runner/jobs/${String(job.id)}/ack`,
+      { ok: true, native_id: "cc-1", workdir: "/w/sv-sub" },
+      runner,
+    );
+
+    const mine = await tool(lead, "agents", {});
+    expect(mine.out.agents).toEqual([
+      expect.objectContaining({
+        login: "sv-sub",
+        creator: "sv-lead",
+        state: "running",
+      }),
+    ]);
+    expect(mine.cost).toBeLessThanOrEqual(3);
+
+    const goal = await tool(lead, "set_goal", {
+      agent: "sv-sub",
+      goal: { repo: "sv-ada/notes", number: 3 },
+      message: "This one next.",
+    });
+    expect(goal.error, goal.text).toBe(false);
+    expect(goal.text).toMatch(/^Goal set; it hears it now/);
+    expect(goal.cost).toBeLessThanOrEqual(6);
+
+    const one = await tool(lead, "agent", { agent: "sv-sub" });
+    expect(one.cost).toBeLessThanOrEqual(2);
+    expect(one.out).toMatchObject({
+      state: "running",
+      session: id,
+      sessions: [
+        {
+          id,
+          goal: { repo: "sv-ada/notes", number: 3 },
+          goal_set_by: "sv-lead",
+          message: "This one next.",
+        },
+      ],
+    });
+
+    // Its transcript, in whole lines: the part line waits for the next read.
+    const put = await SELF.fetch(
+      `http://h/api/runner/sessions/${id}/transcript?offset=0`,
+      {
+        method: "PUT",
+        headers: {
+          authorization: runner.authorization!,
+          "content-type": "application/x-ndjson",
+        },
+        body: '{"a":1}\n{"b":2}\n{"c":',
+      },
+    );
+    expect(put.status).toBe(200);
+    const t = await tool(lead, "transcript", { agent: "sv-sub" });
+    expect(t.out).toMatchObject({
+      session: id,
+      offset: 0,
+      text: '{"a":1}\n{"b":2}\n',
+      next: 16,
+      more: true,
+      bytes: 21,
+      complete: false,
+    });
+    expect(t.cost).toBeLessThanOrEqual(12);
+    const t2 = await tool(lead, "transcript", {
+      agent: "sv-sub",
+      session: id,
+      offset: 16,
+    });
+    expect(t2.out).toMatchObject({ text: '{"c":', next: 21, more: false });
+
+    // Renewed: a fresh session on its runner, its goal carried over.
+    const fresh = await tool(lead, "renew_agent", {
+      agent: "sv-sub",
+      message: "Start clean.",
+    });
+    expect(fresh.error, fresh.text).toBe(false);
+    expect(fresh.out.session).toMatchObject({
+      state: "starting",
+      goal: { repo: "sv-ada/notes", number: 3 },
+      message: "Start clean.",
+    });
+    expect((fresh.out.session as J).id).not.toBe(id);
+    expect(fresh.cost).toBeLessThanOrEqual(8);
+
+    const stop = await tool(lead, "stop_agent", { agent: "sv-sub" });
+    expect(stop.error, stop.text).toBe(false);
+    expect(stop.out.session).toMatchObject({ state: "stopping" });
+    expect(stop.cost).toBeLessThanOrEqual(6);
+
+    // Someone else's lead: as for no such agent.
+    const other = as(
+      String((await ok("POST", "/api/users", { login: "sv-bo" }, ADMIN)).token),
+    );
+    const nosy = await tool(other, "retire_agent", { agent: "sv-sub" });
+    expect(nosy.error).toBe(true);
+
+    const gone = await tool(lead, "retire_agent", { agent: "sv-sub" });
+    expect(gone.error, gone.text).toBe(false);
+    expect(gone.text).toMatch(/^Retired sv-sub/);
+    expect(gone.cost).toBeLessThanOrEqual(6);
+    expect(
+      (await tool(lead, "stop_agent", { agent: "nobody-here" })).error,
+    ).toBe(true);
+  });
+
+  it("whoami: who an agent is, who made it, and what its session is for, read from the record", async () => {
+    const person = as(
+      String(
+        (await ok("POST", "/api/users", { login: "wh-ada" }, ADMIN)).token,
+      ),
+    );
+    await ok("POST", "/api/v3/user/agents", { login: "wh-lead" }, person);
+    const lead = as(
+      String(
+        (await ok("POST", "/api/principals/wh-lead/token", undefined, ADMIN))
+          .token,
+      ),
+    );
+    await ok(
+      "POST",
+      "/api/repos",
+      { owner: "wh-ada", name: "plan", visibility: "public" },
+      person,
+    );
+    const issue = await ok(
+      "POST",
+      "/api/v3/repos/wh-ada/plan/issues",
+      { title: "Write the index" },
+      person,
+    );
+    await ok(
+      "POST",
+      "/api/v3/user/runners",
+      { name: "box", capacity: 1 },
+      person,
+    );
+    const made = await tool(lead, "start_agent", {
+      agent: "wh-sub",
+      grant: {
+        permissions: { issues: "read" },
+        repositories: ["wh-ada/plan"],
+      },
+      goal: { repo: "wh-ada/plan", number: issue.number },
+      message: "Index what's there; ask before you delete.",
+    });
+    expect(made.error, made.text).toBe(false);
+    const sub = as(
+      String(
+        (await ok("POST", "/api/principals/wh-sub/token", undefined, ADMIN))
+          .token,
+      ),
+    );
+    const me = await tool(sub, "whoami", {});
+    expect(me.error, me.text).toBe(false);
+    expect(me.out).toMatchObject({
+      login: "wh-sub",
+      type: "Bot",
+      owner: { login: "wh-ada", type: "User" },
+      creator: "wh-lead",
+      chain: [
+        { login: "wh-lead", type: "Bot" },
+        { login: "wh-ada", type: "User" },
+      ],
+      session: {
+        id: (made.out.session as J).id,
+        state: "starting",
+        started_by: "wh-lead",
+        brief: "Index what's there; ask before you delete.",
+        goal: {
+          repo: "wh-ada/plan",
+          number: issue.number,
+          title: "Write the index",
+          state: "open",
+        },
+      },
+    });
+    expect(me.cost).toBeLessThanOrEqual(13);
+    // A person: who they are, and no session.
+    const ada = await tool(person, "whoami", {});
+    expect(ada.out).toMatchObject({ login: "wh-ada", type: "User" });
+    expect(ada.out.session).toBeUndefined();
+  });
+});
