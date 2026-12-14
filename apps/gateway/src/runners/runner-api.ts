@@ -21,6 +21,7 @@ import {
   sha256Hex,
   type Env,
 } from "../env";
+import { limitIp } from "../auth/authorize";
 import { MAX_PIECE } from "./transcripts-sql";
 import {
   type JobResult,
@@ -55,7 +56,13 @@ async function caller(req: Request, env: Env): Promise<RunnerCaller> {
   if (token === undefined || owner === null)
     return refuse(401, "a runner credential is required");
   const v = await accountStub(env, owner).verifyRunner(await sha256Hex(token));
-  return v ?? refuse(401, "bad runner credential");
+  if (v !== null) return v;
+  // A credential that doesn't verify charges its IP, as everywhere (auth/authorize.ts): past the
+  // limit, 429 (one call more, only on a failure).
+  const ip = req.headers.get("cf-connecting-ip") ?? "";
+  if (ip !== "" && !(await limitIp(env, ip)))
+    return refuse(429, "too many bad runner credentials from this address");
+  return refuse(401, "bad runner credential");
 }
 
 async function bodyOf(req: Request): Promise<Record<string, unknown>> {

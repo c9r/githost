@@ -212,7 +212,7 @@ function start(env: Env, req: Request): Pending {
 }
 
 /** The IP's anonymous limit (the ANON_LIMITER binding, one call): true if within it, or without the binding. An IPv6 client is its /64 (auth/client.ts). */
-function limitIp(env: Env, ip: string): Promise<boolean> {
+export function limitIp(env: Env, ip: string): Promise<boolean> {
   return env.ANON_LIMITER !== undefined
     ? env.ANON_LIMITER.limit({ key: `ip:${clientKey(ip)}` }).then(
         (r) => r.success,
