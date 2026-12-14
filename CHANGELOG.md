@@ -11,6 +11,7 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
+- **Feature — pull requests:** line comments have the ⋯ menu too, on the conversation and the Files tab: Edit opens the text in place, Delete asks first, for its author or anyone who may triage, and an edited one says so. A submitted review's author edits its body from its menu (Edit only: a submitted review can't be deleted).
 - **Feature — pull requests:** a pull request page's conversation comments have the issue page's ⋯ menu: Edit opens the text in place, Delete asks first, for its author or anyone who may triage, and an edited comment says so after its time. The description's menu offers Edit.
 - **Fix — issues:** a comment deleted (or a file changed) by githost no longer reappears for a few seconds when a record pass that started before it finishes after it.
 - **Feature — issues:** "Fixes #n" in a commit that reaches the default branch, or "Closes #n" in a merged pull request's body (and GitHub's other closing keywords), closes issue file n, as it closes a database issue. The close is a commit setting the file's state to the closing value, authored by whoever pushed or merged and naming the pull request or commit ([docs/api/record.md](docs/api/record.md#numbers-for-issue-files)).
