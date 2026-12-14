@@ -60,6 +60,10 @@ export async function capture(
   captures.n++;
   const vp = page.viewportSize();
   if (vp === null) throw new Error("capture: the page has no viewport size");
+  // WebKit (Safari's engine, scripts/ui-shots.ts --webkit) has no DevTools screencast: Playwright's
+  // screenshot, which in headless WebKit draws offscreen and holds no display-sleep assertion.
+  if (page.context().browser()?.browserType().name() === "webkit")
+    return webkitShot(page, { full, clip, above });
   const dpr = await page.evaluate(() => window.devicePixelRatio);
   let height = vp.height;
   if (full) {
@@ -249,4 +253,27 @@ interface Frame {
   data: string;
   sessionId: number;
   metadata: { scrollOffsetY: number };
+}
+
+/** capture() in WebKit: a Playwright screenshot (full page or clip), the caption band put on top. */
+async function webkitShot(
+  page: Page,
+  { full, clip, above }: CaptureOptions,
+): Promise<Buffer> {
+  await page.evaluate(() => window.scrollTo(0, 0));
+  const shot = await page.screenshot({
+    fullPage: full === true,
+    ...(clip !== undefined ? { clip } : {}),
+    animations: "disabled",
+    caret: "hide",
+  });
+  if (above === undefined) return shot;
+  const img = PNG.sync.read(shot),
+    top = PNG.sync.read(above);
+  if (top.width !== img.width)
+    throw new Error(`above is ${top.width} wide, the capture ${img.width}`);
+  const out = new PNG({ width: img.width, height: top.height + img.height });
+  PNG.bitblt(top, out, 0, 0, top.width, top.height, 0, 0);
+  PNG.bitblt(img, out, 0, 0, img.width, img.height, 0, top.height);
+  return PNG.sync.write(out, FAST);
 }

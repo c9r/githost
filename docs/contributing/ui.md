@@ -884,7 +884,12 @@ runs it alone. It serves githost, seeds it with `scripts/seed-demo.ts` and `seed
 and 390, six at a time per width, by day (the checks measure geometry, which the moods share;
 axe checks contrast in both). Each must answer its expected status and pass the checks in the DOM: the overflow
 check as the page loads, then, with every `<details>` open, the line checks and the inset rule above.
-A failure names page, theme, width and the element. It compares no pixels and takes no images, so a
+Wherever the platform gives a WebKit endpoint (`$PROGRAM_WEBKIT`), the same views run in WebKit too,
+Safari's engine and the owner's browser, beside Chromium's in the same serve and seed (about a
+minute more); `--engines chromium,webkit` asks for a local Playwright WebKit where there is no
+endpoint, `--engines chromium` leaves it out. WebKit is measured, not compared with Chromium: a
+WebKit view fails on its own overflow, lines, insets and headings. A failure names page, theme,
+width and the element, and `webkit` after the width when only WebKit's view failed it. It compares no pixels and takes no images, so a
 visual change costs no retake and no commit of images: look at your pages with `pnpm ui:shots`, and
 prove a refactor moves nothing with `pnpm ui:same` (below). `pnpm test:ui --plant baseline|overflow`
 plants a violation in every page to see a failing run. web's `apps/web/test/ui.test.ts` runs axe
@@ -918,6 +923,10 @@ in-browser axe pass and `unit`'s in-browser checks (axe and keyboard, in the pla
 when the change touches `apps/web`, `tests/web` or `tests/ui`; otherwise no Chrome starts
 (`UI_TEST_BROWSER=0`). Run unit's yourself with `UI_TEST_BROWSER=1 pnpm --filter web test`
 (opt-in, so a bare test run starts no Chrome; the platform browser when `$PROGRAM_BROWSER` is set).
+
+`pnpm ui:shots --webkit` shoots the pages in WebKit (Safari's look, captions say so); WebKit has no
+screencast, so there `capture()` takes Playwright's screenshot, drawn offscreen by headless WebKit
+with no display-sleep assertion.
 
 `scripts/ui-shots.ts` takes its images from screencast frames too, one per view, and so should any
 batch of your own: `import { capture, captures } from "<githost>/tests/ui/capture.ts"`.
