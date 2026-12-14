@@ -2209,7 +2209,6 @@ export class Repo extends CountedDurableObject<Env> {
     | (record.Board & {
         columns_file: { path: string; ref: string; toDefault: boolean } | null;
       })
-    | null
     | "no-project"
     | "no-board"
   > {
@@ -2221,7 +2220,7 @@ export class Repo extends CountedDurableObject<Env> {
         Date.now() + record.RECORD_DELAY_MS,
       );
     const board = record.readBoard(this.sql, project, due);
-    if (typeof board !== "object" || board === null) return board;
+    if (typeof board !== "object") return board;
     // The file a column added or renamed is written to, and on which branch (conversations/routes.ts
     // changeColumns): the gateway says from it whether the viewer may change the columns.
     const t = convRead.newIssueTarget(this.sql, project);
@@ -2293,7 +2292,7 @@ export class Repo extends CountedDurableObject<Env> {
 
   async recordCounts(
     project = "",
-  ): Promise<record.ValueCounts | null | "no-project" | "no-issues"> {
+  ): Promise<record.ValueCounts | "no-project" | "no-issues"> {
     record.recordFirst(this.sql);
     if (record.recordStale(this.sql))
       await retainBy(
@@ -2396,7 +2395,7 @@ export class Repo extends CountedDurableObject<Env> {
       .toArray()
       .flatMap((r) => {
         const keys = record.issueKeys(this.sql, r.project);
-        if (keys === null || keys.closed === null) return [];
+        if (keys.closed === null) return [];
         const v: unknown = (JSON.parse(r.front) as Record<string, unknown>)[
           keys.column
         ];
@@ -2590,7 +2589,7 @@ export class Repo extends CountedDurableObject<Env> {
   async recordSummary(
     viewer: record.Viewer,
     project = "",
-  ): Promise<record.RecordSummary | null | "no-project"> {
+  ): Promise<record.RecordSummary | "no-project"> {
     record.recordFirst(this.sql);
     if (record.recordStale(this.sql))
       await retainBy(
@@ -2599,6 +2598,53 @@ export class Repo extends CountedDurableObject<Env> {
         Date.now() + record.RECORD_DELAY_MS,
       );
     return record.readRecord(this.sql, viewer, project);
+  }
+
+  /** Arms the pass when the summary is older than the refs (a read's part, as recordSummary's). */
+  private async armRecord(): Promise<void> {
+    record.recordFirst(this.sql);
+    if (record.recordStale(this.sql))
+      await retainBy(
+        this.ctx.storage,
+        "record",
+        Date.now() + record.RECORD_DELAY_MS,
+      );
+  }
+
+  /**
+   * GET /api/repos/:repo/projects?path= (repo/record.ts readProject), and the Overview's page
+   * read: one project's page for this viewer, the root's ("") in every repository. DO SQL only.
+   */
+  async projectRead(
+    viewer: record.Viewer,
+    path: string,
+  ): Promise<record.ProjectPage | "no-project"> {
+    await this.armRecord();
+    return record.readProject(this.sql, viewer, path);
+  }
+
+  /** GET /api/repos/:repo/projects[?under=&after=] (repo/record.ts readProjects): DO SQL only. */
+  async projectList(
+    under: string,
+    after: string | undefined,
+  ): Promise<record.ProjectList | "no-project"> {
+    await this.armRecord();
+    return record.readProjects(this.sql, under, after);
+  }
+
+  /**
+   * Where POST /api/repos/:repo/projects writes (projects/routes.ts): the default branch, its tip
+   * and packs, and the status file name a project holds. Null: no commits yet. DO SQL only.
+   */
+  projectTarget(): {
+    ref: string;
+    tip: string;
+    status: string | null;
+  } | null {
+    const s = this.stateFor([null]);
+    const tip = s.refs.find((r) => r.name === s.head);
+    if (s.head === null || tip === undefined) return null;
+    return { ref: s.head, tip: tip.oid, status: record.statusName(this.sql) };
   }
 
   /** What this repository keeps only for a while (src/retention.ts, docs/selfhost/retention.md): one bounded page of each, when due. */

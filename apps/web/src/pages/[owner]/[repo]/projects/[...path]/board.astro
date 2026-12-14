@@ -231,7 +231,7 @@ const crumbs = [
     </header>
 
     {board === null ? (
-      <Unset key="board" example="{ column: state, order: rank }" what="Board: issue files grouped by a front-matter key (with issues: naming each project's issue folder)" />
+      <Unset what="Board: issue files grouped by their state" step="Issues are turned off here (issues: [] in .githost/config), or this folder holds no project." />
     ) : (
       <>
         {error !== undefined && <Flash variant="danger" title="Not moved." focus>{error}</Flash>}

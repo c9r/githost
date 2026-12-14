@@ -40,9 +40,9 @@ without a token, see [Connect Claude](../using/connect.md).
 | Tool | What it does |
 |---|---|
 | `repos` | The repositories you hold a role on, each with `full_name`, its default branch and last push. |
-| `record` | Where a program stands: [the Overview tab](../using/record.md#read-where-it-stands)'s facts. |
+| `record` | Where a repository stands: its root project's status, plan, projects, notes, branches and decisions (empty where the files aren't there). |
 | `project` | One project's page: its status, plan and sub-projects. |
-| `board` | The program's issue files as a board, for the whole record or one project (with `issues:` in `.githost/config`; its columns are the issue folder's schema). |
+| `board` | A repository's issue files as a board, for the root or one project (its columns are the issue folder's schema). |
 | `schema` | The schema a project's issues follow (its file, or the default), with the text to commit to make it its own. |
 | `decision` | One decision file (in the folder `decisions:` names): the question, the options, and what was decided. |
 | `read_file` | One file at a ref, with its blob `sha` (you'll need it to edit). |
@@ -87,8 +87,8 @@ report's session as yours: who started it, set its goal, renewed it or stopped i
 - **`transcript`** reads a session's log, 40,000 bytes at a time, in whole lines. Follow a live one
   by asking again from `next`.
 - **Budgets.** `start_agent`'s grant may carry `budget_usd`: what the report may spend, in US
-  dollars at list prices, out of your own headroom when you have a budget (then every report needs
-  one). `agents`, `agent` and `whoami` show `budget`, `spent`, `allotted` and `headroom`;
+  dollars at list prices, set aside out of the budget you spend from. Left out, the report spends from
+  yours. `agents`, `agent` and `whoami` show `budget`, `spent`, `allotted` and `headroom`;
   **`budget`** reads an agent's ledger; **`fund`** gives a report more, and one that had spent its
   budget goes on with its memory ([Budgets](runners.md#budgets)).
 
@@ -145,7 +145,7 @@ request ([Pull requests](../using/pull-requests.md#open-a-pull-request)).
 ## Decisions
 
 When a program needs someone to choose, an agent can write the question as a decision file:
-`ask_decision` takes a `path` in the folder that `decisions:` in `.githost/config` names, a
+`ask_decision` takes a `path` in a project's `decisions/` folder (made with the file if it's new), a
 `title`, the `question`, two or more `options`, and optionally which one it `recommend`s. It
 commits the file as you. Point whoever decides at it: the `page` link the tool returns opens
 [the decision's page](../program/decisions.md#the-decision-page), where they choose with one tap.

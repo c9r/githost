@@ -100,6 +100,12 @@ pub fn slug(text: &str) -> String {
         .collect()
 }
 
+/// The renderer's output version: bump it whenever `render` writes different HTML for the same
+/// source (a sanitizer or syntax fix). Renders stored at push time (record.rs, a status document's
+/// `html`) carry it, and the gateway (repo/record.ts MARKDOWN_VERSION, checked by a unit test)
+/// computes again any summary rendered by another.
+pub const VERSION: u32 = 1;
+
 /// Markdown source → sanitized HTML. `resolve` maps a relative URL (as written, without the
 /// `#fragment`) to the URL to emit, or None to leave it as written.
 ///

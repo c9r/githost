@@ -72,6 +72,7 @@ import record0017 from "../../migrations/record/0017-active.sql";
 import record0018 from "../../migrations/record/0018-activity-project.sql";
 import record0019 from "../../migrations/record/0019-file-comment-ids.sql";
 import record0020 from "../../migrations/record/0020-activity-holding.sql";
+import record0021 from "../../migrations/record/0021-convention.sql";
 import { ACCESS_SCHEMA, migrateAccess } from "./access";
 import { migrateDecisions } from "./decisions";
 
@@ -298,4 +299,5 @@ export const REPO_MIGRATIONS: readonly Migration[] = [
     name: "pushed-files",
     sql: pushhooks0004,
   },
+  { aspect: "record", version: 21, name: "convention", sql: record0021 },
 ];

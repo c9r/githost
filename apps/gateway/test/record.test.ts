@@ -25,9 +25,14 @@ const armed = (stub: Awaited<ReturnType<typeof fresh>>) =>
 const viewer = { login: undefined, owner: true };
 
 describe("record scheduling", () => {
-  it("a repository whose refs never moved arms nothing and has no record", async () => {
+  it("a repository whose refs never moved arms nothing and reads as empty", async () => {
     const stub = await fresh();
-    expect(await stub.recordSummary(viewer)).toBeNull();
+    const r = await stub.recordSummary(viewer);
+    expect(r !== "no-project" && [r.pending, r.project, r.projects]).toEqual([
+      false,
+      null,
+      [],
+    ]);
     expect((await stub.accessInfoWith(false, false)).record).toBe(false);
     expect(await armed(stub)).toBeNull();
   });
@@ -43,7 +48,7 @@ describe("record scheduling", () => {
     );
     expect(await armed(stub)).toBeNull();
     const r = await stub.recordSummary(viewer);
-    expect(r !== null && r !== "no-project" && r.pending).toBe(true);
+    expect(r !== "no-project" && r.pending).toBe(true);
     const due = await armed(stub);
     expect(due).not.toBeNull();
     expect(due! - Date.now()).toBeLessThanOrEqual(2_000);

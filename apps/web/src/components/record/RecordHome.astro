@@ -175,7 +175,7 @@ const crumbs = path
             {(long || steering || record.status.markdown == null) && <p class="small status-more"><a href={blobPath(name, shortRef(record.status.branch), record.status.path)}>Read the whole status</a></p>}
           </div>
         )}
-      </section>) : <Unset key="status" example="STATUS.md" what="Status: the file that says where the work stands" />}
+      </section>) : <Unset what="Status: the file that says where the work stands" step="Write a STATUS.md at the top of the repository to show it here." />}
       {/* Stacked (one column), the map follows the status rather than ending the page. */}
       {side && projects.length > 0 && <div class="map-here"><ProjectMap repo={name} projects={projects} base={ref} board={record.issues !== null} id="map-here-h" /></div>}
 

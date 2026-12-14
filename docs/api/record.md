@@ -1,6 +1,6 @@
 ---
 title: Record API
-description: "Provenance, the record summary, overlaps and delegation: what githost keeps about who did what, and why."
+description: "Provenance, projects and their issues, overlaps and delegation: what githost keeps about who did what, and why."
 order: 13
 ---
 
@@ -114,53 +114,62 @@ file.
 Bounds: 8 trailers per commit; 20 distinct trailer sessions per push; 20 sessions per pull
 request; 2000 commits per blame join; 100 commits per attach.
 
-## The record summary (ours; GitHub has none)
+## Projects, statuses and plans (ours; GitHub has none)
 
-A program's repository says where it stands in ordinary files: status documents, plans, notes.
-The record summary reads them in one bounded request, for a repository's Overview tab and for agents. Only a
-repository with a `.githost/` folder on its default branch has one. Which files and folders it reads comes from
-`.githost/config`, a strict subset of YAML:
+Any repository can say where it stands in ordinary files, and githost reads each file because it's
+there, the way GitHub reads `.github/`. There's nothing to set up: a folder holding a `STATUS.md` or
+a `PLAN.md` is a project, an `issues/` folder in a project holds its issues, and a `decisions/` folder
+its decisions. A repository with none of these files reads as empty, with every part null or `[]`.
+
+**By convention**, then overridden. These are the places githost reads, and what each is called by
+default:
 
 ```yaml
-status: STATUS.md        # the status file name (or a list, tried in order)
-plan: PLAN.md            # the plan file name (or a list), the same way
-branch: project/{name}   # a project's branch (this is the default); {name} is its own directory's name
-projects:                # optional globs from the root, narrowing which directories count
-  include: ["projects/**"]
-  exclude: ["**/vendor/**"]
+status: STATUS.md        # a project's status file name (or a list, tried in order)
+plan: PLAN.md            # its plan file name (or a list), the same way
+issues: issues           # each project's issue folder: any *.md under <project>/issues/ is an issue
+decisions: decisions     # each project's decision folder
+branch: project/{name}   # a project's branch; {name} is its own directory's name
 ```
 
-**Projects are directories.** The root is always a project (its path is `""`): a repository with
-`.githost/` is a program, so a config that names only `issues:` (say) still has one project, and
-its issues are the root's. Below the root, any directory holding a `status:` or `plan:` file name
-is a project, at any depth. A project's `parent` is the nearest
-project above it, skipping plain directories, so projects nest the way the files do. A commit
-counts toward the deepest project holding each path it changes. Detection reads at most 500
-projects (`projects_truncated`). `projects.include` and `projects.exclude` are globs matched
-against a directory's path from the root (`projects/docs`; the root is `""`): `*` within one
+A repository that wants other names writes them in `.githost/config` on its default branch: a strict
+subset of YAML, the keys above plus `projects: {include, exclude}` globs that narrow which folders
+count. A key the config leaves out keeps its default, and an empty list (`issues: []`) turns that part
+off. A config that doesn't parse leaves everything out, and `config_error` names the line. Unknown
+keys are kept, and the old form `projects: [folder/]` is ignored with a warning in
+`config_warnings`. The same file holds githost's other settings (roles, transcripts, the hooks'
+`builtins:`), which change nothing here.
+
+**Projects are directories.** The root is always a project (its path is `""`). Below the root, any
+directory holding a status or plan file name is a project, at any depth. A folder holding only an
+`issues/` folder isn't one, so code with an `issues` module doesn't sprout projects. A project's
+`parent` is the nearest project above it, skipping plain directories, so projects nest the way the
+files do. A commit counts toward the deepest project holding each path it changes. Detection reads
+at most 500 projects (`projects_truncated`). `projects.include` and `projects.exclude` are globs
+matched against a directory's path from the root (`projects/docs`; the root is `""`): `*` within one
 segment, `**` across any number of segments, zero included, so `archive/**` matches `archive` and
-everything under it. A directory below the root counts when it holds a marker file, matches `include` (or
-`include` is absent) and matches no `exclude`; the globs never remove the root. Dot-directories are always skipped. The old form,
-`projects: [folder/]`, is ignored with a warning in `config_warnings`.
+everything under it. A directory below the root counts when it holds a marker file, matches
+`include` (or `include` is absent) and matches no `exclude`; the globs never remove the root.
+Dot-directories are always skipped.
 
-A missing key leaves that part out, with no guessing, except `branch:`, which defaults to
-`project/{name}`. `{name}` is the project's own directory name at any depth, so
-`projects/web/ui` looks for `project/ui`, and two projects with one name share a branch. A
-project whose branch doesn't exist has a null `branch`: no ahead or behind, and no warning. A
-`branch:` without `{name}` (`branch: none`) turns project branches off. A config that doesn't parse
-leaves everything out, and `config_error` names the line. Unknown keys are kept.
+`{name}` in `branch:` is the project's own directory name at any depth, so `projects/web/ui` looks
+for `project/ui`, and two projects with one name share a branch. A project whose branch doesn't
+exist has a null `branch`: no ahead or behind, and no warning. A `branch:` without `{name}`
+(`branch: none`) turns project branches off.
 
-**When it's computed.** The engine computes the record after ref updates, never on a read. The
-first update arms a pass 1.5 s ahead, and later updates in that window ride along. The record
-trails a push by a second or two, and `computed_at` says when it was built. A repository that
-had branches before records existed (an upgrade, a restore) is computed on its first read, which
-answers `pending`. Every walk is capped,
-so a large repository gets a partial answer (`capped`, `branches_truncated`, a null `last`), never
-a slow one.
+**When it's read.** The engine reads these files after ref updates, never on a request. The first
+update arms a pass 1.5 s ahead, and later updates in that window ride along. A project's page trails
+a push by a second or two, and `computed_at` says when it was built. A repository that had branches
+before a pass ever ran (an upgrade, a restore) is read on its first request, which answers
+`pending`. Each pass keeps where it found the projects, and the next one looks again only when a
+status or plan file came or went (or the config's places changed): it diffs what the push changed,
+never the whole tree. A repository with none of the files stops there, with no history walked.
+Every walk is capped, so a large repository gets a partial answer (`capped`, `branches_truncated`, a
+null `last`), never a slow one.
 
 **Dot-directories never show.** Nothing under a directory whose name starts with `.` (`.claude/`,
 `.githost/`) is a project or a note, and a commit that changes only such directories at the root
-isn't activity: a program keeps private files there.
+isn't activity: a repository keeps private files there.
 
 **Who.** Authors are commit authors, never the pusher: on a mirror the pusher is the sync
 identity. An author is `{"login", "name", "email", "kind", "owner"}`. `login` is the account the
@@ -173,11 +182,38 @@ verified record of who pushed).
 Merge commits are left out of `last` and `authors` (the work is the merged commits'), but are
 activity, with `"merge": true`.
 
-### `GET /api/repos/:repo/record[?project=<path>]`
+### `GET /api/repos/:repo/projects[?under=<path>][&after=<path>]`
 Readers of the repository. The repository's `authorize` plus one Repo DO read (4 subrequests at
-most), whatever the repository's size. Without `project`, the root's page; with it, that
-project's (a trailing slash is ignored). 404 when the default branch has no `.githost/`, or when
-`project` names no project.
+most), whatever the repository's size. The projects at and below `under` (all of them without it,
+the root first), in path order, at most 100: `{projects: Project[], next: string | null, truncated,
+pending}`. Pass `next` as `after` for the next page. 404 when `under` names no project.
+
+### `GET /api/repos/:repo/projects?path=<path>`
+Readers of the repository. The repository's `authorize` plus one Repo DO read (4 subrequests at
+most), whatever the repository's size. One project's page: `path` is its directory
+(`projects/platform`), and `path=` (empty) is the root's, which every repository has. Without
+`path` the route is the list above. 404 when `path` names no project. Its answer is the `ProjectPage` below. The status document comes rendered: `html` is its
+Markdown as a README is rendered (sanitized, relative links resolved at its branch), written at the
+push's pass, so reading it costs nothing more. A renderer fix renders it again at the next read.
+Every list in it is capped, so its size is bounded whatever the project: sub-projects 100 (`GET
+…/projects?under=` pages the rest), activity 30, notes 20, "For you" 50, decisions and issues by
+their own caps (below).
+
+### `POST /api/repos/:repo/projects`
+Writers of the default branch. `{"name": "Web", "parent": "projects"}` makes a project: the folder
+`<parent>/<slug of name>/` with its status file (`STATUS.md`, or the first `status:` name), reading
+`# Web` and "Just started.", in one commit as the caller on the default branch. `parent` is any
+folder from the root (absent: the root). The answer is `201 {path, commit}`, and the project shows
+after the push's pass, a second or two later. 409 when the folder already holds that status file,
+403 without write or where a path grant doesn't reach the file, 422 on a protected default branch,
+or where `status: []` turns status files off. Subrequests: `authorize`, one Repo DO read, one commit.
+
+### The old routes, until v0.9.0
+`GET /api/repos/:repo/record[?project=<path>]` answers the `Record` below (a `ProjectPage` with the
+root's branches), now for every repository; `GET …/projects?path=` and `GET …/branches` replace
+it. `record/board`, `record/schema` and `record/counts` are `…/board`, `…/issues/schema` and
+`…/issues/counts`, and `record/conversation?path=` is `…/conversations/file:<path>`. Each old route
+answers as before, at the same cost, until v0.9.0.
 
 ```ts
 type Who = { login: string | null; name: string; email: string; kind: "agent" | "user" | "unknown"; owner: string | null };
@@ -186,7 +222,7 @@ type Project = {
   path: string; name: string;                     // "projects/platform", "platform"; the root: "", ""
   parent: string | null;                          // the nearest project above ("" at the top); null for the root
   status_path: string | null;                     // its status file, the first `status:` name it has
-  status_line: string | null;                     // ≤ 200 chars: the first line of it that isn't empty, a heading or a byline (*…*, (…))
+  status_line: string | null;                     // its first paragraph that isn't a heading or a byline (*…*, (…)), soft wraps joined; past 200 chars, its last whole sentence that fits
   plan: { path: string; heading: string } | null; // its plan file, if it has one
   last: Commit | null;                            // its newest non-merge commit, on any branch
   authors: Who[];                                 // distinct authors of those commits (its last 20 on each), ≤ 5, newest first
@@ -196,12 +232,13 @@ type Project = {
             status_line: string | null } | null;  // its status line from the branch
   below: number;                                  // projects below it, at any depth
 };
+type ProjectPage = Omit<Record, "branches" | "branches_total" | "branches_truncated">;
 type Record = {
   config: { status: string[]; plan: string[]; include: string[]; exclude: string[]; branch: string | null;
-            issues: string | null; decisions: string | null };  // as .githost/config gives them (issues, decisions: the folder, slashes trimmed)
+            issues: string | null; decisions: string | null };  // the places read: the convention, overridden by .githost/config (issues, decisions: the folder, slashes trimmed; null where turned off)
   config_error: string | null;
   config_warnings: string[];
-  pending: boolean;            // true until the first compute (everything else is empty), and while a summary from before activity rows had `project` is computed again
+  pending: boolean;            // true while a pass is due and hasn't run (everything else is empty), and while a summary from before activity rows had `project` is computed again
   computed_at: number | null;  // ms
   ref: string | null;          // the default branch, "refs/heads/main"
   built_from: string | null;   // the commit the views were computed at
@@ -211,6 +248,7 @@ type Record = {
   projects_truncated: boolean; // detection stopped at 500 projects
   // The page's own documents: the root's, or the project's (its status from its branch when it has one):
   status: { path: string; branch: string; markdown: string | null /* ≤ 64 KiB at the root, 16 KiB in a project; null past 2 MiB for all projects */;
+            html?: string /* markdown, rendered at the push's pass; absent on a summary from before */;
             truncated: boolean; last: Commit | null;
             too_large?: number /* bytes, when the file is over 1 MiB: there, and too large to read (markdown null) */ } | null;
   plan: { path: string; heading: string } | null;            // its plan file and its first heading
@@ -224,8 +262,8 @@ type Record = {
   activity: (Commit & { branch: string; project: string })[];   // ≤ 30, newest first; `activity_more` (a project page) says it has more, in its git log. `project`: the deepest project holding all its work, "" the root (Activity's project). The root: across branches (gh-readonly-queue/* left out). A project: its commits and its sub-projects', on any branch
   for_you: { path: string; branch: string; project: string | null; line: number; text: string;
              last: Commit | null }[];   // ≤ 50, the repository's administrators only (others: [])
-  decisions: Decisions | null;   // the page's project and below; null without `decisions:` (see "Decisions")
-  issues: { for_you: Card[]; for_you_more: boolean } | null;   // open issues assigned to this viewer, the page's project and below; null without `issues:` (see the board)
+  decisions: Decisions | null;   // the page's project and below; null where `decisions: []` turns them off (see "Decisions")
+  issues: { for_you: Card[]; for_you_more: boolean } | null;   // open issues assigned to this viewer, the page's project and below; null where `issues: []` turns them off (see the board)
 };
 ```
 
@@ -265,18 +303,14 @@ lines and fenced code are skipped. An answered ask leaves when its line does. `l
 file's last change where the record knows it (the root's status document, the project's last),
 else null. A project's page shows the lines of it and the projects below it.
 
-### Issue schemas: `GET /api/repos/:repo/record/schema[?project=<path>]`
+### Issue schemas: `GET /api/repos/:repo/issues/schema[?project=<path>]`
 Readers of the repository. The repository's `authorize` plus one Repo DO read (4 subrequests at
 most). An issue folder's schema says what its issues' front matter holds: which key is the state
 (a board's columns), its values in order, and the other keys. It's a file in the repository,
 `<issues folder>/schema.yaml`, plain [JSON Schema](https://json-schema.org/draft/2020-12) written as
 YAML (`schema.yml` and `schema.json` are read too; when a folder holds more than one, the first in
-that order is read and the others are flagged in `warnings`). `issues:` in `.githost/config` names
-each project's issue folder:
-
-```yaml
-issues: issues/          # each project's issue folder: any *.md under <project>/issues/ is an issue
-```
+that order is read and the others are flagged in `warnings`). Each project's issue folder is
+`issues/` unless `.githost/config` names another (see "Projects, statuses and plans").
 
 **Which schema applies.** A project's own file, else its parent project's, and so on up to the
 root's (the project tree, not directories), else the default below. The nearest file wins whole:
@@ -344,19 +378,19 @@ type IssueSchema = {
 };
 ```
 
-404 without a record or `issues:`, or when `project` names no project. A new issue without a state
-takes the first of `state.values`.
+404 when `project` names no project, or where `issues: []` turns issue files off. A new issue
+without a state takes the first of `state.values`.
 
 **The old `board:` block** (`column`, `order`, `columns` in `.githost/config`) is read until v0.8.0,
 and only where no schema file applies: `columns` serve as the state's values and `column` and
 `order` name the keys (`source: ".githost/config (deprecated)"`, and `text` is that schema, columns
 kept, to write out). The config warns until it's removed.
 
-### `GET /api/repos/:repo/record/board[?project=<path>][&due=<date>]`
+### `GET /api/repos/:repo/board[?project=<path>][&due=<date>]`
 Readers of the repository. The repository's `authorize` plus one Repo DO read (4 subrequests at
 most). A board is a view over issue files: nothing is stored but the files. [Issues and the
-board](../program/issues.md) is the practice behind it. It needs `issues:` in `.githost/config`;
-its columns are the page's schema's state values (Issue schemas, above). `due=2026-12-20` keeps
+board](../program/issues.md) is the practice behind it. Every repository has one, empty until
+it has issue files; its columns are the page's schema's state values (Issue schemas, above). `due=2026-12-20` keeps
 only cards with a `due` on or before that date (Due dates, below), in the same columns and order;
 anything but a date is a 422.
 
@@ -460,9 +494,9 @@ value belongs reads as its first item.
 
 **Adding and renaming a column.** A board's columns are its schema's state values, so changing
 them is a commit to the schema file, as the caller, on the project's branch. It needs a push's
-permission there, and a protected branch is 422. `POST /api/repos/:repo/record/board/columns[?project=<path>]`
+permission there, and a protected branch is 422. `POST /api/repos/:repo/board/columns[?project=<path>]`
 with `{value, before?}` adds a column before `before`, or before the closed one by default (the
-last value closes an issue, and stays last): 201. `PATCH …/record/board/columns/<value>[?project=<path>]`
+last value closes an issue, and stays last): 201. `PATCH …/board/columns/<value>[?project=<path>]`
 with `{value}` renames a column. In the same commit, every issue file in it moves to the new name:
 the state key set in place, every other line as it was. Those issues are the ones this schema
 governs: the project's own, and those of projects below it without a schema file of their own.
@@ -507,7 +541,7 @@ commit may be on either side, and the walk starts from both.
 
 A decision's `updated` is still the time of the pass that last read it.
 
-### Value counts: `GET /api/repos/:repo/record/counts[?project=<path>]`
+### Value counts: `GET /api/repos/:repo/issues/counts[?project=<path>]`
 Readers of the repository. The repository's `authorize` plus one Repo DO read (4 subrequests at
 most). What a project's own issues' front matter holds, counted: every key they use, how many use
 it and as what, and its values with their counts. It's for suggestions ("4 issues use `blocked`;
@@ -535,10 +569,10 @@ issue's contribution (one per key and type, one per key and value), kept exactly
 value however many: the 50s above are what a read lists, not what's kept. So each push's diff
 updates them with no extra read, an issue's old front matter out and its new front matter in, and
 they come out the same whatever the history between two tips (a force push, a rewind, a branch
-switch). A rebuild recounts them to the same numbers. 404 without a record or `issues:`, or when
-`project` names no project.
+switch). A rebuild recounts them to the same numbers. 404 when `project` names no project, or where
+`issues: []` turns issue files off.
 
-### Conversations: `GET /api/repos/:repo/record/conversation?path=<issue path>[&cursor=<path>]`
+### Conversations: `GET /api/repos/:repo/record/conversation?path=<issue path>[&cursor=<path>]` (until v0.9.0)
 Readers of the repository. The repository's `authorize` plus one Repo DO read (4 subrequests at
 most). An issue's comments are files beside it: `issues/<slug>.md` is the issue, and each `*.md`
 directly in `issues/<slug>/` is a comment on it, `issues/<slug>/<date>-<author>.md` by convention.
@@ -875,11 +909,11 @@ push; an issue already closed is left alone.
 
 ### Decisions: `GET /api/repos/:repo/decisions/<path>`
 Readers of the repository. The repository's `authorize` plus one Repo DO read (4 subrequests at
-most). A decision is a Markdown file in a folder `.githost/config` names, per project like
-`issues:`:
+most). A decision is a Markdown file in a project's `decisions/` folder, or the folder
+`.githost/config` names instead:
 
 ```yaml
-decisions: decisions/    # any *.md under <project>/decisions/ is a decision
+decisions: decisions     # the default: any *.md under <project>/decisions/ is a decision
 ```
 
 ```markdown
@@ -930,7 +964,7 @@ type Decision = {
   feedback: Asker | null;   // feedback waiting on the asker, while open
 };
 type Asker = { login: string | null; name: string; at: string; pushed_by: string | null };
-type Decisions = {   // on the record summary's pages
+type Decisions = {   // on a project's page
   open: Decision[]; open_total: number;   // ≤ 20, newest first
   for_you: Decision[];                     // of those, the ones waiting on this viewer: asking them, or their own with feedback
   decided: Decision[];                     // ≤ 10, most recently decided first

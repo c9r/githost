@@ -615,6 +615,27 @@ export async function collabAudit(t: Helpers) {
         200,
         "listed beside the database's issues",
       );
+      // Projects, the board and an issue folder's schema and counts: each one Repo DO read; making
+      // a project, its target and one commit.
+      const repo = `/api/repos/${C}`;
+      for (const r of [
+        "projects",
+        "projects?path=",
+        "board",
+        "issues/schema",
+        "issues/counts",
+      ])
+        eq((await call("GET", `${repo}/${r}`, as)).status, 200, r);
+      eq(
+        (
+          await call("POST", `${repo}/projects`, {
+            ...as,
+            body: { name: "Audit project" },
+          })
+        ).status,
+        201,
+        "a project",
+      );
     },
   );
 }

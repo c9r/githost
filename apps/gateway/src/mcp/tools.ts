@@ -377,7 +377,7 @@ const record: Tool = {
   name: "record",
   title: "Record summary",
   description:
-    "Where a program's repository stands, from its own files: the status document, projects (with their branches ahead/behind), recent notes, branches, activity across branches, what's waiting on the owner, and open and decided decisions. Only for repositories with a .githost/ folder. Start here.",
+    "Where a program's repository stands, from its own files: the status document, projects (with their branches ahead/behind), recent notes, branches, activity across branches, what's waiting on the owner, and open and decided decisions. Any repository: a part is null or empty where its files aren't there. Start here.",
   inputSchema: object({ repo: S.repo, brief: S.brief }, ["repo"]),
   annotations: { title: "Record summary", ...READ },
   write: false,
@@ -1368,7 +1368,7 @@ const project: Tool = {
   name: "project",
   title: "A project",
   description:
-    "One project of a program's repository (a directory holding a status or plan file, at any depth): its status document, plan, sub-projects, activity (its own and below it, on any branch), notes, what's waiting on the owner, and its open and decided decisions. `record` is the root's page.",
+    "One project of a repository (a folder holding a STATUS.md or PLAN.md, at any depth; the root is always one): its status document, plan, sub-projects, activity (its own and below it, on any branch), notes, what's waiting on the owner, and its open and decided decisions. `record` is the root's page.",
   inputSchema: object({ repo: S.repo, path: PROJECT, brief: S.brief }, [
     "repo",
     "path",
@@ -1383,7 +1383,7 @@ const project: Tool = {
     const path = cleanPath(a.path);
     return {
       method: "GET",
-      path: `/api/repos/${r.api}/record${qs({ project: orUndefined(path) })}`,
+      path: `/api/repos/${r.api}/projects${qs({ path })}`,
     };
   },
   shape(status, data, a, ctx) {
@@ -1401,7 +1401,7 @@ const board: Tool = {
   name: "board",
   title: "A board",
   description:
-    "A project's board: its issue files (and those of the projects below it) in columns by state, ranked by number, at most 50 cards a column with each column's full count. The columns are the issue folder's schema's state values (see schema); a project below with a schema of its own places its cards by it (a card's `schema` names it), and a state of its own that the page lacks is a column before the closed one. Issues with no state or one their schema doesn't list are in a first \"No state\" column. Needs `issues:` in .githost/config. Move a card by committing its file's front matter with commit_files.",
+    "A project's board: its issue files (and those of the projects below it) in columns by state, ranked by number, at most 50 cards a column with each column's full count. The columns are the issue folder's schema's state values (see schema); a project below with a schema of its own places its cards by it (a card's `schema` names it), and a state of its own that the page lacks is a column before the closed one. Issues with no state or one their schema doesn't list are in a first \"No state\" column. Move a card by committing its file's front matter with commit_files.",
   inputSchema: object(
     {
       repo: S.repo,
@@ -1421,7 +1421,7 @@ const board: Tool = {
     const path = cleanPath(str(a, "path"));
     return {
       method: "GET",
-      path: `/api/repos/${r.api}/record/board${qs({ project: orUndefined(path) })}`,
+      path: `/api/repos/${r.api}/board${qs({ project: orUndefined(path) })}`,
     };
   },
   shape(status, data, a, ctx) {
@@ -1459,7 +1459,7 @@ const schema: Tool = {
     const path = cleanPath(str(a, "path"));
     return {
       method: "GET",
-      path: `/api/repos/${r.api}/record/schema${qs({ project: orUndefined(path) })}`,
+      path: `/api/repos/${r.api}/issues/schema${qs({ project: orUndefined(path) })}`,
     };
   },
   shape(status, data) {
@@ -1472,7 +1472,7 @@ const schema: Tool = {
 const DECISION_PATH = {
   type: "string",
   description:
-    "The decision file's path, a .md file in a folder `decisions:` names in .githost/config (e.g. decisions/ship-friday.md).",
+    "The decision file's path, a .md file in a project's decisions/ folder (e.g. decisions/ship-friday.md).",
 };
 /**
  * The decision file's own page on the default branch (no ref: the blob page reads the default
@@ -1535,7 +1535,7 @@ const askDecision: Tool = {
   name: "ask_decision",
   title: "Ask for a decision",
   description:
-    "Writes a new decision file on the default branch as you: front matter `options`, `recommend` and `for` (whom it asks; nobody named asks the repository's administrators), and a body of the title, the question with your reasons, and what each option means. Give a path in the folder `decisions:` names in .githost/config (the record lists it in `config.decisions`); a file elsewhere isn't a decision. Returns the decision's page, the link to send whoever decides.",
+    "Writes a new decision file on the default branch as you: front matter `options`, `recommend` and `for` (whom it asks; nobody named asks the repository's administrators), and a body of the title, the question with your reasons, and what each option means. Give a path in a project's decisions/ folder (the folder is made with the file when there's none); a file elsewhere isn't a decision. Returns the decision's page, the link to send whoever decides.",
   inputSchema: object(
     {
       repo: S.repo,
@@ -2660,7 +2660,7 @@ const whoami = stateful<WhoState>({
       };
       return {
         method: "GET",
-        path: `/api/repos/${r.api}/record${qs({ project: orUndefined(project) })}`,
+        path: `/api/repos/${r.api}/projects${qs({ path: project })}`,
       };
     },
   ],
@@ -2811,7 +2811,7 @@ const openIssue: Tool = {
   name: "open_issue",
   title: "Open an issue",
   description:
-    "Opens an issue: in a repository with `issues:` in .githost/config, the file <project>/issues/<slug>.md committed as you (front matter: assignees, labels; then # Title and the body), on the project's branch when it has one; elsewhere a database issue. The same file written by hand with git is equally an issue. `issues` (up to 20, each {title, markdown, assignees, labels}) opens several in one commit, in place of `title`. The result's `similar` lists open issues whose titles share words with each: possible duplicates, to check and close yours if one is.",
+    "Opens an issue: the file <project>/issues/<slug>.md committed as you (front matter: assignees, labels; then # Title and the body), on the project's branch when it has one, the folder made with it when there's none; where `issues: []` turns issue files off, a database issue. The same file written by hand with git is equally an issue. `issues` (up to 20, each {title, markdown, assignees, labels}) opens several in one commit, in place of `title`. The result's `similar` lists open issues whose titles share words with each: possible duplicates, to check and close yours if one is.",
   inputSchema: object(
     {
       repo: S.repo,
@@ -3140,7 +3140,7 @@ const programStatus: Tool = {
   name: "program_status",
   title: "Program status",
   description:
-    "Where a program's repository stands, from its own files: the status document, its projects and their branches, what's asked of you, and open and decided decisions, with a link to its page. Only for repositories with a .githost/ folder.",
+    "Where a program's repository stands, from its own files: the status document, its projects and their branches, what's asked of you, and open and decided decisions, with a link to its page. Any repository: a part is empty where its files aren't there.",
   annotations: { title: "Program status", ...READ },
 };
 
@@ -3811,7 +3811,7 @@ const DOING = /^(doing|in progress|in-progress|wip)$/i;
 const DOING_SHOWN = 5;
 const CHANGED_SHOWN = 10;
 
-/** A project's record page, as show_project reads it (GET /api/repos/:repo/record?project=). */
+/** A project's page, as show_project reads it (GET /api/repos/:repo/projects?path=). */
 type ProjectRecord = {
   status?: { path?: unknown; markdown?: unknown } | null;
   plan?: { path?: unknown; heading?: unknown } | null;
@@ -3823,7 +3823,7 @@ type ProjectRecord = {
     sha?: unknown;
   }[];
 };
-/** A project's board, as show_project reads it (GET /api/repos/:repo/record/board?project=). */
+/** A project's board, as show_project reads it (GET /api/repos/:repo/board?project=). */
 type ProjectBoard = {
   columns?: {
     value?: unknown;
@@ -3882,7 +3882,7 @@ const showProject = stateful<ProjectState>({
       const r = repoOf(a) as Exclude<ReturnType<typeof repoOf>, string>;
       return {
         method: "GET",
-        path: `/api/repos/${r.api}/record${qs({ project: str(a, "project") })}`,
+        path: `/api/repos/${r.api}/projects${qs({ path: cleanPath(str(a, "project")) })}`,
       };
     },
     (status, data, a, _ctx, g) => {
@@ -3907,7 +3907,7 @@ const showProject = stateful<ProjectState>({
         g.plan = content;
       return {
         method: "GET",
-        path: `/api/repos/${r.api}/record/board${qs({ project: str(a, "project") })}`,
+        path: `/api/repos/${r.api}/board${qs({ project: str(a, "project") })}`,
       };
     },
     (status, data, a, _ctx, g) => {

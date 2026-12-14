@@ -120,8 +120,8 @@ async function writable(
     return fail(
       404,
       "path" in to
-        ? `no issue at ${to.path}: an issue is a Markdown file in a folder \`issues:\` names in .githost/config`
-        : `no project ${to.project} with \`issues:\` in .githost/config`,
+        ? `no issue at ${to.path}: an issue is a Markdown file in a project's issues/ folder`
+        : `no project at ${to.project}: a project is a folder holding a STATUS.md or PLAN.md (or issues are turned off here: \`issues: []\`)`,
     );
   return allowed(c, t);
 }
@@ -456,7 +456,7 @@ async function changeColumns(
       )) ??
       fail(
         404,
-        `no project ${project === "" ? "at the root" : project} with \`issues:\` in .githost/config`,
+        `no project at ${project === "" ? "the root" : project}: a project is a folder holding a STATUS.md or PLAN.md (or issues are turned off here: \`issues: []\`)`,
       );
     if (!c.can("contents:write", t.ref))
       fail(403, `a board's columns are a commit: you may not push to ${t.ref}`);
@@ -646,15 +646,16 @@ export const conversationRoutes: Route[] = [
         return fail(
           404,
           id.kind === "file"
-            ? `no issue at ${id.path}: an issue is a Markdown file in a folder \`issues:\` names in .githost/config`
+            ? `no issue at ${id.path}: an issue is a Markdown file in a project's issues/ folder`
             : `no issue ${id.number}`,
         );
       return reply({ ...r, viewer: viewerOf(c, id, r.subject.branch) });
     },
   },
   {
-    // Open an issue, or several in one commit (`issues`): issue files in the project's `issues:`
-    // folder, else one database issue. Each answer lists open issues like it (`similar`): a hint.
+    // Open an issue, or several in one commit (`issues`): issue files in the project's issues
+    // folder (made by the same commit when there's none yet), else, where `issues: []` turns
+    // issue files off, one database issue. Each answer lists open issues like it (`similar`): a hint.
     method: "POST",
     pattern: "/conversations",
     action: "issues:read",
@@ -675,7 +676,7 @@ export const conversationRoutes: Route[] = [
         if (batch)
           return fail(
             422,
-            "several issues in one call are issue files: this repository has no `issues:` folder in .githost/config, so open them one at a time",
+            "several issues in one call are issue files, and issue files are turned off in this repository (`issues: []` in .githost/config): open them one at a time",
           );
         const [one] = items;
         if (one === undefined) return fail(422, "no issue");
