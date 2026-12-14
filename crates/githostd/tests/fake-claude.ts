@@ -1,0 +1,279 @@
+#!/usr/bin/env node
+// A stand-in for Claude Code's `claude` in githostd's tests, behaving as Claude Code's docs
+// (code.claude.com/docs/en/cli-reference, agent-view, sessions; read 2026-12-13) describe the
+// parts the runner uses. No `claude` is reachable from agents' sandboxes here.
+//
+// - `claude --bg "<prompt>" [--session-id <uuid>] [--name n] [--settings f] [--mcp-config f]
+//   [--plugin-dir d] [--permission-mode m] [--no-chrome]`: starts a background session under a
+//   supervisor (here, a detached process) and returns at once, printing
+//   `backgrounded · <short id> · <name>` and the management commands.
+// - `claude --resume <full id> --bg [flags]`: on a running session, configuration flags make it
+//   exit 1 and send nothing; on an exited one it restarts the session with its launch flags carried
+//   (or, with the `resumeCopy` knob, continues as a copy under a new id and prints a `note:` line).
+// - `claude stop <id>`: stops it (state `stopped`).
+// - `claude agents --json [--all]`: rows {id, sessionId, cwd, kind, state, status?, pid?, startedAt, name}.
+//
+// A session process writes its transcript to $CLAUDE_CONFIG_DIR/projects/<cwd, non-alphanumerics
+// as '-'>/<sessionId>.jsonl, connects to its MCP server by running the config's headersHelper (as
+// Claude Code does at session start), follows `.fake-claude.json` in its folder if present (files to
+// write, git commands to run, a command to leave running), and exits after `idleMs`, as a
+// background session's process exits when idle. Knobs in $CLAUDE_CONFIG_DIR/fake/knobs.json.
+
+import { spawn, spawnSync } from "node:child_process";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { randomBytes, randomUUID } from "node:crypto";
+
+type Flags = { settings?: string; mcpConfig?: string; pluginDir?: string; permissionMode?: string; noChrome?: boolean };
+type Row = {
+  id: string;
+  sessionId: string;
+  cwd: string;
+  kind: "background";
+  state: "working" | "done" | "stopped" | "failed";
+  status?: "busy" | "idle";
+  pid?: number;
+  startedAt: number;
+  name?: string;
+  prompt: string;
+  flags: Flags;
+  runs: number;
+};
+
+// Never the person's real ~/.claude: the fake runs only with a config dir of the test's own.
+const home = process.env.CLAUDE_CONFIG_DIR ?? "";
+if (!home) {
+  process.stderr.write("fake claude: set CLAUDE_CONFIG_DIR\n");
+  process.exit(2);
+}
+const dir = join(home, "fake");
+mkdirSync(dir, { recursive: true });
+const rosterPath = join(dir, "roster.json");
+const knobs: { resumeCopy?: boolean; failStart?: boolean; skipMcp?: boolean } = existsSync(join(dir, "knobs.json")) ? JSON.parse(readFileSync(join(dir, "knobs.json"), "utf8")) : {};
+
+function sleepMs(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+function withRoster<T>(f: (rows: Row[]) => T): T {
+  const lock = join(dir, "lock");
+  for (let i = 0; ; i++) {
+    try {
+      mkdirSync(lock);
+      break;
+    } catch {
+      if (i > 400) throw new Error("roster lock");
+      sleepMs(10);
+    }
+  }
+  try {
+    const rows: Row[] = existsSync(rosterPath) ? JSON.parse(readFileSync(rosterPath, "utf8")) : [];
+    const r = f(rows);
+    writeFileSync(rosterPath + ".tmp", JSON.stringify(rows, null, 2));
+    renameSync(rosterPath + ".tmp", rosterPath);
+    return r;
+  } finally {
+    rmdirSync(lock);
+  }
+}
+
+function alive(pid?: number): boolean {
+  if (!pid) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function transcriptPath(row: Row): string {
+  const p = join(home, "projects", row.cwd.replace(/[^A-Za-z0-9]/g, "-"));
+  mkdirSync(p, { recursive: true });
+  return join(p, `${row.sessionId}.jsonl`);
+}
+
+function launch(row: Row): number {
+  // The session's environment: the dispatcher's, plus the settings' `env`, as Claude Code does.
+  const env: Record<string, string> = { ...(process.env as Record<string, string>), CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: row.sessionId };
+  if (row.flags.settings) Object.assign(env, JSON.parse(readFileSync(row.flags.settings, "utf8")).env ?? {});
+  const child = spawn(process.execPath, [process.argv[1], "__session", row.id], { cwd: row.cwd, env, detached: true, stdio: "ignore" });
+  child.unref();
+  return child.pid ?? 0;
+}
+
+function parse(argv: string[]): { prompt?: string; flags: Flags; sessionId?: string; name?: string; resume?: string; bg: boolean; print: boolean; configFlags: boolean } {
+  const out = { flags: {} as Flags, bg: false, print: false, configFlags: false } as ReturnType<typeof parse>;
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    const v = (): string => argv[++i];
+    if (a === "--bg" || a === "--background") out.bg = true;
+    else if (a === "-p" || a === "--print") out.print = true;
+    else if (a === "--session-id") out.sessionId = v();
+    else if (a === "--name" || a === "-n") out.name = v();
+    else if (a === "--resume" || a === "-r") out.resume = v();
+    else if (a === "--settings") (out.flags.settings = v()), (out.configFlags = true);
+    else if (a === "--mcp-config") (out.flags.mcpConfig = v()), (out.configFlags = true);
+    else if (a === "--plugin-dir") (out.flags.pluginDir = v()), (out.configFlags = true);
+    else if (a === "--permission-mode") (out.flags.permissionMode = v()), (out.configFlags = true);
+    else if (a === "--no-chrome") out.flags.noChrome = true;
+    else if (!a.startsWith("-") && out.prompt === undefined) out.prompt = a;
+  }
+  return out;
+}
+
+function session(id: string): void {
+  const row = withRoster((rows) => rows.find((r) => r.id === id));
+  if (!row) return;
+  const tp = transcriptPath(row);
+  const line = (o: object): void => appendFileSync(tp, JSON.stringify({ ...o, timestamp: new Date().toISOString(), sessionId: row.sessionId }) + "\n");
+  line({ type: "user", message: row.runs === 1 ? row.prompt : "(resumed)" });
+  // Connecting to MCP servers runs each one's headersHelper.
+  if (row.flags.mcpConfig && !knobs.skipMcp) {
+    const mcp = JSON.parse(readFileSync(row.flags.mcpConfig, "utf8"));
+    for (const [name, s] of Object.entries<{ headersHelper?: string }>(mcp.mcpServers ?? {})) {
+      if (!s.headersHelper) continue;
+      const r = spawnSync("/bin/sh", ["-c", s.headersHelper], { encoding: "utf8", timeout: 10_000, env: { ...process.env, CLAUDE_CODE_MCP_SERVER_NAME: name } });
+      let auth = false;
+      try {
+        auth = typeof JSON.parse(r.stdout).Authorization === "string";
+      } catch {}
+      line({ type: "mcp", server: name, ok: r.status === 0 && auth });
+    }
+  }
+  const scriptPath = join(row.cwd, ".fake-claude.json");
+  const script: { write?: Record<string, string>; git?: string[][]; leave?: string[]; idleMs?: number } = existsSync(scriptPath) ? JSON.parse(readFileSync(scriptPath, "utf8")) : {};
+  for (const [f, content] of Object.entries(script.write ?? {})) writeFileSync(join(row.cwd, f), content);
+  for (const args of script.git ?? []) {
+    const r = spawnSync("git", args, { cwd: row.cwd, encoding: "utf8" });
+    line({ type: "tool", tool: "Bash", command: ["git", ...args].join(" "), status: r.status, stderr: r.stderr.slice(-400) });
+  }
+  if (script.leave) {
+    // Something the session starts and never stops: a test server, say.
+    const c = spawn(script.leave[0], script.leave.slice(1), { cwd: row.cwd, detached: true, stdio: "ignore" });
+    c.unref();
+    line({ type: "tool", tool: "Bash", command: script.leave.join(" "), pid: c.pid });
+  }
+  line({ type: "assistant", message: "done for now" });
+  sleepMs(script.idleMs ?? 1500);
+  withRoster((rows) => {
+    const r = rows.find((x) => x.id === id);
+    if (r && r.pid === process.pid) {
+      delete r.pid;
+      delete r.status;
+      r.state = "done";
+    }
+  });
+}
+
+function main(argv: string[]): number {
+  if (argv[0] === "__session") {
+    session(argv[1]);
+    return 0;
+  }
+  if (argv[0] === "agents") {
+    const all = argv.includes("--all");
+    const rows = withRoster((rows) => rows.map((r) => ({ ...r })));
+    const out = rows
+      .map((r) => {
+        const live = alive(r.pid);
+        const o: Record<string, unknown> = { id: r.id, sessionId: r.sessionId, cwd: r.cwd, kind: r.kind, state: r.state, startedAt: r.startedAt, name: r.name };
+        if (live) (o.pid = r.pid), (o.status = r.status ?? "busy");
+        return { o, live };
+      })
+      .filter((x) => all || x.live || x.o.state === "working")
+      .map((x) => x.o);
+    process.stdout.write(JSON.stringify(out) + "\n");
+    return 0;
+  }
+  if (argv[0] === "stop" || argv[0] === "kill") {
+    const id = argv[1];
+    const pid = withRoster((rows) => {
+      const r = rows.find((x) => x.id === id || x.sessionId === id);
+      if (!r) return -1;
+      const p = r.pid;
+      delete r.pid;
+      delete r.status;
+      r.state = "stopped";
+      return p ?? 0;
+    });
+    if (pid < 0) {
+      process.stderr.write(`No session ${id}\n`);
+      return 1;
+    }
+    if (pid && alive(pid)) process.kill(pid, "SIGTERM");
+    process.stdout.write(`Stopped ${id}\n`);
+    return 0;
+  }
+  const a = parse(argv);
+  if (a.bg && a.print) {
+    process.stderr.write("--bg can't be combined with -p/--print\n");
+    return 1;
+  }
+  if (a.resume) {
+    const r0 = withRoster((rows) => rows.find((x) => x.sessionId === a.resume || x.id === a.resume));
+    if (!r0) {
+      process.stderr.write(`No conversation found with session ID: ${a.resume}\n`);
+      return 1;
+    }
+    if (alive(r0.pid)) {
+      if (a.configFlags) {
+        process.stderr.write("This session is running in the background; configuration flags can't be applied to it. Nothing was sent.\n");
+        return 1;
+      }
+      process.stdout.write(`Sent your prompt to the background session (${r0.id}); opening it…\n`);
+      return 0;
+    }
+    const row = withRoster((rows) => {
+      let r = rows.find((x) => x.id === r0.id)!;
+      if (knobs.resumeCopy) {
+        r = { ...r, id: randomBytes(4).toString("hex"), sessionId: randomUUID(), runs: 0 };
+        rows.push(r);
+      }
+      // Launch flags carry over a resume by full id; flags given again replace them.
+      r.flags = { ...r.flags, ...a.flags };
+      r.runs += 1;
+      r.state = "working";
+      r.status = "busy";
+      return { ...r };
+    });
+    const pid = launch(row);
+    withRoster((rows) => {
+      const r = rows.find((x) => x.id === row.id)!;
+      r.pid = pid;
+    });
+    if (knobs.resumeCopy) process.stdout.write(`note: continuing as a copy, session ${row.sessionId}\n`);
+    process.stdout.write(`backgrounded · ${row.id} · ${row.name ?? ""}\n`);
+    return 0;
+  }
+  if (a.bg) {
+    if (knobs.failStart) {
+      process.stderr.write("Not logged in. Run claude auth login.\n");
+      return 1;
+    }
+    const row: Row = {
+      id: randomBytes(4).toString("hex"),
+      sessionId: a.sessionId ?? randomUUID(),
+      cwd: process.cwd(),
+      kind: "background",
+      state: "working",
+      status: "busy",
+      startedAt: Date.now(),
+      name: a.name,
+      prompt: a.prompt ?? "",
+      flags: a.flags,
+      runs: 1,
+    };
+    withRoster((rows) => rows.push(row));
+    const pid = launch(row);
+    withRoster((rows) => {
+      rows.find((x) => x.id === row.id)!.pid = pid;
+    });
+    process.stdout.write(`backgrounded · ${row.id}${row.name ? ` · ${row.name}` : ""}\n  claude agents\n  claude attach ${row.id}\n  claude logs ${row.id}\n  claude stop ${row.id}\n`);
+    return 0;
+  }
+  process.stderr.write(`fake claude: unsupported ${argv.join(" ")}\n`);
+  return 2;
+}
+
+process.exitCode = main(process.argv.slice(2));

@@ -1,1 +1,158 @@
-fn main() {}
+//! githostd: githost's local runner. One process on a person's machine that does what githost
+//! can't do from a server: start and wake agent sessions on the person's own Claude login, give
+//! each a credential that works only here, and clean up after them. Everything else (identity,
+//! grants, goals, delivery, the record) stays in githost. It holds no program state, so losing it
+//! loses nothing: on restart it reconciles with githost.
+//!
+//! Commands:
+//! - `githostd register --host <url> --name <name> [--capacity n]`: register this machine as the
+//!   person's runner (person's token in `$GITHOST_TOKEN`); writes `<home>/config.json` and
+//!   `<home>/runner-token`.
+//! - `githostd run`: pull jobs and reconcile, in the foreground, until SIGINT/SIGTERM. Sessions keep
+//!   running under Claude Code's own supervisor when it stops.
+//! - `githostd status`: sessions, folders and disk, from the runner's own record.
+//! - `githostd credential <get|store|erase> --socket <path> --session <nonce>`: git's credential
+//!   helper for a session (the session's settings name it).
+//! - `githostd token --socket <path> --session <nonce>`: the session's MCP `headersHelper`.
+//!
+//! `--home <dir>` (or `$GITHOSTD_HOME`, default `~/.githostd`) holds config.json, runner-token,
+//! state.json, records.jsonl, sessions/<id>/{settings,mcp}.json and, by default, agents/<login>/.
+
+use githostd::{api, config, helper, runner};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+static STOP: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn on_signal(_: libc::c_int) {
+    STOP.store(true, Ordering::Relaxed);
+}
+
+fn die(m: impl std::fmt::Display) -> ! {
+    eprintln!("githostd: {m}");
+    std::process::exit(2)
+}
+
+fn main() {
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let mut opt = |name: &str| -> Option<String> {
+        let i = args.iter().position(|a| a == name)?;
+        let v = args.get(i + 1).cloned();
+        args.drain(i..(i + 2).min(args.len()));
+        v
+    };
+    let home = config::home(opt("--home").map(PathBuf::from));
+    let socket = opt("--socket");
+    let nonce = opt("--session").or_else(|| std::env::var("GITHOST_SESSION").ok());
+    let host = opt("--host");
+    let name = opt("--name");
+    let capacity = opt("--capacity");
+    let cmd = args.first().cloned().unwrap_or_default();
+    match cmd.as_str() {
+        "credential" => {
+            let (Some(s), Some(n)) = (socket, nonce) else {
+                die("credential needs --socket and --session")
+            };
+            std::process::exit(helper::credential(
+                args.get(1).map(String::as_str).unwrap_or("get"),
+                &s,
+                &n,
+            ));
+        }
+        "token" => {
+            let (Some(s), Some(n)) = (socket, nonce) else {
+                die("token needs --socket and --session")
+            };
+            std::process::exit(helper::token(&s, &n));
+        }
+        "register" => {
+            let host = host.unwrap_or_else(|| die("register needs --host <githost url>"));
+            let name = name.unwrap_or_else(|| {
+                std::process::Command::new("hostname")
+                    .output()
+                    .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+                    .unwrap_or_else(|_| "local".into())
+            });
+            let capacity: usize = capacity
+                .map(|c| {
+                    c.parse()
+                        .unwrap_or_else(|_| die("--capacity takes a number"))
+                })
+                .unwrap_or(4);
+            let person = std::env::var("GITHOST_TOKEN")
+                .unwrap_or_else(|_| die("set GITHOST_TOKEN to your githost token to register"));
+            let (id, token) =
+                api::Client::register(&host, &person, &name, capacity).unwrap_or_else(|e| die(e));
+            std::fs::create_dir_all(&home).unwrap_or_else(|e| die(e));
+            let mut cfg = config::Config::load(&home).unwrap_or_default();
+            cfg.host = host;
+            cfg.capacity = capacity;
+            githostd::util::write_private(
+                &home.join("config.json"),
+                &serde_json::to_vec_pretty(&cfg).unwrap(),
+            )
+            .unwrap_or_else(|e| die(e));
+            githostd::util::write_private(&home.join("runner-token"), token.as_bytes())
+                .unwrap_or_else(|e| die(e));
+            println!(
+                "registered runner {id} ({name}) on {}; config in {}",
+                cfg.host,
+                home.display()
+            );
+        }
+        "run" => {
+            let cfg = config::Config::load(&home).unwrap_or_else(|e| die(e));
+            let token = config::runner_token(&home).unwrap_or_else(|e| die(e));
+            let r = runner::Runner::new(home, cfg, &token);
+            unsafe {
+                libc::signal(libc::SIGINT, on_signal as *const () as libc::sighandler_t);
+                libc::signal(libc::SIGTERM, on_signal as *const () as libc::sighandler_t);
+            }
+            let r2 = r.clone();
+            std::thread::spawn(move || {
+                while !STOP.load(Ordering::Relaxed) {
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+                r2.stopping.store(true, Ordering::Relaxed);
+            });
+            r.run().unwrap_or_else(|e| die(e));
+        }
+        "status" => {
+            let cfg = config::Config::load(&home).unwrap_or_else(|e| die(e));
+            let st: runner::State = std::fs::read(home.join("state.json"))
+                .ok()
+                .and_then(|b| serde_json::from_slice(&b).ok())
+                .unwrap_or_default();
+            let root = cfg.root(&home);
+            println!(
+                "githost {} · capacity {} · {} free under {}",
+                cfg.host(),
+                cfg.capacity,
+                githostd::disk::gib(githostd::disk::free(&root)),
+                root.display()
+            );
+            for s in st.sessions.values() {
+                println!(
+                    "  {:<24} {:<8} session {} · {} · {}",
+                    s.agent.login,
+                    s.state,
+                    s.session,
+                    s.workdir.display(),
+                    githostd::disk::gib(githostd::disk::size(&s.workdir))
+                );
+            }
+            for (login, f) in &st.ended {
+                println!(
+                    "  {:<24} ended    {} · {} · work {}",
+                    login,
+                    f.workdir.display(),
+                    githostd::disk::gib(githostd::disk::size(&f.workdir)),
+                    if f.kept { "kept" } else { "NOT all kept" }
+                );
+            }
+        }
+        _ => die(
+            "usage: githostd <register|run|status|credential|token> [--home dir]; see the source's header",
+        ),
+    }
+}

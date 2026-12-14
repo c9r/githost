@@ -39,7 +39,11 @@ pub struct Limits {
 
 impl Default for Limits {
     fn default() -> Self {
-        Limits { file_bytes: 50 << 20, total_bytes: 512 << 20, files: 200_000 }
+        Limits {
+            file_bytes: 50 << 20,
+            total_bytes: 512 << 20,
+            files: 200_000,
+        }
     }
 }
 
@@ -110,9 +114,20 @@ pub fn find_repos(workdir: &Path) -> Vec<PathBuf> {
 /// Keep one repository's unpushed work. Never panics on a hostile folder: every refusal is a
 /// `skipped` with a note.
 pub fn keep(workdir: &Path, repo_dir: &Path, ctx: &Ctx, http: &ureq::Agent) -> Kept {
-    let rel = repo_dir.strip_prefix(workdir).unwrap_or(repo_dir).to_string_lossy().into_owned();
+    let rel = repo_dir
+        .strip_prefix(workdir)
+        .unwrap_or(repo_dir)
+        .to_string_lossy()
+        .into_owned();
     let rel = if rel.is_empty() { ".".to_string() } else { rel };
-    let mut k = Kept { repo: rel, url: None, result: "skipped", ref_name: None, sha: None, notes: Vec::new() };
+    let mut k = Kept {
+        repo: rel,
+        url: None,
+        result: "skipped",
+        ref_name: None,
+        sha: None,
+        notes: Vec::new(),
+    };
     match keep_inner(workdir, repo_dir, ctx, http, &mut k) {
         Ok(()) => {}
         Err(m) => {
@@ -131,17 +146,27 @@ fn contained(workdir: &Path, repo_dir: &Path) -> Res<PathBuf> {
     let git = repo_dir.join(".git");
     let md = std::fs::symlink_metadata(&git).map_err(e)?;
     if !md.is_dir() {
-        return Err(".git is a file or symlink (a linked worktree or a pointer elsewhere); not read".into());
+        return Err(
+            ".git is a file or symlink (a linked worktree or a pointer elsewhere); not read".into(),
+        );
     }
-    for f in ["commondir", "objects/info/alternates", "objects/info/http-alternates"] {
+    for f in [
+        "commondir",
+        "objects/info/alternates",
+        "objects/info/http-alternates",
+    ] {
         if std::fs::symlink_metadata(git.join(f)).is_ok() {
-            return Err(format!(".git/{f} exists: its objects could come from outside the agent's folder; not read"));
+            return Err(format!(
+                ".git/{f} exists: its objects could come from outside the agent's folder; not read"
+            ));
         }
     }
     for d in ["objects", "refs", "."] {
         let p = git.join(d).canonicalize().map_err(e)?;
         if !p.starts_with(&root) {
-            return Err(format!(".git/{d} resolves outside the agent's folder; not read"));
+            return Err(format!(
+                ".git/{d} resolves outside the agent's folder; not read"
+            ));
         }
     }
     Ok(git)
@@ -165,22 +190,38 @@ fn githost_url(repo: &gix::Repository, host: &str) -> Option<String> {
     let mut names: Vec<String> = repo.remote_names().iter().map(|n| n.to_string()).collect();
     names.sort_by_key(|n| (n != "origin", n.clone()));
     for n in names {
-        let Ok(r) = repo.find_remote(n.as_str()) else { continue };
+        let Ok(r) = repo.find_remote(n.as_str()) else {
+            continue;
+        };
         for dir in [gix::remote::Direction::Push, gix::remote::Direction::Fetch] {
             if let Some(u) = r.url(dir)
                 && origin_of(u).as_deref() == Some(host)
             {
                 let path = u.path.to_string();
-                return Some(format!("{host}{}", if path.starts_with('/') { path } else { format!("/{path}") }));
+                return Some(format!(
+                    "{host}{}",
+                    if path.starts_with('/') {
+                        path
+                    } else {
+                        format!("/{path}")
+                    }
+                ));
             }
         }
     }
     None
 }
 
-fn keep_inner(workdir: &Path, repo_dir: &Path, ctx: &Ctx, http: &ureq::Agent, k: &mut Kept) -> Res<()> {
+fn keep_inner(
+    workdir: &Path,
+    repo_dir: &Path,
+    ctx: &Ctx,
+    http: &ureq::Agent,
+    k: &mut Kept,
+) -> Res<()> {
     contained(workdir, repo_dir)?;
-    let repo = gix::open_opts(repo_dir, gix::open::Options::isolated()).map_err(|x| format!("not readable as a git repository: {x}"))?;
+    let repo = gix::open_opts(repo_dir, gix::open::Options::isolated())
+        .map_err(|x| format!("not readable as a git repository: {x}"))?;
     let Some(url) = githost_url(&repo, ctx.host) else {
         return Err(format!("no remote on {}; left on disk", ctx.host));
     };
@@ -188,15 +229,28 @@ fn keep_inner(workdir: &Path, repo_dir: &Path, ctx: &Ctx, http: &ureq::Agent, k:
     k.result = "failed";
 
     let advertised = advertise(http, &url, ctx)?;
-    let haves: Vec<ObjectId> = advertised.iter().filter(|o| repo.has_object(*o)).copied().collect();
+    let haves: Vec<ObjectId> = advertised
+        .iter()
+        .filter(|o| repo.has_object(*o))
+        .copied()
+        .collect();
     let hidden = commits_from(&repo, &haves);
 
     // Tips: HEAD first, then every local branch.
     let head = repo.head_id().ok().map(|i| i.detach());
-    let head_name = repo.head_name().ok().flatten().map(|n| n.shorten().to_string());
+    let head_name = repo
+        .head_name()
+        .ok()
+        .flatten()
+        .map(|n| n.shorten().to_string());
     let mut tips: Vec<(String, ObjectId)> = Vec::new();
     if let Some(h) = head {
-        tips.push((head_name.clone().unwrap_or_else(|| "HEAD (detached)".into()), h));
+        tips.push((
+            head_name
+                .clone()
+                .unwrap_or_else(|| "HEAD (detached)".into()),
+            h,
+        ));
     }
     if let Ok(refs) = repo.references()
         && let Ok(iter) = refs.local_branches()
@@ -211,7 +265,11 @@ fn keep_inner(workdir: &Path, repo_dir: &Path, ctx: &Ctx, http: &ureq::Agent, k:
             }
         }
     }
-    let unpushed: Vec<(String, ObjectId)> = tips.iter().filter(|(_, t)| !hidden.contains(t)).cloned().collect();
+    let unpushed: Vec<(String, ObjectId)> = tips
+        .iter()
+        .filter(|(_, t)| !hidden.contains(t))
+        .cloned()
+        .collect();
 
     // Objects githost certainly has, to leave out of the pack: the trees of pushed commits we touch.
     let mut known: HashSet<ObjectId> = HashSet::new();
@@ -252,7 +310,8 @@ fn keep_inner(workdir: &Path, repo_dir: &Path, ctx: &Ctx, http: &ureq::Agent, k:
         unpushed[0].1
     } else if !dirty && unpushed.is_empty() {
         k.result = "nothing";
-        k.notes.push("everything was pushed and the worktree was clean".into());
+        k.notes
+            .push("everything was pushed and the worktree was clean".into());
         return Ok(());
     } else {
         for o in snap_objs {
@@ -266,9 +325,23 @@ fn keep_inner(workdir: &Path, repo_dir: &Path, ctx: &Ctx, http: &ureq::Agent, k:
                 parent_ids.push(*t);
             }
         }
-        let mut msg = format!("Ended work of {}, kept by the runner\n\n{}\n\n", ctx.login, ctx.why);
-        msg += &format!("HEAD: {}{}\n", head_name.as_deref().unwrap_or("(none)"), head.map(|h| format!(" {h}")).unwrap_or_default());
-        msg += &format!("Uncommitted changes: {}\n", if dirty { "yes, in this commit's tree" } else { "none" });
+        let mut msg = format!(
+            "Ended work of {}, kept by the runner\n\n{}\n\n",
+            ctx.login, ctx.why
+        );
+        msg += &format!(
+            "HEAD: {}{}\n",
+            head_name.as_deref().unwrap_or("(none)"),
+            head.map(|h| format!(" {h}")).unwrap_or_default()
+        );
+        msg += &format!(
+            "Uncommitted changes: {}\n",
+            if dirty {
+                "yes, in this commit's tree"
+            } else {
+                "none"
+            }
+        );
         for (n, t) in &unpushed {
             msg += &format!("Unpushed: {n} {t}\n");
         }
@@ -280,9 +353,16 @@ fn keep_inner(workdir: &Path, repo_dir: &Path, ctx: &Ctx, http: &ureq::Agent, k:
             data += &format!("parent {p}\n");
         }
         let who = format!("{} <{}> {} +0000", ctx.login, ctx.email, ctx.now);
-        data += &format!("author {who}\ncommitter githostd <githostd@localhost> {} +0000\n\n{msg}", ctx.now);
+        data += &format!(
+            "author {who}\ncommitter githostd <githostd@localhost> {} +0000\n\n{msg}",
+            ctx.now
+        );
         let id = hash(Kind::Commit, data.as_bytes())?;
-        objects.push(Obj { kind: Kind::Commit, data: data.into_bytes(), id });
+        objects.push(Obj {
+            kind: Kind::Commit,
+            data: data.into_bytes(),
+            id,
+        });
         id
     };
 
@@ -300,14 +380,19 @@ fn hash(kind: Kind, data: &[u8]) -> Res<ObjectId> {
 }
 
 fn basic(ctx: &Ctx) -> String {
-    format!("Basic {}", b64(format!("{}:{}", ctx.login, ctx.token).as_bytes()))
+    format!(
+        "Basic {}",
+        b64(format!("{}:{}", ctx.login, ctx.token).as_bytes())
+    )
 }
 
 pub fn b64(b: &[u8]) -> String {
     const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut s = String::with_capacity(b.len().div_ceil(3) * 4);
     for c in b.chunks(3) {
-        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        let n = (c[0] as u32) << 16
+            | (*c.get(1).unwrap_or(&0) as u32) << 8
+            | *c.get(2).unwrap_or(&0) as u32;
         for i in 0..4 {
             if i <= c.len() {
                 s.push(T[(n >> (18 - 6 * i)) as usize & 63] as char);
@@ -339,7 +424,11 @@ fn pkt_lines(mut b: &[u8]) -> Res<Vec<Vec<u8>>> {
 
 fn advertise(http: &ureq::Agent, url: &str, ctx: &Ctx) -> Res<Vec<ObjectId>> {
     let u = format!("{url}/info/refs?service=git-receive-pack");
-    let mut r = http.get(&u).header("Authorization", basic(ctx)).call().map_err(|x| format!("githost refused reading {url}'s refs: {x}"))?;
+    let mut r = http
+        .get(&u)
+        .header("Authorization", basic(ctx))
+        .call()
+        .map_err(|x| format!("githost refused reading {url}'s refs: {x}"))?;
     let mut body = Vec::new();
     r.body_mut().as_reader().read_to_end(&mut body).map_err(e)?;
     let mut out = Vec::new();
@@ -356,9 +445,18 @@ fn advertise(http: &ureq::Agent, url: &str, ctx: &Ctx) -> Res<Vec<ObjectId>> {
     Ok(out)
 }
 
-fn push(http: &ureq::Agent, url: &str, ctx: &Ctx, refname: &str, new: ObjectId, pack: &[u8]) -> Res<()> {
+fn push(
+    http: &ureq::Agent,
+    url: &str,
+    ctx: &Ctx,
+    refname: &str,
+    new: ObjectId,
+    pack: &[u8],
+) -> Res<()> {
     let zero = "0".repeat(40);
-    let mut body = githost_wire::pkt(format!("{zero} {new} {refname}\0report-status agent=githostd/0.1\n").as_bytes());
+    let mut body = githost_wire::pkt(
+        format!("{zero} {new} {refname}\0report-status agent=githostd/0.1\n").as_bytes(),
+    );
     body.extend_from_slice(b"0000");
     body.extend_from_slice(pack);
     let mut r = http
@@ -370,17 +468,27 @@ fn push(http: &ureq::Agent, url: &str, ctx: &Ctx, refname: &str, new: ObjectId, 
     let mut out = Vec::new();
     r.body_mut().as_reader().read_to_end(&mut out).map_err(e)?;
     let lines = pkt_lines(&out)?;
-    let text: Vec<String> = lines.iter().map(|l| String::from_utf8_lossy(l).trim_end().to_string()).collect();
+    let text: Vec<String> = lines
+        .iter()
+        .map(|l| String::from_utf8_lossy(l).trim_end().to_string())
+        .collect();
     if text.iter().any(|l| l == "unpack ok") && text.iter().any(|l| l == &format!("ok {refname}")) {
         Ok(())
     } else {
-        Err(format!("githost didn't take the push to {url}: {}", text.join("; ")))
+        Err(format!(
+            "githost didn't take the push to {url}: {}",
+            text.join("; ")
+        ))
     }
 }
 
 fn parents(repo: &gix::Repository, c: &ObjectId) -> Vec<ObjectId> {
     match repo.find_object(*c) {
-        Ok(o) if o.kind == Kind::Commit => gix::objs::CommitRefIter::from_bytes(&o.data, gix::hash::Kind::Sha1).parent_ids().collect(),
+        Ok(o) if o.kind == Kind::Commit => {
+            gix::objs::CommitRefIter::from_bytes(&o.data, gix::hash::Kind::Sha1)
+                .parent_ids()
+                .collect()
+        }
         _ => Vec::new(),
     }
 }
@@ -390,7 +498,9 @@ fn tree_of(repo: &gix::Repository, c: &ObjectId) -> Option<ObjectId> {
     if o.kind != Kind::Commit {
         return None;
     }
-    gix::objs::CommitRefIter::from_bytes(&o.data, gix::hash::Kind::Sha1).tree_id().ok()
+    gix::objs::CommitRefIter::from_bytes(&o.data, gix::hash::Kind::Sha1)
+        .tree_id()
+        .ok()
 }
 
 /// Every commit reachable from `from` that exists locally.
@@ -408,7 +518,12 @@ fn commits_from(repo: &gix::Repository, from: &[ObjectId]) -> HashSet<ObjectId> 
 
 /// Commits reachable from `tips` but not from `hidden`, newest first; a missing parent (a shallow
 /// clone) ends the walk there with a note.
-fn commits_between(repo: &gix::Repository, tips: impl Iterator<Item = ObjectId>, hidden: &HashSet<ObjectId>, k: &mut Kept) -> Vec<ObjectId> {
+fn commits_between(
+    repo: &gix::Repository,
+    tips: impl Iterator<Item = ObjectId>,
+    hidden: &HashSet<ObjectId>,
+    k: &mut Kept,
+) -> Vec<ObjectId> {
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     let mut stack: Vec<ObjectId> = tips.collect();
@@ -417,7 +532,9 @@ fn commits_between(repo: &gix::Repository, tips: impl Iterator<Item = ObjectId>,
             continue;
         }
         if !repo.has_object(c) {
-            k.notes.push(format!("commit {c} is missing locally (a shallow clone?); the push may be refused"));
+            k.notes.push(format!(
+                "commit {c} is missing locally (a shallow clone?); the push may be refused"
+            ));
             continue;
         }
         out.push(c);
@@ -443,16 +560,34 @@ fn mark_known(repo: &gix::Repository, tree: ObjectId, known: &mut HashSet<Object
     }
 }
 
-fn add_object(repo: &gix::Repository, id: ObjectId, known: &HashSet<ObjectId>, queued: &mut HashSet<ObjectId>, out: &mut Vec<Obj>) -> Res<bool> {
+fn add_object(
+    repo: &gix::Repository,
+    id: ObjectId,
+    known: &HashSet<ObjectId>,
+    queued: &mut HashSet<ObjectId>,
+    out: &mut Vec<Obj>,
+) -> Res<bool> {
     if known.contains(&id) || !queued.insert(id) {
         return Ok(false);
     }
-    let o = repo.find_object(id).map_err(|x| format!("object {id}: {x}"))?;
-    out.push(Obj { kind: o.kind, data: o.data.clone(), id });
+    let o = repo
+        .find_object(id)
+        .map_err(|x| format!("object {id}: {x}"))?;
+    out.push(Obj {
+        kind: o.kind,
+        data: o.data.clone(),
+        id,
+    });
     Ok(true)
 }
 
-fn add_tree(repo: &gix::Repository, tree: ObjectId, known: &HashSet<ObjectId>, queued: &mut HashSet<ObjectId>, out: &mut Vec<Obj>) -> Res<()> {
+fn add_tree(
+    repo: &gix::Repository,
+    tree: ObjectId,
+    known: &HashSet<ObjectId>,
+    queued: &mut HashSet<ObjectId>,
+    out: &mut Vec<Obj>,
+) -> Res<()> {
     let mut stack = vec![tree];
     while let Some(t) = stack.pop() {
         if !add_object(repo, t, known, queued, out)? {
@@ -479,9 +614,17 @@ struct Snap {
 
 /// Read the worktree: tracked paths from the index, plus untracked paths that aren't ignored.
 /// Symlinks are recorded as links, never followed; nested repositories are left out.
-fn snapshot(repo: &gix::Repository, root: &Path, lim: Limits, notes: &mut Vec<String>) -> Res<Snap> {
+fn snapshot(
+    repo: &gix::Repository,
+    root: &Path,
+    lim: Limits,
+    notes: &mut Vec<String>,
+) -> Res<Snap> {
     let index = repo.index_or_empty().map_err(e)?;
-    let mut snap = Snap { files: BTreeMap::new(), data: BTreeMap::new() };
+    let mut snap = Snap {
+        files: BTreeMap::new(),
+        data: BTreeMap::new(),
+    };
     let mut total: u64 = 0;
     let mut tracked: HashSet<String> = HashSet::new();
     let mut gitlinks: BTreeMap<String, ObjectId> = BTreeMap::new();
@@ -493,7 +636,11 @@ fn snapshot(repo: &gix::Repository, root: &Path, lim: Limits, notes: &mut Vec<St
         tracked.insert(p);
     }
     let mut excludes = repo
-        .excludes(&index, None, gix::worktree::stack::state::ignore::Source::WorktreeThenIdMappingIfNotSkipped)
+        .excludes(
+            &index,
+            None,
+            gix::worktree::stack::state::ignore::Source::WorktreeThenIdMappingIfNotSkipped,
+        )
         .map_err(e)?;
     let mut skipped_big = 0usize;
     let mut skipped_cap = 0usize;
@@ -501,7 +648,9 @@ fn snapshot(repo: &gix::Repository, root: &Path, lim: Limits, notes: &mut Vec<St
 
     let mut read_file = |rel: &str, snap: &mut Snap, total: &mut u64| -> Res<()> {
         let path = root.join(rel);
-        let Ok(md) = std::fs::symlink_metadata(&path) else { return Ok(()) };
+        let Ok(md) = std::fs::symlink_metadata(&path) else {
+            return Ok(());
+        };
         let (mode, data) = if md.file_type().is_symlink() {
             let t = std::fs::read_link(&path).map_err(e)?;
             (0o120000, t.as_os_str().as_encoded_bytes().to_vec())
@@ -515,7 +664,11 @@ fn snapshot(repo: &gix::Repository, root: &Path, lim: Limits, notes: &mut Vec<St
                 return Ok(());
             }
             use std::os::unix::fs::PermissionsExt;
-            let mode = if md.permissions().mode() & 0o111 != 0 { 0o100755 } else { 0o100644 };
+            let mode = if md.permissions().mode() & 0o111 != 0 {
+                0o100755
+            } else {
+                0o100644
+            };
             (mode, std::fs::read(&path).map_err(e)?)
         } else {
             return Ok(());
@@ -543,8 +696,14 @@ fn snapshot(repo: &gix::Repository, root: &Path, lim: Limits, notes: &mut Vec<St
     // Untracked paths that aren't ignored.
     let mut stack: Vec<String> = vec![String::new()];
     while let Some(dir) = stack.pop() {
-        let abs = if dir.is_empty() { root.to_path_buf() } else { root.join(&dir) };
-        let Ok(rd) = std::fs::read_dir(&abs) else { continue };
+        let abs = if dir.is_empty() {
+            root.to_path_buf()
+        } else {
+            root.join(&dir)
+        };
+        let Ok(rd) = std::fs::read_dir(&abs) else {
+            continue;
+        };
         let mut names: Vec<_> = rd.filter_map(|x| x.ok()).collect();
         names.sort_by_key(|x| x.file_name());
         for ent in names {
@@ -552,13 +711,20 @@ fn snapshot(repo: &gix::Repository, root: &Path, lim: Limits, notes: &mut Vec<St
             if name == ".git" {
                 continue;
             }
-            let rel = if dir.is_empty() { name.clone() } else { format!("{dir}/{name}") };
+            let rel = if dir.is_empty() {
+                name.clone()
+            } else {
+                format!("{dir}/{name}")
+            };
             let Ok(ft) = ent.file_type() else { continue };
             if ft.is_dir() {
                 if gitlinks.contains_key(&rel) {
                     continue;
                 }
-                let excluded = excludes.at_entry(rel.as_str(), Some(gix::index::entry::Mode::DIR)).map(|p| p.is_excluded()).unwrap_or(false);
+                let excluded = excludes
+                    .at_entry(rel.as_str(), Some(gix::index::entry::Mode::DIR))
+                    .map(|p| p.is_excluded())
+                    .unwrap_or(false);
                 if excluded {
                     continue;
                 }
@@ -568,7 +734,10 @@ fn snapshot(repo: &gix::Repository, root: &Path, lim: Limits, notes: &mut Vec<St
                 }
                 stack.push(rel);
             } else if !tracked.contains(&rel) {
-                let excluded = excludes.at_entry(rel.as_str(), None).map(|p| p.is_excluded()).unwrap_or(false);
+                let excluded = excludes
+                    .at_entry(rel.as_str(), None)
+                    .map(|p| p.is_excluded())
+                    .unwrap_or(false);
                 if !excluded {
                     read_file(&rel, &mut snap, &mut total)?;
                 }
@@ -576,13 +745,23 @@ fn snapshot(repo: &gix::Repository, root: &Path, lim: Limits, notes: &mut Vec<St
         }
     }
     if skipped_big > 0 {
-        notes.push(format!("{skipped_big} file(s) over {} MiB left out", lim.file_bytes >> 20));
+        notes.push(format!(
+            "{skipped_big} file(s) over {} MiB left out",
+            lim.file_bytes >> 20
+        ));
     }
     if skipped_cap > 0 {
-        notes.push(format!("{skipped_cap} file(s) left out past the {} MiB / {} file cap", lim.total_bytes >> 20, lim.files));
+        notes.push(format!(
+            "{skipped_cap} file(s) left out past the {} MiB / {} file cap",
+            lim.total_bytes >> 20,
+            lim.files
+        ));
     }
     if !nested.is_empty() {
-        notes.push(format!("nested repositories left out (kept on their own): {}", nested.join(", ")));
+        notes.push(format!(
+            "nested repositories left out (kept on their own): {}",
+            nested.join(", ")
+        ));
     }
     Ok(snap)
 }
@@ -592,9 +771,15 @@ fn snapshot(repo: &gix::Repository, root: &Path, lim: Limits, notes: &mut Vec<St
 fn build_tree(snap: &Snap, prefix: &str, out: &mut Vec<Obj>) -> Res<ObjectId> {
     let mut entries: Vec<(String, u32, ObjectId)> = Vec::new();
     let mut subdirs: Vec<String> = Vec::new();
-    let start = if prefix.is_empty() { String::new() } else { format!("{prefix}/") };
+    let start = if prefix.is_empty() {
+        String::new()
+    } else {
+        format!("{prefix}/")
+    };
     for (path, (mode, id)) in snap.files.range(start.clone()..) {
-        let Some(rest) = path.strip_prefix(&start) else { break };
+        let Some(rest) = path.strip_prefix(&start) else {
+            break;
+        };
         match rest.split_once('/') {
             Some((d, _)) => {
                 if subdirs.last().map(|s| s.as_str()) != Some(d) {
@@ -604,19 +789,31 @@ fn build_tree(snap: &Snap, prefix: &str, out: &mut Vec<Obj>) -> Res<ObjectId> {
             None => {
                 entries.push((rest.to_string(), *mode, *id));
                 if let Some(data) = snap.data.get(id) {
-                    out.push(Obj { kind: Kind::Blob, data: data.clone(), id: *id });
+                    out.push(Obj {
+                        kind: Kind::Blob,
+                        data: data.clone(),
+                        id: *id,
+                    });
                 }
             }
         }
     }
     subdirs.dedup();
     for d in subdirs {
-        let sub = if prefix.is_empty() { d.clone() } else { format!("{prefix}/{d}") };
+        let sub = if prefix.is_empty() {
+            d.clone()
+        } else {
+            format!("{prefix}/{d}")
+        };
         let id = build_tree(snap, &sub, out)?;
         entries.push((d, 0o040000, id));
     }
     let data = encode_tree(entries.iter().map(|(n, m, i)| (n.as_str(), *m, *i)))?;
     let id = hash(Kind::Tree, &data)?;
-    out.push(Obj { kind: Kind::Tree, data, id });
+    out.push(Obj {
+        kind: Kind::Tree,
+        data,
+        id,
+    });
     Ok(id)
 }

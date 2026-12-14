@@ -1,0 +1,448 @@
+//! githostd end to end: the real binary, a fake githost (real git behind it) and a fake `claude`
+//! that behaves as Claude Code's docs describe. One agent is started, goes to sleep, is woken,
+//! stopped and retired, and each step is checked from githost's side.
+
+mod support;
+use serde_json::json;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use support::{Fake, git};
+
+struct Runner {
+    child: Child,
+    home: PathBuf,
+}
+
+impl Drop for Runner {
+    fn drop(&mut self) {
+        unsafe { libc::kill(self.child.id() as i32, libc::SIGTERM) };
+        let _ = self.child.wait();
+        if std::thread::panicking() {
+            eprintln!(
+                "--- runner log ---\n{}",
+                std::fs::read_to_string(self.home.join("runner.log")).unwrap_or_default()
+            );
+        }
+        let _ = std::fs::remove_dir_all(&self.home);
+    }
+}
+
+/// A short home: a Unix socket path must fit in about 100 bytes.
+fn home() -> PathBuf {
+    let base = if Path::new("/tmp/claude").is_dir() {
+        PathBuf::from("/tmp/claude")
+    } else {
+        std::env::temp_dir()
+    };
+    let h = base.join(format!(
+        "gd-{}-{}",
+        std::process::id(),
+        githostd::util::hex(&githostd::util::rand_bytes::<3>())
+    ));
+    std::fs::create_dir_all(&h).unwrap();
+    h.canonicalize().unwrap()
+}
+
+fn start_runner(fake: &Fake, extra: serde_json::Value, knobs: serde_json::Value) -> Runner {
+    start_runner_in(home(), fake, extra, knobs)
+}
+
+fn start_runner_in(
+    home: PathBuf,
+    fake: &Fake,
+    extra: serde_json::Value,
+    knobs: serde_json::Value,
+) -> Runner {
+    let fake_claude = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake-claude.ts");
+    let mut cfg = json!({
+        "host": fake.url,
+        "capacity": 2,
+        "claude": fake_claude,
+        "min_free_bytes": 0,
+        "tick_secs": 1,
+        "report_secs": 2,
+        "wake_check_secs": 6,
+        "pass_env": ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM"],
+        // This sandbox refuses to bind Unix sockets; the owner's machine uses the default.
+        "helper": "tcp:127.0.0.1:0",
+    });
+    for (k, v) in extra.as_object().unwrap() {
+        cfg[k] = v.clone();
+    }
+    std::fs::write(home.join("config.json"), cfg.to_string()).unwrap();
+    std::fs::write(home.join("runner-token"), &fake.runner_token).unwrap();
+    std::fs::create_dir_all(home.join("claude/fake")).unwrap();
+    std::fs::write(home.join("claude/fake/knobs.json"), knobs.to_string()).unwrap();
+    let child = Command::new(env!("CARGO_BIN_EXE_githostd"))
+        .args(["run", "--home"])
+        .arg(&home)
+        .env("CLAUDE_CONFIG_DIR", home.join("claude"))
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("CLAUDECODE", "1")
+        .env("CLAUDE_CODE_SESSION_ID", "the-outer-session")
+        .stdout(Stdio::null())
+        .stderr(std::fs::File::create(home.join("runner.log")).unwrap())
+        .spawn()
+        .unwrap();
+    Runner { child, home }
+}
+
+fn ack_of(fake: &Fake, job: &str, secs: u64) -> serde_json::Value {
+    fake.wait_call(secs, |c| c.1 == format!("/api/runner/jobs/{job}/ack"))
+        .2
+}
+
+fn alive(pid: i32) -> bool {
+    unsafe { libc::kill(pid, 0) == 0 }
+}
+
+fn records(r: &Runner) -> Vec<serde_json::Value> {
+    std::fs::read_to_string(r.home.join("records.jsonl"))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect()
+}
+
+#[test]
+fn an_agent_starts_sleeps_wakes_stops_and_retires() {
+    let fake = Fake::start();
+    fake.agent("alice", "unused-until-minted");
+    let url = fake.repo("work");
+    let r = start_runner(&fake, json!({}), json!({}));
+    let folder = r.home.join("agents/alice");
+    std::fs::create_dir_all(&folder).unwrap();
+    // What the fake session does: commit and push a branch (git asks githostd for the agent's
+    // credential), leave an uncommitted file, and leave a process running.
+    std::fs::write(
+        folder.join(".fake-claude.json"),
+        json!({
+            "write": { "work/new.txt": "pushed\n", "work/scratch.txt": "not committed\n" },
+            "git": [["-C", "work", "checkout", "-q", "-b", "topic"], ["-C", "work", "add", "new.txt"], ["-C", "work", "commit", "-qm", "topic"], ["-C", "work", "push", "-q", "origin", "topic"]],
+            "leave": ["sleep", "300"],
+            "idleMs": 1500
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    // Start.
+    fake.push_job(json!({ "id": "j1", "kind": "start", "agent": { "login": "alice", "name": "Alice" }, "session": "s-alice-1", "goal": { "repo": "work", "number": 1 }, "message": "Fix the thing.", "by": "owner", "repos": [{ "url": url }] }));
+    let a = ack_of(&fake, "j1", 60);
+    assert_eq!(a["ok"], true, "{a}");
+    let native = a["native_id"].as_str().unwrap().to_string();
+    assert_eq!(a["workdir"].as_str().unwrap(), folder.display().to_string());
+
+    // The session pushed with the credential the runner handed it.
+    let bare = fake.bare("work");
+    fake.wait_call(30, |c| {
+        c.1 == "/api/runner/sessions/s-alice-1/state" && c.2["state"] == "asleep"
+    });
+    assert_eq!(
+        git(
+            &bare,
+            &["log", "-1", "--format=%an <%ae>", "refs/heads/topic"]
+        ),
+        "Alice <alice@agents.invalid>"
+    );
+
+    // The session's settings: the platform's, built from nothing.
+    let settings: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(r.home.join("sessions/s-alice-1/settings.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(settings["autoMemoryEnabled"], false);
+    assert_eq!(settings["worktree"]["bgIsolation"], "none");
+    assert_eq!(
+        settings["sandbox"]["filesystem"]["allowWrite"],
+        json!([folder.display().to_string()])
+    );
+    let env = settings["env"].as_object().unwrap();
+    assert!(env.keys().all(|k| !k.starts_with("CLAUDE")), "{env:?}");
+    assert!(
+        !settings.to_string().contains("tok-"),
+        "a token was written into the session's settings"
+    );
+    let roster: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(r.home.join("claude/fake/roster.json")).unwrap())
+            .unwrap();
+    let row = &roster[0];
+    assert_eq!(row["sessionId"], native.as_str());
+    assert!(
+        row["prompt"]
+            .as_str()
+            .unwrap()
+            .contains("Your goal: work#1.")
+            && row["prompt"]
+                .as_str()
+                .unwrap()
+                .contains("From owner, who started you:\nFix the thing."),
+        "{row}"
+    );
+    assert_eq!(row["flags"]["noChrome"], true);
+
+    // Asleep: what it left running was stopped, with a record.
+    let swept = records(&r)
+        .into_iter()
+        .find(|v| v["state"] == "asleep")
+        .unwrap();
+    let pids: Vec<i32> = swept["swept"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["pid"].as_i64().unwrap() as i32)
+        .collect();
+    assert!(!pids.is_empty(), "nothing swept: {swept}");
+    assert!(
+        swept["swept"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["command"].as_str().unwrap().contains("sleep 300")),
+        "{swept}"
+    );
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert!(
+        pids.iter().all(|p| !alive(*p)),
+        "leftover still running: {pids:?}"
+    );
+
+    // Its transcript reached githost, and it shows the MCP connection got its token.
+    let t = String::from_utf8(
+        fake.state
+            .0
+            .lock()
+            .unwrap()
+            .transcripts
+            .get("s-alice-1")
+            .cloned()
+            .unwrap_or_default(),
+    )
+    .unwrap();
+    assert!(
+        t.contains("\"type\":\"mcp\"") && t.contains("\"ok\":true"),
+        "transcript: {t}"
+    );
+
+    // Wake: resumed by full id, and the MCP came back (no wake-check warning).
+    fake.push_job(json!({ "id": "j2", "kind": "wake", "agent": { "login": "alice" }, "session": "s-alice-1" }));
+    let a = ack_of(&fake, "j2", 60);
+    assert_eq!(a["ok"], true, "{a}");
+    fake.wait_call(30, |c| {
+        c.1 == "/api/runner/sessions/s-alice-1/state" && c.2["state"] == "running"
+    });
+    let t_len = |f: &Fake| {
+        f.state
+            .0
+            .lock()
+            .unwrap()
+            .transcripts
+            .get("s-alice-1")
+            .map(|v| {
+                String::from_utf8_lossy(v)
+                    .matches("\"type\":\"mcp\"")
+                    .count()
+            })
+            .unwrap_or(0)
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while t_len(&fake) < 2 && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    assert_eq!(t_len(&fake), 2, "the woken session didn't connect to MCP");
+
+    // Stop: the unpushed work is on ended/alice/<time>.
+    fake.push_job(json!({ "id": "j3", "kind": "stop", "agent": { "login": "alice" }, "session": "s-alice-1", "by": "owner" }));
+    let a = ack_of(&fake, "j3", 60);
+    assert_eq!(a["ok"], true, "{a}");
+    let kept = &a["kept"][0];
+    assert_eq!(kept["repo"], "work", "{a}");
+    assert_eq!(kept["result"], "kept", "{a}");
+    let branch = kept["ref"].as_str().unwrap();
+    assert!(branch.starts_with("ended/alice/20"), "{branch}");
+    assert_eq!(
+        git(
+            &bare,
+            &["show", &format!("refs/heads/{branch}:scratch.txt")]
+        ),
+        "not committed"
+    );
+    let msg = git(
+        &bare,
+        &["log", "-1", "--format=%B", &format!("refs/heads/{branch}")],
+    );
+    assert!(msg.contains("Session s-alice-1 stopped by owner."), "{msg}");
+    assert!(
+        fake.state
+            .0
+            .lock()
+            .unwrap()
+            .finals
+            .contains(&"s-alice-1".to_string()),
+        "transcript not closed"
+    );
+
+    // Retire: the folder is removed, with a record.
+    fake.push_job(
+        json!({ "id": "j4", "kind": "retire", "agent": { "login": "alice" }, "by": "owner" }),
+    );
+    let a = ack_of(&fake, "j4", 60);
+    assert_eq!(a["ok"], true, "{a}");
+    assert!(a["reclaimed"]["bytes"].as_u64().unwrap() > 0, "{a}");
+    assert!(!folder.exists());
+
+    // The reconcile reported to githost.
+    let rep = fake.wait_call(10, |c| c.1 == "/api/runner/report");
+    assert!(rep.2["disk_free"].as_u64().is_some(), "{rep:?}");
+}
+
+#[test]
+fn a_wake_that_loses_the_mcp_is_reported_and_a_copy_is_followed() {
+    let fake = Fake::start();
+    fake.agent("bob", "x");
+    let r = start_runner(
+        &fake,
+        json!({ "wake_check_secs": 3 }),
+        json!({ "resumeCopy": true }),
+    );
+    std::fs::create_dir_all(r.home.join("agents/bob")).unwrap();
+    std::fs::write(
+        r.home.join("agents/bob/.fake-claude.json"),
+        json!({ "idleMs": 800 }).to_string(),
+    )
+    .unwrap();
+    fake.push_job(
+        json!({ "id": "b1", "kind": "start", "agent": { "login": "bob" }, "session": "s-bob-1" }),
+    );
+    let a = ack_of(&fake, "b1", 60);
+    assert_eq!(a["ok"], true, "{a}");
+    let first = a["native_id"].as_str().unwrap().to_string();
+    fake.wait_call(30, |c| {
+        c.1 == "/api/runner/sessions/s-bob-1/state" && c.2["state"] == "asleep"
+    });
+
+    // Resume continues as a copy under a new id (Claude Code prints a `note:` line), and this
+    // time the session never asks for its token.
+    std::fs::write(
+        r.home.join("claude/fake/knobs.json"),
+        json!({ "resumeCopy": true, "skipMcp": true }).to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        r.home.join("agents/bob/.fake-claude.json"),
+        json!({ "idleMs": 20000 }).to_string(),
+    )
+    .unwrap();
+    fake.push_job(
+        json!({ "id": "b2", "kind": "wake", "agent": { "login": "bob" }, "session": "s-bob-1" }),
+    );
+    let a = ack_of(&fake, "b2", 60);
+    assert_eq!(a["ok"], true, "{a}");
+    assert_ne!(
+        a["native_id"].as_str().unwrap(),
+        first,
+        "the copy's id wasn't followed"
+    );
+    let w = fake.wait_call(30, |c| {
+        c.1 == "/api/runner/sessions/s-bob-1/state"
+            && c.2["why"]
+                .as_str()
+                .map(|w| w.contains("hasn't asked for its token"))
+                .unwrap_or(false)
+    });
+    assert!(
+        w.2["why"]
+            .as_str()
+            .unwrap()
+            .contains("resume_repeats_flags"),
+        "{w:?}"
+    );
+
+    // Stop it; nothing to keep (no repositories), and the folder stays for a later start.
+    fake.push_job(
+        json!({ "id": "b3", "kind": "stop", "agent": { "login": "bob" }, "session": "s-bob-1" }),
+    );
+    let a = ack_of(&fake, "b3", 60);
+    assert_eq!(a["ok"], true, "{a}");
+    assert!(r.home.join("agents/bob").exists());
+}
+
+#[test]
+fn refuses_to_start_on_a_full_disk_or_past_capacity() {
+    let fake = Fake::start();
+    fake.agent("carol", "x");
+    let r = start_runner(
+        &fake,
+        json!({ "min_free_bytes": u64::MAX / 2, "capacity": 1 }),
+        json!({}),
+    );
+    fake.push_job(json!({ "id": "c1", "kind": "start", "agent": { "login": "carol" }, "session": "s-carol-1" }));
+    let a = ack_of(&fake, "c1", 60);
+    assert_eq!(a["ok"], false, "{a}");
+    assert!(
+        a["error"].as_str().unwrap().contains("disk is nearly full"),
+        "{a}"
+    );
+    fake.push_job(json!({ "id": "c2", "kind": "start", "agent": { "login": "../escape" }, "session": "s-carol-2" }));
+    let a = ack_of(&fake, "c2", 60);
+    assert_eq!(a["ok"], false, "{a}");
+    drop(r);
+}
+
+#[test]
+fn a_runner_that_lost_its_record_takes_back_asleep_sessions_from_githost() {
+    let fake = Fake::start();
+    fake.agent("dana", "x");
+    let mut r = start_runner(&fake, json!({}), json!({}));
+    std::fs::create_dir_all(r.home.join("agents/dana")).unwrap();
+    std::fs::write(
+        r.home.join("agents/dana/.fake-claude.json"),
+        json!({ "idleMs": 500 }).to_string(),
+    )
+    .unwrap();
+    fake.push_job(
+        json!({ "id": "d1", "kind": "start", "agent": { "login": "dana" }, "session": "s-dana-1" }),
+    );
+    let a = ack_of(&fake, "d1", 60);
+    assert_eq!(a["ok"], true, "{a}");
+    fake.wait_call(30, |c| {
+        c.1 == "/api/runner/sessions/s-dana-1/state" && c.2["state"] == "asleep"
+    });
+
+    // The runner stops and its own record is lost; githost still has the session asleep.
+    unsafe { libc::kill(r.child.id() as i32, libc::SIGTERM) };
+    let _ = r.child.wait();
+    std::fs::remove_file(r.home.join("state.json")).unwrap();
+    let home = r.home.clone();
+    r.home = PathBuf::from("/nonexistent-kept-for-the-restart");
+    fake.state.0.lock().unwrap().calls.clear();
+    // githost also has a session whose folder isn't here: it can't be resumed on this runner.
+    fake.state.0.lock().unwrap().sessions.insert("s-erin-1".into(), json!({ "session": "s-erin-1", "agent": "erin", "state": "asleep", "native_id": "00000000-0000-4000-8000-000000000000" }));
+    let r2 = start_runner_in(home, &fake, json!({}), json!({}));
+    let rep = fake.wait_call(30, |c| c.1 == "/api/runner/report");
+    let by: std::collections::BTreeMap<String, serde_json::Value> = rep.2["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| (s["session"].as_str().unwrap().to_string(), s.clone()))
+        .collect();
+    assert_eq!(by["s-dana-1"]["state"], "asleep", "{rep:?}");
+    assert_eq!(by["s-erin-1"]["state"], "ended", "{rep:?}");
+    assert!(
+        by["s-erin-1"]["why"].as_str().unwrap().contains("folder"),
+        "{rep:?}"
+    );
+
+    // And it wakes with its conversation: resumed, not started fresh.
+    fake.push_job(
+        json!({ "id": "d2", "kind": "wake", "agent": { "login": "dana" }, "session": "s-dana-1" }),
+    );
+    let a = ack_of(&fake, "d2", 60);
+    assert_eq!(a["ok"], true, "{a}");
+    let roster: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(r2.home.join("claude/fake/roster.json")).unwrap())
+            .unwrap();
+    assert_eq!(roster.as_array().unwrap().len(), 1, "{roster}");
+    assert_eq!(roster[0]["runs"], 2, "{roster}");
+}

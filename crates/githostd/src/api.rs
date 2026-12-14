@@ -1,0 +1,251 @@
+//! The runner's side of githost's runner protocol (program project/runner, notebooks/server.md and
+//! local-runner.md). Every call is one request with the runner token; nothing here loops over
+//! sessions or agents on githost's side.
+
+use serde::{Deserialize, Serialize};
+use std::io::Read;
+use std::time::Duration;
+
+#[derive(Deserialize, Serialize, Clone, Debug, Default)]
+pub struct Agent {
+    pub login: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub email: Option<String>,
+}
+
+impl Agent {
+    pub fn email(&self) -> String {
+        self.email
+            .clone()
+            .unwrap_or_else(|| format!("{}@agents.invalid", self.login.replace('/', ".")))
+    }
+}
+
+#[derive(Deserialize, Serialize, Clone, Debug)]
+pub struct Repo {
+    pub url: String,
+    #[serde(default)]
+    pub dir: Option<String>,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct Job {
+    pub id: String,
+    /// start, wake, fresh, stop, retire.
+    pub kind: String,
+    pub agent: Agent,
+    /// The session the job is about (for `fresh`, the new one).
+    #[serde(default)]
+    pub session: Option<String>,
+    /// For `fresh`: the session it ends.
+    #[serde(default)]
+    pub ends: Option<String>,
+    #[serde(default)]
+    pub goal: Option<serde_json::Value>,
+    /// The starter's words, if any.
+    #[serde(default)]
+    pub message: Option<String>,
+    /// Who asked, for the record and the ended-work commit.
+    #[serde(default)]
+    pub by: Option<String>,
+    #[serde(default)]
+    pub repos: Vec<Repo>,
+}
+
+#[derive(Deserialize)]
+struct Take {
+    job: Option<Job>,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct Token {
+    pub token: String,
+    pub expires_at: i64,
+}
+
+#[derive(Deserialize, Default, Debug)]
+pub struct ReportAnswer {
+    /// Sessions githost has ended that the runner still holds live.
+    #[serde(default)]
+    pub stop: Vec<String>,
+    /// Sessions githost has no record of on this runner.
+    #[serde(default)]
+    pub unknown: Vec<String>,
+}
+
+/// A session as githost has it (`GET /api/runner`).
+#[derive(Deserialize, Clone, Debug)]
+pub struct KnownSession {
+    pub session: String,
+    pub agent: String,
+    pub state: String,
+    #[serde(default)]
+    pub native_id: Option<String>,
+}
+
+#[derive(Deserialize, Debug)]
+struct View {
+    #[serde(default)]
+    sessions: Vec<KnownSession>,
+}
+
+pub struct Client {
+    pub host: String,
+    token: String,
+    http: ureq::Agent,
+}
+
+pub type Res<T> = Result<T, String>;
+
+impl Client {
+    pub fn new(host: &str, token: &str) -> Client {
+        let http: ureq::Agent = ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(90)))
+            .http_status_as_error(false)
+            .build()
+            .into();
+        Client {
+            host: host.trim_end_matches('/').to_string(),
+            token: token.to_string(),
+            http,
+        }
+    }
+
+    fn post(&self, path: &str, body: &serde_json::Value) -> Res<serde_json::Value> {
+        let url = format!("{}{path}", self.host);
+        let mut r = self
+            .http
+            .post(&url)
+            .header("Authorization", format!("Bearer {}", self.token))
+            .send_json(body)
+            .map_err(|e| format!("{path}: {e}"))?;
+        let status = r.status().as_u16();
+        let mut s = String::new();
+        r.body_mut()
+            .as_reader()
+            .read_to_string(&mut s)
+            .map_err(|e| format!("{path}: {e}"))?;
+        if !(200..300).contains(&status) {
+            return Err(format!(
+                "{path}: githost answered {status}: {}",
+                s.chars().take(300).collect::<String>()
+            ));
+        }
+        if s.trim().is_empty() {
+            return Ok(serde_json::Value::Null);
+        }
+        serde_json::from_str(&s).map_err(|e| format!("{path}: {e}"))
+    }
+
+    /// The runner as githost has it: its sessions not ended.
+    pub fn view(&self) -> Res<Vec<KnownSession>> {
+        let url = format!("{}/api/runner", self.host);
+        let mut r = self
+            .http
+            .get(&url)
+            .header("Authorization", format!("Bearer {}", self.token))
+            .call()
+            .map_err(|e| format!("/api/runner: {e}"))?;
+        let status = r.status().as_u16();
+        let mut s = String::new();
+        r.body_mut()
+            .as_reader()
+            .read_to_string(&mut s)
+            .map_err(|e| e.to_string())?;
+        if status != 200 {
+            return Err(format!("/api/runner: githost answered {status}: {s}"));
+        }
+        let v: View = serde_json::from_str(&s).map_err(|e| format!("/api/runner: {e}"))?;
+        Ok(v.sessions)
+    }
+
+    /// Long-poll for a job, up to `wait` seconds.
+    pub fn take(&self, wait: u64) -> Res<Option<Job>> {
+        let v = self.post(
+            "/api/runner/jobs/take",
+            &serde_json::json!({ "wait": wait }),
+        )?;
+        let t: Take = serde_json::from_value(v).map_err(|e| format!("take: {e}"))?;
+        Ok(t.job)
+    }
+
+    pub fn ack(&self, job: &str, result: &serde_json::Value) -> Res<()> {
+        self.post(&format!("/api/runner/jobs/{job}/ack"), result)
+            .map(|_| ())
+    }
+
+    pub fn token(&self, session: &str) -> Res<Token> {
+        let v = self.post(
+            &format!("/api/runner/sessions/{session}/token"),
+            &serde_json::json!({}),
+        )?;
+        serde_json::from_value(v).map_err(|e| format!("token: {e}"))
+    }
+
+    pub fn state(&self, session: &str, state: &str, why: Option<&str>) -> Res<()> {
+        let mut b = serde_json::json!({ "state": state });
+        if let Some(w) = why {
+            b["why"] = w.into();
+        }
+        self.post(&format!("/api/runner/sessions/{session}/state"), &b)
+            .map(|_| ())
+    }
+
+    pub fn report(&self, body: &serde_json::Value) -> Res<ReportAnswer> {
+        let v = self.post("/api/runner/report", body)?;
+        Ok(serde_json::from_value(v).unwrap_or_default())
+    }
+
+    /// Append transcript bytes at `offset`. On a 409 githost says how much it has, returned as `Err(Ok(have))`.
+    pub fn transcript(
+        &self,
+        session: &str,
+        offset: u64,
+        bytes: &[u8],
+        last: bool,
+    ) -> Result<(), Result<u64, String>> {
+        let url = format!(
+            "{}/api/runner/sessions/{session}/transcript?offset={offset}{}",
+            self.host,
+            if last { "&final=1" } else { "" }
+        );
+        let mut r = self
+            .http
+            .put(&url)
+            .header("Authorization", format!("Bearer {}", self.token))
+            .header("Content-Type", "application/x-ndjson")
+            .send(bytes)
+            .map_err(|e| Err(format!("transcript: {e}")))?;
+        let status = r.status().as_u16();
+        let mut s = String::new();
+        let _ = r.body_mut().as_reader().read_to_string(&mut s);
+        match status {
+            200..=299 => Ok(()),
+            409 => Err(serde_json::from_str::<serde_json::Value>(&s)
+                .ok()
+                .and_then(|v| v["have"].as_u64())
+                .ok_or_else(|| format!("transcript: 409 {s}"))),
+            _ => Err(Err(format!("transcript: githost answered {status}: {s}"))),
+        }
+    }
+
+    /// Register a runner with a person's token (`POST /api/v3/user/runners`).
+    pub fn register(
+        host: &str,
+        person_token: &str,
+        name: &str,
+        capacity: usize,
+    ) -> Res<(String, String)> {
+        let c = Client::new(host, person_token);
+        let v = c.post(
+            "/api/v3/user/runners",
+            &serde_json::json!({ "name": name, "kind": "local", "capacity": capacity }),
+        )?;
+        match (v["id"].as_str(), v["token"].as_str()) {
+            (Some(i), Some(t)) => Ok((i.to_string(), t.to_string())),
+            _ => Err(format!("register: unexpected answer {v}")),
+        }
+    }
+}
