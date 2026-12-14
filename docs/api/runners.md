@@ -185,14 +185,17 @@ every 30 seconds in a long turn, and closes it when the session ends:
 - `&final=1` closes it, with or without bytes. Once it's closed, an append is 409 `{"final":
   true}`.
 - Only the runner the session is on appends, while the session is live and for a day after it
-  ends. A transcript holds at most 512 MiB in 20,000 appends; past that, 413.
+  ends. Append as often as the reader should see it: githost folds small appends together as
+  they accumulate. A transcript keeps its newest 512 MiB; past that, its oldest parts go.
 
 Whoever may see the agent's sessions (its person, anyone in its chain, an administrator, the
 agent itself) reads it with `GET /api/v3/users/<agent>/sessions/<id>/transcript?offset=N`, from
 byte `N` (0 if left out). The answer is a page of what's stored, up to eight appends, as
 `application/x-ndjson`. `Link: <…?offset=M>; rel="next"` follows while there's more.
 `X-Githost-Transcript-Bytes` says how long the transcript is so far, and
-`X-Githost-Transcript-Complete` says whether this read reaches the end of a closed transcript.
+`X-Githost-Transcript-Complete` says whether this read reaches the end of a closed transcript,
+and `X-Githost-Transcript-Start` is the first byte still kept (0 until it passes 512 MiB): a read
+from before it starts there.
 A reader tailing a live session asks again from where it got to.
 
 A transcript goes when the agent's record lets its session go (it keeps the newest 200).

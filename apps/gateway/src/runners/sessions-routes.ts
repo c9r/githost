@@ -377,6 +377,8 @@ async function transcript(c: V3Ctx): Promise<Response> {
   const headers = new Headers({
     "content-type": "application/x-ndjson",
     "x-githost-transcript-bytes": String(p.bytes),
+    // The first byte still kept: past 512 MiB the oldest parts go, and a read starts here.
+    "x-githost-transcript-start": String(p.keptFrom),
     "x-githost-transcript-complete": String(p.final && next >= p.bytes),
   });
   if (next < p.bytes) {

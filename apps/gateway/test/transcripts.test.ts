@@ -1,7 +1,12 @@
 // A session's transcript (program projects/runner/issues/transcripts.md): the runner appends it by
 // offset, so a retry repeats nothing, and closes it; whoever may see the agent's sessions reads it
 // a page at a time; parts of sessions the record lets go are deleted from R2 by a retention pass.
-import { env, runInDurableObject, SELF } from "cloudflare:test";
+import {
+  env,
+  runDurableObjectAlarm,
+  runInDurableObject,
+  SELF,
+} from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { accountStub } from "../src/env";
 import * as TranscriptsSql from "../src/runners/transcripts-sql";
@@ -220,24 +225,124 @@ describe("a session's transcript", () => {
     const { agent, runner, session } = await running("tr-gone");
     await put(runner, session, 0, "one\n");
     await put(runner, session, 4, "two\n");
-    const key = TranscriptsSql.partKey(agent, session, 4);
+    const part = (start: number) =>
+      TranscriptsSql.partKey(agent, session, {
+        start,
+        length: 4,
+        merged: false,
+      });
+    const key = part(4);
     expect(await env.PACKS.head(key)).not.toBeNull();
     await runInDurableObject(accountStub(env, agent), async (_, state) => {
       const sql = state.storage.sql;
       // As the record's own prune does past KEEP_SESSIONS.
       sql.exec("DELETE FROM sessions WHERE id = ?", session);
-      expect(TranscriptsSql.prune(sql, agent)).toBe(true);
+      const now = Date.now();
+      expect(TranscriptsSql.prune(sql, agent, now)).toBe(true);
       expect(TranscriptsSql.get(sql, session).parts).toBe(0);
+      // Kept for reads that listed them, then deleted.
+      expect(await TranscriptsSql.dropGone(sql, env.PACKS, now)).toBe(
+        now + TranscriptsSql.GONE_GRACE_MS,
+      );
+      expect(await env.PACKS.head(key)).not.toBeNull();
       expect(
-        await TranscriptsSql.dropGone(sql, env.PACKS, Date.now()),
+        await TranscriptsSql.dropGone(
+          sql,
+          env.PACKS,
+          now + TranscriptsSql.GONE_GRACE_MS,
+        ),
       ).toBeNull();
       expect(
         sql.exec("SELECT count(*) AS n FROM transcript_gone").one().n,
       ).toBe(0);
     });
     expect(await env.PACKS.head(key)).toBeNull();
-    expect(
-      await env.PACKS.head(TranscriptsSql.partKey(agent, session, 0)),
-    ).toBeNull();
+    expect(await env.PACKS.head(part(0))).toBeNull();
+  });
+
+  it("merges a run of small appends into one part, and the transcript reads the same", async () => {
+    const { person, agent, runner, session } = await running("tr-merge");
+    const lines = Array.from(
+      { length: TranscriptsSql.MERGE_AT },
+      (_, i) => `{"turn":${i}}\n`,
+    );
+    let at = 0;
+    for (const l of lines) {
+      await put(runner, session, at, l);
+      at += l.length;
+    }
+    const stub = accountStub(env, agent);
+    const parts = () =>
+      runInDurableObject(stub, (_, state) =>
+        state.storage.sql
+          .exec<{ start: number; length: number; merged: number }>(
+            "SELECT start, length, merged FROM transcript_parts WHERE session = ? ORDER BY start",
+            session,
+          )
+          .toArray(),
+      );
+    expect(await parts()).toHaveLength(TranscriptsSql.MERGE_AT);
+    // The alarm merges the run's first MERGE_PARTS into one.
+    expect(await runDurableObjectAlarm(stub)).toBe(true);
+    const after = await parts();
+    expect(after).toHaveLength(
+      TranscriptsSql.MERGE_AT - TranscriptsSql.MERGE_PARTS + 1,
+    );
+    const head = after[0]!;
+    expect(head).toMatchObject({ start: 0, merged: 1 });
+    expect(head.length).toBe(
+      lines.slice(0, TranscriptsSql.MERGE_PARTS).join("").length,
+    );
+    // It reads the same, whole and from inside the merged part.
+    let text = "";
+    let from = 0;
+    for (let i = 0; i < 4; i++) {
+      const r = await read(person, agent, session, from);
+      text += r.text;
+      const next = /<([^>]+)>; rel="next"/.exec(r.link ?? "")?.[1];
+      if (next === undefined) break;
+      from = Number(new URL(next).searchParams.get("offset"));
+    }
+    expect(text).toBe(lines.join(""));
+    const inside = await read(person, agent, session, 5);
+    const end = Number(
+      new URL(/<([^>]+)>/.exec(inside.link ?? "")![1]!).searchParams.get(
+        "offset",
+      ),
+    );
+    expect(inside.text).toBe(lines.join("").slice(5, end));
+    // Appending goes on where it ended.
+    expect((await put(runner, session, at, "{}\n")).json).toMatchObject({
+      bytes: at + 3,
+    });
+  });
+
+  it("keeps the newest bytes: past the most it keeps, the oldest parts go", async () => {
+    const { agent, session } = await running("tr-long");
+    await runInDurableObject(accountStub(env, agent), (_, state) => {
+      const sql = state.storage.sql;
+      const piece = TranscriptsSql.MAX_PIECE;
+      const n = TranscriptsSql.MAX_BYTES / piece + 2;
+      for (let i = 0; i < n; i++)
+        expect(
+          TranscriptsSql.append(
+            sql,
+            agent,
+            session,
+            i * piece,
+            piece,
+            false,
+            0,
+          ),
+        ).toMatchObject({ ok: true, gone: i >= n - 2 });
+      const t = TranscriptsSql.get(sql, session);
+      expect(t.bytes).toBe(n * piece);
+      expect(t.keptFrom).toBe(2 * piece);
+      expect(t.bytes - t.keptFrom).toBe(TranscriptsSql.MAX_BYTES);
+      expect(t.parts).toBe(n - 2);
+      expect(
+        sql.exec("SELECT count(*) AS n FROM transcript_gone").one().n,
+      ).toBe(2);
+    });
   });
 });
