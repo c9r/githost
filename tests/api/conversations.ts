@@ -1623,4 +1623,74 @@ export async function run(t: Helpers) {
       );
     },
   );
+
+  await check(
+    "conversations: an issue file is open or closed by its own project's schema, in GET /issues and the Issues tab",
+    async () => {
+      const S = `${R}-states`;
+      await ok("POST", "/api/repos", {
+        body: { name: S, writers: [writer.name], readers: [] },
+      });
+      const as = { auth: bearer(writer) };
+      const w = join(tmp, "conversations-states");
+      await git(tmp, "init", "-q", "-b", "main", w);
+      const at = (p: string, text: string) => {
+        mkdirSync(join(w, p, ".."), { recursive: true });
+        writeFileSync(join(w, p), text);
+      };
+      at(".githost/config", "status: STATUS.md\nissues: issues/\n");
+      at("STATUS.md", "# States\n");
+      at("issues/root.md", "---\nstate: todo\n---\n# At the root\n");
+      // Geo closes at `shipped`; the root's default closes at `done`.
+      at("projects/geo/STATUS.md", "# Geo\n");
+      at(
+        "projects/geo/issues/schema.yaml",
+        "properties:\n  state:\n    enum: [todo, shipped]\n",
+      );
+      at("projects/geo/issues/tiles.md", "---\nstate: shipped\n---\n# Tiles\n");
+      await git(w, "add", ".");
+      await git(
+        w,
+        "commit",
+        "-qm",
+        "two projects' issues",
+        `--author=${writer.name} <${writer.name}@agents.invalid>`,
+      );
+      await git(w, "push", "-q", remote(S, writer), "main");
+      const tiles = (
+        await until(
+          () =>
+            call<Conversation>(
+              "GET",
+              `/api/repos/${S}/conversations/${enc("file:projects/geo/issues/tiles.md")}`,
+              as,
+            ),
+          (x) => x.status === 200 && x.json.subject.number !== null,
+          "geo's issue indexed",
+        )
+      ).json.subject;
+      const nums = async (q: string) =>
+        (
+          await ok<{ number: number }[]>(
+            "GET",
+            `/api/repos/${S}/issues?${q}`,
+            as,
+          )
+        ).map((i) => i.number);
+      const tab = async (q: string) =>
+        (
+          await ok<SubjectPage>("GET", `/api/repos/${S}/conversations?${q}`, as)
+        ).subjects.map((x) => x.id);
+      eq(
+        [
+          tiles.state,
+          (await nums("state=closed")).includes(tiles.number ?? 0),
+          (await nums("state=open")).includes(tiles.number ?? 0),
+          await tab("state=closed"),
+        ],
+        ["closed", true, false, ["file:projects/geo/issues/tiles.md"]],
+        "shipped closes geo's issue: GET /issues and the Issues tab agree with the issue itself",
+      );
+    },
+  );
 }

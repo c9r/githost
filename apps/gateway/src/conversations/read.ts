@@ -316,6 +316,8 @@ type Part = {
   /** Whether a row is closed, and what that expression binds. */
   closed: string;
   closedArgs: (string | null)[];
+  /** What `from` binds before its WHERE (a join's parameters). */
+  fromArgs: (string | number | null)[];
   args: (string | number | null)[];
 };
 
@@ -324,6 +326,7 @@ type Part = {
  * one), read by one schema's keys, with its number when it has one. Logins and labels lowercased.
  */
 function filePart(
+  sql: SqlStorage,
   keys: NonNullable<ReturnType<typeof record.issueKeys>>,
   f: {
     project: string | undefined;
@@ -335,8 +338,25 @@ function filePart(
 ): Part {
   const who = f.assignee;
   const author = f.author;
-  // Keys go into JSON paths, so only record.ts's KEY-checked names are used.
-  const col = `COALESCE(json_extract(i.front, '$."${keys.column}"[0]'), json_extract(i.front, '$."${keys.column}"'))`;
+  // Each file's own project's state key and closing value (record.ts issueKeys), as the board
+  // reads them: a subproject whose schema closes with `shipped` is closed at `shipped`. Keys go
+  // into JSON paths, so only record.ts's KEY-checked names are used; a project the map misses
+  // reads by `keys`, the page's.
+  const own = JSON.stringify(
+    sql
+      .exec<{ project: string }>(
+        "SELECT DISTINCT project FROM record_issues WHERE kind = 'issue'",
+      )
+      .toArray()
+      .flatMap(({ project }) => {
+        const k = record.issueKeys(sql, project);
+        return k === null ? [] : [{ p: project, k: k.column, c: k.closed }];
+      }),
+  );
+  const key = `COALESCE(sk.k, '${keys.column}')`;
+  // Without a closing value (a schema with no state enum) nothing is closed: x IS NULL is false.
+  const closedOf = `(CASE WHEN sk.p IS NULL THEN ${keys.closed === null ? "NULL" : `'${keys.closed.replace(/'/g, "''")}'`} ELSE sk.c END)`;
+  const col = `COALESCE(json_extract(i.front, '$."' || ${key} || '"[0]'), json_extract(i.front, '$."' || ${key} || '"'))`;
   const rnk = `COALESCE(json_extract(i.front, '$."${keys.order}"[0]'), json_extract(i.front, '$."${keys.order}"'))`;
   // The due key goes into a JSON path too: the default's name when it isn't a plain one.
   const dueKey = /^[A-Za-z0-9_-]{1,64}$/.test(keys.due) ? keys.due : "due";
@@ -371,14 +391,17 @@ function filePart(
   // Without a closing value (a schema with no state enum) nothing is closed: x IS NULL is false.
   return {
     select: `SELECT 'file' AS kind, i.path, fn.number AS number, i.project, i.branch, i.title, ${col} AS col, ${rnk} AS rnk,
-       COALESCE(${col}, '') IS ? AS closed, ${lists("assignees")} AS assignees, ${lists("labels")} AS labels,
+       COALESCE(${col}, '') IS ${closedOf} AS closed, ${lists("assignees")} AS assignees, ${lists("labels")} AS labels,
        i.asked_author AS author, NULL AS author_kind, cp.agent AS pusher, i.asked_at AS created,
        MAX(i.at, COALESCE((SELECT MAX(COALESCE(c.asked_at, c.at)) FROM record_issues c WHERE c.kind = 'comment' AND c.issue = i.path), 0)) AS updated,
        (SELECT COUNT(*) FROM record_issues c WHERE c.kind = 'comment' AND c.issue = i.path) AS comments,
        CAST(COALESCE(json_extract(i.front, '$."${dueKey}"[0]'), json_extract(i.front, '$."${dueKey}"')) AS TEXT) AS due, i.diverged AS diverged`,
-    from: `FROM record_issues i LEFT JOIN commit_pushes cp ON cp.oid = i.asked_sha LEFT JOIN file_numbers fn ON fn.path = i.path WHERE ${where}`,
-    closed: `COALESCE(${col}, '') IS ?`,
-    closedArgs: [keys.closed],
+    from: `FROM record_issues i LEFT JOIN commit_pushes cp ON cp.oid = i.asked_sha LEFT JOIN file_numbers fn ON fn.path = i.path
+       LEFT JOIN (SELECT json_extract(value, '$.p') AS p, json_extract(value, '$.k') AS k, json_extract(value, '$.c') AS c FROM json_each(?)) sk ON sk.p = i.project
+       WHERE ${where}`,
+    closed: `COALESCE(${col}, '') IS ${closedOf}`,
+    closedArgs: [],
+    fromArgs: [own],
     args,
   };
 }
@@ -406,7 +429,7 @@ export function listSubjects(sql: SqlStorage, f: SubjectFilter): SubjectPage {
   const author = f.author?.replace(/^@/, "").toLowerCase();
   if (files)
     parts.push(
-      filePart(keys, {
+      filePart(sql, keys, {
         project: f.project,
         assignee: who,
         labels: label === undefined ? [] : [label],
@@ -454,6 +477,7 @@ export function listSubjects(sql: SqlStorage, f: SubjectFilter): SubjectPage {
       from: `FROM issues n WHERE ${where}`,
       closed: "n.state = 'closed'",
       closedArgs: [],
+      fromArgs: [],
       args,
     });
   }
@@ -473,6 +497,7 @@ export function listSubjects(sql: SqlStorage, f: SubjectFilter): SubjectPage {
   // Bound in the SQL's order: the select's `closed`, the WHERE, then the state filter.
   const bound = (p: Part) => [
     ...p.closedArgs,
+    ...p.fromArgs,
     ...p.args,
     ...(f.state === "all" ? [] : p.closedArgs),
   ];
@@ -494,7 +519,7 @@ export function listSubjects(sql: SqlStorage, f: SubjectFilter): SubjectPage {
   const tally = sql
     .exec<{ closed: number; n: number }>(
       `SELECT closed, COUNT(*) AS n FROM (${parts.map((p) => `SELECT ${p.closed} AS closed ${p.from}`).join(" UNION ALL ")}) GROUP BY closed`,
-      ...parts.flatMap((p) => [...p.closedArgs, ...p.args]),
+      ...parts.flatMap((p) => [...p.closedArgs, ...p.fromArgs, ...p.args]),
     )
     .toArray();
   const more = rows.length > PAGE;
@@ -548,7 +573,7 @@ export function listNumbered(
     };
   }
   const db = issueFilter(q);
-  const fp = filePart(keys, {
+  const fp = filePart(sql, keys, {
     project: undefined,
     assignee: q.assignee?.replace(/^@/, "").toLowerCase(),
     labels: (q.labels ?? []).map((l) => l.toLowerCase()),
@@ -576,6 +601,7 @@ export function listNumbered(
   const bound = [
     ...db.args,
     ...fp.closedArgs,
+    ...fp.fromArgs,
     ...fp.args,
     ...(q.since !== undefined ? [q.since] : []),
   ];
@@ -607,6 +633,7 @@ export function listNumbered(
           .exec<Row & { body: string }>(
             `${fp.select}, i.body AS body ${fp.from.replace(/ WHERE .*$/s, "")} WHERE i.kind = 'issue' AND i.path IN (SELECT value FROM json_each(?))`,
             ...fp.closedArgs,
+            ...fp.fromArgs,
             JSON.stringify(paths),
           )
           .toArray()
