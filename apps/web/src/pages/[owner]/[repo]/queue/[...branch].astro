@@ -38,11 +38,13 @@ const why = (e: QueueEntry): { text: string; tone: "ok" | "bad" | "author" | nul
 <Layout title={`Merge queue · ${q.branch} · ${name}`} repo={{ name, tab: "pulls", detail: repo }}>
   <div class="stack-lg">
     <PageHeader title={`Merge queue for ${q.branch}`} description={`Merges by ${method}${checks.length ? `, once ${checks.length === 1 ? "the required check passes" : "the required checks pass"} on each queued merge: ${checks.join(", ")}` : ""}.`} />
-    <ListSheet caption={`Pull requests in the ${q.branch} merge queue, in order`} empty={q.entries.length === 0}>
-      <p slot="tabs" class="mq-count">{q.entries.length === 0 ? "Empty" : `${q.entries.length} in line`}</p>
-      <Blankslate slot="empty" level={2} icon="git-merge" title={`Nothing is queued for ${q.branch}`}>
+    {/* An empty queue is its empty state alone: a sheet head saying "Empty" over it said it twice. */}
+    {q.entries.length === 0 ? (
+      <Blankslate level={2} icon="git-merge" title={`Nothing is queued for ${q.branch}`}>
         On a pull request into {q.branch}, choose <strong>Merge when ready</strong>, or run <code>gh pr merge --auto</code>: it joins once it's ready.
       </Blankslate>
+    ) : <ListSheet caption={`Pull requests in the ${q.branch} merge queue, in order`}>
+      <p slot="tabs" class="mq-count">{q.entries.length} in line</p>
       {q.entries.map((e) => {
         const w = why(e);
         const g = e.merge_group;
@@ -58,12 +60,12 @@ const why = (e: QueueEntry): { text: string; tone: "ok" | "bad" | "author" | nul
           </ListRow>
         );
       })}
-    </ListSheet>
+    </ListSheet>}
     <p class="muted mq-how">Each pull request is tested on top of those ahead of it, on a <code>gh-readonly-queue/{q.branch}/…</code> branch, then {q.branch} moves to it, in order. One that fails leaves, and those behind it are rebuilt without it.</p>
   </div>
 </Layout>
 <style>
   /* How the queue works: the page's one explanation, at the size of the description above. */
-  .mq-how { margin: 0; font-size: var(--text-sm); }
+  .mq-how { font-size: var(--text-sm); }
   .mq-count { margin: 0; font-size: var(--text-sm); font-weight: var(--fw-medium); color: var(--fg-default); min-height: 2rem; display: flex; align-items: center; }
 </style>
