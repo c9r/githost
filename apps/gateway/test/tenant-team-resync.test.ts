@@ -11,8 +11,10 @@ import {
 } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { TEAM_PAGE_MAX } from "../src/accounts/account";
-import { accountStub, tenantStub } from "../src/env";
-import type { Tenant } from "../src/tenant";
+import { accountStub, repoStub, tenantStub } from "../src/env";
+import { repoIdentity } from "../src/events/emit";
+import type { Repo } from "../src/repo";
+import { GAP_MS, type Tenant } from "../src/tenant";
 
 const ADMIN = { authorization: "Bearer test-admin" };
 
@@ -154,5 +156,134 @@ describe("tenant team resync", () => {
     expect(one.seq).toBeGreaterThan(0);
     const two = await a.teamPage([1, "y"], 2);
     expect([two.rows, two.done]).toEqual([[{ tid: 2, login: "x" }], true]);
+  });
+
+  it("a repository whose event was lost for good is resynced from its Repo DO, even gone quiet: a lost revoke ends", async () => {
+    const owner = await post("/api/users", { login: "lost-owner" }, ADMIN);
+    const auth = { authorization: `Bearer ${String(owner.token)}` };
+    await post(
+      "/api/repos",
+      { owner: "lost-owner", name: "svc", visibility: "private" },
+      auth,
+    );
+    const rid = await runInDurableObject(
+      repoStub(env, "lost-owner/svc"),
+      (_r: Repo, s) => repoIdentity(s.storage.sql)!.id!,
+    );
+    const t = tenantStub(env, 9102);
+    const old = Date.now() - GAP_MS - 5000;
+    await runInDurableObject(t, (_t: Tenant, s) => {
+      const sql = s.storage.sql;
+      sql.exec(
+        "INSERT INTO repos (id, repo, owner, visibility) VALUES (?, 'lost-owner/svc', 'lost-owner', 'public')",
+        rid,
+      );
+      // zed's grant; the event revoking it (seq 2) was lost, and seq 3 came: a gap, now old.
+      sql.exec(
+        "INSERT INTO access (rid, login, role, exact, refs, seq) VALUES (?, 'zed', 'reader', 'read', NULL, 1)",
+        rid,
+      );
+      sql.exec("UPDATE repos SET applied_seq = 1 WHERE id = ?", rid);
+      sql.exec(
+        "INSERT INTO seq_early (rid, seq, at) VALUES (?, 3, ?)",
+        rid,
+        old,
+      );
+      sql.exec("DELETE FROM jobs");
+      return s.storage.setAlarm(Date.now());
+    });
+    await runDurableObjectAlarm(t); // identity and collaborators
+    await runDurableObjectAlarm(t); // team grants
+    const after = await runInDurableObject(t, (_t: Tenant, s) => {
+      const sql = s.storage.sql;
+      return {
+        zed: sql
+          .exec("SELECT role FROM access WHERE rid = ? AND login = 'zed'", rid)
+          .toArray(),
+        repo: sql
+          .exec(
+            "SELECT visibility, applied_seq AS p FROM repos WHERE id = ?",
+            rid,
+          )
+          .one(),
+        jobs: sql.exec("SELECT kind, arg FROM jobs ORDER BY id").toArray(),
+        early: sql.exec("SELECT 1 FROM seq_early").toArray().length,
+      };
+    });
+    expect(after).toEqual({
+      zed: [{ role: null }],
+      // The Repo DO's visibility, over the tenant's stale copy; the prefix past the gap.
+      repo: { visibility: "private", p: 3 },
+      jobs: [{ kind: "repo", arg: String(rid) }],
+      early: 0,
+    });
+  });
+
+  it("an org event lost for good resyncs the org's members, then its teams: a lost removal ends", async () => {
+    const org = "lost-org";
+    const owner = await post("/api/users", { login: `${org}-owner` }, ADMIN);
+    const made = await post(
+      "/api/orgs",
+      { login: org, baseRole: "none" },
+      { authorization: `Bearer ${String(owner.token)}` },
+    );
+    const id = Number(made.id);
+    expect(id).toBeGreaterThan(0);
+    const t = tenantStub(env, id);
+    const old = Date.now() - GAP_MS - 5000;
+    await runInDurableObject(t, (_t: Tenant, s) => {
+      const sql = s.storage.sql;
+      sql.exec(
+        "INSERT OR IGNORE INTO tenant_meta (k, v) VALUES ('tenant', ?)",
+        String(id),
+      );
+      sql.exec(
+        "INSERT INTO accounts (login, id, type, bot_owner, seq) VALUES (?, ?, 'Organization', NULL, 1) ON CONFLICT (login) DO NOTHING",
+        org,
+        id,
+      );
+      // zed's removal from the org was lost; a later org event came: a gap, now old.
+      sql.exec(
+        "INSERT INTO org_members (login, role, seq) VALUES ('zed', 'member', 1) ON CONFLICT (login) DO UPDATE SET role = 'member', seq = 1",
+      );
+      sql.exec(
+        "INSERT INTO team_members (tid, login, present, seq) VALUES (1, 'zed', 1, 1)",
+      );
+      sql.exec(
+        "INSERT OR REPLACE INTO tenant_meta (k, v) VALUES ('org_applied', '1')",
+      );
+      sql.exec("INSERT INTO seq_early (rid, seq, at) VALUES (0, 3, ?)", old);
+      sql.exec("DELETE FROM jobs");
+      return s.storage.setAlarm(Date.now());
+    });
+    await runDurableObjectAlarm(t); // members
+    await runDurableObjectAlarm(t); // teams
+    const after = await runInDurableObject(t, (_t: Tenant, s) => {
+      const sql = s.storage.sql;
+      return {
+        zed: sql
+          .exec(
+            "SELECT role, left_seq > 0 AS left FROM org_members WHERE login = 'zed'",
+          )
+          .one(),
+        owner: sql
+          .exec("SELECT role FROM org_members WHERE login = ?", `${org}-owner`)
+          .toArray(),
+        team: sql
+          .exec("SELECT present FROM team_members WHERE login = 'zed'")
+          .one(),
+        resyncs: sql
+          .exec(
+            "SELECT kind FROM jobs WHERE kind IN ('members', 'teams', 'sync')",
+          )
+          .toArray(),
+      };
+    });
+    expect(after).toEqual({
+      zed: { role: null, left: 1 },
+      owner: [{ role: "admin" }],
+      team: { present: 0 },
+      resyncs: [],
+    });
   });
 });

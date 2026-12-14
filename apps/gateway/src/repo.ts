@@ -154,6 +154,7 @@ import {
   Outbox,
   recentEvents,
   REPO_EVENTS_MAX,
+  lastSeq,
   repoIdentity,
   setRepoIdentity,
   storedEvent,
@@ -196,6 +197,11 @@ import * as wt from "./watches/store";
 
 /** Refs per page of a streamed advertisement (~80 bytes each on the wire). */
 export const ADVERTISE_PAGE = 2000;
+/**
+ * Collaborators or team grants a tenant's resync takes a call (accessPage). Team grants page by
+ * team id without an index: a repository has few, and a resync runs only after a lost event.
+ */
+export const ACCESS_PAGE_MAX = 500;
 
 export type RefRow = {
   name: string;
@@ -979,6 +985,53 @@ export class Repo extends CountedDurableObject<Env> {
         },
       }),
     );
+  }
+
+  /**
+   * A page of this repository's access as its tenant keeps a copy of it (tenant.ts resyncRepo): its
+   * collaborators by lowercased login, or its team grants by team id, after `after`, with its
+   * identity, as of `seq`, its last event seq. Null before it has an identity. Local SQL only.
+   */
+  accessPage(
+    kind: "collaborators" | "teams",
+    after: string,
+    limit: number,
+  ): {
+    id: number | undefined;
+    full_name: string;
+    visibility: "private" | "public";
+    seq: number;
+    rows: { key: string; role: string; refs: string | null }[];
+    done: boolean;
+  } | null {
+    const repo = repoIdentity(this.sql);
+    if (repo === undefined) return null;
+    const n = Math.max(1, Math.min(limit, ACCESS_PAGE_MAX));
+    const rows =
+      kind === "collaborators"
+        ? this.sql
+            .exec<{ key: string; role: string; refs: string | null }>(
+              "SELECT login_lc AS key, role, refs FROM collaborators WHERE login_lc > ? ORDER BY login_lc LIMIT ?",
+              after,
+              n + 1,
+            )
+            .toArray()
+        : this.sql
+            .exec<{ key: number; role: string }>(
+              "SELECT team_id AS key, role FROM team_grants WHERE team_id IS NOT NULL AND team_id > ? ORDER BY team_id LIMIT ?",
+              after === "" ? -1 : Number(after),
+              n + 1,
+            )
+            .toArray()
+            .map((r) => ({ key: String(r.key), role: r.role, refs: null }));
+    return {
+      id: repo.id,
+      full_name: repo.full_name,
+      visibility: repo.visibility,
+      seq: lastSeq(this.sql),
+      rows: rows.slice(0, n),
+      done: rows.length <= n,
+    };
   }
 
   removeCollaborator(login: string, by: Actor = SYSTEM): Promise<Role | null> {

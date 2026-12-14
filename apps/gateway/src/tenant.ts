@@ -26,7 +26,7 @@ import tenant0012 from "../migrations/tenant/0012-access-login-case.sql";
 import tenant0013 from "../migrations/tenant/0013-member-left.sql";
 import tenant0014 from "../migrations/tenant/0014-applied-prefix.sql";
 import tenant0015 from "../migrations/tenant/0015-team-resync.sql";
-import { accountStub, registry, tenantStub } from "./env";
+import { accountStub, registry, repoStub, tenantStub } from "./env";
 import { REACH_PAGE, REACH_RESEND_MS } from "./registry";
 import type { RepoRow as SearchRepoRow, Search } from "./search/meta";
 import {
@@ -107,6 +107,10 @@ type TeamPage = {
 
 /** Team memberships one resync step asks the org's Account DO for (Account.teamPage). */
 export const TEAM_RESYNC_PAGE = 500;
+/** Members, collaborators or team grants one resync step asks for (Account.memberPage, Repo.accessPage). */
+export const RESYNC_PAGE = 500;
+/** The jobs resync() runs, each a call to its source; step() runs the rest. */
+const RESYNCS = "('members', 'teams', 'sync')";
 
 /**
  * How long a gap in a repository's applied events is waited for. An event the index never gets
@@ -450,7 +454,8 @@ export class Tenant extends CountedDurableObject<Env> {
   override async alarm(): Promise<void> {
     // Who reads what (bounded pages), then their homes' items (bounded rounds).
     for (let i = 0; i < RECHECK_PAGES && this.step(); i++);
-    const resynced = await this.resyncTeams();
+    this.ctx.storage.transactionSync(() => this.ageGaps(Date.now()));
+    const resynced = await this.resync();
     await this.fillFacts();
     await this.forgetPrivate();
     const delivered = await this.deliver();
@@ -459,6 +464,7 @@ export class Tenant extends CountedDurableObject<Env> {
     const now = Date.now();
     this.sql.exec("DELETE FROM hides WHERE at < ?", now - HIDE_MS);
     if (this.busy()) await this.ctx.storage.setAlarm(now + (failed ? 5000 : 0));
+    await this.gapAlarm();
     await retain(this.ctx.storage, "feed", now, (n) => this.pruneFeed(n));
     await retain(this.ctx.storage, "reviews", now, (n) =>
       pruneByTime(this.sql, {
@@ -691,6 +697,7 @@ export class Tenant extends CountedDurableObject<Env> {
       }
     });
     await this.schedule(added > 0);
+    await this.gapAlarm();
     if (this.busy()) await alarmBy(this.ctx.storage, Date.now());
     return { added };
   }
@@ -713,7 +720,7 @@ export class Tenant extends CountedDurableObject<Env> {
 
   /** Queue a recheck (a repeat starts the same one over: the state it rechecks changed again). */
   private job(
-    kind: "repo" | "login" | "all" | "copy",
+    kind: "repo" | "login" | "all" | "copy" | "sync",
     arg: string | number,
   ): void {
     this.sql.exec(
@@ -821,42 +828,238 @@ export class Tenant extends CountedDurableObject<Env> {
   }
 
   /**
-   * One page of an org resync (the `teams` job, tenant migration 15): the org's team memberships
-   * from its Account DO, which keeps the authoritative record, one call. The tenant's copy between
-   * the job's cursor and the page's last key (to the end, on the last page) is set to match as of
-   * the page's seq: listed memberships present, the rest absent, except rows an event newer than the
-   * page has written. A row is cleared only by a page whose range covers it, so a resync cut short
-   * leaves nothing wrong. Each team whose membership changed has its repositories rechecked. False
-   * when the call failed (the alarm retries).
+   * One page of the oldest resync, one call to its source, which keeps the authoritative record;
+   * the tenant's copy is set to it as of the source's last event seq (rows a newer event wrote
+   * stay). `members` (an org's members and base role, from its Account DO; then `teams`), `teams`
+   * (its team memberships: tenant migration 15, and after `members`), and `sync` (a repository's
+   * visibility, name, collaborators and team grants, from its Repo DO). A resync follows an event
+   * lost for good (ageGaps). Each page sets the rows in the range it covers, from past the job's
+   * cursor to its last key (to the end on the last page), so a resync cut short leaves nothing
+   * wrong. False when the call failed (the alarm retries).
    */
-  private async resyncTeams(): Promise<boolean> {
+  private async resync(): Promise<boolean> {
     const j = this.sql
-      .exec<{ after: string }>(
-        "SELECT after FROM jobs WHERE kind = 'teams' LIMIT 1",
+      .exec<{ kind: string; arg: string; after: string }>(
+        `SELECT kind, arg, after FROM jobs WHERE kind IN ${RESYNCS} ORDER BY id LIMIT 1`,
       )
       .toArray()[0];
     if (j === undefined) return true;
-    const org = this.sql
-      .exec<{ login: string }>(
-        "SELECT login FROM accounts WHERE type = 'Organization' ORDER BY id = ? DESC, login LIMIT 1",
-        this.self(),
-      )
-      .toArray()[0]?.login;
-    if (org === undefined) {
-      this.sql.exec("DELETE FROM jobs WHERE kind = 'teams'");
-      return true;
-    }
-    const after =
-      j.after === "" ? null : (JSON.parse(j.after) as [number, string]);
-    let page: TeamPage;
+    const drop = () =>
+      this.sql.exec(
+        "DELETE FROM jobs WHERE kind = ? AND arg = ?",
+        j.kind,
+        j.arg,
+      );
     try {
-      page = await accountStub(this.env, org).teamPage(after, TEAM_RESYNC_PAGE);
+      if (j.kind === "sync") {
+        const rid = Number(j.arg);
+        const name = this.sql
+          .exec<{ repo: string }>(
+            "SELECT repo FROM repos WHERE id = ? AND deleted = 0",
+            rid,
+          )
+          .toArray()[0]?.repo;
+        if (name === undefined) return (drop(), true);
+        const at = (
+          j.after === "" ? { k: "c", a: "" } : JSON.parse(j.after)
+        ) as { k: "c" | "t"; a: string };
+        const page = await repoStub(
+          this.env,
+          name.includes("/") ? name : `acceptance/${name}`,
+        ).accessPage(
+          at.k === "c" ? "collaborators" : "teams",
+          at.a,
+          RESYNC_PAGE,
+        );
+        // Gone, or this name is another repository's now: nothing here to set.
+        if (page === null || page.id !== rid) return (drop(), true);
+        this.ctx.storage.transactionSync(() =>
+          this.applyRepoPage(rid, at, page),
+        );
+        return true;
+      }
+      const org = this.sql
+        .exec<{ login: string }>(
+          "SELECT login FROM accounts WHERE type = 'Organization' ORDER BY id = ? DESC, login LIMIT 1",
+          this.self(),
+        )
+        .toArray()[0]?.login;
+      if (org === undefined) return (drop(), true);
+      if (j.kind === "members") {
+        const page = await accountStub(this.env, org).memberPage(
+          j.after,
+          RESYNC_PAGE,
+        );
+        this.ctx.storage.transactionSync(() =>
+          this.applyMemberPage(j.after, page),
+        );
+        return true;
+      }
+      const after =
+        j.after === "" ? null : (JSON.parse(j.after) as [number, string]);
+      const page = await accountStub(this.env, org).teamPage(
+        after,
+        TEAM_RESYNC_PAGE,
+      );
+      this.ctx.storage.transactionSync(() => this.applyTeamPage(after, page));
+      return true;
     } catch (e) {
-      console.error(`tenant: team resync from ${org}: ${(e as Error).message}`);
+      console.error(
+        `tenant: resync ${j.kind} ${j.arg}: ${(e as Error).message}`,
+      );
       return false;
     }
-    this.ctx.storage.transactionSync(() => this.applyTeamPage(after, page));
-    return true;
+  }
+
+  /** A page of the org's members (Account.memberPage): roles set, members it lacks removed. */
+  private applyMemberPage(
+    after: string,
+    page: {
+      seq: number;
+      base: string;
+      rows: { login: string; role: "admin" | "member" }[];
+      done: boolean;
+    },
+  ): void {
+    if (after === "") this.setBase(baseOf(page.base), page.seq);
+    const last = page.done ? null : (page.rows.at(-1)?.login ?? null);
+    const range = "login > ?2 AND (?3 IS NULL OR login <= ?3) AND seq <= ?1";
+    const args = [page.seq, after, last];
+    const was = new Map(
+      this.sql
+        .exec<{ login: string; role: string | null }>(
+          `SELECT login, role FROM org_members WHERE ${range}`,
+          ...args,
+        )
+        .toArray()
+        .map((r) => [r.login, r.role]),
+    );
+    // Absent from the org's record: removed as of the page, which a later re-add doesn't undo for
+    // the teams (left_seq, tenant migration 13).
+    this.sql.exec(
+      `UPDATE org_members SET role = NULL, seq = ?1, left_seq = MAX(left_seq, ?1) WHERE ${range} AND role IS NOT NULL`,
+      ...args,
+    );
+    for (const m of page.rows)
+      this.sql.exec(
+        `INSERT INTO org_members (login, role, seq) VALUES (?, ?, ?)
+         ON CONFLICT (login) DO UPDATE SET role = excluded.role, seq = excluded.seq WHERE excluded.seq >= org_members.seq`,
+        m.login,
+        m.role,
+        page.seq,
+      );
+    const listed = new Map(page.rows.map((m) => [m.login, m.role]));
+    for (const [login, role] of was)
+      if (role !== (listed.get(login) ?? null)) this.job("login", login);
+    for (const [login, role] of listed)
+      if (!was.has(login) || was.get(login) !== role) this.job("login", login);
+    if (last === null) {
+      // Members done: their team memberships next (a removed member's go there).
+      this.sql.exec("DELETE FROM jobs WHERE kind = 'members'");
+      this.sql.exec(
+        "INSERT INTO jobs (kind, arg) VALUES ('teams', '') ON CONFLICT (kind, arg) DO UPDATE SET after = ''",
+      );
+    } else
+      this.sql.exec("UPDATE jobs SET after = ? WHERE kind = 'members'", last);
+  }
+
+  /** A page of a repository's access (Repo.accessPage): its identity first, then collaborators, then team grants. */
+  private applyRepoPage(
+    rid: number,
+    at: { k: "c" | "t"; a: string },
+    page: {
+      full_name: string;
+      visibility: "private" | "public";
+      seq: number;
+      rows: { key: string; role: string; refs: string | null }[];
+      done: boolean;
+    },
+  ): void {
+    const S = page.seq;
+    if (at.k === "c" && at.a === "") {
+      const n = this.sql.exec(
+        "UPDATE repos SET visibility = ?, vis_seq = ? WHERE id = ? AND vis_seq <= ? AND visibility <> ?",
+        page.visibility,
+        S,
+        rid,
+        S,
+        page.visibility,
+      ).rowsWritten;
+      this.sql.exec(
+        "UPDATE repos SET repo = ?, name_seq = ? WHERE id = ? AND name_seq <= ?",
+        handleOf(page.full_name),
+        S,
+        rid,
+        S,
+      );
+      const row = n > 0 ? this.repoRow(rid) : undefined;
+      if (row !== undefined) this.fan(rid, { k: "repo", repo: row });
+    }
+    const last = page.done ? null : (page.rows.at(-1)?.key ?? null);
+    if (at.k === "c") {
+      const range =
+        "rid = ?4 AND login > ?2 AND (?3 IS NULL OR login <= ?3) AND seq <= ?1";
+      const args = [S, at.a, last, rid];
+      this.sql.exec(
+        `UPDATE access SET role = NULL, exact = NULL, refs = NULL, seq = ?1 WHERE ${range} AND role IS NOT NULL`,
+        ...args,
+      );
+      for (const c of page.rows)
+        this.sql.exec(
+          `INSERT INTO access (rid, login, role, exact, refs, seq) VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT (rid, login) DO UPDATE SET role = excluded.role, exact = excluded.exact, refs = excluded.refs, seq = excluded.seq
+           WHERE excluded.seq >= access.seq`,
+          rid,
+          c.key,
+          legacyRole(c.role),
+          exactRole(c.role),
+          c.refs,
+          S,
+        );
+    } else {
+      const range =
+        "rid = ?4 AND tid > ?2 AND (?3 IS NULL OR tid <= ?3) AND seq <= ?1";
+      const args = [
+        S,
+        at.a === "" ? -1 : Number(at.a),
+        last === null ? null : Number(last),
+        rid,
+      ];
+      this.sql.exec(
+        `UPDATE team_grants SET role = NULL, exact = NULL, seq = ?1 WHERE ${range} AND role IS NOT NULL`,
+        ...args,
+      );
+      for (const g of page.rows)
+        this.sql.exec(
+          `INSERT INTO team_grants (rid, tid, role, exact, seq) VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT (rid, tid) DO UPDATE SET role = excluded.role, exact = excluded.exact, seq = excluded.seq
+           WHERE excluded.seq >= team_grants.seq`,
+          rid,
+          Number(g.key),
+          legacyRole(g.role),
+          exactRole(g.role),
+          S,
+        );
+    }
+    const next =
+      last !== null
+        ? { k: at.k, a: last }
+        : at.k === "c"
+          ? { k: "t", a: "" }
+          : null;
+    if (next === null) {
+      this.sql.exec(
+        "DELETE FROM jobs WHERE kind = 'sync' AND arg = ?",
+        String(rid),
+      );
+      // Everyone who may read it, against the corrected rows.
+      this.job("repo", rid);
+    } else
+      this.sql.exec(
+        "UPDATE jobs SET after = ? WHERE kind = 'sync' AND arg = ?",
+        JSON.stringify(next),
+        String(rid),
+      );
   }
 
   private applyTeamPage(after: [number, string] | null, page: TeamPage): void {
@@ -921,8 +1124,8 @@ export class Tenant extends CountedDurableObject<Env> {
   private step(): boolean {
     const j = this.sql
       .exec<{ id: number; kind: string; arg: string; after: string }>(
-        // A resync (`teams`) calls its source: resyncTeams runs it, a page an alarm.
-        "SELECT id, kind, arg, after FROM jobs WHERE kind <> 'teams' ORDER BY id LIMIT 1",
+        // A resync calls its source: resync() runs those, a page an alarm.
+        `SELECT id, kind, arg, after FROM jobs WHERE kind NOT IN ${RESYNCS} ORDER BY id LIMIT 1`,
       )
       .toArray()[0];
     if (j === undefined) return false;
@@ -2531,6 +2734,7 @@ export class Tenant extends CountedDurableObject<Env> {
   private applyOrgEvent(ev: OrgEvent): void {
     const p = ev.payload as Record<string, unknown>;
     const seq = ev.seq;
+    if (ev.organization.id === this.self()) this.orgApplied(seq, Date.now());
     if (ev.type === "account") {
       const a = (p.account ?? {}) as {
         id?: number;
@@ -2652,22 +2856,22 @@ export class Tenant extends CountedDurableObject<Env> {
   }
 
   /**
-   * Event `seq` of repository `rid` is applied: move its gap-free prefix (applied_seq) on, or
-   * keep it in seq_early until the seqs below it come. A gap older than GAP_MS is given up on:
-   * the prefix moves past it to the earliest seq that came.
+   * Seq `seq` of source `key` is applied (a repository's id, or 0 for this tenant's own account's
+   * events): the source's gap-free prefix `p` moves on, or the seq waits in seq_early until the ones
+   * below it come. A gap older than GAP_MS (`seq` null: only that check) is given up on, `lost`:
+   * the prefix moves past it to the earliest seq that came. Null when the prefix stays.
    */
-  private applied(rid: number, seq: number, now: number): void {
-    let p = this.sql
-      .exec<{ p: number }>(
-        "SELECT applied_seq AS p FROM repos WHERE id = ?",
-        rid,
-      )
-      .one().p;
-    if (seq <= p) return;
-    if (seq !== p + 1)
+  private advance(
+    key: number,
+    p: number,
+    seq: number | null,
+    now: number,
+  ): { p: number; lost: boolean } | null {
+    if (seq !== null && seq <= p) return null;
+    if (seq !== null && seq !== p + 1)
       this.sql.exec(
         "INSERT OR IGNORE INTO seq_early (rid, seq, at) VALUES (?, ?, ?)",
-        rid,
+        key,
         seq,
         now,
       );
@@ -2675,18 +2879,80 @@ export class Tenant extends CountedDurableObject<Env> {
       .exec<{ seq: number; at: number }>(
         // The prefix only needs the front: a longer run moves on at the next event.
         "SELECT seq, at FROM seq_early WHERE rid = ? ORDER BY seq LIMIT 500",
-        rid,
+        key,
       )
       .toArray();
-    if (seq === p + 1) p = seq;
-    else if (early[0] !== undefined && early[0].at < now - GAP_MS)
+    let lost = false;
+    if (seq !== null && seq === p + 1) p = seq;
+    else if (early[0] !== undefined && early[0].at < now - GAP_MS) {
       p = early[0].seq;
-    else return;
+      lost = true;
+    } else return null;
     for (const e of early)
       if (e.seq <= p + 1) p = Math.max(p, e.seq);
       else break;
-    this.sql.exec("DELETE FROM seq_early WHERE rid = ? AND seq <= ?", rid, p);
-    this.sql.exec("UPDATE repos SET applied_seq = ? WHERE id = ?", p, rid);
+    this.sql.exec("DELETE FROM seq_early WHERE rid = ? AND seq <= ?", key, p);
+    return { p, lost };
+  }
+
+  /** Repository `rid`'s event `seq` is applied (advance). A lost event resyncs the repository from its Repo DO. */
+  private applied(rid: number, seq: number | null, now: number): void {
+    const p = this.sql
+      .exec<{ p: number }>(
+        "SELECT applied_seq AS p FROM repos WHERE id = ?",
+        rid,
+      )
+      .toArray()[0]?.p;
+    if (p === undefined) {
+      this.sql.exec("DELETE FROM seq_early WHERE rid = ?", rid);
+      return;
+    }
+    const r = this.advance(rid, p, seq, now);
+    if (r === null) return;
+    this.sql.exec("UPDATE repos SET applied_seq = ? WHERE id = ?", r.p, rid);
+    if (r.lost) this.job("sync", rid);
+  }
+
+  /**
+   * This tenant's own account's event `seq` is applied (advance, source 0). A lost event resyncs
+   * the org from its Account DO (members, then teams). Other accounts' events (people's own
+   * `account` events) aren't tracked: they set a type, a bot's owner, or make a site
+   * administrator, and none of those, lost, gives anyone access.
+   */
+  private orgApplied(seq: number | null, now: number): void {
+    const m = this.meta("org_applied");
+    if (m === undefined) {
+      // Tracking starts with the first event seen (tenants from before begin there).
+      if (seq !== null) this.setMeta("org_applied", String(seq));
+      return;
+    }
+    const r = this.advance(0, Number(m), seq, now);
+    if (r === null) return;
+    this.setMeta("org_applied", String(r.p));
+    if (r.lost)
+      this.sql.exec(
+        "INSERT INTO jobs (kind, arg) VALUES ('members', '') ON CONFLICT (kind, arg) DO UPDATE SET after = ''",
+      );
+  }
+
+  /** Gaps GAP_MS old, given up on even with no event since (a repository gone quiet after a loss). */
+  private ageGaps(now: number): void {
+    for (const g of this.sql
+      .exec<{ rid: number }>(
+        "SELECT rid FROM seq_early GROUP BY rid HAVING MIN(at) < ? LIMIT 20",
+        now - GAP_MS,
+      )
+      .toArray())
+      if (g.rid === 0) this.orgApplied(null, now);
+      else this.applied(g.rid, null, now);
+  }
+
+  /** An alarm for when the oldest gap waiting will be GAP_MS old. */
+  private async gapAlarm(): Promise<void> {
+    const at = this.sql
+      .exec<{ at: number | null }>("SELECT MIN(at) AS at FROM seq_early")
+      .one().at;
+    if (at !== null) await alarmBy(this.ctx.storage, at + GAP_MS + 1000);
   }
 
   private applyEvent(t: number, ev: RepoEvent): number {

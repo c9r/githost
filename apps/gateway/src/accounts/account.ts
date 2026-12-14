@@ -37,6 +37,7 @@ import account0006 from "../../migrations/account/0006-agent-tree.sql";
 import account0007 from "../../migrations/account/0007-retired.sql";
 import account0008 from "../../migrations/account/0008-children.sql";
 import account0009 from "../../migrations/account/0009-connectors.sql";
+import account0010 from "../../migrations/account/0010-teams-by-id.sql";
 import {
   type CodeRequest,
   type Connection,
@@ -554,6 +555,8 @@ export const ACCOUNT_MIGRATIONS: readonly Migration[] = [
   { aspect: "account", version: 7, name: "retired", sql: account0007 },
   { aspect: "account", version: 8, name: "children", sql: account0008 },
   { aspect: "account", version: 9, name: "connectors", sql: account0009 },
+  // Teams by id, for a Tenant's resync to page memberships in index order (teamPage).
+  { aspect: "account", version: 10, name: "teams-by-id", sql: account0010 },
   // Billing (src/billing) and the actor queue its webhook events go through (accounts/queue).
   ...QueueSql.migrations,
   ...BillingSql.migrations,
@@ -2533,11 +2536,16 @@ export class Account extends CountedDurableObject<Env> {
   ): { seq: number; rows: { tid: number; login: string }[]; done: boolean } {
     const n = Math.max(1, Math.min(limit, TEAM_PAGE_MAX));
     const [t, l] = after ?? [-1, ""];
+    // The rest of the cursor's team, then the teams after it: each in the order an index has
+    // (teams_tid, then team_members' (slug, login_lc) key), so a page reads about n rows.
     const rows = this.sql
       .exec<{ tid: number; login: string }>(
-        `SELECT t.tid, m.login_lc AS login FROM team_members m JOIN teams t ON t.slug = m.slug
-          WHERE t.tid IS NOT NULL AND (t.tid > ?1 OR (t.tid = ?1 AND m.login_lc > ?2))
-          ORDER BY t.tid, m.login_lc LIMIT ?3`,
+        `SELECT * FROM (SELECT t.tid, m.login_lc AS login FROM teams t JOIN team_members m ON m.slug = t.slug
+                         WHERE t.tid = ?1 AND m.login_lc > ?2 ORDER BY m.login_lc LIMIT ?3)
+         UNION ALL
+         SELECT * FROM (SELECT t.tid, m.login_lc AS login FROM teams t JOIN team_members m ON m.slug = t.slug
+                         WHERE t.tid > ?1 ORDER BY t.tid, m.login_lc LIMIT ?3)
+         LIMIT ?3`,
         t,
         l,
         n + 1,
@@ -2546,6 +2554,44 @@ export class Account extends CountedDurableObject<Env> {
     return {
       seq: lastSeq(this.sql),
       rows: rows.slice(0, n),
+      done: rows.length <= n,
+    };
+  }
+
+  /**
+   * A page of this org's members, by login, after `after`, with their role as the index keeps it
+   * ("admin" for an owner), and the org's base role ("none", or the role): what a Tenant's resync
+   * sets its copy to (tenant.ts resyncMembers), as of `seq`, the org's last event seq. Local SQL.
+   */
+  memberPage(
+    after: string,
+    limit: number,
+  ): {
+    seq: number;
+    base: string;
+    rows: { login: string; role: "admin" | "member" }[];
+    done: boolean;
+  } {
+    const n = Math.max(1, Math.min(limit, TEAM_PAGE_MAX));
+    const rows = this.sql
+      .exec<{ login: string; role: "member" | "owner" }>(
+        "SELECT login_lc AS login, role FROM members WHERE login_lc > ? ORDER BY login_lc LIMIT ?",
+        after,
+        n + 1,
+      )
+      .toArray();
+    const base =
+      this.sql
+        .exec<{ b: string | null }>(
+          "SELECT base_role AS b FROM account LIMIT 1",
+        )
+        .toArray()[0]?.b ?? null;
+    return {
+      seq: lastSeq(this.sql),
+      base: base ?? "none",
+      rows: rows
+        .slice(0, n)
+        .map((r) => ({ login: r.login, role: ghRole(r.role) })),
       done: rows.length <= n,
     };
   }
