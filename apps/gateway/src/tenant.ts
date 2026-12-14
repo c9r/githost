@@ -126,6 +126,16 @@ const RESYNCS = "('members', 'teams', 'sync')";
 export const GAP_MS = 60_000;
 
 /**
+ * The quiet-loss check (quietCheck): how often a tenant compares each source's last event seq with what
+ * it has applied, how many sources one alarm asks (one call each, only in an alarm that took no
+ * resync page), and how far apart a sweep's alarms are. A source ahead gets a mark in seq_early,
+ * which ages into a resync like any gap: a lost event that nothing after it would show.
+ */
+export const CHECK_EVERY_MS = 3_600_000;
+export const CHECK_CALLS = 3;
+const CHECK_PACE_MS = 500;
+
+/**
  * Feed cursors: each tenant's seqs start at its own base, (1 + id mod 4095) · 2^40, so a cursor
  * from another tenant's feed (or the Index's, all below 2^40) is told apart and answered 410
  * rather than read as this feed's position. 2^40 events per tenant; the largest base is below 2^53.
@@ -461,7 +471,10 @@ export class Tenant extends CountedDurableObject<Env> {
     // Who reads what (bounded pages), then their homes' items (bounded rounds).
     for (let i = 0; i < RECHECK_PAGES && this.step(); i++);
     this.ctx.storage.transactionSync(() => this.ageGaps(Date.now()));
+    // A resync page or a check of sources, never both: the alarm's calls stay bounded.
+    const resyncing = this.has(`SELECT 1 FROM jobs WHERE kind IN ${RESYNCS}`);
     const resynced = await this.resync();
+    if (!resyncing) await this.quietCheck(Date.now());
     await this.fillFacts();
     await this.forgetPrivate();
     const delivered = await this.deliver();
@@ -471,6 +484,7 @@ export class Tenant extends CountedDurableObject<Env> {
     this.sql.exec("DELETE FROM hides WHERE at < ?", now - HIDE_MS);
     if (this.busy()) await this.ctx.storage.setAlarm(now + (failed ? 5000 : 0));
     await this.gapAlarm();
+    await this.checkAlarm(now);
     await retain(this.ctx.storage, "feed", now, (n) => this.pruneFeed(n));
     await retain(this.ctx.storage, "reviews", now, (n) =>
       pruneByTime(this.sql, {
@@ -704,6 +718,7 @@ export class Tenant extends CountedDurableObject<Env> {
     });
     await this.schedule(added > 0);
     await this.gapAlarm();
+    await this.checkAlarm(Date.now());
     if (this.busy()) await alarmBy(this.ctx.storage, Date.now());
     return { added };
   }
@@ -2976,6 +2991,94 @@ export class Tenant extends CountedDurableObject<Env> {
       .toArray())
       if (g.rid === 0) this.orgApplied(null, now);
       else this.applied(g.rid, null, now);
+  }
+
+  /**
+   * One step of the quiet-loss sweep, when one is due or under way: the next CHECK_CALLS sources
+   * (the org first, at a sweep's start, while its events are tracked; then repositories by id) are
+   * asked their last event seq, and each one ahead of what this tenant applied gets a mark in
+   * seq_early, so the loss ages into a resync (ageGaps). A call that fails is skipped until the next
+   * sweep.
+   */
+  private async quietCheck(now: number): Promise<void> {
+    const after = this.meta("check_after");
+    const due = Number(this.meta("check_at") ?? Number.POSITIVE_INFINITY);
+    if (after === undefined && !(due <= now)) return;
+    const org =
+      after === undefined && this.meta("org_applied") !== undefined
+        ? this.sql
+            .exec<{ login: string }>(
+              "SELECT login FROM accounts WHERE type = 'Organization' ORDER BY id = ? DESC, login LIMIT 1",
+              this.self(),
+            )
+            .toArray()[0]?.login
+        : undefined;
+    const want = CHECK_CALLS - (org !== undefined ? 1 : 0);
+    const repos = this.sql
+      .exec<{ id: number; repo: string; applied: number }>(
+        "SELECT id, repo, applied_seq AS applied FROM repos WHERE id > ? AND deleted = 0 ORDER BY id LIMIT ?",
+        Number(after ?? 0),
+        want,
+      )
+      .toArray();
+    const [orgSeq, ...seqs] = await Promise.allSettled([
+      org !== undefined
+        ? accountStub(this.env, org)
+            .memberPage("", 1)
+            .then((p) => p.seq)
+        : Promise.resolve(null),
+      ...repos.map((r) =>
+        repoStub(
+          this.env,
+          r.repo.includes("/") ? r.repo : `acceptance/${r.repo}`,
+        )
+          .accessPage("collaborators", "", 1)
+          .then((p) => (p !== null && p.id === r.id ? p.seq : null)),
+      ),
+    ]);
+    const mark = (rid: number, seq: number) =>
+      this.sql.exec(
+        "INSERT OR IGNORE INTO seq_early (rid, seq, at, mark) VALUES (?, ?, ?, 1)",
+        rid,
+        seq,
+        now,
+      );
+    const applied = Number(this.meta("org_applied") ?? 0);
+    if (
+      orgSeq.status === "fulfilled" &&
+      orgSeq.value !== null &&
+      orgSeq.value > applied
+    )
+      mark(0, orgSeq.value);
+    for (const [i, r] of repos.entries()) {
+      const got = seqs[i];
+      if (
+        got?.status === "fulfilled" &&
+        got.value !== null &&
+        got.value > r.applied
+      )
+        mark(r.id, got.value);
+    }
+    const last = repos.at(-1);
+    if (repos.length < want || last === undefined) {
+      this.sql.exec("DELETE FROM tenant_meta WHERE k = 'check_after'");
+      this.setMeta("check_at", String(now + CHECK_EVERY_MS));
+    } else this.setMeta("check_after", String(last.id));
+  }
+
+  /** An alarm for the quiet-loss sweep: its next step soon while one is under way, else when it's due. */
+  private async checkAlarm(now: number): Promise<void> {
+    let due = this.meta("check_at");
+    if (due === undefined) {
+      due = String(now + CHECK_EVERY_MS);
+      this.setMeta("check_at", due);
+    }
+    await alarmBy(
+      this.ctx.storage,
+      this.meta("check_after") !== undefined
+        ? now + CHECK_PACE_MS
+        : Number(due),
+    );
   }
 
   /** An alarm for when the oldest gap waiting will be GAP_MS old. */

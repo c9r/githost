@@ -13,7 +13,8 @@ export const CEILINGS = {
   Account: 32,
   // Alarm ≤ 16 (the mirror's rounds), + ≤ 9 once for D1 migrations; RPC: sync ≤ 25, writes ≤ 8.
   Registry: 32,
-  // Alarm ≤ 12: DELIVER_HOMES receives, the facts query, forgetFacts, the reach page, a resync page.
+  // Alarm ≤ 14: DELIVER_HOMES receives, the facts query, forgetFacts, the reach page, and a resync
+  // page or the quiet-loss check's CHECK_CALLS (3) sources.
   Tenant: 16,
   // Alarm ≤ 9: settle's one readersOf, then the push pass's PUSH_PER_TURN sends, one fetch each.
   // RPC ≤ 1: deliver settles inline (one readersOf) only with NOTIFY_SETTLE=0; else local storage.

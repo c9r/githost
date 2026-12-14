@@ -14,7 +14,12 @@ import { TEAM_PAGE_MAX } from "../src/accounts/account";
 import { accountStub, repoStub, tenantStub } from "../src/env";
 import { repoIdentity } from "../src/events/emit";
 import type { Repo } from "../src/repo";
-import { GAP_MS, type Tenant } from "../src/tenant";
+import {
+  CHECK_CALLS,
+  CHECK_EVERY_MS,
+  GAP_MS,
+  type Tenant,
+} from "../src/tenant";
 
 const ADMIN = { authorization: "Bearer test-admin" };
 
@@ -460,5 +465,110 @@ describe("tenant team resync", () => {
       team: { present: 0 },
       resyncs: [],
     });
+  });
+
+  it("a quiet repository whose last event was lost, which notify never saw, is caught by the periodic check", async () => {
+    const owner = await post("/api/users", { login: "quiet-owner" }, ADMIN);
+    const auth = { authorization: `Bearer ${String(owner.token)}` };
+    await post(
+      "/api/repos",
+      { owner: "quiet-owner", name: "q", visibility: "private" },
+      auth,
+    );
+    const rid = await runInDurableObject(
+      repoStub(env, "quiet-owner/q"),
+      (_r: Repo, s) => repoIdentity(s.storage.sql)!.id!,
+    );
+    const t = tenantStub(env, 9108);
+    const now = Date.now();
+    await runInDurableObject(t, (_t: Tenant, s) => {
+      const sql = s.storage.sql;
+      // The tenant has applied nothing of the repository's events, and has a grant they ended.
+      sql.exec(
+        "INSERT INTO repos (id, repo, owner, visibility, applied_seq) VALUES (?, 'quiet-owner/q', 'quiet-owner', 'private', 0)",
+        rid,
+      );
+      sql.exec(
+        "INSERT INTO access (rid, login, role, exact, refs, seq) VALUES (?, 'zed', 'reader', 'read', NULL, 0)",
+        rid,
+      );
+      sql.exec(
+        "INSERT INTO tenant_meta (k, v) VALUES ('check_at', ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v",
+        String(now - 1),
+      );
+      return s.storage.setAlarm(Date.now());
+    });
+    await runDurableObjectAlarm(t); // the check: the Repo DO is ahead, so a mark
+    const checked = await runInDurableObject(t, (_t: Tenant, s) => {
+      const sql = s.storage.sql;
+      const meta = (k: string) =>
+        sql
+          .exec<{ v: string }>("SELECT v FROM tenant_meta WHERE k = ?", k)
+          .toArray()[0]?.v;
+      const r = {
+        marks: sql.exec("SELECT rid, mark FROM seq_early").toArray(),
+        after: meta("check_after"),
+        next: Number(meta("check_at")) >= now + CHECK_EVERY_MS,
+      };
+      // As if GAP_MS passed with nothing more from the repository.
+      sql.exec("UPDATE seq_early SET at = at - ?", GAP_MS + 1000);
+      return s.storage.setAlarm(Date.now()).then(() => r);
+    });
+    expect(checked).toEqual({
+      marks: [{ rid, mark: 1 }],
+      after: undefined, // one repository: the sweep is done
+      next: true,
+    });
+    await runDurableObjectAlarm(t); // aged: resync, identity and collaborators
+    await runDurableObjectAlarm(t); // team grants
+    const zed = await runInDurableObject(t, (_t: Tenant, s) =>
+      s.storage.sql
+        .exec("SELECT role FROM access WHERE rid = ? AND login = 'zed'", rid)
+        .toArray(),
+    );
+    expect(zed).toEqual([{ role: null }]);
+  });
+
+  it("the check pages through a tenant's repositories, CHECK_CALLS an alarm, then waits CHECK_EVERY_MS", async () => {
+    const t = tenantStub(env, 9109);
+    const n = CHECK_CALLS + 2;
+    const now = Date.now();
+    await runInDurableObject(t, (_t: Tenant, s) => {
+      const sql = s.storage.sql;
+      for (let i = 1; i <= n; i++)
+        sql.exec(
+          "INSERT INTO repos (id, repo, owner, visibility) VALUES (?, ?, 'nobody', 'public')",
+          880000 + i,
+          `nobody/gone-${i}`,
+        );
+      sql.exec(
+        "INSERT INTO tenant_meta (k, v) VALUES ('check_at', ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v",
+        String(now - 1),
+      );
+      return s.storage.setAlarm(Date.now());
+    });
+    const cursor = () =>
+      runInDurableObject(t, (_t: Tenant, s) => ({
+        after:
+          s.storage.sql
+            .exec<{
+              v: string;
+            }>("SELECT v FROM tenant_meta WHERE k = 'check_after'")
+            .toArray()[0]?.v ?? null,
+        marks: s.storage.sql.exec("SELECT 1 FROM seq_early").toArray().length,
+      }));
+    await runDurableObjectAlarm(t);
+    expect(await cursor()).toEqual({
+      after: String(880000 + CHECK_CALLS),
+      marks: 0,
+    });
+    await runDurableObjectAlarm(t);
+    // Repositories no Repo DO answers for (gone) get no mark; the sweep ends.
+    expect(await cursor()).toEqual({ after: null, marks: 0 });
+    const at = await runInDurableObject(t, (_t: Tenant, s) =>
+      s.storage.getAlarm(),
+    );
+    expect(at).not.toBeNull();
+    expect(at!).toBeGreaterThanOrEqual(now + CHECK_EVERY_MS - 1000);
   });
 });
