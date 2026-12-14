@@ -182,7 +182,7 @@ settings:
   excludeLinksFromLockfile: false
 
 patchedDependencies:
-  wrangler@4.171.1: 3faee957260017f8b7a04d0bb28ad92f7f2e978582c7af23ef407902d2bdf50c
+  wrangler@4.171.1: edefb7fdcc35f929516ba486b161bdad0e51eee1cf0610eff4d02f4ada90b11c
 
 importers:
 
@@ -272,13 +272,13 @@ importers:
         version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(jsdom@31.0.1(@noble/hashes@2.5.0))(vite@8.4.2(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))
       wrangler:
         specifier: ^4.171.1
-        version: 4.171.1(patch_hash=3faee957260017f8b7a04d0bb28ad92f7f2e978582c7af23ef407902d2bdf50c)(@cloudflare/workers-types@5.20261207.1)(@types/node@24.19.5)(vitest@5.1.2(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(jsdom@31.0.1(@noble/hashes@2.5.0))(vite@8.4.2(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1)))
+        version: 4.171.1(patch_hash=edefb7fdcc35f929516ba486b161bdad0e51eee1cf0610eff4d02f4ada90b11c)(@cloudflare/workers-types@5.20261207.1)(@types/node@24.19.5)(vitest@5.1.2(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(jsdom@31.0.1(@noble/hashes@2.5.0))(vite@8.4.2(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1)))
 
   apps/web:
     dependencies:
       '@astrojs/cloudflare':
         specifier: ^14.4.10
-        version: 14.4.10(@types/node@24.19.5)(astro@7.4.14(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))(esbuild@0.28.2)(workerd@1.20261203.1)(wrangler@4.171.1(patch_hash=3faee957260017f8b7a04d0bb28ad92f7f2e978582c7af23ef407902d2bdf50c)(@cloudflare/workers-types@5.20261207.1)(@types/node@24.19.5)(vitest@5.1.2(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(jsdom@31.0.1(@noble/hashes@2.5.0))(vite@8.4.2(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))))(yaml@2.9.1)
+        version: 14.4.10(@types/node@24.19.5)(astro@7.4.14(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))(esbuild@0.28.2)(workerd@1.20261203.1)(wrangler@4.171.1(patch_hash=edefb7fdcc35f929516ba486b161bdad0e51eee1cf0610eff4d02f4ada90b11c)(@cloudflare/workers-types@5.20261207.1)(@types/node@24.19.5)(vitest@5.1.2(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(jsdom@31.0.1(@noble/hashes@2.5.0))(vite@8.4.2(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))))(yaml@2.9.1)
       '@astrojs/react':
         specifier: ^7.1.9
         version: 7.1.9(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(vite@8.4.2(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))
@@ -327,7 +327,7 @@ importers:
         version: 7.0.2
       wrangler:
         specifier: ^4.171.1
-        version: 4.171.1(patch_hash=3faee957260017f8b7a04d0bb28ad92f7f2e978582c7af23ef407902d2bdf50c)(@cloudflare/workers-types@5.20261207.1)(@types/node@24.19.5)(vitest@5.1.2(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(jsdom@31.0.1(@noble/hashes@2.5.0))(vite@8.4.2(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1)))
+        version: 4.171.1(patch_hash=edefb7fdcc35f929516ba486b161bdad0e51eee1cf0610eff4d02f4ada90b11c)(@cloudflare/workers-types@5.20261207.1)(@types/node@24.19.5)(vitest@5.1.2(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(jsdom@31.0.1(@noble/hashes@2.5.0))(vite@8.4.2(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1)))
 
 packages:
 
@@ -3904,16 +3904,16 @@ snapshots:
       - prettier
       - prettier-plugin-astro
 
-  '@astrojs/cloudflare@14.4.10(@types/node@24.19.5)(astro@7.4.14(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))(esbuild@0.28.2)(workerd@1.20261203.1)(wrangler@4.171.1(patch_hash=3faee957260017f8b7a04d0bb28ad92f7f2e978582c7af23ef407902d2bdf50c)(@cloudflare/workers-types@5.20261207.1)(@types/node@24.19.5)(vitest@5.1.2(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(jsdom@31.0.1(@noble/hashes@2.5.0))(vite@8.4.2(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))))(yaml@2.9.1)':
+  '@astrojs/cloudflare@14.4.10(@types/node@24.19.5)(astro@7.4.14(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))(esbuild@0.28.2)(workerd@1.20261203.1)(wrangler@4.171.1(patch_hash=edefb7fdcc35f929516ba486b161bdad0e51eee1cf0610eff4d02f4ada90b11c)(@cloudflare/workers-types@5.20261207.1)(@types/node@24.19.5)(vitest@5.1.2(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(jsdom@31.0.1(@noble/hashes@2.5.0))(vite@8.4.2(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))))(yaml@2.9.1)':
     dependencies:
       '@astrojs/internal-helpers': 0.13.3
       '@astrojs/underscore-redirects': 1.0.5
-      '@cloudflare/vite-plugin': 1.72.1(@types/node@24.19.5)(vite@8.4.2(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))(workerd@1.20261203.1)(wrangler@4.171.1(patch_hash=3faee957260017f8b7a04d0bb28ad92f7f2e978582c7af23ef407902d2bdf50c)(@cloudflare/workers-types@5.20261207.1)(@types/node@24.19.5)(vitest@5.1.2(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(jsdom@31.0.1(@noble/hashes@2.5.0))(vite@8.4.2(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))))
+      '@cloudflare/vite-plugin': 1.72.1(@types/node@24.19.5)(vite@8.4.2(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))(workerd@1.20261203.1)(wrangler@4.171.1(patch_hash=edefb7fdcc35f929516ba486b161bdad0e51eee1cf0610eff4d02f4ada90b11c)(@cloudflare/workers-types@5.20261207.1)(@types/node@24.19.5)(vitest@5.1.2(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(jsdom@31.0.1(@noble/hashes@2.5.0))(vite@8.4.2(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))))
       astro: 7.4.14(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1)
       piccolore: 0.1.3
       prismjs: 1.30.0
       vite: 8.4.2(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1)
-      wrangler: 4.171.1(patch_hash=3faee957260017f8b7a04d0bb28ad92f7f2e978582c7af23ef407902d2bdf50c)(@cloudflare/workers-types@5.20261207.1)(@types/node@24.19.5)(vitest@5.1.2(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(jsdom@31.0.1(@noble/hashes@2.5.0))(vite@8.4.2(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1)))
+      wrangler: 4.171.1(patch_hash=edefb7fdcc35f929516ba486b161bdad0e51eee1cf0610eff4d02f4ada90b11c)(@cloudflare/workers-types@5.20261207.1)(@types/node@24.19.5)(vitest@5.1.2(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(jsdom@31.0.1(@noble/hashes@2.5.0))(vite@8.4.2(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1)))
     transitivePeerDependencies:
       - '@types/node'
       - '@vitejs/devtools'
@@ -4183,13 +4183,13 @@ snapshots:
     optionalDependencies:
       workerd: 1.20261203.1
 
-  '@cloudflare/vite-plugin@1.72.1(@types/node@24.19.5)(vite@8.4.2(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))(workerd@1.20261203.1)(wrangler@4.171.1(patch_hash=3faee957260017f8b7a04d0bb28ad92f7f2e978582c7af23ef407902d2bdf50c)(@cloudflare/workers-types@5.20261207.1)(@types/node@24.19.5)(vitest@5.1.2(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(jsdom@31.0.1(@noble/hashes@2.5.0))(vite@8.4.2(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))))':
+  '@cloudflare/vite-plugin@1.72.1(@types/node@24.19.5)(vite@8.4.2(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))(workerd@1.20261203.1)(wrangler@4.171.1(patch_hash=edefb7fdcc35f929516ba486b161bdad0e51eee1cf0610eff4d02f4ada90b11c)(@cloudflare/workers-types@5.20261207.1)(@types/node@24.19.5)(vitest@5.1.2(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(jsdom@31.0.1(@noble/hashes@2.5.0))(vite@8.4.2(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))))':
     dependencies:
       '@cloudflare/unenv-preset': 2.16.2(unenv@2.0.0-rc.24)(workerd@1.20261203.1)
       miniflare: 5.20261201.0-beta(@types/node@24.19.5)
       unenv: 2.0.0-rc.24
       vite: 8.4.2(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1)
-      wrangler: 4.171.1(patch_hash=3faee957260017f8b7a04d0bb28ad92f7f2e978582c7af23ef407902d2bdf50c)(@cloudflare/workers-types@5.20261207.1)(@types/node@24.19.5)(vitest@5.1.2(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(jsdom@31.0.1(@noble/hashes@2.5.0))(vite@8.4.2(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1)))
+      wrangler: 4.171.1(patch_hash=edefb7fdcc35f929516ba486b161bdad0e51eee1cf0610eff4d02f4ada90b11c)(@cloudflare/workers-types@5.20261207.1)(@types/node@24.19.5)(vitest@5.1.2(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(jsdom@31.0.1(@noble/hashes@2.5.0))(vite@8.4.2(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1)))
       ws: 8.23.1
     transitivePeerDependencies:
       - '@types/node'
@@ -7050,7 +7050,7 @@ snapshots:
       '@cloudflare/workerd-linux-arm64': 1.20261203.1
       '@cloudflare/workerd-windows-64': 1.20261203.1
 
-  wrangler@4.171.1(patch_hash=3faee957260017f8b7a04d0bb28ad92f7f2e978582c7af23ef407902d2bdf50c)(@cloudflare/workers-types@5.20261207.1)(@types/node@24.19.5)(vitest@5.1.2(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(jsdom@31.0.1(@noble/hashes@2.5.0))(vite@8.4.2(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))):
+  wrangler@4.171.1(patch_hash=edefb7fdcc35f929516ba486b161bdad0e51eee1cf0610eff4d02f4ada90b11c)(@cloudflare/workers-types@5.20261207.1)(@types/node@24.19.5)(vitest@5.1.2(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(jsdom@31.0.1(@noble/hashes@2.5.0))(vite@8.4.2(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))):
     dependencies:
       '@cloudflare/kv-asset-handler': 0.5.1
       '@cloudflare/unenv-preset': 2.16.2(unenv@2.0.0-rc.24)(workerd@1.20261203.1)

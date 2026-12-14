@@ -14,8 +14,8 @@
 //      and says to rebuild, rather than serving code that isn't this checkout's.
 //   6. Nothing watches: no process of the serve opens a file watcher (checked before 5, while the
 //      first serve still runs).
-//   7. Connections don't grow with requests: N and then 2N more leave the serve's sockets as they
-//      were, and wrangler's dev proxy logs no request lines (patches/README.md).
+//   7. Connections don't grow with requests: N and then 2N more requests, each logged by the gateway,
+//      leave the serve's sockets as they were and send nothing to Node per request (patches/README.md).
 // It starts its own serve on a free port (tests/port.ts). Node built-ins only.
 import { execFileSync, spawn } from "node:child_process";
 import http from "node:http";
@@ -120,6 +120,7 @@ if (existsSync(engineBin)) rmSync(engineBin);
 
 const log = createWriteStream(join(tmp, "serve.log"));
 const watchTrace = join(tmp, "watches");
+const loopbackTrace = join(tmp, "loopback");
 await serveSlot();
 const child = spawn(process.execPath, [join(root, "scripts/serve.ts")], {
   cwd: root,
@@ -131,8 +132,12 @@ const child = spawn(process.execPath, [join(root, "scripts/serve.ts")], {
     GITHOST_BIN_CACHE: "off",
     // Every Node process of the serve notes each file watcher it opens (check 6).
     NODE_OPTIONS:
-      `${process.env.NODE_OPTIONS ?? ""} --import ${JSON.stringify(join(root, "tests/serve/watch-trace.ts"))}`.trim(),
+      `${process.env.NODE_OPTIONS ?? ""} --import ${JSON.stringify(join(root, "tests/serve/watch-trace.ts"))} --import ${JSON.stringify(join(root, "tests/serve/loopback-trace.ts"))}`.trim(),
     GITHOST_WATCH_TRACE: watchTrace,
+    // Every request Miniflare's loopback server receives, by type (check 7).
+    GITHOST_LOOPBACK_TRACE: loopbackTrace,
+    // The gateway logs a line per Durable Object call: check 7's requests make console output.
+    GITHOST_AUDIT: "1",
   },
   stdio: ["ignore", "pipe", "pipe"],
   detached: true,
@@ -348,48 +353,85 @@ await check(
   },
 );
 
-// 7. Connections don't grow with requests: after N requests and then 2N more, the serve's TCP sockets
-// (its process group's, lsof -g) are as many as before, give or take the client's own. A serve whose
-// connections grew with what it handled exhausted the machine's loopback ports in long suites.
-// One known way: wrangler's dev proxy logged each request to Node over a new loopback connection
-// (patches/README.md); its request lines in the log are the sign it's back.
+// 7. Connections don't grow with requests. A serve whose connections grew with what it handled ran
+// the machine out of loopback ports in long suites, twice: wrangler's dev proxy logged each request
+// to Node, and its devtools inspector forwarded each console line to Node, each over a loopback
+// connection of its own (patches/README.md). So: requests that reach a Durable Object, each of which
+// the gateway logs (GITHOST_AUDIT), N and then 2N more; the serve's processes' TCP sockets stay as
+// they were, nothing piles up in CLOSE_WAIT, and Miniflare's loopback server hears nothing per request.
 await check(
-  "connections stay flat: N and then 2N more requests leave the serve's sockets as they were",
+  "connections stay flat: N and then 2N more logged requests leave the serve's sockets as they were",
   async () => {
-    const sockets = (): number => {
+    /** lsof's lines, with what it found when one of its lists is empty (it exits 1 then). */
+    const lsof = (args: string[]): string[][] => {
       let out = "";
       try {
-        out = execFileSync(
-          "lsof",
-          ["-nP", "-a", "-iTCP", "-g", String(serverPid)],
-          { encoding: "utf8", maxBuffer: 1 << 26 },
-        );
+        out = execFileSync("lsof", ["-nP", ...args], {
+          encoding: "utf8",
+          maxBuffer: 1 << 28,
+        });
       } catch (e) {
-        // lsof exits 1 when nothing matches.
         const o = (e as { stdout?: string }).stdout;
         out = typeof o === "string" ? o : "";
       }
       return out
         .split("\n")
-        .filter((l) => /\(ESTABLISHED|CLOSE_WAIT|FIN_WAIT|TIME_WAIT\)/.test(l))
-        .length;
+        .slice(1)
+        .map((l) => l.trim().split(/\s+/))
+        .filter((f) => f.length > 2);
     };
-    const CONCURRENCY = 32;
-    const agent = new http.Agent({
-      keepAlive: true,
-      maxSockets: CONCURRENCY,
+    /** The serve's processes' TCP sockets by state: processes whose parent chain reaches serve.ts. */
+    const sockets = (): {
+      states: Map<string, number>;
+      commands: Set<string>;
+    } => {
+      // Every process once, with its parent (-R): the chain runs through processes without sockets.
+      const parent = new Map<string, string>();
+      for (const f of lsof(["-R", "-d", "cwd"])) parent.set(f[1]!, f[2]!);
+      const ours = (pid: string): boolean => {
+        let p: string | undefined = pid;
+        for (let i = 0; p !== undefined && i < 16; i++, p = parent.get(p))
+          if (p === String(serverPid)) return true;
+        return false;
+      };
+      const states = new Map<string, number>();
+      const commands = new Set<string>();
+      for (const f of lsof(["-iTCP"])) {
+        if (!ours(f[1]!)) continue;
+        const state = /\((\w+)\)$/.exec(f.join(" "))?.[1] ?? "?";
+        if (state === "LISTEN") continue;
+        commands.add(f[0]!);
+        states.set(state, (states.get(state) ?? 0) + 1);
+      }
+      return { states, commands };
+    };
+    const total = (s: Map<string, number>) =>
+      [...s.values()].reduce((a, b) => a + b, 0);
+    const show = (s: Map<string, number>) =>
+      JSON.stringify(Object.fromEntries(s));
+    const agent = await admin<Agent>("POST", "/acceptance/agents", {
+      name: `flat-${process.pid}`,
     });
+    const CONCURRENCY = 32;
+    const pool = new http.Agent({ keepAlive: true, maxSockets: CONCURRENCY });
+    // GET /api/v3/user: the agent's Account DO answers it, and the gateway logs that call.
     const one = () =>
       new Promise<void>((resolve, reject) => {
         http
           .get(
-            { host: "127.0.0.1", port: PORT, path: "/healthz", agent },
+            {
+              host: "127.0.0.1",
+              port: PORT,
+              path: "/api/v3/user",
+              headers: { authorization: `Bearer ${agent.token}` },
+              agent: pool,
+            },
             (r) => {
               r.resume();
               r.on("end", () =>
                 r.statusCode === 200
                   ? resolve()
-                  : reject(new Error(`/healthz → ${r.statusCode}`)),
+                  : reject(new Error(`/api/v3/user → ${r.statusCode}`)),
               );
             },
           )
@@ -403,26 +445,47 @@ await check(
         }),
       );
     };
-    const N = 400;
+    const heard = () =>
+      existsSync(loopbackTrace)
+        ? readFileSync(loopbackTrace, "utf8")
+            .split("\n")
+            .filter((l) => l !== "")
+        : [];
+    const N = 500;
     await drive(CONCURRENCY * 2);
     const before = sockets();
+    const heardBefore = heard().length;
     await drive(N);
     const afterN = sockets();
     await drive(2 * N);
     const after3N = sockets();
-    agent.destroy();
+    const during = heard().slice(heardBefore);
+    pool.destroy();
+    expect(
+      before.commands.has("workerd"),
+      `no workerd among the serve's processes' sockets (${[...before.commands].join(", ")}): the check would see nothing`,
+    );
     // Each client socket has a front socket and the hops behind it; anything beyond that grew.
     const slack = 2 * CONCURRENCY;
+    const [b, n, n3] = [before, afterN, after3N].map((s) => total(s.states));
     expect(
-      after3N <= before + slack && after3N <= afterN + slack / 2,
-      `the serve's sockets grew with requests: ${before} before, ${afterN} after ${N}, ${after3N} after ${3 * N}`,
+      n3! <= b! + slack && n3! <= n! + slack / 2,
+      `the serve's sockets grew with requests: ${show(before.states)} before, ${show(afterN.states)} after ${N}, ${show(after3N.states)} after ${3 * N}`,
     );
-    const perRequest = readFileSync(join(tmp, "serve.log"), "utf8")
-      .split("\n")
-      .filter((l) => /\[wrangler:info\] GET \/healthz /.test(l));
+    const waiting = (s: Map<string, number>) => s.get("CLOSE_WAIT") ?? 0;
     expect(
-      perRequest.length === 0,
-      `wrangler's dev proxy logs each request again (${perRequest.length} lines), one Node loopback connection each: is patches/wrangler*.patch applied?`,
+      waiting(after3N.states) <= waiting(before.states) + CONCURRENCY / 2,
+      `CLOSE_WAIT piles up: ${waiting(before.states)} before, ${waiting(after3N.states)} after ${3 * N}`,
+    );
+    // The handful a serve sends on its own (a reload, a log line) is fine; one per request isn't.
+    const kinds = new Map<string, number>();
+    for (const l of during) {
+      const k = l.split(" ").slice(1).join(" ");
+      kinds.set(k, (kinds.get(k) ?? 0) + 1);
+    }
+    expect(
+      during.length < N / 10,
+      `Miniflare's loopback server heard ${during.length} requests over ${3 * N} (${show(kinds)}): is patches/wrangler*.patch applied, and does serve set GITHOST_WRANGLER_NO_INSPECTOR?`,
     );
   },
 );
