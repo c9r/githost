@@ -52,8 +52,20 @@ export const IMMEDIATE: Settle = {
   ceiling: 0,
 };
 
-export const settleOf = (v: string | undefined): Settle =>
-  v === "0" ? IMMEDIATE : SETTLE;
+/**
+ * The settle values for env NOTIFY_SETTLE: "0" fires at once (IMMEDIATE); a factor between 0 and 1
+ * scales every wait and the ceiling (tests/api/settle.ts serves with 0.1: the board's minute is 6 s);
+ * anything else, or unset, is SETTLE.
+ */
+export function settleOf(v: string | undefined): Settle {
+  if (v === "0") return IMMEDIATE;
+  const f = v === undefined ? NaN : Number(v);
+  if (!(f > 0 && f < 1)) return SETTLE;
+  const ms = { ...SETTLE.ms };
+  for (const k of Object.keys(ms) as SettleKind[])
+    ms[k] = Math.round(SETTLE.ms[k] * f);
+  return { ms, ceiling: Math.round(SETTLE.ceiling * f) };
+}
 
 export function kindOf(reason: string): SettleKind {
   if (reason === "comment" || reason === "mention" || reason === "team_mention")

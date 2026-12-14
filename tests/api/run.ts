@@ -287,6 +287,7 @@ const PARTS = [
   "mcp",
   "plugin",
   "oauth",
+  "settle",
 ];
 const NEEDS: Record<string, string[]> = {
   v3: ["core"], // its repository events check lists R's events, which core's review flow makes
@@ -2550,6 +2551,43 @@ async function main() {
   if (part("plugin")) await (await import("./plugin.ts")).run(helpers);
   // githost as the OAuth authorization server for /mcp: the owner's connector (tests/api/oauth.ts).
   if (part("oauth")) await (await import("./oauth.ts")).run(helpers);
+  // Notifications settle, through real pushes: it serves its own host with the waits a tenth of
+  // production's, since this host fires everything at once (tests/api/settle.ts).
+  if (part("settle") && server !== null)
+    await check(
+      'settle: a card dragged to the top and back tells no one; left there, "you\'re next" once (own host, NOTIFY_SETTLE=0.1)',
+      async () => {
+        const r = await new Promise<{ code: number | null; out: string }>(
+          (resolve) => {
+            const c = spawn(
+              process.execPath,
+              [join(root, "tests/api/settle.ts"), "--serve"],
+              {
+                cwd: root,
+                env: {
+                  ...process.env,
+                  PORT: "",
+                  ACCEPTANCE_TOKEN: TOKEN,
+                  GITHOST_NOTIFY_SETTLE: "",
+                },
+                stdio: ["ignore", "pipe", "pipe"],
+              },
+            );
+            let out = "";
+            c.stdout.on("data", (d: Buffer) => (out += d));
+            c.stderr.on("data", (d: Buffer) => (out += d));
+            c.on("exit", (code) => resolve({ code, out }));
+          },
+        );
+        expect(
+          r.code === 0,
+          `settle.ts exited ${r.code}:\n${r.out
+            .split("\n")
+            .filter((l) => /PASS|FAIL|Error/.test(l))
+            .join("\n")}`,
+        );
+      },
+    );
   if (part("forks")) {
     await (await import("./forks.ts")).run(helpers);
     // The code stream's subrequest audit: every code route held to a fixed ceiling at worst cases.
