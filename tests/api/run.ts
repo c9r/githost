@@ -2701,6 +2701,38 @@ async function main() {
           );
         },
       );
+    // The frozen-pack rewrite: a force-pushed or deleted secret leaves the packs and R2, and a fork
+    // keeps what it borrowed. Its own host, with the 200 KB cap and the demo clock (tests/api/reclaim.ts).
+    if (server !== null)
+      await check(
+        "forks: a pushed-away secret leaves storage after the frozen-pack rewrite; a fork keeps its pack (own host)",
+        async () => {
+          const r = await new Promise<{ code: number | null; out: string }>(
+            (resolve) => {
+              const c = spawn(
+                process.execPath,
+                [join(root, "tests/api/reclaim.ts"), "--serve"],
+                {
+                  cwd: root,
+                  env: { ...process.env, PORT: "", ACCEPTANCE_TOKEN: TOKEN },
+                  stdio: ["ignore", "pipe", "pipe"],
+                },
+              );
+              let out = "";
+              c.stdout.on("data", (d: Buffer) => (out += d));
+              c.stderr.on("data", (d: Buffer) => (out += d));
+              c.on("exit", (code) => resolve({ code, out }));
+            },
+          );
+          expect(
+            r.code === 0,
+            `reclaim.ts exited ${r.code}:\n${r.out
+              .split("\n")
+              .filter((l) => /PASS|FAIL|Error/.test(l))
+              .join("\n")}`,
+          );
+        },
+      );
   } // part "forks"
 
   // ---- part "fetch": filters, deepen-not and the Worker's incremental fetches, with real git

@@ -40,6 +40,7 @@ mod pushhooks;
 mod record;
 mod config;
 mod mirror;
+mod reclaim;
 
 use gix::ObjectId;
 use gix::objs::{Exists, Find, FindExt, Kind};
@@ -376,6 +377,18 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
             Ok(v) => respond_json(req, 200, &v),
             Err(e) => respond_json(req, 500, &serde_json::json!({"error": e.to_string()})),
         },
+        "scan" => match reclaim::scan(cfg, &repo, &body) {
+            Ok(v) => respond_json(req, 200, &v),
+            Err(e) => respond_json(req, 500, &serde_json::json!({"error": e.to_string()})),
+        },
+        "forget" => match reclaim::forget(cfg, &repo, &body) {
+            Ok(v) => respond_json(req, 200, &v),
+            Err(e) => respond_json(req, 500, &serde_json::json!({"error": e.to_string()})),
+        },
+        "rewrite" => match reclaim::rewrite(cfg, &repo, &body) {
+            Ok(v) => respond_json(req, 200, &v),
+            Err(e) => respond_json(req, 500, &serde_json::json!({"error": e.to_string()})),
+        },
         "repack" => match repack(cfg, &repo, &body) {
             Ok(v) => respond_json(req, 200, &v),
             Err(e) => respond_json(req, 500, &serde_json::json!({"error": e.to_string()})),
@@ -692,6 +705,9 @@ struct ReceiveRes {
     duplicates: u32,
     /// Per tip: object kind and, for tags, the peeled target.
     tips: Vec<TipInfo>,
+    /// The listed packs the checks found a referenced object or a tip in: the gateway refuses
+    /// the push if one of them was rewritten since (reclaim.rs), as stale.
+    used: Vec<String>,
     /// Every commit in the pack, for per-commit attribution.
     commits: Vec<String>,
     /// What a fetch must have for this pack to be streamed whole (cut.rs); absent: it can't be.
@@ -926,16 +942,17 @@ fn references(idx_path: &Path, data_path: &Path) -> Res<Found> {
 }
 
 /// The indexes of every live (accepted) pack of a repository.
-fn live_indexes(cfg: &Cfg, repo: &str) -> Res<Vec<gix_pack::index::File>> {
+fn live_indexes(cfg: &Cfg, repo: &str, keys: &[String]) -> Res<Vec<gix_pack::index::File>> {
+    // The listed packs only, never every index on disk: a pack the frozen-pack rewrite replaced
+    // (reclaim.rs) may linger in the cache, refilled by a read that still listed it, and its
+    // dropped objects must not vouch for a push.
     let dir = objects_dir(cfg, repo).join("pack");
-    let mut out = Vec::new();
-    for e in std::fs::read_dir(&dir)? {
-        let p = e?.path();
-        if p.extension().is_some_and(|x| x == "idx") {
-            out.push(gix_pack::index::File::at(&p, gix::hash::Kind::Sha1)?);
-        }
-    }
-    Ok(out)
+    keys.iter()
+        .map(|k| {
+            let name = std::fs::read_to_string(marker(cfg, repo, k))?;
+            Ok(gix_pack::index::File::at(dir.join(format!("pack-{}.idx", name.trim())), gix::hash::Kind::Sha1)?)
+        })
+        .collect()
 }
 
 #[derive(Serialize)]
@@ -1085,9 +1102,26 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
     let mut paths = Vec::new();
     let mut hooks = pushhooks::Answer::default();
     let mut paths_outside = None;
+    let mut used: Vec<String> = Vec::new();
     let checked = (|| -> Res<Vec<TipInfo>> {
         // `live`: every accepted pack. `new`: the staged pack alone (self-contained: no-thin).
         let live = odb(cfg, repo)?;
+        let live_idx = live_indexes(cfg, repo, &r.packs)?;
+        let new_idx = match &new_pack {
+            Some((_, o, _)) => Some(gix_pack::index::File::at(o.index_path.as_ref().ok_or("no index path")?, gix::hash::Kind::Sha1)?),
+            None => None,
+        };
+        // The listed packs the checks relied on (`used`), for the gateway's race with a rewrite.
+        let relied = std::cell::RefCell::new(std::collections::BTreeSet::new());
+        let in_listed = |id: &gix::oid| match live_idx.iter().position(|i| i.lookup(id).is_some()) {
+            Some(p) => {
+                relied.borrow_mut().insert(p);
+                true
+            }
+            None => false,
+        };
+        // Every tip (and tag target) must be in the pushed pack or a listed one.
+        let stored = |id: &gix::oid| new_idx.as_ref().is_some_and(|i| i.lookup(id).is_some()) || in_listed(id);
         let new = match &new_pack {
             Some(_) => Some(gix::odb::at(staging(cfg, repo, &r.key).join("objects"), gix::hash::Kind::Sha1)?),
             None => None,
@@ -1103,10 +1137,9 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
             // Existence is answered by the pack indexes themselves (binary search), not through
             // an object database: a miss there rescans the pack directory, once per object.
             let idx = gix_pack::index::File::at(idx_path, gix::hash::Kind::Sha1)?;
-            let live_idx = live_indexes(cfg, repo)?;
             let in_live = |id: &gix::oid| live_idx.iter().any(|i| i.lookup(id).is_some());
             for id in &found.refs {
-                if idx.lookup(id).is_none() && !in_live(id) {
+                if idx.lookup(id).is_none() && !in_listed(id) {
                     return Err(format!("missing object {id}").into());
                 }
             }
@@ -1142,6 +1175,9 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
         for tip in &r.tips {
             let id = ObjectId::from_hex(tip.as_bytes())?;
             let find = |id: &gix::oid, buf: &mut Vec<u8>| -> Res<(Kind, Option<ObjectId>)> {
+                if !stored(id) {
+                    return Err(format!("missing object {id}").into());
+                }
                 let o = match live.try_find(id, buf)? {
                     Some(o) => o,
                     None => new.as_ref().and_then(|n| n.try_find(id, buf).ok().flatten()).ok_or_else(|| format!("missing object {id}"))?,
@@ -1214,6 +1250,7 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
             });
             eprintln!("receive {repo}: paths of {} tips in {:?}", paths.len(), tp.elapsed());
         }
+        used = relied.take().into_iter().filter_map(|p| r.packs.get(p).cloned()).collect();
         Ok(tips)
     })();
     eprintln!("receive {repo}: {} objects, index {:?}, check {:?}", res.objects, t1, t0.elapsed() - t1);
@@ -1259,6 +1296,7 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
             res.sessions_truncated = sessions_truncated;
             res.sessions_ignored = sessions_ignored;
             res.tips = tips;
+            res.used = used;
             res.duplicates = duplicates;
             res.protected = std::mem::take(&mut protected);
             res.paths = std::mem::take(&mut paths);
@@ -1271,6 +1309,8 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
             std::fs::remove_dir_all(&stage).ok();
             discard_upload(cfg, new_pack);
             res.tips = tips;
+            // The pushed objects are the listed packs' own: the push relies on all of them.
+            res.used = r.packs.clone();
             res.duplicates = duplicates;
             res.protected = protected;
             res.paths = paths;
@@ -1886,7 +1926,8 @@ fn repack(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Value> {
     Ok(serde_json::json!({"key": r.key, "objects": o.index.num_objects, "bytes": bytes}))
 }
 
-/// Write the pack of `counts` into the cache, store it in R2 under `key`, and mark it cached.
+/// Write the pack of `counts` into the cache, store it in R2 under `key`, and mark it cached:
+/// a repack's output and a rewritten pack (reclaim.rs) alike.
 /// The pack goes straight into the indexer, which writes the one copy on disk, so writing it
 /// needs room for it once (engine-size.ts sizes each class's disk by that). Stored before its
 /// marker (drop_merged's invariant); when the upload fails, the files are removed unless another

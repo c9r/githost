@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   MAX_STREAM_PACKS,
   REPACK_MAX_BYTES,
+  reclaimPick,
   repackMax,
   repackPlan,
 } from "../src/packstore";
@@ -155,5 +156,57 @@ describe("repackPlan with a merge cap (LANDING #124)", () => {
     expect(REPACK_MAX_BYTES).toBe(4 * 2 ** 30);
     expect(repackMax({ REPACK_MAX_BYTES: "67108864" })).toBe(64 << 20);
     expect(repackMax({ REPACK_MAX_BYTES: "nonsense" })).toBe(REPACK_MAX_BYTES);
+  });
+});
+
+describe("reclaimPick (the rewrite's trigger)", () => {
+  const GiB = 2 ** 30;
+  /** A scanned pack: bytes, live, unreachable (the rest duplicated), duplicated entries. */
+  const l = (
+    key: string,
+    bytes: number,
+    live: number,
+    unreachable = 0,
+    duplicates = bytes - live - unreachable > 0 ? 1 : 0,
+  ) => ({ key, bytes, live, unreachable, duplicates });
+  it("takes nothing from clean packs or small duplication in unfrozen ones", () => {
+    expect(
+      reclaimPick([l("a", GiB, 0.9 * GiB), l("b", 100, 50)], 4 * GiB),
+    ).toBe(undefined);
+    expect(reclaimPick([], 4 * GiB)).toBe(undefined);
+  });
+  it("takes any pack holding unreachable bytes, however few, the most first", () => {
+    expect(reclaimPick([l("a", 4 * GiB, 4 * GiB - 1, 1)], 4 * GiB)).toBe("a");
+    const packs = [
+      l("a", 100, 10, 90),
+      l("b", 3 * GiB, 3 * GiB - 1000, 1000),
+      l("c", 3 * GiB, GiB),
+    ];
+    expect(reclaimPick(packs, 4 * GiB)).toBe("b");
+  });
+  it("then a frozen pack with any duplicates, however few", () => {
+    const packs = [
+      l("a", 3 * GiB, 3 * GiB),
+      l("b", 3 * GiB, 3 * GiB - 10),
+      l("c", GiB, 0.4 * GiB),
+    ];
+    expect(reclaimPick(packs, 4 * GiB)).toBe("b");
+    // A duplicate of nothing but a few bytes still counts: the exact count says it overlaps.
+    expect(reclaimPick([l("a", 3 * GiB, 3 * GiB, 0, 1)], 4 * GiB)).toBe("a");
+    // Frozen and clean: nothing.
+    expect(reclaimPick([l("a", 3 * GiB, 3 * GiB)], 4 * GiB)).toBe(undefined);
+  });
+  it("then a duplicated pack under half live, the most duplicated first", () => {
+    const packs = [l("a", 100, 10), l("b", 3 * GiB, GiB), l("c", GiB, GiB)];
+    expect(reclaimPick(packs, 4 * GiB)).toBe("b");
+  });
+  it("then the most duplicated pack once duplication passes half the cap", () => {
+    const packs = [
+      l("a", 2 * GiB, 1.5 * GiB),
+      l("b", 2 * GiB, 1.4 * GiB),
+      l("c", 2 * GiB, 2 * GiB),
+    ];
+    expect(reclaimPick(packs, 2 * GiB)).toBe("b");
+    expect(reclaimPick(packs, 4 * GiB)).toBe(undefined);
   });
 });

@@ -296,6 +296,8 @@ interface EngineReceive {
   commits?: string[] | undefined;
   /** What a fetch must have for the pack to stream whole, and the tips it holds (crates/engine/src/cut.rs); absent: not proved. */
   cut?: { bottom: string[]; heads: string[] } | undefined;
+  /** The listed packs the checks found a referenced object or a tip in (repo.ts Update.packs). */
+  used?: string[] | undefined;
   /** The command list, parsed by the engine. */
   commands?: Commands | undefined;
   /** Per update (not creations or deletions): force push? merge commits? (pulls/push.ts) */
@@ -655,6 +657,9 @@ export async function receivePack(
         ...(bypass !== null ? { reason: "bypass" as const } : {}),
         ...(wf === undefined ? {} : { workflows: wf }),
         ...(paths !== undefined ? { paths } : {}),
+        // Not a fast-forward, or not known to be one: the reclaim scan is due (repo.ts apply).
+        forced: protectedChecks.get(c.ref)?.forced,
+        packs: checked.used ?? state.packs,
       });
     }
   }
