@@ -3,7 +3,7 @@
 // End to end against stripe-mock and a real serve: tests/billing/run.ts.
 import { env, runInDurableObject } from "cloudflare:test";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { accountStub } from "../src/env";
+import { accountStubByLogin } from "../src/env";
 import { ACCOUNT_MIGRATIONS, type Account } from "../src/accounts/account";
 import * as QueueOps from "../src/accounts/queue/queue-ops";
 import * as QueueSql from "../src/accounts/queue/queue-sql";
@@ -136,7 +136,7 @@ describe("configuration", () => {
       ).toBe(404);
     }
     await createAccount(env, { login: "billing-off", type: "User" });
-    const stub = accountStub(env, "billing-off");
+    const stub = accountStubByLogin(env, "billing-off");
     expect(await stub.billingView()).toBeNull();
     expect(
       await stub.acceptStripeEvent({
@@ -304,7 +304,7 @@ describe("the account's side", () => {
     notices = [];
     await createAccount(env, { login, type: "User" });
     await runInDurableObject(
-      accountStub(env, login),
+      accountStubByLogin(env, login),
       async (a: Account, state) => {
         const account = a.profile()!;
         const access: Billing.Access = {

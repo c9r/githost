@@ -8,7 +8,7 @@ import kindsAccount from "../migrations/kinds/0001-account.sql";
 import kindsInbox from "../migrations/kinds/0001-inbox.sql";
 import kindsRepo from "../migrations/kinds/0001-repo.sql";
 import kindsTenant from "../migrations/kinds/0001-tenant.sql";
-import { accountStub, repoStub, tenantStub } from "../src/env";
+import { accountStubByLogin, repoStub, tenantStub } from "../src/env";
 import { inboxStub } from "../src/events/notify";
 
 const applied = (sql: SqlStorage): number =>
@@ -71,7 +71,7 @@ describe("the kinds migration", () => {
   });
 
   it("moves the Account, Tenant and Inbox DOs' rows too", async () => {
-    await runInDurableObject(accountStub(env, "kinds-acct"), (_a, s) => {
+    await runInDurableObject(accountStubByLogin(env, "kinds-acct"), (_a, s) => {
       const sql = s.storage.sql;
       expect(applied(sql)).toBe(1);
       sql.exec(

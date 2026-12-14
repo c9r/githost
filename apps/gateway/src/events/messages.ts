@@ -16,7 +16,7 @@
 import { agentPage } from "../accounts/names";
 import { ghBody, ghFail, ghJson, type Route, type V3Ctx } from "../api/v3";
 import type { ChainLink } from "../auth/can";
-import { accountStub } from "../env";
+import { accountStubByLogin } from "../env";
 import type { Delivery } from "./inbox";
 import { inboxStub } from "./notify";
 
@@ -105,7 +105,7 @@ async function send(c: V3Ctx): Promise<Response> {
   if (to.toLowerCase() === s.login.toLowerCase())
     return ghFail(422, "a message is to someone else");
   // 1 subrequest: who the recipient is, and whose.
-  const r = await accountStub(c.env, to).profile();
+  const r = await accountStubByLogin(c.env, to).profile();
   if (
     r === null ||
     r.revokedAt !== null ||

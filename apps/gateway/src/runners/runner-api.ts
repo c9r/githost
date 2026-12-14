@@ -15,11 +15,11 @@
 // runner's queue, one call each: 2 subrequests, whatever the runner holds. A transcript append
 // adds the agent's Account DO twice (check, then record) and one R2 put: 5.
 import {
-  accountStub,
   json,
   runnerQueueStub,
   sha256Hex,
   type Env,
+  accountStubByLogin,
 } from "../env";
 import { limitIp } from "../auth/authorize";
 import { MAX_PIECE } from "./transcripts-sql";
@@ -55,7 +55,9 @@ async function caller(req: Request, env: Env): Promise<RunnerCaller> {
   const owner = token !== undefined ? runnerTokenOwner(token) : null;
   if (token === undefined || owner === null)
     return refuse(401, "a runner credential is required");
-  const v = await accountStub(env, owner).verifyRunner(await sha256Hex(token));
+  const v = await accountStubByLogin(env, owner).verifyRunner(
+    await sha256Hex(token),
+  );
   if (v !== null) return v;
   // A credential that doesn't verify charges its IP, as everywhere (auth/authorize.ts): past the
   // limit, 429 (one call more, only on a failure).
@@ -272,7 +274,7 @@ async function handle(req: Request, env: Env, url: URL): Promise<Response> {
     const agentLogin = await queue.sessionAgent(session);
     if (agentLogin === undefined)
       return refuse(404, "no such session on this runner");
-    const t = await accountStub(env, agentLogin).sessionToken(
+    const t = await accountStubByLogin(env, agentLogin).sessionToken(
       session,
       who.runner,
     );
@@ -317,7 +319,7 @@ async function transcript(
   );
   if (agentLogin === undefined)
     return refuse(404, "no such session on this runner");
-  const agent = accountStub(env, agentLogin);
+  const agent = accountStubByLogin(env, agentLogin);
   const answer = (r: { have: number } | { refused: string }): Response =>
     "have" in r
       ? json({ error: "the transcript doesn't end there", have: r.have }, 409)

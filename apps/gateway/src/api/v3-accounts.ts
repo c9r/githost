@@ -15,7 +15,7 @@ import {
 import { rank, type Role } from "../auth/actions";
 import { tokenHandles } from "../auth/can";
 import { grantIds } from "../auth/authorize";
-import { accountStub, type Env } from "../env";
+import { type Env, accountStub, accountStubByLogin } from "../env";
 import type { RepoListItem } from "../events/feed";
 import type { AccountRef, Principal } from "../registry";
 import {
@@ -48,7 +48,9 @@ export async function profile(env: Env, login: string): Promise<AccountInfo> {
   const builtIn = login.toLowerCase() === ACCEPTANCE_ORG;
   if (!validAccountLogin(login) && !builtIn) return ghFail(404, "Not Found");
   if (builtIn) await ensureAcceptanceOrg(env);
-  return (await accountStub(env, login).profile()) ?? ghFail(404, "Not Found");
+  return (
+    (await accountStubByLogin(env, login).profile()) ?? ghFail(404, "Not Found")
+  );
 }
 
 const userOf = (a: AccountInfo) => ({
@@ -153,7 +155,7 @@ async function standing(c: V3Ctx, a: AccountInfo) {
   const v =
     s.type === "Anonymous" || s.siteAdmin
       ? null
-      : await accountStub(c.env, a.login).ownerView(s.login);
+      : await accountStub(c.env, a).ownerView(s.login);
   const role = s.siteAdmin ? "owner" : (v?.membership?.role ?? null);
   return { org: a, member: role !== null, role };
 }
@@ -436,7 +438,7 @@ async function listMembers(c: V3Ctx): Promise<Response> {
   if (end > 1000) ghFail(422, "only the first 1000 members are listed");
   // `role` filters in the read, so owners are counted and paged however many members come first;
   // up to 1001 of them, so the total is exact through 1000.
-  const rows = await accountStub(c.env, v.org.login).members(
+  const rows = await accountStub(c.env, v.org).members(
     "",
     1001,
     want === "all" ? undefined : want === "admin" ? "owner" : "member",
@@ -477,7 +479,7 @@ async function listTeams(c: V3Ctx): Promise<Response> {
   const v = await orgView(c, param(c, "org"));
   if (!v.member) ghFail(404, "Not Found");
   const p = keyPaging(c.url);
-  const { rows, total } = await accountStub(c.env, v.org.login).teamsPage(
+  const { rows, total } = await accountStub(c.env, v.org).teamsPage(
     p.after,
     p.perPage + 1,
     p.offset,
@@ -501,7 +503,7 @@ async function listUserOrgs(c: V3Ctx): Promise<Response> {
   const login = c.auth?.account?.login;
   if (login === undefined) return keyPageResponse(c, p, [], null);
   const { page: slice, next } = keyPage(
-    await accountStub(c.env, login).memberships(
+    await accountStubByLogin(c.env, login).memberships(
       p.after,
       p.perPage + 1,
       p.offset,

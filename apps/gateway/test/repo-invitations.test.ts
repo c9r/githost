@@ -6,7 +6,7 @@ import {
   MAX_HELD_INVITATIONS,
   type RepoInvitationHeld,
 } from "../src/accounts/account";
-import { accountStub, repoStub } from "../src/env";
+import { accountStubByLogin, repoStub } from "../src/env";
 import type { Repo } from "../src/repo";
 import {
   INVITATION_TTL_MS,
@@ -155,7 +155,7 @@ describe("repository invitations", () => {
   });
 
   it("an account holds at most MAX_HELD_INVITATIONS; a renewed one still fits; expired copies are deleted", async () => {
-    const stub = accountStub(env, "inv-holder");
+    const stub = accountStubByLogin(env, "inv-holder");
     const now = Date.now();
     const h = (i: number, at = now): RepoInvitationHeld => ({
       id: 5000 + i,

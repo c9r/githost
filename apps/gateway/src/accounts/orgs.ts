@@ -1,7 +1,7 @@
 // Org membership in two places: the org's members table (the truth, which can() reads through
 // ownerView) and the member's own memberships copy (GET /user/orgs). The org is written first;
 // a failure between the two leaves the copy stale, and the next change of that membership mends it.
-import { accountStub, type Env } from "../env";
+import { type Env, accountStubByLogin } from "../env";
 import type { EventActor } from "../events/emit";
 import { hideRemoved } from "../events/tenant-reads";
 
@@ -16,13 +16,13 @@ export async function setMembership(
   by?: EventActor,
   restore = false,
 ): Promise<boolean> {
-  const o = accountStub(env, org);
+  const o = accountStubByLogin(env, org);
   const was =
     role !== null
       ? (await o.setMember(login, role, by, restore), true)
       : await o.removeMember(login, by);
   await Promise.all([
-    accountStub(env, login).recordMembership(org, role),
+    accountStubByLogin(env, login).recordMembership(org, role),
     was && role === null ? hideRemoved(env, login, org, 0) : null,
   ]);
   return was;
@@ -35,13 +35,13 @@ export async function addOwners(
   logins: string[],
   by?: EventActor,
 ): Promise<void> {
-  await accountStub(env, org).setMembers(
+  await accountStubByLogin(env, org).setMembers(
     logins.map((login) => ({ login, role: "owner" as const })),
     by,
   );
   await Promise.all(
     logins.map((login) =>
-      accountStub(env, login).recordMembership(org, "owner"),
+      accountStubByLogin(env, login).recordMembership(org, "owner"),
     ),
   );
 }

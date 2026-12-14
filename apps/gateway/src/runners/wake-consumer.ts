@@ -10,7 +10,7 @@
 // owner: a message wakes it from anyone under the same root; then the runner's queue gets the
 // wake. ≤ 4 subrequests a message, WAKE_BATCH messages: ≤ 12 an invocation. A person's Inbox
 // sends one too: it isn't an agent, and is skipped after its one call.
-import { accountStub, runnerQueueStub, type Env } from "../env";
+import { runnerQueueStub, type Env, accountStubByLogin } from "../env";
 import { WAKE_AUTHORS, type WakeMessage } from "../events/wake";
 
 /** Something takes the agent's deliveries again, after a wake was asked for. */
@@ -52,14 +52,14 @@ export async function wakeOne(
   m: WakeQueueMessage,
 ): Promise<WakeOutcome> {
   if (isTook(m))
-    return { heard: await accountStub(env, m.agent).sessionHeard() };
+    return { heard: await accountStubByLogin(env, m.agent).sessionHeard() };
   const authors = m.authors.slice(0, WAKE_AUTHORS);
-  const agent = accountStub(env, m.agent);
+  const agent = accountStubByLogin(env, m.agent);
   let d = await agent.wakeCheck(authors, null);
   if ("ask" in d) {
     // Below the agent, the author's chain has the agent in it. A message (runner-lead, 2026-12-14)
     // wakes it from anyone who may message it at all: an author under the same root, its owner's.
-    const p = await accountStub(env, d.ask).profile();
+    const p = await accountStubByLogin(env, d.ask).profile();
     const lc = (x: string | null | undefined) => (x ?? "").toLowerCase();
     const below =
       p !== null && p.chain.some((l) => lc(l.login) === lc(m.agent));

@@ -166,9 +166,40 @@ export function runnerQueueStub(env: Env, runner: string) {
   return env.RUNNER_QUEUE.get(env.RUNNER_QUEUE.idFromName(runner));
 }
 
-/** An account's Durable Object, by login (any case). */
-export function accountStub(env: Env, login: string) {
+/**
+ * An account as storage addresses it: its id, which is never reused, and its login, which a retired
+ * agent gives up. Every caller that has both passes both (scoped agents, phase 2).
+ */
+export interface AccountKey {
+  readonly id: number;
+  readonly login: string;
+}
+
+/**
+ * An account's Durable Object, by its key. Still addressed by login until phase 2's flip, which
+ * changes only this function and the Inbox's to address by id.
+ */
+export function accountStub(env: Env, key: AccountKey) {
+  return env.ACCOUNT.get(env.ACCOUNT.idFromName(key.login.toLowerCase()));
+}
+
+/**
+ * An account's Durable Object from a name alone (any case): a URL's `/users/:login`, a grant's
+ * login. Phase 2's piece 2 gives each of these sites the id; test/account-key.test.ts counts them.
+ */
+export function accountStubByLogin(env: Env, login: string) {
   return env.ACCOUNT.get(env.ACCOUNT.idFromName(login.toLowerCase()));
+}
+
+/**
+ * An agent's owner's Account DO: by key once its id is known (`ownerId`, null only until the
+ * account's alarm backfills it), else by login. The cutover's import fills every id, so after it
+ * the login form is never taken.
+ */
+export function ownerStub(env: Env, owner: string, ownerId: number | null) {
+  return ownerId !== null
+    ? accountStub(env, { id: ownerId, login: owner })
+    : accountStubByLogin(env, owner);
 }
 
 export { validRepoName } from "./accounts/names";

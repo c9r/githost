@@ -2,7 +2,7 @@
 // Object. Two calls each (three for a repository with grants), whatever the program's size.
 import type { Role } from "../auth/actions";
 import { legacyRole } from "../auth/authorize";
-import { accountStub, type Env, repoStub } from "../env";
+import { type Env, repoStub, accountStub, accountStubByLogin } from "../env";
 import type { Actor } from "../repo";
 import type { Collaborator } from "../repo/access";
 import type { AccountType } from "./account";
@@ -44,7 +44,7 @@ export async function createAccount(
     }),
   );
   if (made === undefined) return undefined;
-  await accountStub(env, a.login).create({
+  await accountStub(env, { id: made.id, login: a.login }).create({
     ...a,
     id: made.id,
     ownerId: made.ownerId,
@@ -56,7 +56,7 @@ export async function createAccount(
 
 /** The built-in org's Account DO, made on first use (its Registry row exists from the start). */
 export async function ensureAcceptanceOrg(env: Env): Promise<void> {
-  await accountStub(env, ACCEPTANCE_ORG).create({
+  await accountStubByLogin(env, ACCEPTANCE_ORG).create({
     id: 1,
     login: ACCEPTANCE_ORG,
     type: "Organization",
@@ -93,7 +93,7 @@ export async function createRepo(
   const handle = repoName(owner, name).handle;
   // Plans: the owner's repository limit, asked only when some plan has one (1 call).
   const limit = anyLimits(env, "repositories")
-    ? await accountStub(env, owner).repoLimit()
+    ? await accountStubByLogin(env, owner).repoLimit()
     : null;
   const r = await registryWrite(env, (x) =>
     x.createRepo(
@@ -154,7 +154,7 @@ export async function deleteRepo(
   await Promise.all([
     registryWrite(env, (r) => r.deleteRepo(repo.full.toLowerCase())),
     ownerType === "Organization"
-      ? accountStub(env, repo.owner).forgetRepo(repo.full)
+      ? accountStubByLogin(env, repo.owner).forgetRepo(repo.full)
       : null,
   ]);
   return "ok";
