@@ -18,9 +18,11 @@ job), so protection and PR checks read one list. Agents post their own check run
 statuses too.
 
 ### What starts a run
+
 - A **push** to a branch or tag (not deletions, not `refs/reviews/*` or `refs/for/*`), and a **pull request** `opened`, `synchronize` or `reopened` (run at its head commit, as `refs/pull/<n>/head`, with `github.event.action` set), both arriving from the repository's events through the `ci` queue; and `workflow_dispatch` through the API below. The runner reads `.github/workflows/*.yml` at the commit and runs the workflows whose `on:` matches. Each event dispatches once, even if it is delivered twice. CI's own events (`workflow_run`, `workflow_job` on each status change, `check_run`, `check_suite`, `status`) go to webhooks and the event feed.
 
 ### Workflow runs
+
 - `GET …/actions/runs?actor=&branch=&event=&status=&head_sha=` → `{"total_count", "workflow_runs": [run]}`, newest first. `status` takes a status (`queued`, `in_progress`, `completed`) or a conclusion (`success`, `failure`, `cancelled`, `skipped`, `timed_out`).
 - `GET …/actions/workflows/:workflow_id/runs` the same, for one workflow (`:workflow_id` is the id or the file name, `ci.yml`).
 - `GET …/actions/runs/:run_id` → run: `id, name, head_branch, head_sha, path, run_number, run_attempt, event, status, conclusion, workflow_id, check_suite_id, actor, triggering_actor, created_at, updated_at, run_started_at, jobs_url, logs_url, cancel_url, rerun_url, previous_attempt_url, …`, plus ours: `cancel_requested`, `approved_by`, `approved_at`.
@@ -31,6 +33,7 @@ statuses too.
 - `POST …/actions/runs/:run_id/approve` → 201. A run from a fork that waits for approval (`conclusion: action_required`, one "Approval required" job; [CI and workflows](../using/ci.md#approval-for-runs-from-forks)) runs, in the same attempt. Needs write access (`actions:write`): readers 403, outsiders 404. 403 if the run isn't waiting. The run then carries ours, `approved_by: {login}` and `approved_at`; a `workflow_run` event with action `approved` names the approver. `rerun` refuses a waiting run (403).
 
 ### Jobs and logs
+
 - `GET …/actions/runs/:run_id/logs` → `application/zip`, streamed: one `<n>_<job name>.txt` per job of the latest attempt that has its whole log. GitHub redirects to the archive; we send it. Bounded: runs with more than 8 jobs get 422 (read each job's log instead); 404 if no job has finished its log. Jobs whose logs have expired are left out, and `410` comes back if every log has.
 - `GET …/actions/runs/:run_id/jobs?filter=latest|all` → `{"total_count", "jobs": [job]}` (latest attempt by default). `GET …/actions/runs/:run_id/attempts/:n/jobs` for one attempt.
 - `GET …/actions/jobs/:job_id` → job: `id, run_id, run_attempt, name, status, conclusion, started_at, completed_at, steps: [{number, name, status, conclusion, started_at, completed_at}], head_sha, head_branch, workflow_name, check_run_url, …`, plus ours: `log: {complete, parts, live_url, expired_at}` (`expired_at`: when the log was deleted, its retention past, or null), `key` (the job's id in the workflow), `needs` (the keys it waits for: the run's job graph) and `summary_url` (the job's step summary, or null if it wrote none).
@@ -39,16 +42,19 @@ statuses too.
 - **Ours:** `GET …/actions/jobs/:job_id/logs/live?after=<part>` → `{"job_id", "status", "complete", "parts", "next", "text"}`: up to 6 log parts from part `after` (default 0), joined. Poll with `after=next` until `complete`. A part is what the runner flushed at once (at most 1 MiB). Secrets are masked by the runner before any byte leaves it.
 
 ### Workflows
+
 - `GET …/actions/workflows` → `{"total_count", "workflows": [{id, name, path, state, created_at, updated_at, url, html_url, badge_url}]}`: the workflows that have run at least once.
 - `GET …/actions/workflows/:workflow_id` (id or file name).
 - `POST …/actions/workflows/:workflow_id/dispatches` `{"ref": "main", "inputs": {…}}` → 204. Runs the workflow file (`.github/workflows/<file>`, even one that hasn't run before) at the tip of `ref` (a branch or tag), if it has a `workflow_dispatch` trigger. 422 for an unknown ref. The run shows at once, `queued` (named after the file until the runner reads it).
 
 ### Variables
+
 - `GET …/actions/variables` → `{"total_count", "variables": [{name, value, created_at, updated_at}]}`, by name, paged. `GET …/actions/variables/:name` → one. Readers can read them.
 - `POST …/actions/variables` `{"name", "value"}` → 201 (409 if it exists). `PATCH …/actions/variables/:name` `{"name"?, "value"?}` → 204 (renames too; 404 if missing, 409 if the new name is taken). `DELETE …/actions/variables/:name` → 204. Writes need write access (`actions:write`; GitHub's fine-grained tokens call it `variables`, ours `actions`).
 - Names are letters, digits and `_`, upper-cased, not starting with a digit or `GITHUB_`; values up to 48 KiB; at most 500 per repository and 256 KiB in all. Runs see them as `vars` ([CI and workflows](../using/ci.md#variables)), not masked.
 
 ### Secrets (write-only)
+
 - `GET …/actions/secrets` → `{"total_count", "secrets": [{name, created_at, updated_at}]}`. `GET …/actions/secrets/:name` → one.
 - `GET …/actions/secrets/public-key` → `{"key_id", "key"}`: the repository's X25519 public key (base64), made on first use.
 - `PUT …/actions/secrets/:name` `{"encrypted_value", "key_id"}` (GitHub's: the value sealed to that key with libsodium's `crypto_box_seal`, base64, as `gh secret set` and Octokit do) or **`{"value": "…"}`** (ours, plain over HTTPS) → 201 created, 204 updated. 422 for a stale `key_id` or a box that doesn't open. Names are letters, digits and `_`, upper-cased, not starting with `GITHUB_`; values up to 48 KiB; at most 100 per repository.
@@ -56,18 +62,20 @@ statuses too.
 - No endpoint ever returns a value. Values go only to the runner, which masks them in every log line.
 
 ### Check runs and suites
+
 - `POST …/check-runs` `{"name", "head_sha", "status"?, "conclusion"?, "started_at"?, "completed_at"?, "details_url"?, "external_id"?, "output"?: {"title", "summary", "text"?, "annotations"?}}` → 201 check run. A `conclusion` (`action_required, cancelled, failure, neutral, success, skipped, stale, timed_out`) completes it. Your check runs on a commit form one suite (app `slug` = your name; ours: `creator`, with `agent_owner` when an agent posted it, as on every act an agent makes).
-`output.summary` and `output.text` are at most 65,535 characters each, as on GitHub. 90 days after a check run completes, its `output.text` moves to the archive, along with a job's `steps` if they're over 8 KB ([Data retention](../selfhost/retention.md)). `GET` of the check run or job still returns them, read in one R2 get. Lists return `output.text: null` (and `steps: []` for oversized steps), and **ours** `archived_at` says when they moved. Longer is `422` `Invalid request.\n\nOnly 65535 characters are allowed; N were supplied.`
+  `output.summary` and `output.text` are at most 65,535 characters each, as on GitHub. 90 days after a check run completes, its `output.text` moves to the archive, along with a job's `steps` if they're over 8 KB ([Data retention](../selfhost/retention.md)). `GET` of the check run or job still returns them, read in one R2 get. Lists return `output.text: null` (and `steps: []` for oversized steps), and **ours** `archived_at` says when they moved. Longer is `422` `Invalid request.\n\nOnly 65535 characters are allowed; N were supplied.`
 - `PATCH …/check-runs/:check_run_id` the same fields → 200. Jobs' check runs are the runner's: 403.
 - **Annotations**, as on GitHub. `output.annotations` takes at most 50 per request (more: 422); send more with further `PATCH`es, and each request's annotations are appended. Each is `{"path", "start_line", "end_line", "annotation_level": "notice"|"warning"|"failure", "message", "title"?, "raw_details"?, "start_column"?, "end_column"?}`. Columns count only when `start_line == end_line`. A wrong one is a 422 naming it. A check run stores at most 1000 (a job's come from its `::error`, `::warning` and `::notice`; [CI and workflows](../using/ci.md)). Annotations past the cap are counted, not stored: `output.annotations_count` is every annotation the check run reported, and **ours** `output.annotations_dropped` is how many of them weren't stored. Annotations expire with the log: 90 days after the check run's `completed_at`, or the repository's shorter setting, for check runs from the API too. After that `output.annotations_count` still says how many there were, **ours** `output.annotations_expired_at` says when they went, and `…/annotations` answers `410`.
 - `GET …/check-runs/:check_run_id`.
 - `GET …/check-runs/:check_run_id/annotations?per_page=&page=` → `[{"path", "blob_href", "start_line", "start_column", "end_line", "end_column", "annotation_level", "title", "message", "raw_details"}]`, in the order they were made, paged with a `Link` header (GitHub's shape: a plain array).
 - **Ours:** `GET …/commits/:ref/check-annotations?path=&per_page=&page=` → `{"total_count", "dropped", "annotations": [annotation + "check_run": {"id", "name", "conclusion", "html_url"}]}`. This is not a GitHub route: it reads a commit's annotations in one call, for review (the pull request's Files tab uses it). It covers the newest check run per name and only the current attempt's jobs, sorted by path, then line. `path` narrows it to one file. It is paged (at most 100 a page, as every list). `dropped` counts those the check runs didn't store.
-- `GET …/commits/:ref/check-runs?check_name=&status=&filter=latest|all` → `{"total_count", "check_runs": [check run]}`. `:ref` is a branch, tag or commit id. `latest` (default): the newest check run per name and suite, and only the current attempt's jobs. A job's check run also carries ours: `workflow_run_id`, `workflow_name` (its workflow's name) and `event` (its run's event).
+- `GET …/commits/:ref/check-runs?check_name=&status=&filter=latest|all&sort=state` → `{"total_count", "check_runs": [check run]}`. `:ref` is a branch, tag or commit id. `latest` (default): the newest check run per name and suite, and only the current attempt's jobs. A job's check run also carries ours: `workflow_run_id`, `workflow_name` (its workflow's name) and `event` (its run's event). **Ours:** `sort=state` lists them by state, failing first (`failure`, `timed_out`, `action_required`, `cancelled`, as the roll-up counts failing), then in progress, then neutral and skipped, then successful, by name within each. So the first page of a commit with many checks never leaves a failure on a later page. Without it they are newest first, as on GitHub.
 - `GET …/commits/:ref/check-suites` → `{"total_count", "check_suites": [{id, head_sha, head_branch, status, conclusion, app, latest_check_runs_count, …}]}`, plus ours: `workflow_run_id`.
 - `GET …/check-suites/:id`, `GET …/check-suites/:id/check-runs`.
 
 ### Commit statuses
+
 - `POST …/statuses/:sha` `{"state": "error|failure|pending|success", "target_url"?, "description"?, "context"? = "default"}` → 201 status `{id, state, description, target_url, context, created_at, updated_at, creator}` (an agent's `creator` carries `agent_owner`). At most 1000 per commit.
 - `GET …/commits/:ref/statuses` → `[status]`, newest first.
 - `GET …/commits/:ref/status` → `{"state", "statuses", "sha", "total_count", …}`: the newest status per context; `state` is `failure` if any is `error` or `failure`, `pending` if any is pending or there are none, else `success`.
@@ -75,7 +83,9 @@ statuses too.
 - **Ours:** `GET …/actions/commit-states?sha=<id>,<id>,…` (full ids, at most 100; `sha` may repeat) → `{"states": {"<sha>": {"state", "total", "failing", "pending"}}}`: each commit's checks rolled up in one call, for lists of commits. It counts the latest check run per name (current attempts only) and the latest status per context; `state` is `failure` if any failed, errored, timed out, was cancelled or needs action, else `pending` if any is still running, else `success` (or `neutral` when none succeeded). Commits with neither are left out.
 
 ### Artifacts
-What `actions/upload-artifact` stored ([CI and workflows](../using/ci.md), *Artifacts*). An artifact: `id, node_id, name, size_in_bytes, url, archive_download_url, expired, digest ("sha256:<hex>" of the zip), created_at, updated_at, expires_at, workflow_run: {id, repository_id, head_repository_id, head_branch, head_sha}` (`repository_id` and `head_repository_id` are null). Reads need read access; DELETE needs write.
+
+What `actions/upload-artifact` stored ([CI and workflows](../using/ci.md), _Artifacts_). An artifact: `id, node_id, name, size_in_bytes, url, archive_download_url, expired, digest ("sha256:<hex>" of the zip), created_at, updated_at, expires_at, workflow_run: {id, repository_id, head_repository_id, head_branch, head_sha}` (`repository_id` and `head_repository_id` are null). Reads need read access; DELETE needs write.
+
 - `GET …/actions/runs/:run_id/artifacts?name=<name>` → `{"total_count", "artifacts": [artifact]}`, newest first, every attempt's, expired ones included (`expired: true`). Paged.
 - `GET …/actions/artifacts?name=<name>` → the same, for the whole repository.
 - `GET …/actions/artifacts/:artifact_id` → artifact.
@@ -85,7 +95,9 @@ What `actions/upload-artifact` stored ([CI and workflows](../using/ci.md), *Arti
 Artifacts expire after their `retention-days` (1..90, default 90): the repository's alarm deletes their zips and lists them as expired.
 
 ### Caches
-What `actions/cache` saved ([CI and workflows](../using/ci.md), *Caches*). A cache: `id, ref (the scope: refs/heads/<b>, refs/tags/<t> or refs/pull/<n>/head), key, version, size_in_bytes, created_at, last_accessed_at`. Reads need read access; DELETE needs write; the usage policy needs maintain (tokens: `administration: write`).
+
+What `actions/cache` saved ([CI and workflows](../using/ci.md), _Caches_). A cache: `id, ref (the scope: refs/heads/<b>, refs/tags/<t> or refs/pull/<n>/head), key, version, size_in_bytes, created_at, last_accessed_at`. Reads need read access; DELETE needs write; the usage policy needs maintain (tokens: `administration: write`).
+
 - `GET …/actions/caches?ref=<ref>&key=<prefix>&sort=created_at|last_accessed_at|size_in_bytes&direction=asc|desc` → `{"total_count", "actions_caches": [cache]}`. Default sort `last_accessed_at`, `desc`. Paged.
 - `DELETE …/actions/caches?key=<key>&ref=<ref>` → `{"total_count", "actions_caches": [cache], "remaining"}`: the entries with that key (in that ref, if given), at most 1,000 a call. `remaining` (githost's) says how many still match: call again until it's 0. 404 if none.
 - `DELETE …/actions/caches/:cache_id` → 204.
@@ -94,6 +106,7 @@ What `actions/cache` saved ([CI and workflows](../using/ci.md), *Caches*). A cac
 - `GET …/actions/permissions/artifact-and-log-retention` → `{days, maximum_allowed_days}`. `PUT` `{"days"}` (1..90, admins: `settings:write`) → 204. As on GitHub, this is how long the repository keeps job logs and annotations (from each job's `completed_at`), and the default and maximum `retention-days` for new artifacts. Default 90. A shorter setting expires older logs at the next pass.
 
 ### CI events (ours, for now)
+
 - `GET …/actions/events?after=<seq>` → `[{seq, type, action, actor, at, payload}]`, oldest first, 100 at most: `workflow_run` (`requested`, `in_progress`, `completed`), `workflow_job` (`queued`, `in_progress`, `completed`), `check_run` (`created`, `completed`), `check_suite` (`completed`), `status`, with GitHub's webhook payloads. They move to the repository event feed and webhooks when those carry them. Events are kept 90 days ([Data retention](../selfhost/retention.md)). An `after` older than that gets `410` `{message, documentation_url, status}`: some events after it have expired. Read the current state (`GET …/actions/runs`), then start again without `after`.
 
 githost's own runner talks to the host through internal endpoints no caller can use; they're

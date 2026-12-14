@@ -51,15 +51,27 @@
   border-color: var(--border-muted);
   cursor: default;
 }
-.pg-step:first-child { margin-right: var(--space-2); }
-.pg-step:last-child { margin-left: var(--space-2); }
+.pg-step:first-child {
+  margin-right: var(--space-2);
+}
+.pg-step:last-child {
+  margin-left: var(--space-2);
+}
 /* A phone keeps every number and shows Previous and Next as their chevrons (the word is
    still each one's name, in its sr-only twin), so the row fits 390 on one line. */
 @media (max-width: 543.98px) {
-  .pg-step { padding: 0 var(--space-2); }
-  .pg-word { display: none; }
-  .pg-step:first-child { margin-right: 0; }
-  .pg-step:last-child { margin-left: 0; }
+  .pg-step {
+    padding: 0 var(--space-2);
+  }
+  .pg-word {
+    display: none;
+  }
+  .pg-step:first-child {
+    margin-right: 0;
+  }
+  .pg-step:last-child {
+    margin-left: 0;
+  }
 }
 
 /* "N more · Load more": a band where a list is cut, its words centered and muted, Load more an ink
@@ -82,10 +94,28 @@
 .more-sheet > td > .more-in {
   background: var(--bg-subtle);
 }
-.more-sheet:not(:first-child) { border-top: 1px solid var(--border-muted); }
-.more-sheet + * { border-top: 1px solid var(--border-muted); }
-tr.more-row > td { padding: 0; }
-.more-dot { color: var(--fg-subtle); }
+.more-sheet:not(:first-child) {
+  border-top: 1px solid var(--border-muted);
+}
+.more-sheet + * {
+  border-top: 1px solid var(--border-muted);
+}
+tr.more-row > td {
+  padding: 0;
+}
+.more-dot {
+  color: var(--fg-subtle);
+}
+/* Narrow, the words and the link may wrap apart, and a dot would dangle at a line's end: the gap
+   and the link's underline part them instead. */
+.more-in {
+  container-type: inline-size;
+}
+@container (max-width: 26rem) {
+  .more-dot {
+    display: none;
+  }
+}
 .more-load {
   display: inline-flex;
   align-items: center;
@@ -100,7 +130,10 @@ tr.more-row > td { padding: 0; }
   color: var(--fg-accent);
   text-decoration-color: currentColor;
 }
-.more-row[aria-busy="true"] .more-load { color: var(--fg-muted); pointer-events: none; }
+.more-row[aria-busy="true"] .more-load {
+  color: var(--fg-muted);
+  pointer-events: none;
+}
 .more-rail {
   position: relative;
   margin: var(--space-2) 0;
@@ -179,7 +212,11 @@ tr.more-row > td { padding: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
   :is(:target, .more-landed)[data-more-chunk] .comment {
-    border-color: color-mix(in oklab, var(--fg-accent) 45%, var(--border-surface));
+    border-color: color-mix(
+      in oklab,
+      var(--fg-accent) 45%,
+      var(--border-surface)
+    );
   }
   :is(:target, .more-landed)[data-more-chunk]:not(:has(.comment)) {
     background-color: var(--bg-accent-subtle);

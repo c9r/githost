@@ -1,4 +1,5 @@
 ---
+import type { CommitCheckState } from "../../../../lib/api";
 import ChecksSummary from "../../../../components/ChecksSummary.astro";
 import Diff from "../../../../components/Diff.astro";
 import Oid from "../../../../components/Oid.astro";
@@ -29,7 +30,7 @@ const data = await load(Astro, () =>
 if (data instanceof Response) return data;
 const [c, checksWin, status, pulls] = data;
 const checksCut = checksWin !== null && (checksWin.more !== null || checksWin.chunk.length > 0);
-const rollup = checksCut ? ((await api.ci.commitStates(name, [oid]).catch(() => ({}) as Record<string, never>))[oid] ?? null) : null;
+const rollup = checksCut ? ((await api.ci.commitStates(name, [oid]).catch((): Record<string, CommitCheckState> => ({})))[oid] ?? null) : null;
 const body = bodyOf(c.message);
 // The pull request this commit landed as (merge, squash or rebase), linked by the title.
 const mergedIn = pulls.find((p) => p.merged_at !== null)?.number;

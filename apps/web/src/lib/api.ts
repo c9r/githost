@@ -1219,12 +1219,16 @@ export function api(
           undefined,
           {},
         ),
-      /** A page of a commit's check runs (100 a page), as a list that knows its size. */
-      checkRunsPage: async (r: string, ref: string, page = 1): Promise<Paged<CheckRun>> => {
+      /** A page of a commit's check runs (100 a page, failing first), as a list that knows its size. */
+      checkRunsPage: async (
+        r: string,
+        ref: string,
+        page = 1,
+      ): Promise<Paged<CheckRun>> => {
         const x = await call<{ total_count: number; check_runs: CheckRun[] }>(
           "GET",
           `${v3(r)}/commits/${seg(ref)}/check-runs`,
-          { per_page: 100, page },
+          { per_page: 100, page, sort: "state" },
         );
         return {
           items: x.check_runs,
@@ -1236,12 +1240,12 @@ export function api(
           total: exactly(x.total_count),
         };
       },
-      /** Check runs on a commit (jobs and agents' own), latest per name. */
+      /** Check runs on a commit (jobs and agents' own), latest per name: the first 100 by state, failing first. */
       checkRuns: (r: string, ref: string) =>
         call<{ total_count: number; check_runs: CheckRun[] }>(
           "GET",
           `${v3(r)}/commits/${seg(ref)}/check-runs`,
-          { per_page: 100 },
+          { per_page: 100, sort: "state" },
         ),
       /** A commit's check-run annotations (newest check run per name), by path and line: the first 100. */
       checkAnnotations: (r: string, sha: string) =>
@@ -1253,7 +1257,10 @@ export function api(
           per_page: 100,
         }),
       /** Rolled-up checks of up to 100 commits, by sha (commits without checks left out). */
-      commitStates: (r: string, shas: string[]) =>
+      commitStates: (
+        r: string,
+        shas: string[],
+      ): Promise<Record<string, CommitCheckState>> =>
         shas.length > 0
           ? call<{ states: Record<string, CommitCheckState> }>(
               "GET",
