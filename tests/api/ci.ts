@@ -17,6 +17,8 @@ import type { Helpers, Principal, Resp } from "./types.ts";
 // The API shapes this part reads (only the fields it checks), named where the JSON edge is crossed.
 interface Login {
   login: string;
+  type?: string;
+  agent_owner?: { login: string; type: string | null } | undefined;
 }
 interface Repo {
   id: number;
@@ -1702,6 +1704,12 @@ export async function ciChecks(t: Helpers) {
       ["success", "lint", alice.name, "https://example.com/1"],
       "status",
     );
+    // alice is an agent: her status says whom she speaks for.
+    eq(
+      [s.creator.type, s.creator.agent_owner?.login],
+      ["Bot", "acceptance"],
+      "status creator, for her owner",
+    );
     await api<CommitStatus>(
       "POST",
       `/statuses/${c1}`,
@@ -1822,6 +1830,11 @@ export async function ciChecks(t: Helpers) {
       ],
       ["review-bot", "in_progress", null, alice.name, alice.name, "Looking"],
       "created",
+    );
+    eq(
+      c.creator.agent_owner?.login,
+      "acceptance",
+      "an agent's check run says whom it speaks for",
     );
     const u = (
       await api<CheckRun>(

@@ -57,6 +57,9 @@ export type CheckRow = {
   updated_at: number;
   creator: string;
   creator_type: string;
+  /** An agent creator's owner and its type, when CI kept them (ci/6). */
+  creator_owner?: string | null;
+  creator_owner_type?: string | null;
   details_url: string | null;
   external_id: string | null;
   output: string | null;
@@ -101,6 +104,9 @@ export type StatusRow = {
   target_url: string | null;
   creator: string;
   creator_type: string;
+  /** An agent creator's owner and its type, when CI kept them (ci/6). */
+  creator_owner?: string | null;
+  creator_owner_type?: string | null;
   created_at: number;
   updated_at: number;
 };
@@ -167,6 +173,24 @@ const ciNode = (b: Base, type: NodeType, id: number) =>
 
 export function user(login: string, type = "Bot") {
   return { login, id: 0, node_id: "", type, site_admin: false };
+}
+
+const OWNER_TYPES = ["User", "Bot", "Organization"] as const;
+
+/** Who posted a check run or status: `user()`, plus ours, `agent_owner`, for an agent with one. */
+export function creator(
+  login: string,
+  type: string,
+  owner: string | null | undefined,
+  ownerType: string | null | undefined,
+) {
+  const t = OWNER_TYPES.find((x) => x === ownerType) ?? null;
+  return {
+    ...user(login, type),
+    ...(type === "Bot" && owner !== null && owner !== undefined
+      ? { agent_owner: { login: owner, type: t } }
+      : {}),
+  };
 }
 
 export const branchOf = (ref: string) =>
@@ -416,7 +440,12 @@ export function checkRun(b: Base, c: CheckRow) {
         },
     pull_requests: [],
     // Ours: who posted it (agents post their own check runs), and for jobs, the workflow run.
-    creator: user(c.creator, c.creator_type),
+    creator: creator(
+      c.creator,
+      c.creator_type,
+      c.creator_owner,
+      c.creator_owner_type,
+    ),
     workflow_run_id: c.run_id,
     // Ours, for jobs: the workflow's name and the run's event (GraphQL's checkSuite.workflowRun).
     ...(isJob ? { workflow_name: c.workflow_name, event: c.run_event } : {}),
@@ -468,6 +497,11 @@ export function status(b: Base, s: StatusRow) {
     context: s.context,
     created_at: iso(s.created_at),
     updated_at: iso(s.updated_at),
-    creator: user(s.creator, s.creator_type),
+    creator: creator(
+      s.creator,
+      s.creator_type,
+      s.creator_owner,
+      s.creator_owner_type,
+    ),
   };
 }

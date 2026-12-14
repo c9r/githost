@@ -190,6 +190,8 @@ export interface Who {
   id?: number;
   owner?: string | null;
   ownerId?: number | null;
+  /** That owner's type, when known (`agent_owner.type`). */
+  ownerType?: string | null;
 }
 
 const SCHEMA = `
@@ -338,7 +340,7 @@ const RUN_SELECT = `SELECT r.*, w.path AS workflow_path, w.name AS workflow_name
   FROM ci_runs r JOIN ci_workflows w ON w.id = r.workflow_id
   LEFT JOIN ci_dispatches d ON d.id = r.dispatch_id
   LEFT JOIN ci_actors a ON a.login = r.actor LEFT JOIN ci_actors t ON t.login = r.triggering_actor`;
-const CHECK_SELECT = `SELECT c.*, COALESCE(a.type, 'Bot') AS creator_type, w.name AS workflow_name, r.event AS run_event, sm.bytes AS summary_bytes
+const CHECK_SELECT = `SELECT c.*, COALESCE(a.type, 'Bot') AS creator_type, a.owner AS creator_owner, a.owner_type AS creator_owner_type, w.name AS workflow_name, r.event AS run_event, sm.bytes AS summary_bytes
   FROM ci_checks c LEFT JOIN ci_actors a ON a.login = c.creator
   LEFT JOIN ci_summaries sm ON sm.job_id = COALESCE(c.log_job, c.id)
   LEFT JOIN ci_runs r ON r.id = c.run_id LEFT JOIN ci_workflows w ON w.id = r.workflow_id`;
@@ -396,11 +398,17 @@ export class CiStore {
   private tx<T>(fn: () => T): T {
     return this.storage.transactionSync(fn);
   }
+  /** Keep an actor's type, and an agent's owner when the caller says it (a re-run's actor, read
+   * back from a row, doesn't: its owner stays). */
   private who(w: Who): void {
     this.sql.exec(
-      "INSERT OR REPLACE INTO ci_actors (login, type) VALUES (?, ?)",
+      `INSERT INTO ci_actors (login, type, owner, owner_type) VALUES (?, ?, ?, ?)
+       ON CONFLICT(login) DO UPDATE SET type = excluded.type,
+         owner = COALESCE(excluded.owner, owner), owner_type = COALESCE(excluded.owner_type, owner_type)`,
       w.login,
       w.type,
+      w.type === "Bot" ? (w.owner ?? null) : null,
+      w.type === "Bot" ? (w.ownerType ?? null) : null,
     );
   }
   private typeOf(login: string): string {
@@ -2457,7 +2465,7 @@ export class CiStore {
   private statusRow(id: number): StatusRow | undefined {
     return this.sql
       .exec<StatusRow>(
-        `SELECT s.*, s.created_at AS updated_at, COALESCE(a.type, 'Bot') AS creator_type FROM ci_statuses s LEFT JOIN ci_actors a ON a.login = s.creator WHERE s.id = ?`,
+        `SELECT s.*, s.created_at AS updated_at, COALESCE(a.type, 'Bot') AS creator_type, a.owner AS creator_owner, a.owner_type AS creator_owner_type FROM ci_statuses s LEFT JOIN ci_actors a ON a.login = s.creator WHERE s.id = ?`,
         id,
       )
       .toArray()[0];
@@ -2467,7 +2475,7 @@ export class CiStore {
     if (r === undefined) return err(404, `No commit found for SHA: ${ref}`);
     const rows = this.sql
       .exec<StatusRow>(
-        `SELECT s.*, s.created_at AS updated_at, COALESCE(a.type, 'Bot') AS creator_type FROM ci_statuses s LEFT JOIN ci_actors a ON a.login = s.creator
+        `SELECT s.*, s.created_at AS updated_at, COALESCE(a.type, 'Bot') AS creator_type, a.owner AS creator_owner, a.owner_type AS creator_owner_type FROM ci_statuses s LEFT JOIN ci_actors a ON a.login = s.creator
          WHERE s.sha = ? ORDER BY s.id DESC LIMIT ? OFFSET ?`,
         r.sha,
         limit,
@@ -2488,7 +2496,7 @@ export class CiStore {
   combinedStatus(ref: string, limit: number, offset: number) {
     const r = this.resolve(ref);
     if (r === undefined) return err(404, `No commit found for SHA: ${ref}`);
-    const latest = `SELECT s.*, s.created_at AS updated_at, COALESCE(a.type, 'Bot') AS creator_type FROM ci_statuses s LEFT JOIN ci_actors a ON a.login = s.creator
+    const latest = `SELECT s.*, s.created_at AS updated_at, COALESCE(a.type, 'Bot') AS creator_type, a.owner AS creator_owner, a.owner_type AS creator_owner_type FROM ci_statuses s LEFT JOIN ci_actors a ON a.login = s.creator
       WHERE s.sha = ? AND s.id = (SELECT MAX(id) FROM ci_statuses t WHERE t.sha = s.sha AND t.context = s.context)`;
     const states = this.sql
       .exec<{ state: string }>(`SELECT state FROM (${latest})`, r.sha)

@@ -669,6 +669,8 @@ export type { CiConclusion, CiStatus, CiStep } from "./ci";
 export interface CiUser {
   login: string;
   type: string; // "Bot" or "User", but open to other kinds
+  /** Ours: an agent's owner, on a check run's or status's creator. */
+  agent_owner?: { login: string; type: string | null } | undefined;
 }
 export interface CiWorkflow {
   id: number;
