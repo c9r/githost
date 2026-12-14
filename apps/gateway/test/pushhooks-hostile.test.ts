@@ -3,6 +3,7 @@
 // hook's to forge. The gateway checks what comes back: a forged registration is refused when it's
 // pushed, forged runs, logs and verdicts are capped and named for the hook, and a ref glob can't
 // make the gateway backtrack.
+import { constructed } from "./construct";
 import { env, runInDurableObject } from "cloudflare:test";
 import { repoStub } from "../src/env";
 import type { Repo } from "../src/repo";
@@ -273,7 +274,7 @@ describe("push hooks, hostile", () => {
 
   it("the Repo DO counts registrations per UTC day, and refuses past the day's", async () => {
     await runInDurableObject(
-      repoStub(env, "acc-hostile/registering"),
+      await constructed(repoStub(env, "acc-hostile/registering")),
       (repo: Repo) => {
         let last = repo.pushHookRegistering();
         expect(last).toMatchObject({

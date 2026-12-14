@@ -1,5 +1,6 @@
 // What the record pass tells people about issue files (src/repo/record-notify.ts; docs/api/record.md
 // "Notifications from issue files"): diffs folded in by applyIssues, the outbox read back.
+import { constructed } from "./construct";
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { repoStub } from "../src/env";
@@ -58,7 +59,9 @@ type Told = {
 
 describe("the record pass's notifications", () => {
   it("tells assignees, confirmers and the top of a column; sums the push", async () => {
-    const stub = repoStub(env, `record-notify-${Date.now()}`);
+    const stub = await constructed(
+      repoStub(env, `record-notify-${Date.now()}`),
+    );
     await stub.state(); // schema
     await runInDurableObject(stub, (_: Repo, s) => {
       const sql = s.storage.sql;
@@ -408,7 +411,9 @@ describe("the record pass's notifications", () => {
   });
 
   it("tells whom an issue file's body or comments newly mention, as a database issue does", async () => {
-    const stub = repoStub(env, `record-mentions-${Date.now()}`);
+    const stub = await constructed(
+      repoStub(env, `record-mentions-${Date.now()}`),
+    );
     await stub.state(); // schema
     await runInDurableObject(stub, (_: Repo, s) => {
       const sql = s.storage.sql;

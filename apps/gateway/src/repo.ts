@@ -1,5 +1,6 @@
 import type { DurableObjectState, SqlStorage } from "@cloudflare/workers-types";
 import { isJsonObject, type Json, type JsonObject, parseJson } from "./json";
+import { absentAnswer, isUnbuilt, markBuilt, startGuarded } from "./construct";
 import { gitIdentity, noreplyHost } from "./accounts/git-identity";
 import { CEILINGS } from "./ceilings";
 import { budgetEntryPoints, CountedDurableObject } from "./counted";
@@ -714,7 +715,36 @@ export const ALARM_RETRY_MS = 60_000;
 export class Repo extends CountedDurableObject<Env> {
   // Every invocation (fetch, alarm, each RPC method) has its own subrequest budget (src/counted.ts).
   static {
-    budgetEntryPoints(this, CEILINGS.Repo);
+    // Explicit construction (src/construct.ts): a repository is made by initRepo or initFork, and
+    // a fork network's ledger by its first borrowPacks; a made-up name answers as absent.
+    budgetEntryPoints(this, CEILINGS.Repo, {
+      constructs: ["construct", "initRepo", "initFork", "borrowPacks"],
+      // What a repository nobody created answers. A queue message or a session goal can name one;
+      // a consumer reads "nothing there" rather than retrying a 404 forever.
+      absent: (m) => {
+        switch (m) {
+          case "access":
+            return { part: null, owner: null, cached: false };
+          case "event":
+            return undefined;
+          // The acceptance log of an unknown repository: its route answers {"error":"not found"}.
+          case "logIfExists":
+            return null;
+          case "forkPullInfo":
+            return null;
+          case "stateFor":
+            return { refs: [], head: null, packs: [], key: null };
+          case "collab":
+            return { error: "not found", status: 404 };
+          case "hookTargets":
+            return {};
+          case "transcriptsConfig":
+            return { keep: true, days: null };
+          default:
+            return absentAnswer("Repo", m);
+        }
+      },
+    });
   }
 
   // ---- point-in-time recovery (src/pitr.ts): an administrator's, through /api/admin/pitr ----
@@ -774,7 +804,14 @@ export class Repo extends CountedDurableObject<Env> {
     super(ctx, env);
     this.sql = ctx.storage.sql;
     this.rel = new ReleaseStore(this.sql);
+    if (startGuarded(this, ctx.storage)) this.schema();
+  }
+
+  /** Construct this DO (src/construct.ts): its schema, once. The creating calls start with it. */
+  construct(): void {
+    if (!isUnbuilt(this)) return;
     this.schema();
+    markBuilt(this);
   }
 
   /** Bring the storage to this code's schema (repo/schema.ts): at start, and again after deleteRepo empties it. */
@@ -833,6 +870,7 @@ export class Repo extends CountedDurableObject<Env> {
     collaborators: Collaborator[],
     by: Actor,
   ): Promise<boolean> {
+    this.construct();
     const ok = this.ctx.storage.transactionSync(() => {
       if (!initAccess(this.sql, m, collaborators)) return false;
       this.setMeta("name", handle);
@@ -7445,6 +7483,7 @@ export class Repo extends CountedDurableObject<Env> {
       packs: PackRow[];
     },
   ): Promise<boolean> {
+    this.construct();
     const ok = this.ctx.storage.transactionSync(() => {
       if (
         this.packList().length > 0 ||
@@ -7561,6 +7600,7 @@ export class Repo extends CountedDurableObject<Env> {
 
   /** `holder` (a new fork) now lists `keys`, which `source` lists too. */
   borrowPacks(source: string, holder: string, keys: string[]): void {
+    this.construct();
     this.ctx.storage.transactionSync(() => {
       for (const k of keys) {
         this.sql.exec(

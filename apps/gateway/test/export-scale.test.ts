@@ -1,6 +1,7 @@
 // How long an export snapshot takes on a large repository (docs/selfhost/backup.md, "The snapshot's
 // limit"). Off by default: GITHOST_SCALE=<issues> npx vitest run test/export-scale.test.ts seeds
 // that many issues, ten comments each, and times exportStart (one transaction inside one request).
+import { constructed } from "./construct";
 import { env, runInDurableObject } from "cloudflare:test";
 import { expect, it } from "vitest";
 import { repoStub } from "../src/env";
@@ -20,7 +21,7 @@ it.skipIf(!(N > 0))(
     const body = (n: number) =>
       "Steps to reproduce: ".padEnd(n, "lorem ipsum dolor sit amet ");
     const out = await runInDurableObject(
-      repoStub(env, "scale/big"),
+      await constructed(repoStub(env, "scale/big")),
       async (r: Repo, s) => {
         const sql = s.storage.sql;
         sql.exec(

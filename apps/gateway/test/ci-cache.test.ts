@@ -1,5 +1,6 @@
 // actions/cache in the Repo DO: scopes (no poisoning), actions/cache's lookup, immutability, the cap.
 
+import { constructed } from "./construct";
 import { env, runInDurableObject } from "cloudflare:test";
 import { assert, describe, expect, it } from "vitest";
 import { repoStub } from "../src/env";
@@ -12,8 +13,9 @@ const SHA = "a".repeat(40);
 const V = "b".repeat(64);
 const REPO = "acceptance/x";
 let n = 0;
-const fresh = () => repoStub(env, `ci-cache-${++n}-${Date.now()}`);
-type Stub = ReturnType<typeof fresh>;
+const fresh = async () =>
+  await constructed(repoStub(env, `ci-cache-${++n}-${Date.now()}`));
+type Stub = Awaited<ReturnType<typeof fresh>>;
 
 /** The Repo DO's own tables, as a repository with these branches has them. */
 async function git(stub: Stub, branches: string[], defaultBranch?: string) {
@@ -148,7 +150,7 @@ const lookup = (stub: Stub, jobId: number, keys: string[], version = V) =>
 
 describe("actions/cache scopes", () => {
   it("a branch writes its own scope and reads its own, then the default branch's", async () => {
-    const stub = fresh();
+    const stub = await fresh();
     await git(stub, [
       "refs/heads/main",
       "refs/heads/feature",
@@ -181,7 +183,7 @@ describe("actions/cache scopes", () => {
   });
 
   it("the default branch is read live: the chosen one while it exists, else main", async () => {
-    const stub = fresh();
+    const stub = await fresh();
     await git(
       stub,
       ["refs/heads/main", "refs/heads/trunk", "refs/heads/feature"],
@@ -205,7 +207,7 @@ describe("actions/cache scopes", () => {
 
   it("a pull request, fork or not, writes only refs/pull/<n>/head and reads its base and the default branch", async () => {
     for (const fork of [false, true]) {
-      const stub = fresh();
+      const stub = await fresh();
       await git(stub, [
         "refs/heads/main",
         "refs/heads/dev",
@@ -245,7 +247,7 @@ describe("actions/cache scopes", () => {
   });
 
   it("restore keys match as prefixes, newest first; the primary key only exactly", async () => {
-    const stub = fresh();
+    const stub = await fresh();
     await git(stub, ["refs/heads/main"]);
     const j = await job(stub, "refs/heads/main");
     await save(stub, j, "npm-linux-aaa");
@@ -265,7 +267,7 @@ describe("actions/cache scopes", () => {
   });
 
   it("entries are immutable, a finished run can't use the cache, and a short upload is refused", async () => {
-    const stub = fresh();
+    const stub = await fresh();
     await git(stub, ["refs/heads/main"]);
     const j = await job(stub, "refs/heads/main");
     await save(stub, j, "k");
@@ -313,7 +315,7 @@ describe("actions/cache scopes", () => {
 
 describe("actions/cache's size cap", () => {
   it("is checked at reservation: the least recently used entries are evicted, or it's refused", async () => {
-    const stub = fresh();
+    const stub = await fresh();
     await git(stub, ["refs/heads/main"]);
     expect(await ci(stub, "cachePolicy", { bytes: 100 })).toMatchObject({
       repo_cache_size_limit_in_bytes: 100,
@@ -361,7 +363,7 @@ describe("actions/cache's size cap", () => {
   });
 
   it("the API lists, filters, and deletes (handing back the R2 keys)", async () => {
-    const stub = fresh();
+    const stub = await fresh();
     await git(stub, ["refs/heads/main", "refs/heads/dev"]);
     await save(stub, await job(stub, "refs/heads/main"), "k-1");
     const d = await save(stub, await job(stub, "refs/heads/dev"), "k-1");
@@ -385,7 +387,7 @@ describe("actions/cache's size cap", () => {
   });
 
   it("a delete by key takes at most 1000 a call and says how many remain", async () => {
-    const stub = fresh();
+    const stub = await fresh();
     await git(stub, ["refs/heads/main"]);
     const d = await save(stub, await job(stub, "refs/heads/main"), "many");
     // 1004 entries under one key: the saved one, cloned in SQL (saving each would take minutes).

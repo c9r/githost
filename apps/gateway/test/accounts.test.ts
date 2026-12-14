@@ -1,5 +1,6 @@
 // Accounts increment 3 (platform): memberships copies, team repository lists, repository
 // deletion. Through the API in the Workers runtime (no engine: nothing here reads objects).
+import { constructed } from "./construct";
 import {
   env,
   runDurableObjectAlarm,
@@ -198,7 +199,7 @@ describe("memberships, team repositories, deletion", () => {
       ).status,
     ).toBe(204);
     const rows = await runInDurableObject(
-      accountStubByLogin(env, "acc-eorg"),
+      await constructed(accountStubByLogin(env, "acc-eorg")),
       (_: Account, state) =>
         state.storage.sql
           .exec<{
@@ -455,9 +456,12 @@ describe("memberships, team repositories, deletion", () => {
       ).status,
     ).toBe(204);
     // Membership changes reach a repository within its owner-facts minute (repo.ts access()).
-    await runInDurableObject(repoStub(env, "acc-rorg/vault"), (r: Repo) => {
-      for (const f of r["facts"].values()) f.at = 0;
-    });
+    await runInDurableObject(
+      await constructed(repoStub(env, "acc-rorg/vault")),
+      (r: Repo) => {
+        for (const f of r["facts"].values()) f.at = 0;
+      },
+    );
     expect(
       (await call("GET", "/api/repos/acc-rorg%2Fvault", undefined, m1.auth))
         .status,
@@ -626,7 +630,7 @@ describe("memberships, team repositories, deletion", () => {
         )
       ).status,
     ).toBe(201);
-    const stub = repoStub(env, "acc-sowner/seq");
+    const stub = await constructed(repoStub(env, "acc-sowner/seq"));
     const events = () =>
       runInDurableObject(stub, (_: Repo, state) =>
         state.storage.sql
@@ -699,9 +703,11 @@ describe("memberships, team repositories, deletion", () => {
         )
       ).status,
     ).toBe(201);
-    const stub = repoStub(env, "acc-powner/packs");
+    const stub = await constructed(repoStub(env, "acc-powner/packs"));
     const id = (await stub.policy(null))!.id;
-    const keepId = (await repoStub(env, "acc-powner/keep").policy(null))!.id;
+    const keepId = (await (
+      await constructed(repoStub(env, "acc-powner/keep"))
+    ).policy(null))!.id;
     const R2 = env.packs;
     const mine: readonly [string, ...string[]] = [
       packKey(`r${id}/1-test.pack`),
@@ -758,7 +764,7 @@ describe("memberships, team repositories, deletion", () => {
         )
       ).status,
     ).toBe(201);
-    const stub = repoStub(env, "acc-nowner/root");
+    const stub = await constructed(repoStub(env, "acc-nowner/root"));
     const id = (await stub.policy(null))!.id;
     const R2 = env.packs;
     const shared = `r${id}/1-shared.pack`;
@@ -837,7 +843,9 @@ describe("authorizeAs (auto-merge acting for its enabler, no request)", () => {
       ).status,
     ).toBe(204);
     const rn = parseRepo("aas-owner/am")!;
-    const id = (await accountStubByLogin(env, "aas-writer").profile())!.id;
+    const id = (await (
+      await constructed(accountStubByLogin(env, "aas-writer"))
+    ).profile())!.id;
     const as = (who: { login: string; id: number | null }) =>
       authorizeAs(env, who, rn);
     expect(

@@ -16,6 +16,7 @@ import type {
   R2MultipartUpload,
 } from "@cloudflare/workers-types";
 import { AsyncLocalStorage } from "node:async_hooks";
+import { absentAnswer, type Construction, isUnbuilt } from "./construct";
 import {
   engineInbound,
   grantsHeader,
@@ -398,15 +399,19 @@ export function lastInvocation(instance: object): Budget | undefined {
 export function budgetEntryPoints(
   cls: { readonly prototype: object; readonly name: string },
   limit: number,
+  /** Explicit construction (src/construct.ts): calls on an unconstructed instance answer as absent. */
+  construction?: Construction,
 ): void {
   const proto = cls.prototype;
   const name = cls.name;
+  const constructs = new Set(construction?.constructs ?? []);
   budgetedClasses.add(cls);
   for (const key of Object.getOwnPropertyNames(proto)) {
     const d = Object.getOwnPropertyDescriptor(proto, key);
     const f: unknown = d?.value;
     if (key === "constructor" || d === undefined || typeof f !== "function")
       continue;
+    const guarded = construction !== undefined && !constructs.has(key);
     const entry = function (this: unknown, ...args: unknown[]): unknown {
       // A method passed on unbound (no instance) or called within an invocation: no new budget.
       if (
@@ -415,6 +420,11 @@ export function budgetEntryPoints(
         als.getStore()?.scope === this
       )
         return Reflect.apply(f, this, args);
+      // A call from outside on a DO nothing has constructed: absent, nothing written (src/construct.ts).
+      if (guarded && isUnbuilt(this))
+        return construction.absent !== undefined
+          ? construction.absent(key)
+          : absentAnswer(name, key);
       const budget = new Budget(
         limit,
         setting(this, "SUBREQUEST_BUDGET") === "enforce",

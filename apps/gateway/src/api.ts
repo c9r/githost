@@ -2013,7 +2013,7 @@ async function routeOrError(
     // A rate-limit refusal is the meter's to answer (index.ts limited()).
     if (e instanceof RateLimited) throw e;
     // A Repo store's refusal a method let escape: by name, since it crossed the stub without its class.
-    if (isNamed(e, "StoreError")) {
+    if (isNamed(e, "StoreError") || isNamed(e, "NotFound")) {
       const status = statusOf(e);
       if (status !== undefined) return json({ error: e.message }, status);
     }

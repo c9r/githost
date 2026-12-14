@@ -1,5 +1,6 @@
 // Provenance's blame join (src/code/routes.ts withBlameProvenance): one Repo DO call over at
 // most MAX_JOIN distinct commits; past it, `provenance_truncated`.
+import { constructed } from "./construct";
 import { describe, expect, it } from "vitest";
 import { withBlameProvenance } from "../src/code/routes";
 import { env, runInDurableObject } from "cloudflare:test";
@@ -80,7 +81,7 @@ describe("blame provenance join", () => {
 
 describe("a pull's agents read its head branch through ref_log(ref, seq), a bounded number of rows", () => {
   it("uses the index in both forms", async () => {
-    const stub = repoStub(env, `prov-unit-${Date.now()}`);
+    const stub = await constructed(repoStub(env, `prov-unit-${Date.now()}`));
     await stub.state(); // schema
     await runInDurableObject(stub, (_: Repo, s) => {
       for (const q of [PULL_AGENTS_FROM, PULL_AGENTS_LATEST]) {
