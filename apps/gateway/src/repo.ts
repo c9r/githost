@@ -3797,7 +3797,7 @@ export class Repo extends CountedDurableObject<Env> {
       (i) => !done.has(reg.hooks[i]?.name ?? ""),
     );
     const code = ph.readBundle(this.sql, reg.bundle);
-    if (hooks.length === 0 || code === null) return null;
+    if (hooks.length === 0 || code === undefined) return null;
     return {
       key,
       packs: this.packList().map((p) => p.key),

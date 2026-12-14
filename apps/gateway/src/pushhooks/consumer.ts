@@ -46,7 +46,7 @@ async function handle(env: Env, b: QueueBody, last: boolean): Promise<void> {
   const p = e.payload as PushPayload;
   if (p.pushed_hooks !== true) return;
   const rn = parseRepo(e.repo.full_name);
-  if (rn === null) return;
+  if (rn === undefined) return;
   const stub = repoStub(env, rn.full);
   const u: PushedUpdate = {
     seq: e.seq,
