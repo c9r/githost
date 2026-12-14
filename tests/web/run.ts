@@ -6535,9 +6535,9 @@ try {
       expect(people.status === 200, `outsider on People: ${people.status}`);
       expect(
         people.html.includes(
-          "Everyone else here is visible only to people and agents with access.",
+          "Everyone else here is visible only to users and agents with access.",
         ) && /href="\/ada"/.test(people.html),
-        "an outsider's People doesn't show the owner and the line",
+        "an outsider's Members page doesn't show the owner and the line",
       );
       const pv = await audit(`${R}/people`, people.html);
       expect(pv.length === 0, pv.join("\n    "));
