@@ -211,7 +211,13 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">ex
     <main id="main" tabindex="-1">
       <section class="hero" aria-labelledby="hero-title">
         <div class="hero-in">
-          <h1 id="hero-title">Be your agents’&nbsp;lead, <span class="turn">not&nbsp;their go&#8209;between.</span></h1>
+          <div class="hero-line">
+            <h1 id="hero-title">Be your agents’&nbsp;lead, <span class="turn">not&nbsp;their go&#8209;between.</span></h1>
+            <div class="near" aria-hidden="true">
+              <div class="deep-near deep-d" data-mood="day" set:html={DEEP.day.near} />
+              <div class="deep-near deep-n" data-mood="night" set:html={DEEP.night.near} />
+            </div>
+          </div>
           <p class="hero-sub">{HERO.sub}</p>
           <div class="hero-cta">
             {canJoin ? (
@@ -228,14 +234,8 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">ex
           {canJoin && info.join === "domains" && <p class="hero-note">Accounts are open to people with an email address at an approved domain.</p>}
         </div>
         <div class="deep" data-colony>
-          <div class="deep-mood deep-d" aria-hidden="true">
-            <div class="deep-far" set:html={DEEP.day.far} />
-            <div class="deep-near" data-mood="day" set:html={DEEP.day.near} />
-          </div>
-          <div class="deep-mood deep-n" aria-hidden="true">
-            <div class="deep-far" set:html={DEEP.night.far} />
-            <div class="deep-near" data-mood="night" set:html={DEEP.night.near} />
-          </div>
+          <div class="deep-far deep-d" aria-hidden="true" set:html={DEEP.day.far} />
+          <div class="deep-far deep-n" aria-hidden="true" set:html={DEEP.night.far} />
           <button class="deep-pause" type="button" hidden aria-pressed="false" data-colony-pause><span class="if-playing">Pause</span><span class="if-paused">Play</span><span class="sr-only"> the colony's motion</span></button>
         </div>
       </section>
@@ -598,7 +598,7 @@ ines: geocoding: decide cache-ttl: honor
           const mood = dark.matches ? "night" : "day";
           let p = paint.get(mood);
           if (!p) {
-            const host = band.querySelector(`[data-mood="${mood}"]`);
+            const host = document.querySelector(`.near [data-mood="${mood}"]`);
             if (!host) return;
             paint.set(mood, (p = painter(host)));
           }
@@ -685,11 +685,14 @@ ines: geocoding: decide cache-ttl: honor
   .hero {
     position: relative;
     isolation: isolate;
-    min-height: min(calc(100svh - 5rem), 62rem);
+    --dh: min(calc(100svh - 5rem), 62rem);
+    min-height: var(--dh);
     padding: clamp(2.5rem, 6vw, 5.5rem) 0 clamp(6rem, 14vw, 12rem);
     box-sizing: border-box;
+    overflow: clip;
   }
   .hero-in { position: relative; padding: 0 var(--b-pad); }
+  .hero-line { position: relative; }
   .hero h1 {
     margin: 0;
     max-width: 13.5em;
@@ -706,9 +709,8 @@ ines: geocoding: decide cache-ttl: honor
   .hero-cta :global(.btn) { min-height: 2.75rem; padding: 0 1.375rem; font-size: var(--text-md); }
   .link-brand { color: var(--fg-default); font-weight: 600; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.25em; }
   .hero-note { margin: var(--space-3) 0 0; font-size: var(--text-sm); color: var(--fg-muted); }
-  .deep { position: absolute; inset: 0; z-index: -1; overflow: hidden; }
-  .deep-mood, .deep-far, .deep-near { position: absolute; inset: 0; }
-  .deep-far, .deep-near { will-change: transform; }
+  .deep { position: absolute; inset: 0; z-index: -2; overflow: hidden; }
+  .deep-far, .deep-near { position: absolute; inset: 0; will-change: transform; }
   .deep-far :global(svg), .deep-near :global(svg) {
     position: absolute;
     top: 0;
@@ -719,22 +721,29 @@ ines: geocoding: decide cache-ttl: honor
     min-width: 100%;
     aspect-ratio: 1440 / 560;
   }
-  /* The near colony a third of the way in, so its head rises behind the line and its bells beside
-     the words below it, not under them. */
-  .deep-near :global(svg) { left: 30%; }
+  /* The near colony is pinned to the headline's box, not the band: its head (the drawing's 180,110)
+     sits just below the line's last baseline and right of the subhead, so at any width, as it
+     drifts and its bells beat, no light or glow ever crosses a letter. The lights' halos reach about
+     50 of the drawing's units and the drift 8, which the offsets clear with room for descenders. */
+  .near { position: absolute; z-index: -1; left: calc(34rem + 2.5rem + var(--dh) * 60 / 560); top: calc(100% + var(--dh) * 64 / 560 + 1rem); width: 0; height: 0; pointer-events: none; }
+  .near .deep-near { inset: 0 auto auto 0; width: 0; height: 0; }
+  .near .deep-near :global(svg) { top: calc(var(--dh) * -110 / 560); left: calc(var(--dh) * -180 / 560); height: var(--dh); min-width: 0; }
+  /* The band's bottom edge fades into the page over both colonies. */
+  .hero::after { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none; background: linear-gradient(to top, var(--ground), transparent 14%); }
+  /* Below a desk the words fill the width, so both colonies swim below them, the head clear of the
+     buttons and the note under them. */
   @media (max-width: 63.99rem) {
-    .deep-near :global(svg) { left: 12%; }
-  }
-  /* Phones: the words fill the width, so the colony swims below them, its head under the buttons. */
-  @media (max-width: 47.99rem) {
-    .hero { padding-bottom: 17rem; }
-    .deep-far :global(svg), .deep-near :global(svg) { top: auto; bottom: 0; left: 0; height: 26rem; }
+    .hero { padding-bottom: 21rem; }
+    .hero-in, .hero-line { position: static; }
+    .near { inset: 0; width: auto; height: auto; }
+    .near .deep-near { inset: 0; width: auto; height: auto; }
+    .deep-far :global(svg), .near .deep-near :global(svg) { top: auto; bottom: -1.5rem; left: 0; height: 26rem; min-width: 100%; }
   }
   /* The far colonies' depth, given back as a blur on their layer (the kit draws them sharp): their
      few units of blur, at the drawing's scale on a first screen (about 1.6). */
   .deep-far { filter: blur(calc(var(--soft) * 1.6px)); }
-  .deep-d .deep-far { --soft: 1.4; }
-  .deep-n .deep-far { --soft: 1.7; }
+  .deep-far.deep-d { --soft: 1.4; }
+  .deep-far.deep-n { --soft: 1.7; }
   .deep-n { display: none; }
   @media (prefers-color-scheme: dark) {
     .deep-d { display: none; }
