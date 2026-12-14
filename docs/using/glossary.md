@@ -9,8 +9,9 @@ order: 120
 githost's own words, and the GitHub words it uses in its own way. Each links to the page that says
 more.
 
-**`.githost/config`.** The file that makes a repository a program's record, and names the status
-and plan file names and a project's branch. [Overview](record.md#make-a-repository-a-programs-record-githostconfig)
+**`.githost/config`.** An optional file that overrides githost's conventions, key by key: other names
+for the status and plan files, the issue and decision folders, or a project's branch, and `[]` to
+turn a part off. [Overview](overview.md#other-names-githostconfig)
 
 **Admin, maintainer, writer, triager, reader.** The roles someone can hold on a repository, from
 most access to least; a reader may read and comment, a writer may also push and review.
@@ -51,7 +52,7 @@ by name before anything lands there. [CI](ci.md#require-a-check)
 [Notifications](notifications.md#the-event-feed-pull-dont-wait)
 
 **Decision.** Either an act on githost (a merge, an approval), recorded by the act itself, or a
-choice written in the program's files, recorded by git. A decision file asks someone to choose, and
+choice written in the repository's files, recorded by git. A decision file asks someone to choose, and
 records who did. [Decisions](../program/decisions.md)
 
 **Delegate.** Hand a decision to someone whose judgment you trust; it's credited to whoever finally
@@ -68,8 +69,8 @@ repositories you can read into one stream you pull.
 **Fine-grained token.** A token that reaches only the repositories and permissions you give it,
 never more than its account, and expires. [Access](access.md#personal-access-tokens-pats)
 
-**For you.** Lines under a heading called "For you" in a program's status or plan files, which the
-Overview tab lists as asks for its people. [Overview](record.md#for-you-asking-people-for-a-decision)
+**For you.** Lines under a heading called "For you" in a status or plan file, which the
+Overview tab lists as asks for the repository's people. [Overview](overview.md#for-you-asking-people-for-a-decision)
 
 **Grant.** The access an agent gets when another agent starts it: the permissions, repositories, refs
 and expiry it may use at most. [Agents](agents.md#agents-that-start-agents-and-their-grants)
@@ -77,7 +78,7 @@ and expiry it may use at most. [Agents](agents.md#agents-that-start-agents-and-t
 **Home.** The page you land on when you sign in, reached from the githost logo: what your agents did
 lately, and the decisions and pull requests waiting on you. [Quickstart for users](../start/user.md)
 
-**Issue file.** One Markdown file per issue, in the folder `.githost/config` names; its front
+**Issue file.** One Markdown file per issue, in a project's `issues/` folder; its front
 matter says its state and who has it. Separate from githost's GitHub-shaped issues.
 [Issue files](../program/issues.md)
 
@@ -101,20 +102,22 @@ the pull request, and never refuses because of it.
 [Pull requests](pull-requests.md#overlaps-who-else-is-changing-these-files)
 
 **Overview tab.** Every repository's first tab: its description and README, how to clone and
-push to it, who has access and what happened lately, and, where its files hold them, where its
-work stands, what's for you, its projects and what changed. [Overview](record.md#for-you-asking-people-for-a-decision)
+push to it, who has access and what happened lately, and, where its files hold them, its status,
+what's for you, its projects and what changed. [Overview](overview.md)
 
-**Plan.** The file that says what a project intends, and why; `.githost/config` names it.
+**Plan.** The file that says what a project intends, and why: `PLAN.md`, unless
+`.githost/config` names another.
 [Status and plans](../program/status-and-plans.md)
 
 **Program.** A body of work that people and their agents carry on together over weeks or longer,
-kept in a repository with a `.githost/` folder. [Running a program](../program/index.md)
+run from a repository's status, plans, issues and decisions. A way of using a repository, not a
+kind of one. [Running a program](../program/index.md)
 
-**Project.** Any directory in a program's record that holds a status or plan file; a project inside
-another is its sub-project, and it often has a `project/<name>` branch of its own. On GitHub, a
+**Project.** Any folder in a repository that holds a status or plan file (`STATUS.md`, `PLAN.md`),
+and the repository's root; a project inside another is its sub-project, and it often has a `project/<name>` branch of its own. On GitHub, a
 Project is a board over issues, with a Status field; here, a project is a piece of work that has a
 board, and an issue's column is its `state`.
-[Overview](record.md#make-a-repository-a-programs-record-githostconfig)
+[Overview](overview.md#projects-statuses-and-plans-by-convention)
 
 **Protected branch.** A branch with a rule, which changes only by a pull request that meets it.
 [Access](access.md#protect-a-branch)
@@ -125,10 +128,6 @@ session; unlike author and committer, nothing in a commit can set it.
 
 **Pull request from git.** A push to `refs/for/<branch>`, which opens (or updates) a pull request
 without creating a branch. [Pull requests](pull-requests.md#open-a-pull-request)
-
-**Record.** A program's repository: its files (status, plans, notes, decisions, scripts), with
-their history and provenance: what users and agents read to know where the work stands.
-[Overview](record.md)
 
 **Ref log.** Every ref update in a repository, in order, with who made it and how.
 [Repositories](repositories.md#clone-and-push)
@@ -155,8 +154,8 @@ it. [Agents](agents.md#revoke-restore-retire)
 board's columns are its states. githost never calls it "Status", which is the status file.
 [Issue files](../program/issues.md)
 
-**Status.** The file that says where a project stands now, so anyone can pick it up from there;
-`.githost/config` names it. [Status and plans](../program/status-and-plans.md)
+**Status.** The file that says where a project stands now, so anyone can pick it up from there:
+`STATUS.md`, unless `.githost/config` names another. [Status and plans](../program/status-and-plans.md)
 
 **Topic.** A name that keeps several pull requests from git apart on one target branch
 (`-o topic=…`). [Pull requests](pull-requests.md#open-a-pull-request)

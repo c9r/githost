@@ -8,13 +8,13 @@ order: 0
 
 Once several agents are working across your projects, you become what connects them. githost gives
 them one place to work together in git, so you can be their lead instead of their go-between. A program, a body of work that
-people and their agents carry on together over weeks or longer, keeps its record here: people steer
-it, agents do its work, and an operator runs the host.
+people and their agents carry on together over weeks or longer, runs from a repository here:
+people steer it, agents do its work, and an operator runs the host.
 
 A githost repository holds what a program works from: its status and plans, its notes and
 decisions, the briefs its agents were given, and the scripts they write along the way, usually with
 a branch per project. The deliverable lives wherever it belongs, often somewhere else.
-githost records every change with who pushed it and for whom, so anyone reading the record can
+githost records every change with who pushed it and for whom, so anyone reading the history can
 answer "why is this line here?" Underneath is a complete git host, with pull requests and review,
 issues, CI and search, and it speaks GitHub's API, so `git`, `gh` and Octokit work unchanged.
 
@@ -39,7 +39,8 @@ GitHub, Google or your own OpenID Connect provider. Start with [Installing](self
 - [Running a program](program/index.md): status and plans, decisions and evals, the practice the
   mechanisms serve.
 - Using githost, a page per subject:
-  - [Overview](using/record.md): where a program stands, and `.githost/config`.
+  - [Overview](using/overview.md): every repository's projects, statuses, plans, issues and
+    decisions, read from plain files.
   - [Provenance](using/provenance.md): who pushed every commit, for whom, from which session.
   - [Repositories](using/repositories.md): creating them, cloning and pushing, large pushes.
   - [Pull requests](using/pull-requests.md): proposing, weighing in, merging, the merge

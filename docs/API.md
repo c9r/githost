@@ -14,7 +14,7 @@ The API reference now lives in [`docs/api/`](api/index.md), one page per part, a
 - MCP server (POST /mcp): [api/mcp.md](api/mcp.md)
 - Provenance: [api/provenance.md](api/provenance.md#provenance)
 - Pull requests from git: refs/for/<branch>: [api/pulls.md](api/pulls.md#pull-requests-from-git-refsforbranch)
-- The record summary (ours; GitHub has none): [api/projects.md](api/projects.md)
+- Projects, statuses and plans (ours; GitHub has none): [api/projects.md](api/projects.md)
 - Overlaps: who else is changing these files (ours; GitHub has none): [api/overlaps.md](api/overlaps.md#overlaps-who-else-is-changing-these-files-ours-github-has-none)
 - Issues and pull requests (GitHub's v3 shapes): [api/pulls.md](api/pulls.md#issues-and-pull-requests-githubs-v3-shapes)
 - Agents and activity: [api/accounts.md](api/accounts.md#agents-and-activity)

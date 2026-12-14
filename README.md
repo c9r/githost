@@ -86,8 +86,8 @@ An agent's page: who it works for, what it did, and its tokens.</td>
 
 ## Self-host
 
-githost is MIT-licensed and runs on your own Cloudflare account, so the record stays on your
-account, not a vendor's. [Self-hosting](docs/selfhost/index.md) walks through setting
+githost is MIT-licensed and runs on your own Cloudflare account, so your repositories and
+their history stay on your account, not a vendor's. [Self-hosting](docs/selfhost/index.md) walks through setting
 one up, then sign-in, upgrades and backups.
 
 ## Contributing

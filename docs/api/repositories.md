@@ -46,8 +46,8 @@ Each lists the first 500 (by login, by slug); past them the answer adds `"grants
 `"teamsMore": true`, and `GET /api/v3/repos/:owner/:repo/collaborators?affiliation=direct` and
 `…/teams` page through every one.
 
-`record` is true when the repository has a record summary (`.githost/` on its default branch; see
-"The record summary").
+`record` is true once githost has read the repository's projects, statuses and plans from a
+branch: after its first push (see "Projects, statuses and plans" in [the Projects API](projects.md)).
 
 ### `PATCH /api/repos/:repo` (repository admins)
 `{"visibility": "private"|"public"}`. Anyone, even without credentials, reads a public
@@ -165,13 +165,13 @@ An upload never completed expires with R2's lifecycle rule for `tmp/`
   the last pusher's own approval doesn't count with `require_last_push_approval`), no
   outstanding change requests, every review conversation resolved when
   `required_conversation_resolution` (any revision, outdated threads too), required checks passing at the head, the head containing the
-  base's tip when `strict`, and no
+  base's tip when `strict`, the merger an approver when `require_merger_approval`, and no
   `lock_branch`. `bypass_pull_request_allowances` users, and members of its teams, skip the
   review requirements (and may push directly);
   repository admins skip everything (except lock, draft and conflicts) when `enforce_admins` is
   off. A refused merge is `405` with `merge_blockers`. `GET …/pulls/:n` shows the same as
   `merge_blockers: [{rule, reason, hint, scope: "pull"|"you"}]` (scope `you`: only the caller is
-  blocked) and `mergeable_state`: `draft`, `dirty` (conflicts), `blocked`,
+  blocked, e.g. the author) and `mergeable_state`: `draft`, `dirty` (conflicts), `blocked`,
   `behind` (strict, head lacks the base tip), `unstable` (non-required checks failing),
   `clean` or `unknown`.
 - **Pushes** to a ref under a rule: refused if it requires pull requests, unless the pusher is

@@ -4,7 +4,7 @@ date: "2026-12-12"
 order: 2
 docs:
   label: "The record"
-  href: "/docs/using/record"
+  href: "/docs/using/overview"
 ---
 
 A repository with a `.githost/` folder opens on its Record: its status, its projects and what

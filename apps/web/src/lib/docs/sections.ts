@@ -33,6 +33,8 @@ export const MOVED: Readonly<Record<string, string>> = {
   "selfhost/troubleshooting": "using/troubleshooting#running-your-own-instance",
   // A human's account is a user, so the quickstart is for users (2026-12-14).
   "start/person": "start/user",
+  // Every repository's Overview, no longer a "program's record" a config switches on (2026-12-14).
+  "using/record": "using/overview",
 };
 
 /** Where a /docs path that isn't a page moved to, or undefined. */

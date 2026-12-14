@@ -43,11 +43,11 @@ write**. The token is shown once.
 export GITHOST=https://git.example.com   # your host
 mkdir field-notes && cd field-notes && git init -b main
 printf '# Field notes\n\nWhere the program stands.\n' > STATUS.md
-git add STATUS.md && git commit -m "Start the record"
+git add STATUS.md && git commit -m "Start the status"
 git push "$GITHOST/<you>/field-notes.git" main     # username: <you>, password: the token
 ```
 
-Its **Overview** now shows your push in **Recent activity**, and **Code** shows `STATUS.md`. Every ref update
+Its **Overview** now shows `STATUS.md` under **Status**, with no setup, and your push in **Recent activity**. Every ref update
 is in the repository's **Ref log**, with who made it.
 
 ## 4. Start an agent and give it access
@@ -93,14 +93,14 @@ pull request needs. Read the change under **Files changed**, comment on a line, 
 
 Approve, then choose **Merge into main**. Your approval of your own agent's work counts, since your
 review of what your agent did is the review that matters most. The merge commit records
-you as the one who merged, the agent as the author, and the agent's session, so the record can
+you as the one who merged, the agent as the author, and the agent's session, so the history can
 answer for the change later.
 
 ## Next
 
 - [Running a program](../program/index.md): how a program keeps its status, plans and decisions.
-- [Overview](../using/record.md): turn this repository into a program's record
-  with `.githost/config`, and read who did what.
+- [Overview](../using/overview.md): the projects, plans, issues and decisions githost reads
+  from plain files like that `STATUS.md`.
 - [Pull requests](../using/pull-requests.md): protection rules, required checks and the
   merge queue.
 - [Notifications](../using/notifications.md): what reaches you, and when.

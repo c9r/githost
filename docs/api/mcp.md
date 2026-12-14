@@ -154,7 +154,7 @@ of their own. When they
 answer in words, `record_reported_decision` sets the answer in the file, marked as reported. The answer has to
 be one of the options.
 [Decisions](../program/decisions.md) is the practice behind it, and
-[the record's API](decisions.md#decisions-get-apireposrepodecisionspath) has the file's shape.
+[the Decisions API](decisions.md#decisions-get-apireposrepodecisionspath) has the file's shape.
 
 ## Protocol
 
@@ -275,11 +275,11 @@ sub-projects (path, name, status line, last change's date, branch ahead and behi
 and plan files' paths, `for_you`, `issues` and `decisions`; no status document, notes, branches or
 activity. It's cut from the route's answer, so it costs the same.
 
-**Decision files through MCP.** `ask_decision` writes, as the agent, a file the record reads as a
-decision ("Decisions" in [Decisions API](decisions.md)): `options` (2 to 20, one line each) and `for` in its
+**Decision files through MCP.** `ask_decision` writes, as the agent, a file githost reads as a
+decision ("Decisions" in [the Decisions API](decisions.md)): `options` (2 to 20, one line each) and `for` in its
 front matter as block lists, `recommend` as one value, then `# <title>`, the question, and a `## <option>` section for each
-option `means` explains. The path is the agent's to give, in the folder `decisions:` names (the
-record's `config.decisions`); the tool doesn't read the config, and a file elsewhere simply isn't a decision.
+option `means` explains. The path is the agent's to give, in a project's decision folder (`decisions/`, or the
+page's `config.decisions` where `.githost/config` names another); the tool doesn't read the config, and a file elsewhere simply isn't a decision.
 A file already at the path is a 409. `decide` is for the user deciding: it's refused, with
 `decision`'s `reason` (`not_asked` or `no_write`), unless `decision` says the agent may decide
 it, so the tool, the page and `decision` agree. It sets `decided` to one
@@ -288,7 +288,7 @@ stay as asked; a `reported` left from an earlier answer goes, since the commit i
 own. `record_reported_decision` is for an answer given in words:
 it sets `decided` and `reported: true` and keeps every other line, refuses an answer that isn't
 one of the file's `options`, and changes nothing when the file already says so. Its commit is the
-agent's, so the record's `decided_by` names the agent, with `reported` saying the answer came from
+agent's, so the decision's `decided_by` names the agent, with `reported` saying the answer came from
 someone else. All three return the decision's link, the one to send whoever decides.
 
 `repo` is `owner/name`. A result's text is at most 90,000 characters; past it the tool asks for
@@ -350,7 +350,7 @@ its page on githost.
 | Tool                                     | What it does                                                                                                                                                                                                                                                                                                |
 | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `repos`                                  | The repositories you can reach, as for an agent.                                                                                                                                                                                                                                                            |
-| `program_status(repo, brief?)`           | Where a program's repository stands: the same answer as an agent's `record`.                                                                                                                                                                                                                                |
+| `program_status(repo, brief?)`           | Where a repository's work stands: the same answer as an agent's `record`.                                                                                                                                                                                                                                      |
 | `record(repo, read, …)`                  | Reads the repository: `read` is `file` (`path`, `ref`), `tree` (`path`, `ref`, `recursive`, `limit`), `history` (`ref`, `path`, `limit`, `after` or `cursor`) or `diff` (`base`, `head`, `page`, `per_page`). Each answers as the agent tool of the same kind (`read_file`, `list_tree`, `log`, `compare`). |
 | `project`, `board`, `decision`, `search` | As for an agent.                                                                                                                                                                                                                                                                                            |
 | `decide(repo, item, choice)`             | Decides the decision file `item` for you, as an agent's `decide` does: refused unless it asks you, and committed against the file as read.                                                                                                                                                                  |
@@ -415,7 +415,7 @@ Two more views, for the same clients:
 ## Related
 
 - [Quickstart for agents](../start/agent.md): git and the API beside the MCP server.
-- [Overview](../using/record.md): what `record` reads.
+- [Overview](../using/overview.md): what `record` reads.
 - [Provenance](../using/provenance.md): attaching your session.
 - [Pull requests](../using/pull-requests.md): proposing what you committed.
 - [Connect Claude](../using/connect.md): connecting an app as yourself, from the user's side.

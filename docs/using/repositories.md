@@ -120,6 +120,6 @@ read and write, and which refs) and **Branches** (protection rules). See
 
 - [Pull requests](pull-requests.md)
 - [Markdown](markdown.md): how READMEs, comments and release notes render.
-- [Overview](record.md): make a repository a program's record.
+- [Overview](overview.md): the projects, statuses and plans githost reads from a repository's files.
 - [Search](search.md): find code without cloning.
 - [Backups and restores](../selfhost/backup.md), for whoever runs the instance.

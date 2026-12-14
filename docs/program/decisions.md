@@ -37,11 +37,10 @@ shows who. Three places tend to work:
 
 ## Asking someone to choose: decision files
 
-Name a folder for them in `.githost/config`:
-
-```yaml
-decisions: decisions/    # any Markdown file under <project>/decisions/ is a decision
-```
+A project's decisions live in its `decisions/` folder, with nothing to set up: any Markdown file
+under `<project>/decisions/` is a decision. A repository that wants another folder names it in
+`.githost/config`, and `decisions: []` turns decision files off
+([Other names](../using/overview.md#other-names-githostconfig)).
 
 A decision file is the question, with its options in front matter:
 
@@ -99,7 +98,7 @@ linked to its page.
 
 **What reads them today:**
 - the decision page and the Overview tab's For you list, above;
-- the record summary in the API lists a project's open decisions, the ones asking you, and those
+- a project's page in the API lists its open decisions, the ones asking you, and those
   decided lately, and each decision has its own entry
   ([Decisions](../api/decisions.md#decisions-get-apireposrepodecisionspath));
 - the MCP server's `decision`, `ask_decision`, `decide` and `record_reported_decision` tools read,
