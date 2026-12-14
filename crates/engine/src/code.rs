@@ -59,12 +59,11 @@ pub fn handle(cfg: &Cfg, action: &str, body: &[u8]) -> Out {
         // Markdown text → sanitized HTML (release notes). The repository is read only to resolve
         // `shas` (commit id prefixes the caller found in the text, for autolinks).
         if action == "markdown" {
-            let mut out = markdown_docs(&o);
             let shas: Vec<&str> = o.get("shas").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).take(MAX_SHAS).collect();
+            let mut commits = serde_json::Map::new();
             if !shas.is_empty() {
                 ensure_packs(cfg, repo, &packs)?;
                 let g = api::open(cfg, repo)?;
-                let mut m = serde_json::Map::new();
                 for s in shas {
                     let full = (s.len() >= 7 && s.len() <= 40 && s.bytes().all(|b| b.is_ascii_hexdigit()))
                         .then(|| g.rev_parse_single(s).ok())
@@ -72,9 +71,22 @@ pub fn handle(cfg: &Cfg, action: &str, body: &[u8]) -> Out {
                         .and_then(|id| id.object().ok())
                         .filter(|obj| obj.kind == gix::object::Kind::Commit)
                         .map(|obj| Value::String(obj.id.to_string()));
-                    m.insert(s.to_string(), full.unwrap_or(Value::Null));
+                    commits.insert(s.to_string(), full.unwrap_or(Value::Null));
                 }
-                out["commits"] = Value::Object(m);
+            }
+            // A conversation's references (`refs`: the repository, its issues and the accounts the
+            // caller looked up) are linked in the renderer, with the commit ids resolved here.
+            let refs = match o.get("refs") {
+                None | Some(Value::Null) => None,
+                Some(v) => {
+                    let mut r: markdown::Refs = serde_json::from_value(v.clone()).map_err(|e| format!("refs: {e}"))?;
+                    r.commits = commits.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned()))).collect();
+                    Some(r)
+                }
+            };
+            let mut out = markdown_docs(&o, refs.as_ref());
+            if !commits.is_empty() {
+                out["commits"] = Value::Object(commits);
             }
             return Ok(Out::Json(200, out));
         }
@@ -1366,7 +1378,7 @@ const MAX_DOC: usize = 128 * 1024;
 
 /// `{docs: [markdown]}` → `{html: [html]}`: each rendered as a README is (CommonMark plus GitHub's
 /// extensions, sanitized), relative links left as written. At most MAX_DOCS, each cut at MAX_DOC.
-fn markdown_docs(o: &Value) -> Value {
+fn markdown_docs(o: &Value, refs: Option<&markdown::Refs>) -> Value {
     let html: Vec<String> = o
         .get("docs")
         .and_then(Value::as_array)
@@ -1379,7 +1391,7 @@ fn markdown_docs(o: &Value) -> Value {
             while !s.is_char_boundary(end) {
                 end -= 1;
             }
-            markdown::render(&s[..end], &|_, _| None)
+            markdown::render_with(&s[..end], &|_, _| None, refs)
         })
         .collect();
     json!({ "html": html })

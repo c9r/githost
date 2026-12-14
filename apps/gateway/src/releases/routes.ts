@@ -24,7 +24,7 @@ import {
   type ReleasePatch,
 } from "./store";
 import { assetJson, type Base, releaseJson } from "./shape";
-import { candidates, link, type Resolved } from "./autolink";
+import { candidates } from "./autolink";
 import { lookupAccounts } from "../registry-client";
 import { nodeId as gqlNodeId } from "../api/graphql/ids";
 
@@ -96,30 +96,26 @@ async function withHtml(
       : { issues: [], packs: [] },
     logins.length > 0 ? lookupAccounts(c.env, logins) : [],
   ]);
-  const kinds = facts.issues;
-  const out = await codeJson<{
-    html: string[];
-    commits?: Record<string, string | null>;
-  }>(c.env, c.repo.key, "markdown", facts.packs, {
-    docs: rs.map((r) => r.body ?? ""),
-    shas,
-  });
-  const resolved: Resolved = {
-    full: c.repo.full,
-    // Root-relative, as README links are: right on this host's pages whichever origin served them.
-    origin: "",
-    issues: new Map(kinds.map((k) => [k.number, k.pull])),
-    accounts: new Map(accounts.map((a) => [a.login.toLowerCase(), a.type])),
-    commits: new Map(
-      Object.entries(out.commits ?? {}).filter(
-        (e): e is [string, string] => e[1] !== null,
-      ),
-    ),
-  };
-  return rs.map((r, i) => ({
-    ...r,
-    body_html: link(out.html[i] ?? "", resolved),
-  }));
+  // The engine links what was found (crates/engine/src/markdown.rs, Refs): the one renderer,
+  // as for every Markdown surface, with root-relative links, right on whichever origin serves them.
+  const out = await codeJson<{ html: string[] }>(
+    c.env,
+    c.repo.key,
+    "markdown",
+    facts.packs,
+    {
+      docs: rs.map((r) => r.body ?? ""),
+      shas,
+      refs: {
+        full: c.repo.full,
+        issues: Object.fromEntries(facts.issues.map((k) => [k.number, k.pull])),
+        accounts: Object.fromEntries(
+          accounts.map((a) => [a.login.toLowerCase(), a.type]),
+        ),
+      },
+    },
+  );
+  return rs.map((r, i) => ({ ...r, body_html: out.html[i] ?? "" }));
 }
 
 const validationFailed = (field: string, code: string, message?: string) =>

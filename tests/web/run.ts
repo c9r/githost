@@ -958,18 +958,20 @@ try {
       // spans and numbers that don't exist stay text.
       expect(
         one.html.includes(
-          `href="/acceptance/atlas/pull/${r1.number}" class="issue-link">#${r1.number}</a>`,
+          `href="/acceptance/atlas/pull/${r1.number}" class="issue-link" rel="nofollow ugc noopener">#${r1.number}</a>`,
         ),
         "#n links to the pull request",
       );
       expect(
         one.html.includes(
-          `href="/acceptance/atlas/commit/${must(commits[0], "atlas's first commit").oid}" class="commit-link"><code>${must(commits[0], "atlas's first commit").oid.slice(0, 7)}</code></a>`,
+          `href="/acceptance/atlas/commit/${must(commits[0], "atlas's first commit").oid}" class="commit-link" rel="nofollow ugc noopener"><code>${must(commits[0], "atlas's first commit").oid.slice(0, 7)}</code></a>`,
         ),
         "a commit id links to the commit",
       );
       expect(
-        one.html.includes(`href="/builder" class="user-mention">@builder</a>`),
+        one.html.includes(
+          `href="/builder" class="user-mention" rel="nofollow ugc noopener">@builder</a>`,
+        ),
         "@builder links to the profile",
       );
       expect(
