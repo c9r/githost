@@ -57,21 +57,21 @@ export const BY_KIND: Record<StateKind, Record<string, Look>> = {
   // normal, so green; `unheard` (running, but nothing takes its deliveries) is the stuck case and
   // reads "unreachable", in danger; asleep and ended are quiet.
   session: {
-    starting: { v: "attention", icon: "clock" },
-    running: { v: "success", icon: "dot-fill" },
-    unheard: { v: "danger", icon: "alert", word: "unreachable" },
-    asleep: { v: "default", icon: "moon" },
-    stopping: { v: "attention", icon: "clock" },
-    ended: { v: "default", icon: "dot-fill" },
-    failed: { v: "danger", icon: "x-circle", word: "failed to start" },
-    none: { v: "default", icon: "dot-fill", word: "not running" },
+    starting: { v: "attention", icon: "clock", word: "Starting" },
+    running: { v: "success", icon: "dot-fill", word: "Running" },
+    unheard: { v: "danger", icon: "alert", word: "Unreachable" },
+    asleep: { v: "default", icon: "moon", word: "Asleep" },
+    stopping: { v: "attention", icon: "clock", word: "Stopping" },
+    ended: { v: "default", icon: "dot-fill", word: "Ended" },
+    failed: { v: "danger", icon: "x-circle", word: "Failed to start" },
+    none: { v: "default", icon: "dot-fill", word: "Not running" },
   },
   // A runner: online when it reported in the last few minutes.
   runner: {
-    online: { v: "success", icon: "dot-fill" },
-    offline: { v: "default", icon: "dot-fill" },
+    online: { v: "success", icon: "dot-fill", word: "Online" },
+    offline: { v: "default", icon: "dot-fill", word: "Offline" },
   },
-};
+};};
 
 export const COMMON: Record<string, Look> = {
   open: { v: "success", icon: "git-pull-request" },

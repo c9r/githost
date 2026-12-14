@@ -6941,7 +6941,7 @@ try {
       expect(started.status === 303 && /^\/agents\/ada-runs\/sessions\/[0-9a-f]{20}$/.test(page), `start: ${started.status} ${started.location}`);
       const sid = page.split("/").at(-1)!;
       r = await b.get(page);
-      expect(r.status === 200 && r.html.includes("starting"), `${page} while starting: ${r.status}`);
+      expect(r.status === 200 && r.html.includes("Starting"), `${page} while starting: ${r.status}`);
       const job = (await runner("POST", "/jobs/take", { wait: 0 })).job as { id: string } | null;
       expect(job !== null, "the runner got no start job");
       await runner("POST", `/jobs/${job!.id}/ack`, { ok: true, native_id: "n-1", workdir: "/tmp/ada-runs" });
@@ -6953,7 +6953,7 @@ try {
       ];
       await runner("PUT", `/sessions/${sid}/transcript?offset=0`, new TextEncoder().encode(lines.map((l) => `${JSON.stringify(l)}\n`).join("")));
       r = await b.get(page);
-      expect(r.status === 200 && r.html.includes("running") && r.html.includes("Reading the index.") && r.html.includes("ls docs"), `${page}: the transcript isn't on the page`);
+      expect(r.status === 200 && r.html.includes("Running") && r.html.includes("Reading the index.") && r.html.includes("ls docs"), `${page}: the transcript isn't on the page`);
       let v = await audit(page, r.html);
       expect(v.length === 0, `${page}: ${v.join("\n    ")}`);
       r = await b.get(tab);
