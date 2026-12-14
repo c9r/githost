@@ -646,8 +646,8 @@ export function shots(s: Seed): Shot[] {
     },
     {
       id: "me",
-      title: "My own page (human admin)",
-      path: `/agents/${s.human}`,
+      title: "My own profile (a user, the administrator), at /<login>",
+      path: `/${s.human}`,
     },
     { id: "activity", title: "Activity (live feed)", path: "/activity" },
     // Keyboard focus (focus-visible rings): Tab once for keyboard modality, then focus the selector;
