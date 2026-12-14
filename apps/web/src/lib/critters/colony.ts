@@ -239,9 +239,11 @@ export function colony(o: Body, mode: Mode, id: string) {
   const r = rng(o.seed),
     S = o.scale,
     T = o.t ?? 0;
-  const stem = day ? "#c9772f" : CREATURE.night.body,
+  // By day the colony is glass in sunlight: crisp edges, small saturated lights, little halo, and a
+  // stem a step darker than the page, so nothing hazes the cream (design-head, 2026-12-13).
+  const stem = day ? "#a65a1e" : CREATURE.night.body,
     glowC = day ? "#2aa7e0" : "#58c8ff",
-    tentC = day ? "rgba(180,105,45,.42)" : "rgba(255,214,160,0.42)";
+    tentC = day ? "rgba(150,80,25,.5)" : "rgba(255,214,160,0.42)";
   const sat = (c: string) =>
     !day ? c : /^#ff/i.test(c) ? CREATURE.day.person : CREATURE.day.agent;
   const glass = `url(#${id}g)`;
@@ -269,7 +271,7 @@ export function colony(o: Body, mode: Mode, id: string) {
       .map((p) => p.map(g).join(","))
       .join(
         "L",
-      )}Z" fill="${day ? CREATURE.day.body : stem}" opacity="${day ? 0.85 : 0.9}"/>`;
+      )}Z" fill="${day ? "#b8692b" : stem}" opacity="${day ? 0.9 : 0.9}"/>`;
     stemParts += `<path d="${sp.d}" fill="none" stroke="${day ? "#fff3df" : "#fff8ec"}" stroke-width="${f(S * 0.12)}" opacity="${day ? 0.7 : 0.55}"/>`;
   } else
     stemParts += `<path d="${sp.d}" fill="none" stroke="${stem}" stroke-width="${f(S * (o.stemW ?? 0.5))}" stroke-linecap="round" opacity=".75"/>`;
@@ -277,8 +279,8 @@ export function colony(o: Body, mode: Mode, id: string) {
   const h0 = sp.at(0),
     fr = (Math.atan2(h0.t[1], h0.t[0]) * 180) / Math.PI - 90;
   lights += `<ellipse cx="${f(h0.p[0])}" cy="${f(h0.p[1])}" rx="${f(S * 2.2)}" ry="${f(S * 3.2)}" transform="rotate(${f(fr)} ${f(h0.p[0])} ${f(h0.p[1])})" fill="${day ? "#fffaf0" : CREATURE.night.float}"${day ? ` stroke="rgba(230,140,30,.55)" stroke-width="${f(S * 0.14)}"` : ""}/>${day ? `<ellipse cx="${f(h0.p[0] - S * 0.5)}" cy="${f(h0.p[1] - S * 0.8)}" rx="${f(S * 0.8)}" ry="${f(S * 1.1)}" fill="#fffdf6"/>` : ""}`;
-  glowParts += `<circle cx="${f(h0.p[0])}" cy="${f(h0.p[1])}" r="${f(S * (day ? 10 : 7))}" fill="${day ? "#ff9f1a" : CREATURE.night.float}"/>`;
-  if (day && o.wash !== false)
+  glowParts += `<circle cx="${f(h0.p[0])}" cy="${f(h0.p[1])}" r="${f(S * (day ? 4 : 7))}" fill="${day ? "#ff9f1a" : CREATURE.night.float}"${day ? ` opacity=".55"` : ""}/>`;
+  if (day && o.wash === true)
     glowParts += `<path d="${sp.d}" fill="none" stroke="#cfeaf2" stroke-width="${f(S * 16)}" stroke-linecap="round" opacity=".55"/>`;
   // the swimming bells: glass cups in two files along the head, each contracting in turn
   for (let i = 0; i < o.bells; i++) {
@@ -317,11 +319,11 @@ export function colony(o: Body, mode: Mode, id: string) {
     if (day) {
       bells += `<g transform="${gtr}"><path d="${cup}" fill="${glass}"/><path d="${ridge(0.72)}" fill="none" stroke="rgba(20,90,125,.16)" stroke-width="${f(S * 0.1)}"/><path d="${ridge(0.42)}" fill="none" stroke="rgba(20,90,125,.12)" stroke-width="${f(S * 0.09)}"/><path d="${cup}" fill="none" stroke="rgba(25,100,140,.5)" stroke-width="${f(S * 0.11)}"/><path d="${shine}" fill="none" stroke="#fff" stroke-width="${f(S * 0.42)}" stroke-linecap="round"/><path d="M${f(-w * 0.27)},${f(-h * 0.25)} Q${f(-w * 0.1)},${f(-h * 0.41)} ${f(w * 0.06)},${f(-h * 0.4)}" fill="none" stroke="rgba(18,70,100,.22)" stroke-width="${f(S * 0.08)}" stroke-linecap="round"/><path d="${lip}" fill="none" stroke="rgba(30,150,200,${f(0.55 + 0.35 * pulse)})" stroke-width="${f(S * 0.24)}" stroke-linecap="round"/></g>`;
       // daylight through glass: a caustic shadow on the page, below and behind
-      glowParts += `<g transform="translate(${f(S * 2.5)},${f(S * 4)}) ${gtr}"><path d="${cup}" fill="${CREATURE.day.caustic}" opacity=".55"/><path d="${lip}" fill="none" stroke="#5cc0e6" stroke-width="${f(S * 1.2)}" opacity=".6"/></g>`;
+      glowParts += `<g transform="translate(${f(S * 2.5)},${f(S * 4)}) ${gtr}"><path d="${cup}" fill="${CREATURE.day.caustic}" opacity=".3"/><path d="${lip}" fill="none" stroke="#5cc0e6" stroke-width="${f(S * 0.8)}" opacity=".35"/></g>`;
     } else {
       bells += `<g transform="${gtr}" style="mix-blend-mode:screen"><path d="${cup}" fill="${glass}"/><path d="${cup}" fill="none" stroke="rgba(215,243,255,.55)" stroke-width="${f(S * 0.2)}"/><path d="${ridge(0.72)}" fill="none" stroke="rgba(190,235,255,.28)" stroke-width="${f(S * 0.16)}"/><path d="${ridge(0.42)}" fill="none" stroke="rgba(190,235,255,.18)" stroke-width="${f(S * 0.14)}"/><path d="${shine}" fill="none" stroke="rgba(255,255,255,.85)" stroke-width="${f(S * 0.32)}" stroke-linecap="round"/><path d="${lip}" fill="none" stroke="rgba(225,248,255,${f(0.75 + 0.25 * pulse)})" stroke-width="${f(S * 0.42)}" stroke-linecap="round"/></g>`;
     }
-    glowParts += `<g transform="${gtr}"><path d="${lip}" fill="none" stroke="${glowC}" stroke-width="${f(S * 2.2)}" opacity="${f((day ? 0.15 : 0.35) + 0.4 * pulse)}"/></g>`;
+    glowParts += `<g transform="${gtr}"><path d="${lip}" fill="none" stroke="${glowC}" stroke-width="${f(S * 2.2)}" opacity="${f(day ? 0.06 + 0.2 * pulse : 0.35 + 0.4 * pulse)}"/></g>`;
   }
   // the long body: repeated groups, each an individual with its light
   const tail = o.tail ?? 1;
@@ -367,13 +369,16 @@ export function colony(o: Body, mode: Mode, id: string) {
     const down = side * 18 + (r() - 0.5) * 20;
     const flask = `M0,0 C${f(pw * 0.5)},${f(pl * 0.2)} ${f(pw * 0.7)},${f(pl * 0.7)} 0,${f(pl)} C${f(-pw * 0.7)},${f(pl * 0.7)} ${f(-pw * 0.5)},${f(pl * 0.2)} 0,0Z`;
     lights += day
-      ? `<g transform="translate(${f(p[0])},${f(p[1])}) rotate(${f(down)})"><path d="${flask}" fill="rgba(150,205,230,.12)" stroke="rgba(18,70,100,.38)" stroke-width="${f(S * 0.09)}"/><circle cx="0" cy="${f(pl * 0.74)}" r="${f(pw * 0.78)}" fill="${sat(lc)}"/><circle cx="0" cy="${f(pl * 0.74)}" r="${f(pw * 0.36)}" fill="#fffdf7"/></g>`
+      ? `<g transform="translate(${f(p[0])},${f(p[1])}) rotate(${f(down)})"><path d="${flask}" fill="rgba(150,205,230,.12)" stroke="rgba(18,70,100,.38)" stroke-width="${f(S * 0.09)}"/><circle cx="0" cy="${f(pl * 0.74)}" r="${f(pw * 0.78)}" fill="${sat(lc)}"/><circle cx="0" cy="${f(pl * 0.74)}" r="${f(pw * 0.24)}" fill="#fffdf7"/></g>`
       : `<g transform="translate(${f(p[0])},${f(p[1])}) rotate(${f(down)})"><path d="${flask}" fill="rgba(170,225,255,.08)" stroke="rgba(205,240,255,.4)" stroke-width="${f(S * 0.16)}"/><circle cx="0" cy="${f(pl * 0.74)}" r="${f(pw * 0.62)}" fill="${lc}" opacity=".55"/><circle cx="0" cy="${f(pl * 0.74)}" r="${f(pw * 0.26)}" fill="#fffdf7"/></g>`;
     const gx = p[0] - Math.sin((down * Math.PI) / 180) * pl * 0.78,
       gy = p[1] + Math.cos((down * Math.PI) / 180) * pl * 0.78;
-    glowParts += `<circle cx="${f(gx)}" cy="${f(gy)}" r="${f(pw * (o.lightGlow ?? 2.6) * (0.8 + 0.45 * lum))}" fill="${sat(lc)}" opacity="${f(Math.min(1, (day ? 0.95 : 0.9) * lum))}"/>`;
+    if (day)
+      lights += `<circle cx="${f(gx)}" cy="${f(gy)}" r="${f(pw * 1.2 * (0.85 + 0.3 * lum))}" fill="${sat(lc)}" opacity="${f(Math.min(1, 0.16 * lum))}"/>`;
+    else
+      glowParts += `<circle cx="${f(gx)}" cy="${f(gy)}" r="${f(pw * (o.lightGlow ?? 2.6) * (0.8 + 0.45 * lum))}" fill="${sat(lc)}" opacity="${f(Math.min(1, 0.9 * lum))}"/>`;
   }
-  const glow = `<g filter="url(#${id}b)" opacity=".9"${day ? ` style="mix-blend-mode:${o.glowBlend ?? "multiply"}"` : ""}>${glowParts}<path d="${sp.d}" fill="none" stroke="${stem}" stroke-width="${f(S * 1.6)}" opacity=".22"/></g>`;
+  const glow = `<g filter="url(#${id}b)" opacity=".9"${day ? ` style="mix-blend-mode:${o.glowBlend ?? "multiply"}"` : ""}>${glowParts}${day ? "" : `<path d="${sp.d}" fill="none" stroke="${stem}" stroke-width="${f(S * 1.6)}" opacity=".22"/>`}</g>`;
   const grad = day
     ? `<stop offset="0" stop-color="#ffffff" stop-opacity=".55"/><stop offset=".7" stop-color="#cfe9f3" stop-opacity=".3"/><stop offset="1" stop-color="#9fd0e4" stop-opacity=".45"/>`
     : `<stop offset="0" stop-color="#9adfff" stop-opacity=".03"/><stop offset=".7" stop-color="#9adfff" stop-opacity=".1"/><stop offset="1" stop-color="#c8efff" stop-opacity=".32"/>`;
@@ -1000,7 +1005,7 @@ export function hero(
         sp = 18 + r() * 30,
         rr = 1.6 + r() * 3.4;
       const y = (((y0 - sp * t) % 560) + 560) % 560;
-      motes += `<circle cx="${(x + 4 * Math.sin(ph * 2 + i)).toFixed(1)}" cy="${y.toFixed(1)}" r="${rr.toFixed(2)}" fill="#fff" stroke="#1e5a7a" stroke-opacity=".28" stroke-width="0.9"/>`;
+      motes += `<circle cx="${(x + 4 * Math.sin(ph * 2 + i)).toFixed(1)}" cy="${y.toFixed(1)}" r="${(rr * 0.3).toFixed(2)}" fill="#1e5a7a" opacity="${(0.05 + rr * 0.015).toFixed(3)}"/>`;
     }
   } else {
     let s0 = 17;
