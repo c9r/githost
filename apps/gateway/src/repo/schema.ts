@@ -58,6 +58,7 @@ import record0012 from "../../migrations/record/0012-parent.sql";
 import record0013 from "../../migrations/record/0013-assigned-by.sql";
 import record0014 from "../../migrations/record/0014-history.sql";
 import record0015 from "../../migrations/record/0015-diverged.sql";
+import record0016 from "../../migrations/record/0016-file-numbers.sql";
 import collab0004 from "../../migrations/collab/0004-actor-owner.sql";
 import kinds0001 from "../../migrations/kinds/0001-repo.sql";
 import queue0002 from "../../migrations/queue/0002-enqueuer-owner.sql";
@@ -255,6 +256,7 @@ export const REPO_MIGRATIONS: readonly Migration[] = [
   },
   { aspect: "record", version: 14, name: "history", sql: record0014 },
   { aspect: "record", version: 15, name: "diverged", sql: record0015 },
+  { aspect: "record", version: 16, name: "file-numbers", sql: record0016 },
   { aspect: "collab", version: 4, name: "actor-owner", sql: collab0004 },
   { aspect: "queue", version: 2, name: "enqueuer-owner", sql: queue0002 },
   { aspect: "collab", version: 5, name: "pending-reviews", sql: collab0005 },

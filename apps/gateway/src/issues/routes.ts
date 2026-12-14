@@ -30,6 +30,8 @@ import {
 } from "./http";
 import {
   commentJson,
+  fileCommentJson,
+  fileIssueJson,
   issueEventJson,
   issueJson,
   labelJson,
@@ -37,6 +39,7 @@ import {
   reactionJson,
 } from "./shape";
 import { viewer } from "../pulls/viewer";
+import { viaConversations } from "../conversations/routes";
 import {
   fullOf,
   type IssueData,
@@ -389,9 +392,9 @@ export const issueRoutes: Route[] = [
     pattern: "/issues/:number",
     action: "issues:read",
     async handler(c) {
-      const d =
-        (await c.stub.issue(int(c.params.number, "issue"))) ??
-        fail(404, "issue not found");
+      const n = int(c.params.number, "issue");
+      const d = await c.stub.issue(n);
+      if (d === null) return reply(fileIssueJson(c, n, await fileOr404(c, n)));
       const cond = await c.conditional(d.version);
       if (cond.notModified !== null) return cond.notModified;
       const merged = d.pr?.reviewState === "merged";
@@ -420,7 +423,9 @@ export const issueRoutes: Route[] = [
     action: "issues:write",
     async handler(c) {
       const n = int(c.params.number, "issue");
-      const issue = await issueOr404(c, n);
+      const found = await c.stub.issue(n);
+      if (found === null) return patchFile(c, n, await body(c.req));
+      const issue = found;
       const patch = await patchFrom(c, await body(c.req), issue);
       unwrap(await write(c, { op: "updateIssue", n, patch }));
       const updated = (await c.stub.issue(n)) ?? fail(404, "issue not found");
@@ -528,13 +533,25 @@ export const issueRoutes: Route[] = [
     async handler(c) {
       const n = int(c.params.number, "issue");
       const p = paging(c.url);
-      const r =
-        (await c.stub.issueComments(
-          n,
-          isoParam(c.url, "since"),
-          p.page,
-          p.perPage,
-        )) ?? fail(404, "issue not found");
+      const r = await c.stub.issueComments(
+        n,
+        isoParam(c.url, "since"),
+        p.page,
+        p.perPage,
+      );
+      if (r === null) {
+        // An issue file's comments: those on its conversation's first page, as one page.
+        const f = await fileOr404(c, n);
+        const all = f.entries
+          .slice(1)
+          .map((e, i) => fileCommentJson(c, n, i + 1, e));
+        return page(
+          c.url,
+          all.slice((p.page - 1) * p.perPage, p.page * p.perPage),
+          all.length,
+          p,
+        );
+      }
       const cond = await c.conditional(r.version);
       if (cond.notModified !== null) return cond.notModified;
       return withHeaders(
@@ -556,6 +573,33 @@ export const issueRoutes: Route[] = [
       const n = int(c.params.number, "issue");
       const text = str((await body(c.req)).body, "body");
       if (text.trim() === "") fail(422, "body cannot be blank");
+      if ((await c.stub.issue(n)) === null) {
+        // An issue file: a comment file beside it, through its conversation (one more read).
+        const f = await fileOr404(c, n);
+        const o = await viaConversations(
+          c,
+          "POST",
+          `/conversations/${encodeURIComponent(f.subject.id)}/entries`,
+          { markdown: text },
+        );
+        const entry = typeof o.entry === "string" ? o.entry : "";
+        return reply(
+          fileCommentJson(c, n, f.subject.comments + 1, {
+            id: entry,
+            author: {
+              login: c.actor.name,
+              name: c.actor.name,
+              kind: null,
+              pushed_by: null,
+            },
+            at: new Date().toISOString(),
+            markdown: text,
+            truncated: false,
+            edited: null,
+          }),
+          201,
+        );
+      }
       const id = unwrap<number>(
         await write(c, { op: "comment", n, body: text }),
       );
@@ -981,3 +1025,48 @@ const pageBundle = (
       query: all,
     },
   ]);
+
+/** The issue file numbered `n` (docs/api/record.md "Numbers for issue files"), or a 404. One DO read. */
+async function fileOr404(c: CollabCtx, n: number) {
+  return (await c.stub.numberedIssue(n)) ?? fail(404, "issue not found");
+}
+
+/**
+ * PATCH /issues/:number on an issue file: its state, labels and assignees set through its
+ * conversation (a commit as the caller), then the file read again. A title or body is the file's
+ * text, changed by a commit, not here.
+ */
+async function patchFile(c: CollabCtx, n: number, v: Record<string, unknown>) {
+  const f = await fileOr404(c, n);
+  if (v.title !== undefined || v.body !== undefined)
+    fail(
+      422,
+      `#${n} is the issue file ${f.subject.path ?? ""}: change its title or text by committing to it`,
+    );
+  const assignees =
+    v.assignees !== undefined
+      ? v.assignees
+      : typeof v.assignee === "string"
+        ? [v.assignee]
+        : v.assignee === null
+          ? []
+          : undefined;
+  const labels = Array.isArray(v.labels)
+    ? v.labels.map((l: unknown) =>
+        typeof l === "object" && l !== null && "name" in l ? l.name : l,
+      )
+    : v.labels;
+  const payload = {
+    ...(v.state !== undefined ? { state: v.state } : {}),
+    ...(assignees !== undefined ? { assignees } : {}),
+    ...(labels !== undefined ? { labels } : {}),
+  };
+  if (Object.keys(payload).length > 0)
+    await viaConversations(
+      c,
+      "PATCH",
+      `/conversations/${encodeURIComponent(f.subject.id)}`,
+      payload,
+    );
+  return reply(fileIssueJson(c, n, (await c.stub.numberedIssue(n)) ?? f));
+}

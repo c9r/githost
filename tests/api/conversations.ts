@@ -473,6 +473,8 @@ export async function run(t: Helpers) {
       eq(said.status, 201, `comment: ${said.text}`);
       const entry = said.json.entry ?? "";
       const at = `${api}/${enc("file:issues/old-thing.md")}/entries/${enc(entry)}`;
+      // A commit's time is in seconds: an edit in the same second as the comment can't be told apart.
+      await new Promise((r) => setTimeout(r, 1100));
       const ed = await call<{ entry: string; commit: string | null }>(
         "PATCH",
         at,
@@ -1302,6 +1304,168 @@ export async function run(t: Helpers) {
         writers.columns.flatMap((c) => c.cards).every((k) => k.movable),
         true,
         "a writer without a path grant may move every card",
+      );
+    },
+  );
+
+  await check(
+    "conversations: an issue file has a number of its own, and GitHub's issue routes read, comment on and close it by that number",
+    async () => {
+      const N = `${R}-numbers`;
+      await ok("POST", "/api/repos", {
+        body: { name: N, writers: [writer.name], readers: [reader.name] },
+      });
+      const as = { auth: bearer(writer) };
+      const issues = `/api/repos/${N}/issues`;
+      const first = await ok<{ number: number }>("POST", issues, {
+        ...as,
+        body: { title: "A database issue first" },
+      });
+      const w = join(tmp, "conversations-numbers");
+      await git(tmp, "init", "-q", "-b", "main", w);
+      const at = (p: string, text: string) => {
+        mkdirSync(join(w, p, ".."), { recursive: true });
+        writeFileSync(join(w, p), text);
+      };
+      at(".githost/config", "status: STATUS.md\nissues: issues/\n");
+      at("STATUS.md", "# Numbers\n");
+      at(
+        "issues/geo.md",
+        "---\nstate: todo\nlabels: [maps]\nassignees: [ana]\n---\n# Tiles render late\n\nOn slow phones.\n",
+      );
+      at("issues/geo/2026-12-10-ana.md", "Seen it.\n");
+      at("issues/two.md", "# Two\n");
+      await git(w, "add", ".");
+      await git(
+        w,
+        "commit",
+        "-qm",
+        "two issues",
+        `--author=${writer.name} <${writer.name}@agents.invalid>`,
+      );
+      await git(w, "push", "-q", remote(N, writer), "main");
+      const capi = `/api/repos/${N}/conversations`;
+      const geo = (
+        await until(
+          () =>
+            call<Conversation>(
+              "GET",
+              `${capi}/${enc("file:issues/geo.md")}`,
+              as,
+            ),
+          (x) => x.status === 200,
+          "the issue file indexed",
+        )
+      ).json.subject.number;
+      const two = (
+        await ok<Conversation>(
+          "GET",
+          `${capi}/${enc("file:issues/two.md")}`,
+          as,
+        )
+      ).subject.number;
+      const after = await ok<{ number: number }>("POST", issues, {
+        ...as,
+        body: { title: "A database issue after" },
+      });
+      const n = geo ?? 0;
+      eq(
+        [
+          geo !== null && two !== null && geo !== two,
+          n > first.number,
+          after.number > Math.max(n, two ?? 0),
+        ],
+        [true, true, true],
+        `one sequence: #${first.number}, then the files #${n} and #${two ?? "none"}, then #${after.number}`,
+      );
+      const got = await call<{
+        number: number;
+        title: string;
+        state: string;
+        body: string | null;
+        labels: { name: string }[];
+        assignees: { login: string }[];
+        comments: number;
+        html_url: string;
+        githost: { path: string };
+      }>("GET", `${issues}/${n}`, { auth: bearer(reader) });
+      eq(
+        [
+          got.status,
+          got.json.number,
+          got.json.title,
+          got.json.state,
+          got.json.body,
+          got.json.labels.map((l) => l.name),
+          got.json.assignees.map((a) => a.login),
+          got.json.comments,
+          got.json.githost.path,
+          got.json.html_url.endsWith("/issues/issues/geo.md"),
+        ],
+        [
+          200,
+          n,
+          "Tiles render late",
+          "open",
+          "On slow phones.",
+          ["maps"],
+          ["ana"],
+          1,
+          "issues/geo.md",
+          true,
+        ],
+        `GET /issues/${n} reads the file: ${got.text}`,
+      );
+      const said = await call<{ body: string }>(
+        "POST",
+        `${issues}/${n}/comments`,
+        {
+          ...as,
+          body: { body: "Fixed on main." },
+        },
+      );
+      const comments = await ok<
+        { body: string; user: { login: string } | null }[]
+      >("GET", `${issues}/${n}/comments`, as);
+      eq(
+        [said.status, comments.map((c) => c.body)],
+        [201, ["Seen it.", "Fixed on main."]],
+        `a comment by number is a comment file: ${said.text}`,
+      );
+      const retitled = await call("PATCH", `${issues}/${n}`, {
+        ...as,
+        body: { title: "Renamed" },
+      });
+      const byReader = await call("PATCH", `${issues}/${n}`, {
+        auth: bearer(reader),
+        body: { state: "closed" },
+      });
+      const closed = await call<{ state: string; labels: { name: string }[] }>(
+        "PATCH",
+        `${issues}/${n}`,
+        { ...as, body: { state: "closed", labels: ["maps", "slow"] } },
+      );
+      eq(
+        [
+          retitled.status,
+          byReader.status,
+          closed.status,
+          closed.json.state,
+          closed.json.labels.map((l) => l.name),
+        ],
+        [422, 403, 200, "closed", ["maps", "slow"]],
+        `a title is the file's to change; a reader is refused; the writer closes and labels it: ${closed.text}`,
+      );
+      await git(w, "pull", "-q", remote(N, writer), "main");
+      eq(
+        (await git(w, "show", "HEAD:issues/geo.md")).includes("state: done"),
+        true,
+        "closed in the file's front matter, by a commit",
+      );
+      eq(
+        (await call("GET", `${issues}/${after.number + 100}`, as)).status,
+        404,
+        "a number nothing holds is a 404",
       );
     },
   );

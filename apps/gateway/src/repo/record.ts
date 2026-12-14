@@ -12,6 +12,7 @@
 // Authors are commit authors, never the pusher (on a mirror the pusher is the sync identity).
 // An author's login is a claim read from the email, as on GitHub: display only, never access.
 import { codeJson } from "../code/engine";
+import { nextNumber } from "../issues/store";
 import { syncDecisionFeed } from "./record-feed";
 import {
   clearWas,
@@ -1105,6 +1106,48 @@ function putIssueFile(
         )
       : null,
     f.kind === "issue" && f.diverged === true ? 1 : 0,
+  );
+  if (f.kind === "issue") numberFile(sql, f.path);
+}
+
+/**
+ * An issue file's number (migrations/record/0016-file-numbers.sql): the next in the repository's
+ * one issue and pull request sequence, the first time its path is indexed; kept after.
+ */
+function numberFile(sql: SqlStorage, path: string): void {
+  if (
+    sql.exec("SELECT 1 FROM file_numbers WHERE path = ?", path).toArray()
+      .length > 0
+  )
+    return;
+  sql.exec(
+    "INSERT INTO file_numbers (number, path) VALUES (?, ?)",
+    nextNumber(sql),
+    path,
+  );
+}
+
+/** An issue file's number, or null when it has none yet. */
+export function fileNumber(sql: SqlStorage, path: string): number | null {
+  return (
+    sql
+      .exec<{ number: number }>(
+        "SELECT number FROM file_numbers WHERE path = ?",
+        path,
+      )
+      .toArray()[0]?.number ?? null
+  );
+}
+
+/** The issue file a number names, or null. */
+export function numberedFile(sql: SqlStorage, n: number): string | null {
+  return (
+    sql
+      .exec<{ path: string }>(
+        "SELECT path FROM file_numbers WHERE number = ?",
+        n,
+      )
+      .toArray()[0]?.path ?? null
   );
 }
 

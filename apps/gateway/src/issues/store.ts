@@ -767,11 +767,14 @@ export function actingFor(a: Actor): ActingFor {
   };
 }
 
-/** The next number in the shared issue/pull request sequence. */
+/** The next number in the shared issue/pull request sequence: issue files' numbers too (file_numbers). */
 export function nextNumber(sql: SqlStorage): number {
   return (
-    (sql.exec<{ n: number | null }>("SELECT MAX(number) AS n FROM issues").one()
-      .n ?? 0) + 1
+    (sql
+      .exec<{ n: number | null }>(
+        "SELECT MAX(n) AS n FROM (SELECT MAX(number) AS n FROM issues UNION ALL SELECT MAX(number) FROM file_numbers)",
+      )
+      .one().n ?? 0) + 1
   );
 }
 

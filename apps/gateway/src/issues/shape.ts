@@ -2,6 +2,7 @@
 import { repoHtmlUrl } from "../accounts/names";
 import { authorUser, type CollabCtx, iso, user } from "./http";
 import { nodeId } from "../api/graphql/ids";
+import type { Conversation } from "../conversations/model";
 import type { Kind } from "../registry";
 import type {
   CommentData,
@@ -12,6 +13,7 @@ import type {
   ReactionCounts,
   ReactionRow,
 } from "./store";
+import { noReactions } from "./store";
 
 type C = Pick<CollabCtx, "origin" | "apiBase" | "htmlBase" | "node">;
 
@@ -316,5 +318,96 @@ function crossSource(c: C, s: CrossSource, live?: Map<number, IssueData>) {
       repository: { full_name: s.repo, url: api },
       ...(s.pull ? { pull_request: { url: `${api}/pulls/${s.number}` } } : {}),
     },
+  };
+}
+
+/** A conversation's author as GitHub's simple user; null when the index didn't find one. */
+function whoJson(c: C, w: Conversation["entries"][number]["author"]) {
+  return w === null ? null : user(c, w.login ?? w.name, w.kind);
+}
+
+/** An issue file's text as GitHub's body: without its title heading (that's `title`), trimmed; null when empty. */
+function bodyOf(markdown: string): string | null {
+  const text = markdown.replace(/^#[ \t]+[^\n]*\n?/, "").trim();
+  return text === "" ? null : text;
+}
+
+/**
+ * An issue file as GitHub's issue JSON (docs/api/record.md "Numbers for issue files"): its number,
+ * title, text, state, labels and assignees from the file, `githost.path` naming it, and its page.
+ * No milestone or reactions: a file has none.
+ */
+export function fileIssueJson(c: C, n: number, v: Conversation) {
+  const url = `${c.apiBase}/issues/${n}`;
+  const s = v.subject;
+  const path = s.path ?? "";
+  const opening = v.entries[0];
+  const assignees = s.assignees.map((a) => user(c, a, null));
+  return {
+    id: n,
+    node_id: nodeId("Issue", c.node, n),
+    url,
+    repository_url: c.apiBase,
+    labels_url: `${url}/labels{/name}`,
+    comments_url: `${url}/comments`,
+    events_url: `${url}/events`,
+    html_url: `${c.htmlBase}/issues/${path.split("/").map(encodeURIComponent).join("/")}`,
+    number: n,
+    state: s.state,
+    state_reason: s.state === "closed" ? "completed" : null,
+    title: s.title,
+    body: bodyOf(opening?.markdown ?? ""),
+    user: whoJson(c, s.author),
+    labels: s.labels.map((name) => ({
+      id: 0,
+      node_id: nodeId("Label", c.node, name),
+      url: `${c.apiBase}/labels/${encodeURIComponent(name)}`,
+      name,
+      color: "ededed",
+      default: false,
+      description: null,
+    })),
+    assignee: assignees[0] ?? null,
+    assignees,
+    milestone: null,
+    locked: false,
+    active_lock_reason: null,
+    comments: s.comments,
+    closed_at: null,
+    created_at: s.created,
+    updated_at: s.updated ?? s.created,
+    closed_by: null,
+    author_association: "COLLABORATOR",
+    reactions: reactionsJson(c, url, noReactions()),
+    githost: { path, branch: s.branch },
+  };
+}
+
+/**
+ * An issue file's comment as GitHub's comment JSON: its id is the issue's number and the comment's
+ * place (`<n>` × 100000 + its index from 1), stable while the comments before it stay; `githost.path`
+ * names its file, which is what edits and deletes it (…/conversations/<subject>/entries/<entry>).
+ */
+export function fileCommentJson(
+  c: C,
+  n: number,
+  i: number,
+  e: Conversation["entries"][number],
+) {
+  const id = n * 100000 + i;
+  const url = `${c.apiBase}/issues/comments/${id}`;
+  return {
+    id,
+    node_id: nodeId("IssueComment", c.node, id),
+    url,
+    html_url: `${c.htmlBase}/issues/${n}#issuecomment-${id}`,
+    issue_url: `${c.apiBase}/issues/${n}`,
+    body: e.markdown.replace(/\n$/, ""),
+    user: whoJson(c, e.author),
+    created_at: e.at,
+    updated_at: e.edited ?? e.at,
+    author_association: "COLLABORATOR",
+    reactions: reactionsJson(c, url, noReactions()),
+    githost: { path: e.id },
   };
 }

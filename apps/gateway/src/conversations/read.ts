@@ -147,7 +147,7 @@ function fileConversation(
       path: c.path,
       project: c.project,
       branch: c.branch,
-      number: null,
+      number: record.fileNumber(sql, c.path),
       front: c.front,
     },
     entries: cursor === "" ? [opening, ...comments] : comments,

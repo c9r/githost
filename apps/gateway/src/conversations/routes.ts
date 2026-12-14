@@ -344,7 +344,26 @@ async function changeEntry(
 }
 
 /** A database subject's write: its GitHub route, as the caller, with `payload` as the body. */
-async function viaIssues(
+const viaIssues = (
+  c: CollabCtx,
+  method: string,
+  path: string,
+  payload: Record<string, unknown>,
+) => via(issueRoutes, c, method, path, payload);
+
+/**
+ * A numbered issue file's write through GitHub's issue routes (issues/routes.ts): its conversation
+ * route, as the caller, with `payload` as the body; a refusal is thrown with its status.
+ */
+export const viaConversations = (
+  c: CollabCtx,
+  method: string,
+  path: string,
+  payload: Record<string, unknown>,
+) => via(conversationRoutes, c, method, path, payload);
+
+async function via(
+  routes: Route[],
   c: CollabCtx,
   method: string,
   path: string,
@@ -357,7 +376,7 @@ async function viaIssues(
     body: JSON.stringify(payload),
   });
   const res =
-    (await dispatch(issueRoutes, method, path, { ...base, req })) ??
+    (await dispatch(routes, method, path, { ...base, req })) ??
     fail(404, "not found");
   // A deletion answers 204, with no body.
   if (res.status === 204) return {};
