@@ -71,7 +71,14 @@ function watchOut(
   return {
     id: w.id,
     url: `${origin}/api/v3/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/watches/${encodeURIComponent(w.id)}`,
-    repository: repositoryObject(repo.id, owner, name, repo.visibility, origin),
+    repository: repositoryObject(
+      repo.id,
+      owner,
+      name,
+      repo.visibility,
+      origin,
+      repo.owner_type,
+    ),
     paths: w.paths,
     /** null: the default branch, whichever it is when a push arrives. */
     ref: w.ref,

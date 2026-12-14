@@ -5856,6 +5856,7 @@ export class Repo extends CountedDurableObject<Env> {
           name,
           repo.visibility,
           origin,
+          repo.owner_type,
         ),
       });
     } else {

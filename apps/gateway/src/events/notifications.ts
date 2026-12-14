@@ -30,6 +30,7 @@ function threadOut(c: V3Ctx, t: Thread) {
       name,
       t.repo.visibility,
       c.origin,
+      t.repo.owner_type,
     );
   }
   return {
