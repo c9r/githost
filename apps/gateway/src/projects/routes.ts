@@ -14,10 +14,14 @@ import {
 
 const enc = new TextEncoder();
 
-/** A project's folder name from its name: lowercase words joined by hyphens, at most 60 characters. */
+/**
+ * A project's folder name from its name: lowercase words joined by hyphens, at most 60 characters.
+ * Accents go with the combining marks NFKD splits off, so "Ünïcode" is "unicode", not "u-ni-code".
+ */
 export function projectSlug(name: string): string {
   return name
     .normalize("NFKD")
+    .replace(/\p{M}+/gu, "")
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")
