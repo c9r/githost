@@ -42,7 +42,7 @@ A real instance mixes types, so add the instances up: each engine awake uses its
 
 Secrets (`pnpm selfhost` generates each one that the Worker doesn't have yet, and uploads it with the deploy):
 
-- `INTERNAL_SECRET`: gateway ↔ engine. A random 32 bytes. The CI runner never gets it: its containers get `GITHOST_RUNNER_SECRET`, derived from it, and each dispatch's own token ([CI and workflows](../using/ci.md), *Isolation*). Rotating it rotates both (`pnpm selfhost --rotate INTERNAL_SECRET`).
+- `INTERNAL_SECRET`: gateway ↔ engine. A random 32 bytes. Neither the engine nor the CI runner gets it. The engine's containers get `GITHOST_ENGINE_SECRET` and `GITHOST_PROXY_KEY`, derived from it, and each call's own token, good for that repository's storage. The runner's get `GITHOST_RUNNER_SECRET`, derived from it, and each dispatch's own token ([CI and workflows](../using/ci.md), *Isolation*). Rotating it rotates them all (`pnpm selfhost --rotate INTERNAL_SECRET`).
 - `ACCEPTANCE_TOKEN`: the administrator token for `/acceptance/*`. Set only with `pnpm selfhost --acceptance`. Without it, those three routes answer 404.
 - `SETUP_TOKEN`: new on every `pnpm selfhost` run, and good for 30 minutes from it (its value starts with its expiry time). It is good only for `/-/setup/*` (`src/setup/migrate.ts`), which the command calls after deploying to migrate every store. Without it, or with a wrong or expired token, that route answers 404.
 - `ADMIN_CLAIM` and `AUTH_SECRET`, plus each sign-in provider's client secret: sign-in ([Sign-in](signin.md)).

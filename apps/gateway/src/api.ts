@@ -184,7 +184,6 @@ async function engine(
   return engineFetch(env, `${env.ENGINE_URL}/repos/${repo}/${action}`, {
     method: "POST",
     headers: {
-      "x-githost-secret": env.INTERNAL_SECRET ?? "",
       "content-type": "application/json",
     },
     body: JSON.stringify({ ...payload, packs }),

@@ -10,6 +10,9 @@
 // Without keys no token is minted and none verifies.
 
 import type { Env } from "../env";
+import { b64url, unb64url } from "./b64url";
+
+export { b64url, unb64url };
 
 /** What signing and verifying read of the environment: the keys. */
 type KeysEnv = Pick<Env, "JOB_TOKEN_KEYS">;
@@ -50,24 +53,6 @@ export const isJobToken = (s: string | null | undefined): s is string =>
   typeof s === "string" && s.startsWith(JOB_TOKEN_PREFIX);
 
 const enc = new TextEncoder();
-export const b64url = (b: Uint8Array) =>
-  btoa(String.fromCharCode(...b))
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/, "");
-export function unb64url(s: string): Uint8Array | undefined {
-  if (!/^[A-Za-z0-9_-]*$/.test(s)) return undefined;
-  try {
-    const bin = atob(
-      s.replace(/-/g, "+").replace(/_/g, "/") +
-        "=".repeat((4 - (s.length % 4)) % 4),
-    );
-    return Uint8Array.from(bin, (c) => c.charCodeAt(0));
-  } catch {
-    return undefined;
-  }
-}
-
 interface Keys {
   first: { kid: string; key: CryptoKey } | undefined;
   byKid: Map<string, CryptoKey>;

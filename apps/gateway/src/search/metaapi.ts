@@ -321,7 +321,6 @@ async function commitDetails(
     {
       method: "POST",
       headers: {
-        "x-githost-secret": env.INTERNAL_SECRET ?? "",
         "content-type": "application/json",
       },
       body: JSON.stringify({ repos: [...byKey.values()] }),

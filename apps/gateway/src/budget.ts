@@ -8,6 +8,7 @@
 // counted too, through AsyncLocalStorage.
 
 import { AsyncLocalStorage } from "node:async_hooks";
+import { engineInbound, mintEgressToken, readsNamed } from "./engine-auth";
 import { localSized } from "./engine-size";
 import { BodyTooLarge, isStrict, MAX_OUTGOING_BODY } from "./limits";
 
@@ -86,11 +87,14 @@ function patchGlobalFetch() {
   };
 }
 
-/** A fetch to the engine, counted against the request's budget (one subrequest). */
 /**
  * A request to the engine: in production through the ENGINE Container binding (the instance
  * for the repository in the path; counted as a DO call by the budgeted binding), locally to
  * ENGINE_URL (counted here). One subrequest either way.
+ *
+ * The one door to the engine, so it's where the engine's credentials are set (engine-auth.ts):
+ * the engine's inbound key, never INTERNAL_SECRET, and a token for its calls back to /internal
+ * that reach only this repository's storage and what the call names. Callers pass neither.
  */
 export async function engineFetch(
   env: object,
@@ -98,15 +102,28 @@ export async function engineFetch(
   init?: RequestInit,
 ): Promise<Response> {
   const ns = (env as { ENGINE?: DurableObjectNamespace }).ENGINE;
+  const secrets = env as { INTERNAL_SECRET?: string };
+  const headers = new Headers(init?.headers);
+  // The repository: in the path (`/repos/<repo>/…`), or for `/engine/<area>/…` calls, whose body
+  // names it, in the `x-githost-repo` header.
+  const named =
+    /^\/repos\/([^/]+)\//.exec(new URL(url).pathname)?.[1] ??
+    headers.get("x-githost-repo") ??
+    undefined;
+  const repo = named === undefined ? undefined : decodeURIComponent(named);
+  headers.set("x-githost-secret", await engineInbound(secrets));
+  headers.delete("x-githost-egress");
+  const egress =
+    repo === undefined
+      ? undefined
+      : await mintEgressToken(secrets, repo, readsNamed(headers, init?.body));
+  if (egress !== undefined) headers.set("x-githost-egress", egress);
+  init = { ...init, headers };
   let res: Response;
   if (ns !== undefined) {
-    // The instance for the repository: in the path (`/repos/<repo>/…`), or for `/engine/<area>/…`
-    // calls, whose body names it, in the `x-githost-repo` header.
-    const repo =
-      /^\/repos\/([^/]+)\//.exec(new URL(url).pathname)?.[1] ??
-      new Headers(init?.headers).get("x-githost-repo") ??
-      "default";
-    res = await ns.get(ns.idFromName(repo)).fetch(new Request(url, init));
+    res = await ns
+      .get(ns.idFromName(named ?? "default"))
+      .fetch(new Request(url, init));
   } else {
     const b = budgets.get(env) ?? als.getStore();
     b?.spend(`engine ${new URL(url).pathname}`);

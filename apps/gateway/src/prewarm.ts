@@ -50,7 +50,6 @@ export function prewarm(
   warmed.set(key, now);
   const sent = engineFetch(env, `${env.ENGINE_URL}/repos/${key}/warm`, {
     method: "POST",
-    headers: { "x-githost-secret": env.INTERNAL_SECRET ?? "" },
   }).then(
     (r) => r.body?.cancel(),
     (e) => {

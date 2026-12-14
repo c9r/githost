@@ -161,7 +161,7 @@ pnpm selfhost --rotate INTERNAL_SECRET
 
 | Secret | What rotating it does |
 |---|---|
-| `INTERNAL_SECRET` | The gateway's secret with the engine. The CI runner's credential is derived from it, so that rotates too. Rotate it if it may have leaked. |
+| `INTERNAL_SECRET` | The gateway's own secret. The engine's and the CI runner's credentials are derived from it, so they rotate too; neither ever holds it. Rotate it if it may have leaked. |
 | `AUTH_SECRET` | Signs the short-lived sign-in flow. Anyone in the middle of signing in starts again. Sessions stay. |
 | `JOB_TOKEN_KEYS` | Signs CI jobs' `GITHUB_TOKEN`s. The old keys are replaced, not kept beside the new ones, so jobs running at that moment lose their token. Rotate it when no jobs are running. |
 | `VAPID_KEYS` | The Web Push key pair. Every subscribed device stops getting notifications until its owner turns them on again in Settings › Notifications, and the command says so. Rotate it only if the private key leaked. |
