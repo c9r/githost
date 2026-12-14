@@ -38,6 +38,8 @@ const { action, before, open } = Astro.props;
   /* The stack spaces the form's parts; a paragraph adds none of its own below. */
   .board-add-form p { margin-bottom: 0; }
   .board-add-form label { font-weight: var(--fw-semibold); font-size: var(--text-sm); }
+  /* Focused on a board that scrolls sideways, the field brings its form's edge into view too. */
+  .board-add-form input { scroll-margin-inline: calc(var(--space-3) + var(--space-4)); }
   .board-add-err { color: var(--fg-danger); }
   .board-add-acts { display: flex; justify-content: flex-end; }
   @media (min-width: 720px) {
