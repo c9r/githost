@@ -11,6 +11,8 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
+## v0.7.14 (2026-12-14, 1d35f545)
+
 - **Fix — issues:** the duplicate hint matches forms of a word (drag and dragging, card and cards), a batch of new issues checks itself, and MCP's `issues` tool takes `similar` with a title, to check before filing.
 - **Development:** test suites that start a serve share a machine-wide cap. Each takes one of `GITHOST_SERVE_SLOTS` slots (default 4) beside the binary cache before its first serve, and holds it until it exits, so many checkouts gating at once no longer run the machine out of ports. A suite that waits says so in its log. `pnpm acceptance:serve` never waits ([docs/contributing/building.md](docs/contributing/building.md)). No action needed.
 - **Fix — CI:** a Repo DO alarm whose CI step threw (retrying dispatches, or the watchdog's sweep) left CI's work with nothing re-arming it. Stalled runs stayed unfailed and expired artifacts stayed in storage until another pass's alarm or the repository's next CI activity, which an idle repository may never have. CI's step now runs again a minute later whenever it throws. No action needed.
