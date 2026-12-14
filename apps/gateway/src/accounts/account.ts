@@ -113,6 +113,7 @@ import * as AccountActor from "./account-actor";
 import * as QueueOps from "./queue/queue-ops";
 import * as QueueSql from "./queue/queue-sql";
 import * as RunnersSql from "../runners/runners-sql";
+import * as UsageSql from "../runners/usage-sql";
 import * as SessionsSql from "../runners/sessions-sql";
 import * as TranscriptsSql from "../runners/transcripts-sql";
 import {
@@ -255,6 +256,8 @@ export interface OwnedAgent {
   creator?: string | null;
   /** Its compact session state (src/runners): `none` until it has had a session. */
   session?: { state: string; since: number | null };
+  /** Its reported usage, summed, and what its session is doing (usage-sql.ts); null: none yet. */
+  usage?: UsageSql.Listed | null;
 }
 
 /** V2: where an agent's chain caps a role it held (the narrowing walk; never silent). */
@@ -624,6 +627,7 @@ export const ACCOUNT_MIGRATIONS: readonly Migration[] = [
   // An agent's sessions and compact state; an owner's list of its agents' compact states.
   ...SessionsSql.migrations,
   ...TranscriptsSql.migrations,
+  ...UsageSql.migrations,
 ];
 
 /** How long a revoked or expired personal access token is kept after it ended (docs/selfhost/retention.md). */
@@ -2665,10 +2669,13 @@ export class Account extends CountedDurableObject<Env> {
         creator_login: string | null;
         session_state: string | null;
         session_since: number | null;
+        usage: string | null;
+        activity: string | null;
+        activity_since: number | null;
       }>(
         creator === undefined
-          ? "SELECT login, id, name, created_at, revoked, creator_login, session_state, session_since FROM agents WHERE login_lc > ? ORDER BY login_lc LIMIT ? OFFSET ?"
-          : "SELECT login, id, name, created_at, revoked, creator_login, session_state, session_since FROM agents WHERE lower(creator_login) = ? AND creator_login IS NOT NULL AND login_lc > ? ORDER BY lower(creator_login), login_lc LIMIT ? OFFSET ?",
+          ? "SELECT login, id, name, created_at, revoked, creator_login, session_state, session_since, usage, activity, activity_since FROM agents WHERE login_lc > ? ORDER BY login_lc LIMIT ? OFFSET ?"
+          : "SELECT login, id, name, created_at, revoked, creator_login, session_state, session_since, usage, activity, activity_since FROM agents WHERE lower(creator_login) = ? AND creator_login IS NOT NULL AND login_lc > ? ORDER BY lower(creator_login), login_lc LIMIT ? OFFSET ?",
         ...(creator === undefined ? [] : [creator.toLowerCase()]),
         after.toLowerCase(),
         Math.max(1, Math.min(limit, 101)),
@@ -2686,6 +2693,7 @@ export class Account extends CountedDurableObject<Env> {
           state: r.session_state ?? "none",
           since: r.session_since,
         },
+        usage: UsageSql.listedOf(r),
       }));
   }
 
@@ -4148,6 +4156,8 @@ export class Account extends CountedDurableObject<Env> {
   ): {
     compact: SessionsSql.Compact;
     sessions: SessionsSql.SessionRow[];
+    /** The agent's reported usage across all its sessions, by model. */
+    usage: UsageSql.ModelTokens[];
   } | null {
     const a = this.info();
     if (a === undefined || a.type !== "Bot") return null;
@@ -4155,10 +4165,12 @@ export class Account extends CountedDurableObject<Env> {
       return null;
     return {
       compact: SessionsSql.compact(this.sql),
+      usage: UsageSql.agentTotals(this.sql),
       sessions: SessionsSql.list(this.sql, limit, before).map((s) => {
         const t = TranscriptsSql.get(this.sql, s.id);
         return {
           ...s,
+          usage: UsageSql.ofSession(this.sql, s.id),
           transcript:
             t.bytes > 0 || t.finalAt !== null
               ? {
@@ -4333,6 +4345,53 @@ export class Account extends CountedDurableObject<Env> {
   /** The compact state (lists, the agent's page). */
   sessionCompact(): SessionsSql.Compact {
     return SessionsSql.compact(this.sql);
+  }
+
+  /**
+   * What a session's harness used, turn by turn, as githost's plugin reports it: recorded on the
+   * session and summed on the agent (usage-sql.ts), as reported. Only the agent itself reports, and
+   * with a session token only for that session. A budget's check (V9) belongs here. One call: the
+   * owner's list hears the agent's sums.
+   */
+  async sessionUsage(
+    by: { login: string; session: string | undefined },
+    id: string,
+    turns: readonly UsageSql.Turn[],
+  ): Promise<
+    | { recorded: number; repeats: number }
+    | { refused: "not-agent" | "not-allowed" | "no-session" }
+  > {
+    const a = this.info();
+    if (a === undefined || a.type !== "Bot") return { refused: "not-agent" };
+    if (
+      by.login.toLowerCase() !== a.login.toLowerCase() ||
+      (by.session !== undefined && by.session !== id)
+    )
+      return { refused: "not-allowed" };
+    if (SessionsSql.get(this.sql, id) === undefined)
+      return { refused: "no-session" };
+    const now = Date.now();
+    const out = this.ctx.storage.transactionSync(() =>
+      UsageSql.record(this.sql, id, turns, now),
+    );
+    if (out.recorded > 0 && a.owner !== null) {
+      const live = SessionsSql.live(this.sql);
+      const r =
+        live !== undefined ? UsageSql.ofSession(this.sql, live.id) : null;
+      await this.env.ACCOUNT.get(
+        this.env.ACCOUNT.idFromName(a.owner.toLowerCase()),
+      ).agentUsage(a.login, {
+        tokens: UsageSql.total(UsageSql.agentTotals(this.sql)),
+        activity: r?.activity ?? null,
+        activitySince: r?.activitySince ?? null,
+      });
+    }
+    return out;
+  }
+
+  /** On an owner's Account DO: an agent's reported usage in its list. */
+  agentUsage(login: string, l: UsageSql.Listed): boolean {
+    return UsageSql.setListed(this.sql, login, l);
   }
 
   /** On an owner's Account DO: an agent's compact state in its list. */

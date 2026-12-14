@@ -1879,6 +1879,61 @@ const session = stateful<SessionState>({
   },
 });
 
+// ---- report_usage (runners/usage-sql.ts): the plugin's per-turn usage, recorded as reported ----
+
+const reportUsage: Tool = {
+  name: "report_usage",
+  title: "Report usage",
+  description:
+    "For githost's plugin: report your session's turns, each with its token sums by model and whether you're working or idle. Recorded as reported; a turn already reported counts once.",
+  inputSchema: object(
+    {
+      session: {
+        type: "string",
+        description: "Your live session's id (from `session`).",
+      },
+      turns: {
+        type: "array",
+        maxItems: 20,
+        items: {
+          type: "object",
+          properties: {
+            turn: { type: "string" },
+            state: { type: "string", enum: ["working", "idle"] },
+            at: { type: "string" },
+            usage: { type: "array", maxItems: 8, items: { type: "object" } },
+          },
+          required: ["turn", "state", "at"],
+        },
+      },
+    },
+    ["session", "turns"],
+  ),
+  annotations: {
+    title: "Report usage",
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false,
+  },
+  write: true,
+  // Your own session's, by the token's account: no read of who you are first. One route.
+  plan(a) {
+    if (typeof a.session !== "string" || !/^[0-9a-f]{20}$/.test(a.session))
+      return "session is your session's id (from `session`)";
+    if (!Array.isArray(a.turns)) return "turns is a list";
+    return {
+      method: "POST",
+      path: `/api/v3/user/sessions/${a.session}/usage`,
+      body: { turns: a.turns },
+    };
+  },
+  shape(status, data) {
+    if (status !== 200) return failed(status, data, "report_usage");
+    return toolResult(false, data as Record<string, unknown>);
+  },
+};
+
 // ---- whoami (program projects/platform/issues/runner-identity.md): who you are, and what for ----
 
 /** What one call of whoami has gathered, route by route: the answer, and its session and goal. */
@@ -2436,6 +2491,7 @@ export const AGENT_TOOLS: Tool[] = [
   ackDelivery,
   session,
   whoami,
+  reportUsage,
 ];
 
 // ---- the owner's connector (mcp.md, "The owner's connector surface") ----

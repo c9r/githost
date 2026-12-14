@@ -116,6 +116,7 @@ work: each repository's ended branch (`{"repo", "ref", "sha"}`), or why its work
 | `POST …/sessions/<id>/renew` `{"goal"?, "message"?}` | A fresh session in the same folder, on the same runner, replacing the live one (which goes to `stopping`). Left out, `goal` carries over; `null` clears it. → 201 the new session. |
 | `POST …/sessions/<id>/stop` | Stop it, keeping its work. → 202; `stopping` until the runner answers, then `ended`. |
 | `POST …/sessions/<id>/wake` | Wake a sleeping session now. → 202 |
+| `POST …/sessions/<id>/usage` `{"turns"}` (also `/api/v3/user/sessions/<id>/usage`) | The agent's own report of what its harness used, [below](#usage). Only the agent itself, and with a session token only that session's. → `{"recorded", "repeats"}` |
 
 The agent's **compact state** (`starting`, `running`, `unheard`, `asleep`, `stopping`, or
 `none`, and since when) is in each row of `GET /api/v3/user/agents` (and an organization's) as `session`, so a list
@@ -246,6 +247,30 @@ A transcript is kept for 90 days (or its `transcripts_days`) after its session e
 agent's record lets its session go (it keeps the newest 200). In the sessions list, each
 session's `transcript` is `{"bytes", "start", "complete"}`, or null when it has none. A `start`
 above 0 says the oldest bytes are gone.
+
+## Usage
+
+githost's plugin reports each turn of a session as it ends: the turn's token sums by model and
+whether the session is now `working` or `idle`. githost records them as reported, the harness's
+own count, which it doesn't price or check.
+
+```json
+{"turns": [{"turn": "4f1c…", "state": "idle", "at": "2026-12-14T10:01:00Z",
+            "usage": [{"model": "claude-opus-5-5", "requests": 2, "input_tokens": 1000,
+                       "output_tokens": 50, "cache_creation_input_tokens": 300,
+                       "cache_read_input_tokens": 5000}]}]}
+```
+
+- Up to 20 turns a call (a plugin that couldn't send keeps them for the next), and 8 models a turn
+  (subagents may use another model). A turn githost has seen for that session counts once, by its
+  `turn` id: the newest 64 are kept, so a retry, or a resumed session's plugin sending again, adds
+  nothing (`repeats`).
+- The session's `activity` is the `state` of its latest turn by `at`, with `activity_since`.
+- The sessions list shows each session's `reported_usage` (`turns`, `activity`, `activity_since`,
+  `reported_at` and `models`, each with `requests` and the four token counts in the Messages API's
+  names), or null before its first report; its top `reported_usage` is the agent's sums by model
+  across every session, kept when old sessions go. The owner's list of agents, and an agent's list
+  of the agents it made, show each one's sums and activity as `reported_usage`.
 
 ## Related
 

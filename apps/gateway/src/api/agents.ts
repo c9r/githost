@@ -11,6 +11,7 @@
 // Listing adds one Index call per page (repos_count, pushed_at, last_active_at).
 // Subrequests per request, besides the router's authentication: at most 5 (creating an org's
 // agent: the org's owner view, its list, the Registry, the agent's Account DO, the list again).
+import { tokensOut } from "../runners/sessions-routes";
 import { CASCADE_BUDGET } from "../accounts/cascade";
 import type { AccountInfo, OwnedAgent } from "../accounts/account";
 import { MAX_AGENTS, MAX_CHAIN } from "../accounts/account";
@@ -93,6 +94,19 @@ function agentShape(
     ...(a.session !== undefined
       ? {
           session: { state: a.session.state, since: iso(a.session.since) },
+        }
+      : {}),
+    // githost's: its reported usage across its sessions, and what its session is doing.
+    ...(a.usage !== undefined
+      ? {
+          reported_usage:
+            a.usage === null
+              ? null
+              : {
+                  ...tokensOut(a.usage.tokens),
+                  activity: a.usage.activity,
+                  activity_since: iso(a.usage.activitySince),
+                },
         }
       : {}),
     html_url: `${origin}/${encodeURIComponent(a.login)}`,

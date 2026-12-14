@@ -15,6 +15,7 @@ import sessions0006 from "../../migrations/sessions/0006-kept.sql";
 import sessions0007 from "../../migrations/sessions/0007-listed-runner.sql";
 import sessions0008 from "../../migrations/sessions/0008-agents-by-creator.sql";
 import type { Goal, KeptWork, SessionState } from "./runners";
+import type { SessionUsage } from "./usage-sql";
 
 export const migrations: readonly Migration[] = [
   { aspect: "sessions", version: 1, name: "sessions", sql: sessions0001 },
@@ -70,6 +71,8 @@ export interface SessionRow {
     readonly keptFrom: number;
     readonly final: boolean;
   } | null;
+  /** What its harness reported it used (usage-sql.ts), as a listing shows it; absent elsewhere. */
+  readonly usage?: SessionUsage | null;
 }
 
 /**
