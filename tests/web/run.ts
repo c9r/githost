@@ -4088,7 +4088,7 @@ try {
         "the project, with its branch's status while it has work not yet on main",
       );
       expect(
-        r.html.includes("1 not yet on main"),
+        r.html.includes("1 change</a> not yet on main"),
         "what the branch has that main doesn't",
       );
       expect(
