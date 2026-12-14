@@ -37,6 +37,11 @@ import { REF_PATHS } from "../overlap/store";
 import { type BuildResult, headCommit, type QueueStep } from "./queue";
 import type { MergeableStep } from "./mergeable";
 import { deletePacks } from "../packstore";
+import {
+  CLOSE_FILES,
+  type CloseFiles,
+  closeFiles,
+} from "../conversations/close";
 import type { PushHooksWrite } from "../pushhooks/types";
 import { judgeWrite } from "../pushhooks/write";
 
@@ -138,6 +143,13 @@ async function handle(env: Env, b: QueueBody, last: boolean): Promise<void> {
     else if (fork !== undefined) await syncForkPulls(env, fork);
   } else if (e.type === COMMIT_REFS) {
     await commitRefs(env, e, e.payload as PushPayload);
+  } else if (e.type === CLOSE_FILES) {
+    const rn = parseRepo(e.repo.full_name);
+    const job = closeJob(e.payload);
+    if (rn !== null && job !== null) {
+      const rest = await closeFiles(env, rn.full, actorOf(e, rn.handle), job);
+      if (rest.length > 0) await sendClose(env, e, { ...job, numbers: rest });
+    }
   } else if (e.type === FORK_SYNC) {
     const fork = forkPushOf({ ...e, type: "push" });
     if (fork !== undefined) await syncForkPulls(env, fork);
@@ -210,14 +222,40 @@ async function commitRefs(
       oid: c.oid,
       message: c.message.slice(0, MAX_MESSAGE_CHARS),
     }));
-  if (commits.length === 0) return;
+  // A merged pull request's body may close issue files even when no commit names one.
+  if (commits.length === 0 && pr === null) return;
   const r = await stub.collab(actorOf(e, rn.handle), {
     op: "commitRefs",
     commits,
     ...(pr !== null ? { via: { pull: pr.number, commit: p.after } } : {}),
   });
-  if ("error" in r)
+  if ("error" in r) {
     console.error(`commit references in ${rn.full}: ${r.error}`);
+    return;
+  }
+  // Closing numbers no database issue holds: issue files' to close, as their own envelope.
+  // (`ok` is unknown, which the RPC stub's type doesn't carry: read it as the JSON it is.)
+  const ok: unknown = Reflect.get(r, "ok");
+  const files =
+    typeof ok === "object" &&
+    ok !== null &&
+    "files" in ok &&
+    Array.isArray(ok.files)
+      ? ok.files.filter((n): n is number => typeof n === "number")
+      : [];
+  if (files.length > 0)
+    await sendClose(env, e, {
+      numbers: files,
+      pull: pr?.number ?? null,
+      commit: p.after,
+    });
+}
+
+/** Issue files to close (conversations/close.ts), as a CLOSE_FILES envelope: one queue send. */
+async function sendClose(env: Env, e: RepoEvent, job: CloseFiles) {
+  const queue = env.COLLAB_QUEUE;
+  if (queue === undefined) return;
+  await queue.send({ ...e, type: CLOSE_FILES, payload: job });
 }
 
 /**
@@ -703,4 +741,19 @@ async function autoMerge(env: Env, e: RepoEvent): Promise<void> {
         out.message,
       );
   }
+}
+
+/** A CLOSE_FILES envelope's payload, read back from the queue's JSON; null when it isn't one. */
+function closeJob(v: unknown): CloseFiles | null {
+  if (typeof v !== "object" || v === null) return null;
+  const numbers =
+    "numbers" in v && Array.isArray(v.numbers)
+      ? v.numbers.filter((n): n is number => typeof n === "number")
+      : [];
+  const commit =
+    "commit" in v && typeof v.commit === "string" ? v.commit : null;
+  const pull = "pull" in v && typeof v.pull === "number" ? v.pull : null;
+  return numbers.length === 0 || commit === null
+    ? null
+    : { numbers, pull, commit };
 }

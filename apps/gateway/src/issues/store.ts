@@ -2,7 +2,13 @@
 // request), so each change and its event commit together. Tables: ./schema.ts.
 import { forgetPull } from "../overlap/store";
 import { withdrawReview } from "../repo/decisions";
-import { type Ref, closingReferences, isLocal, references } from "./refs";
+import {
+  type Ref,
+  closingReferences,
+  isLocal,
+  MAX_REFS,
+  references,
+} from "./refs";
 import type { Kind } from "../registry";
 import type { Actor } from "../repo";
 import type { FacetChange } from "../events/emit";
@@ -1983,17 +1989,29 @@ export function commitReferences(
   commits: { oid: string; message: string }[],
   now: number,
   via?: { pull: number; commit: string },
-): void {
+): { files: number[] } {
   const full = fullOf(a.repo);
   // `referenced` events: at most MAX_COMMIT_REFS a call (a page of a push's commits). Closing
   // keywords aren't counted: every "Fixes #n" closes n.
   let budget = MAX_COMMIT_REFS;
+  // Closing numbers no database issue holds: issue files', perhaps (conversations/close.ts).
+  const files = new Set<number>();
+  const elsewhere = (n: number) => {
+    if (files.size < MAX_REFS && issueRow(db.sql, n) === undefined)
+      files.add(n);
+  };
+  // The merged pull request's body: its closing numbers for issue files (closeFromPull closes the
+  // database's when it merges).
+  if (via !== undefined)
+    for (const r of closingReferences(issueRow(db.sql, via.pull)?.body))
+      if (isLocal(r, full)) elsewhere(r.number);
   for (const c of commits) {
     const closes = new Set(
       closingReferences(c.message)
         .filter((r) => isLocal(r, full))
         .map((r) => r.number),
     );
+    for (const n of closes) elsewhere(n);
     const refs = [
       ...[...closes].map((number) => ({ repo: null, number })),
       ...references(c.message).filter(
@@ -2024,6 +2042,7 @@ export function commitReferences(
       }
     }
   }
+  return { files: [...files] };
 }
 
 /** A pull request merged into the default branch: the issues its body says it fixes close. */
