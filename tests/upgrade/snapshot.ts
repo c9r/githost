@@ -611,6 +611,13 @@ export const RULES: Rule[] = [
     kind: "graphqlId",
     why: "REST node_id is GraphQL's id (api/graphql/ids.ts: <type>_<base64url of repo id:owner/name:key>) since collab/node-ids (was an opaque base64 GraphQL couldn't resolve)",
   },
+  // collab/rulesets: a branch's rule is a ruleset with an id stable for its pattern (a hash of
+  // it), which rules/branches names; it answered 0 before rulesets were readable.
+  {
+    re: /^repos\.[^.]+\.protection\..*\.ruleset_id$/,
+    kind: "ignore",
+    why: "rules/branches' ruleset_id names the branch's ruleset since collab/rulesets (was 0)",
+  },
   {
     re: /^repos\.[^.]+\.log\.\d+\.reason$/,
     kind: "becomes",
