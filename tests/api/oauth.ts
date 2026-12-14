@@ -26,6 +26,7 @@ import { createServer, type Server } from "node:http";
 import { createHash, randomBytes } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { createRequire } from "node:module";
+import { writeFileSync } from "node:fs";
 import type * as Playwright from "playwright-core";
 import type { Helpers } from "./types.ts";
 
@@ -114,6 +115,10 @@ const w = Object.assign(window, {
 const q = new URLSearchParams(location.search);
 const repo = q.get("repo") ?? "";
 const item = q.get("item") ?? "";
+// Another view: its tool, its arguments (JSON) and its page; the decision view's by default.
+const tool = q.get("tool") ?? "show_decision";
+const args = JSON.parse(q.get("args") ?? "null") ?? { repo, item };
+const uri = q.get("uri") ?? "ui://githost/decision";
 let n = 0;
 async function rpc(method: string, params: Record<string, unknown>): Promise<any> {
   const r = await fetch("/mcp", {
@@ -126,11 +131,11 @@ async function rpc(method: string, params: Record<string, unknown>): Promise<any
   return j.result;
 }
 try {
-  const shown = await rpc("tools/call", { name: "show_decision", arguments: { repo, item } });
-  const page = await rpc("resources/read", { uri: "ui://githost/decision" });
+  const shown = await rpc("tools/call", { name: tool, arguments: args });
+  const page = await rpc("resources/read", { uri });
   const iframe = document.createElement("iframe");
   iframe.setAttribute("sandbox", "allow-scripts");
-  iframe.style.cssText = "width:420px;height:240px;border:0;display:block";
+  iframe.style.cssText = "width:420px;height:" + (q.get("height") ?? "240") + "px;border:0;display:block";
   document.body.append(iframe);
   const view = iframe.contentWindow as Window;
   const bridge = new AppBridge(
@@ -148,7 +153,7 @@ try {
     return {};
   };
   bridge.oninitialized = () => {
-    void bridge.sendToolInput({ arguments: { repo, item } });
+    void bridge.sendToolInput({ arguments: args });
     void bridge.sendToolResult(shown);
     w.hostState = "ready";
   };
@@ -1091,6 +1096,258 @@ export async function run(t: Helpers): Promise<void> {
   );
 
   await check(
+    "oauth: show_for_you lists what asks the owner, each decision answerable in place; show_project reads a project, and only view_mark_seen marks it seen",
+    async () => {
+      expect(live !== undefined, "a live pair");
+      const as = `Bearer ${live.access_token}`;
+      const repo = `acceptance/surface-${owner.name}`;
+      const R = `/api/repos/${encodeURIComponent(repo)}`;
+      const init = await call<unknown>("POST", "/mcp", {
+        auth: as,
+        headers: {
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+        },
+        raw: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "initialize",
+          params: {
+            protocolVersion: "2025-11-25",
+            capabilities: { extensions: { "io.modelcontextprotocol/ui": {} } },
+            clientInfo: { name: "some-chat", version: "1" },
+          },
+        }),
+      });
+      const session = {
+        "mcp-session-id": init.headers.get("mcp-session-id") ?? "",
+      };
+      const rpc = (method: string, params: Record<string, unknown>) =>
+        call<{
+          result?: {
+            tools?: ListedTool[];
+            contents?: { uri: string; mimeType: string; text: string }[];
+          };
+        }>("POST", "/mcp", {
+          auth: as,
+          headers: {
+            "content-type": "application/json",
+            accept: "application/json, text/event-stream",
+            ...session,
+          },
+          raw: JSON.stringify({ jsonrpc: "2.0", id: 9, method, params }),
+        });
+      const listed = (await rpc("tools/list", {})).json.result?.tools ?? [];
+      for (const [name, uri] of [
+        ["show_for_you", "ui://githost/for-you"],
+        ["show_project", "ui://githost/project"],
+        ["view_mark_seen", "ui://githost/project"],
+      ] as const) {
+        const t = listed.find((x) => x.name === name);
+        expect(
+          t !== undefined &&
+            JSON.stringify(t).includes(`"resourceUri":"${uri}"`),
+          `${name} is listed with its view: ${JSON.stringify(t ?? null).slice(0, 200)}`,
+        );
+      }
+      for (const uri of ["ui://githost/for-you", "ui://githost/project"]) {
+        const doc = (await rpc("resources/read", { uri })).json.result
+          ?.contents?.[0];
+        expect(
+          doc !== undefined &&
+            doc.mimeType === "text/html;profile=mcp-app" &&
+            doc.text.includes("<html") &&
+            !/<script[^>]+src=/i.test(doc.text),
+          `${uri}: one self-contained page`,
+        );
+      }
+
+      // For you: a decision just asked of the owner is first, and its row decides.
+      const asked = await toolCall(bearer(agent), "ask_decision", {
+        repo,
+        path: "decisions/for-you.md",
+        title: "For you",
+        question: "Which?",
+        options: ["a", "b"],
+        for: [owner.name],
+      });
+      expect(asked.result?.isError !== true, "ask decisions/for-you.md");
+      await until(
+        () =>
+          call("GET", `${R}/decisions/decisions/for-you.md`, {
+            auth: bearer(agent),
+          }),
+        (r) => r.status === 200,
+        "the record holds decisions/for-you.md",
+      );
+      type Row = {
+        kind: string;
+        title: string;
+        repo: string;
+        page: string;
+        path?: string;
+        binding?: string;
+      };
+      const fy = await toolCall(as, "show_for_you", {}, session);
+      const sc = (fy.result?.structuredContent ?? {}) as {
+        items?: Row[];
+        page?: number;
+        more?: boolean;
+        total?: number;
+      };
+      const items = sc.items ?? [];
+      expect(
+        fy.result?.isError !== true &&
+          items.length <= 3 &&
+          sc.page === 1 &&
+          (sc.total ?? 0) >= items.length,
+        `show_for_you: ${JSON.stringify(sc).slice(0, 300)}`,
+      );
+      const row = items.find((i) => i.path === "decisions/for-you.md");
+      expect(
+        row !== undefined &&
+          row.kind === "decision" &&
+          `acceptance/${row.repo}` === repo && // the handle: acceptance repositories go by their name
+          row.page.includes("decisions/for-you.md") &&
+          typeof row.binding === "string",
+        `the new decision is a row with a binding: ${JSON.stringify(items).slice(0, 400)}`,
+      );
+      const decided = await toolCall(
+        as,
+        "view_decide",
+        { binding: row.binding, option: "a" },
+        session,
+      );
+      expect(
+        decided.result?.isError !== true &&
+          decided.result?.structuredContent.decided === "a",
+        `deciding from the For you row: ${decided.result?.content[0]?.text}`,
+      );
+      const byAgent = await toolCall(bearer(agent), "show_for_you", {});
+      eq(byAgent.error?.code, -32602, "an agent's token has no show_for_you");
+
+      // A project with a plan and a board, set up by the agent.
+      const cfg = await ok<{ oid: string }>(
+        "GET",
+        `${R}/blob?path=.githost/config`,
+      );
+      const seeded = await toolCall(bearer(agent), "commit_files", {
+        repo,
+        branch: "main",
+        message: "a project",
+        edits: [
+          {
+            path: ".githost/config",
+            base: cfg.oid,
+            content:
+              "status: STATUS.md\nplan: PLAN.md\ndecisions: decisions/\nprojects: [projects/]\nissues: issues/\n",
+          },
+          {
+            path: "projects/alpha/STATUS.md",
+            base: null,
+            content: "# Alpha\n\nAlpha is measuring.\n",
+          },
+          {
+            path: "projects/alpha/PLAN.md",
+            base: null,
+            content: "# Plan\n\n## Measure\n\nFirst.\n\n## Ship\n\nThen.\n",
+          },
+          {
+            path: "projects/alpha/issues/a-1.md",
+            base: null,
+            content: `---\nstate: doing\nassignees: [${owner.name}]\n---\n# Gauge the load\n`,
+          },
+        ],
+      });
+      expect(
+        seeded.result?.isError !== true,
+        `seed the project: ${seeded.result?.content[0]?.text}`,
+      );
+      await until(
+        () =>
+          call<{ columns?: unknown }>(
+            "GET",
+            `${R}/record/board?project=projects%2Falpha`,
+            { auth: bearer(agent) },
+          ),
+        (r) => r.status === 200 && r.json.columns !== undefined,
+        "the project's board",
+      );
+      type Shown = {
+        project: string;
+        page: string;
+        board_page: string;
+        status: { opening: string };
+        plan: { outline: string[] };
+        board: {
+          columns: { value: string | null; count: number }[];
+          doing: { title: string; assignees: string[] }[];
+        } | null;
+        changed: { subject: string }[];
+        seen_at: string | null;
+        binding: string;
+      };
+      const project = async () => {
+        const out = await toolCall(
+          as,
+          "show_project",
+          { repo, project: "projects/alpha" },
+          session,
+        );
+        expect(
+          out.result?.isError !== true,
+          `show_project: ${out.result?.content[0]?.text}`,
+        );
+        return out.result!.structuredContent as Shown;
+      };
+      const p1 = await project();
+      expect(
+        p1.status.opening.includes("Alpha is measuring.") &&
+          p1.page.endsWith(`/${repo}/projects/projects/alpha`) &&
+          p1.board_page === `${p1.page}/board`,
+        `the project's opening and links: ${JSON.stringify(p1).slice(0, 400)}`,
+      );
+      eq(p1.plan.outline, ["Measure", "Ship"], "the plan's outline");
+      eq(
+        p1.board?.doing.map((d) => [d.title, d.assignees]),
+        [["Gauge the load", [owner.name]]],
+        "Doing, with who has it",
+      );
+      expect(
+        p1.changed.some((c) => c.subject === "a project") &&
+          p1.seen_at === null &&
+          p1.binding !== "",
+        `never seen: everything is new: ${JSON.stringify(p1.changed)}`,
+      );
+      const p2 = await project();
+      eq(p2.seen_at, null, "showing it marked nothing");
+      const forged = await toolCall(
+        as,
+        "view_mark_seen",
+        { binding: `${p2.binding.slice(0, -4)}AAAA` },
+        session,
+      );
+      eq(forged.result?.isError, true, "a forged binding marks nothing");
+      const marked = await toolCall(
+        as,
+        "view_mark_seen",
+        { binding: p2.binding },
+        session,
+      );
+      expect(
+        marked.result?.isError !== true &&
+          marked.result?.structuredContent.seen === true,
+        `view_mark_seen: ${marked.result?.content[0]?.text}`,
+      );
+      const p3 = await project();
+      expect(
+        typeof p3.seen_at === "string" && p3.changed.length === 0,
+        `seen: nothing new since: ${JSON.stringify([p3.seen_at, p3.changed])}`,
+      );
+    },
+  );
+
+  await check(
     "oauth: every tool meets the Connectors Directory's criteria, and the server says what it is",
     async () => {
       expect(live !== undefined, "a live pair");
@@ -1343,6 +1600,61 @@ export async function run(t: Helpers): Promise<void> {
       const pw = createRequire(import.meta.url)(
         "playwright-core",
       ) as typeof Playwright;
+      // A real press, once the button has settled: the same place twice, 250 ms apart (mcp.md, step 4a: why not click()).
+      const press = async (
+        name: string,
+        page: Playwright.Page,
+        context: Playwright.BrowserContext,
+        button: Playwright.Locator,
+      ) => {
+        await button.waitFor({ timeout: 15_000 });
+        let bb = await button.boundingBox();
+        for (let i = 0; i < 20; i++) {
+          await new Promise((r) => setTimeout(r, 250));
+          const again = await button.boundingBox();
+          const same =
+            bb !== null &&
+            again !== null &&
+            again.x === bb.x &&
+            again.y === bb.y;
+          bb = again;
+          if (same) break;
+        }
+        expect(bb !== null, `${name}: the view draws the button`);
+        const [x, y] = [bb.x + bb.width / 2, bb.y + bb.height / 2];
+        if (name === "Chromium") {
+          const cdp = await context.newCDPSession(page);
+          for (const type of [
+            "mouseMoved",
+            "mousePressed",
+            "mouseReleased",
+          ] as const)
+            await cdp.send("Input.dispatchMouseEvent", {
+              type,
+              x,
+              y,
+              button: "left",
+              clickCount: 1,
+            });
+        } else await page.touchscreen.tap(x, y);
+      };
+      // One frame of what the host shows, to look at: written only when VIEW_FRAMES names a folder.
+      const frame = async (
+        name: string,
+        page: Playwright.Page,
+        context: Playwright.BrowserContext,
+        file: string,
+      ) => {
+        const dir = process.env.VIEW_FRAMES;
+        if (dir === undefined || dir === "" || name !== "Chromium") return;
+        const cdp = await context.newCDPSession(page);
+        const got = new Promise<string>((r) =>
+          cdp.on("Page.screencastFrame", (f: { data: string }) => r(f.data)),
+        );
+        await cdp.send("Page.startScreencast", { format: "png" });
+        writeFileSync(`${dir}/${file}.png`, Buffer.from(await got, "base64"));
+        await cdp.send("Page.stopScreencast");
+      };
       try {
         for (const [name, endpoint] of engines) {
           if (endpoint === undefined || endpoint === "") {
@@ -1388,38 +1700,7 @@ export async function run(t: Helpers): Promise<void> {
               .frameLocator("iframe")
               .locator("button", { hasText: "hold" })
               .first();
-            await hold.waitFor({ timeout: 15_000 });
-            // Pressed once the view has settled: the same place twice, 250 ms apart.
-            let bb = await hold.boundingBox();
-            for (let i = 0; i < 20; i++) {
-              await new Promise((r) => setTimeout(r, 250));
-              const again = await hold.boundingBox();
-              const same =
-                bb !== null &&
-                again !== null &&
-                again.x === bb.x &&
-                again.y === bb.y;
-              bb = again;
-              if (same) break;
-            }
-            expect(bb !== null, `${name}: the view draws "hold" as a button`);
-            const [x, y] = [bb.x + bb.width / 2, bb.y + bb.height / 2];
-            // A real press, as in the consent check (mcp.md, step 4a: why not click()).
-            if (name === "Chromium") {
-              const cdp = await context.newCDPSession(page);
-              for (const type of [
-                "mouseMoved",
-                "mousePressed",
-                "mouseReleased",
-              ] as const)
-                await cdp.send("Input.dispatchMouseEvent", {
-                  type,
-                  x,
-                  y,
-                  button: "left",
-                  clickCount: 1,
-                });
-            } else await page.touchscreen.tap(x, y);
+            await press(name, page, context, hold);
             // What the view did, said if the tap didn't decide.
             const seen = async () =>
               JSON.stringify({
@@ -1459,6 +1740,120 @@ export async function run(t: Helpers): Promise<void> {
               commit.commit.message,
               `Decided: hold\n\nVia: view\nVia-Client: ${SHOWN}`,
               `${name}: labeled as made in the view`,
+            );
+            await frame(name, page, context, "decision");
+
+            // The project view: something new since it was marked seen, and Mark seen moves the marker.
+            const status = await ok<{ oid: string; content: string }>(
+              "GET",
+              `${R}/blob?path=projects/alpha/STATUS.md`,
+            );
+            const moved = await toolCall(bearer(agent), "commit_files", {
+              repo,
+              branch: "main",
+              message: `alpha, from ${name}`,
+              edits: [
+                {
+                  path: "projects/alpha/STATUS.md",
+                  base: status.oid,
+                  content: `${status.content}\nMeasured in ${name}.\n`,
+                },
+              ],
+            });
+            expect(moved.result?.isError !== true, `${name}: alpha moves`);
+            await until(
+              () =>
+                call<{ activity?: { subject?: string }[] }>(
+                  "GET",
+                  `${R}/record?project=projects%2Falpha`,
+                  { auth: bearer(agent) },
+                ),
+              (r) =>
+                r.json.activity?.some(
+                  (c) => c.subject === `alpha, from ${name}`,
+                ) === true,
+              `${name}: the record has alpha's change`,
+            );
+            const open = async (
+              tool: string,
+              args: Record<string, unknown>,
+              uri: string,
+            ) => {
+              await page.goto(
+                `${hostUrl}/?${new URLSearchParams({ tool, args: JSON.stringify(args), uri, height: "420" }).toString()}`,
+              );
+              await page.waitForFunction(
+                'globalThis.hostState === "ready"',
+                undefined,
+                { timeout: 15_000 },
+              );
+            };
+            await open(
+              "show_project",
+              { repo, project: "projects/alpha" },
+              "ui://githost/project",
+            );
+            const view = page.frameLocator("iframe");
+            await view
+              .getByText(`alpha, from ${name}`)
+              .waitFor({ timeout: 15_000 });
+            await frame(name, page, context, "project");
+            await press(
+              name,
+              page,
+              context,
+              view.getByRole("button", { name: "Mark seen" }),
+            );
+            await view.getByText("Marked seen.").waitFor({ timeout: 15_000 });
+            const again = await toolCall(
+              as,
+              "show_project",
+              { repo, project: "projects/alpha" },
+              { "mcp-session-id": sid },
+            );
+            eq(
+              (again.result?.structuredContent.changed as unknown[] | undefined)
+                ?.length,
+              0,
+              `${name}: Mark seen moved the marker past what it showed`,
+            );
+
+            // For you: a decision asked of the owner, answered from its row.
+            const fyItem = `decisions/for-you-${name.toLowerCase()}.md`;
+            const fyAsked = await toolCall(bearer(agent), "ask_decision", {
+              repo,
+              path: fyItem,
+              title: `Measure in ${name}?`,
+              question: "Measure it now?",
+              options: ["now", "later"],
+              for: [owner.name],
+            });
+            expect(fyAsked.result?.isError !== true, `ask ${fyItem}`);
+            await until(
+              () =>
+                call("GET", `${R}/decisions/${fyItem}`, {
+                  auth: bearer(agent),
+                }),
+              (r) => r.status === 200,
+              `the record holds ${fyItem}`,
+            );
+            await open("show_for_you", {}, "ui://githost/for-you");
+            const row = view.locator("li", { hasText: `Measure in ${name}?` });
+            await row.waitFor({ timeout: 15_000 });
+            await frame(name, page, context, "for-you");
+            await press(
+              name,
+              page,
+              context,
+              row.getByRole("button", { name: "later" }),
+            );
+            await until(
+              () =>
+                call<{ decided?: unknown }>("GET", `${R}/decisions/${fyItem}`, {
+                  auth: bearer(agent),
+                }),
+              (r) => r.json.decided === "later",
+              `${name}: the For you row decided ${fyItem}`,
             );
           } finally {
             await browser.close();

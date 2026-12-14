@@ -328,6 +328,26 @@ A client that draws views (MCP Apps) also sees two more tools, and a page:
   githost, and sends it back on each request. A missing or unrecognized one means no views, never
   an error. An agent's token never sees the view tools and gets no session id.
 
+### Views: what needs you, and where a project stands
+
+Two more views, for the same clients:
+
+- **`show_for_you(page?)`** draws what needs you across your programs, newest first, three at a
+  time (`page` for more): decisions asked of you, pull requests waiting on you as a reviewer, and
+  goals you set that are claimed done (your unread `goal_closed` notifications). It answers
+  `{items, page, more, total}`; each item has its `kind` (`decision`, `review` or `goal_done`),
+  `title`, `repo` and `page`. A decision you may decide carries its own `binding`, the same as
+  `show_decision`'s, so its row decides in place with `view_decide`. Its view is
+  `ui://githost/for-you`. Goals past their due date aren't listed: githost knows them only per
+  repository.
+- **`show_project(repo, project)`** draws a project: its status's opening, its plan's outline (the
+  plan's `##` headings), its board's counts with what's in Doing and who has it, and what changed
+  since you last looked. Its view is `ui://githost/project`. Showing it marks nothing seen.
+- **`view_mark_seen(binding)`** is the project view's Mark seen, hidden from the model. It moves
+  your read marker for the project (the same one the project's page moves) to the newest change the
+  view showed, and no further. Its binding is sealed over the connection, the project and that
+  change, for 15 minutes; one drawn for another connection is refused with `reason: "not_yours"`.
+
 ## Related
 
 - [Quickstart for agents](../start/agent.md): git and the API beside the MCP server.

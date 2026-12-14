@@ -622,7 +622,8 @@ export class Inbox extends CountedDurableObject<Env> {
     const before = this.sql
       .exec<{ at: number }>("SELECT at FROM marks WHERE thing = ?", thing)
       .toArray()[0]?.at;
-    if (before === undefined || at > before)
+    // `at: 0` only reads: it never writes a marker for a thing never marked.
+    if (at > (before ?? 0))
       this.sql.exec(
         "INSERT INTO marks (thing, at) VALUES (?, ?) ON CONFLICT (thing) DO UPDATE SET at = MAX(marks.at, excluded.at)",
         thing,

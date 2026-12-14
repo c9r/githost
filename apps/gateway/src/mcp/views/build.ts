@@ -11,8 +11,15 @@ import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
-/** The views, by name: decision (show_decision). */
-export const VIEWS = ["decision"] as const;
+/** The views, by name: decision (show_decision), for-you (show_for_you), project (show_project). */
+export const VIEWS = ["decision", "for-you", "project"] as const;
+
+/** Each view's page title. */
+const TITLES: Record<(typeof VIEWS)[number], string> = {
+  decision: "A decision",
+  "for-you": "What needs you",
+  project: "A project",
+};
 
 /** Bundle one view into its .html; returns the file written. */
 export async function buildView(name: (typeof VIEWS)[number]): Promise<string> {
@@ -29,7 +36,13 @@ export async function buildView(name: (typeof VIEWS)[number]): Promise<string> {
   });
   const [js] = out.outputFiles;
   if (js === undefined) throw new Error(`${name}: esbuild wrote nothing`);
-  const css = readFileSync(join(here, `${name}.css`), "utf8");
+  // The decision view's stylesheet is the views' design system; a view adds its own after it.
+  const css = [
+    readFileSync(join(here, "decision.css"), "utf8"),
+    ...(name === "decision"
+      ? []
+      : [readFileSync(join(here, `${name}.css`), "utf8")]),
+  ].join("\n");
   // Inline, a closing tag inside the script or style would end it early.
   const script = js.text.replace(/<\/(script)/gi, "<\\/$1");
   const style = css.replace(/<\/(style)/gi, "<\\/$1");
@@ -38,7 +51,7 @@ export async function buildView(name: (typeof VIEWS)[number]): Promise<string> {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>A decision · githost</title>
+<title>${TITLES[name]} · githost</title>
 <style>${style}</style>
 </head>
 <body>
