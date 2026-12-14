@@ -279,8 +279,7 @@ export default function Transcript(p: Props) {
       stop = true;
       clearTimeout(timer);
     };
-    // The loop reads `live` from its first render; a session that ends stops it.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // One loop for the page's life: it reads the session's first state, and stops itself once the session has ended.
   }, []);
 
   // The page's header names the state too (server-rendered StateLabel in #ss-state): keep it true.
