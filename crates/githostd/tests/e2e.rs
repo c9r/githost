@@ -17,6 +17,14 @@ impl Drop for Runner {
     fn drop(&mut self) {
         unsafe { libc::kill(self.child.id() as i32, libc::SIGTERM) };
         let _ = self.child.wait();
+        // The fake's sessions and what they left running outlive githostd, as Claude Code's do:
+        // the fake kills every process group it started, whatever state the test left.
+        let _ = Command::new(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake-claude.ts"))
+            .arg("reap")
+            .env("CLAUDE_CONFIG_DIR", self.home.join("claude"))
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
         if std::thread::panicking() {
             eprintln!(
                 "--- runner log ---\n{}",
