@@ -2,20 +2,47 @@
 /**
  * A line of code: its highlighting tokens as text in spans (class "t-<kind>"; the enclosing
  * table carries class "hl" for the colors), or the plain text when there are none. Never HTML.
- * Each run of text offers a break after punctuation (<wbr>): a phone's diff soft-wraps
- * (content.css), and without one a long expression split inside a name (".at(-1)!.t / rim()").
- * A <wbr> adds nothing to copied text.
+ * A long unbroken run (LONG characters or more without a space) offers a break after its
+ * punctuation (<wbr>): a phone's diff soft-wraps (content.css), and without one such a run splits
+ * inside a name (".at(-1)!.t / rim()"). Shorter runs fit a phone's line and get none. A <wbr> adds
+ * nothing to copied text.
  *
  * @example <Hl tokens={tok.at(i)} text={l.text} />
  */
 import type { Tokens } from "../lib/diff";
 interface Props { tokens?: Tokens | null; text: string }
 const { tokens, text } = Astro.props;
-// After . , ( [ { / = and before none: where a reader would break a line of code by hand.
-const parts = (t: string) => t.split(/(?<=[.,([{/=])(?=\S)/);
+const LONG = 28;
+const toks: Tokens = tokens ?? [["", text]];
+// The length of the unbroken run each character of the line is in.
+const line = toks.map(([, t]) => t).join("");
+const runAt = new Array<number>(line.length).fill(0);
+for (const m of line.matchAll(/\S+/g)) runAt.fill(m[0].length, m.index, m.index + m[0].length);
+// A token's text in pieces, cut after . , ( [ { / = where the run it's in is long.
+let at = 0;
+const pieces = toks.map(([cls, t]) => {
+  const start = at;
+  at += t.length;
+  const ps: string[] = [];
+  let from = 0;
+  // Up to the token's last character: a separator that is a token of its own breaks after it too.
+  for (let i = 0; i < t.length; i++) {
+    const next = line[start + i + 1];
+    // Never inside a string: its punctuation is its content (split(",") broke as split(", / ")).
+    if (cls !== "t-s" && ".,([{/=".includes(t[i]!) && next !== undefined && next !== " " && (runAt[start + i] ?? 0) >= LONG) {
+      ps.push(t.slice(from, i + 1));
+      from = i + 1;
+    }
+  }
+  ps.push(t.slice(from));
+  return [cls, ps] as const;
+});
+
 ---
-{(tokens ?? [["", text] as [string, string]]).map(([cls, t]) => {
-  const ps = parts(t);
-  const body = ps.map((p, i) => (i > 0 ? <><wbr />{p}</> : p));
-  return cls ? <span class={cls}>{body}</span> : body;
+{pieces.map(([cls, ps]) => {
+  // A trailing "" piece means the token ended on a break: <wbr> after it, outside its span.
+  const tail = ps.length > 1 && ps.at(-1) === "";
+  const inner = tail ? ps.slice(0, -1) : ps;
+  const body = inner.map((p, i) => (i > 0 ? <><wbr />{p}</> : p));
+  return <>{cls ? <span class={cls}>{body}</span> : body}{tail && <wbr />}</>;
 })}
