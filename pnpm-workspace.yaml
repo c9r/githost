@@ -35,7 +35,9 @@ catalog:
   'oxlint': '1.97.0'
   'oxlint-tsgolint': '7.0.2009'
   'pixelmatch': '^8.0.0'
-  'playwright-core': '^1.66.0'
+  # The platform's WebKit endpoint ($PROGRAM_WEBKIT) takes a client only at the version
+  # $PROGRAM_WEBKIT_PLAYWRIGHT names, so this moves with it.
+  'playwright-core': '1.66.0'
   'pngjs': '^7.0.0'
   'react': '^19.3.1'
   'react-dom': '^19.3.1'
