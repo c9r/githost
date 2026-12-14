@@ -301,10 +301,14 @@ describe("queue consumers: worst-case subrequests per invocation, held to fixed 
   it("notify: past a page's people and a team's members, an event goes on in bounded invocations until everyone has heard, once, in order", async () => {
     const T = QA + 300;
     await made(() => T, 1);
-    const members = Array.from(
-      { length: 2 * TEAM_MEMBERS + 20 },
-      (_, i) => `qa-m${String(i).padStart(3, "0")}`,
-    );
+    // One member's login in mixed case: binary order puts it first, login order last.
+    const members = [
+      ...Array.from(
+        { length: 2 * TEAM_MEMBERS + 20 },
+        (_, i) => `qa-m${String(i).padStart(3, "0")}`,
+      ),
+      "Qa-mZed",
+    ];
     await runInDurableObject(tenantStub(env, T), (_i, st) => {
       const sql = st.storage.sql;
       sql.exec(
@@ -377,7 +381,7 @@ describe("queue consumers: worst-case subrequests per invocation, held to fixed 
     // Everyone once, people and the team's members, and the actor's look, in key order.
     expect(delivered).toEqual(
       [...people, ...members, "qa-actor"]
-        .sort()
+        .sort((x, y) => (x.toLowerCase() < y.toLowerCase() ? -1 : 1))
         .map((l) => (l === "qa-actor" ? "look:qa-actor" : l)),
     );
     expect(rounds).toBeGreaterThan(2);

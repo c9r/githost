@@ -1941,10 +1941,11 @@ export class Tenant extends CountedDurableObject<Env> {
         if (!ours) continue;
         if (!isAdmin.has(actor) && this.memberRole(actor) === undefined)
           continue;
-        // One page of members from `after` on, and one more to say the team goes on past it.
+        // One page of members from `after` on, and one more to say the team goes on past it, in
+        // lowercased login order (logins are kept as given), as the notify consumer pages them.
         const rows = this.sql
           .exec<{ login: string }>(
-            `SELECT tm.login FROM teams t JOIN team_members tm ON tm.tid = t.tid AND tm.present = 1 WHERE lower(t.slug) = ? AND t.deleted = 0 AND tm.login >= ? ORDER BY tm.login LIMIT ?`,
+            `SELECT tm.login FROM teams t JOIN team_members tm ON tm.tid = t.tid AND tm.present = 1 WHERE lower(t.slug) = ? AND t.deleted = 0 AND lower(tm.login) >= ? ORDER BY lower(tm.login) LIMIT ?`,
             slug,
             it.after ?? "",
             TEAM_MEMBERS + 1,
@@ -1954,7 +1955,7 @@ export class Tenant extends CountedDurableObject<Env> {
         const members = rows.slice(0, TEAM_MEMBERS);
         const k = teamKey(it.repo, it.after);
         if (rows.length > TEAM_MEMBERS)
-          (teamCuts[k] ??= {})[team] = members.at(-1) ?? "";
+          (teamCuts[k] ??= {})[team] = (members.at(-1) ?? "").toLowerCase();
         const t = (teams[k] ??= {});
         t[team] = [
           ...new Set([
