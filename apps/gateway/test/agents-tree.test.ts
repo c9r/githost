@@ -582,6 +582,7 @@ describe("a restore fails closed (accounts format 2, scripts/backup.ts)", () => 
       permissions: {},
       repositories: [],
       refs: null,
+      paths: null,
       expires_at: null,
     });
     expect((g.chain as J[]).map((l) => l.login)).toEqual(["rs-own"]);
