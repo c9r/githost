@@ -2,7 +2,7 @@
 // getAuthClaims for the caller's claims, and the gateway's public entry calls refuseOutsideSeal so
 // no outside request carries one in. Opening is pure: no calls and no Domain state, so what
 // interleaves at its crypto awaits can't change its answer.
-import { cookie, HOST_SESSION_COOKIE, SESSION_COOKIE } from "./credentials";
+import { presentedTokens } from "./credentials";
 import { HttpError } from "../util/http-error";
 import { unb64url } from "./b64url";
 import {
@@ -302,37 +302,17 @@ async function getAuthClaims(
   return (await openSealWith(await claimsKeys(env), token, self)).claims;
 }
 
-/** The raw tokens an outside request can present: Bearer or `token`, Basic's password, the session cookie. */
-function presentedTokens(request: Request): string[] {
-  const tokens: string[] = [];
-  const header = request.headers.get("Authorization") ?? "";
-  const bearer = /^(?:Bearer|token) (.+)$/i.exec(header)?.[1];
-  if (bearer !== undefined) tokens.push(bearer.trim());
-  const basic = /^Basic (.+)$/i.exec(header)?.[1];
-  if (basic !== undefined) {
-    try {
-      const pair = atob(basic.trim());
-      tokens.push(pair.slice(pair.indexOf(":") + 1));
-    } catch {
-      // A malformed Basic header carries no seal; auth/credentials.ts refuses it on its own.
-    }
-  }
-  for (const name of [HOST_SESSION_COOKIE, SESSION_COOKIE]) {
-    const value = cookie(request, name);
-    if (value !== null) tokens.push(value);
-  }
-  return tokens;
-}
-
 /**
  * Throws HttpError 401 when an outside request presents a seal in any place a raw token goes. The
  * gateway's public entry calls it first: a seal is minted inside, for a Domain, and one arriving
  * from outside was taken from somewhere it shouldn't have been. The edges would refuse it at an
  * Account route anyway; the cookie and Basic forms are checked so no gateway path that forwards a
- * raw token as a DomainAccess token can hand one to a non-Account Domain.
+ * raw token as a DomainAccess token can hand one to a non-Account Domain. The places are
+ * auth/credentials.ts presentedTokens's, the ones credential() reads, so a place it learns is
+ * guarded here with no change.
  */
 function refuseOutsideSeal(request: Request): void {
-  if (presentedTokens(request).some((token) => isSeal(token)))
+  if (presentedTokens(request).tokens.some(({ token }) => isSeal(token)))
     throw refused("outside-seal", "A seal is never accepted from outside");
 }
 

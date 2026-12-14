@@ -30,20 +30,16 @@
 // an undefined member vanishes, and a fixed shape makes "this principal has no owner" a stated
 // fact rather than a missing one.
 import { MAX_GRANT_REFS, MAX_GRANT_REPOS } from "../accounts/grant";
+import { MAX_LOGIN } from "../accounts/names";
+import { MAX_NORMALIZED_PATTERN } from "../patterns";
 import { TOKEN_PERMISSIONS } from "./actions";
 import type { JobPerms } from "./jobtoken";
-import { MAX_GRANT_PATHS } from "./paths";
+import { MAX_GRANT_PATHS, MAX_PATH } from "./paths";
 
 /** A seal's life: the request that minted it, and no longer. */
 const CLAIMS_MS = 60_000;
 /** Clock skew allowed between the isolate that minted a seal and the Domain that opens it. */
 const CLAIMS_SKEW_MS = 5_000;
-/**
- * The longest seal minted or opened: every list in it is bounded, so this is never reached by a
- * good one. The bound is a token at its caps: 64 paths of 400 characters, 20 ref patterns of 256
- * and 100 repository ids come to about 32 KiB of JSON, 43 KiB once base64url.
- */
-const MAX_SEAL_BYTES = 64 * 1024;
 /** The most links of an agent's chain a seal names (as access() takes it). */
 const MAX_CLAIMS_CHAIN = 8;
 /** The most queues a runner's seal names (its registration's, capped at verify). */
@@ -67,6 +63,70 @@ const TOKEN_SCOPES: readonly string[] = TOKEN_PERMISSIONS;
  * all `gh`. So an edge tells a seal from a raw token by this prefix alone.
  */
 const SEAL_PREFIX = "v1.";
+/** A token's ref pattern, normalized (patterns.ts), and a token's path entry (auth/paths.ts), at most. */
+const MAX_TOKEN_REF_LENGTH = MAX_NORMALIZED_PATTERN;
+const MAX_TOKEN_PATH_LENGTH = MAX_PATH;
+/** A seal's free-form names (a token's id, an agent's session, the minting request's rid), at most. */
+const MAX_CLAIMS_NAME = 128;
+
+/**
+ * JSON bytes per UTF-16 unit of a string, at most: a BMP character is 3 bytes of UTF-8 (a pair is
+ * 4 for 2 units), `"` is 2. JSON's 6-byte `\uXXXX` escapes go only to control characters and half
+ * surrogate pairs, which token creation refuses in refs and paths (api/tokens.ts, auth/paths.ts)
+ * and mint refuses (claims-mint.ts).
+ */
+const JSON_UNIT = 3;
+/** A string list item's quotes and comma. */
+const JSON_ITEM = 3;
+/** A positive safe integer's digits, at most (Number.MAX_SAFE_INTEGER), with its comma. */
+const JSON_ID = 16 + 1;
+/** JSON bytes of a list of `count` strings of `units` UTF-16 units each, at most. */
+const jsonStrings = (count: number, units: number): number =>
+  count * (units * JSON_UNIT + JSON_ITEM);
+
+/** The longest seal's JSON payload: a principal's, with a token at every cap. */
+const MAX_SEAL_JSON =
+  // token.paths: every path at its longest.
+  jsonStrings(MAX_TOKEN_PATHS, MAX_TOKEN_PATH_LENGTH) +
+  // token.refs: every ref pattern at its longest, normalized.
+  jsonStrings(MAX_TOKEN_REFS, MAX_TOKEN_REF_LENGTH) +
+  // token.repos: every repository id at its longest.
+  MAX_TOKEN_REPOS * JSON_ID +
+  // token.scopes: every permission, each `"name":"write",`.
+  TOKEN_SCOPES.reduce(
+    (sum, name) => sum + name.length + '"":"write",'.length,
+    0,
+  ) +
+  // chain: every link at its longest.
+  MAX_CLAIMS_CHAIN * JSON_ID +
+  // login: the longest of any kind. Its pattern makes it ASCII, but mint checks only its length.
+  jsonStrings(1, MAX_LOGIN) +
+  // token.id, session and rid.
+  jsonStrings(3, MAX_CLAIMS_NAME) +
+  // aud: every object name at its longest (env.ts OBJECT_NAME: 16 characters).
+  jsonStrings(MAX_SEAL_AUD, 16) +
+  // id, owner and exp.
+  3 * JSON_ID +
+  // Every key, brace, bracket and colon, `v`, the kind's name and siteAdmin's `false`: about 190
+  // bytes counted, rounded up.
+  256;
+
+/**
+ * The longest seal minted or opened, from a principal's payload at every cap: base64url's 4
+ * characters per 3 bytes, unpadded, then the prefix, the `.` before the MAC and the MAC (32 bytes, 43
+ * characters). Every list and string in a seal is capped, so a good seal never reaches it, and a
+ * token is refused at creation (api/tokens.ts) for anything that would. Lists always ride inline,
+ * never as a token id to look up (the review's decision), so the bound has to cover them. Job,
+ * runner and service seals name a few short names and fall far below it.
+ *
+ * Cloudflare caps a request's headers at 128 KiB, and a seal rides in one: test/claims.test.ts
+ * holds this under it.
+ */
+const MAX_SEAL_BYTES =
+  SEAL_PREFIX.length +
+  Math.ceil((MAX_SEAL_JSON * 4) / 3) +
+  ".".length +
+  Math.ceil((32 * 4) / 3);
 
 /**
  * A fine-grained token's limits, as a principal's seal carries them: every narrowing its row holds
@@ -152,7 +212,13 @@ interface ClaimsRunner {
   readonly queues: readonly string[];
 }
 
-/** What a Domain says of itself when it calls another: who, why, and for whom. */
+/**
+ * What a Domain says of itself when it calls another: who, why, and for whom. `from` and `purpose`
+ * are our own sender code's statement, not proof of which Domain called: any code holding the key
+ * could write them. The boundary is that no outside-facing route can mint them (service-claims.ts
+ * imports, held by test/claims.test.ts), so a receiver's purpose policy (Tenant's construct and
+ * delete) trusts our sender code, not the network.
+ */
 interface ClaimsServiceDef {
   /** The calling Domain's object name (env.ts helpers). */
   readonly from: string;
@@ -230,6 +296,9 @@ export {
   MAX_TOKEN_REPOS,
   MAX_TOKEN_REFS,
   MAX_TOKEN_PATHS,
+  MAX_TOKEN_REF_LENGTH,
+  MAX_TOKEN_PATH_LENGTH,
+  MAX_CLAIMS_NAME,
   TOKEN_SCOPES,
   SEAL_PREFIX,
 };

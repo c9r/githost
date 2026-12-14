@@ -1,11 +1,19 @@
 // base64url without padding, as tokens carry it (jobtoken.ts, ci/dispatchtoken.ts, engine-auth.ts).
 // No imports, so modules every app loads (budget.ts, through engine-auth.ts) can use it.
 
+/** Bytes per String.fromCharCode call: spreading a whole claims seal (~96 KiB) overflows the stack. */
+const CHUNK = 8192;
+
+/** `b` as a binary string, a chunk at a time. */
+function binary(b: Uint8Array): string {
+  let out = "";
+  for (let i = 0; i < b.length; i += CHUNK)
+    out += String.fromCharCode(...b.subarray(i, i + CHUNK));
+  return out;
+}
+
 export const b64url = (b: Uint8Array) =>
-  btoa(String.fromCharCode(...b))
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/, "");
+  btoa(binary(b)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 
 export function unb64url(s: string): Uint8Array<ArrayBuffer> | undefined {
   if (!/^[A-Za-z0-9_-]*$/.test(s)) return undefined;
