@@ -173,7 +173,9 @@ export async function notifyConsumer(
         .filter((p) => p.reason === "mention" || isTeam(p))
         .flatMap((p) => [p.login, ...agentCandidate(m, p)]),
     ),
-    first.flatMap((m) => participantsOf(m).flatMap((p) => agentCandidate(m, p))),
+    first.flatMap((m) =>
+      participantsOf(m).flatMap((p) => agentCandidate(m, p)),
+    ),
   );
   /**
    * Participants as delivered: an `@owner/name` that names an agent is a mention of that agent, and
@@ -183,8 +185,11 @@ export async function notifyConsumer(
   const resolvedOf = (m: Message<NotifyBody>): Participant[] =>
     participantsOf(m).map((p) => {
       const c = agentCandidate(m, p)[0];
-      const agent = c !== undefined ? dir.agents.get(c.toLowerCase()) : undefined;
-      return agent !== undefined ? { ...p, login: agent, reason: "mention" } : p;
+      const agent =
+        c !== undefined ? dir.agents.get(c.toLowerCase()) : undefined;
+      return agent !== undefined
+        ? { ...p, login: agent, reason: "mention" }
+        : p;
     });
   /** A participant as delivered: a mention of a retired agent goes to its heir instead (V2-3). */
   const heirOf = (p: Participant): string | undefined =>

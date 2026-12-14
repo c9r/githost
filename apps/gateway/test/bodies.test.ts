@@ -19,7 +19,13 @@ describe("conversation bodies: reference candidates", () => {
   it("looks up `@owner/name` and the owner's agent of a bare name (scoped agents)", () => {
     expect(
       candidates("@rhea/helper and @reviewer", "acme/atlas").logins,
-    ).toEqual(["rhea", "reviewer", "rhea/helper", "acme/rhea", "acme/reviewer"]);
+    ).toEqual([
+      "rhea",
+      "reviewer",
+      "rhea/helper",
+      "acme/rhea",
+      "acme/reviewer",
+    ]);
   });
 });
 

@@ -7,7 +7,11 @@ import type { AccountInfo, Narrowed } from "../accounts/account";
 import { repoNames } from "../accounts/grant";
 import { grantJson } from "../accounts/grant";
 import { ensureAcceptanceOrg } from "../accounts/create";
-import { ACCEPTANCE_ORG, parseRepo, validAccountLogin } from "../accounts/names";
+import {
+  ACCEPTANCE_ORG,
+  parseRepo,
+  validAccountLogin,
+} from "../accounts/names";
 import { rank, type Role } from "../auth/actions";
 import { tokenHandles } from "../auth/can";
 import { grantIds } from "../auth/authorize";
