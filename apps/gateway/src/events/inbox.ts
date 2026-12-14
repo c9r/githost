@@ -15,7 +15,7 @@ import inbox0009 from "../../migrations/inbox/0009-watches-lowercase.sql";
 import notify0001 from "../../migrations/notify/0001-slots.sql";
 import notify0002 from "../../migrations/notify/0002-rings.sql";
 import notify0003 from "../../migrations/notify/0003-wake.sql";
-import { tookNow, wakeDue } from "./wake";
+import { tookNow, wakeAuthors, wakeDue } from "./wake";
 import { handleOf } from "./emit";
 import { tenantStub } from "../env";
 import { ACCEPTANCE_TENANT } from "../tenant";
@@ -532,7 +532,7 @@ export class Inbox extends CountedDurableObject<Env> {
         this.sql,
         login,
         this.waiters.size > 0,
-        fired.flatMap((f) => [f.actor?.login, ...f.change.by]),
+        fired.flatMap(wakeAuthors),
         t,
         fired.map((f) => f.reason),
       );

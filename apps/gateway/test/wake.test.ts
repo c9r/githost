@@ -10,7 +10,12 @@ import type { Inbox } from "../src/events/inbox";
 import { inboxStub } from "../src/events/notify";
 import { retainBy } from "../src/retention";
 import { deliverSlot, SETTLE } from "../src/events/slots";
-import { tookNow, WAKE_AFTER_MS, wakeDue } from "../src/events/wake";
+import {
+  tookNow,
+  WAKE_AFTER_MS,
+  wakeAuthors,
+  wakeDue,
+} from "../src/events/wake";
 
 const REPO: RepoRef = { id: 7, full_name: "acme/web", visibility: "private" };
 
@@ -110,5 +115,24 @@ describe("waking an agent that isn't taking", () => {
     await run((sql) => {
       expect(sent(sql)).toBeGreaterThan(0);
     });
+  });
+
+  it("a hook's notice wakes as its pusher would; another agent's maker isn't looked through", () => {
+    const hook = { login: "register.ts[hook]", owner: "builder-1" };
+    expect(
+      wakeAuthors({
+        actor: hook,
+        change: { by: ["register.ts[hook]", "ana"] },
+      }),
+    ).toEqual(["builder-1", "builder-1", "ana"]);
+    expect(
+      wakeAuthors({
+        actor: { login: "scout-2", owner: "ana" },
+        change: { by: ["scout-2"] },
+      }),
+    ).toEqual(["scout-2", "scout-2"]);
+    expect(wakeAuthors({ actor: undefined, change: { by: [] } })).toEqual([
+      undefined,
+    ]);
   });
 });
