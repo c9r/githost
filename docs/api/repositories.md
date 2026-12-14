@@ -128,9 +128,9 @@ An upload never completed expires with R2's lifecycle rule for `tmp/`
   grants instead. `bypass_pull_request_allowances.teams` names teams of the organization that
   owns the repository, by slug: each is kept by the organization's id for it, so a team deleted
   and made again under its name isn't on the list, and an unknown slug (or teams on a repository
-  no organization owns) is 422. Membership is read when the rule is checked: a merge asks the
-  organization fresh, so whoever leaves the team stops bypassing there at once; a push sees it
-  within a minute, as it sees every change to a grant. The response lists them as
+  no organization owns) is 422. Membership is read when the rule is checked. A merge through
+  `/api/repos` asks the organization fresh, so whoever leaves the team stops bypassing there at
+  once; a push or a call to `/api/v3` sees it within a minute, as it sees every change to a grant. The response lists them as
   `{id, slug, name, html_url}`. PUT adds the pattern to `protected`; DELETE removes it (`204`). The response
   is GitHub's protection object plus `pattern`, `migrated`, `updated_by` and `updated_at`.
   Each change emits `branch_protection_rule.created|edited|deleted`.

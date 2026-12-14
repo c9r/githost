@@ -141,11 +141,15 @@ export async function bypassTeams(t: Helpers) {
       });
       eq(m.status, 200, `mo merges: ${m.text}`);
 
-      await ok("DELETE", `/api/orgs/${org}/teams/release/members/${mo.name}`, {
-        auth: bearer(uma),
-      });
-      // Writes through the API ask the owner fresh, so leaving the team ends it at once there; a
-      // push, like every grant, sees it within the owner facts' minute.
+      await ok(
+        "DELETE",
+        `/api/v3/orgs/${org}/teams/release/memberships/${mo.name}`,
+        {
+          auth: bearer(uma),
+        },
+      );
+      // githost's own API asks the owner fresh on a write, so leaving the team ends it at once
+      // there; a push and /api/v3, as for every grant, see it within the owner facts' minute.
       await git(work, "checkout", "-q", "-B", "f2", "main");
       writeFileSync(join(work, "f2.txt"), "f2\n");
       await git(work, "add", ".");
@@ -155,10 +159,14 @@ export async function bypassTeams(t: Helpers) {
         auth: bearer(uma),
         body: { title: "f2", head: "f2", base: "main" },
       });
-      const m2 = await call("PUT", va(`/pulls/${pr2.number}/merge`), {
-        auth: bearer(mo),
-        body: {},
-      });
+      const m2 = await call(
+        "PUT",
+        `/api/repos/${encodeURIComponent(full)}/pulls/${pr2.number}/merge`,
+        {
+          auth: bearer(mo),
+          body: {},
+        },
+      );
       eq(
         m2.status,
         405,
