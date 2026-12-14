@@ -45,6 +45,10 @@ export function register(on: (event: "push", m: object, hook: Function) => { cat
   on("push", { paths: ["boom/**"] }, function thrower(): never {
     throw new Error("kaboom");
   });
+  // Release branches stay (a deletion carries no changes: a hook without paths sees it).
+  on("push", { ref: ["refs/heads/release-*"] }, function keepReleases(_$: unknown, e: Push & { new: string }) {
+    return /^0+$/.test(e.new) ? { refuse: \`\${e.ref} is a release: it stays\` } : undefined;
+  });
 }
 `;
 
@@ -167,7 +171,7 @@ export async function pushHooks(t: Helpers) {
       );
       eq(
         got.registration?.hooks.map((h) => h.name),
-        ["noteDated", "echo", "thrower"],
+        ["noteDated", "echo", "thrower", "keepReleases"],
         "registered hooks",
       );
       eq(
@@ -441,10 +445,87 @@ export async function pushHooks(t: Helpers) {
       });
       eq(
         got.registration?.hooks.map((h) => h.name),
-        ["noteDated", "echo", "thrower"],
+        ["noteDated", "echo", "thrower", "keepReleases"],
         "registered from the API commit",
       );
       await git(wd, "pull", "-q", "--rebase", "origin", "main");
+    },
+  );
+
+  await check(
+    "push hooks judge write routes: the API's branch deletion, as git's",
+    async () => {
+      const made = await sh(
+        "git",
+        ["push", "origin", "HEAD:refs/heads/release-1"],
+        wd,
+      );
+      expect(made.code === 0, made.stderr);
+      const api = await call<{ message?: string }>(
+        "DELETE",
+        `${V3}/git/refs/heads/release-1`,
+        { auth: bearer(writer) },
+      );
+      eq(api.status, 422, api.text);
+      expect(
+        /register\.ts's hook keepReleases refused refs\/heads\/release-1:\n {2}refs\/heads\/release-1 is a release: it stays/.test(
+          api.json.message ?? "",
+        ),
+        api.text,
+      );
+      const viaGit = await sh(
+        "git",
+        ["push", "origin", "--delete", "release-1"],
+        wd,
+      );
+      expect(
+        viaGit.code !== 0 && /keepReleases refused/.test(viaGit.stderr),
+        viaGit.stderr,
+      );
+    },
+  );
+  await check(
+    "push hooks judge write routes: a suggestion applied to a pull request's branch",
+    async () => {
+      await git(wd, "pull", "-q", "--rebase", "origin", "main");
+      await git(wd, "checkout", "-q", "-b", "sugg");
+      write(wd, "notes/sugg.md", "*(writer, 2026-12-13)*\nsuggest here\n");
+      await git(wd, "add", "-A");
+      await git(wd, "commit", "-qm", "a dated note");
+      const up = await sh("git", ["push", "origin", "sugg"], wd);
+      expect(up.code === 0, up.stderr);
+      const head = await git(wd, "rev-parse", "HEAD");
+      await git(wd, "checkout", "-q", "main");
+      const pr = await ok<{ number: number }>("POST", `${V3}/pulls`, {
+        auth: bearer(writer),
+        body: { title: "a note", head: "sugg", base: "main" },
+      });
+      const cm = await ok<{ id: number }>(
+        "POST",
+        `${V3}/pulls/${pr.number}/comments`,
+        {
+          auth: bearer(admin),
+          body: {
+            body: "```suggestion\nundated\n```",
+            commit_id: head,
+            path: "notes/sugg.md",
+            line: 1,
+            side: "RIGHT",
+          },
+        },
+      );
+      const r = await call<{ message?: string }>(
+        "POST",
+        `/api/repos/${R}/pulls/${pr.number}/suggestions`,
+        { auth: bearer(writer), body: { comments: [cm.id] } },
+      );
+      eq(r.status, 422, r.text);
+      expect(
+        /register\.ts's hook noteDated refused refs\/heads\/sugg:\n {2}notes\/sugg\.md: start a note/.test(
+          r.json.message ?? "",
+        ),
+        r.text,
+      );
     },
   );
 
@@ -693,10 +774,10 @@ export async function pushHooks(t: Helpers) {
           `not removed: ${JSON.stringify(tl.map((e) => e.event))} entry ${JSON.stringify(pull.merge_queue_entry)} auto ${JSON.stringify(pull.auto_merge)}`,
         );
       }
-      eq(removed?.reason, "BRANCH_PROTECTIONS", JSON.stringify(removed));
+      eq(removed.reason, "BRANCH_PROTECTIONS", JSON.stringify(removed));
       expect(
         /register\.ts's hook noteDated refused refs\/heads\/main:\n {2}notes\/queued\.md: start a note/.test(
-          removed?.detail ?? "",
+          removed.detail ?? "",
         ),
         JSON.stringify(removed),
       );
