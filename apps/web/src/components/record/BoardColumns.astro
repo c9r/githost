@@ -51,7 +51,7 @@ const doneCount = board.columns.find((c) => folded(c.value))?.count ?? 0;
               page={board.project}
               me={me}
               next={open && c.value !== null && !c.unlisted && n === 0}
-              steer={steer !== undefined ? {
+              steer={steer !== undefined && card.movable ? {
                 can: { top: place(board, card.path, { to: "top" }) !== undefined, up: place(board, card.path, { to: "up" }) !== undefined, down: place(board, card.path, { to: "down" }) !== undefined, bottom: place(board, card.path, { to: "bottom" }) !== undefined },
                 // Its own schema's states (a project below with one of its own), else the board's.
                 others: (card.schema?.states ?? board.states).filter((v) => v !== c.value),

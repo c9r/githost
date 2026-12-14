@@ -12,6 +12,7 @@ import {
 } from "./collab";
 import type {
   Board,
+  ColumnChange,
   DecisionPage,
   FileConversation,
   Record as RecordSummary,
@@ -1559,6 +1560,30 @@ export function api(
         project: project !== "" ? project : undefined,
         due,
       }),
+    /**
+     * A board's new column (docs/api/record.md "Adding and renaming a column"): a commit of the
+     * project's schema file as the caller, before `before` or the closed column. ApiError: 403
+     * without a push there (or a path grant short of the file), 404 no project, 409 changed
+     * meanwhile, 422 a value that's taken or not a word, or a protected branch.
+     */
+    addColumn: (r: string, project: string, value: string, before?: string) =>
+      call<ColumnChange>(
+        "POST",
+        `${repo(r)}/record/board/columns`,
+        { project: project !== "" ? project : undefined },
+        before !== undefined ? { value, before } : { value },
+      ),
+    /**
+     * A column renamed, its issues (≤ 50) moved in the same commit. ApiError as addColumn, and 404
+     * no such column, 422 more issues in it than one commit moves (git's to do then).
+     */
+    renameColumn: (r: string, project: string, from: string, to: string) =>
+      call<ColumnChange>(
+        "PATCH",
+        `${repo(r)}/record/board/columns/${seg(from)}`,
+        { project: project !== "" ? project : undefined },
+        { value: to },
+      ),
     decision: (r: string, path: string) =>
       call<DecisionPage>(
         "GET",

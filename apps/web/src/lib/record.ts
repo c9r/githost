@@ -166,6 +166,8 @@ export type Card = {
   due: string | null;
   /** Open, and its date has passed. */
   past_due: boolean;
+  /** May the viewer's path grants write its file? True without any: the Move menu shows only where it is. */
+  movable: boolean;
   /** Its own project's schema when a project below the page has one: the keys and states it's placed and moved by. Null: the page's. */
   schema: {
     project: string;
@@ -209,6 +211,14 @@ export type ConversationWho = {
   kind: "human" | "agent" | null;
   /** Who pushed the commit, when that isn't the author and githost saw the push. */
   pushed_by: string | null;
+};
+/** A board's columns changed: the schema file written, the columns now, the issues moved, the commit. */
+export type ColumnChange = {
+  project: string;
+  schema: string;
+  columns: string[];
+  moved: number;
+  commit: string;
 };
 /** One entry: the issue's own text (the opening, its id the issue file's path), or a comment (its file's path). */
 export type ConversationEntry = {

@@ -1179,4 +1179,130 @@ export async function run(t: Helpers) {
       );
     },
   );
+  await check(
+    "conversations: a path grant holds: an agent with projects/geo/ only files, comments and moves there, and is refused billing's, naming why",
+    async () => {
+      const P = `${R}-paths`;
+      const geo = await mk("conv-geo");
+      await ok("POST", "/api/repos", {
+        body: { name: P, writers: [writer.name], readers: [] },
+      });
+      await ok("PUT", `/api/repos/${P}/grants/${geo.name}`, {
+        body: { role: "write", paths: ["projects/geo/"] },
+      });
+      const w = join(tmp, "conversations-paths");
+      await git(tmp, "init", "-q", "-b", "main", w);
+      const at = (p: string, text: string) => {
+        mkdirSync(join(w, p, ".."), { recursive: true });
+        writeFileSync(join(w, p), text);
+      };
+      at(".githost/config", "status: STATUS.md\nissues: issues/\n");
+      at("STATUS.md", "# Paths\n");
+      at("projects/geo/STATUS.md", "# Geo\n");
+      at("projects/billing/STATUS.md", "# Billing\n");
+      at("projects/geo/issues/tiles.md", "---\nstate: todo\n---\n# Tiles\n");
+      at(
+        "projects/billing/issues/invoices.md",
+        "---\nstate: todo\n---\n# Invoices\n",
+      );
+      await git(w, "add", ".");
+      await git(
+        w,
+        "commit",
+        "-qm",
+        "two projects",
+        `--author=${writer.name} <${writer.name}@agents.invalid>`,
+      );
+      await git(w, "push", "-q", remote(P, writer), "main");
+      const capi = `/api/repos/${P}/conversations`;
+      const tiles = enc("file:projects/geo/issues/tiles.md");
+      const invoices = enc("file:projects/billing/issues/invoices.md");
+      const as = { auth: bearer(geo) };
+      await until(
+        () => call<Conversation>("GET", `${capi}/${invoices}`, as),
+        (x) => x.status === 200,
+        "the issues indexed",
+      );
+      const viewer = async (s: string) =>
+        (
+          await call<Conversation & { viewer: { write: boolean } }>(
+            "GET",
+            `${capi}/${s}`,
+            as,
+          )
+        ).json.viewer.write;
+      eq(
+        [await viewer(tiles), await viewer(invoices)],
+        [true, false],
+        "viewer.write follows the grant",
+      );
+      const filed = await call("POST", capi, {
+        ...as,
+        body: { title: "Label the tiles", project: "projects/geo" },
+      });
+      const refused = await call<{ message?: string }>("POST", capi, {
+        ...as,
+        body: {
+          issues: [{ title: "Bill the tiles" }, { title: "And again" }],
+          project: "projects/billing",
+        },
+      });
+      eq(
+        [
+          filed.status,
+          refused.status,
+          /allows writing projects\/geo\/ only; this changes projects\/billing\/issues\//.test(
+            refused.text,
+          ),
+        ],
+        [201, 403, true],
+        `files in geo; a batch in billing refused, naming the grant and the path: ${refused.text}`,
+      );
+      const said = await call("POST", `${capi}/${tiles}/entries`, {
+        ...as,
+        body: { markdown: "On it." },
+      });
+      const notSaid = await call("POST", `${capi}/${invoices}/entries`, {
+        ...as,
+        body: { markdown: "Me too." },
+      });
+      const notClosed = await call("PATCH", `${capi}/${invoices}`, {
+        ...as,
+        body: { state: "closed" },
+      });
+      const notColumn = await call(
+        "POST",
+        `/api/repos/${P}/record/board/columns?project=projects/billing`,
+        { ...as, body: { value: "review" } },
+      );
+      eq(
+        [said.status, notSaid.status, notClosed.status, notColumn.status],
+        [201, 403, 403, 403],
+        "comments in geo; billing's comment, close and columns refused",
+      );
+      // The board: a card is movable where the grant reaches its file, so the Move menu shows only there.
+      const board = await ok<{
+        columns: { cards: { path: string; movable: boolean }[] }[];
+      }>("GET", `/api/repos/${P}/record/board`, as);
+      const movable = Object.fromEntries(
+        board.columns.flatMap((c) => c.cards).map((k) => [k.path, k.movable]),
+      );
+      eq(
+        [
+          movable["projects/geo/issues/tiles.md"],
+          movable["projects/billing/issues/invoices.md"],
+        ],
+        [true, false],
+        "movable on geo's cards only",
+      );
+      const writers = await ok<{
+        columns: { cards: { path: string; movable: boolean }[] }[];
+      }>("GET", `/api/repos/${P}/record/board`, { auth: bearer(writer) });
+      eq(
+        writers.columns.flatMap((c) => c.cards).every((k) => k.movable),
+        true,
+        "a writer without a path grant may move every card",
+      );
+    },
+  );
 }

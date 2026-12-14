@@ -50,7 +50,7 @@ const key = (s: string) => s.replace(/^@/, "").toLowerCase();
               next={lane.who !== null && n === 0}
               nextWord="Now"
               stateWord={titleOf(card.column)}
-              steer={steer !== undefined ? {
+              steer={steer !== undefined && card.movable ? {
                 can: { top: false, up: false, down: false, bottom: false },
                 others: values.filter((v) => v !== card.column),
                 action: steer.action,

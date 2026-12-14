@@ -2112,6 +2112,8 @@ export class Repo extends CountedDurableObject<Env> {
   ):
     | (Omit<convRead.FileTarget, "ref"> & {
         ref: string;
+        /** Is `ref` the default branch (the hooks file is guarded there: auth/can.ts pathsWritable)? */
+        toDefault: boolean;
         tip: string | null;
         packs: string[];
         similar: convRead.Similar[][];
@@ -2128,6 +2130,7 @@ export class Repo extends CountedDurableObject<Env> {
     return {
       ...t,
       ref,
+      toDefault: ref === s.head,
       tip: s.refs.find((r) => r.name === ref)?.oid ?? null,
       packs: s.packs,
       similar: convRead.similarIssues(this.sql, titles),
@@ -2144,6 +2147,7 @@ export class Repo extends CountedDurableObject<Env> {
     value: string | null,
   ): {
     ref: string;
+    toDefault: boolean;
     tip: string | null;
     packs: string[];
     plan: {
@@ -2173,6 +2177,7 @@ export class Repo extends CountedDurableObject<Env> {
     const { source, text, write_to, state } = plan.schema;
     return {
       ref,
+      toDefault: ref === s.head,
       tip: s.refs.find((r) => r.name === ref)?.oid ?? null,
       packs: s.packs,
       plan: {

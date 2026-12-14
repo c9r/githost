@@ -8,6 +8,9 @@ import {
   association,
   fineGrainedWrite,
   inRepository,
+  pathScopes,
+  pathsAllowed,
+  pathsWritable,
 } from "./auth/can";
 import { CODE_AREAS, codeApi } from "./code/routes";
 import { codeEngine, strangerReads } from "./code/engine";
@@ -423,6 +426,17 @@ function collabCtx(req: Request, c: Ctx, url: URL): Omit<CollabCtx, "params"> {
     owner: c.ref.owner,
     isProtected: (ref: string) =>
       matchesAny(ref, c.auth.policy?.protected ?? []),
+    writePaths: (paths, toDefault) => {
+      if (c.auth.policy === null) return null;
+      const r = pathsWritable(
+        c.auth.subject,
+        c.auth.policy,
+        c.auth.role() ?? "read",
+        paths,
+        { complete: true, toDefault },
+      );
+      return r.ok ? null : r.reason;
+    },
     association: () => association(c.auth.subject, c.auth.policy),
     conditional: async () => ({ notModified: null, headers: {} }),
     ...assignableHere(
@@ -732,21 +746,34 @@ async function repoRoutes(
       fail(422, "due must be a date: YYYY-MM-DD");
     const r = await c.stub.recordBoard(project, due);
     if (r === null)
-      fail(
+      return fail(
         404,
         "this repository has no record: add .githost/config to its default branch",
       );
     if (r === "no-project")
-      fail(
+      return fail(
         404,
         `no project at ${project}: a project is a directory holding a status or plan file (.githost/config)`,
       );
     if (r === "no-board")
-      fail(
+      return fail(
         404,
         "no board: add `issues:` and `board: {column, order}` to .githost/config",
       );
-    return json(r);
+    // Each card: may the viewer's path grants write its file (the Move menu shows only where they
+    // may)? Every card, without any. Pure: no subrequest.
+    const scopes =
+      c.auth.policy !== null ? pathScopes(c.auth.subject, c.auth.policy) : [];
+    return json({
+      ...r,
+      columns: r.columns.map((col) => ({
+        ...col,
+        cards: col.cards.map((card) => ({
+          ...card,
+          movable: pathsAllowed(scopes, [card.path], true).ok,
+        })),
+      })),
+    });
   }
   if (a === "record" && b === "schema" && m === "GET") {
     // A project's issue schema (repo/issue-schema.ts, docs/api/record.md "Issue schemas"): its
