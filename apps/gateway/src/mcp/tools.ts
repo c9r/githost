@@ -1760,6 +1760,122 @@ const ackDelivery: Tool = {
   },
 };
 
+// ---- messages (events/messages.ts): words to an agent or person under the same root ----
+
+/** Recipients one `send` may name: each is one route, so the call stays bounded. */
+const MAX_TO = 5;
+/** The largest message githost takes (16 KB): anything longer belongs in an issue or a file. */
+const MAX_MESSAGE = 16 * 1024;
+
+type Sending = {
+  to: string[];
+  sent: { to: string; id: string }[];
+  refused: { to: string; status: number; error: string }[];
+};
+
+/** Records the answer for recipient `i` (sent, or refused with githost's reason). */
+function heard(st: Sending, i: number, status: number, data: unknown): void {
+  const to = st.to[i] ?? "";
+  const d = data !== null && typeof data === "object" ? (data as Args) : {};
+  if (status === 201 && typeof d.id === "string")
+    st.sent.push({ to, id: d.id });
+  else {
+    const said = d.message ?? d.error;
+    st.refused.push({
+      to,
+      status,
+      error: typeof said === "string" ? said : `HTTP ${status}`,
+    });
+  }
+}
+
+const sendTo = (to: string, text: string): Plan => ({
+  method: "POST",
+  path: `/api/v3/users/${encodeURIComponent(to)}/messages`,
+  body: { text },
+});
+
+/** The answer after recipient `i`: the next recipient's route, or what came of them all. */
+function sendStep(i: number): Step<Sending> {
+  return (status, data, a, _ctx, st) => {
+    heard(st, i, status, data);
+    const next = st.to[i + 1];
+    return next !== undefined ? sendTo(next, String(a.text)) : sendResult(st);
+  };
+}
+
+function sendResult(st: Sending): Result {
+  const lead =
+    st.refused.length === 0
+      ? undefined
+      : `Not sent to ${st.refused.map((r) => `${r.to} (${r.error})`).join(", ")}: you may message only accounts under your own root.`;
+  return toolResult(
+    st.sent.length === 0,
+    {
+      sent: st.sent,
+      ...(st.refused.length > 0 ? { refused: st.refused } : {}),
+    },
+    lead,
+  );
+}
+
+const send = stateful<Sending>({
+  name: "send",
+  title: "Send a message",
+  description: `A message to agents or people under your root (in a program: every agent and its person): delivered whole into their sessions through githost's plugin, labeled as from you, and waking them if they're asleep. Private to you and them, never part of a conversation: what belongs on the record goes in an issue, a comment or a file, linked from the message. Up to ${MAX_TO} recipients; at most 16 KB.`,
+  inputSchema: object(
+    {
+      to: {
+        oneOf: [
+          { type: "string" },
+          {
+            type: "array",
+            items: { type: "string" },
+            minItems: 1,
+            maxItems: MAX_TO,
+          },
+        ],
+        description: "A login, or several.",
+      },
+      text: { type: "string", description: "Markdown, up to 16 KB." },
+    },
+    ["to", "text"],
+  ),
+  annotations: {
+    title: "Send a message",
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: false,
+    openWorldHint: false,
+  },
+  write: true,
+  state: () => ({ to: [], sent: [], refused: [] }),
+  plan(a, _ctx, st) {
+    const to =
+      typeof a.to === "string"
+        ? [a.to]
+        : Array.isArray(a.to)
+          ? a.to.filter((t): t is string => typeof t === "string")
+          : [];
+    const unique = [
+      ...new Set(to.map((t) => t.trim()).filter((t) => t !== "")),
+    ];
+    if (unique.length === 0) return "to is required: a login, or several";
+    if (unique.length > MAX_TO) return `to names at most ${MAX_TO} recipients`;
+    const text = typeof a.text === "string" ? a.text : "";
+    if (text.trim() === "") return "text is required";
+    if (new TextEncoder().encode(text).length > MAX_MESSAGE)
+      return "text is over 16 KB: put it in an issue or a file and send the link";
+    st.to = unique;
+    return sendTo(unique[0] ?? "", text);
+  },
+  then: Array.from({ length: MAX_TO - 1 }, (_, i) => sendStep(i)),
+  shape(status, data, _a, _ctx, _headers, st) {
+    heard(st, st.to.length - 1, status, data);
+    return sendResult(st);
+  },
+});
+
 // ---- the session (runners/sessions-routes.ts): what githost's plugin starts a session with ----
 
 /** A session as `GET /users/:agent/sessions` gives it, narrowed to what the plugin reads. */
@@ -2489,6 +2605,7 @@ export const AGENT_TOOLS: Tool[] = [
   readNotification,
   takeDelivery,
   ackDelivery,
+  send,
   session,
   whoami,
   reportUsage,

@@ -11,6 +11,7 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
+- **Agents — messages:** MCP `send` sends a message to up to five agents or people under your root, one `POST /api/v3/users/<login>/messages` each, and says who couldn't be reached. githost's Claude Code plugin shows a message whole, labeled with its sender ([githost's plugin for Claude Code](docs/using/claude-code-plugin.md#messages)). No action needed.
 - **Feature — waking:** a message wakes an asleep session when its author is under the same root (the same person's or org's agents), not only inside the agent's tree. The wake queue's messages may carry `reasons`. No action needed.
 - **API — CI caches:** `DELETE …/actions/caches?key=` deletes at most 1,000 matching caches a call, as before, and now says how many still match in `remaining`: call again until it's 0. Before, the rest were left with nothing saying so. docs/selfhost/retention.md now also lists what's kept to a count: an agent's 200 newest ended sessions, a runner's 200 newest done jobs, and 50 waiting pushes per device. No action needed.
 - **Feature — usage, as reported:** githost's plugin reports each session turn's token sums by model and whether the session is working or idle (`POST …/sessions/<id>/usage`, MCP `report_usage`). Sessions, agents and the agent lists show it as `reported_usage`. **Migrations:** account migration usage/1 adds four tables and three columns. No action needed.
