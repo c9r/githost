@@ -853,6 +853,8 @@ export interface BuildJob {
   method: "merge" | "squash" | "rebase";
   message: string;
   author: string;
+  /** The author's account id (reviews.author_id; null: not known), for its commit email. */
+  authorId: number | null;
   enqueuer: Actor;
 }
 
@@ -873,8 +875,13 @@ export function buildJob(
   const q = queueOf(sql, e.base);
   if (q === undefined) return undefined;
   const p = sql
-    .exec<{ title: string; author: string; head_ref: string | null }>(
-      "SELECT i.title, r.author, r.head_ref FROM reviews r JOIN issues i ON i.number = r.id WHERE r.id = ?",
+    .exec<{
+      title: string;
+      author: string;
+      author_id: number | null;
+      head_ref: string | null;
+    }>(
+      "SELECT i.title, r.author, r.author_id, r.head_ref FROM reviews r JOIN issues i ON i.number = r.id WHERE r.id = ?",
       n,
     )
     .toArray()[0];
@@ -893,6 +900,7 @@ export function buildJob(
     method,
     message,
     author: p.author,
+    authorId: p.author_id,
     enqueuer: enqueuerOf(sql, e),
   };
 }

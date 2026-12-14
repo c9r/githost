@@ -453,9 +453,9 @@ export function claimedLogin(
   const e = email.trim().toLowerCase();
   const agent = /^([a-z0-9](?:[a-z0-9-]{0,38}))@agents\.invalid$/.exec(e)?.[1];
   if (agent !== undefined) return agent;
-  // Without the instance's public origin, a noreply address can't be told from another host's.
-  if (origin === undefined) return /^([^@+\s]+)@githost$/.exec(e)?.[1];
-  return emailLogin(e, origin)?.login;
+  // Without the instance's public origin, githost writes its noreply addresses under `localhost`
+  // (accounts/git-identity.ts noreplyHost), so those are read.
+  return emailLogin(e, origin ?? "http://localhost")?.login;
 }
 
 /** Authors → accounts in one D1 query (none when no email claims a login). */

@@ -1,8 +1,8 @@
 // Commit authors and committers as accounts (GitHub's `author` / `committer` beside `commit.author`):
 // a commit's email names an account when it's a noreply address of this host,
-// `<id>+<login>@users.noreply.<host>` (the id must be the account's) or the older
-// `<login>@users.noreply.<host>`, or `<login>@githost`, the address githost itself writes for
-// merges, squashes and suggestions. One Registry call per request (Registry.accounts, at most
+// `<id>+<login>@noreply.<host>` (what githost writes, accounts/git-identity.ts; the id must be the
+// account's), `<login>@noreply.<host>`, GitHub's `users.noreply.<host>` forms of both, or the older
+// `<login>@githost`, which githost wrote before. One Registry call per request (Registry.accounts, at most
 // 1000 logins), only when some email matched. Other emails stay null: accounts keep no emails
 // (plat-accounts). Display only: anyone can write any email into a commit, so never use this for
 // access.
@@ -11,7 +11,7 @@ import { type Env } from "../env";
 import type { AccountRef } from "../registry";
 import { lookupAccounts } from "../registry-client";
 
-const NOREPLY = /^(?:(\d+)\+)?([^@+\s]+)@users\.noreply\.(.+)$/;
+const NOREPLY = /^(?:(\d+)\+)?([^@+\s]+)@(?:users\.)?noreply\.(.+)$/;
 const OWN = /^([^@+\s]+)@githost$/;
 
 type Named = { login: string; id: number | undefined };

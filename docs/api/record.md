@@ -162,7 +162,8 @@ isn't activity: a program keeps private files there.
 
 **Who.** Authors are commit authors, never the pusher: on a mirror the pusher is the sync
 identity. An author is `{"login", "name", "email", "kind", "owner"}`. `login` is the account the
-email claims: `<name>@agents.invalid`, this host's noreply addresses, or `<login>@githost`, else
+email claims: this host's noreply addresses (`<id>+<login>@noreply.<host>`, the commit identity
+`GET /api/me` gives as `git`), or the older `<name>@agents.invalid` and `<login>@githost`, else
 null. `kind` is `"agent"`, `"user"` or `"unknown"`, and `owner` is the user or organization an agent acts for.
 The login is read from the commit's email, which anyone can write into a commit: like GitHub's
 author mapping, it is spoofable, for display only, and never used for access (provenance is the

@@ -1,4 +1,5 @@
 import { isJsonObject, type Json, type JsonObject, parseJson } from "./json";
+import { gitIdentity, noreplyHost } from "./accounts/git-identity";
 import { eventsFor } from "./events/shards";
 import { CEILINGS } from "./ceilings";
 import { budgetEntryPoints, CountedDurableObject } from "./counted";
@@ -2260,7 +2261,8 @@ export class Repo extends CountedDurableObject<Env> {
       author: {
         login: a.name,
         name: a.name,
-        email: `${a.name}@githost`,
+        email: gitIdentity({ login: a.name, id: a.id }, noreplyHost(this.env))
+          .email,
         kind: a.kind === "agent" ? "agent" : "user",
         owner: a.kind === "agent" ? (a.owner ?? null) : null,
       },
@@ -4017,8 +4019,7 @@ export class Repo extends CountedDurableObject<Env> {
       }
       const now = Date.now();
       const who = {
-        name: a.name,
-        email: `${a.name}@githost`,
+        ...gitIdentity({ login: a.name, id: a.id }, noreplyHost(this.env)),
         time: Math.floor(now / 1000),
       };
       const built = this.committer.files(
@@ -5030,6 +5031,7 @@ export class Repo extends CountedDurableObject<Env> {
       head: string;
       target: string;
       author: string;
+      authorId: number | null;
       title: string;
     };
     auto: automerge.AutoMerge;
@@ -5052,6 +5054,7 @@ export class Repo extends CountedDurableObject<Env> {
         head: p.head,
         target: p.target,
         author: p.author,
+        authorId: p.authorId ?? null,
         title: p.title,
       },
       auto: am,

@@ -48,11 +48,15 @@ export type Goal =
   | { readonly repo: string; readonly number: number }
   | { readonly repo: string; readonly path: string };
 
-/** The agent a job is for, as the runner needs it to set up a folder and commit as it. */
+/**
+ * The agent a job is for, as the runner needs it to set up a folder and commit as it: `name` and
+ * `email` are its git identity (accounts/git-identity.ts gitIdentity), which the runner sets as
+ * GIT_AUTHOR_* and GIT_COMMITTER_* for the session, so nothing falls back to the machine's.
+ */
 export interface JobAgent {
   readonly login: string;
-  readonly name?: string;
-  readonly email?: string;
+  readonly name: string;
+  readonly email: string;
 }
 
 /** A job as a runner takes it. */

@@ -1,6 +1,7 @@
 // GitHub v3 pull request endpoints, relative to a repository (docs/api/pulls.md "Pull requests").
 // A pull request is the same row refs/for pushes open (the internal `reviews` table).
 // Bounded: at most one state read, three engine calls and two Repo DO writes per request.
+import { gitIdentity, noreplyHost } from "../accounts/git-identity";
 import { withBodiesHtml } from "../bodies";
 import { viewing } from "../push/presence";
 import { provenanceJson } from "../provenance/shape";
@@ -758,6 +759,7 @@ async function merge(
         head: p.head,
         target: p.target,
         author: p.author,
+        authorId: p.authorId,
         title: d.issue.title,
       },
       method,
@@ -875,9 +877,11 @@ async function applySuggestions(
     head: p.head,
     edits,
     message,
-    name: c.actor.name,
-    email: `${c.actor.name}@githost`,
-    coAuthors: authors.map((a) => ({ name: a, email: `${a}@githost` })),
+    ...gitIdentity({ login: c.actor.name, id: c.actor.id }, noreplyHost(c.env)),
+    // Suggestions' authors are known by login here: their emails carry no id.
+    coAuthors: authors.map((a) =>
+      gitIdentity({ login: a }, noreplyHost(c.env)),
+    ),
     // The host's clock (the ref log's and events'), not the engine machine's.
     now: Math.floor(Date.now() / 1000),
   });

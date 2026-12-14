@@ -2561,6 +2561,11 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
         `${aliceId + 1}+${alice.name}@users.noreply.${host}`,
       );
       await commitAs("p5.txt", `${alice.name}@users.noreply.elsewhere.example`);
+      // What githost writes now (accounts/git-identity.ts): no `users.`.
+      await commitAs(
+        "p6.txt",
+        `${aliceId}+${alice.name}@noreply.${new URL(`http://${host}`).hostname}`,
+      );
       await git(work, "push", "-q", "-f", remote(R, alice), "people");
       const pr = await ok<Pull>("POST", `${V}/pulls`, {
         auth: bearer(alice),
@@ -2573,6 +2578,7 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
         [[rita.name, "Bot"], null], // githost's own address
         [null, null], // an id that isn't the account's
         [null, null], // another host's noreply
+        [[alice.name, "Bot"], null], // githost's own noreply form
       ];
       const cs = await ok<PullCommit[]>(
         "GET",

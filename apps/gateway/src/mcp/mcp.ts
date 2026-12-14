@@ -6,10 +6,12 @@
 //
 // Each tool is one existing route called in-process through the gateway's own `route()`: a
 // function call, not a fetch, so a tool call's subrequests are exactly its route's, and its
-// permissions, errors and limits are the route's too. The MCP layer adds none on `tools/call`,
-// none on `initialize` and `server/discover`, and one (verifying the token) on `tools/list`.
-// tests/api/budget.mjs holds each as `MCP tools/call <name>` and `MCP <method>`.
+// permissions, errors and limits are the route's too. The MCP layer adds none on `tools/call` and
+// `server/discover`, and one (verifying the token) on `tools/list` and on an agent's `initialize`
+// (its "Commit as" line). tests/api/budget.ts holds each as `MCP tools/call <name>` and
+// `MCP <method>`.
 
+import { gitIdentity, noreplyHost } from "../accounts/git-identity";
 import { authenticate } from "../auth/authorize";
 import { type Env, publicOrigin } from "../env";
 import { parseToken } from "../accounts/tokens";
@@ -381,6 +383,19 @@ async function handle(
 
   switch (method) {
     case "initialize": {
+      // An agent's token gets its own git identity in the instructions (one call, as tools/list);
+      // a token that doesn't verify gets the general text, and its first tool call the 401.
+      let said = instructions;
+      if (!connector) {
+        const a = await authenticate(env, req);
+        if (a.principal !== null && a.account !== null) {
+          const g = gitIdentity(
+            { login: a.account.login, id: a.account.id },
+            noreplyHost(env),
+          );
+          said = `${instructions} Commit as ${g.name} <${g.email}>: set git's user.name and user.email to these in every clone you push from, so your commits are attributed to you.`;
+        }
+      }
       const asked =
         typeof params.protocolVersion === "string"
           ? params.protocolVersion
@@ -391,7 +406,7 @@ async function handle(
           ? { tools: { listChanged: false }, resources: {} }
           : { tools: { listChanged: false } },
         serverInfo: info,
-        instructions,
+        instructions: said,
       });
       // A person's connection only: what its client advertised, sealed into the session id it
       // sends back on every request (no store; an agent's token never gets one).

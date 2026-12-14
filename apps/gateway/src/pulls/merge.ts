@@ -4,6 +4,7 @@
 // engine dry run 1 and prepareMerge again 1 (a path-limited merger's dry run, for the paths, may
 // be the only one); then the engine's merge 1, Repo DO addPack ≤1, and Repo DO merge 1, which
 // evaluates the gate again in the transaction that moves the base. ≤6.
+import { gitIdentity, noreplyHost } from "../accounts/git-identity";
 import { engineFetch } from "../budget";
 import type { Env } from "../env";
 import type { repoStub } from "../env";
@@ -24,6 +25,8 @@ export interface MergeInput {
     head: string;
     target: string;
     author: string;
+    /** The author's account id, when known: its commit email carries it. */
+    authorId?: number | null | undefined;
     title: string;
   };
   method: "merge" | "squash" | "rebase";
@@ -243,9 +246,11 @@ export async function mergePullNow(
       // GitHub's "merge" always makes a merge commit; rebase fast-forwards when it can.
       fastForward: m.method === "rebase",
       message,
-      name: actor.name,
-      email: `${actor.name}@githost`,
-      author: { name: p.author, email: `${p.author}@githost` },
+      ...gitIdentity({ login: actor.name, id: actor.id }, noreplyHost(env)),
+      author: gitIdentity(
+        { login: p.author, id: p.authorId },
+        noreplyHost(env),
+      ),
       // The host's clock (the ref log's and events'), not the engine machine's.
       now: Math.floor(Date.now() / 1000),
       // Provenance: a squash appends the pull's stored sessions with its commits' trailers.
