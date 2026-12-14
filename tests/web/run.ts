@@ -617,6 +617,13 @@ try {
           `${path}: ${r.status}`,
         );
       }
+      // The web app manifest: prerendered too, its icons at hashed URLs.
+      const m = await b.get("/manifest.webmanifest");
+      expect(
+        m.status === 200 &&
+          (JSON.parse(m.html) as { icons?: unknown[] }).icons?.length !== 0,
+        `manifest: ${m.status}`,
+      );
       const s = await b.get("/docs/search?q=merge+queue");
       expect(
         s.status === 200 &&
