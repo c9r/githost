@@ -1285,10 +1285,16 @@ export async function run(t: Helpers) {
         );
         const s2 = await commit("the columns go back", bot);
         await git(work, "push", "-q", remote(R, sync), "main");
+        // The checks after read the default's columns: wait for the root to be back on it (a schema
+        // left behind fails here, by name).
         await poll(
           () => board(),
-          (x) => x.status === 200 && x.json.built_from === s2,
-          "the push indexed",
+          (x) =>
+            x.status === 200 &&
+            x.json.built_from === s2 &&
+            x.json.schema.source === "default" &&
+            x.json.states.join() === "todo,doing,done",
+          "the root's board back on the default schema",
         );
       }
     },
