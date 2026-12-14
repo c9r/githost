@@ -2043,6 +2043,19 @@ export type Card = {
   parent: { path: string; title: string | null } | null;
   /** Its direct children: how many, and how many in the page schema's closed state (its state's last value). Null without children. */
   children: { total: number; closed: number } | null;
+  /**
+   * Its own project's schema, when that project below the page has one of its own: the keys and
+   * states the card is placed and moved by (the nearest schema file wins whole). Null: the page's.
+   */
+  schema: CardSchema | null;
+};
+export type CardSchema = {
+  /** The project whose schema file it is. */
+  project: string;
+  column: string;
+  order: string;
+  /** Its state values in order; the last is closed. */
+  states: string[];
 };
 /** A folder's README (`README.md`, any case): its description, never a card or a decision. */
 export type Description = {
@@ -2061,13 +2074,19 @@ export type Board = {
   schema: { source: string; warnings: string[] };
   /** The closed column: the state's last value. */
   closed: string | null;
+  /** The page's schema's state values in order: what its own cards move among (a card with `schema` moves among its own). */
+  states: string[];
   /** The issue index is being rebuilt: the cards are its last complete build. */
   pending: boolean;
   /** The commit the index was built from. */
   built_from: string | null;
-  /** "No state" (value null) first when any issue has no state or one outside the schema, then the schema's state values in order, empty ones too. */
+  /**
+   * "No state" (value null) first when any issue has no state or one outside its schema, then the
+   * schema's state values in order, empty ones too. A state of a project below with a schema of its
+   * own that this one lacks has a column too, while it holds cards, before the closed one.
+   */
   columns: { value: string | null; count: number; cards: Card[] }[];
-  /** States in use that the schema doesn't list, most used first (at most 20): suggestions to add, never errors. */
+  /** States in use that the issues' own schemas don't list, most used first (at most 20): suggestions to add, never errors. */
   outside: { value: string; count: number }[];
   /** The page's own issue folder's README; null without one. */
   description: Description | null;
@@ -2117,26 +2136,45 @@ export function readBoard(
   const column = schema.state.key;
   const order = schema.rank;
   const listed = schema.state.values;
-  const range = below(page, "project");
-  // The issues with their state (`raw`), column (the state when listed) and numeric rank.
-  const cards = `WITH b AS (
-       SELECT path, project, title, front, at, branch, parent, diverged,
-         CAST(COALESCE(json_extract(front, ? || '[0]'), json_extract(front, ?)) AS TEXT) AS raw,
-         CAST(COALESCE(json_extract(front, ? || '[0]'), json_extract(front, ?)) AS TEXT) AS rnk
-       FROM record_issues WHERE kind = 'issue' AND (project = ? OR (${range.where}))
+  const inRange = below(page, "record_issues.project");
+  const own = ownSchemas(sql, storedConfig(row.config), page, schema);
+  // Each issue's keys and states: its project's own schema's (`own`, by project), else the page's.
+  // The issues with their state (`raw`), column (the state when its schema lists it) and numeric rank.
+  const cards = `WITH s AS (
+       SELECT key AS sp, json_extract(value, '$.c') AS sc, json_extract(value, '$.o') AS so,
+         json_extract(value, '$.v') AS sv FROM json_each(?)
+     ), b AS (
+       SELECT path, record_issues.project, title, front, at, branch, parent, diverged,
+         COALESCE(s.sv, ?) AS states,
+         CAST(COALESCE(json_extract(front, COALESCE(s.sc, ?) || '[0]'), json_extract(front, COALESCE(s.sc, ?))) AS TEXT) AS raw,
+         CAST(COALESCE(json_extract(front, COALESCE(s.so, ?) || '[0]'), json_extract(front, COALESCE(s.so, ?))) AS TEXT) AS rnk
+       FROM record_issues LEFT JOIN s ON s.sp = record_issues.project
+       WHERE kind = 'issue' AND (record_issues.project = ? OR (${inRange.where}))
      ), c AS (
-       SELECT *, CASE WHEN raw IN (SELECT value FROM json_each(?)) THEN raw END AS col,
+       SELECT *, CASE WHEN raw IN (SELECT value FROM json_each(states)) THEN raw END AS col,
          CASE WHEN rnk IS NOT NULL AND ${NUMERIC("rnk")} THEN CAST(rnk AS REAL) END AS num
        FROM b
      )`;
   const args = [
+    JSON.stringify(
+      Object.fromEntries(
+        [...own.byProject].map(([p, o]) => [
+          p,
+          {
+            c: `$."${o.column}"`,
+            o: `$."${o.order}"`,
+            v: JSON.stringify(o.states),
+          },
+        ]),
+      ),
+    ),
+    JSON.stringify(listed),
     `$."${column}"`,
     `$."${column}"`,
     `$."${order}"`,
     `$."${order}"`,
     page,
-    ...range.args,
-    JSON.stringify(listed),
+    ...inRange.args,
   ];
   const rows = sql
     .exec<{
@@ -2204,25 +2242,97 @@ export function readBoard(
       diverged: r.diverged === 1,
       ...cardTalk(talk.get(r.path), r.at),
       ...family(r),
+      schema: own.byProject.get(r.project) ?? null,
     });
   }
   const columns: Board["columns"] = [];
   const none = byValue.get(null);
   if (none !== undefined) columns.push(none);
-  for (const v of listed)
+  // States only projects below have, while they hold cards: in their schemas' order (by project),
+  // before the closed column, so what's still open reads before what's done.
+  const extra = Array.from(
+    new Set(
+      own.schemas.flatMap((o) => o.states.filter((v) => !listed.includes(v))),
+    ),
+  ).flatMap((v) => {
+    const c = byValue.get(v);
+    return c === undefined ? [] : [c];
+  });
+  const closedAt =
+    schema.state.closed === null ? -1 : listed.indexOf(schema.state.closed);
+  listed.forEach((v, i) => {
+    if (i === closedAt) columns.push(...extra);
     columns.push(byValue.get(v) ?? { value: v, count: 0, cards: [] });
+  });
+  if (closedAt < 0) columns.push(...extra);
   return {
     project: page,
     column,
     order,
     schema: { source: schema.source, warnings: schema.warnings },
     closed: schema.state.closed,
+    states: listed,
     pending: issuesBuilding(sql) || recordStale(sql),
     built_from: metaGet(sql, "issues_from") ?? null,
     columns,
     outside,
     description: readDescription(sql, "issue_readme", page),
   };
+}
+
+/**
+ * The projects below a board's page whose issues read by a schema of their own (a schema file in
+ * their issue folder, or nearer than the page's): for each issue's project, the schema it reads by,
+ * and those schemas in project order. One query for the schema files and one for the projects
+ * holding issues, then each schema's (issue-schema.ts effectiveSchema), all DO SQL.
+ */
+function ownSchemas(
+  sql: SqlStorage,
+  parsed: Parsed,
+  page: string,
+  pageSchema: IssueSchema,
+): { byProject: Map<string, CardSchema>; schemas: CardSchema[] } {
+  const range = below(page, "project");
+  const withFiles = sql
+    .exec<{ project: string }>(
+      `SELECT DISTINCT project FROM record_issues WHERE kind = 'issue_schema' AND (${range.where}) ORDER BY project`,
+      ...range.args,
+    )
+    .toArray()
+    .map((r) => r.project);
+  const schemas: CardSchema[] = [];
+  for (const p of withFiles) {
+    const s = schemaOf(sql, parsed, p);
+    // Its file may not read (the next one up applies): only a schema that's another file's counts.
+    if (s === undefined || s.source === pageSchema.source) continue;
+    if (!KEY.test(s.state.key) || !KEY.test(s.rank)) continue;
+    schemas.push({
+      project: p,
+      column: s.state.key,
+      order: s.rank,
+      states: s.state.values,
+    });
+  }
+  const byProject = new Map<string, CardSchema>();
+  if (schemas.length === 0) return { byProject, schemas };
+  const projects = sql
+    .exec<{ project: string }>(
+      `SELECT DISTINCT project FROM record_issues WHERE kind = 'issue' AND (${range.where})`,
+      ...range.args,
+    )
+    .toArray();
+  for (const { project } of projects) {
+    // The nearest: the longest project path that is this one or holds it.
+    let best: CardSchema | undefined;
+    for (const o of schemas)
+      if (
+        (project === o.project || project.startsWith(`${o.project}/`)) &&
+        (best === undefined || o.project.length > best.project.length)
+      )
+        best = o;
+    if (best !== undefined) byProject.set(project, best);
+  }
+  return { byProject, schemas };
 }
 
 /** GET …/record/schema?project=: a project's issue schema, from its file or the default (issue-schema.ts). */
@@ -2701,6 +2811,8 @@ function readAssigned(
       diverged: r.diverged === 1,
       ...cardTalk(talk.get(r.path), r.at),
       ...family(r),
+      // A list, not a board: read by the page's schema, and nothing here moves it.
+      schema: null,
     };
   });
 }

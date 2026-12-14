@@ -377,7 +377,7 @@ leaves the list when its state becomes the closed one or it's reassigned, on the
 
 ```ts
 type Card = { path: string; project: string; title: string;
-              column: string | null;       // its state when the schema lists it; null: "No state"
+              column: string | null;       // its state when its schema lists it; null: "No state"
               state: string | null;        // its state as written, listed or not; null without one
               rank: string | null;         // as written; ordered as a number
               assignees: string[]; labels: string[];
@@ -388,23 +388,30 @@ type Card = { path: string; project: string; title: string;
               last_comment: Asker | null;  // the newest comment's author and time; null without one, or unknown
               activity: string | null;     // the later of `updated` and the newest comment's time; null when neither is known
               parent: { path: string; title: string | null } | null;   // its parent: (Parents and children); title null when no issue is there
-              children: { total: number; closed: number } | null };    // direct children; closed: by the page's schema (one schema per page), even for a child in a subproject with its own. Null without any
+              children: { total: number; closed: number } | null;      // direct children; closed: by the page's schema, even for a child in a subproject with its own. Null without any
+              schema: { project: string; column: string; order: string; states: string[] } | null };   // its own project's schema, when a project below the page has one: what it's placed and moved by. Null: the page's
 type Description = { path: string; markdown: string; truncated: boolean; branch: string | null };
 type Board = {
   project: string;
   column: string; order: string;   // the schema's state key and rank key
   schema: { source: string; warnings: string[] };   // where the columns come from (Issue schemas)
   closed: string | null;       // the closed column: the state's last value
+  states: string[];            // the page's schema's state values: what its own cards move among
   pending: boolean;            // a push isn't in the index yet, or it's being rebuilt: the cards are its last complete build
   built_from: string | null;   // the default branch's commit the index was built from
   columns: { value: string | null; count: number; cards: Card[] /* ≤ 50 */ }[];
-  outside: { value: string; count: number }[];   // states in use the schema doesn't list, ≤ 20: suggestions
+  outside: { value: string; count: number }[];   // states in use their own schemas don't list, ≤ 20: suggestions
   description: Description | null;   // the page's issue folder's README
 };
 ```
 
-Columns: "No state" (`value: null`) first when any issue has no state or one the schema doesn't
-list, then the schema's state values in order, empty ones too. Within a column, cards come by
+Columns: "No state" (`value: null`) first when any issue has no state or one its schema doesn't
+list, then the schema's state values in order, empty ones too. A board rolls up the projects below
+its page, and each card is placed by its own project's schema (the nearest file wins whole): a
+project's states are its own decision, and a roll-up never overrules them. A state of such a
+project that the page's schema lacks (billing's `blocked`) is a column of its own, named as that
+schema spells it, while it holds cards, placed before the closed column. It isn't `outside`. The
+card's `schema` says which states it moves among, and the board page's Move menu offers those. Within a column, cards come by
 rank compared as numbers, lower first (`3`, `1.5`, `-2`: a plain decimal), then those whose rank
 is missing or isn't a number, by path; `count` is the column's full size. The board page's drag
 writes `rank:` as a plain decimal between its neighbors (`3`, `1.5`, `-1`), renumbering at most four

@@ -51,6 +51,12 @@ interface Card {
   path: string;
   project: string;
   title: string;
+  schema: {
+    project: string;
+    column: string;
+    order: string;
+    states: string[];
+  } | null;
   column: string | null;
   state: string | null;
   rank: string | null;
@@ -118,6 +124,7 @@ interface Board {
   columns: { value: string | null; count: number; cards: Card[] }[];
   schema: { source: string; warnings: string[] };
   closed: string | null;
+  states: string[];
   outside: { value: string; count: number }[];
   description: Description | null;
 }
@@ -954,6 +961,94 @@ export async function run(t: Helpers) {
         "the default's text is the docs' bytes",
       );
       eq((await schema("projects/nope")).status, 404, "no such project");
+    },
+  );
+
+  await check(
+    "record: a roll-up board places each card by its own project's schema: a state the page lacks is its own column before the closed one, and isn't outside",
+    async () => {
+      const board = (p?: string) =>
+        call<Board>(
+          "GET",
+          `${path}/board${p === undefined ? "" : `?project=${encodeURIComponent(p)}`}`,
+        );
+      await git(work, "checkout", "-q", "main");
+      // Beta decides its own states: blocked, which the root (the default) doesn't have.
+      put(
+        "projects/beta/issues/schema.yaml",
+        "properties:\n  state:\n    enum: [todo, blocked, done]\n",
+      );
+      put(
+        "projects/beta/issues/cutover.md",
+        "---\nstate: blocked\nrank: 1\n---\n# Cutover runbook\n",
+      );
+      // Gauge, below beta, has no file of its own: beta's, not the root's.
+      put(
+        "projects/beta/parts/gauge/issues/dial.md",
+        "---\nstate: blocked\n---\n# Calibrate the dial\n",
+      );
+      const s1 = await commit("beta's own states", bot);
+      await git(work, "push", "-q", remote(R, sync), "main");
+      const root = (
+        await poll(
+          () => board(),
+          (x) => x.status === 200 && x.json.built_from === s1,
+          "the push indexed",
+        )
+      ).json;
+      const at = (b: Board, path: string) =>
+        b.columns.find((c) => c.cards.some((k) => k.path === path))?.value;
+      eq(
+        [
+          root.columns.map((c) => c.value).filter((v) => v !== null),
+          root.states,
+          at(root, "projects/beta/issues/cutover.md"),
+          at(root, "projects/beta/parts/gauge/issues/dial.md"),
+          root.outside.some((o) => o.value === "blocked"),
+        ],
+        [
+          ["todo", "doing", "blocked", "done"],
+          ["todo", "doing", "done"],
+          "blocked",
+          "blocked",
+          false,
+        ],
+        "the root's board: Blocked before Done, the card in it, not outside",
+      );
+      eq(
+        root.columns
+          .flatMap((c) => c.cards)
+          .find((k) => k.path === "projects/beta/issues/cutover.md")?.schema,
+        {
+          project: "projects/beta",
+          column: "state",
+          order: "rank",
+          states: ["todo", "blocked", "done"],
+        },
+        "the card says the schema it moves by",
+      );
+      const beta = (await board("projects/beta")).json;
+      eq(
+        [beta.states, at(beta, "projects/beta/issues/cutover.md")],
+        [["todo", "blocked", "done"], "blocked"],
+        "beta's own board",
+      );
+      // Back as it was for the checks after.
+      await git(
+        work,
+        "rm",
+        "-q",
+        "projects/beta/issues/schema.yaml",
+        "projects/beta/issues/cutover.md",
+        "projects/beta/parts/gauge/issues/dial.md",
+      );
+      const s2 = await commit("beta back to the root's states", bot);
+      await git(work, "push", "-q", remote(R, sync), "main");
+      await poll(
+        () => board(),
+        (x) => x.status === 200 && x.json.built_from === s2,
+        "the push indexed",
+      );
     },
   );
 

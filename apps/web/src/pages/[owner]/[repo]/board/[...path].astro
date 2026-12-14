@@ -65,14 +65,16 @@ if (Astro.request.method === "POST") {
   const placed = read !== null && move !== undefined ? place(read, path, move) : undefined;
   if (read === null || !canSteer) error = "You can't reorder this board.";
   else if (card === undefined || move === undefined) error = "That card isn't on this board now. Here it is as it stands.";
+  // A card moves among its own schema's states: a project's state is its own decision.
+  else if ("column" in move && !(card.schema?.states ?? read.states).includes(move.column)) error = `“${card.title}” has no state ${move.column}.`;
   else if (placed === undefined) error = `“${card.title}” can't go there from where it is now.`;
   else {
     const branch = card.branch !== null ? shortRef(card.branch) : base;
     // The card, and any neighbors a crowded gap renumbers: one commit, so all on the card's branch.
     const cards = read.columns.flatMap((c) => c.cards);
     const edits = [
-      { path, keys: { [read.order]: placed.rank, ...("column" in move ? { [read.column]: move.column } : {}) } },
-      ...placed.renumber.map((r) => ({ path: r.path, keys: { [read.order]: r.rank } })),
+      { path, keys: { [card.schema?.order ?? read.order]: placed.rank, ...("column" in move ? { [card.schema?.column ?? read.column]: move.column } : {}) } },
+      ...placed.renumber.map((r) => ({ path: r.path, keys: { [cards.find((k) => k.path === r.path)?.schema?.order ?? read.order]: r.rank } })),
     ];
     if (!placed.renumber.every((r) => cards.find((k) => k.path === r.path)?.branch === card.branch))
       error = `There's no room for “${card.title}” there without renumbering cards on another branch. Change their rank: by hand.`;
