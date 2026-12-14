@@ -6,12 +6,13 @@
 /**
  * p: a personal access token; s: a session; and the owner's connector (accounts/connector.ts):
  * u, an access token (GitHub's `ghu_`, a user-to-server token); r, its refresh token (`ghr_`);
- * c, an authorization code. Only p and s are rows of the tokens table.
+ * c, an authorization code. Only p and s are rows of the tokens table. a: an agent's session
+ * token, minted by its runner for an hour (runners/sessions-sql.ts), valid while the session lives.
  */
-export type TokenKind = "p" | "s" | "u" | "r" | "c";
+export type TokenKind = "p" | "s" | "u" | "r" | "c" | "a";
 
 const SECRET = 43;
-const FORMAT = /^gh([pourc])_([A-Za-z0-9_-]{43})(.+)$/;
+const FORMAT = /^gh([pourca])_([A-Za-z0-9_-]{43})(.+)$/;
 
 // Sessions are `gho_` (GitHub's prefix for OAuth user tokens); `ghs_` is a job's GITHUB_TOKEN
 // (auth/jobtoken.ts), as on GitHub. The stored kind stays "s".
@@ -21,6 +22,7 @@ const PREFIX: Record<TokenKind, string> = {
   u: "ghu_",
   r: "ghr_",
   c: "ghc_",
+  a: "gha_",
 };
 const KIND: Record<string, TokenKind> = {
   p: "p",
@@ -28,6 +30,7 @@ const KIND: Record<string, TokenKind> = {
   u: "u",
   r: "r",
   c: "c",
+  a: "a",
 };
 
 export function mintToken(kind: TokenKind, login: string): string {
@@ -55,3 +58,5 @@ export function parseToken(
 export const MAX_TOKEN_MS = 366 * 24 * 3600 * 1000;
 export const DEFAULT_TOKEN_MS = 90 * 24 * 3600 * 1000;
 export const SESSION_MS = 7 * 24 * 3600 * 1000;
+/** An agent's session token: an hour, and the runner mints the next before it ends. */
+export const SESSION_TOKEN_MS = 3600 * 1000;

@@ -85,6 +85,8 @@ export interface Authenticated {
     ownerType?: "User" | "Bot" | "Organization" | null;
     /** [] for a root and for a person. */
     chain: ChainLink[];
+    /** An agent acting with a session token (gha_): the session it acts in. */
+    session?: string;
   };
   /** The old principal shape, for the cross-repository index. */
   principal: Principal | null;
@@ -355,6 +357,7 @@ function finish(p: Pending, v: Verified | null): Authenticated {
       ownerId: a.ownerId ?? null,
       ownerType: a.ownerType ?? null,
       chain: a.type === "Bot" ? a.chain : [],
+      ...(v.session !== undefined ? { session: v.session } : {}),
     },
     principal: { name: a.login, kind, admin: a.siteAdmin },
   };

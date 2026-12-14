@@ -6,6 +6,8 @@
 //   POST /api/runner/jobs/:id/ack {ok, …}    → {job, sessions}: what the answer moved
 //   POST /api/runner/sessions/:id/state {state: running|asleep}
 //   POST /api/runner/report {sessions, folders, disk_free} → {stop, unknown}
+//   POST /api/runner/sessions/:id/token      → {token, expires_at (unix s)}: an hour long;
+//                                              409 once the session has ended
 //   PUT  /api/runner/sessions/:id/transcript?offset=N[&final=1]  (raw bytes, ≤ 4 MiB)
 //        → {bytes, final}; 409 {have} when offset isn't where it ends; 409 {final: true} once closed
 //
@@ -233,6 +235,25 @@ async function handle(req: Request, env: Env, url: URL): Promise<Response> {
     const out = await queue.state(parts[1] ?? "", b.state);
     if (!out.found) return refuse(404, "no such session on this runner");
     return json({ session: parts[1], moved: out.moved !== undefined });
+  }
+  if (parts[0] === "sessions" && parts[2] === "token" && parts.length === 3) {
+    const session = parts[1] ?? "";
+    const agentLogin = await queue.sessionAgent(session);
+    if (agentLogin === null)
+      return refuse(404, "no such session on this runner");
+    const t = await accountStub(env, agentLogin).sessionToken(
+      session,
+      who.runner,
+    );
+    if ("refused" in t)
+      return t.refused === "ended"
+        ? refuse(409, "the session has ended")
+        : refuse(404, "no such session on this runner");
+    return json({
+      token: t.token,
+      // Unix seconds, as githostd reads it.
+      expires_at: Math.floor(t.expiresAt / 1000),
+    });
   }
   if (parts[0] === "report" && parts.length === 1) {
     const out = await queue.report(reportOf(await bodyOf(req)));

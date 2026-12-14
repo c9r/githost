@@ -29,7 +29,12 @@ import {
   type RateState,
   type Resource,
 } from "./ratelimit";
-import { mintToken, SESSION_MS, type TokenKind } from "./tokens";
+import {
+  mintToken,
+  SESSION_MS,
+  SESSION_TOKEN_MS,
+  type TokenKind,
+} from "./tokens";
 import retention0001 from "../../migrations/retention/0001-due.sql";
 import account0002 from "../../migrations/account/0002-tokens-ended.sql";
 import account0003 from "../../migrations/account/0003-repo-invitations.sql";
@@ -308,6 +313,8 @@ export interface Verified {
   rate?: RateState | undefined;
   /** A connector token (kind "u"): the connection it stands on. */
   connector?: Standing | undefined;
+  /** A session token (kind "a"): the agent's session it acts in. */
+  session?: string | undefined;
 }
 
 /** What the token endpoint asks the owner's DO (oauth/token.ts). */
@@ -1195,7 +1202,8 @@ export class Account extends CountedDurableObject<Env> {
       .exec<TokenDbRow>("SELECT * FROM tokens WHERE hash = ?", hash)
       .toArray()[0];
     const now = Date.now();
-    if (t === undefined || !tokenLive(t, now)) return null;
+    if (t === undefined) return this.verifySession(account, hash, now, meter);
+    if (!tokenLive(t, now)) return null;
     if (t.last_used_at === null || now - t.last_used_at > TOUCH_MS)
       this.sql.exec(
         "UPDATE tokens SET last_used_at = ? WHERE id = ?",
@@ -1233,6 +1241,68 @@ export class Account extends CountedDurableObject<Env> {
         paths: t.paths !== null ? (JSON.parse(t.paths) as string[]) : undefined,
       },
     };
+  }
+
+  /**
+   * An agent's session token (gha_, runners/sessions-sql.ts): the agent, acting in that session,
+   * with the agent's own reach (a full credential: its grant and chain still bound it, can.ts).
+   * Only until it expires and while the session hasn't ended.
+   */
+  private verifySession(
+    account: AccountInfo,
+    hash: string,
+    now: number,
+    meter?: Meter,
+  ): Verified | null {
+    if (account.type !== "Bot") return null;
+    const session = SessionsSql.tokenSession(this.sql, hash, now);
+    if (session === undefined) return null;
+    const tokenId = `session:${session}`;
+    return {
+      account,
+      kind: "a",
+      token: null,
+      tokenId,
+      session,
+      ...(meter !== undefined
+        ? {
+            rate: charge(this.sql, {
+              limits: limitsOf(this.env),
+              caps: this.caps(),
+              tokenId,
+              meter,
+              now,
+            }),
+          }
+        : {}),
+    };
+  }
+
+  /**
+   * A token for this agent's session `id`, an hour long, for the runner it's on: what the session
+   * acts with (git, the API, /mcp). Refused once the session has ended. No calls.
+   */
+  async sessionToken(
+    id: string,
+    runner: string,
+  ): Promise<
+    { token: string; expiresAt: number } | { refused: "no-session" | "ended" }
+  > {
+    const a = this.info();
+    const s = SessionsSql.get(this.sql, id);
+    if (
+      a === undefined ||
+      a.type !== "Bot" ||
+      s === undefined ||
+      s.runner !== runner
+    )
+      return { refused: "no-session" };
+    if (s.state === "ended") return { refused: "ended" };
+    const token = mintToken("a", a.login);
+    const now = Date.now();
+    const expiresAt = now + SESSION_TOKEN_MS;
+    SessionsSql.addToken(this.sql, await sha256Hex(token), id, now, expiresAt);
+    return { token, expiresAt };
   }
 
   // ---- The owner's connector (accounts/connector.ts; program projects/platform/notebooks/mcp.md) ----

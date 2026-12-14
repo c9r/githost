@@ -1168,6 +1168,10 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
       login: p.name,
       type: auth.account?.type ?? "User",
       id: auth.account?.id ?? null,
+      // An agent acting with a session token: the session it acts in.
+      ...(auth.actor.session !== undefined
+        ? { session: auth.actor.session }
+        : {}),
       // How to commit as this account (accounts/git-identity.ts): user.name and user.email.
       git: gitIdentity(
         { login: p.name, id: auth.account?.id },
@@ -1369,6 +1373,11 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
         fail(
           403,
           "fine-grained tokens can't rotate; use a session or a full-access token",
+        );
+      if (auth.actor.session !== undefined)
+        fail(
+          403,
+          "a session token can't rotate: it lives only as long as its session",
         );
       const stub = accountStub(env, name);
       // Rotation ends every credential, then (an explicit administrator's or the principal's own

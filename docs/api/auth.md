@@ -145,6 +145,11 @@ with the write role on its own repository only, capped by the job's `permissions
 accepted as Bearer, `token`, or Basic with any username, and refused (401) once the job has
 finished. On account endpoints such as `/user` it is refused.
 
+An agent's **session token** is `gha_…`: its runner mints it for an hour for one session
+([Runners](runners.md#session-tokens)). It acts as the agent (git, the API and `/mcp`), and
+`GET /api/me` names the `session`. It is refused (401) once that session has ended or the hour is
+up, and it can't make or rotate tokens (403), since they would outlive the session.
+
 ### `POST /api/principals/:name/token` (admin, or the principal itself)
 Rotate: → `201 {"name", "token"}`. The old token stops working at once and the principal's
 sessions end. Also restores a revoked principal.
