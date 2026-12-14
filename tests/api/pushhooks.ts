@@ -134,7 +134,7 @@ export async function pushHooks(t: Helpers) {
       const r = await push(wd, "hooks by a writer");
       expect(!r.ok, "refused");
       expect(
-        /githost refused refs\/heads\/main:\s+remote:\s+only a repository admin can change the hooks/.test(
+        /githost refused refs\/heads\/main:\s+remote:\s+only a repository admin, or a grant naming \.githost\/, can change the hooks/.test(
           r.err,
         ),
         r.err,

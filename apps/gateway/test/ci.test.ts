@@ -907,6 +907,7 @@ describe("fork pull requests and failure notifications", () => {
           type: "User",
           role: "write",
           refs: null,
+          paths: null,
         });
       });
       await stub.ci("putSecret", {
@@ -1082,6 +1083,7 @@ describe("approval for runs from forks", () => {
           type: "User",
           role: role,
           refs: null,
+          paths: null,
         });
       return new CiStore(state.storage, env, "acceptance/x").newDispatch({
         repo: "acceptance/x",
