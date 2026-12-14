@@ -155,6 +155,18 @@ const current: SectionKey | null = section === "reviews" || section === "pulls" 
         for (const d of menus()) if (d.open && !d.contains(e.target as Node)) d.open = false;
       });
 
+      // A Menu's popover closes when focus leaves the menu, its button or its panel, for somewhere
+      // else (the browser leaves an auto popover open). Only when focus goes somewhere: a tap on
+      // the panel's own text moves it nowhere, and a tap outside is the browser's light dismiss.
+      document.addEventListener("focusout", (e) => {
+        const menu = e.target instanceof Element ? e.target.closest(".menu") : null;
+        const panel = menu?.querySelector<HTMLElement>(":scope > .menu-panel[popover]");
+        const to = e.relatedTarget;
+        if (menu === null || menu === undefined || panel === null || panel === undefined) return;
+        if (!panel.matches(":popover-open") || !(to instanceof Node) || menu.contains(to)) return;
+        panel.hidePopover();
+      });
+
       // Close buttons inside menus: hidden without JavaScript (the summary closes them then).
       document.addEventListener("click", (e) => {
         const b = e.target instanceof Element ? e.target.closest("button[data-close-menu]") : null;

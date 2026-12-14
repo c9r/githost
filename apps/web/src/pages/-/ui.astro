@@ -275,7 +275,7 @@ const iconNames = Object.keys(ICONS) as IconName[];
         <h3 class="count-demo">Agent activity <Count n={atLeast(500)} one="event" quiet why="Counted from the newest 500 events" /></h3>
         <p class="count-demo">Members <Counter n={128} max={999} /> · Collaborators <Counter n={atLeast(100)} max={999} srLabel="collaborators" /></p>
       </Specimen>
-      <Specimen title="Menu" note="native <details>: Enter or Space opens, Tab moves through, Escape closes; shown open">
+      <Specimen title="Menu" note="a button and a native popover: Enter or Space opens, Tab moves in, Escape or a tap elsewhere closes; anchored to its button, flipping to stay on screen; shown open, in place">
         <div class="menus-demo">
           <Menu label="Sort" caret open>
             <ul class="menu-list"><li><a href="#navigation" aria-current="page"><Icon name="check" />Recently updated</a></li><li><a href="#navigation"><Icon name="clock" />Least recently updated</a></li></ul>
