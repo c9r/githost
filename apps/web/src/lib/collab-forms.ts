@@ -307,9 +307,7 @@ export async function pullAction(
       const draft = action === "draft";
       await api.setDraft(repo, n, draft);
       return {
-        done: draft
-          ? "Converted to draft."
-          : "Marked ready for review.",
+        done: draft ? "Converted to draft." : "Marked ready for review.",
         anchor: "merge",
       };
     }
