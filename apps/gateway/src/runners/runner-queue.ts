@@ -132,6 +132,11 @@ export class RunnerQueue extends CountedDurableObject<Env> {
   }
 
   /** The runner says a session went to sleep, or is running again. */
+  /** The agent whose session `id` is on this runner (ended ones too, while kept). No calls. */
+  sessionAgent(id: string): string | null {
+    return Q.session(this.sql, id)?.agent ?? null;
+  }
+
   async state(
     session: string,
     state: "running" | "asleep",

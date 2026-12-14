@@ -109,6 +109,7 @@ import * as QueueOps from "./queue/queue-ops";
 import * as QueueSql from "./queue/queue-sql";
 import * as RunnersSql from "../runners/runners-sql";
 import * as SessionsSql from "../runners/sessions-sql";
+import * as TranscriptsSql from "../runners/transcripts-sql";
 import {
   type Goal,
   MAX_RUNNERS,
@@ -605,6 +606,7 @@ export const ACCOUNT_MIGRATIONS: readonly Migration[] = [
   { aspect: "kinds", version: 1, name: "user", sql: kinds0001 },
   // An agent's sessions and compact state; an owner's list of its agents' compact states.
   ...SessionsSql.migrations,
+  ...TranscriptsSql.migrations,
 ];
 
 /** How long a revoked or expired personal access token is kept after it ended (docs/selfhost/retention.md). */
@@ -2768,6 +2770,9 @@ export class Account extends CountedDurableObject<Env> {
     await retain(this.ctx.storage, "tokens", now, (t) =>
       pruneEndedTokens(this.sql, t),
     );
+    await retain(this.ctx.storage, "transcripts", now, (t) =>
+      TranscriptsSql.dropGone(this.sql, this.env.PACKS, t),
+    );
     await warnIfLarge(
       this.ctx.storage,
       `Account DO ${this.info()?.login ?? this.ctx.id.toString()}`,
@@ -3681,6 +3686,9 @@ export class Account extends CountedDurableObject<Env> {
       c = SessionsSql.recompact(this.sql);
     });
     await this.listCompact(a, c);
+    // The record keeps KEEP_SESSIONS: transcripts of the ones it let go are deleted from R2.
+    if (TranscriptsSql.prune(this.sql, a.login))
+      await retainBy(this.ctx.storage, "transcripts", now);
     return {
       ok: true,
       agent: { login: a.login, name: a.name },
@@ -3930,6 +3938,92 @@ export class Account extends CountedDurableObject<Env> {
     return {
       compact: SessionsSql.compact(this.sql),
       sessions: SessionsSql.list(this.sql, limit, before),
+    };
+  }
+
+  /**
+   * May the runner append `length` bytes at `start` to session `id`'s transcript? Only its own
+   * session, while it's live or for a day after it ended, and only where the transcript ends.
+   * The R2 key to put the bytes at, when it may. No calls.
+   */
+  transcriptCheck(
+    id: string,
+    runner: string,
+    start: number,
+    length: number,
+  ):
+    | { key: string }
+    | { have: number }
+    | { refused: TranscriptsSql.Refusal | "no-session" } {
+    const a = this.info();
+    const s = SessionsSql.get(this.sql, id);
+    if (a === undefined || s === undefined || s.runner !== runner)
+      return { refused: "no-session" };
+    const c = TranscriptsSql.check(
+      TranscriptsSql.get(this.sql, id),
+      start,
+      length,
+    );
+    if (!("ok" in c)) return c;
+    if (
+      s.endedAt !== null &&
+      Date.now() - s.endedAt > TranscriptsSql.OPEN_AFTER_END_MS
+    )
+      return { refused: "closed" };
+    return { key: TranscriptsSql.partKey(a.login, id, start) };
+  }
+
+  /** Record an append whose bytes are in R2 (checked again: two racing appends, one wins). */
+  transcriptAppend(
+    id: string,
+    start: number,
+    length: number,
+    final: boolean,
+  ):
+    | { bytes: number; final: boolean }
+    | { have: number }
+    | { refused: TranscriptsSql.Refusal } {
+    const r = TranscriptsSql.append(
+      this.sql,
+      id,
+      start,
+      length,
+      final,
+      Date.now(),
+    );
+    if (!("ok" in r)) return r;
+    const t = TranscriptsSql.get(this.sql, id);
+    return { bytes: t.bytes, final: t.finalAt !== null };
+  }
+
+  /**
+   * A page of session `id`'s transcript from byte `from`, for whoever may see its sessions: the
+   * R2 keys and the slice of each, how much there is, and whether it's closed. Null: no such
+   * session for them. No calls.
+   */
+  transcriptPage(
+    by: SessionCaller,
+    id: string,
+    from: number,
+  ): {
+    bytes: number;
+    final: boolean;
+    parts: { key: string; start: number; length: number }[];
+  } | null {
+    const a = this.info();
+    if (a === undefined || a.type !== "Bot") return null;
+    if (!this.mayRun(a, by) && by.login.toLowerCase() !== a.login.toLowerCase())
+      return null;
+    if (SessionsSql.get(this.sql, id) === undefined) return null;
+    const t = TranscriptsSql.get(this.sql, id);
+    return {
+      bytes: t.bytes,
+      final: t.finalAt !== null,
+      parts: TranscriptsSql.page(this.sql, id, from).map((p) => ({
+        key: TranscriptsSql.partKey(a.login, id, p.start),
+        start: p.start,
+        length: p.length,
+      })),
     };
   }
 
