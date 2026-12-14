@@ -15,7 +15,8 @@ import inbox0009 from "../../migrations/inbox/0009-watches-lowercase.sql";
 import notify0001 from "../../migrations/notify/0001-slots.sql";
 import notify0002 from "../../migrations/notify/0002-rings.sql";
 import notify0003 from "../../migrations/notify/0003-wake.sql";
-import { tookNow, wakeAuthors, wakeDue } from "./wake";
+import notify0004 from "../../migrations/notify/0004-wake-held.sql";
+import { heldUntil, recheckWake, tookNow, wakeAuthors, wakeDue } from "./wake";
 import { handleOf } from "./emit";
 import { tenantStub } from "../env";
 import { ACCEPTANCE_TENANT } from "../tenant";
@@ -281,6 +282,7 @@ export const INBOX_MIGRATIONS: readonly Migration[] = [
   { aspect: "notify", version: 1, name: "slots", sql: notify0001 },
   { aspect: "notify", version: 2, name: "rings", sql: notify0002 },
   { aspect: "notify", version: 3, name: "wake", sql: notify0003 },
+  { aspect: "notify", version: 4, name: "wake-held", sql: notify0004 },
   { aspect: "stats", version: 1, name: "counts", sql: stats0001 },
   {
     aspect: "inbox",
@@ -543,6 +545,9 @@ export class Inbox extends CountedDurableObject<Env> {
         fired.map((f) => f.reason),
       );
       if (wake !== undefined) await this.env.WAKE.send(wake);
+      // Held because a take was recent: looked at again when that take is a minute old.
+      const until = heldUntil(this.sql);
+      if (until !== undefined) await retainBy(this.ctx.storage, "wake", until);
     }
     if (fired.length > 0) for (const w of [...this.waiters]) w();
     if (fired.length > 0)
@@ -874,6 +879,19 @@ export class Inbox extends CountedDurableObject<Env> {
    */
   override async alarm(): Promise<void> {
     await retain(this.ctx.storage, "settle", Date.now(), (t) => this.settle(t));
+    // A wake held while a take was recent (events/wake.ts): at most 1 send, and never in the same
+    // alarm as settle's, which marks it said.
+    await retain(this.ctx.storage, "wake", Date.now(), async (t) => {
+      const r = recheckWake(
+        this.sql,
+        this.waiters.size > 0,
+        readyLines(this.sql, t).lines.length > 0,
+        t,
+      );
+      if (r.wake !== undefined && this.env.WAKE !== undefined)
+        await this.env.WAKE.send(r.wake);
+      return r.next;
+    });
     await retain(this.ctx.storage, "threads", Date.now(), (t) =>
       pruneThreads(this.sql, t),
     );
