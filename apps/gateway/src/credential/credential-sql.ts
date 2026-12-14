@@ -243,7 +243,74 @@ function pruneEndedTokens(sql: SqlStorage, now: number): number {
     .toArray().length;
 }
 
-export type { TokenPage as Page };
+/** The retention pass's wake mark. */
+type CredentialRetentionVal = {
+  readonly accountId: number;
+  readonly dueAt: number;
+  readonly generation: number;
+};
+
+const RETENTION_COLUMNS = "accountId, dueAt, generation";
+
+function selectRetention(
+  sql: SqlStorage,
+  accountId: number,
+): CredentialRetentionVal | undefined {
+  return sql
+    .exec<CredentialRetentionVal>(
+      "SELECT " +
+        RETENTION_COLUMNS +
+        " FROM CredentialRetention WHERE accountId = ?",
+      accountId,
+    )
+    .toArray()[0];
+}
+
+function upsertRetention(
+  sql: SqlStorage,
+  mark: CredentialRetentionVal,
+): CredentialRetentionVal {
+  return sql
+    .exec<CredentialRetentionVal>(
+      "INSERT INTO CredentialRetention (" +
+        RETENTION_COLUMNS +
+        ") VALUES (?, ?, ?) ON CONFLICT (accountId) DO UPDATE SET " +
+        "dueAt = excluded.dueAt, generation = excluded.generation RETURNING " +
+        RETENTION_COLUMNS,
+      mark.accountId,
+      mark.dueAt,
+      mark.generation,
+    )
+    .one();
+}
+
+function deleteRetention(
+  sql: SqlStorage,
+  accountId: number,
+): CredentialRetentionVal | undefined {
+  return sql
+    .exec<CredentialRetentionVal>(
+      "DELETE FROM CredentialRetention WHERE accountId = ? RETURNING " +
+        RETENTION_COLUMNS,
+      accountId,
+    )
+    .toArray()[0];
+}
+
+/** When the oldest ended personal token of the account is due to go; null when none has ended. */
+function selectNextEndedDue(sql: SqlStorage, accountId: number): number | null {
+  const row = sql
+    .exec<{ ended: number | null }>(
+      "SELECT min(" +
+        ENDED +
+        ") AS ended FROM Token WHERE accountId = ? AND kind = 'p'",
+      accountId,
+    )
+    .one();
+  return row.ended === null ? null : row.ended + ENDED_TOKEN_KEEP_MS;
+}
+
+export type { TokenPage as Page, CredentialRetentionVal as RetentionVal };
 export {
   credentialMigrations as migrations,
   selectTokenByHash as selectByHash,
@@ -257,6 +324,10 @@ export {
   deleteTokenSession as deleteSession,
   deleteExpiredTokenSessions as deleteExpiredSessions,
   pruneEndedTokens as pruneEnded,
+  selectRetention,
+  upsertRetention,
+  deleteRetention,
+  selectNextEndedDue as nextEndedDue,
   MAX_LIVE_TOKENS,
   ENDED_TOKEN_KEEP_MS,
   RETENTION_PAGE,

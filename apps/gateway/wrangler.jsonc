@@ -12,6 +12,7 @@
       { "name": "INBOX", "class_name": "Inbox" },
       { "name": "TENANT", "class_name": "Tenant" },
       { "name": "RUNNER_QUEUE", "class_name": "RunnerQueue" },
+      { "name": "AccountDomain", "class_name": "AccountDomain" },
     ],
   },
   "migrations": [
@@ -35,6 +36,8 @@
     { "tag": "v10", "deleted_classes": ["Search"] },
     // One per registered runner: its jobs and its view of its sessions (src/runners).
     { "tag": "v11", "new_sqlite_classes": ["RunnerQueue"] },
+    // The Account Domain, beside the old Account class until the cutover (src/account/).
+    { "tag": "v12", "new_sqlite_classes": ["AccountDomain"] },
   ],
   // Events (MODEL.md §5, src/events/queue.ts): Repo DOs send to githost-events; the router fans
   // out to the downstream queues. max_batch_timeout 0: deliver as soon as anything is there.
