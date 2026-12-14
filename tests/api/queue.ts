@@ -363,9 +363,21 @@ export async function mergeQueue(t: Helpers) {
         push.includes("merge queue"),
         `push to gh-readonly-queue: ${push}`,
       );
-      // CI passes on #2's group first: it still waits for #1.
+      // CI passes on #2's group first: it still waits for #1. The queue settles a group in the
+      // status's own transaction (queueChecksChanged), so the next read has its answer.
       await ci(g2.head_sha, "success");
-      await new Promise((r) => setTimeout(r, 500));
+      eq(
+        (await queue()).entries
+          .filter(
+            (e) => e.pull_number === p1.number || e.pull_number === p2.number,
+          )
+          .map((e) => [e.pull_number, e.state]),
+        [
+          [p1.number, "AWAITING_CHECKS"],
+          [p2.number, "MERGEABLE"],
+        ],
+        "#2's group passed, behind #1's",
+      );
       eq((await pull(p2.number)).merged, false, "#2 waits for #1");
       await ci(g1.head_sha, "success");
       await wait(
@@ -574,7 +586,8 @@ export async function mergeQueue(t: Helpers) {
         `the group is a commit of its own, not the head (${g.head_sha})`,
       );
       eq(g.base_sha, base, "built on main");
-      await new Promise((r) => setTimeout(r, 500));
+      // groupOf saw the group built and awaiting its own checks: the head's green check was
+      // already there, and the queue's answer to it is that wait.
       eq(
         [(await pull(p.number)).merged, await tip()],
         [false, base],
