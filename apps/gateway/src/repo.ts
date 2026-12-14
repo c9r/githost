@@ -4821,27 +4821,22 @@ export class Repo extends CountedDurableObject<Env> {
     overlaps: ov.PushOverlap[];
     unsaid?: PushUnsaid | undefined;
   }> {
-    this.pushing = pushed ?? null;
-    try {
-      return await this.updateNow(
-        actor,
-        updates,
-        atomic,
-        pack,
-        pushed,
-        within,
-        pushHooks,
-      );
-    } finally {
-      this.pushing = null;
-    }
+    return await this.updateNow(
+      actor,
+      updates,
+      atomic,
+      pack,
+      pushed,
+      within,
+      pushHooks,
+    );
   }
 
   /**
-   * The push being applied (its option and trailer sessions), for its push events. Safe as an
-   * instance field: it is set just before updateNow(), whose transactionSync runs apply() and so
-   * emitRefUpdate() synchronously, before its first await; no other call can interleave there.
-   * Cleared in `finally`.
+   * The push being applied (its option and trailer sessions), for its push events. Set and cleared
+   * around the apply loop in updateNow(), inside its transactionSync, so nothing else can read it:
+   * set across the push's later awaits (its outbox flush), it gave its sessions to a merge or a
+   * release tag that landed meanwhile (program issues/do-repo-provenance-field.md).
    */
   private pushing: prov.PushProvenance | null = null;
   /** The refs of the push being applied whose events start no workflow runs (runlessRefs). */
@@ -4934,11 +4929,13 @@ export class Repo extends CountedDurableObject<Env> {
       const quiet = quietRefs(applied, this.headRef());
       const runless = runlessRefs(applied, this.headRef(), quiet);
       this.runless = runless;
+      this.pushing = pushed ?? null;
       try {
         for (const u of applied)
           this.apply(a, u, u.reason ?? "push", now, quiet.has(u.ref));
       } finally {
         this.runless = new Set();
+        this.pushing = null;
       }
       const quietTags = [...quiet].filter((r) => r.startsWith("refs/tags/"));
       const unsaid: PushUnsaid = {

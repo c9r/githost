@@ -107,3 +107,72 @@ describe("Repo: a repack and a push", () => {
     });
   });
 });
+
+describe("Repo: a push's provenance", () => {
+  it("a release tag that lands while a push's events are still being sent doesn't take the push's sessions", async () => {
+    const { stub } = await freshRepo();
+    const oid = "b".repeat(40);
+    await runInDurableObject(stub, async (inst: Repo, state) => {
+      const full = `ai-org/${inst.state().key ?? ""}`;
+      // While the push's outbox flush awaits its queue send, a release with a new tag is saved
+      // (saveRelease applies the tag outside push()).
+      const outbox: unknown = Reflect.get(inst, "outbox");
+      const host: unknown =
+        typeof outbox === "object" && outbox !== null
+          ? Reflect.get(outbox, "h")
+          : undefined;
+      if (typeof host !== "object" || host === null)
+        throw new Error("no outbox host");
+      let landed = false;
+      const send = async () => {
+        if (!landed) {
+          landed = true;
+          await inst.saveRelease(
+            { repo: full, name: "rel-bot", kind: "agent" },
+            undefined,
+            {
+              tag: "v1",
+              target: oid,
+              name: null,
+              body: null,
+              draft: false,
+              prerelease: false,
+            },
+            { ref: "refs/tags/v1", old: ZERO, new: oid },
+            { origin: "http://h", full },
+          );
+        }
+      };
+      Reflect.set(host, "queue", { send, sendBatch: send });
+      const results = await inst.update(
+        { repo: full, name: "pusher", kind: "agent" },
+        [{ ref: "refs/heads/main", old: ZERO, new: oid }],
+        false,
+        undefined,
+        {
+          session: null,
+          trailers: ["https://sessions.test/s1"],
+          truncated: false,
+        },
+      );
+      expect(results[0]?.error ?? null).toBeNull();
+      expect(landed, "the release landed inside the push's send").toBe(true);
+      const sessions = (ref: string) =>
+        state.storage.sql
+          .exec<{ payload: string }>(
+            "SELECT payload FROM repo_events WHERE type = 'push'",
+          )
+          .toArray()
+          .map(
+            (r) =>
+              JSON.parse(r.payload) as {
+                ref: string;
+                provenance?: { sessions?: string[] };
+              },
+          )
+          .find((p) => p.ref === ref)?.provenance?.sessions;
+      expect(sessions("refs/heads/main")).toEqual(["https://sessions.test/s1"]);
+      expect(sessions("refs/tags/v1")).toEqual([]);
+    });
+  });
+});
