@@ -135,7 +135,8 @@ const RULES: readonly Rule[] = [
   { paths: ["tests/battery/"], suites: ["battery"] },
   { paths: ["tests/upgrade/"], suites: ["upgrade"] },
   { paths: ["tests/signin/"], suites: ["signin"] },
-  { paths: ["tests/gh/"], suites: ["gh"] },
+  // The catalog is also the gateway's: unit plans every recorded GraphQL text against its ceiling.
+  { paths: ["tests/gh/"], suites: ["gh", "unit"] },
   { paths: ["tests/billing/"], suites: ["billing"] },
   { paths: ["tests/serve/"], suites: ["serve"] },
   // Fixtures and stand-ins other suites share.
