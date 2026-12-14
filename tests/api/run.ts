@@ -294,6 +294,7 @@ const PARTS = [
   "oauth",
   "hooks",
   "settle",
+  "fetch",
 ];
 const NEEDS: Record<string, string[]> = {
   v3: ["core"], // its repository events check lists R's events, which core's review flow makes
@@ -2701,6 +2702,43 @@ async function main() {
         },
       );
   } // part "forks"
+
+  // ---- part "fetch": filters, deepen-not and the Worker's incremental fetches, with real git
+  // against git's own server (tests/api/fetch.ts), on this host so the audits see its requests ----
+  if (part("fetch"))
+    await check(
+      "fetch: filters and --shallow-exclude match git's own server in v0 and v2; push-then-fetch streams from the Worker with no engine call",
+      async () => {
+        const r = await new Promise<{ code: number | null; out: string }>(
+          (resolve) => {
+            const c = spawn(
+              process.execPath,
+              [join(root, "tests/api/fetch.ts")],
+              {
+                cwd: root,
+                env: {
+                  ...process.env,
+                  PORT: String(PORT),
+                  ACCEPTANCE_TOKEN: TOKEN,
+                },
+                stdio: ["ignore", "pipe", "pipe"],
+              },
+            );
+            let out = "";
+            c.stdout.on("data", (d: Buffer) => (out += d));
+            c.stderr.on("data", (d: Buffer) => (out += d));
+            c.on("exit", (code) => resolve({ code, out }));
+          },
+        );
+        expect(
+          r.code === 0,
+          `fetch.ts exited ${r.code}:\n${r.out
+            .split("\n")
+            .filter((l) => /FAIL|Error/.test(l))
+            .join("\n")}`,
+        );
+      },
+    );
 
   // ---- part "limits": the production defaults here; the rest on a host of its own with tiny limits (tests/api/limits.ts) ----
   if (part("limits"))

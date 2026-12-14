@@ -194,6 +194,14 @@ import type {
   Run as PushHookRun,
 } from "./pushhooks/types";
 import * as wt from "./watches/store";
+import { resolveDeepenNot } from "./fetch/deepen-not";
+import {
+  type CutRow,
+  mergedCut,
+  planStream,
+  splitOids,
+  type StreamPlan,
+} from "./fetch/plan";
 
 /** Refs per page of a streamed advertisement (~80 bytes each on the wire). */
 export const ADVERTISE_PAGE = 2000;
@@ -314,7 +322,12 @@ export type NewPack = {
   known: string[];
   /** Commits the pack brings in, attributed to the push that brought them (first one wins). */
   commits?: string[] | undefined;
+  /** The engine's proof that the pack can be fetched whole (fetch/plan.ts); absent: not proved. */
+  cut?: PackCut | undefined;
 };
+
+/** What a client must have for a pack to be streamed whole, and the ref values it holds (fetch/plan.ts). */
+export type PackCut = { bottom: string[]; heads: string[] };
 
 export type PackRow = {
   key: string;
@@ -2551,6 +2564,7 @@ export class Repo extends CountedDurableObject<Env> {
     const swapped = this.ctx.storage.transactionSync(() => {
       const live = new Set(this.packList().map((p) => p.key));
       if (!merge.every((k) => live.has(k))) return false;
+      const cut = mergedCut(this.packCuts(), new Set(merge));
       for (const k of merge) {
         this.sql.exec("DELETE FROM packs WHERE key = ?", k);
         this.sql.exec(
@@ -2561,7 +2575,15 @@ export class Repo extends CountedDurableObject<Env> {
       }
       // Objects kept packs hold were left out, so it overlaps none of them.
       if (out.objects > 0)
-        this.insertPack(key, out.objects, out.bytes, 0, "githost", undefined);
+        this.insertPack(
+          key,
+          out.objects,
+          out.bytes,
+          0,
+          "githost",
+          undefined,
+          cut,
+        );
       return true;
     });
     if (!swapped || out.objects === 0)
@@ -2881,9 +2903,46 @@ export class Repo extends CountedDurableObject<Env> {
     };
   }
 
-  /** What an engine fetch needs: the live packs and the annotated tags (oid, peeled), not every branch. */
-  fetchState(): { packs: string[]; tags: { oid: string; peeled: string }[] } {
+  /**
+   * What an engine fetch needs: the live packs and the annotated tags (oid, peeled), not every
+   * branch; and the oids of the refs a `deepen-not` names (`deepenNot`), or git's refusal.
+   */
+  fetchState(
+    deepenNot: string[] = [],
+    incremental?: { wants: string[]; haves: string[]; done: boolean },
+  ): {
+    packs: string[];
+    tags: { oid: string; peeled: string }[];
+    deepenNot: { oids: string[] } | { error: string };
+    /** The newest packs the client can take whole, when `incremental` asked and there are some (fetch/plan.ts). */
+    stream?: StreamPlan | undefined;
+  } {
+    if (incremental !== undefined) {
+      const stream = planStream(
+        this.packCuts(),
+        incremental.wants,
+        incremental.haves,
+      );
+      // A round before `done` can only say "ready" about a have it acknowledges.
+      if (
+        stream !== undefined &&
+        (incremental.done || stream.common.length > 0)
+      )
+        return { packs: [], tags: [], deepenNot: { oids: [] }, stream };
+    }
     return {
+      deepenNot: resolveDeepenNot(deepenNot, (name) =>
+        name === "HEAD"
+          ? this.headRef() !== undefined
+            ? this.cur(this.headRef()!)
+            : undefined
+          : this.sql
+              .exec<{ oid: string }>(
+                "SELECT oid FROM refs WHERE name = ?",
+                name,
+              )
+              .toArray()[0]?.oid,
+      ),
       packs: this.sql
         .exec<{ key: string }>("SELECT key FROM packs ORDER BY seq")
         .toArray()
@@ -3004,9 +3063,10 @@ export class Repo extends CountedDurableObject<Env> {
     commits?: string[],
     by?: Actor,
     session: string | null = null,
+    cut?: PackCut,
   ): Promise<void> {
     this.ctx.storage.transactionSync(() => {
-      this.insertPack(key, objects, bytes, duplicates, agent, known);
+      this.insertPack(key, objects, bytes, duplicates, agent, known, cut);
       const a = by ?? { repo: "", name: agent, kind: "agent" as const };
       const now = Date.now();
       prov.recordCommits(this.sql, commits ?? [], a, null, now, session);
@@ -3022,23 +3082,39 @@ export class Repo extends CountedDurableObject<Env> {
     duplicates: number,
     agent: string,
     known: string[] | undefined,
+    cut?: PackCut,
+    merged?: string[],
   ): void {
     if (known !== undefined) {
+      // A pack recorded since the engine's check may share objects with this one; not a repack's
+      // output whose merged packs were all checked against (it holds only their objects).
       const seen = new Set(known);
       const keys = this.sql
-        .exec<{ key: string }>("SELECT key FROM packs")
+        .exec<{ key: string; merged: string | null }>(
+          "SELECT key, merged FROM packs",
+        )
         .toArray();
-      if (keys.some((p) => !seen.has(p.key)))
+      if (
+        keys.some(
+          (p) =>
+            !seen.has(p.key) &&
+            (p.merged === null ||
+              !splitOids(p.merged).every((k) => seen.has(k))),
+        )
+      )
         duplicates = Math.max(duplicates, 1);
     }
     this.sql.exec(
-      "INSERT INTO packs (key, objects, bytes, duplicates, agent, at) VALUES (?, ?, ?, ?, ?, ?)",
+      "INSERT INTO packs (key, objects, bytes, duplicates, agent, at, bottom, heads, merged) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
       key,
       objects,
       bytes,
       duplicates,
       agent,
       Date.now(),
+      cut !== undefined && duplicates === 0 ? cut.bottom.join(",") : null,
+      cut !== undefined && duplicates === 0 ? cut.heads.join(",") : null,
+      merged !== undefined ? merged.join(",") : null,
     );
   }
 
@@ -3094,6 +3170,29 @@ export class Repo extends CountedDurableObject<Env> {
       payload,
       at,
     );
+
+  /** The live packs with their cuts (fetch/plan.ts), oldest first. */
+  private packCuts(): CutRow[] {
+    return this.sql
+      .exec<{
+        key: string;
+        objects: number;
+        bytes: number;
+        duplicates: number;
+        bottom: string | null;
+        heads: string | null;
+      }>(
+        "SELECT key, objects, bytes, duplicates, bottom, heads FROM packs ORDER BY seq",
+      )
+      .toArray()
+      .map(({ bottom, heads, ...p }) => ({
+        ...p,
+        cut:
+          bottom === null
+            ? undefined
+            : { bottom: splitOids(bottom), heads: splitOids(heads ?? "") },
+      }));
+  }
 
   packList(): PackRow[] {
     return this.sql
@@ -3371,6 +3470,7 @@ export class Repo extends CountedDurableObject<Env> {
           pack.duplicates,
           pack.agent,
           pack.known,
+          pack.cut,
         );
       }
       const quiet = quietRefs(applied, this.headRef());

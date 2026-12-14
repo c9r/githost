@@ -159,6 +159,8 @@ export interface UploadRequest {
   done: boolean;
   shallow: string[];
   deepen: string | null;
+  /** The refs of `deepen-not` lines (`--shallow-exclude`), as sent. */
+  deepen_not: string[];
   filter: string | null;
 }
 

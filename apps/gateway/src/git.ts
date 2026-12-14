@@ -48,6 +48,7 @@ const UPLOAD_CAPS = [
   "allow-reachable-sha1-in-want",
   "shallow",
   "deepen-since",
+  "deepen-not",
   "deepen-relative",
   "filter",
   "include-tag",
@@ -190,12 +191,16 @@ export async function uploadPack(
       status: 400,
     });
   }
+  const caps = new Set(parsed.capabilities);
+  const max =
+    v2 || caps.has("side-band-64k") ? 65515 : caps.has("side-band") ? 995 : 0;
   // Full clones never need delta search: stream the stored packs back to back (PLAN.md).
   if (
     parsed.done &&
     parsed.haves.length === 0 &&
     parsed.shallow.length === 0 &&
     parsed.deepen === null &&
+    parsed.deepen_not.length === 0 &&
     parsed.filter === null
   ) {
     const packs = await stub.packList();
@@ -208,22 +213,45 @@ export async function uploadPack(
       packs.every((p) => p.duplicates === 0) &&
       objects < 2 ** 32
     ) {
-      const caps = new Set(parsed.capabilities);
-      const max =
-        v2 || caps.has("side-band-64k")
-          ? 65515
-          : caps.has("side-band")
-            ? 995
-            : 0;
       // A clone wants every ref, so include-tag adds nothing the stream lacks.
       return result(
-        streamPacks(env, packs, objects, max, v2 ? "packfile\n" : "NAK\n"),
+        streamPacks(env, packs, objects, max, pkt(v2 ? "packfile\n" : "NAK\n")),
         "stream",
       );
     }
   }
-  // Packs and annotated tags (include-tag) only: not every branch through state().
-  const state = await stub.fetchState();
+  // Incremental fetches whose haves cover the newest packs' bottoms stream those packs
+  // (fetch/plan.ts), in the same Repo DO call an engine fetch makes anyway. A complete client
+  // only: no shallow history, depth or filter. v0 rounds before `done` need multi_ack_detailed
+  // to say "ready", as git always asks.
+  const incremental =
+    parsed.wants.length > 0 &&
+    parsed.haves.length > 0 &&
+    parsed.shallow.length === 0 &&
+    parsed.deepen === null &&
+    parsed.deepen_not.length === 0 &&
+    parsed.filter === null &&
+    (v2 || parsed.done || caps.has("multi_ack_detailed"));
+  const state = await stub.fetchState(
+    parsed.deepen_not,
+    incremental
+      ? { wants: parsed.wants, haves: parsed.haves, done: parsed.done }
+      : undefined,
+  );
+  if (state.stream !== undefined) {
+    const { packs, common } = state.stream;
+    const objects = packs.reduce((a, p) => a + p.objects, 0);
+    const head = negotiation(v2, caps, parsed.done, common);
+    if (!head.pack) return result(head.lines, "stream");
+    if (objects < 2 ** 32)
+      return result(
+        streamPacks(env, packs, objects, max, head.lines),
+        "stream",
+      );
+  }
+  // git's own refusal, as its `ERR` line ("remote error: …").
+  if ("error" in state.deepenNot)
+    return result(pkt(`ERR ${state.deepenNot.error}\n`), "refused");
   const tags = state.tags.map((r) => `${r.oid}:${r.peeled}`);
   const res = await engineFetch(
     env,
@@ -234,6 +262,9 @@ export async function uploadPack(
         ...engineHeaders(env),
         "x-githost-packs": state.packs.join(","),
         "x-githost-tags": tags.join(","),
+        ...(state.deepenNot.oids.length > 0
+          ? { "x-githost-deepen-not": state.deepenNot.oids.join(",") }
+          : {}),
         "x-githost-protocol": v2 ? "2" : "0",
       },
       body,
@@ -249,8 +280,8 @@ export async function uploadPack(
   // before the pack. One get streams the pack in side-band, then the temporary object goes.
   const head = new Uint8Array(await res.arrayBuffer());
   const bytes = Number(res.headers.get("x-githost-pack-bytes"));
-  const max = Number(res.headers.get("x-githost-sideband") ?? 0);
-  return result(enginePack(env, key, bytes, max, head), "engine");
+  const band = Number(res.headers.get("x-githost-sideband") ?? 0);
+  return result(enginePack(env, key, bytes, band, head), "engine");
 }
 
 interface EngineReceive {
@@ -268,6 +299,8 @@ interface EngineReceive {
   }[];
   /** Every commit in the pack. */
   commits?: string[] | undefined;
+  /** What a fetch must have for the pack to stream whole, and the tips it holds (crates/engine/src/cut.rs); absent: not proved. */
+  cut?: { bottom: string[]; heads: string[] } | undefined;
   /** The command list, parsed by the engine. */
   commands?: Commands | undefined;
   /** Per update (not creations or deletions): force push? merge commits? (pulls/push.ts) */
@@ -556,6 +589,9 @@ export async function receivePack(
         agent,
         known: state.packs,
         commits: checked.commits ?? [],
+        ...(checked.cut !== undefined
+          ? { cut: { bottom: checked.cut.bottom, heads: checked.cut.heads } }
+          : {}),
       }
     : undefined;
   let kept = false;
@@ -840,6 +876,45 @@ export async function receivePack(
 export { json };
 
 /** NAK (v0) or `packfile` (v2), then every stored pack as one pack: summed header, segment bodies, new SHA-1 trailer. */
+/**
+ * The negotiation lines before a streamed incremental pack, as the engine writes them (main.rs
+ * upload_pack): v2's acknowledgments, `ready` and `packfile`; v0's ACKs, and before `done` a
+ * `ready` and NAK with no pack (the client then sends `done`). `pack`: whether the pack follows.
+ */
+export function negotiation(
+  v2: boolean,
+  caps: Set<string>,
+  done: boolean,
+  common: string[],
+): { lines: Uint8Array; pack: boolean } {
+  const out: Uint8Array[] = [];
+  if (v2) {
+    if (!done) {
+      out.push(pkt("acknowledgments\n"));
+      for (const id of common) out.push(pkt(`ACK ${id}\n`));
+      out.push(pkt("ready\n"), new TextEncoder().encode("0001"));
+    }
+    out.push(pkt("packfile\n"));
+  } else {
+    const detailed = caps.has("multi_ack_detailed");
+    const multi = detailed || caps.has("multi_ack");
+    common.forEach((id, i) => {
+      if (detailed) out.push(pkt(`ACK ${id} common\n`));
+      else if (multi) out.push(pkt(`ACK ${id} continue\n`));
+      else if (i === 0) out.push(pkt(`ACK ${id}\n`));
+    });
+    const last = common[common.length - 1];
+    if (!done) {
+      if (last !== undefined) out.push(pkt(`ACK ${last} ready\n`));
+      out.push(pkt("NAK\n"));
+    } else if (last === undefined) out.push(pkt("NAK\n"));
+    else if (multi) out.push(pkt(`ACK ${last}\n`));
+  }
+  const lines = new Uint8Array(out.reduce((n, b) => n + b.length, 0));
+  out.reduce((at, b) => (lines.set(b, at), at + b.length), 0);
+  return { lines, pack: v2 || done };
+}
+
 /** Protocol lines, then a pack the engine stored under `key`, framed in side-band; then delete it. */
 function enginePack(
   env: Env,
@@ -879,7 +954,7 @@ function streamPacks(
   packs: PackRow[],
   objects: number,
   max: number,
-  first: string,
+  head: Uint8Array,
 ): ReadableStream<Uint8Array> {
   const concat = new PackConcat(objects);
   let i = 0;
@@ -887,7 +962,7 @@ function streamPacks(
   return new ReadableStream<Uint8Array>(
     {
       start(c) {
-        c.enqueue(pkt(first));
+        c.enqueue(head);
         c.enqueue(sideband(concat.header, max));
       },
       async pull(c) {

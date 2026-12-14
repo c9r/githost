@@ -17,6 +17,8 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 mod api;
+mod cut;
+mod filter;
 mod highlight;
 mod merge;
 mod protect;
@@ -355,7 +357,8 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
             }
             let v2 = header(&req, "x-githost-protocol") == Some("2");
             let tags = header(&req, "x-githost-tags").unwrap_or("").to_owned();
-            upload_pack(cfg, &repo, &body, v2, &tags, req);
+            let not = header(&req, "x-githost-deepen-not").map(str::to_owned);
+            upload_pack(cfg, &repo, &body, v2, &tags, not.as_deref(), req);
         }
         "adopt" => match forks::adopt(cfg, &repo, &body) {
             Ok(v) => respond_json(req, 200, &v),
@@ -679,6 +682,9 @@ struct ReceiveRes {
     tips: Vec<TipInfo>,
     /// Every commit in the pack, for per-commit attribution.
     commits: Vec<String>,
+    /// What a fetch must have for this pack to be streamed whole (cut.rs); absent: it can't be.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cut: Option<cut::Cut>,
     /// Provenance: the pack's distinct valid `Agent-Session` trailer URLs (≤20, sorted), whether
     /// more were left out, and how many trailers were invalid (ignored: the history is the client's).
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -1061,6 +1067,7 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
     }
     let mut duplicates = 0u32;
     let mut commits = Vec::new();
+    let mut cut = None;
     let (mut sessions, mut sessions_truncated, mut sessions_ignored) = (Vec::new(), false, 0);
     let mut protected = Vec::new();
     let mut paths = Vec::new();
@@ -1101,6 +1108,21 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
                 found.refs.len(),
                 tc.elapsed()
             );
+            // A pack with duplicates is never streamed, so it needs no cut.
+            if duplicates == 0 {
+                let tc = std::time::Instant::now();
+                let both = protect::Both { live: &live, new: new.as_ref() };
+                let ids: Vec<ObjectId> = commits.iter().filter_map(|c| ObjectId::from_hex(c.as_bytes()).ok()).collect();
+                // Informational: a fault here only leaves the pack to the engine's fetches.
+                cut = cut::cut(&both, |id| idx.lookup(id).is_some(), &found.refs, &ids).unwrap_or_else(|e| {
+                    eprintln!("receive {repo}: cut: {e}");
+                    None
+                });
+                if let Some(c) = &mut cut {
+                    c.heads = r.tips.iter().filter(|t| ObjectId::from_hex(t.as_bytes()).is_ok_and(|id| idx.lookup(&id).is_some())).cloned().collect();
+                }
+                eprintln!("receive {repo}: cut {} in {:?}", cut.as_ref().map_or("none".into(), |c| format!("on {} commits", c.bottom.len())), tc.elapsed());
+            }
         }
         let mut buf = Vec::new();
         let mut tips = Vec::new();
@@ -1220,6 +1242,7 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
             eprintln!("receive {repo}: stored {} bytes, {:?} after the check ({duplicates} duplicates)", res.bytes, t.elapsed());
             res.stored = true;
             res.commits = std::mem::take(&mut commits);
+            res.cut = cut.take();
             res.sessions = std::mem::take(&mut sessions);
             res.sessions_truncated = sessions_truncated;
             res.sessions_ignored = sessions_ignored;
@@ -1323,36 +1346,7 @@ impl Read for ChannelReader {
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum Filter {
-    None,
-    BlobNone,
-    BlobLimit(u64),
-    /// `tree:0`: commits and tags only.
-    TreeNone,
-}
-
-fn parse_filter(f: Option<&str>) -> Res<Filter> {
-    let Some(f) = f else { return Ok(Filter::None) };
-    if f == "blob:none" {
-        return Ok(Filter::BlobNone);
-    }
-    if f == "tree:0" {
-        return Ok(Filter::TreeNone);
-    }
-    if let Some(n) = f.strip_prefix("blob:limit=") {
-        let (num, mul) = match n.as_bytes().last() {
-            Some(b'k') => (&n[..n.len() - 1], 1024),
-            Some(b'm') => (&n[..n.len() - 1], 1024 * 1024),
-            Some(b'g') => (&n[..n.len() - 1], 1024 * 1024 * 1024),
-            _ => (n, 1),
-        };
-        return Ok(Filter::BlobLimit(num.parse::<u64>()? * mul));
-    }
-    Err(format!("unsupported filter {f:?}").into())
-}
-
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum Deepen {
     /// Commits within this many generations of the wants.
     Depth(u32),
@@ -1360,6 +1354,10 @@ enum Deepen {
     Relative(u32),
     /// Commits made at or after this time (seconds since the epoch).
     Since(i64),
+    /// `deepen-not`: commits not reachable from these (the refs the client named, resolved by the
+    /// gateway), and made at or after `since` when `deepen-since` came too. git's
+    /// `rev-list --not <refs> --since=<t> <wants>`.
+    Not { not: Vec<ObjectId>, since: Option<i64> },
 }
 
 /// What a fetch asks for, independent of protocol version.
@@ -1368,7 +1366,7 @@ struct FetchSpec {
     common: Vec<ObjectId>,
     client_shallow: HashSet<ObjectId>,
     deepen: Option<Deepen>,
-    filter: Filter,
+    filter: filter::Filter,
     /// Annotated tags (tag, peeled) the server has, for `include-tag`.
     tags: Vec<(ObjectId, ObjectId)>,
 }
@@ -1426,7 +1424,7 @@ fn generations(db: &gix::odb::Handle, starts: &[ObjectId], limit: u32, buf: &mut
 
 /// Commits to send for a deepening fetch, the new shallow boundary among them, and the
 /// shallow/unshallow lines for the client.
-fn shallow_walk(db: &gix::odb::Handle, spec: &FetchSpec, deepen: Deepen) -> Res<Shallow> {
+fn shallow_walk(db: &gix::odb::Handle, spec: &FetchSpec, deepen: &Deepen) -> Res<Shallow> {
     let mut buf = Vec::new();
     let mut tips = Vec::new();
     for w in &spec.wants {
@@ -1436,7 +1434,7 @@ fn shallow_walk(db: &gix::odb::Handle, spec: &FetchSpec, deepen: Deepen) -> Res<
     }
     let mut commits = Vec::new();
     let mut boundary = HashSet::new();
-    match deepen {
+    match *deepen {
         Deepen::Depth(n) => {
             for (id, d) in generations(db, &tips, n, &mut buf)? {
                 if d >= n && !commit_parents(db, &id, &mut buf)?.is_empty() {
@@ -1491,6 +1489,40 @@ fn shallow_walk(db: &gix::odb::Handle, spec: &FetchSpec, deepen: Deepen) -> Res<
                 }
             }
         }
+        Deepen::Not { ref not, since } => {
+            // The commits outside the excluded refs' history; a commit with a parent left out
+            // (excluded, or older than `since`) is the boundary (shallow.c,
+            // get_shallow_commits_by_rev_list).
+            let mut hidden = Vec::new();
+            for n in not {
+                if let Some(c) = peel_to_commit(db, *n, &mut buf)? {
+                    hidden.push(c);
+                }
+            }
+            let mut sent = HashSet::new();
+            for info in gix::traverse::commit::Simple::new(tips.iter().copied(), db.clone()).hide(hidden)? {
+                sent.insert(info?.id);
+            }
+            let mut seen = HashSet::new();
+            let mut queue: std::collections::VecDeque<ObjectId> = tips.iter().copied().filter(|t| sent.contains(t)).collect();
+            while let Some(id) = queue.pop_front() {
+                if !seen.insert(id) {
+                    continue;
+                }
+                commits.push(id);
+                let mut cut = false;
+                for p in commit_parents(db, &id, &mut buf)? {
+                    if sent.contains(&p) && since.map_or(Ok(true), |t| commit_time(db, &p, &mut buf).map(|c| c >= t))? {
+                        queue.push_back(p);
+                    } else {
+                        cut = true;
+                    }
+                }
+                if cut {
+                    boundary.insert(id);
+                }
+            }
+        }
     }
     let mut out = Shallow { commits, boundary, shallow: Vec::new(), unshallow: Vec::new() };
     for id in &out.commits {
@@ -1529,7 +1561,8 @@ fn write_pack(db: &gix::odb::Handle, spec: &FetchSpec, shallow: Option<&Shallow>
     use gix_pack::data::output::count::objects::ObjectExpansion::*;
     let mut buf = Vec::new();
     // Wanted tags and blobs are sent as they are; wanted trees with their contents; commits
-    // through the walk below.
+    // through the walk below. Every object wanted (a tag's targets too) passes the filter, as in
+    // git, where only what the walk finds is filtered.
     let mut explicit: HashSet<ObjectId> = HashSet::new();
     let mut as_is: Vec<ObjectId> = Vec::new();
     let mut trees: Vec<ObjectId> = Vec::new();
@@ -1540,10 +1573,12 @@ fn write_pack(db: &gix::odb::Handle, spec: &FetchSpec, shallow: Option<&Shallow>
             let o = db.find(&id, &mut buf).map_err(|_| format!("not our ref {id}"))?;
             match o.kind {
                 Kind::Tag => {
+                    explicit.insert(id);
                     as_is.push(id);
                     id = o.decode()?.into_tag().ok_or("bad tag")?.target();
                 }
                 Kind::Commit => {
+                    explicit.insert(id);
                     commit_tips.push(id);
                     break;
                 }
@@ -1577,14 +1612,57 @@ fn write_pack(db: &gix::odb::Handle, spec: &FetchSpec, shallow: Option<&Shallow>
             (Vec::new(), commits)
         }
     };
-    let mut counts = count(db, full.into_iter().chain(trees).collect(), TreeContents)?;
-    counts.extend(count(db, additions, TreeAdditionsComparedToAncestor)?);
-    counts.extend(count(db, as_is, AsIs)?);
+    let f = &spec.filter;
+    let mut counts = if let Some(limit) = f.depth().filter(|_| f.opens_trees()) {
+        // tree:<depth>: which trees and blobs a commit's root reaches within the depth, at the
+        // shallowest place each appears. Those within the depth of the trees the client has (the
+        // hidden parents of the commits sent, as git marks its walk's edges) are left out.
+        let commits: Vec<ObjectId> = full.into_iter().chain(additions).collect();
+        let sent: HashSet<ObjectId> = commits.iter().copied().collect();
+        let mut roots = Vec::with_capacity(commits.len());
+        let mut edges = Vec::new();
+        for c in &commits {
+            let commit = db.find(c, &mut buf)?.decode()?.into_commit().ok_or("not a commit")?;
+            roots.push(commit.tree());
+            if shallow.is_none() {
+                edges.extend(commit.parents().filter(|p| !sent.contains(p)));
+            }
+        }
+        let mut edge_roots = Vec::with_capacity(edges.len());
+        for e in edges {
+            if let Some(o) = db.try_find(&e, &mut buf)? {
+                edge_roots.extend(o.decode()?.into_commit().map(|c| c.tree()));
+            }
+        }
+        roots.extend(trees);
+        let had = filter::within_depth(db, &edge_roots, limit)?;
+        let keep_commits = f.keeps(Kind::Commit, 0, || Ok(0))?;
+        let mut ids: Vec<ObjectId> = commits.into_iter().filter(|c| keep_commits || explicit.contains(c)).collect();
+        for (id, (kind, depth)) in filter::within_depth(db, &roots, limit)? {
+            if explicit.contains(&id) || (!had.contains_key(&id) && f.keeps(kind, depth, || blob_size(db, &id))?) {
+                ids.push(id);
+            }
+        }
+        // Wanted tags (and blobs, which are explicit): tags pass unless object:type leaves them out.
+        ids.extend(as_is.into_iter().filter(|id| explicit.contains(id) || f.keeps(Kind::Tag, 0, || Ok(0)).unwrap_or(true)));
+        count(db, ids, AsIs)?
+    } else {
+        let opens = f.opens_trees();
+        let mut counts = if opens {
+            let mut c = count(db, full.into_iter().chain(trees).collect(), TreeContents)?;
+            c.extend(count(db, additions, TreeAdditionsComparedToAncestor)?);
+            c
+        } else {
+            // Nothing below a commit passes (tree:0, object:type=commit or tag): trees go unread.
+            count(db, full.into_iter().chain(additions).chain(trees).collect(), AsIs)?
+        };
+        counts.extend(count(db, as_is, AsIs)?);
+        counts
+    };
     let mut seen = HashSet::new();
     counts.retain(|c| seen.insert(c.id));
-    if shallow.is_some() {
+    if let Some(sh) = shallow {
         // Additions against a boundary commit push its parents; they must not be sent.
-        let sh = shallow.unwrap();
         let sent: HashSet<ObjectId> = sh.commits.iter().copied().collect();
         let mut drop = HashSet::new();
         for c in &sh.boundary {
@@ -1596,7 +1674,7 @@ fn write_pack(db: &gix::odb::Handle, spec: &FetchSpec, shallow: Option<&Shallow>
         }
         counts.retain(|c| !drop.contains(&c.id));
     }
-    if spec.filter != Filter::None {
+    if !f.is_none() && f.depth().is_none() {
         use gix::objs::FindHeader;
         let mut keep = Vec::with_capacity(counts.len());
         for c in counts {
@@ -1605,13 +1683,7 @@ fn write_pack(db: &gix::odb::Handle, spec: &FetchSpec, shallow: Option<&Shallow>
                 continue;
             }
             let h = db.try_header(&c.id)?.ok_or("missing object")?;
-            let ok = match (spec.filter, h.kind) {
-                (Filter::BlobNone, Kind::Blob) => false,
-                (Filter::BlobLimit(n), Kind::Blob) => h.size < n,
-                (Filter::TreeNone, Kind::Blob | Kind::Tree) => false,
-                _ => true,
-            };
-            if ok {
+            if f.keeps(h.kind, 0, || Ok(h.size))? {
                 keep.push(c);
             }
         }
@@ -1630,6 +1702,11 @@ fn write_pack(db: &gix::odb::Handle, spec: &FetchSpec, shallow: Option<&Shallow>
     }
 
     write_counts(db, counts, out)
+}
+
+fn blob_size(db: &gix::odb::Handle, id: &ObjectId) -> Res<u64> {
+    use gix::objs::FindHeader;
+    Ok(db.try_header(id)?.ok_or("missing object")?.size)
 }
 
 /// Write counted objects as a pack: entries and deltas copied from the stored packs, a delta
@@ -1670,7 +1747,7 @@ fn write_pack_between(db: &gix::odb::Handle, wants: &[ObjectId], common: &[Objec
         common: common.to_vec(),
         client_shallow: HashSet::new(),
         deepen: None,
-        filter: Filter::None,
+        filter: filter::Filter::default(),
         tags: Vec::new(),
     };
     write_pack(db, &spec, None, out)
@@ -1868,9 +1945,16 @@ fn parse_oids(list: &[String]) -> Vec<ObjectId> {
 }
 
 /// Serve one stateless upload-pack round, protocol v0/v1 or v2 (`v2`: the request is the
-/// arguments of a v2 `fetch`). `tags` lists the server's annotated tags for `include-tag`.
-fn upload_pack(cfg: &Cfg, repo: &str, body: &[u8], v2: bool, tags: &str, req: tiny_http::Request) {
+/// arguments of a v2 `fetch`). `tags` lists the server's annotated tags for `include-tag`;
+/// `not`, the oids the request's `deepen-not` refs name (the gateway resolves them), in order.
+fn upload_pack(cfg: &Cfg, repo: &str, body: &[u8], v2: bool, tags: &str, not: Option<&str>, req: tiny_http::Request) {
     let fail = |req: tiny_http::Request, status: u16, e: String| respond_json(req, status, &serde_json::json!({"error": e}));
+    // A request git's own server refuses gets its `ERR` line, which git prints as
+    // "remote error: <msg>".
+    let refuse = |req: tiny_http::Request, msg: &str| {
+        let ctype = tiny_http::Header::from_bytes("content-type", "application/x-git-upload-pack-result").unwrap();
+        req.respond(tiny_http::Response::from_data(githost_wire::pkt(format!("ERR {msg}\n").as_bytes())).with_header(ctype)).ok();
+    };
     let parsed = if v2 {
         githost_wire::v2_request(body).and_then(|r| githost_wire::upload_request_v2(&r.args))
     } else {
@@ -1895,7 +1979,7 @@ fn upload_pack(cfg: &Cfg, repo: &str, body: &[u8], v2: bool, tags: &str, req: ti
         0
     };
     let relative = parsed.deepen_relative || caps.contains("deepen-relative");
-    let deepen = match parsed.deepen.as_deref() {
+    let mut deepen = match parsed.deepen.as_deref() {
         None => None,
         Some(d) => {
             let n = d.strip_prefix("deepen ").and_then(|n| n.parse::<u32>().ok()).filter(|&n| n > 0);
@@ -1908,9 +1992,21 @@ fn upload_pack(cfg: &Cfg, repo: &str, body: &[u8], v2: bool, tags: &str, req: ti
             }
         }
     };
-    let filter = match parse_filter(parsed.filter.as_deref()) {
+    if !parsed.deepen_not.is_empty() {
+        let oids = parse_oids(&not.unwrap_or("").split(',').filter(|o| !o.is_empty()).map(str::to_owned).collect::<Vec<_>>());
+        if oids.len() != parsed.deepen_not.len() {
+            return fail(req, 400, "deepen-not without its resolved refs (x-githost-deepen-not)".into());
+        }
+        deepen = match deepen {
+            None => Some(Deepen::Not { not: oids, since: None }),
+            Some(Deepen::Since(t)) => Some(Deepen::Not { not: oids, since: Some(t) }),
+            // upload-pack.c: a depth and a rev-list deepening can't be asked for together.
+            Some(_) => return refuse(req, "git upload-pack: deepen and deepen-since (or deepen-not) cannot be used together"),
+        };
+    }
+    let filter = match filter::parse(parsed.filter.as_deref()) {
         Ok(f) => f,
-        Err(e) => return fail(req, 400, e.to_string()),
+        Err(filter::Refused(msg)) => return refuse(req, &msg),
     };
     let tags = if caps.contains("include-tag") {
         tags.split(',')
@@ -1928,7 +2024,7 @@ fn upload_pack(cfg: &Cfg, repo: &str, body: &[u8], v2: bool, tags: &str, req: ti
         filter,
         tags,
     };
-    let shallow = match spec.deepen {
+    let shallow = match &spec.deepen {
         Some(d) => match shallow_walk(&db, &spec, d) {
             Ok(s) => Some(s),
             Err(e) => return fail(req, 500, e.to_string()),
