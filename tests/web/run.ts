@@ -1122,6 +1122,66 @@ try {
     return (text !== "" ? JSON.parse(text) : null) as T;
   };
   const ci = {} as CiSeed;
+
+  await check(
+    "pull request: a comment's ⋯ menu edits and deletes it in place, marked edited; the description's offers Edit",
+    async () => {
+      const pr = `/acceptance/atlas/pull/${r1.number}`;
+      const said = await api<{ id: number }>(
+        "POST",
+        `/api/repos/atlas/issues/${r1.number}/comments`,
+        {
+          auth: `Bearer ${builder.token}`,
+          body: { body: "The quoting notes need a second pass." },
+        },
+      );
+      const id = said.id;
+      const page = await b.get(pr);
+      const ed = await b.get(`${pr}?edit-comment=${id}`);
+      expect(
+        /aria-label="Actions on [^"]+(&#39;|&#x27;|')s comment"/.test(
+          page.html,
+        ) &&
+          page.html.includes(`${pr}?edit=1`) &&
+          /<textarea[^>]*name="markdown"[^>]*>The quoting notes/.test(
+            ed.html,
+          ) &&
+          ed.html.includes("Update comment"),
+        "a comment's menu, the description's Edit, and the comment's Edit form in place",
+      );
+      const ev = await audit(`${pr}?edit-comment`, ed.html);
+      expect(ev.length === 0, ev.join("\n    "));
+      // A comment's time is in seconds: an edit in the same second can't be told from it.
+      await new Promise((ok) => setTimeout(ok, 1100));
+      const saved = await b.post(pr, {
+        action: "edit-comment",
+        entry: String(id),
+        markdown: "The quoting notes need a third pass.",
+      });
+      const afterEdit = await b.get(saved.location ?? pr);
+      expect(
+        saved.status === 303 &&
+          afterEdit.html.includes("a third pass") &&
+          afterEdit.html.includes("· edited"),
+        `an edited comment reads its new text, marked edited: ${saved.status} ${saved.location}`,
+      );
+      const del = await b.get(`${pr}?delete-comment=${id}`);
+      expect(del.html.includes("Delete this comment?"), "Delete asks first");
+      const dv = await audit(`${pr}?delete-comment`, del.html);
+      expect(dv.length === 0, dv.join("\n    "));
+      const gone = await b.post(pr, {
+        action: "delete-comment",
+        entry: String(id),
+      });
+      const afterDelete = await b.get(gone.location ?? pr);
+      expect(
+        gone.status === 303 &&
+          !afterDelete.html.includes("a third pass") &&
+          afterDelete.html.includes("Comment deleted."),
+        `a deleted comment is gone: ${gone.status} ${gone.location}`,
+      );
+    },
+  );
   await check("Actions: a run seeded through the runner contract", async () => {
     const main = must(commits[0], "atlas's first commit").oid;
     const dispatch = async () => {
