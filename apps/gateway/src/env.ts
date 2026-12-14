@@ -1,4 +1,6 @@
 import type { Repo } from "./repo";
+
+export { CURRENT_EPOCH } from "./epoch";
 import type { Account } from "./accounts/account";
 import type { Inbox } from "./events/inbox";
 import type { Tenant } from "./tenant";
