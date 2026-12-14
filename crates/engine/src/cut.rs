@@ -20,8 +20,9 @@ type Res<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 /// A pack with more commits is no cut: the proof would cost the push too much.
 pub(crate) const MAX_COMMITS: usize = 10_000;
-/// ... or with more trees to walk.
-pub(crate) const MAX_TREES: usize = 200_000;
+/// ... or with more of its trees to walk to prove what it takes from outside (about 0.5 ms a tree
+/// with its parents' trees, so at most a few seconds of a push; notebooks/fetch.md).
+pub(crate) const MAX_TREES: usize = 10_000;
 /// ... or one that builds on more commits than this (each is a `have` a fetch must send).
 pub(crate) const MAX_BOTTOM: usize = 32;
 
@@ -40,27 +41,57 @@ pub(crate) fn cut<D: Find + FindHeader>(db: &D, in_pack: impl Fn(&gix::oid) -> b
     if commits.len() > MAX_COMMITS {
         return Ok(None);
     }
-    // Parents first, so a parent's trees are proved before a child leans on them.
-    let order = parents_first(db, &in_pack, commits)?;
+    // What the pack references from outside: commits (parents, a tag's target) join the bottom;
+    // trees and blobs must be proved by place. With none of those (a first push, or a pack that
+    // replaces whole top-level trees) nothing needs walking.
     let mut bottom: Vec<ObjectId> = Vec::new();
-    let mut proved: HashSet<ObjectId> = HashSet::new();
+    let mut need: HashSet<ObjectId> = HashSet::new();
+    for id in refs {
+        if in_pack(id) || bottom.contains(id) || need.contains(id) {
+            continue;
+        }
+        match db.try_header(id)? {
+            Some(h) if h.kind == Kind::Commit => {
+                bottom.push(*id);
+                if bottom.len() > MAX_BOTTOM {
+                    return Ok(None);
+                }
+            }
+            Some(_) => {
+                need.insert(*id);
+            }
+            None => return Ok(None),
+        }
+    }
+    if !need.is_empty() && !prove(db, &in_pack, commits, &mut need)? {
+        return Ok(None);
+    }
+    bottom.sort_unstable();
+    Ok(Some(Cut { bottom: bottom.iter().map(ToString::to_string).collect(), heads: Vec::new() }))
+}
+
+/// Proves every tree and blob in `need` by place, walking the pack's commits parents first so a
+/// parent's trees are proved before a child leans on them, and stopping once all are. False when
+/// one can't be, or the walk would pass MAX_TREES.
+fn prove<D: Find>(db: &D, in_pack: &impl Fn(&gix::oid) -> bool, commits: &[ObjectId], need: &mut HashSet<ObjectId>) -> Res<bool> {
+    let order = parents_first(db, in_pack, commits)?;
     let mut walked: HashSet<ObjectId> = HashSet::new();
     let mut buf = Vec::new();
     let mut base_buf = Vec::new();
     for (_, tree, parents) in order {
         let mut bases = Vec::with_capacity(parents.len());
         for p in &parents {
-            if !in_pack(p) && !bottom.contains(p) {
-                bottom.push(*p);
-            }
             let pc = db.try_find(p, &mut base_buf)?.ok_or("missing parent")?.decode()?.into_commit().ok_or("parent not a commit")?;
             bases.push(pc.tree());
         }
         if !in_pack(&tree) {
             if !bases.contains(&tree) {
-                return Ok(None);
+                return Ok(false);
             }
-            proved.insert(tree);
+            need.remove(&tree);
+            if need.is_empty() {
+                return Ok(true);
+            }
             continue;
         }
         let mut stack: Vec<(ObjectId, Vec<ObjectId>)> = vec![(tree, bases)];
@@ -69,7 +100,7 @@ pub(crate) fn cut<D: Find + FindHeader>(db: &D, in_pack: impl Fn(&gix::oid) -> b
                 continue;
             }
             if walked.len() > MAX_TREES {
-                return Ok(None);
+                return Ok(false);
             }
             // The base trees' entries: what this place held in each parent.
             let mut base_entries: Vec<(Vec<u8>, ObjectId, bool)> = Vec::new();
@@ -87,32 +118,20 @@ pub(crate) fn cut<D: Find + FindHeader>(db: &D, in_pack: impl Fn(&gix::oid) -> b
                 if !in_pack(&id) {
                     // Proved only by this place in a parent already proved (or outside the pack).
                     if !base_entries.iter().any(|(n, o, _)| n.as_slice() == name && *o == id) {
-                        return Ok(None);
+                        return Ok(false);
                     }
-                    proved.insert(id);
+                    need.remove(&id);
                 } else if e.mode.is_tree() {
                     let sub: Vec<ObjectId> = base_entries.iter().filter(|(n, _, is_tree)| *is_tree && n.as_slice() == name).map(|(_, o, _)| *o).collect();
                     stack.push((id, sub));
                 }
             }
         }
-    }
-    // Every outside reference must be proved by place, or be a commit (a parent, or a tag's
-    // target), which joins the bottom.
-    for id in refs {
-        if in_pack(id) || proved.contains(id) || bottom.contains(id) {
-            continue;
-        }
-        match db.try_header(id)? {
-            Some(h) if h.kind == Kind::Commit => bottom.push(*id),
-            _ => return Ok(None),
+        if need.is_empty() {
+            return Ok(true);
         }
     }
-    if bottom.len() > MAX_BOTTOM {
-        return Ok(None);
-    }
-    bottom.sort_unstable();
-    Ok(Some(Cut { bottom: bottom.iter().map(ToString::to_string).collect(), heads: Vec::new() }))
+    Ok(need.is_empty())
 }
 
 /// The pack's commits with their trees and parents, each after its parents in the pack.
