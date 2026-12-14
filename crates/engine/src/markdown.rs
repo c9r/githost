@@ -1018,7 +1018,7 @@ mod tests {
         // A bare name in acme's repository is acme's agent, before a user of that name.
         assert!(html.contains(r#"and <a href="/agents/acme/reviewer" class="user-mention" rel="nofollow ugc noopener">@reviewer</a>;"#), "{html}");
         // `@acme/devs` names no agent: the organization is linked, as before.
-        assert!(html.contains(r#"; <a href="/orgs/acme" class="user-mention" rel="nofollow ugc noopener">@acme</a>/devs too."#), "{html}");
+        assert!(html.contains(r#"; <a href="/acme" class="user-mention" rel="nofollow ugc noopener">@acme</a>/devs too."#), "{html}");
     }
 
     #[test]

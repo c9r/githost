@@ -6452,11 +6452,11 @@ try {
         name: "Helper",
       });
       expect(
-        made.status === 303 && made.location!.includes("for=ada-helper"),
+        made.status === 303 && made.location!.includes("for=ada%2Fada-helper"),
         `create: ${made.status} ${made.location}`,
       );
       const row = (html: string) =>
-        html.split("<li").find((l) => l.includes(">ada-helper<")) ?? "";
+        html.split("<li").find((l) => l.includes(">ada/ada-helper<")) ?? "";
       expect(
         row((await b.get(page)).html).includes("Helper"),
         "ada-helper isn't listed",
@@ -6475,12 +6475,12 @@ try {
         {
           body: {
             name: "helper-reach",
-            writers: ["ada-helper", "ada"],
+            writers: ["ada/ada-helper", "ada"],
             readers: [],
           },
         },
       );
-      const minted = await b.post("/settings/tokens?for=ada-helper", {
+      const minted = await b.post("/settings/tokens?for=ada%2Fada-helper", {
         action: "create",
         name: "e2e-push",
         expires: "30",
@@ -6520,16 +6520,21 @@ try {
           .slice(0, 200)}`,
       );
       expect(
-        row(reach.html).includes(`href="/agents/ada-helper?tab=repositories"`),
+        row(reach.html).includes(
+          `href="/agents/ada%2Fada-helper?tab=repositories"`,
+        ),
         "the reach isn't linked to ada-helper's repositories",
       );
       expect(
-        (await b.get(`${page}?confirm=revoke&login=ada-helper`)).html.includes(
-          "ada-helper",
-        ),
+        (
+          await b.get(`${page}?confirm=revoke&login=ada%2Fada-helper`)
+        ).html.includes("ada-helper"),
         "no revoke confirmation",
       );
-      const rv = await b.post(page, { action: "revoke", login: "ada-helper" });
+      const rv = await b.post(page, {
+        action: "revoke",
+        login: "ada/ada-helper",
+      });
       expect(
         rv.status === 303 && rv.location!.includes("done="),
         `revoke: ${rv.status} ${rv.location}`,
@@ -6541,7 +6546,7 @@ try {
           revoked.includes("confirm=restore"),
         "not shown as revoked, with why and Restore",
       );
-      const mint = await b.post("/settings/tokens?for=ada-helper", {
+      const mint = await b.post("/settings/tokens?for=ada%2Fada-helper", {
         action: "create",
         name: "after-revoke",
         expires: "30",
@@ -6553,13 +6558,16 @@ try {
         "a revoked agent got a token",
       );
       v = await audit(
-        `${page}?confirm=restore&login=ada-helper`,
-        (await b.get(`${page}?confirm=restore&login=ada-helper`)).html,
+        `${page}?confirm=restore&login=ada%2Fada-helper`,
+        (await b.get(`${page}?confirm=restore&login=ada%2Fada-helper`)).html,
       );
       expect(v.length === 0, v.join("\n    "));
-      const rs = await b.post(page, { action: "restore", login: "ada-helper" });
+      const rs = await b.post(page, {
+        action: "restore",
+        login: "ada/ada-helper",
+      });
       expect(
-        rs.status === 303 && rs.location!.includes("for=ada-helper"),
+        rs.status === 303 && rs.location!.includes("for=ada%2Fada-helper"),
         `restore: ${rs.status} ${rs.location}`,
       );
       expect(
@@ -6621,7 +6629,8 @@ try {
         name: "Triage",
       });
       expect(
-        made.status === 303 && made.location!.includes("for=guild-triage"),
+        made.status === 303 &&
+          made.location!.includes("for=guild%2Fguild-triage"),
         `create: ${made.status} ${made.location}`,
       );
       const listed = (
@@ -6630,13 +6639,13 @@ try {
           "/api/v3/orgs/guild/agents",
           { auth: `Bearer ${ada.token}` },
         )
-      ).find((x) => x.login === "guild-triage");
+      ).find((x) => x.login === "guild/guild-triage");
       expect(
         listed?.agent_owner?.login === "guild",
         `guild-triage isn't guild's: ${JSON.stringify(listed?.agent_owner)}`,
       );
       const row = (html: string) =>
-        html.split("<li").find((l) => l.includes(">guild-triage<")) ?? "";
+        html.split("<li").find((l) => l.includes(">guild/guild-triage<")) ?? "";
       expect(
         row((await b.get(page)).html).includes("Triage"),
         "guild-triage isn't listed",
@@ -6648,13 +6657,13 @@ try {
       );
       expect(
         (
-          await b.get(`${page}?confirm=revoke&login=guild-triage`)
+          await b.get(`${page}?confirm=revoke&login=guild%2Fguild-triage`)
         ).html.includes("Yes, revoke it"),
         "no revoke confirmation",
       );
       const rv = await b.post(page, {
         action: "revoke",
-        login: "guild-triage",
+        login: "guild/guild-triage",
       });
       expect(
         rv.status === 303 && rv.location!.includes("done="),
@@ -6669,10 +6678,10 @@ try {
       );
       const rs = await b.post(page, {
         action: "restore",
-        login: "guild-triage",
+        login: "guild/guild-triage",
       });
       expect(
-        rs.status === 303 && rs.location!.includes("for=guild-triage"),
+        rs.status === 303 && rs.location!.includes("for=guild%2Fguild-triage"),
         `restore: ${rs.status} ${rs.location}`,
       );
       expect(
@@ -6702,7 +6711,7 @@ try {
       );
       const seen = await mb.get(page);
       expect(
-        seen.status === 200 && seen.html.includes(">guild-triage<"),
+        seen.status === 200 && seen.html.includes(">guild/guild-triage<"),
         `a member can't see guild's agents: ${seen.status}`,
       );
       // The page itself, not the header (whose create menu offers "New agent" to everyone).
@@ -6712,8 +6721,8 @@ try {
           !main.includes("New agent") &&
           !main.includes("Revoke…") &&
           !main.includes("Restore…") &&
-          !main.includes("for=guild-triage"),
-        `a member is offered to manage guild's agents: ${["New agent", "Revoke…", "Restore…", "for=guild-triage"].filter((x) => main.includes(x)).join(", ")}`,
+          !main.includes("for=guild%2Fguild-triage"),
+        `a member is offered to manage guild's agents: ${["New agent", "Revoke…", "Restore…", "for=guild%2Fguild-triage"].filter((x) => main.includes(x)).join(", ")}`,
       );
       expect(
         !(await mb.get(`${page}?new=1`)).html.includes('name="login"'),
@@ -6721,7 +6730,7 @@ try {
       );
       const tried = await mb.post(page, {
         action: "revoke",
-        login: "guild-triage",
+        login: "guild/guild-triage",
       });
       expect(
         tried.status === 404,
@@ -6743,7 +6752,7 @@ try {
         ).some(
           (x) =>
             x.login === "critic-made" ||
-            (x.login === "guild-triage" && x.revoked === true),
+            (x.login === "guild/guild-triage" && x.revoked === true),
         ),
         "a member changed guild's agents",
       );
