@@ -3,7 +3,7 @@
 // (docs/contributing/ui.md, "Status"; the matrix is on /-/ui).
 import type { IconName } from "./icons";
 
-export type StateKind = "pull" | "issue" | "review" | "run";
+export type StateKind = "pull" | "issue" | "review" | "run" | "session";
 export type Look = {
   v: "accent" | "success" | "danger" | "done" | "attention" | "default";
   icon: IconName;
@@ -52,6 +52,19 @@ export const BY_KIND: Record<StateKind, Record<string, Look>> = {
     skipped: { v: "default", icon: "skip" },
     neutral: { v: "default", icon: "dot-fill" },
     stale: { v: "default", icon: "clock" },
+  },
+  // An agent's sessions (docs/api/runners.md) and its compact state. Running is its healthy
+  // normal, so green; `unheard` (running, but nothing takes its deliveries) is the stuck case and
+  // reads "unreachable", in danger; asleep and ended are quiet.
+  session: {
+    starting: { v: "attention", icon: "clock" },
+    running: { v: "success", icon: "dot-fill" },
+    unheard: { v: "danger", icon: "alert", word: "unreachable" },
+    asleep: { v: "default", icon: "moon" },
+    stopping: { v: "attention", icon: "clock" },
+    ended: { v: "default", icon: "stop" },
+    failed: { v: "danger", icon: "x-circle", word: "failed to start" },
+    none: { v: "default", icon: "stop", word: "not running" },
   },
 };
 

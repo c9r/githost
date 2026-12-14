@@ -1,0 +1,62 @@
+---
+/**
+ * One of an agent's sessions in its Sessions tab: a row on the sheet. The lead is its state's disc;
+ * the title its goal (or the first words it was given), linking to the session's page; under it,
+ * the state in words and since when, where it runs and who started it, and for an ended one how it
+ * ended. The start time sits at the right, as a run's does in Actions.
+ *
+ * @example <SessionItem s={session} runner="studio" renewedBy="ines" />
+ */
+import Icon from "../Icon.astro";
+import StateLabel from "../StateLabel.astro";
+import Time from "../Time.astro";
+import { lookOf } from "../states";
+import { sessionPath } from "../../lib/format";
+import { endedWords, goalWords, shownState, type AgentSession } from "../../lib/sessions";
+import { span } from "../../lib/format";
+
+interface Props {
+  s: AgentSession;
+  /** The runner's name, when the viewer can read the owner's runners. */
+  runner?: string | null | undefined;
+  /** Who renewed it: the newer session's starter. */
+  renewedBy?: string | null | undefined;
+}
+const { s, runner, renewedBy = null } = Astro.props;
+const state = shownState(s);
+const look = lookOf(state, "session");
+const tone = look.v === "default" ? "" : `tone-${look.v}`;
+const title = s.goal !== null ? goalWords(s.goal) : (s.message?.split("\n")[0] ?? "No goal");
+const ended = s.state === "ended";
+const ran = ended && s.endedAt !== null && state !== "failed" ? span(new Date(s.startedAt).toISOString(), new Date(s.endedAt).toISOString()) : "";
+---
+<li class:list={["item-row", "session-item", { "session-ended": ended }]}>
+  <span class:list={["disc", "lg", tone]} aria-hidden="true"><Icon name={look.icon} /></span>
+  <div class="item-main">
+    <p><a class="item-title" href={sessionPath(s.agent, s.id)}>{title}</a>{s.goal === null && s.message !== null && <span class="sr-only"> (no goal)</span>}</p>
+    <p class="meta-line ink-links">
+      <StateLabel kind="session" state={state} size="sm" />
+      {!ended && <span class="sep-item">since <Time at={s.since} /></span>}
+      {ended && <span class="sep-item">{endedWords(s, renewedBy)}{s.endedAt !== null && <> <Time at={s.endedAt} /></>}</span>}
+      {ran !== "" && <span class="sep-item">ran {ran}</span>}
+      <span class="sep-item">on {runner ?? <span class="mono">{s.runner.slice(0, 8)}</span>}</span>
+      <span class="sep-item">started by {s.startedBy}</span>
+    </p>
+    {s.goal !== null && s.message !== null && <p class="session-said">“{s.message}”</p>}
+  </div>
+  <span class="session-when"><Time at={s.startedAt} /></span>
+</li>
+<style>
+  /* Each "·" belongs to the item after it and sits in the gap before it; an item that starts a line
+     has its separator left of the box, where it's clipped, as CommitWho does (ui.md, "Separators"). */
+  .session-item .meta-line { --sep-gap: calc(var(--space-2) * 2 + 0.35em); display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--sep-gap); clip-path: inset(-3px); }
+  .session-item .meta-line > * { position: relative; }
+  .sep-item::before { content: "·"; position: absolute; right: 100%; width: var(--sep-gap); text-align: center; color: var(--fg-subtle); }
+  .session-said { font-size: var(--text-meta); color: var(--fg-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 60ch; }
+  .session-when { font-size: var(--text-meta); color: var(--fg-muted); white-space: nowrap; align-self: start; line-height: 1.6; }
+  .session-ended .item-title { font-weight: var(--fw-normal); }
+  @media (max-width: 33.99rem) {
+    .session-item { grid-template-columns: 2rem minmax(0, 1fr); }
+    .session-when { grid-column: 2; }
+  }
+</style>

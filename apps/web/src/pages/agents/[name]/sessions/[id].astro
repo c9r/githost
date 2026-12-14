@@ -1,0 +1,178 @@
+---
+// One session of an agent's: what it is (state, goal, runner, who started it, how it ended) and its
+// transcript, tailed live as a CI job's log is (islands/Transcript.tsx), with each act it made placed
+// after the line it followed. Like a job page, its facts sit over the log. Calls: the agent's
+// sessions, the transcript's first page, the agent's latest activity, and the owner's runners (for
+// the runner's name): four, plus the shell's two.
+import Blankslate from "../../../../components/Blankslate.astro";
+import Button from "../../../../components/Button.astro";
+import Flash from "../../../../components/Flash.astro";
+import PageHeader from "../../../../components/PageHeader.astro";
+import StateLabel from "../../../../components/StateLabel.astro";
+import Time from "../../../../components/Time.astro";
+import Transcript from "../../../../islands/Transcript.tsx";
+import Layout from "../../../../layouts/Layout.astro";
+import { ApiError } from "../../../../lib/api";
+import { agentPath, agentsPath, issuePath, runnersPath, sessionPath, sessionsPath, span } from "../../../../lib/format";
+import { flash, load } from "../../../../lib/page";
+import { issueFilePath } from "../../../../lib/record";
+import { endedWords, goalWords, listRunners, loadSessions, readTranscript, shownState, transcriptApi, type Runner } from "../../../../lib/sessions";
+import { sessionActs } from "../../../../lib/transcript";
+import { loadAccount } from "../../../../lib/users";
+
+const name = Astro.params.name!;
+const id = Astro.params.id!;
+const { api, me } = Astro.locals;
+const offset = Math.max(0, Number(Astro.url.searchParams.get("offset") ?? 0) || 0);
+const data = await load(Astro, () => Promise.all([loadSessions(api, name), readTranscript(api, name, id, offset), api.activity(name, { last: 50, limit: 50 }), loadAccount(api, name)]));
+if (data instanceof Response) return data;
+const [sess, page, feed, account] = data;
+const s = sess?.sessions.find((x) => x.id === id);
+if (sess === null || s === undefined) return Astro.rewrite("/404");
+const owner = account?.owner ?? null;
+let runners: Runner[] = [];
+if (owner !== null) {
+  try {
+    runners = await listRunners(api, owner === me?.name ? null : owner);
+  } catch (e) {
+    if (!(e instanceof ApiError) || e.status >= 500) throw e;
+  }
+}
+const runner = runners.find((r) => r.id === s.runner)?.name ?? null;
+const state = shownState(s);
+const isLive = s.state !== "ended";
+const canAct = me?.name !== name && isLive && sess.compact.session === s.id;
+const newer = sess.sessions.find((x) => x.renews === s.id);
+const older = s.renews !== null ? sess.sessions.find((x) => x.id === s.renews) : undefined;
+const here = sessionPath(name, id);
+const acts = sessionActs(feed.events, { id, start: s.startedAt, end: s.endedAt, url: here });
+const title = s.goal !== null ? goalWords(s.goal) : "Session";
+const goalHref = s.goal === null ? null : "number" in s.goal ? issuePath(s.goal.repo, s.goal.number) : issueFilePath(s.goal.repo, s.goal.path);
+const note = flash(Astro.url);
+const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString());
+---
+<Layout title={`${title} · ${name}'s session`} section="agents" crumbs={[{ label: "Agents", href: agentsPath() }, { label: name, href: agentPath(name) }, { label: "Sessions", href: sessionsPath(name) }, { label: id.slice(0, 7) }]}>
+  <div class="stack-lg">
+    <div class="stack">
+      {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
+      <PageHeader title={title}>
+        <StateLabel kind="session" slot="status" state={state} />
+        {canAct && (
+          <Fragment slot="actions">
+            {s.state === "asleep" && (
+              <form method="post" action={sessionsPath(name)} class="ss-inline"><input type="hidden" name="session" value={s.id} /><Button type="submit" name="action" value="wake">Wake</Button></form>
+            )}
+            {s.state !== "stopping" && <Button href={sessionsPath(name, { confirm: "renew" })}>Renew…</Button>}
+            {s.state !== "stopping" && <Button variant="outline-danger" href={sessionsPath(name, { confirm: "stop" })}>Stop…</Button>}
+          </Fragment>
+        )}
+        <Fragment slot="description">{name}'s session on {runner ?? <span class="mono">{s.runner.slice(0, 8)}</span>}, started by {s.startedBy} <Time at={s.startedAt} /></Fragment>
+      </PageHeader>
+      {state === "unheard" && (
+        <Flash variant="danger" title="Unreachable.">
+          It's running, but nothing has taken its messages{s.unheardSince !== null ? <> since <Time at={s.unheardSince} /></> : null}, so it doesn't hear its goal or anyone writing to it. Its githost plugin is usually missing or has stopped. Renewing starts a fresh session with it.
+        </Flash>
+      )}
+      <dl class="summary panel ss-sum">
+        <div><dt>{isLive ? "State" : "Ended"}</dt><dd>{isLive ? <>{state === "unheard" ? "Unreachable" : state[0]!.toUpperCase() + state.slice(1)} since <Time at={s.since} /></> : <>{endedWords(s, newer?.startedBy ?? null)}{s.endedAt !== null && <> <Time at={s.endedAt} /></>}</>}</dd></div>
+        <div><dt>{isLive ? "Running for" : "Ran"}</dt><dd>{state === "failed" ? "didn't start" : span(iso(s.startedAt), iso(s.endedAt))}</dd></div>
+        <div><dt>Goal</dt><dd>{s.goal !== null && goalHref !== null ? <><a href={goalHref}>{goalWords(s.goal)}</a>{s.goalSetBy !== null && s.goalSetAt !== null && s.goalSetAt > s.startedAt + 1000 && <span class="muted"> · set by {s.goalSetBy} <Time at={s.goalSetAt} /></span>}</> : <span class="muted">none</span>}</dd></div>
+        <div><dt>Runner</dt><dd>{runner !== null ? <a href={runnersPath(owner === me?.name ? null : owner, s.runner)}>{runner}</a> : <span class="mono">{s.runner.slice(0, 8)}</span>}</dd></div>
+        {older && <div><dt>Renews</dt><dd><a href={sessionPath(name, older.id)}>the session of <Time at={older.startedAt} /></a></dd></div>}
+        {newer && <div><dt>Renewed as</dt><dd><a href={sessionPath(name, newer.id)}>the session of <Time at={newer.startedAt} /></a></dd></div>}
+        {s.workdir !== null && <div><dt>Folder</dt><dd class="mono ss-path" title={s.workdir}>{s.workdir}</dd></div>}
+      </dl>
+    </div>
+
+    {acts.length > 0 && (
+      <section aria-labelledby="acts-h" class="stack">
+        <h2 id="acts-h">What it did</h2>
+        <ul class="sheet sheet-rows ss-acts ink-links">
+          {acts.map((a) => (
+            <li class="ss-act">
+              <span class="ss-act-what">{a.verb} <a href={a.href}>{a.what}{a.code !== undefined && <> <span class="mono">{a.code}</span></>}</a></span>
+              <a class="ss-act-line" href={`#${a.code !== undefined ? `c-${a.code}` : `act-${a.key}`}`}>in the transcript</a>
+              <span class="ss-act-when"><Time at={a.at} /></span>
+            </li>
+          ))}
+        </ul>
+      </section>
+    )}
+
+    <section aria-labelledby="tx-h" class="stack">
+      <h2 id="tx-h">Transcript</h2>
+      {page.text === "" && !isLive && offset === 0 ? (
+        <Blankslate icon="history" title="No transcript" level={3}>This session sent no transcript. A runner keeps one when <code>transcripts</code> is <code>keep</code>, the default for sessions githost starts.</Blankslate>
+      ) : (
+        <Transcript client:load agent={name} session={id} page={here} api={transcriptApi(name, id)} start={s.startedAt} end={s.endedAt} state={state} text={page.text} next={page.next} bytes={page.bytes} complete={page.complete} acts={acts} />
+      )}
+    </section>
+  </div>
+</Layout>
+<style>
+  .ss-sum { padding: var(--space-4) var(--card-pad); }
+  .ss-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 28ch; }
+  .ss-inline { display: contents; }
+  .ss-acts { list-style: none; margin: 0; padding: 0; }
+  .ss-act { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-3); padding: var(--space-2) var(--card-pad); font-size: var(--text-sm); }
+  .ss-act + .ss-act { border-top: 1px solid var(--border-muted); }
+  .ss-act-what { flex: 1 1 20rem; min-width: 0; overflow-wrap: anywhere; }
+  .ss-act-line, .ss-act-when { font-size: var(--text-meta); color: var(--fg-muted); }
+</style>
+<style is:global>
+  /* The transcript: one sheet of rows, each a line of the harness's log: its number, how far into
+     the session, then what was said or done. Words read at reading size; tools are one quiet mono
+     line that opens onto their input and answer; acts are the events of the record, set apart. */
+  .tx { display: flex; flex-direction: column; gap: var(--space-3); }
+  .tx-bar { margin: 0; display: flex; align-items: baseline; gap: var(--space-2); padding-inline: var(--head-inset); font-size: var(--text-meta); color: var(--fg-muted); }
+  .tx-dot { align-self: center; display: inline-flex; color: var(--fg-muted); }
+  .tx-dot-success { color: var(--fg-success); }
+  .tx-dot-danger { color: var(--fg-danger); }
+  .tx-dot-attention { color: var(--fg-attention); }
+  .tx-empty { margin: 0; padding: var(--space-4) var(--card-pad); border: 1px dashed var(--border-default); border-radius: var(--radius-container); color: var(--fg-muted); font-size: var(--text-sm); }
+  .tx-rows { list-style: none; margin: 0; padding: var(--space-2) 0; background: var(--bg-canvas); border: 1px solid var(--border-surface); border-radius: var(--radius-container); box-shadow: var(--shadow-card); }
+  .tx-row { display: grid; grid-template-columns: 3.5rem 4.25rem minmax(0, 1fr); align-items: baseline; padding: var(--space-1) var(--card-pad) var(--space-1) 0; scroll-margin-block: var(--space-8); }
+  .tx-n { justify-self: end; padding-right: var(--space-3); font-family: var(--font-mono); font-size: var(--text-xs); color: var(--fg-subtle); text-decoration: none; font-variant-numeric: tabular-nums; }
+  a.tx-n:hover { color: var(--fg-default); text-decoration: underline; }
+  .tx-t { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--fg-subtle); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .tx-body { min-width: 0; margin: 0; }
+  .tx-body p { margin: 0; }
+  .tx-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .tx-said .tx-text { font-size: var(--text-body); line-height: var(--lh-body); color: var(--fg-default); }
+  .tx-label { font-size: var(--text-xs); font-weight: var(--fw-medium); color: var(--fg-muted); text-transform: none; }
+  /* What the session was told starts a turn: a hairline above, the words on a quiet band. */
+  .tx-told { margin-top: var(--space-2); padding-top: var(--space-3); border-top: 1px solid var(--border-muted); }
+  .tx-rows > .tx-told:first-child { margin-top: 0; padding-top: var(--space-1); border-top: 0; }
+  .tx-told .tx-body { padding: var(--space-2) var(--space-3); background: var(--bg-subtle); border-radius: var(--radius-control); }
+  .tx-told .tx-text { font-size: var(--text-body); line-height: var(--lh-body); }
+  .tx-tool summary, .tx-thought summary { cursor: pointer; display: flex; align-items: baseline; gap: var(--space-2); min-height: 24px; font-size: var(--text-sm); color: var(--fg-muted); list-style: none; }
+  .tx-tool summary::-webkit-details-marker, .tx-thought summary::-webkit-details-marker { display: none; }
+  .tx-tool summary::before, .tx-thought summary::before { content: ""; flex: none; align-self: center; width: 0.35rem; height: 0.35rem; margin-right: 2px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg); }
+  .tx-tool details[open] > summary::before, .tx-thought details[open] > summary::before, details.tx-body[open] > summary::before { transform: rotate(45deg); }
+  .tx-tool-name { flex: none; font-weight: var(--fw-medium); color: var(--fg-default); }
+  .tx-what { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); font-size: var(--text-meta); }
+  .tx-err { flex: none; color: var(--fg-danger); font-weight: var(--fw-medium); }
+  .tx-wait { flex: none; color: var(--fg-subtle); }
+  .tx-tool summary:hover .tx-tool-name, .tx-thought summary:hover { text-decoration: underline; }
+  .tx-detail { display: flex; flex-direction: column; gap: var(--space-1); margin: var(--space-2) 0 var(--space-2); }
+  .tx-pre { margin: 0 0 var(--space-2); padding: var(--space-2) var(--space-3); max-height: 24rem; overflow: auto; background: var(--bg-inset); border-radius: var(--radius-control); font-family: var(--font-mono); font-size: var(--text-meta); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .tx-more { font-size: var(--text-meta); color: var(--fg-muted); }
+  .tx-thought .tx-text { margin-top: var(--space-1); font-size: var(--text-sm); color: var(--fg-muted); }
+  .tx-note .tx-text { font-size: var(--text-meta); color: var(--fg-muted); font-style: italic; }
+  /* An act: the record's event, where it happened in the conversation. */
+  .tx-act .tx-body { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-sm); }
+  .tx-act .disc { flex: none; }
+  .tx-act a { color: var(--fg-default); font-weight: var(--fw-medium); text-decoration: underline; text-decoration-color: var(--border-default); }
+  .tx-act a:hover { color: var(--fg-accent); text-decoration-color: currentColor; }
+  .tx-who { font-weight: var(--fw-medium); }
+  .tx-row:target, .tx-row.tx-target { background: var(--bg-attention-subtle); }
+  .tx-more-page { margin: 0; font-size: var(--text-sm); }
+  .tx .jump-latest { position: sticky; bottom: var(--space-3); display: flex; justify-content: flex-end; pointer-events: none; }
+  .tx .jump-latest .btn { pointer-events: auto; box-shadow: var(--shadow-overlay); }
+  @media (max-width: 37.49rem) {
+    /* On a phone the number and time share a narrow column over nothing: the time goes, the number stays. */
+    .tx-row { grid-template-columns: 2.5rem minmax(0, 1fr); }
+    .tx-t { display: none; }
+    .tx-n { padding-right: var(--space-2); }
+  }
+</style>

@@ -1071,7 +1071,38 @@ export function api(
     };
   }
 
+  /** A body as text with its answer's headers (a session's transcript: ndjson, paged by Link). */
+  async function raw(path: string): Promise<{ text: string; headers: Headers }> {
+    budget?.spend(`API GET ${path}`);
+    const headers = new Headers({ accept: "application/x-ndjson, application/json" });
+    if (given(session)) headers.set("authorization", `Bearer ${session}`);
+    let res: Response;
+    try {
+      res = await (
+        await workers()
+      ).API.fetch(new Request(`http://gateway/api${path}`, { headers }));
+    } catch (e) {
+      throw new ApiError(
+        502,
+        `the API is unreachable (${(e as Error).message})`,
+      );
+    }
+    const body = await res.text();
+    if (!res.ok) {
+      let msg = `HTTP ${res.status}`;
+      try {
+        msg = (JSON.parse(body) as { message?: string }).message ?? msg;
+      } catch {
+        /* not JSON */
+      }
+      throw new ApiError(res.status, msg);
+    }
+    return { text: body, headers: res.headers };
+  }
+
   return {
+    /** A GitHub-shaped read from /api/v3 as text, with its headers (lib/sessions.ts: transcripts). One call. */
+    v3text: (path: string) => raw(`/v3${path}`),
     // CI (docs/api/ci.md, "CI"): one call each.
     ci: {
       workflows: (r: string) =>

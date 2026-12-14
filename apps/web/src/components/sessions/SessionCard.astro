@@ -1,0 +1,72 @@
+---
+/**
+ * The agent's session at a glance, in its profile card (ProfileLayout's `aside`), so every tab of
+ * the agent's page answers "is it working, asleep or stuck" first, and offers what to do about it:
+ * Stop… and Renew… while a session is live, Wake while it sleeps, Start a session when none is.
+ * Unreachable (running, but nothing takes its deliveries) says what that usually means.
+ *
+ * @example <SessionCard agent="builder-7" compact={c} live={s} runner="studio" canAct />
+ */
+import Button from "../Button.astro";
+import StateLabel from "../StateLabel.astro";
+import Time from "../Time.astro";
+import { issuePath, sessionPath, sessionsPath } from "../../lib/format";
+import { issueFilePath } from "../../lib/record";
+import { goalWords, type AgentSession, type Compact } from "../../lib/sessions";
+
+interface Props {
+  agent: string;
+  compact: Compact;
+  /** The live session (compact.session's). */
+  live?: AgentSession | undefined;
+  runner?: string | null | undefined;
+  /** The viewer may start, stop, renew and wake it (the server still decides). */
+  canAct: boolean;
+}
+const { agent, compact, live, runner, canAct } = Astro.props;
+const state = compact.state;
+const none = state === "none" || live === undefined;
+const goal = live?.goal ?? null;
+---
+<section class="sc" aria-labelledby="sc-h">
+  <h2 id="sc-h" class="sc-h">Session</h2>
+  <p class="sc-state">
+    <StateLabel kind="session" state={none ? "none" : state} size="sm" />
+    {!none && compact.since !== null && <span class="sc-since">since <Time at={compact.since} /></span>}
+  </p>
+  {!none && live && (
+    <p class="sc-facts ink-links">
+      <a href={sessionPath(agent, live.id)}>{state === "starting" ? "Starting" : "Running"} on {runner ?? "its runner"}</a>
+      {goal !== null && <>, working on <a href={"number" in goal ? issuePath(goal.repo, goal.number) : issueFilePath(goal.repo, goal.path)}>{goalWords(goal)}</a></>}
+    </p>
+  )}
+  {state === "unheard" && (
+    <p class="sc-why">Nothing has taken its messages{live?.unheardSince ? <> since <Time at={live.unheardSince} /></> : null}. Its githost plugin is usually missing or stopped; renewing starts it fresh.</p>
+  )}
+  {canAct && (
+    <div class="sc-acts">
+      {none ? (
+        <Button size="sm" href={sessionsPath(agent, { start: "1" })}>Start a session…</Button>
+      ) : (
+        <>
+          {state === "asleep" && live && (
+            <form method="post" action={sessionsPath(agent)}><input type="hidden" name="session" value={live.id} /><Button size="sm" type="submit" name="action" value="wake">Wake</Button></form>
+          )}
+          {state !== "stopping" && <Button size="sm" href={sessionsPath(agent, { confirm: "renew" })}>Renew…</Button>}
+          {state !== "stopping" && <Button size="sm" variant="outline-danger" href={sessionsPath(agent, { confirm: "stop" })}>Stop…</Button>}
+        </>
+      )}
+    </div>
+  )}
+</section>
+<style>
+  .sc { display: flex; flex-direction: column; gap: var(--space-2); padding-top: var(--space-4); border-top: 1px solid var(--border-muted); }
+  .sc p { margin: 0; }
+  .sc-h { margin: 0; font-size: var(--text-meta); font-weight: var(--fw-medium); color: var(--fg-muted); }
+  .sc-state { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2); }
+  .sc-since { font-size: var(--text-meta); color: var(--fg-muted); }
+  .sc-facts { font-size: var(--text-sm); }
+  .sc-why { font-size: var(--text-meta); color: var(--fg-muted); }
+  .sc-acts { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-1); }
+  .sc-acts form { display: contents; }
+</style>
