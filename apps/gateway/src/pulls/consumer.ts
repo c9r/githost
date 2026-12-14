@@ -550,6 +550,7 @@ async function autoMerge(env: Env, e: RepoEvent): Promise<void> {
       await stub.autoMergeRefused(
         actor,
         p.number,
+        p.head,
         `${p.head}:${p.tip}`,
         out.message,
       );
