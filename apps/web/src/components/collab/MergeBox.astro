@@ -348,6 +348,9 @@ const reviewHead = q === null && !can.ok && !conflict && !failing && (changes.le
   .mb-open > .mb-checks > li.mb-checkrow:not(:has(*)) { display: none; }
   /* The label and its description wrap together, under the label, never under the radio. */
   .mb-choice-t { min-width: 0; }
+  /* Each method's note under its name, as a radio's description: beside it, a smaller size on the
+     same line read as two sizes run together. */
+  .mb-choice-t > .hint { display: block; margin: 0; }
   .mb-msg { padding-top: var(--space-2); }
   .mb-why { display: flex; gap: var(--space-2); align-items: flex-start; color: var(--fg-muted); font-size: var(--text-meta); border-top: 1px solid var(--border-muted); padding-top: var(--space-3); }
   .mb-queue { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); }
