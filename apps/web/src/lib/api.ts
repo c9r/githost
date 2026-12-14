@@ -1,7 +1,7 @@
 // Typed client for the gateway's JSON API (docs/API.md). The UI reads and writes only through
 // this. On the server it goes through the API service binding with the signed-in person's
 // session as a bearer token; in the browser (islands) it uses same-origin fetch and the cookie.
-import { paged, type Paged } from "./paging";
+import { exactly, paged, type Paged } from "./paging";
 import { BOOKMARK_HEADER, type Bookmarks } from "./bookmark";
 import type { Budget } from "../../../gateway/src/budget";
 import type { SubjectPage } from "../../../gateway/src/conversations/model";
@@ -1137,11 +1137,12 @@ export function api(
     v3text: (path: string) => raw(`/v3${path}`),
     // CI (docs/api/ci.md, "CI"): one call each.
     ci: {
-      workflows: (r: string) =>
+      /** A page of a repository's workflows (100 a page); `total_count` is all of them. */
+      workflows: (r: string, page = 1) =>
         call<{ total_count: number; workflows: CiWorkflow[] }>(
           "GET",
           `${v3(r)}/actions/workflows`,
-          { per_page: 100 },
+          { per_page: 100, page },
         ),
       runs: (
         r: string,
@@ -1169,13 +1170,14 @@ export function api(
       run: (r: string, id: string | number) =>
         call<CiRun>("GET", `${v3(r)}/actions/runs/${seg(String(id))}`),
       /** The jobs of the latest attempt, or of attempt `attempt`. */
-      jobs: (r: string, id: string | number, attempt?: number) =>
+      /** A page of a run's jobs (100 a page); `total_count` is all of them. */
+      jobs: (r: string, id: string | number, attempt?: number, page = 1) =>
         call<{ total_count: number; jobs: CiJob[] }>(
           "GET",
           attempt !== undefined && attempt !== 0
             ? `${v3(r)}/actions/runs/${seg(String(id))}/attempts/${attempt}/jobs`
             : `${v3(r)}/actions/runs/${seg(String(id))}/jobs`,
-          { per_page: 100 },
+          { per_page: 100, page },
         ),
       job: (r: string, id: string | number) =>
         call<CiJob>("GET", `${v3(r)}/actions/jobs/${seg(String(id))}`),
@@ -1217,6 +1219,23 @@ export function api(
           undefined,
           {},
         ),
+      /** A page of a commit's check runs (100 a page), as a list that knows its size. */
+      checkRunsPage: async (r: string, ref: string, page = 1): Promise<Paged<CheckRun>> => {
+        const x = await call<{ total_count: number; check_runs: CheckRun[] }>(
+          "GET",
+          `${v3(r)}/commits/${seg(ref)}/check-runs`,
+          { per_page: 100, page },
+        );
+        return {
+          items: x.check_runs,
+          page,
+          perPage: 100,
+          next: page * 100 < x.total_count ? page + 1 : null,
+          after: null,
+          last: null,
+          total: exactly(x.total_count),
+        };
+      },
       /** Check runs on a commit (jobs and agents' own), latest per name. */
       checkRuns: (r: string, ref: string) =>
         call<{ total_count: number; check_runs: CheckRun[] }>(

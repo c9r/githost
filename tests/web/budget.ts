@@ -45,7 +45,7 @@ export const CEILINGS: Record<string, number> = {
   "[owner]/[repo]/tags.astro": 5, // GET /api/repos/:repo/tags (tags, dates and releases in one call), plus the shell's and page's fixed calls
   "[owner]/[repo]/blame.astro": 8, // the repository and its refs (the branch picker), the blob, its blame, its highlighting, the header's open pull request count, plus the shell's fixed calls (was 7, with no picker)
   "[owner]/[repo]/blob.astro": 9, // the repository's refs (the branch picker, +1), the blob, its highlighting, and the latest commit that touched it (one history call, limit 1), the viewer's watches here (Watch), plus the shell's fixed calls
-  "[owner]/[repo]/commit/[oid].astro": 8, // the commit, its check runs and statuses, the pull request it landed (GET …/commits/:sha/pulls), plus the shell's fixed calls
+  "[owner]/[repo]/commit/[oid].astro": 10, // +1 the slice of check runs Load more opened (checks_page), +1 the host's roll-up when there are more than 100; the commit, its check runs and statuses, the pull request it landed (GET …/commits/:sha/pulls), plus the shell's fixed calls
   "[owner]/[repo]/commits.astro": 8,
   "[owner]/[repo]/compare.astro": 9, // refs, repo, compare, the open pull request for this head and base (branches, writers), plus the shell's and page's fixed calls; a refused "Create pull request" post adds POST /pulls
   "[owner]/[repo]/index.astro": 12, // the Overview: repo (with its description), refs, the ref log (30), open pulls (100), the README, the status-and-projects summary, the status rendered, the read marker, the watches, plus the shell's fixed calls (was 10, when a root was one or the other)
@@ -65,7 +65,7 @@ export const CEILINGS: Record<string, number> = {
   "[owner]/[repo]/log.astro": 5,
   "[owner]/[repo]/pull/[n]/commits.astro": 7, // 5, +1 the last page (the newest), +1 the slice Load more opened
   "[owner]/[repo]/pull/[n]/files.astro": 7, // +1 the head's check-run annotations (…/commits/:sha/check-annotations, ci-runner, collab-lead ok); repo, …/pulls/:n/page (pull, reviews, review comments), …/pulls/:n/files?hl=1, plus the shell's and page's fixed calls (was 8: pull, reviews, review comments each a call)
-  "[owner]/[repo]/pull/[n]/index.astro": 10, // repo, …/pulls/:n/page (pull, reviews, review comments), …/issues/:n/page, …/issues/:n/lists, the viewer's held decision (…/decisions?for=@me&subject=n, one call), plus the shell's and page's fixed calls (was 15: one call per list)
+  "[owner]/[repo]/pull/[n]/index.astro": 11, // +1 the head's check roll-up when it has more than 100 check runs; repo, …/pulls/:n/page (pull, reviews, review comments), …/issues/:n/page, …/issues/:n/lists, the viewer's held decision (…/decisions?for=@me&subject=n, one call), plus the shell's and page's fixed calls (was 15: one call per list)
   "[owner]/[repo]/pulls/index.astro": 9, // repo, the page, open and closed counts, and for "Compare & pull request" refs, the ref log (30) and the open pulls (100), plus the shell's fixed calls
   "[owner]/[repo]/reviews/[id].astro": 2,
   "[owner]/[repo]/reviews/index.astro": 2,

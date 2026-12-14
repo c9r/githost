@@ -4,7 +4,8 @@
 // ui.md "Long lists"). BASE and ACCEPTANCE_TOKEN as seed-demo's. Idempotent enough to run twice
 // (creations that exist already are skipped). What it makes, each past the page that shows it:
 // - the org `routing`: 130 members (agents it owns), 60 teams, the first team with 120 members;
-// - atlas: 130 labels, 250 comments on issue 1, a pull request of 230 commits (branch lists/long);
+// - atlas: 130 labels, 250 comments on issue 1, a pull request of 230 commits (branch lists/long)
+//   with 130 check runs on its head;
 // - crowd: a repository with 121 direct collaborators.
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync } from "node:fs";
@@ -12,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const BASE = process.env.BASE ?? "http://127.0.0.1:8787";
-// ONLY=org,labels,comments,commits: just those parts (to add one to a host seeded before it existed).
+// ONLY=org,labels,comments,commits,checks: just those parts (to add one to a host seeded before it existed).
 const ONLY = process.env.ONLY?.split(",");
 const want = (part: string) => ONLY === undefined || ONLY.includes(part);
 const work = process.argv[2];
@@ -142,5 +143,29 @@ if (want("commits")) {
     base: "main",
     body: "To see a long Commits tab.",
   });
+}
+// ---- atlas: 130 check runs on the long branch's head, a few failing and running
+if (want("checks")) {
+  const branch = (
+    await api("GET", "/api/v3/repos/acceptance/atlas/branches/lists%2Flong")
+  ).json as { commit?: { sha: string } } | null;
+  const sha = branch?.commit?.sha;
+  if (sha === undefined)
+    console.warn("checks: no branch lists/long; seed commits first");
+  else
+    await each(130, 10, (i) =>
+      api("POST", "/api/v3/repos/acceptance/atlas/check-runs", {
+        name: `suite-${pad(i)}`,
+        head_sha: sha,
+        status: i % 41 === 7 ? "in_progress" : "completed",
+        ...(i % 41 === 7
+          ? {}
+          : { conclusion: i % 50 === 3 ? "failure" : "success" }),
+        output: {
+          title: i % 50 === 3 ? "2 tests failed" : "All passed",
+          summary: "",
+        },
+      }),
+    );
 }
 console.log("seeded long lists");

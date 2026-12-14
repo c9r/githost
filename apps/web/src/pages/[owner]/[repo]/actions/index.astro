@@ -22,6 +22,7 @@ import Layout from "../../../../layouts/Layout.astro";
 import { actionsPath, ciState, ciWord, runTitle, commitPath, ms, runPath, took as tookOf, DIDNT_START, repoParam } from "../../../../lib/format";
 import { load } from "../../../../lib/page";
 import { viewerCan } from "../../../../lib/can";
+import { pageParam, withParam } from "../../../../lib/paging";
 
 const PER_PAGE = 25;
 const name = repoParam(Astro.params);
@@ -32,17 +33,23 @@ const filter = {
   branch: q.get("branch") ?? "",
   actor: q.get("actor") ?? "",
 };
-const pageNo = Math.max(1, Math.min(40, Number(q.get("page")) || 1));
+// The API lists runs to 10,000 deep (ci/api.ts MAX_OFFSET): that many pages, then a filter.
+const MAX_RUNS = 10_000;
+const MAX_PAGE = Math.floor(MAX_RUNS / PER_PAGE);
+const pageNo = Math.max(1, Math.min(MAX_PAGE, Number(q.get("page")) || 1));
 const { api } = Astro.locals;
+// The workflows nav, 100 a page (wf_page) past its first.
+const wfPage = pageParam(Astro.url, "wf_page");
 const data = await load(Astro, () =>
   Promise.all([
-    api.ci.workflows(name),
+    api.ci.workflows(name, wfPage),
     api.repo(name),
     api.ci.runs(name, { workflow: filter.workflow || undefined, status: filter.status || undefined, branch: filter.branch || undefined, actor: filter.actor || undefined, page: pageNo, per_page: PER_PAGE }),
   ]),
 );
 if (data instanceof Response) return data;
-const [{ workflows }, repo, { total_count, workflow_runs: runs }] = data;
+const [{ workflows, total_count: wfTotal }, repo, { total_count, workflow_runs: runs }] = data;
+const wfLast = Math.max(1, Math.ceil(wfTotal / 100));
 // No workflow has ever run: one empty state, without filters over nothing, and the way to add one
 // only for someone who can push it.
 const none = workflows.length === 0 && total_count === 0;
@@ -80,6 +87,7 @@ const title = wf ? wf.name : "All workflows";
           <li><a href={at({ workflow: String(w.id) })} aria-current={wf?.id === w.id ? "page" : undefined} title={w.path}><span class="wf-name">{w.name}</span><span class="wf-file mono">{w.path.split("/").pop()}</span></a></li>
         ))}
       </ul>
+      {wfLast > 1 && <Pagination label="Workflow pages" page={wfPage} last={wfLast} next={wfPage < wfLast ? wfPage + 1 : null} href={(p) => withParam(Astro.url, "wf_page", p > 1 ? p : null, "wf-h")} />}
     </nav>
     <div class="stack-lg">
       <PageHeader title={title}>
@@ -123,7 +131,8 @@ const title = wf ? wf.name : "All workflows";
           );
         })}
       </ListSheet>
-      <Pagination label="Run pages" newest={pageNo > 2 ? at({}) : undefined} newer={pageNo > 1 ? at({ page: pageNo - 1 }) : undefined} older={pageNo < lastPage && pageNo < 40 ? at({ page: pageNo + 1 }) : undefined} />
+      <Pagination label="Run pages" page={pageNo} last={Math.min(lastPage, MAX_PAGE)} next={pageNo < Math.min(lastPage, MAX_PAGE) ? pageNo + 1 : null} href={(p) => at({ page: p > 1 ? p : undefined })} />
+      {lastPage > MAX_PAGE && pageNo === MAX_PAGE && <p class="hint">The newest {MAX_RUNS.toLocaleString("en-US")} of {total_count.toLocaleString("en-US")} runs are listed. Filter by workflow, branch or actor to reach older ones.</p>}
     </div>
   </div>}
 </Layout>

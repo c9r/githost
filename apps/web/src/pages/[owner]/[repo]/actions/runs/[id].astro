@@ -18,6 +18,9 @@ import { ApiError, type CiJob } from "../../../../../lib/api";
 import { actionsPath, ciApiPath, ciState, ciWord, settledSteps, commitPath, duration, jobPath, ms, runPath, took as tookOf, DIDNT_START, repoParam } from "../../../../../lib/format";
 import { viewerCan } from "../../../../../lib/can";
 import { flash, load } from "../../../../../lib/page";
+import Count from "../../../../../components/Count.astro";
+import Pagination from "../../../../../components/Pagination.astro";
+import { pageParam, withParam } from "../../../../../lib/paging";
 
 const name = repoParam(Astro.params);
 const id = Astro.params.id!;
@@ -55,9 +58,14 @@ const data = await load(Astro, () => Promise.all([api.repo(name), api.ci.run(nam
 if (data instanceof Response) return data;
 const [repo, run] = data;
 const attempt = attemptQ && attemptQ >= 1 && attemptQ < run.run_attempt ? attemptQ : undefined;
-const jobsRes = await load(Astro, () => api.ci.jobs(name, id, attempt));
+// A run's jobs, 100 a page: a run with more pages them by number (jobs_page), each page's stages
+// drawn from its jobs, the heading saying how many in all.
+const JOBS_PER = 100;
+const jobsPage = pageParam(Astro.url, "jobs_page");
+const jobsRes = await load(Astro, () => api.ci.jobs(name, id, attempt, jobsPage));
 if (jobsRes instanceof Response) return jobsRes;
 const jobs = jobsRes.jobs;
+const jobsLast = Math.max(1, Math.ceil(jobsRes.total_count / JOBS_PER));
 const note = flash(Astro.url);
 
 const st = ciState(run.status, run.conclusion);
@@ -138,7 +146,7 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
       )}
     </div>
     <section aria-labelledby="jobs-h" class="stack">
-      <h2 id="jobs-h">Jobs</h2>
+      <h2 id="jobs-h">Jobs{jobsLast > 1 && <> <Count n={jobsRes.total_count} quiet /></>}</h2>
       {jobs.length === 0 ? <p class="empty">No jobs yet: the runner is reading the workflow.</p> : (
         <ol class="stages">
           {stages.map((group, i) => (
@@ -168,6 +176,7 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
           ))}
         </ol>
       )}
+      {jobsLast > 1 && <Pagination label="Job pages" page={jobsPage} last={jobsLast} next={jobsPage < jobsLast ? jobsPage + 1 : null} href={(p) => withParam(Astro.url, "jobs_page", p > 1 ? p : null, "jobs-h")} />}
     </section>
     <section aria-labelledby="agents-h" class="for-agents panel">
       {/* The run's id is in the URL, the gh line and the API URL: a field holding one digit said it a fourth time. */}

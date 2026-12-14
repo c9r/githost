@@ -68,12 +68,13 @@ const motion = blocked.length + onAuthor.length + drafts.length;
 // marker at 0 is one never set. The feed is the newest 500, those after the marker shown; with no
 // marker, the newest 200.
 const empty: EventPage = { events: [], cursor: "" };
+const FEED_LAST = 500;
 // Decisions asked of the viewer, in every repository they read, oldest asked first (docs/api/record.md
 // "Decisions asked of you"): one call, beside the feed's.
 const ASKED = 10;
 const noAsks: AskedDecisions = { items: [], total: 0 };
 const [recent, seen, asked] = await Promise.all([
-  api.events({ last: 500 }).catch(() => empty),
+  api.events({ last: FEED_LAST }).catch(() => empty),
   me !== null
     ? api
         .mark(FEED_MARK, 0)
@@ -87,6 +88,10 @@ const [recent, seen, asked] = await Promise.all([
 ]);
 const feed: EventPage = { ...recent, events: seen !== undefined ? recent.events.filter((e) => e.at > seen) : recent.events.slice(-200) };
 const newest = Math.max(0, ...recent.events.map((e) => e.at));
+// The feed reads the newest 500: when the marker is older than all of them, more happened since
+// than was read, so each tally is a lower bound ("12+ pushes"), never a wrong exact number.
+const oldest = Math.min(...recent.events.map((e) => e.at));
+const cut = seen !== undefined && recent.events.length >= FEED_LAST && oldest > seen;
 const byAgent = new Map<string, { kind: string; events: GitEvent[] }>();
 for (const e of feed.events) {
   // The merge queue's temporary branches move on the enqueuer's behalf, not as their pushes;
@@ -125,7 +130,7 @@ const summary = [...byAgent].map(([agent, g]) => {
     kind: g.kind,
     last: Math.max(...g.events.map((e) => e.at)),
     repos: [...new Set(g.events.map((e) => e.repo))],
-    what: [...counts.values()].map(({ words, n }) => `${n} ${words[n === 1 ? 0 : 1]}`).join(", "),
+    what: [...counts.values()].map(({ words, n }) => (cut ? `${n}+ ${words[1]}` : `${n} ${words[n === 1 ? 0 : 1]}`)).join(", "),
     latest: latestLink(g.events.reduce((x, e) => (e.at >= x.at ? e : x))),
     owner: ownerOf.get(agent) ?? null,
     session: sessionOf(g.events),
@@ -137,7 +142,9 @@ const pushes = feed.events.filter((e) => e.type === "ref.updated" && e.agent !==
 // The lede says the page in the headings' own words: "7 agents active, 39 pushes. 5 open questions, 2 ready to merge."
 const activity =
   summary.length > 0
-    ? `${plural(summary.length, "agent")} active${seen !== undefined ? " since your last visit" : ""}${pushes > 0 ? `, ${plural(pushes, "push", "pushes")}` : ""}`
+    ? cut
+      ? `${summary.length}+ agents active since your last visit${pushes > 0 ? `, ${pushes}+ pushes` : ""}`
+      : `${plural(summary.length, "agent")} active${seen !== undefined ? " since your last visit" : ""}${pushes > 0 ? `, ${plural(pushes, "push", "pushes")}` : ""}`
     : seen !== undefined
       ? "Nothing new since your last visit"
       : "No activity yet";

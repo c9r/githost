@@ -16,7 +16,9 @@
  *
  * @example <ChecksSummary repo={name} checks={checks.check_runs} statuses={status.statuses} canApprove={writer} />
  */
-import type { CheckRun, CommitStatus } from "../lib/api";
+import type { CheckRun, CommitCheckState, CommitStatus } from "../lib/api";
+import type { Tally } from "../lib/paging";
+import MoreRow from "./MoreRow.astro";
 import { RUNNER_APP_ID, type RequiredCheck } from "../lib/collab";
 import { ciState, ciWord, jobPath, runPath, took as tookOf } from "../lib/format";
 import Button from "./Button.astro";
@@ -43,14 +45,22 @@ interface Props {
   owners?: Map<string, string>;
   /** Link each check to its job or target. Off for fixed example data (the front page). Default true. */
   link?: boolean | undefined;
+  /** A commit with more check runs than one read (100): the slice Load more opened (`chunk`, its
+   *  rows after the first page's, marked for MoreRow), the "N more checks" row (`load`: Load more
+   *  in place, else a link to the commit's checks), and the host's roll-up of every check
+   *  (…/actions/commit-states), which the line and the state then say. */
+  chunk?: CheckRun[];
+  more?: { n: Tally | null; href: string; load: boolean } | null;
+  rollup?: CommitCheckState | null;
 }
-const { repo, checks, statuses, level = 2, canApprove = false, row = false, required = [], owners = new Map(), link = true } = Astro.props;
+const { repo, checks, statuses, level = 2, canApprove = false, row = false, required = [], owners = new Map(), link = true, chunk = [], more = null, rollup = null } = Astro.props;
 const requiredNames = new Set(required.map((x) => x.context));
 // Required checks githost must run (app_id 15368): a report of one is shown, and never counts.
 const runnerOnly = new Set(required.filter((x) => x.app_id === RUNNER_APP_ID).map((x) => x.context));
 // The latest check run of each name and source (a re-run or a second run of a workflow replaces the
 // first; a job's run and someone's report of the same name are both shown, as GitHub shows each app's).
-const latest = [...new Map([...checks].sort((a, b) => a.id - b.id).map((c) => [`${c.name}\u0000${c.workflow_run_id ? "run" : "report"}`, c])).values()];
+const latestOf = (list: CheckRun[]) => [...new Map([...list].sort((a, b) => a.id - b.id).map((c) => [`${c.name}\u0000${c.workflow_run_id ? "run" : "report"}`, c])).values()];
+const latest = latestOf(checks);
 const took = (c: CheckRun) => (c.status === "queued" || c.conclusion === "skipped" ? "" : tookOf(c.started_at, c.completed_at, c.status === "completed", c.conclusion));
 /**
  * run: a workflow job githost's runner ran; else reported through the API by `by`. void: a report
@@ -58,8 +68,7 @@ const took = (c: CheckRun) => (c.status === "queued" || c.conclusion === "skippe
  * words: shown quoted (<q>), so it can't read as githost's.
  */
 type Row = { state: string; name: string; href: string | null; by: { login: string; type: string; agent_owner?: { login: string } | undefined }; run: boolean; void?: boolean; detail: string; took: string; approve?: number };
-const rows: Row[] = [
-  ...latest.map((c) => ({
+const checkRow = (c: CheckRun): Row => ({
     state: ciState(c.status, c.conclusion),
     name: c.name,
     href: c.workflow_run_id ? jobPath(repo, c.id) : c.details_url,
@@ -69,7 +78,9 @@ const rows: Row[] = [
     took: took(c),
     // A fork's run waiting for approval: the run to approve.
     ...(c.conclusion === "action_required" && c.workflow_run_id && c.name === "Approval required" ? { approve: c.workflow_run_id } : {}),
-  })),
+  });
+const rows: Row[] = [
+  ...latest.map(checkRow),
   ...statuses.map((s) => ({
     state: s.state === "error" ? "error" : s.state,
     name: s.context,
@@ -94,16 +105,28 @@ const ok = counted.filter((r) => r.state === "success").length;
 const other = counted.length - bad - canceled - waiting - ok;
 // A report that doesn't count leaves its check waiting for githost's run: never "passing". While
 // any check still runs the head says so; canceled is the head only once nothing runs.
-const overall = bad ? "failure" : waiting || voided ? "in_progress" : canceled ? CANCELED : ok ? "success" : "neutral";
+const shownOverall = bad ? "failure" : waiting || voided ? "in_progress" : canceled ? CANCELED : ok ? "success" : "neutral";
+// Cut (more than one read): the host's roll-up of every check says the state and the line.
+const cut = more !== null || chunk.length > 0;
+const overall = cut && rollup !== null ? (rollup.state === "failure" ? "failure" : rollup.state === "pending" ? "in_progress" : rollup.state) : shownOverall;
 const parts = [bad && `${bad} failing`, canceled && `${canceled} canceled`, waiting && `${waiting} in progress`, voided && `${voided} not counted`, ok && `${ok} successful`, other && `${other} skipped or neutral`].filter(Boolean);
 const ran = rows.filter((r) => r.run).length;
 const reported = rows.length - ran;
 // Where they came from, after the states: "· 2 run by githost, 1 reported".
 const sources = [ran && `${ran} run by githost`, reported && `${reported} reported`].filter(Boolean).join(", ");
-const roll = `${parts.join(", ")}${sources ? ` · ${sources}` : ""}`;
+const rolled = cut && rollup !== null ? (() => {
+  const rest = rollup.total - rollup.failing - rollup.pending;
+  return [rollup.failing && `${rollup.failing} failing`, rollup.pending && `${rollup.pending} in progress`, rest && `${rest} successful or neutral`].filter(Boolean).join(", ") + ` · ${rollup.total} checks`;
+})() : null;
+const roll = rolled ?? `${parts.join(", ")}${sources ? ` · ${sources}` : ""}`;
+// The slice Load more opened: its own rows, after the first page's, in the same order.
+const chunkRows = latestOf(chunk).map(checkRow);
+for (const r of chunkRows) if (!r.run && runnerOnly.has(r.name)) r.void = true;
 const order = (s: string) => (BAD.has(s) || s === CANCELED ? 0 : WAIT.has(s) ? 1 : s === "success" ? 3 : 2);
 // Counted checks first; a report that doesn't count comes after them all.
-rows.sort((a, b) => Number(!!a.void) - Number(!!b.void) || order(a.state) - order(b.state) || a.name.localeCompare(b.name));
+const byOrder = (a: Row, b: Row) => Number(!!a.void) - Number(!!b.void) || order(a.state) - order(b.state) || a.name.localeCompare(b.name);
+rows.sort(byOrder);
+chunkRows.sort(byOrder);
 const safe = (u: string | null) => (u && (u.startsWith("/") || /^https?:\/\//.test(u)) ? u : null);
 ---
 {rows.length > 0 && row && (
@@ -112,11 +135,11 @@ const safe = (u: string | null) => (u && (u.startsWith("/") || /^https?:\/\//.te
     <div class="checks-req-main">
       <h3 class="checks-req-t">Checks</h3>
       <p class="checks-req-d">{roll}</p>
-    <ul class="checks-req-list">
-      {rows.map((r) => {
+    <ul class="checks-req-list" data-more-list="checks">
+      {[...rows.map((r) => ({ r, ch: false as false | "first" | "rest" })), ...chunkRows.map((r, i) => ({ r, ch: (i === 0 ? "first" : "rest") as false | "first" | "rest" }))].map(({ r, ch }) => {
         const href = link ? safe(r.href) : null;
         return (
-          <li class="check-row">
+          <li class="check-row" data-more-chunk={ch ? "" : undefined} id={ch === "first" ? "checks-chunk" : undefined} tabindex={ch === "first" ? -1 : undefined}>
             <StateLabel kind="run" state={r.void ? "waiting" : r.state} label={r.void ? `${ciWord(r.state)} · not counted` : ciWord(r.state)} size="sm" />
             <span class="check-name">{href ? <a href={href}>{r.name}</a> : r.name}{requiredNames.has(r.name) && <> <Label size="sm">Required</Label></>}{r.void && <span class="check-void small"> · githost must run it</span>}{r.detail && <span class="muted small"> · {r.run ? r.detail : <q class="check-said">{r.detail}</q>}</span>}</span>
             <span class="check-side small muted">{r.run ? <span class="nowrap">run by githost</span> : <span class="check-by">reported by <Who name={r.by.login} kind={r.by.type === "Bot" ? "Bot" : "User"} size={16} forWhom={r.by.agent_owner?.login ?? owners.get(r.by.login)} /></span>}{r.took && <span class="nowrap">· {r.took}</span>}</span>
@@ -126,6 +149,7 @@ const safe = (u: string | null) => (u && (u.startsWith("/") || /^https?:\/\//.te
           </li>
         );
       })}
+      {more !== null && <MoreRow list="checks" n={more.n} noun={["check", "checks"]} href={more.href} kind={more.load ? "next" : "elsewhere"} />}
     </ul>
     </div>
   </div>
@@ -134,11 +158,11 @@ const safe = (u: string | null) => (u && (u.startsWith("/") || /^https?:\/\//.te
 
   <Box title="Checks" level={level} flush class="checks" id="checks">
     <p class="checks-roll"><StateLabel kind="run" state={overall} label={overall === "failure" ? "failing" : overall === CANCELED ? "canceled" : overall === "in_progress" ? (waiting ? "running" : "waiting") : overall === "success" ? "passing" : "neutral"} size="sm" /> <span>{roll}</span></p>
-    <ul class="box-rows">
-      {rows.map((r) => {
+    <ul class="box-rows" data-more-list="checks">
+      {[...rows.map((r) => ({ r, ch: false as false | "first" | "rest" })), ...chunkRows.map((r, i) => ({ r, ch: (i === 0 ? "first" : "rest") as false | "first" | "rest" }))].map(({ r, ch }) => {
         const href = link ? safe(r.href) : null;
         return (
-          <li class="box-row check-row">
+          <li class="box-row check-row" data-more-chunk={ch ? "" : undefined} id={ch === "first" ? "checks-chunk" : undefined} tabindex={ch === "first" ? -1 : undefined}>
             <StateLabel kind="run" state={r.void ? "waiting" : r.state} label={r.void ? `${ciWord(r.state)} · not counted` : ciWord(r.state)} size="sm" />
             <span class="check-name">{href ? <a href={href}>{r.name}</a> : r.name}{requiredNames.has(r.name) && <> <Label size="sm">Required</Label></>}{r.void && <span class="check-void small"> · githost must run it</span>}{r.detail && <span class="muted small"> · {r.run ? r.detail : <q class="check-said">{r.detail}</q>}</span>}</span>
             <span class="check-side small muted">{r.run ? <span class="nowrap">run by githost</span> : <span class="check-by">reported by <Who name={r.by.login} kind={r.by.type === "Bot" ? "Bot" : "User"} size={16} forWhom={r.by.agent_owner?.login ?? owners.get(r.by.login)} /></span>}{r.took && <span class="nowrap">· {r.took}</span>}</span>
@@ -148,6 +172,7 @@ const safe = (u: string | null) => (u && (u.startsWith("/") || /^https?:\/\//.te
           </li>
         );
       })}
+      {more !== null && <MoreRow list="checks" n={more.n} noun={["check", "checks"]} href={more.href} kind={more.load ? "next" : "elsewhere"} />}
     </ul>
   </Box>
 )}
@@ -176,6 +201,8 @@ const safe = (u: string | null) => (u && (u.startsWith("/") || /^https?:\/\//.te
   @media (min-width: 48rem) {
     .checks-req-list, :global(.checks .box-rows) { display: grid; grid-template-columns: max-content minmax(0, 1fr) auto auto; }
     .check-row { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: baseline; }
+    /* The "N more checks" row spans the list, as a row of its own. */
+    .checks-req-list > :global(.more-row), :global(.checks .box-rows > .more-row) { grid-column: 1 / -1; }
   }
   .check-side { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-2); }
   .check-void { color: var(--fg-attention); font-weight: var(--fw-normal); }
