@@ -90,7 +90,7 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
     return job;
   };
   const start = async (agent: string, goal: J | null, message: string | null) =>
-    String((await call("POST", `/api/v3/users/${agent}/sessions`, { runner, ...(goal ? { goal } : {}), ...(message ? { message } : {}) }, ines)).id);
+    String((await call("POST", `/api/v3/users/${agent}/sessions`, { runner, ...(goal !== null ? { goal } : {}), ...(message !== null && message !== "" ? { message } : {}) }, ines)).id);
   const report = (sessions: J[], folders: J[]) => R("POST", "/report", { sessions, folders, disk_free: 182_400_000_000 });
   const goal = { repo: "acceptance/atlas", number: a.issue };
 
@@ -116,11 +116,10 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
   // scout: a start that failed, then a session that ran a turn and went to sleep.
   await step("scout's sessions", async () => {
     await clock(30 * 60);
-    const failed = await start("scout", null, "Survey the open issues and say which are duplicates.");
+    await start("scout", null, "Survey the open issues and say which are duplicates.");
     await clock(30 * 60 - 1);
     const { job } = (await R("POST", "/jobs/take", { wait: 0 })) as { job: J };
     await R("POST", `/jobs/${String(job.id)}/ack`, { ok: false, error: "claude: not logged in on this machine" });
-    void failed;
     await clock(5 * 60);
     const s = await start("scout", { repo: "acceptance/atlas", path: "projects/geocoding/issues/duplicates.md" }, "Survey the open issues and say which are duplicates.");
     await clock(5 * 60 - 1);

@@ -243,10 +243,10 @@ export default function Transcript(p: Props) {
           if (tick++ % STATE_EVERY === 0) {
             const sr = await fetch(`/api/v3/users/${encodeURIComponent(p.agent)}/sessions`, { credentials: "same-origin", headers: { accept: "application/json" } });
             if (sr.ok) {
-              const all = (await sr.json()) as { state: string; session: string | null; sessions: { id: string; state: string; unheard_since?: string | null; ended_at?: string | null }[] };
+              const all = await sr.json<{ state: string; session: string | null; sessions: { id: string; state: string; unheard_since?: string | null; ended_at?: string | null }[] }>();
               const me = all.sessions.find((x) => x.id === p.session);
-              if (me) {
-                const st = me.state === "running" && me.unheard_since ? "unheard" : me.state;
+              if (me !== undefined) {
+                const st = me.state === "running" && me.unheard_since !== undefined && me.unheard_since !== null ? "unheard" : me.state;
                 setState(st);
                 ended = st === "ended";
               }
@@ -254,7 +254,7 @@ export default function Transcript(p: Props) {
             const q = new URLSearchParams({ last: "30", limit: "30", types: SHOWN_TYPES });
             const ar = await fetch(`/api/agents/${encodeURIComponent(p.agent)}/activity?${q}`, { credentials: "same-origin", headers: { accept: "application/json" } });
             if (ar.ok) {
-              const ev = ((await ar.json()) as EventPage).events;
+              const ev = (await ar.json<EventPage>()).events;
               const now = sessionActs(ev, { id: p.session, start: p.start, end: null, url: p.page });
               setActs((prev) => {
                 const have = new Set(prev.map((a) => a.key));
@@ -282,14 +282,13 @@ export default function Transcript(p: Props) {
     // One loop for the page's life: it reads the session's first state, and stops itself once the session has ended.
   }, []);
 
-  // The page's header names the state too (server-rendered StateLabel in #ss-state): keep it true.
+  // The page's header names the state too (server-rendered StateLabel #ss-state): keep it true.
   const firstState = useRef(p.state);
   useEffect(() => {
     if (state === firstState.current) return;
     firstState.current = state;
-    const el = document.getElementById("ss-state");
-    const label = el?.querySelector(".state");
-    if (!label) return;
+    const label = document.getElementById("ss-state");
+    if (label === null) return;
     const l = lookOf(state, "session");
     label.className = label.className.replace(/label-\w+/, `label-${l.v}`);
     label.innerHTML = `<svg class="octicon" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false">${ICONS[l.icon]}</svg>${l.word ?? state}`;

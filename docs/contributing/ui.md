@@ -283,7 +283,9 @@ sample (repo, pull, issue, commit, run, job, workflow).
 | `profilePath(login)`, `agentPath(login)`, `accountPath(login, kind)` | `/<login>` (a user; `/agents/<login>` answers 301 here), `/agents/<login>` (an agent), whichever the kind says               | `/<login>` (users, bots, orgs)                                      |
 | `orgPath`, `teamPath`, `orgPeoplePath`, `yourOrgsPath`               | `/<org>` (also a user's profile; an agent's login redirects to its page), `/orgs/<org>/teams`, `/orgs/<org>/people`, `/orgs` | same (GitHub: `/settings/organizations` for the last)               |
 | `orgSettingsPath(org, q?)`                                           | `/orgs/<org>/settings[?team=]`                                                                                               | `/organizations/<org>/settings`                                     |
-| `settingsPath(section?)`                                             | —                                                                                                                            | `/settings[/profile\|tokens\|agents]`                               |
+| `settingsPath(section?)`                                             | —                                                                                                                            | `/settings[/profile\|tokens\|agents\|runners]`|
+| `runnersPath(org?, id?)`                                             | `/settings/runners[/<id>]`, `/orgs/<org>/settings/runners[/<id>]`                                                            | `/settings/actions/runners`, `/organizations/<org>/settings/actions/runners`|
+| `sessionsPath(login, q?)`, `sessionPath(login, id)`                  | `/agents/<login>?tab=sessions`, `/agents/<login>/sessions/<id>` (an agent's sessions on a runner; the run page)              | —                   |
 | `newRepoPath(owner?)`                                                | `/new[?owner=]`                                                                                                              | same                                                                |
 | `notificationsPath()`                                                | `/notifications`                                                                                                             | same                                                                |
 | `searchPath(q?, type?)`                                              | `/search?q=`                                                                                                                 | same                                                                |
@@ -826,13 +828,16 @@ Each page's ceiling (the shell's 2 included), measured at the worst case:
 | `[owner]/[repo]/settings/index.astro`           | 6       |
 | `[owner]/[repo]/tree.astro`                     | 6       |
 | `activity.astro`                                | 3       |
-| `agents/[name].astro`                           | 5       |
-| `agents/index.astro`                            | 4       |
+| `agents/[name].astro`                           | 7       |
+| `agents/[name]/sessions/[id].astro`             | 7       |
+| `agents/index.astro`                            | 6       |
 | `index.astro`                                   | 6       |
 | `new.astro`                                     | 4       |
 | `notifications/index.astro`                     | 4       |
 | `orgs/[org]/people.astro`                       | 5       |
 | `orgs/[org]/settings.astro`                     | 9       |
+| `orgs/[org]/settings/runners/[id].astro`        | 4       |
+| `orgs/[org]/settings/runners/index.astro`       | 4       |
 | `orgs/[org]/teams/index.astro`                  | 4       |
 | `orgs/index.astro`                              | 3       |
 | `pulls.astro`                                   | 3       |
@@ -844,6 +849,8 @@ Each page's ceiling (the shell's 2 included), measured at the worst case:
 | `settings/agents.astro`                         | 3       |
 | `settings/index.astro`                          | 2       |
 | `settings/profile.astro`                        | 3       |
+| `settings/runners/[id].astro`                   | 3       |
+| `settings/runners/index.astro`                  | 4       |
 | `settings/tokens.astro`                         | 4       |
 | `signin.astro`                                  | 1       |
 | `signout.astro`                                 | 3       |

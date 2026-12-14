@@ -60,7 +60,7 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
     <div class="stack">
       {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
       <PageHeader title={title}>
-        <span slot="status" id="ss-state"><StateLabel kind="session" state={state} /></span>
+        <StateLabel slot="status" id="ss-state" kind="session" state={state} />
         {canAct && (
           <Fragment slot="actions">
             {s.state === "asleep" && (
