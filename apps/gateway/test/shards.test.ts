@@ -126,4 +126,32 @@ describe("event shards", () => {
       login: "own",
     });
   });
+
+  it("every send to a sharded queue picks its shard: no source names one's binding on env directly", () => {
+    // Vite's glob: every gateway source's text. Asking whether one is bound at all is fine. A send through `env.NOTIFY_DELIVER` (or any of
+    // Sharded) lands in shard 0 whatever the tenant; shardQueue, sameShard or keyedQueue pick it.
+    const sources = import.meta.glob<string>("../src/**/*.ts", {
+      query: "?raw",
+      import: "default",
+      eager: true,
+    });
+    expect(Object.keys(sources).length).toBeGreaterThan(100);
+    const direct =
+      /\benv\.(EVENTS|INDEX_QUEUE|CI_QUEUE|COLLAB_QUEUE|NOTIFY_QUEUE|NOTIFY_DELIVER|HOOKS_QUEUE|HOOK_DELIVERIES|PUSHED_QUEUE|SEARCH_INDEX)\b(?!\s*[!=]==\s*undefined)/;
+    // The administrator's reindex: a page of 100 to shard 0 in one sendBatch (ARCHITECTURE "Shards").
+    const allowed = new Set(["../src/search/metaapi.ts"]);
+    const hits = Object.entries(sources).flatMap(([path, text]) =>
+      allowed.has(path)
+        ? []
+        : text
+            .split("\n")
+            .map((line, i) => [line, i] as const)
+            .filter(
+              ([line]) =>
+                direct.test(line) && !line.trimStart().startsWith("//"),
+            )
+            .map(([line, i]) => `${path}:${i + 1}: ${line.trim()}`),
+    );
+    expect(hits).toEqual([]);
+  });
 });
