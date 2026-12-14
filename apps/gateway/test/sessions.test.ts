@@ -50,15 +50,22 @@ const user = async (login: string) =>
 const tokenFor = async (agent: string) =>
   as(
     String(
-      (await ok("POST", `/api/principals/${agent}/token`, undefined, ADMIN))
-        .token,
+      (
+        await ok(
+          "POST",
+          `/api/principals/${encodeURIComponent(agent)}/token`,
+          undefined,
+          ADMIN,
+        )
+      ).token,
     ),
   );
 
 /** A person, their agent, and their runner. */
 async function setup(p: string, capacity = 2) {
   const person = await user(p);
-  const agent = `${p}-agent`;
+  // The person's agent: `<person>/<person>-agent` (scoped agents).
+  const agent = `${p}/${p}-agent`;
   await ok("POST", "/api/v3/user/agents", { login: agent }, person);
   const r = await ok(
     "POST",

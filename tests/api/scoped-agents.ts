@@ -35,9 +35,9 @@ interface Thread {
 export async function run(t: Helpers): Promise<void> {
   const { BASE, check, eq, ok, call, git, tmp, mk, bearer, until } = t;
   const expect: Helpers["expect"] = t.expect;
-  const owner = await mk("sco", "human");
+  const owner = await mk("sco", "user");
   // A person whose login is also the name of one of owner's agents: names only, never access.
-  const namesake = await mk("scn", "human");
+  const namesake = await mk("scn", "user");
   const make = (login: string) =>
     call<Agent>("POST", "/api/v3/user/agents", {
       auth: bearer(owner),
