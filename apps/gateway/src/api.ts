@@ -76,7 +76,9 @@ import {
   type RepoRef,
   repoRef,
   invalidLogin,
+  scopedParts,
   validAcceptanceLogin,
+  validAgentName,
   validLogin,
   validRepoName,
   validTeamSlug,
@@ -1243,12 +1245,21 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
         : v.kind === "agent" || v.kind === undefined
           ? "agent"
           : fail(400, "kind must be agent or user");
-    if (kind === "user" ? !validLogin(name) : !validAcceptanceLogin(name))
-      fail(400, invalidLogin("invalid name", name));
     const owner =
       kind === "agent"
         ? (optStr(v.owner, "owner", 100) ?? ACCEPTANCE_ORG)
         : null;
+    // An owned agent's `owner/name` (a restore's: scripts/backup.ts) only under that owner.
+    const scoped = kind === "agent" ? scopedParts(name) : null;
+    if (
+      kind === "user"
+        ? !validLogin(name)
+        : scoped !== null
+          ? scoped.owner.toLowerCase() !== (owner ?? "").toLowerCase() ||
+            !validAgentName(scoped.name)
+          : !validAcceptanceLogin(name)
+    )
+      fail(400, invalidLogin("invalid name", name));
     // An empty owner names no one: refused here, so "no owner" has one form (null) downstream.
     if (owner === "") fail(422, "owner must be a user or organization");
     const listing = listingOwner(owner);

@@ -16,7 +16,7 @@ import { fileURLToPath } from "node:url";
 import { Octokit } from "@octokit/rest";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { must, type Helpers } from "./types.ts";
+import { must, obj, str, type Helpers } from "./types.ts";
 import { defaultOrder } from "./order.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -1175,7 +1175,7 @@ export async function v3Checks(t: Helpers) {
         login: `v3-mobot-${stamp}`,
       });
       eq(moMade.status, 201, "mo's agent");
-      const moBot = moMade.data.login;
+      const moBot = str(obj(moMade.data).login, "the agent's login");
       eq(moBot, `${mo.name}/v3-mobot-${stamp}`, "its full login");
       const ib = await asUma.rest.repos.addCollaborator({
         ...own,
@@ -1993,13 +1993,15 @@ export async function v3Checks(t: Helpers) {
     "v3 (octokit): agents: repos_count and pushed_at on the list, paged by after",
     async () => {
       // Two of uma's agents; one is a collaborator on a1. Neither has pushed.
-      const [b1, b2] = await Promise.all(
+      const made = await Promise.all(
         [`uma-b1-${R}`, `uma-b2-${R}`].map(async (login) => {
           const r = await asUma.request("POST /user/agents", { login });
           eq(r.status, 201, `created ${login}`);
-          return r.data.login;
+          return str(obj(r.data).login, "the agent's login");
         }),
       );
+      const b1 = must(made[0], "the first agent");
+      const b2 = must(made[1], "the second agent");
       await asUma.rest.repos.addCollaborator({
         owner: org,
         repo: "a1",
