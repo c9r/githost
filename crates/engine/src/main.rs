@@ -51,7 +51,13 @@ type Res<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 struct Cfg {
     data: PathBuf,
     gateway: String,
-    secret: String,
+    /// The key the gateway's calls carry (`x-githost-secret`): GITHOST_ENGINE_SECRET, derived from the
+    /// gateway's INTERNAL_SECRET, which the engine never holds (it parses anyone's packs).
+    inbound: String,
+    /// This request's egress token (`x-githost-egress`, the gateway's engineFetch): what the engine's
+    /// own calls to /internal carry. It reaches only the repository the request is about: its own
+    /// prefix to write, and the pack prefixes the request names to read. Empty outside a request.
+    egress: String,
     /// Serializes cache fills so two requests don't download the same pack.
     fill: Arc<Mutex<()>>,
 }
@@ -75,10 +81,13 @@ fn main() {
             _ => panic!("unknown argument {a}"),
         }
     }
-    let secret = std::env::var("GITHOST_INTERNAL_SECRET").expect("GITHOST_INTERNAL_SECRET");
+    // Two keys derived from the gateway's INTERNAL_SECRET (scripts/serve.ts, src/container.ts), never
+    // the secret itself: one the gateway's calls carry, and the image proxy's, which signs URLs.
+    let inbound = std::env::var("GITHOST_ENGINE_SECRET").expect("GITHOST_ENGINE_SECRET");
+    let proxy = std::env::var("GITHOST_PROXY_KEY").expect("GITHOST_PROXY_KEY");
     std::fs::create_dir_all(&data).expect("data dir");
-    markdown::init_proxy(&secret);
-    let cfg = Cfg { data, gateway, secret, fill: Arc::default() };
+    markdown::init_proxy(&proxy).expect("GITHOST_PROXY_KEY: 64 hex digits");
+    let cfg = Cfg { data, gateway, inbound, egress: String::new(), fill: Arc::default() };
     highlight::warm();
     let server = tiny_http::Server::http(&listen).expect("listen");
     println!("engine listening on {}", server.server_addr().to_ip().expect("ip address"));
@@ -183,10 +192,13 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
         req.respond(tiny_http::Response::from_string("ok")).ok();
         return;
     }
-    if !header(&req, "x-githost-secret").is_some_and(|s| secret_eq(s.as_bytes(), cfg.secret.as_bytes())) {
+    // An empty key opens nothing.
+    if cfg.inbound.is_empty() || !header(&req, "x-githost-secret").is_some_and(|s| secret_eq(s.as_bytes(), cfg.inbound.as_bytes())) {
         respond_json(req, 403, &serde_json::json!({"error": "forbidden"}));
         return;
     }
+    // This request's calls to the gateway carry its egress token, and nothing else.
+    let cfg = &Cfg { egress: header(&req, "x-githost-egress").unwrap_or_default().to_string(), ..cfg.clone() };
     // What the engine holds in memory now and at most since it started (engine-ceiling: a
     // container's size is the peak of what it serves).
     if url == "/memory" {
@@ -502,7 +514,7 @@ fn index_in(pack_dir: &Path, reader: &mut dyn std::io::BufRead) -> Res<gix_pack:
 /// arrives: the indexer's file is the only copy (a failed download leaves none).
 fn fetch_and_index(cfg: &Cfg, repo: &str, key: &str) -> Res<gix_pack::bundle::write::Outcome> {
     let resp = ureq::get(format!("{}/internal/packs/{}", cfg.gateway, key))
-        .header("x-githost-secret", &cfg.secret)
+        .header("x-githost-egress", &cfg.egress)
         .call()?;
     index_into(cfg, repo, &mut BufReader::with_capacity(1 << 20, resp.into_body().into_reader()))
 }
@@ -541,7 +553,7 @@ pub(crate) fn upload_to(cfg: &Cfg, base: &str, key: &str, path: &Path) -> Res<()
     let mut buf = vec![0u8; size.min(PART)];
     if size <= PART {
         file.read_exact(&mut buf)?;
-        ureq::put(&base).header("x-githost-secret", &cfg.secret).send(&buf[..])?;
+        ureq::put(&base).header("x-githost-egress", &cfg.egress).send(&buf[..])?;
         return Ok(());
     }
     #[derive(serde::Deserialize)]
@@ -551,7 +563,7 @@ pub(crate) fn upload_to(cfg: &Cfg, base: &str, key: &str, path: &Path) -> Res<()
     }
     let started: Started = serde_json::from_str(
         &ureq::post(format!("{base}/uploads"))
-            .header("x-githost-secret", &cfg.secret)
+            .header("x-githost-egress", &cfg.egress)
             .send_empty()?
             .body_mut()
             .read_to_string()?,
@@ -570,7 +582,7 @@ pub(crate) fn upload_to(cfg: &Cfg, base: &str, key: &str, path: &Path) -> Res<()
             let tp = std::time::Instant::now();
             let part: serde_json::Value = serde_json::from_str(
                 &ureq::put(format!("{up}/{n}"))
-                    .header("x-githost-secret", &cfg.secret)
+                    .header("x-githost-egress", &cfg.egress)
                     .send(&buf[..len])?
                     .body_mut()
                     .read_to_string()?,
@@ -585,13 +597,13 @@ pub(crate) fn upload_to(cfg: &Cfg, base: &str, key: &str, path: &Path) -> Res<()
             let tc = std::time::Instant::now();
             let _done = RunOnDrop(move || eprintln!("upload: complete in {:?}", tc.elapsed()));
             ureq::post(format!("{up}/complete"))
-                .header("x-githost-secret", &cfg.secret)
+                .header("x-githost-egress", &cfg.egress)
                 .header("content-type", "application/json")
                 .send(&serde_json::to_vec(&parts)?[..])?;
             Ok(())
         }
         Err(e) => {
-            ureq::delete(&up).header("x-githost-secret", &cfg.secret).call().ok();
+            ureq::delete(&up).header("x-githost-egress", &cfg.egress).call().ok();
             Err(e)
         }
     }
@@ -1018,11 +1030,11 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
             Some(len) => {
                 let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(16);
                 let url = format!("{}/internal/packs/{}", cfg.gateway, r.key);
-                let secret = cfg.secret.clone();
+                let egress = cfg.egress.clone();
                 let put = std::thread::spawn(move || -> Res<u64> {
                     let mut body = ChannelReader { rx, buf: Vec::new(), at: 0, sent: 0 };
                     ureq::put(&url)
-                        .header("x-githost-secret", &secret)
+                        .header("x-githost-egress", &egress)
                         .header("content-length", &len.to_string())
                         .send(ureq::SendBody::from_reader(&mut body))?;
                     // What R2 stored is what went through the channel: exactly the declared length, or not trusted.
@@ -1285,7 +1297,7 @@ fn discard_upload(cfg: &Cfg, new_pack: Option<(String, gix_pack::bundle::write::
 /// Delete `packs/<key>` from R2 through the gateway (one R2 call); best effort, as is the
 /// gateway's own delete of a refused pack.
 fn delete_object(cfg: &Cfg, key: &str) {
-    if let Err(e) = ureq::delete(format!("{}/internal/packs/{}", cfg.gateway, key)).header("x-githost-secret", &cfg.secret).call() {
+    if let Err(e) = ureq::delete(format!("{}/internal/packs/{}", cfg.gateway, key)).header("x-githost-egress", &cfg.egress).call() {
         eprintln!("delete {key}: {e}");
     }
 }
@@ -1773,7 +1785,7 @@ fn import(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Value> {
         return Err("invalid import object".into());
     }
     let resp = ureq::get(format!("{}/internal/imports/{}", cfg.gateway, r.object))
-        .header("x-githost-secret", &cfg.secret)
+        .header("x-githost-egress", &cfg.egress)
         .call()?;
     let mut reader = BufReader::with_capacity(1 << 20, resp.into_body().into_reader());
     let mut refs = Vec::new();
@@ -2232,7 +2244,7 @@ mod drop_merged_tests {
     #[test]
     fn drops_merged_packs_but_not_kept_or_output() {
         let data = std::env::temp_dir().join(format!("drop-merged-{}", std::process::id()));
-        let cfg = Cfg { data: data.clone(), gateway: String::new(), secret: String::new(), fill: Arc::default() };
+        let cfg = Cfg { data: data.clone(), gateway: String::new(), inbound: String::new(), egress: String::new(), fill: Arc::default() };
         let (r, k) = ("r", |n: &str| format!("r/{n}.pack"));
         put(&cfg, r, &k("kept"), "aaaa");
         put(&cfg, r, &k("m1"), "bbbb");
@@ -2275,7 +2287,7 @@ mod staging_tests {
     fn live_list_adopts_staged_pack_without_fetching() {
         let data = std::env::temp_dir().join(format!("adopt-{}", std::process::id()));
         // No gateway: a fetch from R2 would fail, so success means the staged pack was adopted.
-        let cfg = Cfg { data: data.clone(), gateway: "http://127.0.0.1:1".into(), secret: String::new(), fill: Arc::default() };
+        let cfg = Cfg { data: data.clone(), gateway: "http://127.0.0.1:1".into(), inbound: String::new(), egress: String::new(), fill: Arc::default() };
         let (r, key) = ("r", "r/1-a.pack".to_string());
         let st = stage(&cfg, r, &key, "abcd");
         ensure_packs(&cfg, r, std::slice::from_ref(&key)).unwrap();
@@ -2288,7 +2300,7 @@ mod staging_tests {
     #[test]
     fn sweep_drops_only_old_stages() {
         let data = std::env::temp_dir().join(format!("sweep-{}", std::process::id()));
-        let cfg = Cfg { data: data.clone(), gateway: String::new(), secret: String::new(), fill: Arc::default() };
+        let cfg = Cfg { data: data.clone(), gateway: String::new(), inbound: String::new(), egress: String::new(), fill: Arc::default() };
         let r = "r";
         let old = stage(&cfg, r, "r/1-old.pack", "aaaa");
         let new = stage(&cfg, r, "r/2-new.pack", "bbbb");
