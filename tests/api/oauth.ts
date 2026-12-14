@@ -538,8 +538,13 @@ export async function run(t: Helpers): Promise<void> {
           !html.includes("\u202E"),
         "names the client, unverified",
       );
+      // The site-wide policy, with the consent page's form-action among its directives.
+      const formAction = (page.headers.get("content-security-policy") ?? "")
+        .split(/[;,]/)
+        .map((d) => d.trim())
+        .filter((d) => d.startsWith("form-action"));
       eq(
-        page.headers.get("content-security-policy"),
+        formAction.join(" | "),
         `form-action 'self' ${cbase}`,
         "form-action: githost and the client's origin only",
       );
