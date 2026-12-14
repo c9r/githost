@@ -7437,6 +7437,16 @@ try {
         `start: ${started.status} ${started.location}`,
       );
       const sid = page.split("/").at(-1)!;
+      // A link that encodes the login's slash serves the same page.
+      const enc = await b.get(`/agents/ada%2Fada-runs/sessions/${sid}`);
+      expect(
+        enc.status === 200 && enc.html.includes("Starting"),
+        `the encoded session URL: ${enc.status}`,
+      );
+      expect(
+        raw.status === 301 && raw.location === `${page}?x=1`,
+        `the raw-slash session URL: ${raw.status} ${raw.location}`,
+      );
       r = await b.get(page);
       expect(
         r.status === 200 && r.html.includes("Starting"),

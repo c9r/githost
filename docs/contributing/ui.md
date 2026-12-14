@@ -870,8 +870,8 @@ Each page's ceiling (the shell's 2 included), measured at the worst case:
 | `[owner]/[repo]/settings/index.astro`           | 6       |
 | `[owner]/[repo]/tree.astro`                     | 6       |
 | `activity.astro`                                | 3       |
-| `agents/[name].astro`                           | 7       |
-| `agents/[name]/sessions/[id].astro`             | 7       |
+| `agents/[...name].astro`                        | 7       |
+| `agents/[...name]/sessions/[id].astro`          | 7       |
 | `agents/index.astro`                            | 6       |
 | `index.astro`                                   | 6       |
 | `new.astro`                                     | 4       |
