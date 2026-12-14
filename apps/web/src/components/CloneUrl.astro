@@ -1,7 +1,9 @@
 ---
 /**
  * A URL to copy (clone URL, remote): a read-only input that keeps it on one line, scrolled rather
- * than wrapped, with a copy button (shown once the page's script runs) and a polite "Copied".
+ * than wrapped, with a copy button (shown once the page's script runs). Copying turns its icon to a
+ * check for a moment and says "Copied" politely; if the browser won't copy, the URL is selected and
+ * the status says so.
  * Selecting the input selects the whole URL. Used in the Code ▾ menu and in About.
  *
  * @example <CloneUrl id="clone-url" url={url} label="HTTPS" />
@@ -27,7 +29,7 @@ const { id, url, label = "Clone URL", labelHidden = false, copyLabel = "Copy the
   <label for={id} class:list={["clone-label", { "sr-only": labelHidden }]}>{label}</label>
   <div class="input-group">
     <input id={id} class="input mono" type="text" readonly value={url} data-select-all spellcheck="false" />
-    <button type="button" class:list={["btn", { "btn-sm": size === "sm" }]} data-copy={id} hidden><Icon name="copy" /><span class="sr-only">{copyLabel}</span></button>
+    <button type="button" class:list={["btn", "copy-btn", { "btn-sm": size === "sm" }]} data-copy={id} hidden><Icon name="copy" class="copy-i" /><Icon name="check" class="copied-i" /><span class="sr-only">{copyLabel}</span></button>
   </div>
   <p class="sr-only" role="status"><span class="copy-status"></span></p>
 </div>

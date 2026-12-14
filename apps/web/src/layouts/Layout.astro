@@ -250,15 +250,21 @@ const current: SectionKey | null = section === "reviews" || section === "pulls" 
         b.addEventListener("click", async () => {
           const src = document.getElementById(b.dataset.copy!) as HTMLInputElement | null;
           if (!src) return;
+          const status = b.closest("[data-copy-scope]")?.querySelector(".copy-status");
+          const say = (text: string) => {
+            if (status === null || status === undefined) return;
+            status.textContent = text;
+            setTimeout(() => (status.textContent = ""), 2000);
+          };
           try {
             await navigator.clipboard.writeText(src.value ?? src.textContent ?? "");
-            const label = b.closest("[data-copy-scope]")?.querySelector(".copy-status");
-            if (label) {
-              label.textContent = "Copied";
-              setTimeout(() => (label.textContent = ""), 2000);
-            }
+            // Seen as well as heard: the icon turns to a check for as long as the status holds.
+            b.dataset.copied = "";
+            setTimeout(() => delete b.dataset.copied, 2000);
+            say("Copied");
           } catch {
             src.select?.();
+            say("Couldn't copy: it's selected, to copy yourself");
           }
         });
       }
