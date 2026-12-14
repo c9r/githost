@@ -862,6 +862,7 @@ async function applySuggestions(
             : { ref: headRef, oid: headTip ?? ZERO_ID },
         pusher: { name: c.actor.name, kind: c.actor.kind },
         admin: false,
+        registering: () => c.stub.pushHookRegistering(),
         bundleCode: async (bundle) => {
           const code = await c.stub.pushHookBundle(bundle);
           if (code === null)

@@ -1,12 +1,14 @@
 // Push hooks on receive-pack (program project/hooks notebooks/design.md): after the engine's check
 // and githost's own policy, before the CAS. The default branch's current registration judges every
 // push (never the pushed commits' own). Subrequests: none when nothing matches; one Loader call when
-// a program hook matches (plus one Repo DO call for the code on a cold isolate); one Loader call
-// when the push registers a new register.ts. All fixed, whatever the push carries.
+// a program hook matches (plus one Repo DO call for the code on a cold isolate); one Repo DO call
+// (the day's count) and one Loader call when the push registers a new register.ts. All fixed,
+// whatever the push carries.
 import type { Env } from "../env";
 import { ZERO_ID } from "../wire";
 import { mainModule, RUNTIME_VERSION } from "./sandbox";
 import { checkRef, checkRegistered, registrationProblem } from "./check";
+import type { Registering } from "./store";
 import {
   type Builtins,
   type EngineChange,
@@ -164,6 +166,7 @@ export async function register(
   repoKey: string,
   g: EngineGithost,
   current: Registration | null = null,
+  admit?: () => Promise<Registering>,
 ): Promise<Registered | string> {
   if (g.tree === undefined)
     return {
@@ -195,6 +198,11 @@ export async function register(
     if ("error" in stripped) return stripped.error;
     code = stripped.code;
     bundle = g.register.oid;
+    // A new Dynamic Worker: counted against the day's (store.ts REGISTERING_PER_DAY).
+    if (admit !== undefined) {
+      const a = await admit();
+      if (!a.ok) return pastRegistering(a);
+    }
     const got = await callLoader<unknown>(
       env,
       repoKey,
@@ -216,6 +224,14 @@ export async function register(
   )
     return `register.ts registers too many matchers: at most ${MAX_MATCHERS} hooks of ${MAX_GLOBS} globs, ${MAX_SPEC} bytes in all. Combine hooks, or use broader globs.`;
   return { write: { ref: g.ref, registration, code }, warnings };
+}
+
+/** The refusal past the day's registrations: when it resets, and the ways out that stay open. */
+export function pastRegistering(a: Registering): string {
+  const left = Math.max(0, a.resets - Date.now());
+  const h = Math.floor(left / 3_600_000);
+  const m = Math.ceil((left % 3_600_000) / 60_000);
+  return `this repository has registered ${a.count} new register.ts today, the most a day (${a.limit}). The count starts again at ${new Date(a.resets).toISOString().slice(11, 16)} UTC, in ${h > 0 ? `${h} h ` : ""}${m} min. Until then an admin can still push past today's hooks with -o ${SKIP_OPTION}=skip, or remove .githost/register.ts: neither registers anything.`;
 }
 
 // ---- the Loader ----
@@ -297,6 +313,8 @@ export interface JudgeInput {
   skip: boolean;
   /** register.ts's code, for a cold isolate (one Repo DO call). */
   bundleCode: (bundle: string) => Promise<string>;
+  /** Admit and count a registering push (one Repo DO call, only when the push brings a new register.ts). */
+  registering: () => Promise<Registering>;
 }
 
 const refusalLine = (ref: string, v: { refuse: string; by: string }) => {
@@ -345,7 +363,7 @@ export async function judge(x: JudgeInput): Promise<Judged> {
     } else {
       let made: Registered | string;
       try {
-        made = await register(x.env, x.repoKey, g, x.reg);
+        made = await register(x.env, x.repoKey, g, x.reg, x.registering);
       } catch (e) {
         made = `register.ts couldn't run: ${e instanceof Error ? e.message : String(e)}`;
       }

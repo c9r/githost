@@ -344,6 +344,7 @@ function judgeMerge(
           : { ref: headRef, oid: headTip ?? ZERO_ID },
       pusher: { name: actor.name, kind: actor.kind },
       admin: who.admin,
+      registering: () => stub.pushHookRegistering(),
       bundleCode: async (bundle) => {
         const code = await stub.pushHookBundle(bundle);
         if (code === null)

@@ -3,7 +3,10 @@
 // hook's to forge. The gateway checks what comes back: a forged registration is refused when it's
 // pushed, forged runs, logs and verdicts are capped and named for the hook, and a ref glob can't
 // make the gateway backtrack.
-import { env } from "cloudflare:test";
+import { env, runInDurableObject } from "cloudflare:test";
+import { repoStub } from "../src/env";
+import type { Repo } from "../src/repo";
+import { REGISTERING_PER_DAY } from "../src/pushhooks/store";
 import { describe, expect, it } from "vitest";
 import {
   judge,
@@ -53,6 +56,7 @@ function input(
     admin: false,
     skip: false,
     bundleCode: async () => r.code,
+    registering: async () => ({ ok: true, count: 1, limit: 100, resets: 0 }),
     ...more,
   };
 }
@@ -191,5 +195,122 @@ describe("push hooks, hostile", () => {
     expect(refMatches("refs/heads/*/x", "refs/heads/a/b/x")).toBe(false);
     expect(refMatches("refs/heads/a*b*c", "refs/heads/axxbyyc")).toBe(true);
     expect(refMatches("refs/heads/a.c", "refs/heads/abc")).toBe(false);
+  });
+
+  it("registers at most REGISTERING_PER_DAY new register.ts a day; removing it counts nothing", async () => {
+    const r = await registered(
+      `export function register(on) { on("push", function no() { return { refuse: "no" }; }); }`,
+    );
+    const resets = Date.UTC(2026, 11, 14);
+    let admitted = 0;
+    const full = async () => {
+      admitted++;
+      return {
+        ok: false,
+        count: REGISTERING_PER_DAY,
+        limit: REGISTERING_PER_DAY,
+        resets,
+      };
+    };
+    const g = {
+      ref: "refs/heads/main",
+      tree: "d".repeat(40),
+      outside: false,
+      register: {
+        oid: "f".repeat(40),
+        source: "export function register(on) {}",
+      },
+    };
+    const past = await judge(
+      input(r, { githost: g }, { admin: true, registering: full }),
+    );
+    expect(admitted).toBe(1);
+    expect(past.registration).toBeUndefined();
+    const line = past.lines.join("\n");
+    expect(line).toMatch(
+      /registered 100 new register\.ts today, the most a day \(100\)/,
+    );
+    expect(line).toMatch(/starts again at 00:00 UTC/);
+    expect(line).toMatch(
+      /-o githost\.hooks=skip, or remove \.githost\/register\.ts/,
+    );
+    // The way out: removing register.ts registers nothing, so it isn't counted or refused.
+    const removed = await judge(
+      input(
+        r,
+        { githost: { ...g, register: undefined } },
+        { admin: true, registering: full },
+      ),
+    );
+    expect(admitted).toBe(1);
+    expect(removed.refused.size).toBe(0);
+    expect(removed.registration?.registration?.hooks).toEqual([]);
+    // A config edit with register.ts unchanged runs no Loader, so it isn't counted either.
+    const config = await judge(
+      input(
+        r,
+        {
+          githost: {
+            ...g,
+            register: { oid: r.reg.bundle ?? "", source: r.code },
+          },
+        },
+        { admin: true, registering: full },
+      ),
+    );
+    expect(admitted).toBe(1);
+    expect(config.refused.size).toBe(0);
+  });
+
+  it("the Repo DO counts registrations per UTC day, and refuses past the day's", async () => {
+    await runInDurableObject(
+      repoStub(env, "acc-hostile/registering"),
+      (repo: Repo) => {
+        let last = repo.pushHookRegistering();
+        expect(last).toMatchObject({
+          ok: true,
+          count: 1,
+          limit: REGISTERING_PER_DAY,
+        });
+        for (let i = 1; i < REGISTERING_PER_DAY; i++)
+          last = repo.pushHookRegistering();
+        expect(last).toMatchObject({ ok: true, count: REGISTERING_PER_DAY });
+        const over = repo.pushHookRegistering();
+        expect(over.ok).toBe(false);
+        expect(over.count).toBe(REGISTERING_PER_DAY);
+        expect(over.resets % 86_400_000).toBe(0);
+        expect(repo.pushHookRunList(1).registering.count).toBe(
+          REGISTERING_PER_DAY,
+        );
+      },
+    );
+  });
+});
+
+describe("push hooks, register.ts's top level", () => {
+  it("runs inside a call: a throw there is register.ts's, refusing as it registers and as it judges", async () => {
+    const { made } = await tryRegister(
+      `throw new Error("top level"); export function register(on) {}`,
+    );
+    expect(made).toBe("register.ts: top level");
+    // A push whose isolate loads a top level that throws (a new isolate, here another key's).
+    const r = await registered(
+      `export function register(on) { on("push", function h() {}); }`,
+    );
+    const got = await judge(
+      input(
+        r,
+        {},
+        {
+          repoKey: `${r.key}-cold`,
+          bundleCode: async () =>
+            `throw new Error("on load"); export function register(on) {}`,
+        },
+      ),
+    );
+    expect(got.refused.get("refs/heads/main")).toBe(
+      "refused: register.ts failed",
+    );
+    expect(got.lines.join("\n")).toMatch(/register\.ts threw: on load/);
   });
 });

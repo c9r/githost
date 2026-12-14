@@ -310,13 +310,18 @@ export const RUNTIME_VERSION = (() => {
 export function mainModule(): string {
   // `__name`: esbuild's keepNames helper, which wrangler's bundle references inside functions;
   // the shipped source has no module around it to define it.
+  // register.ts is imported on the first call, not as the isolate starts: its top level then runs
+  // inside a call, under the Loader's cpuMs, rather than in a startup the docs don't say is capped
+  // (program project/hooks issues/stranger-safety-review.md R7). A top level that throws is
+  // register.ts throwing, said as the runtime says it.
   return `import { WorkerEntrypoint } from "cloudflare:workers";
-import * as program from "./register.js";
 const __name = (f) => f;
 const runtime = (${RUNTIME_SOURCE})();
+const threw = (e) => ({ register() { throw e; } });
+const load = () => import("./register.js").catch(threw);
 export default class extends WorkerEntrypoint {
-  register() { return runtime.register(program); }
-  push(input) { return runtime.push(program, input); }
+  async register() { return runtime.register(await load()); }
+  async push(input) { return runtime.push(await load(), input); }
 }
 `;
 }

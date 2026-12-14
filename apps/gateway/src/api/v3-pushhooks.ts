@@ -23,6 +23,12 @@ async function listPushHooks(c: V3Ctx): Promise<Response> {
             hooks: reg.hooks,
             builtins: reg.builtins,
           },
+    // New register.ts files registered today (UTC), of the day's limit (docs/using/hooks.md).
+    registering: {
+      today: got.registering.count,
+      limit: got.registering.limit,
+      resets_at: iso(got.registering.resets),
+    },
     runs: got.runs.map((r) => ({
       id: r.seq,
       ref: r.ref,

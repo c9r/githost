@@ -618,6 +618,7 @@ export async function receivePack(
     pusher: { name: agent, kind: auth.actor.kind },
     admin,
     skip: skipOpt === "skip",
+    registering: () => stub.pushHookRegistering(),
     bundleCode: async (bundle) => {
       const code = await stub.pushHookBundle(bundle);
       if (code === null) throw new Error("the registration changed meanwhile");

@@ -8,6 +8,7 @@ import { engineFetch } from "../budget";
 import type { Env } from "../env";
 import { registrationProblem } from "./check";
 import { BUILTIN, judge, judged, refMatches, specHeader } from "./push";
+import type { Registering } from "./store";
 import type { EngineHooks, PushHooksWrite, Registration } from "./types";
 
 const GITHOST_DIR = ".githost";
@@ -61,6 +62,8 @@ export interface WriteInput {
   pusher: { name: string; kind: string };
   admin: boolean;
   bundleCode: (bundle: string) => Promise<string>;
+  /** Admit and count a registering commit (push.ts JudgeInput). */
+  registering: () => Promise<Registering>;
 }
 
 export interface WriteVerdict {
@@ -101,6 +104,7 @@ export async function judgeWrite(
     admin: x.admin,
     skip: false,
     bundleCode: x.bundleCode,
+    registering: x.registering,
   });
   return {
     refused: hooked.refused.size > 0 ? hooked.lines.join("\n") : null,

@@ -2934,14 +2934,21 @@ export class Repo extends CountedDurableObject<Env> {
     ph.recordRuns(this.sql, agent, runs, Date.now());
   }
 
-  /** The newest hook runs, newest first (≤ 100), and the registration. One call. */
+  /** Admit and count one registering push (store.ts REGISTERING_PER_DAY). One call. */
+  pushHookRegistering(): ph.Registering {
+    return ph.admitRegistering(this.sql, Date.now());
+  }
+
+  /** The newest hook runs, newest first (≤ 100), the registration, and today's registrations. One call. */
   pushHookRunList(limit: number): {
     registration: Registration | null;
     runs: ph.RunRow[];
+    registering: { count: number; limit: number; resets: number };
   } {
     return {
       registration: ph.readRegistration(this.sql),
       runs: ph.listRuns(this.sql, limit),
+      registering: ph.registeringToday(this.sql, Date.now()),
     };
   }
 
@@ -3154,6 +3161,7 @@ export class Repo extends CountedDurableObject<Env> {
             kind: typeof actor === "string" ? "User" : actor.kind,
           },
           admin: hooks.admin,
+          registering: async () => ph.admitRegistering(this.sql, Date.now()),
           bundleCode: (bundle) => {
             const code = ph.readBundle(this.sql, bundle);
             return code === null
@@ -3557,6 +3565,7 @@ export class Repo extends CountedDurableObject<Env> {
               : { ref: head, oid: headTip },
           pusher: { name: a.name, kind: a.kind },
           admin: req.admin === true,
+          registering: async () => ph.admitRegistering(this.sql, Date.now()),
           bundleCode: (bundle) => {
             const code = ph.readBundle(this.sql, bundle);
             return code === null
