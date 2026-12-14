@@ -13,7 +13,8 @@
 // - POST /subscribe {applicationServerKey} → a PushSubscription's JSON
 // - GET /messages/:id → what reached that subscription, oldest first
 // - POST /gone/:id → the subscription answers 410 from now on (the browser unsubscribed)
-// - GET /stats → {received}: pushes taken (any answer), for counting subrequests
+// - GET /stats[?ids=a,b] → {received}: pushes taken (any answer), for counting subrequests; with
+//   `ids`, only those subscriptions', so test files running at once don't count each other's
 // - GET /refusals → why each refused push was refused
 
 import {
@@ -75,6 +76,8 @@ export class PushService {
   private subs = new Map<string, Sub>();
   private next = 1;
   received = 0;
+  /** Pushes taken by subscription id. */
+  private takenBy = new Map<string, number>();
   /** Why each refused push was refused, newest last (GET /refusals). */
   refusals: string[] = [];
 
@@ -130,9 +133,17 @@ export class PushService {
       return new Response(null, { status: s !== undefined ? 204 : 404 });
     }
     if (req.method === "GET" && route === "stats")
-      return Response.json({ received: this.received });
+      return Response.json({
+        received:
+          url.searchParams.get("ids") === null
+            ? this.received
+            : (url.searchParams.get("ids") ?? "")
+                .split(",")
+                .reduce((n, i) => n + (this.takenBy.get(i) ?? 0), 0),
+      });
     if (req.method === "POST" && route === "push" && id !== undefined) {
       this.received++;
+      this.takenBy.set(id, (this.takenBy.get(id) ?? 0) + 1);
       const r = await this.push(id, req);
       if (r.status >= 400)
         this.refusals.push(`${id}: ${r.status} ${await r.clone().text()}`);

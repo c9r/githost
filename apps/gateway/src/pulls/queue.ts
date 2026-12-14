@@ -30,6 +30,7 @@ import {
   timeline,
 } from "../issues/store";
 import { ZERO_ID } from "../wire";
+import { STEP_STALL_MS } from "./queue-stall";
 import { gate, ruleFor, type Blocker } from "./gate";
 import { runnerContexts, type QueueConfig } from "./protection";
 import type { MergeMethod, PullDb } from "./store";
@@ -39,8 +40,8 @@ export const MAX_ENTRIES = 100;
 /** Engine attempts at building one group before the entry leaves. */
 export const BUILD_ATTEMPTS = 3;
 export const QUEUE_PREFIX = "refs/heads/gh-readonly-queue/";
-/** A build or land step not heard back from in this long is sent again (a lost or dead-lettered event). */
-export const STEP_STALL_MS = 10 * 60_000;
+
+export { STEP_STALL_MS };
 
 // The table: apps/gateway/migrations/queue/0001-merge-queue.sql (Repo DO aspect "queue").
 

@@ -38,8 +38,13 @@ async function subscribe(): Promise<Sub> {
 const idOf = (s: Sub) => s.endpoint.split("/").pop() ?? "";
 const messages = async (s: Sub): Promise<Msg[]> =>
   (await fetch(`${PUSH}/messages/${idOf(s)}`)).json<Msg[]>();
-const received = async (): Promise<number> =>
-  (await (await fetch(`${PUSH}/stats`)).json<{ received: number }>()).received;
+/** Pushes the service took for these subscriptions: other test files push to it at the same time. */
+const received = async (subs: Sub[]): Promise<number> =>
+  (
+    await (
+      await fetch(`${PUSH}/stats?ids=${subs.map(idOf).join(",")}`)
+    ).json<{ received: number }>()
+  ).received;
 
 const inbox = (login: string) => env.INBOX.get(env.INBOX.idFromName(login));
 
@@ -286,7 +291,7 @@ describe("Web Push from the Inbox alarm", () => {
     // 10 devices × 20 subjects: each device is past its cap, so one summary each, 10 pushes,
     // and no turn makes more than PUSH_PER_TURN of them. The turns are driven here, the real
     // channel counted, so the runtime's own alarm can't run one alongside.
-    const before = await received();
+    const before = await received(subs);
     const turns: number[] = [];
     for (let turn = 0; turn < 5; turn++) {
       const out = await runInDurableObject(
@@ -309,8 +314,8 @@ describe("Web Push from the Inbox alarm", () => {
       if (out.next === null) break;
     }
     expect(turns).toEqual([PUSH_PER_TURN, 10 - PUSH_PER_TURN]);
-    // Each send was one request to the push service, and nothing else reached it.
-    expect((await received()) - before).toBe(10);
+    // Each send was one request to the push service, and nothing else reached these devices.
+    expect((await received(subs)) - before).toBe(10);
     expect(await waiting(who)).toEqual([]);
     for (const sub of subs) {
       const m = await messages(sub);

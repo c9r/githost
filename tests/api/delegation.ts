@@ -10,6 +10,7 @@ import { receiver } from "./hookserver.ts";
 import type { Delivery } from "./hookserver.ts";
 import { must } from "./types.ts";
 import type { Helpers, Principal, Resp } from "./types.ts";
+import { NOTIFIED_MS } from "./waits.ts";
 
 interface Login {
   login: string;
@@ -485,10 +486,11 @@ export async function run(t: Helpers) {
         note: "kim owns naming",
       });
       // The notification is the event: it reaches kim through the events, notify and deliver
-      // queues, which a loaded gate shares with every suite, so the ceiling is a minute, not 15 s.
+      // queues, which a loaded gate shares with every suite, and notify may hold it while the
+      // index catches up. So the ceiling is notify's own bound and more (waits.ts), not 15 s.
       const t0 = Date.now();
       let got: Notification | undefined;
-      while (Date.now() - t0 < 60_000 && got === undefined) {
+      while (Date.now() - t0 < NOTIFIED_MS && got === undefined) {
         const ns = await ok<Notification[]>(
           "GET",
           "/api/v3/notifications?all=true",

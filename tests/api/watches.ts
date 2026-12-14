@@ -8,6 +8,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Helpers } from "./types.ts";
+import { NOTIFIED_MS } from "./waits.ts";
 
 interface WatchOut {
   id: string;
@@ -401,7 +402,7 @@ export async function run(t: Helpers) {
           () => threads(wa),
           (l) => mine(l) !== undefined,
           "the column move rings",
-          60_000,
+          NOTIFIED_MS,
         ),
       )!;
       eq(
@@ -422,7 +423,7 @@ export async function run(t: Helpers) {
           () => threads(wa),
           (l) => mine(l)?.unread === true,
           "a rank and body edit rings",
-          60_000,
+          NOTIFIED_MS,
         ),
       )!;
       eq(again.watch?.paths, ["issues/1.md"], "the edited card");
@@ -489,14 +490,14 @@ export async function run(t: Helpers) {
           () => threads(wa),
           (l) => mine(l)?.unread === true,
           `${what}: the change rings`,
-          60_000,
+          NOTIFIED_MS,
         );
         await undo();
         await poll(
           () => threads(wa),
           (l) => mine(l)?.unread === false,
           `${what}: set back, nothing is left to tell`,
-          60_000,
+          NOTIFIED_MS,
         );
       };
       const gitEdit = async (content: string) => {
@@ -539,7 +540,7 @@ export async function run(t: Helpers) {
           () => threads(wa),
           (l) => mine(l)?.unread === true,
           "the real edit rings",
-          60_000,
+          NOTIFIED_MS,
         ),
       );
       eq(
