@@ -54,7 +54,7 @@ const Rest = folded ? "details" : Fragment;
 // reviewer. Never the author (they can't review their own pull request) nor the viewer.
 const who = v?.delegate.asker?.login ?? [...(v?.delegate.suggested ?? []), ...(pull.requested_reviewers ?? [])].map((u) => u.login).find((l) => l !== pull.user.login && l !== me) ?? "";
 ---
-{open && (full || delegate || me || finishing) && (
+{open && (full || delegate || (me !== null && can.can_comment.ok) || finishing) && (
   <section class:list={["review-form", { "rf-full": full, "rf-folded": folded }]} aria-labelledby={`${id}-h`} id={id}>
     {approved !== undefined && (
       <div class="rf-fold">

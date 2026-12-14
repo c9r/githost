@@ -3782,7 +3782,7 @@ try {
   );
 
   await check(
-    "a locked issue says so once, where the composer would be, and a reader gets no composer",
+    "a locked issue or pull request says so once, where the composer would be, and a reader gets nothing to compose",
     async () => {
       const page = `/acceptance/atlas/issues/${issueN}`;
       const lockLine =
@@ -3808,8 +3808,18 @@ try {
         );
         const v = await audit(page, reader.html);
         expect(v.length === 0, v.join("\n    "));
+        // A locked pull request: the same line, and a reader is offered no review to write.
+        await api("PUT", `/api/repos/atlas/issues/${r2.number}/lock`);
+        const pr = await rb.get(`/acceptance/atlas/pull/${r2.number}`);
+        expect(
+          pr.html.split(lockLine).length === 2 &&
+            !pr.html.includes("Add a comment") &&
+            !pr.html.includes('class="review-form'),
+          "a reader on a locked pull request should see the lock once, and no composer or review form",
+        );
       } finally {
         await api("DELETE", `/api/repos/atlas/issues/${issueN}/lock`);
+        await api("DELETE", `/api/repos/atlas/issues/${r2.number}/lock`);
       }
     },
   );
