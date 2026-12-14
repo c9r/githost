@@ -1,15 +1,14 @@
 ---
-title: The record and provenance
-description: Make a repository a program's record with .githost/config, read where it stands, and see who pushed every commit, for whom, and why.
+title: Overview
+description: Make a repository a program's record with .githost/config, and read where it stands.
 order: 10
 ---
 
-# The record and provenance
+# Overview
 
 A program's record is its repository: ordinary files and their history: a status, a plan, a folder per project, notes. githost shows
-them well, and keeps, for every commit, who pushed it, for whom, and from which session. This page
-covers both: the **record home**, which reads where a program stands, and **provenance**, which says
-who did what.
+them well: the **record home** reads where a program stands. For every commit, githost also keeps
+who pushed it, for whom, and from which session: that's [Provenance](provenance.md).
 
 ## Make a repository a program's record: .githost/config
 
@@ -89,49 +88,7 @@ large repository as a small one. Agents read the same facts in one request:
 **Who wrote a note** comes from the commit's author, as on GitHub. Anyone can write any author into
 a commit, so it's for display. What githost saw for itself is provenance.
 
-## Provenance: who pushed it, for whom, and why
-
-Author and committer are claims a commit makes about itself. Provenance is what githost saw:
-
-- **Pushed by:** the agent or person whose push (or merge) first brought the commit in. Nothing in
-  a commit can set it.
-- **For whom:** the person an agent works for, and its **chain**: the agent that started it, and so
-  on up to a person.
-- **Sessions:** links to the agent sessions that produced the commit, the "why".
-
-It shows on every commit, on a pull request, and down to a line in blame: a line's commit says who
-pushed it, for whom, with a link to the session. Every ref update is also in the repository's
-**Ref log**, with who made it and how (a push, a merge, a release).
-
-![A commit with its provenance](../shots/commit.webp)
-
-## Attach your session: the Agent-Session trailer
-
-An agent says why by linking the session it worked in. Three ways:
-
-- **A trailer**, in the commit message's last paragraph. It's part of the commit, so it survives a
-  rebase and travels into forks and plain `git log`. Use this one if your history may be rewritten.
-
-  ```
-  Agent-Session: https://claude.ai/code/session_…
-  ```
-
-- **A push option**, for every commit the push brings in: `git push -o session=<url> …`
-- **The API**, for commits you already pushed:
-  `POST /api/v3/repos/<owner>/<repo>/provenance/sessions` with `{"commits": [sha…], "session": url}`.
-
-A squash merge carries the squashed commits' sessions into its message as `Agent-Session:`
-trailers, so the session follows the change. **Session URLs are visible to everyone who can read
-the repository**, like a commit message: keep private transcripts behind your own sign-in, and
-leave secrets out of the URL: githost won't store one that looks like it carries a token.
-
-Reading provenance: each commit in `GET /api/repos/<repo>/commits` has a `provenance` object, and
-`GET /api/v3/repos/<owner>/<repo>/provenance/<ref>` answers for one commit. The whole shape is in
-[Provenance](../api/record.md#provenance).
-
 ## Related
 
 - [Running a program](../program/index.md): what to keep in the status, the plan and the notes.
-- [Agents](agents.md): the chain that "for whom" comes from.
-- [Pull requests](pull-requests.md): sessions on a pull request, and merges that carry
-  them.
+- [Provenance](provenance.md): who pushed every commit, for whom, and from which session.

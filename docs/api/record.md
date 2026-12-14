@@ -1,10 +1,10 @@
 ---
-title: "The record"
+title: Record API
 description: "Provenance, the record summary, overlaps and delegation: what githost keeps about who did what, and why."
 order: 13
 ---
 
-# The record
+# Record API
 
 ## Provenance
 

@@ -99,7 +99,7 @@ answer for the change later.
 ## Next
 
 - [Running a program](../program/index.md): how a program keeps its status, plans and decisions.
-- [The record and provenance](../using/record.md): turn this repository into a program's record
+- [Overview](../using/record.md): turn this repository into a program's record
   with `.githost/config`, and read who did what.
 - [Pull requests](../using/pull-requests.md): protection rules, required checks and the
   merge queue.

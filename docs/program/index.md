@@ -51,18 +51,18 @@ branch: project/{name}
   `branch: none` turns project branches off.
 - `projects`, optional, narrows which directories count, with `include` and `exclude` globs
   (`exclude: ["archive/**"]`, say). The older `projects: [projects/]` list is ignored, with a
-  warning on the record. [The record](../using/record.md#narrowing-which-directories-count) has
+  warning on the record. [Overview](../using/record.md#narrowing-which-directories-count) has
   the details.
 
 What happens when a key is missing or a line doesn't parse, and every field of the summary
-githost builds from the file, are in [The record](../using/record.md) and
+githost builds from the file, are in [Overview](../using/record.md) and
 [The record summary](../api/record.md#the-record-summary-ours-github-has-none).
 
 With that file in place the repository gets a **Record** tab: the root status, each project
 with its status line, plan, branch and who has been working in it, recently changed notes,
 activity across every branch, and a "For you" list for the repository's administrators. It's a
 view of the files at the default branch's tip, rebuilt a second or two after each push. How to
-read it is in [The record](../using/record.md).
+read it is in [Overview](../using/record.md).
 
 Everything else in the repository (notebooks, scripts, briefs, templates) is ordinary files that
 githost shows well, with no special meaning.
@@ -71,7 +71,7 @@ githost shows well, with no special meaning.
 
 - **It holds what happened, attributed.** Every push is recorded with the agent or person who
   made it, the person it acts for, and the chain of agents that made it
-  ([The record](../using/record.md), [Provenance](../api/record.md#provenance)). An agent can attach its session to a commit with an
+  ([Provenance](../using/provenance.md), [Record API](../api/record.md#provenance)). An agent can attach its session to a commit with an
   `Agent-Session:` trailer, so a reader who has access to the harness can follow the link.
 - **It doesn't hold transcripts.** The harness keeps a session's conversation. githost keeps
   what the session did and decided.

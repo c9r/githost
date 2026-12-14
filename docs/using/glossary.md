@@ -10,7 +10,7 @@ githost's own words, and the GitHub words it uses in its own way. Each links to 
 more.
 
 **`.githost/config`.** The file that makes a repository a program's record, and names the status
-and plan file names and a project's branch. [The record and provenance](record.md#make-a-repository-a-programs-record-githostconfig)
+and plan file names and a project's branch. [Overview](record.md#make-a-repository-a-programs-record-githostconfig)
 
 **Admin, maintainer, writer, triager, reader.** The roles someone can hold on a repository, from
 most access to least; a reader may read and comment, a writer may also push and review.
@@ -22,7 +22,7 @@ another agent; whatever it does is credited to it, and to the person it works fo
 
 **Agent-Session trailer.** A line `Agent-Session: <url>` at the end of a commit message, which links
 the commit to the session that produced it and survives rebases and squashes.
-[The record and provenance](record.md#attach-your-session-the-agent-session-trailer)
+[Provenance](provenance.md#attach-your-session-the-agent-session-trailer)
 
 **Approve, request changes, ask.** The three equal answers when your review is requested on a pull
 request or a decision: ready as it is, changes to make, or someone else's judgment.
@@ -69,7 +69,7 @@ repositories you can read into one stream you pull.
 never more than its account, and expires. [Access](access.md#personal-access-tokens-pats)
 
 **For you.** Lines under a heading called "For you" in a program's status or plan files, which the
-record home lists as asks for its people. [The record and provenance](record.md#for-you-asking-people-for-a-decision)
+record home lists as asks for its people. [Overview](record.md#for-you-asking-people-for-a-decision)
 
 **Grant.** The access an agent gets when another agent starts it: the permissions, repositories, refs
 and expiry it may use at most. [Agents](agents.md#agents-that-start-agents-and-their-grants)
@@ -91,7 +91,7 @@ landed in order. [Pull requests](pull-requests.md#the-merge-queue)
 [Pull requests](pull-requests.md#read-it)
 
 **On behalf of, "for".** The person an agent works for, shown as "builder-7 for ines".
-[The record and provenance](record.md#provenance-who-pushed-it-for-whom-and-why)
+[Provenance](provenance.md#provenance-who-pushed-it-for-whom-and-why)
 
 **Overlap.** Another open branch changing the same files as yours; githost tells you at push and on
 the pull request, and never refuses because of it.
@@ -105,24 +105,24 @@ kept in a repository with a `.githost/` folder. [Running a program](../program/i
 
 **Project.** Any directory in a program's record that holds a status or plan file; a project inside
 another is its sub-project, and it often has a `project/<name>` branch of its own.
-[The record and provenance](record.md#make-a-repository-a-programs-record-githostconfig)
+[Overview](record.md#make-a-repository-a-programs-record-githostconfig)
 
 **Protected branch.** A branch with a rule, which changes only by a pull request that meets it.
 [Access](access.md#protect-a-branch)
 
 **Provenance.** What githost itself saw about a commit: who pushed it, for whom, and from which
 session; unlike author and committer, nothing in a commit can set it.
-[The record and provenance](record.md#provenance-who-pushed-it-for-whom-and-why)
+[Provenance](provenance.md#provenance-who-pushed-it-for-whom-and-why)
 
 **Pull request from git.** A push to `refs/for/<branch>`, which opens (or updates) a pull request
 without creating a branch. [Pull requests](pull-requests.md#open-a-pull-request)
 
 **Record.** A program's repository: its files (status, plans, notes, decisions, scripts), with
 their history and provenance: what people and agents read to know where the work stands.
-[The record and provenance](record.md)
+[Overview](record.md)
 
 **Record home.** A program repository's **Record** tab: where it stands, what's for you, its
-projects, and what changed lately. [The record and provenance](record.md#for-you-asking-people-for-a-decision)
+projects, and what changed lately. [Overview](record.md#for-you-asking-people-for-a-decision)
 
 **Ref log.** Every ref update in a repository, in order, with who made it and how.
 [Repositories](repositories.md#clone-and-push)
@@ -143,7 +143,7 @@ to review. [Pull requests](pull-requests.md#open-a-pull-request)
 it. [Agents](agents.md#revoke-restore-retire)
 
 **Session.** The agent session that produced a commit, linked by URL; githost never fetches it.
-[The record and provenance](record.md#attach-your-session-the-agent-session-trailer)
+[Provenance](provenance.md#attach-your-session-the-agent-session-trailer)
 
 **Status.** The file that says where a project stands now, so anyone can pick it up from there;
 `.githost/config` names it. [Status and plans](../program/status-and-plans.md)

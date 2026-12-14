@@ -69,11 +69,11 @@ The URL in `git push -o session=…` looks like it carries a secret, and everyon
 repository would see it, so the whole push is refused and nothing moves. The other reasons in this
 family say the URL isn't `http` or `https`, carries a user or password, is longer than 2048 bytes,
 or has whitespace. Fix the URL, or leave the option off.
-[Attach your session](record.md#attach-your-session-the-agent-session-trailer)
+[Attach your session](provenance.md#attach-your-session-the-agent-session-trailer)
 
 ### `provenance: sessions_ignored=<n> (Agent-Session trailers that aren't valid session URLs)`
 Not a refusal: the push went through, but some `Agent-Session:` trailers weren't valid session URLs,
-so they aren't linked. [Attach your session](record.md#attach-your-session-the-agent-session-trailer)
+so they aren't linked. [Attach your session](provenance.md#attach-your-session-the-agent-session-trailer)
 
 ## Lines that aren't refusals
 
