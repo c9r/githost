@@ -736,14 +736,26 @@ try {
   if (seedFile === "") {
     work = mkdtempSync(join(tmpdir(), "githost-shots-"));
     console.error(`temp dir ${work}`);
-    const r = spawnSync(
-      process.execPath,
-      [join(root, "scripts/seed-demo.ts"), work],
-      {
-        env: { ...process.env, BASE, ACCEPTANCE_TOKEN: TOKEN },
-        encoding: "utf8",
-      },
-    );
+    // Not spawnSync: the stand-in runner answers from this process, and the host dispatches to it
+    // while the seed pushes. Blocked, it never answered, and the seed hung on a request queued
+    // behind the dispatch until the fetch's headers timeout.
+    const into = work;
+    const r = await new Promise<{
+      status: number | null;
+      stdout: string;
+      stderr: string;
+    }>((done) => {
+      const c = spawn(
+        process.execPath,
+        [join(root, "scripts/seed-demo.ts"), into],
+        { env: { ...process.env, BASE, ACCEPTANCE_TOKEN: TOKEN } },
+      );
+      let stdout = "";
+      let stderr = "";
+      c.stdout.on("data", (d: Buffer) => (stdout += d.toString()));
+      c.stderr.on("data", (d: Buffer) => (stderr += d.toString()));
+      c.on("close", (status) => done({ status, stdout, stderr }));
+    });
     if (r.status !== 0)
       throw new Error(
         `seed failed:\n${r.stdout.split("\n").slice(-6).join("\n")}\n${r.stderr.replace(/^.*xcrun_db.*\n/gm, "")}`,
