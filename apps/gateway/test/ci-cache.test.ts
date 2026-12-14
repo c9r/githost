@@ -383,4 +383,31 @@ describe("actions/cache's size cap", () => {
     ).toBe(1);
     expect((await ci(stub, "cacheDelete", { id: d.id })).$error).toBe(404);
   });
+
+  it("a delete by key takes at most 1000 a call and says how many remain", async () => {
+    const stub = fresh();
+    await git(stub, ["refs/heads/main"]);
+    const d = await save(stub, await job(stub, "refs/heads/main"), "many");
+    // 1004 entries under one key: the saved one, cloned in SQL (saving each would take minutes).
+    await runInDurableObject(stub, (_: Repo, state) => {
+      const cols = state.storage.sql
+        .exec<{ name: string }>("PRAGMA table_info(ci_caches)")
+        .toArray()
+        .map((c) => c.name)
+        .filter((c) => c !== "id")
+        .join(", ");
+      state.storage.sql.exec(
+        `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1003)
+         INSERT INTO ci_caches (${cols}) SELECT ${cols} FROM ci_caches, n WHERE id = ?`,
+        d.id,
+      );
+    });
+    const first = await ci(stub, "cacheDelete", { key: "many" });
+    expect([(first.keys as unknown[]).length, first.remaining]).toEqual([
+      1000, 4,
+    ]);
+    const rest = await ci(stub, "cacheDelete", { key: "many" });
+    expect([(rest.keys as unknown[]).length, rest.remaining]).toEqual([4, 0]);
+    expect((await ci(stub, "cacheDelete", { key: "many" })).$error).toBe(404);
+  });
 });

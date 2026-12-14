@@ -418,9 +418,29 @@ function remove(s: CiStore, a: Record<string, unknown>) {
       Date.now(),
       c.id,
     );
+  // One call deletes at most EVICT_BATCH (their R2 objects go in one delete): it says how many
+  // matching caches are left, for the caller to delete again.
+  const remaining =
+    a.id !== undefined
+      ? 0
+      : typeof a.ref === "string" && a.ref !== ""
+        ? s.sql
+            .exec<{ n: number }>(
+              "SELECT count(*) AS n FROM ci_caches WHERE key = ? AND scope = ? AND status = 'ready'",
+              a.key,
+              a.ref,
+            )
+            .one().n
+        : s.sql
+            .exec<{ n: number }>(
+              "SELECT count(*) AS n FROM ci_caches WHERE key = ? AND status = 'ready'",
+              a.key,
+            )
+            .one().n;
   return {
     deleted: rows.map(shape),
     keys: rows.map((c) => cacheKey(s.key, c.id)),
+    remaining,
   };
 }
 
@@ -793,15 +813,20 @@ export function cacheRoutes(h: ApiHelpers, R: string): Route[] {
     c: CiCtx,
     args: Record<string, unknown>,
   ): Promise<Response> {
-    const r = await h.op<{ deleted: unknown[]; keys: string[] }>(
-      c,
-      "cacheDelete",
-      args,
-    );
+    const r = await h.op<{
+      deleted: unknown[];
+      keys: string[];
+      remaining: number;
+    }>(c, "cacheDelete", args);
     await c.env.PACKS.delete(r.keys);
     return args.id !== undefined
       ? new Response(null, { status: 204 })
-      : h.jsonRes({ total_count: r.deleted.length, actions_caches: r.deleted });
+      : h.jsonRes({
+          total_count: r.deleted.length,
+          actions_caches: r.deleted,
+          // githost's: past EVICT_BATCH a call deletes the first 1000 and says how many are left.
+          remaining: r.remaining,
+        });
   }
   return [
     {
