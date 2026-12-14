@@ -36,6 +36,15 @@ describe("issue references", () => {
     expect(closingReferences("fixing #1 and unfixes #2")).toEqual([]);
   });
 
+  it("closing keywords have no cap: past MAX_REFS, every one is kept", () => {
+    const n = MAX_REFS + 30;
+    const t = Array.from({ length: n }, (_, i) => `Fixes #${i + 1}`).join(", ");
+    expect(closingReferences(t).map((r) => r.number)).toEqual(
+      Array.from({ length: n }, (_, i) => i + 1),
+    );
+    expect(references(t).length).toBe(MAX_REFS);
+  });
+
   it("a reference is local when it names no repository or this one", () => {
     expect(isLocal({ repo: null, number: 1 }, "acceptance/r")).toBe(true);
     expect(isLocal({ repo: "Acceptance/R", number: 1 }, "acceptance/r")).toBe(

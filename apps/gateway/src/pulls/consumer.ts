@@ -40,8 +40,23 @@ import { deletePacks } from "../packstore";
 import type { PushHooksWrite } from "../pushhooks/types";
 import { judgeWrite } from "../pushhooks/write";
 
-/** Commits read per default-branch push (the newest first); more are left unreferenced. */
+/**
+ * Commits read per page of a default-branch push (the newest first). A push of more goes on as
+ * COMMIT_REFS envelopes, a page each, `refs_after` the last commit read, until the walk is done:
+ * every commit's "Fixes #n" closes n. Each page: the Repo DO 2, the engine 1, the Repo DO's
+ * collab 1 and a send 1.
+ */
 export const MAX_PUSH_COMMITS = 100;
+/**
+ * A page's messages, at most this many characters: each message is read whole up to a body's
+ * 65,536, and a page stops early past this, so one collab call takes at most 256 Ki characters
+ * (≤ 37,449 closing keywords, local rows).
+ */
+export const COMMIT_PAGE_CHARS = 262_144;
+/** One message, at most this many characters: an issue body's cap. */
+export const MAX_MESSAGE_CHARS = 65_536;
+/** The next page of a push's commit references (commitRefs), sent on by the page before. */
+export const COMMIT_REFS = "collab.commit_refs";
 
 /** The push payload's fields read here (repo.ts emitRefUpdate sets each). */
 type PushPayload = {
@@ -52,6 +67,8 @@ type PushPayload = {
   deleted: boolean;
   /** The repository's default branch after the update, null for one without. */
   default_branch: string | null;
+  /** A COMMIT_REFS page: the last commit the page before read (the engine's `after`). */
+  refs_after?: string | undefined;
 };
 type Source = {
   type: string;
@@ -119,6 +136,8 @@ async function handle(env: Env, b: QueueBody, last: boolean): Promise<void> {
     if (fork !== undefined && moved && queue !== undefined)
       await queue.send({ ...e, type: FORK_SYNC });
     else if (fork !== undefined) await syncForkPulls(env, fork);
+  } else if (e.type === COMMIT_REFS) {
+    await commitRefs(env, e, e.payload as PushPayload);
   } else if (e.type === FORK_SYNC) {
     const fork = forkPushOf({ ...e, type: "push" });
     if (fork !== undefined) await syncForkPulls(env, fork);
@@ -162,15 +181,35 @@ async function commitRefs(
       start: pr !== null ? [p.after, pr.head] : [p.after],
       hide: [p.before],
       limit: MAX_PUSH_COMMITS,
+      ...(p.refs_after !== undefined ? { after: p.refs_after } : {}),
     }),
   });
+  if (res.status === 422) {
+    // Past the engine's walk caps (LOG_COMMITS, LOG_TIME): a retry can't change it.
+    console.error(
+      `commit references in ${rn.full}: stopped at ${p.refs_after ?? "the tip"}: ${(await res.text()).slice(0, 200)}`,
+    );
+    return;
+  }
   if (!res.ok) throw new Error(`engine log: ${res.status}`);
   const log = await res.json<{ oid: string; message: string }[]>();
-  // Oldest first, so a later "Fixes" sees the issue as its earlier commits left it.
-  const commits = log
+  const { page, more } = commitPage(log);
+  const last = page.at(-1);
+  if (more && last !== undefined && env.COLLAB_QUEUE !== undefined)
+    await env.COLLAB_QUEUE.send({
+      ...e,
+      type: COMMIT_REFS,
+      payload: { ...p, refs_after: last.oid },
+    });
+  // Oldest first, so a later "Fixes" sees the issue as its earlier commits left it (within a
+  // page; a later page holds older commits).
+  const commits = page
     .filter((c) => c.message.includes("#"))
     .reverse()
-    .map((c) => ({ oid: c.oid, message: c.message.slice(0, 4000) }));
+    .map((c) => ({
+      oid: c.oid,
+      message: c.message.slice(0, MAX_MESSAGE_CHARS),
+    }));
   if (commits.length === 0) return;
   const r = await stub.collab(actorOf(e, rn.handle), {
     op: "commitRefs",
@@ -179,6 +218,25 @@ async function commitRefs(
   });
   if ("error" in r)
     console.error(`commit references in ${rn.full}: ${r.error}`);
+}
+
+/**
+ * The commits one page takes from the engine's log (newest first): all of them, or fewer when
+ * their messages pass COMMIT_PAGE_CHARS (always at least one). `more`: a page follows.
+ */
+export function commitPage<T extends { oid: string; message: string }>(
+  log: T[],
+): { page: T[]; more: boolean } {
+  let chars = 0;
+  const page: T[] = [];
+  for (const c of log) {
+    const n = Math.min(c.message.length, MAX_MESSAGE_CHARS);
+    if (page.length > 0 && chars + n > COMMIT_PAGE_CHARS)
+      return { page, more: true };
+    chars += n;
+    page.push(c);
+  }
+  return { page, more: log.length >= MAX_PUSH_COMMITS };
 }
 
 /** The engine's mergeability answer, asked for every method, code owners and size (engine api.rs). */

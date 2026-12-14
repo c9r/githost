@@ -218,8 +218,16 @@ through platform's events router to collab's consumer, at most 3 per write.
 request merges into the default branch, and so do they in the pull request's own commits, even
 when it's squashed or rebased so those commits never reach the branch themselves. Either way
 the `closed` event carries the merge `commit_id` and `"pull_request": {"number", "url"}`, and
-is attributed to whoever merged it. Pull requests are never closed this way. A push reads at
-most its newest 100 commits. This runs on collab's queue consumer and takes about a second.
+is attributed to whoever merged it. Pull requests are never closed this way. A push's commits
+are read whole, 100 at a time on collab's queue consumer, so every one is seen however many a push
+brings (a page takes about a second). A message is read to 65,536 characters, as a body is.
+
+Every closing keyword closes its issue: there's no cap on how many one text or commit names.
+The other references have caps, which keep one write from fanning out into hundreds of timeline
+events and notifications. A text names at most 20 issues as cross-references and links (one
+naming more is a list, not a reference). It also names at most 3 issues in other repositories,
+since each costs an access check there, and expands at most 10 `@org/team` mentions (each one
+notifies its members). A page of a push's commits leaves at most 50 `referenced` events.
 
 ### Labels and milestones
 
