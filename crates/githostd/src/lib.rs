@@ -8,6 +8,7 @@ pub mod ended;
 pub mod harness;
 pub mod helper;
 pub mod runner;
+pub mod session_env;
 pub mod sweep;
 pub mod trust;
 pub mod util;

@@ -36,50 +36,77 @@ pub enum Outcome {
 
 /// Trust `root` (made if missing) in `file`. Refuses when the file doesn't exist (Claude Code
 /// hasn't run on this login yet) or isn't JSON, rather than writing a file of its own.
+///
+/// Live sessions rewrite the file whole, often, so the write is a merge: read, add the one key,
+/// write a copy beside it, then read the file again just before renaming the copy into place.
+/// If it changed in between, a session wrote it, and the merge starts again from what it wrote.
+/// That narrows the race to the instant between the last read and the rename; it can't close it,
+/// because Claude Code takes no lock githostd could share (and has no command that sets trust).
 pub fn trust(file: &Path, root: &Path) -> Result<Outcome, String> {
-    let raw = std::fs::read(file).map_err(|e| {
-        format!(
-            "{}: {e}. Run `claude` once on this login first, then `githostd trust`",
-            file.display()
-        )
-    })?;
-    let mut v: Value = serde_json::from_slice(&raw)
-        .map_err(|e| format!("{} isn't JSON ({e}); not changing it", file.display()))?;
+    trust_with(file, root, || {})
+}
+
+fn trust_with(
+    file: &Path,
+    root: &Path,
+    mut before_rename: impl FnMut(),
+) -> Result<Outcome, String> {
+    const TRIES: usize = 8;
     let key = root.display().to_string();
-    if v["projects"][&key]["hasTrustDialogAccepted"] == json!(true) {
-        return Ok(Outcome::Already);
+    for _ in 0..TRIES {
+        let raw = std::fs::read(file).map_err(|e| {
+            format!(
+                "{}: {e}. Run `claude` once on this login first, then `githostd trust`",
+                file.display()
+            )
+        })?;
+        let mut v: Value = serde_json::from_slice(&raw)
+            .map_err(|e| format!("{} isn't JSON ({e}); not changing it", file.display()))?;
+        if v["projects"][&key]["hasTrustDialogAccepted"] == json!(true) {
+            return Ok(Outcome::Already);
+        }
+        let obj = v
+            .as_object_mut()
+            .ok_or("the state file isn't a JSON object")?;
+        let projects = obj.entry("projects").or_insert_with(|| json!({}));
+        let p = projects
+            .as_object_mut()
+            .ok_or("its `projects` isn't an object")?
+            .entry(key.clone())
+            .or_insert_with(|| json!({}));
+        p.as_object_mut()
+            .ok_or("its entry for the folder isn't an object")?
+            .insert("hasTrustDialogAccepted".into(), json!(true));
+        let mut out = serde_json::to_vec_pretty(&v).map_err(|e| e.to_string())?;
+        out.push(b'\n');
+        let mode = {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::metadata(file)
+                .map(|m| m.permissions().mode() & 0o777)
+                .unwrap_or(0o600)
+        };
+        let tmp = file.with_extension(format!("githostd{}", std::process::id()));
+        std::fs::write(&tmp, &out).map_err(|e| format!("{}: {e}", tmp.display()))?;
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(mode));
+        }
+        before_rename();
+        if std::fs::read(file).ok().as_deref() != Some(&raw[..]) {
+            let _ = std::fs::remove_file(&tmp);
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            continue;
+        }
+        let backup = file.with_file_name(".claude.json.githostd-backup");
+        crate::util::write_private(&backup, &raw)
+            .map_err(|e| format!("{}: {e}", backup.display()))?;
+        std::fs::rename(&tmp, file).map_err(|e| format!("{}: {e}", file.display()))?;
+        return Ok(Outcome::Trusted { backup });
     }
-    let obj = v
-        .as_object_mut()
-        .ok_or("the state file isn't a JSON object")?;
-    let projects = obj.entry("projects").or_insert_with(|| json!({}));
-    let p = projects
-        .as_object_mut()
-        .ok_or("its `projects` isn't an object")?
-        .entry(key)
-        .or_insert_with(|| json!({}));
-    p.as_object_mut()
-        .ok_or("its entry for the folder isn't an object")?
-        .insert("hasTrustDialogAccepted".into(), json!(true));
-    let backup = file.with_file_name(".claude.json.githostd-backup");
-    crate::util::write_private(&backup, &raw).map_err(|e| format!("{}: {e}", backup.display()))?;
-    // Written whole and renamed into place, with the file's own mode.
-    let mut out = serde_json::to_vec_pretty(&v).map_err(|e| e.to_string())?;
-    out.push(b'\n');
-    let mode = {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::metadata(file)
-            .map(|m| m.permissions().mode() & 0o777)
-            .unwrap_or(0o600)
-    };
-    let tmp = file.with_extension(format!("githostd{}", std::process::id()));
-    std::fs::write(&tmp, &out).map_err(|e| format!("{}: {e}", tmp.display()))?;
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(mode));
-    }
-    std::fs::rename(&tmp, file).map_err(|e| format!("{}: {e}", file.display()))?;
-    Ok(Outcome::Trusted { backup })
+    Err(format!(
+        "{} kept changing while githostd merged its trust in ({TRIES} tries); not changing it. Try `githostd trust` again when fewer sessions are running",
+        file.display()
+    ))
 }
 
 /// `trust` for the runner's agents' root, told to the person on stdout.
@@ -135,6 +162,45 @@ mod tests {
         std::fs::write(&f, "not json").unwrap();
         assert!(trust(&f, &d.join("other")).is_err());
         assert_eq!(std::fs::read_to_string(&f).unwrap(), "not json");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_session_writing_the_file_mid_merge_keeps_its_write() {
+        let d = std::env::temp_dir().join(format!("githostd-trust-race-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let f = d.join(".claude.json");
+        let root = d.join("agents");
+        std::fs::write(&f, r#"{"numStartups": 3}"#).unwrap();
+        let mut n = 0;
+        let out = trust_with(&f, &root, || {
+            n += 1;
+            if n == 1 {
+                std::fs::write(&f, r#"{"numStartups": 4, "tipsHistory": {"x": 1}}"#).unwrap();
+            }
+        })
+        .unwrap();
+        assert!(matches!(out, Outcome::Trusted { .. }));
+        assert_eq!(n, 2, "merged again after the session's write");
+        let v: Value = serde_json::from_slice(&std::fs::read(&f).unwrap()).unwrap();
+        assert_eq!(v["numStartups"], 4);
+        assert_eq!(v["tipsHistory"]["x"], 1);
+        assert!(trusted(&f, &root));
+        let always = trust_with(&f, &d.join("other"), || {
+            let n: u64 = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos() as u64;
+            std::fs::write(&f, format!(r#"{{"numStartups": {n}}}"#)).unwrap();
+        });
+        assert!(
+            always.is_err(),
+            "gives up rather than clobbering a busy file"
+        );
+        assert!(
+            !d.join(".claude.githostd".to_string() + &std::process::id().to_string())
+                .exists()
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 }

@@ -125,7 +125,16 @@ fn an_agent_starts_sleeps_wakes_stops_and_retires() {
     let fake = Fake::start();
     fake.agent("alice", "unused-until-minted");
     let url = fake.repo("work");
-    let r = start_runner(&fake, json!({}), json!({}));
+    // A dirty daemon: another session's environment, which the session would take as its own.
+    let r = start_runner(
+        &fake,
+        json!({}),
+        json!({ "daemonEnv": {
+            "TMPDIR": "/leak/tmp", "TMPPREFIX": "/leak/zsh", "CLAUDE_ENV_FILE": "/leak/env.sh",
+            "GIT_CONFIG_GLOBAL": "/leak/gitconfig", "XDG_CONFIG_HOME": "/leak/xdg",
+            "AI_AGENT": "another-agent", "PROGRAM_BROWSER": "ws://leak"
+        } }),
+    );
     let folder = r.home.join("agents/alice");
     std::fs::create_dir_all(&folder).unwrap();
     // What the fake session does: commit and push a branch (git asks githostd for the agent's
@@ -135,6 +144,7 @@ fn an_agent_starts_sleeps_wakes_stops_and_retires() {
         json!({
             "write": { "work/new.txt": "pushed\n", "work/scratch.txt": "not committed\n" },
             "git": [["-C", "work", "checkout", "-q", "-b", "topic"], ["-C", "work", "add", "new.txt"], ["-C", "work", "commit", "-qm", "topic"], ["-C", "work", "push", "-q", "origin", "topic"]],
+            "sh": ["env > env-seen.txt"],
             "leave": ["sleep", "300"],
             "idleMs": 1500
         })
@@ -190,7 +200,22 @@ fn an_agent_starts_sleeps_wakes_stops_and_retires() {
     );
     assert_eq!(settings["sandbox"]["network"]["allowLocalBinding"], true);
     let env = settings["env"].as_object().unwrap();
-    assert!(env.keys().all(|k| !k.starts_with("CLAUDE")), "{env:?}");
+    assert!(
+        !env.contains_key("CLAUDE_CONFIG_DIR") && env.keys().all(|k| !k.contains("OAUTH")),
+        "{env:?}"
+    );
+    // What the session's shell saw: its own, not the daemon's.
+    let seen = std::fs::read_to_string(folder.join("env-seen.txt")).unwrap();
+    assert!(
+        !seen.contains("/leak"),
+        "the daemon's environment reached the session: {seen}"
+    );
+    assert!(
+        seen.contains(&format!("TMPDIR={}\n", tmp.display())),
+        "{seen}"
+    );
+    assert!(seen.contains("\nAI_AGENT=\n"), "{seen}");
+    assert!(seen.contains("\nPROGRAM_BROWSER=\n"), "{seen}");
     assert!(
         !settings.to_string().contains("tok-"),
         "a token was written into the session's settings"

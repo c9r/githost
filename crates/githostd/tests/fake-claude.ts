@@ -58,7 +58,17 @@ type Row = {
   flags: Flags;
   runs: number;
 };
-type Knobs = { resumeCopy?: boolean; failStart?: boolean; skipMcp?: boolean };
+type Knobs = {
+  resumeCopy?: boolean;
+  failStart?: boolean;
+  skipMcp?: boolean;
+  /**
+   * The shared daemon's environment, which `claude --bg` sessions take theirs from: whoever first
+   * started the daemon (another agent's session, on the owner's second run). Only the settings'
+   * `env` goes over it.
+   */
+  daemonEnv?: Record<string, string>;
+};
 type Script = {
   write?: Record<string, string>;
   git?: string[][];
@@ -183,6 +193,7 @@ function launch(row: Row): number {
   // The session's environment: the dispatcher's, plus the settings' `env`, as Claude Code does.
   const env: Record<string, string | undefined> = {
     ...process.env,
+    ...(knobs.daemonEnv ?? {}),
     CLAUDECODE: "1",
     CLAUDE_CODE_SESSION_ID: row.sessionId,
   };

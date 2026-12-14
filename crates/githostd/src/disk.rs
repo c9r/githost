@@ -62,9 +62,42 @@ pub fn remove(root: &Path, folder: &Path) -> Result<u64, String> {
         }
     }
     std::fs::remove_dir_all(&f).map_err(|e| format!("removing {}: {e}", f.display()))?;
+    // A scoped agent's folder is `<root>/<owner>/<name>`: the owner's folder goes with its last
+    // agent. `remove_dir` removes only an empty folder, so the climb stops at the first one in use.
+    let mut up = f.parent();
+    while let Some(p) = up {
+        if p == root || !p.starts_with(&root) || std::fs::remove_dir(p).is_err() {
+            break;
+        }
+        up = p.parent();
+    }
     Ok(bytes)
 }
 
 pub fn gib(b: u64) -> String {
     format!("{:.1} GiB", b as f64 / (1u64 << 30) as f64)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn removing_an_owners_last_agent_removes_the_owners_folder_and_no_more() {
+        let root = std::env::temp_dir().join(format!("githostd-disk-{}", std::process::id()));
+        let a = root.join("owner1/scribe");
+        let b = root.join("owner2/one");
+        let c = root.join("owner2/two");
+        for d in [&a, &b, &c] {
+            std::fs::create_dir_all(d.join("work")).unwrap();
+        }
+        super::remove(&root, &a).unwrap();
+        assert!(
+            !root.join("owner1").exists(),
+            "the owner's empty folder goes too"
+        );
+        super::remove(&root, &b).unwrap();
+        assert!(c.exists(), "an owner with another agent keeps its folder");
+        assert!(root.exists(), "never the root");
+        assert!(super::remove(&root, &root).is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
