@@ -106,10 +106,6 @@
   "d1_databases": [
     { "binding": "accounts", "database_name": "githost-accounts", "database_id": "00000000-0000-0000-0000-000000000000" }
   ],
-  // Push hooks (src/pushhooks/): a repository's .githost/register.ts runs in a Dynamic Worker,
-  // sandboxed (no network, no bindings), one Loader call per push that matches. Missing here,
-  // every production push hook threw (pushhooks/push.ts) while wrangler.jsonc bound it.
-  "worker_loaders": [{ "binding": "HookLoader" }],
   "r2_buckets": [{ "binding": "packs", "bucket_name": "githost-packs" }],
   "rules": [
     { "type": "CompiledWasm", "globs": ["**/*.wasm"], "fallthrough": true },
