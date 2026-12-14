@@ -97,7 +97,9 @@ folder; left out, it's the goal's repository. The job says who asked for it (`by
 session hears whose words its first message is.
 
 An ended session says why (`ended_why`) and, when someone stopped or renewed it, who
-(`ended_by`; null when the runner ended it on its own).
+(`ended_by`; null when the runner ended it on its own). `kept` says what its runner kept of its
+work: each repository's ended branch (`{"repo", "ref", "sha"}`), or why its work wasn't kept
+(`{"repo", "result", "notes"}`). It's null until the session ends.
 
 | Request | What it does |
 |---|---|

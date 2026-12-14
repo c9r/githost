@@ -373,6 +373,15 @@ describe("starting an agent on a runner", () => {
       state: "ended",
       ended_why: "retired",
       ended_by: "ss-ret",
+      // What the runner kept, and what it couldn't.
+      kept: [
+        {
+          repo: "ss-ret/notes",
+          ref: "refs/heads/ended/x/20261214T1200Z",
+          sha: "a".repeat(40),
+        },
+        { repo: "ss-ret/site", result: "failed", notes: ["push refused"] },
+      ],
     });
   });
 

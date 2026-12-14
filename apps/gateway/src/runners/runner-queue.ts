@@ -178,6 +178,7 @@ export class RunnerQueue extends CountedDurableObject<Env> {
           why: m.why,
           nativeId: m.nativeId,
           workdir: m.workdir,
+          kept: m.kept,
         });
       } catch (e) {
         console.error(

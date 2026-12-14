@@ -53,6 +53,8 @@ export const sessionOut = (agent: string, s: SessionRow) => ({
   goal_version: s.goalVersion,
   // Who asked it to end (stop, renew): null when the runner ended it on its own.
   ended_by: s.endedBy,
+  // What its runner kept of its work when it ended: [{repo, ref, sha}] or [{repo, result, notes}].
+  kept: s.kept,
   // Listed: its transcript's length, the first byte still kept (past 512 MiB the oldest go), and
   // whether it's closed; null when it has none.
   ...(s.transcript !== undefined
@@ -291,6 +293,7 @@ async function open(
       goalSetBy: by.login,
       goalVersion: 0,
       endedBy: null,
+      kept: null,
     }),
     201,
   );

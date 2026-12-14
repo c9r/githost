@@ -1,6 +1,6 @@
 import { CEILINGS } from "../ceilings";
 import { gitIdentity, noreplyHost } from "./git-identity";
-import type { JobAgent } from "../runners/runners";
+import type { JobAgent, KeptWork } from "../runners/runners";
 import { eventsFor } from "../events/shards";
 import { budgetEntryPoints, CountedDurableObject } from "../counted";
 import { storedGrant, type StoredGrant } from "./grant";
@@ -3991,6 +3991,7 @@ export class Account extends CountedDurableObject<Env> {
     why: string | null;
     nativeId: string | null;
     workdir: string | null;
+    kept?: readonly KeptWork[] | null;
   }): Promise<boolean> {
     const s = SessionsSql.get(this.sql, m.session);
     // Only the runner the session is on speaks for it.
@@ -4001,6 +4002,7 @@ export class Account extends CountedDurableObject<Env> {
         why: m.why,
         nativeId: m.nativeId,
         workdir: m.workdir,
+        kept: m.kept,
       });
       c = SessionsSql.recompact(this.sql);
     });

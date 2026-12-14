@@ -4,12 +4,14 @@
 import type { Migration } from "../migrate";
 import queue0001 from "../../migrations/runner-queue/0001-queue.sql";
 import queue0002 from "../../migrations/runner-queue/0002-outbox.sql";
+import queue0003 from "../../migrations/runner-queue/0003-kept.sql";
 import {
   type Job,
   type JobKind,
   type JobResult,
   type JobSpec,
   KEEP_DONE,
+  type KeptWork,
   LEASE_MS,
   MAX_TRIES,
   type QueueSession,
@@ -22,6 +24,7 @@ import {
 export const migrations: readonly Migration[] = [
   { aspect: "runner-queue", version: 1, name: "queue", sql: queue0001 },
   { aspect: "runner-queue", version: 2, name: "outbox", sql: queue0002 },
+  { aspect: "runner-queue", version: 3, name: "kept", sql: queue0003 },
 ];
 
 type R<T> = T & Record<string, SqlStorageValue>;
@@ -175,6 +178,8 @@ export function moveSession(
     why?: string | undefined;
     /** A move githost asked for (a stop, a renew): the agent's record has it already. */
     quiet?: boolean;
+    /** Ending: what the runner kept of its work. */
+    kept?: readonly KeptWork[] | undefined;
   } = {},
 ): QueueSession | undefined {
   const before = session(sql, id);
@@ -205,7 +210,7 @@ export function moveSession(
     id,
   );
   const after = session(sql, id)!;
-  if (o.quiet !== true) tell(sql, after, o.workdir);
+  if (o.quiet !== true) tell(sql, after, o.workdir, o.kept);
   return after;
 }
 
@@ -219,15 +224,17 @@ export interface Told {
   readonly why: string | null;
   readonly nativeId: string | null;
   readonly workdir: string | null;
+  readonly kept: readonly KeptWork[] | null;
 }
 
 function tell(
   sql: SqlStorage,
   s: QueueSession,
   workdir: string | undefined,
+  kept?: readonly KeptWork[],
 ): void {
   sql.exec(
-    "INSERT INTO outbox (session, agent, state, since, why, native_id, workdir) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO outbox (session, agent, state, since, why, native_id, workdir, kept) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     s.id,
     s.agent,
     s.state,
@@ -235,6 +242,7 @@ function tell(
     s.why,
     s.nativeId,
     workdir ?? null,
+    kept !== undefined && kept.length > 0 ? JSON.stringify(kept) : null,
   );
 }
 
@@ -249,6 +257,7 @@ export function untold(sql: SqlStorage, n: number): Told[] {
       why: string | null;
       native_id: string | null;
       workdir: string | null;
+      kept: string | null;
     }>("SELECT * FROM outbox ORDER BY seq LIMIT ?", n)
     .toArray()
     .map((r) => ({
@@ -259,6 +268,7 @@ export function untold(sql: SqlStorage, n: number): Told[] {
       why: r.why,
       nativeId: r.native_id,
       workdir: r.workdir,
+      kept: r.kept !== null ? (JSON.parse(r.kept) as KeptWork[]) : null,
     }));
 }
 
@@ -520,7 +530,10 @@ function finish(
     case "fresh":
       if (j.spec.ends !== undefined)
         moved.push(
-          moveSession(sql, j.spec.ends, "ended", now, { why: "renewed" }),
+          moveSession(sql, j.spec.ends, "ended", now, {
+            why: "renewed",
+            kept: result.kept,
+          }),
         );
       moved.push(
         result.ok
@@ -531,11 +544,17 @@ function finish(
       );
       break;
     case "stop":
-      moved.push(moveSession(sql, j.session, "ended", now, { why: "stopped" }));
+      moved.push(
+        moveSession(sql, j.session, "ended", now, {
+          why: "stopped",
+          kept: result.kept,
+        }),
+      );
       break;
     case "retire":
       moved.push(
         moveSession(sql, j.session, "ended", now, {
+          kept: result.kept,
           why: result.ok
             ? "retired"
             : `retired; its folder was kept: ${result.error ?? "the runner couldn't keep its work"}`,

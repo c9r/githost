@@ -11,7 +11,8 @@ import sessions0002 from "../../migrations/sessions/0002-unheard.sql";
 import sessions0003 from "../../migrations/sessions/0003-goal-set.sql";
 import sessions0004 from "../../migrations/sessions/0004-goal-version.sql";
 import sessions0005 from "../../migrations/sessions/0005-session-tokens.sql";
-import type { Goal, SessionState } from "./runners";
+import sessions0006 from "../../migrations/sessions/0006-kept.sql";
+import type { Goal, KeptWork, SessionState } from "./runners";
 
 export const migrations: readonly Migration[] = [
   { aspect: "sessions", version: 1, name: "sessions", sql: sessions0001 },
@@ -19,6 +20,7 @@ export const migrations: readonly Migration[] = [
   { aspect: "sessions", version: 3, name: "goal-set", sql: sessions0003 },
   { aspect: "sessions", version: 4, name: "goal-version", sql: sessions0004 },
   { aspect: "sessions", version: 5, name: "session-tokens", sql: sessions0005 },
+  { aspect: "sessions", version: 6, name: "kept", sql: sessions0006 },
 ];
 
 /** Sessions an agent keeps (newest); older ended ones go as new ones start. */
@@ -51,6 +53,8 @@ export interface SessionRow {
   readonly goalVersion: number;
   /** Who asked it to end (stop, renew): null when the runner ended it, or it hasn't. */
   readonly endedBy: string | null;
+  /** What its runner kept of its work when it ended: each repository's ended branch, or why not. */
+  readonly kept: readonly KeptWork[] | null;
   /** Its transcript, as a listing shows it (transcripts-sql.ts); absent elsewhere. */
   readonly transcript?: {
     readonly bytes: number;
@@ -90,6 +94,7 @@ type Db = {
   goal_set_by: string | null;
   goal_version: number;
   ended_by: string | null;
+  kept: string | null;
 };
 
 const rowOf = (r: Db): SessionRow => ({
@@ -113,6 +118,7 @@ const rowOf = (r: Db): SessionRow => ({
   goalSetBy: r.goal_set_by ?? r.started_by,
   goalVersion: r.goal_version,
   endedBy: r.ended_by,
+  kept: r.kept !== null ? (JSON.parse(r.kept) as KeptWork[]) : null,
 });
 
 export function get(sql: SqlStorage, id: string): SessionRow | undefined {
@@ -195,6 +201,8 @@ export function move(
     workdir?: string | null | undefined;
     /** Who asked it to stop (moving to stopping): its ended_by. */
     by?: string | undefined;
+    /** Ending: what its runner kept of its work. */
+    kept?: readonly KeptWork[] | null | undefined;
   } = {},
 ): SessionRow | undefined {
   const before = get(sql, id);
@@ -215,7 +223,8 @@ export function move(
        native_id = coalesce(?, native_id), workdir = coalesce(?, workdir),
        ended_at = CASE WHEN ? = 'ended' THEN ? ELSE ended_at END,
        ended_why = CASE WHEN ? = 'ended' THEN ? ELSE ended_why END,
-       ended_by = coalesce(ended_by, ?)
+       ended_by = coalesce(ended_by, ?),
+       kept = coalesce(?, kept)
      WHERE id = ?`,
     to,
     to,
@@ -228,6 +237,9 @@ export function move(
     to,
     o.why ?? null,
     o.by ?? null,
+    o.kept !== undefined && o.kept !== null && o.kept.length > 0
+      ? JSON.stringify(o.kept)
+      : null,
     id,
   );
   return get(sql, id);
