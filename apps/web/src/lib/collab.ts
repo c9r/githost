@@ -837,6 +837,9 @@ export function collabApi({ call, list, repo, seg, error }: Wire) {
         message: string;
         merge_method?: string;
       }>("PUT", `${repo(r)}/pulls/${n(p)}/merge`, undefined, b),
+    /** Ready for review (false) or back to a draft (true): PATCH pulls/:n's `draft`, githost's own. */
+    setDraft: (r: string, p: number | string, draft: boolean) =>
+      call<Pull>("PATCH", `${repo(r)}/pulls/${n(p)}`, undefined, { draft }),
     /** "Merge when ready" on a queue base: auto-merge, which joins the queue once it's ready. */
     mergeWhenReady: (r: string, p: number | string) =>
       call<Pull>("PUT", `${repo(r)}/pulls/${n(p)}/auto-merge`, undefined, {}),
