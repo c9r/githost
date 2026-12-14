@@ -61,6 +61,7 @@ const TOOLS = [
   "update_pull_request",
   "review_pull_request",
   "merge_pull_request",
+  "cancel_merge",
   "overlaps",
   "search",
   "commit_files",
@@ -98,6 +99,7 @@ const WRITES = [
   "update_pull_request",
   "review_pull_request",
   "merge_pull_request",
+  "cancel_merge",
   "commit_files",
   "ask_decision",
   "decide",
@@ -1717,11 +1719,12 @@ export async function run(t: Helpers): Promise<void> {
         return out.structuredContent.commit.sha;
       };
       await commit("main", undefined, "README.md");
-      // main's rule: one approval.
+      // main's rule: one approval, and whoever merges has approved the head.
       await ok("PUT", `${PR}/branches/main/protection`, {
         body: {
           required_pull_request_reviews: {
             required_approving_review_count: 1,
+            require_merger_approval: true,
           },
           required_status_checks: null,
           enforce_admins: true,
@@ -1861,19 +1864,6 @@ export async function run(t: Helpers): Promise<void> {
         "a reader can't review",
       );
 
-      const blocked = await refused(
-        w,
-        "merge_pull_request",
-        { number: n },
-        405,
-        "nobody has approved it",
-      );
-      expect(
-        Array.isArray(blocked.merge_blockers) &&
-          blocked.merge_blockers.length > 0,
-        `the blockers, with their hints: ${JSON.stringify(blocked)}`,
-      );
-
       // A pending review, then submitted as one review.
       const { out: p1 } = await tool<Review>(w2, "review_pull_request", {
         repo: pr,
@@ -1901,7 +1891,8 @@ export async function run(t: Helpers): Promise<void> {
         `submitted ${p2.content[0]?.text}`,
       );
 
-      // Land it: not at a stale head, then squashed by the reviewer, as the agent.
+      // Land it: not at a stale head, not by the author (main's rule: the merger approved
+      // it), then squashed by the reviewer, as the agent.
       await refused(
         w2,
         "merge_pull_request",
@@ -1919,6 +1910,18 @@ export async function run(t: Helpers): Promise<void> {
       expect(
         (q.error ?? "").includes("no merge queue"),
         `the route's reason: ${q.error}`,
+      );
+      const blocked = await refused(
+        w,
+        "merge_pull_request",
+        { number: n },
+        405,
+        "the author hasn't approved it",
+      );
+      expect(
+        Array.isArray(blocked.merge_blockers) &&
+          blocked.merge_blockers.length > 0,
+        `the blockers, with their hints: ${JSON.stringify(blocked)}`,
       );
       const { out: m } = await tool<{ merged: boolean; sha: string }>(
         w2,
@@ -1962,6 +1965,32 @@ export async function run(t: Helpers): Promise<void> {
         am.structuredContent.auto_merge !== null,
         `auto-merge on: ${JSON.stringify(am.structuredContent.auto_merge)}`,
       );
+      // Only whoever turned it on, the author, or someone who may merge turns it off.
+      await refused(
+        rd,
+        "cancel_merge",
+        { number: n2, from: "auto" },
+        403,
+        "a reader can't turn auto-merge off",
+      );
+      const { out: off } = await tool(w, "cancel_merge", {
+        repo: pr,
+        number: n2,
+        from: "auto",
+      });
+      expect(off.isError !== true, `auto-merge off ${off.content[0]?.text}`);
+      eq(
+        (await ok<Pull>("GET", `${PR}/pulls/${n2}`, { auth: bearer(rd) }))
+          .auto_merge,
+        null,
+        "auto-merge is off",
+      );
+      const { out: again } = await tool<Pull>(w, "merge_pull_request", {
+        repo: pr,
+        number: n2,
+        when: "auto",
+      });
+      expect(again.isError !== true, `on again ${again.content[0]?.text}`);
       const { out: d2 } = await tool<Pull>(w, "update_pull_request", {
         repo: pr,
         number: n2,
@@ -1971,6 +2000,76 @@ export async function run(t: Helpers): Promise<void> {
         [d2.structuredContent.draft, d2.structuredContent.auto_merge],
         [true, null],
         "a draft again, and auto-merge off",
+      );
+
+      // A merge queue on main, waiting on a check nobody reports: in it, then out again.
+      await ok("PUT", `${PR}/branches/main/protection`, {
+        body: {
+          required_status_checks: { strict: true, contexts: ["ci"] },
+          required_pull_request_reviews: null,
+          enforce_admins: true,
+          restrictions: null,
+          merge_queue: {
+            check_response_timeout_minutes: 30,
+            grouping_strategy: "ALLGREEN",
+            max_entries_to_build: 5,
+            max_entries_to_merge: 5,
+            min_entries_to_merge: 1,
+            min_entries_to_merge_wait_minutes: 0,
+            merge_method: "MERGE",
+          },
+        },
+      });
+      const third = await commit("third", "main", "src/c.txt");
+      // CI passes at the head (the queue's entry check); the merge group's own waits.
+      await ok("POST", `/api/v3/repos/${pr}/statuses/${third}`, {
+        auth: bearer(w),
+        body: { state: "success", context: "ci" },
+      });
+      const { out: o3 } = await tool<Pull>(w, "open_pull_request", {
+        repo: pr,
+        head: "third",
+        base: "main",
+        title: "Add c",
+      });
+      const n3 = o3.structuredContent.number;
+      const { out: inq } = await tool(w, "merge_pull_request", {
+        repo: pr,
+        number: n3,
+        when: "queue",
+      });
+      expect(inq.isError !== true, `queued ${inq.content[0]?.text}`);
+      await refused(
+        rd,
+        "cancel_merge",
+        { number: n3, from: "queue" },
+        403,
+        "a reader can't take it out",
+      );
+      const { out: outq } = await tool<{
+        entry: { pull_request: { number: number } };
+      }>(w, "cancel_merge", { repo: pr, number: n3, from: "queue" });
+      expect(
+        outq.isError !== true,
+        `out of the queue ${outq.content[0]?.text}`,
+      );
+      eq(
+        (
+          await ok<Pull & { merge_queue_entry: unknown }>(
+            "GET",
+            `${PR}/pulls/${n3}`,
+            { auth: bearer(rd) },
+          )
+        ).merge_queue_entry,
+        null,
+        "out of the merge queue",
+      );
+      await refused(
+        w,
+        "cancel_merge",
+        { number: n3, from: "queue" },
+        404,
+        "not in the queue now",
       );
     },
   );

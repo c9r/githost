@@ -283,6 +283,7 @@ export const CEILINGS: Record<string, number> = {
   "MCP tools/call update_pull_request": 7, // PATCH /api/repos/{r}/pulls/{n}
   "MCP tools/call review_pull_request": 8, // POST …/pulls/{n}/reviews, or …/reviews/{id}/events
   "MCP tools/call merge_pull_request": 12, // PUT …/pulls/{n}/merge (push hooks its worst), …/auto-merge or …/queue
+  "MCP tools/call cancel_merge": 5, // DELETE …/pulls/{n}/auto-merge or …/queue
   "MCP tools/call overlaps": 3, // GET /api/v3/repos/{o}/{r}/overlaps
   "MCP tools/call search": 3, // GET /api/v3/search/code, one repository
   "MCP tools/call commit_files": 5, // POST …/files: ≤ 5 with a stale tree mirror (tests/api/files.ts)

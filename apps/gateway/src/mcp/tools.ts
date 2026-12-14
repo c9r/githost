@@ -1048,6 +1048,63 @@ const mergePullRequest: Tool = {
   },
 };
 
+const CANCEL_FROM = ["auto", "queue"] as const;
+
+const cancelMerge: Tool = {
+  name: "cancel_merge",
+  title: "Stop a pull request merging",
+  description:
+    "Undoes merge_pull_request's waiting: `from: auto` turns auto-merge off; `from: queue` takes it out of the merge queue (the entries behind it are retested without it). Whoever turned it on or queued it, the author, or anyone who may merge into the base branch.",
+  inputSchema: object(
+    {
+      repo: S.repo,
+      number: { type: "integer", minimum: 1 },
+      from: { type: "string", enum: [...CANCEL_FROM] },
+    },
+    ["repo", "number", "from"],
+  ),
+  annotations: {
+    title: "Stop a pull request merging",
+    readOnlyHint: false,
+    destructiveHint: true,
+    idempotentHint: true,
+    openWorldHint: false,
+  },
+  write: true,
+  plan(a) {
+    const r = repoOf(a);
+    if (typeof r === "string") return r;
+    const n = numberOf(a);
+    if (typeof n === "string") return n;
+    const from = str(a, "from");
+    if (
+      from === undefined ||
+      !(CANCEL_FROM as readonly string[]).includes(from)
+    )
+      return "from must be auto or queue";
+    return {
+      method: "DELETE",
+      path: `/api/repos/${r.api}/pulls/${n}/${from === "auto" ? "auto-merge" : "queue"}`,
+    };
+  },
+  shape(status, data, a, ctx) {
+    // Turning auto-merge off answers 204 (no body); leaving the queue, the entry as it was.
+    if (status !== 200 && status !== 204)
+      return failed(status, data, "cancel_merge");
+    const queue = str(a, "from") === "queue";
+    return toolResult(
+      false,
+      {
+        ...(queue && data !== null && typeof data === "object"
+          ? { entry: data }
+          : {}),
+        page: pullPage(ctx, a, a.number),
+      },
+      queue ? "out of the merge queue" : "auto-merge off",
+    );
+  },
+};
+
 const overlaps: Tool = {
   name: "overlaps",
   title: "Overlaps",
@@ -3000,6 +3057,7 @@ export const AGENT_TOOLS: Tool[] = [
   updatePullRequest,
   reviewPullRequest,
   mergePullRequest,
+  cancelMerge,
   overlaps,
   search,
   commitFiles,
