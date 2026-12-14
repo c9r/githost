@@ -1769,6 +1769,14 @@ export function api(
         commit: string | null;
         similar: SimilarIssue[];
       }>("POST", `${repo(r)}/conversations`, undefined, body),
+    /** Make a project: `<parent>/<slug of name>/STATUS.md` in one commit as the caller on the default branch (docs/api/projects.md). */
+    newProject: (r: string, body: { name: string; parent?: string }) =>
+      call<{ path: string; commit: string }>(
+        "POST",
+        `${repo(r)}/projects`,
+        undefined,
+        body,
+      ),
     /** An issue file's unticked checklist item made a child issue, the item a link to it, in one commit as the caller (docs/api/record.md): the child's subject id, `file:<path>`. */
     promote: (r: string, path: string, item: string) =>
       call<{ subject: string; commit: string }>(

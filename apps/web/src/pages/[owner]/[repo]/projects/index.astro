@@ -3,18 +3,43 @@
  * The Projects tab: the repository's projects, the root first (its page is the Overview),
  * then every folder with a status or plan, most recently active first. The board of every project
  * is on top, since that's where most visits here are going. With none yet, it says how one starts.
+ * A writer starts one here: a name, and the folder it goes in; githost writes its STATUS.md in one
+ * commit by them (POST …/projects), and says so. The list shows it once the push has been read.
  */
 import Layout from "../../../../layouts/Layout.astro";
 import PageHeader from "../../../../components/PageHeader.astro";
 import Icon from "../../../../components/Icon.astro";
 import Blankslate from "../../../../components/Blankslate.astro";
+import Button from "../../../../components/Button.astro";
+import Flash from "../../../../components/Flash.astro";
 import ProjectRow from "../../../../components/record/ProjectRow.astro";
-import { repoParam } from "../../../../lib/format";
+import { viewerCan } from "../../../../lib/can";
+import { failure } from "../../../../lib/collab-forms";
+import { blobPath, repoParam } from "../../../../lib/format";
 import { load } from "../../../../lib/page";
-import { boardPath, loadRecord, shortRef, type Record } from "../../../../lib/record";
+import { boardPath, loadRecord, projectsPath, shortRef, type Record } from "../../../../lib/record";
 
 const name = repoParam(Astro.params);
 const { api } = Astro.locals;
+let error: string | null = null;
+let values = { name: "", parent: "" };
+if (Astro.request.method === "POST") {
+  const form = await Astro.request.formData();
+  const text = (k: string) => {
+    const v = form.get(k);
+    return typeof v === "string" ? v.trim() : "";
+  };
+  values = { name: text("name"), parent: text("parent") };
+  if (values.name === "") error = "Give the project a name.";
+  else {
+    try {
+      const made = await api.newProject(name, { name: values.name, ...(values.parent !== "" ? { parent: values.parent } : {}) });
+      return Astro.redirect(`${projectsPath(name)}?${new URLSearchParams({ made: made.path, as: values.name })}`, 303);
+    } catch (e) {
+      error = failure(e);
+    }
+  }
+}
 const data = await load(Astro, () => Promise.all([api.repo(name), loadRecord(api, name, "")]));
 if (data instanceof Response) return data;
 const [repo, record] = data as [Awaited<ReturnType<typeof api.repo>>, Record | null];
@@ -22,12 +47,24 @@ const short = name.split("/").pop() ?? name;
 const base = shortRef(record?.ref ?? repo.defaultBranch ?? "main");
 const projects = record === null ? [] : [...(record.project !== null ? [{ ...record.project, name: record.project.name !== "" ? record.project.name : short }] : []), ...record.projects];
 const unlisted = record === null ? 0 : Math.max(0, record.projects_total - record.projects.length);
+// A project is a commit on the default branch: none until the repository has its first.
+const canStart = viewerCan(repo, "contents:write") && record !== null && record.built_from !== null;
+// Just started (after the redirect): its status file, and whether the list has it yet.
+const made = Astro.url.searchParams.get("made");
+const madeAs = Astro.url.searchParams.get("as") ?? "";
+const madeListed = made !== null && projects.some((p) => p.path === made);
+const statusFile = (path: string) => (path !== "" ? `${path}/STATUS.md` : "STATUS.md");
 ---
 <Layout title={`Projects · ${repo.name}`} repo={{ name, tab: "projects", detail: repo }}>
   <div class="stack-lg">
     <PageHeader title="Projects">
       <Fragment slot="description">Every folder with a status or plan: who's working in it, where it stands, and its latest change.</Fragment>
     </PageHeader>
+    {made !== null && (
+      <Flash variant="success" title={`Started ${madeAs !== "" ? madeAs : made}:`}>
+        <a href={blobPath(name, base, statusFile(made))}><code>{statusFile(made)}</code></a>, in one commit by you.{!madeListed && " It's listed here once githost has read the push: reload in a moment."}
+      </Flash>
+    )}
     {projects.length > 0 && <ul class="box box-rows projects" aria-label="Projects">
       {record !== null && record.issues !== null && (
         <li class="box-row every">
@@ -43,6 +80,27 @@ const unlisted = record === null ? 0 : Math.max(0, record.projects_total - recor
       </Blankslate>
     )}
     {unlisted > 0 && <p class="small muted">and {unlisted} more not listed here</p>}
+    {canStart && (
+      <section class="box start" aria-labelledby="start-h">
+        <h2 id="start-h" class="start-h">Start a project</h2>
+        {error !== null && <Flash variant="danger" title="Not started." focus>{error}</Flash>}
+        <form method="post" class="start-form">
+          <div class="field">
+            <label for="project-name">Name</label>
+            <input id="project-name" name="name" type="text" required maxlength="100" value={values.name} autocomplete="off" />
+          </div>
+          <div class="field">
+            <label for="project-parent">In</label>
+            <select id="project-parent" name="parent">
+              <option value="" selected={values.parent === ""}>the top of {short}</option>
+              {projects.filter((p) => p.path !== "").map((p) => <option value={p.path} selected={values.parent === p.path}>{p.path}/</option>)}
+            </select>
+          </div>
+          <Button type="submit" variant="primary">Start project</Button>
+        </form>
+        <p class="small muted start-hint">A folder named for it, with a <code>STATUS.md</code> that says it's just started, in one commit by you on {base}.</p>
+      </section>
+    )}
   </div>
 </Layout>
 <style>
@@ -50,4 +108,9 @@ const unlisted = record === null ? 0 : Math.max(0, record.projects_total - recor
   .every-name { font-weight: var(--fw-semibold); }
   .every-name :global(.octicon) { margin-right: var(--space-2); position: relative; top: calc((16px - 1cap) / 2); color: var(--fg-muted); }
   .every p { margin: 0; }
+  .start { padding: var(--space-4); display: grid; gap: var(--space-3); }
+  .start-h { margin: 0; font-size: var(--text-body); font-weight: var(--fw-semibold); }
+  .start-form { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-3); }
+  .start-form .field { flex: 1 1 14rem; }
+  .start-hint { margin: 0; }
 </style>
