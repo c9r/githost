@@ -40,6 +40,19 @@ const issue = (n: number, title = `Issue ${n}`): StubLine => ({
   change: `${n} comments by ana since you looked`,
 });
 
+/** githost's line for a goal set anew (events/goal.ts): the session itself, in no repository. */
+const goalLine = (v: string): StubLine => ({
+  thread: "goal",
+  reason: "goal",
+  subject: {
+    type: "session",
+    repo: "",
+    title: "Goal: maya/notes#12",
+    url: "https://g.example/agents/scribe",
+  },
+  change: `set by maya (${v})`,
+});
+
 /** A session: what the plugin submitted, as the transcript holds it. */
 class Session {
   readonly transcript: string[] = [];
@@ -609,6 +622,48 @@ void describe("the goal", () => {
     } finally {
       await s.close();
     }
+  });
+
+  void test("githost's goal line isn't repeated: the goal is said from the session, the line acked", async () => {
+    const s = await startStub();
+    try {
+      s.setSession(sessionAt(started));
+      const session = new Session();
+      const c = new Courier(port(host(s, session)));
+      await c.begin();
+      // The line alone: the goal is said, the delivery only acknowledged.
+      s.setSession({
+        ...sessionAt(started, "Drop the maps."),
+        goal_version: 1,
+      });
+      s.settle(goalLine("1"), "v1");
+      await c.tick();
+      assert.equal(session.submitted, 1);
+      assert.match(session.transcript[0] ?? "", /githost goal s1#1: /);
+      assert.equal(s.acks.length, 1, "acknowledged");
+      // With an issue: the goal, then the issue alone.
+      s.setSession({ ...sessionAt(started), goal_version: 2 });
+      s.settle(goalLine("2"), "v2");
+      s.settle(issue(4), "a");
+      await c.tick();
+      assert.equal(session.submitted, 3);
+      assert.match(session.transcript[1] ?? "", /githost goal s1#2: /);
+      assert.match(session.transcript[2] ?? "", /: 1 subject settled/);
+      assert.doesNotMatch(session.transcript[2] ?? "", /goal/i);
+    } finally {
+      await s.close();
+    }
+  });
+
+  void test("where the session can't be read, the goal line is shown, named by its title", () => {
+    const d = parseDelivery({
+      delivery: { id: "d1", lease_s: 120, more: 0, lines: [goalLine("1")] },
+    });
+    assert.ok(d !== null && d !== undefined);
+    assert.equal(
+      render(d).split("\n")[1],
+      '- "Goal: maya/notes#12": your goal changed; set by maya (1). Read: https://g.example/agents/scribe',
+    );
   });
 
   void test("a goal the session refuses holds every delivery until a turn ends", async () => {
