@@ -69,6 +69,7 @@ import {
 } from "./accounts/ratelimit";
 import * as issues from "./issues/store";
 import { type Result, StoreError } from "./issues/store";
+import * as pending from "./pulls/pending";
 import * as pulls from "./pulls/store";
 import * as threads from "./pulls/threads";
 import * as automerge from "./pulls/automerge";
@@ -4292,6 +4293,8 @@ export class Repo extends CountedDurableObject<Env> {
       required?: boolean | undefined;
       /** Other work changing this pull request's files (overlap/store.ts; the page's "Also changing these files"). */
       overlaps?: boolean | undefined;
+      /** This viewer's pending review and its comments (the page's draft), in the same call. */
+      pendingFor?: string | undefined;
     } = {},
   ) {
     const d = pulls.getPull(this.sql, n);
@@ -4338,6 +4341,9 @@ export class Repo extends CountedDurableObject<Env> {
       ...(checks !== undefined ? this.headChecks(checks, d.pull.head) : {}),
       ...(include.required === true
         ? { required: this.requiredAt(d.pull.target, d.pull.head) }
+        : {}),
+      ...(include.pendingFor !== undefined
+        ? { pending: this.pendingReview(n, null, include.pendingFor) ?? null }
         : {}),
     };
   }
@@ -4397,15 +4403,42 @@ export class Repo extends CountedDurableObject<Env> {
       : null;
   }
   /** A page of pull request `n`'s reviews, or null when there's no such pull request. */
-  pullReviews(n: number, page: number, perPage: number) {
+  pullReviews(n: number, page: number, perPage: number, viewer = "") {
     if (pulls.pullRow(this.sql, n) === undefined) return null;
     return {
       ...pulls.verdicts(this.sql, n, page, perPage),
+      // The viewer's own pending review (never anyone else's).
+      pending: this.pendingReview(n, null, viewer)?.review,
       version: this.version(),
     };
   }
   pullReview(n: number, id: number) {
     return pulls.verdictById(this.sql, n, id);
+  }
+  /**
+   * `login`'s pending review on pull request `n` (by id, or theirs if `id` is null) with its
+   * comments, as review rows read: anyone but its author gets undefined, as if there were none.
+   */
+  pendingReview(n: number, id: number | null, login: string) {
+    const p =
+      id === null
+        ? pending.pendingOf(this.sql, n, login)
+        : pending.pendingFor(this.sql, n, id, login);
+    if (p === undefined) return undefined;
+    const revision = pulls.pullRow(this.sql, n)?.revision ?? 0;
+    return {
+      review: pending.pendingAsVerdict(p, revision),
+      comments: pending
+        .pendingComments(this.sql, p.id)
+        .map((c) => ({ ...c, reactions: issues.noReactions() })),
+    };
+  }
+  /** A pending review's comment, for its author only. */
+  pendingComment(id: number, login: string) {
+    const c = pending.pendingCommentFor(this.sql, id, login);
+    return c === undefined
+      ? undefined
+      : { ...c, reactions: issues.noReactions() };
   }
   /**
    * What the collab queue needs to auto-merge pull request `n` (pulls/consumer.ts), or null when
@@ -5994,6 +6027,32 @@ export type CollabOp =
       teams?: string[];
     }
   | { op: "editReview"; n: number; id: number; body: string }
+  // Pending reviews (pulls/pending.ts): only their author ever reaches them.
+  | {
+      op: "startPending";
+      n: number;
+      body: string;
+      commitId: string | null;
+      comments: pulls.LineComment[];
+    }
+  | {
+      op: "addPendingComment";
+      n: number;
+      id: number;
+      comment: pulls.LineComment;
+    }
+  | { op: "editPending"; n: number; id: number; body: string }
+  | { op: "deletePending"; n: number; id: number }
+  | { op: "editPendingComment"; id: number; body: string }
+  | { op: "deletePendingComment"; id: number }
+  | {
+      op: "submitPending";
+      n: number;
+      id: number;
+      event: pulls.ReviewEvent;
+      body: string | null;
+      teams?: string[];
+    }
   | { op: "dismissReview"; n: number; id: number; message: string }
   | { op: "lineComment"; n: number; comment: pulls.LineComment }
   | {
@@ -6100,6 +6159,20 @@ function collabOp(
       return pulls.submitReview(db, a, o.n, o, now);
     case "editReview":
       return pulls.editReview(db, a, o.n, o.id, o.body, now);
+    case "startPending":
+      return pending.startPending(db, a, o.n, o, now);
+    case "addPendingComment":
+      return pending.addPendingComment(db, a, o.n, o.id, o.comment, now);
+    case "editPending":
+      return pending.editPending(db, a, o.n, o.id, o.body, now);
+    case "deletePending":
+      return pending.deletePending(db, a, o.n, o.id).id;
+    case "editPendingComment":
+      return pending.editPendingComment(db, a, o.id, o.body, now);
+    case "deletePendingComment":
+      return pending.deletePendingComment(db, a, o.id, now);
+    case "submitPending":
+      return pending.submitPending(db, a, o.n, o.id, o, now);
     case "dismissReview":
       return pulls.dismissReview(db, a, o.n, o.id, o.message, now);
     case "lineComment":

@@ -3522,6 +3522,85 @@ try {
   );
 
   await check(
+    "a pending review from the files tab: comments only you see, edited, then sent as one review",
+    async () => {
+      const files = `/acceptance/atlas/pull/${r2.number}/files`;
+      const open = await b.get(`${files}?line=0:RIGHT:3`);
+      expect(
+        open.html.includes("Start a review") &&
+          open.html.includes("Add single comment"),
+        "no Start a review on the line form",
+      );
+      let r = await b.post(files, {
+        action: "line-comment",
+        mode: "review",
+        path: "README.md",
+        line: "3",
+        side: "RIGHT",
+        body: "Draft: which quoting?",
+      });
+      expect(
+        said(r, "done").startsWith("Added to your review"),
+        `start: ${r.location}`,
+      );
+      const page = await b.get(files);
+      expect(
+        page.html.includes("Draft: which quoting?") &&
+          page.html.includes("Pending") &&
+          page.html.includes("Finish your review") &&
+          page.html.includes("Discard review"),
+        "the draft isn't shown to its author",
+      );
+      const v = await audit(files, page.html);
+      expect(v.length === 0, v.join("\n    "));
+      const draft = /name="pending" value="(\d+)"/.exec(page.html)?.[1];
+      const cid = /value="pending-edit"[^]*?name="comment" value="(\d+)"/.exec(
+        page.html,
+      )?.[1];
+      expect(
+        draft !== undefined && cid !== undefined,
+        "no draft ids on the page",
+      );
+      // Nobody else sees it, through the API either.
+      const others = await api<Comment[]>(
+        "GET",
+        `/api/repos/atlas/pulls/${r2.number}/comments`,
+      );
+      expect(
+        !others.some((c) => c.body.startsWith("Draft:")),
+        "the draft leaked into the list",
+      );
+      r = await b.post(files, {
+        action: "pending-edit",
+        comment: cid,
+        body: "Draft: which quoting, RFC 4180?",
+      });
+      expect(said(r, "done") !== "", `edit: ${r.location}`);
+      r = await b.post(files, {
+        action: "review",
+        pending: draft,
+        event: "COMMENT",
+        body: "",
+      });
+      expect(said(r, "done") === "Review sent.", `send: ${r.location}`);
+      const cs = await api<Comment[]>(
+        "GET",
+        `/api/repos/atlas/pulls/${r2.number}/comments`,
+      );
+      const sent = cs.find((c) => c.body === "Draft: which quoting, RFC 4180?");
+      expect(
+        sent !== undefined && String(sent.id) === cid,
+        `sent with its id: ${JSON.stringify(cs.map((c) => c.id))}`,
+      );
+      const after = await b.get(files);
+      expect(
+        !after.html.includes("Finish your review"),
+        "the sheet still finishes a draft",
+      );
+    },
+  );
+
+  await check(
     "a suggestion from the files tab, applied with its button: the pull request gets a new head with the change",
     async () => {
       const files = `/acceptance/atlas/pull/${r2.number}/files`;

@@ -176,6 +176,31 @@ export async function pullAction(
           422,
           "Requesting changes takes a note saying what to change.",
         );
+      // Your pending review: submitted with this answer as one review, its line comments with it.
+      const draft = Number(form.get("pending"));
+      if (draft > 0) {
+        const r = await api.submitPending(repo, n, draft, {
+          event,
+          ...(body !== "" ? { body } : {}),
+        });
+        const held = Number(form.get("decision"));
+        if (held > 0 && event !== "COMMENT")
+          await api.answerDecision(
+            repo,
+            held,
+            event === "APPROVE" ? "approve" : "feedback",
+            body !== "" ? body : undefined,
+          );
+        return {
+          done:
+            event === "APPROVE"
+              ? "Approved, with your review comments."
+              : event === "REQUEST_CHANGES"
+                ? "Review sent: the author sees your comments together."
+                : "Review sent.",
+          anchor: `pullrequestreview-${r.id}`,
+        };
+      }
       if (event === "COMMENT" && body === "")
         throw new ApiError(422, "A review comment needs some text.");
       const head = formText(form, "head");
@@ -277,6 +302,28 @@ export async function pullAction(
       const head = formText(form, "head");
       if (path === "" || !(line > 0))
         throw new ApiError(422, "Choose a line to comment on.");
+      // "Start a review" / "Add review comment": into your pending review, seen by you alone
+      // until you submit it.
+      if (formText(form, "mode") === "review") {
+        const one = {
+          body,
+          path,
+          line,
+          side,
+          ...(/^[0-9a-f]{40}$/.test(head) ? { commit_id: head } : {}),
+        };
+        const draft = Number(form.get("pending"));
+        if (draft > 0) await api.addPendingComment(repo, n, draft, one);
+        else
+          await api.startPending(repo, n, {
+            comments: [one],
+            ...(/^[0-9a-f]{40}$/.test(head) ? { commit_id: head } : {}),
+          });
+        return {
+          done: `Added to your review: ${path}:${line}. Only you see it until you finish your review.`,
+          anchor: "review",
+        };
+      }
       const c = await api.reviewComment(repo, n, {
         body,
         path,
@@ -287,6 +334,22 @@ export async function pullAction(
       return {
         done: `Commented on ${path}:${line}.`,
         anchor: `discussion_r${c.id}`,
+      };
+    }
+    case "pending-edit": {
+      if (body === "") throw new ApiError(422, "A comment needs some text.");
+      const id = formText(form, "comment");
+      await api.editReviewComment(repo, id, body);
+      return { done: "Pending comment updated.", anchor: `discussion_r${id}` };
+    }
+    case "pending-delete": {
+      await api.deleteReviewComment(repo, formText(form, "comment"));
+      return { done: "Pending comment deleted.", anchor: "review" };
+    }
+    case "discard-review": {
+      await api.deletePending(repo, n, formText(form, "pending"));
+      return {
+        done: "Review discarded: its comments are gone, and nobody saw them.",
       };
     }
     case "reply": {

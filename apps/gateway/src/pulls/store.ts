@@ -549,7 +549,7 @@ export function swapReviewer(
   );
 }
 
-const mustPull = (sql: SqlStorage, n: number) =>
+export const mustPull = (sql: SqlStorage, n: number) =>
   pullRow(sql, n) ?? refuse(404, "pull request not found");
 
 /** Each pull row with its issue's data; a row whose issue isn't among `issues` is left out. */
@@ -1191,6 +1191,8 @@ export interface LineComment {
   commitId: string | null;
   /** GitHub's diff_hunk at commitId, from the engine; replies take their thread's. */
   diffHunk?: string | null;
+  /** The id reserved for it while it was a pending review's (pulls/pending.ts). */
+  id?: number | undefined;
 }
 
 /**
@@ -1209,6 +1211,10 @@ export function submitReview(
     comments: LineComment[];
     teams?: string[] | undefined;
     via?: { delegatedBy: string[] } | undefined;
+    /** A pending review's reserved id (pulls/pending.ts submitPending). */
+    id?: number | undefined;
+    /** Its comments keep the commits they were written on (a draft may span pushes). */
+    keepCommits?: boolean | undefined;
   },
   now: number,
 ): number {
@@ -1259,7 +1265,8 @@ export function submitReview(
       );
   }
   db.sql.exec(
-    "INSERT INTO verdicts (review, by, by_kind, verdict, body, revision, at, state, commit_id, teams) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO verdicts (id, review, by, by_kind, verdict, body, revision, at, state, commit_id, teams) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    p.id ?? null,
     n,
     a.name,
     a.kind,
@@ -1303,7 +1310,17 @@ export function submitReview(
       now,
     );
   for (const c of p.comments)
-    lineComment(db, a, r, { ...c, commitId: r.head }, id, now);
+    lineComment(
+      db,
+      a,
+      r,
+      {
+        ...c,
+        commitId: p.keepCommits === true ? (c.commitId ?? r.head) : r.head,
+      },
+      id,
+      now,
+    );
   if (verdict !== "comment") {
     db.sql.exec(
       "UPDATE reviews SET state = ?, updated_at = ?, dirty = dirty + 1 WHERE id = ?",
@@ -1452,8 +1469,9 @@ export function lineComment(
       .toArray()[0]?.revision ??
     refuse(422, "commit_id is not a head of this pull request");
   db.sql.exec(
-    `INSERT INTO comments (review, author, author_kind, author_id, author_owner, author_owner_type, body, path, line, revision, at, side, start_line, start_side, commit_id, original_commit_id,
-       original_line, original_start_line, in_reply_to, pull_review, diff_hunk) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO comments (id, review, author, author_kind, author_id, author_owner, author_owner_type, body, path, line, revision, at, side, start_line, start_side, commit_id, original_commit_id,
+       original_line, original_start_line, in_reply_to, pull_review, diff_hunk) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    c.id ?? null,
     r.id,
     a.name,
     a.kind,

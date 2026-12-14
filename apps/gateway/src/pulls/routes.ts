@@ -648,6 +648,32 @@ async function withHunks(
   });
 }
 
+/** A review's `comments` (POST …/reviews): each a line comment, never a reply. */
+function reviewComments(v: unknown): LineComment[] {
+  return (
+    Array.isArray(v)
+      ? v
+      : v === undefined
+        ? []
+        : fail(422, "comments must be a list")
+  ).map((x: unknown) =>
+    lineComment(
+      typeof x === "object" && x !== null
+        ? (x as Record<string, unknown>)
+        : fail(422, "bad comment"),
+      null,
+    ),
+  );
+}
+
+/** The caller's pending review `id`, as GET …/reviews/:id answers it. */
+async function pendingJson(c: CollabCtx, n: number, id: number) {
+  const p =
+    (await c.stub.pendingReview(n, id, c.actor.name)) ??
+    fail(404, "review not found");
+  return reviewJson(c, n, p.review);
+}
+
 async function patchFrom(
   c: CollabCtx,
   v: Record<string, unknown>,
@@ -878,7 +904,10 @@ export const pullRoutes: Route[] = [
     pattern: "/pulls/comments/:id",
     action: "pulls:read",
     async handler(c) {
-      const m = await c.stub.commentById(int(c.params.id, "comment"));
+      const id = int(c.params.id, "comment");
+      const m =
+        (await c.stub.commentById(id)) ??
+        (await c.stub.pendingComment(id, c.actor.name));
       if (m === undefined || m.path === null)
         return fail(404, "comment not found");
       return reply(reviewCommentJson(c, m));
@@ -890,6 +919,28 @@ export const pullRoutes: Route[] = [
     action: "pulls:write",
     async handler(c) {
       const id = int(c.params.id, "comment");
+      // A comment of your pending review: yours alone to change.
+      const draft = await c.stub.pendingComment(id, c.actor.name);
+      if (draft !== undefined) {
+        if (method === "DELETE") {
+          unwrap(await write(c, { op: "deletePendingComment", id }));
+          return reply(null, 204);
+        }
+        unwrap(
+          await write(c, {
+            op: "editPendingComment",
+            id,
+            body: str((await body(c.req)).body, "body"),
+          }),
+        );
+        return reply(
+          reviewCommentJson(
+            c,
+            (await c.stub.pendingComment(id, c.actor.name)) ??
+              fail(404, "comment not found"),
+          ),
+        );
+      }
       const m = await c.stub.commentById(id);
       if (m === undefined || m.path === null)
         return fail(404, "comment not found");
@@ -1106,6 +1157,7 @@ export const pullRoutes: Route[] = [
           reviewComments: first,
           overlaps: true,
           required,
+          pendingFor: c.actor.name,
         }),
         viewing(c, "PullRequest", n),
       ]);
@@ -1138,6 +1190,20 @@ export const pullRoutes: Route[] = [
         overlaps: {
           status: 200,
           body: (view.overlaps ?? []).map((o) => overlapGroupJson(c, o)),
+          link: null,
+        },
+        // Ours: the viewer's pending review and its comments, or null (same call): only they see it.
+        pending_review: {
+          status: 200,
+          body:
+            view.pending === undefined || view.pending === null
+              ? null
+              : {
+                  review: reviewJson(c, n, view.pending.review),
+                  comments: view.pending.comments.map((m) =>
+                    reviewCommentJson(c, m),
+                  ),
+                },
           link: null,
         },
         // The base's required checks at the head, as the view's required_checks (same call; the
@@ -1522,15 +1588,19 @@ export const pullRoutes: Route[] = [
       const n = int(c.params.number, "pull request");
       const pg = paging(c.url);
       const r =
-        (await c.stub.pullReviews(n, pg.page, pg.perPage)) ??
+        (await c.stub.pullReviews(n, pg.page, pg.perPage, c.actor.name)) ??
         fail(404, "pull request not found");
       const cond = await c.conditional(r.version);
       if (cond.notModified !== null) return cond.notModified;
+      // The caller's own pending review, last (it is the newest id), as GitHub lists it.
+      const mine = r.pending === undefined ? [] : [r.pending];
+      const total = r.total + mine.length;
+      const last = pg.page * pg.perPage >= total;
       return withHeaders(
         page(
           c.url,
-          r.items.map((v) => reviewJson(c, n, v)),
-          r.total,
+          [...r.items, ...(last ? mine : [])].map((v) => reviewJson(c, n, v)),
+          total,
           pg,
         ),
         cond.headers,
@@ -1545,11 +1615,25 @@ export const pullRoutes: Route[] = [
       const n = int(c.params.number, "pull request");
       const d = await pullOr404(c, n);
       const v = await body(c.req);
-      if (v.event === undefined)
-        fail(
-          422,
-          "event is required: APPROVE, REQUEST_CHANGES or COMMENT (pending reviews are not supported)",
+      // Without an event: a pending review, only its author sees it until it's submitted.
+      if (v.event === undefined || v.event === null || v.event === "PENDING") {
+        const comments = await withHunks(
+          c,
+          d,
+          reviewComments(v.comments),
+          optStr(v.commit_id, "commit_id", 40) ?? null,
         );
+        const id = unwrap<number>(
+          await write(c, {
+            op: "startPending",
+            n,
+            body: nullStr(v.body, "body") ?? "",
+            commitId: optStr(v.commit_id, "commit_id", 40) ?? null,
+            comments,
+          }),
+        );
+        return reply(await pendingJson(c, n, id));
+      }
       const event = oneOf(
         v.event as string,
         ["APPROVE", "REQUEST_CHANGES", "COMMENT"] as const,
@@ -1569,20 +1653,7 @@ export const pullRoutes: Route[] = [
         !(Array.isArray(v.comments) && v.comments.length > 0)
       )
         fail(422, "body is required for REQUEST_CHANGES and COMMENT");
-      const comments = (
-        Array.isArray(v.comments)
-          ? v.comments
-          : v.comments === undefined
-            ? []
-            : fail(422, "comments must be a list")
-      ).map((x: unknown) =>
-        lineComment(
-          typeof x === "object" && x !== null
-            ? (x as Record<string, unknown>)
-            : fail(422, "bad comment"),
-          null,
-        ),
-      );
+      const comments = reviewComments(v.comments);
       const commitId = optStr(v.commit_id, "commit_id", 40) ?? null;
       const id = unwrap<number>(
         await write(c, {
@@ -1606,8 +1677,10 @@ export const pullRoutes: Route[] = [
     action: "pulls:read",
     async handler(c) {
       const n = int(c.params.number, "pull request");
+      const id = int(c.params.id, "review");
       const v =
-        (await c.stub.pullReview(n, int(c.params.id, "review"))) ??
+        (await c.stub.pullReview(n, id)) ??
+        (await c.stub.pendingReview(n, id, c.actor.name))?.review ??
         fail(404, "review not found");
       return reply(reviewJson(c, n, v));
     },
@@ -1619,12 +1692,61 @@ export const pullRoutes: Route[] = [
     async handler(c) {
       const n = int(c.params.number, "pull request");
       const id = int(c.params.id, "review");
+      const text = str((await body(c.req)).body, "body");
+      const mine = await c.stub.pendingReview(n, id, c.actor.name);
+      if (mine !== undefined) {
+        unwrap(await write(c, { op: "editPending", n, id, body: text }));
+        return reply(await pendingJson(c, n, id));
+      }
+      unwrap(await write(c, { op: "editReview", n, id, body: text }));
+      const rv =
+        (await c.stub.pullReview(n, id)) ?? fail(404, "review not found");
+      return reply(reviewJson(c, n, rv));
+    },
+  },
+  {
+    // GitHub's: delete your pending review (a submitted one can't be). Repo DO 2.
+    method: "DELETE",
+    pattern: "/pulls/:number/reviews/:id",
+    action: "pulls:write",
+    async handler(c) {
+      const n = int(c.params.number, "pull request");
+      const id = int(c.params.id, "review");
+      const mine =
+        (await c.stub.pendingReview(n, id, c.actor.name)) ??
+        ((await c.stub.pullReview(n, id)) !== undefined
+          ? fail(422, "only a pending review can be deleted")
+          : fail(404, "review not found"));
+      unwrap(await write(c, { op: "deletePending", n, id }));
+      return reply(reviewJson(c, n, mine.review));
+    },
+  },
+  {
+    // GitHub's: submit your pending review with a verdict, as one review. Authorize 3, Repo DO 2.
+    method: "POST",
+    pattern: "/pulls/:number/reviews/:id/events",
+    action: "pulls:write",
+    async handler(c) {
+      const n = int(c.params.number, "pull request");
+      const id = int(c.params.id, "review");
+      const d = await pullOr404(c, n);
+      const v = await body(c.req);
+      const event = oneOf(
+        str(v.event, "event"),
+        ["APPROVE", "REQUEST_CHANGES", "COMMENT"] as const,
+        "COMMENT",
+        "event",
+      );
+      if (event !== "COMMENT" && !c.can("pulls:review", d.pull.target))
+        fail(403, "not permitted to review changes into this branch");
       unwrap(
         await write(c, {
-          op: "editReview",
+          op: "submitPending",
           n,
           id,
-          body: str((await body(c.req)).body, "body"),
+          event,
+          body: nullStr(v.body, "body") ?? null,
+          teams: c.teams,
         }),
       );
       const rv =
@@ -1661,20 +1783,64 @@ export const pullRoutes: Route[] = [
     action: "pulls:read",
     async handler(c) {
       const n = int(c.params.number, "pull request");
+      const id = int(c.params.id, "review");
       const pg = paging(c.url);
+      const mine = await c.stub.pendingReview(n, id, c.actor.name);
+      if (mine !== undefined) {
+        const from = (pg.page - 1) * pg.perPage;
+        return page(
+          c.url,
+          mine.comments
+            .slice(from, from + pg.perPage)
+            .map((m) => reviewCommentJson(c, m)),
+          mine.comments.length,
+          pg,
+        );
+      }
       const r =
-        (await c.stub.reviewComments(
-          n,
-          int(c.params.id, "review"),
-          pg.page,
-          pg.perPage,
-        )) ?? fail(404, "pull request not found");
+        (await c.stub.reviewComments(n, id, pg.page, pg.perPage)) ??
+        fail(404, "pull request not found");
       return page(
         c.url,
         r.items.map((m) => reviewCommentJson(c, m)),
         r.total,
         pg,
       );
+    },
+  },
+  {
+    // Ours: add a line comment (or a reply to a thread) to your pending review, as GraphQL's
+    // addPullRequestReviewThread does on GitHub. Authorize 3, pull 1, engine ≤1 (its diff hunk),
+    // Repo DO 2.
+    method: "POST",
+    pattern: "/pulls/:number/reviews/:id/comments",
+    action: "pulls:write",
+    async handler(c) {
+      const n = int(c.params.number, "pull request");
+      const id = int(c.params.id, "review");
+      const d = await pullOr404(c, n);
+      const v = await body(c.req);
+      const replyTo =
+        v.in_reply_to === undefined
+          ? null
+          : Number.isInteger(v.in_reply_to)
+            ? (v.in_reply_to as number)
+            : fail(422, "in_reply_to must be a comment id");
+      const one = lineComment(v, replyTo);
+      const [withHunk] =
+        replyTo === null ? await withHunks(c, d, [one], one.commitId) : [one];
+      const cid = unwrap<number>(
+        await write(c, {
+          op: "addPendingComment",
+          n,
+          id,
+          comment: withHunk ?? one,
+        }),
+      );
+      const m =
+        (await c.stub.pendingComment(cid, c.actor.name)) ??
+        fail(404, "comment not found");
+      return reply(reviewCommentJson(c, m), 201);
     },
   },
 

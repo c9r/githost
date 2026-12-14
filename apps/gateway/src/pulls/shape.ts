@@ -329,7 +329,8 @@ export function reviewJson(c: C, n: number, v: VerdictRow) {
     html_url: `${c.htmlBase}/pull/${n}#pullrequestreview-${v.id}`,
     pull_request_url: `${c.apiBase}/pulls/${n}`,
     author_association: "COLLABORATOR",
-    submitted_at: iso(v.at),
+    // A pending review hasn't been submitted (GitHub leaves submitted_at out).
+    ...(v.state === "PENDING" ? {} : { submitted_at: iso(v.at) }),
     commit_id: v.commitId,
     // githost: the revision it judged (a later push dismisses approvals).
     revision: v.revision,

@@ -27,8 +27,10 @@ interface Props {
   open?: string | null;
   /** Check-run annotations on this file at the head: each shows under its (last) new line, if the diff has it. */
   annotations?: CheckAnnotation[];
+  /** The viewer's pending review's id, when they have one: its comments are labeled, and the line form adds to it. */
+  pending?: number | null | undefined;
 }
-const { file: f, index, threads, here, can, head, author, open, annotations = [] } = Astro.props;
+const { file: f, index, threads, here, can, head, author, open, annotations = [], pending = null } = Astro.props;
 const lines = f.patch ? parsePatch(f.patch) : [];
 // Highlighting (the Files tab asks for hl=1): per line, plain text when absent or not matching.
 const tok = tokenLookup(lines, f.hl);
@@ -57,7 +59,7 @@ const blocks = (() => { const t = f.additions + f.deletions; if (!t) return Arra
   </header>
   {elsewhere.length > 0 && (
     <div class="elsewhere stack-sm">
-      {elsewhere.map((t) => <ReviewThread thread={t} canReply={can.can_comment} canApply={can.can_apply_suggestion} context tokensAt={tokensAt} head={head} author={author} />)}
+      {elsewhere.map((t) => <ReviewThread thread={t} canReply={can.can_comment} canApply={can.can_apply_suggestion} context tokensAt={tokensAt} head={head} author={author} pending={pending} />)}
     </div>
   )}
   <div class="body" {...(f.patch ? { tabindex: "0", role: "region", "aria-label": `Diff of ${f.filename}, scrollable` } : {})}>
@@ -82,7 +84,7 @@ const blocks = (() => { const t = f.additions + f.deletions; if (!t) return Arra
                   <td><Hl tokens={tok.at(i)} text={l.text} /></td>
                 </tr>
                 {notes.map((a) => <tr class="note"><td colspan={cols}><CheckAnnotationNote annotation={a} /></td></tr>)}
-                {here_.map((t) => <tr class="note"><td colspan={cols}><ReviewThread thread={t} canReply={can.can_comment} canApply={can.can_apply_suggestion} original={textAt(t.side, t.line!)} tokensAt={tokensAt} head={head} author={author} /></td></tr>)}
+                {here_.map((t) => <tr class="note"><td colspan={cols}><ReviewThread thread={t} canReply={can.can_comment} canApply={can.can_apply_suggestion} original={textAt(t.side, t.line!)} tokensAt={tokensAt} head={head} author={author} pending={pending} /></td></tr>)}
                 {isOpen && (
                   <tr class="note"><td colspan={cols}>
                     <form method="post" class="stack-sm line-form" action={here}>
@@ -91,10 +93,16 @@ const blocks = (() => { const t = f.additions + f.deletions; if (!t) return Arra
                       <input type="hidden" name="line" value={String(num)} />
                       <input type="hidden" name="side" value={side} />
                       <input type="hidden" name="head" value={head} />
+                      {pending !== null && <input type="hidden" name="pending" value={String(pending)} />}
                       <label for={`lc-${index}`}>Comment on {side === "LEFT" ? "old" : "new"} line {num}</label>
                       <textarea id={`lc-${index}`} name="body" rows={side === "RIGHT" ? Math.max(4, l.text.split("\n").length + 3) : 4} class:list={[{ suggest: side === "RIGHT" }]} required aria-describedby={`lc-${index}-hint`} data-focus-on-load>{side === "RIGHT" ? "```suggestion\n" + l.text + "\n```\n" : ""}</textarea>
                       <p class="hint" id={`lc-${index}-hint`}>{side === "RIGHT" ? "Edit the suggestion block to propose a change the author can apply, or replace it with a comment." : "A comment on a removed line."}</p>
-                      <div class="btn-group"><button type="submit" class="btn btn-sm btn-primary">Comment</button><a class="btn btn-sm" href={`${here}#f${index}`}>Cancel</a></div>
+                      <div class="btn-group">
+                        {/* Into your pending review (seen by you alone until you finish it), or posted now on its own. */}
+                        <button type="submit" name="mode" value="review" class="btn btn-sm btn-primary">{pending !== null ? "Add review comment" : "Start a review"}</button>
+                        <button type="submit" name="mode" value="single" class="btn btn-sm">Add single comment</button>
+                        <a class="btn btn-sm btn-invisible" href={`${here}#f${index}`}>Cancel</a>
+                      </div>
                     </form>
                   </td></tr>
                 )}

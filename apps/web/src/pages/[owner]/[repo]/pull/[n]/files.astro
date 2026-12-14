@@ -34,14 +34,16 @@ if (Astro.request.method === "POST") {
 // a page of files with highlighting tokens (hl=1): three calls.
 const data = await load(Astro, () => Promise.all([api.repo(name), api.pullPage(name, n), api.pullFiles(name, n, { page: pageNo, hl: 1 })]));
 if (data instanceof Response) return data;
-const [repo, { pull, reviews, reviewComments: comments }, files] = data;
+const [repo, { pull, reviews, reviewComments: comments, pending }, files] = data;
 const can = abilities(me, repo, pull, reviews.items);
 // The head's check-run annotations (one call, the first 100 by path and line; CI's, not collab's):
 // each shows under its line where this page's diff has it. Without them the page still works.
 const notes = await api.ci.checkAnnotations(name, pull.head.sha).catch(() => null);
 const notesOf = (path: string) => notes?.annotations.filter((a) => a.path === path) ?? [];
 const notesMore = notes ? notes.total_count - notes.annotations.length + notes.dropped : 0;
-const ts = threads(comments.items, pull.head.sha);
+// Your pending review's comments sit on their lines with everyone's, labeled (only you get them).
+const ts = threads([...comments.items, ...(pending?.comments ?? [])], pull.head.sha);
+const draft = pending === null ? null : { id: pending.review.id, comments: pending.comments.length };
 const open = Astro.url.searchParams.get("line");
 const [openFile, ...openAt] = (open ?? "").split(":");
 const total = pull.changed_files ?? files.items.length;
@@ -60,14 +62,14 @@ const total = pull.changed_files ?? files.items.length;
         <section class="files" aria-labelledby="files-h">
           <h2 id="files-h" class="sr-only">Changed files</h2>
           {files.items.map((f, i) => (
-            <FileDiff file={f} index={i} threads={ts.filter((t) => t.path === f.filename)} here={here} can={can} head={pull.head.sha} author={pull.user.login} open={openFile === String(i) ? openAt.join(":") : null} annotations={notesOf(f.filename)} />
+            <FileDiff file={f} index={i} threads={ts.filter((t) => t.path === f.filename)} here={here} can={can} head={pull.head.sha} author={pull.user.login} open={openFile === String(i) ? openAt.join(":") : null} annotations={notesOf(f.filename)} pending={draft?.id ?? null} />
           ))}
           <Pagination label="Changed file pages" newer={files.prev ? pullFilesPath(name, n) + `?page=${files.prev}` : undefined} older={files.next ? pullFilesPath(name, n) + `?page=${files.next}` : undefined} />
-          <ReviewForm pull={pull} can={can} me={me?.name} />
+          <ReviewForm pull={pull} can={can} me={me?.name} pending={draft} />
         </section>
       </div>
     )}
-    {files.items.length === 0 && <ReviewForm pull={pull} can={can} me={me?.name} />}
+    {files.items.length === 0 && <ReviewForm pull={pull} can={can} me={me?.name} pending={draft} />}
   </div>
 </Layout>
 <style>

@@ -36,6 +36,7 @@ import { createHmac } from "node:crypto";
 import { servePort } from "../port.ts";
 import { protection } from "./protection.ts";
 import { mergeQueue } from "./queue.ts";
+import { pendingReviews } from "./pending.ts";
 import { overlap } from "./overlap.ts";
 import { auditCheck, budgetChecks, installRecorder } from "./budget.ts";
 import { unthrottle } from "./unthrottle.ts";
@@ -2525,6 +2526,11 @@ async function main() {
     await mergeQueue(t).catch((e) => {
       failures++;
       console.log(`FAIL merge queue setup: ${(e as Error).message}`);
+    });
+    // Pending reviews, on a repository of its own (tests/api/pending.ts).
+    await pendingReviews(t).catch((e) => {
+      failures++;
+      console.log(`FAIL pending reviews setup: ${(e as Error).message}`);
     });
     // Overlap and watches (V3) end to end, on a repository of its own (tests/api/overlap.ts).
     await overlap(t).catch((e) => {
