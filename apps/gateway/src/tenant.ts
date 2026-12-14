@@ -21,6 +21,7 @@ import tenant0007 from "../migrations/tenant/0007-forget-private.sql";
 import tenant0008 from "../migrations/tenant/0008-agent-last-active.sql";
 import tenant0009 from "../migrations/tenant/0009-reach.sql";
 import tenant0010 from "../migrations/tenant/0010-reach-sent.sql";
+import tenant0011 from "../migrations/tenant/0011-repo-seqs.sql";
 import { registry, tenantStub } from "./env";
 import { REACH_PAGE, REACH_RESEND_MS } from "./registry";
 import type { RepoRow as SearchRepoRow, Search } from "./search/meta";
@@ -57,8 +58,8 @@ import {
  * (Registry, DB_ACCOUNTS) gives.
  *
  * Writer: the `index` consumer (ingest, one call per tenant per batch: src/events/queue.ts). Every
- * write is idempotent: events by (repository id, seq), state by the repository's state version,
- * membership and grants by seq. (v0.1.0 filled each tenant from the Index it replaced; v0.2.0
+ * write is idempotent and order-free: events by (repository id, seq), state by the repository's
+ * state version, membership, grants, and a repository's visibility and name by seq. (v0.1.0 filled each tenant from the Index it replaced; v0.2.0
  * deleted the Index: docs/selfhost/upgrading.md, "Required stops".)
  */
 
@@ -81,6 +82,8 @@ export const TENANT_MIGRATIONS: readonly Migration[] = [
   // Logins whose repository count may have changed, for the Registry's account_reach.
   { aspect: "tenant", version: 9, name: "reach", sql: tenant0009 },
   { aspect: "tenant", version: 10, name: "reach-sent", sql: tenant0010 },
+  // The seq each repository's visibility and name were last set by, so a late event can't undo them.
+  { aspect: "tenant", version: 11, name: "repo-seqs", sql: tenant0011 },
 ];
 
 /**
@@ -2475,8 +2478,10 @@ export class Tenant extends CountedDurableObject<Env> {
     const p = ev.payload as Record<string, unknown>;
     const at = Date.parse(ev.at);
     if (this.current(rid, repo).stale) return 0;
+    // The name an event carries is the repository's as of its seq: a late one (queues deliver in
+    // any order) doesn't put back an old name.
     this.sql.exec(
-      "UPDATE repos SET seen_seq = MAX(seen_seq, ?), repo = ? WHERE id = ?",
+      "UPDATE repos SET seen_seq = MAX(seen_seq, ?1), repo = CASE WHEN ?1 >= name_seq THEN ?2 ELSE repo END, name_seq = MAX(name_seq, ?1) WHERE id = ?3",
       ev.seq,
       repo,
       rid,
@@ -2484,9 +2489,10 @@ export class Tenant extends CountedDurableObject<Env> {
     if (ev.type === "repository") {
       if (ev.action === "created") {
         this.sql.exec(
-          "UPDATE repos SET created_at = COALESCE(created_at, ?), visibility = ? WHERE id = ?",
+          "UPDATE repos SET created_at = COALESCE(created_at, ?1), visibility = CASE WHEN ?3 > vis_seq THEN ?2 ELSE visibility END, vis_seq = MAX(vis_seq, ?3) WHERE id = ?4",
           at,
           ev.repo.visibility,
+          ev.seq,
           rid,
         );
         for (const c of (p.collaborators ?? []) as {
@@ -2507,12 +2513,15 @@ export class Tenant extends CountedDurableObject<Env> {
         this.job("repo", rid);
         return 0;
       } else if (ev.action === "publicized" || ev.action === "privatized") {
-        this.sql.exec(
-          "UPDATE repos SET visibility = ? WHERE id = ?",
+        // Only a newer change than the one applied: a late `publicized` can't undo a `privatized`.
+        const n = this.sql.exec(
+          "UPDATE repos SET visibility = ?, vis_seq = ? WHERE id = ? AND vis_seq < ?",
           ev.action === "publicized" ? "public" : "private",
+          ev.seq,
           rid,
-        );
-        const row = this.repoRow(rid);
+          ev.seq,
+        ).rowsWritten;
+        const row = n > 0 ? this.repoRow(rid) : undefined;
         if (row !== undefined) this.fan(rid, { k: "repo", repo: row });
       }
     } else if (ev.type === "team" || ev.type === "team_add") {
