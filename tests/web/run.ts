@@ -4917,7 +4917,7 @@ try {
   );
 
   await check(
-    "a card whose file its project's branch and main both changed says so, linking main's version",
+    "a card whose file its project's branch and main both changed says so, linking main's version, and so does its issue page",
     async () => {
       const { url: durl } = await api<{ url: string }>(
         "POST",
@@ -4998,6 +4998,22 @@ try {
       );
       const v = await audit("/acceptance/dvg/projects/launch/board", page.html);
       expect(v.length === 0, v.join("\n    "));
+      // The issue page says it too, beside the file it's read from.
+      const issuePage = await b.get(
+        "/acceptance/dvg/issues/launch/issues/copy.md",
+      );
+      expect(
+        issuePage.status === 200 &&
+          /Changed on main too: <a[^>]*href="\/acceptance\/dvg\/blob\?ref=main&amp;path=launch%2Fissues%2Fcopy\.md"[^>]*>main’s version<\/a>/.test(
+            issuePage.html,
+          ),
+        `the issue page says both sides changed it: ${issuePage.status}`,
+      );
+      const iv = await audit(
+        "/acceptance/dvg/issues/launch/issues/copy.md",
+        issuePage.html,
+      );
+      expect(iv.length === 0, iv.join("\n    "));
     },
   );
 
