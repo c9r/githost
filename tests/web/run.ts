@@ -24,7 +24,6 @@ import { UNTHROTTLED } from "../api/unthrottle.ts";
 import { servePort } from "../port.ts";
 import { budgetRecorder } from "./budget.ts";
 import { listenPushService } from "../push/service.ts";
-import { serveSlot } from "../../scripts/serve-slots.ts";
 
 /** The environment variable `k`, or `fallback` where it's unset or empty. */
 const envOr = (k: string, fallback: string): string => {
@@ -249,7 +248,6 @@ async function audit(path: string, html: string) {
 async function serve() {
   const log = createWriteStream(join(tmp, "serve.log"));
   // CI's runner is played by the tests (the Actions pages) through a stand-in at RUNNER_URL.
-  await serveSlot();
   const child = spawn("pnpm", ["acceptance:serve"], {
     cwd: root,
     env: {
