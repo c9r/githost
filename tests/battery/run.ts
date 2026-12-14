@@ -16,7 +16,9 @@ import { execFile, execFileSync, spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import {
   appendFileSync,
+  copyFileSync,
   cpSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -34,7 +36,7 @@ import readline from "node:readline";
 import { fileURLToPath } from "node:url";
 import { performance } from "node:perf_hooks";
 import { randomBytes } from "node:crypto";
-import { servePort } from "../port.ts";
+import { holdPort } from "../port.ts";
 import { serveSlot } from "../../scripts/serve-slots.ts";
 
 const SERVE = process.argv.includes("--serve");
@@ -52,7 +54,10 @@ if (
   );
   process.exit(2);
 }
-const PORT = SERVE ? await servePort() : Number(process.env.PORT);
+// --serve holds its port until serve is spawned (tests/port.ts): released at once, it could be
+// taken during the serve-slot wait, and the early request below would test whatever took it.
+const HELD = SERVE ? await holdPort() : null;
+const PORT = HELD?.port ?? Number(process.env.PORT);
 const TOKEN =
   env("ACCEPTANCE_TOKEN") !== ""
     ? env("ACCEPTANCE_TOKEN")
@@ -406,10 +411,15 @@ function checkChain(entries: LogEntry[], finalRefs: Record<string, string>) {
 // ---------------------------------------------------------------- serve
 
 /**
- * Wait until PORT accepts a connection (polling), then POST /acceptance/agents right away. Plain
- * node:http, no timeout: the host may still be building, for minutes.
+ * Once `spawned` (the battery's hold on PORT let go and serve started), wait until PORT accepts a
+ * connection (polling), then POST /acceptance/agents right away. Plain node:http, no timeout: the
+ * host may still be building, for minutes.
  */
-async function earlyRequest(isReady: () => boolean): Promise<EarlyResult> {
+async function earlyRequest(
+  isReady: () => boolean,
+  spawned: Promise<void>,
+): Promise<EarlyResult> {
+  await spawned;
   const open = () =>
     new Promise<boolean>((resolve) => {
       const s = net.connect(
@@ -453,9 +463,14 @@ async function earlyRequest(isReady: () => boolean): Promise<EarlyResult> {
   });
 }
 
-async function startServer(logPath: string): Promise<ChildProcess> {
+async function startServer(
+  logPath: string,
+  onSpawn: () => void,
+): Promise<ChildProcess> {
   // A machine-wide serve slot first (scripts/serve-slots.ts): the wait isn't the start-up's time.
   await serveSlot();
+  await HELD?.release();
+  onSpawn();
   return new Promise<ChildProcess>((resolve, reject) => {
     const child = spawn("pnpm", ["acceptance:serve"], {
       cwd: REPO_ROOT,
@@ -1664,9 +1679,13 @@ async function main() {
       // A client may start as soon as the port accepts connections, before "ready" (the owner's
       // battery does): a request sent then must wait and succeed, not fail.
       let readySeen = false;
-      const early = earlyRequest(() => readySeen);
+      let spawned!: () => void;
+      const early = earlyRequest(
+        () => readySeen,
+        new Promise<void>((r) => (spawned = r)),
+      );
       await check("serve: pnpm acceptance:serve prints ready", async () => {
-        SERVER = await startServer(logPath);
+        SERVER = await startServer(logPath, spawned);
         readySeen = true;
       });
       if (SERVER !== null) {
@@ -1728,6 +1747,14 @@ async function main() {
     }
   } finally {
     if (SERVER !== null) await stopServer(SERVER);
+    // A failure keeps the serve log, which would otherwise go with the temp dir: what the host
+    // said is often the only account of what went wrong.
+    const serveLog = path.join(tmp, "serve.log");
+    if (failed > 0 && !KEEP && existsSync(serveLog)) {
+      const kept = path.join(tmpdir(), `battery-serve-${process.pid}.log`);
+      copyFileSync(serveLog, kept);
+      info(`kept the serve log: ${kept}`);
+    }
     if (KEEP) info(`kept ${tmp}`);
     else removeTmp();
   }
