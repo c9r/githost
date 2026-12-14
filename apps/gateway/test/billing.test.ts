@@ -326,9 +326,12 @@ describe("the account's side", () => {
     );
   const plan = (access: Billing.Access) => BillingOps.view(access).plan;
 
-  it("billing and the queue are the last entries in the Account DO's migration list (append only)", () => {
+  it("billing follows the queue, after plans, in the Account DO's migration list (append only)", () => {
+    // Aspects added later append after billing (runners/1 did), so this checks the order these
+    // entries were appended in, not that they stay last.
     const names = ACCOUNT_MIGRATIONS.map((m) => m.aspect + "/" + m.version);
-    expect(names.slice(-2)).toEqual(["queue/1", "billing/1"]);
+    expect(names.indexOf("queue/1")).toBeGreaterThan(-1);
+    expect(names.indexOf("billing/1")).toBe(names.indexOf("queue/1") + 1);
     expect(names.indexOf("plans/1")).toBeLessThan(names.indexOf("queue/1"));
   });
 
