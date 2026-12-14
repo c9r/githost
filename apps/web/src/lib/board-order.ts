@@ -227,34 +227,81 @@ export function place(
   };
 }
 
+/** A card's column and rank as a move just committed them. */
+export type Written = { path: string; column: string | null; rank: string };
+
+/** How many recent moves a page carries forward: the index catches up within seconds. */
+const CARRIED = 12;
+
 /**
- * The board with one card moved as a commit just wrote it, for the page drawn straight after: the
- * index reads the commit moments later, and until then it still has the card where it was. The card
- * goes after `after` in `column` (null: first). Unchanged when the card isn't on the board.
+ * Recent moves as a page carries them in its URL and its Move forms' action, one `w` each:
+ * `<rank>~<column>~<path>` (an empty column is none). Only well-formed ones, the newest last, at
+ * most a dozen.
  */
-export function withMoved<C extends Card, B extends Columns<C>>(
+export const writtenParams = (written: Written[]): [string, string][] =>
+  written
+    .slice(-CARRIED)
+    .map((w) => ["w", `${w.rank}~${w.column ?? ""}~${w.path}`]);
+export const writtenOf = (params: URLSearchParams): Written[] =>
+  params
+    .getAll("w")
+    .slice(-CARRIED)
+    .flatMap((s) => {
+      const m = /^(-?\d+(?:\.\d+)?)~([^~]*)~(.+)$/.exec(s);
+      return m?.[1] !== undefined && m[2] !== undefined && m[3] !== undefined
+        ? [{ rank: m[1], column: m[2] !== "" ? m[2] : null, path: m[3] }]
+        : [];
+    });
+
+/**
+ * The moves the board hasn't read yet: while the index catches up with a push (`pending`), it
+ * still has cards where they were, so a move commits on top of what the page last drew, which
+ * the page carries as `written`. Those the board already says, or names no card or column of,
+ * drop out; once it isn't pending, they all do, since it has read every commit.
+ */
+export function unread<C extends Card>(
+  board: Columns<C> & { pending: boolean },
+  written: Written[],
+): Written[] {
+  if (!board.pending) return [];
+  const cards = new Map(
+    board.columns.flatMap((c) => c.cards).map((k) => [k.path, k]),
+  );
+  const last = new Map(written.map((w) => [w.path, w]));
+  return [...last.values()].filter((w) => {
+    const k = cards.get(w.path);
+    return (
+      k !== undefined &&
+      board.columns.some((c) => c.value === w.column) &&
+      (k.rank !== w.rank || k.column !== w.column)
+    );
+  });
+}
+
+/**
+ * The board with cards where recent commits put them (`unread`), each column in the board's
+ * order: the page drawn straight after a move shows it there, and the next move is worked out
+ * from there, however soon it comes.
+ */
+export function withWritten<C extends Card, B extends Columns<C>>(
   board: B,
-  path: string,
-  column: string | null,
-  after: string | null,
-  rank: string,
+  written: Written[],
 ): B {
-  const card = board.columns
+  if (written.length === 0) return board;
+  const at = new Map(written.map((w) => [w.path, w]));
+  const all = board.columns
     .flatMap((c) => c.cards)
-    .find((k) => k.path === path);
-  if (card === undefined) return board;
-  const moved: C = { ...card, column, rank };
+    .map((k) => {
+      const w = at.get(k.path);
+      return w !== undefined ? { ...k, column: w.column, rank: w.rank } : k;
+    });
   const columns = board.columns.map((c) => {
-    const had = c.cards.some((k) => k.path === path);
-    const cards = ordered(c.cards.filter((k) => k.path !== path));
-    if (c.value !== column)
-      return had ? { ...c, cards, count: c.count - 1 } : c;
-    const i = after === null ? 0 : cards.findIndex((k) => k.path === after) + 1;
-    const at = i > 0 || after === null ? i : numberedOf(cards).length;
+    const cards = all.filter((k) => k.column === c.value);
+    const before = c.cards.length;
     return {
       ...c,
-      cards: [...cards.slice(0, at), moved, ...cards.slice(at)],
-      count: had ? c.count : c.count + 1,
+      cards: ordered(cards),
+      count: c.count + cards.length - before,
     };
   });
   return { ...board, columns };

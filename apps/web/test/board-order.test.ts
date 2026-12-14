@@ -10,7 +10,10 @@ import {
   rankBetween,
   reassigned,
   slot,
-  withMoved,
+  unread,
+  withWritten,
+  writtenOf,
+  writtenParams,
 } from "../src/lib/board-order.ts";
 // Cards and boards as lib/record.ts types them (that module reaches the app's worker types, which
 // Node's tests don't load).
@@ -212,28 +215,64 @@ void test("columns read in number order, not as strings, with cards without a nu
 });
 
 void test("the page drawn after a move shows the card where it went, in its new column", () => {
-  assert.deepEqual(rankOf(withMoved(b, "c", "todo", null, "0"), "todo"), [
+  const w = (path: string, column: string, rank: string) => ({
+    path,
+    column,
+    rank,
+  });
+  assert.deepEqual(rankOf(withWritten(b, [w("c", "todo", "0")]), "todo"), [
     "c",
     "a",
     "b",
     "u1",
     "u2",
   ]);
-  assert.deepEqual(rankOf(withMoved(b, "u2", "todo", "c", "4"), "todo"), [
+  assert.deepEqual(rankOf(withWritten(b, [w("u2", "todo", "4")]), "todo"), [
     "a",
     "b",
     "c",
     "u2",
     "u1",
   ]);
-  const across = withMoved(b, "a", "doing", "d", "8");
+  const across = withWritten(b, [w("a", "doing", "8")]);
   assert.deepEqual(rankOf(across, "todo"), ["b", "c", "u1", "u2"]);
   assert.deepEqual(rankOf(across, "doing"), ["d", "a"]);
   assert.deepEqual(
     across.columns.map((c) => c.count),
     [4, 2, 0],
   );
-  assert.equal(withMoved(b, "nope", "todo", null, "1"), b);
+  assert.deepEqual(withWritten(b, [w("nope", "todo", "1")]).columns, b.columns);
+});
+
+void test("a second move before the index catches up starts from where the first put the card", () => {
+  // The issue's case: down, then straight back up, while the board still has the old order.
+  const stale = { ...b, pending: true };
+  const down = place(stale, "a", { to: "down" });
+  assert.ok(down !== undefined);
+  const written = writtenOf(
+    new URLSearchParams(
+      writtenParams([{ path: "a", column: down.column, rank: down.rank }]),
+    ),
+  );
+  const drawn = withWritten(stale, unread(stale, written));
+  assert.deepEqual(rankOf(drawn, "todo"), ["b", "a", "c", "u1", "u2"]);
+  const up = place(drawn, "a", { to: "up" });
+  assert.ok(up !== undefined);
+  assert.ok(Number(up.rank) < 2, `back above b: ${up.rank}`);
+  // What the index already says, and everything once it has caught up, drops out.
+  assert.deepEqual(
+    unread(stale, [{ path: "a", column: "todo", rank: "1" }]),
+    [],
+  );
+  assert.deepEqual(unread(b, written), []);
+  // A column the board hasn't got, or a rank that isn't a number, never draws.
+  assert.deepEqual(
+    unread(stale, [{ path: "a", column: "nowhere", rank: "5" }]),
+    [],
+  );
+  assert.deepEqual(writtenOf(new URLSearchParams("w=soon~todo~a&w=3~~b")), [
+    { rank: "3", column: null, path: "b" },
+  ]);
 });
 
 void test("lanes by assignee: each one's queue, doing before todo, a shared card in both, nobody's last", () => {
