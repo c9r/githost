@@ -681,6 +681,9 @@ export function reconcile(
     }
     // Starting and stopping wait for their jobs' answers.
     if (mine.state === "starting" || mine.state === "stopping") continue;
+    // So does a session with a job in flight (a wake leased since the runner took this snapshot):
+    // the report may be older than the lease, and its ack says where the session is.
+    if (s.state !== "ended" && inFlight(sql, s.session)) continue;
     const m =
       s.state === "ended"
         ? moveSession(sql, s.session, "ended", now, {
@@ -695,17 +698,23 @@ export function reconcile(
   for (const s of liveSessions(sql)) {
     if (s.state !== "running") continue;
     if (held.has(s.id)) continue;
-    const pending = sql
-      .exec(
-        "SELECT 1 FROM jobs WHERE session = ? AND state != 'done' LIMIT 1",
-        s.id,
-      )
-      .toArray().length;
-    if (pending > 0) continue;
+    if (inFlight(sql, s.id)) continue;
     const m = moveSession(sql, s.id, "asleep", now);
     if (m !== undefined) moved.push(m);
   }
   return { answer: { stop, unknown }, moved };
+}
+
+/** Whether a job for the session is queued or leased, not yet answered. */
+function inFlight(sql: SqlStorage, session: string): boolean {
+  return (
+    sql
+      .exec(
+        "SELECT 1 FROM jobs WHERE session = ? AND state != 'done' LIMIT 1",
+        session,
+      )
+      .toArray().length > 0
+  );
 }
 
 /** The folders the runner last reported (at most REPORT_MAX_FOLDERS). */
