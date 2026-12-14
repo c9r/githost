@@ -2412,14 +2412,14 @@ try {
         gone.status === 404 && gone.html.includes("No invitation here"),
         `answered, the page still offers it (${gone.status})`,
       );
-      // An org's owner-to-be is invited by the site admin, and accepts from the page.
+      // An org's owner-to-be is invited by the site admin, and accepts from the page, which names who invited.
       await api("POST", "/api/orgs", {
         body: { login: "embassy", owners: ["ada"] },
       });
       const op = await b.get("/orgs/embassy/invitation");
       expect(
         op.status === 200 &&
-          /invited to join <strong[^>]*>embassy<\/strong> as an owner/.test(
+          /<strong>[^<]+<\/strong> invited <strong>you<\/strong> to join <strong[^>]*>embassy<\/strong> as an owner/.test(
             op.html,
           ),
         `/orgs/embassy/invitation: ${op.status}`,
@@ -5497,8 +5497,7 @@ try {
       expect(v.length === 0, `/settings/connections: ${v.join("\n    ")}`);
       const none = await b.get("/oauth/consent");
       expect(
-        none.html.includes("Can&#39;t connect") ||
-          none.html.includes("Can't connect"),
+        none.status === 400 && none.html.includes("No connection request"),
         `/oauth/consent without a request: ${none.status}`,
       );
       const forged = await b.get("/oauth/consent?req=forged");

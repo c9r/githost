@@ -16,6 +16,8 @@ interface Membership {
   role: "admin" | "member";
   organization: { login: string };
   user: { login: string; type: string };
+  /** A pending one's: who invited (GET /user/memberships/orgs, ours). */
+  inviter?: { login: string };
 }
 const { api, me } = Astro.locals;
 if (!me) return Astro.redirect(`/signin?next=${encodeURIComponent(Astro.url.pathname)}`, 303);
@@ -54,7 +56,7 @@ if (mine.length === 0 && !note) Astro.response.status = 404;
       <Button href={notificationsPath()} size="lg" block>Back to notifications</Button>
     </>
   ) : mine.map((m) => (
-    <InvitationForm action={here} invitee={m.user.login} self={self(m)} what="join" target={org} after={m.role === "admin" ? " as an owner" : " as a member"}>
+    <InvitationForm action={here} invitee={m.user.login} self={self(m)} inviter={m.inviter?.login ?? null} what="join" target={org} after={m.role === "admin" ? " as an owner" : " as a member"}>
       {m.role === "admin" ? "Owners manage the organization's people, teams, agents and settings." : "Members get the organization's base role on its repositories, and whatever its teams grant."}
       {" "}Until it's accepted, {self(m) ? "you have" : `${m.user.login} has`} no access. Invitations last 7 days.
     </InvitationForm>

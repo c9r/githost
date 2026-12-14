@@ -371,11 +371,12 @@ const STATE_TARGETS = [
   },
   {
     id: "settings-nav-390-current",
-    title: "Settings nav at 390 (tabs), the current item",
+    title: "Settings nav at 390 (opened), the current item",
     width: 390,
     path: "/settings/agents",
-    frame: ".settings-nav ul",
-    el: '.settings-nav a[aria-current="page"]',
+    open: "details.settings-pick > summary",
+    frame: ".settings-pick nav",
+    el: '.settings-pick a[aria-current="page"]',
     ref: "underline-nav-current",
   },
   {

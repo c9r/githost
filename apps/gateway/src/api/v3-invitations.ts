@@ -480,8 +480,19 @@ export function membershipShape(
   user: { id: number; login: string; type: string },
   role: "member" | "owner",
   state: "active" | "pending",
+  /** A pending one's: who invited (ours; GitHub's invitation objects carry it, its memberships don't). */
+  inviter?: { login: string; id: number | null },
 ) {
   return {
+    ...(inviter !== undefined
+      ? {
+          inviter: simpleUser(origin, {
+            id: inviter.id ?? undefined,
+            login: inviter.login,
+            type: "User",
+          }),
+        }
+      : {}),
     url: `${origin}/api/v3/orgs/${encodeURIComponent(org.login)}/memberships/${encodeURIComponent(user.login)}`,
     state,
     role: role === "owner" ? "admin" : "member",
@@ -604,7 +615,10 @@ async function listUserMemberships(c: V3Ctx): Promise<Response> {
     p,
     [
       ...pending.map((h) =>
-        membershipShape(c.origin, heldOrg(h), h.invitee, h.role, "pending"),
+        membershipShape(c.origin, heldOrg(h), h.invitee, h.role, "pending", {
+          login: h.inviter,
+          id: h.inviterId,
+        }),
       ),
       ...active.map((m) =>
         membershipShape(
@@ -653,7 +667,10 @@ async function getUserMembership(c: V3Ctx): Promise<Response> {
   const h = await heldFor(c, who, c.params.org ?? "");
   if (h !== null)
     return ghJson(
-      membershipShape(c.origin, heldOrg(h), h.invitee, h.role, "pending"),
+      membershipShape(c.origin, heldOrg(h), h.invitee, h.role, "pending", {
+        login: h.inviter,
+        id: h.inviterId,
+      }),
     );
   const m =
     c.params.username === undefined

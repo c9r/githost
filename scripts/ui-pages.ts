@@ -837,6 +837,7 @@ export function shots(s: Seed): Shot[] {
       id: "consent-none",
       title: "Connect an app, with no request",
       path: "/oauth/consent",
+      status: 400,
     },
     {
       id: "server-error",

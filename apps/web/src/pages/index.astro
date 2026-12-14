@@ -4,6 +4,7 @@
 // session behind its latest push), where the person's view is wanted (decision files whose `for:`
 // names them, in every repository, then pull requests ready for review), and decisions only where they hold one (what they approved and may now merge). The
 // agents' work in motion (conflicts, revisions) follows what they did.
+import Blankslate from "../components/Blankslate.astro";
 import { viewerCan } from "../lib/can";
 import Icon from "../components/Icon.astro";
 import Badge from "../components/Badge.astro";
@@ -138,11 +139,13 @@ const activity =
 const questions = asked.total + awaiting.length;
 const asks = [questions > 0 ? plural(questions, "open question") : "", ready.length > 0 ? `${ready.length} ready to merge` : ""].filter((x) => x !== "");
 const lede = [activity, ...(asks.length > 0 ? [asks.join(", ")] : [])].join(". ") + ".";
+// Nothing has happened yet (a new account): the empty states below say so, so the lede doesn't.
+const fresh = summary.length === 0 && seen === undefined;
 ---
 <Layout title="Home" section="home">
   <header class="ov-head">
     <h1>Home</h1>
-    <p class="ov-lede">{lede}</p>
+    {!(fresh && asks.length === 0) && <p class="ov-lede">{lede}</p>}
   </header>
   {note && <div class:list={["notice", note.kind, "flash"]} role={note.kind === "bad" ? "alert" : "status"} tabindex="-1" data-focus-on-load><strong>{note.kind === "ok" ? "Done." : "Not done."}</strong> {note.text}</div>}
   <div class="ov-grid">
@@ -160,7 +163,9 @@ const lede = [activity, ...(asks.length > 0 ? [asks.join(", ")] : [])].join(". "
             )}
           </div>
         </div>
-        {summary.length === 0 ? <p class="blankslate inline">{seen !== undefined ? "Nothing new since your last visit." : "No activity yet."}</p> : (
+        {fresh ? (
+          <Blankslate icon="pulse" title="No agent activity yet">When an agent pushes, opens a pull request or comments in a repository you can see, it shows here. <a href="/new">Create a repository</a>, then <a href="/settings/agents">make an agent</a> and give it a token.</Blankslate>
+        ) : summary.length === 0 ? <p class="blankslate inline">Nothing new since your last visit.</p> : (
           <ul class="sheet">
             {summary.map((a) => (
               <li class="event item-row roomy ov-agent">
@@ -253,7 +258,9 @@ const lede = [activity, ...(asks.length > 0 ? [asks.join(", ")] : [])].join(". "
         )}
         {asked.total > asked.items.length && <p class="hint">Showing the {asked.items.length} decisions asked longest ago, of {asked.total}.</p>}
         {awaiting.length === 0 ? (
-          asked.items.length === 0 && <p class="blankslate inline">{rows.length === 0 ? <>No open pull requests. Agents open them with <code>git push origin HEAD:refs/for/&lt;branch&gt;</code>.</> : "None right now."}</p>
+          asked.items.length === 0 && (rows.length === 0
+            ? <Blankslate icon="inbox" title="Nothing waiting on you">Questions agents ask you, and their pull requests waiting for your review, show here.</Blankslate>
+            : <p class="blankslate inline">None right now.</p>)
         ) : (
           <ul class="sheet-stack">
             {awaiting.map((r) => { const sz = size(r); return (

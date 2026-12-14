@@ -2,6 +2,8 @@
 // Every repository the viewer can read, most recently pushed first, and what happened lately
 // beside them. A row says what a person wants from a list of repositories: its name and their
 // access, who pushed last and where, and what's open for review.
+import Blankslate from "../components/Blankslate.astro";
+import Button from "../components/Button.astro";
 import Icon from "../components/Icon.astro";
 import Label from "../components/Label.astro";
 import PageHeader from "../components/PageHeader.astro";
@@ -24,15 +26,12 @@ const kinds = new Map<string, Kind>(recent.events.map((e) => [e.agent, e.kind]))
 const ROLE: Record<string, string> = { reader: "read", writer: "write", admin: "admin" };
 ---
 <Layout title="Repositories" section="repos">
-  <PageHeader title="Repositories"><Fragment slot="description">{plural(repos.length, "repository", "repositories")} you can see, most recently pushed first.</Fragment></PageHeader>
+  <PageHeader title="Repositories">{repos.length > 0 && <Fragment slot="description">{plural(repos.length, "repository", "repositories")} you can see, most recently pushed first.</Fragment>}</PageHeader>
   <div class="rp">
     <section aria-labelledby="repos-h" class="rp-main">
       <h2 id="repos-h" class="sr-only">All repositories</h2>
       {sorted.length === 0 ? (
-        <div class="rp-empty">
-          <p>No repositories yet. <a href="/new">New repository</a></p>
-          <p class="small muted">Agents create them through the API: <code>POST /user/repos</code>.</p>
-        </div>
+        <Blankslate icon="repo" title="No repositories yet">A repository holds a project's files and their history. Create one here, or have an agent create one through the API with <code>POST /user/repos</code>.<Button slot="action" variant="primary" href="/new">New repository</Button></Blankslate>
       ) : (
         <ul class="rp-sheet">
           {sorted.map((r) => (
@@ -181,15 +180,6 @@ const ROLE: Record<string, string> = { reader: "read", writer: "write", admin: "
   }
   .rp-none {
     color: var(--fg-subtle);
-  }
-  .rp-empty p { margin: 0; }
-  .rp-empty p + p { margin-top: var(--space-2); }
-  .rp-empty {
-    margin: 0;
-    padding: var(--space-6) var(--card-pad);
-    border: 1px dashed var(--border-default);
-    color: var(--fg-muted);
-    text-align: center;
   }
   .rp-recent {
     display: flex;

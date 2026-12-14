@@ -4,7 +4,8 @@
  * settings render inside the repository header on its Settings tab; the signed-in person's
  * settings (Profile, Tokens, Agents) render on their own. Entries come from registries in
  * lib/nav.ts (repoSettingsNav, userSettingsNav) and show only when their page exists. Below
- * 768px the navigation sits above the page as a SubNav-like row.
+ * 768px the navigation is one row above the page naming where you are, which opens to the same
+ * grouped list (a disclosure: eight entries wrapped into a cloud of pills lost their groups).
  *
  * Entries with a `group` (SettingsLink.group, e.g. "Instance" for an administrator's settings)
  * are listed under that group's heading after the ungrouped ones, in registry order.
@@ -38,9 +39,25 @@ for (const l of links) {
   g.links.push(l);
 }
 groups.sort((a, b) => Number(a.title !== null) - Number(b.title !== null));
+const here = links.find((l) => l.key === current);
 ---
 <Layout title={repo ? `${title} · Settings · ${repo.name}` : `${title} · Settings`} repo={repo ? { name: repo.name, tab: "settings", detail: repo.detail } : undefined} section={repo ? undefined : null}>
   <div class="settings">
+    {here && (
+      <details class="settings-pick">
+        <summary><Icon name={here.icon} /><span class="settings-pick-what">{repo ? "Settings" : "Your settings"}:</span> {here.label}<Icon name="triangle-down" /></summary>
+        <nav aria-label={label}>
+          {groups.map((g) => (
+            <>
+              {g.title && <p class="settings-nav-group" aria-hidden="true">{g.title}</p>}
+              <ul aria-label={g.title ?? undefined}>
+                {g.links.map((l) => <li><a href={l.href} aria-current={l.key === current ? "page" : undefined}><Icon name={l.icon} />{l.label}</a></li>)}
+              </ul>
+            </>
+          ))}
+        </nav>
+      </details>
+    )}
     <nav class="settings-nav" aria-label={label}>
       <p class="settings-nav-title" aria-hidden="true">{repo ? "Settings" : "Your settings"}</p>
       {groups.map((g) => (
@@ -122,31 +139,86 @@ groups.sort((a, b) => Number(a.title !== null) - Number(b.title !== null));
   .settings-main {
     min-width: 0;
   }
+  /* Phones: one row naming where you are; it opens to the same list, groups and all. */
+  .settings-pick {
+    display: none;
+  }
   @media (max-width: 47.99rem) {
     .settings {
       grid-template-columns: minmax(0, 1fr);
       gap: var(--space-4);
     }
-    /* Secondary navigation, as a SubNav: on phones it wraps, so no item hides off the edge. */
-    .settings-nav {
-      position: static;
-      display: flex;
-      flex-wrap: wrap;
-      gap: var(--space-1);
-      border-bottom: 1px solid var(--border-default);
-      padding-bottom: var(--space-2);
-    }
-    .settings-nav-title,
-    .settings-nav-group {
+    .settings > .settings-nav {
       display: none;
     }
-    .settings-nav ul {
-      flex-direction: row;
-      flex-wrap: wrap;
-      gap: var(--space-1);
+    .settings-pick {
+      display: block;
+      border: 1px solid var(--border-surface);
+      border-radius: var(--radius-container);
+      background: var(--bg-canvas);
     }
-    .settings-nav a {
-      white-space: nowrap;
+    .settings-pick > summary {
+      display: flex;
+      align-items: center;
+      gap: var(--space-2);
+      min-height: 2.75rem;
+      padding: 0 var(--space-3);
+      font-size: var(--text-sm);
+      font-weight: var(--fw-medium);
+      cursor: pointer;
+      list-style: none;
+      border-radius: calc(var(--radius-container) - 1px);
+    }
+    .settings-pick > summary::-webkit-details-marker {
+      display: none;
+    }
+    .settings-pick > summary :global(.octicon) {
+      color: var(--fg-muted);
+    }
+    .settings-pick > summary :global(.octicon:last-child) {
+      margin-left: auto;
+    }
+    .settings-pick-what {
+      font-weight: var(--fw-normal);
+      color: var(--fg-muted);
+    }
+    .settings-pick[open] > summary {
+      border-bottom: 1px solid var(--border-muted);
+      border-end-start-radius: 0;
+      border-end-end-radius: 0;
+    }
+    .settings-pick > nav {
+      padding: var(--space-2);
+    }
+    .settings-pick .settings-nav-group {
+      margin-top: var(--space-2);
+      padding-top: var(--space-3);
+    }
+    .settings-pick ul {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .settings-pick a {
+      display: flex;
+      align-items: center;
+      gap: var(--space-2);
+      min-height: 2.75rem;
+      padding: 0 var(--space-2);
+      border-radius: var(--radius-control);
+      color: var(--fg-default);
+      font-size: var(--text-sm);
+      text-decoration: none;
+    }
+    .settings-pick a :global(.octicon) {
+      color: var(--fg-muted);
+    }
+    .settings-pick a[aria-current="page"] {
+      background: var(--bg-selected);
+      font-weight: var(--fw-medium);
     }
   }
 </style>

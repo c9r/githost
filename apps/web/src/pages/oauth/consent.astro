@@ -34,8 +34,10 @@ if (Astro.request.method === "POST") {
 }
 
 let request: OAuthRequest | undefined;
-if (req === "") error ??= "This page needs a connection request: start connecting from the app.";
-else
+if (req === "") {
+  error ??= "This page opens when an app asks to connect to githost as you. Start connecting from the app's own settings.";
+  Astro.response.status = 400;
+} else
   try {
     request = await api.oauthRequest(req);
   } catch (e) {
@@ -50,8 +52,13 @@ if (request !== undefined)
 Astro.response.headers.set("cache-control", "no-store");
 const login = me?.login ?? "you";
 ---
-<AuthSheet title={request === undefined ? "Can't connect" : `Connect ${request.client_name}?`} pageTitle="Connect an app">
-  {error !== undefined && <Flash variant="danger" title="Not connected." focus>{error}</Flash>}
+<AuthSheet title={request !== undefined ? `Connect ${request.client_name}?` : req === "" ? "No connection request" : "Can't connect this app"} pageTitle="Connect an app">
+  {request === undefined ? (
+    <>
+      <p>{error}</p>
+      <Button href={settingsPath("connections")} size="lg" block>Your connected apps</Button>
+    </>
+  ) : error !== undefined && <Flash variant="danger" title="Not connected." focus>{error}</Flash>}
   {request !== undefined && (
     <form method="post" class="consent">
       <p class="consent-app">
@@ -71,7 +78,7 @@ const login = me?.login ?? "you";
       </div>
     </form>
   )}
-  <p slot="foot">Only connect an app you started connecting yourself.</p>
+  {request !== undefined && <p slot="foot">Only connect an app you started connecting yourself.</p>}
 </AuthSheet>
 <style>
   .consent { display: grid; gap: var(--space-3); }

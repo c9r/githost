@@ -97,7 +97,7 @@ const creds = `${profileTabPath(name)}#credentials`;
           <Blankslate icon="pulse" title="No activity yet">{name} hasn't pushed, reviewed or commented in a repository you can see.</Blankslate>
         ) : (
           <>
-            <ul class="pf-stats">{[...counts.values()].map(({ words, n }) => <li><span class="pf-num">{n}</span> <span class="pf-what">{words[n === 1 ? 0 : 1]}</span></li>)}</ul>
+            <ul class="pf-stats" style={`--n: ${counts.size}; --n-phone: ${counts.size === 4 ? 2 : Math.min(counts.size, 3)}`}>{[...counts.values()].map(({ words, n }) => <li><span class="pf-num">{n}</span> <span class="pf-what">{words[n === 1 ? 0 : 1]}</span></li>)}</ul>
           </>
         )}
       </section>
@@ -195,10 +195,12 @@ const creds = `${profileTabPath(name)}#credentials`;
   .pf-sub { font-size: var(--text-meta); color: var(--fg-muted); margin-right: auto; }
   .pf-more { font-size: var(--text-meta); color: var(--fg-muted); }
   /* What it did lately, counted: a strip of figures on one sheet, each with its words under it. */
-  /* As wide as its figures (one figure is a tile, not a band), up to the column. */
-  .pf-stats { width: fit-content; max-width: 100%; list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; overflow: hidden; border: 1px solid var(--border-surface); border-radius: var(--radius-container); background: var(--bg-canvas); box-shadow: var(--shadow-card); }
+  /* Across the column, its figures sharing it evenly in one row (a strip narrower than its column
+     floated beside nothing). On a phone at most three to a row, and four as two even rows, so the
+     hairlines line up and no figure sits alone. */
+  .pf-stats { width: 100%; list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); overflow: hidden; border: 1px solid var(--border-surface); border-radius: var(--radius-container); background: var(--bg-canvas); box-shadow: var(--shadow-card); }
   /* Hairlines between figures however they wrap: each draws its left and top edge, and the sheet clips the outer ones. */
-  .pf-stats li { flex: 1 0 auto; min-width: 9rem; display: flex; flex-direction: column; gap: 2px; padding: var(--space-4) var(--card-pad); box-shadow: -1px -1px 0 var(--border-muted); }
+  .pf-stats li { min-width: 0; display: flex; flex-direction: column; gap: 2px; padding: var(--space-4) var(--card-pad); box-shadow: -1px -1px 0 var(--border-muted); }
   .pf-num { font-size: var(--text-xl); font-weight: var(--fw-medium); line-height: 1.2; font-variant-numeric: tabular-nums; }
   .pf-what { font-size: var(--text-meta); color: var(--fg-muted); }
   .pf-creds { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border-surface); border-radius: var(--radius-container); background: var(--bg-canvas); box-shadow: var(--shadow-card); }
@@ -212,6 +214,7 @@ const creds = `${profileTabPath(name)}#credentials`;
   .pf-repo a { font-weight: var(--fw-medium); font-size: var(--text-body); }
   .pf-role { font-size: var(--text-meta); color: var(--fg-muted); }
   @media (max-width: 33.99rem) {
+    .pf-stats { grid-template-columns: repeat(var(--n-phone), minmax(0, 1fr)); }
     .pf-creds li { flex-direction: column; align-items: flex-start; gap: var(--space-2); }
   }
 </style>
