@@ -735,6 +735,10 @@ that pushed, or `githost` when several did between two passes:
 | The assignees | the body changed, or a comment file was added | `assign`, `comment` | the subject's `body` (a digest) and `comments` (a count) |
 | Each assignee's confirmer | the state became the schema's closed value | `goal_closed` | their own `state`, closed |
 | Each assignee's confirmer | the state left it again (reopened) | `state_change` | their own `state`, open |
+| Each login a decision file's `for:` names | named while it's undecided, or no longer (dropped, or decided) | `decision` | their own `asked`, 1 or 0 |
+| Each login `for:` names | the decision's text changed while it asks them | `decision` | the subject's `body` (a digest) |
+| The decision's asker (who pushed the file) | it was decided (`decided:` set), or undecided again | `state_change` | their own `state`, decided or open |
+| The decision's asker | someone else's feedback grew its "## Feedback" | `comment` | their own `feedback` (the commit) |
 | A card's assignees | the card became the top of its column, or stopped being it | `next` | their own `top`, 1 or 0 |
 
 A confirmer is whoever assigned that assignee (`assigned_by`), else whoever filed the issue (the

@@ -312,6 +312,70 @@ describe("the record pass's notifications", () => {
         ],
         "1",
       ]);
+
+      // Decision files: ana asks bo; rewords it; bo leaves feedback; bo decides.
+      const commit = (sha: string, name = "x") => ({
+        sha,
+        subject: "",
+        at: 1,
+        author: { name, email: `${name}@example.com` },
+      });
+      const decision = (
+        front: Front,
+        body: string,
+        extra: Partial<Extract<RawIssueFile, { kind: "decision" }>> = {},
+      ): RawIssueFile => ({
+        path: "decisions/cache.md",
+        project: "",
+        kind: "decision",
+        title: "Cache the tiles?",
+        front,
+        oid: `o-${body.length}`,
+        body,
+        body_truncated: false,
+        decided_by: null,
+        known: true,
+        ...extra,
+      });
+      const about = (es: Told[]) =>
+        es.find((e) => e.notify?.subject.path === "decisions/cache.md");
+      out = push("ana", [
+        decision({ for: ["bo"] }, "Cache?\n", {
+          asked_by: commit(`c${tip + 1}`),
+        }),
+      ]);
+      expect(people(about(out)), "asked: bo, reason decision").toEqual([
+        ["bo", "decision", { asked: "1" }],
+      ]);
+      out = push("ana", [decision({ for: ["bo"] }, "Cache the tiles?\n")]);
+      expect(
+        [people(about(out)), about(out)?.notify?.state?.now.body !== undefined],
+        "reworded: bo again, on the text",
+      ).toEqual([[["bo", "decision", undefined]], true]);
+      out = push("bo", [
+        decision(
+          { for: ["bo"] },
+          "Cache the tiles?\n\n## Feedback\n\nWhich ones?\n",
+          { feedback_added: true, feedback_by: commit(`c${tip + 1}`, "bo") },
+        ),
+      ]);
+      expect(
+        people(about(out)),
+        "feedback: its asker, ana (bo, the actor, drops downstream)",
+      ).toEqual([
+        ["bo", "decision", undefined],
+        ["ana", "comment", { feedback: `c${tip}` }],
+      ]);
+      out = push("bo", [
+        decision(
+          { for: ["bo"], decided: "yes" },
+          "Cache the tiles?\n\n## Feedback\n\nWhich ones?\n",
+        ),
+      ]);
+      expect(people(about(out)), "decided: the asker hears it").toEqual([
+        ["bo", "decision", { asked: "0" }],
+        ["ana", "state_change", { state: "decided" }],
+      ]);
     });
   });
 });

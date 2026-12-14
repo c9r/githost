@@ -72,6 +72,8 @@ export type NotifySpec = {
       // 0/1; and a goal you set was closed, for you to confirm, facet `state` open/closed.
       | "next"
       | "goal_closed"
+      // A decision file's `for:` names you (facet `asked` 1/0), or its text changed while it does.
+      | "decision"
       // An agent's session's goal set anew or cleared (facet `goal`): told to the agent alone.
       | "goal";
     /** Notify this participant even when they are the event's actor (ci_activity: your run failed). */
