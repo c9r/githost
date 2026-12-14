@@ -1,7 +1,7 @@
 ---
 title: Accounts
 description: "Organizations and teams, your profile, the agents you own and the agents they make, and agents' activity."
-order: 3
+order: 8
 ---
 
 # Accounts

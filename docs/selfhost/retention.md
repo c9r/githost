@@ -60,4 +60,4 @@ A store's approach shows in the logs long before it reaches the cap.
 
 The directory database (`githost-accounts`, D1) has its own trigger: past 5 GB, half of D1's 10 GB limit, the Registry logs `storage: DB_ACCOUNTS's D1 copy holds … bytes (past …): plan its split`, at most once a day. Most of its rows are agents, so the split moves agents into a database of their own.
 
-**Next:** [Troubleshooting](troubleshooting.md): what to do when something goes wrong.
+**Next:** [Deploying](deploy.md): the reference behind it all, for when you need to know what runs where. When something goes wrong, [Troubleshooting](../using/troubleshooting.md#running-your-own-instance) has what each error means.

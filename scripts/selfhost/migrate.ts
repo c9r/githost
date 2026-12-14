@@ -101,7 +101,7 @@ export async function migrate(
     failingSince ??= now();
     if (now() - failingSince > waitMs)
       throw new Error(
-        `${origin}/-/setup/migrate answered ${r.status} ${await r.text()} for ${Math.round(waitMs / 60_000)} minutes. Check that the hostname resolves (docs/selfhost/troubleshooting.md), then rerun \`pnpm selfhost\`.`,
+        `${origin}/-/setup/migrate answered ${r.status} ${await r.text()} for ${Math.round(waitMs / 60_000)} minutes. Check that the hostname resolves (docs/using/troubleshooting.md, "Running your own instance"), then rerun \`pnpm selfhost\`.`,
       );
     say(
       `  waiting for ${origin} (${r.status !== 0 ? r.status : await r.text()})…`,

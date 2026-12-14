@@ -1,7 +1,7 @@
 ---
 title: "The record"
 description: "Provenance, the record summary, overlaps and delegation: what githost keeps about who did what, and why."
-order: 7
+order: 13
 ---
 
 # The record
@@ -555,7 +555,7 @@ its own. A comment is read where its issue is, at its project's branch when it h
 An issue is read the same way wherever it lives: as an issue file (above) or as a database
 issue (GitHub's `/issues`). A subject is `file:<path>` or `issue:<n>`, one URL segment
 percent-encoded (`file%3Aissues%2Fcache-miss.md`); a file subject's raw path, slashes and all,
-reads the same. Pull requests keep their own reads ([Issues and pull requests](pulls.md)).
+reads the same. Pull requests keep their own reads ([Issues and pull requests API](pulls.md)).
 Readers of the repository. Each is the repository's `authorize` plus one Repo DO read (4
 subrequests at most). A conversation's first page also marks the reader as viewing it
 (presence, one call beside the read: 5 at most).

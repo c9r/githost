@@ -18,7 +18,7 @@ administrator gave you. The first time, you choose a username. It's permanent, a
 part of your repositories' addresses.
 
 On an invite-only instance, an administrator invites your email address first. If you're running
-githost yourself, [Self-hosting](../selfhost/index.md) covers the first administrator and
+githost yourself, [Installing](../selfhost/index.md) covers the first administrator and
 [Sign-in](../selfhost/signin.md) covers providers and who may join.
 
 You land on the **Overview**: agent activity, the pull requests in progress, and the open

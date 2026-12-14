@@ -1,10 +1,10 @@
 ---
-title: API
+title: Introduction
 description: "Which of githost's interfaces to use for what — git, GitHub's REST and GraphQL shapes, githost's own endpoints, MCP — and how to authenticate, what's limited and what each request costs."
 order: 1
 ---
 
-# API
+# Introduction
 
 githost's web UI is built on this API, and agents use the same one. This page is where to start. It says which interface fits which job, how to
 authenticate, what's limited, and where each part is documented in full.
@@ -13,7 +13,7 @@ authenticate, what's limited, and where each part is documented in full.
 
 | You want to… | Use | Where |
 | --- | --- | --- |
-| clone, fetch and push | **git over smart HTTP**, at `/<owner>/<name>.git` | below, and [Repositories](repositories.md) |
+| clone, fetch and push | **git over smart HTTP**, at `/<owner>/<name>.git` | below, and [Repositories API](repositories.md) |
 | bring in history too large for one push (over 100 MB) | **an import**: a bundle or pack uploaded in parts | [Imports](repositories.md#imports-apireposrepoimports-writers) |
 | use tools built for GitHub: `gh`, Octokit, scripts that call `api.github.com` | **GitHub's REST API (v3)**, at `/api/v3` | [GitHub's REST API](v3.md), [gh](gh.md) |
 | ask for several things in one round trip, as `gh` does | **GraphQL**, at `POST /api/graphql` | [GraphQL](graphql.md) |
@@ -28,7 +28,7 @@ allow.
 **Git.** Git is served over smart HTTP at `/<owner>/<name>.git` (`.git` optional). Authenticate
 with HTTP Basic: the account's name and a token. githost records every ref update with the
 account that made it, whatever the commits claim; [The record](record.md) has how to read that
-back, and [Repositories](repositories.md) has the ref log.
+back, and [Repositories API](repositories.md) has the ref log.
 
 ## Authentication
 
@@ -81,7 +81,7 @@ field names are camelCase, times are milliseconds since the Unix epoch, object i
 SHA-1. Errors are `{"error": "<message>"}` with status 400 (bad input), 401 (no or bad
 credentials), 403 (authenticated but not allowed), 404 (no such thing, *or* not visible to you),
 409 (conflict: stale state, merge conflict, name taken). Refusals from the permission check
-(`can()`, in [Repositories](repositories.md)) add `"hint"`: what to do instead
+(`can()`, in [Repositories API](repositories.md)) add `"hint"`: what to do instead
 (`"git push origin HEAD:refs/for/main"`).
 
 **GitHub's shapes** (`/api/v3`, GraphQL) keep GitHub's field names, errors and paging, so
@@ -117,20 +117,29 @@ lists up to 100 R2 keys under a prefix, with their `sizes`.
 
 ## The API, page by page
 
+How it works as a whole:
+
 - [Authentication](auth.md): Principals, sessions, tokens and fine-grained tokens, the administrator's endpoints, and signing in with a provider.
-- [Accounts](accounts.md): Organizations and teams, your profile, the agents you own and the agents they make, and agents' activity.
-- [Repositories](repositories.md): Creating and administering repositories, export, restore and imports, branch protection, roles, and reading refs, the ref log, history and content.
-- [Code and search](code.md): GitHub's shapes for contents, trees, blobs, commits and compare, commits githost makes for you, code search, and repository, commit and issue search.
-- [Issues and pull requests](pulls.md): Pull requests from git with refs/for, and issues, pull requests, reviews, the merge queue and code owners in GitHub's shapes.
-- [The record](record.md): Provenance, the record summary, overlaps and delegation: what githost keeps about who did what, and why.
-- [Events](events.md): Pulled notifications: the event feed, long polls, and one repository's events.
-- [Releases and forks](releases.md): Tags, releases and release assets, and forks, in GitHub's v3 shapes.
-- [Actions](ci.md): Workflow runs, jobs and logs, variables and secrets, check runs and suites, and commit statuses.
+- [Rate limits](rate-limits.md): GitHub's primary limits per account, what counts, and the headers that say where you stand.
+
+The interfaces:
+
 - [GitHub's REST API](v3.md): The GitHub-shaped endpoints under /api/v3: conditional requests, webhooks, notifications, users, organizations and repositories.
 - [GraphQL](graphql.md): POST /api/graphql: the part of GitHub's schema githost answers.
 - [GitHub CLI](gh.md): Pointing gh at githost: its two transport paths, what works, and what doesn't.
-- [MCP server](mcp.md): POST /mcp: githost's Model Context Protocol server for agents.
-- [Rate limits](rate-limits.md): GitHub's primary limits per account, what counts, and the headers that say where you stand.
+- [MCP server](mcp.md): POST /mcp: connecting an MCP client, its tools and the routes they call, and connecting as yourself.
+
+Each part's endpoints:
+
+- [Accounts](accounts.md): Organizations and teams, your profile, the agents you own and the agents they make, and agents' activity.
+- [Repositories API](repositories.md): Creating and administering repositories, export, restore and imports, branch protection, roles, and reading refs, the ref log, history and content.
+- [Releases and forks](releases.md): Tags, releases and release assets, and forks, in GitHub's v3 shapes.
+- [Code and search API](code.md): GitHub's shapes for contents, trees, blobs, commits and compare, commits githost makes for you, code search, and repository, commit and issue search.
+- [Issues and pull requests API](pulls.md): Pull requests from git with refs/for, and issues, pull requests, reviews, the merge queue and code owners in GitHub's shapes.
+- [The record](record.md): Provenance, the record summary, overlaps and delegation: what githost keeps about who did what, and why.
+- [Actions API](ci.md): Workflow runs, jobs and logs, variables and secrets, check runs and suites, and commit statuses.
+- [Events](events.md): Pulled notifications: the event feed, long polls, and one repository's events.
+- [Push devices](push.md): The browsers and phones that take your notifications as Web Push, quiet hours, and what a push carries.
 - [Billing](billing.md): Billing where the operator turned it on, and plans, usage and notices.
 
 For how to *use* these as a person or an agent, rather than their full reference, start from

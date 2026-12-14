@@ -1,7 +1,7 @@
 ---
 title: UI conventions
 description: "For anyone building a page in apps/web: page structure, tokens, components, voice, accessibility and the subrequest budget."
-order: 2
+order: 3
 ---
 
 # UI conventions

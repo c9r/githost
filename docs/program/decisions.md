@@ -103,7 +103,7 @@ linked to its page.
   decided lately, and each decision has its own entry
   ([Decisions](../api/record.md#decisions-get-apireposrepodecisionspath));
 - the MCP server's `decision`, `ask_decision`, `decide` and `record_reported_decision` tools read,
-  ask, answer and record them ([MCP](../using/mcp.md#decisions)). The link each returns opens the
+  ask, answer and record them ([MCP](../api/mcp.md#decisions)). The link each returns opens the
   decision's page.
 - a chat connected as you, such as Claude, lists the decisions waiting on you and decides them,
   in words or with a tap on the decision shown in the chat; the commit is yours, labeled as made

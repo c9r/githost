@@ -1,10 +1,10 @@
 ---
-title: "Code and search"
+title: Code and search API
 description: "GitHub's shapes for contents, trees, blobs, commits and compare, commits githost makes for you, code search, and repository, commit and issue search."
-order: 5
+order: 11
 ---
 
-# Code and search
+# Code and search API
 
 ## GitHub-shaped code API (`/api/v3`)
 

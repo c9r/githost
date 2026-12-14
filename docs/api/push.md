@@ -1,7 +1,7 @@
 ---
 title: Push devices
 description: "The devices that take your notifications as Web Push: subscribing a browser, naming it, quiet hours, a test, and what a push carries."
-order: 17
+order: 16
 ---
 
 # Push devices

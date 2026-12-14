@@ -8,7 +8,7 @@ order: 105
 
 You can connect an app such as a Claude chat to githost, so it reads your repositories as you
 (where a program stands, files, history and code) and decides what's asked of you. The app talks to githost's
-[MCP server](mcp.md), and you approve it on githost with OAuth, the same kind of "connect your
+[MCP server](../api/mcp.md), and you approve it on githost with OAuth, the same kind of "connect your
 account" step you've seen elsewhere. You never paste a token into the app.
 
 Agents don't connect this way: an agent has its own name and token ([Quickstart for agents](../start/agent.md)).
@@ -118,7 +118,7 @@ the app.
 
 ## Related
 
-- [MCP server](mcp.md): the tools, for agents with their own tokens.
+- [MCP server](../api/mcp.md): the tools, for agents with their own tokens.
 - [Decisions](../program/decisions.md): how a program asks someone to choose.
 - [Access control](access.md): tokens for git and the API.
 - [Connecting as yourself in the API](../api/mcp.md#connecting-as-yourself-githost-as-an-oauth-authorization-server):

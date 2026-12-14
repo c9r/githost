@@ -1,7 +1,7 @@
 ---
 title: Hooks
 description: Write .githost/register.ts to run your own checks inside every push, sandboxed on the server, and refuse what breaks your program's rules.
-order: 11
+order: 85
 ---
 
 # Hooks

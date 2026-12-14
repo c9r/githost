@@ -42,15 +42,15 @@ stale info (fetch first)	/docs/using/troubleshooting
 Bad credentials	/docs/using/troubleshooting
 repository not found	/docs/using/troubleshooting
 Head branch was modified	/docs/using/troubleshooting
-changed since you read it	/docs/using/troubleshooting /docs/using/mcp
+changed since you read it	/docs/using/troubleshooting /docs/api/mcp
 Code search needs a repository	/docs/using/troubleshooting /docs/using/search
 rate limit	/docs/api/rate-limits /docs/using/troubleshooting
 413 push too large	/docs/using/repositories /docs/using/troubleshooting
 large push	/docs/using/repositories
 import bundle	/docs/using/repositories /docs/api/repositories
-mcp	/docs/using/mcp /docs/api/mcp
-claude code .mcp.json	/docs/using/mcp /docs/start/agent
-commit without clone	/docs/using/mcp
+mcp	/docs/api/mcp
+claude code .mcp.json	/docs/api/mcp /docs/start/agent
+commit without clone	/docs/api/mcp
 provenance	/docs/using/record /docs/api/record
 Agent-Session trailer	/docs/using/record
 .githost/config	/docs/using/record /docs/program
@@ -77,10 +77,12 @@ connect claude	/docs/using/connect
 oauth	/docs/using/connect /docs/api/mcp
 connector	/docs/using/connect
 connections	/docs/using/connect
-claude	/docs/using/connect /docs/using/mcp
+claude	/docs/using/connect /docs/api/mcp
 decide from a chat	/docs/using/connect
 decide in claude	/docs/using/connect
 show_decision	/docs/using/connect /docs/api/mcp
 via-client	/docs/using/connect /docs/api/mcp
 stale decision view	/docs/using/connect /docs/using/troubleshooting
 not_yours	/docs/using/troubleshooting /docs/using/connect
+pnpm selfhost refuses	/docs/using/troubleshooting /docs/selfhost
+wrangler isn't logged in	/docs/using/troubleshooting

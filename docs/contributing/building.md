@@ -1,7 +1,7 @@
 ---
 title: Building locally
 description: "For contributors: what pnpm install builds, how long it takes, and the per-user cache that lets a new checkout reuse built engine and runner binaries."
-order: 4
+order: 2
 ---
 
 # Building locally

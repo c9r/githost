@@ -1,10 +1,10 @@
 ---
-title: Actions
+title: Actions API
 description: "Workflow runs, jobs and logs, variables and secrets, check runs and suites, and commit statuses."
-order: 10
+order: 14
 ---
 
-# Actions
+# Actions API
 
 GitHub's REST v3 shapes, at **`/api/v3/repos/:owner/:repo/…`**, with GitHub's fields, errors
 and paging ([conventions](index.md#conventions)). A page may start at most 10,000 results deep.

@@ -104,7 +104,7 @@ githost is an MCP server at `/mcp`, with your token. In Claude Code, add it to `
 Its tools read where a program stands (`record`, `project`, `board`), files, trees, history,
 comparisons, pull requests, overlaps and code search. `commit_files` makes a commit without a
 clone, on a branch or on a new one it starts, and `ask_decision` puts a question to the people you
-work with. [MCP server](../using/mcp.md) has each tool and a worked example.
+work with. [MCP server](../api/mcp.md) has each tool and a worked example.
 
 ## Pull what changed
 

@@ -383,7 +383,7 @@ Each job gets a token of its own, as on GitHub: `${{ secrets.GITHUB_TOKEN }}` an
 - `$GITHUB_STEP_SUMMARY` (markdown) is collected from every step, masked like the log, and
   stored as the job's summary, at most 1 MiB (cut with a note saying so; a single step
   writing more than 1 MiB has its summary dropped with a warning, as on GitHub). The job's
-  JSON gives `summary_url` ([Actions](../api/ci.md)).
+  JSON gives `summary_url` ([Actions API](../api/ci.md)).
 - Workflow commands on stdout or stderr: `::add-mask::`, `::group::` / `::endgroup::`,
   `::error`, `::warning`, `::notice`, `::debug` (with `file`, `line`, `endLine`, `col`,
   `endColumn`, `title`), `::stop-commands::`, and the deprecated `::set-output`. `::set-env` and
@@ -394,7 +394,7 @@ Each job gets a token of its own, as on GitHub: `${{ secrets.GITHUB_TOKEN }}` an
   one without a `file` is on `.github` line 1. Columns are kept only on a single line. A message
   is cut at 4 KiB. The runner sends them with the job's status, at most 50 at a time.
   A job keeps at most 1000; the rest are counted in `output.annotations_count`, not stored.
-  They show through the checks API ([Actions](../api/ci.md)) and on the pull request's Files tab, under
+  They show through the checks API ([Actions API](../api/ci.md)) and on the pull request's Files tab, under
   their line where the diff has it.
 - Environment: `CI`, `GITHUB_ACTIONS`, the `GITHUB_*` variables GitHub sets (including
   `GITHUB_EVENT_PATH`), `RUNNER_OS`, `RUNNER_ARCH`, `RUNNER_NAME`, `RUNNER_TEMP`,
@@ -507,7 +507,7 @@ runner's fallback: it needs the runner to start as root, and refuses jobs otherw
 
 ## The gateway's side: runs, checks, logs, API
 
-API reference: [Actions](../api/ci.md); for agents: [Quickstart for agents](../start/agent.md).
+API reference: [Actions API](../api/ci.md); for agents: [Quickstart for agents](../start/agent.md).
 
 ![A failed run of CI: lint and build passed, test failed at its Test step, package waits](../shots/run-failed.webp "A run whose test job failed: its jobs, by stage, and the step that failed.")
 

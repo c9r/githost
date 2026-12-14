@@ -1,10 +1,10 @@
 ---
-title: "Issues and pull requests"
+title: Issues and pull requests API
 description: "Pull requests from git with refs/for, and issues, pull requests, reviews, the merge queue and code owners in GitHub's shapes."
-order: 6
+order: 12
 ---
 
-# Issues and pull requests
+# Issues and pull requests API
 
 ## Pull requests from git: `refs/for/<branch>`
 

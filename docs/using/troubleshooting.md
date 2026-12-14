@@ -1,6 +1,6 @@
 ---
 title: Troubleshooting
-description: What githost says when it refuses or fails, what it means, and what to do, by the exact words you see.
+description: What githost says when it refuses or fails, what it means, and what to do, by the exact words you see, from git, the API and MCP to pnpm selfhost and your own instance.
 order: 110
 ---
 
@@ -19,6 +19,7 @@ Parts in angle brackets, such as `<branch>`, stand for what githost fills in.
 - [CI](#ci)
 - [Search](#search)
 - [MCP server](#the-mcp-server)
+- [Running your own instance](#running-your-own-instance)
 
 ## Pushing with git
 
@@ -199,20 +200,20 @@ wrote. Ask someone else. [Review](pull-requests.md#review-approve-request-change
 ### `changed since you read it: <paths>` (409)
 A file you're changing isn't the version you read. The answer's `conflicts` give what's there now;
 read it again, fold in the change, and commit with the new `base`.
-[Commit without a clone](mcp.md#commit-without-a-clone)
+[Commit without a clone](../api/mcp.md#commit-without-a-clone)
 
 ### `<ref> has moved to <sha>; read it again` (409)
 The branch moved since you read it, and your edits don't say which file versions they're based on.
 Give each edit a `base`, and the commit lands on the new tip as long as those files are unchanged.
-[Commit without a clone](mcp.md#commit-without-a-clone)
+[Commit without a clone](../api/mcp.md#commit-without-a-clone)
 
 ### `no branch <branch>: start it with from (a branch or commit to start at)` (404)
 The branch you named doesn't exist. To start it with this commit, add `from`, the branch or commit
-it starts at. [Start a branch](mcp.md#start-a-branch)
+it starts at. [Start a branch](../api/mcp.md#start-a-branch)
 
 ### `<branch> exists: commit to it, or name a new branch` (422)
 You gave `from`, but the branch already exists. Leave out `from` to commit to it, or name a new
-branch. [Start a branch](mcp.md#start-a-branch)
+branch. [Start a branch](../api/mcp.md#start-a-branch)
 
 ### `<path> does not match <sha>` (409)
 GitHub's contents API: the `sha` you sent isn't the file's current blob. Read it again.
@@ -287,11 +288,11 @@ An index is still being built, or the search ran out of time. Ask again in a mom
 
 ### `authentication required: send your githost token as Authorization: Bearer <token>`
 Your MCP client isn't sending the token. Check the `headers` in `.mcp.json`, and that the variable
-it names is set. [Connect](mcp.md#connect)
+it names is set. [Connect](../api/mcp.md#connect)
 
 ### `repo must be "owner/name"`
 Pass the repository's full name, `owner/name`: the `full_name` that `repos` gives.
-[The tools](mcp.md#the-tools)
+[The tools](../api/mcp.md#the-tools)
 
 ### `<tool>: <status> <message>`
 The route behind the tool refused. The message is the route's own, and is on this page.
@@ -325,6 +326,36 @@ The view decides only an option it showed. Show the decision again if its option
 ### `unknown tool: <name>`
 The tool isn't offered to you. An app you connected as yourself has the connector's tools only,
 so it can't commit files, for one. [What the app can do](connect.md#what-the-app-can-do-and-as-whom)
+
+## Running your own instance
+
+
+This section is for whoever runs an instance, when `pnpm selfhost` stops with an error or the instance misbehaves. Each line is a message you might see, or a symptom, and what to do. Running the command again is always safe.
+
+**When `pnpm selfhost` refuses to deploy.** These refusals protect your data; each names what to do, and the section it points to explains why.
+
+- **It refuses to skip a required stop:** run the release it names first, then the one you want ([Upgrading](../selfhost/upgrading.md#upgrades), "Required stops").
+- **It refuses to go below the instance's floor, or back across a contract:** don't deploy an older checkout over a newer instance; restore from a point in time instead ([Upgrading](../selfhost/upgrading.md#if-an-upgrade-goes-wrong)).
+- **It refuses because accounts hold a login this release reserves:** move what those accounts need, then rerun with `--accept-reserved` ([Upgrading](../selfhost/upgrading.md#upgrades), "Logins a release reserves").
+- **"uncommitted changes to tracked files"**: commit them (a branch of your own is fine) or `git stash` them, then rerun. A deploy builds the working tree, but its version record names only the commit, so upgrades and rollbacks would reason from code that isn't what runs. `--dry-run` only warns.
+- **"R2 isn't enabled on account …"**: in the Cloudflare dashboard, open **Storage & databases › R2 › Overview** and complete the checkout that adds an R2 subscription, then rerun.
+- **"… already has a DNS record"** (a first deploy only): the custom domain makes its own record, and wrangler would replace yours without asking. If the record is yours to replace, delete it (the zone's **DNS › Records** in the dashboard) and rerun once lookups stop answering, up to the record's TTL. Otherwise choose another hostname with `--host`.
+- **`--prune` asks before deleting:** it deletes the listed databases and queues, with their data, only after you confirm or pass `--yes`. Export what you want to keep first ([Upgrading](../selfhost/upgrading.md#upgrades), "Resources a release stops using").
+
+**Other errors and symptoms.**
+
+- **"… isn't a release"** (a warning): the checkout isn't on a release tag, so it hasn't passed the acceptance battery. Check out the release it names, unless you mean to deploy this commit.
+- **"…'s nameservers … aren't Cloudflare's"** (a warning): the zone must be on your account and Active for the custom domain. Set the nameservers the dashboard shows (the zone's **Overview**) at your registrar. A partial (CNAME) setup can be fine.
+- **"wrangler isn't logged in"**: run `pnpm exec wrangler login` in `apps/gateway`, or set `CLOUDFLARE_API_TOKEN`.
+- **"no image ghcr.io/…:src-…"**: CI hasn't published the images for this commit yet. Wait for the `images` workflow, or use `--images docker`. On a fork, set `--image-source` to your fork's owner.
+- **"token 401" or "token 403" from ghcr.io**: the packages are private. Set `GITHOST_GHCR_TOKEN` to a classic token with `read:packages`, from a user who can see them ([Container images](../selfhost/index.md#container-images)).
+- **The command waits for `https://<host>` for minutes**: the custom domain is still being set up. Check in the Cloudflare dashboard (Workers & Pages → githost-gateway → Settings → Domains & Routes) that the domain is active and that no other DNS record already uses the hostname. When it's active, rerun `pnpm selfhost`.
+- **A custom domain error at deploy**: the hostname's zone must be on the same account, and nothing else (a DNS record, another Worker) can already own the hostname.
+- **"account … isn't one this login can use"**: `githost.config.jsonc` names an account your current login can't reach. Log in as the right user, or change `accountId`.
+- **CI runs fail with a job called "No sandbox on this runner"**: the runner found no working sandbox, and it refuses to run jobs without one, so that a job can't read other jobs' files. Every job log's first lines say which isolation it ran under. In githost's Container image, where bubblewrap can't start, the container itself is the boundary (one container per dispatch, no internet, the gateway its only way out, each job a user of its own), and that needs the runner to start as root: the refusal there means it didn't. A runner you run yourself on Linux needs bubblewrap (`bwrap`) and unprivileged user namespaces ([Actions](ci.md), *Isolation*).
+- **"the instance is still filling its indexes; rerun `pnpm selfhost` to continue"**: the deploy worked, but the sync after it (D1 copies, index backfills after an upgrade) needs more calls than the run's 30-minute setup token allowed. Run the same command again. It deploys the same version with a fresh token and continues where it stopped, and the instance keeps filling on its own in between. The command never reports success before the sync is complete. On a first run, it prints the claim link before stopping.
+- **A push fails with 413**: the push is over your zone plan's request limit (100 MB on Free and Pro). See [Large pushes](repositories.md#large-pushes).
+- **Something else**: rerun `pnpm selfhost`. It's safe, and it picks up where a failed run stopped. Worker logs are in the dashboard (observability is on), or stream them with `pnpm exec wrangler tail githost-gateway` in `apps/gateway`.
 
 ## Related
 

@@ -1,7 +1,7 @@
 ---
 title: GraphQL
 description: "POST /api/graphql: the part of GitHub's schema githost answers."
-order: 12
+order: 5
 ---
 
 # GraphQL

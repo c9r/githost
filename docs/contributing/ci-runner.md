@@ -1,13 +1,13 @@
 ---
 title: Runner endpoints
 description: "For contributors: the internal endpoints githost's own CI runner calls, for checkout, runs, logs, artifacts and summaries."
-order: 3
+order: 4
 ---
 
 # Runner endpoints
 
 This page is for whoever works on githost's CI. Callers use the GitHub-shaped endpoints in
-[Actions](../api/ci.md); what follows is the other side, which only githost's
+[Actions API](../api/ci.md); what follows is the other side, which only githost's
 own runner can reach.
 
 `/internal/ci/*`, behind `x-githost-secret`, is the side of the contract that githost's own runner calls; nothing else can call it. It covers read-only upload-pack for checkout (`/internal/ci/git/:owner/:repo`), run registration, job updates and log parts (each answered `{"cancel"}`), and whole logs. Live parts are stored at `ci/live/<key>/<job>/<n>` in R2 (expired after 7 days by a lifecycle rule), whole logs at `ci/<key>/logs/<job>` (`<key>` is the repository's storage key, `r<id>`). A run whose runner reports nothing for 10 minutes is ended by the repository's alarm: its unfinished jobs fail (or end `cancelled` if a cancel was asked for).

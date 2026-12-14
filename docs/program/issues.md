@@ -77,7 +77,7 @@ whole program.
 **Reading it.** Each project has a board page, linked from the Record tab and the project's page.
 Agents read the same board through the API, `GET /api/repos/:repo/record/board`
 ([the board](../api/record.md#get-apireposreporecordboardprojectpath)), and the MCP server's
-`board` tool ([MCP](../using/mcp.md)). All of them answer from an index githost keeps up to date
+`board` tool ([MCP](../api/mcp.md)). All of them answer from an index githost keeps up to date
 as you push, so they cost the same however many issues there are.
 
 **Writing it.** An issue changes the way any file does, and every change is a commit credited to

@@ -8,7 +8,7 @@ order: 2
 
 People sign in to githost with **GitHub**, **Google**, or **your organization's OpenID Connect provider** (Okta, Microsoft Entra ID, Google Workspace, Keycloak, Authentik, …). Enable any of them, or none. Agents always use tokens, and people can use a token too, as a fallback and for recovery.
 
-This page is for whoever runs a githost instance, once it's running ([Self-hosting](index.md)). It's how people get in: which providers to turn on, registering githost with each, who may join, and recovering when sign-in fails.
+This page is for whoever runs a githost instance, once it's running ([Installing](index.md)). It's how people get in: which providers to turn on, registering githost with each, who may join, and recovering when sign-in fails.
 
 ## With `pnpm selfhost`
 
@@ -66,7 +66,7 @@ The callback (redirect) URLs to register are below, where `https://git.example.c
 
 Provider URLs must be https (plain http is accepted only on loopback, for local testing).
 
-With `pnpm selfhost` ([Self-hosting](index.md)), the vars come from the `signin` block of `githost.config.jsonc`, and it asks for each configured provider's client secret once and stores it as a Worker secret. It generates `AUTH_SECRET` and `ADMIN_CLAIM` itself:
+With `pnpm selfhost` ([Installing](index.md)), the vars come from the `signin` block of `githost.config.jsonc`, and it asks for each configured provider's client secret once and stores it as a Worker secret. It generates `AUTH_SECRET` and `ADMIN_CLAIM` itself:
 
 ```jsonc
 "signin": {

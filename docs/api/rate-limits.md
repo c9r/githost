@@ -1,7 +1,7 @@
 ---
 title: "Rate limits"
 description: "GitHub's primary limits per account, what counts, and the headers that say where you stand."
-order: 15
+order: 3
 ---
 
 # Rate limits

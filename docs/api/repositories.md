@@ -1,10 +1,10 @@
 ---
-title: Repositories
+title: Repositories API
 description: "Creating and administering repositories, branch protection, roles, and reading refs, the ref log, history and content."
-order: 4
+order: 9
 ---
 
-# Repositories
+# Repositories API
 
 ## Repositories
 

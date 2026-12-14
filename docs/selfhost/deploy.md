@@ -6,7 +6,7 @@ order: 7
 
 # Deploying
 
-This is the reference for what a githost deployment consists of, the limits it stays within, and what it costs. To deploy an instance, follow [Self-hosting](index.md). `pnpm selfhost` does every step this page describes, and `pnpm selfhost --dry-run` checks them all without an account.
+This is the reference for what a githost deployment consists of, the limits it stays within, and what it costs. To deploy an instance, follow [Installing](index.md). `pnpm selfhost` does every step this page describes, and `pnpm selfhost --dry-run` checks them all without an account.
 
 ## What deploys where
 
@@ -189,7 +189,7 @@ What would move it:
 
 ## What `pnpm selfhost` runs
 
-What [Self-hosting](index.md)'s command does, as wrangler commands, for anyone auditing it or doing a step by hand. `<p>` is the prefix (`githost`), and the generated configs are `apps/gateway/wrangler.selfhost.jsonc` and `apps/web/dist/server/wrangler.selfhost.json`.
+What the command in [Installing](index.md) does, as wrangler commands, for anyone auditing it or doing a step by hand. `<p>` is the prefix (`githost`), and the generated configs are `apps/gateway/wrangler.selfhost.jsonc` and `apps/web/dist/server/wrangler.selfhost.json`.
 
 1. `wrangler whoami --json`: the account.
 2. For each `d1_databases` entry in the template: `wrangler d1 list --json`, then `wrangler d1 create <p>-<name>` if it's absent. Then `wrangler d1 info <p>-<name> --json`, and if read replication isn't on, `PUT /accounts/<account>/d1/database/<id>` with `{"read_replication": {"mode": "auto"}}` through Cloudflare's API, with wrangler's own credentials (`wrangler auth token`), because wrangler has no command for it. Without replication, every read goes to the primary: correct, only not spread out. There is no `wrangler d1 migrations apply`: the writer DOs apply their own D1 migrations (step 8).
@@ -203,7 +203,7 @@ What [Self-hosting](index.md)'s command does, as wrangler commands, for anyone a
 7. First run: `wrangler deploy` of the gateway without its `WEB` binding (with `--secrets-file`), then the web UI, then the gateway again. Afterwards: the gateway, then the web UI. The web UI calls the gateway's `UiApi` entrypoint, so the gateway goes first.
 8. `POST https://<host>/-/setup/migrate` with `SETUP_TOKEN`, until it answers `"pending": 0`. This is the D1 sync (`src/mirror-sync.ts`) behind a third door: each call wakes every writer DO, which migrates its database and copies one bounded batch of rows. Until it reports `pending: 0`, reads may see an empty or partial D1, so the command doesn't report success before then. A site administrator can make the same call at `POST /api/admin/mirror/sync`. Locally, `scripts/serve.ts` makes it through `/internal/mirror/sync` (loopback only) before it prints "ready".
 
-After a first deploy, also measure what only a deploy can show: a 90 MB stock `git push` (under the 100 MB cap), timed with the zone's request body buffering on Standard and then on Full (Configuration Rules). This settles whether the deployed edge and runtime read a trickled push body as slowly as local workerd does, which the local front (`scripts/front.ts`) assumes away. See "Request bodies" above. The rest of the checks after a first deploy are in [Self-hosting](index.md#after-your-first-deploy).
+After a first deploy, also measure what only a deploy can show: a 90 MB stock `git push` (under the 100 MB cap), timed with the zone's request body buffering on Standard and then on Full (Configuration Rules). This settles whether the deployed edge and runtime read a trickled push body as slowly as local workerd does, which the local front (`scripts/front.ts`) assumes away. See "Request bodies" above. The rest of the checks after a first deploy are in [Installing](index.md#after-your-first-deploy).
 
 ## Billing with Stripe (optional)
 
@@ -261,4 +261,4 @@ The script starts githost locally with billing on. It runs the pinned Stripe CLI
 
 Without an account, `node tests/billing/run.ts --serve` runs the same flows against Stripe's official `stripe-mock`. That covers more cases (replays, reordering, bad signatures, wrong customers, Stripe being unreachable), with webhook fixtures signed as Stripe signs them.
 
-This is the last page of the operator's path. Back to the start: [Self-hosting](index.md).
+This is the last page of the operator's path. Back to the start: [Installing](index.md).
