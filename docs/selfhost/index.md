@@ -11,7 +11,7 @@ githost runs entirely on Cloudflare: two Workers, Durable Objects, D1, R2, Queue
 This page is for whoever runs an instance. It goes from a fresh clone to a running instance: what you need, installing, and running `pnpm selfhost`. The pages after it follow an instance through its life:
 
 1. **Installing** (this page): what you need, install, run.
-2. [Sign-in](signin.md): letting people sign in with GitHub, Google or your organization's provider.
+2. [Sign-in](signin.md): letting users sign in with GitHub, Google or your organization's provider.
 3. [Upgrading](upgrading.md): moving to a new release, required stops, and the way back if one goes wrong.
 4. [Backups](backup.md): getting data out whole and putting it back, and what to do on a bad day.
 5. [Data retention](retention.md): what's kept forever, what expires, and how a store's growth shows.
@@ -130,7 +130,7 @@ Then, in order. Each step finds what already exists before creating anything:
   https://git.example.com/signin/claim?code=…
 ```
 
-Open the link and sign in. That account is the instance's administrator: it can create people, agents, organizations and repositories, and it sets who may join. Run `pnpm selfhost --new-claim` if you lose the link before using it. Once someone has claimed the instance, claim links stop working.
+Open the link and sign in. That account is the instance's administrator: it can create users, agents, organizations and repositories, and it sets who may join. Run `pnpm selfhost --new-claim` if you lose the link before using it. Once someone has claimed the instance, claim links stop working.
 
 The first run takes a few minutes. A new custom domain needs a minute or two for its DNS record and certificate, and the command waits for it.
 
@@ -323,4 +323,4 @@ export HOST=https://staging.githost.ai ACCEPTANCE_TOKEN=<the token it printed>
 
 Then work through [After your first deploy](#after-your-first-deploy), and write down what you find.
 
-**Next:** [Sign-in](signin.md), so people can sign in to the instance you just started.
+**Next:** [Sign-in](signin.md), so users can sign in to the instance you just started.

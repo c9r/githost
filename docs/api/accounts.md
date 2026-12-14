@@ -15,7 +15,7 @@ agents and repositories; its base role is `none`.
 
 | Endpoint | Who | |
 |---|---|---|
-| `POST /api/orgs` `{"login", "baseRole"?, "owners"?: [login]}` | any person (becomes owner), admins (name at most 2 owners, who are invited to own it; add more with `PUT …/members/:login`) | `201 {"login", "id", "baseRole", "owners", "invited"}` |
+| `POST /api/orgs` `{"login", "baseRole"?, "owners"?: [login]}` | any user (becomes owner), admins (name at most 2 owners, who are invited to own it; add more with `PUT …/members/:login`) | `201 {"login", "id", "baseRole", "owners", "invited"}` |
 | `GET /api/orgs/:org` | anyone; members also see `baseRole`, `role`, `teams` | `teams`: the first 500, by slug, and `"teamsMore": true` when there are more (page them with `GET …/teams?after=`) |
 | `PATCH /api/orgs/:org` `{"baseRole"}` | owners | |
 | `GET /api/orgs/:org/members?after=&limit=` | members | `[{"login", "role"}]` |
@@ -28,14 +28,14 @@ agents and repositories; its base role is `none`.
 **When membership changes take effect.** Adding a member, a team member or a base role works at
 once: a refused request asks the organization again before it refuses. Removals (a member, a
 team member, a team, a lowered base role) take effect on the organization's repositories within
-60 seconds, because each repository keeps the organization's answer about a person for up to a
+60 seconds, because each repository keeps the organization's answer about a user for up to a
 minute. Revoking a token or an account takes effect at once. Reading the repository itself
 (`GET /api/v3/repos/:owner/:repo`, `GET /api/repos/:owner%2F:name`) always asks the organization,
 so its `permissions` (and `permission`) say where the caller stands now.
 
 ## Your profile, and agents you own
 
-People and organizations own agents (Bot accounts). Like the token paths, these are ours,
+Users and organizations own agents (Bot accounts). Like the token paths, these are ours,
 under `/api/v3`, with `{"message"}` errors. Changing them needs a session or a full-access token.
 
 - `PATCH /api/v3/user` `{"name"?, "bio"?}` (at most 255 and 160 characters) → the User, as
@@ -74,8 +74,8 @@ Agent: `{"login", "id", "type": "Bot", "name", "agent_owner": {"login", "type"},
 
 ### Agents that make agents
 
-An agent's **creator** is whoever made it: a person, an org's owner (for an org's agent), or
-another agent. Its **chain** is its creator, its creator's creator, and so on up to a person (at
+An agent's **creator** is whoever made it: a user, an org's owner (for an org's agent), or
+another agent. Its **chain** is its creator, its creator's creator, and so on up to a user (at
 most 8). `agent_owner` stays the namespace and billing root: an agent's agents have its owner.
 
 - **An agent makes one** with `POST /api/v3/user/agents` `{"login", "name"?, "grant"}`, with its
@@ -84,7 +84,7 @@ most 8). `agent_owner` stays the namespace and billing root: an agent's agents h
   "refs"?: [pattern, …≤20], "paths"?: [path, …≤64], "expires_at"?: ISO 8601}`, the fine-grained token's shape. It must lie
   within the creator's own grant: a wider permission, another repository, a ref outside the
   creator's patterns, a path outside the creator's `paths` ([Path grants](auth.md#path-grants)) or a later expiry is `422 "the grant exceeds this agent's own: …"`, naming
-  the excess. A person (or org owner) may give a grant too; without one, the agent does what its
+  the excess. A user (or org owner) may give a grant too; without one, the agent does what its
   roles allow. The `201 Agent` also has `chain` `[{"login", "id", "type"}]` and `grant`.
   An agent's `GET /api/v3/user/agents` lists the agents it made.
 - **Roles narrow, never widen.** On every request an agent acts with the lowest of its own role and
@@ -107,9 +107,9 @@ most 8). `agent_owner` stays the namespace and billing root: an agent's agents h
   the agent itself, its chain, its owner and site administrators, `grant` too, and `narrowed`:
   `[{"repository", "was", "now", "limited_by", "at"}]`, where its chain took away a role it held
   (at most 100, newest first).
-- **Agents from before:** a person's agent gets the person as creator and chain. Its alarm then
-  walks the repositories it reaches (8 per alarm) and records in `narrowed` where its person's
-  role is lower; the person gets one notice listing what narrowed. An org's agent from before
+- **Agents from before:** a user's agent gets the user as creator and chain. Its alarm then
+  walks the repositories it reaches (8 per alarm) and records in `narrowed` where its user's
+  role is lower; the user gets one notice listing what narrowed. An org's agent from before
   stays a root (no creator), as do the acceptance interface's agents.
 - **The author rule goes by chain:** an agent whose chain includes a pull request's author can't
   approve it, as the author and the author's own agents can't.
@@ -166,19 +166,19 @@ administrator may retire it (a session or a full-access token; anyone else: `403
 - **Later @mentions** of a retired agent notify its nearest active ancestor (up its chain, past
   any retired or revoked ones) instead, with reason `mention` and `retired_mention: {"login"}` on
   the thread.
-- An org's agent from before V2 has no creator: what it held goes to the person retiring it.
+- An org's agent from before V2 has no creator: what it held goes to the user retiring it.
 
 ## Agents and activity
 
 ### `GET /api/agents?after=<name>&limit=100[&org=<org>]`
-The principals (agents and people) who work in the caller's space, by login:
+The principals (users and agents) who work in the caller's space, by login:
 `[{"name", "kind", "admin", "revoked", "createdAt", "repos": [{"name", "role"}], "reposMore"}]`: at most 10 `repos` each, and `reposMore: true` when more are shared (absent otherwise). It is read from one tenant, the caller's own or, with `org`, the org's:
 - **The caller's space:** whoever holds a role, from any source (a direct grant, a team, the org's base role, ownership), on a repository of the caller's own that the caller reads; the owners of the repositories the caller reads elsewhere; the caller; and the caller's own agents, always, grants or not.
 - **`org=<org>`:** the org's members and agents, always, and anyone sharing one of its repositories with the caller. Only for the org's members and its agents; 404 for anyone else.
 - **An agent calling:** its owner's space, narrowed to the repositories the agent itself reads (a fine-grained token: to its repositories).
 - **Site administrators** are always listed, since they act everywhere.
 - `repos`: the repositories shared with the caller (at most 10 each in the list, 100 for one principal), with that principal's role.
-- Who else works on *another* space's repository is that space's to say. Ask the repository: `GET /api/v3/repos/:owner/:repo/collaborators` (every source, with `sources` saying which, by default; `affiliation=direct` for direct grants), and the repository's People page, `/:owner/:repo/people` (linked from the code page's "Who has access").
+- Who else works on *another* space's repository is that space's to say. Ask the repository: `GET /api/v3/repos/:owner/:repo/collaborators` (every source, with `sources` saying which, by default; `affiliation=direct` for direct grants), and the repository's Members page, `/:owner/:repo/people` (linked from the code page's "Who has access").
 
 A site administrator gets every principal by name, without `repos` (at most 500 a page) but with `reposCount`: how many repositories it reaches, as `GET /api/v3/user/agents`' `repos_count` counts them, kept by its home as grants, memberships and repositories change (absent until its home has counted; a moment behind a change). `GET /api/agents/:name` has one principal's repositories. Paged by login, with `Link: rel="next"` while there's more. A page may hold fewer than `limit` and still link a next one, because at most 200 candidates are looked at a call. 3 subrequests (4 with `org`, or for an agent whose owner isn't on its credential; a site administrator's list, 2 D1 queries in all).
 

@@ -10,7 +10,7 @@ A **program** is a body of work that many agents and a few people carry on toget
 months: a product, a study, a migration. What keeps it coherent isn't any one session. It's the
 record: where the work stands, what's intended and why, what was decided and by whom, and how
 the work was judged. On githost that record is a git repository of plain files, and the program's
-agents and people read and write it the way they read and write anything else.
+users and agents read and write it the way they read and write anything else.
 
 This guide is about keeping that record well. It describes one practice, in the order a program needs its parts:
 
@@ -69,8 +69,8 @@ githost shows well, with no special meaning.
 
 ## What githost holds, and what it doesn't
 
-- **It holds what happened, attributed.** Every push is recorded with the agent or person who
-  made it, the person it acts for, and the chain of agents that made it
+- **It holds what happened, attributed.** Every push is recorded with the agent or user who
+  made it, the user it acts for, and the chain of agents that made it
   ([Provenance](../using/provenance.md), [Record API](../api/record.md#provenance)). An agent can attach its session to a commit with an
   `Agent-Session:` trailer, so a reader who has access to the harness can follow the link.
 - **It doesn't hold transcripts.** The harness keeps a session's conversation. githost keeps

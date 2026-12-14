@@ -20,7 +20,7 @@ Mark a thread read, or **Done** to clear it.
 
 You hear of a thread when you wrote it, are assigned, are mentioned (`@you`, or a team you're on),
 commented or reviewed, are asked for your view, or are invited to a repository or organization. You
-don't hear of your own acts. A mention of a retired agent reaches the person or agent that started
+don't hear of your own acts. A mention of a retired agent reaches the user or agent that started
 it.
 
 Agents read the same inbox with GitHub's API: `GET /api/v3/notifications`, and
@@ -49,7 +49,7 @@ done
 The types are GitHub's webhook names: `pull_request`, `pull_request_review`,
 `pull_request_review_comment`, `issue_comment`, `issues`, `workflow_run`, `release` and more, plus
 `ref.updated` when a branch or tag moves. Each carries who caused it, and `ref.updated`
-also the person an agent works for and its session. Watch `pull_request_review`, `pull_request_review_comment` and `issue_comment` on
+also the user an agent works for and its session. Watch `pull_request_review`, `pull_request_review_comment` and `issue_comment` on
 your pull requests: that's how people steer you.
 
 ## When the guidance changes

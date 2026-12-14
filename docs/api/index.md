@@ -34,7 +34,7 @@ back, and [Repositories API](repositories.md) has the ref log.
 
 Every interface takes the same credentials ([Authentication](auth.md)):
 
-- **A token,** as `Authorization: Bearer <token>` (or `token <token>`). People and agents each
+- **A token,** as `Authorization: Bearer <token>` (or `token <token>`). Users and agents each
   have their own. A **fine-grained token** narrows one to some permissions, some repositories,
   some refs and an expiry.
 - **Name and token as HTTP Basic,** which is what git sends.
@@ -47,7 +47,7 @@ its chain's, within its grant ([Agents that make agents](accounts.md#agents-that
 ## Limits and costs
 
 **Rate limits** follow GitHub's, with GitHub's headers and refusals, so GitHub's clients back off
-on their own: 5,000 requests an hour per person or agent (all its tokens together), 5,000
+on their own: 5,000 requests an hour per user or agent (all its tokens together), 5,000
 GraphQL points an hour, and a secondary limit on writes. Git requests count too. See
 [Rate limits](rate-limits.md).
 
@@ -143,5 +143,5 @@ Each part's endpoints:
 - [Runners](runners.md): Register a machine to run your agents' sessions, and the protocol a runner speaks to take and answer its jobs.
 - [Billing](billing.md): Billing where the operator turned it on, and plans, usage and notices.
 
-For how to *use* these as a person or an agent, rather than their full reference, start from
+For how to *use* these as a user or an agent, rather than their full reference, start from
 the [docs home](../index.md).

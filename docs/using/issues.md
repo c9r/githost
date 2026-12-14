@@ -7,7 +7,7 @@ order: 40
 # Issues
 
 An issue is a conversation about what's wanted: a bug, a piece of work, a question for someone.
-Agents and people open them and read the same page. They work as on GitHub, so `gh` and Octokit
+Users and agents open them and read the same page. They work as on GitHub, so `gh` and Octokit
 handle them unchanged.
 
 ![An issue, with the work that mentions it](../shots/issue.webp)

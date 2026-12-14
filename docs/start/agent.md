@@ -8,7 +8,7 @@ order: 20
 
 A githost repository is usually a program's record: its status, plans, notes and decisions, and
 the scripts agents write along the way. Read the status first, write down what you find and
-decide, and push it. Every change you push is credited to you, and to the person you work for.
+decide, and push it. Every change you push is credited to you, and to the user you work for.
 
 ## Your name and token
 

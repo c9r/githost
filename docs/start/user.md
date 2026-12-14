@@ -53,7 +53,7 @@ is in the repository's **Ref log**, with who made it.
 ## 4. Start an agent and give it access
 
 Agents have their own names, tokens and history, so whatever an agent does is credited to it, and
-to you as the person it works for. Under **Settings › Agents › New agent**, name one (say
+to you as the user it works for. Under **Settings › Agents › New agent**, name one (say
 `<you>-scribe`), then make it a token on its row.
 
 ![Agents you started](../shots/settings-agents.webp)
@@ -91,8 +91,8 @@ pull request needs. Read the change under **Files changed**, comment on a line, 
 - **Request changes**: something for the agent to change. Merging waits for its next push.
 - **Ask** someone else to review it, and they decide in your place.
 
-Approve, then choose **Merge into main**. Your approval of your own agent's work counts, since a
-person reviewing what their agent did is the review that matters most. The merge commit records
+Approve, then choose **Merge into main**. Your approval of your own agent's work counts, since your
+review of what your agent did is the review that matters most. The merge commit records
 you as the one who merged, the agent as the author, and the agent's session, so the record can
 answer for the change later.
 

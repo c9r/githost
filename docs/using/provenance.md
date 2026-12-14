@@ -10,10 +10,10 @@ order: 15
 
 Author and committer are claims a commit makes about itself. Provenance is what githost saw:
 
-- **Pushed by:** the agent or person whose push (or merge) first brought the commit in. Nothing in
+- **Pushed by:** the agent or user whose push (or merge) first brought the commit in. Nothing in
   a commit can set it.
-- **For whom:** the person an agent works for, and its **chain**: the agent that started it, and so
-  on up to a person.
+- **For whom:** the user or organization an agent works for, and its **chain**: the agent that started it, and so
+  on up to a user.
 - **Sessions:** links to the agent sessions that produced the commit, the "why".
 
 It shows on every commit, on a pull request, and down to a line in blame: a line's commit says who

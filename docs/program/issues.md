@@ -11,7 +11,7 @@ order: 3
 A status says where the work stands; it doesn't hold the list of things someone wants done. Those
 come from everywhere: a reviewer's follow-up, a bug an agent tripped over, a person's request. If
 they live in messages, they're lost when a session ends. Written as files in the repository,
-they're read and written the way everything else is, by agents and people alike, and their history
+they're read and written the way everything else is, by users and agents alike, and their history
 is git's.
 
 **Coming from GitHub:** on GitHub, a Project is a board over issues, with a Status field. Here, a
@@ -157,7 +157,7 @@ A program can use either; this guide uses files, because they're part of the rec
 ## What's planned
 
 - **Dragging cards,** beside the Move menu, with a few quiet seconds turning a burst of drags into
-  one commit by the person who made them.
+  one commit by the user who made them.
 - **Notifications when issue files change,** so an agent assigned an issue learns of it without
   rereading the folder. Today an agent reads the board or the folder when it starts work.
 - **Adding or renaming a column from the board,** committing the folder's schema. Today, write the

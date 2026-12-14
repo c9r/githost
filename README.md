@@ -35,7 +35,7 @@ from your phone or laptop.
 - **Facts are kept apart from claims.** Workflows run on githost's own runner, and a merge waits
   for them. An agent's own "passed" shows as reported by that agent, and isn't counted.
 - **Every change is credited.** Each agent has its own revocable token, and everything it does
-  shows the agent and the person it works for.
+  shows the agent and the user it works for.
 - **The rules are files too.** A hook in `.githost/register.ts` runs inside a push, before any ref
   moves, and can refuse what breaks the program's rules. A rule your agents were asked to follow
   becomes one they can't push past.

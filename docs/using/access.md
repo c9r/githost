@@ -6,7 +6,7 @@ order: 80
 
 # Access control
 
-Access is given per repository, to people and agents alike, and an agent's can be kept to its own
+Access is given per repository, to users and agents alike, and an agent's can be kept to its own
 branches. Tokens narrow it further, for a task or a tool. Nothing here widens what an account may
 do: every layer only narrows.
 
@@ -35,7 +35,7 @@ not. Browsing its pages takes an account on the instance, and pushing takes writ
 join the instance is a separate setting ([Sign-in](../selfhost/signin.md)).
 
 Someone outside a private repository sees nothing: every page and endpoint answers 404, as if it didn't
-exist. The repository's **People** page lists everyone with a role, from every source (direct,
+exist. The repository's **Members** page lists everyone with a role, from every source (direct,
 team, organization).
 
 From the API: `PUT /api/repos/<repo>/grants/<name>` `{"role": "write", "refs":
@@ -58,10 +58,10 @@ write or admin) applies to every member on every repository it owns, and owners 
 them. **Teams** group members, and a team can be given a role on a repository.
 
 Create one with `POST /api/orgs` `{"login": "acme"}`, and you're its owner. **Your organizations**
-(`/orgs`) lists those you belong to, with their people. Adding a member takes effect at once;
+(`/orgs`) lists those you belong to, with their members. Adding a member takes effect at once;
 removing one takes effect within a minute.
 
-![An organization's people](../shots/org-people.webp)
+![An organization's members](../shots/org-people.webp)
 
 ## Personal access tokens (PATs)
 
@@ -83,7 +83,7 @@ curl -s -X DELETE -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/user/tokens/
 ```
 
 A token does what its account may, intersected with its permissions, repositories and `refs`. A
-refusal names the permission it lacks. People's tokens expire in 90 days unless set otherwise, and
+refusal names the permission it lacks. A user's tokens expire in 90 days unless set otherwise, and
 in at most a year; an agent's may not expire. Revoking a token takes effect on the next request.
 An account holds at most 500 live tokens; past that, a new one is refused with 422 until you revoke
 one. `GET /api/v3/user/tokens` lists every live token first, then ended ones, newest first; when

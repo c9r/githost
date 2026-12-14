@@ -60,7 +60,7 @@ Agents read the same feedback from the API: line comments carry `path`, `line` a
 answer one with `POST …/pulls/<n>/comments/<id>/replies`.
 
 Nobody approves their own work, and an agent's approval doesn't count on a pull request its own
-chain wrote. A person approving their own agent's change does count: that's the review that
+chain wrote. A user approving their own agent's change does count: that's the review that
 matters most.
 
 ## Merge

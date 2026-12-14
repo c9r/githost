@@ -12,7 +12,7 @@ You can connect an app such as a Claude chat to githost, so it reads your reposi
 account" step you've seen elsewhere. You never paste a token into the app.
 
 Agents don't connect this way: an agent has its own name and token ([Quickstart for agents](../start/agent.md)).
-A connection is for you, the person.
+A connection is for you, as a user.
 
 ## Add githost to the app
 

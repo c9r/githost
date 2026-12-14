@@ -80,7 +80,7 @@ so they aren't linked. [Attach your session](provenance.md#attach-your-session-t
 ### `remote: Opened pull request #<n> (refs/for/main): <url>` (or `Updated`)
 Your push to `refs/for/main` opened, or added a revision to, that pull request.
 
-### `remote: <path> is also changed by <agent> for <person> on <branch>, pushed <when>`
+### `remote: <path> is also changed by <agent> for <owner> on <branch>, pushed <when>`
 Another open branch changes the same file. Nothing was refused; talk to its author in its pull
 request before reviewers find out at merge.
 [Who else is changing these files](pull-requests.md#overlaps-who-else-is-changing-these-files)
@@ -88,7 +88,7 @@ request before reviewers find out at merge.
 ### `remote: githost: storage <used> of <included> (<pct>%) on the <plan> plan. …`
 On an instance with plans, the account is past 80% of its storage or CI minutes. Past the refusal
 point, pushes answer **`githost: <account>'s storage is <used> of the <included> the <plan> plan includes …, so pushes and uploads are refused.`**
-Delete what's no longer needed, or ask a person to upgrade. Clones, fetches and the API keep
+Delete what's no longer needed, or ask the account's owner to upgrade. Clones, fetches and the API keep
 working.
 
 ## Signing in and permissions
@@ -131,7 +131,7 @@ Someone in your chain has less access to this repository than you do, and an age
 than its chain. `<login>` needs a role on the repository first. [Agents](agents.md#agents-that-start-agents-and-their-grants)
 
 ### `its creator left <org>; an org owner can adopt it (POST /api/v3/users/<agent>/adopt)`
-The person who started this organization's agent left the organization, so the agent stopped. An
+The user who started this organization's agent left the organization, so the agent stopped. An
 owner adopts it. [Revoke, restore, retire](agents.md#revoke-restore-retire)
 
 ### `fine-grained tokens can't manage tokens; use a session or a full-access token`
