@@ -16,6 +16,8 @@
 // consumer can clear a running session's "unheard" mark as soon as the agent is listening again,
 // not only when the session next sleeps or stops.
 
+import { HOOK_ACTOR } from "../pushhooks/types";
+
 /** A take within this long means the agent's session is taking: about two long-polls. */
 export const WAKE_AFTER_MS = 60_000;
 /** The most authors a wake names. */
@@ -66,6 +68,23 @@ export function tookNow(
  * waiting, none began within WAKE_AFTER_MS, and no wake was said since the last take. Marks it
  * said. DO-local; the caller sends it (one subrequest).
  */
+/**
+ * Who caused a fired line, for its wake: its actor and the people in its change. A hook's notice
+ * speaks for a push, so its wake looks through the hook to the pusher (the actor's owner,
+ * events/notify.ts) and wakes whom the pusher's own word would; the copy still names the hook.
+ * Another agent's owner is its maker, not who spoke: only the hook is looked through.
+ */
+export function wakeAuthors(f: {
+  actor?: { login: string; owner?: string | undefined } | undefined;
+  change: { by: string[] };
+}): (string | undefined)[] {
+  const pusher = f.actor?.login === HOOK_ACTOR ? f.actor.owner : undefined;
+  return [
+    pusher ?? f.actor?.login,
+    ...f.change.by.map((b) => (b === HOOK_ACTOR ? pusher : b)),
+  ];
+}
+
 export function wakeDue(
   sql: SqlStorage,
   login: string,
