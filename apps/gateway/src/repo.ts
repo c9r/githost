@@ -39,7 +39,7 @@ import {
   repackPlan,
   validPackKey,
 } from "./packstore";
-import { engineFetch } from "./budget";
+import { engineFetch, SubrequestBudgetExceeded } from "./budget";
 import { BYTES, OBJECTS } from "./engine-size";
 import { pruneCiEvents } from "./ci/events";
 import {
@@ -685,6 +685,9 @@ export interface MergeSource {
   head: string;
   toDefault: boolean;
 }
+
+/** When the alarm comes back after one of its passes failed (an engine down, a flaky binding). */
+export const ALARM_RETRY_MS = 60_000;
 
 export class Repo extends CountedDurableObject<Env> {
   // Every invocation (fetch, alarm, each RPC method) has its own subrequest budget (src/counted.ts).
@@ -2112,7 +2115,20 @@ export class Repo extends CountedDurableObject<Env> {
         return a === undefined ? b : b === undefined ? a : Math.min(a, b);
       }),
     );
-    await this.flush();
+    // Each pass below is on its own: one that throws (an engine that's down fails the repack) is
+    // logged and the rest still run, and the alarm comes back for it (ALARM_RETRY_MS). A budget
+    // overrun is a design error, not a fault: it propagates.
+    const failed: string[] = [];
+    const pass = async (name: string, run: () => unknown): Promise<void> => {
+      try {
+        await run();
+      } catch (e) {
+        if (e instanceof SubrequestBudgetExceeded) throw e;
+        failed.push(name);
+        console.error(`alarm ${name}: ${(e as Error).message}`);
+      }
+    };
+    await pass("flush", () => this.flush());
     // The record feed (repo/record-feed.ts): one page of what the record found for particular logins (decisions asked of them), to the
     // Inboxes of the logins they name: one sendBatch.
     await retain(this.ctx.storage, "record_feed", Date.now(), (t) =>
@@ -2123,15 +2139,18 @@ export class Repo extends CountedDurableObject<Env> {
       this.mirrorPass(t),
     );
     // One call for packs a turn: a repack, else a reclaim step, else a page of the orphan sweep
-    // (CEILINGS.Repo).
-    if (!(await this.repack()) && !(await this.reclaim()))
-      await this.orphanPage();
-    await this.collectPacks();
-    await this.sweep();
-    await this.reportStorage();
-    await this.flushCiCharges();
-    exp.expireExportState(this.sql, Date.now());
-    await this.retention(Date.now());
+    // (CEILINGS.Repo). One pass, so a failed repack doesn't spend a second call this turn.
+    await pass("packs", async () => {
+      if (!(await this.repack()) && !(await this.reclaim()))
+        await this.orphanPage();
+    });
+    await pass("collect", () => this.collectPacks());
+    await pass("sweep", () => this.sweep());
+    await pass("storage", () => this.reportStorage());
+    await pass("ci charges", () => this.flushCiCharges());
+    await pass("exports", () => exp.expireExportState(this.sql, Date.now()));
+    await pass("retention", () => this.retention(Date.now()));
+    if (failed.length > 0) await this.alarmBy(Date.now() + ALARM_RETRY_MS);
     // A record compute due later (or due now, armed meanwhile) keeps the alarm set for its turn.
     const recordNext = this.passDue("record");
     if (recordNext !== undefined) await this.alarmBy(recordNext);
