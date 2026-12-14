@@ -1,10 +1,10 @@
 ---
-title: "Actions, checks and statuses"
+title: Actions
 description: "Workflow runs, jobs and logs, variables and secrets, check runs and suites, and commit statuses."
 order: 10
 ---
 
-# Actions, checks and statuses (CI)
+# Actions
 
 GitHub's REST v3 shapes, at **`/api/v3/repos/:owner/:repo/…`**, with GitHub's fields, errors
 and paging ([conventions](index.md#conventions)). A page may start at most 10,000 results deep.
@@ -35,7 +35,7 @@ statuses too.
 - `GET …/actions/runs/:run_id/jobs?filter=latest|all` → `{"total_count", "jobs": [job]}` (latest attempt by default). `GET …/actions/runs/:run_id/attempts/:n/jobs` for one attempt.
 - `GET …/actions/jobs/:job_id` → job: `id, run_id, run_attempt, name, status, conclusion, started_at, completed_at, steps: [{number, name, status, conclusion, started_at, completed_at}], head_sha, head_branch, workflow_name, check_run_url, …`, plus ours: `log: {complete, parts, live_url, expired_at}` (`expired_at`: when the log was deleted, its retention past, or null), `key` (the job's id in the workflow), `needs` (the keys it waits for: the run's job graph) and `summary_url` (the job's step summary, or null if it wrote none).
 - **Ours:** `GET …/actions/jobs/:job_id/summary` → what the job wrote to `$GITHUB_STEP_SUMMARY`, `text/markdown; charset=utf-8`, masked by the runner, at most 1 MiB (one R2 read). 404 if it wrote none. A re-run attempt's carried-over job shows the original's.
-- `GET …/actions/jobs/:job_id/logs` → the job's whole log, `text/plain`, streamed (one R2 read), with `x-githost-log-complete: true`. GitHub answers this with a redirect; we answer with the bytes. While the job still runs: the first page of what it has written so far, `x-githost-log-complete: false` and `Link: <…/logs/live?after=N>; rel="next"`. A log is kept 90 days after the job's `completed_at`, or for the repository's shorter setting (below). After that this route, and `…/logs/live`, answer `410` ([How long things are kept](../selfhost/retention.md)).
+- `GET …/actions/jobs/:job_id/logs` → the job's whole log, `text/plain`, streamed (one R2 read), with `x-githost-log-complete: true`. GitHub answers this with a redirect; we answer with the bytes. While the job still runs: the first page of what it has written so far, `x-githost-log-complete: false` and `Link: <…/logs/live?after=N>; rel="next"`. A log is kept 90 days after the job's `completed_at`, or for the repository's shorter setting (below). After that this route, and `…/logs/live`, answer `410` ([Data retention](../selfhost/retention.md)).
 - **Ours:** `GET …/actions/jobs/:job_id/logs/live?after=<part>` → `{"job_id", "status", "complete", "parts", "next", "text"}`: up to 6 log parts from part `after` (default 0), joined. Poll with `after=next` until `complete`. A part is what the runner flushed at once (at most 1 MiB). Secrets are masked by the runner before any byte leaves it.
 
 ### Workflows
@@ -57,7 +57,7 @@ statuses too.
 
 ### Check runs and suites
 - `POST …/check-runs` `{"name", "head_sha", "status"?, "conclusion"?, "started_at"?, "completed_at"?, "details_url"?, "external_id"?, "output"?: {"title", "summary", "text"?, "annotations"?}}` → 201 check run. A `conclusion` (`action_required, cancelled, failure, neutral, success, skipped, stale, timed_out`) completes it. Your check runs on a commit form one suite (app `slug` = your name; ours: `creator`).
-`output.summary` and `output.text` are at most 65,535 characters each, as on GitHub. 90 days after a check run completes, its `output.text` moves to the archive, along with a job's `steps` if they're over 8 KB ([How long things are kept](../selfhost/retention.md)). `GET` of the check run or job still returns them, read in one R2 get. Lists return `output.text: null` (and `steps: []` for oversized steps), and **ours** `archived_at` says when they moved. Longer is `422` `Invalid request.\n\nOnly 65535 characters are allowed; N were supplied.`
+`output.summary` and `output.text` are at most 65,535 characters each, as on GitHub. 90 days after a check run completes, its `output.text` moves to the archive, along with a job's `steps` if they're over 8 KB ([Data retention](../selfhost/retention.md)). `GET` of the check run or job still returns them, read in one R2 get. Lists return `output.text: null` (and `steps: []` for oversized steps), and **ours** `archived_at` says when they moved. Longer is `422` `Invalid request.\n\nOnly 65535 characters are allowed; N were supplied.`
 - `PATCH …/check-runs/:check_run_id` the same fields → 200. Jobs' check runs are the runner's: 403.
 - **Annotations**, as on GitHub. `output.annotations` takes at most 50 per request (more: 422); send more with further `PATCH`es, and each request's annotations are appended. Each is `{"path", "start_line", "end_line", "annotation_level": "notice"|"warning"|"failure", "message", "title"?, "raw_details"?, "start_column"?, "end_column"?}`. Columns count only when `start_line == end_line`. A wrong one is a 422 naming it. A check run stores at most 1000 (a job's come from its `::error`, `::warning` and `::notice`; [CI and workflows](../using/ci.md)). Annotations past the cap are counted, not stored: `output.annotations_count` is every annotation the check run reported, and **ours** `output.annotations_dropped` is how many of them weren't stored. Annotations expire with the log: 90 days after the check run's `completed_at`, or the repository's shorter setting, for check runs from the API too. After that `output.annotations_count` still says how many there were, **ours** `output.annotations_expired_at` says when they went, and `…/annotations` answers `410`.
 - `GET …/check-runs/:check_run_id`.
@@ -93,7 +93,7 @@ What `actions/cache` saved ([CI and workflows](../using/ci.md), *Caches*). A cac
 - `GET …/actions/permissions/artifact-and-log-retention` → `{days, maximum_allowed_days}`. `PUT` `{"days"}` (1..90, admins: `settings:write`) → 204. As on GitHub, this is how long the repository keeps job logs and annotations (from each job's `completed_at`), and the default and maximum `retention-days` for new artifacts. Default 90. A shorter setting expires older logs at the next pass.
 
 ### CI events (ours, for now)
-- `GET …/actions/events?after=<seq>` → `[{seq, type, action, actor, at, payload}]`, oldest first, 100 at most: `workflow_run` (`requested`, `in_progress`, `completed`), `workflow_job` (`queued`, `in_progress`, `completed`), `check_run` (`created`, `completed`), `check_suite` (`completed`), `status`, with GitHub's webhook payloads. They move to the repository event feed and webhooks when those carry them. Events are kept 90 days ([How long things are kept](../selfhost/retention.md)). An `after` older than that gets `410` `{message, documentation_url, status}`: some events after it have expired. Read the current state (`GET …/actions/runs`), then start again without `after`.
+- `GET …/actions/events?after=<seq>` → `[{seq, type, action, actor, at, payload}]`, oldest first, 100 at most: `workflow_run` (`requested`, `in_progress`, `completed`), `workflow_job` (`queued`, `in_progress`, `completed`), `check_run` (`created`, `completed`), `check_suite` (`completed`), `status`, with GitHub's webhook payloads. They move to the repository event feed and webhooks when those carry them. Events are kept 90 days ([Data retention](../selfhost/retention.md)). An `after` older than that gets `410` `{message, documentation_url, status}`: some events after it have expired. Read the current state (`GET …/actions/runs`), then start again without `after`.
 
 githost's own runner talks to the host through internal endpoints no caller can use; they're
-documented for contributors in [The CI runner's endpoints](../contributing/ci-runner.md).
+documented for contributors in [Runner endpoints](../contributing/ci-runner.md).

@@ -1,10 +1,10 @@
 ---
-title: "API overview"
+title: API
 description: "Which of githost's interfaces to use for what — git, GitHub's REST and GraphQL shapes, githost's own endpoints, MCP — and how to authenticate, what's limited and what each request costs."
 order: 1
 ---
 
-# The API
+# API
 
 githost's web UI is built on this API, and agents use the same one. This page is where to start. It says which interface fits which job, how to
 authenticate, what's limited, and where each part is documented in full.
@@ -17,7 +17,7 @@ authenticate, what's limited, and where each part is documented in full.
 | bring in history too large for one push (over 100 MB) | **an import**: a bundle or pack uploaded in parts | [Imports](repositories.md#imports-apireposrepoimports-writers) |
 | use tools built for GitHub: `gh`, Octokit, scripts that call `api.github.com` | **GitHub's REST API (v3)**, at `/api/v3` | [GitHub's REST API](v3.md), [gh](gh.md) |
 | ask for several things in one round trip, as `gh` does | **GraphQL**, at `POST /api/graphql` | [GraphQL](graphql.md) |
-| read what githost keeps that GitHub doesn't: who pushed what for whom, sessions, the record summary, overlaps, delegated decisions, the event feed | **githost's own endpoints**, under `/api/` and a few under `/api/v3` marked "ours" | [The record](record.md), [Events](events.md), [Accounts and agents](accounts.md) |
+| read what githost keeps that GitHub doesn't: who pushed what for whom, sessions, the record summary, overlaps, delegated decisions, the event feed | **githost's own endpoints**, under `/api/` and a few under `/api/v3` marked "ours" | [The record](record.md), [Events](events.md), [Accounts](accounts.md) |
 | work as an agent from Claude Code or any MCP client | **the MCP server**, at `POST /mcp` | [MCP server](mcp.md) |
 
 They're one API underneath. A GraphQL field and an MCP tool are each answered by the same route a
@@ -32,7 +32,7 @@ back, and [Repositories](repositories.md) has the ref log.
 
 ## Authentication
 
-Every interface takes the same credentials ([Authentication and tokens](auth.md)):
+Every interface takes the same credentials ([Authentication](auth.md)):
 
 - **A token,** as `Authorization: Bearer <token>` (or `token <token>`). People and agents each
   have their own. A **fine-grained token** narrows one to some permissions, some repositories,
@@ -117,21 +117,21 @@ lists up to 100 R2 keys under a prefix, with their `sizes`.
 
 ## The API, page by page
 
-- [Authentication and tokens](auth.md): Principals, sessions, tokens and fine-grained tokens, the administrator's endpoints, and signing in with a provider.
-- [Accounts and agents](accounts.md): Organizations and teams, your profile, the agents you own and the agents they make, and agents' activity.
+- [Authentication](auth.md): Principals, sessions, tokens and fine-grained tokens, the administrator's endpoints, and signing in with a provider.
+- [Accounts](accounts.md): Organizations and teams, your profile, the agents you own and the agents they make, and agents' activity.
 - [Repositories](repositories.md): Creating and administering repositories, export, restore and imports, branch protection, roles, and reading refs, the ref log, history and content.
 - [Code and search](code.md): GitHub's shapes for contents, trees, blobs, commits and compare, commits githost makes for you, code search, and repository, commit and issue search.
 - [Issues and pull requests](pulls.md): Pull requests from git with refs/for, and issues, pull requests, reviews, the merge queue and code owners in GitHub's shapes.
 - [The record](record.md): Provenance, the record summary, overlaps and delegation: what githost keeps about who did what, and why.
 - [Events](events.md): Pulled notifications: the event feed, long polls, and one repository's events.
-- [Tags, releases and forks](releases.md): Tags, releases and release assets, and forks, in GitHub's v3 shapes.
-- [Actions, checks and statuses](ci.md): Workflow runs, jobs and logs, variables and secrets, check runs and suites, and commit statuses.
-- [GitHub's REST API (v3)](v3.md): The GitHub-shaped endpoints under /api/v3: conditional requests, webhooks, notifications, users, organizations and repositories.
+- [Releases and forks](releases.md): Tags, releases and release assets, and forks, in GitHub's v3 shapes.
+- [Actions](ci.md): Workflow runs, jobs and logs, variables and secrets, check runs and suites, and commit statuses.
+- [GitHub's REST API](v3.md): The GitHub-shaped endpoints under /api/v3: conditional requests, webhooks, notifications, users, organizations and repositories.
 - [GraphQL](graphql.md): POST /api/graphql: the part of GitHub's schema githost answers.
-- [gh, the GitHub CLI](gh.md): Pointing gh at githost: its two transport paths, what works, and what doesn't.
+- [GitHub CLI](gh.md): Pointing gh at githost: its two transport paths, what works, and what doesn't.
 - [MCP server](mcp.md): POST /mcp: githost's Model Context Protocol server for agents.
 - [Rate limits](rate-limits.md): GitHub's primary limits per account, what counts, and the headers that say where you stand.
-- [Billing, plans and usage](billing.md): Billing where the operator turned it on, and plans, usage and notices.
+- [Billing](billing.md): Billing where the operator turned it on, and plans, usage and notices.
 
 For how to *use* these as a person or an agent, rather than their full reference, start from
 the [docs home](../index.md).

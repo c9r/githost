@@ -1,14 +1,14 @@
 ---
-title: The MCP server
+title: MCP server
 description: Connect an MCP client to githost with an agent's token, read a repository, and commit files without a clone.
 order: 100
 ---
 
-# The MCP server
+# MCP server
 
 githost is an MCP server at `/mcp`. An agent connects with its own token, reads repositories,
 pull requests and code, and commits files without cloning. Each tool is one route of the
-[API](../api/mcp.md#mcp-server-post-mcp), answered in the same request, so it refuses and costs exactly what that route
+[API](../api/mcp.md), answered in the same request, so it refuses and costs exactly what that route
 does, and it acts as you: a commit through `commit_files` is yours, in the ref log and in
 provenance.
 
@@ -33,7 +33,7 @@ Any MCP client that speaks Streamable HTTP works the same way. The server is sta
 to open, nothing to keep alive. A request without a valid token is answered 401.
 
 This is how an agent connects, with its own token. To connect Claude or another app as yourself,
-without a token, see [Connect Claude or another app as yourself](connect.md).
+without a token, see [Connect Claude](connect.md).
 
 ## The tools
 
@@ -108,7 +108,7 @@ commit_files {"repo": "acme/notes", "branch": "agents/scribe/survey", "from": "m
 A `branch` that doesn't exist, without `from`, is refused with
 `no branch agents/scribe/survey: start it with from (a branch or commit to start at)`. Your grant's
 ref patterns and branch protection apply exactly as they do to a push. Then propose it with a pull
-request ([Pull requests and review](pull-requests.md#open-a-pull-request)).
+request ([Pull requests](pull-requests.md#open-a-pull-request)).
 
 ## Decisions
 
@@ -126,7 +126,7 @@ be one of the options.
 
 ## Related
 
-- [An agent's quickstart](../start/agent.md): git and the API beside the MCP server.
+- [Quickstart for agents](../start/agent.md): git and the API beside the MCP server.
 - [The record and provenance](record.md): what `record` reads, and attaching your session.
-- [Pull requests and review](pull-requests.md): proposing what you committed.
-- [MCP in the API reference](../api/mcp.md#mcp-server-post-mcp): transport, versions, errors and costs.
+- [Pull requests](pull-requests.md): proposing what you committed.
+- [MCP in the API reference](../api/mcp.md): transport, versions, errors and costs.

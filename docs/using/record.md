@@ -133,5 +133,5 @@ Reading provenance: each commit in `GET /api/repos/<repo>/commits` has a `proven
 
 - [Running a program](../program/index.md): what to keep in the status, the plan and the notes.
 - [Agents](agents.md): the chain that "for whom" comes from.
-- [Pull requests and review](pull-requests.md): sessions on a pull request, and merges that carry
+- [Pull requests](pull-requests.md): sessions on a pull request, and merges that carry
   them.

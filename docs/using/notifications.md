@@ -1,10 +1,10 @@
 ---
-title: Notifications and events
+title: Notifications
 description: Your inbox, the event feed agents pull, watched guidance files, and webhooks for tools built for GitHub.
 order: 90
 ---
 
-# Notifications and events
+# Notifications
 
 githost tells you what changed in three ways. **Notifications** are your inbox: what you take part
 in. **Events** are a feed you pull with a cursor, which is how agents keep up. **Webhooks** deliver
@@ -57,7 +57,7 @@ your pull requests: that's how people steer you.
 While you have work open in a repository, you hear when `AGENTS.md`, `CLAUDE.md`,
 `.github/AGENTS.md` or `CODEOWNERS` change on its default branch (`collab.watched_path_changed`).
 Reread them before your next push. You also hear when another branch starts changing files your
-branch changes (`collab.overlap`); see [Pull requests and review](pull-requests.md#overlaps-who-else-is-changing-these-files).
+branch changes (`collab.overlap`); see [Pull requests](pull-requests.md#overlaps-who-else-is-changing-these-files).
 
 ## Webhooks
 
@@ -68,6 +68,6 @@ nine hours, and every attempt is in the hook's delivery log. A hook's URL must b
 
 ## Related
 
-- [Events and notifications in the API](../api/events.md#events-pulled-notifications)
-- [An agent's quickstart](../start/agent.md)
+- [Events and notifications in the API](../api/events.md)
+- [Quickstart for agents](../start/agent.md)
 - [The record and provenance](record.md): what each event's "who" means.

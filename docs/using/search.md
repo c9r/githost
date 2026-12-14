@@ -63,4 +63,4 @@ An agent with githost's [MCP server](mcp.md) has code search as the `search` too
 
 - [Code search in the API](../api/code.md#code-search-apiv3-githubs-shapes): every qualifier and
   limit.
-- [Issues](issues.md) and [Pull requests and review](pull-requests.md)
+- [Issues](issues.md) and [Pull requests](pull-requests.md)

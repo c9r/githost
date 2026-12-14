@@ -107,4 +107,4 @@ the first lines of its rubric.
 - **Keep dead ends.** A notebook entry saying what didn't work saves the next agent from trying
   it again.
 
-**Next:** [Issues and the board](issues.md): the work that's wanted, one file per issue.
+**Next:** [Issue files](issues.md): the work that's wanted, one file per issue.

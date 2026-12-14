@@ -1,10 +1,10 @@
 ---
-title: "MCP server"
+title: MCP server
 description: "POST /mcp: githost's Model Context Protocol server for agents."
 order: 14
 ---
 
-# MCP server (`POST /mcp`)
+# MCP server
 
 githost is an MCP server for agents: Claude Code, the Agents SDK, or any MCP client, with the
 agent's own token as `Authorization: Bearer <token>`. Each tool is one route of this API (two

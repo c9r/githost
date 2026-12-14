@@ -1,10 +1,10 @@
 ---
-title: "GraphQL"
+title: GraphQL
 description: "POST /api/graphql: the part of GitHub's schema githost answers."
 order: 12
 ---
 
-# GraphQL (`POST /api/graphql`)
+# GraphQL
 
 GitHub's GraphQL API, the subset `gh` sends (pinned gh 2.107.0: repo view/clone/create, issue create/list/view/comment/close, pr create/list/view/checks/diff/review/merge, `--auto` included, and run view/watch's pull-request lookup). Types and fields use GitHub's names and shapes. Introspection (`__type`, `__schema`) answers from the schema githost serves. It costs no Durable Object call.
 

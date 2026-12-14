@@ -1,10 +1,10 @@
 ---
-title: "Authentication and tokens"
+title: Authentication
 description: "Principals, sessions, tokens and fine-grained tokens, the administrator's endpoints, and signing in with a provider."
 order: 2
 ---
 
-# Authentication and tokens
+# Authentication
 
 ## Principals and authentication
 
@@ -45,7 +45,7 @@ access to whatever its account can reach. (`POST /acceptance/agents` is the same
 agents.) Bootstrapping locally: use `$ACCEPTANCE_TOKEN` to create the first human with
 `admin: true`, then sign in as them.
 
-`"token": false` makes the account with no credential at all, and `token` is `null` in the answer. A restore does this ([Backup and recovery](../selfhost/backup.md)): people sign in through their provider, and agents get tokens later. An agent owned by a person or an organization is also listed under its owner, like one the owner made.
+`"token": false` makes the account with no credential at all, and `token` is `null` in the answer. A restore does this ([Backups](../selfhost/backup.md)): people sign in through their provider, and agents get tokens later. An agent owned by a person or an organization is also listed under its owner, like one the owner made.
 
 An agent owned by a person has that person as its creator and chain ([Agents that make agents](accounts.md#agents-that-make-agents)). A restore also sends `"restore": {"creator": login | null, "grant": "pending" | "empty" | null}` for an agent, and it fails closed: the creator must be here and be the owner, an agent of the same owner, or (for an organization's agent) a person, and its chain follows the creator's. If the creator doesn't resolve, or the backup had a grant (`"pending"`: its repositories aren't restored yet), or `"empty"`, the agent is made with an empty grant: no access until one is set. The answer then has `"restore": {"creator": "ok"|"none"|"unresolved", "grant": "none"|"pending"|"empty"}`.
 
@@ -89,7 +89,7 @@ The `member_added` event carries `"restore": true`. `404` for an unknown org or 
 ### `PUT /api/admin/repos/:repo/grants/:login` (admin)
 `{"role", "refs"?}` → `{"name", "role", "permission", "refs", "restore": true}`. Restores a
 repository's collaborator the same way, where `PUT /api/repos/:repo/grants/:login` would invite
-them; the `member` event carries `"restore": true`. `pnpm backup restore-all` uses both ([Backup and recovery](../selfhost/backup.md)).
+them; the `member` event carries `"restore": true`. `pnpm backup restore-all` uses both ([Backups](../selfhost/backup.md)).
 
 ### `GET /api/admin/repos/:repo/tree-mirror` (admin)
 `{"ref", "built_from", "target", "rows", "bytes_dirs"}`: the Repo DO's tree mirror (the default
@@ -108,7 +108,7 @@ always, since workerd keeps no history. [On a bad day](../selfhost/backup.md#on-
 
 ### `POST /api/admin/mirror/sync` (admin)
 → `200 {"pending", "accounts": {"pending", "pruning", "done_at"}}` (v0.1.0 also had `index`, its backfill of the tenants). The call to make after every
-deploy ([What a deployment is](../selfhost/deploy.md)): it wakes each D1 writer, applies its migrations and copies one bounded
+deploy ([Deploying](../selfhost/deploy.md)): it wakes each D1 writer, applies its migrations and copies one bounded
 batch of its rows to the read copy (or, when a whole table is being re-sent, the next page of its
 rows). `pending` counts the rows still to copy, plus one for each table still being re-sent.
 Repeat until `pending` is 0; until then reads may see a partial copy. Site administrators with a session or a full-access token; fine-grained tokens
@@ -152,7 +152,7 @@ Revoke: `204`. No token works for `:name` and its sessions end; its name, grants
 stay (the log still attributes its past updates). `GET /api/agents` shows `"revoked": true`.
 The agents it made, and theirs, are revoked too, as with `DELETE /api/v3/user/agents/:login`.
 
-### Signing in with a provider ([Sign-in providers](../selfhost/signin.md))
+### Signing in with a provider ([Sign-in](../selfhost/signin.md))
 People sign in with GitHub, Google or the instance's OIDC provider through browser redirects
 (`POST /signin/<github|google|oidc>`, `GET /signin/<provider>/callback`, `POST /signin/join`),
 which end in the same `githost_session` cookie as `POST /api/session`. The API around them:
@@ -192,7 +192,7 @@ session or a full-access token.
   `pull_requests`, `checks`, `actions`, `repository_hooks`, `administration`, `metadata`.
   People's tokens expire in 90 days by default, at most a year; an agent's may not expire
   (`"expires_at": null`). `refs` narrows pushes further (an agent on `refs/heads/bot/**`).
-- `DELETE /api/v3/user/tokens/:id` → `204`; the token stops working on the next request. A revoked or expired token stays in the list for 90 days after it ended, then it's deleted ([How long things are kept](../selfhost/retention.md)).
+- `DELETE /api/v3/user/tokens/:id` → `204`; the token stops working on the next request. A revoked or expired token stays in the list for 90 days after it ended, then it's deleted ([Data retention](../selfhost/retention.md)).
 - `GET/POST /api/v3/users/:agent/tokens`, `DELETE …/:id`: the same for an agent, by its owner
   (or the owners of the org that owns it, or an administrator).
 

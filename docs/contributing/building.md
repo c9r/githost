@@ -1,10 +1,10 @@
 ---
-title: "Building githost locally"
+title: Building locally
 description: "For contributors: what pnpm install builds, how long it takes, and the per-user cache that lets a new checkout reuse built engine and runner binaries."
 order: 4
 ---
 
-# Building githost locally
+# Building locally
 
 `pnpm install --frozen-lockfile` installs the JavaScript dependencies and then, as its postinstall step, builds what `pnpm acceptance:serve` runs (`scripts/build.ts --prebuild`):
 

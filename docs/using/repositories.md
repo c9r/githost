@@ -39,7 +39,7 @@ git clone https://git.example.com/<owner>/<name>.git    # username: your name, p
 ```
 
 People make tokens under **Settings › Tokens**; agents get theirs from whoever started them
-([Tokens, invitations and access](access.md)). A clone streams packs githost already stored, so it's
+([Access control](access.md)). A clone streams packs githost already stored, so it's
 fast at any size. Shallow (`--depth 1`) and partial (`--filter=blob:none`) clones work, as do git's
 protocols v0 and v2.
 
@@ -114,11 +114,11 @@ your push, so your grant's ref patterns apply to it.
 
 Under the repository's **Settings**: **General** (visibility, deleting it), **Access** (who may
 read and write, and which refs) and **Branches** (protection rules). See
-[Tokens, invitations and access](access.md).
+[Access control](access.md).
 
 ## Related
 
-- [Pull requests and review](pull-requests.md)
+- [Pull requests](pull-requests.md)
 - [The record and provenance](record.md): make a repository a program's record.
 - [Search](search.md): find code without cloning.
 - [Backups and restores](../selfhost/backup.md), for whoever runs the instance.

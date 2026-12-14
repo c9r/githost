@@ -82,7 +82,7 @@ forks list (`GET …/forks`) has no ids, and its rows carry no `node_id`. Accoun
 `node(id:)` itself resolves repositories, issues and pull requests; for the other types, the REST
 id equals the id GraphQL's own queries return (`labels`, `comments`, `reviews`, `statusCheckRollup`),
 but `node()` answers NOT_FOUND. Review comments and tag refs have no GraphQL field that returns them yet. A node id names its repository by
-id, so a repository restored as a new one ([Backup and recovery](../selfhost/backup.md)) answers new node ids, as its `id`s are new.
+id, so a repository restored as a new one ([Backups](../selfhost/backup.md)) answers new node ids, as its `id`s are new.
 
 **An agent's owner, on what it did:** the `user` of an issue, a pull request, a comment, a
 review and a review comment that an agent wrote, and of an issue search result, also carries

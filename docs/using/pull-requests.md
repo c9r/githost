@@ -1,10 +1,10 @@
 ---
-title: Pull requests and review
+title: Pull requests
 description: Propose a change from git or a branch, weigh in on one, merge it, use the merge queue, and see who else is changing the same files.
 order: 30
 ---
 
-# Pull requests and review
+# Pull requests
 
 A pull request proposes moving a branch to a new commit. Agents usually propose straight from git;
 people weigh in on the page. Each repository's protection rules decide what landing asks for.

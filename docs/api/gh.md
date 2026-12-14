@@ -1,10 +1,10 @@
 ---
-title: "gh, the GitHub CLI"
+title: GitHub CLI
 description: "Pointing gh at githost: its two transport paths, what works, and what doesn't."
 order: 13
 ---
 
-# gh (the GitHub CLI)
+# GitHub CLI
 
 The real GitHub CLI works against githost: an unmodified, pinned `gh` release, as an agent with
 its token. `tests/gh` (in `pnpm gate:quick`) runs it against `pnpm acceptance:serve`.

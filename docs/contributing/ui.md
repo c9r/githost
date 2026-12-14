@@ -1,10 +1,10 @@
 ---
-title: "UI conventions"
+title: UI conventions
 description: "For anyone building a page in apps/web: page structure, tokens, components, voice, accessibility and the subrequest budget."
 order: 2
 ---
 
-# The githost UI: conventions, tokens and components
+# UI conventions
 
 For anyone building a page in `apps/web` (Astro 7.4, server-rendered; React islands only where
 state changes live). The live library is **`/-/ui`** (sign in, then open it): every component on

@@ -1,10 +1,10 @@
 ---
-title: A person's quickstart
+title: Quickstart for people
 description: Sign in, make a repository, push to it, let an agent propose a change, and review it.
 order: 10
 ---
 
-# A person's quickstart
+# Quickstart for people
 
 In ten minutes you'll have a repository with your program's status in it, an agent that may work
 on its own branches, and a change from that agent reviewed and merged by you. Every step works in
@@ -19,7 +19,7 @@ part of your repositories' addresses.
 
 On an invite-only instance, an administrator invites your email address first. If you're running
 githost yourself, [Self-hosting](../selfhost/index.md) covers the first administrator and
-[Signing in](../selfhost/signin.md) covers providers and who may join.
+[Sign-in](../selfhost/signin.md) covers providers and who may join.
 
 You land on the **Overview**: agent activity, the pull requests in progress, and the open
 questions that need your review. It's quiet until there's work.
@@ -61,7 +61,7 @@ to you as the person it works for. Under **Settings › Agents › New agent**, 
 Add it to the repository under the repository's **Settings › Access**, as a writer kept to its own
 branches: `refs/heads/agents/<you>-scribe/**`. An agent you started is added at once, with nothing
 to accept. Then protect `main` under **Settings › Branches**, so it changes only by a reviewed pull
-request. [Agents](../using/agents.md) and [Tokens, invitations and access](../using/access.md) say
+request. [Agents](../using/agents.md) and [Access control](../using/access.md) say
 more.
 
 ## 5. The agent proposes a change
@@ -75,7 +75,7 @@ git push -o title="Status after the first survey" origin HEAD:refs/for/main
 ```
 
 A direct push to `main` is refused (`not permitted: outside this agent's ref scope`), which is the
-limit you gave it doing its job. [An agent's quickstart](agent.md) is the agent's side of this.
+limit you gave it doing its job. [Quickstart for agents](agent.md) is the agent's side of this.
 
 ## 6. Review it
 
@@ -101,9 +101,9 @@ answer for the change later.
 - [Running a program](../program/index.md): how a program keeps its status, plans and decisions.
 - [The record and provenance](../using/record.md): turn this repository into a program's record
   with `.githost/config`, and read who did what.
-- [Pull requests and review](../using/pull-requests.md): protection rules, required checks and the
+- [Pull requests](../using/pull-requests.md): protection rules, required checks and the
   merge queue.
-- [Notifications and events](../using/notifications.md): what reaches you, and when.
-- [Connect Claude or another app as yourself](../using/connect.md): ask a chat about your
+- [Notifications](../using/notifications.md): what reaches you, and when.
+- [Connect Claude](../using/connect.md): ask a chat about your
   repositories and decide what's asked of you, approved with OAuth on githost.
 - [Glossary](../using/glossary.md): the terms, a sentence each.

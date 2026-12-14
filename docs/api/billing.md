@@ -1,10 +1,10 @@
 ---
-title: "Billing, plans and usage"
+title: Billing
 description: "Billing where the operator turned it on, and plans, usage and notices."
 order: 16
 ---
 
-# Billing, plans and usage
+# Billing
 
 ## Billing (only where the operator turned it on)
 
@@ -95,7 +95,7 @@ The caller's account notices: a plan's warnings, and billing's news. These are t
 
 Site administrators only (anyone else: 404).
 - `GET` is the account's plan and usage (as above) plus `engine_minutes`: the git engine time this month's pushes kept running, min(minutes since that repository's last push, `ENGINE_IDLE_MS`) per push, at least 1. That's the operator's figure, never a limit and never shown to the account. It counts pushes only, so it isn't the whole engine bill. Engines also run for fetches the engine serves (shallow, filtered), merges, repacks, and code reads the engine serves (trees, blobs, history, archives), and none of that is in it.
-- `GET` also has `assignment`: the plan set for the account, `{"plan", "source": "admin"|"stripe", "reason", "changed_at"}`, or `null` when it's on the configured default. The accounts backup records it ([Backup and recovery](../selfhost/backup.md)).
+- `GET` also has `assignment`: the plan set for the account, `{"plan", "source": "admin"|"stripe", "reason", "changed_at"}`, or `null` when it's on the configured default. The accounts backup records it ([Backups](../selfhost/backup.md)).
 - `PUT` sets an account's plan to a configured one (422 otherwise). Setting the plan it already has changes nothing. A restore also gives `source` and `changed_at`, as `assignment` showed them. Billing (Stripe) sets plans the same way, from inside the account's DO. Usage this month is kept across a change, so a raised limit applies at once.
 
-That's the last page of the API reference. Back to the start: [API overview](index.md).
+That's the last page of the API reference. Back to the start: [API](index.md).
