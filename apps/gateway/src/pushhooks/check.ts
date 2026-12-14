@@ -132,9 +132,14 @@ export interface CheckedRef {
 }
 
 /** Control characters (a terminal's escapes) reach the pusher as U+FFFD; newlines are kept in messages. */
-// oxlint-disable-next-line no-control-regex -- matching them is the point
-const CONTROLS = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g;
-const clean = (s: string) => s.replace(CONTROLS, "\ufffd");
+const control = (c: number) =>
+  (c <= 0x1f && c !== 0x09 && c !== 0x0a) || (c >= 0x7f && c <= 0x9f);
+const clean = (s: string) => {
+  let out = "";
+  for (let i = 0; i < s.length; i++)
+    out += control(s.charCodeAt(i)) ? "\ufffd" : s.charAt(i);
+  return out;
+};
 
 const message = (v: unknown): string | null =>
   typeof v === "string" ? clean(v.slice(0, MESSAGE_CHARS)) : null;
