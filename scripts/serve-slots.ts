@@ -1,10 +1,10 @@
 // A machine-wide cap on the serves tests start (program projects/platform/issues/serve-slots-machine-wide.md).
 //
 // Every agent's gates and suites start serves on one machine: each is a wrangler, a workerd, an
-// engine and a runner, with their ports and CPU. Started independently, enough of them at once ran
-// the machine out of loopback ports and failed runs whose code was fine. So a suite takes a slot
-// before its first serve and holds it until it exits: at most GITHOST_SERVE_SLOTS (default
-// DEFAULT_SLOTS) suites serve at once, machine-wide.
+// engine and a runner, with their CPU and memory. The cap is a backstop against so many at once that
+// the machine thrashes; it is not what kept ports free (that was a leak, fixed in scripts/front.ts).
+// A suite takes a slot before its first serve and holds it until it exits: at most
+// GITHOST_SERVE_SLOTS (default DEFAULT_SLOTS) suites serve at once, machine-wide.
 //
 // - Per suite, not per serve: a suite that starts a second serve while its first runs (api's
 //   limits and plans hosts) holds one slot for both, so it can never wait on itself.
@@ -42,7 +42,12 @@ import { binCacheDir } from "./bin-cache.ts";
 // 6 (2026-12-13): 4 kept short suites (test:web) waiting 20+ minutes behind full test:api runs
 // that hold a slot for 30-45; 8 kept every slot full and the machine's load at 260+ on 10 cores
 // (60-160 at 4). Measurements: program projects/platform/issues/serve-slots-machine-wide.md.
-export const DEFAULT_SLOTS = 6;
+// 12 (2026-12-14): the ports reason was a leak, since fixed, and gates now run only what a change
+// reaches. Past the cores a slot only queues: a short suite waited an hour behind suites holding
+// slots for 80 minutes, while sharing the CPU would have let it finish. Load slows suites, and the
+// tests that fail under it wait on clocks (ci-test-times-out-under-load). 12 serves fit in memory
+// (64 GB) with room; the cap stays as a backstop against a burst.
+export const DEFAULT_SLOTS = 12;
 export const HEARTBEAT_MS = 15_000;
 export const STALE_MS = 90_000;
 const POLL_MS = 2000;
