@@ -1675,6 +1675,14 @@ export function api(
         undefined,
         markdown === null ? undefined : { markdown },
       ),
+    /** An issue file's unticked checklist item made a child issue, the item a link to it, in one commit as the caller (docs/api/record.md). */
+    promote: (r: string, path: string, item: string) =>
+      call<{ subject: { title: string; path: string | null } }>(
+        "POST",
+        `${repo(r)}/conversations/${seg(`file:${path}`)}/promote`,
+        undefined,
+        { item },
+      ),
     /** Close or reopen an issue file: its state key set in place, as the caller. */
     setFileState: (r: string, path: string, state: "open" | "closed") =>
       call<{ commit: { sha: string } | null }>(

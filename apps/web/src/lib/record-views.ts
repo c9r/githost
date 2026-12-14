@@ -146,6 +146,18 @@ export async function issueView(
         return Astro.redirect(after(here, { failed: failure(e), anchor }), 303);
       }
     }
+    // Convert to issue: a checklist line made a child issue, the line a link to it.
+    if (form !== null && act === "promote") {
+      try {
+        const child = await api.promote(name, path, field("item"));
+        return Astro.redirect(
+          after(here, { done: `Made an issue: ${child.subject.title}` }),
+          303,
+        );
+      } catch (e) {
+        return Astro.redirect(after(here, { failed: failure(e) }), 303);
+      }
+    }
     const state =
       act === "close" ? "closed" : act === "reopen" ? "open" : undefined;
     if (form === null || (text === "" && state === undefined))
