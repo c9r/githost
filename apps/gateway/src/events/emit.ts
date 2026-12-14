@@ -43,11 +43,16 @@ export type NotifySpec = {
       // An agent's live session (runners/sessions-routes.ts setGoal): its goal set anew. No
       // repository; only the agent's own channel offers it (events/slots.ts NO_REPO).
       | "Session"
+      // A message from one account to another (events/messages.ts). No repository; each is its
+      // own thread, keyed by `id`.
+      | "Message"
       | "RepositoryInvitation"
       | "OrganizationInvitation";
     number?: number | undefined;
     /** A File subject's path in the repository (issues/<slug>.md). */
     path?: string | undefined;
+    /** A Message subject's id: its thread is keyed by it, so no message supersedes another. */
+    id?: string | undefined;
     title: string;
     url: string;
   };
@@ -75,7 +80,9 @@ export type NotifySpec = {
       // A decision file's `for:` names you (facet `asked` 1/0), or its text changed while it does.
       | "decision"
       // An agent's session's goal set anew or cleared (facet `goal`): told to the agent alone.
-      | "goal";
+      | "goal"
+      // A message to you (facet `message`, its text): events/messages.ts.
+      | "message";
     /** Notify this participant even when they are the event's actor (ci_activity: your run failed). */
     self?: boolean | undefined;
     /** This participant's own subject, and so its own thread (collab.overlap: each side is told

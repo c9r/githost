@@ -41,10 +41,18 @@ describe("waking an agent that isn't taking", () => {
           false,
           ["Ana", "ana", undefined, "bo", "cy", "di", "ed"],
           T,
+          ["message", "comment", "message"],
         ),
-      ).toEqual({ agent: "scout", authors: ["ana", "bo", "cy", "di"], at: T });
+      ).toEqual({
+        agent: "scout",
+        authors: ["ana", "bo", "cy", "di"],
+        reasons: ["comment", "message"],
+        at: T,
+      });
       // Said; nothing more until a take.
-      expect(wakeDue(sql, login, false, ["ana"], T + 1)).toBeUndefined();
+      expect(
+        wakeDue(sql, login, false, ["ana"], T + 1, ["comment"]),
+      ).toBeUndefined();
       // A take: the session is taking, so a settle soon after wakes no one.
       // The first take after a wake says the agent is listening; a second doesn't repeat it.
       expect(tookNow(sql, login, T + 2)).toEqual({
@@ -52,10 +60,12 @@ describe("waking an agent that isn't taking", () => {
         took: true,
       });
       expect(tookNow(sql, login, T + 2)).toBeUndefined();
-      expect(wakeDue(sql, login, false, ["ana"], T + 3)).toBeUndefined();
+      expect(
+        wakeDue(sql, login, false, ["ana"], T + 3, ["comment"]),
+      ).toBeUndefined();
       // Past WAKE_AFTER_MS with no take: the session stopped taking, so say it again.
       expect(
-        wakeDue(sql, login, false, [], T + 2 + WAKE_AFTER_MS)?.authors,
+        wakeDue(sql, login, false, [], T + 2 + WAKE_AFTER_MS, [])?.authors,
       ).toEqual([]);
     });
   });
@@ -63,7 +73,9 @@ describe("waking an agent that isn't taking", () => {
   it("says nothing while a take is waiting", async () => {
     const { login, run } = inbox();
     await run((sql) => {
-      expect(wakeDue(sql, login, true, ["ana"], 1)).toBeUndefined();
+      expect(
+        wakeDue(sql, login, true, ["ana"], 1, ["comment"]),
+      ).toBeUndefined();
       expect(sent(sql)).toBeUndefined();
     });
   });

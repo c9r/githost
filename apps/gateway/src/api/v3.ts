@@ -50,6 +50,7 @@ import { routes as hookRoutes } from "../hooks/api";
 import { routes as invitationRoutes } from "./v3-invitations";
 import { routes as decisionRoutes } from "./decisions";
 import { routes as notificationRoutes } from "../events/notifications";
+import { routes as messageRoutes } from "../events/messages";
 import { routes as accountRoutes } from "./v3-accounts";
 import { routes as planRoutes } from "./plan";
 import { v3Routes as protectionRoutes } from "../pulls/protection";
@@ -304,6 +305,7 @@ export const ROUTES: Route[] = [
   ...invitationRoutes,
   ...decisionRoutes,
   ...notificationRoutes,
+  ...messageRoutes,
   ...ciRoutes,
   ...searchRoutes,
   ...codeRoutes(releasesRoutes),

@@ -366,8 +366,9 @@ export class Inbox extends CountedDurableObject<Env> {
     }
     const reason = d.reason;
     if (d.repo !== undefined) return this.deliverToSlot(d, d.repo, reason);
-    // A session's goal (subject Session): settles in a slot of its own, with no repository.
-    if (d.subject.type === "Session")
+    // A session's goal (subject Session) and a message (events/messages.ts): each settles in a
+    // slot of its own, with no repository.
+    if (d.subject.type === "Session" || d.subject.type === "Message")
       return this.deliverToSlot(d, NO_REPO, reason);
     // An account notice is its own thread (keyed by its event), delivered at once; repo_name ''
     // keeps it out of GitHub's list, where every thread has a repository.
@@ -533,6 +534,7 @@ export class Inbox extends CountedDurableObject<Env> {
         this.waiters.size > 0,
         fired.flatMap((f) => [f.actor?.login, ...f.change.by]),
         t,
+        fired.map((f) => f.reason),
       );
       if (wake !== undefined) await this.env.WAKE.send(wake);
     }

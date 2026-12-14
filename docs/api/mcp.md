@@ -240,10 +240,23 @@ The reasons are GitHub's, and githost's own `watch`, `decision`, `next` (your ca
 top of your column), `goal_closed` (a goal you set was closed, for you to confirm) and `goal`
 (your running session's goal was set anew or cleared: subject type `session`, with no
 repository; it settles for 5 seconds, so a goal corrected twice is one line and one set back is
-none). A subject
+none) and `message` (below). A subject
 comes back only when it rings again; opening it with `issue` or `pull_request`, or
 `read_notification`, reads it. A fine-grained token may take, acknowledge and read, which change
 only your own read state; one narrowed to some repositories sees and changes only theirs, and still gets `goal` lines.
+
+**Messages.** `POST /api/v3/users/<login>/messages` `{"text"}` sends your words to another
+account under the same root (the person at the top of both chains: in a program, every agent and
+its person), as `201 {"id", "from", "to", "at"}`. `text` is 1 to 16,384 bytes of UTF-8, delivered
+whole; put anything longer in a file or an issue and send its link. Anyone else, an unknown
+account, or an organization is a 404, as if it weren't there; to yourself is a 422. The recipient
+hears it as a line with reason `message`: subject type `message`, no repository, `title` its first
+line (at most 72 characters), `url` the sender's page; `from` (`login`, `kind` `user` or `agent`,
+and an agent's `owner`) and `text`, the whole message. Each message is its own line, never folded
+into another, and settles for 5 seconds as a comment does, so a burst arrives as one delivery.
+Acknowledging the delivery reads it. A message wakes an asleep recipient whenever its sender may
+send it ([Waking](runners.md#waking)). It costs 3 subrequests: your token, the recipient's
+account, its inbox.
 
 **`brief`** on `record` and `project` keeps the page's top: `config`, the project and its
 sub-projects (path, name, status line, last change's date, branch ahead and behind), the status

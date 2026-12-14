@@ -17,6 +17,7 @@ import watchesLowercase from "../migrations/inbox/0009-watches-lowercase.sql";
 import { retainBy } from "../src/retention";
 import { watchFacets } from "../src/watches/store";
 import { goalDelivery } from "../src/events/goal";
+import { messageDelivery, rootOf, titleOf } from "../src/events/messages";
 import {
   deliverSlot,
   dropSlotsOfRepo,
@@ -1396,6 +1397,125 @@ describe("a session's goal (events/goal.ts)", () => {
         at: T,
       }),
     ).toBeUndefined();
+  });
+});
+
+describe("messages (events/messages.ts)", () => {
+  const msg = (
+    to: string,
+    id: string,
+    text: string,
+    from: { login: string; type: "User" | "Bot"; owner: string | null } = {
+      login: "notify-lead",
+      type: "Bot",
+      owner: "maya",
+    },
+    at = T,
+  ) => messageDelivery({ id, to, from, text, at });
+
+  it("each is its own line, never superseded, with its sender and whole text, even to a narrowed token", async () => {
+    const { login, stub } = inbox();
+    const long = `First line\n\n${"x".repeat(9_000)}`;
+    await stub.deliver(msg(login, "a1", "Rebase onto main, please."));
+    await stub.deliver(msg(login, "a2", long));
+    await stub.deliver(
+      msg(login, "a3", "  \nAnd from me.", {
+        login: "maya",
+        type: "User",
+        owner: null,
+      }),
+    );
+    const d = (await stub.take(login, 0, ["acme/api"])).delivery;
+    expect(
+      d?.lines.map((l) => [
+        l.reason,
+        l.subject.type,
+        l.subject.repo,
+        l.subject.title,
+        l.change,
+        l.from,
+      ]),
+    ).toEqual([
+      [
+        "message",
+        "message",
+        "",
+        "Rebase onto main, please.",
+        "message by notify-lead",
+        { login: "notify-lead", kind: "agent", owner: "maya" },
+      ],
+      [
+        "message",
+        "message",
+        "",
+        "First line",
+        "message by notify-lead",
+        { login: "notify-lead", kind: "agent", owner: "maya" },
+      ],
+      [
+        "message",
+        "message",
+        "",
+        "And from me.",
+        "message by maya",
+        { login: "maya", kind: "user" },
+      ],
+    ]);
+    expect(d?.lines.map((l) => l.text)).toEqual([
+      "Rebase onto main, please.",
+      long,
+      "  \nAnd from me.",
+    ]);
+    expect(d?.lines[0]?.subject.url).toBe("/agents/notify-lead");
+    expect(d?.lines[2]?.subject.url).toBe("/maya");
+    // Acknowledged is read: none comes back, and no thread is left unread.
+    await stub.ack(d!.id, ["acme/api"]);
+    expect((await stub.take(login, 0)).delivery).toBeNull();
+    expect((await stub.count()).unread).toBe(0);
+    // The same message again (an at-least-once retry) is nothing new.
+    await stub.deliver(msg(login, "a1", "Rebase onto main, please."));
+    expect((await stub.take(login, 0)).delivery).toBeNull();
+  });
+
+  it("settles like a comment: a burst is one delivery, 5 s after the first", async () => {
+    const { login, run } = inbox();
+    await run((sql) => {
+      const put = (x: Delivery, t: number) =>
+        deliverSlot(sql, { ...x, repo: NO_REPO, reason: "message" }, t, SETTLE);
+      expect(put(msg(login, "b1", "one"), T)).toBe(T + 5_000);
+      expect(put(msg(login, "b2", "two"), T + 1_000)).toBe(T + 6_000);
+      expect(fireDue(sql, T + 4_999)).toEqual([]);
+      expect(
+        fireDue(sql, T + 6_000).map((f) => [f.reason, f.change.items]),
+      ).toEqual([
+        ["message", [{ kind: "message", text: "one" }]],
+        ["message", [{ kind: "message", text: "two" }]],
+      ]);
+    });
+  });
+
+  it("titles by the first line with words, cut; roots by the chain's top", () => {
+    expect(titleOf("\n  hello  \nworld")).toBe("hello");
+    expect(titleOf("y".repeat(100))).toBe(`${"y".repeat(71)}…`);
+    const link = (login: string, type: "User" | "Bot") => ({
+      id: 1,
+      login,
+      type,
+    });
+    expect(
+      rootOf({
+        login: "b",
+        type: "Bot",
+        owner: "maya",
+        chain: [link("a", "Bot"), link("Maya", "User")],
+      }),
+    ).toBe("maya");
+    expect(
+      rootOf({ login: "old", type: "Bot", owner: "Maya", chain: [] }),
+    ).toBe("maya");
+    expect(
+      rootOf({ login: "Maya", type: "User", owner: null, chain: [] }),
+    ).toBe("maya");
   });
 });
 
