@@ -1138,7 +1138,7 @@ legend {
   }
 }
 /* Summaries that are controls or carry their own head: no chevron. */
-:where(summary.btn, summary.icon-btn, summary.avatar-btn, summary.reaction, .menu > summary, .drawer > summary, .side-edit > summary, .docs-contents > summary, .board-col > summary, .thread-reply > summary, .tc-edit summary, summary.rf-again-s, .settings-pick > summary)::before {
+:where(summary.btn, summary.icon-btn, summary.avatar-btn, summary.reaction, .menu > summary, .side-edit > summary, .docs-contents > summary, .board-col > summary, .thread-reply > summary, .tc-edit summary, summary.rf-again-s, .settings-pick > summary)::before {
   content: none;
 }
 /* ---- Radio. The platform's own, accessible and familiar, in our accent: the drawn checkbox's

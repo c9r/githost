@@ -88,7 +88,7 @@
   border-left: 0;
 }
 @media (max-width: 47.99rem) {
-  .app-header-inner:has(> .drawer) > .brand {
+  .app-header-inner:has(> .drawer-btn) > .brand {
     display: none;
   }
 }
@@ -381,14 +381,10 @@ summary.avatar-btn {
 }
 
 /* ---- Menus: Menu.astro and BranchPicker (a button and a popover panel). The navigation drawer
-   is still a details[data-menu], below. */
+   is a <dialog>, below. */
 .menu {
   position: relative;
 }
-.menu > summary {
-  cursor: pointer;
-}
-.menu[open] > summary,
 .menu:has(> .menu-panel:is(:popover-open, :not([popover]))) > .menu-btn {
   background: var(--bg-selected);
 }
@@ -536,32 +532,40 @@ summary.avatar-btn {
   color: var(--fg-muted);
 }
 
-/* ---- Navigation drawer: below lg, the sections live here. */
-.drawer {
+/* ---- Navigation drawer: below lg, the sections live here. A modal <dialog>: the page behind is
+   inert and out of the accessibility tree, focus moves in and stays in, Escape or a tap on the
+   scrim (its ::backdrop) closes it and focus goes back to ☰, and the page doesn't scroll under it. */
+.drawer-btn {
   display: none;
 }
-.drawer > summary {
-  list-style: none;
-}
-.drawer-panel {
+.drawer {
   position: fixed;
   inset: 0 auto 0 0;
-  z-index: var(--z-overlay);
   width: min(20rem, 85vw);
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  margin: 0;
   padding: var(--space-4) var(--space-2);
+  color: var(--fg-default);
   background: var(--bg-overlay);
+  border: 0;
   border-right: 1px solid var(--border-default);
   border-radius: 0 var(--radius-container) var(--radius-container) 0;
   box-shadow: var(--shadow-overlay);
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
-.drawer[open]::before {
-  /* Scrim: dims the page behind the open drawer. */
-  content: "";
-  position: fixed;
-  inset: 0;
-  z-index: var(--z-overlay);
+/* Opening focuses the dialog itself (autofocus), so a tap leaves no ring on its first link; Tab
+   goes on to it. */
+.drawer:focus {
+  outline: none;
+}
+.drawer::backdrop {
   background: light-dark(rgb(31 35 40 / 0.4), rgb(1 4 9 / 0.7));
+}
+html:has(.drawer[open]) {
+  overflow: hidden;
 }
 .drawer-head {
   display: flex;
@@ -616,8 +620,8 @@ summary.avatar-btn {
 }
 
 @media (max-width: 63.24rem) {
-  .drawer {
-    display: block;
+  .drawer-btn {
+    display: inline-flex;
   }
   .sections:not(.sections-out) {
     display: none;

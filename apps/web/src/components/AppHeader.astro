@@ -2,7 +2,8 @@
 /**
  * The global header. Wide (≥ 1012px): brand, the sections inline, search, create, notifications,
  * avatar. Narrow: the sections move into a navigation drawer behind the ☰ button, and search
- * becomes an icon. Every menu works with the keyboard and with no JavaScript: Menu's popovers, the drawer's <details>.
+ * becomes an icon. Every menu works with the keyboard and with no JavaScript: Menu's popovers, and the drawer, a
+ * modal <dialog> opened by an invoker command (Layout's script opens it in engines without those).
  * Signed out, only what works for someone without an account (design, 2026-12-13): the brand (to
  * the front page), Docs, and on the right Sign in (back to this page) and Get started where joining
  * is open; inside a public repository, search scoped to it (elsewhere search finds nothing signed
@@ -47,6 +48,8 @@ const scopeName = repo ? repo.full.split("/").at(-1)! : "";
 const me = Astro.locals.me;
 /** The sections, search and account tools show only signed in. */
 const full = me !== null;
+/** The drawer's id: unique, since the component library and the docs' island can show more than one header. */
+const drawerId = `nav-${crypto.randomUUID().slice(0, 8)}`;
 /** Signed out, both ways in come back to this page (inside the island, Astro.url is the island's). */
 const back = encodeURIComponent(path === Astro.url.pathname ? path + Astro.url.search : path);
 const unread = Astro.locals.unread ?? 0;
@@ -75,22 +78,20 @@ const q = path === "/search" ? (Astro.url.searchParams.get("q") ?? "") : "";
 <header class="app-header">
   <div class="app-header-inner">
     {full && (
-      <details class="drawer" data-menu>
-        <summary class="icon-btn" aria-label="Open navigation"><Icon name="three-bars" /></summary>
-        <div class="drawer-panel">
-          <div class="drawer-head">
-            <a class="brand" href={dashboardPath()} aria-label="githost, Home" aria-current={section === HOME.key ? "page" : undefined}><span class="brand-lockup on-light" set:html={lockupPaper} /><span class="brand-lockup on-dark" set:html={lockupInk} /></a>
-            <button type="button" class="icon-btn" data-close-menu hidden aria-label="Close navigation"><Icon name="x" /></button>
-          </div>
-          <nav aria-label="Main menu">
-            <ul class="nav-list">
-              {SECTIONS.map((s) => (
-                <li><a href={s.href} aria-current={section === s.key ? "page" : undefined}><Icon name={s.icon} />{s.label}</a></li>
-              ))}
-            </ul>
-          </nav>
+      <button type="button" class="icon-btn drawer-btn" commandfor={drawerId} command="show-modal" aria-haspopup="dialog" aria-label="Open navigation"><Icon name="three-bars" /></button>
+      <dialog id={drawerId} class="drawer" closedby="any" aria-label="Navigation" autofocus>
+        <div class="drawer-head">
+          <a class="brand" href={dashboardPath()} aria-label="githost, Home" aria-current={section === HOME.key ? "page" : undefined}><span class="brand-lockup on-light" set:html={lockupPaper} /><span class="brand-lockup on-dark" set:html={lockupInk} /></a>
+          <button type="button" class="icon-btn" commandfor={drawerId} command="close" aria-label="Close navigation"><Icon name="x" /></button>
         </div>
-      </details>
+        <nav aria-label="Main menu">
+          <ul class="nav-list">
+            {SECTIONS.map((s) => (
+              <li><a href={s.href} aria-current={section === s.key ? "page" : undefined}><Icon name={s.icon} />{s.label}</a></li>
+            ))}
+          </ul>
+        </nav>
+      </dialog>
     )}
     <a class="brand" href={dashboardPath()} aria-label={full ? "githost, Home" : "githost"} aria-current={full && section === HOME.key ? "page" : undefined}><span class="brand-lockup on-light" set:html={lockupPaper} /><span class="brand-lockup on-dark" set:html={lockupInk} /><span class="brand-name sr-only">githost</span></a>
     {full && title !== undefined && <span class="section-title">{title}</span>}

@@ -99,88 +99,100 @@ const current: SectionKey | null = section === "reviews" || section === "pulls" 
       </div>
     </footer>
     <script>
-      // Progressive enhancement only: every menu is a <details> and works without this.
+      // Progressive enhancement only: every menu (a popover) and the drawer (a <dialog>) work
+      // without this.
       // 1. After a form post redirects back, move focus to its outcome (data-focus-on-load), so
       //    keyboard and screen reader users land on it, not on the top of the page.
       document.querySelector<HTMLElement>("[data-focus-on-load]")?.focus();
 
-      // 2. Menus: one open at a time; Escape closes and returns focus to the toggle; a click
-      //    outside closes.
-      //    Delegated from the document, so menus that arrive later (the docs' header, a server
-      //    island) behave the same: toggle doesn't bubble, so it's caught on the way down.
-      const menus = () => Array.from(document.querySelectorAll<HTMLDetailsElement>("details[data-menu]"));
-      // A tap on an open menu's own box, outside its summary and its panel, is a tap outside it:
-      // the navigation drawer's scrim is the <details>' own ::before, so a tap there targets the
-      // <details> itself, which the outside-click rule below counts as inside. It closes the menu
-      // and returns focus to its toggle. Bound on the menu itself, not delegated: iOS Safari doesn't
-      // send a tap on something that isn't a control up to the document.
-      const dismissOnSelf = (e: Event) => {
+      // 2. The drawer, a <dialog> opened by an invoker command, in engines without those (Safari
+      //    before 26.2, Chrome before 135): open and close it by script, and where closedby is
+      //    missing, close it on a tap outside its box. That handler is bound on the dialog itself:
+      //    iOS doesn't send a tap on something that isn't a control up to the document. Delegated
+      //    from the document otherwise, since the docs' header arrives later, as a server island.
+      const hasCommands = "commandForElement" in HTMLButtonElement.prototype;
+      const hasClosedBy = "closedBy" in HTMLDialogElement.prototype;
+      const bound = new WeakSet<HTMLDialogElement>();
+      const closeOutside = (e: MouseEvent) => {
         const d = e.currentTarget;
-        if (!(d instanceof HTMLDetailsElement) || e.target !== d || !d.open) return;
-        e.preventDefault();
-        d.open = false;
-        d.querySelector<HTMLElement>("summary")?.focus();
+        if (!(d instanceof HTMLDialogElement) || e.target !== d) return;
+        const r = d.getBoundingClientRect();
+        if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) d.close();
       };
-      document.addEventListener(
-        "toggle",
-        (e) => {
-          const d = e.target;
-          if (!(d instanceof HTMLDetailsElement) || !d.matches("[data-menu]") || !d.open) return;
-          d.addEventListener("click", dismissOnSelf);
-          for (const o of menus()) if (o !== d && o.open && !o.contains(d)) o.open = false;
-        },
-        true,
-      );
-      document.addEventListener("keydown", (e) => {
-        if (e.key === "Escape") {
-          const open = menus().filter((d) => d.open).pop();
-          if (open) {
-            open.open = false;
-            open.querySelector<HTMLElement>("summary")?.focus();
-          }
-          return;
-        }
-        // 3. "/" focuses search, as on GitHub, unless the person is typing somewhere.
-        const t = e.target as HTMLElement;
-        if (e.key === "/" && !e.metaKey && !e.ctrlKey && !e.altKey && !t.closest("input, textarea, select, [contenteditable]")) {
-          const q = document.querySelector<HTMLInputElement>("#global-search");
-          if (q && q.offsetParent !== null) {
-            e.preventDefault();
-            q.focus();
-            q.select();
-          }
-        }
-      });
-      document.addEventListener("click", (e) => {
-        for (const d of menus()) if (d.open && !d.contains(e.target as Node)) d.open = false;
-      });
+      if (!hasCommands || !hasClosedBy) {
+        document.addEventListener(
+          "click",
+          (e) => {
+            const b = e.target instanceof Element ? e.target.closest("button[commandfor]") : null;
+            const d = b === null ? null : document.getElementById(b.getAttribute("commandfor") ?? "");
+            if (b === null || !(d instanceof HTMLDialogElement)) return;
+            if (!hasClosedBy && !bound.has(d)) {
+              bound.add(d);
+              d.addEventListener("click", closeOutside);
+            }
+            if (hasCommands) return;
+            const command = b.getAttribute("command");
+            if (command === "show-modal" && !d.open) d.showModal();
+            else if (command === "close") d.close();
+          },
+          true,
+        );
+      }
 
-      // A Menu's popover closes when focus leaves the menu, its button or its panel, for somewhere
-      // else (the browser leaves an auto popover open). Only when focus goes somewhere: a tap on
-      // the panel's own text moves it nowhere, and a tap outside is the browser's light dismiss.
-      document.addEventListener("focusout", (e) => {
-        const menu = e.target instanceof Element ? e.target.closest(".menu") : null;
+      // 3. Menus. A popover closes when focus leaves the menu, its button or its panel, for
+      //    somewhere else (the browser leaves an auto popover open). Only when focus goes
+      //    somewhere: a tap on the panel's own text moves it nowhere, and a tap outside is the
+      //    browser's light dismiss.
+      const openPanel = (el: Element) => {
+        const menu = el.closest(".menu");
         const panel = menu?.querySelector<HTMLElement>(":scope > .menu-panel[popover]");
+        return menu === null || menu === undefined || panel === null || panel === undefined || !panel.matches(":popover-open")
+          ? null
+          : { menu, panel };
+      };
+      document.addEventListener("focusout", (e) => {
+        const open = e.target instanceof Element ? openPanel(e.target) : null;
         const to = e.relatedTarget;
-        if (menu === null || menu === undefined || panel === null || panel === undefined) return;
-        if (!panel.matches(":popover-open") || !(to instanceof Node) || menu.contains(to)) return;
-        panel.hidePopover();
+        if (open === null || !(to instanceof Node) || open.menu.contains(to)) return;
+        open.panel.hidePopover();
+      });
+      // Arrow keys walk an open menu: Down and Up between its items (Down from the button goes to
+      // the first), Home and End to the ends. Safari's plain Tab skips links, so with its default
+      // settings this is how a keyboard gets through a menu of links. A text field in the panel
+      // (the branch filter) keeps its own Home and End.
+      document.addEventListener("keydown", (e) => {
+        if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Home" && e.key !== "End") return;
+        const t = e.target;
+        const open = t instanceof HTMLElement ? openPanel(t) : null;
+        if (open === null || !(t instanceof HTMLElement)) return;
+        if (t instanceof HTMLInputElement && (e.key === "Home" || e.key === "End")) return;
+        const items = Array.from(
+          open.panel.querySelectorAll<HTMLElement>("a[href], button:not([disabled]), input:not([type='hidden'])"),
+        ).filter((el) => el.checkVisibility());
+        if (items.length === 0) return;
+        const at = items.indexOf(t);
+        const down = e.key === "ArrowDown";
+        const next =
+          e.key === "Home" ? 0
+          : e.key === "End" ? items.length - 1
+          : at < 0 ? (down ? 0 : items.length - 1)
+          : (at + (down ? 1 : -1) + items.length) % items.length;
+        e.preventDefault();
+        items[next]?.focus();
       });
 
-      // Close buttons inside menus: hidden without JavaScript (the summary closes them then).
-      document.addEventListener("click", (e) => {
-        const b = e.target instanceof Element ? e.target.closest("button[data-close-menu]") : null;
-        const d = b?.closest("details");
-        if (d === null || d === undefined) return;
-        d.open = false;
-        d.querySelector<HTMLElement>("summary")?.focus();
+      // 4. "/" focuses search, as on GitHub, unless the person is typing somewhere.
+      document.addEventListener("keydown", (e) => {
+        if (e.key !== "/" || e.metaKey || e.ctrlKey || e.altKey) return;
+        const t = e.target;
+        if (t instanceof Element && t.closest("input, textarea, select, [contenteditable]") !== null) return;
+        const q = document.querySelector<HTMLInputElement>("#global-search");
+        if (q !== null && q.offsetParent !== null) {
+          e.preventDefault();
+          q.focus();
+          q.select();
+        }
       });
-      const showClose = () => {
-        for (const b of document.querySelectorAll<HTMLButtonElement>("button[data-close-menu][hidden]")) b.hidden = false;
-      };
-      showClose();
-      // A server island's header arrives after this ran.
-      new MutationObserver(showClose).observe(document.body, { childList: true, subtree: true });
 
       // Tabs that overflow: show the current one, and fade whichever side has more.
       for (const nav of document.querySelectorAll<HTMLElement>(".underline-nav")) {
