@@ -45,6 +45,8 @@ export interface RetireState {
   full: number;
   /** Its owner's list shows it revoked. */
   listed: boolean;
+  /** V9: what it left unspent went back to its creator. */
+  budget?: boolean | undefined;
   /** `to` as a request's subject (its grant and chain, from its account once): its reach in each repository. */
   toSubject?: Subject | undefined;
 }

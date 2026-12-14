@@ -2,8 +2,7 @@
 //
 // What a session's harness says it used, turn by turn: githost's plugin reports each turn's token
 // sums by model, and whether the session is working or idle, with the session's own token. Kept
-// as reported: githost doesn't price it. A budget's check (V9) would sit where a report is
-// recorded (Account.sessionUsage), reading `agentTotals`.
+// as reported; a budget (V9, budget-sql.ts) prices what each report adds as it's recorded.
 //
 // On an agent's Account DO: each session's sums by model, its recent turns' ids (so a retry or a
 // late duplicate counts once, even from a plugin that restarted) and its activity; and the agent's sums across all its sessions, kept when
@@ -107,15 +106,17 @@ const ADD_AGENT = `INSERT INTO agent_usage (${COLS}) VALUES (?, ?, ?, ?, ?, ?) O
 /**
  * Record a batch of turns on their session and the agent's sums: each turn once (a turn already
  * recorded is a repeat: a retry, or a late duplicate). The session's activity is the state of the
- * latest turn by its time. Call in a transaction. How many were recorded, and how many repeats.
+ * latest turn by its time. Call in a transaction. How many were recorded, how many repeats, and
+ * what the recorded turns used (a budget prices it).
  */
 export function record(
   sql: SqlStorage,
   session: string,
   turns: readonly Turn[],
   now: number,
-): { recorded: number; repeats: number } {
+): { recorded: number; repeats: number; added: ModelTokens[] } {
   let recorded = 0;
+  const added: ModelTokens[] = [];
   let repeats = 0;
   let latest: Turn | undefined;
   for (const t of turns) {
@@ -149,6 +150,7 @@ export function record(
       ] as const;
       sql.exec(ADD_SESSION, session, ...v);
       sql.exec(ADD_AGENT, ...v);
+      added.push(m);
     }
     if (latest === undefined || t.at >= latest.at) latest = t;
   }
@@ -187,7 +189,7 @@ export function record(
     sql.exec(
       `DELETE FROM ${t} WHERE session IN (SELECT DISTINCT x.session FROM ${t} x WHERE NOT EXISTS (SELECT 1 FROM sessions s WHERE s.id = x.session) LIMIT 5)`,
     );
-  return { recorded, repeats };
+  return { recorded, repeats, added };
 }
 
 /** A session's reports, or null when it has none. */

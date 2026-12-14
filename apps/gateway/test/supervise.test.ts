@@ -1,8 +1,9 @@
 // A supervisor's MCP tools (src/mcp/supervise.ts): a lead agent makes and starts a report, sees
 // how it stands, sets its goal, reads its transcript, stops and retires it, each tool the REST
 // routes it names, called as the lead, within its ceiling: the same numbers as tests/api/budget.ts.
-import { SELF } from "cloudflare:test";
+import { env, runDurableObjectAlarm, SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
+import { accountStubByLogin } from "../src/env";
 
 const ADMIN = {
   authorization: "Bearer test-admin",
@@ -138,7 +139,7 @@ describe("a supervisor's tools", () => {
       runner: { name: "box", online: false },
     });
     expect(started.text).toMatch(/^Queued on box, which hasn't called in yet/);
-    expect(started.cost).toBeLessThanOrEqual(11);
+    expect(started.cost).toBeLessThanOrEqual(13);
     const id = String((started.out.session as J).id);
     // Starting it again: it's live already.
     const again = await tool(lead, "start_agent", { agent: "sv-ada/sv-sub" });
@@ -440,8 +441,14 @@ describe("a supervisor's tools", () => {
       ],
     });
     expect(first.error, first.text).toBe(false);
-    expect(first.out).toEqual({ recorded: 2, repeats: 0 });
-    expect(first.cost).toBeLessThanOrEqual(3);
+    // Priced at list prices, as reported (runners/prices.ts): no budget, so never exhausted.
+    expect(first.out).toMatchObject({
+      recorded: 2,
+      repeats: 0,
+      exhausted: false,
+      budget: { budget_usd: null, spent_usd: 0.016004, basis: "reported" },
+    });
+    expect(first.cost).toBeLessThanOrEqual(4);
     // A retry, and an older turn sent late: counted once, and the newer state stands.
     const again = await tool(sub, "report_usage", {
       session: id,
@@ -450,7 +457,7 @@ describe("a supervisor's tools", () => {
         turn(0, "working", "2026-12-14T09:59:00Z"),
       ],
     });
-    expect(again.out).toEqual({ recorded: 1, repeats: 1 });
+    expect(again.out).toMatchObject({ recorded: 1, repeats: 1 });
 
     const one = await tool(lead, "agent", { agent: "us-ada/us-sub" });
     expect(one.out.reported_usage).toEqual([
@@ -619,5 +626,202 @@ describe("a supervisor's tools", () => {
     });
     expect(fresh.out.session).not.toHaveProperty("resumes");
     expect(await take(runner)).toMatchObject({ kind: "start" });
+  });
+
+  it("budgets: a grant's budget_usd narrows down the tree; spent, the supervisor hears; funded, it goes on; retired, the rest comes back", async () => {
+    const person = as(
+      String(
+        (await ok("POST", "/api/users", { login: "bg-ada" }, ADMIN)).token,
+      ),
+    );
+    // A person gives its lead a budget: a dollar.
+    const made = await ok(
+      "POST",
+      "/api/v3/user/agents",
+      {
+        login: "bg-ada/bg-lead",
+        grant: {
+          permissions: { issues: "write" },
+          repositories: [],
+          budget_usd: 1,
+        },
+      },
+      person,
+    );
+    expect(made.budget).toMatchObject({ budget_usd: 1, headroom_usd: 1 });
+    const lead = as(
+      String(
+        (
+          await ok(
+            "POST",
+            "/api/principals/bg-ada%2Fbg-lead/token",
+            undefined,
+            ADMIN,
+          )
+        ).token,
+      ),
+    );
+    const reg = await ok(
+      "POST",
+      "/api/v3/user/runners",
+      { name: "box", capacity: 2 },
+      person,
+    );
+    const runner = as(String(reg.token));
+    const grant = { permissions: { issues: "read" }, repositories: [] };
+
+    // A lead with a budget gives each report one, within its headroom.
+    const none = await tool(lead, "start_agent", {
+      agent: "bg-ada/bg-sub",
+      grant,
+    });
+    expect(none.error).toBe(true);
+    expect(none.text).toMatch(/gives each agent it makes one/);
+    const over = await tool(lead, "start_agent", {
+      agent: "bg-ada/bg-sub",
+      grant: { ...grant, budget_usd: 2 },
+    });
+    expect(over.error).toBe(true);
+    expect(over.text).toMatch(/exceeds this agent's headroom \(\$1\)/);
+    const started = await tool(lead, "start_agent", {
+      agent: "bg-ada/bg-sub",
+      grant: { ...grant, budget_usd: 0.03 },
+    });
+    expect(started.error, started.text).toBe(false);
+    expect(started.cost).toBeLessThanOrEqual(13);
+    const mine = await tool(lead, "budget", { agent: "bg-ada/bg-lead" });
+    expect(mine.out).toMatchObject({
+      budget_usd: 1,
+      allotted_usd: 0.03,
+      headroom_usd: 0.97,
+    });
+    expect(
+      (mine.out.ledger as J[]).map((e) => [e.kind, e.by, e.agent]),
+    ).toEqual([
+      ["allot", "bg-ada/bg-lead", "bg-ada/bg-sub"],
+      ["set", "bg-ada", null],
+    ]);
+    expect(mine.cost).toBeLessThanOrEqual(2);
+
+    // Its session reports two turns of Opus 5.5: $0.02 each, the second past its $0.03.
+    const id = String((started.out.session as J).id);
+    const job = (await ok("POST", "/api/runner/jobs/take", { wait: 0 }, runner))
+      .job as J;
+    await ok(
+      "POST",
+      `/api/runner/jobs/${String(job.id)}/ack`,
+      { ok: true },
+      runner,
+    );
+    const sub = as(
+      String(
+        (
+          await ok(
+            "POST",
+            `/api/runner/sessions/${id}/token`,
+            undefined,
+            runner,
+          )
+        ).token,
+      ),
+    );
+    const turn = (n: number) => ({
+      turn: `b-${n}`,
+      state: "working",
+      at: `2026-12-14T10:0${n}:00Z`,
+      usage: [{ model: "claude-opus-5-5", requests: 1, output_tokens: 1000 }],
+    });
+    const one = await tool(sub, "report_usage", {
+      session: id,
+      turns: [turn(1)],
+    });
+    expect(one.out).toMatchObject({
+      exhausted: false,
+      budget: { budget_usd: 0.03, spent_usd: 0.02, headroom_usd: 0.01 },
+    });
+    const two = await tool(sub, "report_usage", {
+      session: id,
+      turns: [turn(2)],
+    });
+    expect(two.out).toMatchObject({
+      exhausted: true,
+      budget: { spent_usd: 0.04, headroom_usd: -0.01, exhausted: true },
+    });
+    expect(two.text).toMatch(/^Your budget is spent/);
+    expect(two.cost).toBeLessThanOrEqual(4);
+    // Its supervisor hears, on its own channel, from its report.
+    const heard = await tool(lead, "take_delivery", { wait: 0 });
+    expect(JSON.stringify(heard.out)).toMatch(
+      /bg-ada\/bg-sub spent its budget of \$0\.03/,
+    );
+    const listed = await tool(lead, "agents", {});
+    expect((listed.out.agents as J[])[0]).toMatchObject({
+      login: "bg-ada/bg-sub",
+      budget: { spent_usd: 0.04, exhausted: true },
+    });
+    const seen = await tool(lead, "agent", { agent: "bg-ada/bg-sub" });
+    expect(seen.out.budget).toMatchObject({ exhausted: true });
+
+    // Funded beyond the lead's headroom: refused, and nothing moves.
+    const much = await tool(lead, "fund", {
+      agent: "bg-ada/bg-sub",
+      amount_usd: 5,
+    });
+    expect(much.error).toBe(true);
+    expect(much.text).toMatch(/headroom/);
+    // Funded: it goes on, told so.
+    const funded = await tool(lead, "fund", {
+      agent: "bg-ada/bg-sub",
+      amount_usd: 0.05,
+    });
+    expect(funded.error, funded.text).toBe(false);
+    expect(funded.out).toMatchObject({
+      budget_usd: 0.08,
+      headroom_usd: 0.04,
+      exhausted: false,
+      resumed: true,
+    });
+    expect(funded.text).toMatch(/it goes on/);
+    expect(funded.cost).toBeLessThanOrEqual(6);
+    const told = await tool(sub, "take_delivery", { wait: 0 });
+    expect(JSON.stringify(told.out)).toMatch(
+      /Budget: funded by bg-ada\/bg-lead/,
+    );
+    // Only its creator, of the agents: it can't fund itself.
+    const self = await SELF.fetch(
+      "http://h/api/v3/users/bg-ada%2Fbg-sub/budget",
+      {
+        method: "POST",
+        headers: sub,
+        body: JSON.stringify({ amount_usd: 1 }),
+      },
+    );
+    expect(self.status).toBe(403);
+    const ledger = await tool(lead, "budget", { agent: "bg-ada/bg-sub" });
+    expect(
+      (ledger.out.ledger as J[]).map((e) => [e.kind, e.amount_usd]),
+    ).toEqual([
+      ["fund", 0.05],
+      ["spend", 0.02],
+      ["spend", 0.02],
+      ["set", 0.03],
+    ]);
+
+    // Retired: what it left unspent ($0.04) comes back; what it spent stays spent.
+    const gone = await tool(lead, "retire_agent", { agent: "bg-ada/bg-sub" });
+    expect(gone.error, gone.text).toBe(false);
+    await runDurableObjectAlarm(accountStubByLogin(env, "bg-ada/bg-sub"));
+    const back = await tool(lead, "budget", { agent: "bg-ada/bg-lead" });
+    expect(back.out).toMatchObject({
+      budget_usd: 1,
+      spent_usd: 0.04,
+      allotted_usd: 0,
+      headroom_usd: 0.96,
+    });
+    expect((back.out.ledger as J[])[0]).toMatchObject({
+      kind: "returned",
+      amount_usd: 0.04,
+      agent: "bg-ada/bg-sub",
+    });
   });
 });

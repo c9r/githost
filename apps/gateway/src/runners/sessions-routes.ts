@@ -11,7 +11,7 @@
 //   POST /users/:agent/sessions/:id/stop                            → 202 the session, stopping
 //   POST /users/:agent/sessions/:id/wake                            → 202
 //   GET  /users/:agent/sessions/:id/transcript?offset=N[&limit=B] → its transcript from N, a page at a time
-//   POST /users/:agent/sessions/:id/usage {turns}                 → what its harness used, as reported
+//   POST /users/:agent/sessions/:id/usage {turns}                 → what its harness used, as reported, and its budget
 //
 // Each: the caller's verify, the agent's Account DO (which tells the owner's list, in its own
 // invocation), the runner's queue, and at most one more agent call to undo when the runner
@@ -37,6 +37,7 @@ import type { Goal, RunnerPick } from "./runners";
 import type { Compact, GuideRow, SessionRow } from "./sessions-sql";
 import { MAX_BYTES } from "./transcripts-sql";
 import { type Guide, readGuide, ROLE } from "./guide";
+import { budgetOut } from "./budget-sql";
 import {
   type Activity,
   MAX_MODELS,
@@ -346,6 +347,8 @@ async function list(c: V3Ctx): Promise<Response> {
     ...compactOut(out.compact),
     // Its reported usage across all its sessions, by model.
     reported_usage: modelsOut(out.usage),
+    // V9: its budget, what it reported spending at list prices, and what it handed down.
+    budget: budgetOut(out.budget),
     sessions: out.sessions.map((s) => sessionOut(login, s)),
     // Sessions started at or before this may be gone (docs/selfhost/retention.md); null while
     // none has.
@@ -775,8 +778,10 @@ function turnOf(v: unknown): Turn {
 
 /**
  * A session's usage, turn by turn, from githost's plugin in it: recorded as reported (usage-sql.ts).
- * Only the agent itself, and with a session token only its own session. The verify, the agent,
- * and its owner's list: ≤ 3 subrequests.
+ * Only the agent itself, and with a session token only its own session. Then its budget (V9):
+ * `exhausted` while its reported spend has used it up, for the plugin to tell the session. The
+ * verify, the agent, its owner's list, and the turn that used it up tells its supervisor's Inbox:
+ * ≤ 4 subrequests.
  */
 async function usage(c: V3Ctx): Promise<Response> {
   const a = c.auth?.account ?? null;
@@ -799,7 +804,12 @@ async function usage(c: V3Ctx): Promise<Response> {
           "only the agent reports its own usage, from its own session",
         )
       : ghFail(404, "Not Found");
-  return ghJson(out);
+  return ghJson({
+    recorded: out.recorded,
+    repeats: out.repeats,
+    exhausted: out.exhausted,
+    budget: budgetOut(out.budget),
+  });
 }
 
 export const routes: Route[] = [

@@ -88,6 +88,8 @@ const TOOLS = [
   "renew_agent",
   "retire_agent",
   "transcript",
+  "budget",
+  "fund",
 ];
 const WRITES = [
   "open_issue",
@@ -115,6 +117,7 @@ const WRITES = [
   "stop_agent",
   "renew_agent",
   "retire_agent",
+  "fund",
 ];
 
 export async function run(t: Helpers): Promise<void> {

@@ -105,6 +105,8 @@ import {
   type Warning,
 } from "../plans/plans";
 import { inboxStub, NOTICE_RECIPIENTS, notifyAccount } from "../events/notify";
+import { budgetDelivery } from "../events/budget";
+import type { Delivery } from "../events/inbox";
 import { inScope, type Scope } from "../events/slots";
 import { plansOn } from "../plans/plans-config";
 import { ACCEPTANCE_ORG, agentPage, scopedLogin, scopedParts } from "./names";
@@ -121,6 +123,8 @@ import * as QueueOps from "./queue/queue-ops";
 import * as QueueSql from "./queue/queue-sql";
 import * as RunnersSql from "../runners/runners-sql";
 import * as UsageSql from "../runners/usage-sql";
+import * as BudgetSql from "../runners/budget-sql";
+import { costMicros, priceOf, usd } from "../runners/prices";
 import * as SessionsSql from "../runners/sessions-sql";
 import * as TranscriptsSql from "../runners/transcripts-sql";
 import {
@@ -265,6 +269,8 @@ export interface OwnedAgent {
   session?: { state: string; since: number | null };
   /** Its reported usage, summed, and what its session is doing (usage-sql.ts); null: none yet. */
   usage?: UsageSql.Listed | null;
+  /** V9: its budget, spend and allotments (budget-sql.ts); null: none set or spent yet. */
+  budget?: BudgetSql.State | null;
 }
 
 /** V2: where an agent's chain caps a role it held (the narrowing walk; never silent). */
@@ -640,6 +646,8 @@ export const ACCOUNT_MIGRATIONS: readonly Migration[] = [
   ...SessionsSql.migrations,
   ...TranscriptsSql.migrations,
   ...UsageSql.migrations,
+  // Spend (V9): an agent's budget, spend and allotments, and its ledger; its owner's list's copy.
+  ...BudgetSql.migrations,
 ];
 
 /** How long a revoked or expired personal access token is kept after it ended (docs/selfhost/retention.md). */
@@ -795,9 +803,18 @@ export class Account extends CountedDurableObject<Env> {
     creator?: { id: number; login: string } | undefined;
     grant?: AgentGrant | undefined;
     chain?: ChainLink[] | undefined;
+    /** V9: an agent's budget (micro-dollars), allotted by its creator; none: unlimited. */
+    budget?: number | undefined;
   }): Promise<boolean> {
     if (this.info() !== undefined) return false;
     this.ctx.storage.transactionSync(() => {
+      if (a.type === "Bot" && a.budget !== undefined)
+        BudgetSql.start(
+          this.sql,
+          a.budget,
+          a.creator?.login ?? null,
+          Date.now(),
+        );
       this.sql.exec(
         "INSERT INTO account (id, login, type, name, bio, owner, owner_id, owner_type, creator_id, creator_login, grant_json, chain, narrow_state, site_admin, base_role, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         a.id,
@@ -2210,6 +2227,14 @@ export class Account extends CountedDurableObject<Env> {
         await ownerStub(this.env, a.owner, a.ownerId).markAgent(a.login, true);
         s.listed = true;
       }
+      if (s.phase === "children" && s.after === "" && s.budget !== true) {
+        // V9: what it left unspent goes back up to its creator, an agent with a budget (one call,
+        // once; a person's is unlimited, and holds nothing for it).
+        const left = BudgetSql.retiring(this.sql, s.by.login, now);
+        if (s.to !== null && s.to.type === "Bot" && left.budget !== null)
+          await accountStub(this.env, s.to).budgetReturned(a.login, left);
+        s.budget = true;
+      }
       if (s.phase === "children") {
         const page = await moveChildren(this.env, a, s, (after) =>
           this.childPage(after),
@@ -2682,12 +2707,14 @@ export class Account extends CountedDurableObject<Env> {
     id: number,
     name: string,
     creator: string | null = null,
+    budget: BudgetSql.State | null = null,
   ): Promise<void> {
     this.sql.exec(
-      "UPDATE agents SET id = ?, name = ?, creator_login = ? WHERE login_lc = ?",
+      "UPDATE agents SET id = ?, name = ?, creator_login = ?, budget = ? WHERE login_lc = ?",
       id,
       name,
       creator,
+      budget === null ? null : JSON.stringify(budget),
       login.toLowerCase(),
     );
     if (creator === null) return;
@@ -2780,10 +2807,11 @@ export class Account extends CountedDurableObject<Env> {
         usage: string | null;
         activity: string | null;
         activity_since: number | null;
+        budget: string | null;
       }>(
         creator === undefined
-          ? "SELECT login, id, name, created_at, revoked, creator_login, session_state, session_since, usage, activity, activity_since FROM agents WHERE login_lc > ? ORDER BY login_lc LIMIT ? OFFSET ?"
-          : "SELECT login, id, name, created_at, revoked, creator_login, session_state, session_since, usage, activity, activity_since FROM agents WHERE lower(creator_login) = ? AND creator_login IS NOT NULL AND login_lc > ? ORDER BY lower(creator_login), login_lc LIMIT ? OFFSET ?",
+          ? "SELECT login, id, name, created_at, revoked, creator_login, session_state, session_since, usage, activity, activity_since, budget FROM agents WHERE login_lc > ? ORDER BY login_lc LIMIT ? OFFSET ?"
+          : "SELECT login, id, name, created_at, revoked, creator_login, session_state, session_since, usage, activity, activity_since, budget FROM agents WHERE lower(creator_login) = ? AND creator_login IS NOT NULL AND login_lc > ? ORDER BY lower(creator_login), login_lc LIMIT ? OFFSET ?",
         ...(creator === undefined ? [] : [creator.toLowerCase()]),
         after.toLowerCase(),
         Math.max(1, Math.min(limit, 101)),
@@ -2802,6 +2830,7 @@ export class Account extends CountedDurableObject<Env> {
           since: r.session_since,
         },
         usage: UsageSql.listedOf(r),
+        budget: BudgetSql.listedOf(r),
       }));
   }
 
@@ -4377,6 +4406,8 @@ export class Account extends CountedDurableObject<Env> {
     usage: UsageSql.ModelTokens[];
     /** Sessions started at or before this (ms) may be gone: retention keeps KEEP_SESSIONS. */
     prunedBefore: number | undefined;
+    /** V9: its budget, spend and allotments. */
+    budget: BudgetSql.State;
   } | null {
     const a = this.info();
     if (a === undefined || a.type !== "Bot") return null;
@@ -4386,6 +4417,7 @@ export class Account extends CountedDurableObject<Env> {
       compact: SessionsSql.compact(this.sql),
       usage: UsageSql.agentTotals(this.sql),
       prunedBefore: SessionsSql.prunedBefore(this.sql),
+      budget: BudgetSql.get(this.sql),
       sessions: SessionsSql.list(this.sql, limit, before).map((s) => {
         const t = TranscriptsSql.get(this.sql, s.id);
         return {
@@ -4571,15 +4603,23 @@ export class Account extends CountedDurableObject<Env> {
   /**
    * What a session's harness used, turn by turn, as githost's plugin reports it: recorded on the
    * session and summed on the agent (usage-sql.ts), as reported. Only the agent itself reports, and
-   * with a session token only for that session. A budget's check (V9) belongs here. One call: the
-   * owner's list hears the agent's sums.
+   * with a session token only for that session. Then its budget's check (V9, budget-sql.ts), after
+   * the turn: what the new turns used is priced (prices.ts) and spent; `exhausted` while it has no
+   * headroom, for the plugin to tell the session. The turn that used it up tells its supervisor
+   * (1 Inbox call, events/budget.ts). Calls: the owner's list hears the agent's sums and budget (1),
+   * and that one notice: at most 2.
    */
   async sessionUsage(
     by: { login: string; session: string | undefined },
     id: string,
     turns: readonly UsageSql.Turn[],
   ): Promise<
-    | { recorded: number; repeats: number }
+    | {
+        recorded: number;
+        repeats: number;
+        budget: BudgetSql.State;
+        exhausted: boolean;
+      }
     | { refused: "not-agent" | "not-allowed" | "no-session" }
   > {
     const a = this.info();
@@ -4592,25 +4632,218 @@ export class Account extends CountedDurableObject<Env> {
     if (SessionsSql.get(this.sql, id) === undefined)
       return { refused: "no-session" };
     const now = Date.now();
-    const out = this.ctx.storage.transactionSync(() =>
-      UsageSql.record(this.sql, id, turns, now),
-    );
+    const { out, spent } = this.ctx.storage.transactionSync(() => {
+      const out = UsageSql.record(this.sql, id, turns, now);
+      if (out.added.length === 0)
+        return {
+          out,
+          spent: { state: BudgetSql.get(this.sql), exhausted: false },
+        };
+      const cost = out.added.reduce((t, m) => t + costMicros(m.model, m), 0);
+      const unpriced = out.added
+        .map((m) => m.model)
+        .filter((m) => !priceOf(m).known);
+      return {
+        out,
+        spent: BudgetSql.spend(this.sql, cost, unpriced, id, now),
+      };
+    });
     if (out.recorded > 0 && a.owner !== null) {
       const live = SessionsSql.live(this.sql);
       const r =
         live !== undefined ? UsageSql.ofSession(this.sql, live.id) : null;
-      await ownerStub(this.env, a.owner, a.ownerId).agentUsage(a.login, {
-        tokens: UsageSql.total(UsageSql.agentTotals(this.sql)),
-        activity: r?.activity ?? null,
-        activitySince: r?.activitySince ?? null,
-      });
+      await ownerStub(this.env, a.owner, a.ownerId).agentUsage(
+        a.login,
+        {
+          tokens: UsageSql.total(UsageSql.agentTotals(this.sql)),
+          activity: r?.activity ?? null,
+          activitySince: r?.activitySince ?? null,
+        },
+        spent.state,
+      );
     }
-    return out;
+    const sup = a.chain[0];
+    if (spent.exhausted && sup !== undefined)
+      await this.budgetNews(
+        budgetDelivery({
+          to: { login: sup.login, type: sup.type },
+          agent: a.login,
+          news: "exhausted",
+          by: { login: a.login, type: "Bot" },
+          usd: spent.state.budget === null ? null : usd(spent.state.budget),
+          at: now,
+        }),
+      );
+    return {
+      recorded: out.recorded,
+      repeats: out.repeats,
+      budget: spent.state,
+      exhausted: spent.state.exhaustedAt !== null,
+    };
   }
 
-  /** On an owner's Account DO: an agent's reported usage in its list. */
-  agentUsage(login: string, l: UsageSql.Listed): boolean {
-    return UsageSql.setListed(this.sql, login, l);
+  /** A budget's news to one inbox (1 call); a courtesy, so a failure is logged, not thrown. */
+  private async budgetNews(d: Delivery): Promise<void> {
+    try {
+      await inboxStub(this.env, d.login).deliver(d);
+    } catch (e) {
+      console.error(`budget: news for ${d.login}: ${(e as Error).message}`);
+    }
+  }
+
+  /** On an owner's Account DO: an agent's reported usage, and its budget, in its list. */
+  agentUsage(
+    login: string,
+    l: UsageSql.Listed,
+    budget?: BudgetSql.State,
+  ): boolean {
+    const ok = UsageSql.setListed(this.sql, login, l);
+    if (budget !== undefined) BudgetSql.setListed(this.sql, login, budget);
+    return ok;
+  }
+
+  /** On an owner's Account DO: an agent's budget state in its list. */
+  agentBudget(login: string, s: BudgetSql.State): boolean {
+    return BudgetSql.setListed(this.sql, login, s);
+  }
+
+  /** Its budget state in its owner's list (1 call; none without an owner). */
+  private async listBudget(a: AccountInfo, st: BudgetSql.State): Promise<void> {
+    if (a.owner === null) return;
+    await ownerStub(this.env, a.owner, a.ownerId).agentBudget(a.login, st);
+  }
+
+  /** An agent's budget, spend and allotments, and its newest ledger rows (`before` an id), for
+   *  whoever may see its sessions. */
+  budgetView(
+    by: SessionCaller,
+    limit: number,
+    before: number | null,
+  ): {
+    state: BudgetSql.State;
+    ledger: ReturnType<typeof BudgetSql.ledger>;
+  } | null {
+    const a = this.info();
+    if (a === undefined || a.type !== "Bot") return null;
+    if (!this.mayRun(a, by) && by.login.toLowerCase() !== a.login.toLowerCase())
+      return null;
+    return {
+      state: BudgetSql.get(this.sql),
+      ledger: BudgetSql.ledger(this.sql, limit, before),
+    };
+  }
+
+  /**
+   * On a creator agent's Account DO (V9): hand `amount` micro-dollars down to `child` (a new agent's
+   * budget, or a fund), out of its headroom. `amount` null (a new agent given no budget): refused
+   * with `needs` when it has a budget itself, since budgets only narrow. Not an agent: `unlimited`,
+   * nothing recorded. Its owner's list hears (1 call).
+   */
+  async allotBudget(
+    child: string,
+    amount: number | null,
+    by: string,
+  ): Promise<
+    | { unlimited: true }
+    | { state: BudgetSql.State }
+    | { short: number }
+    | { needs: number }
+  > {
+    const a = this.info();
+    if (a === undefined || a.type !== "Bot") return { unlimited: true };
+    const was = BudgetSql.get(this.sql);
+    const h = BudgetSql.headroom(was);
+    if (amount === null)
+      return h === null ? { unlimited: true } : { needs: Math.max(0, h) };
+    const r = this.ctx.storage.transactionSync(() =>
+      BudgetSql.allot(this.sql, amount, child, by, Date.now()),
+    );
+    if ("state" in r) await this.listBudget(a, r.state);
+    return r;
+  }
+
+  /** Undo an allotBudget whose agent wasn't made or funded after all (1 call: the owner's list). */
+  async releaseBudget(
+    child: string,
+    amount: number,
+    by: string,
+  ): Promise<void> {
+    const a = this.info();
+    if (a === undefined || a.type !== "Bot") return;
+    const st = this.ctx.storage.transactionSync(() =>
+      BudgetSql.release(this.sql, amount, child, by, Date.now()),
+    );
+    await this.listBudget(a, st);
+  }
+
+  /**
+   * Fund this agent (V9): `amount` micro-dollars more budget, from its creator, anyone in its chain,
+   * its owner, a site administrator, or (`orgOwner`, which the caller checked) an owner of the org
+   * that owns it; the same who as retiring it. The caller allotted it from its own headroom first,
+   * when it has a budget. One exhausted until now is told (an Inbox delivery: its session goes on,
+   * and an asleep one wakes, the funder being inside its tree). Calls: the owner's list 1, the
+   * news 1.
+   */
+  async fundBudget(
+    by: { login: string; type: "User" | "Bot" },
+    who: { id: number | null; siteAdmin: boolean; orgOwner: boolean },
+    amount: number,
+  ): Promise<
+    | { missing: true }
+    | { denied: true }
+    | { check: string }
+    | { retired: true }
+    | { state: BudgetSql.State; resumed: boolean; login: string }
+  > {
+    const a = this.info();
+    if (a === undefined || a.type !== "Bot") return { missing: true };
+    const near =
+      who.id !== null &&
+      (a.creator?.id === who.id ||
+        a.chain.some((l) => l.id === who.id) ||
+        a.ownerId === who.id);
+    // An agent funds only the agents it made: its allotment is what their budget holds, and what
+    // comes back when they retire.
+    if (by.type === "Bot" && (who.id === null || a.creator?.id !== who.id))
+      return { denied: true };
+    if (!near && !who.siteAdmin && !who.orgOwner) {
+      if (a.ownerType === "Organization" && a.owner !== null && who.id !== null)
+        return { check: a.owner };
+      return { denied: true };
+    }
+    if (a.retiredAt !== null) return { retired: true };
+    const now = Date.now();
+    const r = this.ctx.storage.transactionSync(() =>
+      BudgetSql.fund(this.sql, amount, by.login, now),
+    );
+    await this.listBudget(a, r.state);
+    if (r.resumed) {
+      const h = BudgetSql.headroom(r.state);
+      await this.budgetNews(
+        budgetDelivery({
+          to: { login: a.login, type: "Bot" },
+          agent: a.login,
+          news: "funded",
+          by,
+          usd: h === null ? null : usd(h),
+          at: now,
+        }),
+      );
+    }
+    return { ...r, login: a.login };
+  }
+
+  /**
+   * On a creator agent's Account DO (V9): `child` retired with `c` its budget state; what it left
+   * unspent comes back (budget-sql.ts returned). Its owner's list hears (1 call).
+   */
+  async budgetReturned(child: string, c: BudgetSql.State): Promise<void> {
+    const a = this.info();
+    if (a === undefined || a.type !== "Bot") return;
+    const st = this.ctx.storage.transactionSync(() =>
+      BudgetSql.returned(this.sql, child, c, Date.now()),
+    );
+    if (st !== null) await this.listBudget(a, st);
   }
 
   /** On an owner's Account DO: an agent's compact state in its list. */

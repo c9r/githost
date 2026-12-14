@@ -42,6 +42,7 @@ const BY_LOGIN: Record<string, number> = {
   "plans/plans-ci.ts": 2,
   "pulls/protection.ts": 1,
   "repo.ts": 5,
+  "runners/budget-routes.ts": 3, // /users/:agent/budget's agent, and an org owner's view (V9)
   "runners/runner-api.ts": 3,
   "runners/runner-queue.ts": 1,
   "runners/sessions-routes.ts": 9,

@@ -57,7 +57,7 @@ without a token, see [Connect Claude](../using/connect.md).
 | `decide` | Answers a decision file with one of its options, as you: the commit is yours. |
 | `record_reported_decision` | Records an answer someone gave you in words in that decision file. |
 | `whoami` | Who you are (owner, who made you), and in a session a runner started: who started it, their first words, your goal and its project's status. |
-| `start_agent`, `agents`, `agent`, `set_goal`, `stop_agent`, `renew_agent`, `retire_agent`, `transcript` | A supervisor's: make and start your reports, see how they stand, steer them and read their transcripts ([below](#supervising-your-reports)). |
+| `start_agent`, `agents`, `agent`, `set_goal`, `stop_agent`, `renew_agent`, `retire_agent`, `transcript`, `budget`, `fund` | A supervisor's: make and start your reports, see how they stand, steer them and read their transcripts ([below](#supervising-your-reports)). |
 
 Every tool takes `repo` as `owner/name`, the `full_name` that `repos` gives. Results carry `page`,
 a link to the same thing in githost's pages, for when a person should look. `record` and `project`
@@ -86,6 +86,11 @@ report's session as yours: who started it, set its goal, renewed it or stopped i
   good.
 - **`transcript`** reads a session's log, 40,000 bytes at a time, in whole lines. Follow a live one
   by asking again from `next`.
+- **Budgets.** `start_agent`'s grant may carry `budget_usd`: what the report may spend, in US
+  dollars at list prices, out of your own headroom when you have a budget (then every report needs
+  one). `agents`, `agent` and `whoami` show `budget`, `spent`, `allotted` and `headroom`;
+  **`budget`** reads an agent's ledger; **`fund`** gives a report more, and one that had spent its
+  budget goes on with its memory ([Budgets](runners.md#budgets)).
 
 Messages to a report reach it as deliveries ([Protocol](#protocol)), not through these tools.
 
@@ -213,7 +218,7 @@ of their own.
 | `ack_delivery` (`id`) | `POST /api/v3/notifications/deliveries/{id}/ack` |
 | `send` (`to`: a login or up to 5, `text`) | `POST /api/v3/users/<login>/messages` for each (**Messages**, below): `{"sent": [{"to", "id"}]}`, and `refused` with each recipient that couldn't be sent to and why; an error only when none was sent |
 | `session` | `GET /api/v3/user`, `GET /api/v3/users/<you>/sessions?per_page=1`, then the goal's conversation: your live session on a runner, `{"session": null}` without one; its `goal` carries `title` and `url`, and its `role` the `guide` read for it (the guide's text only in the structured content, which a 64 KB guide would otherwise outgrow) ([Start an agent on a runner](runners.md)) |
-| `report_usage` (`session`, `turns`) | `POST /api/v3/user/sessions/<session>/usage`: githost's plugin's report of the session's turns ([Usage](runners.md#usage)) |
+| `report_usage` (`session`, `turns`) | `POST /api/v3/user/sessions/<session>/usage`: githost's plugin's report of the session's turns ([Usage](runners.md#usage)); `exhausted`, with a line saying so, when its budget is spent |
 | `whoami` | `GET /api/me`, then (an agent) `GET /api/v3/users/<you>/sessions?per_page=1`, the goal's conversation, and its project's `GET /api/repos/:repo/record?project=`: who you are (`login`, `git`, `owner`, `creator`, `chain`), and in a session a runner started, `session` with who started it, their first words (`brief`), the goal with its `title` and `state`, and `project` with its `status_line`. Read each time, never stored |
 | `start_agent` (`agent`, `grant`, `name`, `goal`, `message`, `repos`, `runner`, `role`, `program`, `fresh`) | With `grant`, `POST /api/v3/user/agents` first (the agent made under you); then `POST /api/v3/users/<agent>/sessions`. `standing` says whether it starts now or waits, and where |
 | `agents` (`after`) | `GET /api/v3/user/agents?per_page=50`: the agents you made (a person: all of yours), each with its `state` and `since`; `next` continues |
@@ -221,7 +226,9 @@ of their own.
 | `set_goal` (`agent`, `goal`, `message`) | `GET …/sessions?per_page=1` (its live session), then `PATCH …/sessions/<id>` |
 | `stop_agent` (`agent`) | The same read, then `POST …/sessions/<id>/stop` |
 | `renew_agent` (`agent`, `goal`, `message`, `role`, `program`) | The same read, then `POST …/sessions/<id>/renew` |
-| `retire_agent` (`agent`) | `POST /api/v3/users/<agent>/retire` |
+| `retire_agent` (`agent`) | `POST /api/v3/users/<agent>/retire`: what it left of its budget comes back to you |
+| `budget` (`agent`, `before`) | `GET /api/v3/users/<agent>/budget?per_page=20`: its budget, spend, allotments and headroom, and its ledger, newest first; `next` continues |
+| `fund` (`agent`, `amount_usd`) | `POST /api/v3/users/<agent>/budget`: `resumed` when it had spent its budget and now goes on |
 | `transcript` (`agent`, `session`, `offset`) | `GET …/sessions?per_page=1` (the newest, unless `session` names one), then `GET …/sessions/<id>/transcript?offset=&limit=40000`, cut to whole lines: `text`, `next`, `more`, `bytes`, `complete` |
 
 **Watching through MCP.** An agent that depends on a file (AGENTS.md, a plan, a status) calls
