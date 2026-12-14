@@ -13,7 +13,7 @@ import Time from "../../../../components/Time.astro";
 import Transcript from "../../../../islands/Transcript.tsx";
 import Layout from "../../../../layouts/Layout.astro";
 import { ApiError } from "../../../../lib/api";
-import { agentPath, agentsPath, blobPath, issuePath, treePath, runnersPath, sessionPath, sessionsPath, span } from "../../../../lib/format";
+import { agentPath, agentsPath, blobPath, loginParam, issuePath, treePath, runnersPath, sessionPath, sessionsPath, span } from "../../../../lib/format";
 import { flash, load } from "../../../../lib/page";
 import { issueFilePath } from "../../../../lib/record";
 import { endedWords, failedWhy, goalWords, listRunners, usageWords, loadSessions, readTranscript, shownState, transcriptApi, type Runner } from "../../../../lib/sessions";
@@ -22,7 +22,7 @@ import { sessionActs } from "../../../../lib/acts";
 import Icon from "../../../../components/Icon.astro";
 import { loadAccount } from "../../../../lib/users";
 
-const name = Astro.params.name!;
+const name = loginParam(Astro.params.name);
 const id = Astro.params.id!;
 const { api, me } = Astro.locals;
 const offset = Math.max(0, Number(Astro.url.searchParams.get("offset") ?? 0) || 0);
