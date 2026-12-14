@@ -107,18 +107,20 @@ export async function events(
 
 /**
  * A member (`rid` 0) or collaborator (`rid`, the repository's id) of `owner`'s tenant was just
- * removed, by the event `seq` (the org's `member_removed`, the repository's `member removed`): their home tenant drops what it holds now, in
- * this request (program reads.md, "Leaving hides at once"), so their next read already lacks it.
- * Living elsewhere, their home hides its copies; living in the repository's own tenant, that
- * tenant revokes the grant its reads rank by, which otherwise waits for the event. One directory
- * query (on the primary: the request just wrote) and one Tenant DO call.
+ * removed, by the event `seq` (the org's `member_removed`, the repository's `member removed`).
+ * Everything that reads access from the index sees it now, in this request (program reads.md,
+ * "Leaving hides at once"), not when the queue applies the event: the owner's tenant revokes
+ * the membership or grant its reads rank by (lists, search, readersOf, which decides whether a
+ * fork's pushes still reach the person's pull requests), and their home, when it is another
+ * tenant, hides its copies. One directory query (on the primary: the request just wrote), then
+ * one or two Tenant DO calls at once.
  */
 export async function hideRemoved(
   env: Env,
   login: string,
   owner: string,
   rid: number,
-  seq?: number,
+  seq: number,
 ): Promise<void> {
   const m = await tenantsOfLogins(env.accounts, [login, owner]);
   const home = m?.get(login.toLowerCase());
@@ -126,11 +128,13 @@ export async function hideRemoved(
     owner.toLowerCase() === "acceptance"
       ? ACCEPTANCE_TENANT
       : m?.get(owner.toLowerCase());
-  if (home === undefined || t === undefined) return;
-  if (home !== t)
-    await tenantStub(env, home).hide(home, login, t, rid, Date.now());
-  else if (seq !== undefined)
-    await tenantStub(env, t).revoke(t, rid, login, seq);
+  if (t === undefined) return;
+  await Promise.all([
+    tenantStub(env, t).revoke(t, rid, login, seq),
+    home !== undefined && home !== t
+      ? tenantStub(env, home).hide(home, login, t, rid, Date.now())
+      : null,
+  ]);
 }
 
 type PrincipalRow = {
