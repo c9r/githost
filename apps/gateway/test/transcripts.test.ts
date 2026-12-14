@@ -434,7 +434,7 @@ describe("a program's .githost/config says how its sessions' transcripts are kep
     });
   async function startOn(p: string, repo: string) {
     const person = await user(p);
-    const agent = `${p}-agent`;
+    const agent = `${p}/${p}-agent`;
     await ok("POST", "/api/v3/user/agents", { login: agent }, person);
     const r = await ok("POST", "/api/v3/user/runners", { name: "box" }, person);
     const runner = as(String(r.token));
