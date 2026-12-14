@@ -39,7 +39,11 @@ const crumbs = [
   ...(section === undefined ? [] : [{ label: section.label, href: sectionHome?.href ?? "/docs" }]),
 ];
 const h2s = page.headings.filter((h) => h.depth === 2);
-// "On this page": the h2s; an h3 shows only while the reader is in its h2 (the script below).
+const h3s = page.headings.filter((h) => h.depth === 3);
+// "On this page": the page's sections. Three or more h2s: the h2s, an h3 showing only while the
+// reader is in its h2 (the script below). Fewer h2s but three or more h3s (the API reference puts
+// its endpoints under h3s): every h2 and h3, all shown, so the longest pages aren't the ones without
+// an outline; an h3 with no h2 above it stands at the top level.
 let under = "";
 const toc =
   h2s.length >= 3
@@ -49,7 +53,14 @@ const toc =
           if (h.depth === 2) under = h.slug;
           return { ...h, under };
         })
-    : [];
+    : h3s.length >= 3
+      ? page.headings
+          .filter((h) => h.depth <= 3)
+          .map((h) => {
+            if (h.depth === 2) under = h.slug;
+            return { ...h, depth: h.depth === 3 && under === "" ? 2 : h.depth, under: "" };
+          })
+      : [];
 ---
 <Layout title={page.id === "index" ? "Docs" : `${page.title} · Docs`} description={page.description} readerHeader="Docs" crumbs={page.id === "index" ? [] : crumbs}>
   <div class:list={["docs", { "has-toc": toc.length > 0 }]}>
@@ -70,7 +81,7 @@ const toc =
         <nav class="docs-toc" aria-labelledby="docs-toc-title">
           <h2 id="docs-toc-title">On this page</h2>
           <ul>
-            {toc.map((h) => <li class={`d${h.depth}`} data-under={h.depth === 3 ? h.under : undefined}><a href={`#${h.slug}`}>{h.text}</a></li>)}
+            {toc.map((h) => <li class={`d${h.depth}`} data-under={h.depth === 3 && h.under !== "" ? h.under : undefined}><a href={`#${h.slug}`}>{h.text}</a></li>)}
           </ul>
         </nav>
       )}
