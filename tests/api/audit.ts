@@ -167,8 +167,8 @@ export const CEILINGS: Record<string, number> = {
   "GET {repo}/assignees/{login}": 4,
   "GET {repo}/branches/{branch}/protection": 3,
   "GET {repo}/issues": 4,
-  "GET {repo}/issues/{n}": 4,
-  "GET {repo}/issues/{n}/comments": 4,
+  "GET {repo}/issues/{n}": 5, // + the issue file by its number on a miss (Repo DO numberedIssue)
+  "GET {repo}/issues/{n}/comments": 5, // as GET issue
   "GET {repo}/issues/{n}/events": 5,
   "GET {repo}/issues/{n}/timeline": 5,
   "GET {repo}/issues/comments": 4,
@@ -198,8 +198,8 @@ export const CEILINGS: Record<string, number> = {
   "GET {v3}/assignees": 4,
   "GET {v3}/branches/{branch}/protection": 2,
   "GET {v3}/issues": 4,
-  "GET {v3}/issues/{n}": 4,
-  "GET {v3}/issues/{n}/comments": 4,
+  "GET {v3}/issues/{n}": 5,
+  "GET {v3}/issues/{n}/comments": 5,
   "GET {v3}/issues/{n}/events": 5,
   "GET {v3}/issues/{n}/timeline": 5,
   "GET {v3}/issues/comments": 4,
@@ -238,15 +238,15 @@ export const CEILINGS: Record<string, number> = {
   "POST {repo}/conversations/{subject}/promote": 8, // as PATCH: the target, then ≤ 2 rounds of the file read and one commit
   "PATCH {repo}/conversations/{subject}/entries/{entry}": 8, // as PATCH: a comment file's read and commit, ≤ 2 rounds
   "DELETE {repo}/conversations/{subject}/entries/{entry}": 8,
-  "PATCH {repo}/issues/{n}": 6,
+  "PATCH {repo}/issues/{n}": 11, // an issue file: the miss, the file, its conversation's PATCH (≤ 5 past auth), the file again
   "PATCH {repo}/issues/comments/{n}": 6,
   "PATCH {repo}/labels/{name}": 4,
   "PATCH {repo}/pulls/{n}": 7,
-  "PATCH {v3}/issues/{n}": 7,
+  "PATCH {v3}/issues/{n}": 11,
   "PATCH {v3}/pulls/{n}": 7,
   "POST {repo}/issues": 6,
   "POST {repo}/issues/{n}/assignees": 6,
-  "POST {repo}/issues/{n}/comments": 5,
+  "POST {repo}/issues/{n}/comments": 9, // an issue file: the miss, the file, its conversation's POST entries (≤ 4 past auth)
   "POST {repo}/issues/{n}/labels": 5,
   "POST {repo}/issues/{n}/reactions": 6,
   "POST {repo}/issues/comments/{n}/reactions": 6,
@@ -259,7 +259,7 @@ export const CEILINGS: Record<string, number> = {
   "POST {repo}/pulls/{n}/reviews": 8,
   "POST {repo}/pulls/{n}/suggestions": 9,
   "POST {v3}/issues": 6,
-  "POST {v3}/issues/{n}/comments": 5,
+  "POST {v3}/issues/{n}/comments": 9,
   "POST {v3}/issues/{n}/labels": 5,
   "POST {v3}/labels": 4,
   "POST {v3}/milestones": 4,

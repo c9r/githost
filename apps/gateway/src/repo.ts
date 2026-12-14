@@ -2127,6 +2127,18 @@ export class Repo extends CountedDurableObject<Env> {
     return convRead.readConversation(this.sql, id, cursor);
   }
 
+  /**
+   * The issue file a number names (record.ts numberedFile), read as a conversation (its first
+   * page): GitHub's issue routes answer with it where no database issue has the number. DO SQL only.
+   */
+  async numberedIssue(n: number): Promise<conv.Conversation | null> {
+    record.recordFirst(this.sql);
+    const path = record.numberedFile(this.sql, n);
+    return path === null
+      ? null
+      : convRead.readConversation(this.sql, { kind: "file", path }, "");
+  }
+
   /** GET …/conversations (conversations/read.ts listSubjects): one query, DO SQL only. */
   async subjects(filter: conv.SubjectFilter): Promise<conv.SubjectPage> {
     record.recordFirst(this.sql);

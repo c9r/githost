@@ -607,7 +607,7 @@ type Subject = {
   created: string | null; updated: string | null; // updated: the later of the last change and the newest comment; null when neither is known
   comments: number;
   path: string | null; project: string | null; branch: string | null;  // file subjects
-  number: number | null;                                                // database subjects
+  number: number | null;        // a database issue's; an issue file's own (Numbers for issue files, below); null for a file the index hasn't numbered
 };
 type Entry = { id: string /* a file's path, or a comment's id */; author: Who | null; at: string | null;
                markdown: string; truncated: boolean /* past 16 KiB: the whole file is at its path */;
@@ -790,6 +790,32 @@ subrequests at most).
   its own state). Items in fenced code don't count. The parent's blob is
   compare-and-swapped, and a taken child name takes the next (`-2`), once, then 409. 422 when
   there's no such unticked item, or for a database issue. 201 `{subject, commit}`: the child.
+
+### Numbers for issue files
+
+Every issue file has a number, from the same sequence as the repository's database issues and
+pull requests, so `#12` names one thing whichever kind it is. A file gets its number when the
+index first sees it, and keeps it for as long as it keeps its path; a file renamed is a new
+issue, with a new number. Files already indexed when numbering arrived took the next numbers
+after the database's, in path order. A file's `subject.number` says it.
+
+GitHub's issue routes answer for a number that names an issue file (GraphQL's `issue` reads
+through them too), so a client can view, close, reopen and comment on one by its number:
+
+- `GET /issues/<n>` answers GitHub's issue JSON from the index: the title, the opening's text as
+  `body`, state, labels, assignees and comment count from the file, `html_url` its page, and
+  `githost: {path, branch}` naming it. A file has no milestone, reactions or lock.
+- `GET /issues/<n>/comments` answers the comments on its conversation's first page (the first
+  50), each with `githost: {path}`, the entry to edit or delete it by.
+- `POST /issues/<n>/comments` with `{body}` is a comment file, as `POST …/conversations/<subject>/entries`.
+- `PATCH /issues/<n>` with `state`, `labels`, `assignees` (or `assignee`) sets them in the file's
+  front matter, as `PATCH …/conversations/<subject>`, and answers the issue as it now reads. A
+  `title` or `body` is a 422: they are the file's text, changed by a commit.
+
+The database is asked first; only a number it doesn't hold costs one more Repo DO read, and a
+write by number costs that read again after its commit (ceilings: 5 for a read, 9 for a comment,
+11 for a `PATCH`). `GET /issues` lists database issues only, as before; `GET …/conversations`
+lists both.
 
 ### Decisions: `GET /api/repos/:repo/decisions/<path>`
 Readers of the repository. The repository's `authorize` plus one Repo DO read (4 subrequests at

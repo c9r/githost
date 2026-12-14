@@ -574,6 +574,36 @@ export async function collabAudit(t: Helpers) {
         "a comment edited",
       );
       eq((await call("DELETE", entry, as)).status, 200, "a comment deleted");
+      // The issue file by its number through GitHub's issue routes: each misses the database, then
+      // reads the file (docs/api/record.md "Numbers for issue files"); writes go through its conversation.
+      const conv = await ok<{ subject: { number: number | null } }>(
+        "GET",
+        `${api}/${subject}`,
+        as,
+      );
+      const n = must(conv.subject.number ?? undefined, "issues/a.md's number");
+      const issue = `/api/repos/${C}/issues/${n}`;
+      eq((await call("GET", issue, as)).status, 200, "the file by number");
+      eq(
+        (await call("GET", `${issue}/comments`, as)).status,
+        200,
+        "its comments",
+      );
+      eq(
+        (
+          await call("POST", `${issue}/comments`, {
+            ...as,
+            body: { body: "y" },
+          })
+        ).status,
+        201,
+        "a comment by number",
+      );
+      eq(
+        (await call("PATCH", issue, { ...as, body: { state: "open" } })).status,
+        200,
+        "reopened by number",
+      );
     },
   );
 }
