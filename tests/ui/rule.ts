@@ -900,6 +900,9 @@ export function insetRule({ tolerance = 0.5 } = {}): Inset[] {
 // object (tokens.css "Radius"). A sheet joined to a touching sheet (a stack of steps) and a
 // full-bleed bar are parts of a whole; a control keeps its own, smaller radius.
 export function squareRule(): Inset[] {
+  // The radii are the app shell's system, as the inset is (insetRule): the editorial front page
+  // draws its own objects (a speech bubble's tail corner, a board in miniature), so it's left out.
+  if (document.querySelector("main > .page") === null) return [];
   const probe = document.createElement("div");
   probe.style.background = "var(--bg-canvas)";
   probe.style.borderRadius = "var(--radius-container)";
