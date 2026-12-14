@@ -1033,6 +1033,11 @@ await check(
       db.exec(
         "CREATE TABLE IF NOT EXISTS accounts (login TEXT, login_lc TEXT, type TEXT); DELETE FROM accounts",
       );
+      // A directory made in the D1 epoch, as every one this release deploys over is (epoch.ts).
+      db.exec(
+        "CREATE TABLE IF NOT EXISTS instance_meta (k TEXT PRIMARY KEY, v TEXT NOT NULL); " +
+          "INSERT OR IGNORE INTO instance_meta (k, v) VALUES ('storage_epoch', 'd1')",
+      );
       const ins = db.prepare(
         "INSERT INTO accounts (login, login_lc, type) VALUES (?, ?, ?)",
       );
@@ -1076,6 +1081,64 @@ await check(
       "warned with no reserved login held",
     );
     seed([]);
+  },
+);
+
+await check(
+  "the storage epoch: a directory from before the D1 epoch is refused before anything is built or deployed; one marked 'd1' deploys",
+  () => {
+    // The dry run's D1 is a real SQLite file per database (dry-api.ts): set its epoch there.
+    const sql = new DatabaseSync(d1File(acmeState, "acme-accounts"));
+    const had = sql
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('accounts', 'instance_meta')",
+      )
+      .all()
+      .map((r) => String(r.name));
+    sql.exec("CREATE TABLE IF NOT EXISTS accounts (id INTEGER PRIMARY KEY)");
+    sql.exec(
+      "CREATE TABLE IF NOT EXISTS instance_meta (k TEXT PRIMARY KEY, v TEXT NOT NULL)",
+    );
+    const kept = sql
+      .prepare("SELECT v FROM instance_meta WHERE k = 'storage_epoch'")
+      .all()
+      .map((r) => String(r.v));
+    sql.exec("DELETE FROM instance_meta WHERE k = 'storage_epoch'");
+    let refused: string | null = null;
+    let r: ReturnType<typeof selfhost> | undefined;
+    try {
+      r = selfhost("epoch-before", acmeArgs);
+    } catch (e) {
+      refused = (e as Error).message;
+    }
+    sql.exec("INSERT INTO instance_meta (k, v) VALUES ('storage_epoch', 'd1')");
+    try {
+      assert(
+        r === undefined &&
+          refused !== null &&
+          /no upgrade in place/.test(refused) &&
+          /pnpm backup/.test(refused) &&
+          /Nothing was built, applied or deployed/.test(refused),
+        `not refused, or not said plainly: ${refused}`,
+      );
+      const ok = selfhost("epoch-d1", acmeArgs);
+      assert(
+        ok.log.some((l) => l.effect === "deploy"),
+        "a directory in the D1 epoch wasn't deployed",
+      );
+    } finally {
+      // Leave the database as the earlier checks made it.
+      sql.exec("DELETE FROM instance_meta WHERE k = 'storage_epoch'");
+      for (const v of kept)
+        sql
+          .prepare(
+            "INSERT INTO instance_meta (k, v) VALUES ('storage_epoch', ?)",
+          )
+          .run(v);
+      if (!had.includes("instance_meta")) sql.exec("DROP TABLE instance_meta");
+      if (!had.includes("accounts")) sql.exec("DROP TABLE accounts");
+      sql.close();
+    }
   },
 );
 

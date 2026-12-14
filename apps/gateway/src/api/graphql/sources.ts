@@ -47,7 +47,7 @@ export const SOURCE: Record<string, Source> = {
   // and status, and the page of contexts the request's cursor asks for).
   checks: S("checks", 1, "GET /repos/{o}/{r}/commits/{sha}/rollup"),
   // Mutations.
-  createRepository: S("createRepository", 3, "POST /user/repos"), // 4 = authenticate 1 + 3
+  createRepository: S("createRepository", 4, "POST /user/repos"), // 5 = authenticate 1 + 4
   createIssue: S("createIssue", 3, "POST /repos/{o}/{r}/issues"),
   // The write and the comment read back (an issue file's number, missing from the database, then
   // goes through its conversation: not what gh's addComment plans for).

@@ -39,7 +39,13 @@ import { mergeQueue } from "./queue.ts";
 import { pendingReviews } from "./pending.ts";
 import { bypassTeams } from "./bypass-teams.ts";
 import { overlap } from "./overlap.ts";
-import { auditCheck, budgetChecks, installRecorder } from "./budget.ts";
+import {
+  auditCheck,
+  budgetChecks,
+  CEILINGS,
+  installRecorder,
+  PLANS_EXTRA,
+} from "./budget.ts";
 import { unthrottle } from "./unthrottle.ts";
 import {
   must,
@@ -1878,9 +1884,12 @@ async function main() {
           body: { name: "p" },
         });
         eq(made.status, 201, "a repository");
+        // Plans off costs the route's ceiling less what plans add (tests/api/budget.ts).
+        const route = "POST /api/v3/user/repos";
+        const off = (CEILINGS[route] ?? 0) - (PLANS_EXTRA[route] ?? 0);
         expect(
-          Number(made.headers.get("x-githost-subrequests")) <= 4,
-          `no extra call for plans: ${made.headers.get("x-githost-subrequests")}`,
+          Number(made.headers.get("x-githost-subrequests")) <= off,
+          `no extra call for plans: ${made.headers.get("x-githost-subrequests")} (at most ${off})`,
         );
       },
     );

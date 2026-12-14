@@ -1,16 +1,18 @@
-// The signin aspect's rules, over its SQL (signin-sql.ts), run inside the Registry DO's
-// transactions: who may join (the instance's policy over the provider's verified emails),
-// linking and unlinking (never the last), the first-admin claim, and invites.
+// The signin aspect's rules, with no storage of their own: names, domains and emails as an
+// administrator may give them, the settings from their stored values, and who may join (the
+// instance's policy over the provider's verified emails). Its writes are signin-d1.ts.
 
-import type { SqlStorage } from "@cloudflare/workers-types";
 import type * as SignIn from "./signin";
-import * as SignInSql from "./signin-sql";
 
 /** A fresh instance lets nobody join until its administrator says otherwise (the claim aside). */
 const DEFAULT_JOIN: SignIn.JoinMode = "invite";
 const MAX_DOMAINS = 50;
 const DEFAULT_NAME = "githost";
 const MAX_NAME = 60;
+/** Identities one person may link. */
+const MAX_IDENTITIES = 10;
+/** Invites an instance keeps, used or not. */
+const MAX_INVITES = 1000;
 
 /** An instance name as an administrator may set it: trimmed, 1 to 60 characters, no control characters; undefined if not. */
 function normalizeName(n: string): string | undefined {
@@ -23,16 +25,7 @@ function normalizeName(n: string): string | undefined {
     : undefined;
 }
 
-function setName(sql: SqlStorage, name: string): SignIn.Settings {
-  SignInSql.upsertSetting(sql, "name", name);
-  return settings(sql);
-}
-
-function settings(sql: SqlStorage): SignIn.Settings {
-  return settingsFrom((k) => SignInSql.selectSetting(sql, k));
-}
-
-/** The settings from their stored values (JSON-decoded, by key): the Registry's, or D1's copy. */
+/** The settings from their stored values (JSON-decoded, by key), as D1 holds them. */
 function settingsFrom(get: (key: string) => unknown): SignIn.Settings {
   const join = get("join");
   const domains = get("domains");
@@ -52,14 +45,6 @@ function settingsFrom(get: (key: string) => unknown): SignIn.Settings {
 type PolicyChange = Omit<SignIn.Policy, "verifiedEmail"> & {
   verifiedEmail?: boolean;
 };
-
-function setPolicy(sql: SqlStorage, p: PolicyChange): SignIn.Settings {
-  SignInSql.upsertSetting(sql, "join", p.join);
-  SignInSql.upsertSetting(sql, "domains", p.domains);
-  if (p.verifiedEmail !== undefined)
-    SignInSql.upsertSetting(sql, "verifiedEmail", p.verifiedEmail);
-  return settings(sql);
-}
 
 /** A domain as an administrator may list it: `example.com`, lowercased; undefined if it isn't one. */
 function normalizeDomain(d: string): string | undefined {
@@ -84,24 +69,20 @@ function normalizeEmail(e: string): string | undefined {
     : undefined;
 }
 
-/** The login an identity is linked to (recording the sign-in), or null. */
-function lookup(sql: SqlStorage, ext: SignIn.External): string | null {
-  return SignInSql.touchIdentity(sql, ext, ext.email)?.login ?? null;
-}
-
 /**
  * May this new person join? Never with a verified email another account already signs in with
- * (they sign in as before and link instead); then the claim, or the instance's policy.
+ * (`inUse`: they sign in as before and link instead); then the claim, or the instance's policy
+ * (`invite`: an open invite for one of their emails, if any).
  */
 function admit(
-  sql: SqlStorage,
+  s: SignIn.Settings,
   ext: SignIn.External,
   claim: boolean,
+  inUse: boolean,
+  invite: SignIn.InviteVal | undefined,
 ): SignIn.Admission {
-  if (SignInSql.anyIdentityWithEmail(sql, ext.emails))
-    return { ok: false, reason: "email_in_use" };
+  if (inUse) return { ok: false, reason: "email_in_use" };
   if (claim) return { ok: true, email: ext.email };
-  const s = settings(sql);
   if (s.join === "open" && !s.verifiedEmail)
     return { ok: true, email: ext.email };
   if (ext.emails.length === 0) return { ok: false, reason: "email_unverified" };
@@ -114,68 +95,9 @@ function admit(
       ? { ok: true, email: hit }
       : { ok: false, reason: "domain" };
   }
-  const inv = SignInSql.selectOpenInvite(sql, ext.emails);
-  return inv !== undefined
-    ? { ok: true, email: inv.email }
+  return invite !== undefined
+    ? { ok: true, email: invite.email }
     : { ok: false, reason: "invite" };
-}
-
-/**
- * Link an identity to `login`, using up an invite for its email if there is one. `at`: the times
- * a restored identity had (scripts/backup.ts), else now.
- */
-function link(
-  sql: SqlStorage,
-  login: string,
-  ext: SignIn.IdentityRef,
-  email: string | null,
-  at?: { createdAt?: number; lastUsedAt?: number | null },
-): "ok" | "already" | "other" | "full" {
-  const had = SignInSql.selectIdentity(sql, ext);
-  if (had !== undefined)
-    return had.login.toLowerCase() === login.toLowerCase()
-      ? "already"
-      : "other";
-  if (
-    SignInSql.selectIdentitiesOf(sql, login).length >= SignInSql.MAX_IDENTITIES
-  )
-    return "full";
-  SignInSql.insertIdentity(sql, {
-    provider: ext.provider,
-    issuer: ext.issuer,
-    subject: ext.subject,
-    login,
-    email,
-    ...at,
-  });
-  if (email !== null && email !== "")
-    SignInSql.useInvite(sql, { email }, login);
-  return "ok";
-}
-
-/**
- * Unlink one of `login`'s identities (by provider and subject), never the last one that still
- * works: a person whose only way in is an identity would lock themselves out (a token stays a
- * recovery path, but not one anyone should need by surprise). `enabled`: the providers enabled now,
- * with their issuers; an identity at any other is no way in.
- */
-function unlink(
-  sql: SqlStorage,
-  login: string,
-  ref: UnlinkRef,
-  enabled: readonly SignIn.IssuerRef[],
-): "ok" | "last" | "missing" {
-  const usable = (i: SignIn.IdentityVal) =>
-    enabled.some((e) => e.provider === i.provider && e.issuer === i.issuer);
-  const mine = SignInSql.selectIdentitiesOf(sql, login);
-  const it = mine.find(
-    (i) => i.provider === ref.provider && i.subject === ref.subject,
-  );
-  if (it === undefined) return "missing";
-  if (usable(it) && mine.filter((i) => i !== it && usable(i)).length === 0)
-    return "last";
-  SignInSql.deleteIdentity(sql, it);
-  return "ok";
 }
 
 /** What a person names when unlinking: the provider and the subject the list shows. */
@@ -184,40 +106,16 @@ interface UnlinkRef {
   readonly subject: string;
 }
 
-/** Mark the instance claimed by `login`; false if someone already has. */
-function claim(sql: SqlStorage, login: string): boolean {
-  if (settings(sql).claimed !== null) return false;
-  SignInSql.upsertSetting(sql, "claimed", {
-    login,
-    at: Date.now(),
-  } satisfies SignIn.Claim);
-  return true;
-}
-
-function invite(
-  sql: SqlStorage,
-  def: SignIn.InviteDef & Partial<SignIn.InviteVal>,
-): "ok" | "exists" | "full" {
-  if (SignInSql.countInvites(sql) >= SignInSql.MAX_INVITES) return "full";
-  return SignInSql.insertInvite(sql, def) !== undefined ? "ok" : "exists";
-}
-
 export type { UnlinkRef };
 export type { PolicyChange };
 export {
+  admit,
   DEFAULT_JOIN,
   MAX_DOMAINS,
-  normalizeName,
-  setName,
-  settings,
-  settingsFrom,
-  setPolicy,
+  MAX_IDENTITIES,
+  MAX_INVITES,
   normalizeDomain,
   normalizeEmail,
-  lookup,
-  admit,
-  link,
-  unlink,
-  claim,
-  invite,
+  normalizeName,
+  settingsFrom,
 };

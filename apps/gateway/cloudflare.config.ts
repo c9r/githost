@@ -22,7 +22,6 @@ import * as entrypoint from "./src/index.ts" with { type: "cf-worker" };
 
 /** The Durable Object classes with storage, each bound under its env.ts name. */
 const CLASSES: readonly (readonly [binding: string, className: string])[] = [
-  ["REGISTRY", "Registry"],
   ["REPO", "Repo"],
   ["ACCOUNT", "Account"],
   ["INBOX", "Inbox"],
@@ -142,19 +141,26 @@ export default defineConfig(({ mode }) => {
             exports.durableObject({ storage: "sqlite", container: definition }),
           ]),
         ),
+        // Deleted with the D1-direct directory, with its data: D1 is the directory since (program
+        // projects/platform/notebooks/registry-design.md), and instances cross by backup and restore.
+        Registry: exports.durableObject({ state: "deleted" }),
       },
       env,
-      triggers: r.queues.consumers.map((q) =>
-        triggers.queue({
-          name: q.queue,
-          maxBatchSize: q.maxBatchSize,
-          maxBatchTimeout: q.maxBatchTimeout,
-          maxRetries: q.maxRetries,
-          ...(q.deadLetterQueue !== undefined
-            ? { deadLetterQueue: q.deadLetterQueue }
-            : {}),
-        }),
-      ),
+      triggers: [
+        // The directory's sweep (src/directory/sweep.ts): creates and deletes a request left unfinished.
+        triggers.scheduled({ schedule: "*/5 * * * *" }),
+        ...r.queues.consumers.map((q) =>
+          triggers.queue({
+            name: q.queue,
+            maxBatchSize: q.maxBatchSize,
+            maxBatchTimeout: q.maxBatchTimeout,
+            maxRetries: q.maxRetries,
+            ...(q.deadLetterQueue !== undefined
+              ? { deadLetterQueue: q.deadLetterQueue }
+              : {}),
+          }),
+        ),
+      ],
       // The subrequest limit: plat-record supplies `subrequests`, with the test that ties it to
       // src/budget.ts.
       limits: {},

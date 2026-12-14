@@ -15,7 +15,7 @@ import { mirrorSync } from "../mirror-sync";
  * next run. Anything else, including no SETUP_TOKEN, a wrong token or an expired one, gets the
  * same 404, so the route says nothing about itself.
  *
- * Subrequests: mirrorSync's, one DO call per writer (a fixed list).
+ * Subrequests: mirrorSync's three.
  */
 export async function setupRoute(
   req: Request,

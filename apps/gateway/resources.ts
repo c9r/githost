@@ -6,7 +6,7 @@
 // instance's own resources come resolved from scripts/selfhost (names prefixed, D1 ids set, images
 // pinned), in the same shape, and the config takes those over these.
 
-/** A D1 database. Its writer Durable Objects apply its migrations (src/d1migrate.ts). */
+/** A D1 database. Its migrations are applied by applyD1 (src/d1-schema.ts): locally by serve and the tests, in production by the post-deploy /-/setup/migrate. */
 export interface D1Resource {
   readonly binding: string;
   readonly name: string;

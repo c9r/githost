@@ -2,12 +2,12 @@
 // view is one Tenant DO call, the caller's home (their own tenant, with what other tenants feed it)
 // or the tenant a repository or owner belongs to. Which tenant is the directory's business: a
 // caller's home comes with its credential (a person's account id, a Bot's owner's), an owner's from
-// DB_ACCOUNTS (one query through the request's session) unless the caller already has its id.
+// the accounts D1 (one query through the request's session) unless the caller already has its id.
 
 import { type Env, tenantStub } from "../env";
 import { query } from "../d1";
 import { tenantsOfLogins } from "../registry-client";
-import type { PrincipalItem } from "../registry";
+import type { PrincipalItem } from "../directory/directory";
 import type { Subject } from "../auth/can";
 import { ACCEPTANCE_TENANT, CursorGone } from "../tenant";
 import type { EventQuery, OutEvent, Reader } from "./feed";
@@ -26,7 +26,7 @@ export function homeOf(s: Subject): number | undefined {
   return s.id;
 }
 
-/** The tenant of the account `login` (any case), from DB_ACCOUNTS, or undefined. One query (none for the built-in org). */
+/** The tenant of the account `login` (any case), from the accounts D1, or undefined. One query (none for the built-in org). */
 export async function tenantOfLogin(
   env: object,
   login: string,

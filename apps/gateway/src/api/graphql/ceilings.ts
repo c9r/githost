@@ -7,7 +7,7 @@
 export const GRAPHQL_CEILINGS: Record<string, number> = {
   UserCurrent: 1, // authenticate only
   RepositoryInfo: 6, // + GET repo (3)
-  RepositoryCreate: 4, // authenticate 1 + POST /user/repos 3
+  RepositoryCreate: 5, // authenticate 1 + POST /user/repos 4 (the D1 directory: claim, then settle after the Repo DO)
   IssueRepositoryInfo: 6,
   IssueCreate: 6,
   IssueList: 4,

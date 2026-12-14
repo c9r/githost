@@ -6,7 +6,6 @@
   "compatibility_flags": ["nodejs_compat"],
   "durable_objects": {
     "bindings": [
-      { "name": "REGISTRY", "class_name": "Registry" },
       { "name": "REPO", "class_name": "Repo" },
       { "name": "ACCOUNT", "class_name": "Account" },
       { "name": "INBOX", "class_name": "Inbox" },
@@ -35,6 +34,8 @@
     { "tag": "v10", "deleted_classes": ["Search"] },
     // One per registered runner: its jobs and its view of its sessions (src/runners).
     { "tag": "v11", "new_sqlite_classes": ["RunnerQueue"] },
+    // The directory is D1 (src/directory/): the Registry and its data go.
+    { "tag": "v12", "deleted_classes": ["Registry"] },
   ],
   // Events (MODEL.md §5, src/events/queue.ts): Repo DOs send to githost-events; the router fans
   // out to the downstream queues. max_batch_timeout 0: deliver as soon as anything is there.
@@ -169,14 +170,17 @@
       "simple": { "limit": 60, "period": 60 },
     },
   ],
-  // Global reads (program reads.md): D1 databases scoped by what belongs together, each a read
-  // copy its writer DO mirrors to (src/mirror.ts). Migrations: one directory per database,
-  // applied by the writer DO on first use (src/d1migrate.ts). Local ids are placeholders.
+  // The directory's sweep (src/directory/sweep.ts): creates and deletes a request left unfinished.
+  "triggers": { "crons": ["*/5 * * * *"] },
+  // The directory (src/directory/; program reads.md), its own source of truth. Migrations: one
+  // directory per database, applied by the deploy (`wrangler d1 migrations apply`) and locally by
+  // serve and the tests (src/d1-schema.ts). Local ids are placeholders.
   "d1_databases": [
     {
       "binding": "accounts",
       "database_name": "githost-accounts",
       "database_id": "local-accounts",
+      "migrations_dir": "migrations/d1-accounts",
     },
   ],
   // Push hooks (src/pushhooks/): a repository's .githost/register.ts runs in a Dynamic Worker,

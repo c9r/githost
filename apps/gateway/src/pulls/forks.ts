@@ -12,7 +12,7 @@ import { adopt } from "../forks/adopt";
 import type { Env } from "../env";
 import { repoStub, tenantStub } from "../env";
 import { tenantOfRepo } from "../events/tenant-reads";
-import type { Kind } from "../registry";
+import type { Kind } from "../directory/directory";
 import { actorId, type RepoEvent } from "../events/emit";
 import { parseRepo, storageKey } from "../accounts/names";
 

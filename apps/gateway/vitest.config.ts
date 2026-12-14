@@ -31,7 +31,8 @@ export default defineConfig({
   // a clock, so the timeout only says a test hung. The gate runs this suite beside a dozen others,
   // which stretches a test of 1-3 s past vitest's 5 s default (program
   // projects/platform/issues/ci-test-times-out-under-load.md): a minute, for every test.
-  test: { testTimeout: 60_000 },
+  // test/d1-setup.ts: the directory's D1 schema, before each file (src/d1-schema.ts).
+  test: { testTimeout: 60_000, setupFiles: ["./test/d1-setup.ts"] },
   plugins: [
     cloudflareTest({
       // cloudflare.config.ts, in vitest's mode ("test"), which the config builds as local: no

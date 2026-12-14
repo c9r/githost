@@ -1,26 +1,18 @@
-// The Registry from a Worker (program reads.md): reads from DB_ACCOUNTS through the request's
-// session (src/d1.ts), one query each; writes through the Registry DO, whose answer carries the
-// bookmark the response passes on. Only a write's own checks ask the DO (accountsForWrite).
+// The directory's reads (program reads.md): from D1 through the request's session (src/d1.ts),
+// one query each. Its writes are in src/directory/*-d1.ts and src/signin/signin-d1.ts, and a
+// write's own checks read the primary (accountsForWrite there).
 
 import type { D1Database } from "@cloudflare/workers-types";
-import { query, type Query, wrote } from "./d1";
+import { query } from "./d1";
 import type * as SignIn from "./signin/signin";
-import { settingsFrom } from "./signin/signin-ops";
-import { MAX_IDENTITIES } from "./signin/signin-sql";
-import { registry } from "./env";
-import type { AccountItem, AccountRef, Written } from "./registry";
+import { MAX_IDENTITIES, settingsFrom } from "./signin/signin-ops";
+import {
+  type AccountItem,
+  type AccountRef,
+  accountsQuery,
+  MAX_LOGINS,
+} from "./directory/accounts-d1";
 import type { RepoListItem } from "./events/feed";
-
-/** At most this many logins per lookup (callers page above it). */
-export const MAX_LOGINS = 1000;
-
-export function accountsQuery(logins: string[]): Query<AccountRef[]> {
-  return {
-    // The owner's type by a self-join: always the owner's current row, null once it's renamed or deleted.
-    sql: "SELECT a.id, a.login, a.type, a.owner, o.type AS ownerType FROM accounts a LEFT JOIN accounts o ON o.login_lc = lower(a.owner) WHERE a.login_lc IN (SELECT lower(value) FROM json_each(?))",
-    params: [JSON.stringify(logins.slice(0, MAX_LOGINS))],
-  };
-}
 
 /**
  * lookupAccounts, and for each agent its chain's logins (V2: its creator, theirs, …, ≤ 8, nearest
@@ -118,32 +110,9 @@ export async function directoryRepoPage(
 }
 
 /**
- * Accounts by login from the Registry DO itself, for a write that validates an account an earlier
- * request may just have made (a replica can lag it; the client may send no bookmark). Writes are
- * rare and already call a DO; reads never come here. One DO call.
- */
-export async function accountsForWrite(
-  env: Parameters<typeof registry>[0],
-  logins: string[],
-): Promise<AccountRef[]> {
-  if (logins.length === 0) return [];
-  return registry(env).accountsForWrite(logins);
-}
-
-/** A Registry write's value; its bookmark goes on the response (src/d1.ts). One DO call. */
-export async function registryWrite<T>(
-  env: Parameters<typeof registry>[0],
-  f: (r: ReturnType<typeof registry>) => Promise<Written<T>>,
-): Promise<T> {
-  const w = await f(registry(env));
-  wrote("accounts", w.bookmark);
-  return w.value;
-}
-
-/**
  * Every account (people, agents, organizations), by login, a page at a time: the instance's
  * admin listing. Names and flags only; credentials live in Account DOs. One D1 query, at most 500 rows.
- * (The accounts export reads the Registry DO instead: Registry.exportAccounts.)
+ * (The accounts export reads the primary instead: exportAccounts in directory/accounts-d1.ts.)
  */
 export async function accountPage(
   env: object,
@@ -183,8 +152,8 @@ export const MAX_TENANT_LOGINS = 500;
  * The tenants of accounts by login (lowercased → tenant id), for the consumers that route by
  * tenant (src/events/queue.ts) and the Index's backfill. Read from D1's primary: an account made a
  * moment ago (its first events are in the batch) is there, and these callers are off the request
- * path. Unknown logins are left out. One D1 query (none for none). Null when DB_ACCOUNTS doesn't
- * have the directory's tenants yet (the Registry hasn't migrated it since a deploy).
+ * path. Unknown logins are left out. One D1 query (none for none). Null when the accounts D1 doesn't
+ * have the directory's tenants yet (its migrations haven't run since a deploy).
  */
 export async function tenantsOfLogins(
   db: D1Database,
@@ -205,7 +174,7 @@ export async function tenantsOfLogins(
       .all<{ login: string; tenant: number }>();
     return new Map(rows.results.map((r) => [r.login, r.tenant]));
   } catch (e) {
-    // The Registry hasn't made DB_ACCOUNTS's tables yet: nothing is known.
+    // The accounts D1's tables aren't there yet: nothing is known.
     if (/no such table/i.test(errorText(e))) return null;
     throw e;
   }
@@ -364,10 +333,10 @@ export async function ownersAndAdmins(
 }
 
 /**
- * The instance's sign-in settings (name, join policy, domains, the claim) from D1's copy: one
+ * The instance's sign-in settings (name, join policy, domains, the claim) from D1: one
  * query, no DO, for GET /api/instance (every public front-page view). A setting the copy doesn't
- * have is its default: a new instance's, before the Registry's first write reaches D1 (admission
- * and the claim are decided in the Registry, never from this).
+ * have is its default: a new instance's, before the first write to D1 (admission
+ * and the claim are decided at the write, never from this).
  */
 export async function signinSettings(env: object): Promise<SignIn.Settings> {
   const rows = await query<{ key: string; value: string }>(env, "accounts", {
@@ -387,9 +356,8 @@ export const LAST_USED_STEP_MS = 86_400_000;
 /**
  * A returning sign-in that needs no write: its identity is in D1, used within LAST_USED_STEP_MS,
  * and the provider's email (if it sent one) is the one recorded. The login, or undefined when the
- * Registry must answer (a new identity, a stale stamp, a changed email, or no copy yet). One D1
- * query on the primary, which every Registry write reaches before it returns (each awaits its
- * mirror's flush), so a link or unlink just made is already there.
+ * full sign-in must answer (a new identity, a stale stamp, a changed email, or no row yet). One D1
+ * query on the primary, so a link or unlink just made is already there.
  */
 export async function signinUnchanged(
   db: D1Database,
@@ -414,13 +382,13 @@ export async function signinUnchanged(
     if (ext.email !== null && ext.email !== row.email) return undefined;
     return row.login;
   } catch (e) {
-    // The Registry hasn't made DB_ACCOUNTS's tables yet: the Registry answers.
+    // The accounts D1's tables aren't there yet: the full sign-in answers.
     if (/no such table/i.test(errorText(e))) return undefined;
     throw e;
   }
 }
 
-/** A person's linked identities from D1's copy, oldest first. One D1 query, no DO. */
+/** A person's linked identities from D1, oldest first. One D1 query, no DO. */
 export async function signinIdentities(
   env: object,
   login: string,
