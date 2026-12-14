@@ -2,8 +2,7 @@
 /**
  * One of an agent's sessions in its Sessions tab: a row on the sheet. The lead is its state's disc;
  * the title its goal (or the first words it was given), linking to the session's page; under it,
- * the state in words and since when, where it runs and who started it, and for an ended one how it
- * ended. The start time sits at the right, as a run's does in Actions.
+ * the state in words and since when (or, ended, how it ended), where it ran, and who started it when.
  *
  * @example <SessionItem s={session} runner="studio" renewedBy="ines" />
  */
@@ -42,11 +41,10 @@ const ran = ended && s.endedAt !== null && state !== "failed" ? span(new Date(s.
       )}
       {ran !== "" && <span class="sep-item">ran {ran}</span>}
       <span class="sep-item">on {runner ?? <span class="mono">{s.runner.slice(0, 8)}</span>}</span>
-      <span class="sep-item">started by {s.startedBy}</span>
+      <span class="sep-item">started by {s.startedBy} <Time at={s.startedAt} /></span>
     </p>
     {s.goal !== null && s.message !== null && <p class="session-said">“{s.message}”</p>}
   </div>
-  <span class="session-when"><Time at={s.startedAt} /></span>
 </li>
 <style>
   /* Each "·" belongs to the item after it and sits in the gap before it; an item that starts a line
@@ -55,11 +53,7 @@ const ran = ended && s.endedAt !== null && state !== "failed" ? span(new Date(s.
   .session-item .meta-line > * { position: relative; }
   .sep-item::before { content: "·"; position: absolute; right: 100%; width: var(--sep-gap); text-align: center; color: var(--fg-subtle); }
   .session-said { font-size: var(--text-meta); color: var(--fg-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 60ch; }
-  .session-when { font-size: var(--text-meta); color: var(--fg-muted); white-space: nowrap; align-self: start; line-height: 1.6; }
   .session-ended .item-title { font-weight: var(--fw-normal); }
   .session-failed { color: var(--fg-danger); }
-  @media (max-width: 33.99rem) {
-    .session-item { grid-template-columns: 2rem minmax(0, 1fr); }
-    .session-when { grid-column: 2; }
-  }
+  .session-item { grid-template-columns: 2rem minmax(0, 1fr); }
 </style>

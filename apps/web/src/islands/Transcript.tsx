@@ -283,6 +283,19 @@ export default function Transcript(p: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // The page's header names the state too (server-rendered StateLabel in #ss-state): keep it true.
+  const firstState = useRef(p.state);
+  useEffect(() => {
+    if (state === firstState.current) return;
+    firstState.current = state;
+    const el = document.getElementById("ss-state");
+    const label = el?.querySelector(".state");
+    if (!label) return;
+    const l = lookOf(state, "session");
+    label.className = label.className.replace(/label-\w+/, `label-${l.v}`);
+    label.innerHTML = `<svg class="octicon" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false">${ICONS[l.icon]}</svg>${l.word ?? state}`;
+  }, [state]);
+
   const jump = () => {
     following.current = true;
     setAway(false);
