@@ -117,6 +117,11 @@ describe("an agent's grant shapes its listings", () => {
         { description: `gl ${n} notes` },
         ines,
       );
+      // The repository's own GET carries it, for the Overview (no v3 call).
+      expect(
+        (await ok("GET", `/api/repos/gl-ines%2F${n}`, undefined, ines))
+          .description,
+      ).toBe(`gl ${n} notes`);
     }
     const leadMade = await ok(
       "POST",

@@ -510,6 +510,8 @@ async function repoRoutes(
       record: r.record,
       createdAt: info.createdAt,
       protected: info.protected,
+      // GitHub's `description`, from the same Repo DO call; null when unset.
+      description: r.description,
       grants: !inside
         ? null
         : r.grants.map((g) => ({

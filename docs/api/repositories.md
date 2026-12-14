@@ -35,7 +35,7 @@ site admin's repository in `acceptance` is the acceptance endpoint's, and its gr
 
 ### `GET /api/repos/:repo`
 `{"name", "full_name", "owner", "id", "visibility", "url", "role", "permission", "permissions",
-"defaultBranch", "createdAt", "protected": [pattern], "grants": [{"name", "kind", "role",
+"defaultBranch", "createdAt", "protected": [pattern], "description": string|null, "grants": [{"name", "kind", "role",
 "permission", "refs": [pattern]|null, "paths": [path]|null}], "teams": [{"slug", "role"}], "record": bool}`
 
 `grants` and `teams` are `null` when they're hidden from you: you're reading the repository only
