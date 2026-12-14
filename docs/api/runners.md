@@ -92,6 +92,13 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/users/maya-scr
 `goal` is an issue, `{"repo", "number"}`, or an issue file, `{"repo", "path"}`; `message` (up
 to 10,000 characters) is what the session hears first. Both are optional.
 
+`runner` left out, githost picks one of the owner's runners: an online one (it called in the last
+3 minutes) with room, the most room first, else the one seen most recently, online or not, full or
+not, since its queue holds the start until it has a place. The answer then has `picked`: `{"id",
+"name", "online", "seen_at", "sessions", "capacity"}`, so the starter knows whether the session
+starts now or waits (`sessions` counts the owner's live sessions on it, this one not yet). Only an
+owner with no runner at all is refused.
+
 `repos` (up to 10, each `"owner/name"`) names the repositories the runner clones into the agent's
 folder; left out, it's the goal's repository. The job says who asked for it (`by`), so the
 session hears whose words its first message is.
@@ -104,7 +111,7 @@ work: each repository's ended branch (`{"repo", "ref", "sha"}`), or why its work
 | Request | What it does |
 |---|---|
 | `GET /api/v3/users/<agent>/sessions` | Its compact state (`state`, `since`, `session`) and its sessions, newest first. The agent may read its own. |
-| `POST /api/v3/users/<agent>/sessions` `{"runner", "goal"?, "message"?}` | Start it. → 201 the session, `starting`. 409 while it has a live session; 422 on a runner that isn't its owner's. |
+| `POST /api/v3/users/<agent>/sessions` `{"runner"?, "goal"?, "message"?}` | Start it. → 201 the session, `starting`. 409 while it has a live session; 422 on a runner that isn't its owner's, or, with no `runner`, when its owner has none. |
 | `PATCH …/sessions/<id>` `{"goal", "message"?}` | Set a live session's goal (an issue, an issue file, or `null`) and the words that go with it, recorded as `goal_set_at` and `goal_set_by`, with `goal_version` one more (0 at start). An asleep session is woken to it (`"waking": true` in the answer); a running one hears it as a `goal` notification in its own channel (docs/api/mcp.md), within about 5 seconds, unless the agent set the goal itself. → the session |
 | `POST …/sessions/<id>/renew` `{"goal"?, "message"?}` | A fresh session in the same folder, on the same runner, replacing the live one (which goes to `stopping`). Left out, `goal` carries over; `null` clears it. → 201 the new session. |
 | `POST …/sessions/<id>/stop` | Stop it, keeping its work. → 202; `stopping` until the runner answers, then `ended`. |

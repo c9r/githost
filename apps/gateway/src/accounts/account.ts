@@ -121,6 +121,7 @@ import {
   mintRunnerToken,
   type RunnerCaller,
   type RunnerKind,
+  type RunnerPick,
   type RunnerRow,
   type SessionState,
 } from "../runners/runners";
@@ -140,7 +141,8 @@ export type SessionRefusal =
   | "revoked"
   | "busy"
   | "no-session"
-  | "wrong-runner";
+  | "wrong-runner"
+  | "no-runner";
 
 /**
  * An account's tenant (program reads.md "Tenants"): users and organizations are their own; a Bot
@@ -3708,6 +3710,14 @@ export class Account extends CountedDurableObject<Env> {
     return r === undefined || r.revokedAt !== null ? null : r;
   }
 
+  /** The runner a start that names none goes to (runners-sql.ts pick); null: no runner. */
+  pickRunner(): RunnerPick | null {
+    const a = this.info();
+    if (a === undefined || a.type === "Bot" || a.revokedAt !== null)
+      return null;
+    return RunnersSql.pick(this.sql, Date.now()) ?? null;
+  }
+
   /** Remove a runner: its credential stops at once. The caller revokes its queue too. */
   removeRunner(id: string): boolean {
     return RunnersSql.revoke(this.sql, id, Date.now());
@@ -3748,9 +3758,14 @@ export class Account extends CountedDurableObject<Env> {
     c: SessionsSql.Compact | undefined,
   ): Promise<void> {
     if (c === undefined || a.owner === null) return;
+    // The runner its live session is on, so the owner can count each runner's sessions (pick).
+    const runner =
+      c.session !== null
+        ? (SessionsSql.get(this.sql, c.session)?.runner ?? null)
+        : null;
     await this.env.ACCOUNT.get(
       this.env.ACCOUNT.idFromName(a.owner.toLowerCase()),
-    ).agentSessionState(a.login, c);
+    ).agentSessionState(a.login, c, runner);
   }
 
   /**
@@ -3769,7 +3784,8 @@ export class Account extends CountedDurableObject<Env> {
 
   async startSession(o: {
     id: string;
-    runner: string;
+    /** Null: the owner's pick (runners-sql.ts pick), one call to the owner's Account DO. */
+    runner: string | null;
     by: SessionCaller;
     /** Undefined: a renew keeps its session's goal (none for a start); null: none. */
     goal: Goal | null | undefined;
@@ -3789,6 +3805,9 @@ export class Account extends CountedDurableObject<Env> {
         jobAgent: JobAgent;
         owner: string;
         renewed: SessionsSql.SessionRow | null;
+        /** The runner it's on, and, when the owner's pick chose it, how that runner stands. */
+        runner: string;
+        picked: RunnerPick | null;
       }
     | { refused: SessionRefusal }
   > {
@@ -3798,6 +3817,15 @@ export class Account extends CountedDurableObject<Env> {
     if (!this.mayRun(a, o.by)) return { refused: "not-allowed" };
     if (a.revokedAt !== null || a.retiredAt !== null || a.stopped !== undefined)
       return { refused: "revoked" };
+    let picked: RunnerPick | null = null;
+    if (o.runner === null) {
+      // Before anything is read here: what follows sees this DO as it is after the call.
+      picked = await this.env.ACCOUNT.get(
+        this.env.ACCOUNT.idFromName(a.owner.toLowerCase()),
+      ).pickRunner();
+      if (picked === null) return { refused: "no-runner" };
+    }
+    const runner = o.runner ?? picked!.id;
     const now = Date.now();
     const live = SessionsSql.live(this.sql);
     let renewed: SessionsSql.SessionRow | null = null;
@@ -3810,7 +3838,7 @@ export class Account extends CountedDurableObject<Env> {
         live.state === "starting"
       )
         return { refused: "no-session" };
-      if (live.runner !== o.runner) return { refused: "wrong-runner" };
+      if (live.runner !== runner) return { refused: "wrong-runner" };
       renewed = live;
     }
     const goal = o.goal !== undefined ? o.goal : (renewed?.goal ?? null);
@@ -3822,7 +3850,7 @@ export class Account extends CountedDurableObject<Env> {
         });
       SessionsSql.insert(this.sql, {
         id: o.id,
-        runner: o.runner,
+        runner,
         runnerOwner: a.owner!,
         startedBy: o.by.login,
         goal,
@@ -3857,6 +3885,8 @@ export class Account extends CountedDurableObject<Env> {
       jobAgent: this.jobAgent(a),
       owner: a.owner,
       renewed,
+      runner,
+      picked,
     };
   }
 
@@ -4297,8 +4327,12 @@ export class Account extends CountedDurableObject<Env> {
   }
 
   /** On an owner's Account DO: an agent's compact state in its list. */
-  agentSessionState(login: string, c: SessionsSql.Compact): boolean {
-    return SessionsSql.setListed(this.sql, login, c);
+  agentSessionState(
+    login: string,
+    c: SessionsSql.Compact,
+    runner: string | null = null,
+  ): boolean {
+    return SessionsSql.setListed(this.sql, login, c, runner);
   }
 
   // ---- billing (src/billing: an aspect of this DO; off unless Stripe is configured) ----

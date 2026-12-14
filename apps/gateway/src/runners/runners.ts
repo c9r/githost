@@ -18,6 +18,21 @@ export const MAX_CAPACITY = 64;
 export const DEFAULT_CAPACITY = 4;
 
 /** A runner as its owner's Account DO keeps it (the credential only as its hash). */
+/** A runner is online when it called within this long (its takes long-poll ≤ 50 s; last use is touched once a minute). */
+export const ONLINE_MS = 3 * 60_000;
+
+/** The runner a start that names none goes to, and how it stands. */
+export interface RunnerPick {
+  readonly id: string;
+  readonly name: string;
+  readonly capacity: number;
+  /** Its owner's agents with a live session on it. */
+  readonly live: number;
+  /** When it last called githost; null: never. */
+  readonly seenAt: number | null;
+  readonly online: boolean;
+}
+
 export interface RunnerRow {
   readonly id: string;
   readonly name: string;

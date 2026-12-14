@@ -3,7 +3,12 @@
 // authenticates as no account, so the Account's verify() must never find it.
 import type { Migration } from "../migrate";
 import runners0001 from "../../migrations/runners/0001-runners.sql";
-import type { RunnerKind, RunnerRow } from "./runners";
+import {
+  ONLINE_MS,
+  type RunnerKind,
+  type RunnerPick,
+  type RunnerRow,
+} from "./runners";
 
 export const migrations: readonly Migration[] = [
   { aspect: "runners", version: 1, name: "runners", sql: runners0001 },
@@ -114,4 +119,47 @@ export function byHash(
   if (r.last_used_at === null || now - r.last_used_at > 60_000)
     sql.exec("UPDATE runners SET last_used_at = ? WHERE id = ?", now, r.id);
   return rowOf(r);
+}
+
+/**
+ * The runner a start that names none goes to: an online one with room (the most room, then the
+ * most recently seen), else the most recently seen, online or not, full or not: its queue holds
+ * the start until it has a place. Undefined only when the account has no runner. Each runner's
+ * live sessions are counted from its owner's list of agents (sessions-sql.ts setListed): one read.
+ */
+export function pick(sql: SqlStorage, now: number): RunnerPick | undefined {
+  const rows = sql
+    .exec<{
+      id: string;
+      name: string;
+      capacity: number;
+      last_used_at: number | null;
+      live: number;
+    }>(
+      `SELECT r.id, r.name, r.capacity, r.last_used_at,
+         (SELECT count(*) FROM agents a WHERE a.session_runner = r.id) AS live
+       FROM runners r WHERE r.revoked_at IS NULL LIMIT 100`,
+    )
+    .toArray()
+    .map((r): RunnerPick => ({
+      id: r.id,
+      name: r.name,
+      capacity: r.capacity,
+      live: r.live,
+      seenAt: r.last_used_at,
+      online: r.last_used_at !== null && now - r.last_used_at < ONLINE_MS,
+    }));
+  const seen = (r: RunnerPick) => r.seenAt ?? -1;
+  rows.sort((x, y) => {
+    const rx = x.online && x.live < x.capacity;
+    const ry = y.online && y.live < y.capacity;
+    if (rx !== ry) return rx ? -1 : 1;
+    if (rx) {
+      const room = y.capacity - y.live - (x.capacity - x.live);
+      if (room !== 0) return room;
+    }
+    const by = seen(y) - seen(x);
+    return by !== 0 ? by : x.id < y.id ? -1 : 1;
+  });
+  return rows[0];
 }

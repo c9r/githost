@@ -506,8 +506,14 @@ describe("starting an agent on a runner", () => {
     expect(await take(other.runner)).toBeNull();
     // Bad input.
     expect(
-      (await call("POST", `/api/v3/users/${agent}/sessions`, {}, person))
-        .status,
+      (
+        await call(
+          "POST",
+          `/api/v3/users/${agent}/sessions`,
+          { runner: "not-a-runner" },
+          person,
+        )
+      ).status,
     ).toBe(422);
     expect(
       (
@@ -569,5 +575,60 @@ describe("starting an agent on a runner", () => {
     });
     // The person sees it too, and its list row.
     expect((await sessions(person, sub)).state).toBe("starting");
+  });
+});
+
+describe("a start that names no runner", () => {
+  it("goes to the owner's online runner with room, else the one seen last, and says how it stands", async () => {
+    const person = await user("ss-pick");
+    for (const a of ["ss-pick-a", "ss-pick-b", "ss-pick-c"])
+      await ok("POST", "/api/v3/user/agents", { login: a }, person);
+    // No runner at all: the only refusal.
+    const none = await call(
+      "POST",
+      "/api/v3/users/ss-pick-a/sessions",
+      {},
+      person,
+    );
+    expect(none.status).toBe(422);
+    expect(String(none.json.message)).toContain("no runner");
+    const reg = async (name: string) => {
+      const r = await ok(
+        "POST",
+        "/api/v3/user/runners",
+        { name, capacity: 1 },
+        person,
+      );
+      return { id: String(r.id), cred: as(String(r.token)) };
+    };
+    const one = await reg("one");
+    const two = await reg("two");
+    // `one` calls in: online, with room.
+    await ok("GET", "/api/runner", undefined, one.cred);
+    const a = await ok("POST", "/api/v3/users/ss-pick-a/sessions", {}, person);
+    expect(a).toMatchObject({
+      runner: one.id,
+      picked: {
+        id: one.id,
+        name: "one",
+        online: true,
+        sessions: 0,
+        capacity: 1,
+      },
+    });
+    // `one` is full and `two` never called: the start still queues, on the one seen last.
+    const b = await ok("POST", "/api/v3/users/ss-pick-b/sessions", {}, person);
+    expect(b).toMatchObject({
+      runner: one.id,
+      picked: { name: "one", online: true, sessions: 1, capacity: 1 },
+    });
+    expect((await sessions(person, "ss-pick-b")).state).toBe("starting");
+    // `two` calls in: online with room beats full.
+    await ok("GET", "/api/runner", undefined, two.cred);
+    const c = await ok("POST", "/api/v3/users/ss-pick-c/sessions", {}, person);
+    expect(c).toMatchObject({
+      runner: two.id,
+      picked: { name: "two", online: true, sessions: 0 },
+    });
   });
 });
