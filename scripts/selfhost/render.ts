@@ -77,49 +77,47 @@ export const renamer =
   (name: string): string =>
     name.replace(/^githost(?=-)/, prefix);
 
-/** The producers whose queues are sharded by tenant (apps/gateway/src/events/shards.ts). */
-export const SHARDED = [
-  "EVENTS",
-  "INDEX_QUEUE",
-  "CI_QUEUE",
-  "COLLAB_QUEUE",
-  "NOTIFY_QUEUE",
-  "NOTIFY_DELIVER",
-  "HOOKS_QUEUE",
-  "HOOK_DELIVERIES",
-  "PUSHED_QUEUE",
-  "SEARCH_INDEX",
+/** The queues githost sharded by tenant until 2026-12 (`eventShards`), copy i > 0 on `<queue>-i`. */
+export const SHARDED_UNTIL_2026_12 = [
+  "githost-events",
+  "githost-index",
+  "githost-ci",
+  "githost-collab",
+  "githost-notify",
+  "githost-notify-deliver",
+  "githost-hooks",
+  "githost-hook-deliveries",
+  "githost-pushed",
+  "githost-search",
 ];
 
 /**
- * The template with `n` event shards (apps/gateway/src/events/shards.ts): for each of SHARDED, shard
- * i > 0's producer `<binding>_i` on `<queue>-i` with a consumer configured as shard 0's, and
- * EVENT_SHARDS. With 1 it's the template as it is. Applied before everything else reads the
- * template, so the shard queues are provisioned, rendered and kept like any other.
+ * An instance configured with `eventShards` n > 1 from before the event path went to one queue each
+ * (program projects/architecture/events.md): the template, plus a consumer on each of its shard
+ * queues, configured as shard 0's, and nothing that sends to them. Every send goes to shard 0's
+ * queues, and what the copies still hold drains through their consumers (the gateway's consumerFor
+ * takes `<queue>-i` as `<queue>`'s). `draining` lists them, for the run to say: once they're empty,
+ * remove `eventShards` and run again, which drops their consumers and lists the queues as unused.
+ * With n absent or 1 it's the template as it is.
  */
-export function shardTemplate(template: Template, n = 1): Template {
+export function drainShards(
+  template: Template,
+  n = 1,
+): { template: Template; draining: string[] } {
   if (!Number.isInteger(n) || n < 1)
     throw new Error(`eventShards must be a whole number, 1 or more: ${n}`);
   const t = structuredClone(template);
-  if (n === 1) return t;
-  const producers = t.queues?.producers ?? [];
+  const draining: string[] = [];
   const consumers = t.queues?.consumers ?? [];
-  for (const binding of SHARDED) {
-    const p = producers.find((x) => x.binding === binding);
-    const c = consumers.find((x) => x.queue === p?.queue);
-    if (p === undefined || c === undefined)
-      throw new Error(`the template has no ${binding} producer and consumer`);
+  for (const queue of SHARDED_UNTIL_2026_12) {
+    const c = consumers.find((x) => x.queue === queue);
+    if (c === undefined) continue;
     for (let i = 1; i < n; i++) {
-      producers.push({
-        ...p,
-        binding: `${binding}_${i}`,
-        queue: `${p.queue}-${i}`,
-      });
-      consumers.push({ ...c, queue: `${c.queue}-${i}` });
+      consumers.push({ ...c, queue: `${queue}-${i}` });
+      draining.push(`${queue}-${i}`);
     }
   }
-  t.vars = { ...t.vars, EVENT_SHARDS: String(n) };
-  return t;
+  return { template: t, draining };
 }
 
 /** What the template asks to exist in the account. */

@@ -38,7 +38,7 @@ import { isStrict, MAX_REQUEST_BODY } from "./limits";
 import { budgeted, newBudget, runWith } from "./budget";
 import { consume, MAX_BATCH as SEARCH_BATCH } from "./search/consumer";
 import { billingRoutes } from "./billing/billing-service";
-import { afterResponse, withCtx } from "./search/seam";
+import { bestEffort, withCtx } from "./search/seam";
 import { imageProxy, PROXY_PREFIX } from "./imageproxy";
 
 import { WorkerEntrypoint } from "cloudflare:workers";
@@ -376,7 +376,7 @@ async function route(req: Request, env: Env): Promise<Response> {
   if (path.startsWith("/-/setup/")) return setupRoute(req, env, url);
   // External images in rendered Markdown, through the signed image proxy (imageproxy.ts).
   if (path.startsWith(PROXY_PREFIX))
-    return imageProxy(req, env, url, afterResponse);
+    return imageProxy(req, env, url, bestEffort);
   // Billing (billing/billing-service.ts): 404 unless Stripe is configured. Stripe's webhook calls are
   // signed, not authenticated, so they skip the meter (an anonymous caller's limit would refuse
   // Stripe's retries); an account's checkout and portal are metered as writes.
@@ -521,9 +521,10 @@ export const CONSUMERS: Record<string, Consumer> = {
 /**
  * A queue's consumer, by its role: a self-hosted instance names its queues `<prefix>-<role>`
  * (scripts/selfhost/render.ts renamer; `githost` by default, another for a staging instance), and
- * wrangler adds `-preview` to a preview's. An `events` or `index` shard past the first ends `-<i>`
- * (events/shards.ts). The longest role the name ends with wins, so `notify-deliver` is never taken
- * for another.
+ * wrangler adds `-preview` to a preview's. A queue left from the event shards githost had until
+ * 2026-12 ends `-<i>`: consumed as its role's while it drains (scripts/selfhost/render.ts
+ * drainShards). The longest role the name ends with wins, so `notify-deliver` is never taken for
+ * another.
  */
 export function consumerFor(queue: string): Consumer | undefined {
   const name = queue.replace(/-preview$/, "").replace(/-\d+$/, "");

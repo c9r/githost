@@ -149,7 +149,7 @@ The first run takes a few minutes. A new custom domain needs a minute or two for
 | `push.subject` | | A `mailto:` or `https:` address where the browser vendors' push services can reach whoever runs the instance ([Push notifications](push.md)). Default: the instance's origin. |
 | `acceptance` | `--acceptance` | Turns on the `/acceptance/*` administration interface used by githost's test battery, and prints its token once. Off by default. Without it, those routes answer 404. |
 | `rateLimitNamespace` | | The anonymous rate limiter's `namespace_id` (default 1001). It must be unique in the account. |
-| `eventShards` | | How many copies of the event path's queues carry the instance's events (default 1). The event path is `events`, `index`, `ci`, `collab`, `notify`, `notify-deliver`, `hooks`, `hook-deliveries`, `pushed` and `search`, so each shard adds ten queues. Each tenant's events go through one copy of each queue, and a queue takes up to 5,000 messages a second, so raise this as the instance's event rate nears that, or its notifications near a quarter of it ([ARCHITECTURE.md](../../ARCHITECTURE.md), "Events and queues"). Raise it, but don't lower it: lowering it stops the consumers of the queues it drops, and leaves the messages waiting in them undelivered. |
+| `eventShards` | | No longer used: githost's queues aren't sharded. An instance that had it set drains its shard queues on the next deploy, then you remove it ([Upgrading](upgrading.md#event-shards)). |
 
 ## Rotating secrets
 

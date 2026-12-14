@@ -396,40 +396,33 @@ await check(
       gw.ratelimits.every((x) => x.namespace_id === "4242"),
       "rate limit namespace",
     );
-    // Three event shards (apps/gateway/src/events/shards.ts): shards 1 and 2 of events and index
-    // created, bound and consumed as shard 0 is, and EVENT_SHARDS set.
-    const sharded =
+    // eventShards 3, from before one queue each (scripts/selfhost/render.ts drainShards): shards 1
+    // and 2 of each queue drain through consumers configured as shard 0's, nothing sends to them,
+    // and the run says to remove eventShards once they're empty.
+    const queues =
       generated<Template>("apps/gateway/wrangler.selfhost-dry-run.jsonc")
         .queues ?? {};
+    assert(gw.vars.EVENT_SHARDS === undefined, "EVENT_SHARDS is set");
     assert(
-      gw.vars.EVENT_SHARDS === "3",
-      `EVENT_SHARDS ${String(gw.vars.EVENT_SHARDS)}`,
+      queues.producers?.every((p) => !/-\d+$/.test(p.queue)) === true,
+      `a producer on a shard queue: ${JSON.stringify(queues.producers)}`,
     );
-    for (const [binding, queue] of [
-      ["EVENTS", "acme-events"],
-      ["INDEX_QUEUE", "acme-index"],
-    ] as const) {
-      const c0 = sharded.consumers?.find((c) => c.queue === queue);
+    for (const queue of ["acme-events", "acme-index", "acme-notify-deliver"]) {
+      const c0 = queues.consumers?.find((c) => c.queue === queue);
       for (const i of [1, 2]) {
-        assert(
-          r2.created.includes(`queue ${queue}-${i}`),
-          `queue ${queue}-${i} not created`,
-        );
-        assert(
-          sharded.producers?.some(
-            (p) =>
-              p.binding === `${binding}_${i}` && p.queue === `${queue}-${i}`,
-          ) === true,
-          `no ${binding}_${i} producer on ${queue}-${i}`,
-        );
-        const c = sharded.consumers?.find((x) => x.queue === `${queue}-${i}`);
+        const c = queues.consumers?.find((x) => x.queue === `${queue}-${i}`);
         assert(
           c0 !== undefined &&
             JSON.stringify({ ...c, queue }) === JSON.stringify(c0),
-          `${queue}-${i}'s consumer isn't configured as ${queue}'s: ${JSON.stringify(c)}`,
+          `${queue}-${i} doesn't drain as ${queue} does: ${JSON.stringify(c)}`,
         );
       }
     }
+    assert(
+      r2.stdout.includes("eventShards is set") &&
+        r2.stdout.includes("acme-events-1"),
+      "the run doesn't say to remove eventShards once its queues drain",
+    );
     assert(
       [...gw.queues.producers, ...gw.queues.consumers].every(
         (q) =>

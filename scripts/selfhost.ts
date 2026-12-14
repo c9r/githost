@@ -73,7 +73,7 @@ import {
   GENERATED_HEADER,
   renamer,
   renderGateway,
-  shardTemplate,
+  drainShards,
   renderWeb,
   resourcesOf,
   type BuiltWeb,
@@ -371,14 +371,23 @@ process.on("exit", () => {
 });
 
 try {
-  // With the instance's event shards: provisioned, rendered and kept like the template's own queues.
-  const template = shardTemplate(
+  // An instance with eventShards from before one queue each: its shard queues drain through
+  // consumers of their own, kept like the template's queues until eventShards goes.
+  const { template, draining } = drainShards(
     parseJsonc<Template>(
       readFileSync(flags.template, "utf8"),
       relative(root, flags.template),
     ),
     cfg.eventShards,
   );
+  if (draining.length > 0)
+    say(
+      `\n  ⚠ eventShards is set: githost no longer shards its queues, so nothing sends to ${draining
+        .map(rn)
+        .join(
+          ", ",
+        )}.\n    Their consumers stay while they drain. Once each shows no backlog (dashboard, or \`wrangler queues info\`),\n    remove eventShards from ${flags.config} and run again: their consumers go, and the queues are listed as unused (--prune deletes them).`,
+    );
   const res = resourcesOf(template);
   const created: string[] = [];
   const must = async (args: string[], opts?: RunOptions) => {

@@ -1,6 +1,5 @@
 import { isJsonObject, type Json, type JsonObject, parseJson } from "./json";
 import { gitIdentity, noreplyHost } from "./accounts/git-identity";
-import { eventsFor, keyedQueue, repoKey } from "./events/shards";
 import { CEILINGS } from "./ceilings";
 import { budgetEntryPoints, CountedDurableObject } from "./counted";
 import * as prov from "./provenance/store";
@@ -774,7 +773,7 @@ export class Repo extends CountedDurableObject<Env> {
     markSchemaReady(this.sql);
     this.outbox = new Outbox({
       sql: this.sql,
-      queue: eventsFor(this.env),
+      queue: this.env.EVENTS,
       storage: this.ctx.storage,
       // GET /repos/:o/:r/events reads the newest of them, for up to 90 days (events/emit.ts).
       keepNewest: REPO_EVENTS_MAX,
@@ -2648,13 +2647,8 @@ export class Repo extends CountedDurableObject<Env> {
 
   /** One page of the record feed (repo/record-feed.ts): sent, then forgotten. Null when none are left. */
   private async recordFeedPass(now: number): Promise<number | undefined> {
-    const ident = repoIdentity(this.sql);
-    const id = ident?.id;
-    // This repository's shard (events/shards.ts), as its outbox's.
-    const q =
-      ident === undefined
-        ? undefined
-        : keyedQueue(this.env, "NOTIFY_DELIVER", repoKey(ident));
+    const id = repoIdentity(this.sql)?.id;
+    const q = this.env.NOTIFY_DELIVER;
     // A repository without an id has no key in any Inbox; a host without the queue has no Inboxes to feed.
     if (id === undefined || q === undefined) {
       feedDrop(this.sql);
@@ -2675,7 +2669,7 @@ export class Repo extends CountedDurableObject<Env> {
     const repo = repoIdentity(this.sql);
     if (page === null || repo === undefined) return undefined;
     if (page.items.length > 0) {
-      const notify = keyedQueue(this.env, "NOTIFY_QUEUE", repoKey(repo));
+      const notify = this.env.NOTIFY_QUEUE;
       if (notify === undefined) return undefined;
       const handle = this.meta("name") ?? handleOf(repo.full_name);
       await notify.sendBatch(
@@ -3483,12 +3477,8 @@ export class Repo extends CountedDurableObject<Env> {
   ): Promise<void> {
     const k = `search_asked_${what}`;
     if (Number(this.meta(k) ?? 0) > now - rs.SEARCH_ASK_MS) return;
-    const ident = repoIdentity(this.sql);
-    const q =
-      ident === undefined
-        ? undefined
-        : keyedQueue(this.env as SearchEnv, "SEARCH_INDEX", repoKey(ident));
-    if (q === undefined) return;
+    const q = (this.env as SearchEnv).SEARCH_INDEX;
+    if (q === undefined || repoIdentity(this.sql) === undefined) return;
     this.setMeta(k, String(now));
     const repo = handleOf(full);
     await q

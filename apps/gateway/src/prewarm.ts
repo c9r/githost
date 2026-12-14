@@ -16,7 +16,7 @@
 import { engineFetch } from "./budget";
 import type { Subject } from "./auth/can";
 import type { Env } from "./env";
-import { afterResponse } from "./search/seam";
+import { bestEffort } from "./search/seam";
 
 /** How often one isolate re-warms a repository's engine. */
 export const PREWARM_EVERY_MS = 60_000;
@@ -57,5 +57,5 @@ export function prewarm(
       console.error(`prewarm ${key}: ${(e as Error).message}`);
     },
   );
-  void afterResponse(sent);
+  void bestEffort(sent);
 }

@@ -17,7 +17,6 @@ import type { Principal } from "../registry";
 import { handleOf } from "./names";
 import type { SearchMessage } from "./message";
 import type { QueueBody } from "../events/emit";
-import { keyedQueue } from "../events/shards";
 
 export type { IndexMessage, SearchMessage } from "./message";
 
@@ -33,12 +32,19 @@ export function withCtx<T>(ctx: ExecutionContext | undefined, fn: () => T): T {
   return ctx !== undefined ? requestCtx.run(ctx, fn) : fn();
 }
 
-/** Keep `p` running after the response (the rate limit's late charge, api/v3.ts); awaited where there's no ctx. */
-export function afterResponse(p: Promise<unknown>): Promise<unknown> | null {
+/**
+ * Only for work whose loss costs nothing: `p` keeps running after the response (`waitUntil`), and
+ * if it fails or the isolate goes first it's gone, with a log line and nothing to retry it. Its
+ * uses: the image proxy's cache put (lost: the next request fetches again), the prewarm (lost:
+ * the engine starts cold), and the rate limit's late charge (lost: a request goes uncharged, as
+ * docs/api/rate-limits.md allows). Anything whose loss matters is a task or a queue message
+ * instead. Returns `p` to await where there's no request context (tests), else null.
+ */
+export function bestEffort(p: Promise<unknown>): Promise<unknown> | null {
   const ctx = requestCtx.getStore();
   if (ctx === undefined) return p;
   ctx.waitUntil(
-    p.catch((e) => console.error(`afterResponse: ${(e as Error).message}`)),
+    p.catch((e) => console.error(`bestEffort: ${(e as Error).message}`)),
   );
   return null;
 }
@@ -56,18 +62,9 @@ export async function caller(
   return (await authenticate(env, req)).principal;
 }
 
-/**
- * A repository's `search` producer, by its owner's login (events/shards.ts): a send from outside
- * the queues, which doesn't know the tenant, so it can land in a different shard from the
- * router's; every shard's consumer indexes any repository, so only the spread matters.
- */
-export const searchQueue = (
-  env: Env,
-  repo: string,
-): SearchEnv["SEARCH_INDEX"] =>
-  keyedQueue(env as SearchEnv, "SEARCH_INDEX", {
-    login: repoFullName(repo).split("/")[0]!,
-  });
+/** The `search` producer, or undefined where this deployment has none. */
+export const searchQueue = (env: Env): SearchEnv["SEARCH_INDEX"] =>
+  (env as SearchEnv).SEARCH_INDEX;
 
 /** The Repo DO's name for a repository handle (`<name>` for acceptance, else `owner/name`). */
 export const repoFullName = (handle: string): string =>
@@ -157,23 +154,4 @@ export async function canReposEach(
     actions.some((act) => all[i]?.can(act).ok === true),
   );
   return { anonymous, ok, allowed, who };
-}
-
-/**
- * After a push or merge that moved the default branch: ask for the repository to be (re)indexed,
- * INDEX_DELAY_S from now. One subrequest, counted when the send is made, but off the response
- * path: the send runs under `waitUntil`, so git never waits for it. It never fails the push: an
- * index that lags is repaired by the next push.
- */
-export async function enqueueIndex(env: Env, repo: string): Promise<void> {
-  const q = searchQueue(env, repo);
-  if (q === undefined) return;
-  const sent = q
-    .send({ repo, at: Date.now() }, { delaySeconds: INDEX_DELAY_S })
-    .catch((e: Error) =>
-      console.error(`search: enqueue ${repo}: ${e.message}`),
-    );
-  const ctx = requestCtx.getStore();
-  if (ctx !== undefined) ctx.waitUntil(sent);
-  else await sent;
 }

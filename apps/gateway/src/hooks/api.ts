@@ -5,7 +5,6 @@ import { hookTargetRefusal } from "./target";
 import { isJsonObject, type Json, type JsonObject, parseJson } from "../json";
 import { ghFail, ghJson, routeRepo, type Route, type V3Ctx } from "../api/v3";
 import { linkNext, perPage } from "../events/paging";
-import { keyedQueue } from "../events/shards";
 import type {
   DeliveryMessage,
   DeliveryRow,
@@ -170,11 +169,9 @@ async function updated(
   return (await c.repo.updateHook(id, u)) ?? ghFail(404, "Not Found");
 }
 
-/** Queue a ping or a redelivery: one send to `hook-deliveries`, the owner's shard's. */
+/** Queue a ping or a redelivery: one send to `hook-deliveries`. */
 async function enqueue(c: V3Ctx, m: DeliveryMessage): Promise<void> {
-  const queue = keyedQueue(c.env, "HOOK_DELIVERIES", {
-    login: routeRepo(c).owner,
-  });
+  const queue = c.env.HOOK_DELIVERIES;
   if (queue === undefined)
     return ghFail(503, "webhook deliveries are not configured");
   await queue.send(m, { contentType: "json" });

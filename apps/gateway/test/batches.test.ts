@@ -14,9 +14,8 @@ import type { QueueBody, RepoEvent } from "../src/events/emit";
 import type { Delivery } from "../src/events/inbox";
 import { indexConsumer, Q, ROUTES, router } from "../src/events/queue";
 import { notifyConsumer } from "../src/events/notify";
-import { eventsFor, keyOf } from "../src/events/shards";
 import { fakeBatch, fakeMessage, type FakeMessage } from "./batch";
-import { envPlus, envWith, sink } from "./env-with";
+import { envWith, sink } from "./env-with";
 import local from "../wrangler.jsonc?raw";
 import production from "../wrangler.production.jsonc?raw";
 
@@ -93,33 +92,7 @@ describe("batches: each consumer takes its configured batch whole", () => {
       "wrangler.production.jsonc",
     ).toEqual(BATCHES);
     // A self-hosted instance renders production's sizes: tests/selfhost checks the render.
-    // Local shard 1 (src/events/shards.ts) is configured as shard 0.
     const dev = sizes(jsonc(local) as Consumers);
-    for (const q of Object.keys(dev).filter((k) => k.endsWith("-1"))) {
-      expect(dev[q], `wrangler.jsonc ${q}`).toBe(dev[q.slice(0, -2)]);
-      delete dev[q];
-    }
-    // Every queue past the router is sharded (scripts/selfhost/render.ts SHARDED); wake and dead aren't.
-    expect(
-      Object.keys(sizes(jsonc(local) as Consumers))
-        .filter((k) => k.endsWith("-1"))
-        .sort(),
-    ).toEqual(
-      [
-        Q.events,
-        Q.index,
-        Q.ci,
-        Q.collab,
-        Q.notify,
-        Q.notifyDeliver,
-        Q.hooks,
-        Q.hookDeliveries,
-        Q.pushed,
-        Q.search,
-      ]
-        .map((q) => `${q}-1`)
-        .sort(),
-    );
     expect(Object.keys(dev).sort(), "wrangler.jsonc").toEqual(
       Object.keys(BATCHES).sort(),
     );
@@ -176,94 +149,5 @@ describe("batches: each consumer takes its configured batch whole", () => {
     expect(retried(n.messages)).toEqual([]);
     // Three participants' notifications and the actor's look (events/slots.ts) an event.
     expect(new Set(out.map((d) => `${d.event} ${d.login}`)).size).toBe(N * 4);
-  });
-
-  it("100 tenants' events across two shards: each tenant's in one shard of each queue, both used, none retried", async () => {
-    // Each tenant's outbox picks its shard; each shard's router sends to its own index.
-    const shards = 2;
-    const sent: QueueBody[][] = [[], []];
-    const indexed: QueueBody[][] = [[], []];
-    const hooked: QueueBody[][] = [[], []];
-    const delivered2: Delivery[][] = [[], []];
-    const two = envPlus({
-      EVENT_SHARDS: String(shards),
-      EVENTS: sink(sent[0]!),
-      EVENTS_1: sink(sent[1]!),
-      INDEX_QUEUE: sink(indexed[0]!),
-      INDEX_QUEUE_1: sink(indexed[1]!),
-      HOOKS_QUEUE: sink(hooked[0]!),
-      HOOKS_QUEUE_1: sink(hooked[1]!),
-      NOTIFY_DELIVER: sink(delivered2[0]!),
-      NOTIFY_DELIVER_1: sink(delivered2[1]!),
-    });
-    const events = Array.from({ length: N }, (_, i) =>
-      ev(i, { seq: 1, id: `qb${i}:1` }),
-    );
-    for (const e of events)
-      await eventsFor(two)(keyOf(e))!.sendBatch([{ body: e }]);
-    for (let s = 0; s < shards; s++) {
-      expect(sent[s]!.length, `shard ${s}`).toBeGreaterThan(0);
-      const r = delivered(
-        s === 0 ? Q.events : `${Q.events}-${s}`,
-        sent[s]!,
-        BATCHES[Q.events]!,
-      );
-      for (const b of r.batches) await router(b, two);
-      expect(retried(r.messages)).toEqual([]);
-      // The index and hooks of shard s get exactly what its events queue carried.
-      expect(indexed[s]).toEqual(sent[s]);
-      expect(hooked[s]).toEqual(sent[s]);
-      const x = delivered(
-        s === 0 ? Q.index : `${Q.index}-${s}`,
-        indexed[s]!,
-        BATCHES[Q.index]!,
-      );
-      for (const b of x.batches) await indexConsumer(b, two);
-      expect(retried(x.messages)).toEqual([]);
-    }
-    // A tenant's events are in one shard only, and every tenant's are somewhere.
-    const tenants = sent.map(
-      (q) => new Set(q.map((b) => (b as RepoEvent).repo.tenant)),
-    );
-    expect([...tenants[0]!].filter((t) => tenants[1]!.has(t))).toEqual([]);
-    expect(tenants[0]!.size + tenants[1]!.size).toBe(N);
-
-    // Notify on shard s delivers to shard s's notify-deliver: a pushed event with two
-    // participants in each tenant, drained by its shard's notify consumer.
-    for (let s = 0; s < shards; s++) {
-      const pushes = sent[s]!.map((e) => {
-        const i = (e as RepoEvent).repo.tenant! - T0;
-        return ev(i, {
-          seq: 2,
-          id: `qb${i}:2s`,
-          type: "push",
-          action: null,
-          payload: { ref: "refs/heads/main" },
-          notify: {
-            subject: {
-              type: "PullRequest",
-              number: 1,
-              title: "qb",
-              url: "/qb",
-            },
-            participants: [0, 1].map((k) => ({
-              login: `qb-s${k}`,
-              reason: "mention",
-            })),
-          },
-        });
-      });
-      const n = delivered(
-        s === 0 ? Q.notify : `${Q.notify}-${s}`,
-        pushes,
-        BATCHES[Q.notify]!,
-      );
-      for (const b of n.batches) await notifyConsumer(b, two);
-      expect(retried(n.messages)).toEqual([]);
-      expect(
-        new Set(delivered2[s]!.map((d) => `${d.event} ${d.login}`)).size,
-        `notify-deliver shard ${s}`,
-      ).toBe(pushes.length * 3);
-    }
   });
 });
