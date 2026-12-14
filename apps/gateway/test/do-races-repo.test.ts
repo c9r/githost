@@ -175,3 +175,57 @@ describe("Repo: a push's provenance", () => {
     });
   });
 });
+
+describe("Repo: the outbox", () => {
+  it("a flush asked for while the last bounded round sends has its events go out from the alarm", async () => {
+    const { stub } = await freshRepo();
+    await runInDurableObject(stub, async (inst: Repo, state) => {
+      const sql = state.storage.sql;
+      const outbox: unknown = Reflect.get(inst, "outbox");
+      const host: unknown =
+        typeof outbox === "object" && outbox !== null
+          ? Reflect.get(outbox, "h")
+          : undefined;
+      if (typeof host !== "object" || host === null)
+        throw new Error("no outbox host");
+      // Each send of the flush's rounds, a write lands (a new branch): its flush joins this one.
+      // Not awaited: the write's own flush joins this one, which is waiting on this send.
+      let sends = 0;
+      const writes: Promise<unknown>[] = [];
+      const send = () => {
+        sends++;
+        if (sends <= 3)
+          writes.push(
+            inst.update(
+              "w",
+              [
+                {
+                  ref: `refs/heads/b${sends}`,
+                  old: ZERO,
+                  new: "c".repeat(40),
+                },
+              ],
+              false,
+            ),
+          );
+        return Promise.resolve();
+      };
+      Reflect.set(host, "queue", () => ({ send, sendBatch: send }));
+      await state.storage.deleteAlarm();
+      await inst.update(
+        "w",
+        [{ ref: "refs/heads/main", old: ZERO, new: "c".repeat(40) }],
+        false,
+      );
+      await Promise.all(writes);
+      expect(sends, "three rounds sent").toBe(3);
+      const unsent = sql
+        .exec("SELECT count(*) AS n FROM repo_events WHERE sent = 0")
+        .one().n;
+      expect(unsent, "the last write's events wait").toBeGreaterThan(0);
+      const at = await state.storage.getAlarm();
+      expect(at, "the alarm sends them").not.toBeNull();
+      expect(at ?? Infinity).toBeLessThanOrEqual(Date.now());
+    });
+  });
+});
