@@ -377,7 +377,7 @@ leaves the list when its state becomes the closed one or it's reassigned, on the
 
 ```ts
 type Card = { path: string; project: string; title: string;
-              column: string | null;       // its state when its schema lists it; null: "No state"
+              column: string | null;       // the column it's in: its state, unless it has none (or one past the 20 unlisted columns); null: "No state"
               state: string | null;        // its state as written, listed or not; null without one
               rank: string | null;         // as written; ordered as a number
               assignees: string[]; labels: string[];
@@ -399,14 +399,18 @@ type Board = {
   states: string[];            // the page's schema's state values: what its own cards move among
   pending: boolean;            // a push isn't in the index yet, or it's being rebuilt: the cards are its last complete build
   built_from: string | null;   // the default branch's commit the index was built from
-  columns: { value: string | null; count: number; cards: Card[] /* ≤ 50 */ }[];
+  columns: { value: string | null; count: number; cards: Card[] /* ≤ 50 */;
+             unlisted: boolean }[];   // unlisted: a state set that no schema here lists
   outside: { value: string; count: number }[];   // states in use their own schemas don't list, ≤ 20: suggestions
   description: Description | null;   // the page's issue folder's README
 };
 ```
 
-Columns: "No state" (`value: null`) first when any issue has no state or one its schema doesn't
-list, then the schema's state values in order, empty ones too. A board rolls up the projects below
+Columns: "No state" (`value: null`) first when any issue has no state, then the schema's state
+values in order, empty ones too. A state set that no schema here lists (a typo, or a state not yet
+added) is a column of its own, named by it, before the closed column, with `unlisted` true: it
+was set, so it doesn't read as none. At most 20 such columns, most used first, the same values
+`outside` suggests adding; cards with any others stay in "No state". A board rolls up the projects below
 its page, and each card is placed by its own project's schema (the nearest file wins whole): a
 project's states are its own decision, and a roll-up never overrules them. A state of such a
 project that the page's schema lacks (billing's `blocked`) is a column of its own, named as that
