@@ -108,7 +108,9 @@ const planParts = [...planText.matchAll(/<h2 id="([^"]+)">([\s\S]*?)<\/h2>/g)].m
 // when anything on the board last changed. The last listed column is done.
 const openCols = board?.columns.filter((c) => c.value !== null).slice(0, -1) ?? [];
 const open = (board?.columns.filter((c) => c.value === null).reduce((n, c) => n + c.count, 0) ?? 0) + openCols.reduce((n, c) => n + c.count, 0);
-const waiting = openCols.length > 1 ? openCols.at(-1) : undefined;
+// Waiting means the page's own last open state, not a column a project below or an unlisted state adds.
+const ownOpen = openCols.filter((c) => c.value !== null && board?.states.includes(c.value) === true);
+const waiting = ownOpen.length > 1 ? ownOpen.at(-1) : undefined;
 const changed = Math.max(0, ...(board?.columns.flatMap((c) => c.cards.map((k) => (k.updated === null ? 0 : Date.parse(k.updated)) || 0)) ?? []));
 // The status's facts: who wrote it and when, and how many cards have changed since, so a reader
 // knows how far to trust it. A card whose last change isn't known isn't counted as changed.
