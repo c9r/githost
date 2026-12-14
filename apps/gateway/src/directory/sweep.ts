@@ -8,6 +8,7 @@
 // SWEEP_CALLS Durable Object calls, one write: 14, whatever the number of rows left over.
 
 import { accountStub, type Env, repoStub } from "../env";
+import { SYSTEM } from "../repo";
 import { finishRepos, unsettledRepos } from "./repos-d1";
 
 /** Durable Object calls per run: with the read and the write, 14. */
@@ -35,7 +36,8 @@ export async function sweepDirectory(env: Env): Promise<SweepResult> {
       (id === r.id ? settle : release).push(r.id);
       continue;
     }
-    const done = await repoStub(env, r.full_name_lc).deleteRepo();
+    // The request that began it is gone: the system finishes it.
+    const done = await repoStub(env, r.full_name_lc).deleteRepo(SYSTEM);
     if (done === "busy") continue;
     if (r.owner_type === "Organization")
       await accountStub(env, { id: r.owner_id, login: r.owner }).forgetRepo(
