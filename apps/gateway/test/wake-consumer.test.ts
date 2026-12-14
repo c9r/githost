@@ -41,8 +41,14 @@ const user = async (login: string) =>
 const tokenFor = async (agent: string) =>
   as(
     String(
-      (await ok("POST", `/api/principals/${agent}/token`, undefined, ADMIN))
-        .token,
+      (
+        await ok(
+          "POST",
+          `/api/principals/${encodeURIComponent(agent)}/token`,
+          undefined,
+          ADMIN,
+        )
+      ).token,
     ),
   );
 const take = async (runner: H) =>
@@ -52,7 +58,8 @@ const take = async (runner: H) =>
 /** A person, their agent with a session running on their runner. */
 async function running(p: string) {
   const person = await user(p);
-  const agent = `${p}-agent`;
+  // The person's agent: `<person>/<person>-agent` (scoped agents).
+  const agent = `${p}/${p}-agent`;
   await ok("POST", "/api/v3/user/agents", { login: agent }, person);
   const r = await ok("POST", "/api/v3/user/runners", { name: "box" }, person);
   const runner = as(String(r.token));
