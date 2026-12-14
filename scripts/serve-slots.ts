@@ -16,11 +16,19 @@
 // - A holder that dies frees its slot: it touches its heartbeat every HEARTBEAT_MS, and a slot
 //   whose heartbeat is older than STALE_MS is taken over. Its pid can't be checked: another
 //   agent's process is outside this sandbox.
+// - A slot is never empty: a taker prepares it whole (a folder with its beat, naming the taker by a
+//   token) and renames it into place, which fails while the slot is there. A takeover moves the
+//   stale slot to a name of its own and looks again at what it moved: if that is fresh (another
+//   waiter took the slot over between this one's look and its move), it puts it back. A holder
+//   touches and, on exit, removes its slot only while the slot's beat names it, so one taken over
+//   from it (it stalled past STALE_MS) is left to its new holder.
 // - Waiting is logged, and comes before the suite starts its serve, so a serve's own start-up
 //   timeouts never include it.
+import { randomBytes } from "node:crypto";
 import {
   mkdirSync,
   readdirSync,
+  readFileSync,
   renameSync,
   rmSync,
   statSync,
@@ -58,7 +66,7 @@ export function slotsDir(
   return dir === undefined ? undefined : join(dirname(dir), "serve-slots");
 }
 
-/** A slot's age: its heartbeat's, else (just taken, nothing written yet) the directory's. */
+/** A slot's age: its heartbeat's, else (a slot an older version took, before its beat) the directory's. */
 function age(slot: string, now: number): number {
   for (const p of [join(slot, "beat"), slot]) {
     try {
@@ -70,41 +78,83 @@ function age(slot: string, now: number): number {
   return 0;
 }
 
+/** A slot taken: where it is, and the token its beat names its holder by. */
+export interface Slot {
+  path: string;
+  token: string;
+}
+
+/** Whether `slot`'s beat names `token`: the slot is still that holder's. */
+export function holds(slot: string, token: string): boolean {
+  try {
+    const beat = JSON.parse(readFileSync(join(slot, "beat"), "utf8")) as {
+      token?: unknown;
+    };
+    return beat.token === token;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Move a slot judged stale out of the way, under a name of this taker's own. If what moved is fresh
+ * after all (another waiter took the slot over since it was judged), put it back and say false.
+ */
+export function moveStale(slot: string, token: string, now: number): boolean {
+  const aside = `${slot}.stale-${token}`;
+  try {
+    renameSync(slot, aside);
+  } catch {
+    return false; // Moved already, by another waiter.
+  }
+  if (age(aside, now) <= STALE_MS) {
+    try {
+      renameSync(aside, slot);
+    } catch {
+      // A third taker has the slot already. The holder moved aside lost it: its beat no longer
+      // names a slot, so its heartbeat and release touch nothing, and the cap is one over until
+      // it exits.
+      rmSync(aside, { recursive: true, force: true });
+    }
+    return false;
+  }
+  rmSync(aside, { recursive: true, force: true });
+  return true;
+}
+
 /** Try each slot once: the one taken, or undefined when all are held. Stale ones are taken over. */
 export function tryTake(
   dir: string,
   n: number,
   now = Date.now(),
-): string | undefined {
+): Slot | undefined {
   mkdirSync(dir, { recursive: true });
+  const token = `${process.pid}-${now}-${randomBytes(6).toString("hex")}`;
+  const ready = join(dir, `.new-${token}`);
+  mkdirSync(ready);
+  writeFileSync(
+    join(ready, "beat"),
+    JSON.stringify({
+      token,
+      pid: process.pid,
+      host: hostname(),
+      at: now,
+      cwd: process.cwd(),
+    }),
+  );
   for (let i = 0; i < n; i++) {
     const slot = join(dir, `slot-${i}`);
-    try {
-      mkdirSync(slot);
-    } catch {
-      if (age(slot, now) <= STALE_MS) continue;
-      // Taken over by renaming it aside: of two waiters that both judged it stale, one rename
-      // wins and the other finds nothing to move, so neither removes a slot the other just took.
-      const aside = `${slot}.stale-${process.pid}-${now}`;
+    for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        renameSync(slot, aside);
-        rmSync(aside, { recursive: true, force: true });
-        mkdirSync(slot);
+        renameSync(ready, slot); // Fails while the slot is there: it is never empty.
+        return { path: slot, token };
       } catch {
-        continue; // Another waiter took it over first.
+        if (attempt > 0 || age(slot, now) <= STALE_MS) break;
+        if (!moveStale(slot, token, now)) break;
       }
     }
-    writeFileSync(
-      join(slot, "beat"),
-      JSON.stringify({
-        pid: process.pid,
-        host: hostname(),
-        at: now,
-        cwd: process.cwd(),
-      }),
-    );
-    return slot;
   }
+  rmSync(ready, { recursive: true, force: true });
   return undefined;
 }
 
@@ -160,18 +210,26 @@ async function take(say: (line: string) => void): Promise<void> {
   }
   if (Date.now() - t0 > POLL_MS)
     say(
-      `serve slots: took ${slot} after ${Math.round((Date.now() - t0) / 1000)} s`,
+      `serve slots: took ${slot.path} after ${Math.round((Date.now() - t0) / 1000)} s`,
     );
-  const beat = join(slot, "beat");
+  const beat = join(slot.path, "beat");
   const timer = setInterval(() => {
+    // Taken over as stale (this process stalled past STALE_MS): it is another's now.
+    if (!holds(slot.path, slot.token)) return;
     const t = new Date();
     try {
       utimesSync(beat, t, t);
     } catch {
-      // Taken over as stale (this process stalled past STALE_MS): nothing left to keep.
+      // Taken over between the look and the touch.
     }
   }, HEARTBEAT_MS);
   timer.unref();
-  const release = () => rmSync(slot, { recursive: true, force: true });
+  const release = () => releaseSlot(slot);
   process.once("exit", release);
+}
+
+/** Free a slot, if it is still this holder's. */
+export function releaseSlot(slot: Slot): void {
+  if (holds(slot.path, slot.token))
+    rmSync(slot.path, { recursive: true, force: true });
 }

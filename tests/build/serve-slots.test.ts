@@ -1,7 +1,13 @@
 // The machine-wide cap on serves tests start (scripts/serve-slots.ts).
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, utimesSync } from "node:fs";
+import {
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -9,6 +15,9 @@ import { fileURLToPath } from "node:url";
 import {
   DEFAULT_SLOTS,
   held,
+  holds,
+  moveStale,
+  releaseSlot,
   slotCount,
   slotsDir,
   STALE_MS,
@@ -40,8 +49,8 @@ void test("the slots sit beside the shared binary cache; with the cache off ther
 void test("n slots are taken once each; a stale one (its holder died) is taken over", () => {
   const dir = mkdtempSync(join(tmpdir(), "serve-slots-"));
   try {
-    const a = tryTake(dir, 2);
-    const b = tryTake(dir, 2);
+    const a = tryTake(dir, 2)?.path;
+    const b = tryTake(dir, 2)?.path;
     assert.ok(a !== undefined && b !== undefined && a !== b);
     assert.equal(tryTake(dir, 2), undefined);
     assert.equal(held(dir, 2), 2);
@@ -49,8 +58,47 @@ void test("n slots are taken once each; a stale one (its holder died) is taken o
     const old = new Date(Date.now() - STALE_MS - 1000);
     utimesSync(join(a, "beat"), old, old);
     assert.equal(held(dir, 2), 1);
-    assert.equal(tryTake(dir, 2), a);
+    assert.equal(tryTake(dir, 2)?.path, a);
     assert.equal(tryTake(dir, 2), undefined);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+void test("a waiter that judged a slot stale, after another took it over, puts back what it moved", () => {
+  const dir = mkdtempSync(join(tmpdir(), "serve-slots-"));
+  try {
+    const dead = tryTake(dir, 1)!;
+    const old = new Date(Date.now() - STALE_MS - 1000);
+    utimesSync(join(dead.path, "beat"), old, old);
+    // Waiters A and B both see slot-0 stale. A takes it over first.
+    const a = tryTake(dir, 1)!;
+    assert.equal(a.path, dead.path);
+    // B, acting on its earlier look, moves the slot: it finds A's fresh slot and puts it back.
+    assert.equal(moveStale(a.path, "b", Date.now()), false);
+    assert.ok(holds(a.path, a.token));
+    assert.equal(tryTake(dir, 1), undefined);
+    assert.deepEqual(
+      readdirSync(dir).filter((f) => f !== "slot-0"),
+      [],
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+void test("a holder whose slot was taken over (it stalled) leaves its successor's slot on exit", () => {
+  const dir = mkdtempSync(join(tmpdir(), "serve-slots-"));
+  try {
+    const stalled = tryTake(dir, 1)!;
+    const old = new Date(Date.now() - STALE_MS - 1000);
+    utimesSync(join(stalled.path, "beat"), old, old);
+    const next = tryTake(dir, 1)!;
+    assert.equal(holds(stalled.path, stalled.token), false);
+    releaseSlot(stalled);
+    assert.ok(holds(next.path, next.token));
+    releaseSlot(next);
+    assert.equal(held(dir, 1), 0);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
