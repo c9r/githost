@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 import { lastInvocation } from "../src/budget";
 import { CEILINGS } from "../src/ceilings";
 import { accountStubByLogin, repoStub } from "../src/env";
-import type { Repo } from "../src/repo";
+import { type Repo, SYSTEM } from "../src/repo";
 import type { Account } from "../src/accounts/account";
 import { ARCHIVE_AFTER_MS, ARCHIVE_PAGE } from "../src/ci/retention";
 import { RETIRE_PAGE } from "../src/accounts/retire";
@@ -57,6 +57,7 @@ describe("alarm turns at their worst cases", () => {
       },
       repo,
       [],
+      SYSTEM,
     );
     const total = 2 * ARCHIVE_PAGE + 5;
     await runInDurableObject(stub, async (inst: Repo, state) => {

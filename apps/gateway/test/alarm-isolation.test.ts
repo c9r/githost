@@ -5,7 +5,7 @@
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { repoStub } from "../src/env";
-import { ALARM_RETRY_MS, type Repo } from "../src/repo";
+import { ALARM_RETRY_MS, type Repo, SYSTEM } from "../src/repo";
 
 const DAY = 86_400_000;
 
@@ -25,6 +25,7 @@ describe("the Repo alarm's passes", () => {
       },
       repo,
       [],
+      SYSTEM,
     );
     await runInDurableObject(stub, async (inst: Repo, state) => {
       const sql = state.storage.sql;

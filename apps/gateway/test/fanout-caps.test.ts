@@ -6,7 +6,7 @@ import { ROLES_MAX } from "../src/tenant";
 import { queuedBases } from "../src/pulls/queue";
 import { EVENT_REFS, record, step } from "../src/overlap/store";
 import { type Involved, involvedFor, PEOPLE_MAX } from "../src/search/involve";
-import type { Account } from "../src/accounts/account";
+import { type Account, SYSTEM } from "../src/accounts/account";
 import { NOTICE_RECIPIENTS } from "../src/events/notify";
 
 describe("an org notice past NOTICE_RECIPIENTS owners", () => {
@@ -23,7 +23,7 @@ describe("an org notice past NOTICE_RECIPIENTS owners", () => {
       { length: NOTICE_RECIPIENTS * 2 + 50 },
       (_, i) => `own-${String(i).padStart(3, "0")}`,
     );
-    for (const login of owners) await stub.setMember(login, "owner");
+    for (const login of owners) await stub.setMember(login, "owner", SYSTEM);
     const sent: string[] = [];
     await runInDurableObject(stub, async (a: Account) => {
       const q = a["env"].NOTIFY_DELIVER;

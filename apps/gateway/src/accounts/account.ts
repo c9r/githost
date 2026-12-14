@@ -470,8 +470,8 @@ type AccountRow = {
 /** The DO storage key of the latest take notify reported (Account.sessionHeard). */
 const HEARD_AT = "wake-heard-at";
 
-/** Changes the system makes (org creation by an administrator, the acceptance org). */
-const SYSTEM: EventActor = actorOf("admin", "admin");
+/** Changes the system makes (the acceptance org, restore tooling): always passed by name, never a default. */
+export const SYSTEM: EventActor = actorOf("admin", "admin");
 
 /** GitHub's name for an org owner in membership events. */
 const ghRole = (r: "member" | "owner") => (r === "owner" ? "admin" : "member");
@@ -1710,9 +1710,7 @@ export class Account extends CountedDurableObject<Env> {
    * no token can be minted) until restore(). The account and its history stay. Emits `account
    * revoked`. Returns the account's owner (null for none), or false if there's no such account.
    */
-  async revokeAll(
-    by: EventActor = SYSTEM,
-  ): Promise<{ owner: string | null } | false> {
+  async revokeAll(by: EventActor): Promise<{ owner: string | null } | false> {
     const a = this.info();
     if (a === undefined) return false;
     const now = Date.now();
@@ -1734,7 +1732,7 @@ export class Account extends CountedDurableObject<Env> {
   }
 
   /** Undo revokeAll(): the account may hold credentials again (its old ones stay ended). */
-  async restore(by: EventActor = SYSTEM): Promise<AccountInfo | null> {
+  async restore(by: EventActor): Promise<AccountInfo | null> {
     const a = this.info();
     if (a === undefined) return null;
     // A retired agent stays retired: its work and its agents have moved up.
@@ -3219,7 +3217,7 @@ export class Account extends CountedDurableObject<Env> {
       );
   }
 
-  setBaseRole(role: Role | null, by: EventActor = SYSTEM): Promise<void> {
+  setBaseRole(role: Role | null, by: EventActor): Promise<void> {
     return this.change(by, (org) => {
       this.sql.exec("UPDATE account SET base_role = ?", role);
       const was = org.baseRole ?? "none";
@@ -3281,7 +3279,7 @@ export class Account extends CountedDurableObject<Env> {
   setMember(
     login: string,
     role: "member" | "owner",
-    by: EventActor = SYSTEM,
+    by: EventActor,
     restore = false,
   ): Promise<void> {
     return this.change(by, () => {
@@ -3301,7 +3299,7 @@ export class Account extends CountedDurableObject<Env> {
   /** Several at once (org creation): one call however many. */
   setMembers(
     list: { login: string; role: "member" | "owner" }[],
-    by: EventActor = SYSTEM,
+    by: EventActor,
   ): Promise<void> {
     return this.change(by, () => ({
       out: undefined,
@@ -3313,7 +3311,7 @@ export class Account extends CountedDurableObject<Env> {
    * Remove a member and their team memberships (the index drops those on member_removed). The
    * org's agents they made are marked stopped, and its owners hear once, on this DO's alarm (V2-2).
    */
-  async removeMember(login: string, by: EventActor = SYSTEM): Promise<boolean> {
+  async removeMember(login: string, by: EventActor): Promise<boolean> {
     const removed = await this.change(by, () => {
       const lc = login.toLowerCase();
       const m = this.sql
@@ -3521,7 +3519,7 @@ export class Account extends CountedDurableObject<Env> {
   createTeam(
     slug: string,
     name: string,
-    by: EventActor = SYSTEM,
+    by: EventActor,
   ): Promise<"made" | "taken" | "agent"> {
     return this.change(by, () => {
       if (this.agentNamed(slug)) return { out: "agent" as const, events: [] };
@@ -3550,7 +3548,7 @@ export class Account extends CountedDurableObject<Env> {
   }
 
   /** Delete a team: its members and repository list go too (the index drops both on team deleted). */
-  deleteTeam(slug: string, by: EventActor = SYSTEM): Promise<boolean> {
+  deleteTeam(slug: string, by: EventActor): Promise<boolean> {
     return this.change(by, () => {
       const t = this.team(slug);
       this.sql.exec("DELETE FROM team_members WHERE slug = ?", slug);
@@ -3614,7 +3612,7 @@ export class Account extends CountedDurableObject<Env> {
   addTeamMember(
     slug: string,
     login: string,
-    by: EventActor = SYSTEM,
+    by: EventActor,
   ): Promise<"ok" | "no team" | "not a member"> {
     return this.change(by, () => {
       const lc = login.toLowerCase();
@@ -3651,7 +3649,7 @@ export class Account extends CountedDurableObject<Env> {
   removeTeamMember(
     slug: string,
     login: string,
-    by: EventActor = SYSTEM,
+    by: EventActor,
   ): Promise<boolean> {
     return this.change(by, () => {
       const t = this.team(slug);

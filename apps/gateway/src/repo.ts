@@ -192,8 +192,8 @@ import {
 import * as hooks from "./hooks/store";
 import type { PreparedDelivery } from "./hooks/deliver";
 
-/** Who changes access when no caller is named (the acceptance administrator, migrations). */
-const SYSTEM: Actor = { repo: "", name: "admin", kind: "admin" };
+/** The system as a caller (the acceptance administrator, migrations): always passed by name, never a default. */
+export const SYSTEM: Actor = { repo: "", name: "admin", kind: "admin" };
 import * as rs from "./search/repo";
 import type { EngineCommit } from "./search/meta";
 import { handleOf } from "./search/names";
@@ -821,7 +821,7 @@ export class Repo extends CountedDurableObject<Env> {
     m: RepoMeta,
     handle: string,
     collaborators: Collaborator[],
-    by: Actor = SYSTEM,
+    by: Actor,
   ): Promise<boolean> {
     const ok = this.ctx.storage.transactionSync(() => {
       if (!initAccess(this.sql, m, collaborators)) return false;
@@ -1135,7 +1135,7 @@ export class Repo extends CountedDurableObject<Env> {
   /** `restore`: an administrator's restore of a backup (PUT /api/admin/repos/:repo/grants/:login); its event says so. */
   setCollaborator(
     c: Collaborator,
-    by: Actor = SYSTEM,
+    by: Actor,
     restore = false,
   ): Promise<Role | null> {
     return this.accessChange(
@@ -1203,7 +1203,7 @@ export class Repo extends CountedDurableObject<Env> {
     };
   }
 
-  removeCollaborator(login: string, by: Actor = SYSTEM): Promise<Role | null> {
+  removeCollaborator(login: string, by: Actor): Promise<Role | null> {
     return this.accessChange(
       by,
       () => removeCollaborator(this.sql, login),
@@ -1305,7 +1305,7 @@ export class Repo extends CountedDurableObject<Env> {
   setTeamGrant(
     slug: string,
     role: Role | null,
-    by: Actor = SYSTEM,
+    by: Actor,
     teamId: number | null = null,
   ): Promise<void> {
     // GitHub's `team` event: added_to_repository, edited (a new permission) or removed_from_repository.
@@ -1429,7 +1429,7 @@ export class Repo extends CountedDurableObject<Env> {
     }
   }
 
-  setProtected(patterns: string[], by: Actor = SYSTEM): Promise<void> {
+  setProtected(patterns: string[], by: Actor): Promise<void> {
     return this.accessChange(
       by,
       () => {
@@ -1445,7 +1445,7 @@ export class Repo extends CountedDurableObject<Env> {
     );
   }
 
-  setVisibility(v: "private" | "public", by: Actor = SYSTEM): Promise<void> {
+  setVisibility(v: "private" | "public", by: Actor): Promise<void> {
     return this.accessChange(
       by,
       () => {
@@ -1473,7 +1473,7 @@ export class Repo extends CountedDurableObject<Env> {
    * after the pack grace period. The engine's disk cache for r<id> stays (no eviction route
    * yet; ids are never reused, so it is only disk).
    */
-  async deleteRepo(by: Actor = SYSTEM): Promise<"ok" | "missing" | "busy"> {
+  async deleteRepo(by: Actor): Promise<"ok" | "missing" | "busy"> {
     if (readMeta(this.sql) === undefined) return "missing";
     // Plans: the owner's storage stops counting this repository first, before anything
     // is announced or wiped, so a failure here leaves the repository whole and the delete
@@ -5108,7 +5108,7 @@ export class Repo extends CountedDurableObject<Env> {
       description?: string | null | undefined;
       defaultBranch?: string | undefined;
     },
-    by: Actor = SYSTEM,
+    by: Actor,
   ): Promise<"ok" | "no branch"> {
     const ref =
       p.defaultBranch === undefined

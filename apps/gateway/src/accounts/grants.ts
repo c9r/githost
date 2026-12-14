@@ -12,7 +12,7 @@ export async function setTeamGrant(
   repo: RepoName,
   slug: string,
   role: Role | null,
-  by?: Actor,
+  by: Actor,
 ): Promise<"ok" | "no team"> {
   const t = await accountStubByLogin(env, repo.owner).recordTeamRepo(
     slug,

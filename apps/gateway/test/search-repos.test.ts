@@ -11,7 +11,7 @@ import { describe, expect, it } from "vitest";
 import { repoStub } from "../src/env";
 import { PUSHED_AT_STEP_MS, type StateMessage } from "../src/events/emit";
 import { factChanges } from "../src/events/queue";
-import type { Repo } from "../src/repo";
+import { type Repo, SYSTEM } from "../src/repo";
 import {
   DIRECTORY_WALK,
   reposQueries,
@@ -293,7 +293,7 @@ describe("repository search (S2)", () => {
         expect(s.registry).toMatchObject({ description: null });
         s.clear([]);
         expect(st().registry).toBeUndefined(); // sent: nothing new
-        await r.editRepo({ description: "Maps of everything" });
+        await r.editRepo({ description: "Maps of everything" }, SYSTEM);
         s = st();
         expect(s.registry).toMatchObject({ description: "Maps of everything" });
         expect(st().registry).toMatchObject({

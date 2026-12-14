@@ -4,7 +4,7 @@
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { repoStub } from "../src/env";
-import type { Repo } from "../src/repo";
+import { type Repo, SYSTEM } from "../src/repo";
 import { queueOwns, type RepoPolicy } from "../src/auth/can";
 import { parseQueue } from "../src/pulls/protection";
 
@@ -56,6 +56,7 @@ async function seed(
     },
     repo,
     [],
+    SYSTEM,
   );
   await runInDurableObject(stub, async (r: Repo, s) => {
     const sql = s.storage.sql;

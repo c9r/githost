@@ -82,6 +82,8 @@ export async function createRepo(
     visibility?: "private" | "public";
     protected?: string[];
     ownedBy?: { logins: string[]; ownerless: boolean };
+    /** Who creates it; the repository's handle is filled in once the Registry names it. */
+    by: Omit<Actor, "repo">;
   },
 ): Promise<
   | RepoRef
@@ -133,6 +135,7 @@ export async function createRepo(
     },
     rn.handle,
     collaborators,
+    { ...o.by, repo: rn.handle },
   );
   return rn;
 }
@@ -147,7 +150,7 @@ export async function deleteRepo(
   env: Env,
   repo: RepoName,
   ownerType: string,
-  by?: Actor,
+  by: Actor,
 ): Promise<"ok" | "missing" | "busy"> {
   const r = await repoStub(env, repo.full).deleteRepo(by);
   if (r !== "ok") return r;

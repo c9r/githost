@@ -4,7 +4,7 @@
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { repoStub } from "../src/env";
-import type { Repo } from "../src/repo";
+import { type Repo, SYSTEM } from "../src/repo";
 import { repoIdentity, type RepoEvent } from "../src/events/emit";
 import { deliveryBody } from "../src/hooks/store";
 
@@ -26,6 +26,7 @@ async function repoOf(ownerType: "User" | "Organization" | "Bot") {
     },
     full,
     [],
+    SYSTEM,
   );
   return stub;
 }

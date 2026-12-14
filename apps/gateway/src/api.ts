@@ -1872,6 +1872,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
         grants: [...grants.values()],
         visibility: visibility,
         protected: prot,
+        by: auth.actor,
         ...(acceptancePath
           ? {}
           : { ownedBy: { logins: [p.name, owner], ownerless: !!p.admin } }),
