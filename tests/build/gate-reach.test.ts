@@ -53,6 +53,7 @@ void test("a suite's own tests reach only it", () => {
 void test("files add up", () => {
   assert.deepEqual(
     sorted(reached(["plugins/githost/src/x.ts", "tests/gh/run.ts"])),
-    ["gh", "plugin"],
+    // tests/gh's catalog is also unit's (apps/gateway/test/graphql-catalog.test.ts).
+    ["gh", "plugin", "unit"],
   );
 });
