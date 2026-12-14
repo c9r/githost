@@ -1044,8 +1044,8 @@ export class Repo extends CountedDurableObject<Env> {
   /**
    * The repository's access meta, the first LISTED_GRANTS of its direct collaborators and team
    * grants when `people` (whether there are more, `grantsMore`/`teamsMore`), and with `warnings`
-   * the owner's plan warnings as last cached here (setPlanWarnings): one call for the
-   * repository's GET.
+   * the owner's plan warnings as last cached here (setPlanWarnings), and its description: one call
+   * for the repository's GET.
    */
   async accessInfoWith(
     warnings: boolean,
@@ -1058,6 +1058,7 @@ export class Repo extends CountedDurableObject<Env> {
     teamsMore: boolean;
     planWarnings: PlanWarningRow[];
     record: boolean;
+    description: string | null;
   }> {
     const v =
       warnings && plansOn(this.env) ? this.meta("plans_warnings") : undefined;
@@ -1085,6 +1086,8 @@ export class Repo extends CountedDurableObject<Env> {
       // setPlanWarnings stores none as "".
       planWarnings: v === undefined || v === "" ? [] : planWarningsOf(v),
       record: record.hasRecord(this.sql),
+      // The repository's settings (PATCH /repos/:o/:r), for the Overview without a v3 call.
+      description: this.meta("description") ?? null,
     };
   }
 
