@@ -69,9 +69,10 @@ if (Astro.request.method === "POST") {
   return Astro.redirect(`${back}${sep}${new URLSearchParams({ done })}`, 303);
 }
 
-// Account notices (a plan's warnings, billing) exist only on hosts with plans: one call there,
-// on the first page of the unfiltered views; none elsewhere.
-const withNotices = !!Astro.locals.me?.plans && !repo && page === 1 && view !== "participating";
+// The threads with no repository, on the first page of every view but one repository's: one call.
+// Messages (from an agent or a person under the same root) are in every view; account notices (a
+// plan's warnings, billing) exist only on hosts with plans, and aren't "participating".
+const withNotices = !repo && page === 1;
 const data = await load(Astro, () =>
   Promise.all([
     api.notifications.list({ all: view === "all", participating: view === "participating", repo, page, per_page: PER_PAGE }),
@@ -81,7 +82,16 @@ const data = await load(Astro, () =>
   ]),
 );
 if (data instanceof Response) return data;
-const [threads, recent, notices] = data;
+const [threads, recent, noRepo] = data;
+const messages = noRepo.filter((t) => t.subject.type === "Message");
+const notices = noRepo.filter((t) => t.subject.type !== "Message" && view !== "participating");
+/** What a message says after its first line (its title), on one line, for the row's second line. */
+function preview(t: AccountNotice): string {
+  const text = (t.message?.text ?? "").trim();
+  const first = text.split("\n").find((l) => l.trim() !== "")?.trim() ?? "";
+  const rest = (text.startsWith(first) ? text.slice(first.length) : text).replace(/\s+/g, " ").trim();
+  return rest.length > 160 ? `${rest.slice(0, 159).trimEnd()}…` : rest;
+}
 const note = flash(Astro.url);
 
 // Groups in order of each repository's newest thread.
@@ -161,7 +171,7 @@ const repoItems = [
 const orgItems = orgs.map((r) => ({ label: r, full: r, href: here({ repo: r, page: null }), current: r === repo }));
 const older = threads.length === PER_PAGE ? here({ page: page + 1 }) : undefined;
 const newer = page > 1 ? here({ page: page - 1 > 1 ? page - 1 : null }) : undefined;
-const anyUnread = threads.some((t) => t.unread) || notices.some((t) => t.unread);
+const anyUnread = threads.some((t) => t.unread) || noRepo.some((t) => t.unread);
 const empty = {
   unread: { title: "No unread notifications", text: "New activity on pull requests, issues and runs you take part in appears here." },
   participating: { title: "No conversations you're in", text: "Pull requests and issues you opened, were assigned, mentioned in or asked to review appear here." },
@@ -207,6 +217,52 @@ const unreadAll = recent.filter((t) => t.unread).length;
       )}
     </div>
     <div class="nt-main">
+      {messages.length > 0 && (
+        <section class="nt-group" aria-labelledby="g-messages">
+          <div class="nt-group-head">
+            <h2 id="g-messages">Messages</h2>
+            <span class="nt-group-n">{messages.length}</span>
+          </div>
+          <ul class="nt-rows">
+            {messages.map((t) => {
+              const from = t.actor?.login ?? "someone";
+              const more = preview(t);
+              return (
+                <li class:list={["thread", { unread: t.unread }]}>
+                  <span class="nt-kind" title="Message"><Icon name="comment" /></span>
+                  <div class="nt-body">
+                    <a class="title" href={`${notificationsPath()}/${encodeURIComponent(t.id)}`}>
+                      {t.unread && <span class="sr-only">Unread: </span>}{t.subject.title}
+                    </a>
+                    {more !== "" && <p class="nt-preview">{more}</p>}
+                    <p class="meta">
+                      <span>Message</span>
+                      {t.actor && <span class="nt-dot by">from&nbsp;<Who name={t.actor.login} kind={t.actor.type === "Bot" ? "Bot" : "User"} size={16} forWhom={t.actor.owner !== undefined && t.actor.owner.toLowerCase() !== Astro.locals.me?.name.toLowerCase() ? t.actor.owner : null} /></span>}
+                      <span class="nt-dot"><Time at={Date.parse(t.updated_at)} /></span>
+                    </p>
+                  </div>
+                  <div class="actions">
+                    {t.unread && (
+                      <form method="post" action={here()}>
+                        <input type="hidden" name="action" value="read" />
+                        <input type="hidden" name="id" value={t.id} />
+                        <input type="hidden" name="title" value={`${from}'s message`} />
+                        <Button type="submit" size="sm" variant="invisible" icon="eye" aria-label={`Mark ${from}'s message “${t.subject.title}” read`}>Mark as read</Button>
+                      </form>
+                    )}
+                    <form method="post" action={here()}>
+                      <input type="hidden" name="action" value="done" />
+                      <input type="hidden" name="id" value={t.id} />
+                      <input type="hidden" name="title" value={`${from}'s message`} />
+                      <Button type="submit" size="sm" variant="invisible" icon="check" aria-label={`Done with ${from}'s message “${t.subject.title}”`}>Done</Button>
+                    </form>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
       {notices.length > 0 && (
         <section class="nt-group" aria-labelledby="g-account">
           <div class="nt-group-head">
@@ -248,7 +304,7 @@ const unreadAll = recent.filter((t) => t.unread).length;
         </section>
       )}
       {threads.length === 0 ? (
-        notices.length === 0 && <Blankslate icon="inbox" title={empty.title} level={2}>{empty.text}</Blankslate>
+        noRepo.length === 0 && <Blankslate icon="inbox" title={empty.title} level={2}>{empty.text}</Blankslate>
       ) : (
         <div class="groups">
           {[...groups].map(([full, list]) => (
@@ -471,6 +527,15 @@ const unreadAll = recent.filter((t) => t.unread).length;
   }
   .nt-dot {
     position: relative;
+  }
+  /* A message's words after its first line: one line of them, muted, cut where the row ends. */
+  .nt-preview {
+    margin: 0;
+    font-size: var(--text-sm);
+    color: var(--fg-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .nt-dot::before {
     content: "·";

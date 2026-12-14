@@ -90,7 +90,8 @@ export const CEILINGS: Record<string, number> = {
   "settings/runners/[id].astro": 3, // the runner, plus the shell's (a write redirects before it)
   "index.astro": 6, // the shell's calls, the review index, the feed and its marker (PUT /user/marks) in parallel, the decisions asked of you (GET /api/user/decisions); no mergeability checks on read (computed on write, pulls/mergeable.ts; was 8 with two)
   "new.astro": 4,
-  "notifications/index.astro": 5, // 4, +1 the account notices (GET /api/v3/user/notices) only on hosts with plans
+  "notifications/index.astro": 5, // 4, +1 the threads with no repository (GET /api/v3/user/notices: messages, account notices) on the first page
+  "notifications/[id].astro": 5, // the shell's, the thread, marking it read; a reply sends instead of reading (POST /api/v3/users/:login/messages)
   "orgs/[org]/agents.astro": 4, // the org (who you are in it) and its agents, plus the shell's fixed calls
   "orgs/[org]/people.astro": 5,
   "orgs/[org]/invitation.astro": 3, // the caller's pending memberships (one call); answering is one more, then a redirect

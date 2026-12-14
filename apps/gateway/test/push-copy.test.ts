@@ -1,7 +1,7 @@
 // A push's words (src/push/copy.ts): design-director's rules, on the cases design marked up.
 import { describe, expect, it } from "vitest";
 import type { Change, Settled } from "../src/events/channels";
-import { bodyOf, summaryOf, testPush, titleOf } from "../src/push/copy";
+import { bodyOf, pushOf, summaryOf, testPush, titleOf } from "../src/push/copy";
 
 const atlas = {
   id: 1,
@@ -65,6 +65,9 @@ describe("push copy", () => {
     });
     expect(titleOf(m)).toBe("Rebase onto main, please.");
     expect(bodyOf(m)).toBe("Message · from notify-lead");
+    // Tapped, it opens where it's read whole and answered: its thread in the Inbox, not the sender's page.
+    expect(pushOf({ ...m, thread: 41 }).url).toBe("/notifications/41");
+    expect(pushOf(s({})).url).toBe("/acme/atlas/issues/12");
   });
 
   it("a hook's notice: the title is what it said, the body names the hook", () => {

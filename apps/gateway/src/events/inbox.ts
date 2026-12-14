@@ -166,6 +166,8 @@ export interface Thread {
   watch: WatchMatch | undefined;
   /** What changed since its owner last saw it, as its slot settled it (events/slots.ts); undefined once read. */
   change: NetChange | undefined;
+  /** A message's whole text (subject Message, events/messages.ts), read or not. */
+  text: string | undefined;
 }
 
 type Raw = {
@@ -181,6 +183,7 @@ type Raw = {
   retired_mention: string | null;
   watch: string | null;
   change: string | null;
+  text: string | null;
 };
 
 // The row's own spellings of absence (repo_name '' for an account notice, SQL nulls) end here.
@@ -200,11 +203,14 @@ const threadOf = (r: Raw): Thread => ({
     r.change !== null && r.unread !== 0
       ? (JSON.parse(r.change) as NetChange)
       : undefined,
+  text: r.text ?? undefined,
 });
 
 // `change`: the thread's slot's net change (one primary-key read per row; the slot shares its key).
+// `text`: a message's, from its slot's state, which keeps it after a read clears `change`; only a
+// thread with no repository looks (a goal's slot has no `message` facet, so it's null there).
 const COLS =
-  "id, repo_name, repo, subject, reason, unread, updated_at, last_read_at, actor, retired_mention, watch, (SELECT change FROM slots WHERE slots.key = threads.key) AS change";
+  "id, repo_name, repo, subject, reason, unread, updated_at, last_read_at, actor, retired_mention, watch, (SELECT change FROM slots WHERE slots.key = threads.key) AS change, CASE WHEN repo_name = '' THEN (SELECT json_extract(now, '$.message[0]') FROM slots WHERE slots.key = threads.key) END AS text";
 
 const PARTICIPATING = [
   "author",

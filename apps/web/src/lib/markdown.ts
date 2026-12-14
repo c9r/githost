@@ -67,3 +67,35 @@ export function inline(text: string): Inline[] {
   if (last < text.length) out.push({ k: "text", text: text.slice(last) });
   return out;
 }
+
+/**
+ * Text wrapped by hand at a column (as agents and editors write it) as its paragraphs: a line
+ * break inside a paragraph is a space, as in Markdown, so the words reflow to the reader's width.
+ * A break stays where the next line starts a list item, a quote, a heading or a table row, where
+ * the line ends in two spaces or a backslash (Markdown's hard break), and inside fenced code.
+ */
+export function unwrap(text: string): string {
+  const out: string[] = [];
+  let fence: string | undefined;
+  for (const line of text.replace(/\r\n/g, "\n").split("\n")) {
+    const f = /^\s*(```+|~~~+)/.exec(line)?.[1];
+    const prev = out.at(-1);
+    if (fence !== undefined) {
+      if (f !== undefined && f.startsWith(fence)) fence = undefined;
+      out.push(line);
+    } else if (f !== undefined) {
+      fence = f;
+      out.push(line);
+    } else if (
+      prev !== undefined &&
+      prev.trim() !== "" &&
+      line.trim() !== "" &&
+      !/^\s*(```|~~~)/.test(prev) &&
+      !/( {2}|\\)$/.test(prev) &&
+      !/^\s*([-*+]\s|\d+[.)]\s|>|#|\|)/.test(line)
+    )
+      out[out.length - 1] = `${prev.trimEnd()} ${line.trim()}`;
+    else out.push(line);
+  }
+  return out.join("\n");
+}
