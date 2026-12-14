@@ -76,7 +76,12 @@ export function settleOf(v: string | undefined): Settle {
 }
 
 export function kindOf(reason: string): SettleKind {
-  if (reason === "comment" || reason === "mention" || reason === "team_mention")
+  if (
+    reason === "comment" ||
+    reason === "mention" ||
+    reason === "team_mention" ||
+    reason === "hook"
+  )
     return "comment";
   if (reason === "watch") return "watch";
   if (reason === "goal") return "goal";
@@ -120,6 +125,8 @@ export type Change =
     }
   /** The card is (or no longer is) the top of your column: you're next. */
   | { kind: "next"; on: boolean }
+  /** A push hook's notice: what register.ts's hook `hook` said (facet `said:<hook>`). */
+  | { kind: "said"; hook: string; text: string }
   | { kind: "event"; reason: string };
 
 export interface NetChange {
@@ -168,6 +175,7 @@ const PRIORITY = [
   "mention",
   "team_mention",
   "comment",
+  "hook",
   "watch",
   "state_change",
   "author",
@@ -752,6 +760,8 @@ function changeOf(
     case "message":
       return { kind: "message", text: to };
     default:
+      if (k.startsWith("said:"))
+        return { kind: "said", hook: k.slice("said:".length), text: to };
       return { kind: "event", reason };
   }
 }
@@ -786,6 +796,8 @@ function say(c: Change): string {
       return c.to === "" ? "goal cleared" : `goal: ${c.to}`;
     case "message":
       return "message";
+    case "said":
+      return `register.ts's hook ${c.hook}: ${c.text}`;
     case "event":
       return c.reason.replace(/_/g, " ");
   }

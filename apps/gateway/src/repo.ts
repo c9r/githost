@@ -200,6 +200,8 @@ import * as ov from "./overlap/store";
 import * as ph from "./pushhooks/store";
 import { judgeWrite, type MergeHooks, writeJudged } from "./pushhooks/write";
 import { specHeader } from "./pushhooks/push";
+import { HOOK_ACTOR, type PushedJob, pushedHooks } from "./pushhooks/pushed";
+import type { CheckedReaction } from "./pushhooks/check";
 import type {
   PushHooksWrite,
   Registration,
@@ -3649,6 +3651,124 @@ export class Repo extends CountedDurableObject<Env> {
     ph.recordRuns(this.sql, agent, runs, Date.now());
   }
 
+  /**
+   * A `pushed` reaction's job for push event `seq` to `ref` (pushhooks/pushed.ts): the
+   * registration, its code, packs, and the hooks that match and haven't reacted yet; null: none.
+   * One call.
+   */
+  pushedJob(seq: number, ref: string): PushedJob | null {
+    const reg = ph.readRegistration(this.sql);
+    const key = this.meta("key");
+    if (reg === null || reg.bundle === null || key === undefined) return null;
+    const done = ph.pushedApplied(this.sql, seq);
+    const hooks = pushedHooks(reg, ref).filter(
+      (i) => !done.has(reg.hooks[i]?.name ?? ""),
+    );
+    const code = ph.readBundle(this.sql, reg.bundle);
+    if (hooks.length === 0 || code === null) return null;
+    return {
+      key,
+      packs: this.packList().map((p) => p.key),
+      reg,
+      code,
+      hooks,
+    };
+  }
+
+  /**
+   * Apply a `pushed` reaction's checked effects and record its runs, each hook at most once per
+   * event (a retry, or an attempt overlapping a slow one, finds it taken and applies nothing).
+   * Comments are written as the hooks' identity on the pusher's push; notices go out as an event
+   * notify settles. One call.
+   */
+  async pushedDone(
+    u: { seq: number; ref: string; old: string; new: string },
+    pusher: { name: string; kind: string },
+    runs: CheckedReaction[],
+  ): Promise<void> {
+    const now = Date.now();
+    const repo = this.meta("name") ?? "";
+    const bundle = ph.readRegistration(this.sql)?.bundle ?? null;
+    const hookActor: Actor = {
+      repo,
+      name: HOOK_ACTOR,
+      kind: "agent",
+      owner: pusher.name,
+    };
+    this.ctx.storage.transactionSync(() => {
+      const witnessed: PushHookRun[] = [];
+      for (const r of runs) {
+        if (!ph.takePushed(this.sql, u.seq, r.hook, now)) continue;
+        const failed: string[] = [];
+        for (const e of r.effects)
+          if (e.kind === "comment") {
+            const n = "pull" in e.on ? e.on.pull : e.on.issue;
+            try {
+              issues.addComment(
+                this.db,
+                hookActor,
+                n,
+                `${e.body}\n\n<sub>register.ts's hook ${r.hook}, on ${pusher.name}'s push</sub>`,
+                now,
+              );
+            } catch (err) {
+              failed.push(
+                `#${n}: ${err instanceof Error ? err.message : String(err)}`,
+              );
+            }
+          } else {
+            const to = e.to.filter((l) => l !== pusher.name);
+            if (to.length === 0) continue;
+            this.emit(
+              hookActor,
+              "githost.hook_notice",
+              {
+                hook: r.hook,
+                text: e.text,
+                ref: u.ref,
+                after: u.new,
+                by: pusher.name,
+                notify: {
+                  subject: {
+                    type: "Hook",
+                    path: `${r.hook}|${e.key}`,
+                    title: e.text,
+                    url: `/${repo}/commit/${u.new}`,
+                  },
+                  participants: to.map((login) => ({
+                    login,
+                    reason: "hook",
+                    state: {
+                      now: { [`said:${r.hook}`]: e.text },
+                      was: { [`said:${r.hook}`]: "" },
+                    },
+                  })),
+                },
+              },
+              now,
+            );
+          }
+        witnessed.push({
+          ref: u.ref,
+          old: u.old,
+          new: u.new,
+          hook: r.hook,
+          event: "pushed",
+          outcome:
+            failed.length > 0 && r.outcome === "pass" ? "threw" : r.outcome,
+          message:
+            failed.length > 0
+              ? `couldn't comment on ${failed.join("; ")}`.slice(0, 2000)
+              : r.message,
+          ms: r.ms,
+          bundle,
+        });
+      }
+      ph.recordRuns(this.sql, pusher.name, witnessed, now);
+    });
+    await this.flush();
+  }
+
   /** Admit and count one registering push (store.ts REGISTERING_PER_DAY). One call. */
   pushHookRegistering(): ph.Registering {
     return ph.admitRegistering(this.sql, Date.now());
@@ -3787,6 +3907,18 @@ export class Repo extends CountedDurableObject<Env> {
    * and `create` / `delete` for branches and tags.
    */
   /** A fork branch's pull requests into its network (pulls/forks.ts), for the push event. */
+  /** `pushed_hooks: true` when a `pushed` hook matches the ref; `by_hook` on a hook's own write. */
+  private pushedFlag(
+    a: Actor,
+    u: Update,
+  ): { pushed_hooks?: true; by_hook?: true } {
+    if (a.name === HOOK_ACTOR) return { by_hook: true };
+    const reg = ph.readRegistration(this.sql);
+    return reg !== null && pushedHooks(reg, u.ref).length > 0
+      ? { pushed_hooks: true }
+      : {};
+  }
+
   private outgoingPulls(u: Update): {
     outgoing_pulls?: { base: string; base_key: string; number: number }[];
   } {
@@ -3840,6 +3972,9 @@ export class Repo extends CountedDurableObject<Env> {
         // to collab's consumer (pulls/consumer.ts), which re-syncs them. At most
         // FORK_PULLS_FOLLOWED, which keeps that consumer's invocation bounded.
         ...this.outgoingPulls(u),
+        // Ours: the repository's `pushed` hooks react to it (pushhooks/pushed.ts), so the router
+        // hands it to their queue. A hook's own write never sets it: hooks can't loop.
+        ...this.pushedFlag(a, u),
       },
       at,
     );

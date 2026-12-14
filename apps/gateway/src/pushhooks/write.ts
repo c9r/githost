@@ -43,7 +43,9 @@ export function writeJudged(
   if (registrationProblem(reg) !== null) return true;
   if (reg.builtins[BUILTIN] !== null) return true;
   return reg.hooks.some(
-    (h) => h.ref === null || h.ref.some((p) => refMatches(p, ref)),
+    (h) =>
+      h.event === "push" &&
+      (h.ref === null || h.ref.some((p) => refMatches(p, ref))),
   );
 }
 
