@@ -137,9 +137,10 @@ export const CEILINGS: Record<string, number> = {
   "DELETE {v3}/watches/{id}": 5,
   "GET {v3}/watches": 4,
   "GET {v3}/watches/{id}": 4,
-  // Decisions asked of you (api/user-decisions.ts): authenticate, the home Tenant's readable page
-  // (readableEach), then one Inbox DO read, whatever the decisions or repositories.
-  "GET /api/user/decisions": 3,
+  // Decisions asked of you (api/user-decisions.ts): authenticate, the Inbox's repositories holding
+  // open decisions (decisionRepos), the home Tenant's readable page narrowed to them (readableEach),
+  // then one Inbox DO read, whatever the decisions or repositories.
+  "GET /api/user/decisions": 4,
   // Overlap (V3; api/v3-overlaps.ts): authorize ≤ 3 + one Repo DO read (≤ 50 rows). The pull page
   // bundle's "Other branches changing these files" comes with its pullView read: +0.
   "GET {v3}/overlaps": 4,
@@ -320,6 +321,10 @@ export const QUEUE_CEILINGS: Record<string, number> = {
   // however many pull requests the base has); a pull's check is the job, engine, note (3).
   "collab.mergeable.page": 1,
   "collab.mergeable.pull": 3,
+  // Auto-merge's re-check and a head's checks past their first page (pulls/automerge.ts,
+  // pulls/store.ts): the next page and a step for the rest, one Repo DO call.
+  "collab.mergeable.auto": 1,
+  "collab.mergeable.head": 1,
 };
 
 // Every collab route (issues/routes.ts, pulls/routes.ts, pulls/protection.ts, issues
