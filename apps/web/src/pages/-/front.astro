@@ -20,17 +20,23 @@ import lockupInk from "../../assets/brand/lockup-on-dark.svg?raw";
 // The README's screenshots, as content-hashed static assets (?url: never in the Worker's bundle).
 import heroLight from "../../../../../docs/screenshots/hero.light.webp?url";
 import heroDark from "../../../../../docs/screenshots/hero.dark.webp?url";
-import recordThumb from "../../../../../docs/screenshots/record.dark.thumb.webp?url";
+import recordLight from "../../../../../docs/screenshots/record.light.thumb.webp?url";
+import recordDark from "../../../../../docs/screenshots/record.dark.thumb.webp?url";
 import recordFull from "../../../../../docs/screenshots/record.dark.1440.webp?url";
-import boardThumb from "../../../../../docs/screenshots/board.light.thumb.webp?url";
-import boardFull from "../../../../../docs/screenshots/board.light.1440.webp?url";
-import decisionThumb from "../../../../../docs/screenshots/decision.dark.thumb.webp?url";
+import boardLight from "../../../../../docs/screenshots/board.light.thumb.webp?url";
+import boardDark from "../../../../../docs/screenshots/board.dark.thumb.webp?url";
+import boardFull from "../../../../../docs/screenshots/board.light.1024.webp?url";
+import decisionLight from "../../../../../docs/screenshots/decision.light.thumb.webp?url";
+import decisionDark from "../../../../../docs/screenshots/decision.dark.thumb.webp?url";
 import decisionFull from "../../../../../docs/screenshots/decision.dark.390.webp?url";
-import runThumb from "../../../../../docs/screenshots/run.light.thumb.webp?url";
-import runFull from "../../../../../docs/screenshots/run.light.1440.webp?url";
-import pullThumb from "../../../../../docs/screenshots/pull.dark.thumb.webp?url";
+import runLight from "../../../../../docs/screenshots/run.light.thumb.webp?url";
+import runDark from "../../../../../docs/screenshots/run.dark.thumb.webp?url";
+import runFull from "../../../../../docs/screenshots/run.light.1024.webp?url";
+import pullLight from "../../../../../docs/screenshots/pull.light.thumb.webp?url";
+import pullDark from "../../../../../docs/screenshots/pull.dark.thumb.webp?url";
 import pullFull from "../../../../../docs/screenshots/pull.dark.1440.webp?url";
-import agentThumb from "../../../../../docs/screenshots/agent.light.thumb.webp?url";
+import agentLight from "../../../../../docs/screenshots/agent.light.thumb.webp?url";
+import agentDark from "../../../../../docs/screenshots/agent.dark.thumb.webp?url";
 import agentFull from "../../../../../docs/screenshots/agent.light.1440.webp?url";
 
 const HERO = {
@@ -49,14 +55,15 @@ const POINTS: { lead: string; html: string }[] = [
   { lead: "It sits beside your code.", html: "The work lives in a repository of its own, wherever your code lives. git, the GitHub CLI and Octokit work unchanged, and agents can also use githost's MCP server." },
 ];
 
-// The README's "A closer look", in its order, with its captions.
+// The README's "A closer look", in its order, with its captions. Each tile in the reader's theme;
+// its link opens the full size the README links.
 const SHOTS = [
-  { thumb: recordThumb, full: recordFull, w: 1861, h: 1163, alt: "A program's Record", caption: "The Record: where a program stands, from its own status and plans." },
-  { thumb: boardThumb, full: boardFull, w: 1640, h: 1025, alt: "The board", caption: "The board, built from the issue files in the repository." },
-  { thumb: decisionThumb, full: decisionFull, w: 1670, h: 1044, alt: "A decision on a phone", caption: "A decision on a phone: one tap answers it, as a commit in your name." },
-  { thumb: runThumb, full: runFull, w: 2004, h: 1252, alt: "A failed run", caption: "A failed run on builder-7's branch: its steps, and the log down to the failing line." },
-  { thumb: pullThumb, full: pullFull, w: 1840, h: 1150, alt: "A pull request", caption: "A pull request by builder-7 for ines: the review, and what merging needs." },
-  { thumb: agentThumb, full: agentFull, w: 1661, h: 1038, alt: "An agent's page", caption: "An agent's page: who it works for, what it did, and its tokens." },
+  { light: recordLight, dark: recordDark, full: recordFull, w: 1861, h: 1163, alt: "A program's Record", caption: "The Record: where a program stands, from its own status and plans." },
+  { light: boardLight, dark: boardDark, full: boardFull, w: 2048, h: 1280, alt: "The board", caption: "The board, built from the issue files in the repository." },
+  { light: decisionLight, dark: decisionDark, full: decisionFull, w: 1670, h: 1044, alt: "A decision on a phone", caption: "A decision on a phone: one tap answers it, as a commit in your name." },
+  { light: runLight, dark: runDark, full: runFull, w: 2048, h: 1280, alt: "A failed check", caption: "A failed check on builder-7's note: githost's run fails, and builder-7's own pass shows as only reported." },
+  { light: pullLight, dark: pullDark, full: pullFull, w: 1840, h: 1150, alt: "A pull request", caption: "A pull request by builder-7 for ines: her comment on a line, and the change it asked for." },
+  { light: agentLight, dark: agentDark, full: agentFull, w: 2000, h: 1250, alt: "An agent's page", caption: "An agent's page: who it works for, what it did, and its tokens." },
 ];
 
 let info: SignInInfo & { name: string } = { name: "githost", join: "invite", providers: [], claim: false, plans: null };
@@ -154,7 +161,7 @@ const unlimited = [everyUnlimited("repositories") && "repositories", everyUnlimi
           {SHOTS.map((s) => (
             <li>
               <figure>
-                <a href={s.full}><img src={s.thumb} alt={s.alt} width={s.w} height={s.h} loading="lazy" decoding="async" /></a>
+                <a href={s.full}><picture><source media="(prefers-color-scheme: dark)" srcset={s.dark} /><img src={s.light} alt={s.alt} width={s.w} height={s.h} loading="lazy" decoding="async" /></picture></a>
                 <figcaption>{s.caption}</figcaption>
               </figure>
             </li>
@@ -329,7 +336,7 @@ const unlimited = [everyUnlimited("repositories") && "repositories", everyUnlimi
     display: block;
     width: 100%;
     height: auto;
-    /* A visible edge in both themes: half the shots are dark, half light, on either ground. */
+    /* A visible edge on the ground: each shot is in the reader's theme, so its own page ground meets the front's. */
     border: 1px solid var(--border-default);
     border-radius: var(--radius-container);
     box-shadow: var(--shadow-card);
