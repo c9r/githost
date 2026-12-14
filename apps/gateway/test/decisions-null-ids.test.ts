@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import decisions0003 from "../migrations/decisions/0003-null-ids.sql";
 import { repoStub } from "../src/env";
 import type { Repo } from "../src/repo";
+import { canDecide, type DecisionFacts } from "../src/auth/can";
 import { listDecisions } from "../src/repo/decisions";
 
 describe("decisions without ids", () => {
@@ -75,5 +76,39 @@ describe("decisions without ids", () => {
       // A caller with no id holds nothing by its id, and no row matches an empty login.
       expect(held(null, "")).toEqual([]);
     });
+  });
+
+  it("a decider without an id is never the holder, nor in the chain, of one without", () => {
+    const pat = { id: null, login: "Pat" };
+    const f: DecisionFacts = {
+      kind: "ask",
+      ref: null,
+      state: "open",
+      asked_of: pat,
+      holder: pat,
+      chain: [],
+      author: null,
+    };
+    const noId = {
+      id: null,
+      login: "admin",
+      type: "User" as const,
+      owner: null,
+      role: "admin" as const,
+      siteAdmin: true,
+    };
+    expect(canDecide(f, noId, "approve").ok).toBe(false);
+    expect(canDecide(f, noId, "take_back").ok).toBe(false);
+    expect(
+      canDecide(f, { ...noId, type: "Anonymous", role: null }, "feedback"),
+    ).toMatchObject({ ok: false, reason: "sign in to decide" });
+    // Pat, with an account now, holds it by login.
+    expect(
+      canDecide(
+        { ...f, holder: { id: 9, login: "Pat" } },
+        { ...noId, id: 9, login: "Pat", siteAdmin: false },
+        "approve",
+      ).ok,
+    ).toBe(true);
   });
 });

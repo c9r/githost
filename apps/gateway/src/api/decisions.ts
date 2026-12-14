@@ -135,7 +135,7 @@ const str = (v: unknown, field: string, max: number): string | null => {
 };
 
 function needUser(c: V3Ctx): void {
-  // An id of 0 is none (the anonymous subject's, or an account without one yet).
+  // A caller without an account id (anonymous, the administrator's token, a job) decides nothing here.
   if (c.subject.type === "Anonymous" || c.subject.id === null)
     ghFail(401, "Requires authentication");
 }
