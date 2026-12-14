@@ -57,8 +57,9 @@ pub(crate) fn forget(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Valu
     for k in r.keys.iter().filter(|k| valid_key(k, repo) && !r.packs.contains(k)) {
         let m = marker(cfg, repo, k);
         if let Some(n) = name_of(&m) {
-            std::fs::remove_file(&m)?;
-            names.push(n);
+            if crate::unmark(cfg, repo, &m, &n) {
+                names.push(n);
+            }
         }
     }
     // A pack file another key's marker names stays (two keys can hold one pack's bytes).
@@ -68,11 +69,9 @@ pub(crate) fn forget(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Valu
     let pack_dir = objects_dir(cfg, repo).join("pack");
     let mut forgotten = 0;
     for n in names.iter().filter(|n| !held.contains(*n)) {
-        for ext in ["idx", "pack"] {
-            match std::fs::remove_file(pack_dir.join(format!("pack-{n}.{ext}"))) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
-                _ => {}
-            }
+        // Once no request is using the repository: one may have listed this pack.
+        if pack_dir.join(format!("pack-{n}.pack")).exists() {
+            crate::retire_pack(cfg, repo, n);
         }
         forgotten += 1;
     }
@@ -188,7 +187,7 @@ fn live(packs: &[Listed], i: usize, id: &ObjectId, reach: &HashSet<ObjectId>) ->
 pub(crate) fn scan(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Value> {
     let r: ScanReq = serde_json::from_slice(body)?;
     let t = std::time::Instant::now();
-    ensure_packs(cfg, repo, &r.packs)?;
+    let _using = ensure_packs(cfg, repo, &r.packs)?;
     let db = odb(cfg, repo)?;
     let (reach, missing) = reachable(&db, &parse_oids(&r.roots))?;
     let packs = listed(cfg, repo, &r.packs)?;
@@ -214,7 +213,7 @@ pub(crate) fn rewrite(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Val
         return Err("invalid rewrite request".into());
     }
     let t = std::time::Instant::now();
-    ensure_packs(cfg, repo, &r.packs)?;
+    let _using = ensure_packs(cfg, repo, &r.packs)?;
     let db = odb(cfg, repo)?;
     let (reach, _) = reachable(&db, &parse_oids(&r.roots))?;
     let packs = listed(cfg, repo, &r.packs)?;

@@ -34,7 +34,7 @@ pub enum Out {
 pub fn handle(cfg: &Cfg, repo: &str, action: &str, body: &[u8]) -> Out {
     match (|| -> Res<Out> {
         let r: Req = serde_json::from_slice(body)?;
-        ensure_packs(cfg, repo, &r.packs)?;
+        let _using = ensure_packs(cfg, repo, &r.packs)?;
         let g = open(cfg, repo)?;
         let o = &r.op;
         Ok(match action {

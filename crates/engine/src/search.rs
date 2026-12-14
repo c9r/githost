@@ -915,7 +915,7 @@ fn commits(cfg: &Cfg, r: CommitsReq) -> Res<Value> {
         if !crate::code::valid_repo(&x.repo) {
             return Err(format!("bad repository {}", x.repo).into());
         }
-        ensure_packs(cfg, &x.repo, &x.packs)?;
+        let _using = ensure_packs(cfg, &x.repo, &x.packs)?;
         let g = crate::api::open(cfg, &x.repo)?;
         let list = crate::api::commits(&g, &json!({"oids": x.oids}))?;
         out.insert(x.repo.clone(), list);
@@ -980,7 +980,7 @@ pub fn index_in_background(cfg: &Cfg, repo: &str, r: IndexReq) -> Res<IndexRes> 
     }
     static ONE: Mutex<()> = Mutex::new(());
     // Downloads at normal priority, holding the fill lock only while packs download.
-    ensure_packs(cfg, repo, &r.packs)?;
+    let _using = ensure_packs(cfg, repo, &r.packs)?;
     let (cfg, repo) = (cfg.clone(), repo.to_owned());
     let t0 = Instant::now();
     let h = std::thread::Builder::new().name("search-index".into()).spawn(move || -> Res<IndexRes> {
@@ -1030,7 +1030,7 @@ pub fn index(cfg: &Cfg, repo: &str, r: IndexReq) -> Res<IndexRes> {
     if base == Some(target) {
         return Ok(IndexRes { indexed: r.target, segments: old, drop, stats: json!({"docs": 0, "skipped": 0, "bytes": 0, "ms": 0}) });
     }
-    ensure_packs(cfg, repo, &r.packs)?;
+    let _using = ensure_packs(cfg, repo, &r.packs)?;
     let db = odb(cfg, repo)?;
     // A non-fast-forward (the base isn't the target's ancestor, or is gone from the packs) may
     // have taken text off the branch that older segments still hold, and a geometric merge may

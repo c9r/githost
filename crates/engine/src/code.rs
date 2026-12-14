@@ -62,7 +62,7 @@ pub fn handle(cfg: &Cfg, action: &str, body: &[u8]) -> Out {
             let shas: Vec<&str> = o.get("shas").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).take(MAX_SHAS).collect();
             let mut commits = serde_json::Map::new();
             if !shas.is_empty() {
-                ensure_packs(cfg, repo, &packs)?;
+                let _using = ensure_packs(cfg, repo, &packs)?;
                 let g = api::open(cfg, repo)?;
                 for s in shas {
                     let full = (s.len() >= 7 && s.len() <= 40 && s.bytes().all(|b| b.is_ascii_hexdigit()))
@@ -90,7 +90,7 @@ pub fn handle(cfg: &Cfg, action: &str, body: &[u8]) -> Out {
             }
             return Ok(Out::Json(200, out));
         }
-        ensure_packs(cfg, repo, &packs)?;
+        let _using = ensure_packs(cfg, repo, &packs)?;
         let g = api::open(cfg, repo)?;
         let o = &o;
         Ok(match action {
