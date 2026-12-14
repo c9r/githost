@@ -23,8 +23,8 @@ import ProjectRow from "./ProjectRow.astro";
 import BoardColumns from "./BoardColumns.astro";
 import type { Readme, Watch } from "../../lib/api";
 import { findWatch, folderGlob } from "../../lib/watch";
-import { blobPath, branchesPath } from "../../lib/format";
-import { boardPath, docName, plain, projectLine, projectsPath, recordPath, shortRef, whoName, type Board, type Record } from "../../lib/record";
+import { blobPath, branchesPath, comparePath } from "../../lib/format";
+import { boardPath, docName, plain, projectAheadCapped, projectLine, projectsPath, recordPath, shortRef, whoName, type Board, type Record } from "../../lib/record";
 
 interface Props {
   /** The repository ("owner/name"). */
@@ -262,6 +262,9 @@ const crumbs = path
                 <li>
                   <a class="map-name" href={recordPath(name, p.path)}><Icon name="file-directory-fill" class="dir-icon" />{p.name}</a>
                   {line !== null && <p class="small muted clamp">{plain(line)}</p>}
+                  {p.branch !== null && (p.branch.ahead > 0 || projectAheadCapped(p)) && (
+                    <p class="small muted"><a href={comparePath(name, ref, shortRef(p.branch.name))}>{shortRef(p.branch.name).replace(/^project\//, "")}</a>{`, ${p.branch.ahead}${projectAheadCapped(p) ? "+" : ""} not yet on ${ref}`}</p>
+                  )}
                 </li>
               );
             })}
