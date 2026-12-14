@@ -130,7 +130,7 @@ const adding = edit?.open?.op === "add" ? edit.open : undefined;
                 <input type="hidden" name="op" value="rename" />
                 <input type="hidden" name="from" value={value} />
                 <label for={`${id}-name`}>Rename column</label>
-                <input id={`${id}-name`} name="value" value={refused?.value ?? value} required maxlength={64} autocomplete="off" aria-describedby={`${id}-note`} {...(refused !== undefined ? { "aria-invalid": "true", "aria-errormessage": `${id}-err`, "data-focus-on-load": "" } : {})} />
+                <input type="text" id={`${id}-name`} name="value" value={refused?.value ?? value} required maxlength={64} autocomplete="off" aria-describedby={`${id}-note`} {...(refused !== undefined ? { "aria-invalid": "true", "aria-errormessage": `${id}-err`, "data-focus-on-load": "" } : {})} />
                 {refused !== undefined && <p class="col-edit-err small" id={`${id}-err`}>{refused.error}</p>}
                 <p class="small muted" id={`${id}-note`}>{note.said}</p>
                 <p class="col-edit-acts"><button type="submit" class="btn btn-sm btn-primary">Rename</button></p>
@@ -197,7 +197,6 @@ const adding = edit?.open?.op === "add" ? edit.open : undefined;
   /* The stack spaces the form's parts; a paragraph adds none of its own below. */
   .col-edit-form p { margin-bottom: 0; }
   .col-edit-form label, .col-edit-h { font-weight: var(--fw-semibold); font-size: var(--text-sm); }
-  .col-edit-form input:not([type="hidden"]) { width: 100%; }
   .col-edit-err { color: var(--fg-danger); }
   .col-edit-acts { display: flex; justify-content: flex-end; }
 </style>
