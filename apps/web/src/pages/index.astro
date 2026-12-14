@@ -144,12 +144,13 @@ const asks = [questions > 0 ? plural(questions, "open question") : "", ready.len
 const lede = [activity, ...(asks.length > 0 ? [asks.join(", ")] : [])].join(". ") + ".";
 // Nothing has happened yet (a new account): the empty states below say so, so the lede doesn't.
 const fresh = summary.length === 0 && seen === undefined;
-// First run: no repositories and no agents of one's own. Home is then the steps to get started, in
-// order, and its sections appear once there's something in them. Asked only when the page would
-// otherwise be empty, so a Home with anything on it makes no more calls than before.
+// First run: no repository you can push to (one you can only read, public, doesn't count) and no
+// agents of your own. Home is then the steps to get started, in order, and its sections appear
+// once there's something in them. Asked only when the page would otherwise be empty, so a Home
+// with anything on it makes no more calls than before (tests/web/budget.ts).
 const quiet = me !== null && fresh && rows.length === 0 && asked.total === 0;
 const [repoList, agentList] = quiet ? await Promise.all([api.repos().catch(() => null), listMyAgents(api).catch(() => null)]) : [null, null];
-const firstRun = quiet && repoList?.length === 0 && agentList?.length === 0;
+const firstRun = quiet && repoList !== null && !repoList.some((r) => r.role !== "reader") && agentList?.length === 0;
 const cloneCommand = `git clone ${Astro.url.protocol}//${Astro.url.host}/${me?.name ?? "<you>"}/<repository>.git`;
 ---
 <Layout title="Home" section="home">
