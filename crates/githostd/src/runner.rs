@@ -75,8 +75,7 @@ pub struct Runner {
     helper: Mutex<String>,
     /// Sessions githost has live that can't be resumed here, to report as ended (with why).
     unresumable: Mutex<Vec<serde_json::Value>>,
-    /// When each running session's transcript was last sent (every 30 s, not every tick: githost
-    /// keeps at most 20,000 parts a transcript, about 166 hours of steady work at this pace).
+    /// When each running session's transcript was last sent (see `upload_transcript_due`).
     transcript_at: Mutex<HashMap<String, i64>>,
     /// Sessions whose transcript githost refused for good (413: too large); not sent again.
     transcript_refused: Mutex<std::collections::HashSet<String>>,
@@ -269,12 +268,8 @@ impl Runner {
         let sock = quote(&addr);
         let host = self.cfg.host();
         let helper = format!("!{exe} credential --socket {sock} --session {}", s.nonce);
-        let email = s.agent.email();
-        let name = s
-            .agent
-            .name
-            .clone()
-            .unwrap_or_else(|| s.agent.login.clone());
+        let email = s.agent.email.clone();
+        let name = s.agent.name.clone();
         let mut env = serde_json::Map::new();
         for (k, v) in [
             ("GITHOST_URL", host.to_string()),
@@ -392,6 +387,19 @@ impl Runner {
 
     pub fn handle(&self, job: &Job) -> serde_json::Value {
         let _g = self.ops.lock().unwrap();
+        // Every job brings the agent's current identity; a session taken back from githost
+        // learns its name and email here.
+        if !job.agent.email.is_empty() {
+            self.with_state(|st| {
+                for s in st
+                    .sessions
+                    .values_mut()
+                    .filter(|s| s.agent.login == job.agent.login)
+                {
+                    s.agent = job.agent.clone();
+                }
+            });
+        }
         let r = match job.kind.as_str() {
             "start" => self.start(job),
             "wake" => self.wake(job),
@@ -686,11 +694,11 @@ impl Runner {
         match &token {
             Ok(t) => {
                 let branch = format!("ended/{}/{}", s.agent.login, stamp(now()));
-                let email = s.agent.email();
                 let ctx = ended::Ctx {
                     host: self.cfg.host(),
                     login: &s.agent.login,
-                    email: &email,
+                    name: &s.agent.name,
+                    email: &s.agent.email,
                     token: &t.token,
                     branch: &branch,
                     why: &format!("Session {} {why}.", s.session),
@@ -944,8 +952,22 @@ impl Runner {
     }
 
     /// Send githost what it hasn't got of the transcript, by offset, in pieces of at most 4 MiB.
-    /// On a tick: send the transcript if 30 s have passed since the last piece.
+    /// On a tick: send what's waiting of the transcript once it's a piece worth keeping (64 KiB),
+    /// or after ten minutes with anything waiting. Sleep and end send at once. Pieces are sized
+    /// by bytes, not time, so the count stays bounded by the transcript's size: under githost's
+    /// 512 MiB a transcript has at most 8,192 full pieces, plus at most 144 a day of small ones
+    /// and one per sleep, well under its 20,000 parts for a session that lives for weeks.
     fn upload_transcript_due(&self, s: &Session) {
+        const PIECE: u64 = 64 << 10;
+        const QUIET_SECS: i64 = 600;
+        let Some(size) = self
+            .transcript_path(s)
+            .and_then(|p| std::fs::metadata(p).ok())
+            .map(|m| m.len())
+        else {
+            return;
+        };
+        let waiting = size.saturating_sub(s.transcript_offset);
         let last = self
             .transcript_at
             .lock()
@@ -953,7 +975,7 @@ impl Runner {
             .get(&s.session)
             .copied()
             .unwrap_or(0);
-        if now() - last >= 30 {
+        if waiting >= PIECE || (waiting > 0 && now() - last >= QUIET_SECS) {
             self.upload_transcript(s, false);
         }
     }
@@ -1064,8 +1086,7 @@ impl Runner {
                 session: k.session.clone(),
                 agent: Agent {
                     login: k.agent.clone(),
-                    name: None,
-                    email: None,
+                    ..Agent::default()
                 },
                 native: Native {
                     id: row.and_then(|r| r.id.clone()).unwrap_or_default(),

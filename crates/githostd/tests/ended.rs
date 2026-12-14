@@ -19,7 +19,8 @@ fn ctx<'a>(fake: &'a Fake, token: &'a str, branch: &'a str) -> Ctx<'a> {
     Ctx {
         host: &fake.url,
         login: "alice",
-        email: "alice@agents.invalid",
+        name: "Alice",
+        email: "7+alice@noreply.githost.test",
         token,
         branch,
         why: "Session s-alice-1 stopped by bob.",

@@ -52,6 +52,8 @@ pub struct Ctx<'a> {
     /// githost's base URL, e.g. `http://127.0.0.1:7800`.
     pub host: &'a str,
     pub login: &'a str,
+    /// The agent's commit identity, as githost gives it.
+    pub name: &'a str,
     pub email: &'a str,
     /// The session token the agent's pushes use.
     pub token: &'a str,
@@ -352,7 +354,7 @@ fn keep_inner(
         for p in &parent_ids {
             data += &format!("parent {p}\n");
         }
-        let who = format!("{} <{}> {} +0000", ctx.login, ctx.email, ctx.now);
+        let who = format!("{} <{}> {} +0000", ctx.name, ctx.email, ctx.now);
         data += &format!(
             "author {who}\ncommitter githostd <githostd@localhost> {} +0000\n\n{msg}",
             ctx.now
