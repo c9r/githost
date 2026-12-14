@@ -107,7 +107,7 @@ export async function bypassTeams(t: Helpers) {
   );
 
   await check(
-    "bypass teams: a member pushes directly and merges without approval; a non-member is held; leaving the team ends it",
+    "bypass teams: a member pushes directly and merges without approval; a non-member is held; leaving the team ends it for merges at once",
     async () => {
       const c1 = await next();
       expect(
@@ -144,10 +144,25 @@ export async function bypassTeams(t: Helpers) {
       await ok("DELETE", `/api/orgs/${org}/teams/release/members/${mo.name}`, {
         auth: bearer(uma),
       });
-      const c2 = await next();
-      expect(
-        (await push(mo, `${c2}:refs/heads/main`)).includes("protected"),
-        "mo, out of the team, is refused",
+      // Writes through the API ask the owner fresh, so leaving the team ends it at once there; a
+      // push, like every grant, sees it within the owner facts' minute.
+      await git(work, "checkout", "-q", "-B", "f2", "main");
+      writeFileSync(join(work, "f2.txt"), "f2\n");
+      await git(work, "add", ".");
+      await git(work, "commit", "-qm", "f2");
+      await git(work, "push", "-q", remote(full, uma), "f2");
+      const pr2 = await ok<{ number: number }>("POST", va("/pulls"), {
+        auth: bearer(uma),
+        body: { title: "f2", head: "f2", base: "main" },
+      });
+      const m2 = await call("PUT", va(`/pulls/${pr2.number}/merge`), {
+        auth: bearer(mo),
+        body: {},
+      });
+      eq(
+        m2.status,
+        405,
+        `mo, out of the team, can't merge unapproved: ${m2.text}`,
       );
     },
   );
