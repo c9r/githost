@@ -57,7 +57,6 @@ export async function indexRepo(
     {
       method: "POST",
       headers: {
-        "x-githost-secret": env.INTERNAL_SECRET ?? "",
         "content-type": "application/json",
       },
       body: JSON.stringify({
@@ -129,7 +128,6 @@ export async function walkCommits(env: SearchEnv, repo: string): Promise<void> {
       {
         method: "POST",
         headers: {
-          "x-githost-secret": env.INTERNAL_SECRET ?? "",
           "content-type": "application/json",
         },
         body: JSON.stringify({

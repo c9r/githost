@@ -150,7 +150,6 @@ async function commitRefs(
   const res = await engineFetch(env, `${env.ENGINE_URL}/repos/${s.key}/log`, {
     method: "POST",
     headers: {
-      "x-githost-secret": env.INTERNAL_SECRET ?? "",
       "content-type": "application/json",
     },
     body: JSON.stringify({
@@ -230,7 +229,6 @@ export async function check(
       {
         method: "POST",
         headers: {
-          "x-githost-secret": env.INTERNAL_SECRET ?? "",
           "content-type": "application/json",
         },
         // Every method (the gate and the pull request's own page read them from the note), its
@@ -405,7 +403,6 @@ async function queueStep(env: Env, e: RepoEvent): Promise<void> {
       {
         method: "POST",
         headers: {
-          "x-githost-secret": env.INTERNAL_SECRET ?? "",
           "content-type": "application/json",
         },
         body: JSON.stringify({

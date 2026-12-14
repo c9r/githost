@@ -9,6 +9,7 @@
 // this Worker's R2 binding, one R2 call per request.
 
 import { CEILINGS } from "./ceilings";
+import { engineInbound, engineProxyKey } from "./engine-auth";
 import {
   budgetEntryPoints,
   CountedDurableObject,
@@ -93,7 +94,12 @@ export class Engine extends CountedDurableObject<Env> {
         ...(image !== undefined ? { image } : {}),
         instance: cls.instance,
         enableInternet: false,
-        env: { GITHOST_INTERNAL_SECRET: this.env.INTERNAL_SECRET ?? "" },
+        // Keys derived from INTERNAL_SECRET, never the secret: the engine parses anyone's packs
+        // (engine-auth.ts). Its calls back to /internal carry each call's egress token instead.
+        env: {
+          GITHOST_ENGINE_SECRET: await engineInbound(this.env),
+          GITHOST_PROXY_KEY: await engineProxyKey(this.env),
+        },
       });
       await c.setInactivityTimeout(engineIdleMs(this.env));
     }

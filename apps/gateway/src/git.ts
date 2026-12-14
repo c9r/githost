@@ -149,10 +149,6 @@ function requestBody(req: Request): ReadableStream<Uint8Array> {
   return body;
 }
 
-function engineHeaders(env: Env): Record<string, string> {
-  return { "x-githost-secret": env.INTERNAL_SECRET ?? "" };
-}
-
 export async function uploadPack(
   env: Env,
   repo: RepoRef,
@@ -259,7 +255,6 @@ export async function uploadPack(
     {
       method: "POST",
       headers: {
-        ...engineHeaders(env),
         "x-githost-packs": state.packs.join(","),
         "x-githost-tags": tags.join(","),
         ...(state.deepenNot.oids.length > 0
@@ -433,7 +428,6 @@ export async function receivePack(
       {
         method: "POST",
         headers: {
-          ...engineHeaders(env),
           "x-githost-key": key,
           "x-githost-parse": "1",
           "x-githost-packs": state.packs.join(","),

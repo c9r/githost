@@ -15,9 +15,10 @@
 //
 //   gee_<b64url(JSON claims)>.<b64url(HMAC-SHA256(k, "gee_" + b64url(claims)))>
 
-import { b64url, unb64url } from "./auth/jobtoken";
-import { internalSecret } from "./ci/dispatchtoken";
-import type { Env } from "./env";
+import { b64url, unb64url } from "./auth/b64url";
+
+/** What these need of the gateway's env (not Env itself: budget.ts, which every app loads, imports this). */
+type Secrets = { INTERNAL_SECRET?: string | undefined };
 
 export const EGRESS_TOKEN_PREFIX = "gee_";
 /** A call's token lasts this long: past any one call's work (a repack, an import). */
@@ -42,7 +43,17 @@ export interface EgressClaims {
 
 const enc = new TextEncoder();
 
-async function hmac(secret: string, label: string): Promise<Uint8Array> {
+/** INTERNAL_SECRET: unset and empty both mean none (as ci/dispatchtoken.ts reads it). Kept here so
+ * budget.ts, which every app imports, doesn't load the gateway's env through it. */
+const internalSecret = (env: Secrets) => {
+  const s = env.INTERNAL_SECRET;
+  return s === undefined || s === "" ? undefined : s;
+};
+
+async function hmac(
+  secret: string,
+  label: string,
+): Promise<Uint8Array<ArrayBuffer>> {
   const k = await crypto.subtle.importKey(
     "raw",
     enc.encode(secret),
@@ -57,9 +68,7 @@ const inbound = new Map<string, Promise<string>>();
 const egressKeys = new Map<string, Promise<CryptoKey>>();
 
 /** The engine's GITHOST_ENGINE_SECRET: what the gateway's calls to it carry. "" without INTERNAL_SECRET (opens nothing). */
-export function engineInbound(
-  env: Pick<Env, "INTERNAL_SECRET">,
-): Promise<string> {
+export function engineInbound(env: Secrets): Promise<string> {
   const secret = internalSecret(env);
   if (secret === undefined) return Promise.resolve("");
   let p = inbound.get(secret);
@@ -71,9 +80,7 @@ export function engineInbound(
 }
 
 /** The engine's GITHOST_PROXY_KEY: the image proxy's key, as 64 hex digits. "" without INTERNAL_SECRET. */
-export async function engineProxyKey(
-  env: Pick<Env, "INTERNAL_SECRET">,
-): Promise<string> {
+export async function engineProxyKey(env: Secrets): Promise<string> {
   const secret = internalSecret(env);
   if (secret === undefined) return "";
   return [...(await hmac(secret, PROXY_LABEL))]
@@ -108,22 +115,19 @@ export const prefixOf = (key: string): string | undefined => {
 };
 
 /**
- * A token for one call about repository `repo` (its storage key), reading `packs` (keys) besides
- * its own; undefined without INTERNAL_SECRET or for a key that isn't one.
+ * A token for one call about repository `repo` (its storage key), reading the prefixes `reads`
+ * besides its own (readsNamed); undefined without INTERNAL_SECRET or for a key that isn't one.
  */
 export async function mintEgressToken(
-  env: Pick<Env, "INTERNAL_SECRET">,
+  env: Secrets,
   repo: string,
-  packs: readonly string[],
+  reads: readonly string[],
   now = Date.now(),
 ): Promise<string | undefined> {
   const secret = internalSecret(env);
   if (secret === undefined || !validPrefix(repo)) return undefined;
   const r = new Set([repo]);
-  for (const k of packs) {
-    const p = prefixOf(k);
-    if (p !== undefined) r.add(p);
-  }
+  for (const p of reads) if (validPrefix(p)) r.add(p);
   const claims: EgressClaims = {
     v: 1,
     w: repo,
@@ -143,7 +147,7 @@ export const isEgressToken = (s: string | null | undefined): s is string =>
 
 /** The claims of a valid, unexpired egress token, else undefined. Pure: no calls. */
 export async function verifyEgressToken(
-  env: Pick<Env, "INTERNAL_SECRET">,
+  env: Secrets,
   token: string,
   now = Date.now(),
 ): Promise<EgressClaims | undefined> {
@@ -186,32 +190,49 @@ export async function verifyEgressToken(
     exp <= now
   )
     return undefined;
-  return { v: 1, w, r: r as string[], exp };
+  return { v: 1, w, r, exp };
 }
 
+/** A key's prefix, for pack keys (`<prefix>/…`) and search segments (`search/<prefix>/…`). */
+const keyPrefix = (k: unknown): string | undefined =>
+  typeof k === "string"
+    ? prefixOf(k.startsWith("search/") ? k.slice("search/".length) : k)
+    : undefined;
+
 /**
- * What a call to the engine may read, besides its own repository: the pack keys it names, in the
- * `x-githost-packs` header (`key,key,…`) or a JSON body's `packs` and `from` (forks/adopt.ts reads
- * its source's). Anything else names none, so the engine reads only its own.
+ * The prefixes a call to the engine may read besides its own repository's: those of the pack keys
+ * it names, in the `x-githost-packs` header (`key,key,…`) or a JSON body's `packs` and `from`
+ * (forks/adopt.ts reads its source's), and of each of a body's `repos` (a search across
+ * repositories: `{repo, packs, segments}`). Anything else names none, so the engine reads only its
+ * own.
  */
-export function packsNamed(headers: Headers, body: unknown): string[] {
-  const out: string[] = [];
+export function readsNamed(headers: Headers, body: unknown): string[] {
+  const out = new Set<string>();
+  const add = (k: unknown) => {
+    const p = keyPrefix(k);
+    if (p !== undefined) out.add(p);
+  };
   const h = headers.get("x-githost-packs");
-  if (h !== null && h !== "")
-    for (const k of h.split(",")) if (k !== "") out.push(k);
-  if (typeof body === "string" && body.startsWith("{")) {
-    let v: unknown;
-    try {
-      v = JSON.parse(body);
-    } catch {
-      return out;
-    }
-    if (typeof v === "object" && v !== null)
-      for (const field of ["packs", "from"]) {
-        const list = (v as Record<string, unknown>)[field];
-        if (Array.isArray(list))
-          for (const k of list) if (typeof k === "string") out.push(k);
-      }
+  if (h !== null && h !== "") for (const k of h.split(",")) add(k);
+  if (typeof body !== "string" || !body.startsWith("{")) return [...out];
+  let v: unknown;
+  try {
+    v = JSON.parse(body);
+  } catch {
+    return [...out];
   }
-  return out;
+  const list = (o: unknown, field: string): unknown[] => {
+    if (typeof o !== "object" || o === null) return [];
+    const l: unknown = Reflect.get(o, field);
+    return Array.isArray(l) ? l : [];
+  };
+  for (const field of ["packs", "from"]) for (const k of list(v, field)) add(k);
+  for (const r of list(v, "repos")) {
+    if (typeof r !== "object" || r === null) continue;
+    const repo: unknown = Reflect.get(r, "repo");
+    if (typeof repo === "string" && validPrefix(repo)) out.add(repo);
+    for (const field of ["packs", "segments"])
+      for (const k of list(r, field)) add(k);
+  }
+  return [...out];
 }

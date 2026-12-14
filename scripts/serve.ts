@@ -71,6 +71,14 @@ const secret =
 const runnerSecret = createHmac("sha256", secret)
   .update("githost/ci/runner-inbound/v1")
   .digest("base64url");
+// The engine's two keys, derived as the gateway derives them (apps/gateway/src/engine-auth.ts):
+// what the gateway's calls to it carry, and the image proxy's. It never gets the secret itself.
+const engineSecret = createHmac("sha256", secret)
+  .update("githost/engine/inbound/v1")
+  .digest("base64url");
+const proxyKey = createHmac("sha256", secret)
+  .update("githost/image-proxy/v1")
+  .digest("hex");
 // Signs CI jobs' GITHUB_TOKENs (apps/gateway/src/auth/jobtoken.ts): fresh each start, like the secret.
 const jobTokenKeys = JSON.stringify([
   {
@@ -367,7 +375,11 @@ try {
     nativeBinary("githost-engine").then(async (bin) => {
       await startNative("engine", bin, engineAddr, "engine", {
         critical: true,
-        env: { GITHOST_INTERNAL_SECRET: secret },
+        // Keys derived from the secret, never the secret (apps/gateway/src/engine-auth.ts).
+        env: {
+          GITHOST_ENGINE_SECRET: engineSecret,
+          GITHOST_PROXY_KEY: proxyKey,
+        },
       });
       log(`engine on ${engineAddr} (${since()})`);
     }),

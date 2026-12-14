@@ -135,7 +135,6 @@ function callEngine(
   return engineFetch(env, `${env.ENGINE_URL}/engine/code/${action}`, {
     method: "POST",
     headers: {
-      "x-githost-secret": env.INTERNAL_SECRET ?? "",
       "content-type": "application/json",
       "x-githost-repo": repo,
     },

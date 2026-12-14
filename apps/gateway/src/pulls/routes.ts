@@ -204,7 +204,6 @@ async function engine<T>(
     {
       method: "POST",
       headers: {
-        "x-githost-secret": c.env.INTERNAL_SECRET ?? "",
         "content-type": "application/json",
       },
       body: JSON.stringify({ ...payload, packs }),
@@ -255,7 +254,6 @@ async function pullText(
     {
       method: "POST",
       headers: {
-        "x-githost-secret": c.env.INTERNAL_SECRET ?? "",
         "content-type": "application/json",
       },
       body: JSON.stringify({

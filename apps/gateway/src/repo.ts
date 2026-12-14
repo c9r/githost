@@ -2563,7 +2563,6 @@ export class Repo extends CountedDurableObject<Env> {
       {
         method: "POST",
         headers: {
-          "x-githost-secret": this.env.INTERNAL_SECRET ?? "",
           "content-type": "application/json",
           // The repository's objects and bytes, which size its engine (engine-size.ts).
           [OBJECTS]: String(packs.reduce((a, p) => a + p.objects, 0)),
@@ -3674,7 +3673,6 @@ export class Repo extends CountedDurableObject<Env> {
           {
             method: "POST",
             headers: {
-              "x-githost-secret": this.env.INTERNAL_SECRET ?? "",
               "content-type": "application/json",
             },
             body: JSON.stringify({
@@ -3824,7 +3822,6 @@ export class Repo extends CountedDurableObject<Env> {
       {
         method: "POST",
         headers: {
-          "x-githost-secret": this.env.INTERNAL_SECRET ?? "",
           "content-type": "application/json",
         },
         body: JSON.stringify({

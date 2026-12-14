@@ -4,6 +4,12 @@ import { importKey, validImportObject } from "./imports";
 import { ciInternal } from "./ci/internal";
 import { isDispatchToken, verifyDispatchToken } from "./ci/dispatchtoken";
 import {
+  type EgressClaims,
+  isEgressToken,
+  prefixOf,
+  verifyEgressToken,
+} from "./engine-auth";
+import {
   PART,
   packKey as storedPackKey,
   sliced,
@@ -37,6 +43,8 @@ const objectResponse = (obj: R2ObjectBody): Response =>
  * Search index segments (the engine's, design: program repo projects/search) use the same five
  * routes at /internal/search/<repo>/<name>.seg; the R2 key is the path after /internal/.
  */
+const forbidden = () => new Response("forbidden\n", { status: 403 });
+
 export async function internal(
   req: Request,
   env: Env,
@@ -49,24 +57,42 @@ export async function internal(
     const scope = url.pathname.startsWith("/internal/ci/")
       ? await verifyDispatchToken(env, cred)
       : undefined;
-    return scope !== undefined
-      ? ciInternal(req, env, url, scope)
-      : new Response("forbidden\n", { status: 403 });
+    return scope !== undefined ? ciInternal(req, env, url, scope) : forbidden();
   }
-  // Unset or empty, the secret opens nothing.
-  const secret = env.INTERNAL_SECRET ?? "";
-  if (secret === "" || !timingSafeEqual(cred, secret))
-    return new Response("forbidden\n", { status: 403 });
-  if (url.pathname.startsWith("/internal/ci/"))
-    return ciInternal(req, env, url, undefined);
-  // The D1 read copies' writers, woken after a deploy or upgrade (src/mirror-sync.ts); the same
-  // handler as the site administrator's POST /api/admin/mirror/sync, which production uses.
-  if (url.pathname === "/internal/mirror/sync" && req.method === "POST")
-    return mirrorSync(env);
+  // The engine's door: the token engineFetch minted for the call it's serving (engine-auth.ts),
+  // good for storage under the prefixes it names and nothing else. The engine never holds
+  // INTERNAL_SECRET, so nothing a pushed pack could make it do opens more.
+  const egress = req.headers.get("x-githost-egress");
+  let scope: EgressClaims | undefined;
+  if (isEgressToken(egress)) {
+    scope = await verifyEgressToken(env, egress);
+    if (
+      scope === undefined ||
+      !/^\/internal\/(packs|search|imports)\//.test(url.pathname)
+    )
+      return forbidden();
+  } else {
+    // Unset or empty, the secret opens nothing.
+    const secret = env.INTERNAL_SECRET ?? "";
+    if (secret === "" || !timingSafeEqual(cred, secret)) return forbidden();
+    if (url.pathname.startsWith("/internal/ci/"))
+      return ciInternal(req, env, url, undefined);
+    // The D1 read copies' writers, woken after a deploy or upgrade (src/mirror-sync.ts); the same
+    // handler as the site administrator's POST /api/admin/mirror/sync, which production uses.
+    if (url.pathname === "/internal/mirror/sync" && req.method === "POST")
+      return mirrorSync(env);
+  }
+  /** With a token: reads under any prefix it names, writes only under its own repository's. */
+  const allowed = (key: string, write: boolean) => {
+    if (scope === undefined) return true;
+    const p = prefixOf(key);
+    return p !== undefined && (write ? p === scope.w : scope.r.includes(p));
+  };
   const imp = /^\/internal\/imports\/(.+)$/.exec(url.pathname)?.[1];
   if (imp !== undefined && req.method === "GET") {
     if (!validImportObject(imp))
       return new Response("not found\n", { status: 404 });
+    if (!allowed(imp, false)) return forbidden();
     const obj = await env.PACKS.get(importKey(imp));
     if (obj === null) return new Response("not found\n", { status: 404 });
     return objectResponse(obj);
@@ -80,9 +106,10 @@ export async function internal(
   if (key === undefined) return new Response("not found\n", { status: 404 });
   if (kind === "packs" ? !validPackKey(key) : !validSegmentKey(key))
     return new Response("not found\n", { status: 404 });
+  const isUpload = url.pathname.includes("/uploads");
+  if (!allowed(key, isUpload || req.method !== "GET")) return forbidden();
   const packKey =
     kind === "packs" ? storedPackKey : (k: string) => `search/${k}`;
-  const isUpload = url.pathname.includes("/uploads");
   const sized = (): number | Response => {
     const len = Number(req.headers.get("content-length"));
     return req.body !== null && len > 0 && len <= PART
