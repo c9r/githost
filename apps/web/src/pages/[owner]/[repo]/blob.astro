@@ -4,7 +4,7 @@ import FileHead from "../../../components/FileHead.astro";
 import LatestCommit from "../../../components/LatestCommit.astro";
 import Layout from "../../../layouts/Layout.astro";
 import { blobPath, blamePath, commitPath, bytes, commitsPath, rawPath, refName, treePath, repoParam } from "../../../lib/format";
-import { frontMatter } from "../../../lib/doc";
+import { frontMatter, splitTitle } from "../../../lib/doc";
 import { load } from "../../../lib/page";
 import WatchButton from "../../../components/WatchButton.astro";
 import type { Watch } from "../../../lib/api";
@@ -37,6 +37,9 @@ const base = repo.defaultBranch ?? "main";
 // whether that's the default); findWatch tells a default-branch watch from either way.
 const on = ref !== "" ? ref.replace(/^refs\/heads\//, "") : undefined;
 const preview = rendered?.markup === "markdown" ? rendered : null;
+// A document that opens with its own h1 has that as the page's title (Document.astro); the file
+// head then names the file without a second h1.
+const titled = preview !== null && splitTitle(preview.html).title !== null;
 const latest = hist?.commits[0] ?? null;
 // Highlighting is an extra: if it fails, the file still shows plain. A Markdown file that asked
 // for its preview doesn't highlight either (if rendering failed, its code shows plain), so the
@@ -52,7 +55,7 @@ const raw = rawPath(name, ref, path);
 const image = /\.(png|jpe?g|gif|webp|avif|svg|ico)$/i.test(path);
 ---
 <Layout title={`${parts.at(-1)} · ${name}`} repo={{ name, tab: "code", code: "files", detail: repo }}>
-  <FileHead repo={name} ref={ref} path={path} view={preview ? "preview" : "code"} markdown={markdown} meta={[lines ? `${lines.length} lines` : null, hl?.language, bytes(blob.size)].filter(Boolean).join(" · ")}>
+  <FileHead repo={name} ref={ref} path={path} view={preview ? "preview" : "code"} markdown={markdown} titled={titled} meta={[lines ? `${lines.length} lines` : null, hl?.language, bytes(blob.size)].filter(Boolean).join(" · ")}>
     {canWatch && <WatchButton slot="actions" size="md" repo={name} glob={fileGlob(path)} ref={on} base={base} watching={findWatch(watches, fileGlob(path), on, base) !== undefined} what={path} />}
   </FileHead>
   {preview ? (

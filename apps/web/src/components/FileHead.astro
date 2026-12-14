@@ -18,8 +18,12 @@ interface Props {
   /** A Markdown file: it has a Preview, and its Code view is `&plain=1`. */
   markdown?: boolean;
   meta?: string;
+  /** The page's h1 is the document's own title (a Markdown preview that opens with one), so the
+   * file's name here is the path's last part, not a second h1. */
+  titled?: boolean;
 }
-const { repo, ref, path, view, markdown = false, meta } = Astro.props;
+const { repo, ref, path, view, markdown = false, meta, titled = false } = Astro.props;
+const Name = titled ? "span" : "h1";
 const codeHref = markdown ? `${blobPath(repo, ref, path)}&plain=1` : blobPath(repo, ref, path);
 const parts = path.split("/");
 const file = parts.at(-1)!;
@@ -31,7 +35,7 @@ const file = parts.at(-1)!;
       {parts.slice(0, -1).map((p, i) => <><span class="sep" aria-hidden="true">/</span><wbr /><a href={treePath(repo, ref, parts.slice(0, i + 1).join("/"))}>{p}</a></>)}
       <span class="sep" aria-hidden="true">/</span><wbr />
     </nav>
-    <h1 class="mono">{file}</h1>
+    <Name class="mono fh-name">{file}</Name>
     <p class="fh-meta">{refName(ref) && <span class="ref"><span class="ref-t">{refName(ref)}</span></span>}{refName(ref) && meta && " · "}{meta}</p>
   </div>
   <div class="fh-actions">
@@ -64,7 +68,7 @@ const file = parts.at(-1)!;
   .fh-path a { color: var(--fg-muted); }
   .fh-path a:hover { color: var(--fg-accent); }
   .sep { padding: 0 0.35em; color: var(--fg-subtle); }
-  h1 { display: inline; margin: 0; font-size: var(--text-lg); font-weight: var(--fw-semibold); color: var(--fg-default); overflow-wrap: anywhere; }
+  .fh-name { display: inline; margin: 0; font-size: var(--text-lg); font-weight: var(--fw-semibold); color: var(--fg-default); overflow-wrap: anywhere; }
   .fh-meta { margin: var(--space-1) 0 0; font-size: var(--text-meta); color: var(--fg-muted); }
   .fh-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
   .fh-actions .btn { font-size: var(--text-sm); }
