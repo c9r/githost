@@ -46,7 +46,6 @@ import {
   validPackKey,
 } from "./packstore";
 import { engineFetch } from "./budget";
-import { isNamed } from "./crossed";
 import { BYTES, OBJECTS } from "./engine-size";
 import { pruneCiEvents } from "./ci/events";
 import {
@@ -200,9 +199,9 @@ import * as rs from "./search/repo";
 import type { EngineCommit } from "./search/meta";
 import { handleOf } from "./search/names";
 import type { SearchEnv } from "./search/seam";
-import { retain, retainBy } from "./retention";
 import { matchesAny, normalizePattern } from "./patterns";
 import { commentPath, commentText } from "./conversations/shape";
+import { alarmBy, alone, retain, retainBy } from "./retention";
 import { warnIfLarge } from "./storagewatch";
 import * as ov from "./overlap/store";
 import { PUSHED_PULLS, type PushedPull } from "./pushhooks/types";
@@ -787,9 +786,6 @@ export interface MergeSource {
   head: string;
   toDefault: boolean;
 }
-
-/** When the alarm comes back after one of its passes failed (an engine down, a flaky binding). */
-export const ALARM_RETRY_MS = 60_000;
 
 export class Repo extends CountedDurableObject<Env> {
   // Every invocation (fetch, alarm, each RPC method) has its own subrequest budget (src/counted.ts).
@@ -1709,7 +1705,7 @@ export class Repo extends CountedDurableObject<Env> {
         r.at,
       );
     const next = this.nextSweep();
-    if (next !== null) await this.ctx.storage.setAlarm(next);
+    if (next !== null) await this.alarmBy(next);
     return "ok";
   }
 
@@ -2217,52 +2213,64 @@ export class Repo extends CountedDurableObject<Env> {
     );
     if (r.warnings !== null) this.setPlanWarnings(r.warnings);
     if (!r.more) return;
-    const at = await this.ctx.storage.getAlarm();
-    if (at === null || at > Date.now() + 60_000)
-      await this.ctx.storage.setAlarm(Date.now() + 60_000);
+    await this.alarmBy(Date.now() + 60_000);
   }
 
+  /**
+   * A solo turn (the record's compute, a page of the CI archive) ran last: the next alarm runs the
+   * main turn whatever is due, so neither solo turn can keep the others waiting while refs keep
+   * moving or a backlog lasts (program issues/do-alarm-isolation.md). In memory: an object that is
+   * evicted between turns at worst runs one more solo turn first.
+   */
+  private mainOwed = false;
+
   override async alarm(): Promise<void> {
-    // The record summary's compute gets a turn of its own (repo/record.ts): this invocation is then
-    // engine 1 + D1 ≤ 1 and nothing else, and everything below runs on the next turn, at once. So
-    // the record adds nothing to the other turns' subrequests, whatever else is due.
-    const recordAt = this.passDue("record");
-    if (recordAt !== undefined && recordAt <= Date.now()) {
-      await retain(this.ctx.storage, "record", Date.now(), (t) =>
-        this.recordPass(t),
-      );
-      await this.ctx.storage.setAlarm(Date.now());
-      return;
-    }
-    // So does a page of check runs' archive (ci/retention.ts: ≤ ARCHIVE_PAGE R2 puts), scheduled
-    // by retention() below. Its next page waits a second, so the other turn runs between pages.
-    const archiveAt = this.passDue("ci_archive");
-    if (archiveAt !== undefined && archiveAt <= Date.now()) {
-      await retain(this.ctx.storage, "ci_archive", Date.now(), async (t) => {
-        const next = await archiveChecks(
-          this.ctx.storage,
-          this.env.packs,
-          this.meta("key") ?? "",
-          t,
+    if (!this.mainOwed) {
+      // The record summary's compute gets a turn of its own (repo/record.ts): this invocation is
+      // then engine 1 + D1 ≤ 1 and nothing else, and everything below runs on the next turn, at
+      // once. So the record adds nothing to the other turns' subrequests, whatever else is due.
+      const recordAt = this.passDue("record");
+      if (recordAt !== undefined && recordAt <= Date.now()) {
+        await retain(this.ctx.storage, "record", Date.now(), (t) =>
+          this.recordPass(t),
         );
-        return next === undefined ? undefined : Math.max(next, t + 1000);
-      });
-      await this.ctx.storage.setAlarm(Date.now());
-      return;
+        this.mainOwed = true;
+        await this.alarmBy(Date.now());
+        return;
+      }
+      // So does a page of check runs' archive (ci/retention.ts: ≤ ARCHIVE_PAGE R2 puts), scheduled
+      // by retention() below.
+      const archiveAt = this.passDue("ci_archive");
+      if (archiveAt !== undefined && archiveAt <= Date.now()) {
+        await retain(this.ctx.storage, "ci_archive", Date.now(), async (t) => {
+          const next = await archiveChecks(
+            this.ctx.storage,
+            this.env.packs,
+            this.meta("key") ?? "",
+            t,
+          );
+          return next === undefined ? undefined : Math.max(next, t + 1000);
+        });
+        this.mainOwed = true;
+        await this.alarmBy(Date.now());
+        return;
+      }
     }
+    this.mainOwed = false;
+    // Each pass below stands alone (src/retention.ts alone and retain): one that throws (an engine
+    // that's down fails the repack) is logged, the rest still run, and it is tried again backing
+    // off from a minute to an hour while it keeps failing. A budget overrun is a design error, not
+    // a fault: it propagates.
+    const st = this.ctx.storage;
     // CI's step names the repository; a DO not yet created has no name and no CI.
     const named = repoIdentity(this.sql)?.full_name;
     if (named !== undefined)
-      await ciAlarm(this.ctx.storage, this.env, named).catch((e) =>
-        console.error(`ci watchdog: ${(e as Error).message}`),
-      );
-    await this.queueAlarm().catch((e) =>
-      console.error(`merge queue: ${(e as Error).message}`),
-    );
+      await alone(st, "ci", Date.now(), () => ciAlarm(st, this.env, named));
+    await alone(st, "merge queue", Date.now(), () => this.queueAlarm());
     // Overlap's index step (overlap/store.ts): local SQL, its events leave with this flush.
     // Watches' step (watches/store.ts) rides the same pass: local SQL, events out with this flush.
-    await retain(this.ctx.storage, "overlap", Date.now(), (t) =>
-      this.ctx.storage.transactionSync(() => {
+    await retain(st, "overlap", Date.now(), (t) =>
+      st.transactionSync(() => {
         const repo =
           repoIdentity(this.sql)?.full_name ?? this.meta("name") ?? "";
         const a = ov.step(this.sql, this.overlapEmit, repo, t);
@@ -2276,50 +2284,31 @@ export class Repo extends CountedDurableObject<Env> {
         return a === undefined ? b : b === undefined ? a : Math.min(a, b);
       }),
     );
-    // Each pass below is on its own: one that throws (an engine that's down fails the repack) is
-    // logged and the rest still run, and the alarm comes back for it (ALARM_RETRY_MS). A budget
-    // overrun is a design error, not a fault: it propagates.
-    const failed: string[] = [];
-    const pass = async (name: string, run: () => unknown): Promise<void> => {
-      try {
-        await run();
-      } catch (e) {
-        // By name: an overrun thrown in a DO this pass called crosses RPC without its class.
-        if (isNamed(e, "SubrequestBudgetExceeded")) throw e;
-        failed.push(name);
-        console.error(
-          `alarm ${name}: ${e instanceof Error ? e.message : String(e)}`,
-        );
-      }
-    };
-    await pass("flush", () => this.flush());
-    // The record feed (repo/record-feed.ts): one page of what the record found for particular logins (decisions asked of them), to the
-    // Inboxes of the logins they name: one sendBatch.
-    await retain(this.ctx.storage, "record_feed", Date.now(), (t) =>
-      this.recordFeedPass(t),
-    );
+    await alone(st, "flush", Date.now(), () => this.flush());
+    // The record feed (repo/record-feed.ts): one page of what the record found for particular
+    // logins (decisions asked of them), to the Inboxes of the logins they name: one sendBatch.
+    await retain(st, "record_feed", Date.now(), (t) => this.recordFeedPass(t));
     // The tree mirror (treemirror.ts): one engine page when the default branch moved.
-    await retain(this.ctx.storage, "tree_mirror", Date.now(), (t) =>
-      this.mirrorPass(t),
-    );
+    await retain(st, "tree_mirror", Date.now(), (t) => this.mirrorPass(t));
     // Kept tips past the restore window (archiveExpiryPage, local SQL only). Before the packs step,
     // so a scan in this turn already walks without them, rather than a day later.
-    await retain(this.ctx.storage, "archive_expiry", Date.now(), (t) =>
+    await retain(st, "archive_expiry", Date.now(), (t) =>
       this.archiveExpiryPage(t),
     );
     // One call for packs a turn: a repack, else a reclaim step, else a page of the orphan sweep
     // (CEILINGS.Repo). One pass, so a failed repack doesn't spend a second call this turn.
-    await pass("packs", async () => {
+    await alone(st, "packs", Date.now(), async () => {
       if (!(await this.repack()) && !(await this.reclaim()))
         await this.orphanPage();
     });
-    await pass("collect", () => this.collectPacks());
-    await pass("sweep", () => this.sweep());
-    await pass("storage", () => this.reportStorage());
-    await pass("ci charges", () => this.flushCiCharges());
-    await pass("exports", () => exp.expireExportState(this.sql, Date.now()));
-    await pass("retention", () => this.retention(Date.now()));
-    if (failed.length > 0) await this.alarmBy(Date.now() + ALARM_RETRY_MS);
+    await alone(st, "collect", Date.now(), () => this.collectPacks());
+    await alone(st, "sweep", Date.now(), () => this.sweep());
+    await alone(st, "storage", Date.now(), () => this.reportStorage());
+    await alone(st, "ci charges", Date.now(), () => this.flushCiCharges());
+    await alone(st, "exports", Date.now(), () =>
+      exp.expireExportState(this.sql, Date.now()),
+    );
+    await alone(st, "retention", Date.now(), () => this.retention(Date.now()));
     // A record compute due later (or due now, armed meanwhile) keeps the alarm set for its turn.
     const recordNext = this.passDue("record");
     if (recordNext !== undefined) await this.alarmBy(recordNext);
@@ -2899,8 +2888,7 @@ export class Repo extends CountedDurableObject<Env> {
   }
   /** Arm the DO's one alarm for `t`, unless it's already armed sooner. */
   private async alarmBy(t: number): Promise<void> {
-    const at = await this.ctx.storage.getAlarm();
-    if (at === null || at > t) await this.ctx.storage.setAlarm(t);
+    await alarmBy(this.ctx.storage, t);
   }
   exportManifest(id: string): exp.ExportManifest | undefined {
     return exp.exportManifest(this.sql, id);
@@ -3057,9 +3045,7 @@ export class Repo extends CountedDurableObject<Env> {
     }
     const next = this.nextSweep();
     if (next === null) return;
-    const set = await this.ctx.storage.getAlarm();
-    const want = Math.max(next, now);
-    if (set === null || set > want) await this.ctx.storage.setAlarm(want);
+    await this.alarmBy(Math.max(next, now));
   }
 
   // ---- packs: geometric repack (charter: bounded subrequests; PLAN.md "Bounded subrequests") ----
@@ -3067,9 +3053,7 @@ export class Repo extends CountedDurableObject<Env> {
   private async scheduleRepack(): Promise<void> {
     if (repackPlan(this.packList(), undefined, repackMax(this.env)) === null)
       return;
-    const at = await this.ctx.storage.getAlarm();
-    if (at === null || at > Date.now())
-      await this.ctx.storage.setAlarm(Date.now());
+    await this.alarmBy(Date.now());
   }
 
   /**
@@ -3142,9 +3126,7 @@ export class Repo extends CountedDurableObject<Env> {
       );
     await this.scheduleRepack();
     // Sooner than whatever else is armed (the DO's one alarm is shared: CI's watchdog, sweeps).
-    const at = await this.ctx.storage.getAlarm();
-    if (at === null || at > now + PACK_GRACE_MS)
-      await this.ctx.storage.setAlarm(now + PACK_GRACE_MS);
+    await this.alarmBy(now + PACK_GRACE_MS);
     return true;
   }
 
@@ -3649,8 +3631,7 @@ export class Repo extends CountedDurableObject<Env> {
           ? pinned + 1
           : null;
     if (wake !== null) {
-      const at = await this.ctx.storage.getAlarm();
-      if (at === null || at > wake) await this.ctx.storage.setAlarm(wake);
+      await this.alarmBy(wake);
     }
   }
 
@@ -6455,9 +6436,7 @@ export class Repo extends CountedDurableObject<Env> {
   private async armQueueAlarm(): Promise<void> {
     const next = queue.nextDeadline(this.sql);
     if (next === null) return;
-    const set = await this.ctx.storage.getAlarm();
-    const want = Math.max(next, Date.now());
-    if (set === null || set > want) await this.ctx.storage.setAlarm(want);
+    await this.alarmBy(Math.max(next, Date.now()));
   }
 
   /** The alarm: each queue's timeouts and waits (local writes only), then the next deadline. */
