@@ -113,10 +113,17 @@ export async function engineFetch(
   const repo = named === undefined ? undefined : decodeURIComponent(named);
   headers.set("x-githost-secret", await engineInbound(secrets));
   headers.delete("x-githost-egress");
-  const egress =
-    repo === undefined
-      ? undefined
-      : await mintEgressToken(secrets, repo, readsNamed(headers, init?.body));
+  let egress: string | undefined;
+  try {
+    egress =
+      repo === undefined
+        ? undefined
+        : await mintEgressToken(secrets, repo, readsNamed(headers, init?.body));
+  } catch (e) {
+    // Past the token's cap: said here, not left to surface as a 403 from storage mid-call.
+    console.error((e as Error).message);
+    throw e;
+  }
   if (egress !== undefined) headers.set("x-githost-egress", egress);
   init = { ...init, headers };
   let res: Response;
