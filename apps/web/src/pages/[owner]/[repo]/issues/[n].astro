@@ -132,7 +132,7 @@ const participants = [...new Map([issue.user, ...comments.items.map((c) => c.use
       <div class="conv-col">
         <section aria-labelledby="conv-h" class="conv" id="comments">
           <h2 id="conv-h" class="sr-only">Conversation</h2>
-          <Comment id="issue-body" user={issue.user} forWhom={owners.get(issue.user.login)} at={issue.created_at} verb="opened this" body={issue.body} html={issue.body_html} reactions={issue.reactions} target={`issue:${issue.number}`} canReact={can.can_comment.ok} isAuthor />
+          <Comment id="issue-body" user={issue.user} forWhom={owners.get(issue.user.login)} at={issue.created_at} verb="opened this" body={issue.body} html={issue.body_html} reactions={issue.reactions} target={`issue:${issue.number}`} canReact={can.can_comment.ok} isAuthor actions={can.can_edit.ok ? { edit: `${here}?edit=1` } : undefined} />
           <ol class="conv-list">
             {timeline.map((it) => it.k === "c" ? (
               <li class="tl-c"><Comment id={`issuecomment-${it.c.id}`} user={it.c.user} forWhom={owners.get(it.c.user.login)} at={it.c.created_at} edited={ms(it.c.updated_at) > ms(it.c.created_at) ? it.c.updated_at : null} body={it.c.body} html={it.c.body_html}

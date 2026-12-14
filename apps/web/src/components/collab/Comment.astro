@@ -41,8 +41,9 @@ interface Props {
   note?: string | undefined;
   /** When it was last edited, if after it was written: a muted "· edited" after the time. */
   edited?: string | null | undefined;
-  /** The ⋯ menu's two links (the page with `editing` or `deleting` set), for someone who may change it. */
-  actions?: { edit: string; remove: string } | undefined;
+  /** The ⋯ menu's links (the page with `editing` or `deleting` set), for someone who may change it.
+      An issue's opening body has Edit only: it goes with its issue, never on its own. */
+  actions?: { edit: string; remove?: string | undefined } | undefined;
   /** Edit in place: a form posting `markdown` with `action=edit-comment` and `entry` to `action`. */
   editing?: { action: string; entry: string; cancel: string } | undefined;
   /** Confirm the deletion: `action=delete-comment` and `entry`, posted to `action`; `consequence` in words. */
@@ -67,7 +68,7 @@ const bare = !body?.trim() && empty === "" && !Astro.slots.has("default") && !ta
         <Menu label={`Actions on ${user.login}'s comment`} icon="kebab-horizontal" align="end" summaryClass="btn btn-sm btn-invisible" class="comment-menu">
           <ul class="menu-list">
             <li><a href={actions.edit}>Edit</a></li>
-            <li><a class="menu-danger" href={actions.remove}>Delete</a></li>
+            {actions.remove !== undefined && <li><a class="menu-danger" href={actions.remove}>Delete</a></li>}
           </ul>
         </Menu>
       )}
