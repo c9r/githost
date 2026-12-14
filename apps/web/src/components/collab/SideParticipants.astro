@@ -1,0 +1,26 @@
+---
+/**
+ * A conversation's Side section of who took part: each person or agent once, whom an agent acts
+ * for, and which of them opened it. The issue and pull request pages pass whoever wrote there.
+ *
+ * @example <SideParticipants people={[issue.user, ...comments.map((c) => c.user)]} author={issue.user.login} owners={owners} />
+ */
+import Who from "../Who.astro";
+import { kindOf, type User } from "../../lib/collab";
+interface Props {
+  /** Everyone who wrote here, in order, repeats included: each is shown once. */
+  people: User[];
+  /** Who opened it. */
+  author: string;
+  /** Whom each agent acts for, by login. */
+  owners: Map<string, string>;
+}
+const { people, author, owners } = Astro.props;
+const participants = [...new Map(people.map((u) => [u.login, u])).values()];
+---
+<section class="side-sec" aria-labelledby="side-people">
+  <h2 id="side-people" class="side-h">Participants <span class="count-quiet">{participants.length}</span></h2>
+  <ul class="people-list">
+    {participants.map((u) => <li><span class="people-who"><Who name={u.login} kind={kindOf(u)} size={24} />{owners.get(u.login) && <span class="people-for">for {owners.get(u.login)}</span>}</span><span class:list={["people-kind", kindOf(u) === "agent" ? "is-agent" : "is-human"]}>{kindOf(u) === "agent" ? "agent" : "user"}{u.login === author ? " · author" : ""}</span></li>)}
+  </ul>
+</section>
