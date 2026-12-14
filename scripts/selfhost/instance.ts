@@ -30,6 +30,11 @@ export interface Instance {
    * gateway deploys without WebService, then the web Worker, then the gateway with it.
    */
   withWeb: boolean;
+  /**
+   * Whether push hooks run: the Worker Loader, whose Dynamic Workers bill per use, is bound only
+   * when this isn't false (githost.config.jsonc "hooks"; on by default).
+   */
+  hooks?: boolean | undefined;
   /** The gateway's resources, resolved for this instance, secrets included (names only). */
   resources: GatewayResources;
 }

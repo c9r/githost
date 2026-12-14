@@ -4,6 +4,7 @@ import type { WorkerLoader } from "@cloudflare/workers-types";
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import {
+  HOOKS_OFF,
   judge,
   keepComments,
   refMatches,
@@ -499,6 +500,64 @@ describe("push hooks", () => {
     const skipped = await judge(input(r, {}, { admin: true, skip: true }));
     expect(skipped.refused.size).toBe(0);
     expect(skipped.runs[0]?.outcome).toBe("skipped");
+  });
+
+  it("on an instance that turned hooks off, registered hooks are skipped with the reason, built-ins still judge, and a new register.ts is refused", async () => {
+    const r = await registered(
+      `export function register(on) { on("push", function no() { return { refuse: "no" }; }); }`,
+    );
+    // The instance turns hooks off: its config leaves the Worker Loader unbound.
+    const off = { ...env, HookLoader: undefined };
+    const kc = r.reg.hooks.length;
+    const pushed = await judge(
+      input(
+        r,
+        {
+          refs: [
+            { ref: "refs/heads/main", changes: [change("a.txt", "M", [0])] },
+          ],
+        },
+        { env: off },
+      ),
+    );
+    // The push goes through: the hook that refuses everything didn't run, and says why.
+    expect(pushed.refused.size).toBe(0);
+    expect(pushed.runs.map((x) => [x.outcome, x.message])).toEqual([
+      ["skipped", HOOKS_OFF],
+    ]);
+    expect(pushed.lines).toContain(
+      `hooks skipped for refs/heads/main: ${HOOKS_OFF}`,
+    );
+    // A built-in is the gateway's own: keep-comments still refuses deleting an issue.
+    const deleting = await judge(
+      input(
+        r,
+        {
+          refs: [
+            {
+              ref: "refs/heads/main",
+              changes: [change("issues/1.md", "D", [0, kc])],
+            },
+          ],
+        },
+        { env: off },
+      ),
+    );
+    expect(deleting.refused.get("refs/heads/main")).toBe(
+      "refused by keep-comments",
+    );
+    // A new register.ts can't be registered: refused, naming why and the way to turn hooks on.
+    const made = await register(off, "r-test-off", {
+      ref: "refs/heads/main",
+      tree: "c".repeat(40),
+      outside: false,
+      register: {
+        oid: "f".repeat(40),
+        source: `export function register(on) {}`,
+      },
+      config: { keys: {}, builtins: {} },
+    });
+    expect(typeof made === "string" && made.startsWith(HOOKS_OFF)).toBe(true);
   });
 
   it("matches refs by name and glob", () => {
