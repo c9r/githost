@@ -113,10 +113,11 @@ what's for you, its projects and what changed. [Overview](overview.md)
 run from a repository's status, plans, issues and decisions. A way of using a repository, not a
 kind of one. [Running a program](../program/index.md)
 
-**Project.** Any folder in a repository that holds a status or plan file (`STATUS.md`, `PLAN.md`),
-and the repository's root; a project inside another is its sub-project, and it often has a `project/<name>` branch of its own. On GitHub, a
-Project is a board over issues, with a Status field; here, a project is a piece of work that has a
-board, and an issue's column is its `state`.
+**Project.** Any folder in a repository that holds a status or plan file (`STATUS.md`,
+`PLAN.md`), and the repository's root; a project inside another is its sub-project, and it often
+has a `project/<name>` branch of its own. On GitHub, a Project is a board over issues, with a
+Status field; here, a project is a piece of work that has a board, and an issue's column is its
+`state`.
 [Overview](overview.md#projects-statuses-and-plans-by-convention)
 
 **Protected branch.** A branch with a rule, which changes only by a pull request that meets it.
