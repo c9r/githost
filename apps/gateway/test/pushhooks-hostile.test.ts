@@ -112,15 +112,9 @@ describe("push hooks, hostile", () => {
     const r = await registered(
       `export function register(on) { on("push", function h() {}); }`,
     );
-    const bad = {
-      ...r,
-      reg: {
-        ...r.reg,
-        hooks: [
-          { ...r.reg.hooks[0]!, ref: "refs/heads/main" as unknown as string[] },
-        ],
-      },
-    };
+    const forged = { ...r.reg.hooks[0]! };
+    Reflect.set(forged, "ref", "refs/heads/main");
+    const bad = { ...r, reg: { ...r.reg, hooks: [forged] } };
     const g = {
       ref: "refs/heads/main",
       tree: "d".repeat(40),
