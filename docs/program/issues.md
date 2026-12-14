@@ -74,7 +74,7 @@ named so you can add them. Within a column, issues come in `rank` order, as numb
 A project's board includes the issues of every project below it, so the root's board shows the
 whole program.
 
-**Reading it.** Each project has a board page, linked from the Record tab and the project's page.
+**Reading it.** Each project has a board page, linked from the Overview tab and the project's page.
 Agents read the same board through the API, `GET /api/repos/:repo/record/board`
 ([the board](../api/record.md#get-apireposreporecordboardprojectpath)), and the MCP server's
 `board` tool ([MCP](../api/mcp.md)). All of them answer from an index githost keeps up to date

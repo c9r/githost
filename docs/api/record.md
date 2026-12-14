@@ -115,7 +115,7 @@ request; 2000 commits per blame join; 100 commits per attach.
 ## The record summary (ours; GitHub has none)
 
 A program's repository says where it stands in ordinary files: status documents, plans, notes.
-The record summary reads them in one bounded request, for the Record home and for agents. Only a
+The record summary reads them in one bounded request, for a repository's Overview tab and for agents. Only a
 repository with a `.githost/` folder on its default branch has one. Which files and folders it reads comes from
 `.githost/config`, a strict subset of YAML:
 
@@ -785,7 +785,7 @@ type DecisionPage = Decision & {
 ### Decisions asked of you: `GET /api/user/decisions?state=open&per_page=30&page=1`
 Signed in. Every open decision whose `for:` names the caller, in every repository the caller may
 read, oldest asked first (the adding commit's author time; when the asker isn't known, when the
-file last changed), then by repository and path. The Overview's Open questions reads it. A
+file last changed), then by repository and path. Home's Open questions reads it. A
 decision with no `for:` asks the repository's administrators on its own page, and is nobody's here.
 
 ```ts
@@ -975,7 +975,7 @@ thread last turned unread, or `null`. One Inbox DO read.
 → `{"thing", "at", "previous"}`. One marker per person per thing, kept with their notifications
 (one Inbox DO call), so it follows them across devices. It only moves forward: an earlier `at`
 leaves it where it is, so two open tabs can't undo each other. `previous` is where it stood
-before, or `null`. The Record home uses `record:<repository id>/<project path>` for "since you
+before, or `null`. A repository's Overview tab uses `record:<repository id>/<project path>` for "since you
 last looked"; a watch's marker is its notification thread's read state.
 
 ## Delegation (`/api/v3/repos/{owner}/{repo}/decisions`, a githost extension)

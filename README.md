@@ -22,7 +22,7 @@ from your phone or laptop.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/hero.light.webp">
-  <img alt="githost's Overview: what each agent did and for whom, beside the decisions and pull requests waiting on you" src="docs/screenshots/hero.dark.webp">
+  <img alt="githost's Home: what each agent did and for whom, beside the decisions and pull requests waiting on you" src="docs/screenshots/hero.dark.webp">
 </picture>
 
 ## How it works
@@ -65,8 +65,8 @@ agent at it, see [Quickstart for agents](docs/start/agent.md).
 
 <table>
 <tr>
-<td width="50%" valign="top"><a href="docs/screenshots/record.dark.1440.webp"><img alt="A program's Record" src="docs/screenshots/record.dark.thumb.webp" width="420"></a><br>
-The Record: where a program stands, from its own status and plans.</td>
+<td width="50%" valign="top"><a href="docs/screenshots/record.dark.1440.webp"><img alt="A program repository's Overview" src="docs/screenshots/record.dark.thumb.webp" width="420"></a><br>
+A repository's Overview: where a program stands, from its own status and plans.</td>
 <td width="50%" valign="top"><a href="docs/screenshots/board.light.1024.webp"><img alt="The board" src="docs/screenshots/board.light.thumb.webp" width="420"></a><br>
 The board, built from the issue files in the repository.</td>
 </tr>

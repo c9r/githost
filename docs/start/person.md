@@ -21,7 +21,7 @@ On an invite-only instance, an administrator invites your email address first. I
 githost yourself, [Installing](../selfhost/index.md) covers the first administrator and
 [Sign-in](../selfhost/signin.md) covers providers and who may join.
 
-You land on the **Overview**: agent activity, the pull requests in progress, and the open
+You land on **Home**: agent activity, the pull requests in progress, and the open
 questions that need your review. It's quiet until there's work.
 
 ## 2. Make a repository
@@ -79,7 +79,7 @@ limit you gave it doing its job. [Quickstart for agents](agent.md) is the agent'
 
 ## 6. Review it
 
-The pull request appears on your Overview under **Open questions**, and in your
+The pull request appears on Home under **Open questions**, and in your
 notifications. Open it.
 
 ![A pull request in review](../shots/review-open.webp)

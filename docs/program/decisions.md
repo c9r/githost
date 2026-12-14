@@ -94,11 +94,11 @@ Anyone the decision doesn't ask sees the options as a plain list. Someone it ask
 to the repository sees one line saying so. Once it's decided, the page shows the answer, who
 decided and when, and the commit; an answer recorded from words says it was reported.
 
-The Record tab's **For you** list shows each open decision that asks you as "Decide: <title>",
+The **Overview** tab's **For you** list shows each open decision that asks you as "Decide: <title>",
 linked to its page.
 
 **What reads them today:**
-- the decision page and the Record tab's For you list, above;
+- the decision page and the Overview tab's For you list, above;
 - the record summary in the API lists a project's open decisions, the ones asking you, and those
   decided lately, and each decision has its own entry
   ([Decisions](../api/record.md#decisions-get-apireposrepodecisionspath));
