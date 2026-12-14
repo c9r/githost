@@ -99,7 +99,7 @@ const freePort = () =>
 
 const PAGES: readonly (readonly [path: string, heading: string])[] = [
   ["/signin", "Sign in"],
-  ["/", "Overview"],
+  ["/", "Home"],
   ["/repos", "Repositories"],
   ["/pulls", "Pull requests"],
   ["/agents", "Agents and people"],
