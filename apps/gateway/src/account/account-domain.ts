@@ -10,6 +10,7 @@
 // write) and does its writes in the synchronous run that follows, so no write rests on a read from
 // before an await. Queued work runs one message at a time (account-actor.ts).
 
+import type { DurableObjectState } from "@cloudflare/workers-types";
 import { DurableObject } from "cloudflare:workers";
 import type { Env } from "../env";
 import { applyAspectMigrations } from "../migrate";

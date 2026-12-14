@@ -1,5 +1,6 @@
 // The account aspect's DO SQL: the Account row, one per object. Every statement touches that row.
 
+import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../migrations/domain-account/0001-initial.sql";
 import type { Migration } from "../migrate";
 import * as Account from "./account";
