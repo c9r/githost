@@ -1204,7 +1204,7 @@ export class Account extends CountedDurableObject<Env> {
     // A retired agent's session keeps its token while it stops, so its runner can push its work
     // (ended/<login>/<time>) before deleting its folder; nothing else of a revoked account verifies.
     if (account.revokedAt !== null)
-      return account.retiredAt !== null
+      return this.lastHour(account, Date.now())
         ? this.verifySession(account, hash, Date.now(), meter, true)
         : null;
     const t = this.sql
@@ -1288,6 +1288,11 @@ export class Account extends CountedDurableObject<Env> {
     };
   }
 
+  /** A retired agent's last hour, for its stopping session to push its work home. */
+  private lastHour(a: AccountInfo, now: number): boolean {
+    return a.retiredAt !== null && now < a.retiredAt + SESSION_TOKEN_MS;
+  }
+
   /**
    * A token for this agent's session `id`, an hour long, for the runner it's on: what the session
    * acts with (git, the API, /mcp). Refused once the session has ended. No calls.
@@ -1308,6 +1313,12 @@ export class Account extends CountedDurableObject<Env> {
     )
       return { refused: "no-session" };
     if (s.state === "ended") return { refused: "ended" };
+    // Revoked: none, but a retired agent's stopping session, in its last hour, to push its work.
+    if (
+      a.revokedAt !== null &&
+      (!this.lastHour(a, Date.now()) || s.state !== "stopping")
+    )
+      return { refused: "ended" };
     const token = mintToken("a", a.login);
     const now = Date.now();
     const expiresAt = now + SESSION_TOKEN_MS;
