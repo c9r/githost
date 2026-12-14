@@ -2,13 +2,22 @@
 /**
  * A locked conversation, said once, above the Composer: on an issue and a pull request alike
  * (projects/design/conversation/COMPONENTS.md). The Composer says nothing more about it.
+ * It keeps the conversation's gutter (.gutter-item, an empty mark), so it lines up with the comments
+ * and the rail ends above it when nothing follows; `gutter={false}` where it's already inside one.
  *
  * @example <Locked locked={issue.locked} />
  */
 import Flash from "../Flash.astro";
 interface Props {
   locked: boolean;
+  gutter?: boolean;
 }
-const { locked } = Astro.props;
+const { locked, gutter = true } = Astro.props;
+const line = "The conversation is locked: only people with write access can comment.";
 ---
-{locked && <Flash variant="attention" live={false}>The conversation is locked: only people with write access can comment.</Flash>}
+{locked && (gutter ? (
+  <div class="gutter-item">
+    <span class="gutter-mark" aria-hidden="true"></span>
+    <Flash variant="attention" live={false}>{line}</Flash>
+  </div>
+) : <Flash variant="attention" live={false}>{line}</Flash>)}
