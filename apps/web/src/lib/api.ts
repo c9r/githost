@@ -1033,6 +1033,9 @@ export function api(
       next: rel("next"),
       prev: rel("prev"),
       last: rel("last") ?? page,
+      ...(Number.isInteger(Number(headers.get("x-total-count") ?? NaN))
+        ? { total: Number(headers.get("x-total-count")) }
+        : {}),
     };
   }
 

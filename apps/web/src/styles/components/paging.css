@@ -1,0 +1,157 @@
+/* ---- Long lists (docs/contributing/ui.md "Long lists"): the numbered pager, the "N more" row
+   where a list inside a page is cut, and a count that is a lower bound. */
+
+/* Numbered pages under a list that is the page's subject: Previous, numbers, Next, centered. The
+   current page wears the selected fill (as the header's current button); the others are quiet
+   32px squares that take the hover fill. A disabled end keeps its place so the numbers don't shift. */
+.pagination.pages {
+  align-items: center;
+  gap: var(--space-1);
+}
+.pg-nums {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.pg-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--control-md);
+  min-height: var(--control-md);
+  padding: 0 var(--space-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-default);
+  text-decoration: none;
+}
+.pg-num:hover {
+  background: var(--bg-hover);
+  text-decoration: none;
+}
+.pg-num[aria-current="page"] {
+  background: var(--bg-selected);
+  border-color: var(--border-emphasis);
+  font-weight: var(--fw-medium);
+}
+.pg-gap {
+  min-width: var(--control-sm);
+  text-align: center;
+  color: var(--fg-subtle);
+}
+.pg-step[aria-disabled="true"] {
+  color: var(--fg-subtle);
+  background: transparent;
+  box-shadow: none;
+  border-color: var(--border-muted);
+  cursor: default;
+}
+.pg-step:first-child { margin-right: var(--space-2); }
+.pg-step:last-child { margin-left: var(--space-2); }
+/* A phone keeps every number and shows Previous and Next as their chevrons (the word stays for
+   screen readers), so the row fits 390 on one line. */
+@media (max-width: 543.98px) {
+  .pg-step { padding: 0 var(--space-2); }
+  .pg-word {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .pg-step:first-child { margin-right: 0; }
+  .pg-step:last-child { margin-left: 0; }
+}
+
+/* "N more · Load more": a band where a list is cut, its words centered and muted, Load more an ink
+   link. In a sheet it's a row on the subtle ground, hairlines above and below; on the rail
+   (the conversation) it sits on the rail, which breaks into dots across it. */
+.more-row {
+  list-style: none;
+}
+.more-in {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: center;
+  column-gap: var(--space-2);
+  padding: var(--space-2) var(--card-pad);
+  font-size: var(--text-sm);
+  color: var(--fg-muted);
+}
+.more-sheet > .more-in,
+.more-sheet > td > .more-in {
+  background: var(--bg-subtle);
+}
+.more-sheet:not(:first-child) { border-top: 1px solid var(--border-muted); }
+.more-sheet + * { border-top: 1px solid var(--border-muted); }
+tr.more-row > td { padding: 0; }
+.more-dot { color: var(--fg-subtle); }
+.more-load {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  color: var(--fg-default);
+  font-weight: var(--fw-medium);
+  text-decoration: underline;
+  text-decoration-color: var(--border-default);
+  text-underline-offset: 0.2em;
+}
+.more-load:is(:hover, :focus-visible) {
+  color: var(--fg-accent);
+  text-decoration-color: currentColor;
+}
+.more-row[aria-busy="true"] .more-load { color: var(--fg-muted); pointer-events: none; }
+.more-rail {
+  position: relative;
+  margin: var(--space-2) 0;
+}
+.more-rail > .more-in {
+  position: relative;
+  padding: var(--space-2) var(--space-3);
+  border: 1px dashed var(--border-default);
+  border-radius: var(--radius-container);
+  background: var(--bg-canvas);
+}
+
+/* A lower bound reads as one: the "+" is the cue, the title says why; a dotted underline says
+   there's a title to read. */
+.tally-bounded {
+  text-decoration: underline dotted var(--border-default);
+  text-underline-offset: 0.2em;
+  cursor: help;
+}
+
+/* MenuFilter: a menu's search on the server, at its top. The field fills the row; Filter beside it;
+   the note under it says how much of the list is shown. */
+.menu-filter {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+}
+.menu-filter-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.menu-filter-row > .octicon {
+  flex: none;
+  color: var(--fg-muted);
+}
+.menu-filter-row > input {
+  flex: 1;
+  min-width: 0;
+  min-height: var(--control-sm);
+}
+.menu-filter-note {
+  margin: 0;
+  font-size: var(--text-meta);
+  color: var(--fg-muted);
+}

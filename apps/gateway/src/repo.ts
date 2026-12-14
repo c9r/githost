@@ -923,6 +923,17 @@ export class Repo extends CountedDurableObject<Env> {
     return collaboratorsAfter(this.sql, after, limit, offset);
   }
 
+  /** collaboratorPage and how many direct collaborators there are, in one call. */
+  collaboratorPageCounted(
+    after: string,
+    limit: number,
+  ): { rows: Collaborator[]; total: number } {
+    return {
+      rows: collaboratorsAfter(this.sql, after, limit),
+      total: collaboratorCount(this.sql),
+    };
+  }
+
   /** A page of the team grants, by slug, as collaboratorPage pages collaborators. */
   teamGrantPage(after: string, limit: number, offset = 0): TeamGrant[] {
     return teamGrantsAfter(this.sql, after, limit, offset);
@@ -944,13 +955,14 @@ export class Repo extends CountedDurableObject<Env> {
     login: string,
     offset: number,
     limit: number,
+    q = "",
   ): { page: { login: string; kind: Kind }[]; total: number; listed: boolean } {
     return {
-      page: collaboratorsAfter(this.sql, "", limit, offset).map((c) => ({
+      page: collaboratorsAfter(this.sql, "", limit, offset, q).map((c) => ({
         login: c.login,
         kind: kindOf(c.type),
       })),
-      total: collaboratorCount(this.sql),
+      total: collaboratorCount(this.sql, q),
       listed: login !== "" && collaboratorsNamed(this.sql, [login]).length > 0,
     };
   }
@@ -5366,8 +5378,8 @@ export class Repo extends CountedDurableObject<Env> {
   ) {
     return issues.reactions(this.sql, subject, id, content, page, perPage);
   }
-  labels(page: number, perPage: number) {
-    return issues.labels(this.sql, page, perPage);
+  labels(page: number, perPage: number, q = "") {
+    return issues.labels(this.sql, page, perPage, q);
   }
   label(name: string) {
     return issues.label(this.sql, name);
@@ -5378,8 +5390,17 @@ export class Repo extends CountedDurableObject<Env> {
     direction: string,
     page: number,
     perPage: number,
+    q = "",
   ) {
-    return issues.milestones(this.sql, state, sort, direction, page, perPage);
+    return issues.milestones(
+      this.sql,
+      state,
+      sort,
+      direction,
+      page,
+      perPage,
+      q,
+    );
   }
   milestone(n: number) {
     return issues.milestone(this.sql, n);

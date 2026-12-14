@@ -263,6 +263,9 @@ const toCollaborator = (c: CollaboratorRow): Collaborator => ({
   id: c.account_id,
 });
 
+/** A LIKE pattern matching `q` anywhere, its wildcards escaped (with ESCAPE '\\'). */
+const likeAnywhere = (q: string) => `%${q.replace(/[\\%_]/g, "\\$&")}%`;
+
 /**
  * A page of the direct collaborators, by login: `limit` of them after the login `after` ("" from
  * the first), skipping `offset` more. Callers ask one past the page to learn whether there's more.
@@ -272,11 +275,13 @@ export function collaboratorsAfter(
   after: string,
   limit: number,
   offset = 0,
+  q = "",
 ): Collaborator[] {
   return sql
     .exec<CollaboratorRow>(
-      "SELECT login, type, role, refs, paths, account_id FROM collaborators WHERE login_lc > ? ORDER BY login_lc LIMIT ? OFFSET ?",
+      `SELECT login, type, role, refs, paths, account_id FROM collaborators WHERE login_lc > ?${q === "" ? "" : " AND login_lc LIKE ? ESCAPE '\\'"} ORDER BY login_lc LIMIT ? OFFSET ?`,
       after.toLowerCase(),
+      ...(q === "" ? [] : [likeAnywhere(q.toLowerCase())]),
       limit,
       offset,
     )
@@ -300,10 +305,16 @@ export function collaboratorsNamed(
 }
 
 /** How many direct collaborators the repository has. */
-export function collaboratorCount(sql: SqlStorage): number {
-  return sql
-    .exec<{ n: number }>("SELECT count(*) AS n FROM collaborators")
-    .one().n;
+/** How many direct collaborators; with `q`, those whose login contains it. */
+export function collaboratorCount(sql: SqlStorage, q = ""): number {
+  return q === ""
+    ? sql.exec<{ n: number }>("SELECT count(*) AS n FROM collaborators").one().n
+    : sql
+        .exec<{ n: number }>(
+          "SELECT count(*) AS n FROM collaborators WHERE login_lc LIKE ? ESCAPE '\\'",
+          likeAnywhere(q.toLowerCase()),
+        )
+        .one().n;
 }
 
 /** A page of the team grants, by slug, as collaboratorsAfter pages collaborators. */

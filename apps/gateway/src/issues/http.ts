@@ -70,6 +70,8 @@ export interface CollabCtx {
   assignees(p: {
     page: number;
     perPage: number;
+    /** Ours: only logins containing it, ignoring case. */
+    q?: string;
   }): Promise<{ items: { login: string; kind: Kind }[]; total: number }>;
   /** The repository as GraphQL's node ids name it (api/graphql/ids.ts): REST node_ids are the same ids. */
   node: NodeRepo;
@@ -202,6 +204,11 @@ export async function part(res: Response) {
     status: res.status,
     body: text === "" ? null : (JSON.parse(text) as unknown),
     link: res.headers.get("link"),
+    // x-total-count (page() below): a list part's size, so a page can say "N more".
+    total:
+      res.headers.get("x-total-count") === null
+        ? null
+        : Number(res.headers.get("x-total-count")),
   };
 }
 
@@ -429,10 +436,14 @@ export function assignableHere(
     },
     async assignees(p) {
       const from = (p.page - 1) * p.perPage;
-      const r = await stub.assignees(me?.login ?? "", from, p.perPage);
+      const q = p.q ?? "";
+      const r = await stub.assignees(me?.login ?? "", from, p.perPage, q);
       const items = r.page;
       // The caller, when not a collaborator, comes after them all: at index `total`.
-      const extra = me !== null && !r.listed;
+      const extra =
+        me !== null &&
+        !r.listed &&
+        me.login.toLowerCase().includes(q.toLowerCase());
       if (extra && r.total >= from && r.total < from + p.perPage)
         items.push(me);
       return { items, total: r.total + (extra ? 1 : 0) };

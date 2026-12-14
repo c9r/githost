@@ -453,7 +453,15 @@ async function listMembers(c: V3Ctx): Promise<Response> {
       ownerType: a?.ownerType ?? null,
     });
   });
-  return pageResponse(c, p, page, rows.length > end);
+  // Every member read (up to 1000): the total is exact, so the Link has `last` and the answer
+  // x-total-count. Past 1000 it's unknown, and only `next` says there's more.
+  return pageResponse(
+    c,
+    p,
+    page,
+    rows.length > end,
+    all.length <= 1000 ? rows.length : undefined,
+  );
 }
 
 /** `GET /orgs/:org/teams` (members; others 404), by slug, a page read from the org (keyPaging). 3 calls. */
@@ -461,20 +469,18 @@ async function listTeams(c: V3Ctx): Promise<Response> {
   const v = await orgView(c, param(c, "org"));
   if (!v.member) ghFail(404, "Not Found");
   const p = keyPaging(c.url);
-  const { page, next } = keyPage(
-    await accountStub(c.env, v.org.login).teams(
-      p.after,
-      p.perPage + 1,
-      p.offset,
-    ),
-    p,
-    (t) => t.slug,
+  const { rows, total } = await accountStub(c.env, v.org.login).teamsPage(
+    p.after,
+    p.perPage + 1,
+    p.offset,
   );
+  const { page, next } = keyPage(rows, p, (t) => t.slug);
   return keyPageResponse(
     c,
     p,
     page.map((t) => teamShape(c.origin, v.org, t)),
     next,
+    total,
   );
 }
 

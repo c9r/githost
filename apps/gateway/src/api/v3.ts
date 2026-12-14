@@ -849,8 +849,9 @@ export function keyPageResponse(
   p: KeyPaging,
   items: unknown[],
   next: string | null,
+  total?: number,
 ): Response {
-  if (p.after === "") return pageResponse(c, p, items, next !== null);
+  if (p.after === "") return pageResponse(c, p, items, next !== null, total);
   const at = (after: string | null) => {
     const u = new URL(c.url.pathname + c.url.search, c.origin);
     u.searchParams.set("per_page", String(p.perPage));
@@ -863,7 +864,10 @@ export function keyPageResponse(
     ...(next !== null ? [`${at(next)}; rel="next"`] : []),
     `${at(null)}; rel="first"`,
   ].join(", ");
-  return ghJson(items, 200, { link });
+  return ghJson(items, 200, {
+    link,
+    ...(total === undefined ? {} : { "x-total-count": String(total) }),
+  });
 }
 
 /** A JSON page with its Link header. */
@@ -875,5 +879,10 @@ export function pageResponse(
   total?: number,
 ): Response {
   const link = linkHeader(c.url, c.origin, p, more, total);
-  return ghJson(items, 200, link === null ? {} : { link });
+  // x-total-count (githost's addition, as issues/http.ts page()): the list's size when known,
+  // so a page can say "128 members" without reading every page.
+  return ghJson(items, 200, {
+    ...(link === null ? {} : { link }),
+    ...(total === undefined ? {} : { "x-total-count": String(total) }),
+  });
 }

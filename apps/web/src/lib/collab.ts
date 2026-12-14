@@ -455,6 +455,8 @@ export interface ListPage<T> {
   next: number | null;
   prev: number | null;
   last: number;
+  /** The list's size when the API says it (x-total-count, githost's addition). */
+  total?: number;
 }
 
 type Query = Record<string, string | number | undefined | null>;
@@ -476,7 +478,13 @@ interface Wire {
 }
 
 /** One part of a page bundle (`…/issues/:n/page`, `…/pulls/:n/page`): a GET's status, body and Link. */
-type Part = { status: number; body: unknown; link: string | null };
+type Part = {
+  status: number;
+  body: unknown;
+  link: string | null;
+  /** x-total-count, when the part sent one (a newer gateway). */
+  total?: number | null;
+};
 
 /** The client calls for issues and pull requests, merged into `api()`. */
 export function collabApi({ call, list, repo, seg, error }: Wire) {
@@ -512,6 +520,7 @@ export function collabApi({ call, list, repo, seg, error }: Wire) {
       next: rel("next"),
       prev: rel("prev"),
       last: rel("last") ?? page,
+      ...(typeof x?.total === "number" ? { total: x.total } : {}),
     };
   };
   return {
@@ -549,11 +558,21 @@ export function collabApi({ call, list, repo, seg, error }: Wire) {
         events: many<IssueEvent>(b.events),
       };
     },
-    /** The repository's labels, open milestones and assignees in one call, for the triage sidebar's menus. */
-    triageLists: async (r: string, i: number | string) => {
+    /** The repository's labels, open milestones and assignees in one call, for the triage sidebar's
+     *  menus; `q` narrows each on the server (a menu past its first page: MenuFilter). */
+    triageLists: async (
+      r: string,
+      i: number | string,
+      q: { labels?: string; milestones?: string; assignees?: string } = {},
+    ) => {
       const b = await call<Record<string, Part>>(
         "GET",
         `${repo(r)}/issues/${n(i)}/lists`,
+        {
+          labels_q: q.labels || undefined,
+          milestones_q: q.milestones || undefined,
+          assignees_q: q.assignees || undefined,
+        },
       );
       return {
         labels: many<Label>(b.labels),
@@ -672,8 +691,11 @@ export function collabApi({ call, list, repo, seg, error }: Wire) {
       p: number | string,
       b: { title?: string; body?: string; state?: "open" | "closed" },
     ) => call<Pull>("PATCH", `${repo(r)}/pulls/${n(p)}`, undefined, b),
-    pullCommits: (r: string, p: number | string) =>
-      list<PullCommit>(`${repo(r)}/pulls/${n(p)}/commits`, { per_page: 100 }),
+    pullCommits: (r: string, p: number | string, page = 1) =>
+      list<PullCommit>(`${repo(r)}/pulls/${n(p)}/commits`, {
+        per_page: 100,
+        page,
+      }),
     pullFiles: (
       r: string,
       p: number | string,

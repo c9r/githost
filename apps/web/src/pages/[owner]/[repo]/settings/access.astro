@@ -18,6 +18,9 @@ import { viewerCan } from "../../../../lib/can";
 import { load, flash } from "../../../../lib/page";
 import { PERMISSIONS, fullName, listCollaborators, listRepoTeams, parsePatterns, permissionLabel, refLimitWords, removeCollaborator, removeRepoTeam, setCollaborator, setRepoTeam, toPermission, type Permission } from "../../../../lib/access";
 import { loadMyOrgs, loadOrgTeams } from "../../../../lib/orgs";
+import Count from "../../../../components/Count.astro";
+import Pagination from "../../../../components/Pagination.astro";
+import { pageParam, withParam } from "../../../../lib/paging";
 
 const name = repoParam(Astro.params);
 const { api } = Astro.locals;
@@ -26,7 +29,10 @@ if (repo instanceof Response) return repo;
 if (!viewerCan(repo, "settings:write")) return Astro.rewrite("/404");
 const manage = viewerCan(repo, "members:admin");
 const here = repoSettingsPath(name, "access");
-const withQ = (q: Record<string, string>) => `${here}?${new URLSearchParams(q)}`;
+// Each list pages on its own; where you are in each is kept through Change…, Remove… and posts.
+const keep: Record<string, string> = Object.fromEntries(["page", "teams_page"].filter((k) => pageParam(Astro.url, k) > 1).map((k) => [k, String(pageParam(Astro.url, k))]));
+const withQ = (q: Record<string, string>) => `${here}?${new URLSearchParams({ ...keep, ...q })}`;
+const back = Object.keys(keep).length > 0 ? `${here}?${new URLSearchParams(keep)}` : here;
 const owner = fullName(name).split("/")[0]!;
 const ownsOrg = manage && (await loadMyOrgs(api)).some((o) => o.org === owner && o.role === "owner");
 
@@ -76,13 +82,18 @@ const order: Record<Permission, number> = { admin: 0, maintain: 1, push: 2, tria
 interface Invite { id: number; invitee: { login: string; type: string }; inviter: { login: string }; permissions: string; created_at: string; expires_at?: string }
 const TO_PERMISSION: Record<string, Permission> = { read: "pull", triage: "triage", write: "push", maintain: "maintain", admin: "admin" };
 // Pending invitations only to those who manage access (one call).
-const [collaborators, teams, invites] = await Promise.all([
-  listCollaborators(api, name),
-  listRepoTeams(api, name),
+const [collabPage, teamPage, invites] = await Promise.all([
+  listCollaborators(api, name, pageParam(Astro.url)),
+  listRepoTeams(api, name, pageParam(Astro.url, "teams_page")),
   manage ? api.v3<Invite[]>(`/repos/${fullName(name).split("/").map(encodeURIComponent).join("/")}/invitations`).catch((): Invite[] => []) : Promise.resolve([] as Invite[]),
 ]);
-collaborators.sort((a, b) => order[a.permission] - order[b.permission] || a.login.localeCompare(b.login));
-const orgTeams = ownsOrg ? ((await loadOrgTeams(api, owner)) ?? []).filter((t) => !teams.some((g) => g.slug === t.slug)) : [];
+// By login, as the API pages them: a page sorted by role would reorder across pages.
+const collaborators = collabPage.items;
+const teams = teamPage.items;
+// The add-a-team menu: the org's first 100 teams as suggestions; past them, any team's name typed.
+const orgTeamPage = ownsOrg ? await loadOrgTeams(api, owner, 1, 100) : null;
+const orgTeams = (orgTeamPage?.items ?? []).filter((t) => !teams.some((g) => g.slug === t.slug));
+const orgTeamsMore = orgTeamPage !== null && orgTeamPage.next !== null;
 
 const q = Astro.url.searchParams;
 const editing = manage ? collaborators.find((c) => c.login === (formError && failed === "change" ? typed.login : q.get("edit"))) : undefined;
@@ -143,7 +154,7 @@ const writes = (p: Permission) => order[p] <= order.push;
     <section aria-labelledby="direct-h" class="set-sec">
       <div class="set-head">
         <h2 id="direct-h">Users and agents</h2>
-        <p class="set-count">{collaborators.length === 1 ? "1 with direct access" : `${collaborators.length} with direct access`}</p>
+        <p class="set-count"><Count n={collabPage.total} /> with direct access</p>
       </div>
       <div class="set-sheet">
         {collaborators.length === 0 ? (
@@ -179,7 +190,7 @@ const writes = (p: Permission) => order[p] <= order.push;
                   )}
                 </div>
                 {removing === c && (
-                  <Confirm id="remove" title={`Remove ${c.login}?`} action={here} value="remove" confirm="Yes, remove access" cancel={here}>
+                  <Confirm id="remove" title={`Remove ${c.login}?`} action={back} value="remove" confirm="Yes, remove access" cancel={back}>
                     {c.login} loses direct access at once: git and the API alike. Access through a team, the organization or a public repository stays.
                     <input slot="fields" type="hidden" name="login" value={c.login} />
                   </Confirm>
@@ -189,6 +200,7 @@ const writes = (p: Permission) => order[p] <= order.push;
           </ul>
         )}
       </div>
+        <Pagination label="Pages of users and agents" page={collabPage.page} last={collabPage.last} next={collabPage.next} href={(n) => withParam(Astro.url, "page", n, "direct-h")} />
     </section>
 
     {invites.length > 0 && (
@@ -209,7 +221,10 @@ const writes = (p: Permission) => order[p] <= order.push;
 
     {(teams.length > 0 || ownsOrg) && (
       <section aria-labelledby="teams-h" class="set-sec">
-        <h2 id="teams-h">Teams</h2>
+        <div class="set-head">
+          <h2 id="teams-h">Teams</h2>
+          {teams.length > 0 && <p class="set-count"><Count n={teamPage.total} one="team" /></p>}
+        </div>
         <div class="set-sheet">
           {teams.length === 0 ? (
             <p class="set-empty">No team of {owner} has been granted this repository.</p>
@@ -228,7 +243,7 @@ const writes = (p: Permission) => order[p] <= order.push;
                     {ownsOrg && removingTeam !== t && <div class="set-row-side"><Button size="sm" href={`${withQ({ confirm: "remove-team", team: t.slug })}#remove-team`} aria-label={`Remove the ${t.name} team`}>Remove…</Button></div>}
                   </div>
                   {removingTeam === t && (
-                    <Confirm id="remove-team" title={`Remove the ${t.name} team?`} action={here} value="remove-team" confirm="Yes, remove the team" cancel={here}>
+                    <Confirm id="remove-team" title={`Remove the ${t.name} team?`} action={back} value="remove-team" confirm="Yes, remove the team" cancel={back}>
                       Its members lose what the team gave them here at once; their other access stays.
                       <input slot="fields" type="hidden" name="team" value={t.slug} />
                     </Confirm>
@@ -237,11 +252,19 @@ const writes = (p: Permission) => order[p] <= order.push;
               ))}
             </ul>
           )}
-          {orgTeams.length > 0 && (
-            <form method="post" action={here} class="set-add">
+          {(orgTeams.length > 0 || orgTeamsMore) && (
+            <form method="post" action={back} class="set-add">
               <div class="field">
                 <label for="team-slug">Team</label>
-                <select id="team-slug" name="team">{orgTeams.map((t) => <option value={t.slug}>{t.name}</option>)}</select>
+                {orgTeamsMore ? (
+                  <>
+                    <input id="team-slug" name="team" type="text" class="mono" list="team-slugs" required autocomplete="off" spellcheck="false" aria-describedby="team-slug-hint" />
+                    <datalist id="team-slugs">{orgTeams.map((t) => <option value={t.slug}>{t.name}</option>)}</datalist>
+                    <span class="hint" id="team-slug-hint">Any team of {owner}, by its name in URLs; the first 100 are suggested.</span>
+                  </>
+                ) : (
+                  <select id="team-slug" name="team">{orgTeams.map((t) => <option value={t.slug}>{t.name}</option>)}</select>
+                )}
               </div>
               <div class="field">
                 <label for="team-permission">Role</label>
@@ -251,6 +274,7 @@ const writes = (p: Permission) => order[p] <= order.push;
             </form>
           )}
         </div>
+        <Pagination label="Pages of teams" page={teamPage.page} last={teamPage.last} next={teamPage.next} href={(n) => withParam(Astro.url, "teams_page", n, "teams-h")} />
       </section>
     )}
   </div>

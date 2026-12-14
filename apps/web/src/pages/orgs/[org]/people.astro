@@ -6,14 +6,20 @@ import { accountPath } from "../../../lib/format";
 import ProfileLayout from "../../../layouts/ProfileLayout.astro";
 import { orgTabs } from "../../../lib/nav";
 import { loadOrg, loadOrgMembers } from "../../../lib/orgs";
+import Count from "../../../components/Count.astro";
+import Pagination from "../../../components/Pagination.astro";
+import { pageParam, withParam } from "../../../lib/paging";
 
 const org = Astro.params.org!;
-const [o, members] = await Promise.all([loadOrg(Astro.locals.api, org), loadOrgMembers(Astro.locals.api, org)]);
+const at = pageParam(Astro.url);
+const [o, list] = await Promise.all([loadOrg(Astro.locals.api, org), loadOrgMembers(Astro.locals.api, org, at)]);
 if (!o) return Astro.rewrite("/404");
-const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: t.href, icon: t.icon, current: t.key === "people", count: t.key === "people" && o.viewerRole !== null ? (members?.length ?? null) : null }));
+const members = list?.items ?? null;
+const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: t.href, icon: t.icon, current: t.key === "people", count: t.key === "people" && o.viewerRole !== null ? (list?.total ?? null) : null }));
 ---
 <ProfileLayout login={o.login} name={o.name} kind="Organization" title={`Members · ${o.login}`} tabs={tabs}>
-  <h2 class="sr-only">Members</h2>
+  <div class="stack">
+  {list !== null && list.total.n > 0 ? <div class="sec-head"><h2>Members <Count n={list.total} quiet /></h2></div> : <h2 class="sr-only">Members</h2>}
   {!members?.length && o.viewerRole === null ? (
     <Blankslate icon="lock" title="Members only">Only members of {o.login} can see who belongs to it.</Blankslate>
   ) : !members?.length ? (
@@ -24,11 +30,13 @@ const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: 
         <li class="op-row">
           <IdentityMark name={m.login} kind={m.type} size={32} />
           <span class="op-name"><a href={accountPath(m.login, m.type)}>{m.login}</a>{m.type === "Bot" && <span class="op-kind">agent</span>}</span>
-          <span class="op-role">{m.role === "owner" ? "Owner" : "Member"}</span>
+          {m.role !== null && <span class="op-role">{m.role === "owner" ? "Owner" : "Member"}</span>}
         </li>
       ))}
     </ul>
   )}
+  {list !== null && <Pagination label="Member pages" page={list.page} last={list.last} next={list.next} href={(n) => withParam(Astro.url, "page", n)} />}
+  </div>
 </ProfileLayout>
 <style>
   .op-sheet { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border-surface); border-radius: var(--radius-container); background: var(--bg-canvas); box-shadow: var(--shadow-card); }

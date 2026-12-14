@@ -4,6 +4,7 @@
 // shapes. Each loader is one subrequest.
 import { ApiError, type Api } from "./api";
 import { FEATURES } from "./nav";
+import { paged, type Paged, type Tally } from "./paging";
 
 export interface Org {
   login: string;
@@ -52,6 +53,30 @@ async function get<T>(api: Api, path: string): Promise<T | null> {
   }
 }
 
+/** One page of a GitHub-shaped list, with what its Link and x-total-count say about the rest. */
+async function getPage<T>(
+  api: Api,
+  path: string,
+  page: number,
+  perPage: number,
+): Promise<Paged<T> | null> {
+  if (!orgsOn) return null;
+  const sep = path.includes("?") ? "&" : "?";
+  try {
+    const { data, headers } = await api.v3read<T[] | null>(
+      `${path}${sep}per_page=${perPage}&page=${page}`,
+    );
+    return paged(data ?? [], headers, page, perPage);
+  } catch (e) {
+    if (
+      e instanceof ApiError &&
+      (e.status === 401 || e.status === 404 || e.status === 501)
+    )
+      return null;
+    throw e;
+  }
+}
+
 export async function loadOrg(api: Api, org: string): Promise<Org | null> {
   const o = await get<Json>(api, `/orgs/${encodeURIComponent(org)}`);
   if (o === null || (o.type !== undefined && o.type !== "Organization"))
@@ -77,25 +102,32 @@ export async function loadOrg(api: Api, org: string): Promise<Org | null> {
   };
 }
 
-/** Members by login, owners marked (GitHub's members list has no role: owners are `role=admin`,
- *  a second subrequest). Outsiders get [] (no membership is public). */
+/** A page of members by login, owners marked (GitHub's members list has no role: owners are
+ *  `role=admin`, a second subrequest, read whole: an org has a handful, and past 100 the rest
+ *  read as role null, not as members). Outsiders get an empty page (no membership is public). */
 export async function loadOrgMembers(
   api: Api,
   org: string,
-): Promise<OrgMember[] | null> {
+  page = 1,
+  perPage = 50,
+): Promise<(Paged<OrgMember> & { owners: Tally | null }) | null> {
   const path = `/orgs/${encodeURIComponent(org)}/members`;
   const [list, owners] = await Promise.all([
-    get<Json[]>(api, `${path}?per_page=100`),
-    get<Json[]>(api, `${path}?role=admin&per_page=100`),
+    getPage<Json>(api, path, page, perPage),
+    getPage<Json>(api, `${path}?role=admin`, 1, 100),
   ]);
-  const own = new Set((owners ?? []).map((m) => str(m.login)));
-  return (
-    list?.map((m) => ({
+  if (list === null) return null;
+  const own = new Set((owners?.items ?? []).map((m) => str(m.login)));
+  const allOwners = owners !== null && owners.next === null;
+  return {
+    ...list,
+    owners: owners?.total ?? null,
+    items: list.items.map((m) => ({
       login: str(m.login) ?? "?",
       type: m.type === "Bot" ? "Bot" : "User",
-      role: own.has(str(m.login)) ? "owner" : "member",
-    })) ?? null
-  );
+      role: own.has(str(m.login)) ? "owner" : allOwners ? "member" : null,
+    })),
+  };
 }
 
 /** The organizations the signed-in account belongs to (GET /api/me/orgs). */
@@ -110,23 +142,31 @@ export async function loadMyOrgs(
   }));
 }
 
+/** A page of the org's teams, by slug. */
 export async function loadOrgTeams(
   api: Api,
   org: string,
-): Promise<OrgTeam[] | null> {
-  const list = await get<Json[]>(
+  page = 1,
+  perPage = 100,
+): Promise<Paged<OrgTeam> | null> {
+  const list = await getPage<Json>(
     api,
-    `/orgs/${encodeURIComponent(org)}/teams?per_page=100`,
+    `/orgs/${encodeURIComponent(org)}/teams`,
+    page,
+    perPage,
   );
-  return (
-    list?.map((t) => ({
-      slug: str(t.slug) ?? "?",
-      name: str(t.name) ?? str(t.slug) ?? "?",
-      description: str(t.description),
-      members: num(t.members_count),
-      repos: num(t.repos_count),
-    })) ?? null
-  );
+  return list === null
+    ? null
+    : {
+        ...list,
+        items: list.items.map((t) => ({
+          slug: str(t.slug) ?? "?",
+          name: str(t.name) ?? str(t.slug) ?? "?",
+          description: str(t.description),
+          members: num(t.members_count),
+          repos: num(t.repos_count),
+        })),
+      };
 }
 
 // ---- Owners' changes (docs/api/v3.md, "Organizations: members and teams (writes)"). The API
@@ -183,21 +223,29 @@ export async function deleteTeam(
 ): Promise<void> {
   await api.v3send("DELETE", `${o(org)}/teams/${s(slug)}`);
 }
+/** A page of a team's members, by login. */
 export async function loadTeamMembers(
   api: Api,
   org: string,
   slug: string,
-): Promise<{ login: string; type: "User" | "Bot" }[] | null> {
-  const list = await get<Json[]>(
+  page = 1,
+  perPage = 100,
+): Promise<Paged<{ login: string; type: "User" | "Bot" }> | null> {
+  const list = await getPage<Json>(
     api,
-    `${o(org)}/teams/${s(slug)}/members?per_page=100`,
+    `${o(org)}/teams/${s(slug)}/members`,
+    page,
+    perPage,
   );
-  return (
-    list?.map((m) => ({
-      login: str(m.login) ?? "?",
-      type: m.type === "Bot" ? "Bot" : "User",
-    })) ?? null
-  );
+  return list === null
+    ? null
+    : {
+        ...list,
+        items: list.items.map((m) => ({
+          login: str(m.login) ?? "?",
+          type: m.type === "Bot" ? ("Bot" as const) : ("User" as const),
+        })),
+      };
 }
 export async function setTeamMember(
   api: Api,

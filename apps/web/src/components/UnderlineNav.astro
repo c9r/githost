@@ -14,13 +14,15 @@
  * @example <UnderlineNav label="Repository" items={[{ label: "Code", href: "/acceptance/atlas", icon: "code", current: true }]} />
  */
 import type { IconName } from "./icons";
+import type { Tally } from "../lib/paging";
 import Counter from "./Counter.astro";
 import Icon from "./Icon.astro";
 export interface UnderlineItem {
   label: string;
   href: string;
   icon?: IconName;
-  count?: number | null;
+  /** A number, or a Tally (lib/paging.ts) that may be a lower bound ("100+"). */
+  count?: number | Tally | null;
   /** Screen-reader words after the count ("open"). */
   countLabel?: string;
   current?: boolean;
@@ -40,7 +42,7 @@ const { label, items, class: cls } = Astro.props;
         <li>
           <a href={t.href} aria-current={t.current ? "page" : undefined}>
             {t.icon && <Icon name={t.icon} />}<span class="underline-nav-label" data-text={t.label}>{t.label}</span>
-            {t.count != null && t.count > 0 && <Counter n={t.count} srLabel={t.countLabel} />}
+            {t.count != null && (typeof t.count === "number" ? t.count : t.count.n) > 0 && <Counter n={t.count} srLabel={t.countLabel} max={999} />}
           </a>
         </li>
       ))}
