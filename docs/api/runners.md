@@ -271,8 +271,8 @@ agent itself) reads it with `GET /api/v3/users/<agent>/sessions/<id>/transcript?
 byte `N` (0 if left out), and with `&limit=B` at most `B` bytes. The answer is a page of what's stored, up to eight appends, as
 `application/x-ndjson`. `Link: <…?offset=M>; rel="next"` follows while there's more.
 `X-Githost-Transcript-Bytes` says how long the transcript is so far, and
-`X-Githost-Transcript-Complete` says whether this read reaches the end of a closed transcript,
-and `X-Githost-Transcript-Start` is the first byte still kept (0 until it passes 512 MiB): a read
+`X-Githost-Transcript-Complete` says whether the transcript is closed, the same on every page
+(read on while `Link` names a next one), and `X-Githost-Transcript-Start` is the first byte still kept (0 until it passes 512 MiB): a read
 from before it starts there.
 A reader tailing a live session asks again from where it got to.
 

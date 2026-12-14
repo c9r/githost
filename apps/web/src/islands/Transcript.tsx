@@ -285,7 +285,7 @@ export default function Transcript(p: Props) {
       if (pg.text !== "") add(pg.text);
       bytes.current = pg.bytes;
       next.current = pg.next;
-      if (pg.complete) setComplete(true);
+      if (pg.complete && pg.next === null) setComplete(true);
       return pg;
     };
     const poll = async () => {
