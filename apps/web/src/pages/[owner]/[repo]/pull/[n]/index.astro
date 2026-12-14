@@ -3,6 +3,7 @@
 // threads), and events in time order; the merge box and the review form; the sidebar (reviewers,
 // assignees, labels, milestone). Forms post back here, including the Overview's quick
 // actions (approve, reject, merge, comment with `return`).
+import { pullEntries } from "../../../../../lib/entries";
 import Box from "../../../../../components/Box.astro";
 import Button from "../../../../../components/Button.astro";
 import IdentityMark from "../../../../../components/IdentityMark.astro";
@@ -98,22 +99,7 @@ for (const r of [...reviews.items].sort((a, b) => ms(a.submitted_at) - ms(b.subm
 const mine = me !== null ? latest.get(me.name) : undefined;
 const counting = [...latest.values()].filter((r) => r.state === "CHANGES_REQUESTED" || r.commit_id === head);
 
-type Item =
-  | { k: "c"; at: number; c: (typeof comments.items)[number] }
-  | { k: "e"; at: number; e: (typeof events.items)[number] }
-  | { k: "r"; at: number; r: PullReview }
-  | { k: "t"; at: number; t: (typeof ts)[number] };
-const mergedAs = new Set(events.items.filter((e) => e.event === "merged" && e.commit_id).map((e) => e.commit_id!));
-const timeline: Item[] = [
-  ...comments.items.map((c) => ({ k: "c" as const, at: ms(c.created_at), c })),
-  // A merge is recorded as `merged` then `closed`; the merge alone tells it.
-  // One merge is said once, by the Merged card that ends the timeline (who, into, as). The API sends
-  // it as GitHub does: merged, closed and referenced, all with the merge commit, in no promised
-  // order; none of them gets a row of its own.
-  ...events.items.filter((e) => !["opened", "submitted", "created"].includes(e.event) && !(pull.merged && (e.event === "merged" || ((e.event === "closed" || e.event === "referenced") && mergedAs.has(e.commit_id ?? ""))))).map((e) => ({ k: "e" as const, at: ms(e.created_at), e })),
-  ...reviews.items.filter((r) => r.state !== "COMMENTED" || r.body || byReview.has(r.id)).map((r) => ({ k: "r" as const, at: ms(r.submitted_at), r })),
-  ...loose.map((t) => ({ k: "t" as const, at: ms(t.root.created_at), t })),
-].sort((a, b) => a.at - b.at);
+const timeline = pullEntries({ comments: comments.items, events: events.items, reviews: reviews.items, loose, withThreads: new Set(byReview.keys()), merged: pull.merged });
 const verb = (r: PullReview) =>
   r.state === "APPROVED" ? "approved these changes" : r.state === "CHANGES_REQUESTED" ? "requested changes" : r.state === "DISMISSED" ? "reviewed (dismissed)" : "reviewed";
 // The merge station's tone, for its icon on the rail: what the merge box's first line says.
@@ -157,19 +143,19 @@ const commenters = [...new Map(reviews.items.filter((r) => r.state === "COMMENTE
           <Comment id="issue-body" user={pull.user} forWhom={owners.get(pull.user.login)} at={pull.created_at} verb="opened this" body={pull.body} html={pull.body_html} reactions={issue.reactions} target={`issue:${pull.number}`} canReact={can.can_comment.ok} isAuthor actions={can.can_edit.ok ? { edit: `${here}?edit=1` } : undefined} />
           <ol class="conv-list">
             {timeline.map((it) =>
-              it.k === "c" ? (
+              it.k === "comment" ? (
                 <li><Comment id={`issuecomment-${it.c.id}`} user={it.c.user} forWhom={owners.get(it.c.user.login)} at={it.c.created_at} edited={ms(it.c.updated_at) > ms(it.c.created_at) ? it.c.updated_at : null} body={it.c.body} html={it.c.body_html}
                   actions={mayChange(it.c.user.login) ? { edit: `${here}?edit-comment=${it.c.id}#issuecomment-${it.c.id}`, remove: `${here}?delete-comment=${it.c.id}#issuecomment-${it.c.id}-delete` } : undefined}
                   editing={mayChange(it.c.user.login) && editComment === String(it.c.id) ? { action: here, entry: String(it.c.id), cancel: `${here}#issuecomment-${it.c.id}` } : undefined}
                   deleting={mayChange(it.c.user.login) && deleteComment === String(it.c.id) ? { action: here, entry: String(it.c.id), cancel: `${here}#issuecomment-${it.c.id}`, consequence: "It's gone for everyone, with its reactions." } : undefined}
                   reactions={it.c.reactions} target={`comment:${it.c.id}`} canReact={can.can_comment.ok} isAuthor={it.c.user.login === pull.user.login} /></li>
-              ) : it.k === "r" ? (
+              ) : it.k === "review" ? (
                 <li>
                   <Comment id={`pullrequestreview-${it.r.id}`} user={it.r.user} forWhom={owners.get(it.r.user.login)} at={it.r.submitted_at} verb={`${verb(it.r)}${it.r.commit_id ? ` at ${short(it.r.commit_id)}` : ""}`} body={it.r.body} html={it.r.body_html} empty="" variant={it.r.state === "APPROVED" ? "success" : it.r.state === "CHANGES_REQUESTED" ? "danger" : "default"} actions={mayReview(it.r) ? { edit: `${here}?edit-review=${it.r.id}#pullrequestreview-${it.r.id}` } : undefined} editing={mayReview(it.r) && editReview === String(it.r.id) ? { action: here, entry: String(it.r.id), cancel: `${here}#pullrequestreview-${it.r.id}`, value: "edit-review" } : undefined}>
                     {(byReview.get(it.r.id) ?? []).map((t) => <ReviewThread thread={t} canReply={can.can_comment} canApply={can.can_apply_suggestion} context head={head} author={pull.user.login} owners={owners} change={lineChange} />)}
                   </Comment>
                 </li>
-              ) : it.k === "t" ? (
+              ) : it.k === "thread" ? (
                 <li>
                   <Comment id={`line-thread-${it.t.root.id}`} user={it.t.root.user} forWhom={owners.get(it.t.root.user.login)} at={it.t.root.created_at} edited={ms(it.t.root.updated_at) > ms(it.t.root.created_at) ? it.t.root.updated_at : null} verb="commented on a line" body={null} empty="" isAuthor={it.t.root.user.login === pull.user.login}>
                     <ReviewThread thread={it.t} canReply={can.can_comment} canApply={can.can_apply_suggestion} context head={head} author={pull.user.login} owners={owners} rootNamed change={lineChange} />

@@ -5,6 +5,8 @@
  * that fixes it), reopened, renamed, milestoned, review requested, merged, pushed, mentioned in
  * another issue or pull request (cross-referenced), referenced from a commit, added to or removed
  * from the merge queue (with why), auto-merge turned off; and work handed back from a retired agent.
+ * Every kind githost records is in one table, KINDS: a kind it doesn't list draws a plain "changed
+ * this" line, so nothing recorded goes unsaid.
  *
  * @example <EventRow repo={name} e={event} />
  */
@@ -19,11 +21,19 @@ import Who from "../Who.astro";
 import IssueLabel from "./IssueLabel.astro";
 interface Props { repo: string; e: IssueEvent; milestones?: Map<number, string>; pull?: boolean }
 const { repo, e, milestones, pull = false } = Astro.props;
-const icons: Record<string, IconName> = {
+// Every kind of event githost records: its icon, or null for a kind not drawn as a row, with why.
+const KINDS: Record<string, IconName | null> = {
   labeled: "tag", unlabeled: "tag", assigned: "person", unassigned: "person", closed: "issue-closed", reopened: "issue-reopened",
   renamed: "pencil", milestoned: "milestone", demilestoned: "milestone", review_requested: "eye", review_request_removed: "eye",
   merged: "git-merge", referenced: "git-commit", "cross-referenced": "comment", head_ref_force_pushed: "git-commit", locked: "lock", unlocked: "unlock", ready_for_review: "eye", convert_to_draft: "git-pull-request-draft",
   added_to_merge_queue: "git-merge", removed_from_merge_queue: "git-merge", auto_merge_disabled: "git-merge", auto_merge_refused: "git-merge",
+  // The opening, a review and a comment are entries of their own (lib/entries.ts leaves these out).
+  opened: null, submitted: null, created: null,
+  // A body's edit is its entry's "edited" mark; a rename draws as "renamed" above.
+  edited: null,
+  // Not drawn as rows yet: turning auto-merge on says itself in the merge box, and a head branch
+  // deleted after its merge needs no row of its own.
+  auto_merge_enabled: null, head_ref_deleted: null,
 };
 // Why the merge queue let a pull request go (GitHub's removal reasons), in words.
 const removedWhy: Record<string, string> = {
@@ -39,7 +49,9 @@ const removedWhy: Record<string, string> = {
 };
 const ev = e.event === "edited" && e.rename ? "renamed" : pull && e.event === "closed" && e.commit_id ? "merged" : e.event;
 const msTitle = e.milestone ? (e.milestone.title ?? milestones?.get(e.milestone.number) ?? `milestone ${e.milestone.number}`) : "";
-const known = ev in icons && (ev !== "cross-referenced" || !!e.source?.issue);
+// A kind not listed says only that something changed; a mention whose source can't be read says nothing.
+const listed = ev in KINDS;
+const known = listed ? KINDS[ev] !== null && (ev !== "cross-referenced" || !!e.source?.issue) : true;
 // A cross-reference's source: here, a link within this repository and "#n"; elsewhere, its own
 // page (html_url's path) and "owner/name#n".
 const src = e.source?.issue;
@@ -51,7 +63,7 @@ const srcRef = !src ? "" : here ? `#${src.number}` : `${src.repository.full_name
 // carry `handed_from`, and say so rather than read as the retirer assigning themselves.
 const from = e.handed_from;
 const self = (u: { login: string } | undefined) => u !== undefined && e.actor !== null && u.login === e.actor.login;
-const icon: IconName | undefined = ev === "cross-referenced" ? (src?.pull_request ? (src.pull_request.merged_at ? "git-merge" : src.state === "closed" ? "git-pull-request-closed" : "git-pull-request") : "issue-opened") : ev === "closed" && e.state_reason === "not_planned" ? "skip" : icons[ev];
+const icon: IconName | undefined = ev === "cross-referenced" ? (src?.pull_request ? (src.pull_request.merged_at ? "git-merge" : src.state === "closed" ? "git-pull-request-closed" : "git-pull-request") : "issue-opened") : ev === "closed" && e.state_reason === "not_planned" ? "skip" : (listed ? (KINDS[ev] ?? undefined) : "dot-fill");
 ---
 {known && (
   <li class="ev" id={`event-${e.id}`}>
@@ -78,6 +90,7 @@ const icon: IconName | undefined = ev === "cross-referenced" ? (src?.pull_reques
       {ev === "ready_for_review" && <>marked this ready for review</>}
       {ev === "convert_to_draft" && <>marked this as a draft</>}
       {ev === "added_to_merge_queue" && <>added this to the merge queue</>}
+      {!listed && <>changed this ({ev.replaceAll("_", " ")})</>}
       {ev === "auto_merge_disabled" && <>turned off auto-merge{from !== undefined && <> set by <Who name={from.login} kind={kindOf(from)} size={16} />, who was retired</>}</>}
       {from !== undefined && (ev === "assigned" || ev === "review_requested" ? <>, handed back from <Who name={from.login} kind={kindOf(from)} size={16} /></> : ev === "unassigned" || ev === "review_request_removed" ? <>, who was retired</> : "")}
       {ev === "auto_merge_refused" && <>'s auto-merge was refused by a push hook{e.reason && <span class="ev-why">{e.reason}</span>}</>}
