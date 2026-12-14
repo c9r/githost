@@ -8,7 +8,7 @@ import Icon from "../Icon.astro";
 import Time from "../Time.astro";
 import Who from "../Who.astro";
 import { blobPath, commitPath, comparePath } from "../../lib/format";
-import { docName, isByline, plain, recordPath, shortRef, whoName, type RecordProject } from "../../lib/record";
+import { docName, plain, projectAheadCapped, projectLine, recordPath, shortRef, whoName, type RecordProject } from "../../lib/record";
 
 interface Props {
   repo: string;
@@ -19,10 +19,8 @@ interface Props {
 const { repo, base, project: p } = Astro.props;
 const last = p.last ?? p.branch?.last ?? null;
 // The branch's own count; "n+" only when its own walk stopped (older summaries: either walk).
-const aheadCapped = p.branch ? (p.branch.ahead_capped ?? p.branch.capped) : false;
-// The branch's own status while it has work not yet on the default branch, else the default branch's.
-const lines = p.branch && (p.branch.ahead > 0 || aheadCapped) ? [p.branch.status_line, p.status_line] : [p.status_line];
-const line = lines.find((l) => l && !isByline(l)) ?? null;
+const aheadCapped = projectAheadCapped(p);
+const line = projectLine(p);
 const ahead = (n: number, capped: boolean) => (capped ? `${n}+` : String(n));
 const extra = Math.max(0, p.authors.length - 2);
 ---

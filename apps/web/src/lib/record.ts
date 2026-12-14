@@ -378,6 +378,19 @@ export function plain(line: string): string {
 export const isByline = (line: string | null): boolean =>
   line !== null && line !== "" && /^\s*[*_(][^*_]*[*_)]\s*$/.test(line);
 
+/** Whether a project's branch has work not yet on the default branch ("n+" when its walk stopped). */
+export const projectAheadCapped = (p: RecordProject): boolean =>
+  p.branch !== null ? (p.branch.ahead_capped ?? p.branch.capped) : false;
+
+/** Where a project stands, in a line: its branch's status while the branch has work not yet on the default branch, else the default branch's; bylines aren't status. */
+export function projectLine(p: RecordProject): string | null {
+  const lines =
+    p.branch !== null && (p.branch.ahead > 0 || projectAheadCapped(p))
+      ? [p.branch.status_line, p.status_line]
+      : [p.status_line];
+  return lines.find((l) => l !== null && l !== "" && !isByline(l)) ?? null;
+}
+
 /**
  * A project's page: the root project's is the repository's Overview (its root), another's
  * /projects/<its path>. /projects/<path>/board is always a board (/projects/board every project's),
