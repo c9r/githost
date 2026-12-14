@@ -300,7 +300,8 @@ export function checkPushed(
       ms: 0,
       effects: [],
     });
-    if (x === undefined) return failed("the hooks gave no answer for it");
+    if (x === undefined)
+      return failed(message(r.error) ?? "the hooks gave no answer for it");
     const ms =
       typeof x.ms === "number" && Number.isFinite(x.ms)
         ? Math.max(0, Math.min(maxMs, Math.round(x.ms)))

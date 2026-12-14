@@ -332,17 +332,8 @@ export function sandboxRuntime(): Runtime {
       try {
         entries = await collect(mod);
       } catch (e) {
-        const err = `register.ts threw: ${message(e)}`;
-        return {
-          runs: input.hooks.map((i) => ({
-            hook: `#${i}`,
-            outcome: "threw" as const,
-            message: err,
-            ms: 0,
-            effects: [],
-          })),
-          logs,
-        };
+        // The gateway knows the hooks' names: it fails each with this.
+        return { runs, logs, error: `register.ts threw: ${message(e)}` };
       }
       for (const i of input.hooks) {
         const h = entries[i];

@@ -43,10 +43,14 @@ export function whyOf(
     case "comment":
       return "You commented";
     case "hook": {
+      // Named for the hook, on the push it reacted to (the actor's owner: events/notify.ts).
       const said = s.change.items.find((c) => c.kind === "said");
-      return said?.kind === "said"
-        ? `register.ts's hook ${said.hook}`
-        : "A hook in this repository";
+      const hook =
+        said?.kind === "said"
+          ? `register.ts's hook ${said.hook}`
+          : "A hook in this repository";
+      const pusher = s.actor?.owner;
+      return pusher !== undefined ? `${hook}, on ${pusher}'s push` : hook;
     }
     case "state_change":
       return "You closed or reopened it";
@@ -179,7 +183,11 @@ export function bodyOf(
     counted.length > 0 && counted.length === s.change.items.length
       ? counted.reduce((n, c) => n + c.count, 0)
       : Infinity;
-  const people = s.change.by.slice(0, Math.min(s.change.by.length, comments));
+  // A hook's notice is the hook's: whyOf names it and the push, not its actor.
+  const people =
+    s.reason === "hook"
+      ? []
+      : s.change.by.slice(0, Math.min(s.change.by.length, comments));
   const by = people.slice(0, 2);
   const from =
     by.length > 0

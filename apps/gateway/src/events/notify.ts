@@ -35,6 +35,7 @@ import { type Delivery, isDelivery } from "./inbox";
 import { type FeedMessageIn, isFeedMessage } from "../repo/record-feed";
 import type { SlotState } from "./slots";
 import { CATCH_UP_TRIES, catchUpDelay } from "./catch-up";
+import { HOOK_ACTOR } from "../pushhooks/types";
 
 type Participant = NotifySpec["participants"][number];
 
@@ -296,10 +297,18 @@ export async function notifyConsumer(
             actor: {
               login: ev.actor.login,
               type: ev.actor.type,
-              ...(ev.actor.type === "Bot" &&
-              dir.agentOwners.get(ev.actor.login.toLowerCase()) !== undefined
-                ? { owner: dir.agentOwners.get(ev.actor.login.toLowerCase()) }
-                : {}),
+              ...(ev.actor.login === HOOK_ACTOR
+                ? // A hook's notice: the push it reacted to is the pusher's (pushhooks/pushed.ts).
+                  typeof (ev as RepoEvent).payload.by === "string"
+                  ? { owner: (ev as RepoEvent).payload.by as string }
+                  : {}
+                : ev.actor.type === "Bot" &&
+                    dir.agentOwners.get(ev.actor.login.toLowerCase()) !==
+                      undefined
+                  ? {
+                      owner: dir.agentOwners.get(ev.actor.login.toLowerCase()),
+                    }
+                  : {}),
             },
           }
         : {}),
