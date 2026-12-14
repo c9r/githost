@@ -359,6 +359,14 @@ fn handle(
                 );
             }
             if let Some(sid) = s.strip_suffix("/transcript") {
+                if g.finals.iter().any(|f| f == sid) {
+                    drop(g);
+                    return json(
+                        rq,
+                        409,
+                        serde_json::json!({"error": "closed", "final": true}),
+                    );
+                }
                 let off: usize = query
                     .split('&')
                     .find_map(|kv| kv.strip_prefix("offset="))
