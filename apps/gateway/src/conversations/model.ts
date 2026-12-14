@@ -38,6 +38,8 @@ export type Who = {
 export type Subject = {
   id: string;
   kind: "file" | "issue";
+  /** An issue file both its project's branch and the default branch changed since they met (docs/api/record.md "Where a project's issues are read"); false for a database issue. */
+  diverged: boolean;
   title: string;
   state: "open" | "closed";
   /** The board column (the column key's value, a list read as its first item); null without one. */

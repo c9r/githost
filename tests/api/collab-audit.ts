@@ -604,6 +604,11 @@ export async function collabAudit(t: Helpers) {
         200,
         "reopened by number",
       );
+      eq(
+        (await call("GET", `/api/repos/${C}/issues?state=all`, as)).status,
+        200,
+        "listed beside the database's issues",
+      );
     },
   );
 }

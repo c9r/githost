@@ -5061,6 +5061,11 @@ export class Repo extends CountedDurableObject<Env> {
   issues(q: issues.IssueQuery) {
     return { ...issues.listIssues(this.sql, q), version: this.version() };
   }
+  /** GET /issues: database issues and the numbered issue files beside them (conversations/read.ts listNumbered). */
+  issueList(q: issues.IssueQuery) {
+    record.recordFirst(this.sql);
+    return { ...convRead.listNumbered(this.sql, q), version: this.version() };
+  }
   /** A page of issue `n`'s comments, or null when there's no issue `n`. */
   issueComments(
     n: number,

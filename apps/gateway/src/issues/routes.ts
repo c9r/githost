@@ -40,6 +40,7 @@ import {
 } from "./shape";
 import { viewer } from "../pulls/viewer";
 import { viaConversations } from "../conversations/routes";
+import type { Conversation } from "../conversations/model";
 import {
   fullOf,
   type IssueData,
@@ -300,7 +301,7 @@ export const issueRoutes: Route[] = [
     async handler(c) {
       const q = c.url.searchParams;
       const p = paging(c.url);
-      const r = await c.stub.issues({
+      const r = await c.stub.issueList({
         state: oneOf(
           q.get("state"),
           ["open", "closed", "all"] as const,
@@ -341,7 +342,11 @@ export const issueRoutes: Route[] = [
       return withHeaders(
         page(
           c.url,
-          r.items.map((i) => issueJson(c, i)),
+          r.items.map((i) =>
+            i.kind === "issue"
+              ? issueJson(c, i.issue)
+              : fileIssueJson(c, i.number, i),
+          ),
           r.total,
           p,
         ),
@@ -394,7 +399,8 @@ export const issueRoutes: Route[] = [
     async handler(c) {
       const n = int(c.params.number, "issue");
       const d = await c.stub.issue(n);
-      if (d === null) return reply(fileIssueJson(c, n, await fileOr404(c, n)));
+      if (d === null)
+        return reply(fileIssueJson(c, n, opening(await fileOr404(c, n))));
       const cond = await c.conditional(d.version);
       if (cond.notModified !== null) return cond.notModified;
       const merged = d.pr?.reviewState === "merged";
@@ -1068,5 +1074,13 @@ async function patchFile(c: CollabCtx, n: number, v: Record<string, unknown>) {
       `/conversations/${encodeURIComponent(f.subject.id)}`,
       payload,
     );
-  return reply(fileIssueJson(c, n, (await c.stub.numberedIssue(n)) ?? f));
+  return reply(
+    fileIssueJson(c, n, opening((await c.stub.numberedIssue(n)) ?? f)),
+  );
 }
+
+/** A file conversation's subject and its opening's text, as fileIssueJson reads them. */
+const opening = (v: Conversation) => ({
+  subject: v.subject,
+  markdown: v.entries[0]?.markdown ?? "",
+});

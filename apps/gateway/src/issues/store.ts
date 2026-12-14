@@ -321,6 +321,47 @@ export function listIssues(
   sql: SqlStorage,
   q: IssueQuery,
 ): { items: IssueData[]; total: number } {
+  const { w, args, key } = issueFilter(q);
+  const dir = q.direction === "asc" ? "ASC" : "DESC";
+  const rows = sql
+    .exec<IssueRow>(
+      `SELECT ${ISSUE_COLS} FROM issues i ${w} ORDER BY ${key} ${dir}, i.number ${dir} LIMIT ? OFFSET ?`,
+      ...args,
+      q.perPage,
+      (q.page - 1) * q.perPage,
+    )
+    .toArray();
+  const total = sql
+    .exec<{ n: number }>(`SELECT COUNT(*) AS n FROM issues i ${w}`, ...args)
+    .one().n;
+  return { items: issueData(sql, rows), total };
+}
+
+/** The issues numbered `numbers`, with everything their JSON needs, in no particular order. */
+export function issuesNumbered(
+  sql: SqlStorage,
+  numbers: number[],
+): IssueData[] {
+  return issueData(
+    sql,
+    sql
+      .exec<IssueRow>(
+        `SELECT ${ISSUE_COLS} FROM issues WHERE number IN (SELECT value FROM json_each(?))`,
+        JSON.stringify(numbers),
+      )
+      .toArray(),
+  );
+}
+
+/**
+ * GET /issues' filter over `issues i` (its WHERE, or ""), what it binds, and its sort key: the
+ * number, the last update, or the comment count.
+ */
+export function issueFilter(q: IssueQuery): {
+  w: string;
+  args: (string | number)[];
+  key: string;
+} {
   const where: string[] = [];
   const args: (string | number)[] = [];
   if (q.state !== "all") {
@@ -377,19 +418,7 @@ export function listIssues(
       : q.sort === "comments"
         ? "(SELECT COUNT(*) FROM comments c WHERE c.review = i.number AND c.path IS NULL)"
         : "i.number";
-  const dir = q.direction === "asc" ? "ASC" : "DESC";
-  const rows = sql
-    .exec<IssueRow>(
-      `SELECT ${ISSUE_COLS} FROM issues i ${w} ORDER BY ${key} ${dir}, i.number ${dir} LIMIT ? OFFSET ?`,
-      ...args,
-      q.perPage,
-      (q.page - 1) * q.perPage,
-    )
-    .toArray();
-  const total = sql
-    .exec<{ n: number }>(`SELECT COUNT(*) AS n FROM issues i ${w}`, ...args)
-    .one().n;
-  return { items: issueData(sql, rows), total };
+  return { w, args, key };
 }
 
 // ---- events ----
