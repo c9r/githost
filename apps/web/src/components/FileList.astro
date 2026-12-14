@@ -1,0 +1,64 @@
+---
+/**
+ * A folder's entries at a ref, in one box: the latest commit and History on top (LatestCommit),
+ * then "Up" (below the root), then folders first and files, each a row of one height whatever it
+ * holds, the size at the right. The repository's front page and every folder under it show this.
+ *
+ * @example <FileList repo={name} ref="main" path="src" entries={tree.entries} latest={latest} />
+ */
+import type { Commit, Tree } from "../lib/api";
+import { blobPath, bytes, commitsPath, refName, treePath } from "../lib/format";
+import Icon from "./Icon.astro";
+import LatestCommit from "./LatestCommit.astro";
+interface Props {
+  repo: string;
+  ref: string;
+  /** The folder, inside the repository; "" at the root. */
+  path?: string;
+  entries: Tree["entries"];
+  latest: Commit | null;
+}
+const { repo, ref, path = "", entries, latest } = Astro.props;
+const sorted = [...entries].sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : a.type === "tree" ? -1 : 1));
+const parent = path.split("/").slice(0, -1).join("/");
+const short = repo.slice(repo.indexOf("/") + 1);
+// The icon says folder or file; what else an entry is, in words beside its name.
+const kindOf = (e: { type: string; mode: string }) => (e.type === "commit" ? "submodule" : e.mode === "120000" ? "symlink" : e.mode === "100755" ? "executable" : undefined);
+const where = path === "" ? refName(ref) : `${path} at ${refName(ref)}`;
+---
+<section class="box filelist" aria-labelledby="files-h">
+  <h2 id="files-h" class="sr-only">Files in {where}</h2>
+  {latest && <LatestCommit repo={repo} commit={latest} history={commitsPath(repo, { ref, path: path === "" ? null : path })} />}
+  <ul class="box-rows files" aria-label={`Files in ${where}`}>
+    {path !== "" && (
+      <li class="box-row">
+        <Icon name="arrow-left" class="muted" />
+        <a class="box-row-main" href={treePath(repo, ref, parent)}>Up to {parent === "" ? short : parent.split("/").pop()}</a>
+      </li>
+    )}
+    {sorted.length === 0 && <li class="box-row muted">No files.</li>}
+    {sorted.map((e) => {
+      const kind = kindOf(e);
+      return (
+        <li class="box-row">
+          <Icon name={e.type === "tree" ? "file-directory-fill" : "file"} class={e.type === "tree" ? "dir-icon" : "muted"} />
+          <span class="box-row-main mono">
+            {e.type === "tree" ? <a href={treePath(repo, ref, e.path)}>{e.name}<span class="sr-only"> (folder)</span></a> : e.type === "blob" ? <a href={blobPath(repo, ref, e.path)}>{e.name}</a> : <span>{e.name}</span>}
+            {kind !== undefined && <span class="kind">{kind}</span>}
+          </span>
+          <span class="box-row-side size">{e.type === "blob" ? bytes(e.size) : ""}</span>
+        </li>
+      );
+    })}
+  </ul>
+</section>
+<style>
+  /* Every row is one line, centered: icon, name, size. The name and the size share the line's
+     baseline. The size column ends on the row's inset, and a folder's empty one holds the row the
+     same height as a file's (the size's line). */
+  .files .box-row { align-items: baseline; padding-block: var(--space-2); }
+  .files .size { flex: none; min-width: 4.5rem; text-align: right; color: var(--fg-muted); font-size: var(--text-meta); font-variant-numeric: tabular-nums; }
+  .files .size:empty::before { content: "\200b"; } /* an empty size still sets the line */
+  .files :global(.dir-icon) { color: var(--fg-muted); }
+  .kind { margin-left: var(--space-2); font-family: var(--font-sans); font-size: var(--text-meta); color: var(--fg-subtle); }
+</style>

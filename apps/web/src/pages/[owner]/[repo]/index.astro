@@ -1,17 +1,15 @@
 ---
 import { nested } from "../../../lib/nest";
-import LatestCommit from "../../../components/LatestCommit.astro";
+import FileList from "../../../components/FileList.astro";
+import RefBar from "../../../components/RefBar.astro";
 /**
  * A repository's front page (Code → Files): the tree at a ref (the default branch unless
  * `?ref=`), the latest commit on top, the README rendered below; About, recent ref updates and
  * access in the side column. Branches moved to /branches, the full ref log is /log.
  */
 import Badge from "../../../components/Badge.astro";
-import BranchPicker from "../../../components/BranchPicker.astro";
 import Box from "../../../components/Box.astro";
 import CloneMenu from "../../../components/CloneMenu.astro";
-import Icon from "../../../components/Icon.astro";
-import Oid from "../../../components/Oid.astro";
 import Ref from "../../../components/Ref.astro";
 import Time from "../../../components/Time.astro";
 import Who from "../../../components/Who.astro";
@@ -20,7 +18,7 @@ import Blankslate from "../../../components/Blankslate.astro";
 import { COPY } from "../../../lib/brand-copy";
 import Layout from "../../../layouts/Layout.astro";
 import { ApiError, type Commit, type Readme, type Tree } from "../../../lib/api";
-import { absolute, archivePath, repoPullsPath, blobPath, branchesPath, bytes, cloneUrl, commitPath, commitsPath, describeUpdate, peoplePath, pullPath, refName, repoLogPath, repoParam, subject, treePath } from "../../../lib/format";
+import { archivePath, repoPullsPath, blobPath, branchesPath, cloneUrl, describeUpdate, peoplePath, pullPath, refName, repoLogPath, repoParam } from "../../../lib/format";
 import { refLimitWords } from "../../../lib/access";
 import { viewerCan } from "../../../lib/can";
 import { kindOf, type ListPage, type Pull } from "../../../lib/collab";
@@ -63,7 +61,6 @@ const latest = latestList?.[0] ?? null;
 const branches = refs.filter((r) => r.name.startsWith("refs/heads/"));
 const tags = refs.filter((r) => r.name.startsWith("refs/tags/"));
 const url = cloneUrl(repo.url, Astro.url.origin);
-const entries = tree ? [...tree.entries].sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : a.type === "tree" ? -1 : 1)) : [];
 const sortedGrants = [...(repo.grants ?? [])].sort((a, b) => (a.role === b.role ? a.name.localeCompare(b.name) : a.role === "writer" ? -1 : 1));
 const current = refs.find((r) => r.name === ref || refName(r.name) === ref)?.name ?? ref;
 const verb = { created: "created", deleted: "deleted", updated: "pushed to" } as const;
@@ -86,26 +83,10 @@ const authorDiffers = latest && (!latest.pushedBy || latest.pushedBy.agent !== l
       ) : (
         <>
           <RecentPushes repo={name} base={repo.defaultBranch} pushes={pushes} />
-          <div class="row filesbar">
-            <BranchPicker current={current} branches={branches.map((b) => refName(b.name))} tags={tags.map((t) => refName(t.name))} defaultBranch={repo.defaultBranch} href={(r) => `${Astro.url.pathname}?${new URLSearchParams({ ref: r })}`} all={branchesPath(name)} />
+          <RefBar repo={name} current={current} ref={ref} branches={branches.map((b) => refName(b.name))} tags={tags.map((t) => refName(t.name))} defaultBranch={repo.defaultBranch} href={(r) => `${Astro.url.pathname}?${new URLSearchParams({ ref: r })}`} all={branchesPath(name)}>
             <CloneMenu url={url} tarGz={archivePath(name, ref, "tar.gz")} zip={archivePath(name, ref, "zip")} />
-          </div>
-          <section class="box" aria-labelledby="files-h">
-            <h2 id="files-h" class="sr-only">Files at {refName(ref)}</h2>
-            {latest && <LatestCommit repo={name} commit={latest} history={commitsPath(name, { ref })} />}
-            <ul class="box-rows files" aria-label={`Files at ${refName(ref)}`}>
-              {entries.length === 0 && <li class="box-row muted">No files.</li>}
-              {entries.map((e) => (
-                <li class="box-row">
-                  <Icon name={e.type === "tree" ? "file-directory-fill" : "file"} class={e.type === "tree" ? "dir-icon" : "muted"} />
-                  <span class="box-row-main mono">
-                    {e.type === "tree" ? <a href={treePath(name, ref, e.path)}>{e.name}</a> : e.type === "blob" ? <a href={blobPath(name, ref, e.path)}>{e.name}</a> : <span>{e.name} <span class="muted small">(submodule)</span></span>}
-                  </span>
-                  <span class="box-row-side">{e.type === "tree" ? "" : bytes(e.size)}</span>
-                </li>
-              ))}
-            </ul>
-          </section>
+          </RefBar>
+          <FileList repo={name} ref={ref} entries={tree.entries} latest={latest} />
           {readme && (
             <Box title={readme.name} id="readme" flush>
               <Fragment slot="actions"><a class="small" href={blobPath(name, ref, readme.path)}>View file</a></Fragment>
@@ -182,21 +163,6 @@ const authorDiffers = latest && (!latest.pushedBy || latest.pushedBy.agent !== l
   /* Every sheet's head has the same air under it (the lists' own margin: 0 had canceled the stack's). */
   aside .panel > :is(h2, .section-head) { margin-bottom: 0; }
   aside .panel > :is(h2, .section-head) + :is(ul, p, .clone-url) { margin-top: var(--space-4); }
-  .filesbar { flex-wrap: wrap; gap: var(--space-2) var(--space-4); align-items: center; }
-  /* The branch picker, and Clone at the row's right end (the sub-nav above has Branches and Tags). */
-  .filesbar > :global(.clone-menu) { margin-left: auto; }
-  .latest { flex-wrap: nowrap; }
-  .latest .who { flex-shrink: 0; }
-  .latest .subject { flex: 1 1 auto; min-width: 0; }
-  .latest .end { flex-shrink: 0; gap: var(--space-3); }
-  /* The History icon is inline in its link's text: its middle on the cap-height middle. */
-  .latest .end a > :global(.octicon) { vertical-align: calc((1cap - 16px) / 2); }
-  .files .box-row { align-items: baseline; padding-block: var(--space-2); }
-  .files :global(.dir-icon) { color: var(--fg-muted); }
   .readme-body { padding: var(--space-4) var(--sheet-inset); overflow-wrap: anywhere; }
   .readme-cut { padding: 0 var(--sheet-inset) var(--space-4); }
-  @media (max-width: 40rem) {
-    .latest { flex-wrap: wrap; }
-    .latest .subject { flex-basis: 100%; order: 2; }
-  }
 </style>

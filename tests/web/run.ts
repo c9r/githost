@@ -3881,10 +3881,10 @@ try {
       const flash = r.html.indexOf(
           "Showing the first 1,000 of 1,001 entries, by name.",
         ),
-        table = r.html.indexOf("<table");
+        table = r.html.indexOf('aria-labelledby="files-h"');
       expect(
         flash > 0 && flash < table,
-        "the truncation note comes before the table",
+        "the truncation note comes before the file list",
       );
       expect(
         r.html.includes(

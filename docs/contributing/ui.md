@@ -396,11 +396,18 @@ font's own metrics, and flags one more than 1.5px off. Layout is in CSS pixels, 
 1x holds at 2x and 3x.
 
 **One h1.** A page has one h1, its subject: the pull request, the issue, the file, the decision, or
-the repository itself on its front page. The repository header is a heading only there (RepoHeader's
+the repository itself on its front page and its folders. The repository header is a heading only there (RepoHeader's
 `primary`); elsewhere its name is a link. Markdown shown inside a page with its own subject (a
 README, a status, release notes) goes through `nested()` (lib/nest.ts): its headings keep their
 look and read one level deeper. The gate's `h1Rule` counts the level-1 headings assistive
 technology reads on every page.
+
+**A table's rows.** Each body row of a `table.data` is one band, whatever its cells hold: a cell
+stays a table cell (put a flex row inside it, never on it: a `th` made `display: flex` leaves the
+table, and the row's height and background stop at it), it paints no background of its own, and
+one-line rows are all one height. The gate's `rowRule` checks all three. A folder's files are not a
+table: they are FileList's rows, under RefBar's one line of ref context (the branch picker, the
+path, Watch and Clone), on the front page and every folder alike.
 
 **Spacing.** Every padding, margin and gap is one of the levels in `tokens.css`: `--space-pair` (an
 icon and its own word), `--space-inline` (between things in a line), `--pad-row` (inside a row, which
