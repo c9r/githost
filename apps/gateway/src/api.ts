@@ -124,6 +124,7 @@ import {
 } from "./registry-client";
 import * as TenantReads from "./events/tenant-reads";
 import { tenantStub } from "./env";
+import { isNamed, statusOf } from "./crossed";
 /** Page cap for name-keyed lists (`/api/repos`, `/api/agents`). */
 const PAGE = 500;
 
@@ -1987,6 +1988,11 @@ async function routeOrError(
       return json({ error: e.message, ...e.extra }, e.status);
     // A rate-limit refusal is the meter's to answer (index.ts limited()).
     if (e instanceof RateLimited) throw e;
+    // A Repo store's refusal a method let escape: by name, since it crossed the stub without its class.
+    if (isNamed(e, "StoreError")) {
+      const status = statusOf(e);
+      if (status !== undefined) return json({ error: e.message }, status);
+    }
     console.error(e);
     return json({ error: "internal error" }, 500);
   }
