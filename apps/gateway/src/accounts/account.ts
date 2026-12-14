@@ -103,6 +103,14 @@ import * as BillingStripe from "../billing/billing-stripe";
 import * as AccountActor from "./account-actor";
 import * as QueueOps from "./queue/queue-ops";
 import * as QueueSql from "./queue/queue-sql";
+import * as RunnersSql from "../runners/runners-sql";
+import {
+  MAX_RUNNERS,
+  mintRunnerToken,
+  type RunnerCaller,
+  type RunnerKind,
+  type RunnerRow,
+} from "../runners/runners";
 
 export type AccountType = "User" | "Bot" | "Organization";
 
@@ -565,6 +573,8 @@ export const ACCOUNT_MIGRATIONS: readonly Migration[] = [
   // Billing (src/billing) and the actor queue its webhook events go through (accounts/queue).
   ...QueueSql.migrations,
   ...BillingSql.migrations,
+  // Runners (src/runners): the runners this person or org registered, with their credentials.
+  ...RunnersSql.migrations,
 ];
 
 /** How long a revoked or expired personal access token is kept after it ended (docs/selfhost/retention.md). */
@@ -3467,6 +3477,78 @@ export class Account extends CountedDurableObject<Env> {
       "DELETE FROM team_repos WHERE repo_lc = ?",
       repo.toLowerCase(),
     );
+  }
+
+  // ---- runners (src/runners: an aspect of this DO; program projects/runner/notebooks/server.md) ----
+
+  /**
+   * Register a runner for this person or org: its row and credential here (the secret returned
+   * once, only its hash kept). The caller sets up its queue (RunnerQueue.init). Null when the
+   * account can't hold runners (an agent, a revoked account); "full" at MAX_RUNNERS.
+   */
+  async addRunner(o: {
+    name: string;
+    kind: RunnerKind;
+    capacity: number;
+    by: string;
+  }): Promise<
+    | { token: string; row: RunnerRow; owner: RunnerCaller["owner"] }
+    | "full"
+    | null
+  > {
+    const a = this.info();
+    if (a === undefined || a.type === "Bot" || a.revokedAt !== null)
+      return null;
+    if (RunnersSql.count(this.sql) >= MAX_RUNNERS) return "full";
+    const token = mintRunnerToken(a.login);
+    const id = crypto.randomUUID().replace(/-/g, "").slice(0, 16);
+    RunnersSql.insert(this.sql, {
+      id,
+      name: o.name,
+      kind: o.kind,
+      capacity: o.capacity,
+      hash: await sha256(token),
+      createdAt: Date.now(),
+      createdBy: o.by,
+    });
+    return {
+      token,
+      row: RunnersSql.get(this.sql, id)!,
+      owner: { login: a.login, id: a.id, type: a.type },
+    };
+  }
+
+  /** This account's runners (not removed), by name. */
+  runners(): RunnerRow[] {
+    return RunnersSql.list(this.sql);
+  }
+
+  runner(id: string): RunnerRow | null {
+    const r = RunnersSql.get(this.sql, id);
+    return r === undefined || r.revokedAt !== null ? null : r;
+  }
+
+  /** Remove a runner: its credential stops at once. The caller revokes its queue too. */
+  removeRunner(id: string): boolean {
+    return RunnersSql.revoke(this.sql, id, Date.now());
+  }
+
+  setRunnerCapacity(id: string, capacity: number): boolean {
+    return RunnersSql.setCapacity(this.sql, id, capacity);
+  }
+
+  /**
+   * A runner credential by hash: the runner and its owner (this account), or null. Unlike
+   * verify(), an org answers: an org's runners are the org's. A revoked owner's runners stop.
+   */
+  verifyRunner(hash: string): RunnerCaller | null {
+    const a = this.info();
+    if (a === undefined || a.type === "Bot" || a.revokedAt !== null)
+      return null;
+    const r = RunnersSql.byHash(this.sql, hash, Date.now());
+    return r === undefined
+      ? null
+      : { runner: r.id, owner: { login: a.login, id: a.id, type: a.type } };
   }
 
   // ---- billing (src/billing: an aspect of this DO; off unless Stripe is configured) ----

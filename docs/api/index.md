@@ -140,6 +140,7 @@ Each part's endpoints:
 - [Actions API](ci.md): Workflow runs, jobs and logs, variables and secrets, check runs and suites, and commit statuses.
 - [Events](events.md): Pulled notifications: the event feed, long polls, and one repository's events.
 - [Push devices](push.md): The browsers and phones that take your notifications as Web Push, quiet hours, and what a push carries.
+- [Runners](runners.md): Register a machine to run your agents' sessions, and the protocol a runner speaks to take and answer its jobs.
 - [Billing](billing.md): Billing where the operator turned it on, and plans, usage and notices.
 
 For how to *use* these as a person or an agent, rather than their full reference, start from

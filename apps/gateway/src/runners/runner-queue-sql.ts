@@ -1,0 +1,580 @@
+// A runner's queue, DO SQL (runners/runner-queue.ts): the runner, its jobs, its view of the
+// sessions on it, and the folders it last reported. Every function here is local storage: no
+// subrequests, and each reads at most a bounded number of rows (the caps in runners.ts).
+import type { Migration } from "../migrate";
+import queue0001 from "../../migrations/runner-queue/0001-queue.sql";
+import {
+  type Job,
+  type JobKind,
+  type JobResult,
+  type JobSpec,
+  KEEP_DONE,
+  LEASE_MS,
+  MAX_TRIES,
+  type QueueSession,
+  type Report,
+  type ReportAnswer,
+  type RunnerKind,
+  type SessionState,
+} from "./runners";
+
+export const migrations: readonly Migration[] = [
+  { aspect: "runner-queue", version: 1, name: "queue", sql: queue0001 },
+];
+
+type R<T> = T & Record<string, SqlStorageValue>;
+
+/** Most jobs waiting at once on one runner; past it, enqueue refuses. */
+export const MAX_OPEN_JOBS = 1_000;
+/** Most sessions not ended on one runner (live ones, and those starting or stopping). */
+export const MAX_LIVE_SESSIONS = 200;
+/** How long an ended session stays in the queue's view (the agent's Account DO keeps the record). */
+export const ENDED_KEEP_MS = 30 * 86_400_000;
+
+/** Jobs that take a place among the runner's running sessions: they wait while it's full. */
+const NEEDS_ROOM: readonly JobKind[] = ["start", "wake"];
+
+export interface RunnerInfo {
+  readonly id: string;
+  readonly owner: string;
+  readonly ownerId: number;
+  readonly ownerType: "User" | "Organization";
+  readonly name: string;
+  readonly kind: RunnerKind;
+  readonly capacity: number;
+  readonly createdAt: number;
+  readonly revokedAt: number | null;
+  readonly seenAt: number | null;
+  readonly diskFree: number | null;
+}
+
+type RunnerDb = {
+  id: string;
+  owner: string;
+  owner_id: number;
+  owner_type: string;
+  name: string;
+  kind: string;
+  capacity: number;
+  created_at: number;
+  revoked_at: number | null;
+  seen_at: number | null;
+  disk_free: number | null;
+};
+
+export function runner(sql: SqlStorage): RunnerInfo | undefined {
+  const r = sql.exec<RunnerDb>("SELECT * FROM runner").toArray()[0];
+  return r === undefined
+    ? undefined
+    : {
+        id: r.id,
+        owner: r.owner,
+        ownerId: r.owner_id,
+        ownerType: r.owner_type === "Organization" ? "Organization" : "User",
+        name: r.name,
+        kind: r.kind as RunnerKind,
+        capacity: r.capacity,
+        createdAt: r.created_at,
+        revokedAt: r.revoked_at,
+        seenAt: r.seen_at,
+        diskFree: r.disk_free,
+      };
+}
+
+/** Set the runner up; false if this queue already holds one. */
+export function initRunner(
+  sql: SqlStorage,
+  r: Omit<RunnerInfo, "revokedAt" | "seenAt" | "diskFree">,
+): boolean {
+  return (
+    sql.exec(
+      "INSERT INTO runner (k, id, owner, owner_id, owner_type, name, kind, capacity, created_at) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (k) DO NOTHING",
+      r.id,
+      r.owner,
+      r.ownerId,
+      r.ownerType,
+      r.name,
+      r.kind,
+      r.capacity,
+      r.createdAt,
+    ).rowsWritten > 0
+  );
+}
+
+export function revokeRunner(sql: SqlStorage, now: number): void {
+  sql.exec("UPDATE runner SET revoked_at = ? WHERE revoked_at IS NULL", now);
+}
+
+export function setCapacity(sql: SqlStorage, capacity: number): void {
+  sql.exec("UPDATE runner SET capacity = ?", capacity);
+}
+
+// ---- sessions ----
+
+type SessionDb = {
+  id: string;
+  agent: string;
+  state: string;
+  native_id: string | null;
+  since: number;
+  why: string | null;
+};
+
+const sessionOf = (r: SessionDb): QueueSession => ({
+  id: r.id,
+  agent: r.agent,
+  state: r.state as SessionState,
+  nativeId: r.native_id,
+  since: r.since,
+  why: r.why,
+});
+
+export function session(sql: SqlStorage, id: string): QueueSession | undefined {
+  const r = sql
+    .exec<SessionDb>("SELECT * FROM sessions WHERE id = ?", id)
+    .toArray()[0];
+  return r === undefined ? undefined : sessionOf(r);
+}
+
+/** The sessions not ended, oldest first (at most MAX_LIVE_SESSIONS). */
+export function liveSessions(sql: SqlStorage): QueueSession[] {
+  return sql
+    .exec<SessionDb>(
+      "SELECT * FROM sessions WHERE state != 'ended' ORDER BY since LIMIT ?",
+      MAX_LIVE_SESSIONS,
+    )
+    .toArray()
+    .map(sessionOf);
+}
+
+/**
+ * Places taken: sessions running, and starts the runner has taken but not answered. A start still
+ * queued takes none; it's what waits for a place.
+ */
+function busy(sql: SqlStorage): number {
+  return (
+    sql
+      .exec<{ n: number }>(
+        "SELECT (SELECT count(*) FROM sessions WHERE state = 'running') + (SELECT count(*) FROM jobs WHERE state = 'leased' AND kind = 'start') AS n",
+      )
+      .toArray()[0]?.n ?? 0
+  );
+}
+
+/** A session moves to `state` (with why it ended); the change, or undefined if it was already so. */
+export function moveSession(
+  sql: SqlStorage,
+  id: string,
+  state: SessionState,
+  now: number,
+  o: { nativeId?: string | undefined; why?: string | undefined } = {},
+): QueueSession | undefined {
+  const before = session(sql, id);
+  if (before === undefined) return undefined;
+  // Ended is final, and stopping goes only to ended: a start answered after its stop was queued
+  // keeps the session stopping (its native id noted), for the stop to end.
+  if (before.state === "ended") return undefined;
+  if (before.state === "stopping" && state !== "ended") {
+    if (o.nativeId !== undefined)
+      sql.exec(
+        "UPDATE sessions SET native_id = ? WHERE id = ?",
+        o.nativeId,
+        id,
+      );
+    return undefined;
+  }
+  if (before.state === state && o.nativeId === undefined) return undefined;
+  sql.exec(
+    "UPDATE sessions SET state = ?, since = CASE WHEN state = ? THEN since ELSE ? END, native_id = coalesce(?, native_id), why = ? WHERE id = ?",
+    state,
+    state,
+    now,
+    o.nativeId ?? null,
+    state === "ended" ? (o.why ?? null) : null,
+    id,
+  );
+  return session(sql, id);
+}
+
+// ---- jobs ----
+
+type JobDb = {
+  seq: number;
+  id: string;
+  kind: string;
+  agent: string;
+  session: string;
+  spec: string;
+  state: string;
+  lease_until: number | null;
+  tries: number;
+  created_at: number;
+  done_at: number | null;
+  result: string | null;
+};
+
+export interface StoredJob {
+  readonly id: string;
+  readonly kind: JobKind;
+  readonly agent: string;
+  readonly session: string;
+  readonly state: "queued" | "leased" | "done";
+  readonly tries: number;
+  readonly createdAt: number;
+  readonly doneAt: number | null;
+  readonly result: JobResult | null;
+  readonly spec: JobSpec;
+}
+
+const storedJob = (r: JobDb): StoredJob => ({
+  id: r.id,
+  kind: r.kind as JobKind,
+  agent: r.agent,
+  session: r.session,
+  state: r.state as StoredJob["state"],
+  tries: r.tries,
+  createdAt: r.created_at,
+  doneAt: r.done_at,
+  result: r.result !== null ? (JSON.parse(r.result) as JobResult) : null,
+  spec: JSON.parse(r.spec) as JobSpec,
+});
+
+export function job(sql: SqlStorage, id: string): StoredJob | undefined {
+  const r = sql.exec<JobDb>("SELECT * FROM jobs WHERE id = ?", id).toArray()[0];
+  return r === undefined ? undefined : storedJob(r);
+}
+
+/** The newest jobs, open and done (at most `limit`, ≤ 100). */
+export function recentJobs(sql: SqlStorage, limit: number): StoredJob[] {
+  return sql
+    .exec<JobDb>(
+      "SELECT * FROM jobs ORDER BY seq DESC LIMIT ?",
+      Math.max(1, Math.min(limit, 100)),
+    )
+    .toArray()
+    .map(storedJob);
+}
+
+export type EnqueueRefusal =
+  | "revoked"
+  | "full"
+  | "busy"
+  | "no-session"
+  | "session-exists"
+  | "ended";
+
+/**
+ * Queue a job, and move the sessions it's about: a start opens its session (starting), a stop or
+ * retire has its session stopping, a fresh both. The job's id, or why not.
+ */
+export function enqueue(
+  sql: SqlStorage,
+  spec: JobSpec,
+  now: number,
+): { id: string } | { refused: EnqueueRefusal } {
+  const r = runner(sql);
+  if (r === undefined || r.revokedAt !== null) return { refused: "revoked" };
+  const open =
+    sql
+      .exec<{ n: number }>(
+        "SELECT count(*) AS n FROM jobs WHERE state != 'done'",
+      )
+      .toArray()[0]?.n ?? 0;
+  if (open >= MAX_OPEN_JOBS) return { refused: "full" };
+  const agent = spec.agent.login.toLowerCase();
+  const opens = spec.kind === "start" || spec.kind === "fresh";
+  if (opens) {
+    if (session(sql, spec.session) !== undefined)
+      return { refused: "session-exists" };
+    const live = liveSessions(sql);
+    // One live session per agent (its Account DO holds the same rule for the agent as a whole).
+    const mine = live.find((s) => s.agent === agent);
+    if (spec.kind === "start" && mine !== undefined) return { refused: "busy" };
+    if (spec.kind === "fresh" && (mine === undefined || mine.id !== spec.ends))
+      return { refused: "no-session" };
+    if (spec.kind === "start" && live.length >= MAX_LIVE_SESSIONS)
+      return { refused: "full" };
+  } else {
+    const s = session(sql, spec.session);
+    if (s === undefined || s.agent !== agent) return { refused: "no-session" };
+    if (s.state === "ended") return { refused: "ended" };
+  }
+  const id = crypto.randomUUID().replace(/-/g, "").slice(0, 16);
+  sql.exec(
+    "INSERT INTO jobs (id, kind, agent, session, spec, state, created_at) VALUES (?, ?, ?, ?, ?, 'queued', ?)",
+    id,
+    spec.kind,
+    agent,
+    spec.session,
+    JSON.stringify(spec),
+    now,
+  );
+  if (opens)
+    sql.exec(
+      "INSERT INTO sessions (id, agent, state, since) VALUES (?, ?, 'starting', ?)",
+      spec.session,
+      agent,
+      now,
+    );
+  if (spec.kind === "fresh" && spec.ends !== undefined)
+    moveSession(sql, spec.ends, "stopping", now);
+  if (spec.kind === "stop" || spec.kind === "retire")
+    moveSession(sql, spec.session, "stopping", now);
+  return { id };
+}
+
+/**
+ * The next job the runner may take now, leased to it until `now + LEASE_MS`, or null. Jobs go in
+ * order, one at a time per agent (a stop never overtakes its agent's start); a start or wake
+ * waits while the runner's running sessions fill its capacity, without holding up other jobs.
+ * A lease that lapsed is offered again; one that lapsed MAX_TRIES times fails, as the runner's
+ * answer would.
+ */
+export function takeJob(sql: SqlStorage, now: number): Job | null {
+  const r = runner(sql);
+  if (r === undefined || r.revokedAt !== null) return null;
+  failLapsed(sql, now);
+  const room = r.capacity - busy(sql);
+  const next = sql
+    .exec<JobDb>(
+      `SELECT * FROM jobs j
+        WHERE j.state != 'done' AND (j.state = 'queued' OR j.lease_until <= ?)
+          AND NOT EXISTS (SELECT 1 FROM jobs e WHERE e.agent = j.agent AND e.state != 'done' AND e.seq < j.seq)
+          AND (j.kind NOT IN (${NEEDS_ROOM.map(() => "?").join(", ")}) OR ? > 0)
+        ORDER BY j.seq LIMIT 1`,
+      now,
+      ...NEEDS_ROOM,
+      room,
+    )
+    .toArray()[0];
+  if (next === undefined) return null;
+  const leaseUntil = now + LEASE_MS;
+  sql.exec(
+    "UPDATE jobs SET state = 'leased', lease_until = ?, tries = tries + 1 WHERE seq = ?",
+    leaseUntil,
+    next.seq,
+  );
+  // A wake takes its place now: the runner is starting it.
+  if (next.kind === "wake") {
+    const s = session(sql, next.session);
+    if (s?.state === "asleep") moveSession(sql, next.session, "running", now);
+  }
+  const spec = JSON.parse(next.spec) as JobSpec;
+  return { ...spec, id: next.id, lease_until: leaseUntil };
+}
+
+/** Leases that lapsed for the last time: those jobs fail. */
+function failLapsed(sql: SqlStorage, now: number): void {
+  const dead = sql
+    .exec<JobDb>(
+      "SELECT * FROM jobs WHERE state = 'leased' AND lease_until <= ? AND tries >= ? LIMIT 20",
+      now,
+      MAX_TRIES,
+    )
+    .toArray();
+  for (const d of dead)
+    finish(
+      sql,
+      storedJob(d),
+      { ok: false, error: `not acknowledged after ${MAX_TRIES} leases` },
+      now,
+    );
+}
+
+/** When the soonest lease lapses, or null: a waiting take looks again then. */
+export function nextLapse(sql: SqlStorage, now: number): number | null {
+  return (
+    sql
+      .exec<{ t: number | null }>(
+        "SELECT min(lease_until) AS t FROM jobs WHERE state = 'leased' AND lease_until > ?",
+        now,
+      )
+      .toArray()[0]?.t ?? null
+  );
+}
+
+/** What a job's answer does to its sessions. */
+function finish(
+  sql: SqlStorage,
+  j: StoredJob,
+  result: JobResult,
+  now: number,
+): QueueSession[] {
+  sql.exec(
+    "UPDATE jobs SET state = 'done', done_at = ?, result = ?, lease_until = NULL WHERE id = ?",
+    now,
+    JSON.stringify(result),
+    j.id,
+  );
+  const moved: (QueueSession | undefined)[] = [];
+  const opts = { nativeId: result.native_id };
+  switch (j.kind) {
+    case "start":
+      moved.push(
+        result.ok
+          ? moveSession(sql, j.session, "running", now, opts)
+          : moveSession(sql, j.session, "ended", now, {
+              why: `failed: ${result.error ?? "the runner couldn't start it"}`,
+            }),
+      );
+      break;
+    case "wake":
+      // A wake that failed leaves the session asleep, to be woken again.
+      moved.push(
+        moveSession(
+          sql,
+          j.session,
+          result.ok ? "running" : "asleep",
+          now,
+          opts,
+        ),
+      );
+      break;
+    case "fresh":
+      if (j.spec.ends !== undefined)
+        moved.push(
+          moveSession(sql, j.spec.ends, "ended", now, { why: "renewed" }),
+        );
+      moved.push(
+        result.ok
+          ? moveSession(sql, j.session, "running", now, opts)
+          : moveSession(sql, j.session, "ended", now, {
+              why: `failed: ${result.error ?? "the runner couldn't start it"}`,
+            }),
+      );
+      break;
+    case "stop":
+      moved.push(moveSession(sql, j.session, "ended", now, { why: "stopped" }));
+      break;
+    case "retire":
+      moved.push(moveSession(sql, j.session, "ended", now, { why: "retired" }));
+      if (result.ok) sql.exec("DELETE FROM folders WHERE agent = ?", j.agent);
+      break;
+  }
+  prune(sql, now);
+  return moved.filter((m): m is QueueSession => m !== undefined);
+}
+
+/**
+ * The runner's answer to job `id`. Its sessions move; the moves, or null when there's no such
+ * job. An answer to a job already done changes nothing (a retried ack).
+ */
+export function ackJob(
+  sql: SqlStorage,
+  id: string,
+  result: JobResult,
+  now: number,
+): { job: StoredJob; moved: QueueSession[] } | null {
+  const j = job(sql, id);
+  if (j === undefined) return null;
+  if (j.state === "done") return { job: j, moved: [] };
+  const moved = finish(sql, j, result, now);
+  return { job: job(sql, id)!, moved };
+}
+
+/** Keep the done jobs and ended sessions bounded: a few rows each time something finishes. */
+function prune(sql: SqlStorage, now: number): void {
+  sql.exec(
+    "DELETE FROM jobs WHERE seq IN (SELECT seq FROM jobs WHERE state = 'done' ORDER BY done_at DESC LIMIT 20 OFFSET ?)",
+    KEEP_DONE,
+  );
+  sql.exec(
+    "DELETE FROM sessions WHERE id IN (SELECT id FROM sessions WHERE state = 'ended' AND since < ? LIMIT 20)",
+    now - ENDED_KEEP_MS,
+  );
+}
+
+/** The runner says a session went to sleep or woke on its own. The move, or undefined. */
+export function sessionState(
+  sql: SqlStorage,
+  id: string,
+  state: "running" | "asleep",
+  now: number,
+): { found: boolean; moved: QueueSession | undefined } {
+  const s = session(sql, id);
+  if (s === undefined) return { found: false, moved: undefined };
+  // Only a live session sleeps or wakes: one starting waits for its start's ack, one stopping for its stop's.
+  if (s.state !== "running" && s.state !== "asleep")
+    return { found: true, moved: undefined };
+  return { found: true, moved: moveSession(sql, id, state, now) };
+}
+
+/**
+ * The runner's reconcile. What it holds is compared with what this queue holds: a session ended
+ * here but live there is to stop; one unknown here is reported back; one live here that the
+ * runner says ended, or doesn't hold at all, has ended ("lost"). Folders are replaced whole.
+ */
+export function reconcile(
+  sql: SqlStorage,
+  report: Report,
+  now: number,
+): { answer: ReportAnswer; moved: QueueSession[] } {
+  sql.exec(
+    "UPDATE runner SET seen_at = ?, disk_free = ?",
+    now,
+    report.disk_free ?? null,
+  );
+  sql.exec("DELETE FROM folders");
+  for (const f of report.folders)
+    sql.exec(
+      "INSERT INTO folders (agent, bytes, at) VALUES (?, ?, ?) ON CONFLICT (agent) DO UPDATE SET bytes = excluded.bytes",
+      f.agent.toLowerCase(),
+      f.bytes,
+      now,
+    );
+  const stop: string[] = [];
+  const unknown: string[] = [];
+  const moved: QueueSession[] = [];
+  const held = new Set<string>();
+  for (const s of report.sessions) {
+    const mine = session(sql, s.session);
+    if (s.state !== "ended") held.add(s.session);
+    if (mine === undefined) {
+      if (s.state !== "ended") unknown.push(s.session);
+      continue;
+    }
+    if (mine.state === "ended") {
+      if (s.state !== "ended") stop.push(s.session);
+      continue;
+    }
+    // Starting and stopping wait for their jobs' answers.
+    if (mine.state === "starting" || mine.state === "stopping") continue;
+    const m =
+      s.state === "ended"
+        ? moveSession(sql, s.session, "ended", now, {
+            why: s.why ?? "ended on the runner",
+          })
+        : moveSession(sql, s.session, s.state, now, {
+            nativeId: s.native_id,
+          });
+    if (m !== undefined) moved.push(m);
+  }
+  // Live here, not held there, and no job in flight for it: lost.
+  for (const s of liveSessions(sql)) {
+    if (s.state !== "running" && s.state !== "asleep") continue;
+    if (held.has(s.id)) continue;
+    const pending = sql
+      .exec(
+        "SELECT 1 FROM jobs WHERE session = ? AND state != 'done' LIMIT 1",
+        s.id,
+      )
+      .toArray().length;
+    if (pending > 0) continue;
+    const m = moveSession(sql, s.id, "ended", now, {
+      why: "lost: the runner no longer holds it",
+    });
+    if (m !== undefined) moved.push(m);
+  }
+  return { answer: { stop, unknown }, moved };
+}
+
+/** The folders the runner last reported (at most REPORT_MAX_FOLDERS). */
+export function folders(
+  sql: SqlStorage,
+): { agent: string; bytes: number; at: number }[] {
+  return sql
+    .exec<R<{ agent: string; bytes: number; at: number }>>(
+      "SELECT agent, bytes, at FROM folders ORDER BY agent LIMIT 500",
+    )
+    .toArray();
+}

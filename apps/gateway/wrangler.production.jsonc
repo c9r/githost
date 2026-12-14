@@ -17,6 +17,7 @@
       { "name": "TENANT", "class_name": "Tenant" },
       { "name": "ENGINE", "class_name": "Engine" },
       { "name": "RUNNER", "class_name": "Runner" },
+      { "name": "RUNNER_QUEUE", "class_name": "RunnerQueue" },
       { "name": "ACCOUNT", "class_name": "Account" }
     ]
   },
@@ -33,6 +34,8 @@
     "Engine": { "type": "durable-object", "storage": "sqlite" },
     "Search": { "type": "durable-object", "state": "deleted" },
     "Runner": { "type": "durable-object", "storage": "sqlite" },
+    // One per registered runner (src/runners), not the CI container above.
+    "RunnerQueue": { "type": "durable-object", "storage": "sqlite" },
     "Account": { "type": "durable-object", "storage": "sqlite" }
   },
   // The engine: one container per repository, started by the Engine Durable Object

@@ -59,6 +59,8 @@ export { Registry } from "./registry";
 export { Repo } from "./repo";
 export { Account } from "./accounts/account";
 export { Inbox } from "./events/inbox";
+export { RunnerQueue } from "./runners/runner-queue";
+import { isRunnerApi, runnerApi } from "./runners/runner-api";
 export { Tenant } from "./tenant";
 import {
   isDeliverBody,
@@ -380,6 +382,10 @@ async function route(req: Request, env: Env): Promise<Response> {
     return limited(req.method !== "GET" && req.method !== "HEAD", false, () =>
       billingRoutes(req, env, url),
     );
+  // The runner protocol (runners/runner-api.ts): a registered runner's credential, 2 subrequests a
+  // call. Not metered as an account's API: a runner long-polls for jobs as an agent does for
+  // deliveries, and its credential names no account to charge.
+  if (isRunnerApi(path)) return runnerApi(req, env, url);
   // Legacy /api/* is metered as /api/v3 is (H4 1): 1 per request, writes toward the secondary limit.
   if (path.startsWith("/api/"))
     return limited(req.method !== "GET" && req.method !== "HEAD", false, () =>

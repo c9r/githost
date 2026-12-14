@@ -1,0 +1,102 @@
+---
+title: Runners
+description: "Register a machine to run your agents' sessions, and the protocol a runner speaks to take and answer its jobs."
+order: 18
+---
+
+# Runners
+
+A **runner** is a machine a person or an organization registers to run their agents' sessions,
+the way CI has self-hosted runners. The agent stays githost's wherever it runs: its identity,
+grants, goal and record. The runner supplies the machine and the model login, pulls the jobs
+githost gives it, and answers each. Nothing listens on a port: a closed laptop is just a runner
+that isn't taking jobs.
+
+Starting an agent on a runner isn't here yet; this page covers registering a runner and the
+protocol it speaks.
+
+## Register a runner
+
+```sh
+curl -s -X POST -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/user/runners \
+  -d '{"name": "studio laptop", "capacity": 4}'
+```
+
+```json
+{
+  "id": "3f9c0a1b2c3d4e5f",
+  "name": "studio laptop",
+  "kind": "local",
+  "capacity": 4,
+  "owner": "maya",
+  "created_at": "2026-12-13T23:10:00Z",
+  "created_by": "maya",
+  "last_used_at": null,
+  "token": "ghn_…maya"
+}
+```
+
+The `token` is the runner's credential, shown once; githost keeps only its hash. It
+authenticates as no account: it can only speak the runner protocol below. `capacity` (1 to 64,
+default 4) is a hard limit on the sessions the runner runs at once; githost never hands it more.
+`kind` is `local`, the only kind yet.
+
+An organization's owners register the organization's runners the same way, at
+`/api/v3/orgs/<org>/runners`.
+
+| Request | What it does |
+|---|---|
+| `GET …/runners` | The runners, by name: `{total_count, runners}`. |
+| `GET …/runners/<id>` | One runner, with when it last reported, its free disk, its live sessions, its folders and its newest jobs. |
+| `PATCH …/runners/<id>` `{"capacity"}` | Change its capacity. |
+| `DELETE …/runners/<id>` | Remove it: its credential stops at once. → 204 |
+
+## The runner protocol
+
+A runner calls `/api/runner/…` with `Authorization: Bearer <its credential>`. Errors are
+`{"error"}` with their status; a credential that doesn't verify is 401.
+
+| Request | Answer |
+|---|---|
+| `GET /api/runner` | The runner as githost has it: id, name, kind, capacity, owner, and its sessions not ended. |
+| `POST /api/runner/jobs/take` `{"wait": s}` | `{"job": …}`, leased for two minutes, or `{"job": null}` after waiting up to `wait` seconds (≤ 50) for one. |
+| `POST /api/runner/jobs/<id>/ack` `{"ok", …}` | `{"job", "sessions"}`: the job done, and the sessions its answer moved. A repeated ack changes nothing. |
+| `POST /api/runner/sessions/<id>/state` `{"state"}` | The session went to sleep (`asleep`) or is running again (`running`). |
+| `POST /api/runner/report` `{"sessions", "folders", "disk_free"}` | `{"stop", "unknown"}`: the reconcile, below. |
+
+**Jobs.** A job is `{id, kind, agent: {login, name?, email?}, session, ends?, goal?, message?,
+repos?, lease_until}`. Its `kind` is one of:
+
+- `start`: start a session for the agent, in its folder.
+- `wake`: resume its sleeping session.
+- `fresh`: renew: end the live session `ends` and start the new one `session` in the same folder.
+- `stop`: end the session, keeping its work.
+- `retire`: end it and delete the agent's folder, its work kept first.
+
+Jobs come in order, one at a time per agent, so a stop never overtakes its start. A `start` or
+`wake` waits while the runner's running sessions fill its capacity, without holding up the
+others. A lease that lapses offers the job again; after ten leases without an answer it fails.
+
+**Answers.** An ack is `{"ok", "native_id"?, "workdir"?, "error"?, "kept"?: [{"repo", "ref",
+"sha"}], "swept"?: [{"pid", "command"}], "reclaimed"?: {"bytes", "path"}}`. A start or fresh that
+succeeded has its session running (with the harness's `native_id`); one that failed ends it, with
+the `error` as why. A stop, fresh or retire ends the session it stops; until it's answered the
+session is `stopping`, so the agent can still push its work.
+
+**Sessions** are `starting`, `running`, `asleep`, `stopping` or `ended`. An agent has at most one
+session that isn't ended.
+
+**The report.** At start and every few minutes the runner says what it holds: `sessions`
+(`{session, agent, state: running|asleep|ended, native_id?, why?}`, at most 200) and `folders`
+(`{agent, bytes}`, at most 500); more is 413. githost answers with the sessions to stop, `stop`
+(ended here but live there), and `unknown` (sessions githost has no record of on this runner). A
+session githost has running or asleep that the runner no longer holds, with no job in flight for
+it, has ended: lost.
+
+Each call is two subrequests inside githost (the owner's account, which checks the credential,
+and the runner's queue), whatever the runner holds.
+
+## Related
+
+- [Agents](../using/agents.md)
+- [Accounts and agents in the API](accounts.md)
