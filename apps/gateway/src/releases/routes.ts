@@ -7,7 +7,6 @@
 import { authorize } from "../auth/authorize";
 import { parseRepo, storageKey } from "../accounts/names";
 import { engineFetch } from "../budget";
-import { codeJson } from "../code/engine";
 import { type Env, json, publicOrigin, repoStub } from "../env";
 import { MAX_REQUEST_BODY } from "../limits";
 import { ghRefusal } from "../plans/plans-refusal";
@@ -24,8 +23,7 @@ import {
   type ReleasePatch,
 } from "./store";
 import { assetJson, type Base, releaseJson } from "./shape";
-import { candidates } from "./autolink";
-import { lookupAccounts } from "../registry-client";
+import { bodiesHtml } from "../bodies";
 import { nodeId as gqlNodeId } from "../api/graphql/ids";
 
 /** R2's smallest multipart part (all but the last). */
@@ -80,42 +78,13 @@ async function withHtml(
   if (!/vnd\.github\.(html|full)\+json/.test(accept)) return rs;
   if (!rs.some((r) => (r.body ?? "") !== ""))
     return rs.map((r) => ({ ...r, body_html: "" }));
-  // Autolinks (./autolink.ts): candidates from every body, then one fixed call each, in
-  // parallel: Repo linkFacts (issue numbers, and packs when there are commit ids), Registry
-  // accounts; then the one engine call renders and resolves the ids. With auth (3) and the
-  // release read (1): at most 7 subrequests.
-  const cand = rs.map((r) => candidates(r.body ?? "", c.repo.full));
-  const numbers = [...new Set(cand.flatMap((x) => x.numbers))];
-  const logins = [
-    ...new Set(cand.flatMap((x) => x.logins.map((l) => l.toLowerCase()))),
-  ].slice(0, 100);
-  const shas = [...new Set(cand.flatMap((x) => x.shas))].slice(0, 100);
-  const [facts, accounts] = await Promise.all([
-    numbers.length > 0 || shas.length > 0
-      ? c.stub.linkFacts(numbers, shas.length > 0)
-      : { issues: [], packs: [] },
-    logins.length > 0 ? lookupAccounts(c.env, logins) : [],
-  ]);
-  // The engine links what was found (crates/engine/src/markdown.rs, Refs): the one renderer,
-  // as for every Markdown surface, with root-relative links, right on whichever origin serves them.
-  const out = await codeJson<{ html: string[] }>(
-    c.env,
-    c.repo.key,
-    "markdown",
-    facts.packs,
-    {
-      docs: rs.map((r) => r.body ?? ""),
-      shas,
-      refs: {
-        full: c.repo.full,
-        issues: Object.fromEntries(facts.issues.map((k) => [k.number, k.pull])),
-        accounts: Object.fromEntries(
-          accounts.map((a) => [a.login.toLowerCase(), a.type]),
-        ),
-      },
-    },
+  // The one renderer for a conversation's bodies (../bodies.ts): with auth (3) and the release
+  // read (1), at most 7 subrequests.
+  const html = await bodiesHtml(
+    { env: c.env, key: c.repo.key, full: c.repo.full, stub: c.stub },
+    rs.map((r) => r.body),
   );
-  return rs.map((r, i) => ({ ...r, body_html: out.html[i] ?? "" }));
+  return rs.map((r, i) => ({ ...r, body_html: html[i] ?? "" }));
 }
 
 const validationFailed = (field: string, code: string, message?: string) =>

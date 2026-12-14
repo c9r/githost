@@ -80,7 +80,7 @@ const replyId = `reply-${t.id}`;
     {t.comments.map((c, i) => (
       <li class="thread-comment" id={`discussion_r${c.id}`}>
         {!(rootNamed && i === 0) ? <p class="tc-head"><Who name={c.user.login} kind={kindOf(c.user)} showKind forWhom={owners?.get(c.user.login)} /> <a class="muted" href={`#discussion_r${c.id}`}><Time at={ms(c.created_at)} /></a>{author === c.user.login && <> <Label size="sm">Author</Label></>}{isDraft(c) && <> <Label size="sm" variant="attention">Pending</Label></>}</p> : isDraft(c) && <p class="tc-head"><Label size="sm" variant="attention">Pending</Label></p>}
-        <Body text={c.body} original={lines} originalTokens={originalTokens} path={t.path} />
+        <Body text={c.body} html={c.body_html} original={lines} originalTokens={originalTokens} path={t.path} />
         {isDraft(c) ? (
           <div class="tc-draft">
             <details class="tc-edit">

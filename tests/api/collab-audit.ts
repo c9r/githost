@@ -267,7 +267,8 @@ export async function collabAudit(t: Helpers) {
             path: f.filename,
             line: 1,
             side: "RIGHT",
-            body: `note ${refs(1)}`,
+            // A reference, a mention and a commit id: every lookup the bodies' HTML makes.
+            body: `note ${refs(1)} @${alice.name} ${head.slice(0, 7)}`,
           })),
         },
       });

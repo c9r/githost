@@ -180,6 +180,8 @@ export interface Issue {
   state_reason: "completed" | "not_planned" | "reopened" | null;
   title: string;
   body: string | null;
+  /** The body's Markdown as HTML, from the page bundles (gateway bodies.ts); absent where it isn't rendered. */
+  body_html?: string | undefined;
   user: User;
   labels: Label[];
   assignees: User[];
@@ -197,6 +199,8 @@ export interface Issue {
 export interface IssueComment {
   id: number;
   body: string;
+  /** The body's Markdown as HTML, from the page bundles (gateway bodies.ts); absent where it isn't rendered. */
+  body_html?: string | undefined;
   user: User;
   created_at: string;
   updated_at: string;
@@ -256,6 +260,8 @@ export interface Pull {
   state: "open" | "closed";
   title: string;
   body: string | null;
+  /** The body's Markdown as HTML, from the page bundles (gateway bodies.ts); absent where it isn't rendered. */
+  body_html?: string | undefined;
   user: User;
   labels: Label[];
   milestone: Milestone | null;
@@ -378,6 +384,8 @@ export interface PullReview {
   id: number;
   user: User;
   body: string | null;
+  /** The body's Markdown as HTML, from the page bundles (gateway bodies.ts); absent where it isn't rendered. */
+  body_html?: string | undefined;
   state: "APPROVED" | "CHANGES_REQUESTED" | "COMMENTED" | "DISMISSED";
   commit_id: string | null;
   submitted_at: string;
@@ -397,6 +405,8 @@ export interface ReviewComment {
   original_commit_id: string | null;
   user: User;
   body: string;
+  /** The body's Markdown as HTML, from the page bundles (gateway bodies.ts); absent where it isn't rendered. */
+  body_html?: string | undefined;
   created_at: string;
   updated_at: string;
   in_reply_to_id?: number;
