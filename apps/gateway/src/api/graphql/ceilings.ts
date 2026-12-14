@@ -13,7 +13,7 @@ export const GRAPHQL_CEILINGS: Record<string, number> = {
   IssueList: 4,
   IssueByNumber: 5, // + issue 1 + comments 1
   IssueProjectItems: 4,
-  CommentCreate: 7, // 5; two aliased addComment in one request: 3 + 2 + 2
+  CommentCreate: 9, // 6; two aliased addComment in one request: 3 + 3 + 3
   IssueClose: 7,
   PullRequestForBranch: 7, // + list 1 + GET repo 3
   PullRequestCreate: 10, // from a fork: + POST …/pulls' fork path 7 (from a branch here: 6)
