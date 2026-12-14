@@ -6,6 +6,7 @@
 import type { Env } from "../env";
 import { ZERO_ID } from "../wire";
 import { mainModule, RUNTIME_VERSION } from "./sandbox";
+import { checkRef, checkRegistered, registrationProblem } from "./check";
 import {
   type Builtins,
   type EngineChange,
@@ -16,8 +17,8 @@ import {
   type RegistrationWrite,
   type Run,
   type SandboxInput,
-  type SandboxRef,
   type SandboxRefResult,
+  type SandboxRef,
   type SandboxRegisterResult,
   type Verdict,
 } from "./types";
@@ -48,6 +49,9 @@ interface SpecMatcher {
 
 /** The engine's matchers for `reg`: its hooks in order, then keep-comments (paths only) if on. */
 export function matchers(reg: Registration): SpecMatcher[] {
+  // A registration that fails its checks (stored before them) sends none: judge() refuses for it,
+  // and the engine still answers the .githost/ push that fixes it.
+  if (registrationProblem(reg) !== null) return [];
   const out = reg.hooks.map((h) => ({ p: h.paths ?? [], c: h.content }));
   const kept = reg.builtins[BUILTIN];
   if (kept !== null) out.push({ p: kept, c: false });
@@ -60,18 +64,33 @@ export function specHeader(reg: Registration): string {
 
 // ---- refs ----
 
-/** A ref glob: `*` within a segment, `**` across; anything else literal. */
+/**
+ * A ref glob: `*` within a segment, `**` across; anything else literal. Matched in
+ * O(pattern × ref) steps, never backtracking: the globs are register.ts's, and a RegExp of
+ * `**a**a**a**a**a**a` against a long ref name took minutes of the gateway's CPU.
+ */
 export function refMatches(pattern: string, ref: string): boolean {
-  let re = "";
+  // can[j]: the pattern so far matches ref's first j characters.
+  let can = new Uint8Array(ref.length + 1);
+  can[0] = 1;
   for (let i = 0; i < pattern.length; i++) {
     const c = pattern.charAt(i);
-    if (c === "*" && pattern.charAt(i + 1) === "*") {
-      re += ".*";
-      i++;
-    } else if (c === "*") re += "[^/]*";
-    else re += c.replace(/[.+?^${}()|[\]\\]/g, "\\$&");
+    const next = new Uint8Array(ref.length + 1);
+    if (c === "*") {
+      const across = pattern.charAt(i + 1) === "*";
+      if (across) i++;
+      for (let j = 0; j <= ref.length; j++)
+        next[j] =
+          can[j] === 1 ||
+          (j > 0 && next[j - 1] === 1 && (across || ref.charAt(j - 1) !== "/"))
+            ? 1
+            : 0;
+    } else
+      for (let j = 1; j <= ref.length; j++)
+        next[j] = can[j - 1] === 1 && ref.charAt(j - 1) === c ? 1 : 0;
+    can = next;
   }
-  return new RegExp(`^${re}$`).test(ref);
+  return can[ref.length] === 1;
 }
 
 /** Refs hooks judge: branches, not the merge queue's own. */
@@ -171,15 +190,17 @@ export async function register(
     if ("error" in stripped) return stripped.error;
     code = stripped.code;
     bundle = g.register.oid;
-    const got = await callLoader<SandboxRegisterResult>(
+    const got = await callLoader<unknown>(
       env,
       repoKey,
       bundle,
       async () => code ?? "",
       (w) => w.register(),
     );
-    if ("error" in got) return `register.ts: ${got.error}`;
-    hooks = got.hooks.map((h) => ({ module: MODULE, ...h }));
+    // Checked, never trusted: register.ts shares the runtime's isolate (check.ts).
+    const checked = checkRegistered(got);
+    if ("error" in checked) return `register.ts: ${checked.error}`;
+    hooks = checked.map((h) => ({ module: MODULE, ...h }));
   }
   const registration: Registration = { tree: g.tree, bundle, hooks, builtins };
   const m = matchers(registration);
@@ -332,6 +353,26 @@ export async function judge(x: JudgeInput): Promise<Judged> {
   }
   const reg = x.reg;
   if (reg === null) return out;
+  // A stored registration that fails check.ts (written before it): register.ts failed. Every
+  // judged update is refused, but for an admin's way out, which works as ever.
+  const broken = registrationProblem(reg);
+  if (broken !== null) {
+    for (const u of x.updates) {
+      if (!judged(u.ref) || out.refused.has(u.ref)) continue;
+      const recovery =
+        x.admin && g !== undefined && g.ref === u.ref && !g.outside;
+      if (x.skip || recovery)
+        out.lines.push(
+          `hooks skipped for ${u.ref}: ${recovery ? "an admin's push that changes only .githost/" : `-o ${SKIP_OPTION}=skip by an admin`}`,
+        );
+      else
+        refuse(u.ref, {
+          refuse: `the registered hooks are invalid (${broken}). An admin can push a fix to .githost/ on its own, or push with -o ${SKIP_OPTION}=skip.`,
+          by: MODULE,
+        });
+    }
+    return out;
+  }
   const byRef = new Map((x.engine?.refs ?? []).map((r) => [r.ref, r]));
   const kcIndex = reg.builtins[BUILTIN] !== null ? reg.hooks.length : -1;
   const toRun: SandboxRef[] = [];
@@ -448,11 +489,11 @@ export async function judge(x: JudgeInput): Promise<Judged> {
   }
   if (toRun.length === 0) return out;
   const bundle = reg.bundle;
-  let results: SandboxRefResult[];
+  let results: unknown;
   const t = Date.now();
   try {
     if (bundle === null) throw new Error("no register.ts is registered");
-    results = await callLoader(
+    results = await callLoader<unknown>(
       x.env,
       x.repoKey,
       bundle,
@@ -483,9 +524,15 @@ export async function judge(x: JudgeInput): Promise<Judged> {
     return out;
   }
   for (const r of toRun) {
-    const got = results.find((x) => x.ref === r.ref);
+    // Checked, never trusted (check.ts): a refusal is a matched hook's, or register.ts's.
+    const got = checkRef(
+      results,
+      r.ref,
+      r.hooks.flatMap((i) => reg.hooks[i]?.name ?? []),
+      HOOKS_WALL_MS,
+    );
     let v: Verdict =
-      got === undefined
+      got === null
         ? { refuse: "the hooks gave no answer", by: MODULE }
         : got.verdict;
     // Wrapped, never bypassed: a built-in's refusal stands whatever the program's hooks answered.
