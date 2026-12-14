@@ -1080,6 +1080,16 @@ input[readonly] {
   font-size: var(--text-xs);
   font-weight: var(--fw-semibold);
 }
+/* The copy button says it worked where it was pressed: its icon is a check, in the success color,
+   for as long as the status says "Copied". */
+.copy-btn .copied-i,
+.copy-btn[data-copied] .copy-i {
+  display: none;
+}
+.copy-btn[data-copied] .copied-i {
+  display: inline-block;
+  color: var(--fg-success);
+}
 fieldset {
   border: 0;
   padding: 0;
