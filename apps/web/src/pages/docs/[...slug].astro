@@ -107,7 +107,12 @@ const parts = (t: string): string[] => t.split(/(?<=[/?&])/);
 </Layout>
 <script>
   import { copyText } from "../../lib/docs/copy";
-  // Copy buttons on code blocks (hidden without JavaScript, which can't copy).
+  // Copy buttons on code blocks (hidden without JavaScript, which can't copy), and one polite status
+  // for the page that says what they did.
+  const status = document.createElement("p");
+  status.className = "sr-only";
+  status.setAttribute("role", "status");
+  document.body.append(status);
   for (const b of document.querySelectorAll<HTMLButtonElement>(".docs-code button[data-copy]")) {
     b.hidden = false;
     const code = b.parentElement!.querySelector("code")!;
@@ -120,7 +125,12 @@ const parts = (t: string): string[] => t.split(/(?<=[/?&])/);
       } catch {
         b.textContent = "Couldn't copy";
       }
-      setTimeout(() => (b.textContent = "Copy"), 1600);
+      // A button's own text changing isn't announced: say it in the page's status as well.
+      status.textContent = b.textContent;
+      setTimeout(() => {
+        b.textContent = "Copy";
+        status.textContent = "";
+      }, 1600);
     });
   }
   // On this page: mark the section being read.
