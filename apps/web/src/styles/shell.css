@@ -368,21 +368,28 @@ summary.avatar-btn {
   justify-content: center;
   width: var(--control-md);
   height: var(--control-md);
+  padding: 0;
+  border: 0;
   border-radius: var(--radius-full);
+  background: none;
+  color: inherit;
+  font: inherit;
   cursor: pointer;
 }
 .avatar-btn:hover .mark {
   filter: brightness(1.1);
 }
 
-/* ---- Menus (details[data-menu]) */
+/* ---- Menus: Menu.astro (a button and a popover panel) and the details[data-menu] still on
+   <details> (BranchPicker; the drawer is its own, below). */
 .menu {
   position: relative;
 }
 .menu > summary {
   cursor: pointer;
 }
-.menu[open] > summary {
+.menu[open] > summary,
+.menu:has(> .menu-panel:is(:popover-open, :not([popover]))) > .menu-btn {
   background: var(--bg-selected);
 }
 .menu-panel {
@@ -408,6 +415,33 @@ summary.avatar-btn {
 }
 .menu-panel.align-end {
   right: 0;
+}
+/* A popover panel lives in the top layer, placed against its button (the implicit anchor, from
+   popovertarget) rather than inside it: under it and lined up with its start or end edge, flipping
+   above or to the other edge when there's no room. The user agent's centered popover box goes.
+   One too long for either side (a filter's hundred labels) stays under its button and scrolls
+   within the room there, never past the screen's edge. */
+.menu-panel[popover] {
+  position: fixed;
+  inset: auto;
+  margin: var(--space-1) 0 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  position-anchor: auto;
+  position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline, --menu-fit;
+}
+@position-try --menu-fit {
+  max-block-size: calc(100% - var(--space-2));
+}
+.menu-panel[popover].align-start {
+  position-area: block-end span-inline-end;
+}
+.menu-panel[popover].align-end {
+  position-area: block-end span-inline-start;
+}
+.menu-panel[popover]:not(:popover-open) {
+  display: none;
 }
 .menu-list {
   list-style: none;
