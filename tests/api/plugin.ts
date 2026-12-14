@@ -430,4 +430,97 @@ export async function run(t: Helpers): Promise<void> {
       }
     },
   );
+
+  await check(
+    "plugin: a session put to sleep mid-long-poll is woken by the next thing assigned to it",
+    async () => {
+      // The owner's second runner run, check 8: githostd stopped an idle session while its
+      // plugin's take was open, and a mention just after went to that dead take and woke nothing.
+      const pat = await ok<{ name: string; token: string }>(
+        "POST",
+        "/api/users",
+        { body: { login: `pl-pat-${R}` } },
+      );
+      const { login: agent } = await ok<{ login: string }>(
+        "POST",
+        "/api/v3/user/agents",
+        { auth: bearer(pat), body: { login: `pl-sleeper-${R}` } },
+      );
+      const own = (
+        await ok<{ token: string }>(
+          "POST",
+          `/api/principals/${encodeURIComponent(agent)}/token`,
+        )
+      ).token;
+      const name = `pl-sleep-${R}`;
+      const repo = `acceptance/${name}`;
+      await ok("POST", "/api/repos", {
+        body: { name, writers: [pat.name, agent], readers: [] },
+      });
+      const runner = await ok<{ id: string; token: string }>(
+        "POST",
+        "/api/v3/user/runners",
+        { auth: bearer(pat), body: { name: `pl-sleep-${R}`, capacity: 1 } },
+      );
+      const started = await ok<{ id: string }>(
+        "POST",
+        `/api/v3/users/${agent}/sessions`,
+        { auth: bearer(pat), body: { runner: runner.id } },
+      );
+      const start = await ok<{ job: { id: string; kind: string } }>(
+        "POST",
+        "/api/runner/jobs/take",
+        { auth: bearer(runner), body: { wait: 0 } },
+      );
+      assert.equal(start.job.kind, "start");
+      await ok("POST", `/api/runner/jobs/${start.job.id}/ack`, {
+        auth: bearer(runner),
+        body: { ok: true },
+      });
+
+      // The session's plugin waits for a delivery; the runner stops the idle session meanwhile.
+      const t0 = Date.now();
+      const open = ok<{ delivery: unknown }>(
+        "GET",
+        "/api/v3/notifications?wait=40",
+        { auth: bearer({ token: own }) },
+      );
+      await new Promise((r) => setTimeout(r, 500));
+      await ok("POST", `/api/runner/sessions/${started.id}/state`, {
+        auth: bearer(runner),
+        body: { state: "asleep" },
+      });
+      // That take belonged to the session: it ends now, with nothing handed to a dead client.
+      assert.deepEqual(await open, { delivery: null });
+      assert.ok(Date.now() - t0 < 20_000, "ended well before its 40 s wait");
+
+      // Something assigned to it by its person: the runner is told to wake that session.
+      await ok("POST", `/api/v3/repos/${repo}/issues`, {
+        auth: bearer(pat),
+        body: { title: "Index the field notes", assignees: [agent] },
+      });
+      const wake = await ok<{
+        job: { id: string; kind: string; session: string } | null;
+      }>("POST", "/api/runner/jobs/take", {
+        auth: bearer(runner),
+        body: { wait: 30 },
+      });
+      assert.equal(wake.job?.kind, "wake", JSON.stringify(wake));
+      assert.equal(wake.job.session, started.id);
+      await ok("POST", `/api/runner/jobs/${wake.job.id}/ack`, {
+        auth: bearer(runner),
+        body: { ok: true },
+      });
+      // Woken, the plugin's first take has it at once: nothing is still leased to the dead take.
+      const taken = await ok<{
+        delivery: { lines: { reason: string }[] } | null;
+      }>("GET", "/api/v3/notifications?wait=0", {
+        auth: bearer({ token: own }),
+      });
+      assert.deepEqual(
+        taken.delivery?.lines.map((l) => l.reason),
+        ["assign"],
+      );
+    },
+  );
 }
