@@ -66,19 +66,20 @@ export interface Role {
   files: string[];
 }
 
-/** Token sums by model. */
+/** Token sums by model, as the harness reported them: githost neither prices nor checks them. */
 export interface Usage {
+  turns: number;
   /** The latest turn's state: working, or idle (waiting for its next message). */
   activity: "working" | "idle" | null;
   activitySince: number | null;
   reportedAt: number | null;
   models: {
     model: string;
-    /** Read afresh or written to the cache: input's price and up. */
-    uncached: number;
-    /** Read from the cache. */
-    cached: number;
+    requests: number;
+    input: number;
     output: number;
+    cacheWrite: number;
+    cacheRead: number;
   }[];
 }
 
@@ -158,14 +159,6 @@ function ledgerOf(v: unknown): LedgerEntry[] {
       by: str(e.by),
       session: str(e.session),
       agent: str(e.agent),
-      tokens:
-        e.kind === "spend"
-          ? {
-              uncached: num(e.uncached_input_tokens),
-              cached: num(e.cached_input_tokens),
-              output: num(e.output_tokens),
-            }
-          : null,
       budget: dollars(e.budget_usd),
       spent: dollars(e.spent_usd) ?? 0,
       allotted: dollars(e.allotted_usd) ?? 0,
@@ -176,6 +169,27 @@ function ledgerOf(v: unknown): LedgerEntry[] {
 export function usd(n: number): string {
   const cents = Math.abs(n) < 1000;
   return `$${n.toLocaleString("en-US", { minimumFractionDigits: cents ? 2 : 0, maximumFractionDigits: cents ? 2 : 0 })}`;
+}
+
+/**
+ * A budget in words, the same everywhere: "$12.40 spent of $50.00", then what's left ("$37.60
+ * left") or, as turns overshoot, what's over ("$0.37 over"). Handed down counts as gone.
+ */
+export function budgetWords(b: Budget): {
+  spent: string;
+  rest: string;
+  over: boolean;
+} {
+  const total = b.budget ?? 0;
+  const gone = b.spent + b.allotted;
+  const over = gone > total;
+  return {
+    spent: `${usd(b.spent)} spent of ${usd(total)}`,
+    rest: over
+      ? `${usd(gone - total)} over`
+      : `${usd(b.headroom ?? total - gone)} left`,
+    over,
+  };
 }
 
 const budgetBase = (agent: string) =>
@@ -277,7 +291,7 @@ export function roleOf(v: unknown): Role | null {
 const num = (v: unknown): number =>
   typeof v === "number" && Number.isFinite(v) ? v : 0;
 
-/** A session's reported usage, or the agent's (its sums by model, a bare list: no activity). */
+/** A session's reported usage, or the agent's (its sums by model, a bare list: no turns or activity). */
 export function usageOf(v: unknown): Usage | null {
   if (typeof v !== "object" || v === null) return null;
   const u: Json = Array.isArray(v) ? { models: v } : (v as Json);
@@ -285,6 +299,7 @@ export function usageOf(v: unknown): Usage | null {
   if (Array.isArray(v) && models.length === 0) return null;
   const a = str(u.activity);
   return {
+    turns: num(u.turns),
     activity: a === "working" || a === "idle" ? a : null,
     activitySince: time(u.activity_since),
     reportedAt: time(u.reported_at),
@@ -292,9 +307,11 @@ export function usageOf(v: unknown): Usage | null {
       .filter((m): m is Json => typeof m === "object" && m !== null)
       .map((m) => ({
         model: txt(m.model, "a model"),
-        uncached: num(m.uncached_input_tokens),
-        cached: num(m.cached_input_tokens),
+        requests: num(m.requests),
+        input: num(m.input_tokens),
         output: num(m.output_tokens),
+        cacheWrite: num(m.cache_creation_input_tokens),
+        cacheRead: num(m.cache_read_input_tokens),
       })),
   };
 }
@@ -307,13 +324,21 @@ export function tokens(n: number): string {
   return String(n);
 }
 
-/** Use in words, by what it costs: "180 k tokens in, 6.1 M from the cache, 50 k out". */
-export function usageWords(
-  used: readonly { uncached: number; cached: number; output: number }[],
-): string {
-  const sum = (k: "uncached" | "cached" | "output") =>
-    used.reduce((a, m) => a + m[k], 0);
-  return `${tokens(sum("uncached"))} tokens in, ${tokens(sum("cached"))} from the cache, ${tokens(sum("output"))} out`;
+/**
+ * Reported use in words: "6.3 M tokens in, 50 k out over 14 turns". In counts everything the
+ * model read (fresh, written to the cache, read from it), as a bill would; the models are listed
+ * where the page has room.
+ */
+export function usageWords(u: Usage, turns = true): string {
+  const sum = (k: "input" | "output" | "cacheWrite" | "cacheRead") =>
+    u.models.reduce((a, m) => a + m[k], 0);
+  const inn = sum("input") + sum("cacheWrite") + sum("cacheRead");
+  const out = sum("output");
+  const t =
+    turns && u.turns > 0
+      ? ` over ${u.turns} ${u.turns === 1 ? "turn" : "turns"}`
+      : "";
+  return `${tokens(inn)} tokens in, ${tokens(out)} out${t}`;
 }
 
 export function compactOf(v: unknown): Compact {
