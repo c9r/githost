@@ -40,6 +40,7 @@ import {
 } from "./shape";
 import { viewer } from "../pulls/viewer";
 import { viaConversations } from "../conversations/routes";
+import { FILE_COMMENT_BASE } from "../repo/record";
 import type { Conversation } from "../conversations/model";
 import {
   fullOf,
@@ -234,7 +235,12 @@ export const issueRoutes: Route[] = [
     pattern: "/issues/comments/:id",
     action: "issues:read",
     async handler(c) {
-      const m = await c.stub.commentById(int(c.params.id, "comment"));
+      const id = int(c.params.id, "comment");
+      if (id > FILE_COMMENT_BASE) {
+        const f = await fileCommentOr404(c, id);
+        return reply(fileCommentJson(c, f.number, id, f.entry));
+      }
+      const m = await c.stub.commentById(id);
       if (m === undefined || m.path !== null)
         return fail(404, "comment not found");
       return reply(commentJson(c, m));
@@ -246,6 +252,12 @@ export const issueRoutes: Route[] = [
     action: "issues:write",
     async handler(c) {
       const id = int(c.params.id, "comment");
+      if (id > FILE_COMMENT_BASE) {
+        const text = str((await body(c.req)).body, "body");
+        const f = await changeFileComment(c, id, "PATCH", { markdown: text });
+        const edited = await fileCommentOr404(c, id);
+        return reply(fileCommentJson(c, f.number, id, edited.entry));
+      }
       const m = await c.stub.commentById(id);
       if (m === undefined || m.path !== null)
         return fail(404, "comment not found");
@@ -264,6 +276,10 @@ export const issueRoutes: Route[] = [
     action: "issues:write",
     async handler(c) {
       const id = int(c.params.id, "comment");
+      if (id > FILE_COMMENT_BASE) {
+        await changeFileComment(c, id, "DELETE", {});
+        return reply(null, 204);
+      }
       const m = await c.stub.commentById(id);
       if (m === undefined || m.path !== null)
         return fail(404, "comment not found");
@@ -560,7 +576,7 @@ export const issueRoutes: Route[] = [
         const f = await fileOr404(c, n);
         const all = f.entries
           .slice(1)
-          .map((e, i) => fileCommentJson(c, n, i + 1, e));
+          .map((e) => fileCommentJson(c, n, f.commentIds[e.id] ?? 0, e));
         return page(
           c.url,
           all.slice((p.page - 1) * p.perPage, p.page * p.perPage),
@@ -601,8 +617,9 @@ export const issueRoutes: Route[] = [
           { markdown: text },
         );
         const entry = typeof o.entry === "string" ? o.entry : "";
+        const id = await c.stub.commentFileId(entry);
         return reply(
-          fileCommentJson(c, n, f.subject.comments + 1, {
+          fileCommentJson(c, n, id, {
             id: entry,
             author: {
               login: c.actor.name,
@@ -616,6 +633,7 @@ export const issueRoutes: Route[] = [
             edited: null,
           }),
           201,
+          { location: `${c.apiBase}/issues/comments/${id}` },
         );
       }
       const id = unwrap<number>(r);
@@ -1087,6 +1105,39 @@ async function patchFile(c: CollabCtx, n: number, v: Record<string, unknown>) {
   return reply(
     fileIssueJson(c, n, opening((await c.stub.numberedIssue(n)) ?? f)),
   );
+}
+
+/**
+ * The comment file a REST id names (repo/record.ts commentFileId), or a 404: an id whose file has
+ * gone names nothing, never the comment after it. One DO read.
+ */
+async function fileCommentOr404(c: CollabCtx, id: number) {
+  const f = await c.stub.fileComment(id);
+  return f === null || f.number === null
+    ? fail(404, "comment not found")
+    : { ...f, number: f.number };
+}
+
+/**
+ * PATCH or DELETE of a comment file by its REST id: its author, or someone with triage access,
+ * through its conversation (a commit as the caller), which refuses a file changed or gone since.
+ */
+async function changeFileComment(
+  c: CollabCtx,
+  id: number,
+  method: "PATCH" | "DELETE",
+  payload: Record<string, unknown>,
+) {
+  const f = await fileCommentOr404(c, id);
+  if (f.entry.author?.login !== c.actor.name && !c.can("issues:triage"))
+    fail(403, "only the comment's author or someone with triage access");
+  await viaConversations(
+    c,
+    method,
+    `/conversations/${encodeURIComponent(`file:${f.issue}`)}/entries/${encodeURIComponent(f.entry.id)}`,
+    payload,
+  );
+  return f;
 }
 
 /** A file conversation's subject and its opening's text, as fileIssueJson reads them. */

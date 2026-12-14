@@ -389,17 +389,16 @@ export function fileIssueJson(
 }
 
 /**
- * An issue file's comment as GitHub's comment JSON: its id is the issue's number and the comment's
- * place (`<n>` × 100000 + its index from 1), stable while the comments before it stay; `githost.path`
- * names its file, which is what edits and deletes it (…/conversations/<subject>/entries/<entry>).
+ * An issue file's comment as GitHub's comment JSON: `id` is the one recorded for its file
+ * (repo/record.ts commentFileId), which names that file and no other for as long as it's there;
+ * `githost.path` names the file.
  */
 export function fileCommentJson(
   c: C,
   n: number,
-  i: number,
+  id: number,
   e: Conversation["entries"][number],
 ) {
-  const id = n * 100000 + i;
   const url = `${c.apiBase}/issues/comments/${id}`;
   return {
     id,

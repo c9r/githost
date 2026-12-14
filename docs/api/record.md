@@ -831,15 +831,21 @@ through them too), so a client can view, close, reopen and comment on one by its
   `body`, state, labels, assignees and comment count from the file, `html_url` its page, and
   `githost: {path, branch}` naming it. A file has no milestone, reactions or lock.
 - `GET /issues/<n>/comments` answers the comments on its conversation's first page (the first
-  50), each with `githost: {path}`, the entry to edit or delete it by.
+  50), each with `githost: {path}` naming its file.
 - `POST /issues/<n>/comments` with `{body}` is a comment file, as `POST …/conversations/<subject>/entries`.
+- A comment file's `id` is its own: given the first time githost sees the file (above 1500000000,
+  clear of the database's comment ids) and kept while the file is there. Deleting a comment before
+  it leaves it the same id, and a deleted comment's id names nothing again. `GET`, `PATCH {body}`
+  and `DELETE /issues/comments/<id>` read, edit and delete the file, as its conversation's
+  `…/entries/<entry>` does, for its author or anyone who may triage; an id whose file has gone is
+  a 404 (ceilings: 4 to read, 10 to edit, 9 to delete).
 - `PATCH /issues/<n>` with `state`, `labels`, `assignees` (or `assignee`) sets them in the file's
   front matter, as `PATCH …/conversations/<subject>`, and answers the issue as it now reads. A
   `title` or `body` is a 422: they are the file's text, changed by a commit.
 
 The database is asked first; only a number it doesn't hold costs one more Repo DO read, and a
-write by number costs that read again after its commit (ceilings: 5 for a read, 9 for a comment,
-11 for a `PATCH`).
+write by number costs that read again after its commit (ceilings: 5 for a read, 10 for a comment,
+with its new id, 11 for a `PATCH`).
 
 `GET /issues` lists the numbered issue files beside the database's issues and pull requests, as
 one list: one sort (`created` is the number, `updated` the file's last change or comment,

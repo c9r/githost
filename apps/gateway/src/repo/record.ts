@@ -1173,6 +1173,77 @@ function putIssueFile(
     f.kind === "issue" && f.diverged === true ? 1 : 0,
   );
   if (f.kind === "issue") numberFile(sql, f.path);
+  else if (f.kind === "comment") commentFileId(sql, f.path);
+}
+
+/** Comment files' ids start here (migrations/record/0019-file-comment-ids.sql): far above the database's. */
+export const FILE_COMMENT_BASE = 1_500_000_000;
+
+/**
+ * A comment file's id: given the first time its path is seen (the index, or githost's own write
+ * that made it), the next after the last, and kept after. Two statements.
+ */
+export function commentFileId(sql: SqlStorage, path: string): number {
+  sql.exec(
+    `INSERT OR IGNORE INTO file_comment_ids (id, path)
+     SELECT MAX(COALESCE((SELECT MAX(id) FROM file_comment_ids), 0), ?) + 1, ?`,
+    FILE_COMMENT_BASE,
+    path,
+  );
+  return sql
+    .exec<{ id: number }>(
+      "SELECT id FROM file_comment_ids WHERE path = ?",
+      path,
+    )
+    .one().id;
+}
+
+/** The ids of these comment files (those that have one), by path. */
+export function commentIds(
+  sql: SqlStorage,
+  paths: string[],
+): Record<string, number> {
+  return Object.fromEntries(
+    sql
+      .exec<{ id: number; path: string }>(
+        "SELECT id, path FROM file_comment_ids WHERE path IN (SELECT value FROM json_each(?))",
+        JSON.stringify(paths),
+      )
+      .toArray()
+      .map((r) => [r.path, r.id]),
+  );
+}
+
+/**
+ * The comment file an id names, while the index holds it: its entry, its author's kind, its
+ * issue's path and number. One read.
+ * Null for an id never issued, or whose file has gone: never another comment.
+ */
+export function fileCommentById(
+  sql: SqlStorage,
+  id: number,
+): {
+  issue: string;
+  number: number | null;
+  kind: string | null;
+  entry: Entry;
+} | null {
+  const r = sql
+    .exec<
+      EntryRow & { issue: string; number: number | null; kind: string | null }
+    >(
+      `SELECT c.path, c.body, c.asked_author, c.asked_at, cp.agent, c.at, c.issue, fn.number,
+         json_extract(c.asked_author, '$.kind') AS kind
+       FROM file_comment_ids x JOIN record_issues c ON c.path = x.path AND c.kind = 'comment'
+       LEFT JOIN commit_pushes cp ON cp.oid = c.asked_sha
+       LEFT JOIN file_numbers fn ON fn.path = c.issue
+       WHERE x.id = ?`,
+      id,
+    )
+    .toArray()[0];
+  return r === undefined
+    ? null
+    : { issue: r.issue, number: r.number, kind: r.kind, entry: entryOf(r) };
 }
 
 /**

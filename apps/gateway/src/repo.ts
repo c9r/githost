@@ -2218,12 +2218,37 @@ export class Repo extends CountedDurableObject<Env> {
    * The issue file a number names (record.ts numberedFile), read as a conversation (its first
    * page): GitHub's issue routes answer with it where no database issue has the number. DO SQL only.
    */
-  async numberedIssue(n: number): Promise<conv.Conversation | null> {
+  async numberedIssue(
+    n: number,
+  ): Promise<
+    (conv.Conversation & { commentIds: Record<string, number> }) | null
+  > {
     record.recordFirst(this.sql);
     const path = record.numberedFile(this.sql, n);
-    return path === null
-      ? null
-      : convRead.readConversation(this.sql, { kind: "file", path }, "");
+    const v =
+      path === null
+        ? null
+        : convRead.readConversation(this.sql, { kind: "file", path }, "");
+    if (v === null) return null;
+    // Its comments' ids (record.ts commentFileId): the REST comment routes name them by these.
+    const commentIds: Record<string, number> = {};
+    for (const e of v.entries.slice(1))
+      commentIds[e.id] = record.commentFileId(this.sql, e.id);
+    return { ...v, commentIds };
+  }
+
+  /** The id of the comment file at `path` (record.ts commentFileId): given now if it has none. DO SQL only. */
+  async commentFileId(path: string): Promise<number> {
+    return record.commentFileId(this.sql, path);
+  }
+
+  /**
+   * The comment file an id from commentFileId names, while the index holds it: its entry, and its
+   * issue's path and number. Null for an id never given, or whose file has gone. DO SQL only.
+   */
+  async fileComment(id: number) {
+    record.recordFirst(this.sql);
+    return convRead.fileComment(this.sql, id);
   }
 
   /**
