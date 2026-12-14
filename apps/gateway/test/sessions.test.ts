@@ -199,6 +199,68 @@ describe("starting an agent on a runner", () => {
     expect(await listed(person, agent)).toMatchObject({ state: "none" });
   });
 
+  it("sets a live session's goal anew, as an act: an asleep one wakes to it, an ended one can't", async () => {
+    const { person, agent, runnerId, runner } = await setup("ss-ines");
+    const s = await ok(
+      "POST",
+      `/api/v3/users/${agent}/sessions`,
+      { runner: runnerId, goal: { repo: "ss-ines/notes", number: 1 } },
+      person,
+    );
+    const id = String(s.id);
+    expect(s).toMatchObject({ goal_set_by: "ss-ines" });
+    expect(s.goal_set_at).toBe(s.started_at);
+    await ack(runner, (await take(runner))!, { ok: true });
+    const path = `/api/v3/users/${agent}/sessions/${id}`;
+    // Running: set, and no job; the session reads it at its next turn.
+    expect((await call("PATCH", path, { message: "hi" }, person)).status).toBe(
+      422,
+    );
+    const set = await ok(
+      "PATCH",
+      path,
+      {
+        goal: { repo: "ss-ines/notes", path: "TODO.md" },
+        message: "Now this.",
+      },
+      person,
+    );
+    expect(set).toMatchObject({
+      state: "running",
+      goal: { repo: "ss-ines/notes", path: "TODO.md" },
+      message: "Now this.",
+      goal_set_by: "ss-ines",
+      waking: false,
+    });
+    expect(await take(runner)).toBeNull();
+    // A stranger is told there's no such agent.
+    const stranger = await user("ss-olek");
+    expect((await call("PATCH", path, { goal: null }, stranger)).status).toBe(
+      404,
+    );
+    // Asleep: set, and woken to it.
+    await ok(
+      "POST",
+      `/api/runner/sessions/${id}/state`,
+      { state: "asleep" },
+      runner,
+    );
+    expect(await ok("PATCH", path, { goal: null }, person)).toMatchObject({
+      goal: null,
+      message: null,
+      waking: true,
+    });
+    const w = (await take(runner))!;
+    expect(w).toMatchObject({ kind: "wake", session: id });
+    await ack(runner, w, { ok: true });
+    // Ended: refused.
+    await call("POST", `${path}/stop`, undefined, person);
+    await ack(runner, (await take(runner))!, { ok: true });
+    expect((await call("PATCH", path, { goal: null }, person)).status).toBe(
+      404,
+    );
+  });
+
   it("renews: the old session stops and the new one starts in its folder, on its runner", async () => {
     const { person, agent, runnerId, runner } = await setup("ss-ren");
     const s = await ok(
