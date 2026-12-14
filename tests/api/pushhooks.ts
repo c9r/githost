@@ -474,9 +474,10 @@ export async function pushHooks(t: Helpers) {
       const w = await files(writer, [
         { path: ".githost/register.ts", content: `${REGISTER}// a writer's\n` },
       ]);
-      eq(w.status, 422, w.text);
+      // Refused before the hooks see it, by the repository's access paths (code/files.ts).
+      eq(w.status, 403, w.text);
       expect(
-        /only a repository admin can change the hooks/.test(
+        /only a repository admin, or a grant naming \.githost\/, can change the hooks/.test(
           w.json.message ?? "",
         ),
         w.text,
