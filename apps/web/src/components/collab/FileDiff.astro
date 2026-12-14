@@ -1,4 +1,5 @@
 ---
+import type { ComponentProps } from "astro/types";
 /**
  * One changed file of a pull request with its review threads under the lines they are on. For
  * whoever may comment, each line number is a link that opens a comment form under that line
@@ -29,8 +30,10 @@ interface Props {
   annotations?: CheckAnnotation[];
   /** The viewer's pending review's id, when they have one: its comments are labeled, and the line form adds to it. */
   pending?: number | null | undefined;
+  /** Line comments the viewer may edit and delete (ReviewThread's `change`). */
+  change?: ComponentProps<typeof ReviewThread>["change"];
 }
-const { file: f, index, threads, here, can, head, author, open, annotations = [], pending = null } = Astro.props;
+const { file: f, index, threads, here, can, head, author, open, annotations = [], pending = null, change } = Astro.props;
 const lines = f.patch ? parsePatch(f.patch) : [];
 // Highlighting (the Files tab asks for hl=1): per line, plain text when absent or not matching.
 const tok = tokenLookup(lines, f.hl);
@@ -59,7 +62,7 @@ const blocks = (() => { const t = f.additions + f.deletions; if (!t) return Arra
   </header>
   {elsewhere.length > 0 && (
     <div class="elsewhere stack-sm">
-      {elsewhere.map((t) => <ReviewThread thread={t} canReply={can.can_comment} canApply={can.can_apply_suggestion} context tokensAt={tokensAt} head={head} author={author} pending={pending} />)}
+      {elsewhere.map((t) => <ReviewThread thread={t} canReply={can.can_comment} canApply={can.can_apply_suggestion} context tokensAt={tokensAt} head={head} author={author} pending={pending} change={change} />)}
     </div>
   )}
   <div class="body" {...(f.patch ? { tabindex: "0", role: "region", "aria-label": `Diff of ${f.filename}, scrollable` } : {})}>
@@ -84,7 +87,7 @@ const blocks = (() => { const t = f.additions + f.deletions; if (!t) return Arra
                   <td><Hl tokens={tok.at(i)} text={l.text} /></td>
                 </tr>
                 {notes.map((a) => <tr class="note"><td colspan={cols}><CheckAnnotationNote annotation={a} /></td></tr>)}
-                {here_.map((t) => <tr class="note"><td colspan={cols}><ReviewThread thread={t} canReply={can.can_comment} canApply={can.can_apply_suggestion} original={textAt(t.side, t.line!)} tokensAt={tokensAt} head={head} author={author} pending={pending} /></td></tr>)}
+                {here_.map((t) => <tr class="note"><td colspan={cols}><ReviewThread thread={t} canReply={can.can_comment} canApply={can.can_apply_suggestion} original={textAt(t.side, t.line!)} tokensAt={tokensAt} head={head} author={author} pending={pending} change={change} /></td></tr>)}
                 {isOpen && (
                   <tr class="note"><td colspan={cols}>
                     <form method="post" class="stack-sm line-form" action={here}>

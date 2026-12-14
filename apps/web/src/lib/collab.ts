@@ -735,6 +735,19 @@ export function collabApi({ call, list, repo, seg, error }: Wire) {
       ),
     deletePending: (r: string, p: number | string, id: number | string) =>
       call<unknown>("DELETE", `${repo(r)}/pulls/${n(p)}/reviews/${n(id)}`),
+    /** A submitted review's body, changed by its author (GitHub's PUT …/reviews/:id). */
+    editReview: (
+      r: string,
+      p: number | string,
+      id: number | string,
+      body: string,
+    ) =>
+      call<unknown>(
+        "PUT",
+        `${repo(r)}/pulls/${n(p)}/reviews/${n(id)}`,
+        undefined,
+        { body },
+      ),
     editReviewComment: (r: string, id: number | string, body: string) =>
       call<ReviewComment>(
         "PATCH",

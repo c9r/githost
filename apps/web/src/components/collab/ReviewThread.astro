@@ -8,6 +8,10 @@
  * Comments of the viewer's pending review (`pending`, its id) are theirs alone until submitted:
  * labeled Pending, with Edit and Delete instead of reactions, suggestions and replies.
  *
+ * A posted comment its viewer may change (`change`: its author, or anyone who may triage) has the
+ * conversation's ⋯ menu in its head: Edit opens its text in place (`?edit-line=<id>`), Delete asks
+ * first (`?delete-line=<id>`); both post back to `change.here`. An edited one says so after its time.
+ *
  * @example <ReviewThread thread={t} canReply={can.can_comment} canApply={can.can_apply_suggestion} context />
  */
 import type { Can } from "../../lib/collab";
@@ -16,7 +20,9 @@ import { hasSuggestion } from "../../lib/markdown";
 import { parsePatch, type DiffLine, type Tokens } from "../../lib/diff";
 import Hl from "../Hl.astro";
 import { anchoredLines, type Thread } from "../../lib/threads";
+import Confirm from "../Confirm.astro";
 import Icon from "../Icon.astro";
+import Menu from "../Menu.astro";
 import Label from "../Label.astro";
 import Time from "../Time.astro";
 import Who from "../Who.astro";
@@ -41,8 +47,16 @@ interface Props {
   rootNamed?: boolean;
   /** The viewer's pending review's id, when they have one. */
   pending?: number | null | undefined;
+  /** Posted comments the viewer may edit and delete: whose (`may`), the page they post to, and the
+   *  comment being edited or deleted now (the page's `edit-line` or `delete-line`), if any. */
+  change?: { may: (login: string) => boolean; here: string; editing: string | null; deleting: string | null } | undefined;
 }
-const { thread: t, canReply, canApply, context = false, original, head, author, tokensAt, owners, rootNamed = false, pending = null } = Astro.props;
+const { thread: t, canReply, canApply, context = false, original, head, author, tokensAt, owners, rootNamed = false, pending = null, change } = Astro.props;
+// Its ⋯ menu: a posted comment its viewer may change.
+const mayChange = (c: { user: { login: string }; pull_request_review_id: number | null }) => change !== undefined && !(pending !== null && c.pull_request_review_id === pending) && change.may(c.user.login);
+// The page with `edit-line` or `delete-line` set (its own query kept: the Files tab's page).
+const at = (k: string, id: number) => (change === undefined ? "" : `${change.here}${change.here.includes("?") ? "&" : "?"}${k}=${id}`);
+const edited = (c: { created_at: string; updated_at?: string | undefined }) => c.updated_at !== undefined && ms(c.updated_at) > ms(c.created_at);
 const isDraft = (c: { pull_request_review_id: number | null }) => pending !== null && c.pull_request_review_id === pending;
 // A thread that is all draft takes no replies yet: its first comment isn't posted.
 const draftThread = isDraft(t.root);
@@ -79,8 +93,40 @@ const replyId = `reply-${t.id}`;
   <ol class="thread-comments">
     {t.comments.map((c, i) => (
       <li class="thread-comment" id={`discussion_r${c.id}`}>
-        {!(rootNamed && i === 0) ? <p class="tc-head"><Who name={c.user.login} kind={kindOf(c.user)} showKind forWhom={owners?.get(c.user.login)} /> <a class="muted" href={`#discussion_r${c.id}`}><Time at={ms(c.created_at)} /></a>{author === c.user.login && <> <Label size="sm">Author</Label></>}{isDraft(c) && <> <Label size="sm" variant="attention">Pending</Label></>}</p> : isDraft(c) && <p class="tc-head"><Label size="sm" variant="attention">Pending</Label></p>}
-        <Body text={c.body} html={c.body_html} original={lines} originalTokens={originalTokens} path={t.path} />
+        {(!(rootNamed && i === 0) || isDraft(c) || mayChange(c) || edited(c)) && (
+          <div class="tc-head">
+            <p class="tc-who">
+              {!(rootNamed && i === 0) && <><Who name={c.user.login} kind={kindOf(c.user)} showKind forWhom={owners?.get(c.user.login)} /> <a class="muted" href={`#discussion_r${c.id}`}><Time at={ms(c.created_at)} /></a></>}
+              {edited(c) && <span class="tc-edited muted" title={`Edited ${new Date(ms(c.updated_at ?? c.created_at)).toISOString().slice(0, 16).replace("T", " ")} UTC`}>{rootNamed && i === 0 ? "edited" : " · edited"}</span>}
+              {author === c.user.login && !(rootNamed && i === 0) && <> <Label size="sm">Author</Label></>}{isDraft(c) && <> <Label size="sm" variant="attention">Pending</Label></>}
+            </p>
+            {mayChange(c) && change !== undefined && change.editing !== String(c.id) && (
+              <Menu label={`Actions on ${c.user.login}'s comment`} icon="kebab-horizontal" align="end" summaryClass="btn btn-sm btn-invisible" class="tc-menu">
+                <ul class="menu-list">
+                  <li><a href={`${at("edit-line", c.id)}#discussion_r${c.id}`}>Edit</a></li>
+                  <li><a class="menu-danger" href={`${at("delete-line", c.id)}#discussion_r${c.id}-delete`}>Delete</a></li>
+                </ul>
+              </Menu>
+            )}
+          </div>
+        )}
+        {mayChange(c) && change !== undefined && change.deleting === String(c.id) && (
+          <Confirm id={`discussion_r${c.id}-delete`} title="Delete this comment?" action={change.here} value="line-delete" confirm="Yes, delete the comment" cancel={`${change.here}#discussion_r${c.id}`}>
+            It's gone for everyone, with its reactions{c.id === t.root.id && t.comments.length > 1 ? "; the replies stay" : ""}.
+            <input slot="fields" type="hidden" name="comment" value={String(c.id)} />
+          </Confirm>
+        )}
+        {mayChange(c) && change !== undefined && change.editing === String(c.id) ? (
+          <form method="post" action={change.here} class="tc-change stack-sm">
+            <input type="hidden" name="comment" value={String(c.id)} />
+            <label for={`line-text-${c.id}`} class="sr-only">Comment text</label>
+            <textarea id={`line-text-${c.id}`} name="body" rows="4" required data-focus-on-load>{c.body}</textarea>
+            <div class="tc-change-acts">
+              <a class="btn" href={`${change.here}#discussion_r${c.id}`}>Cancel</a>
+              <button class="btn btn-primary" type="submit" name="action" value="line-edit">Update comment</button>
+            </div>
+          </form>
+        ) : <Body text={c.body} html={c.body_html} original={lines} originalTokens={originalTokens} path={t.path} />}
         {isDraft(c) ? (
           <div class="tc-draft">
             <details class="tc-edit">
@@ -138,9 +184,14 @@ const replyId = `reply-${t.id}`;
   .thread-comment:first-child { border-top: 0; }
   /* Its links are 24px targets (WCAG 2.5.8): a 25px line keeps the name's padded box off the time
      on the next line when a narrow thread wraps, and the name wraps whole rather than clipping. */
-  .tc-head { margin: 0; font-size: var(--text-sm); line-height: 1.5625rem; }
-  .tc-head > :global(.who) { flex-wrap: wrap; }
-  .tc-head > a.muted { text-decoration: none; }
+  .tc-head { display: flex; align-items: flex-start; gap: var(--space-2); }
+  .tc-who { margin: 0; flex: 1 1 10rem; min-width: 0; font-size: var(--text-sm); line-height: 1.5625rem; }
+  .tc-who > :global(.who) { flex-wrap: wrap; }
+  .tc-who > a.muted { text-decoration: none; }
+  .tc-head :global(.tc-menu) { margin-block: calc(-1 * var(--space-1)); /* spacing: the 28px toggle sits on the head's 25px line */ }
+  .tc-head :global(.tc-menu .menu-danger) { color: var(--fg-danger); }
+  .tc-head :global(.tc-menu .menu-danger:hover) { background: var(--bg-danger-subtle); }
+  .tc-change-acts { display: flex; flex-wrap: wrap; gap: var(--space-2); justify-content: flex-end; }
   .apply { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
   .thread-reply { padding: var(--space-2) var(--space-4); border-top: 1px solid var(--border-muted); background: var(--bg-subtle); }
   .thread-reply summary { cursor: pointer; color: var(--fg-muted); font-size: var(--text-sm); min-height: 24px; display: flex; align-items: center; gap: var(--space-2); }
