@@ -12,6 +12,7 @@ import {
 } from "./refs";
 import type { Kind } from "../registry";
 import type { Actor } from "../repo";
+import { turnAt } from "../pulls/turns";
 import type { FacetChange } from "../events/emit";
 
 export interface Db {
@@ -1382,7 +1383,7 @@ export function addComment(
     ...authorCols(a),
     body,
     revision,
-    now,
+    issue.pull === 1 ? turnAt(db.sql, n, now) : now,
   );
   const id = db.sql
     .exec<{ id: number }>("SELECT last_insert_rowid() AS id")
