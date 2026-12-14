@@ -72,6 +72,8 @@ export interface EventQuery {
   types?: string[] | undefined;
   /** The newest `last` matching events (oldest first) instead of paging from `after`; never 0. */
   last?: number | undefined;
+  /** With `last`: only events before this sequence number (ours: Activity's Older pages). */
+  before?: number | undefined;
   /** Long-poll: seconds to hold the request if nothing matches yet. */
   wait?: number | undefined;
 }

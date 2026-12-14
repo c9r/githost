@@ -1905,7 +1905,12 @@ export function api(
     agent: (name: string) => call<Principal>("GET", `/agents/${seg(name)}`),
     activity: (
       name: string,
-      q: { after?: string; limit?: number; last?: number } = {},
+      q: {
+        after?: string;
+        limit?: number;
+        last?: number;
+        before?: string;
+      } = {},
     ) =>
       call<EventPage>("GET", `/agents/${seg(name)}/activity`, {
         types: SHOWN_TYPES,
@@ -1916,6 +1921,8 @@ export function api(
         after?: string;
         limit?: number;
         last?: number;
+        /** With `last`: the newest before this event id (ours). */
+        before?: string;
         repo?: string;
         types?: string;
       } = {},

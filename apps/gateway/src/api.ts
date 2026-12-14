@@ -1012,6 +1012,11 @@ async function events(
     types: types !== undefined && types.length > 0 ? types : undefined,
     wait: intParam(q.get("wait"), 0, 30),
     last: last > 0 ? last : undefined,
+    // Ours: with `last`, the newest `last` before this event's id, for paging back (Older).
+    before:
+      param("before") !== undefined
+        ? intParam(q.get("before"), 0, Number.MAX_SAFE_INTEGER)
+        : undefined,
   };
   try {
     // A repository's feed is its tenant's, its owner's: the policy's ownerId when the route authorized it, else the directory.

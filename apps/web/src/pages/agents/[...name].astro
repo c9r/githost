@@ -11,6 +11,7 @@ import Flash from "../../components/Flash.astro";
 import Icon from "../../components/Icon.astro";
 import Time from "../../components/Time.astro";
 import ActivityFeed from "../../islands/ActivityFeed.tsx";
+import Pagination from "../../components/Pagination.astro";
 import ProfileLayout from "../../layouts/ProfileLayout.astro";
 import SessionCard from "../../components/sessions/SessionCard.astro";
 import SessionItem from "../../components/sessions/SessionItem.astro";
@@ -93,7 +94,9 @@ const confirm = Astro.url.searchParams.get("confirm");
 const tabParam = Astro.url.searchParams.get("tab");
 const tab: ProfileTabKey | "sessions" = tabParam === "repositories" || tabParam === "activity" || tabParam === "sessions" ? tabParam : "overview";
 const note = flash(Astro.url);
-const data = await load(Astro, () => Promise.all([api.agent(name), latest((q) => api.activity(name, q), 50), early !== undefined ? early : loadAccount(api, name), loadSessions(api, name)]));
+// The activity tab pages back: `?before=<id>` is the 50 before that event, not live (one call either way).
+const before = tab === "activity" ? Number(Astro.url.searchParams.get("before")) || 0 : 0;
+const data = await load(Astro, () => Promise.all([api.agent(name), before > 0 ? api.activity(name, { last: 50, limit: 50, before: String(before) }) : latest((q) => api.activity(name, q), 50), early !== undefined ? early : loadAccount(api, name), loadSessions(api, name)]));
 if (data instanceof Response) return data;
 const [p, feed, account, sess] = data;
 // Sessions: shown to whoever may see them (its person, its chain, an administrator, itself); the
@@ -245,8 +248,9 @@ const creds = `${tabPath()}#credentials`;
       {feed.events.length === 0 ? (
         <Blankslate icon="pulse" title="No activity yet">{name} hasn't pushed, reviewed or commented in a repository you can see.</Blankslate>
       ) : (
-        <ActivityFeed client:visible live initial={feed.events} cursor={feed.cursor} agent={name} label={`${name}'s events, newest first`} />
+        <ActivityFeed client:visible live={before === 0} initial={feed.events} cursor={feed.cursor} agent={name} label={`${name}'s events, newest first`} />
       )}
+      <Pagination label="Activity pages" newest={before > 0 ? tabPath("activity") : undefined} older={feed.events.length === 50 && feed.events[0] !== undefined ? `${tabPath("activity")}&before=${feed.events[0].cursor}` : undefined} />
     </section>
   )}
   {tab === "sessions" && (

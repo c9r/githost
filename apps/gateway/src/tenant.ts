@@ -1828,6 +1828,10 @@ export class Tenant extends CountedDurableObject<Env> {
       where.push("x.agent = ? COLLATE NOCASE");
       args.push(q.agent);
     }
+    if (q.last !== undefined && q.before !== undefined) {
+      where.push("x.seq < ?");
+      args.push(q.before);
+    }
     if (q.types !== undefined) {
       where.push("x.type IN (SELECT value FROM json_each(?))");
       args.push(JSON.stringify(q.types));

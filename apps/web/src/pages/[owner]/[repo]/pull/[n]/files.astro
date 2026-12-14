@@ -13,6 +13,7 @@ import { after, failure, issueAction, pullAction } from "../../../../../lib/coll
 import { plural, pullFilesPath, pullPath, repoParam } from "../../../../../lib/format";
 import { flash, load } from "../../../../../lib/page";
 import { threads } from "../../../../../lib/threads";
+import { pageParam, withParam } from "../../../../../lib/paging";
 
 const name = repoParam(Astro.params);
 const n = Astro.params.n!;
@@ -34,7 +35,14 @@ if (Astro.request.method === "POST") {
 // a page of files with highlighting tokens (hl=1): three calls.
 const data = await load(Astro, () => Promise.all([api.repo(name), api.pullPage(name, n), api.pullFiles(name, n, { page: pageNo, hl: 1 })]));
 if (data instanceof Response) return data;
-const [repo, { pull, reviews, reviewComments: comments, pending }, files] = data;
+const [repo, { pull, reviews, reviewComments: first, pending }, files] = data;
+// Line comments come 100 at a time, oldest first: the bundle's first page, or the page
+// `?comments_page=` asks for (one more call, only then). Past 100 a line in the file tree says
+// which are on their lines and pages through the rest.
+const commentsAt = pageParam(Astro.url, "comments_page");
+const comments = commentsAt > 1 ? await api.reviewComments(name, n, commentsAt).catch(() => first) : first;
+const commentsPaged = comments.page > 1 || comments.next !== null;
+const commentsHref = (k: number) => withParam(Astro.url, "comments_page", k);
 const can = abilities(me, repo, pull, reviews.items);
 // Line comments' ⋯ menus (ReviewThread): their author's, or anyone's who may triage.
 const lineChange = { may: (login: string) => me !== null && (me.name === login || can.can_label.ok), here, editing: Astro.url.searchParams.get("edit-line"), deleting: Astro.url.searchParams.get("delete-line") };
@@ -59,6 +67,7 @@ const total = pull.changed_files ?? files.items.length;
       <div class="files-layout">
         <FileTree files={files.items.map((f) => ({ path: f.filename, status: f.status, additions: f.additions, deletions: f.deletions, threads: ts.filter((t) => t.path === f.filename).length }))} total={total} note={files.last > 1 ? ` · page ${pageNo} of ${files.last}` : ""}>
           {ts.length > 0 && <> · {plural(ts.length, "thread")}</>}{notes && notes.total_count + notes.dropped > 0 && <> · {plural(notes.total_count + notes.dropped, "check annotation")}</>}
+          {commentsPaged && <p slot="more" class="ftree-sum">Line comments {(comments.page - 1) * 100 + 1}–{(comments.page - 1) * 100 + comments.items.length}{comments.total !== undefined ? ` of ${comments.total}` : ""} on their lines{comments.page > 1 && <> · <a href={commentsHref(comments.page - 1)}>Earlier</a></>}{comments.next !== null && <> · <a href={commentsHref(comments.next)}>Later</a></>}</p>}
           {notesMore > 0 && <p slot="more" class="ftree-sum">{plural(notesMore, "more annotation")} not shown here: <a href={`${pullPath(name, n)}#checks`}>see the checks</a></p>}
         </FileTree>
         <section class="files" aria-labelledby="files-h">
