@@ -294,11 +294,11 @@ describe("a supervisor's tools", () => {
     expect(me.out).toMatchObject({
       login: "wh-sub",
       type: "Bot",
-      owner: { login: "wh-ada", type: "User" },
-      creator: "wh-lead",
+      owner: { login: "wh-ada", id: expect.any(Number), type: "User" },
+      creator: { login: "wh-lead", id: expect.any(Number) },
       chain: [
-        { login: "wh-lead", type: "Bot" },
-        { login: "wh-ada", type: "User" },
+        { login: "wh-lead", id: expect.any(Number), type: "Bot" },
+        { login: "wh-ada", id: expect.any(Number), type: "User" },
       ],
       session: {
         id: (made.out.session as J).id,
