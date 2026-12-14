@@ -144,6 +144,44 @@ pub fn tokens(path: &str, data: &[u8]) -> Option<(String, Vec<Line>)> {
     let text = std::str::from_utf8(data).ok()?;
     let set = syntaxes();
     let syntax = find_syntax(set, path, text.lines().next().unwrap_or(""))?;
+    tokens_in(set, syntax, text)
+}
+
+/// A fenced code block's info string (`rust`, `ts`, `Python`, `shell`) → the grammar for it: by
+/// extension or name, as GitHub's linguist aliases are mostly one or the other.
+fn find_fenced<'a>(set: &'a SyntaxSet, lang: &str) -> Option<&'a SyntaxReference> {
+    let lang = lang.trim().to_ascii_lowercase();
+    let alias = match lang.as_str() {
+        "shell" | "console" | "zsh" | "bash" | "sh" | "shellsession" => "sh",
+        "javascript" | "jsx" | "mjs" => "js",
+        "typescript" | "tsx" | "mts" => "ts",
+        "jsonc" | "json5" => "json",
+        "yml" => "yaml",
+        "golang" => "go",
+        "c++" => "cpp",
+        "c#" | "csharp" => "cs",
+        "astro" | "vue" | "svelte" | "xml" => "html",
+        "diff" | "patch" => "diff",
+        "toml" => "toml",
+        "docker" | "dockerfile" => "Dockerfile",
+        other => other,
+    };
+    set.find_syntax_by_extension(alias).or_else(|| set.find_syntax_by_token(alias))
+}
+
+/// A fenced code block as HTML, one line per entry, as [`highlight`] gives a file: `None` for an
+/// unknown language, plain text, or past MAX_BYTES (the block is then shown as written).
+pub fn fenced(lang: &str, code: &str) -> Option<Vec<String>> {
+    if code.len() > MAX_BYTES || lang.is_empty() {
+        return None;
+    }
+    let set = syntaxes();
+    let syntax = find_fenced(set, lang)?;
+    let (_, lines) = tokens_in(set, syntax, code)?;
+    Some(lines.into_iter().map(line_html).collect())
+}
+
+fn tokens_in(set: &SyntaxSet, syntax: &SyntaxReference, text: &str) -> Option<(String, Vec<Line>)> {
     if syntax.name == "Plain Text" {
         return None;
     }
@@ -188,26 +226,25 @@ pub fn tokens(path: &str, data: &[u8]) -> Option<(String, Vec<Line>)> {
 /// in `<span class="t-<kind>">`. `None` as for [`tokens`].
 pub fn highlight(path: &str, data: &[u8]) -> Option<(String, Vec<String>)> {
     let (lang, lines) = tokens(path, data)?;
-    let html = lines
-        .into_iter()
-        .map(|l| {
-            let mut out = String::new();
-            for (k, text) in l {
-                match k {
-                    Some(k) => {
-                        out.push_str("<span class=\"t-");
-                        out.push_str(k);
-                        out.push_str("\">");
-                        escape_into(&mut out, &text);
-                        out.push_str("</span>");
-                    }
-                    None => escape_into(&mut out, &text),
-                }
+    Some((lang, lines.into_iter().map(line_html).collect()))
+}
+
+/// One line of tokens as HTML: text escaped, tokens wrapped in `<span class="t-<kind>">`.
+fn line_html(l: Line) -> String {
+    let mut out = String::new();
+    for (k, text) in l {
+        match k {
+            Some(k) => {
+                out.push_str("<span class=\"t-");
+                out.push_str(k);
+                out.push_str("\">");
+                escape_into(&mut out, &text);
+                out.push_str("</span>");
             }
-            out
-        })
-        .collect();
-    Some((lang, html))
+            None => escape_into(&mut out, &text),
+        }
+    }
+    out
 }
 
 #[cfg(test)]

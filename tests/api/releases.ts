@@ -746,12 +746,14 @@ export async function run(t: Helpers) {
       const h = al.json.body_html!;
       expect(
         h.includes(
-          `/acceptance/${repo}/commit/${c1}" class="commit-link"><code>${c1.slice(0, 7)}</code></a>`,
+          `/acceptance/${repo}/commit/${c1}" class="commit-link" rel="nofollow ugc noopener"><code>${c1.slice(0, 7)}</code></a>`,
         ),
         `commit link: ${h}`,
       );
       expect(
-        h.includes(`/other/repo/issues/3" class="issue-link">other/repo#3</a>`),
+        h.includes(
+          `/other/repo/issues/3" class="issue-link" rel="nofollow ugc noopener">other/repo#3</a>`,
+        ),
         `foreign link: ${h}`,
       );
       expect(
@@ -759,7 +761,9 @@ export async function run(t: Helpers) {
         `unknown stay text: ${h}`,
       );
       expect(
-        h.includes(`/${alice.name}" class="user-mention">@${alice.name}</a>`),
+        h.includes(
+          `/${alice.name}" class="user-mention" rel="nofollow ugc noopener">@${alice.name}</a>`,
+        ),
         `mention: ${h}`,
       );
       expect(cost(al) <= 7, `autolinked read cost ${cost(al)}`);
