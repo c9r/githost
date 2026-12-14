@@ -52,7 +52,8 @@ export const SOURCE: Record<string, Source> = {
   // Mutations.
   createRepository: S("createRepository", 3, "POST /user/repos"), // 4 = authenticate 1 + 3
   createIssue: S("createIssue", 3, "POST /repos/{o}/{r}/issues"),
-  addComment: S("addComment", 2, "POST /repos/{o}/{r}/issues/{n}/comments"),
+  // The issue (an issue file's number misses it), the write, the comment read back.
+  addComment: S("addComment", 3, "POST /repos/{o}/{r}/issues/{n}/comments"),
   closeIssue: S("closeIssue", 4, "PATCH /repos/{o}/{r}/issues/{n}"),
   reopenIssue: S("reopenIssue", 4, "PATCH /repos/{o}/{r}/issues/{n}"),
   closePullRequest: S("closePullRequest", 4, "PATCH /repos/{o}/{r}/pulls/{n}"),
