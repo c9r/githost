@@ -80,10 +80,10 @@ const created = subject.created !== null ? Date.parse(subject.created) : NaN;
       <PageHeader title={subject.title}>
         <Fragment slot="status"><StateLabel kind="issue" state={subject.state} label={subject.column !== null ? titleOf(subject.column) : undefined} /></Fragment>
         <Fragment slot="description">
-          {subject.assignees.length > 0 ? subject.assignees.map((a, i) => <>{i > 0 && ", "}<Who name={login(a)} size={16} link={false} /></>) : "No one assigned"}
-          {subject.author !== null && <> · opened by <Who name={userOf(subject.author).login} kind={subject.author.kind} size={16} link={false} /></>}
+          {/* Who it's for is the sidebar's Assignees: the head says who opened it, when, and where it lives. */}
+          {subject.author !== null && <>Opened by <Who name={userOf(subject.author).login} kind={subject.author.kind} size={16} link={false} /></>}
           {Number.isFinite(created) && <>{" "}<Time at={created} /></>}
-          {" "}· <code>{path}</code>
+          {subject.author !== null || Number.isFinite(created) ? " · " : ""}<code>{path}</code>
         </Fragment>
         <Fragment slot="actions"><Button size="sm" href={blobPath(name, branch, path)}>View file</Button></Fragment>
       </PageHeader>

@@ -4596,7 +4596,7 @@ try {
                 )
               : !line.includes("changed since"))
           : line === "";
-        return { ok, since, line };
+        return { ok, since, line, h1s: (html.match(/<h1[\s>]/g) ?? []).length };
       };
       let facts = await factsOf();
       for (let i = 0; i < 40 && !facts.ok; i++) {
@@ -4607,6 +4607,8 @@ try {
         facts.ok,
         `the status's facts (${facts.since} changed since): ${facts.line !== "" ? facts.line.replace(/<[^>]*>/g, "") : "none"}`,
       );
+      // STATUS.md's own "# Launch" stays out of its box: the page has one h1, its own.
+      expect(facts.h1s === 1, `the project page has ${facts.h1s} h1s`);
 
       // An issue file's page: the issue it's part of, its children by state with how many are
       // done, and, once its assignee closes it with a comment, that comment marked as their account.
