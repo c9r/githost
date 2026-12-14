@@ -1226,6 +1226,81 @@ export async function run(t: Helpers): Promise<void> {
       const byAgent = await toolCall(bearer(agent), "show_for_you", {});
       eq(byAgent.error?.code, -32602, "an agent's token has no show_for_you");
 
+      // The row's options are the file's, read with its oid, not the feed's card, which may lag.
+      const opts = "decisions/for-you-options.md";
+      const optsAsked = await toolCall(bearer(agent), "ask_decision", {
+        repo,
+        path: opts,
+        title: "Options moved",
+        question: "Which?",
+        options: ["a", "b"],
+        for: [owner.name],
+      });
+      expect(optsAsked.result?.isError !== true, `ask ${opts}`);
+      await until(
+        () => call("GET", `${R}/decisions/${opts}`, { auth: bearer(agent) }),
+        (r) => r.status === 200,
+        `the record holds ${opts}`,
+      );
+      const before = await ok<{ oid: string; content: string }>(
+        "GET",
+        `${R}/blob?path=${opts}`,
+      );
+      const reworded = await toolCall(bearer(agent), "commit_files", {
+        repo,
+        branch: "main",
+        message: "new options",
+        edits: [
+          {
+            path: opts,
+            base: before.oid,
+            // Whatever form ask_decision wrote the list in: inline, or one item a line.
+            content: before.content.replace(
+              /^options:.*(?:\n[ \t]*- .*)*/m,
+              "options: [x, y]",
+            ),
+          },
+        ],
+      });
+      expect(
+        reworded.result?.isError !== true && /^options:/m.test(before.content),
+        `new options: ${reworded.result?.content[0]?.text}`,
+      );
+      // Its record page has the new file: the For you row reads that, whether or not the feed has.
+      await until(
+        () =>
+          call<{ options?: string[] }>("GET", `${R}/decisions/${opts}`, {
+            auth: bearer(agent),
+          }),
+        (r) => JSON.stringify(r.json.options) === '["x","y"]',
+        `the record has ${opts}'s new options`,
+      );
+      const moved = (
+        ((await toolCall(as, "show_for_you", {}, session)).result
+          ?.structuredContent.items ?? []) as (Row & {
+          options?: string[];
+        })[]
+      ).find((i) => i.path === opts);
+      eq(moved?.options, ["x", "y"], "the row shows the file's options");
+      const old = await toolCall(
+        as,
+        "view_decide",
+        { binding: moved?.binding ?? "", option: "a" },
+        session,
+      );
+      eq(
+        old.result?.isError,
+        true,
+        "an option the file no longer lists is refused",
+      );
+      const dots = await toolCall(
+        as,
+        "show_project",
+        { repo, project: "projects/../../x" },
+        session,
+      );
+      eq(dots.result?.isError, true, "a project path with .. is refused");
+
       // A project with a plan and a board, set up by the agent.
       const cfg = await ok<{ oid: string }>(
         "GET",

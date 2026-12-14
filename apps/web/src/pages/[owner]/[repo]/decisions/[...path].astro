@@ -26,6 +26,11 @@ import { blobPath, commitPath, repoParam, short } from "../../../../lib/format";
 import { load } from "../../../../lib/page";
 import { decisionPath, projectsPath, recordPath, type DecisionPage } from "../../../../lib/record";
 import { withDecided, withFeedback, withFor } from "../../../../../../gateway/src/repo/front-matter";
+// The file with its answer, undefined when it isn't a decision file, or UNLISTED when the file
+// (newer than the index) doesn't list the answer.
+const UNLISTED = Symbol("unlisted");
+const decidedText = (r: ReturnType<typeof withDecided>) =>
+  "text" in r ? r.text : r.refused === "not an option" ? UNLISTED : undefined;
 import { personOf } from "../../../../lib/people";
 import { consequence, decisionHtml, decisionText } from "../../../../../../gateway/src/repo/decision-text";
 
@@ -72,9 +77,10 @@ if (Astro.request.method === "POST") {
           : text === null ? undefined
           : act === "feedback" ? withFeedback(text, note)
           : act === "hand" ? withFor(text, [to])
-          : withDecided(text, answer === "" ? undefined : answer);
+          : decidedText(withDecided(text, answer === "" ? undefined : answer));
         if (next === null) error = CHANGED;
         else if (next === undefined) error = `${path} has no front matter, so it isn't a decision file.`;
+        else if (next === UNLISTED) error = `${answer} isn't one of the options any more. Reload to see the decision as it is.`;
         else {
           const message =
             act === "feedback" ? `Feedback: ${d.title}`

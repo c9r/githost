@@ -240,7 +240,9 @@ export const CEILINGS: Record<string, number> = {
   "MCP tools/call program_status": 4,
   "MCP tools/call show_decision": 4, // decision's one route; the binding is sealed in-process
   "MCP tools/call view_decide": 9, // GET …/blob (is it the file as shown?), then POST …/files // the connector's: GET /api/repos/{r}/record
-  "MCP tools/call show_for_you": 15, // the person, open decisions, pull requests, notifications, then ≤ 3 decision pages (its rows' bindings)
+  // The sum of its routes: the person (2), open decisions and the pull requests waiting (an Inbox page and
+  // a Tenant page, 4 together), notifications (2), then ≤ 3 decision pages at 4 each, for the rows' bindings.
+  "MCP tools/call show_for_you": 20,
   "MCP tools/call show_project": 16, // the repository, its record, the plan's blob, the board, then the person's marker, read
   "MCP tools/call view_mark_seen": 3, // the person, then PUT /api/v3/user/marks/{thing}
   "MCP tools/call read_file": 4, // GET /api/repos/{r}/blob
