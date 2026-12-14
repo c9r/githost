@@ -18,12 +18,14 @@ import { fileURLToPath } from "node:url";
 import {
   all,
   buildNative,
+  buildViews,
   buildWasm,
   buildWeb,
   lock,
   staleBinary,
   stopBuilds,
 } from "./build.ts";
+import { VIEWS } from "../apps/gateway/src/mcp/views/build.ts";
 import { startFront } from "./front.ts";
 import { env } from "./env.ts";
 import { vapidKeysIn } from "./vapid-keys.ts";
@@ -317,6 +319,8 @@ if (prebuilt !== undefined) {
     join(prebuilt, "githost-engine"),
     join(root, "apps/gateway/build/wire.wasm"),
     join(webDist, "server/wrangler.json"),
+    // The MCP views' pages, which the gateway bundles: generated, never committed.
+    ...VIEWS.map((v) => join(root, `apps/gateway/src/mcp/views/${v}.html`)),
   ];
   const missing = need.filter((p) => !existsSync(p));
   if (missing.length > 0) {
@@ -353,7 +357,7 @@ if (prebuilt !== undefined) {
       done(path);
     },
   });
-  workers = all([buildWasm(), buildWeb()]);
+  workers = all([buildWasm(), buildWeb(), buildViews()]);
   // The lock is held until every build ends, which for the runner can be after "ready".
   all([native, workers])
     .catch(() => {})
