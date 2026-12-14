@@ -123,7 +123,7 @@ export async function readGuide(
 ): Promise<Guide | { refused: GuideRefusal; detail?: string }> {
   if (!ROLE.test(role)) return { refused: "bad-role" };
   const repo = parseRepo(program);
-  if (repo === null) return { refused: "bad-program" };
+  if (repo === undefined) return { refused: "bad-program" };
   const auth = await authorize(env, req, repo);
   if (auth.policy === null) return { refused: "no-program" };
   if (!auth.can("contents:read").ok) return { refused: "unreadable" };

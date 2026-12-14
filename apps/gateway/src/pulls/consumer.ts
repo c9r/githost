@@ -171,7 +171,7 @@ async function handle(env: Env, b: QueueBody, last: boolean): Promise<void> {
   } else if (e.type === CLOSE_FILES) {
     const rn = parseRepo(e.repo.full_name);
     const job = closeJob(e.payload);
-    if (rn !== null && job !== null) {
+    if (rn !== undefined && job !== null) {
       const rest = await closeFiles(env, rn.full, actorOf(e, rn.handle), job);
       if (rest.length > 0) await sendClose(env, e, { ...job, numbers: rest });
     }
