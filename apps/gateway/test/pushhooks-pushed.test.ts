@@ -68,7 +68,13 @@ function job(r: Awaited<ReturnType<typeof registered>>, ref = update.ref) {
     hooks: pushedHooks(r.reg, ref),
     files: [],
     pulls: [
-      { number: 9, title: "Faster tiles", head: "tiles", base: "main", draft: false },
+      {
+        number: 9,
+        title: "Faster tiles",
+        head: "tiles",
+        base: "main",
+        draft: false,
+      },
     ],
   } satisfies PushedJob;
 }

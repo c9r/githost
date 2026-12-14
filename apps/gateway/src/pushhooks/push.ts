@@ -593,7 +593,13 @@ export async function judge(x: JudgeInput): Promise<Judged> {
     if ((v === null || v.by === BUILTIN) && r.builtin !== null) v = r.builtin;
     for (const h of got?.runs ?? [])
       out.runs.push(
-        run(r, h.hook, h.outcome, h.message, h.outcome === "not-reached" ? 0 : took),
+        run(
+          r,
+          h.hook,
+          h.outcome,
+          h.message,
+          h.outcome === "not-reached" ? 0 : took,
+        ),
       );
     out.lines.push(...(got?.logs ?? []).map((l) => `${MODULE}: ${l}`));
     if (v !== null) refuse(r.ref, v);
