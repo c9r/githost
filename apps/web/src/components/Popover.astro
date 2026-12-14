@@ -7,9 +7,16 @@
  * flipping to stay on screen), so nothing that clips or scrolls can cut it off. Layout's script
  * also closes it when focus leaves it for somewhere else.
  *
- * `open` renders the panel showing, under its button, with no popover: for when the server wants
- * it open (a refused form, shown again with its reason). There's no attribute that renders a
- * popover open. Give the field to fix `data-focus-on-load`.
+ * `open` is for when the server wants it open (a refused form shown again with its reason, a menu
+ * coming back with what was searched for). No attribute renders a popover open, so it's marked
+ * `data-open` and Layout's script shows it as the page loads, as a real popover. Without
+ * JavaScript, CSS shows it in place under its button. Give the field to fix `data-focus-on-load`.
+ *
+ * `shown` renders the panel in place, always, with no popover: the component library's way to
+ * show one open.
+ *
+ * Each Popover names its own anchor (`anchor-name` on the button, `position-anchor` on the
+ * panel): one shown by script has no invoking button to anchor it implicitly.
  *
  * Menu is a Popover holding a list. Use Popover itself for a form or a picker.
  *
@@ -26,29 +33,39 @@ interface Props {
   buttonClass?: string;
   /** Which edge of the button the panel lines up with. Default "start". */
   align?: "start" | "end";
-  /** Render the panel showing, in place, with no popover (see above). */
+  /** The server wants it open: shown as the page loads (see above). */
   open?: boolean;
+  /** Always shown in place, with no popover (the component library). */
+  shown?: boolean;
   /** Put focus on the button when the page loads (after a post that came back to it). */
   focus?: boolean;
   /** The panel's classes: its padding and width. */
   panelClass?: string;
   class?: string;
 }
-const { label, buttonClass, align = "start", open = false, focus = false, panelClass, class: cls } = Astro.props;
+const { label, buttonClass, align = "start", open = false, shown = false, focus = false, panelClass, class: cls } = Astro.props;
 const id = `pop-${crypto.randomUUID().slice(0, 8)}`;
+const anchor = `--${id}`;
 ---
 <div class:list={["popover", cls]}>
   <button
     type="button"
     class:list={["pop-btn", buttonClass]}
-    popovertarget={open ? undefined : id}
-    aria-expanded={open ? "true" : undefined}
+    popovertarget={shown ? undefined : id}
+    aria-expanded={shown ? "true" : undefined}
     aria-label={label}
+    style={shown ? undefined : `anchor-name: ${anchor}`}
     {...(focus ? { "data-focus-on-load": "" } : {})}
   >
     <slot name="button" />
   </button>
-  <div id={id} class:list={["pop-panel", `align-${align}`, panelClass]} popover={open ? undefined : "auto"}>
+  <div
+    id={id}
+    class:list={["pop-panel", `align-${align}`, panelClass]}
+    popover={shown ? undefined : "auto"}
+    style={shown ? undefined : `position-anchor: ${anchor}`}
+    {...(open && !shown ? { "data-open": "" } : {})}
+  >
     <slot />
   </div>
 </div>

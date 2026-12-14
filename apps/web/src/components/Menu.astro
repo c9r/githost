@@ -9,8 +9,8 @@
  * Put links in a `<ul class="menu-list">`, buttons as `.menu-item`, and an optional `.menu-head` /
  * `.menu-note`.
  *
- * `open` renders the panel in place, with no popover, for when the server wants it showing (the
- * component library does this).
+ * `open`: the server wants it open (after a search in it), shown as the page loads. `shown`: always
+ * in place, with no popover (the component library).
  *
  * @example
  * <Menu label="Create new…" icon="plus" caret>
@@ -31,15 +31,17 @@ interface Props {
   align?: "start" | "end";
   /** The button's style: an icon button by default when `icon` or a `summary` slot is used, else a button. */
   summaryClass?: string;
-  /** Render the panel in place, showing (see above). */
+  /** The server wants it open: shown as the page loads. */
   open?: boolean;
+  /** Always shown in place, with no popover (the component library). */
+  shown?: boolean;
   /** Put focus on the button when the page loads (after a post that came back to it). */
   focus?: boolean;
   /** More classes for the panel. */
   panelClass?: string;
   class?: string;
 }
-const { label, icon, caret = false, align = "start", summaryClass, open = false, focus = false, panelClass, class: cls } = Astro.props;
+const { label, icon, caret = false, align = "start", summaryClass, open = false, shown = false, focus = false, panelClass, class: cls } = Astro.props;
 const custom = Astro.slots.has("summary");
 const iconOnly = icon !== undefined || custom;
 ---
@@ -49,6 +51,7 @@ const iconOnly = icon !== undefined || custom;
   panelClass={["menu-panel", panelClass ?? ""].filter((c) => c !== "").join(" ")}
   align={align}
   open={open}
+  shown={shown}
   focus={focus}
   {...(iconOnly ? { label } : {})}
 >

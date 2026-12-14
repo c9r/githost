@@ -30,8 +30,10 @@ interface Props {
   /** Where the menu sits on the page, to open at after filtering. */
   hash: string;
   id?: string;
+  /** Put focus in the field as the page loads (its menu came back open after a search). */
+  focus?: boolean;
 }
-const { name, value, label, shown, total, noun, hash, id = `${name}-field` } = Astro.props;
+const { name, value, label, shown, total, noun, hash, id = `${name}-field`, focus = false } = Astro.props;
 // The page's other parameters stay (another menu's filter, the tab); this one's page resets.
 const keep = [...Astro.url.searchParams].filter(([k]) => k !== name && k !== "done" && k !== "failed");
 const word = total.exact && total.n === 1 ? noun[0] : noun[1];
@@ -48,7 +50,7 @@ const note =
   {keep.map(([k, v]) => <input type="hidden" name={k} value={v} />)}
   <div class="menu-filter-row">
     <Icon name="search" />
-    <input id={id} type="search" name={name} value={value} placeholder={label} aria-label={label} autocomplete="off" spellcheck="false" maxlength="100" />
+    <input id={id} type="search" name={name} value={value} placeholder={label} aria-label={label} autocomplete="off" spellcheck="false" maxlength="100" {...(focus ? { "data-focus-on-load": "" } : {})} />
     <button type="submit" class="btn btn-sm">Filter</button>
   </div>
   {note && <p class="menu-filter-note" aria-live="polite">{note}{value !== "" && <> <a href={`${Astro.url.pathname}${keep.length ? `?${new URLSearchParams(keep)}` : ""}#${hash}`}>Clear</a></>}</p>}

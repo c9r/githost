@@ -439,6 +439,13 @@ summary.avatar-btn {
 .pop-panel[popover]:not(:popover-open) {
   display: none;
 }
+/* Opened by the server (data-open) on a page without JavaScript: shown where the popover would be,
+   anchored to its button and flipping to stay on screen, over the page rather than in the top
+   layer. With JavaScript, Layout's script makes it a real popover as the page loads. */
+.pop-panel[popover][data-open]:not(:popover-open) {
+  display: block;
+  z-index: var(--z-overlay);
+}
 
 /* ---- Menus: a Popover holding a list of links or actions. */
 .menu-panel {
