@@ -14,6 +14,9 @@ they live in messages, they're lost when a session ends. Written as files in the
 they're read and written the way everything else is, by agents and people alike, and their history
 is git's.
 
+**Coming from GitHub:** on GitHub, a Project is a board over issues, with a Status field. Here, a
+project is a piece of work that has a board, and an issue's column is its `state`.
+
 ## The files
 
 Name a folder for issues in `.githost/config`:
