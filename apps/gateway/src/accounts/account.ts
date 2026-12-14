@@ -3764,6 +3764,62 @@ export class Account extends CountedDurableObject<Env> {
     return true;
   }
 
+  /**
+   * notify says this agent has a delivery waiting and nothing is taking (events/wake.ts). Wake it
+   * only for an author inside its tree (V7): its chain, its person, an agent it made, or
+   * `trusted` (an author the consumer found further below it, by that author's chain). Asleep: the wake to queue. Running: nothing
+   * is taking its deliveries, so its plugin died or never loaded; it's marked `unheard` (the
+   * owner's list hears, one call), never woken twice. An author not judged here comes back as
+   * `ask` for the consumer to look up, once.
+   */
+  async wakeCheck(
+    authors: string[],
+    trusted: string | null,
+  ): Promise<
+    | {
+        wake: { session: string; runner: string; owner: string; agent: string };
+      }
+    | { ask: string }
+    | { skip: string }
+  > {
+    const a = this.info();
+    if (a === undefined || a.type !== "Bot" || a.owner === null)
+      return { skip: "not an agent" };
+    const s = SessionsSql.live(this.sql);
+    if (s === undefined || (s.state !== "asleep" && s.state !== "running"))
+      return { skip: "no session to wake" };
+    const self = a.login.toLowerCase();
+    const others = authors
+      .map((x) => x.toLowerCase())
+      .filter((x) => x !== self);
+    const tree = new Set(a.chain.map((l) => l.login.toLowerCase()));
+    if (a.ownerType !== "Organization") tree.add(a.owner.toLowerCase());
+    if (trusted !== null) tree.add(trusted.toLowerCase());
+    // The agents it made, from its own list (at most the 4 authors are looked up).
+    if (others.length > 0)
+      for (const r of this.sql
+        .exec<{ login: string }>(
+          "SELECT login FROM children WHERE lower(login) IN (SELECT value FROM json_each(?))",
+          JSON.stringify(others),
+        )
+        .toArray())
+        tree.add(r.login.toLowerCase());
+    if (!others.some((x) => tree.has(x))) {
+      const unknown = others.find((x) => !tree.has(x));
+      return unknown !== undefined && trusted === null
+        ? { ask: unknown }
+        : { skip: "no author inside its tree" };
+    }
+    if (s.state === "running") {
+      if (SessionsSql.markUnheard(this.sql, s.id, Date.now()))
+        await this.listCompact(a, SessionsSql.recompact(this.sql));
+      return { skip: "running, unheard" };
+    }
+    return {
+      wake: { session: s.id, runner: s.runner, owner: a.owner, agent: a.login },
+    };
+  }
+
   /** Its sessions, newest first, for whoever may run it or the agent itself; null otherwise. */
   sessionList(
     by: SessionCaller,

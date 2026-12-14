@@ -44,6 +44,8 @@ export const sessionOut = (agent: string, s: SessionRow) => ({
   workdir: s.workdir,
   ended_at: iso(s.endedAt),
   ended_why: s.endedWhy,
+  // Running, but nothing has taken its deliveries since then (its plugin died or never loaded).
+  unheard_since: iso(s.unheardAt),
 });
 
 export const compactOut = (c: Compact) => ({
@@ -224,6 +226,7 @@ async function open(
       workdir: null,
       endedAt: null,
       endedWhy: null,
+      unheardAt: null,
     }),
     201,
   );

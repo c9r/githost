@@ -1,0 +1,274 @@
+// The wake consumer (program projects/runner/notebooks/server.md, "Waking"): notify's "a delivery is
+// waiting" (src/events/wake.ts) wakes an agent's asleep session only when an author is inside its
+// tree (its chain, its person, or an agent below it); a running session nothing takes for is shown
+// `unheard`, never woken; many messages wake a session once.
+import { env, SELF } from "cloudflare:test";
+import { describe, expect, it } from "vitest";
+import { fakeBatch, fakeMessage } from "./batch";
+import {
+  WAKE_BATCH,
+  wakeConsumer,
+  wakeOne,
+} from "../src/runners/wake-consumer";
+import { Budget, BUDGET, budgeted, runWith } from "../src/budget";
+import { BINDINGS, CONSUMERS } from "../src/index";
+import { Q } from "../src/events/queue";
+import type { QueueBody } from "../src/events/emit";
+
+const ADMIN = {
+  authorization: "Bearer test-admin",
+  "content-type": "application/json",
+};
+const as = (token: string) => ({
+  authorization: `Bearer ${token}`,
+  "content-type": "application/json",
+});
+type J = Record<string, unknown>;
+type H = Record<string, string>;
+
+async function ok(method: string, path: string, body: unknown, headers: H) {
+  const r = await SELF.fetch(`http://h${path}`, {
+    method,
+    headers,
+    body: body === undefined ? null : JSON.stringify(body),
+  });
+  const text = await r.text();
+  expect(r.status, `${method} ${path}: ${text}`).toBeLessThan(300);
+  return (text !== "" ? JSON.parse(text) : null) as J;
+}
+const user = async (login: string) =>
+  as(String((await ok("POST", "/api/users", { login }, ADMIN)).token));
+const tokenFor = async (agent: string) =>
+  as(
+    String(
+      (await ok("POST", `/api/principals/${agent}/token`, undefined, ADMIN))
+        .token,
+    ),
+  );
+const take = async (runner: H) =>
+  (await ok("POST", "/api/runner/jobs/take", { wait: 0 }, runner))
+    .job as J | null;
+
+/** A person, their agent with a session running on their runner. */
+async function running(p: string) {
+  const person = await user(p);
+  const agent = `${p}-agent`;
+  await ok("POST", "/api/v3/user/agents", { login: agent }, person);
+  const r = await ok("POST", "/api/v3/user/runners", { name: "box" }, person);
+  const runner = as(String(r.token));
+  const s = await ok(
+    "POST",
+    `/api/v3/users/${agent}/sessions`,
+    { runner: r.id },
+    person,
+  );
+  const job = (await take(runner))!;
+  await ok(
+    "POST",
+    `/api/runner/jobs/${String(job.id)}/ack`,
+    { ok: true },
+    runner,
+  );
+  return { person, agent, runner, session: String(s.id) };
+}
+async function asleep(p: string) {
+  const x = await running(p);
+  await ok(
+    "POST",
+    `/api/runner/sessions/${x.session}/state`,
+    { state: "asleep" },
+    x.runner,
+  );
+  return x;
+}
+const state = async (person: H, agent: string) =>
+  (await ok("GET", `/api/v3/users/${agent}/sessions`, undefined, person)).state;
+/** The agent's row in its person's list: its `session`, the compact state. */
+async function listed(person: H, agent: string) {
+  const rows: unknown = await ok(
+    "GET",
+    "/api/v3/user/agents",
+    undefined,
+    person,
+  );
+  if (!Array.isArray(rows)) throw new Error("the agents list isn't a list");
+  for (const r of rows as unknown[])
+    if (
+      typeof r === "object" &&
+      r !== null &&
+      "login" in r &&
+      r.login === agent
+    )
+      return "session" in r ? (r.session as J) : undefined;
+  return undefined;
+}
+const msg = (agent: string, authors: string[]) => ({
+  agent,
+  authors,
+  at: Date.now(),
+});
+
+describe("waking an agent", () => {
+  it("wakes an asleep session for its person, once however many messages", async () => {
+    const { agent, runner, session } = await asleep("wk-maya");
+    const a = await wakeOne(env, msg(agent, ["wk-maya"]));
+    expect(a).toMatchObject({ woke: session });
+    const b = await wakeOne(env, msg(agent, ["wk-maya"]));
+    expect(b).toEqual(a);
+    const job = (await take(runner))!;
+    expect(job).toMatchObject({ kind: "wake", session });
+    expect(await take(runner)).toBeNull();
+  });
+
+  it("doesn't wake for an author outside its tree, itself alone, or no author", async () => {
+    const { person, agent, runner } = await asleep("wk-out");
+    await user("wk-stranger");
+    expect(await wakeOne(env, msg(agent, ["wk-stranger"]))).toEqual({
+      skipped: "no author inside its tree",
+    });
+    expect(await wakeOne(env, msg(agent, [agent]))).toEqual({
+      skipped: "no author inside its tree",
+    });
+    expect(await wakeOne(env, msg(agent, []))).toEqual({
+      skipped: "no author inside its tree",
+    });
+    expect(await take(runner)).toBeNull();
+    expect(await state(person, agent)).toBe("asleep");
+    // A person's Inbox sends one too: not an agent.
+    expect(await wakeOne(env, msg("wk-out", ["wk-stranger"]))).toEqual({
+      skipped: "not an agent",
+    });
+  });
+
+  it("wakes for an agent it made, and one further below, by that agent's chain", async () => {
+    const { agent, runner, session } = await asleep("wk-tree");
+    const sub = `${agent}-sub`;
+    await ok(
+      "POST",
+      "/api/v3/user/agents",
+      {
+        login: sub,
+        grant: { permissions: { contents: "read" }, repositories: [] },
+      },
+      await tokenFor(agent),
+    );
+    // Its own agent, though a stranger is named first: from its own list, no look-up.
+    expect(
+      await wakeOne(env, msg(agent, ["wk-stranger-2", sub])),
+    ).toMatchObject({
+      woke: session,
+    });
+    const w = (await take(runner))!;
+    expect(w).toMatchObject({ kind: "wake", session });
+    await ok(
+      "POST",
+      `/api/runner/jobs/${String(w.id)}/ack`,
+      { ok: true },
+      runner,
+    );
+    await ok(
+      "POST",
+      `/api/runner/sessions/${session}/state`,
+      { state: "asleep" },
+      runner,
+    );
+    // One further below: its chain names the agent (one look-up).
+    const deep = `${sub}-deep`;
+    await ok(
+      "POST",
+      "/api/v3/user/agents",
+      {
+        login: deep,
+        grant: { permissions: { contents: "read" }, repositories: [] },
+      },
+      await tokenFor(sub),
+    );
+    expect(await wakeOne(env, msg(agent, [deep]))).toMatchObject({
+      woke: session,
+    });
+    expect((await take(runner))!).toMatchObject({ kind: "wake", session });
+  });
+
+  it("marks a running session nothing takes for unheard, never wakes it, and clears when it moves", async () => {
+    const { person, agent, runner, session } = await running("wk-deaf");
+    expect(await wakeOne(env, msg(agent, ["wk-deaf"]))).toEqual({
+      skipped: "running, unheard",
+    });
+    expect(await take(runner)).toBeNull();
+    const view = await ok(
+      "GET",
+      `/api/v3/users/${agent}/sessions`,
+      undefined,
+      person,
+    );
+    expect(view.state).toBe("unheard");
+    expect((view.sessions as J[])[0]).toMatchObject({ state: "running" });
+    expect(String((view.sessions as J[])[0]!.unheard_since)).toMatch(/^\d{4}-/);
+    expect(await listed(person, agent)).toMatchObject({ state: "unheard" });
+    // It sleeps: no longer unheard.
+    await ok(
+      "POST",
+      `/api/runner/sessions/${session}/state`,
+      { state: "asleep" },
+      runner,
+    );
+    expect(await state(person, agent)).toBe("asleep");
+  });
+
+  it("a batch: each message on its own, all acked", async () => {
+    const { agent, session } = await asleep("wk-batch");
+    const ms = [
+      fakeMessage(msg(agent, ["wk-batch"])),
+      fakeMessage(msg("wk-no-such-agent", ["x"])),
+      fakeMessage(msg(agent, ["wk-batch"])),
+    ];
+    await wakeConsumer(fakeBatch("githost-wake", ms), env);
+    expect(ms.map((m) => [m.acked, m.retried])).toEqual([
+      [true, null],
+      [true, null],
+      [true, null],
+    ]);
+    expect(session).toMatch(/^[0-9a-f]{20}$/);
+  });
+});
+
+describe("the wake consumer's subrequests", () => {
+  it("a full batch at its worst (each message looks up an author below, then wakes) stays within 4 a message, under the budget", async () => {
+    const bodies = [];
+    for (let i = 0; i < WAKE_BATCH; i++) {
+      const { agent } = await asleep(`wk-bud${i}`);
+      const sub = `${agent}-s`;
+      await ok(
+        "POST",
+        "/api/v3/user/agents",
+        {
+          login: sub,
+          grant: { permissions: { contents: "read" }, repositories: [] },
+        },
+        await tokenFor(agent),
+      );
+      const deep = `${sub}-d`;
+      await ok(
+        "POST",
+        "/api/v3/user/agents",
+        {
+          login: deep,
+          grant: { permissions: { contents: "read" }, repositories: [] },
+        },
+        await tokenFor(sub),
+      );
+      bodies.push(msg(agent, [deep]));
+    }
+    const budget = new Budget(1000);
+    const e = budgeted(env, budget, BINDINGS);
+    const ms = bodies.map((x) => fakeMessage(x));
+    const batch = fakeBatch(Q.wake, ms);
+    const consumer = CONSUMERS[Q.wake]!;
+    // As src/index.ts hands a queue's batch to its consumer: the consumer checks what its bodies are.
+    const raw: MessageBatch<unknown> = batch;
+    await runWith(budget, () => consumer(raw as MessageBatch<QueueBody>, e));
+    expect(ms.every((m) => m.acked)).toBe(true);
+    expect(budget.used).toBe(4 * WAKE_BATCH);
+    expect(budget.used).toBeLessThanOrEqual(BUDGET);
+  });
+});
