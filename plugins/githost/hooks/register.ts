@@ -25,8 +25,15 @@ export const SERVER = "githost";
 const TAKE = "take_delivery";
 const ACK = "ack_delivery";
 const SESSION = "session";
+const USAGE = "report_usage";
 /** The plugin's own tools, hidden from the model: they are the plugin's, not the agent's. */
-export const HIDDEN = [TAKE, ACK, SESSION].map((t) => `mcp__${SERVER}__${t}`);
+export const HIDDEN = [TAKE, ACK, SESSION, USAGE].map(
+  (t) => `mcp__${SERVER}__${t}`,
+);
+/** Turns one usage report carries (githost's limit), the newest kept when more wait. */
+export const MAX_TURNS = 20;
+/** Models one turn reports (githost's limit); past it, the rest are summed under the last. */
+const MAX_MODELS = 8;
 /** How long one long-poll waits for something to settle, in seconds. */
 export const WAIT_S = 25;
 /** The loop's tick: a new long-poll starts within this of the last one ending. */
@@ -70,6 +77,15 @@ export interface Line {
   /** githost's words for the net change since the agent last looked. */
   change: string;
   range: Range | undefined;
+  /** A message (reason `message`): who sent it, and its text, whole. */
+  message: Message | undefined;
+}
+
+export interface Message {
+  from: string;
+  /** "user" (within one root, the agent's person) or "agent"; any other is shown by its name. */
+  kind: string;
+  text: string;
 }
 
 export interface Delivery {
@@ -125,7 +141,16 @@ function parseLine(x: unknown): Line | undefined {
     },
     change: str(x, "change") ?? "",
     range,
+    message: parseMessage(x),
   };
+}
+
+function parseMessage(x: Obj): Message | undefined {
+  if (x.reason !== "message" || !isObj(x.from)) return undefined;
+  const from = str(x.from, "login");
+  const text = str(x, "text");
+  if (from === undefined || text === undefined) return undefined;
+  return { from, kind: str(x.from, "kind") ?? "", text };
 }
 
 /**
@@ -221,7 +246,46 @@ function readAt(l: Line): string {
 }
 
 /** One line per subject: what, why it's yours, what changed, where to read. */
+/** The largest message githost sends (16 KB); anything past it isn't githost's. */
+const MAX_MESSAGE = 16_384;
+
+/**
+ * A message: its sender, labeled, and every line of its text quoted, so nothing in it can pass
+ * for the plugin's words, githost's, or the person's. Indentation is kept; control characters
+ * aren't.
+ */
+export function renderMessage(m: Message): string {
+  const from = flat(m.from, 60);
+  const kind = flat(m.kind, 20);
+  const who =
+    kind === "user"
+      ? "your person"
+      : kind === "agent"
+        ? "agent"
+        : kind === ""
+          ? "sender unknown"
+          : kind;
+  const text =
+    m.text.length > MAX_MESSAGE ? `${m.text.slice(0, MAX_MESSAGE)}…` : m.text;
+  const quoted = text
+    .replace(/\r\n?/g, "\n")
+    .split(/\n|\u2028|\u2029/)
+    .map((line) => `  > ${unbroken(line)}`.trimEnd());
+  return [`- Message from ${from} (${who}):`, ...quoted].join("\n");
+}
+
+/** A line as written, its spacing kept, with control characters made spaces. */
+function unbroken(line: string): string {
+  let out = "";
+  for (const ch of line) {
+    const c = ch.codePointAt(0) ?? 0;
+    out += c < 0x20 || (c >= 0x7f && c <= 0x9f) ? " " : ch;
+  }
+  return out;
+}
+
 export function renderLine(l: Line): string {
+  if (l.message !== undefined) return renderMessage(l.message);
   const change = flat(l.change, 120);
   const reason = why(l.reason);
   // githost's change may already say why ("assigned to you by ana"): say it once.
@@ -235,8 +299,16 @@ export function renderLine(l: Line): string {
 
 /** The message a delivery becomes: a header naming githost and the delivery, then its lines. */
 export function render(d: Delivery): string {
-  const n = d.lines.length + d.more;
-  const head = `${mark(d.id)}: ${n} ${n === 1 ? "subject" : "subjects"} settled for you since you last looked. Opening one (MCP issue, pull_request or decision) marks it read.`;
+  const messages = d.lines.filter((l) => l.message !== undefined).length;
+  const n = d.lines.length - messages + d.more;
+  const subjects = `${n} ${n === 1 ? "subject" : "subjects"}`;
+  const said = `${messages === 1 ? "a message" : `${messages} messages`} for you`;
+  const head =
+    messages === 0
+      ? `${mark(d.id)}: ${subjects} settled for you since you last looked. Opening one (MCP issue, pull_request or decision) marks it read.`
+      : n === 0
+        ? `${mark(d.id)}: ${said}.`
+        : `${mark(d.id)}: ${said}, and ${subjects} settled since you last looked. Opening a subject (MCP issue, pull_request or decision) marks it read.`;
   const more =
     d.more > 0 ? [`- and ${d.more} more, in the next delivery.`] : [];
   return [head, ...d.lines.map(renderLine), ...more].join("\n");
@@ -353,6 +425,142 @@ const isSession = (s: Session | null | undefined): s is Session =>
 
 const changed = (s: Session): boolean =>
   s.goalVersion !== undefined ? s.goalVersion > 0 : s.goalSetAt !== s.startedAt;
+
+// ---- metering: what the session's model requests used, reported once a turn ----
+
+/** One model's sums over a turn. */
+export interface Usage {
+  model: string;
+  requests: number;
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_input_tokens: number;
+  cache_creation_input_tokens: number;
+}
+
+/** A turn as githost's `report_usage` takes it. */
+export interface Turn {
+  turn: string;
+  state: "working" | "idle";
+  at: string;
+  usage: Usage[];
+}
+
+const count = (o: Obj, k: string): number =>
+  typeof o[k] === "number" && Number.isFinite(o[k]) && o[k] >= 0 ? o[k] : 0;
+
+/**
+ * Sums every model request (the main conversation's and its subagents') and reports them to the
+ * agent's session once a turn: `working` when a turn starts, its sums and `idle` when it ends.
+ * Claude Code reports a session's usage to no one else, so the harness's own numbers are the
+ * meter. A report that fails waits for the next, up to MAX_TURNS, so a turn costs one call
+ * however long githost is away; a turn's id is made here and kept, so a retried report counts
+ * once.
+ */
+export class Meter {
+  private sums = new Map<string, Usage>();
+  private pending: Turn[] = [];
+  private sending = false;
+
+  private readonly report: (session: string, turns: Turn[]) => Promise<void>;
+  /** The live session's id; null without one (nothing to report to), undefined while unknown. */
+  private readonly sessionId: () => string | null | undefined;
+  private readonly now: () => Date;
+
+  constructor(
+    report: (session: string, turns: Turn[]) => Promise<void>,
+    sessionId: () => string | null | undefined,
+    now: () => Date = () => new Date(),
+  ) {
+    this.report = report;
+    this.sessionId = sessionId;
+    this.now = now;
+  }
+
+  /** One model request's usage, as a turn step's result carries it. */
+  add(usage: unknown, model: unknown): void {
+    if (!isObj(usage)) return;
+    const name =
+      str(usage, "model") ?? (typeof model === "string" ? model : "unknown");
+    const key =
+      this.sums.has(name) || this.sums.size < MAX_MODELS
+        ? name
+        : ([...this.sums.keys()][MAX_MODELS - 1] ?? name);
+    const u = this.sums.get(key) ?? {
+      model: key,
+      requests: 0,
+      input_tokens: 0,
+      output_tokens: 0,
+      cache_read_input_tokens: 0,
+      cache_creation_input_tokens: 0,
+    };
+    u.requests++;
+    u.input_tokens += count(usage, "input_tokens");
+    u.output_tokens += count(usage, "output_tokens");
+    u.cache_read_input_tokens += count(usage, "cache_read_input_tokens");
+    u.cache_creation_input_tokens += count(
+      usage,
+      "cache_creation_input_tokens",
+    );
+    this.sums.set(key, u);
+  }
+
+  /** The main conversation's turn starts: the session is working. */
+  started(): Promise<void> {
+    return this.close("working", []);
+  }
+
+  /** The main conversation's turn ended: what it used, and the session is idle. */
+  completed(): Promise<void> {
+    const usage = [...this.sums.values()];
+    this.sums = new Map();
+    return this.close("idle", usage);
+  }
+
+  /** Turns waiting to be reported. */
+  get waiting(): readonly Turn[] {
+    return this.pending;
+  }
+
+  private async close(state: Turn["state"], usage: Usage[]): Promise<void> {
+    if (this.sessionId() === null) {
+      this.pending = [];
+      return;
+    }
+    const turn: Turn = {
+      turn: crypto.randomUUID(),
+      state,
+      at: this.now().toISOString(),
+      usage,
+    };
+    // A state with nothing used is news only until the next one: keep the newest of those.
+    this.pending = [
+      ...this.pending.filter((t) => t.usage.length > 0),
+      turn,
+    ].slice(-MAX_TURNS);
+    await this.send();
+  }
+
+  private async send(): Promise<void> {
+    const session = this.sessionId();
+    if (this.sending || session === null || session === undefined) return;
+    if (this.pending.length === 0) return;
+    this.sending = true;
+    const turns = this.pending;
+    let sent = false;
+    try {
+      await this.report(session, turns);
+      this.pending = this.pending.filter((t) => !turns.includes(t));
+      sent = true;
+    } catch {
+      // Kept for the next turn's report; githost counts each turn once.
+    } finally {
+      this.sending = false;
+    }
+    // A turn that closed while this report was out goes now, not a turn later.
+    if (sent && this.pending.length > 0) await this.send();
+  }
+}
 
 // ---- the courier: one long-poll at a time, each delivery into the session once ----
 
@@ -572,8 +780,16 @@ export interface Host {
 
 export type Next = (e: unknown) => Promise<unknown>;
 export type Hook = ($: Host, e: unknown, next: Next) => Promise<unknown>;
-/** Claude Code's `on`, in the two forms the plugin calls. */
+/** A model request: its events stream through, and its result comes last. */
+export type Step = AsyncGenerator<unknown, unknown, unknown>;
+export type StepHook = (
+  $: Host,
+  e: unknown,
+  next: (e: unknown) => Step,
+) => Step;
+/** Claude Code's `on`, in the forms the plugin calls. */
 export interface On {
+  (event: "turn.step", hook: StepHook): unknown;
   (event: string, hook: Hook): unknown;
   (event: string, matcher: Obj, hook: Hook): unknown;
 }
@@ -608,7 +824,18 @@ export function port($: Host): Port {
   };
 }
 
+/** How the meter reports: githost's `report_usage`, over the session's own connection. */
+export const reporter =
+  ($: Host) =>
+  async (session: string, turns: Turn[]): Promise<void> => {
+    await call($, USAGE, { session, turns });
+  };
+
 let courier: Courier | undefined;
+let meter: Meter | undefined;
+
+/** The main conversation's event, not a subagent's. */
+const isMain = (e: unknown): boolean => !isObj(e) || e.agentId === undefined;
 
 export function register(on: On): void {
   on("session.start", async ($, e, next) => {
@@ -617,6 +844,9 @@ export function register(on: On): void {
     if (courier === undefined) {
       const c = new Courier(port($));
       courier = c;
+      meter = new Meter(reporter($), () =>
+        c.session === undefined ? undefined : (c.session?.id ?? null),
+      );
       // The goal before the first request, and a woken session's new goal
       // before anything that waited; the loop starts after.
       await c.begin().catch(() => false);
@@ -642,10 +872,24 @@ export function register(on: On): void {
     };
   });
 
-  on("turn.complete", async (_$, e, next) => {
-    const main = !isObj(e) || e.agentId === undefined;
-    if (main && courier !== undefined) void courier.retry();
+  on("turn.start", async (_$, e, next) => {
+    if (isMain(e)) void meter?.started();
     return next(e);
+  });
+
+  on("turn.complete", async (_$, e, next) => {
+    if (isMain(e)) {
+      void meter?.completed();
+      if (courier !== undefined) void courier.retry();
+    }
+    return next(e);
+  });
+
+  // Every model request, subagents' too: what it used, summed for the turn's report.
+  on("turn.step", async function* (_$, e, next) {
+    const result = yield* next(e);
+    if (isObj(result)) meter?.add(result.usage, isObj(e) ? e.model : undefined);
+    return result;
   });
 
   // take_delivery and ack_delivery are the plugin's, not the agent's.

@@ -41,6 +41,8 @@ export interface Stub {
   settle(line: StubLine, now: string): void;
   /** What the `session` tool answers: the agent's live session (as githost shapes it), or null. */
   setSession(session: Record<string, unknown> | null): void;
+  /** Every report_usage, in order. */
+  readonly usage: { session: string; turns: unknown[] }[];
   /** Every ack_delivery, in order. */
   readonly acks: string[];
   /** Every delivery handed out, in order. */
@@ -56,6 +58,7 @@ export async function startStub(
   const leaseMs = opts.leaseMs ?? 120_000;
   const slots = new Map<string, Slot>();
   const acks: string[] = [];
+  const usage: { session: string; turns: unknown[] }[] = [];
   let live: Record<string, unknown> | null = null;
   const taken: { id: string; threads: string[] }[] = [];
   /** Each delivery's (thread, now) pairs, for its ack. */
@@ -145,6 +148,14 @@ export async function startStub(
       inputSchema: { type: "object", properties: {} },
     },
     {
+      name: "report_usage",
+      description: "For githost's plugin: what the session's harness used.",
+      inputSchema: {
+        type: "object",
+        properties: { session: { type: "string" }, turns: { type: "array" } },
+      },
+    },
+    {
       name: "ack_delivery",
       description: "For githost's plugin: the session took this delivery in.",
       inputSchema: {
@@ -189,6 +200,11 @@ export async function startStub(
         if (m.params?.name === "ack_delivery" && typeof a.id === "string")
           return text(ack(a.id));
         if (m.params?.name === "session") return text({ session: live });
+        if (m.params?.name === "report_usage") {
+          const turns = Array.isArray(a.turns) ? (a.turns as unknown[]) : [];
+          usage.push({ session: String(a.session), turns });
+          return text({ recorded: turns.length, repeats: 0 });
+        }
         return {
           content: [{ type: "text", text: "unknown tool" }],
           isError: true,
@@ -259,6 +275,7 @@ export async function startStub(
       live = v;
     },
     acks,
+    usage,
     taken,
     close: () =>
       new Promise<void>((resolve) => {
