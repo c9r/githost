@@ -2,7 +2,13 @@ import { engineFetch } from "./budget";
 import { BYTES, OBJECTS } from "./engine-size";
 import { capped, isStrict, MAX_REQUEST_BODY, PUSH_TOO_LARGE } from "./limits";
 // Git smart HTTP (protocol v0/v1): info/refs, git-upload-pack, git-receive-pack.
-import { accountStub, type Env, publicOrigin, repoStub, json } from "./env";
+import {
+  type Env,
+  publicOrigin,
+  repoStub,
+  json,
+  accountStubByLogin,
+} from "./env";
 import type { Refusal } from "./plans/plans";
 import { plansOn } from "./plans/plans-config";
 import { gitLine, warningLine } from "./plans/plans-refusal";
@@ -135,7 +141,7 @@ export async function infoRefs(
         advertiseAlso(service, false)!.advertisement!,
       ),
     service === "git-receive-pack" && plansOn(env)
-      ? accountStub(env, repo.owner).pushCheck()
+      ? accountStubByLogin(env, repo.owner).pushCheck()
       : null,
   ]);
   if (refused !== null) {
@@ -433,7 +439,7 @@ export async function receivePack(
   // state(). Usually answered by the authorizing Repo DO call already (index.ts, authorize's
   // `also`); job tokens ask here. With plans, the owner's Account DO admits the push (storage)
   // and records its engine time, in parallel (1 call).
-  const payer = plansOn(env) ? accountStub(env, repo.owner) : null;
+  const payer = plansOn(env) ? accountStubByLogin(env, repo.owner) : null;
   const [start, admission] = await Promise.all([
     (async (): Promise<PushStart> =>
       auth.also?.push ?? (await stub.pushStart()))(),

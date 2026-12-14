@@ -19,7 +19,7 @@ import {
 import { loopbackFetcher } from "../loopback";
 import type { Env } from "../env";
 import { internal } from "../internal";
-import { accountStub } from "../env";
+import { accountStubByLogin } from "../env";
 import { plansOn } from "../plans/plans-config";
 import { runnerIdleMs } from "../plans/plans-config";
 import { gitLine } from "../plans/plans-refusal";
@@ -151,7 +151,7 @@ export async function trySend(
 ): Promise<string | undefined | Refusal> {
   if (plansOn(env)) {
     const slash = d.repo.indexOf("/");
-    const r = await accountStub(
+    const r = await accountStubByLogin(
       env,
       slash < 0 ? d.repo : d.repo.slice(0, slash),
     ).admitCompute();

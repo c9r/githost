@@ -9,7 +9,7 @@
 // counts Actions minutes. The runner's idle tail is the operator's to absorb. A job that never
 // started charges nothing; neither does a run no runner took.
 
-import { accountStub, type Env } from "../env";
+import { type Env, accountStubByLogin } from "../env";
 import { plansOn } from "./plans-config";
 import type { StorageUse } from "./plans-ops";
 import { gitLine } from "./plans-refusal";
@@ -73,7 +73,7 @@ async function flush(
   }));
   let warnings: Warning[];
   try {
-    warnings = await accountStub(env, owner).chargeCompute(charges);
+    warnings = await accountStubByLogin(env, owner).chargeCompute(charges);
   } catch (e) {
     console.error(`plans: CI charges for ${owner}: ${(e as Error).message}`);
     return { more: true, warnings: null };
@@ -105,7 +105,7 @@ async function uploadRefusal(
     .exec<{ owner: string }>("SELECT owner FROM access_meta LIMIT 1")
     .toArray()[0]?.owner;
   if (owner === undefined) return null;
-  const r = await accountStub(env, owner).storageRoom(bytes, use);
+  const r = await accountStubByLogin(env, owner).storageRoom(bytes, use);
   return r !== null
     ? gitLine(r, env.PUBLIC_ORIGIN?.replace(/\/+$/, "") ?? "")
     : null;

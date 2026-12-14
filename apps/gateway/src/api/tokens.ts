@@ -11,7 +11,7 @@ import { DEFAULT_TOKEN_MS, MAX_TOKEN_MS } from "../accounts/tokens";
 import { TOKEN_PERMISSIONS } from "../auth/actions";
 import { parsePaths } from "../auth/paths";
 import type { Authenticated } from "../auth/authorize";
-import { accountStub, type Env, json } from "../env";
+import { type Env, json, accountStubByLogin } from "../env";
 import { body, fail, optStr, patterns } from "./http";
 
 const iso = (ms: number | null) =>
@@ -112,7 +112,7 @@ export async function tokenRoutes(
   // A session's token lives as long as the session: a token it made would outlive it.
   if (auth.actor.session !== undefined)
     fail(403, "a session token can't manage tokens");
-  const stub = accountStub(env, login);
+  const stub = accountStubByLogin(env, login);
   const target =
     auth.account !== null &&
     auth.account.login.toLowerCase() === login.toLowerCase()
@@ -132,7 +132,7 @@ export async function tokenRoutes(
       ok = target.chain.some((l) => l.id === auth.subject.id);
     if (!ok && owner !== null)
       ok =
-        (await accountStub(env, owner).ownerView(auth.subject.login))
+        (await accountStubByLogin(env, owner).ownerView(auth.subject.login))
           ?.membership?.role === "owner";
     if (!ok) fail(404, "not found");
   }

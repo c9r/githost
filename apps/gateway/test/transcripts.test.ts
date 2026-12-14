@@ -8,7 +8,7 @@ import {
   SELF,
 } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { accountStub, repoStub } from "../src/env";
+import { accountStubByLogin, repoStub } from "../src/env";
 import * as TranscriptsSql from "../src/runners/transcripts-sql";
 
 const ADMIN = {
@@ -263,29 +263,32 @@ describe("a session's transcript", () => {
       });
     const key = part(4);
     expect(await env.PACKS.head(key)).not.toBeNull();
-    await runInDurableObject(accountStub(env, agent), async (_, state) => {
-      const sql = state.storage.sql;
-      // As the record's own prune does past KEEP_SESSIONS.
-      sql.exec("DELETE FROM sessions WHERE id = ?", session);
-      const now = Date.now();
-      expect(TranscriptsSql.prune(sql, agent, now)).toBe(true);
-      expect(TranscriptsSql.get(sql, session).parts).toBe(0);
-      // Kept for reads that listed them, then deleted.
-      expect(await TranscriptsSql.dropGone(sql, env.PACKS, now)).toBe(
-        now + TranscriptsSql.GONE_GRACE_MS,
-      );
-      expect(await env.PACKS.head(key)).not.toBeNull();
-      expect(
-        await TranscriptsSql.dropGone(
-          sql,
-          env.PACKS,
+    await runInDurableObject(
+      accountStubByLogin(env, agent),
+      async (_, state) => {
+        const sql = state.storage.sql;
+        // As the record's own prune does past KEEP_SESSIONS.
+        sql.exec("DELETE FROM sessions WHERE id = ?", session);
+        const now = Date.now();
+        expect(TranscriptsSql.prune(sql, agent, now)).toBe(true);
+        expect(TranscriptsSql.get(sql, session).parts).toBe(0);
+        // Kept for reads that listed them, then deleted.
+        expect(await TranscriptsSql.dropGone(sql, env.PACKS, now)).toBe(
           now + TranscriptsSql.GONE_GRACE_MS,
-        ),
-      ).toBeUndefined();
-      expect(
-        sql.exec("SELECT count(*) AS n FROM transcript_gone").one().n,
-      ).toBe(0);
-    });
+        );
+        expect(await env.PACKS.head(key)).not.toBeNull();
+        expect(
+          await TranscriptsSql.dropGone(
+            sql,
+            env.PACKS,
+            now + TranscriptsSql.GONE_GRACE_MS,
+          ),
+        ).toBeUndefined();
+        expect(
+          sql.exec("SELECT count(*) AS n FROM transcript_gone").one().n,
+        ).toBe(0);
+      },
+    );
     expect(await env.PACKS.head(key)).toBeNull();
     expect(await env.PACKS.head(part(0))).toBeNull();
   });
@@ -301,7 +304,7 @@ describe("a session's transcript", () => {
       await put(runner, session, at, l);
       at += l.length;
     }
-    const stub = accountStub(env, agent);
+    const stub = accountStubByLogin(env, agent);
     const parts = () =>
       runInDurableObject(stub, (_, state) =>
         state.storage.sql
@@ -349,7 +352,7 @@ describe("a session's transcript", () => {
 
   it("keeps the newest bytes: past the most it keeps, the oldest parts go", async () => {
     const { agent, session } = await running("tr-long");
-    await runInDurableObject(accountStub(env, agent), (_, state) => {
+    await runInDurableObject(accountStubByLogin(env, agent), (_, state) => {
       const sql = state.storage.sql;
       const piece = TranscriptsSql.MAX_PIECE;
       const n = TranscriptsSql.MAX_BYTES / piece + 2;
@@ -409,7 +412,7 @@ describe("how long a transcript is kept", () => {
       { ok: true },
       runner,
     );
-    await runInDurableObject(accountStub(env, agent), (_, state) => {
+    await runInDurableObject(accountStubByLogin(env, agent), (_, state) => {
       const sql = state.storage.sql;
       const day = 24 * 3600_000;
       // Its end scheduled the pass for then.
@@ -482,7 +485,7 @@ describe("a program's .githost/config says how its sessions' transcripts are kep
       [a, 7],
       [b, null],
     ] as const)
-      await runInDurableObject(accountStub(env, x.agent), (_, state) => {
+      await runInDurableObject(accountStubByLogin(env, x.agent), (_, state) => {
         expect(TranscriptsSql.keepDays(state.storage.sql, x.session)).toBe(
           days,
         );

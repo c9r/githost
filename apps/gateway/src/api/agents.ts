@@ -27,7 +27,13 @@ import {
   validAgentName,
   validLogin,
 } from "../accounts/names";
-import { accountStub, runnerQueueStub, type Env } from "../env";
+import {
+  runnerQueueStub,
+  type Env,
+  accountStub,
+  accountStubByLogin,
+  ownerStub,
+} from "../env";
 import { actorOf, type EventActor } from "../events/emit";
 import { ownValue } from "../own";
 import { csrf, HttpError } from "./http";
@@ -181,8 +187,7 @@ async function patchUser(c: V3Ctx): Promise<Response> {
     p[k] = s;
   }
   const out =
-    (await accountStub(c.env, a.login).setProfile(p)) ??
-    ghFail(404, "Not Found");
+    (await accountStub(c.env, a).setProfile(p)) ?? ghFail(404, "Not Found");
   return ghJson(
     fullUser(c.origin, {
       id: out.id,
@@ -212,17 +217,20 @@ const owned = (owner: string, raw: string): string =>
     ? raw
     : scopedLogin(owner, raw);
 
-export async function ownerOf(c: V3Ctx, write: boolean): Promise<Owner> {
+export async function ownerOf(
+  c: V3Ctx,
+  write: boolean,
+): Promise<Owner & { id: number }> {
   const org = c.params.org;
   if (org === undefined) {
     const a = me(c);
     if (a.type !== "User") ghFail(403, "only people own agents");
-    return { login: a.login, type: "User" };
+    return { login: a.login, type: "User", id: a.id };
   }
   if (org.toLowerCase() === ACCEPTANCE_ORG && !c.subject.siteAdmin)
     ghFail(404, "Not Found");
   // The anonymous subject's login is empty: it asks as no one.
-  const view = await accountStub(c.env, org).ownerView(
+  const view = await accountStubByLogin(c.env, org).ownerView(
     c.subject.login === "" ? null : c.subject.login,
   );
   if (view === null || view.type !== "Organization")
@@ -250,7 +258,7 @@ async function listMade(c: V3Ctx, me: AccountInfo): Promise<Response> {
   const { rows, total } =
     me.owner === null
       ? { rows: [], total: 0 }
-      : await accountStub(c.env, me.owner).agentsPage(
+      : await ownerStub(c.env, me.owner, me.ownerId).agentsPage(
           after,
           pg.perPage + 1,
           after === "" ? Math.min((pg.page - 1) * pg.perPage, MAX_AGENTS) : 0,
@@ -277,7 +285,7 @@ async function listAgents(c: V3Ctx): Promise<Response> {
   const after = c.url.searchParams.get("after") ?? "";
   const skip = after === "" ? (pg.page - 1) * pg.perPage : 0;
   if (skip >= MAX_AGENTS) return pageResponse(c, pg, [], false);
-  const { rows, total } = await accountStub(c.env, owner.login).agentsPage(
+  const { rows, total } = await accountStub(c.env, owner).agentsPage(
     after,
     pg.perPage + 1,
     skip,
@@ -285,12 +293,10 @@ async function listAgents(c: V3Ctx): Promise<Response> {
   const page = rows.slice(0, pg.perPage);
   const more = rows.length > pg.perPage;
   // What each can reach and when it last pushed: one call to the owner's tenant (every agent of
-  // one owner lives there): an org's id, or the caller's for a person's.
-  // None for a caller with no account: no stats then.
-  const t = owner.id ?? c.subject.id;
+  // one owner lives there), by the owner's id.
   const stats: Record<string, Stats> =
-    page.length > 0 && t !== null
-      ? await tenantStub(c.env, t).agentStats(
+    page.length > 0
+      ? await tenantStub(c.env, owner.id).agentStats(
           page.map((a) => ({ login: a.login, id: a.id })),
         )
       : {};
@@ -450,7 +456,7 @@ async function createAgent(c: V3Ctx): Promise<Response> {
   // Refused, as PATCH /user refuses it, not cut.
   if (name.length > MAX_NAME)
     ghFail(422, `name is at most ${MAX_NAME} characters`);
-  const list = accountStub(c.env, owner.login);
+  const list = ownerStub(c.env, owner.login, owner.id ?? null);
   // Reserve the place first, so a full list never leaves an agent nobody lists.
   const r = await list.addAgent(login);
   if (r === "full") ghFail(422, `an owner has at most ${MAX_AGENTS} agents`);
@@ -502,11 +508,15 @@ async function revokeAgent(c: V3Ctx): Promise<Response> {
   fullCredential(c);
   const owner = await ownerOf(c, true);
   const login = owned(owner.login, param(c, "login"));
-  const list = accountStub(c.env, owner.login);
+  const list = accountStub(c.env, owner);
   if (!(await list.ownsAgent(login))) ghFail(404, "Not Found");
   // The security-critical step first: the agent's credentials end before any list says so; with
   // them, everything below it (V2-2, accounts/cascade.ts): a small subtree before this answers.
-  await accountStub(c.env, login).revokeTree(by(c), CASCADE_BUDGET, true);
+  await accountStubByLogin(c.env, login).revokeTree(
+    by(c),
+    CASCADE_BUDGET,
+    true,
+  );
   await Promise.all([
     list.markAgent(login, true),
     registryWrite(c.env, (r) => r.setRevoked(login, true)),
@@ -526,7 +536,7 @@ async function retireAgent(c: V3Ctx): Promise<Response> {
   fullCredential(c);
   const login = param(c, "login");
   if (!validAccountLogin(login)) ghFail(404, "Not Found");
-  const stub = accountStub(c.env, login);
+  const stub = accountStubByLogin(c.env, login);
   const who = {
     id: c.auth?.account?.id ?? null,
     siteAdmin: c.subject.siteAdmin,
@@ -534,7 +544,7 @@ async function retireAgent(c: V3Ctx): Promise<Response> {
   };
   let r = await stub.retire(by(c), who);
   if ("check" in r) {
-    const view = await accountStub(c.env, r.check).ownerView(
+    const view = await accountStubByLogin(c.env, r.check).ownerView(
       c.subject.login === "" ? null : c.subject.login,
     );
     const owner =
@@ -601,7 +611,7 @@ async function adoptAgent(c: V3Ctx): Promise<Response> {
     );
   const login = param(c, "login");
   if (!validAccountLogin(login)) ghFail(404, "Not Found");
-  const stub = accountStub(c.env, login);
+  const stub = accountStubByLogin(c.env, login);
   const a = await stub.profile();
   if (a === null || a.type !== "Bot") return ghFail(404, "Not Found");
   if (a.retiredAt !== null)
@@ -616,7 +626,9 @@ async function adoptAgent(c: V3Ctx): Promise<Response> {
   let may =
     a.ownerType !== "Organization" && ownerLc === me.login.toLowerCase();
   if (!may && a.ownerType === "Organization") {
-    const view = await accountStub(c.env, ownerLogin).ownerView(me.login);
+    const view = await accountStubByLogin(c.env, ownerLogin).ownerView(
+      me.login,
+    );
     may = view?.type === "Organization" && view.membership?.role === "owner";
   }
   if (!may)
@@ -644,7 +656,7 @@ async function adoptAgent(c: V3Ctx): Promise<Response> {
   if (!(await stub.reparent(to, []))) ghFail(404, "Not Found");
   await Promise.all([
     registryWrite(c.env, (r) => r.setCreator([a.login], me.id)),
-    accountStub(c.env, ownerLogin).setAgentsCreator([a.login], me.login),
+    accountStubByLogin(c.env, ownerLogin).setAgentsCreator([a.login], me.login),
   ]);
   return ghJson({ ...shape(me.login), chain: [to] });
 }
@@ -653,10 +665,10 @@ async function restoreAgent(c: V3Ctx): Promise<Response> {
   fullCredential(c);
   const owner = await ownerOf(c, true);
   const login = owned(owner.login, param(c, "login"));
-  const list = accountStub(c.env, owner.login);
+  const list = accountStub(c.env, owner);
   if (!(await list.ownsAgent(login))) ghFail(404, "Not Found");
   const a =
-    (await accountStub(c.env, login).restore(by(c))) ??
+    (await accountStubByLogin(c.env, login).restore(by(c))) ??
     ghFail(404, "Not Found");
   await Promise.all([
     list.markAgent(login, false),
@@ -688,7 +700,7 @@ async function setAgentLimit(c: V3Ctx): Promise<Response> {
   // A site administrator's person form has no owner to check (the admin token has no account).
   const owner =
     c.params.org !== undefined ? (await ownerOf(c, true)).login : me(c).login;
-  const r = await accountStub(
+  const r = await accountStubByLogin(
     c.env,
     owned(owner, param(c, "login")),
   ).setRateLimit(owner, caps as Exclude<typeof caps, string>);
@@ -711,7 +723,7 @@ async function adminSetLimit(c: V3Ctx): Promise<Response> {
     ghFail(422, "rate_limit is required: an object or null");
   const caps = validCaps(v.rate_limit, limitsOf(c.env), true);
   if (typeof caps === "string") ghFail(422, caps);
-  const r = await accountStub(c.env, param(c, "login")).setRateLimit(
+  const r = await accountStubByLogin(c.env, param(c, "login")).setRateLimit(
     null,
     caps as Exclude<typeof caps, string>,
   );

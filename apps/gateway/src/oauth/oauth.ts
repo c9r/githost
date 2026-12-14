@@ -15,7 +15,13 @@
 // Each request makes a fixed number of subrequests: at most the per-address limiter, one client
 // document fetch (cached per isolate) and one Account DO call.
 
-import { type Env, accountStub, json, publicOrigin } from "../env";
+import {
+  type Env,
+  json,
+  publicOrigin,
+  accountStub,
+  accountStubByLogin,
+} from "../env";
 import { authenticate } from "../auth/authorize";
 import { hookTargetRefusal } from "../hooks/target";
 import { seal, unseal } from "../signin/seal";
@@ -447,7 +453,7 @@ async function token(req: Request, env: Env, url: URL): Promise<Response> {
     );
   if (clientId === "")
     return oauthError(400, "invalid_request", "client_id is required");
-  const owner = accountStub(env, t.login);
+  const owner = accountStubByLogin(env, t.login);
   const out =
     grant === "authorization_code"
       ? await owner.connectorToken({
@@ -495,7 +501,7 @@ async function personal(req: Request, env: Env, url: URL): Promise<Response> {
       { message: "sign in as a person to manage connections" },
       who.badCredentials ? 401 : 403,
     );
-  const owner = accountStub(env, who.account.login);
+  const owner = accountStub(env, who.account);
   const secret = env.AUTH_SECRET ?? "";
   const path = url.pathname;
   if (path === "/api/oauth/request" && req.method === "GET") {

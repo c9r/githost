@@ -2,7 +2,7 @@ import { BINDINGS } from "./bindings";
 import { DEAD_BATCH, deadConsumer } from "./events/dead";
 import { answerStranger } from "./auth/strangers";
 import { CLIENT_IP_HEADER, clientKey } from "./auth/client";
-import { accountStub, type Env, json, publicOrigin, repoStub } from "./env";
+import { type Env, json, publicOrigin, repoStub, accountStub } from "./env";
 import { isJsonObject, type JsonObject, parseJson } from "./json";
 import { prewarm } from "./prewarm";
 import {
@@ -139,15 +139,13 @@ async function acceptance(req: Request, env: Env, url: URL): Promise<Response> {
     const name = body?.name;
     if (typeof name !== "string" || !validAcceptanceLogin(name))
       return json({ error: invalidLogin("invalid name", name) }, 400);
-    if (
-      (await createAccount(env, {
-        login: name,
-        type: "Bot",
-        owner: ACCEPTANCE_ORG,
-      })) === undefined
-    )
-      return json({ error: "agent exists" }, 409);
-    const t = await accountStub(env, name).createToken({
+    const id = await createAccount(env, {
+      login: name,
+      type: "Bot",
+      owner: ACCEPTANCE_ORG,
+    });
+    if (id === undefined) return json({ error: "agent exists" }, 409);
+    const t = await accountStub(env, { id, login: name }).createToken({
       name: "acceptance",
       full: true,
     });

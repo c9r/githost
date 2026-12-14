@@ -24,7 +24,12 @@ import { agentPage } from "../accounts/names";
 import { iso } from "../api/shapes";
 import { ghBody, ghFail, ghJson, type Route, type V3Ctx } from "../api/v3";
 import type { SessionCaller, SessionRefusal } from "../accounts/account";
-import { accountStub, repoStub, runnerQueueStub } from "../env";
+import {
+  repoStub,
+  runnerQueueStub,
+  accountStub,
+  accountStubByLogin,
+} from "../env";
 import { goalDelivery } from "../events/goal";
 import { inboxStub } from "../events/notify";
 import type { EnqueueRefusal } from "./runner-queue-sql";
@@ -331,7 +336,7 @@ async function list(c: V3Ctx): Promise<Response> {
   const login = c.params.agent ?? "";
   const before = Number(c.url.searchParams.get("before") ?? "");
   const limit = Number(c.url.searchParams.get("per_page") ?? "30");
-  const out = await accountStub(c.env, login).sessionList(
+  const out = await accountStubByLogin(c.env, login).sessionList(
     by,
     Number.isInteger(limit) && limit > 0 ? limit : 30,
     Number.isFinite(before) && before > 0 ? before : undefined,
@@ -361,7 +366,7 @@ async function open(
   // Left out, a renew keeps its session's goal; null clears it.
   const goal = "goal" in b ? goalOf(b.goal) : undefined;
   const message = messageOf(b.message);
-  const agent = accountStub(c.env, login);
+  const agent = accountStubByLogin(c.env, login);
   const id = sessionId();
   // The repositories the runner clones into the agent's folder: those named, else the goal's.
   const named = reposOf(b.repos);
@@ -494,10 +499,10 @@ async function renew(c: V3Ctx): Promise<Response> {
   const old = idParam(c);
   // The runner is the old session's: read it (one call) before the start records anything.
   const by = caller(c);
-  const view = await accountStub(c.env, c.params.agent ?? "").sessionList(
-    by,
-    5,
-  );
+  const view = await accountStubByLogin(
+    c.env,
+    c.params.agent ?? "",
+  ).sessionList(by, 5);
   const s = view?.sessions.find((x) => x.id === old);
   if (s === undefined) return ghFail(404, "no such live session");
   return open(c, {
@@ -510,7 +515,7 @@ async function renew(c: V3Ctx): Promise<Response> {
 async function stop(c: V3Ctx): Promise<Response> {
   const by = caller(c);
   const id = idParam(c);
-  const agent = accountStub(c.env, c.params.agent ?? "");
+  const agent = accountStubByLogin(c.env, c.params.agent ?? "");
   const s = await agent.stopSession(id, by);
   if ("refused" in s) return agentRefused(s.refused);
   if (s.state !== "stopping") {
@@ -548,7 +553,7 @@ async function setRole(
   id: string,
   b: Record<string, unknown>,
 ): Promise<Response> {
-  const agent = accountStub(c.env, c.params.agent ?? "");
+  const agent = accountStubByLogin(c.env, c.params.agent ?? "");
   const role = roleOf(b.role) ?? null;
   let guide: Guide | null = null;
   if (role !== null) {
@@ -595,12 +600,10 @@ async function setGoal(c: V3Ctx): Promise<Response> {
   if (!("goal" in b)) return setRole(c, by, id, b);
   const goal = goalOf(b.goal);
   const message = messageOf(b.message);
-  const out = await accountStub(c.env, c.params.agent ?? "").setSessionGoal(
-    id,
-    by,
-    goal,
-    message,
-  );
+  const out = await accountStubByLogin(
+    c.env,
+    c.params.agent ?? "",
+  ).setSessionGoal(id, by, goal, message);
   if ("refused" in out) return agentRefused(out.refused);
   // A running session hears it at once (events/goal.ts): one line in the agent's Inbox, settled
   // there, unless the agent set it itself. 1 subrequest.
@@ -628,7 +631,10 @@ async function setGoal(c: V3Ctx): Promise<Response> {
 async function wake(c: V3Ctx): Promise<Response> {
   const by = caller(c);
   const id = idParam(c);
-  const s = await accountStub(c.env, c.params.agent ?? "").wakeable(id, by);
+  const s = await accountStubByLogin(c.env, c.params.agent ?? "").wakeable(
+    id,
+    by,
+  );
   if ("refused" in s) return agentRefused(s.refused);
   const queued = await runnerQueueStub(c.env, s.runner).enqueue(
     { kind: "wake", agent: s.jobAgent, session: id, by: by.login },
@@ -659,11 +665,10 @@ async function transcript(c: V3Ctx): Promise<Response> {
   const limit =
     lim === null ? Infinity : /^\d{1,8}$/.test(lim) ? Number(lim) : 0;
   if (limit < 1) return ghFail(422, "limit is a number of bytes, at least 1");
-  const p = await accountStub(c.env, c.params.agent ?? "").transcriptPage(
-    by,
-    id,
-    from,
-  );
+  const p = await accountStubByLogin(
+    c.env,
+    c.params.agent ?? "",
+  ).transcriptPage(by, id, from);
   if (p === null) return ghFail(404, "Not Found");
   let room = limit;
   const slices: { key: string; offset: number; length: number; end: number }[] =
@@ -779,11 +784,11 @@ async function usage(c: V3Ctx): Promise<Response> {
     return ghFail(422, `turns is a list of at most ${MAX_TURNS} turns`);
   const turns = (b.turns as unknown[]).map(turnOf);
   // `/user/sessions/:id/usage`: the caller's own.
-  const out = await accountStub(c.env, c.params.agent ?? a.login).sessionUsage(
-    { login: a.login, session: c.auth?.actor.session },
-    id,
-    turns,
-  );
+  const out = await (
+    c.params.agent === undefined
+      ? accountStub(c.env, a)
+      : accountStubByLogin(c.env, c.params.agent)
+  ).sessionUsage({ login: a.login, session: c.auth?.actor.session }, id, turns);
   if ("refused" in out)
     return out.refused === "not-allowed"
       ? ghFail(

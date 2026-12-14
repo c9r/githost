@@ -2,7 +2,7 @@
 // can() reads) and the org's team_repos copy (GET /orgs/:org/teams/:slug/repos). The org is
 // written first, and refuses a team it doesn't have.
 import type { Role } from "../auth/actions";
-import { accountStub, type Env, repoStub } from "../env";
+import { type Env, repoStub, accountStubByLogin } from "../env";
 import type { Actor } from "../repo";
 import type { RepoName } from "./names";
 
@@ -14,7 +14,7 @@ export async function setTeamGrant(
   role: Role | null,
   by?: Actor,
 ): Promise<"ok" | "no team"> {
-  const t = await accountStub(env, repo.owner).recordTeamRepo(
+  const t = await accountStubByLogin(env, repo.owner).recordTeamRepo(
     slug,
     repo.full,
     role,

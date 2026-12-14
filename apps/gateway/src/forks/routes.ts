@@ -6,7 +6,13 @@
 // fixed number of subrequests: authorize (3), the owner check (≤1), the parent snapshot, the
 // Registry claim and the new Repo DO (createRepo, 2), the ledger, and the fork's init: ≤10.
 import { parseJson, isJsonObject, type JsonObject } from "../json";
-import { type Env, accountStub, json, publicOrigin, repoStub } from "../env";
+import {
+  type Env,
+  json,
+  publicOrigin,
+  repoStub,
+  accountStubByLogin,
+} from "../env";
 import { ghError, type Route, type V3Ctx } from "../v3mount";
 import { authorize } from "../auth/authorize";
 import { fineGrainedWrite } from "../auth/can";
@@ -107,7 +113,9 @@ async function createFork(c: V3Ctx): Promise<Response> {
   if (!(validLogin(owner) || validAcceptanceLogin(owner)))
     return invalid("organization");
   if (!s.siteAdmin && owner.toLowerCase() !== login?.toLowerCase()) {
-    const view = await accountStub(c.env, owner).ownerView(login ?? null);
+    const view = await accountStubByLogin(c.env, owner).ownerView(
+      login ?? null,
+    );
     if (view?.membership?.role !== "owner")
       return ghError(
         403,

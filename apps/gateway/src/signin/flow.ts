@@ -22,7 +22,13 @@ import {
   HOST_SESSION_COOKIE,
   SESSION_COOKIE,
 } from "../auth/credentials";
-import { accountStub, type Env, publicOrigin, timingSafeEqual } from "../env";
+import {
+  type Env,
+  publicOrigin,
+  timingSafeEqual,
+  accountStub,
+  accountStubByLogin,
+} from "../env";
 import {
   type External,
   authorizeUrl,
@@ -378,7 +384,9 @@ async function callback(
   if (r.login !== null) {
     if (claim && !r.claimed)
       return redirect(errorPage("claim", "claimed"), [done]);
-    const s = await accountStub(env, r.login).openSession({ admin: r.claimed });
+    const s = await accountStubByLogin(env, r.login).openSession({
+      admin: r.claimed,
+    });
     if (s === null) return redirect(errorPage(intent, "account"), [done]);
     return redirect(
       r.claimed ? "/settings/instance/sign-in?claimed=1" : flow.x,
@@ -465,14 +473,15 @@ async function join(
       return redirect(errorPage("signin", "linked"), [done]);
     return redirect(refusedUrl(r.error, pending.ext), [done]);
   }
-  await accountStub(env, login).create({
+  const mine = accountStub(env, { id: r.id, login });
+  await mine.create({
     id: r.id,
     login,
     type: "User",
     name: pending.ext.name.slice(0, 200),
     siteAdmin: r.admin,
   });
-  const s = await accountStub(env, login).openSession();
+  const s = await mine.openSession();
   const done = clearCookie(JOIN_COOKIE, origin);
   if (s === null) return redirect(errorPage("signin", "account"), [done]);
   return redirect(

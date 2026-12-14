@@ -7,7 +7,7 @@ import {
   runInDurableObject,
 } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { accountStub, repoStub } from "../src/env";
+import { accountStubByLogin, repoStub } from "../src/env";
 import type { Repo } from "../src/repo";
 import type { Account } from "../src/accounts/account";
 import {
@@ -199,7 +199,7 @@ describe("outbox prune", () => {
   });
 
   it("runs from an organization's Account DO alarm", async () => {
-    const stub = accountStub(env, "ret-org");
+    const stub = accountStubByLogin(env, "ret-org");
     const now = Date.now();
     await runInDurableObject(stub, async (_: Account, state) => {
       put(state.storage.sql, 5, now - OUTBOX_KEEP_MS - DAY, 1);
@@ -371,7 +371,7 @@ describe("notification threads", () => {
 describe("personal access tokens", () => {
   it("revoked or expired ones go 90 days after they ended; live ones and sessions stay", async () => {
     const { ENDED_TOKEN_KEEP_MS } = await import("../src/accounts/account");
-    const stub = accountStub(env, "ret-tokens");
+    const stub = accountStubByLogin(env, "ret-tokens");
     const now = Date.now();
     const gone = now - ENDED_TOKEN_KEEP_MS - DAY;
     await runInDurableObject(stub, async (_: Account, state) => {
