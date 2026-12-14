@@ -44,7 +44,9 @@ Three ways, each shown with its `via`:
   invalid trailer is ignored, and the push says how many: `remote: provenance: sessions_ignored=N`.
 - **A push option** (`push`): `git push -o session=<url>` (given twice, the last wins) applies
   to every commit the push brings in, and is recorded on the push's ref updates. An invalid one refuses the whole push
-  (`remote: session: …`, every ref rejected): nothing moves.
+  (`remote: session: …`, every ref rejected): nothing moves. A push made with an agent's
+  session token ([Runners](runners.md#session-tokens)) and no `-o session=` counts as one with
+  that githost session's own URL, `<host>/agents/<agent>/sessions/<id>`, its run page.
 - **The API** (`api`): `POST /api/v3/repos/{owner}/{repo}/provenance/sessions`
   `{"commits": [<sha>, …≤100], "session": "<url>"}` → 201 `{session, via, commits}`.
 

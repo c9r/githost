@@ -32,7 +32,11 @@ import {
 import { type PushCheck, protectedPush } from "./pulls/push";
 import type { Authorized } from "./auth/authorize";
 import { repoHtmlUrl, type RepoRef } from "./accounts/names";
-import { sessionError, validateSession } from "./provenance/session";
+import {
+  githostSessionUrl,
+  sessionError,
+  validateSession,
+} from "./provenance/session";
 import { type PushPaths, remoteLines } from "./overlap/store";
 import { judge, SKIP_OPTION, specHeader } from "./pushhooks/push";
 import type { EngineHooks } from "./pushhooks/types";
@@ -550,6 +554,10 @@ export async function receivePack(
     }
     session = v.href;
   }
+  // A push made with an agent's session token (gha_) came from that githost session: unless it
+  // names another, that's its session (runners/sessions-routes.ts; the run page's URL).
+  if (session === null && auth.actor.session !== undefined && origin !== "")
+    session = githostSessionUrl(origin, agent, auth.actor.session);
   // Plans: a pack bigger than the storage the owner's plan has left is refused whole,
   // before any ref moves; nothing of it is kept.
   if (
