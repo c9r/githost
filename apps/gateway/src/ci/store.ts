@@ -3770,6 +3770,9 @@ async function ciOpRaw(
  * repository's full name, from the Repo DO's own identity: the alarm has no request to name it,
  * and the store names the repository in everything it builds (URLs, node ids, dispatches).
  */
+/** How soon CI's alarm step runs again after one that threw (ciAlarm). */
+export const CI_ALARM_RETRY_MS = 60_000;
+
 export async function ciAlarm(
   storage: DurableObjectStorage,
   env: Env,
@@ -3793,9 +3796,19 @@ export async function ciAlarm(
   const changes = totalChanges(sql);
   const s = new CiStore(storage, env, repo);
   // Dispatches no runner has taken yet, a few per alarm; then the watchdog (which re-arms).
-  const { trySend } = await import("./runner");
-  await s.retryDispatches((d) => trySend(env, d));
-  await s.watchdog();
+  // Whatever throws on the way, CI's work stays due: look again in a minute (CI_ALARM_RETRY_MS),
+  // or it waits for whatever alarm another pass sets next, and an idle repository may set none.
+  // Then throw on, for the Repo DO's alarm to log.
+  try {
+    const { trySend } = await import("./runner");
+    await s.retryDispatches((d) => trySend(env, d));
+    await s.watchdog();
+  } catch (e) {
+    const retry = Date.now() + CI_ALARM_RETRY_MS;
+    const at = await storage.getAlarm();
+    if (at === null || at > retry) await storage.setAlarm(retry);
+    throw e;
+  }
   if (totalChanges(sql) === changes) {
     sql.exec(
       "INSERT OR REPLACE INTO ci_meta (k, v) VALUES ('burned', ?)",

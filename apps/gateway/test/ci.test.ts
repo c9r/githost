@@ -12,6 +12,7 @@ import type { Repo } from "../src/repo";
 import { verifyJobToken } from "../src/auth/jobtoken";
 import {
   bumpCiVersion,
+  CI_ALARM_RETRY_MS,
   ciAlarm,
   ciOp,
   CiStore,
@@ -81,6 +82,39 @@ describe("a freshly created repository's alarm", () => {
       expect(said.filter((l) => l.includes("ci watchdog"))).toEqual([]);
     } finally {
       errors.mockRestore();
+    }
+  });
+});
+
+describe("an alarm turn whose CI step throws", () => {
+  it("re-arms a minute out, so CI's work isn't left until another pass's alarm, and throws on", async () => {
+    const stub = fresh();
+    await register(stub);
+    const watchdog = vi
+      .spyOn(CiStore.prototype, "watchdog")
+      .mockRejectedValue(new Error("sweep failed"));
+    try {
+      const at = await runInDurableObject(stub, async (_: Repo, state) => {
+        await state.storage.deleteAlarm();
+        const before = Date.now();
+        await expect(
+          ciAlarm(state.storage, env, "acceptance/x"),
+        ).rejects.toThrow("sweep failed");
+        return { before, at: await state.storage.getAlarm() };
+      });
+      expect(at.at).not.toBeNull();
+      expect(at.at!).toBeGreaterThanOrEqual(at.before + CI_ALARM_RETRY_MS);
+      expect(at.at!).toBeLessThanOrEqual(Date.now() + CI_ALARM_RETRY_MS);
+      // An alarm already due sooner is left as it is.
+      const kept = await runInDurableObject(stub, async (_: Repo, state) => {
+        const soon = Date.now() + 5000;
+        await state.storage.setAlarm(soon);
+        await ciAlarm(state.storage, env, "acceptance/x").catch(() => {});
+        return { soon, at: await state.storage.getAlarm() };
+      });
+      expect(kept.at).toBe(kept.soon);
+    } finally {
+      watchdog.mockRestore();
     }
   });
 });
