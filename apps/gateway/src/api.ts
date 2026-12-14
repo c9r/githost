@@ -1172,16 +1172,26 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
       // that make agents"), from the verify already made.
       ...(auth.account?.type === "Bot"
         ? {
+            // With ids: names may be reused later (an agent retired, another of its name).
             owner:
               auth.account.owner !== null
                 ? {
                     login: auth.account.owner,
-                    type: auth.account.ownerType ?? "User",
+                    id: auth.account.ownerId,
+                    // Null for an agent made before its owner's type was kept, as /users/:agent says.
+                    type: auth.account.ownerType ?? null,
                   }
                 : null,
-            creator: auth.account.creator?.login ?? null,
+            creator:
+              auth.account.creator !== null
+                ? {
+                    login: auth.account.creator.login,
+                    id: auth.account.creator.id,
+                  }
+                : null,
             chain: auth.account.chain.map((l) => ({
               login: l.login,
+              id: l.id,
               type: l.type,
             })),
           }
