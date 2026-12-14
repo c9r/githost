@@ -12,7 +12,7 @@ import StateLabel from "../StateLabel.astro";
 import Time from "../Time.astro";
 import { issuePath, sessionPath, sessionsPath } from "../../lib/format";
 import { issueFilePath } from "../../lib/record";
-import { goalWords, type AgentSession, type Compact } from "../../lib/sessions";
+import { goalWords, usageWords, type AgentSession, type Compact, type Usage } from "../../lib/sessions";
 
 interface Props {
   agent: string;
@@ -20,10 +20,12 @@ interface Props {
   /** The live session (compact.session's). */
   live?: AgentSession | undefined;
   runner?: string | null | undefined;
+  /** What its harness reported using across all its sessions (its budget goes beside it). */
+  usage?: Usage | null | undefined;
   /** The viewer may start, stop, renew and wake it (the server still decides). */
   canAct: boolean;
 }
-const { agent, compact, live, runner, canAct } = Astro.props;
+const { agent, compact, live, runner, canAct, usage = null } = Astro.props;
 const state = compact.state;
 const none = state === "none" || live === undefined;
 const goal = live?.goal ?? null;
@@ -42,6 +44,9 @@ const goal = live?.goal ?? null;
   )}
   {state === "unheard" && (
     <p class="sc-why">Nothing has taken its messages{live?.unheardSince ? <> since <Time at={live.unheardSince} /></> : null}. Its githost plugin is usually missing or stopped; renewing starts it fresh.</p>
+  )}
+  {usage !== null && (
+    <p class="sc-use"><span class="sc-use-k">Reported use</span> {usageWords(usage, false)}</p>
   )}
   {canAct && (
     <div class="sc-acts">
@@ -67,6 +72,8 @@ const goal = live?.goal ?? null;
   .sc-since { font-size: var(--text-meta); color: var(--fg-muted); }
   .sc-facts { font-size: var(--text-sm); }
   .sc-why { font-size: var(--text-meta); color: var(--fg-muted); }
+  .sc-use { font-size: var(--text-meta); color: var(--fg-muted); }
+  .sc-use-k { color: var(--fg-default); }
   .sc-acts { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-1); }
   .sc-acts form { display: contents; }
 </style>
