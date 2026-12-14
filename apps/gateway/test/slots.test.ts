@@ -16,9 +16,11 @@ import repoMutesLowercase from "../migrations/push/0004-repo-mutes-lowercase.sql
 import watchesLowercase from "../migrations/inbox/0009-watches-lowercase.sql";
 import { retainBy } from "../src/retention";
 import { watchFacets } from "../src/watches/store";
+import { goalDelivery } from "../src/events/goal";
 import {
   deliverSlot,
   dropSlotsOfRepo,
+  NO_REPO,
   dueSlots,
   fireSlot,
   lookSlot,
@@ -102,7 +104,7 @@ describe("settling", () => {
   it("NOTIFY_SETTLE: 0 fires at once, a factor scales every wait and the ceiling, anything else is production's", () => {
     expect(settleOf("0")).toEqual(IMMEDIATE);
     expect(settleOf("0.1")).toEqual({
-      ms: { comment: 500, file: 3_000, board: 6_000, watch: 6_000 },
+      ms: { comment: 500, file: 3_000, board: 6_000, watch: 6_000, goal: 500 },
       ceiling: 30_000,
     });
     for (const v of [undefined, "", "1", "2", "-1", "x"])
@@ -1313,5 +1315,86 @@ describe("the record pass's reasons: issue files, you're next, a goal closed", (
       expect(fireDue(sql, T + 30_001)).toEqual([]);
       expect(threads(sql)).toEqual([]);
     });
+  });
+});
+
+describe("a session's goal (events/goal.ts)", () => {
+  const session = (
+    goal: { repo: string; number: number } | null,
+    v: number,
+  ) => ({
+    id: "s1",
+    goal,
+    goalVersion: v,
+  });
+  const line = (
+    agent: string,
+    goal: { repo: string; number: number } | null,
+    was: typeof goal,
+    v: number,
+    by = "maya",
+  ) => goalDelivery({ agent, session: session(goal, v), was, by, at: T + v })!;
+
+  it("is one line for the agent, offered even to a token narrowed to other repositories", async () => {
+    const { login, stub } = inbox();
+    await stub.deliver(line(login, { repo: "acme/web", number: 3 }, null, 1));
+    const d = (await stub.take(login, 0, ["acme/api"])).delivery;
+    expect(
+      d?.lines.map((l) => [
+        l.reason,
+        l.subject.type,
+        l.subject.repo,
+        l.subject.title,
+        l.change,
+      ]),
+    ).toEqual([
+      ["goal", "session", "", "Goal: acme/web#3", "goal: acme/web#3 by maya"],
+    ]);
+    await stub.ack(d!.id, ["acme/api"]);
+    expect((await stub.take(login, 0)).delivery).toBeNull();
+    // Cleared: news too.
+    await stub.deliver(line(login, null, { repo: "acme/web", number: 3 }, 2));
+    expect(
+      (await stub.take(login, 0)).delivery?.lines.map((l) => l.change),
+    ).toEqual(["goal cleared by maya"]);
+  });
+
+  it("corrected twice in a few seconds is one line; set and set back is none", async () => {
+    const { login, run } = inbox();
+    const A = { repo: "acme/web", number: 3 };
+    const B = { repo: "acme/web", number: 4 };
+    await run((sql) => {
+      const put = (d: Delivery, t: number) =>
+        deliverSlot(sql, { ...d, repo: NO_REPO, reason: "goal" }, t, SETTLE);
+      put(line(login, A, null, 1), T);
+      put(line(login, B, A, 2), T + 2_000);
+      const fired = fireDue(sql, T + 10_000);
+      expect(fired.map((f) => f.change.text)).toEqual([
+        "goal: acme/web#4 by maya",
+      ]);
+    });
+
+    // Another agent's goal set and set back within the settle: nothing.
+    const other = inbox();
+    await other.run((sql) => {
+      const put = (d: Delivery, t: number) =>
+        deliverSlot(sql, { ...d, repo: NO_REPO, reason: "goal" }, t, SETTLE);
+      put(line(other.login, B, A, 3), T + 20_000);
+      put(line(other.login, A, B, 4), T + 21_000);
+      expect(fireDue(sql, T + 40_000)).toEqual([]);
+      expect(threads(sql)).toEqual([]);
+    });
+  });
+
+  it("the agent setting its own goal is told nothing", () => {
+    expect(
+      goalDelivery({
+        agent: "scribe",
+        session: session(null, 1),
+        was: null,
+        by: "Scribe",
+        at: T,
+      }),
+    ).toBeUndefined();
   });
 });

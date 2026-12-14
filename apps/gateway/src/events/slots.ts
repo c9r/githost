@@ -33,7 +33,7 @@ export interface SlotState {
 /** facet → [value, version, tag]. In `now` the tag is the reason that set it; in `seen`, "w" (the state before the first change told) or anything else (read). */
 type Held = Record<string, [string, number, string]>;
 
-export type SettleKind = "comment" | "file" | "board" | "watch";
+export type SettleKind = "comment" | "file" | "board" | "watch" | "goal";
 
 export interface Settle {
   ms: Record<SettleKind, number>;
@@ -43,13 +43,20 @@ export interface Settle {
 
 /** The thesis's starting values, to tune by measurement on the program's own traffic. */
 export const SETTLE: Settle = {
-  ms: { comment: 5_000, file: 30_000, board: 60_000, watch: 60_000 },
+  // A goal: corrected twice in a few seconds is one line.
+  ms: {
+    comment: 5_000,
+    file: 30_000,
+    board: 60_000,
+    watch: 60_000,
+    goal: 5_000,
+  },
   ceiling: 300_000,
 };
 
 /** No wait (env NOTIFY_SETTLE=0): tests and local suites that read notifications right after acting. */
 export const IMMEDIATE: Settle = {
-  ms: { comment: 0, file: 0, board: 0, watch: 0 },
+  ms: { comment: 0, file: 0, board: 0, watch: 0, goal: 0 },
   ceiling: 0,
 };
 
@@ -72,6 +79,7 @@ export function kindOf(reason: string): SettleKind {
   if (reason === "comment" || reason === "mention" || reason === "team_mention")
     return "comment";
   if (reason === "watch") return "watch";
+  if (reason === "goal") return "goal";
   if (reason === "next") return "board";
   return "file";
 }
@@ -82,6 +90,8 @@ export type Change =
   | { kind: "review_requested"; on: boolean }
   | { kind: "comments"; count: number }
   | { kind: "mentioned" }
+  /** A session's goal now (`owner/name#12`, `owner/name:path`), or "" cleared. */
+  | { kind: "goal"; to: string }
   | { kind: "edited"; field: "title" | "body" | "labels" | "milestone" }
   | { kind: "state"; to: "open" | "closed" }
   | {
@@ -130,6 +140,7 @@ export interface Settled {
  * assignment) above what's said to you, so an ask never folds silently under a comment.
  */
 const PRIORITY = [
+  "goal",
   "delegated",
   "decision",
   "review_requested",
@@ -552,7 +563,8 @@ export function fireSlot(
   // every ring). It rings again only when what's asked of you rises: a review request or an
   // assignment after comments. The fold keeps the thread's time and reason, and the slot's
   // `fired` token, so no channel offers it again.
-  if (open && rank(reason) >= rank(thread.reason)) {
+  // A goal never folds: it's the session's instruction now, and each settled change replaces it.
+  if (open && reason !== "goal" && rank(reason) >= rank(thread.reason)) {
     sql.exec(
       "UPDATE threads SET subject = ?, actor = ?, retired_mention = ?, watch = ? WHERE key = ?",
       JSON.stringify(subject),
@@ -711,6 +723,8 @@ function changeOf(
       };
     case "top":
       return { kind: "next", on: to === "1" };
+    case "goal":
+      return { kind: "goal", to };
     default:
       return { kind: "event", reason };
   }
@@ -738,6 +752,8 @@ function say(c: Change): string {
       return `${c.total === 1 ? "1 path" : `${c.total} paths`} changed ${short(c.from)}..${short(c.to)}`;
     case "next":
       return c.on ? "you're next" : "no longer next";
+    case "goal":
+      return c.to === "" ? "goal cleared" : `goal: ${c.to}`;
     case "event":
       return c.reason.replace(/_/g, " ");
   }
@@ -809,6 +825,7 @@ const LINE_TYPES: Record<string, string> = {
   // An issue file is an issue to its reader: the line names its path instead of a number.
   File: "issue",
   PullRequest: "pull_request",
+  Session: "session",
   Commit: "watch",
 };
 
@@ -829,13 +846,26 @@ export function inScope(col: string, scope: Scope): [string, string[]] {
       ];
 }
 
+/**
+ * A subject with no repository (a session's goal, subject type Session): its slot and thread
+ * carry this, repo_name ''. It needs no readability check (no tenant), is out of GitHub's list
+ * as an account notice is, and only the recipient's own channel offers it.
+ */
+export const NO_REPO: RepoRef = { id: 0, full_name: "", visibility: "private" };
+
+/** The agents' channel within `scope`: a narrowed token's repositories, and what has none (a goal). */
+function channelScope(scope: Scope): [string, string[]] {
+  const [w, wa] = inScope("th.repo_name", scope);
+  return scope === undefined ? [w, wa] : [`(${w} OR th.repo_name = '')`, wa];
+}
+
 /** The ready slots as lines (at most DELIVERY_LINES), and how many more are ready, within `scope`. */
 export function readyLines(
   sql: SqlStorage,
   t: number,
   scope?: Scope,
 ): { lines: (Line & { key: string; token: string })[]; more: number } {
-  const [w, wa] = inScope("th.repo_name", scope);
+  const [w, wa] = channelScope(scope);
   const rows = sql
     .exec<{
       key: string;
@@ -915,10 +945,15 @@ export function leaseLines(
 
 /** The delivery `id` reached the agent: each of its slots still at the token it carried is delivered. */
 export function ackDelivery(sql: SqlStorage, id: string, scope?: Scope): void {
-  const [w, wa] = inScope("th.repo_name", scope);
+  const [w, wa] = channelScope(scope);
   const rows = sql
-    .exec<{ key: string; lease: string; fired: string | null }>(
-      `SELECT s.key, s.lease, s.fired FROM slots s JOIN threads th ON th.key = s.key
+    .exec<{
+      key: string;
+      lease: string;
+      fired: string | null;
+      repo_name: string;
+    }>(
+      `SELECT s.key, s.lease, s.fired, th.repo_name FROM slots s JOIN threads th ON th.key = s.key
        WHERE substr(s.lease, 1, ?) = ? AND ${w}`,
       id.length + 1,
       `${id}\t`,
@@ -933,6 +968,15 @@ export function ackDelivery(sql: SqlStorage, id: string, scope?: Scope): void {
       token,
       r.key,
     );
+    // A goal heard is read (events/goal.ts): the next change counts from it, so a goal set and
+    // then cleared is two lines, not none. Only when nothing newer waits in the slot.
+    if (r.repo_name === "" && r.fired === token) {
+      sql.exec(
+        "UPDATE slots SET seen = now, by = '[]' WHERE key = ? AND due IS NULL",
+        r.key,
+      );
+      sql.exec("UPDATE threads SET unread = 0 WHERE key = ?", r.key);
+    }
   }
 }
 

@@ -59,6 +59,8 @@ export function whyOf(s: Pick<Settled, "reason" | "actor" | "change">): string {
       return "You're next";
     case "goal_closed":
       return "Goal closed: confirm it";
+    case "goal":
+      return "Your goal";
     case "subscribed":
     case "manual":
       return "Subscribed";
@@ -105,6 +107,8 @@ export function changeOf(c: Change, reason: string): string | undefined {
     case "next":
       if (c.on && reason === "next") return undefined;
       return c.on ? "you're next" : "no longer next";
+    case "goal":
+      return c.to === "" ? "cleared" : c.to;
     case "event":
       return c.reason.replace(/_/g, " ");
   }

@@ -13,12 +13,15 @@
 //
 // Each: the caller's verify, the agent's Account DO (which tells the owner's list, in its own
 // invocation), the runner's queue, and at most one more agent call to undo when the runner
-// refuses: ≤ 4 subrequests. A transcript page: the verify, the agent, and ≤ PAGE_PARTS (8) R2
+// refuses: ≤ 4 subrequests. PATCH (a goal set anew) has no undo, and tells the agent's Inbox
+// instead (events/goal.ts): ≤ 4. A transcript page: the verify, the agent, and ≤ PAGE_PARTS (8) R2
 // gets: ≤ 10.
 import { iso } from "../api/shapes";
 import { ghBody, ghFail, ghJson, type Route, type V3Ctx } from "../api/v3";
 import type { SessionCaller, SessionRefusal } from "../accounts/account";
 import { accountStub, runnerQueueStub } from "../env";
+import { goalDelivery } from "../events/goal";
+import { inboxStub } from "../events/notify";
 import type { EnqueueRefusal } from "./runner-queue-sql";
 import type { Goal } from "./runners";
 import type { Compact, SessionRow } from "./sessions-sql";
@@ -328,6 +331,16 @@ async function setGoal(c: V3Ctx): Promise<Response> {
     message,
   );
   if ("refused" in out) return agentRefused(out.refused);
+  // A running session hears it at once (events/goal.ts): one line in the agent's Inbox, settled
+  // there, unless the agent set it itself. 1 subrequest.
+  const line = goalDelivery({
+    agent: out.agent,
+    session: out.session,
+    was: out.was,
+    by: by.login,
+    at: Date.now(),
+  });
+  if (line !== undefined) await inboxStub(c.env, out.agent).deliver(line);
   // The goal stands whether or not the runner takes the wake (revoked, say): `waking` says which.
   const waking =
     out.session.state === "asleep" &&
