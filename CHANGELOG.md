@@ -11,6 +11,7 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
+- **API — CI caches:** `DELETE …/actions/caches?key=` deletes at most 1,000 matching caches a call, as before, and now says how many still match in `remaining`: call again until it's 0. Before, the rest were left with nothing saying so. docs/selfhost/retention.md now also lists what's kept to a count: an agent's 200 newest ended sessions, a runner's 200 newest done jobs, and 50 waiting pushes per device. No action needed.
 - **Development:** the machine-wide cap on test serves is 12, up from 6 (`GITHOST_SERVE_SLOTS`). Short suites no longer wait an hour behind long ones. No action needed.
 
 - **Feature — issues:** `GET /issues` lists the numbered issue files beside database issues and pull requests, in one sort with one page and one `Link`, so `gh issue list` shows them. State, labels, assignee, creator, mentioned and since filter the files too; a milestone (other than `none`) or `pulls=true` leaves them out ([docs/api/record.md](docs/api/record.md#numbers-for-issue-files)). A conversation's subject also says `diverged`, as the board's cards do.
