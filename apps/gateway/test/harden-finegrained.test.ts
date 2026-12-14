@@ -341,6 +341,10 @@ describe("fine-grained tokens on lists and feeds", () => {
     expect([
       ...repos(await feed("/api/agents/fgo/activity?last=200", ro)),
     ]).toEqual([`${ORG}/one`]);
+    // The feed's agent filter matches the login under any casing.
+    expect([
+      ...repos(await feed("/api/agents/FGO/activity?last=200", ro)),
+    ]).toEqual([`${ORG}/one`]);
     const pulls = await call<{ pulls: { repo: string }[] }>(
       "GET",
       "/api/pulls?state=all&limit=100",

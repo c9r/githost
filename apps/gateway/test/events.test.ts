@@ -210,6 +210,32 @@ describe("queues", () => {
       ["other", "author"],
       ["trig", "ci_activity"],
     ]);
+    out.length = 0;
+    // `@trig` typed by `Trig` is still the actor's own act: a look, not a mention.
+    await notifyConsumer(
+      fakeBatch("githost-notify", [
+        fakeMessage(
+          {
+            ...ev(false),
+            id: "n:case",
+            actor: { id: 0, login: "Trig", type: "Bot" },
+            notify: {
+              subject: { type: "Issue", number: 1, title: "t", url: "/x" },
+              participants: [
+                { login: "trig", reason: "mention" },
+                { login: "other", reason: "author" },
+              ],
+            },
+          },
+          1,
+        ),
+      ]),
+      e,
+    );
+    expect(out.map((d) => [d.login.toLowerCase(), d.reason])).toEqual([
+      ["other", "author"],
+      ["trig", undefined],
+    ]);
   });
 
   it("notify expands @org/team participants (team_mention) through the same tenant call; direct reasons win", async () => {

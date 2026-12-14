@@ -27,6 +27,7 @@ import tenant0013 from "../migrations/tenant/0013-member-left.sql";
 import tenant0014 from "../migrations/tenant/0014-applied-prefix.sql";
 import tenant0015 from "../migrations/tenant/0015-team-resync.sql";
 import tenant0016 from "../migrations/tenant/0016-seq-marks.sql";
+import tenant0017 from "../migrations/tenant/0017-feed-agent-nocase.sql";
 import { accountStub, registry, repoStub, tenantStub } from "./env";
 import { REACH_PAGE, REACH_RESEND_MS } from "./registry";
 import type { RepoRow as SearchRepoRow, Search } from "./search/meta";
@@ -100,6 +101,8 @@ export const TENANT_MIGRATIONS: readonly Migration[] = [
   { aspect: "tenant", version: 15, name: "team-resync", sql: tenant0015 },
   // Which seq_early rows are applied events and which are notify's marks of seqs seen (advance).
   { aspect: "tenant", version: 16, name: "seq-marks", sql: tenant0016 },
+  // The feed\'s ?agent= under any casing of the login (feed_agent_nocase).
+  { aspect: "tenant", version: 17, name: "feed-agent-nocase", sql: tenant0017 },
 ];
 
 type TeamPage = {
@@ -1794,7 +1797,7 @@ export class Tenant extends CountedDurableObject<Env> {
     const where = ["x.seq > ?", v.where];
     const args: unknown[] = [q.after, ...v.args];
     if (q.agent !== undefined) {
-      where.push("x.agent = ?");
+      where.push("x.agent = ? COLLATE NOCASE");
       args.push(q.agent);
     }
     if (q.types !== undefined) {

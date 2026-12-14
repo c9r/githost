@@ -13,6 +13,7 @@ import type { Delivery, Inbox } from "../src/events/inbox";
 import { inboxStub, stateFor } from "../src/events/notify";
 import { bodyOf } from "../src/push/copy";
 import repoMutesLowercase from "../migrations/push/0004-repo-mutes-lowercase.sql";
+import watchesLowercase from "../migrations/inbox/0009-watches-lowercase.sql";
 import { retainBy } from "../src/retention";
 import { watchFacets } from "../src/watches/store";
 import {
@@ -571,6 +572,80 @@ describe("settling", () => {
         after: "c".repeat(40),
         paths: ["docs/a.md", "docs/b.md"],
       });
+    });
+  });
+
+  it("a watch put under another casing takes its ring, and goes under a third", async () => {
+    const { login, stub, run } = inbox();
+    const typed: RepoRef = { ...REPO, full_name: "Acme/WEB" };
+    const copy = {
+      id: "docs",
+      ref: "refs/heads/main",
+      paths: ["docs/**"],
+      created_at: T,
+      updated_at: T,
+    };
+    expect(await stub.putWatch({ repo: typed, ...copy })).toBeUndefined();
+    await run((sql) => {
+      deliverSlot(
+        sql,
+        {
+          ...d(login, "watch", 1, { range: "b" }, { range: "a" }, "bo"),
+          subject: { type: "Commit", title: "t", url: "u" },
+          watch: {
+            id: "docs",
+            ref: "refs/heads/main",
+            before: "a".repeat(40),
+            after: "b".repeat(40),
+            paths: ["docs/a.md"],
+            total: 1,
+          },
+        },
+        T,
+        SETTLE,
+      );
+      expect(fireDue(sql, T + 90_000)).toHaveLength(1);
+    });
+    // The ring's repository (canonical, REPO) found the copy, and gave it its name.
+    expect(await stub.lastRang("aCME/web", "docs")).toBe(T + 1);
+    const [w] = await stub.watches(30, 1);
+    expect(w?.repo.full_name).toBe(REPO.full_name);
+    expect(w?.last_rang_at).toBe(T + 1);
+    await stub.removeWatch("ACME/Web", "docs");
+    expect(await stub.watches(30, 1)).toEqual([]);
+  });
+
+  it("the migration lowercases watches, keeping the latest put of two casings and the latest ring", async () => {
+    const { run } = inbox();
+    await run((sql) => {
+      const put = (name: string, updated: number, rang: number | null) =>
+        sql.exec(
+          "INSERT INTO watches (repo_name, id, repo, ref, paths, created_at, updated_at, last_rang_at) VALUES (?, 'docs', ?, '', ?, ?, ?, ?)",
+          name,
+          JSON.stringify({ ...REPO, full_name: name }),
+          JSON.stringify([updated]),
+          T,
+          updated,
+          rang,
+        );
+      put("Acme/Web", T + 2, null);
+      put("acme/web", T + 1, T + 5);
+      put("Acme/Other", T, null);
+      sql.exec(watchesLowercase);
+      expect(
+        sql
+          .exec<{
+            repo_name: string;
+            paths: string;
+            last_rang_at: number | null;
+          }>(
+            "SELECT repo_name, paths, last_rang_at FROM watches ORDER BY repo_name",
+          )
+          .toArray(),
+      ).toEqual([
+        { repo_name: "acme/other", paths: `[${T}]`, last_rang_at: null },
+        { repo_name: "acme/web", paths: `[${T + 2}]`, last_rang_at: T + 5 },
+      ]);
     });
   });
 
