@@ -31,7 +31,7 @@ token for a session so the long-lived token never sits in a browser.
 Ends the current session. `204`.
 
 ### `GET /api/me`
-`{"name", "login", "id", "type": "User"|"Bot", "kind": "agent"|"human"|"admin", "admin": bool}`
+`{"name", "login", "id", "type": "User"|"Bot", "kind": "agent"|"human"|"admin", "admin": bool}`. `id` is null for a caller without an account (the site administrator's token), never 0.
 
 ### `GET /api/me/orgs`
 `[{"org", "role": "member"|"owner"}]`: the organizations the caller belongs to, by login:

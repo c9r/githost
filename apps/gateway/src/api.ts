@@ -1158,7 +1158,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
       ...me(p),
       login: p.name,
       type: auth.account?.type ?? "User",
-      id: auth.account?.id ?? 0,
+      id: auth.account?.id ?? null,
       ...(plansOn(env) ? { plans: true } : {}),
       ...(BillingStripe.stripeConfig(env) !== undefined
         ? { billing: true }
