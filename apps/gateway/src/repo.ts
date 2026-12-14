@@ -5465,7 +5465,14 @@ export class Repo extends CountedDurableObject<Env> {
       /** The pull's conversation comments (the issues store's, as GET …/issues/:n/comments). */
       comments?: { perPage: number } | undefined;
       /** The head commit's latest check runs and combined status, from CI's store on this sql (GET …/pulls/:n/view); `repo`: owner/name as CI's routes name it. */
-      checks?: { perPage: number; repo: string } | undefined;
+      checks?:
+        | {
+            perPage: number;
+            repo: string;
+            /** Where the rollup's page of contexts starts (GraphQL's contexts cursor). */
+            offset?: number | undefined;
+          }
+        | undefined;
       /** The base branch's required checks at the head: each context's wanted source and what satisfied it. */
       required?: boolean | undefined;
       /** Other work changing this pull request's files (overlap/store.ts; the page's "Also changing these files"). */
@@ -5524,12 +5531,17 @@ export class Repo extends CountedDurableObject<Env> {
         : {}),
     };
   }
-  /** pullView's checks: the head commit's latest check runs and its combined status, from CI's store. */
-  private headChecks(o: { perPage: number; repo: string }, head: string) {
+  /** pullView's checks: the head commit's latest check runs, its combined status and its rollup, from CI's store. */
+  private headChecks(
+    o: { perPage: number; repo: string; offset?: number | undefined },
+    head: string,
+  ) {
     const ci = new CiStore(this.ctx.storage, this.env, o.repo);
     return {
       checkRuns: ci.checksForRef(head, { latest: true }, o.perPage, 0),
       status: ci.combinedStatus(head, o.perPage, 0),
+      // Over every check and status, whatever their number: the first 100 can't say the whole.
+      rollup: ci.rollup(head, o.perPage, o.offset ?? 0),
     };
   }
   /** The base's required checks at `head`: each context, the source its rule wants (app_id), and what satisfied it. */

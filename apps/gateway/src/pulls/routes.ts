@@ -1323,7 +1323,9 @@ export const pullRoutes: Route[] = [
     // fork that's gone), its first 100 reviews, review comments and conversation comments (each
     // {status, body, link} as its own GET would answer; the last 100 conversation comments too), the head commit's latest 100 check runs
     // and combined status (CI's store on the same sql, as GET …/commits/:sha/check-runs and
-    // …/status answer them; null without checks:read), and the base's required check contexts.
+    // …/status answer them; null without checks:read), the head's rollup over every check and
+    // status with 100 contexts from ?checks_offset= (…/commits/:sha/rollup), and the base's
+    // required check contexts.
     // Fixed: GET pull's calls exactly, a 304 before the engine as GET pull does; the validator
     // is the Repo DO's version, which CI's writes move too. tests/api/audit.ts holds it.
     method: "GET",
@@ -1334,6 +1336,11 @@ export const pullRoutes: Route[] = [
       const first = { page: 1, perPage: 100 };
       const comments = c.can("issues:read");
       const checks = c.can("checks:read");
+      // Ours: where the rollup's contexts start (GraphQL's contexts cursor past the first page).
+      const rawOffset = c.url.searchParams.get("checks_offset") ?? "0";
+      const checksOffset = /^\d{1,5}$/.test(rawOffset)
+        ? Number(rawOffset)
+        : fail(422, "checks_offset must be a whole number below 100000");
       let view =
         (await c.stub.pullView(n, {
           reviews: first,
@@ -1344,6 +1351,7 @@ export const pullRoutes: Route[] = [
             ? {
                 checks: {
                   perPage: 100,
+                  offset: checksOffset,
                   repo:
                     c.params.owner === undefined
                       ? (parseRepo(c.repo)?.full ?? "")
@@ -1408,6 +1416,7 @@ export const pullRoutes: Route[] = [
                 },
           check_runs: checks ? ok(view.checkRuns) : null,
           status: checks ? ok(view.status) : null,
+          rollup: checks ? ok(view.rollup) : null,
           required_checks: checks ? (view.required ?? []) : null,
         }),
         (await c.conditional(settled.version)).headers,

@@ -465,6 +465,7 @@ export async function ciChecks(t: Helpers) {
     "GET {repo}/check-runs/{n}/annotations": 4,
     "GET {repo}/commits/{ref}/check-annotations": 4,
     "GET {repo}/commits/{ref}/check-runs": 4,
+    "GET {repo}/commits/{ref}/rollup": 4,
     "GET {repo}/commits/{ref}/check-suites": 4,
     "GET {repo}/commits/{ref}/status": 4,
     "GET {repo}/commits/{ref}/statuses": 4,
@@ -1788,6 +1789,48 @@ export async function ciChecks(t: Helpers) {
       [[c1], "failure", 4, 2],
       "commit states",
     );
+    // Ours: one commit's rollup, counted over all of its checks, and a page of its contexts.
+    const ru = (
+      await api<{
+        check_runs_total: number;
+        statuses_total: number;
+        check_counts: {
+          status: string;
+          conclusion: string | null;
+          count: number;
+        }[];
+        status_counts: { state: string; count: number }[];
+        check_runs: unknown[];
+        statuses: unknown[];
+      }>(
+        "GET",
+        `/commits/${c1}/rollup?per_page=1&offset=1`,
+        rita,
+        undefined,
+        200,
+      )
+    ).json;
+    const failed =
+      ru.check_counts
+        .filter(
+          (c) =>
+            c.status === "completed" &&
+            !["success", "neutral", "skipped"].includes(c.conclusion ?? ""),
+        )
+        .reduce((n, c) => n + c.count, 0) +
+      ru.status_counts
+        .filter((x) => x.state === "failure" || x.state === "error")
+        .reduce((n, x) => n + x.count, 0);
+    eq(
+      [
+        ru.check_runs_total + ru.statuses_total,
+        failed,
+        ru.check_runs.length + ru.statuses.length,
+      ],
+      [4, 2, 1],
+      `commit rollup ${JSON.stringify(ru)}`,
+    );
+    await api("GET", `/commits/${c1}/rollup?offset=x`, rita, undefined, 422);
     await api<CommitStates>(
       "GET",
       "/actions/commit-states?sha=abc",

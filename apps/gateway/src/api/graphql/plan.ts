@@ -90,6 +90,13 @@ export interface Plan {
   cost: number;
   /** Distinct sources planned (for the runtime check and tests). */
   sources: string[];
+  /**
+   * The cursor a StatusCheckRollup's `contexts(after:)` asks from, if any: the call that loads the
+   * rollup (the pull request's view, or …/commits/:sha/rollup) reads its page there, at no extra
+   * cost. One per request, as `gh pr checks` pages: null for `contexts` without one, absent with
+   * no `contexts` at all.
+   */
+  contextsAfter?: string | null | undefined;
   errors: GraphQLError[];
 }
 
@@ -284,6 +291,28 @@ export function planOf(
           sourceOf(after),
           `/${f.alias?.value ?? name}${JSON.stringify(a)}`,
         );
+      if (key === "StatusCheckRollup.contexts") {
+        if (cursor(a.before))
+          plan.errors.push(
+            err(
+              "UNPROCESSABLE",
+              "`contexts` pages forward here: use `after`, not `before`.",
+              f,
+              fieldPath,
+            ),
+          );
+        const after = cursor(a.after) ? String(a.after) : null;
+        if (plan.contextsAfter === undefined) plan.contextsAfter = after;
+        else if (after !== plan.contextsAfter)
+          plan.errors.push(
+            err(
+              "RESOURCE_LIMITS_EXCEEDED",
+              "Every `contexts` in a request must ask from the same cursor; split the query.",
+              f,
+              fieldPath,
+            ),
+          );
+      }
       const need = NEEDS[key];
       if (need !== undefined && !have.has(need)) {
         const src = levelSource(owner.name, need);

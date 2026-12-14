@@ -14,13 +14,18 @@ export type HeadChecks = {
   failing: { name: string; required: boolean; url: string | null }[];
   /**
    * More than MAX_CONTEXTS contexts reported at the head: `state` and `failing` are of the
-   * required ones and the first 50 others (the checks page lists them all). Absent on checks
+   * required ones and the first 50 others, failing ones first, so what's cut is only running or
+   * passing (the checks page lists them all). Absent on checks
    * stored before it was added.
    */
   truncated?: boolean | undefined;
 } | null;
 
-/** Contexts reported at a sha: the newest attempt's jobs, API check runs and statuses (bounded). */
+/**
+ * Contexts read at a sha, past the required ones: failing ones first, then running ones, so the
+ * cut only ever leaves out passing contexts, and the state is never "passing" while one past it
+ * fails (each read is a few queries, on every check write at the head).
+ */
 const MAX_CONTEXTS = 50;
 
 export function headChecks(
@@ -32,12 +37,19 @@ export function headChecks(
   const required = rc?.contexts ?? [];
   let names: string[];
   try {
+    // Each name's newest report, as requiredChecksState reads it: 0 failing, 1 running, 2 passing.
     names = sql
       .exec<{ name: string }>(
-        `SELECT DISTINCT name FROM ci_checks c WHERE head_sha = ?
-           AND (c.kind = 'check' OR c.attempt = (SELECT attempt FROM ci_runs WHERE id = c.run_id))
-         UNION SELECT DISTINCT context FROM ci_statuses WHERE sha = ? LIMIT ${MAX_CONTEXTS + 1}`,
-        head,
+        `SELECT name FROM (
+           SELECT c.name AS name, CASE WHEN c.status != 'completed' THEN 1 WHEN COALESCE(c.conclusion, '') IN ('success', 'neutral', 'skipped') THEN 2 ELSE 0 END AS rank
+             FROM ci_checks c WHERE c.head_sha = ?1
+             AND c.id = (SELECT MAX(d.id) FROM ci_checks d WHERE d.head_sha = c.head_sha AND d.name = c.name
+               AND (d.kind = 'check' OR d.attempt = (SELECT attempt FROM ci_runs WHERE id = d.run_id)))
+           UNION ALL
+           SELECT s.context, CASE s.state WHEN 'pending' THEN 1 WHEN 'success' THEN 2 ELSE 0 END
+             FROM ci_statuses s WHERE s.sha = ?1
+             AND s.id = (SELECT MAX(t.id) FROM ci_statuses t WHERE t.sha = s.sha AND t.context = s.context)
+         ) GROUP BY name ORDER BY MIN(rank), name LIMIT ${MAX_CONTEXTS + 1}`,
         head,
       )
       .toArray()

@@ -237,7 +237,7 @@ export async function graphqlChecks(t: Helpers) {
   await git(w, "commit", "-qm", "first");
   await git(w, "push", "-q", remote(G, alice), "main");
   const heads: Record<string, string> = {};
-  for (const b of ["feat", "auto", "late"]) {
+  for (const b of ["feat", "auto", "late", "many"]) {
     await git(w, "checkout", "-q", "-b", b, "main");
     mkdirSync(join(w, b), { recursive: true });
     writeFileSync(join(w, b, "f.txt"), `${b}\n`);
@@ -1323,6 +1323,127 @@ export async function graphqlChecks(t: Helpers) {
         [e.json.errors?.[0]?.type, e.headers.get("x-githost-subrequests")],
         ["RESOURCE_LIMITS_EXCEEDED", "0"],
         "per-object call on a list",
+      );
+    },
+  );
+
+  await check(
+    "graphql: a rollup past 100 check runs counts every one (the 101st failing is FAILURE), and gh pr checks pages to it",
+    async () => {
+      const pr = await ok<{ number: number }>("POST", v3("/pulls"), {
+        auth: bearer(alice),
+        body: { title: "many checks", head: "many", base: "main" },
+      });
+      // 101 check runs, the oldest failing: they list newest first, so the first 100 are all
+      // green and the failure is the 101st, where a read of the first 100 missed it.
+      for (let i = 0; i < 101; i++)
+        await ok("POST", v3("/check-runs"), {
+          auth: bearer(alice),
+          body: {
+            name: `m${i}`,
+            head_sha: heads.many,
+            status: "completed",
+            conclusion: i === 0 ? "failure" : "success",
+          },
+        });
+      for (const context of ["s0", "s1"])
+        await ok("POST", v3(`/statuses/${heads.many}`), {
+          auth: bearer(alice),
+          body: { state: "success", context },
+        });
+      const id = data(
+        await gql<{ repository: { pullRequest: { id: string } } }>(
+          alice,
+          Q.prRef("number,id"),
+          { ...V, pr_number: pr.number },
+        ),
+        "many ref",
+      ).repository.pullRequest.id;
+      type Page = {
+        node: {
+          commits: {
+            nodes: {
+              commit: {
+                statusCheckRollup: {
+                  state: string;
+                  contexts: {
+                    totalCount: number;
+                    checkRunCount: number;
+                    statusContextCount: number;
+                    nodes: { name?: string; context?: string }[];
+                    pageInfo: { hasNextPage: boolean; endCursor: string };
+                  };
+                };
+              };
+            }[];
+          };
+        };
+      };
+      const rollup = async (after: string | null) => {
+        const r = await gql<Page>(
+          alice,
+          `query PullRequestRollup($id: ID!, $after: String) { node(id: $id) { ...on PullRequest { commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: 100, after: $after) { totalCount checkRunCount statusContextCount nodes { ...on CheckRun { name } ...on StatusContext { context } } pageInfo { hasNextPage endCursor } } } } } } } } }`,
+          { id, after },
+        );
+        return must(data(r, "rollup page").node.commits.nodes[0], "head").commit
+          .statusCheckRollup;
+      };
+      const one = await rollup(null);
+      eq(
+        [
+          one.state,
+          one.contexts.totalCount,
+          one.contexts.checkRunCount,
+          one.contexts.statusContextCount,
+          one.contexts.nodes.length,
+          one.contexts.pageInfo.hasNextPage,
+          one.contexts.nodes.some((n) => n.name === "m0"),
+        ],
+        ["FAILURE", 103, 101, 2, 100, true, false],
+        "the first page misses the failing run; the state doesn't",
+      );
+      const two = await rollup(one.contexts.pageInfo.endCursor);
+      eq(
+        [
+          two.state,
+          two.contexts.nodes.map((n) => n.name ?? n.context),
+          two.contexts.pageInfo.hasNextPage,
+        ],
+        ["FAILURE", ["m0", "s0", "s1"], false],
+        "the second page is the rest: the failing run, then the statuses",
+      );
+      // gh pr checks' own text pages the same way, within its ceiling.
+      const gh = data(
+        await gql<{ node: { statusCheckRollup: Rollup } }>(alice, Q.checks, {
+          id,
+          endCursor: one.contexts.pageInfo.endCursor,
+        }),
+        "gh pr checks page 2",
+      ).node.statusCheckRollup;
+      eq(
+        must(gh.nodes[0], "gh head").commit.statusCheckRollup.contexts.nodes
+          .length,
+        3,
+        "gh pr checks page 2",
+      );
+      // Another commit's rollup (not a pull's head): GET …/commits/:sha/rollup, every one counted.
+      const rest = await ok<{
+        check_runs_total: number;
+        check_counts: { conclusion: string | null; count: number }[];
+        check_runs: { name: string }[];
+        statuses: { context: string }[];
+      }>("GET", v3(`/commits/${heads.many}/rollup?offset=100`), {
+        auth: bearer(rita),
+      });
+      eq(
+        [
+          rest.check_runs_total,
+          rest.check_counts.find((c) => c.conclusion === "failure")?.count,
+          rest.check_runs.map((c) => c.name),
+          rest.statuses.map((s) => s.context),
+        ],
+        [101, 1, ["m0"], ["s0", "s1"]],
+        "the rollup route",
       );
     },
   );

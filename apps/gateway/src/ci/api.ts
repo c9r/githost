@@ -1061,6 +1061,23 @@ const table: Route[] = [
     action: "checks:read",
     handler: condList("combinedStatus", ref),
   },
+  // Ours: one commit's checks rolled up over all of them (counts by state) and a page of its
+  // contexts from ?offset= (check runs, then statuses), for GraphQL's statusCheckRollup.
+  {
+    method: "GET",
+    pattern: `${R}/commits/:ref/rollup`,
+    action: "checks:read",
+    handler: (c) => {
+      const { limit } = paging(c);
+      const raw = c.url.searchParams.get("offset") ?? "0";
+      const offset = /^\d{1,9}$/.test(raw)
+        ? Number(raw)
+        : fail(422, "offset must be a whole number");
+      if (offset > MAX_OFFSET)
+        fail(422, `offset too deep: at most ${MAX_OFFSET} contexts are listed`);
+      return one("rollup", () => ({ ref: c.params.ref, limit, offset }))(c);
+    },
+  },
   // Ours: rolled-up check state of many commits at once (?sha=…&sha=…, at most 100), for lists.
   {
     method: "GET",

@@ -43,12 +43,9 @@ export const SOURCE: Record<string, Source> = {
     ...S("rules", 1, "GET /repos/{o}/{r}/rules/branches/{b}"),
     batch: true,
   },
-  // CI (tests/api/ci.ts): check-runs 4 and statuses 4, each authorize 3 + one Repo.ci call.
-  checks: S(
-    "checks",
-    2,
-    "GET /repos/{o}/{r}/commits/{sha}/check-runs + /statuses",
-  ),
+  // CI (tests/api/ci.ts): the rollup 4, authorize 3 + one Repo.ci call (counts over every check
+  // and status, and the page of contexts the request's cursor asks for).
+  checks: S("checks", 1, "GET /repos/{o}/{r}/commits/{sha}/rollup"),
   // Mutations.
   createRepository: S("createRepository", 3, "POST /user/repos"), // 4 = authenticate 1 + 3
   createIssue: S("createIssue", 3, "POST /repos/{o}/{r}/issues"),

@@ -639,6 +639,25 @@ export async function protection(t: Helpers, c: CollabRepo) {
         [[], "reviewers"],
         "all passing",
       );
+      // Past the 50 contexts the row reads: 50 more passing, then one failing that sorts last.
+      for (let i = 0; i < 50; i++)
+        await ok("POST", `${V3}/statuses/${sha}`, {
+          auth: bearer(walt),
+          body: {
+            context: `aa/${String(i).padStart(2, "0")}`,
+            state: "success",
+          },
+        });
+      await ok("POST", `${V3}/statuses/${sha}`, {
+        auth: bearer(walt),
+        body: { context: "zz/late", state: "failure" },
+      });
+      r = await row((x) => x?.checks?.state === "failing");
+      eq(
+        r.checks?.failing.map((f) => f.name),
+        ["zz/late"],
+        `past the cut, the failing one is read first ${JSON.stringify(r.checks)}`,
+      );
       await ok("PATCH", api(`/pulls/${pr.number}`), {
         auth: bearer(alice),
         body: { state: "closed" },

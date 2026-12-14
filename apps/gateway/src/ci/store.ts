@@ -346,6 +346,19 @@ const CHECK_SELECT = `SELECT c.*, COALESCE(a.type, 'Bot') AS creator_type, a.own
   LEFT JOIN ci_summaries sm ON sm.job_id = COALESCE(c.log_job, c.id)
   LEFT JOIN ci_runs r ON r.id = c.run_id LEFT JOIN ci_workflows w ON w.id = r.workflow_id`;
 
+/**
+ * The check runs a commit's lists show (`latest`): not a job of an earlier attempt, nor an older
+ * check run of the same name in its suite.
+ */
+const LATEST_CHECK =
+  "(c.kind = 'check' AND c.id = (SELECT MAX(d.id) FROM ci_checks d WHERE d.suite_id = c.suite_id AND d.name = c.name AND d.kind = 'check')" +
+  " OR c.kind = 'job' AND c.attempt = (SELECT attempt FROM ci_runs WHERE id = c.run_id))";
+/** A status row with its creator, for statusShape. */
+const STATUS_SELECT = `SELECT s.*, s.created_at AS updated_at, COALESCE(a.type, 'Bot') AS creator_type, a.owner AS creator_owner, a.owner_type AS creator_owner_type FROM ci_statuses s LEFT JOIN ci_actors a ON a.login = s.creator`;
+/** Each context's latest status at its commit. */
+const LATEST_STATUS =
+  "s.id = (SELECT MAX(id) FROM ci_statuses t WHERE t.sha = s.sha AND t.context = s.context)";
+
 /** The store as the Repo DO sees it: its SQL, its storage (transactions, alarm), its env. */
 /**
  * The Repo DO's storage key (`r<id>`) from its own meta table (repo.ts initRepo). A Repo DO that was
@@ -2498,8 +2511,7 @@ export class CiStore {
   combinedStatus(ref: string, limit: number, offset: number) {
     const r = this.resolve(ref);
     if (r === undefined) return err(404, `No commit found for SHA: ${ref}`);
-    const latest = `SELECT s.*, s.created_at AS updated_at, COALESCE(a.type, 'Bot') AS creator_type, a.owner AS creator_owner, a.owner_type AS creator_owner_type FROM ci_statuses s LEFT JOIN ci_actors a ON a.login = s.creator
-      WHERE s.sha = ? AND s.id = (SELECT MAX(id) FROM ci_statuses t WHERE t.sha = s.sha AND t.context = s.context)`;
+    const latest = `${STATUS_SELECT} WHERE s.sha = ? AND ${LATEST_STATUS}`;
     const states = this.sql
       .exec<{ state: string }>(`SELECT state FROM (${latest})`, r.sha)
       .toArray()
@@ -2525,6 +2537,65 @@ export class CiStore {
       repository: repoObject(this.b),
       commit_url: `${this.b.api}/commits/${r.sha}`,
       url: `${this.b.api}/commits/${r.sha}/status`,
+    };
+  }
+
+  /**
+   * Ours: a commit's checks rolled up, GraphQL's StatusCheckRollup (api/graphql): counts by state
+   * over every latest check run (as `checksForRef` with `latest` lists them) and every context's
+   * latest status, whatever their number, and `limit` of its contexts from `offset`: the check
+   * runs newest first, then the statuses by context. The counts are grouped in SQL, so what's
+   * read doesn't grow with the commit's checks.
+   */
+  rollup(ref: string, limit: number, offset: number) {
+    const r = this.resolve(ref);
+    if (r === undefined) return err(404, `No commit found for SHA: ${ref}`);
+    const checkCounts = this.sql
+      .exec<{ status: string; conclusion: string | null; count: number }>(
+        `SELECT c.status, c.conclusion, COUNT(*) AS count FROM ci_checks c WHERE c.head_sha = ? AND ${LATEST_CHECK} GROUP BY c.status, c.conclusion`,
+        r.sha,
+      )
+      .toArray();
+    const statusCounts = this.sql
+      .exec<{ state: string; count: number }>(
+        `SELECT s.state, COUNT(*) AS count FROM ci_statuses s WHERE s.sha = ? AND ${LATEST_STATUS} GROUP BY s.state`,
+        r.sha,
+      )
+      .toArray();
+    const checkTotal = checkCounts.reduce((n, c) => n + c.count, 0);
+    const statusTotal = statusCounts.reduce((n, c) => n + c.count, 0);
+    const runs =
+      offset < checkTotal
+        ? this.checksWhere(
+            "c.head_sha = ?",
+            [r.sha],
+            { latest: true },
+            limit,
+            offset,
+          ).check_runs
+        : [];
+    const rest = limit - runs.length;
+    const statuses =
+      rest > 0 && offset + runs.length < checkTotal + statusTotal
+        ? this.sql
+            .exec<StatusRow>(
+              `${STATUS_SELECT} WHERE s.sha = ? AND ${LATEST_STATUS} ORDER BY s.context LIMIT ? OFFSET ?`,
+              r.sha,
+              rest,
+              Math.max(0, offset - checkTotal),
+            )
+            .toArray()
+            .map((s) => statusShape(this.b, s))
+        : [];
+    return {
+      sha: r.sha,
+      check_runs_total: checkTotal,
+      statuses_total: statusTotal,
+      check_counts: checkCounts,
+      status_counts: statusCounts,
+      offset,
+      check_runs: runs,
+      statuses,
     };
   }
 
@@ -2902,12 +2973,7 @@ export class CiStore {
       where.push("c.status = ?");
       a.push(f.status);
     }
-    // Superseded: a job of an earlier attempt, or an older check run of the same name and suite.
-    if (f.latest)
-      where.push(
-        "(c.kind = 'check' AND c.id = (SELECT MAX(d.id) FROM ci_checks d WHERE d.suite_id = c.suite_id AND d.name = c.name AND d.kind = 'check')" +
-          " OR c.kind = 'job' AND c.attempt = (SELECT attempt FROM ci_runs WHERE id = c.run_id))",
-      );
+    if (f.latest) where.push(LATEST_CHECK);
     const w = where.join(" AND ");
     const total = this.sql
       .exec<{ n: number }>(
@@ -3372,6 +3438,7 @@ const READ_OPS = new Set([
   "runLogs",
   "listStatuses",
   "combinedStatus",
+  "rollup",
   "getCheck",
   "checksForRef",
   "checksForSuite",
@@ -3693,6 +3760,8 @@ async function ciOpRaw(
       return s.listStatuses(String(args.ref), ...lim());
     case "combinedStatus":
       return s.combinedStatus(String(args.ref), ...lim());
+    case "rollup":
+      return s.rollup(String(args.ref), ...lim());
     case "createCheck":
       return s.createCheck(
         args.check as never,
