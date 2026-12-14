@@ -40,7 +40,7 @@ without a token, see [Connect Claude](../using/connect.md).
 | Tool | What it does |
 |---|---|
 | `repos` | The repositories you hold a role on, each with `full_name`, its default branch and last push. |
-| `record` | Where a program stands: [the record home](../using/record.md#read-where-it-stands)'s facts. |
+| `record` | Where a program stands: [the Overview tab](../using/record.md#read-where-it-stands)'s facts. |
 | `project` | One project's page: its status, plan and sub-projects. |
 | `board` | The program's issue files as a board, for the whole record or one project (with `issues:` in `.githost/config`; its columns are the issue folder's schema). |
 | `schema` | The schema a project's issues follow (its file, or the default), with the text to commit to make it its own. |

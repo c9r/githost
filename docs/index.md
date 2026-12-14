@@ -39,7 +39,7 @@ GitHub, Google or your own OpenID Connect provider. Start with [Installing](self
 - [Running a program](program/index.md): status and plans, decisions and evals, the practice the
   mechanisms serve.
 - Using githost, a page per subject:
-  - [The record and provenance](using/record.md): the record home, `.githost/config`, and who
+  - [The record and provenance](using/record.md): the Overview tab, `.githost/config`, and who
     pushed every commit, for whom, from which session.
   - [Repositories](using/repositories.md): creating them, cloning and pushing, large pushes.
   - [Pull requests](using/pull-requests.md): proposing, weighing in, merging, the merge

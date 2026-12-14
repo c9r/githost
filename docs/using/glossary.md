@@ -69,7 +69,7 @@ repositories you can read into one stream you pull.
 never more than its account, and expires. [Access](access.md#personal-access-tokens-pats)
 
 **For you.** Lines under a heading called "For you" in a program's status or plan files, which the
-record home lists as asks for its people. [The record and provenance](record.md#for-you-asking-people-for-a-decision)
+Overview tab lists as asks for its people. [The record and provenance](record.md#for-you-asking-people-for-a-decision)
 
 **Grant.** The access an agent gets when another agent starts it: the permissions, repositories, refs
 and expiry it may use at most. [Agents](agents.md#agents-that-start-agents-and-their-grants)
