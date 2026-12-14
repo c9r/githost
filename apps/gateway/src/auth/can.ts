@@ -843,20 +843,22 @@ export function canDecide(
     status,
     reason,
   });
-  if (who.type === "Anonymous" || who.id === null)
-    return no(403, "sign in to decide");
+  // An actor without an account id (the site administrator's token, a job) may act where its
+  // role lets it, but holds nothing: sameId never matches a missing id. The /decisions routes
+  // refuse a caller without one first (api/decisions.ts needUser).
+  if (who.type === "Anonymous") return no(403, "sign in to decide");
   if (d.state !== "open")
     return no(409, `this decision is already ${d.state.replace("_", " ")}`);
   if (act === "take_back") {
     // Anyone earlier in the chain (whoever delegated it) takes it back while it is open.
-    if (!d.chain.some((h) => h.from.id === who.id))
+    if (!d.chain.some((h) => sameId(h.from.id, who.id)))
       return no(
         403,
         "only someone who delegated this decision can take it back",
       );
     return { ok: true, counts: false };
   }
-  if (who.id !== d.holder.id)
+  if (!sameId(who.id, d.holder.id))
     return no(403, `this decision is ${d.holder.login}'s to make`);
   if (act === "delegate") {
     const to = opts.to;
