@@ -24,6 +24,7 @@ import tenant0010 from "../migrations/tenant/0010-reach-sent.sql";
 import tenant0011 from "../migrations/tenant/0011-repo-seqs.sql";
 import tenant0012 from "../migrations/tenant/0012-access-login-case.sql";
 import tenant0013 from "../migrations/tenant/0013-member-left.sql";
+import tenant0014 from "../migrations/tenant/0014-applied-prefix.sql";
 import { registry, tenantStub } from "./env";
 import { REACH_PAGE, REACH_RESEND_MS } from "./registry";
 import type { RepoRow as SearchRepoRow, Search } from "./search/meta";
@@ -91,7 +92,16 @@ export const TENANT_MIGRATIONS: readonly Migration[] = [
   { aspect: "tenant", version: 12, name: "access-login-case", sql: tenant0012 },
   // Each login's latest removal from the org, which a re-add doesn't overwrite.
   { aspect: "tenant", version: 13, name: "member-left", sql: tenant0013 },
+  // How far each repository's events are applied without a gap, for notify's wait (readersOf).
+  { aspect: "tenant", version: 14, name: "applied-prefix", sql: tenant0014 },
 ];
+
+/**
+ * How long a gap in a repository's applied events is waited for. An event the index never gets
+ * (one that went to the dead-letter queue, or from before this tenant knew the repository) would
+ * otherwise hold every later notification back: past this, notify stops waiting for it.
+ */
+export const GAP_MS = 60_000;
 
 /**
  * Feed cursors: each tenant's seqs start at its own base, (1 + id mod 4095) · 2^40, so a cursor
@@ -1910,12 +1920,18 @@ export class Tenant extends CountedDurableObject<Env> {
     const isAdmin = new Set(admins.map((a) => a.toLowerCase()));
     for (const it of items.slice(0, 100)) {
       const r = this.sql
-        .exec<{ id: number; v: string; seen: number }>(
-          "SELECT id, visibility AS v, seen_seq AS seen FROM repos WHERE repo = ? AND deleted = 0 ORDER BY id DESC LIMIT 1",
+        .exec<{ id: number; v: string; applied: number; early: number | null }>(
+          `SELECT id, visibility AS v, applied_seq AS applied, (SELECT MIN(at) FROM seq_early WHERE rid = repos.id) AS early
+             FROM repos WHERE repo = ? AND deleted = 0 ORDER BY id DESC LIMIT 1`,
           it.repo,
         )
         .toArray()[0];
-      if (it.seq !== undefined && (r?.seen ?? 0) < it.seq - 1) {
+      // Behind: an event before this one isn't applied yet, and the gap is young enough to wait for.
+      if (
+        it.seq !== undefined &&
+        (r?.applied ?? 0) < it.seq - 1 &&
+        !(r !== undefined && r.early !== null && r.early < Date.now() - GAP_MS)
+      ) {
         (out.behind ??= []).push(it.repo);
         continue;
       }
@@ -2524,6 +2540,44 @@ export class Tenant extends CountedDurableObject<Env> {
     );
   }
 
+  /**
+   * Event `seq` of repository `rid` is applied: move its gap-free prefix (applied_seq) on, or
+   * keep it in seq_early until the seqs below it come. A gap older than GAP_MS is given up on:
+   * the prefix moves past it to the earliest seq that came.
+   */
+  private applied(rid: number, seq: number, now: number): void {
+    let p = this.sql
+      .exec<{ p: number }>(
+        "SELECT applied_seq AS p FROM repos WHERE id = ?",
+        rid,
+      )
+      .one().p;
+    if (seq <= p) return;
+    if (seq !== p + 1)
+      this.sql.exec(
+        "INSERT OR IGNORE INTO seq_early (rid, seq, at) VALUES (?, ?, ?)",
+        rid,
+        seq,
+        now,
+      );
+    const early = this.sql
+      .exec<{ seq: number; at: number }>(
+        // The prefix only needs the front: a longer run moves on at the next event.
+        "SELECT seq, at FROM seq_early WHERE rid = ? ORDER BY seq LIMIT 500",
+        rid,
+      )
+      .toArray();
+    if (seq === p + 1) p = seq;
+    else if (early[0] !== undefined && early[0].at < now - GAP_MS)
+      p = early[0].seq;
+    else return;
+    for (const e of early)
+      if (e.seq <= p + 1) p = Math.max(p, e.seq);
+      else break;
+    this.sql.exec("DELETE FROM seq_early WHERE rid = ? AND seq <= ?", rid, p);
+    this.sql.exec("UPDATE repos SET applied_seq = ? WHERE id = ?", p, rid);
+  }
+
   private applyEvent(t: number, ev: RepoEvent): number {
     const rid = ev.repo.id;
     if (rid === undefined) return 0;
@@ -2531,6 +2585,7 @@ export class Tenant extends CountedDurableObject<Env> {
     const p = ev.payload as Record<string, unknown>;
     const at = Date.parse(ev.at);
     if (this.current(rid, repo).stale) return 0;
+    this.applied(rid, ev.seq, Date.now());
     // The name an event carries is the repository's as of its seq: a late one (queues deliver in
     // any order) doesn't put back an old name.
     this.sql.exec(
