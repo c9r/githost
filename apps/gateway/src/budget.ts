@@ -72,6 +72,15 @@ export function chargeAmbient(what: string): void {
   als.getStore()?.spend(what);
 }
 
+/**
+ * Subrequests left to the invocation running now (budgetEntryPoints, runWith); Infinity outside
+ * one. The actor queue's drain reads it before each message (domain/queue-ops.ts).
+ */
+export function budgetLeft(): number {
+  const b = als.getStore();
+  return b === undefined ? Number.POSITIVE_INFINITY : b.limit - b.used;
+}
+
 /** Run `fn` with `budget` as the current request's budget (for stray global fetches). */
 export function runWith<T>(budget: Budget, fn: () => T): T {
   return als.run(budget, fn);

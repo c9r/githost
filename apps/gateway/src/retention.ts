@@ -17,6 +17,21 @@ export async function alarmBy(
   if (set === null || set > at) await storage.setAlarm(at);
 }
 
+/** A failed pass's first retry: a minute. Each failure in a row doubles it, up to RETRY_MAX_MS. */
+export const RETRY_FIRST_MS = 60_000;
+/** The longest a failing pass waits for its next try: an hour. */
+export const RETRY_MAX_MS = 3_600_000;
+
+/**
+ * How long work that has now failed `fails` times in a row waits before its next try: `baseMs`
+ * (a minute), doubling with each failure, up to `capMs` (an hour). The one retry curve: work whose
+ * dependency recovers sooner passes tighter bounds (a replication delivery: seconds to minutes).
+ */
+export const retryAfter = (
+  fails: number,
+  { baseMs = RETRY_FIRST_MS, capMs = RETRY_MAX_MS } = {},
+): number => Math.min(baseMs * 2 ** Math.max(0, fails - 1), capMs);
+
 // Due times live in `_retention`, made by each class's "retention" migration
 // (migrations/retention/0001-due.sql); a class that runs passes lists it.
 const dueOf = (sql: SqlStorage, pass: string): number | undefined =>
