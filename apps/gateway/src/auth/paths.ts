@@ -34,8 +34,8 @@ function invalidEntry(e: string): string | null {
   if (e === "/" || e.startsWith("/"))
     return "is relative to the repository's root: no leading slash";
   if (/[*?[\]\\]/.test(e)) return "has a wildcard; name the folder instead";
-  if ([...e].some((ch) => ch.charCodeAt(0) < 0x20))
-    return "has a control character";
+  for (let i = 0; i < e.length; i++)
+    if (e.charCodeAt(i) < 0x20) return "has a control character";
   const parts = (e.endsWith("/") ? e.slice(0, -1) : e).split("/");
   if (parts.some((p) => p === "" || p === "." || p === ".."))
     return "has an empty, . or .. segment";

@@ -431,7 +431,7 @@ describe("push hooks", () => {
       "refused: only an admin can change the hooks",
     );
     expect(nonAdmin.lines[0]).toMatch(
-      /^githost refused refs\/heads\/main:\n {2}only a repository admin can change the hooks/,
+      /^githost refused refs\/heads\/main:\n {2}only a repository admin, or a grant naming \.githost\/, can change the hooks/,
     );
     // A writer's change to the record's places alone (register.ts and built-ins as they are): theirs.
     const places = await judge(
