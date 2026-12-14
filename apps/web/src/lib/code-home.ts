@@ -42,15 +42,16 @@ export async function codeHomeData(
         return null;
       throw e;
     });
+  const at = asked !== undefined ? { ref: asked } : {};
   const data = await load(Astro, () =>
     Promise.all([
       refs !== undefined ? Promise.resolve(refs) : api.refs(name),
       // Recent activity shows 5; the rest finds the viewer's recently pushed branches (lib/propose.ts).
       api.log(name, { limit: 30 }),
       api.pulls(name, { state: "open", sort: "updated", per_page: 100 }),
-      orEmpty(api.tree(name, { ref: asked })),
-      orEmpty(api.commits(name, { ref: asked, limit: 1 })),
-      orEmpty(api.readme(name, { ref: asked })),
+      orEmpty(api.tree(name, at)),
+      orEmpty(api.commits(name, { ...at, limit: 1 })),
+      orEmpty(api.readme(name, at)),
     ]),
   );
   if (data instanceof Response) return data;
