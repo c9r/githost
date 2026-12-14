@@ -14,6 +14,7 @@ import Who from "../Who.astro";
 import type { LogEntry, Ref as GitRef, RepoDetail } from "../../lib/api";
 import type { ListPage, Pull } from "../../lib/collab";
 import { refLimitWords } from "../../lib/access";
+import { queueRef } from "../../lib/queueref";
 import { kindOf } from "../../lib/collab";
 import { branchesPath, describeUpdate, peoplePath, pullPath, refName, repoLogPath, repoPullsPath, settingsPath } from "../../lib/format";
 interface Props {
@@ -34,6 +35,8 @@ const branches = refs.filter((r) => r.name.startsWith("refs/heads/"));
 const tags = refs.filter((r) => r.name.startsWith("refs/tags/"));
 const sortedGrants = [...(repo.grants ?? [])].sort((a, b) => (a.role === b.role ? a.name.localeCompare(b.name) : a.role === "writer" ? -1 : 1));
 const verb = { created: "created", deleted: "deleted", updated: "pushed to" } as const;
+// Work, not machinery: the merge queue's own refs (gh-readonly-queue/…) are left out, as on Home.
+const pushed = log.filter((l) => !queueRef(l.ref)).slice(0, 5);
 // The sidebar shows the five most recently updated; the rest are a link away.
 const REVIEWS_SHOWN = 5;
 const reviews = pulls ? openPulls.items.slice(0, REVIEWS_SHOWN) : [];
@@ -59,9 +62,9 @@ const signedIn = Astro.locals.me !== null;
 </section>
 <section class="panel panel-pad stack" aria-labelledby="activity-h">
   <div class="section-head"><h2 id="activity-h">Recent activity</h2><a class="small" href={repoLogPath(name)}>Ref log</a></div>
-  {log.length === 0 ? <p class="muted small">No pushes yet.</p> : (
+  {pushed.length === 0 ? <p class="muted small">{log.length === 0 ? "No pushes yet." : "Only the merge queue's own updates lately."}</p> : (
     <ul class="activity">
-      {log.slice(0, 5).map((l) => (
+      {pushed.map((l) => (
         <li>
           <Who name={l.agent} kind={l.kind} /> <span class="muted">{l.pull_request ? (describeUpdate(l.old, l.new) === "created" ? "opened" : "pushed to") : verb[describeUpdate(l.old, l.new)]}</span> {l.pull_request ? <a href={pullPath(name, l.pull_request)}>#{l.pull_request}</a> : <Ref name={l.ref} max={20} />}
           <div class="small muted"><Time at={l.at} />{l.reason !== "push" && !l.pull_request && <> · by {l.reason}</>}</div>
