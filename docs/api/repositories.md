@@ -23,7 +23,7 @@ one index, fed by events (see "Consistency" under the feed), so its cost doesn't
 enforce the per-invocation subrequest budget in every mode; responses carry
 `x-githost-subrequests`, and UI pages also `x-githost-web-subrequests`, the web Worker's own.)
 
-### `POST /api/repos` (admins anywhere; people under their own login; org owners in the org)
+### `POST /api/repos` (admins anywhere; users under their own login; org owners in the org)
 `{"name", "owner"?: login (default "acceptance"), "visibility"?: "private"|"public",
 "writers"?: [name | {"name", "refs"?: [pattern], "paths"?: [path]}], "readers"?: [name], "collaborators"?:
 [{"login", "role", "refs"?, "paths"?}], "protected"?: [pattern]}` → `201 {"name", "full_name",
@@ -203,7 +203,7 @@ with one table of what each action needs: roles are
   including admins'; they change only by merging a pull request, unless their branch protection
   rule says otherwise (bypass list, no pull request required; see "Branch protection").
 - **Approvals and merges**: a writer whose patterns permit the pull request's base, or an
-  admin (or admin human), other than the pull request's author.
+  admin (or admin user), other than the pull request's author.
 
 ## Refs, log, history and content
 

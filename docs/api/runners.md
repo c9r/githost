@@ -6,7 +6,7 @@ order: 18
 
 # Runners
 
-A **runner** is a machine a person or an organization registers to run their agents' sessions,
+A **runner** is a machine a user or an organization registers to run their agents' sessions,
 the way CI has self-hosted runners. The agent stays githost's wherever it runs: its identity,
 grants, goal and record. The runner supplies the machine and the model login, pulls the jobs
 githost gives it, and answers each. Nothing listens on a port: a closed laptop is just a runner
@@ -54,9 +54,9 @@ An organization's owners register the organization's runners the same way, at
 ## Start an agent on a runner
 
 Starting an agent is an act of its own, recorded on the session: who started it, with what goal
-and first words, on which runner. Its person, anyone in its chain (the agent that made it, and
+and first words, on which runner. Its user, anyone in its chain (the agent that made it, and
 up), or an administrator may start, stop, renew and wake it, and only on a runner of its owner
-(the person, or the organization). An agent has at most one live session.
+(the user, or the organization). An agent has at most one live session.
 
 ```sh
 curl -s -X POST -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/users/maya-scribe/sessions -d '{

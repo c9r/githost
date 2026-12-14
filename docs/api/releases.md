@@ -23,7 +23,7 @@ GitHub's REST v3 shapes, at `/api/v3`, with GitHub's fields, errors and paging
 
 ### Releases
 A release belongs to a tag (one release per tag). Its **author is the authenticated principal**,
-never commit metadata (`author.type` is `Bot` for agents, `User` for people; `author.kind` is
+never commit metadata (`author.type` is `Bot` for agents, `User` for users; `author.kind` is
 ours: `agent`, `user` or `admin`).
 
 - `GET …/releases` → newest first. Drafts appear only to writers.
@@ -89,7 +89,7 @@ at `/<owner>/<name>.git`.
   access) → 202, the new repository `{id, name, full_name, fork: true, parent, source,
   default_branch, clone_url, …}`. The fork is `<organization or you>/<name>`; `name` defaults to
   the parent's (to `<repo>-<you>` when forking into the parent's own owner). As for creating a
-  repository: site administrators fork anywhere, people into their own account, org owners into
+  repository: site administrators fork anywhere, users into their own account, org owners into
   their org (403 otherwise; in an org you become the fork's admin). A taken name is 422
   `already_exists`; an unknown organization 422. The fork gets the parent's branches and tags (or
   only the default branch), logged in its ref log as made by you (reason `fork`), and the parent's
@@ -105,7 +105,7 @@ at `/<owner>/<name>.git`.
   11 subrequests: authorize() on the fork and on the parent, both states, one engine call.
 
 **Consistency.** Cross-repository views (`/api/events`, `/api/repos/:repo/events`, activity,
-`/api/repos`, `/api/pulls`) read one Tenant (the org's or person's index), which Cloudflare
+`/api/repos`, `/api/pulls`) read one Tenant (the org's or user's index), which Cloudflare
 Queues feed after a write returns (Repo DO outbox → `events` → router → `index`); a repository
 of another org that you hold a role on reaches your own Tenant one step later. Losing a role
 hides that repository from you in the same request. They are eventually consistent: a

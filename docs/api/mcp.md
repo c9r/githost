@@ -217,7 +217,7 @@ decision ("Decisions" in [the record](record.md)): `options` (2 to 20, one line 
 front matter as block lists, `recommend` as one value, then `# <title>`, the question, and a `## <option>` section for each
 option `means` explains. The path is the agent's to give, in the folder `decisions:` names (the
 record's `config.decisions`); the tool doesn't read the config, and a file elsewhere simply isn't a decision.
-A file already at the path is a 409. `decide` is for the person deciding: it's refused, with
+A file already at the path is a 409. `decide` is for the user deciding: it's refused, with
 `decision`'s `reason` (`not_asked` or `no_write`), unless `decision` says the agent may decide
 it, so the tool, the page and `decision` agree. It sets `decided` to one
 of the file's `options` and keeps every other line, so the question and the options' sections
@@ -234,7 +234,7 @@ less. A Claude Code session reaches it with `.mcp.json`:
 
 ## Connecting as yourself: githost as an OAuth authorization server
 
-A person connects an app, such as a Claude chat, to githost's MCP server as themselves, with OAuth
+A user connects an app, such as a Claude chat, to githost's MCP server as themselves, with OAuth
 2.1 (the MCP authorization spec). githost is its own authorization server: what it grants lives
 in your account, and you can end it under Settings → Connections.
 
@@ -299,7 +299,7 @@ yours: you're its pusher in the log and in provenance. githost writes its messag
 your own here, so nothing a chat writes can change the label.
 
 The server describes itself in `serverInfo`: `title`, `description`, `websiteUrl` (githost's
-origin) and `icons` served from that origin. Its `instructions` are written for the person
+origin) and `icons` served from that origin. Its `instructions` are written for the user
 connecting, not for an agent.
 
 ### Views: a decision you decide in the chat
@@ -334,4 +334,4 @@ A client that draws views (MCP Apps) also sees two more tools, and a page:
 - [Overview](../using/record.md): what `record` reads.
 - [Provenance](../using/provenance.md): attaching your session.
 - [Pull requests](../using/pull-requests.md): proposing what you committed.
-- [Connect Claude](../using/connect.md): connecting an app as yourself, from the person's side.
+- [Connect Claude](../using/connect.md): connecting an app as yourself, from the user's side.

@@ -116,7 +116,7 @@ checks your access and runs the query in the same call: a search costs your cred
 anonymous limit, signed out), ≤5 repository calls and, for code and commits, one engine call,
 **7 subrequests at most**, signed in or out.
 Repository search (`/search/repositories`) stays across everything you can read. So does
-**your own involvement**: an issue search with no `repo:` whose person qualifiers all name you
+**your own involvement**: an issue search with no `repo:` whose involvement qualifiers all name you
 (`@me` or your login) or an agent you own is answered from your own inbox (see
 `/search/issues` below), e.g. `involves:@me is:open`.
 
@@ -227,14 +227,14 @@ the background, a page at a time; until it's done, answers from it say `incomple
 **Your involvement, across repositories.** Without `repo:`, `/search/issues` answers for the
 items that involve you or an agent you own: at least one of `author:`, `assignee:`, `mentions:`,
 `commenter:`, `review-requested:` or `involves:`, each with `@me`, your login, or the login of
-an agent you own (someone else's login is 422, as is no person at all). Also: `is:`, `type:`,
+an agent you own (someone else's login is 422, as is naming no one). Also: `is:`, `type:`,
 `state:`, `draft:`, `label:`, `no:label|assignee`, `comments:`, the date qualifiers, and words,
 which match **titles** only (bodies and comments are searched with `repo:`). Items come from
 repositories you can still read, with `body: null` (open the item for it). They're kept in your
 own inbox, updated when an item changes in a way the search can see (its title, state, labels,
-assignees, draft or people): you're involved once you author it, are
+assignees, draft or participants): you're involved once you author it, are
 assigned, are asked to review, comment, or are mentioned, and so are the owners of agents who
-are. `mentions:` counts mentions in the description and in comments. When an item has more than 50 people, the first
+are. `mentions:` counts mentions in the description and in comments. When an item has more than 50 participants, the first
 50 get its updates. After an upgrade, each repository sends its open items in the background, a
 page at a time, at its next activity; closed items enter at their next change. A new comment
 alone doesn't send the item again, so `sort=updated`, `updated:`, `comments:` and `sort=comments`

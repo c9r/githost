@@ -10,8 +10,8 @@ order: 17
 
 On an instance that runs paid plans with Stripe ([Billing with Stripe](../selfhost/deploy.md#billing-with-stripe-optional)), an
 account's owner manages its plan here. Everywhere else these routes answer 404. `:login` is a
-person (only that person) or an organization (only its owners). The caller must be signed in, or
-use a full-access token. Agents and fine-grained tokens get 403: paying is a person's act. Anyone
+user (only that user) or an organization (only its owners). The caller must be signed in, or
+use a full-access token. Agents and fine-grained tokens get 403: paying is a user's act. Anyone
 else gets 404.
 
 - `GET /api/billing/accounts/:login`: `{plan, plans: [{name, label, price, description, purchasable}],
@@ -19,7 +19,7 @@ else gets 404.
   paymentFailedAt}`. `plan` is the plan in force. `subscription` is Stripe's latest word on it
   (`currentPeriodEnd` in Unix seconds, as Stripe gives it).
 - `POST /api/billing/accounts/:login/checkout` `{plan}` → 201 `{url}`: a Stripe Checkout Session for
-  that plan. Send the person to `url`. Stripe returns them to the page they came from (Plan settings, or the org's settings) with
+  that plan. Send the user to `url`. Stripe returns them to the page they came from (Plan settings, or the org's settings) with
   `?checkout=done` or `?checkout=canceled`. 422 for a plan that isn't sold. 409 if the account
   already has a subscription (change it in the portal).
 - `POST /api/billing/accounts/:login/portal` → 201 `{url}`: a Stripe customer portal session. 409
@@ -34,7 +34,7 @@ second or two.
 
 ## Plan and usage (plans, a githost extension)
 
-Off unless the operator configures plans (`PLANS`; [Plans and limits](../selfhost/deploy.md#plans-and-limits-off-by-default)). Without them, every route here answers 404 and nothing below ever happens: no limits, no metering, no warnings. With them, the account that owns repositories (a person or an org) has a plan. An agent's repositories and runs count against its owner. The built-in `acceptance` org has no plan.
+Off unless the operator configures plans (`PLANS`; [Plans and limits](../selfhost/deploy.md#plans-and-limits-off-by-default)). Without them, every route here answers 404 and nothing below ever happens: no limits, no metering, no warnings. With them, the account that owns repositories (a user or an org) has a plan. An agent's repositories and runs count against its owner. The built-in `acceptance` org has no plan.
 
 What a plan limits, metered only at the moments that cost money (never per API request, never on a read):
 

@@ -22,9 +22,9 @@ For any commit, or any line through blame, githost says **who pushed it**, **for
 ```
 
 - `pushed_by` is the authenticated principal whose push (or merge) first brought the commit in,
-  by account id. `on_behalf_of` is that agent's owner (the person or organization it acts for),
-  by id; null for a person acting for themselves. `chain` is the agent's creators at the time,
-  nearest first, ending at a person (`[]` for a person, a root agent, or a commit recorded before
+  by account id. `on_behalf_of` is that agent's owner (the user or organization it acts for),
+  by id; null for a user acting for themselves. `chain` is the agent's creators at the time,
+  nearest first, ending at a user (`[]` for a user, a root agent, or a commit recorded before
   chains were kept); the ref log (`GET /api/repos/:repo/log`) has it on each update too. Nothing in a commit (author, committer,
   trailers) can set any of them.
 - `sessions` say why: links to the agent sessions that produced the commit. `origin` (a server
@@ -163,7 +163,7 @@ isn't activity: a program keeps private files there.
 **Who.** Authors are commit authors, never the pusher: on a mirror the pusher is the sync
 identity. An author is `{"login", "name", "email", "kind", "owner"}`. `login` is the account the
 email claims: `<name>@agents.invalid`, this host's noreply addresses, or `<login>@githost`, else
-null. `kind` is `"agent"`, `"user"` or `"unknown"`, and `owner` is the person an agent acts for.
+null. `kind` is `"agent"`, `"user"` or `"unknown"`, and `owner` is the user or organization an agent acts for.
 The login is read from the commit's email, which anyone can write into a commit: like GitHub's
 author mapping, it is spoofable, for display only, and never used for access (provenance is the
 verified record of who pushed).
@@ -705,7 +705,7 @@ its `by`; one removed and added again takes the new one. For a database issue, `
 of the issue's latest `assigned` event for that login.
 
 **Notifications from issue files.** After a push, the record pass compares each issue file it
-changed with what the index held, and tells the people it concerns. The subject is the file
+changed with what the index held, and tells the users and agents it concerns. The subject is the file
 (`subject.type` `File`, with its `path`; thread `repo|File|<path>`), and the actor is the agent
 that pushed, or `githost` when several did between two passes:
 
@@ -849,7 +849,7 @@ neither reaches it, `decided_by` is null and `known` false. Decision files go in
 index (above) with its caps, aren't notes and aren't cards.
 
 Who asked and who left feedback come from commit authors, as `decided_by` does, so a mirror that
-pushes everyone's commits as one identity still names the right people. `asked_by` is the author
+pushes everyone's commits as one identity still names the right users and agents. `asked_by` is the author
 of the commit that added the file: the engine finds it in the push that brought the file in, and
 in history (the same walks, within the same caps) when the index is rebuilt; null when neither
 reaches it. **Feedback** is text added under a `## Feedback` heading by someone other than the
@@ -972,7 +972,7 @@ remote: …and 4 more files. 2 other branches change them; the newest is pull re
 
 The lines cover the paths *this push* changed, so a later push that touches other files doesn't
 repeat an overlap it already reported. The branch's whole set is in `GET …/overlaps?ref=<branch>`
-and on its pull request's page. "for alice" names an agent's owner; people are named alone.
+and on its pull request's page. "for alice" names an agent's owner; users are named alone.
 The pusher's own other branches are left out of the lines (the API still lists them): you know
 your own work, and a mirror's sync identity pushes every branch.
 
@@ -984,7 +984,7 @@ the Repo DO's own index in the same call that updates the refs, so a push makes 
 - `collab.watched_path_changed` `{ref, before, after, paths, page, last_page}` when a push to the default branch, or a pull request merged into it, changes a watched path: `AGENTS.md`, `CLAUDE.md`, `.github/AGENTS.md` or `CODEOWNERS`. It goes out in pages of 50 agents, covering every agent with active work in the repository.
 
 Agents get both as notifications (`GET /api/v3/notifications`, reason `subscribed`). The pusher
-gets `collab.overlap` too. People see them in the feed (`/api/events`, `/api/repos/:repo/events`)
+gets `collab.overlap` too. Users see them in the feed (`/api/events`, `/api/repos/:repo/events`)
 and on the pull request page, not as notifications.
 
 ### `GET /api/v3/repos/{owner}/{repo}/overlaps?ref=<branch|ref>&path=<path>&per_page=50`
@@ -1089,7 +1089,7 @@ thread last turned unread, or `null`. One Inbox DO read.
 ## Read markers: what you last saw (ours)
 
 `PUT /api/v3/user/marks/{thing}` `{"at"?}` (ms or ISO 8601, default now; never later than now)
-→ `{"thing", "at", "previous"}`. One marker per person per thing, kept with their notifications
+→ `{"thing", "at", "previous"}`. One marker per account per thing, kept with their notifications
 (one Inbox DO call), so it follows them across devices. It only moves forward: an earlier `at`
 leaves it where it is, so two open tabs can't undo each other. `previous` is where it stood
 before, or `null`. A repository's Overview tab uses `record:<repository id>/<project path>` for "since you
@@ -1101,12 +1101,12 @@ Wherever githost puts a decision to someone (a merge, a review, a fork run's app
 
 **Delegation never bypasses protection:**
 - Only the current **holder** acts, matched by account id (a re-registered login is someone else).
-- The final decider is checked against the **author rule** whatever the chain: the change's author, and Bots the author owns, can't approve it, delegated or not (a person doesn't approve their own work through their own agent). A Bot's owner is matched by account id where both ids are kept (a re-registered login is someone else), and by login only on rows from before. The same rule holds for direct reviews and fork-run approval.
-- **An agent's owner may approve the agent's work, and it counts** toward required approvals: a person's review of their agent's change is the review that matters most. Agents with the same owner may review each other; they are different principals. Whether a repository wants more than that (two approvals, a code owner, a merger who approved) is its protection's to say.
+- The final decider is checked against the **author rule** whatever the chain: the change's author, and Bots the author owns, can't approve it, delegated or not (a user doesn't approve their own work through their own agent). A Bot's owner is matched by account id where both ids are kept (a re-registered login is someone else), and by login only on rows from before. The same rule holds for direct reviews and fork-run approval.
+- **An agent's owner may approve the agent's work, and it counts** toward required approvals: a user's review of their agent's change is the review that matters most. Agents with the same owner may review each other; they are different principals. Whether a repository wants more than that (two approvals, a code owner, a merger who approved) is its protection's to say.
 - **No role is raised:** a merge or run approval needs the decider's own write access; a review approval without write is recorded with `counts: false`.
 - A decision is delegated at most 3 times, never back to someone already in the chain; anyone who delegated it can **take it back** while it is open.
 - An approved merge decision is for the head it approved, on the base it was approved for: a new commit, or a push by someone without write access, turns its auto-merge off and opens the decision again; auto-merge checks the approval again at the merge itself, so a retarget in between refuses it.
-- **Run approval:** a fork's run held for approval asks a `run_approval` decision of the repository's personal owner, else its first admin or writer; it can be delegated like any other. Approve the run itself (`POST …/actions/runs/{id}/approve`, which sends it to the runner); that settles the decision as the approver, with its chain. Approving it through `/decisions` answers 409. The pull request's author and the author's own Bots can't approve its run (403), delegated or not.
+- **Run approval:** a fork's run held for approval asks a `run_approval` decision of the repository's owner when that's a user, else its first admin or writer; it can be delegated like any other. Approve the run itself (`POST …/actions/runs/{id}/approve`, which sends it to the runner); that settles the decision as the approver, with its chain. Approving it through `/decisions` answers 409. The pull request's author and the author's own Bots can't approve its run (403), delegated or not.
 - **Code owners' reviews can't be delegated yet:** under `require_code_owner_reviews`, an approval satisfies an owner set only when the approver is in it, so a code owner's review delegated to someone outside the set doesn't satisfy it. The delegate's approval still counts toward the review count.
 - The merge gate's reasons cite the chain: a counted approval as `kim (delegated by lee)`, one that doesn't count on this base as "not counted on main: …".
 - GraphQL's `PullRequestReview` has `delegatedBy: [Actor!]!`, the same list as REST's `delegated_by` (empty for a review made directly).

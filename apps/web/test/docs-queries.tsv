@@ -9,7 +9,7 @@ self-host	/docs/selfhost
 rate limit	/docs/api/rate-limits
 refs/for	/docs/api/pulls#pull-requests-from-git-refsforbranch /docs/using/pull-requests
 provenance	/docs/api/record#provenance /docs/using/provenance
-add an agent	/docs/using/agents /docs/start/person
+add an agent	/docs/using/agents /docs/start/user
 create agent	/docs/using/agents
 rotate token	/docs/using/access /docs/start/agent
 PAT	/docs/using/access
@@ -23,7 +23,7 @@ merge queue	/docs/using/pull-requests /docs/api/pulls
 gh pr merge --auto	/docs/using/pull-requests /docs/api/pulls
 open a pull request from git	/docs/using/pull-requests /docs/start/agent
 refs/for	/docs/using/pull-requests /docs/api/pulls
-review a pull request	/docs/using/pull-requests /docs/start/person
+review a pull request	/docs/using/pull-requests /docs/start/user
 approve	/docs/using/pull-requests
 self-host	/docs/selfhost
 deploy to cloudflare	/docs/selfhost /docs/selfhost/deploy
@@ -71,7 +71,7 @@ organization team	/docs/using/access /docs/api/accounts
 fork	/docs/using/repositories /docs/api/releases
 release	/docs/using/repositories /docs/api/releases
 glossary	/docs/using/glossary
-quickstart	/docs/start/person /docs/start/agent
+quickstart	/docs/start/user /docs/start/agent
 # Connecting an app as yourself (docs-use)
 connect claude	/docs/using/connect
 oauth	/docs/using/connect /docs/api/mcp

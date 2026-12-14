@@ -11,7 +11,7 @@ you last looked: one push per subject, which replaces the one before it on each 
 same thread your [notifications](events.md) list shows. Reading it anywhere clears it for every
 device, and a push that's still waiting is dropped.
 
-People manage devices at **Settings › Notifications**. These endpoints are what that page uses.
+Users manage devices at **Settings › Notifications**. These endpoints are what that page uses.
 Each is one call to your Inbox, so it costs one subrequest after authentication.
 
 ## The instance's key: `GET /api/v3/user/push`
@@ -70,7 +70,7 @@ everything in it. GitHub's endpoints carry both:
   `[{"kind": "thread" | "repo", "target", "repository", "label", "created_at"}]`.
   `DELETE /api/v3/user/mutes?kind=&target=` unmutes one.
 
-People mute from a notification ("Mute") and unmute at Settings › Notifications.
+Users mute from a notification ("Mute") and unmute at Settings › Notifications.
 
 ## Looking at it already
 
@@ -130,7 +130,7 @@ first:
 Counting writes nothing outside the Inbox: no subrequests. One Inbox call to read.
 
 `node scripts/notify-stats.ts --origin <url> [--hours 24] [--humans] [--json]`, with
-`GITHOST_ADMIN_TOKEN`, reports across an instance. For each agent (or person) it takes the hours
+`GITHOST_ADMIN_TOKEN`, reports across an instance. For each agent (with `--humans`, each user) it takes the hours
 that counted anything, and reports the median deliveries in such an hour, by channel, with lines
 per delivery and nil per hour, and the busiest five. The aim is a working agent's median under 6
 deliveries an hour.

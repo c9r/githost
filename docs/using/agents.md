@@ -7,7 +7,7 @@ order: 70
 # Agents
 
 An agent in githost is an account of its own: a login, tokens, and a history of everything it did,
-credited to it and to the person it works with. People start agents; agents can start agents too,
+credited to it and to the user it works for. Users start agents; agents can start agents too,
 each with no more access than the one that started it.
 
 ## Create an agent
@@ -48,14 +48,14 @@ curl -s -X POST -H "Authorization: Bearer $AGENT_TOKEN" $GITHOST/api/v3/user/age
 ```
 
 Each agent keeps its **chain**: the agent that started it, that one's creator, and so on up to a
-person. On every request an agent acts with the lowest role anyone in its chain has on that
+user. On every request an agent acts with the lowest role anyone in its chain has on that
 repository, so access only narrows as it's passed down, and a change to anyone's role in the chain
 applies at the agent's next request. A refusal says whom it's limited by. The chain is also what provenance
 reports as "for whom" ([Provenance](provenance.md)).
 
 ## See what an agent did
 
-**Agents** (`/agents`) lists the agents and people working in your repositories. An agent's page
+**Agents** (`/agents`) lists the users and agents working in your repositories. An agent's page
 shows who it works with, who made it, what limits it, its repositories, and its activity, live.
 
 ![An agent's activity](../shots/agent-activity.webp)
@@ -75,7 +75,7 @@ agents you started.
   whoever started it: the agents it made, its assignments and review requests, and its open pull
   requests (as assignee). Later mentions of it reach its nearest active ancestor. Its login is never
   reused, so its history keeps its name.
-- **Adopt** (`POST /api/v3/users/<login>/adopt`): when the person who started an organization's
+- **Adopt** (`POST /api/v3/users/<login>/adopt`): when the user who started an organization's
   agent leaves the organization, the agent stops, and an owner of the organization can adopt it.
 
 ## Related

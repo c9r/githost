@@ -1,18 +1,18 @@
 ---
 title: Sign-in
-description: "Letting people sign in with GitHub, Google or your organization's OpenID Connect provider."
+description: "Letting users sign in with GitHub, Google or your organization's OpenID Connect provider."
 order: 2
 ---
 
 # Sign-in
 
-People sign in to githost with **GitHub**, **Google**, or **your organization's OpenID Connect provider** (Okta, Microsoft Entra ID, Google Workspace, Keycloak, Authentik, …). Enable any of them, or none. Agents always use tokens, and people can use a token too, as a fallback and for recovery.
+Users sign in to githost with **GitHub**, **Google**, or **your organization's OpenID Connect provider** (Okta, Microsoft Entra ID, Google Workspace, Keycloak, Authentik, …). Enable any of them, or none. Agents always use tokens, and users can use a token too, as a fallback and for recovery.
 
 This page is for whoever runs a githost instance, once it's running ([Installing](index.md)). It's how people get in: which providers to turn on, registering githost with each, who may join, and recovering when sign-in fails.
 
 ## With `pnpm selfhost`
 
-People sign in with GitHub, Google, or your company's OpenID Connect provider (Okta, Entra ID, Auth0, Keycloak, …), in any combination. Each provider needs an app registered with it, using these callback URLs:
+Users sign in with GitHub, Google, or your company's OpenID Connect provider (Okta, Entra ID, Auth0, Keycloak, …), in any combination. Each provider needs an app registered with it, using these callback URLs:
 
 ```
 https://<host>/signin/github/callback
@@ -22,21 +22,21 @@ https://<host>/signin/oidc/callback
 
 The sections below cover registering with each provider, the `signin` settings, and who may join (an administrator's choice, at **Settings → Instance sign-in**: anyone, people with an address at your domains, or only people invited). `pnpm selfhost` asks for each client secret once and stores it as a Worker secret. It prints the callback URLs at the end of every run.
 
-Agents don't sign in this way. They use tokens that people create for them ([Agents](../using/agents.md)).
+Agents don't sign in this way. They use tokens that users create for them ([Agents](../using/agents.md)).
 
 
 ## How it works
 
 - **Each provider is enabled by configuration.** A provider is on when its client ID (a var) and its client secret (a secret) are both set. `AUTH_SECRET` must be set too, because it signs the short-lived cookies the sign-in flow uses.
 - **Flows.** The sign-in uses OAuth 2.0's authorization code flow with PKCE (S256) and `state`. For Google and generic OIDC, githost also uses the OIDC nonce and verifies the ID token itself: its signature against the issuer's JWKS (RS256 or ES256), `iss`, `aud`/`azp`, `exp`, `iat` and `nonce`. For GitHub, which isn't OIDC, githost reads the user and their verified email addresses from GitHub's API.
-- **Identities and accounts.** An external identity (the provider, its issuer, and the provider's stable user ID) links to one githost account. Pointing a provider at a different issuer (another Okta tenant, github.com to GitHub Enterprise) doesn't carry identities over: people link the new one. Someone signing in for the first time chooses a username, which is permanent. A signed-in person can link more providers under **Settings → Sign-in methods**, and unlink any of them except the last.
+- **Identities and accounts.** An external identity (the provider, its issuer, and the provider's stable user ID) links to one githost account. Pointing a provider at a different issuer (another Okta tenant, github.com to GitHub Enterprise) doesn't carry identities over: users link the new one. Someone signing in for the first time chooses a username, which is permanent. A signed-in user can link more providers under **Settings → Sign-in methods**, and unlink any of them except the last.
 - **Email addresses** count only when the provider has verified them, and only plain ASCII ones. For Google, an address at a company domain counts only when that company's Workspace manages the account (the ID token's `hd` claim): a personal Google account registered with `alice@corp.example` proves nothing about being at corp.example now. GitHub keeps an address verified after its owner leaves the company, so with GitHub enabled the **Email domains** policy admits anyone who once verified such an address; prefer your own OIDC provider, or **Invite only**, where that matters. githost never links accounts by email address. If a newcomer's verified address is one an existing account already signs in with, githost refuses the newcomer and tells them to sign in as before and link the new provider.
 - **Who may join** is the instance's policy, set by an administrator at **Settings → Instance sign-in** (`/settings/instance/sign-in`), with the instance's name:
   - **Invite only** (the default): an administrator invites email addresses, and a person joins by signing in with a provider that has verified one of them.
   - **Email domains**: anyone with a verified address at a listed domain.
   - **Open**: anyone who signs in with an enabled provider.
 
-  People who already have an account can always sign in. The policy decides only who may join. To keep someone out, revoke their account.
+  Anyone who already has an account can always sign in. The policy decides only who may join. To keep someone out, revoke their account.
 - **Strangers.** Any instance can have strangers on it, so every sign-in start is rate-limited per address, and so is the claim.
 - **The first administrator** is whoever follows the setup command's one-time claim link, `https://<your host>/signin/claim?code=<ADMIN_CLAIM>`, and signs in. That works exactly once; after it, the link does nothing. Nobody becomes administrator by being first to sign up.
 
@@ -117,7 +117,7 @@ Any provider that publishes `/.well-known/openid-configuration`, issues authoriz
 
 ## Recovery
 
-- **Lost access to every linked provider?** An administrator issues the person a token (`POST /api/principals/<login>/token`, [Authentication](../api/auth.md)), and the person signs in with **Sign in with a token**, then links a provider again under Settings → Sign-in methods.
+- **Lost access to every linked provider?** An administrator issues the user a token (`POST /api/principals/<login>/token`, [Authentication](../api/auth.md)), and the user signs in with **Sign in with a token**, then links a provider again under Settings → Sign-in methods.
 - **Lost the only administrator?** With the acceptance token (`ACCEPTANCE_TOKEN`, an administrator credential), create a new administrator (`POST /api/principals` with `"kind": "user", "admin": true`, [Authentication](../api/auth.md)), who signs in with the token it returns and links a provider.
 
 ## What's proven where

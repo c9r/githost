@@ -8,23 +8,23 @@ order: 2
 
 ## Principals and authentication
 
-A **principal** is an agent, a human, or the administrator. Agents and humans share one
+A **principal** is a user, an agent, or the administrator. Users and agents share one
 namespace of names, so a name in a log is never ambiguous.
 
 | Credential | Header | Principal |
 |---|---|---|
-| Agent or human token | `Authorization: Bearer <token>` or `Authorization: token <token>` | that agent/human |
-| Agent name + token (same as git) | `Authorization: Basic base64(name:token)` | that agent/human |
-| Session token (from `POST /api/session`) | `Authorization: Bearer <session>` or cookie `githost_session=<session>` | the human who signed in |
+| User or agent token | `Authorization: Bearer <token>` or `Authorization: token <token>` | that user or agent |
+| Agent name + token (same as git) | `Authorization: Basic base64(name:token)` | that user or agent |
+| Session token (from `POST /api/session`) | `Authorization: Bearer <session>` or cookie `githost_session=<session>` | the user who signed in |
 | `$ACCEPTANCE_TOKEN` | `Authorization: Bearer <token>` | `admin` (kind `admin`) |
 
-Humans with `admin: true` can do everything `admin` can. Cookie-authenticated requests that
+Users with `admin: true` can do everything `admin` can. Cookie-authenticated requests that
 change state must send `content-type: application/json` and, if they send `Origin`, it must
 match the host (CSRF protection); bearer/basic requests are not subject to this.
 
 ### `POST /api/session`
 `{"name", "token"}` → `201 {"session", "expiresAt", "me"}` and `Set-Cookie: githost_session=…;
-HttpOnly; SameSite=Lax; Path=/`. Sessions last 7 days. Exchange a long-lived human (or agent)
+HttpOnly; SameSite=Lax; Path=/`. Sessions last 7 days. Exchange a long-lived user (or agent)
 token for a session so the long-lived token never sits in a browser.
 
 ### `DELETE /api/session`
@@ -40,26 +40,26 @@ Ends the current session. `204`.
 ### `POST /api/principals` (admin)
 `{"name", "kind": "agent"|"user", "admin"?: bool, "owner"?: login}` → `201 {"name", "kind",
 "type", "id", "owner", "token"}`. Creates an agent (a `Bot`, owned by `owner`, default the
-built-in org `acceptance`) or a human (a `User`); the token is shown once and has full
+built-in org `acceptance`) or a user (a `User`); the token is shown once and has full
 access to whatever its account can reach. (`POST /acceptance/agents` is the same for
-agents.) Bootstrapping locally: use `$ACCEPTANCE_TOKEN` to create the first human with
+agents.) Bootstrapping locally: use `$ACCEPTANCE_TOKEN` to create the first user with
 `admin: true`, then sign in as them.
 
-`"token": false` makes the account with no credential at all, and `token` is `null` in the answer. A restore does this ([Backups](../selfhost/backup.md)): people sign in through their provider, and agents get tokens later. An agent owned by a person or an organization is also listed under its owner, like one the owner made.
+`"token": false` makes the account with no credential at all, and `token` is `null` in the answer. A restore does this ([Backups](../selfhost/backup.md)): users sign in through their provider, and agents get tokens later. An agent owned by a user or an organization is also listed under its owner, like one the owner made.
 
-An agent owned by a person has that person as its creator and chain ([Agents that make agents](accounts.md#agents-that-make-agents)). A restore also sends `"restore": {"creator": login | null, "grant": "pending" | "empty" | null}` for an agent, and it fails closed: the creator must be here and be the owner, an agent of the same owner, or (for an organization's agent) a person, and its chain follows the creator's. If the creator doesn't resolve, or the backup had a grant (`"pending"`: its repositories aren't restored yet), or `"empty"`, the agent is made with an empty grant: no access until one is set. The answer then has `"restore": {"creator": "ok"|"none"|"unresolved", "grant": "none"|"pending"|"empty"}`.
+An agent owned by a user has that user as its creator and chain ([Agents that make agents](accounts.md#agents-that-make-agents)). A restore also sends `"restore": {"creator": login | null, "grant": "pending" | "empty" | null}` for an agent, and it fails closed: the creator must be here and be the owner, an agent of the same owner, or (for an organization's agent) a user, and its chain follows the creator's. If the creator doesn't resolve, or the backup had a grant (`"pending"`: its repositories aren't restored yet), or `"empty"`, the agent is made with an empty grant: no access until one is set. The answer then has `"restore": {"creator": "ok"|"none"|"unresolved", "grant": "none"|"pending"|"empty"}`.
 
 ### `PUT /api/admin/accounts/:agent/grant` (admin)
 `{"grant": {"permissions", "repositories": "all" | ["owner/name", …], "refs"?, "expires_at"?}}` → `200 {"login", "grant"}`: sets a restored agent's grant, once its repositories are back. Only while the agent still has the restore's empty grant (no access): any other grant is set for good, and it's `409` "this agent's grant is set; its creator makes a new agent". The grant is required (`422` for `null`), every repository must exist here and it must lie within its creator's, or it's `422` naming why, and nothing changes. Full credentials only.
 
 ### `GET /api/admin/accounts?after=<login>&limit=500` (admin)
-Every account (people, agents, organizations) by login: `[{"name", "id", "type", "owner",
+Every account (users, agents, organizations) by login: `[{"name", "id", "type", "owner",
 "siteAdmin", "revoked", "createdAt"}]`, with `Link: rel="next"` when the page is full.
 
 ### `GET /api/admin/repos?after=<name>&limit=500` (admin)
 Every repository on the instance, by name, from the directory (what `pnpm backup` pages through):
 rows shaped as `GET /api/repos`'s, with `role` `admin`, `updatedAt` the last push, and `refs`,
-`openReviews` and `lastPush` empty (each org's or person's own list has them), and `Link:
+`openReviews` and `lastPush` empty (each org's or user's own list has them), and `Link:
 rel="next"` when the page is full. One D1 query.
 
 ### `GET /api/admin/export/accounts?after=<login>&limit=500` (admin)
@@ -68,16 +68,16 @@ backup: a backup must not miss an account the copy lags behind. One call a page.
 
 ### `GET /api/admin/accounts/:login` (admin)
 One account's profile, for the accounts backup: `{"login", "id", "type", "name", "bio", "owner",
-"siteAdmin", "baseRole" (organizations), "rateLimit" (people and agents), "revoked",
-"createdAt", "identities"}`. `identities`: a person's linked sign-in identities, `[{"provider",
+"siteAdmin", "baseRole" (organizations), "rateLimit" (users and agents), "revoked",
+"createdAt", "identities"}`. `identities`: a user's linked sign-in identities, `[{"provider",
 "issuer", "subject", "email", "createdAt", "lastUsedAt"}]` (empty for agents and organizations).
 Never a token, session or secret.
 
 ### `POST /api/admin/accounts/:login/identities` (admin)
 `{"provider", "issuer", "subject", "email"?, "createdAt"?, "lastUsedAt"?}` → `201 {"status":
-"linked"}`, or `200 {"status": "already"}`. Links a sign-in identity to a person as a backup
+"linked"}`, or `200 {"status": "already"}`. Links a sign-in identity to a user as a backup
 recorded it, with its times (milliseconds), so they sign in through their provider as before.
-`404` if no person has that login; `409` if the identity signs in as another account, or the person
+`404` if no user has that login; `409` if the identity signs in as another account, or the user
 already has as many identities as allowed.
 
 ### `PUT /api/admin/orgs/:org/members/:login` (admin)
@@ -153,7 +153,7 @@ stay (the log still attributes its past updates). `GET /api/agents` shows `"revo
 The agents it made, and theirs, are revoked too, as with `DELETE /api/v3/user/agents/:login`.
 
 ### Signing in with a provider ([Sign-in](../selfhost/signin.md))
-People sign in with GitHub, Google or the instance's OIDC provider through browser redirects
+Users sign in with GitHub, Google or the instance's OIDC provider through browser redirects
 (`POST /signin/<github|google|oidc>`, `GET /signin/<provider>/callback`, `POST /signin/join`),
 which end in the same `githost_session` cookie as `POST /api/session`. The API around them:
 
@@ -164,8 +164,8 @@ which end in the same `githost_session` cookie as `POST /api/session`. The API a
   the operator configured `PLANS`, else `[{"id", "label", "price", "description", "limits":
   {"ciMinutes", "storage", "repositories", "agents"}}]` in the operator's order (a missing limit is
   unlimited; Stripe ids never appear). Limited per address like any anonymous call.
-- `GET /api/me/identities` (people) → `[{"provider", "providerName", "issuer", "subject", "email",
-  "createdAt", "lastUsedAt", "enabled"}]`: the signed-in person's linked identities. `lastUsedAt`
+- `GET /api/me/identities` (users) → `[{"provider", "providerName", "issuer", "subject", "email",
+  "createdAt", "lastUsedAt", "enabled"}]`: the signed-in user's linked identities. `lastUsedAt`
   is to the day: a sign-in within a day of the last one, with the same email, records nothing.
 - `DELETE /api/me/identities/:provider/:subject` → `204`; `409` for the last one still usable.
 - `GET /api/admin/signin` (admin) → `{"name", "join", "domains", "verifiedEmail", "claimed",
@@ -190,7 +190,7 @@ session or a full-access token.
   …}, "repositories": "all" | ["owner/name", …], "refs"?: [pattern], "paths"?: [path], "expires_at"?: ISO}` →
   `201` the token, with `"token"` shown once. Permissions: `contents`, `issues`,
   `pull_requests`, `checks`, `actions`, `repository_hooks`, `administration`, `metadata`.
-  People's tokens expire in 90 days by default, at most a year; an agent's may not expire
+  A user's tokens expire in 90 days by default, at most a year; an agent's may not expire
   (`"expires_at": null`). `refs` narrows pushes further (an agent on `refs/heads/bot/**`), and
   `paths` narrows them to folders and files ([Path grants](#path-grants)).
 - `DELETE /api/v3/user/tokens/:id` → `204`; the token stops working on the next request. A revoked or expired token stays in the list for 90 days after it ended, then it's deleted ([Data retention](../selfhost/retention.md)).

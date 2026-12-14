@@ -12,11 +12,11 @@ Every authenticated request is rate limited as GitHub's API is, with GitHub's he
 
 | Resource | Who | Limit |
 |---|---|---|
-| `core` (every `/api/v3`, legacy `/api/*` and git request) | a person or agent, all its tokens and sessions together | 5,000 an hour |
+| `core` (every `/api/v3`, legacy `/api/*` and git request) | a user or agent, all its tokens and sessions together | 5,000 an hour |
 | `graphql` (points) | the same | 5,000 points an hour |
 | `core` | a job's `GITHUB_TOKEN` (calls from workflow steps; [CI and workflows](../using/ci.md)) | 1,000 an hour, per job |
 | `core` | anonymous, per IP | 60 a minute (see below) |
-| secondary | a person or agent: content-creating writes (`POST`, `PATCH`, `PUT`, `DELETE` under `/api/v3` and `/api/*`, the UI's form posts, a push's `git-receive-pack`; GraphQL mutations) | 80 a minute and 500 an hour |
+| secondary | a user or agent: content-creating writes (`POST`, `PATCH`, `PUT`, `DELETE` under `/api/v3` and `/api/*`, the UI's form posts, a push's `git-receive-pack`; GraphQL mutations) | 80 a minute and 500 an hour |
 | none | the administrator token (`$ACCEPTANCE_TOKEN`) | exempt |
 
 The hour is GitHub's fixed window. It starts at the first counted request and ends at `X-RateLimit-Reset`, in epoch seconds. A new window starts at the next request after that. The secondary limit is a sliding window. A refused request is not counted.
@@ -53,7 +53,7 @@ The administrator token sees the defaults, never decreasing. Anonymous callers g
 - Caps can't exceed the defaults (422) and need a full-access credential, as other agent management does.
 
 **A site administrator's caps** (our addition, GitHub Enterprise's `/admin` prefix).
-- `PATCH /api/v3/admin/users/:login/rate_limit` with `{"rate_limit": {"core", "graphql", "writes_per_minute", "writes_per_hour"} | null}` sets any person's or agent's caps.
+- `PATCH /api/v3/admin/users/:login/rate_limit` with `{"rate_limit": {"core", "graphql", "writes_per_minute", "writes_per_hour"} | null}` sets any user's or agent's caps.
 - Above the defaults, and on the secondary limit, it is the only way. Anyone else gets 403.
 
 **Pages of the web UI.** Browsing doesn't count against the API's limits: the web UI's server side calls the API through the gateway's `UiApi` entrypoint, which only its service binding reaches. To keep pages from becoming a way around them, each page a signed-in account opens (a GET or HEAD) counts once against a separate limit, 2,000 pages an hour, far past what a person browsing needs. The page's first gateway call (`GET /api/me`) is marked as the page view, and the `verify()` it makes anyway counts it, so there's no extra call. Past the limit, the page is githost's "Too many requests" page: status 429, `Retry-After`, and when to come back. Form posts aren't counted or refused, so nothing typed is lost. A signed-out page of a public repository counts against the anonymous limit below, under its own key (`page:<client>`), so browsing and the API don't spend each other's allowance: the page makes one call for it, `POST /api/page-view`, which only `UiApi` answers, carrying the client's `CF-Connecting-IP`. Tests set it with `RATE_LIMITS`' `web`. A page a stranger reads (no cookie of any kind, no `Authorization`) may then come from the edge cache: a stranger's copy of the same address, rendered in the last 5 seconds, answers without reaching the repository, after the page view is charged. Only those requests read or fill it, keyed by the address alone, and only 200 pages that set no cookie go in. So a repository made private can still be read by strangers for up to 5 seconds; signed-in readers always get a fresh page.
@@ -61,7 +61,7 @@ The administrator token sees the defaults, never decreasing. Anonymous callers g
 **Anonymous callers** are limited per client by the Workers rate-limiting binding (`ANON_LIMITER`), which counts per Cloudflare location and allows a 10- or 60-second period only. So the limit is 60 a minute, not GitHub's 60 an hour ([Rate limits](../selfhost/deploy.md#rate-limits-anonymous-callers)). A client is an IPv4 address, or an IPv6 /64 (a subscriber usually holds a whole one); an IPv4-mapped IPv6 address is its IPv4. A request with no `CF-Connecting-IP` header came from inside, not from a client: the web UI's server side, through its service binding. It is not limited, because Cloudflare sets that header on every request from outside.
 
 **Cost in subrequests.** The counting is part of a call each request makes anyway:
-- for a person or agent, the Account DO's `verify()`;
+- for a user or agent, the Account DO's `verify()`;
 - for a job token, the Repo DO's `policy()`;
 - for an anonymous caller, the binding: 1 call where there were none;
 - for a signed-out page, the binding, in place of the signed-in shell's two calls.

@@ -70,7 +70,7 @@ Issues and pull requests share **one number sequence** per repository, as on Git
 request is an issue with a pull part, so `/issues` lists both (pull requests carry
 `"pull_request": {…}`) and `/issues/:n` works for either. These endpoints use GitHub's JSON:
 snake_case fields, ISO 8601 times, and users as `{"login", "id", "node_id", "type": "Bot"|"User",
-"site_admin", "url", "html_url", "avatar_url"}` (agents are `Bot`, people `User`; `id` is a
+"site_admin", "url", "html_url", "avatar_url"}` (agents are `Bot`, users `User`; `id` is a
 stable hash of the login until accounts get numeric ids). Errors are `{"message",
 "documentation_url", …}`.
 
@@ -91,7 +91,7 @@ our `agent_owner`, `{"login", "type"}` (the owner, as `GET /api/v3/users/:login`
 agent did to one: a pull request's `merged_by` and `closed_by`, `auto_merge.enabled_by`, a merge
 queue entry's `enqueuer`, and every timeline event's `actor`. In GraphQL, a `Bot` has
 `agentOwner` (an `Actor`) wherever it appears: `author`, `mergedBy`, `enabledBy`, `enqueuer`. It
-is kept when the item is written (or the act done); people's users never carry it, and rows
+is kept when the item is written (or the act done); a user's never carries it, and rows
 written before it was kept show none. Rows
 written before v0.3.1 kept only the owner's login: they show `"type": null`. GitHub's clients
 ignore the extra field.
@@ -99,7 +99,7 @@ ignore the extra field.
 `agent_owner` has one shape everywhere (users, authors, collaborators, members, search, the
 agents API): `{"login", "type"}`, where `type` is `User` or `Organization` (and `Bot`, should an
 agent own agents), or `null` where it isn't known: an item written before v0.3.1, or, in lists
-read from the directory (collaborators, org members, commit people), an owner since renamed or
+read from the directory (collaborators, org members, commit authors), an owner since renamed or
 deleted. The battery's agents (and an administrator's) are the built-in `acceptance` organization's.
 
 They live at GitHub's paths, `/api/v3/repos/:owner/:name/{issues,pulls,labels,milestones,assignees}…`,
@@ -134,7 +134,7 @@ action-specific fields, and `notify: {"subject": {"type": "Issue"|"PullRequest",
 `@login` in a body, `team_mention` for `@org/team` (the participant's `login` is `org/team`;
 the notify consumer expands it to every member who reads the repository), `comment`,
 `review_requested`, `state_change`; the actor is left out). Every participant and every member of
-a mentioned team is notified, however many: the consumer delivers them in pages of 50 people and
+a mentioned team is notified, however many: the consumer delivers them in pages of 50 recipients and
 50 of each team's members, in login order, each page a moment after the last. One text mentions at
 most 10 teams.
 
@@ -360,8 +360,8 @@ commit authored by the pull request's author; `rebase` replays the commits (fast
 possible); the committer is the merger, and the ref update is attributed to them. `sha` must
 be the current head (409 otherwise). 405 when closed, merged, a draft, or conflicting
 (`"conflicts": [path]`); 409 if the base moved meanwhile (retry). On a **protected** base the
-reviews rule holds: the pull request must be approved at its current head, and the merger
-must be one who approved it (never the author).
+reviews rule holds: the pull request must be approved at its current head by someone other than
+its author. Anyone who can write may then merge it, its author too.
 
 #### `PUT|DELETE /api/repos/:repo/pulls/:number/auto-merge` (also under `/api/v3`)
 GitHub enables auto-merge only through GraphQL (`enablePullRequestAutoMerge`); here it's REST.
@@ -475,7 +475,7 @@ null.
 need write access in the base's scope and never the author; COMMENT is open to readers.
 `commit_id`, if given, must be the current head. Without `event`, the review is pending (below).
 These are the reviews API's verdicts: APPROVE is `approve`,
-REQUEST_CHANGES `reject`. PUT edits the body (its author). At most 100 people approve or request
+REQUEST_CHANGES `reject`. PUT edits the body (its author). At most 100 reviewers approve or request
 changes on one pull request, so the merge check reads every one's latest verdict: a new one past
 them is `422` (COMMENT still works, and those who did may again).
 
@@ -486,7 +486,7 @@ review or its comments: everyone else gets 404 by id, and lists, counts, the tim
 notifications and search leave them out, because they live apart from submitted reviews until
 they're sent.
 - `POST …/reviews` without `event` (or with `"PENDING"`) starts yours: `{"body"?, "commit_id"?,
-  "comments"?}` → the review with `"state": "PENDING"` and no `submitted_at`. One per person per
+  "comments"?}` → the review with `"state": "PENDING"` and no `submitted_at`. One per reviewer per
   pull request (a second is `422`); at most 100 comments in it.
 - `POST …/reviews/:id/comments` (ours; GitHub does this in GraphQL) `{"path", "line", "side"?,
   "start_line"?, "start_side"?, "commit_id"?, "body"}` or `{"in_reply_to", "body"}` (a reply to

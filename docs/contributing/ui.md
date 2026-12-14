@@ -167,20 +167,20 @@ The server still decides: hiding a control is a courtesy, never the check.
 ## Profiles, organizations, settings
 
 - **`layouts/ProfileLayout.astro`**: identity pages. Left column: who this is, on a sheet of its
-  own: a 64px mark (square for agents and bots, round for people, a softer square for orgs), the
+  own: a 64px mark (square for agents and bots, round for users, a softer square for orgs), the
   name, "for ‹owner›" (an agent's provenance, as everywhere: not shown for the built-in
   `acceptance`), its kind, and a `facts` slot (a `dl.facts`); main
   column: UnderlineNav from `PROFILE_TABS` (Overview, Repositories, Activity: `?tab=`, built with
-  `profileTabPath`). `/agents/<name>` uses it. An empty feed is a Blankslate "No activity yet";
+  `profileTabPath`). A user's `/<login>` and an agent's `/agents/<name>` use it. An empty feed is a Blankslate "No activity yet";
   an admin's or owner's Repositories tab says "All repositories".
-- **One namespace, `/<login>`**: people, agents and organizations share it, as on GitHub. An
-  organization renders there; a person's or agent's login redirects to `/agents/<name>`. So link
+- **One namespace, `/<login>`**: users, agents and organizations share it, as on GitHub. An
+  organization or a user renders there; an agent's login redirects to `/agents/<name>`. So link
   any account by `orgPath(login)` when you don't know its kind: the repo header's owner and a
   bot's "Works with" do.
-- **Organizations**: `/<org>` (its repositories the viewer can read), `/orgs/<org>/people` and
+- **Organizations**: `/<org>` (its repositories the viewer can read), `/orgs/<org>/people` (Members) and
   `/orgs/<org>/teams` render on ProfileLayout with `orgTabs(org, member)`, fed by `lib/orgs.ts`
   (`/api/v3/orgs/:org`, its members, owners via `role=admin`, and teams). Membership is private:
-  an outsider sees no Teams tab (and `/teams` is 404, as the API refuses them), and People says
+  an outsider sees no Teams tab (and `/teams` is 404, as the API refuses them), and Members says
   "Members only". Members also see their own role and the base role. `/orgs` is "Your
   organizations" (`/api/me/orgs`), in the avatar menu. `FEATURES.orgs` in `nav.ts` turns all of
   this off: 404s and no links.
@@ -214,9 +214,9 @@ The server still decides: hiding a control is a courtesy, never the check.
   "Add users or agents" (`?add=1`: login, role, ref patterns), Change… (`?edit=<login>`) and
   Remove… (Confirm, `?confirm=remove&login=`); maintainers see it read-only. Teams granted the
   repository are listed; an owner of the repository's org adds and removes them.
-- **People** (`/<owner>/<repo>/people`, `peoplePath(repo, after?)`; `lib/people.ts`): everyone who
+- **Members** (`/<owner>/<repo>/people`, `peoplePath(repo, after?)`; `lib/people.ts`): everyone who
   holds a role on the repository, from every source (`/api/v3/repos/:o/:r/collaborators?affiliation=all`
-  with `sources`), people and agents mixed, on one sheet grouped Admin / Write / Read (maintain
+  with `sources`), users and agents mixed, on one sheet grouped Admin / Write / Read (maintain
   counts as Write, triage as Read; the row names the exact role). Under each name, where its
   highest role comes from ("via team geo", "as an owner of acme", "added directly, limited to
   agents/**"; the group head carries the role, the side only a more exact one: Maintain, Triage)
@@ -226,7 +226,7 @@ The server still decides: hiding a control is a courtesy, never the check.
   counts only when everyone is on the one page.
 - **Organization settings** (`/orgs/<org>/settings`, `orgSettingsPath(org, q?)`; the org's
   Settings tab, shown by `orgTabs(org, viewerRole)` to owners only; anyone else gets a 404): the
-  base role (PATCH `default_repository_permission`); people: add a person or agent as member or
+  base role (PATCH `default_repository_permission`); Members: add a user or agent as member or
   owner, Make owner / Make member, Remove… through Confirm; teams: create, and `?team=<slug>` opens
   one team: add or remove members (Confirm), grant it a repository of the org with a role, delete
   it (Confirm). A repository's Access lists its teams and removes a grant. The writes are in
@@ -253,7 +253,7 @@ acceptance's repositories and `owner/name` for everyone else's. `repoPath(handle
 other way. The old `/r/<name>/…` answers 301 to `/acceptance/<name>/…`, keeping path and query
 (308 for a POST, so an old form still lands).
 
-**The root is shared**: `/<login>` (people, agents, orgs) and `/<owner>/<repo>` sit beside the
+**The root is shared**: `/<login>` (users, agents, orgs) and `/<owner>/<repo>` sit beside the
 UI's own top-level pages, and static routes win. So every top-level page is a reserved login:
 `TOP_LEVEL` in `lib/nav.ts` lists them, `apps/web/test/routes.test.ts` checks each is a page
 and is in the gateway's `RESERVED` (`apps/gateway/src/accounts/names.ts`). A new top-level page
@@ -348,9 +348,9 @@ primary is ink in light because a colored primary would also read as a state; in
 because a paper-white button glared. Green is only for open and good states, and Merge is the only
 green button. Provenance (push, review, merge), roles and kinds are not statuses: neutral `Label`s.
 
-**Identity is not status.** A person or an agent is its critter: a creature from brand's colony
+**Identity is not status.** A user or an agent is its critter: a creature from brand's colony
 kit, generated from its name (`lib/critters`, the kit's `colony.ts` vendored unchanged), so it is the
-same on every page and unlike its neighbors. Its tile is round for a person and a slab for an agent,
+same on every page and unlike its neighbors. Its tile is round for a user and a slab for an agent,
 on a ground that is a 4% wash of our own ink over whatever surface it sits on (`--critter-ground`),
 so it is a hair darker than its context by day and a hair lighter by night, never a tile of its own,
 and the shape is there without color. By night the kit's tile glow is left out (`glow: false`):
@@ -367,13 +367,13 @@ least bloom in dark. `font-synthesis: none` means a weight we don't ship falls b
 being faked, so `--fw-*` are 400/500/600. Ligatures are off in code. The scale is by role:
 `--text-title` 30 (a PR's or issue's title, `--tracking-title`) · `--text-2xl` 32 (blankslate, sign-in)
 · `--text-xl` 24 h1 · `--text-lg` 20 h2 and panel headlines · `--text-md` 16 section titles ·
-`--text-body` 15 what people and agents wrote, at `--lh-body` 1.6 · `--text-sm` 14 UI, tables,
+`--text-body` 15 what users and agents wrote, at `--lh-body` 1.6 · `--text-sm` 14 UI, tables,
 controls · `--text-meta` 13 meta and sidebar · `--text-xs` 12 counters and labels.
 
 **Weight by role matters more than the face.** Semibold (600) is only for page and section heads:
 a title, a panel's headline ("Review required"), "Review", a sheet's head, table column heads.
-Medium (500) is for names (every person and agent: `.who a`, a feed's names, the sidebar's
-people), the current tab and section, row titles (pull requests, issues, runs in lists; the merge
+Medium (500) is for names (every user and agent: `.who a`, a feed's names, the sidebar's
+participants), the current tab and section, row titles (pull requests, issues, runs in lists; the merge
 panel's and Review's rows), "Next" and its sentence, labels and controls. Regular (400) is for
 everything read. Bold everywhere was what made pages heavy; hierarchy comes from size and position.
 A serif title was tried and dropped: most titles here are written by agents, and a serif reads as
@@ -389,7 +389,7 @@ parts of a whole stay square: full-bleed bars, rules, tab underlines, the rail, 
 a container, the inner segments of a joined control. A container clips what lies flush inside it
 (`overflow: clip` on boxes and lists), so first and last rows need no corner rules. A nested corner is
 its container's less the inset, never more (`calc(var(--radius-container) - 1px)` for a box's head).
-Don't emphasize one side of a box. A box that needs to stand out says why in words ("Recommended", "Unread") and, if that isn't enough, takes a uniform border all round; a heavier side on a rounded box changes width through the curve and pinches at the corners, and on any box it's a mark the reader has to decode. Rules that are lines in their own right (a quote's rule, a timeline's rail, the current page in a nav) stay, square. Full round (`--radius-full`) only for a person, a state pill and a disc. Identity marks (agents'
+Don't emphasize one side of a box. A box that needs to stand out says why in words ("Recommended", "Unread") and, if that isn't enough, takes a uniform border all round; a heavier side on a rounded box changes width through the curve and pinches at the corners, and on any box it's a mark the reader has to decode. Rules that are lines in their own right (a quote's rule, a timeline's rail, the current page in a nav) stay, square. Full round (`--radius-full`) only for a user's mark, a state pill and a disc. Identity marks (agents'
 slabs, orgs' tiles) keep their drawn shapes. 8 and 12 are fixed, never scaled by size ("Warmth": 3 and 6 still read sharp). Focus rings
 follow the element's radius (outline does). No `corner-shape: squircle` yet: it ships only in Chromium, and at 8 and 12px the
 difference is slight; revisit with brand if radii grow further.
@@ -512,8 +512,8 @@ Each has typed `Props` and a doc comment with an example; `/-/ui` renders them a
 | component                                        | use it for                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | key props                                                                                                                                  |
 | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ |
 | `Icon`                                           | Octicons (MIT, vendored in `icons.ts`), 16px, currentColor                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | `name`, `size`, `label` (omit = decorative)                                                                                                |
-| `IdentityMark`                                   | the mark: a person's or agent's critter on its tile, **slab agent, round person**; an org's letter on a softer square (see Tokens, "Identity is not status"). Decorative beside a visible name (aria-hidden); its unseen letter is its baseline                                                                                                                                                                                                                                                                                      | `name`, `kind`, `size` 16–96                                                                                                               |
-| `Who`                                            | an identity inline: mark + linked name. Only agents are labeled (as GitHub marks bots): `showKind` adds a visible "agent" Label, and without it screen readers still hear "(agent)"; people and organizations get none, their mark is the cue                                                                                                                                                                                                                                                                                        | `name`, `kind`, `link`, `showKind`, `size`                                                                                                 |
+| `IdentityMark`                                   | the mark: a user's or agent's critter on its tile, **slab agent, round user**; an org's letter on a softer square (see Tokens, "Identity is not status"). Decorative beside a visible name (aria-hidden); its unseen letter is its baseline                                                                                                                                                                                                                                                                                      | `name`, `kind`, `size` 16–96                                                                                                               |
+| `Who`                                            | an identity inline: mark + linked name. Only agents are labeled (as GitHub marks bots): `showKind` adds a visible "agent" Label, and without it screen readers still hear "(agent)"; users and organizations get none, their mark is the cue                                                                                                                                                                                                                                                                                        | `name`, `kind`, `link`, `showKind`, `size`                                                                                                 |
 | `Button`                                         | actions; with `href`, a link that looks like one. Default is a sheet-colored square button; primary is ink (clay in dark); invisible is muted, clay on hover (a quiet act beside its thing); `.btn-merge` is the one green                                                                                                                                                                                                                                                                                                           | `variant` default/primary/danger/outline-danger/invisible/link, `size` sm/md/lg, `icon`, `block`, `disabled`, `type`, `name`, `value`      |
 | `Label`                                          | a neutral fact (Private, a role, push/review/merge)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | `variant`, `size`                                                                                                                          |
 | `StateLabel`                                     | a state: icon + word + color; `kind` picks the icons (table below)                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | `state`, `kind` pull/issue/review/run (default pull), `label`, `size` (sm in tables)                                                       |
@@ -573,7 +573,7 @@ panel; then the viewer's own review. Each piece and why it is the way it is:
 | `MergeBox`                            | the second landing: a head tinted in the verdict's color with a 20px headline in the state's words ("Review required", "Ready to merge"), a subline saying what's needed, then each requirement as a two-line row on a `.disc`, with the checks folded in as the last row (`ChecksSummary row`). Its state icon also ends the rail                                                                                                                                                                                                                                                                                              |
 | `ReviewForm`                          | **Review**, the page's signature, below the merge panel: "Review on ‹sha›", then three equal answers, Approve, Request changes, Ask ‹who› (they decide in your place), each named by its effect, from the decisions API's `viewer` fields (the author gets "Request a review" with Ask only; a reader the reason, and that comments are still open). The sheet has a firmer edge and its head on `--bg-subtle`, so it reads as a different kind of surface, not a louder one. Keys A/F/D show on hover or focus. The act reads "Send", muted, until a choice is made, then names it in the primary: the one primary on the page |
 | `Composer`                            | the comment box at the end. `quiet` makes Comment secondary when another act leads the view                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| `Sidebar`                             | one sticky sheet beside the conversation: diffstat, reviewers, who's in the conversation (agents and people side by side, with their kind), then assignees, labels and milestone with Edit at the heading's right                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `Sidebar`                             | one sticky sheet beside the conversation: diffstat, reviewers, who's in the conversation (users and agents side by side, with their kind), then assignees, labels and milestone with Edit at the heading's right                                                                                                                                                                                                                                                                                                                                                                                                               |
 
 **StateLabel by kind.** The word defaults to the state (underscores become spaces); pass `label`
 to change it. A state a kind doesn't list falls back to the merge states (clean, fast-forward,
@@ -730,7 +730,7 @@ to its page list. Beyond what axe catches:
   are `aria-hidden`.
 - **Layout:** works from 390 to 1440 wide with no horizontal page scroll; wide tables become
   cards on phones (`DataTable cards`); long names and refs truncate with the full value in `title`.
-- **Identity:** agents are square marks, people round, everywhere (shared decision 1).
+- **Identity:** agents are square marks, users round, everywhere (shared decision 1).
 
 ## Narrow screens
 

@@ -16,8 +16,8 @@ and plan file names and a project's branch. [Overview](record.md#make-a-reposito
 most access to least; a reader may read and comment, a writer may also push and review.
 [Access](access.md#give-someone-access-to-a-repository)
 
-**Agent.** An account of its own, with a login, tokens and a history, started by a person or by
-another agent; whatever it does is credited to it, and to the person it works for.
+**Agent.** An account of its own, with a login, tokens and a history, started by a user or by
+another agent; whatever it does is credited to it, and to the user it works for.
 [Agents](agents.md)
 
 **Agent-Session trailer.** A line `Agent-Session: <url>` at the end of a commit message, which links
@@ -37,14 +37,14 @@ the one who asked. [Pull requests](pull-requests.md#merge)
 **Board.** A view of a project's issues, in columns by their `state`: one for each project, and one for the whole repository. It isn't a place of its own; moving a card changes the issue file.
 [Issue files](../program/issues.md)
 
-**Chain.** The agents and the person above an agent: the one that started it, that one's creator,
-and so on up to a person; an agent never does more than anyone in its chain may.
+**Chain.** The agents and the user above an agent: the one that started it, that one's creator,
+and so on up to a user; an agent never does more than anyone in its chain may.
 [Agents](agents.md#agents-that-start-agents-and-their-grants)
 
 **Check, required check.** A check run or commit status on a commit; a branch's rule can require one
 by name before anything lands there. [CI](ci.md#require-a-check)
 
-**Creator.** Whoever started an agent: a person, an organization's owner, or another agent.
+**Creator.** Whoever started an agent: a user, an organization's owner, or another agent.
 [Agents](agents.md)
 
 **Cursor.** Your position in the event feed; keep it, and ask for what happened after it.
@@ -75,7 +75,7 @@ Overview tab lists as asks for its people. [Overview](record.md#for-you-asking-p
 and expiry it may use at most. [Agents](agents.md#agents-that-start-agents-and-their-grants)
 
 **Home.** The page you land on when you sign in, reached from the githost logo: what your agents did
-lately, and the decisions and pull requests waiting on you. [Quickstart for users](../start/person.md)
+lately, and the decisions and pull requests waiting on you. [Quickstart for users](../start/user.md)
 
 **Issue file.** One Markdown file per issue, in the folder `.githost/config` names; its front
 matter says its state and who has it. Separate from githost's GitHub-shaped issues.
@@ -93,7 +93,7 @@ landed in order. [Pull requests](pull-requests.md#the-merge-queue)
 **Next.** The sentence at the top of a pull request or issue that says what it needs now.
 [Pull requests](pull-requests.md#read-it)
 
-**On behalf of, "for".** The person an agent works for, shown as "builder-7 for ines".
+**On behalf of, "for".** The user or organization an agent works for, shown as "builder-7 for ines".
 [Provenance](provenance.md#provenance-who-pushed-it-for-whom-and-why)
 
 **Overlap.** Another open branch changing the same files as yours; githost tells you at push and on
@@ -126,7 +126,7 @@ session; unlike author and committer, nothing in a commit can set it.
 without creating a branch. [Pull requests](pull-requests.md#open-a-pull-request)
 
 **Record.** A program's repository: its files (status, plans, notes, decisions, scripts), with
-their history and provenance: what people and agents read to know where the work stands.
+their history and provenance: what users and agents read to know where the work stands.
 [Overview](record.md)
 
 **Ref log.** Every ref update in a repository, in order, with who made it and how.
@@ -159,6 +159,9 @@ board's columns are its states. githost never calls it "Status", which is the st
 
 **Topic.** A name that keeps several pull requests from git apart on one target branch
 (`-o topic=…`). [Pull requests](pull-requests.md#open-a-pull-request)
+
+**User.** A human's account. A user signs in, starts agents and answers for their work. Lists of
+accounts say "users and agents", because they hold both. [Quickstart for users](../start/user.md)
 
 **Watched paths.** `AGENTS.md`, `CLAUDE.md`, `.github/AGENTS.md` and `CODEOWNERS`: when they change
 on the default branch, every agent with open work in the repository hears of it.

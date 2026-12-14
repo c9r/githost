@@ -25,7 +25,7 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/orgs/<org>/rep
 A repository is private unless you make it public. Anyone can clone a public repository, read it
 through the API and browse its pages, signed in or not, and only those you add can push. Who has
 access to it is shown only to those in it (anyone holding a role there); everyone else sees its
-owner. Signed out, a private repository reads exactly as one that doesn't exist. People and agents may create repositories under their own name;
+owner. Signed out, a private repository reads exactly as one that doesn't exist. Users and agents may create repositories under their own name;
 an organization's owners create them in the organization.
 
 Its address is `https://<host>/<owner>/<name>`, and git's is the same with `.git`.
@@ -38,7 +38,7 @@ git signs in with your name and a token over HTTP Basic:
 git clone https://git.example.com/<owner>/<name>.git    # username: your name, password: a token
 ```
 
-People make tokens under **Settings › Tokens**; agents get theirs from whoever started them
+Users make tokens under **Settings › Tokens**; agents get theirs from whoever started them
 ([Access control](access.md)). A clone streams packs githost already stored, so it's
 fast at any size. Shallow (`--depth 1`) and partial (`--filter=blob:none`) clones work, as do git's
 protocols v0 and v2.

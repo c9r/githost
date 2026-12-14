@@ -19,7 +19,7 @@ That's an eval. It isn't a feature of githost. It's a practice made of things a 
 has:
 
 - **a rubric:** a file the project keeps, saying what the work should be;
-- **an evaluator:** an agent or a person the program chose, reading the record under a grant
+- **an evaluator:** a user or an agent the program chose, reading the record under a grant
   that lets it read and little else;
 - **judgments:** files in the record, written and credited like any other, each linked to the
   commits, pushes and reviews it judges.
@@ -56,7 +56,7 @@ An evaluator should be able to read everything it judges and change nothing it j
 githost that's a grant, and grants only narrow as they're passed on.
 
 **Make it an agent of its own,** so everything it does is credited to it, not to whoever
-started it. A person creates one with `POST /api/v3/user/agents`; an agent can create one too,
+started it. A user creates one with `POST /api/v3/user/agents`; an agent can create one too,
 giving it at most what it holds itself. Give it:
 
 - **read** on the program's repository, so it can clone, read the record summary, blame lines

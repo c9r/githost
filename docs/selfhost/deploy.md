@@ -89,7 +89,7 @@ What plays this part in production, per Cloudflare's documentation (read 2026-12
 
 ### Rate limits: anonymous callers
 
-`/api/v3` and `/api/graphql` count people, agents and jobs in their Durable Objects ([Rate limits](../api/rate-limits.md#rate-limits)); nothing to deploy for those. Anonymous callers are limited per IP by the Workers rate-limiting binding `ANON_LIMITER` (`ratelimits` in both wrangler configurations, `namespace_id` 1001, 60 requests per 60 s), which `wrangler dev` emulates locally. At deploy time:
+`/api/v3` and `/api/graphql` count users, agents and jobs in their Durable Objects ([Rate limits](../api/rate-limits.md#rate-limits)); nothing to deploy for those. Anonymous callers are limited per IP by the Workers rate-limiting binding `ANON_LIMITER` (`ratelimits` in both wrangler configurations, `namespace_id` 1001, 60 requests per 60 s), which `wrangler dev` emulates locally. At deploy time:
 
 - **The period.** The binding allows a period of 10 or 60 seconds only ([Rate Limiting binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/), read 2026-12-10). So the production setting is 60 a minute, not GitHub's 60 an hour. If GitHub's figure matters, add a WAF rate-limiting rule on `/api/v3/*` and `/api/graphql` for requests without an `Authorization` header (counting period 1 hour, 60 requests per IP). That is a zone setting the owner configures and may bill, and nothing in the Worker changes.
 - **Per location.** The binding counts per Cloudflare location, so an IP spread over locations gets more. That's the same caveat as GitHub's own anonymous limit being approximate.
@@ -112,7 +112,7 @@ itself. Local development (`pnpm acceptance:serve`) binds it.
 
 ## Plans and limits (off by default)
 
-githost is one product. A host with no `PLANS` var has no plans, no limits and no metering: everything above, unchanged. An operator who wants quotas sets `PLANS`, whether that's a service for other people (githost.ai is one) or a self-hosted instance that wants fair shares and no billing. Each plan is a named set of limits, and every account (a person or an org) has one: the `default` until it's changed. Billing (Stripe) is a separate switch on top: plans with a `stripePrice`, plus Stripe's secrets. Plans without prices are quotas with no billing. The code is in `apps/gateway/src/plans/`. What is metered, and how warnings and refusals read, is in [Plan and usage](../api/billing.md#plan-and-usage-plans-a-githost-extension).
+githost is one product. A host with no `PLANS` var has no plans, no limits and no metering: everything above, unchanged. An operator who wants quotas sets `PLANS`, whether that's a service for other people (githost.ai is one) or a self-hosted instance that wants fair shares and no billing. Each plan is a named set of limits, and every account (a user or an org) has one: the `default` until it's changed. Billing (Stripe) is a separate switch on top: plans with a `stripePrice`, plus Stripe's secrets. Plans without prices are quotas with no billing. The code is in `apps/gateway/src/plans/`. What is metered, and how warnings and refusals read, is in [Plan and usage](../api/billing.md#plan-and-usage-plans-a-githost-extension).
 
 `PLANS` is JSON, set as a var in `wrangler.production.jsonc` (selfhost's `pnpm setup` will render it from the `plans` block in `githost.config.jsonc`):
 
@@ -217,7 +217,7 @@ If any of the three is missing, every `/api/billing/*` route answers 404 and the
 
 ### What it does
 
-- **Upgrading:** an account owner (a person for themselves, or an org's owner for the org) chooses a paid plan on the Billing page (Settings → Billing, or the org's settings). githost creates a Stripe customer for the account, records it in the account's Durable Object, and redirects to a Stripe Checkout Session in subscription mode for the plan's price. The session's `client_reference_id`, its metadata and the subscription's metadata name the account (`githost_account`, `githost_account_id`). Success and cancel both return to that page.
+- **Upgrading:** an account owner (a user for themselves, or an org's owner for the org) chooses a paid plan on the Billing page (Settings → Billing, or the org's settings). githost creates a Stripe customer for the account, records it in the account's Durable Object, and redirects to a Stripe Checkout Session in subscription mode for the plan's price. The session's `client_reference_id`, its metadata and the subscription's metadata name the account (`githost_account`, `githost_account_id`). Success and cancel both return to that page.
 - **Managing:** "Manage billing" opens a Stripe customer portal session for the account's recorded customer. There the owner changes plan, updates the card, sees invoices, or cancels.
 - **Webhooks:** `POST /api/billing/webhook` verifies `Stripe-Signature` (HMAC-SHA256, five minutes' tolerance) before reading anything else. It finds the account from githost's metadata, which is only a pointer. It checks the event's customer against the one the account recorded, and records the event id. Then it answers 200 straight away, with one Durable Object call. The account's own queue then applies the event, one at a time: it re-reads the subscription from Stripe, checks that the customer is again the account's, and sets the plan the subscription's current state entitles. So repeated, late and out-of-order deliveries all end at Stripe's current state.
 - **Downgrades:** `active`, `trialing` and `past_due` keep the paid plan (`past_due` means Stripe is still retrying the card). `unpaid`, `canceled`, `incomplete_expired` and `paused` fall back to the default plan. Nothing is deleted. Over a limit, the exceeded resource becomes read-only until usage is back under it or the plan rises.
@@ -250,7 +250,7 @@ STRIPE_TEST_KEY=sk_test_… node scripts/stripe-check.ts
 The script starts githost locally with billing on. It runs the pinned Stripe CLI's `stripe listen` (downloaded and verified on the first run), which forwards your test account's events to that githost. Then it goes through the whole round:
 
 - it makes a test price (lookup key `githost_check_paid`, $1 a month, test mode);
-- it signs a person up and starts Checkout, then checks the session Stripe holds;
+- it signs a user up and starts Checkout, then checks the session Stripe holds;
 - it subscribes the recorded customer with Stripe's test card;
 - it waits for Stripe's real, signed webhooks to move the account to the paid plan;
 - it opens the customer portal;

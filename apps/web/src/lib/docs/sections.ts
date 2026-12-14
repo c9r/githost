@@ -31,6 +31,8 @@ export const MOVED: Readonly<Record<string, string>> = {
   "using/mcp": "api/mcp",
   // The operator's errors, a section of the one Troubleshooting page (2026-12-13).
   "selfhost/troubleshooting": "using/troubleshooting#running-your-own-instance",
+  // A human's account is a user, so the quickstart is for users (2026-12-14).
+  "start/person": "start/user",
 };
 
 /** Where a /docs path that isn't a page moved to, or undefined. */
