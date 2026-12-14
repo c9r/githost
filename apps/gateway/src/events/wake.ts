@@ -175,6 +175,27 @@ const keysOf = (w: { authors: string[]; reasons: string[] }): string[] => [
   ...w.reasons.map((r) => `r:${r}`),
 ];
 
+/** A wake marked said (checkWake), and the mark as it was before: what unsay puts back. */
+export interface WakeSaid {
+  at: number;
+  before: { sent_at: number | null; tries: number; said: string | null };
+}
+
+/**
+ * The wake marked said wasn't sent (the queue refused it): the mark goes back to what it was, so
+ * the next pass judges it again. Marking before the send is what keeps two passes from both
+ * sending; only this one's mark is undone (a take or a newer wake since leaves theirs).
+ */
+export function unsayWake(sql: SqlStorage, s: WakeSaid): void {
+  sql.exec(
+    "UPDATE wake SET sent_at = ?, tries = ?, said = ? WHERE k = 1 AND sent_at = ?",
+    s.before.sent_at,
+    s.before.tries,
+    s.before.said,
+    s.at,
+  );
+}
+
 /**
  * Judge a wake now (the rule above). `login` is the agent's, where the caller knows it (settle);
  * the alarm's pass uses the one its last take left. `listening` is whether a take is waiting in
@@ -186,7 +207,7 @@ export function checkWake(
   login: string | undefined,
   listening: boolean,
   at: number,
-): { wake?: WakeMessage; next: number | undefined } {
+): { wake?: WakeMessage; said?: WakeSaid; next: number | undefined } {
   const row = rowOf(sql);
   // Never taken from: no session to wake.
   if (row === undefined || row.took_at === null) return { next: undefined };
@@ -234,6 +255,10 @@ export function checkWake(
       authors: w.authors.slice(0, WAKE_AUTHORS),
       reasons: w.reasons,
       at,
+    },
+    said: {
+      at,
+      before: { sent_at: row.sent_at, tries: row.tries, said: row.said },
     },
     next: tries < WAKE_TRIES ? at + REWAKE_MS * 2 ** (tries - 1) : undefined,
   };

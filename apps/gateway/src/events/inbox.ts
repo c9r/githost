@@ -22,6 +22,7 @@ import {
   sleptNow,
   type TookMessage,
   tookNow,
+  unsayWake,
   WAKE_AFTER_MS,
   type WakeMessage,
 } from "./wake";
@@ -882,7 +883,16 @@ export class Inbox extends CountedDurableObject<Env> {
     const r = this.ctx.storage.transactionSync(() =>
       checkWake(this.sql, login, this.waiters.size > 0, t),
     );
-    if (r.wake !== undefined) await this.sendWake(r.wake);
+    if (r.wake !== undefined && r.said !== undefined) {
+      const said = r.said;
+      try {
+        await this.sendWake(r.wake);
+      } catch (e) {
+        // Not sent: unmarked, so the retried pass (or the next) sends it rather than skipping it.
+        this.ctx.storage.transactionSync(() => unsayWake(this.sql, said));
+        throw e;
+      }
+    }
     return r.next;
   }
 

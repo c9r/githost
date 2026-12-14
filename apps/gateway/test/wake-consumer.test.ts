@@ -271,6 +271,30 @@ describe("waking an agent", () => {
     expect(await state(person, agent)).toBe("asleep");
   });
 
+  it("a took delivered before the wake it followed leaves the session heard; a later wake marks it", async () => {
+    const { person, agent } = await running("wk-order");
+    const said = Date.now();
+    // The Inbox said the wake, then the agent took; the queue delivers the took first.
+    expect(await wakeOne(env, { agent, took: true, at: said + 10 })).toEqual({
+      heard: false,
+    });
+    expect(
+      await wakeOne(env, { ...msg(agent, ["wk-order"]), at: said }),
+    ).toEqual({ skipped: "running, heard since" });
+    expect(await state(person, agent)).toBe("running");
+    expect(await listed(person, agent)).toMatchObject({ state: "running" });
+    // An older took, delivered late, doesn't move the mark back.
+    await wakeOne(env, { agent, took: true, at: said - 10 });
+    expect(
+      await wakeOne(env, { ...msg(agent, ["wk-order"]), at: said + 5 }),
+    ).toEqual({ skipped: "running, heard since" });
+    // A wake after the take: nothing has taken since, so it's unheard.
+    expect(
+      await wakeOne(env, { ...msg(agent, ["wk-order"]), at: said + 20 }),
+    ).toEqual({ skipped: "running, unheard" });
+    expect(await state(person, agent)).toBe("unheard");
+  });
+
   it("a batch: each message on its own, all acked", async () => {
     const { agent, session } = await asleep("wk-batch");
     const ms = [
