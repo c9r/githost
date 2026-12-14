@@ -7,6 +7,7 @@
 // Managing tokens needs a full credential (a session or full-access token): a fine-grained
 // token can't mint or see others.
 import type { TokenRow } from "../accounts/account";
+import { MAX_GRANT_REFS, MAX_GRANT_REPOS } from "../accounts/grant";
 import { DEFAULT_TOKEN_MS, MAX_TOKEN_MS } from "../accounts/tokens";
 import { TOKEN_PERMISSIONS } from "../auth/actions";
 import { parsePaths } from "../auth/paths";
@@ -61,16 +62,29 @@ function permissions(v: unknown): Record<string, "read" | "write"> {
   return out;
 }
 
+/**
+ * A token's `refs`: null (every ref) when absent. At most MAX_GRANT_REFS, as a grant's: a token
+ * carries its narrowing in every claims seal (auth/claims.ts), which refuses longer lists rather
+ * than cutting them, so a token that couldn't mint a seal is never made.
+ */
+function refsOf(v: unknown): string[] | null {
+  if (v === undefined || v === null) return null;
+  const r = patterns(v, "refs");
+  return r.length > MAX_GRANT_REFS
+    ? fail(422, `refs must be a list of at most ${MAX_GRANT_REFS} ref patterns`)
+    : r;
+}
+
 function repositories(v: unknown): string[] | "all" {
   if (v === undefined || v === "all") return "all";
   if (
     !Array.isArray(v) ||
-    v.length > 100 ||
+    v.length > MAX_GRANT_REPOS ||
     !v.every((x) => typeof x === "string" && /^[^/\s]+\/[^/\s]+$/.test(x))
   )
     return fail(
       422,
-      'repositories must be "all" or a list of at most 100 "owner/name"',
+      `repositories must be "all" or a list of at most ${MAX_GRANT_REPOS} "owner/name"`,
     );
   return v as string[];
 }
@@ -169,10 +183,7 @@ export async function tokenRoutes(
       full: false,
       permissions: permissions(v.permissions),
       repositories: repositories(v.repositories),
-      refs:
-        v.refs === undefined || v.refs === null
-          ? null
-          : patterns(v.refs, "refs"),
+      refs: refsOf(v.refs),
       paths: pathsOf(v.paths),
       expiresAt,
     });
