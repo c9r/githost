@@ -4,6 +4,7 @@
 // so a person sees at a glance who has been busy and can go to one of them.
 import IdentityMark from "../components/IdentityMark.astro";
 import PageHeader from "../components/PageHeader.astro";
+import Pagination from "../components/Pagination.astro";
 import ActivityFeed from "../islands/ActivityFeed.tsx";
 import Layout from "../layouts/Layout.astro";
 import type { Kind } from "../lib/api";
@@ -11,7 +12,13 @@ import { allEvents, latest } from "../lib/feed";
 import { ownersIn } from "../lib/feedrows";
 import { accountPath, orgPath, plural, repoPath } from "../lib/format";
 
-const page = await latest(allEvents(Astro.locals.api), 50);
+// The newest 50, live; `?before=<id>` the 50 before that event (one call either way), not live:
+// Older pages back through the feed's 90 days, Newest returns to the live page.
+const PER = 50;
+const before = Number(Astro.url.searchParams.get("before")) || 0;
+const page = before > 0 ? await Astro.locals.api.events({ last: PER, limit: PER, before: String(before) }) : await latest(allEvents(Astro.locals.api), PER);
+const oldest = page.events[0];
+const olderHref = page.events.length === PER && oldest !== undefined ? `/activity?before=${oldest.cursor}` : undefined;
 const owners = ownersIn(page.events);
 const who = new Map<string, { kind: Kind; n: number; at: number }>();
 const where = new Map<string, number>();
@@ -30,12 +37,13 @@ const repos = [...where].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
   <div class="act">
     <section aria-labelledby="feed-h" class="act-feed">
       <h2 id="feed-h" class="sr-only">Events</h2>
-      <ActivityFeed client:load live initial={page.events} cursor={page.cursor} />
+      <ActivityFeed client:load live={before === 0} initial={page.events} cursor={page.cursor} />
+      <Pagination label="Activity pages" newest={before > 0 ? "/activity" : undefined} older={olderHref} />
     </section>
     {people.length > 0 && (
       <aside class="act-side" aria-labelledby="who-h">
         <h2 id="who-h" class="act-h">Users and agents</h2>
-        <p class="act-sub">In the latest {plural(page.events.length, "event")}</p>
+        <p class="act-sub">{before > 0 ? `In these ${plural(page.events.length, "event")}` : `In the latest ${plural(page.events.length, "event")}`}</p>
         <ul class="act-who">
           {people.map(([name, w]) => (
             <li>

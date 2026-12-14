@@ -8,6 +8,7 @@ import Flash from "../../../../components/Flash.astro";
 import Icon from "../../../../components/Icon.astro";
 import IdentityMark from "../../../../components/IdentityMark.astro";
 import Menu from "../../../../components/Menu.astro";
+import MenuFilter from "../../../../components/MenuFilter.astro";
 import PageHeader from "../../../../components/PageHeader.astro";
 import Pagination from "../../../../components/Pagination.astro";
 import ListState from "../../../../components/ListState.astro";
@@ -21,6 +22,7 @@ import { kindOf, ms } from "../../../../lib/collab";
 import { issuePath, newIssuePath, repoIssuesPath, type ListFilter, repoParam } from "../../../../lib/format";
 import { issueFilePath } from "../../../../lib/record";
 import { flash, load } from "../../../../lib/page";
+import { menuQuery, menusOf } from "../../../../lib/paging";
 
 const name = repoParam(Astro.params);
 const { api } = Astro.locals;
@@ -37,22 +39,35 @@ const pageNo = Math.max(1, Math.floor(Number(sp.get("page"))) || 1);
 const PER = 50; // the conversations list's page (conversations/model.ts PAGE)
 
 // The list and both states' counts are one call (one Repo DO read); then the filter menus'
-// options. Fixed, whatever the repository's size.
+// options, each its first 100, or those matching what was typed in its filter (`labels_q`, …).
+// While the labels menu is narrowed, the rows' colors come from the unfiltered first page (one
+// more call, only then). Fixed, whatever the repository's size.
+const menuQ = menuQuery(Astro.url);
 const data = await load(Astro, () =>
   Promise.all([
     api.repo(name),
     api.conversations(name, { state, label: f.label, assignee: f.assignee, milestone: f.milestone, author: f.author, cursor: (pageNo - 1) * PER }),
-    api.labels(name),
-    api.milestones(name, "all"),
-    api.assignees(name),
+    api.labels(name, menuQ.labels),
+    api.milestones(name, "all", menuQ.milestones),
+    api.assignees(name, menuQ.assignees),
+    menuQ.labels !== "" ? api.labels(name) : null,
   ]),
 );
 if (data instanceof Response) return data;
-const [repo, list, labels, milestones, people] = data;
+const [repo, list, labels, milestones, people, colors] = data;
+const menus = menusOf({ labels, milestones, assignees: people }, menuQ);
+// A menu searches the server once it has more than its first page, or while a search is in force.
+const searched = (k: keyof typeof menus, shown: number) => {
+  const m = menus[k];
+  return m.q !== "" || !m.total.exact || m.total.n > shown ? m : null;
+};
+const sl = searched("labels", labels.items.length);
+const sa = searched("assignees", people.items.length);
+const sm = searched("milestones", milestones.items.length);
 const nOpen = list.counts.open;
 const nClosed = list.counts.closed;
 // A row's labels carry their colors when the repository defines them; an issue file's may not.
-const labelOf = (n: string) => labels.items.find((l) => l.name.toLowerCase() === n.toLowerCase()) ?? { name: n };
+const labelOf = (n: string) => (colors ?? labels).items.find((l) => l.name.toLowerCase() === n.toLowerCase()) ?? { name: n };
 const kindFor = (login: string) => {
   const u = people.items.find((p) => p.login.toLowerCase() === login.toLowerCase());
   return u === undefined ? null : kindOf(u);
@@ -87,24 +102,27 @@ const caption = `${f.state === "all" ? "All" : f.state === "open" ? "Open" : "Cl
         { label: "All", href: at({ state: "all" }), current: f.state === "all" },
       ]} />
       <div slot="filters" class="filter-menus">
-        <Menu label={f.label ? `Label: ${f.label}` : "Label"} caret align="end" summaryClass="btn btn-sm">
-          <p class="menu-head">Filter by label</p>
+        <Menu label={f.label ? `Label: ${f.label}` : "Label"} caret align="end" summaryClass="btn btn-sm" open={menuQ.labels !== ""}>
+          <p class="menu-head" id="filter-labels">Filter by label</p>
+          {sl && <MenuFilter name="labels_q" value={sl.q} label="Find a label" shown={labels.items.length} total={sl.total} noun={["label", "labels"]} hash="filter-labels" />}
           <ul class="menu-list">
             {f.label && <li><a href={at({ label: undefined })}><Icon name="x" />Any label</a></li>}
             {labels.items.length === 0 && <li class="menu-note">No labels yet</li>}
             {labels.items.map((l) => <li><a href={at({ label: l.name })} aria-current={f.label === l.name ? "true" : undefined}><IssueLabel label={l} /></a></li>)}
           </ul>
         </Menu>
-        <Menu label={f.assignee ? `Assignee: ${assigneeTitle(f.assignee)}` : "Assignee"} caret align="end" summaryClass="btn btn-sm">
-          <p class="menu-head">Filter by assignee</p>
+        <Menu label={f.assignee ? `Assignee: ${assigneeTitle(f.assignee)}` : "Assignee"} caret align="end" summaryClass="btn btn-sm" open={menuQ.assignees !== ""}>
+          <p class="menu-head" id="filter-assignees">Filter by assignee</p>
+          {sa && <MenuFilter name="assignees_q" value={sa.q} label="Find someone" shown={people.items.length} total={sa.total} noun={["person", "people"]} hash="filter-assignees" />}
           <ul class="menu-list">
             {f.assignee && <li><a href={at({ assignee: undefined })}><Icon name="x" />Anyone or no one</a></li>}
             <li><a href={at({ assignee: "none" })} aria-current={f.assignee === "none" ? "true" : undefined}>Assigned to no one</a></li>
             {people.items.map((u) => <li><a href={at({ assignee: u.login })} aria-current={f.assignee === u.login ? "true" : undefined}><IdentityMark name={u.login} kind={kindOf(u)} size={16} />{u.login}<span class="kind">{u.type === "Bot" ? "agent" : "user"}</span></a></li>)}
           </ul>
         </Menu>
-        <Menu label={f.milestone ? `Milestone: ${milestoneTitle(f.milestone)}` : "Milestone"} caret align="end" summaryClass="btn btn-sm">
-          <p class="menu-head">Filter by milestone</p>
+        <Menu label={f.milestone ? `Milestone: ${milestoneTitle(f.milestone)}` : "Milestone"} caret align="end" summaryClass="btn btn-sm" open={menuQ.milestones !== ""}>
+          <p class="menu-head" id="filter-milestones">Filter by milestone</p>
+          {sm && <MenuFilter name="milestones_q" value={sm.q} label="Find a milestone" shown={milestones.items.length} total={sm.total} noun={["milestone", "milestones"]} hash="filter-milestones" />}
           <ul class="menu-list">
             {f.milestone && <li><a href={at({ milestone: undefined })}><Icon name="x" />Any milestone</a></li>}
             <li><a href={at({ milestone: "none" })} aria-current={f.milestone === "none" ? "true" : undefined}>No milestone</a></li>

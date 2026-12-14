@@ -19,7 +19,8 @@ Without `repo=`, `/api/events` and `/api/pulls` cover what the caller holds
 a role on, across their orgs; with `repo=`, any public repository's are readable by anyone. There
 is no instance-wide feed. `limit` is at most 1000. `last=N` (max 1000) instead returns the
 newest N matching events, oldest first, with the cursor at the head, so a UI can open on recent
-activity and then poll `after=cursor` (ignores `wait`).
+activity and then poll `after=cursor` (ignores `wait`). With `last`, `before=<id>` returns the
+newest N before that event, to page back through the feed (Activity's Older).
 
 The feed keeps 90 days ([Data retention](../selfhost/retention.md)), and its rows are slim: who did what, where. Text is
 cut to 280 characters (ending `…`), a nested object keeps what identifies it (`id`, `number`,

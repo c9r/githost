@@ -652,11 +652,17 @@ export function collabApi({ call, list, repo, seg, error }: Wire) {
         undefined,
         { content },
       ),
-    labels: (r: string) => list<Label>(`${repo(r)}/labels`, { per_page: 100 }),
-    milestones: (r: string, state = "open") =>
-      list<Milestone>(`${repo(r)}/milestones`, { state, per_page: 100 }),
-    assignees: (r: string) =>
-      list<User>(`${repo(r)}/assignees`, { per_page: 100 }),
+    /** The first 100 labels; `q` (ours) narrows them by name on the server, past the first page. */
+    labels: (r: string, q = "") =>
+      list<Label>(`${repo(r)}/labels`, { per_page: 100, q: q || undefined }),
+    milestones: (r: string, state = "open", q = "") =>
+      list<Milestone>(`${repo(r)}/milestones`, {
+        state,
+        per_page: 100,
+        q: q || undefined,
+      }),
+    assignees: (r: string, q = "") =>
+      list<User>(`${repo(r)}/assignees`, { per_page: 100, q: q || undefined }),
 
     pulls: (
       r: string,
@@ -792,9 +798,11 @@ export function collabApi({ call, list, repo, seg, error }: Wire) {
       ),
     deleteReviewComment: (r: string, id: number | string) =>
       call<unknown>("DELETE", `${repo(r)}/pulls/comments/${n(id)}`),
-    reviewComments: (r: string, p: number | string) =>
+    /** A page of a pull request's line comments, oldest first (100 a page). */
+    reviewComments: (r: string, p: number | string, page = 1) =>
       list<ReviewComment>(`${repo(r)}/pulls/${n(p)}/comments`, {
         per_page: 100,
+        page,
       }),
     reviewComment: (
       r: string,

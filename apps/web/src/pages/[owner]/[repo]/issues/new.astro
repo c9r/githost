@@ -37,7 +37,9 @@ if (Astro.request.method === "POST") {
     return typeof v === "string" ? v : "";
   };
   const all = (k: string) => form.getAll(k).filter((v): v is string => typeof v === "string" && v !== "");
-  values = { title: text("title").trim(), body: text("body"), project: text("project"), labels: text("labels"), assignees: all("assignee") };
+  // Past a menu's first 100 the form takes names typed, separated by commas (`assignees_text`).
+  const listed = (k: string) => text(k).split(",").map((v) => v.trim().replace(/^@/, "")).filter((v) => v !== "");
+  values = { title: text("title").trim(), body: text("body"), project: text("project"), labels: text("labels"), assignees: [...all("assignee"), ...listed("assignees_text")] };
   if (values.title === "") error = "Give the issue a title.";
   else if (asFile) {
     const labels = values.labels.split(",").map((l) => l.trim()).filter((l) => l !== "");
@@ -60,7 +62,7 @@ if (Astro.request.method === "POST") {
       error = failure(e);
     }
   } else {
-    const labels = all("label");
+    const labels = [...all("label"), ...values.labels.split(",").map((l) => l.trim()).filter((l) => l !== "")];
     const milestone = Number(text("milestone")) || undefined;
     try {
       const i = await api.createIssue(name, { title: values.title, body: values.body, ...(labels.length ? { labels } : {}), ...(values.assignees.length ? { assignees: values.assignees } : {}), ...(milestone ? { milestone } : {}) });
@@ -80,6 +82,11 @@ const files = record !== null && record.issues !== null;
 const data = await load(Astro, () => Promise.all([api.assignees(name), files ? undefined : api.labels(name), files ? undefined : api.milestones(name)]));
 if (data instanceof Response) return data;
 const [people, labels, milestones] = data;
+// Each choice is its first 100. Past that it's a field to type in, the first 100 as suggestions:
+// what isn't listed can still be named, and the API says if a name is wrong.
+const moreLabels = labels !== undefined && labels.next !== null;
+const morePeople = people.next !== null;
+const moreMilestones = milestones !== undefined && milestones.next !== null;
 // Triage rights decide whether labels, assignees and milestone are offered on a database issue (a
 // stand-in issue: the viewer's own new one).
 const can = abilities(me, repo, { user: { login: me?.name ?? "", type: "User" }, state: "open", locked: false } as never);
@@ -115,7 +122,14 @@ const body = values.body !== "" || Astro.request.method === "POST" ? values.body
             <textarea id="body" name="body" rows="12" aria-describedby="body-hint">{body}</textarea>
             <span class="hint" id="body-hint">Markdown. Say under Done when what finished looks like: whoever takes it judges by that.</span>
           </div>
-          {people.items.length > 0 && (
+          {morePeople ? (
+  <div class="field">
+    <label for="assignees_text">Assignees</label>
+    <input id="assignees_text" name="assignees_text" type="text" value={values.assignees.join(", ")} autocomplete="off" list="assignees-known" aria-describedby="assignees-hint" />
+    <datalist id="assignees-known">{people.items.map((u) => <option value={u.login} />)}</datalist>
+    <span class="hint" id="assignees-hint">Logins, separated by commas. More than {people.items.length} people can be assigned here, so type a name.</span>
+  </div>
+          ) : people.items.length > 0 && (
             <fieldset class="stack-sm"><legend>Assignees</legend>
               {people.items.map((u) => <label class="choice"><input type="checkbox" name="assignee" value={u.login} checked={values.assignees.includes(u.login)} /><Who name={u.login} kind={kindOf(u)} link={false} showKind /></label>)}
             </fieldset>
@@ -149,17 +163,38 @@ const body = values.body !== "" || Astro.request.method === "POST" ? values.body
         </div>
         {can.can_label.ok ? (
           <div class="triage">
-            {labels !== undefined && labels.items.length > 0 && (
+            {labels !== undefined && moreLabels ? (
+              <div class="field">
+                <label for="labels">Labels</label>
+                <input id="labels" name="labels" type="text" value={values.labels} autocomplete="off" list="labels-known" aria-describedby="labels-hint" />
+                <datalist id="labels-known">{labels.items.map((l) => <option value={l.name} />)}</datalist>
+                <span class="hint" id="labels-hint">Names, separated by commas. There are more than {labels.items.length} labels here, so type a name.</span>
+              </div>
+            ) : labels !== undefined && labels.items.length > 0 && (
               <fieldset class="stack-sm"><legend>Labels</legend>
                 {labels.items.map((l) => <label class="choice"><input type="checkbox" name="label" value={l.name} /><IssueLabel label={l} /></label>)}
               </fieldset>
             )}
-            {people.items.length > 0 && (
+            {morePeople ? (
+  <div class="field">
+    <label for="assignees_text">Assignees</label>
+    <input id="assignees_text" name="assignees_text" type="text" value={values.assignees.join(", ")} autocomplete="off" list="assignees-known" aria-describedby="assignees-hint" />
+    <datalist id="assignees-known">{people.items.map((u) => <option value={u.login} />)}</datalist>
+    <span class="hint" id="assignees-hint">Logins, separated by commas. More than {people.items.length} people can be assigned here, so type a name.</span>
+  </div>
+          ) : people.items.length > 0 && (
               <fieldset class="stack-sm"><legend>Assignees</legend>
                 {people.items.map((u) => <label class="choice"><input type="checkbox" name="assignee" value={u.login} /><Who name={u.login} kind={kindOf(u)} link={false} showKind /></label>)}
               </fieldset>
             )}
-            {milestones !== undefined && milestones.items.length > 0 && (
+            {milestones !== undefined && moreMilestones ? (
+              <div class="field">
+                <label for="milestone">Milestone</label>
+                <input id="milestone" name="milestone" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" list="milestones-known" aria-describedby="milestone-hint" />
+                <datalist id="milestones-known">{milestones.items.map((m) => <option value={String(m.number)} label={m.title} />)}</datalist>
+                <span class="hint" id="milestone-hint">Its number, or leave it empty. There are more than {milestones.items.length} open milestones, so type one.</span>
+              </div>
+            ) : milestones !== undefined && milestones.items.length > 0 && (
               <fieldset class="stack-sm"><legend>Milestone</legend>
                 <label class="choice"><input type="radio" name="milestone" value="" checked />No milestone</label>
                 {milestones.items.map((m) => <label class="choice"><input type="radio" name="milestone" value={String(m.number)} />{m.title}</label>)}
