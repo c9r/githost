@@ -20,6 +20,7 @@ import { cloneUrl, repoParam, treePath } from "../../../lib/format";
 import { load } from "../../../lib/page";
 import { recentPushes } from "../../../lib/propose";
 import { projectView } from "../../../lib/record-views";
+import { holdsProjects } from "../../../lib/record";
 
 const name = repoParam(Astro.params);
 const { api } = Astro.locals;
@@ -55,8 +56,9 @@ const side = { name, repo, refs: code.refs, log: code.log, openPulls: code.openP
 // "Compare & pull request" for the viewer's own recent pushes, as on Code.
 const pushes = viewerCan(repo, "contents:write") ? recentPushes(Astro.locals.me?.name, code.log, code.refs, code.openPulls.items.map((p) => p.head.ref), repo.defaultBranch) : { shown: [], more: 0 };
 // Just after a push the status and projects may still be being read: the rest of the page doesn't wait.
-const reading = parts !== null && parts.record.pending;
-const own = parts !== null && !parts.record.pending ? parts : null;
+const reading = !empty && parts !== null && parts.record.pending;
+// Every repository's record answers now; the Overview rolls it up only where it holds a project.
+const own = parts !== null && !parts.record.pending && holdsProjects(parts.record) ? parts : null;
 const openPulls = code.openPulls.next === null ? { openPulls: code.openPulls.items.length } : {};
 ---
 <Layout title={`Overview · ${repo.name}`} repo={{ name, tab: "overview", detail: repo, ...openPulls, primary: true }}>
