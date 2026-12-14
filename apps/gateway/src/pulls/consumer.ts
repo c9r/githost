@@ -257,7 +257,7 @@ async function commitRefs(
 
 /** Issue files to close (conversations/close.ts), as a CLOSE_FILES envelope: one queue send. */
 async function sendClose(env: Env, e: RepoEvent, job: CloseFiles) {
-  const queue = env.COLLAB_QUEUE;
+  const queue = keyedQueue(env, "COLLAB_QUEUE", keyOf(e));
   if (queue === undefined) return;
   await queue.send({ ...e, type: CLOSE_FILES, payload: job });
 }

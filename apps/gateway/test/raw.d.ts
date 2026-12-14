@@ -3,3 +3,11 @@ declare module "*?raw" {
   const text: string;
   export default text;
 }
+
+// Vite's glob of files' text (test/shards.test.ts reads every gateway source), as the tests use it.
+interface ImportMeta {
+  glob<T>(
+    pattern: string,
+    options: { query: "?raw"; import: "default"; eager: true },
+  ): Record<string, T>;
+}
