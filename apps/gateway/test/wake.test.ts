@@ -109,6 +109,7 @@ describe("waking an agent that isn't taking", () => {
       let at = T + 2 * WAKE_AFTER_MS;
       expect(checkWake(sql, login, false, at)).toEqual({
         wake: { agent: "scout", authors: ["ana"], reasons: ["mention"], at },
+        said: { at, before: { sent_at: null, tries: 0, said: null } },
         next: at + REWAKE_MS,
       });
       // Nothing took: said again at 1, 2, 4, … minutes, WAKE_TRIES in all.
@@ -282,6 +283,51 @@ describe("the Inbox's wake, end to end in the DO", () => {
       await retainBy(storage, "settle", now - 5_000);
     });
     expect(await runDurableObjectAlarm(stub)).toBe(true);
+    await run((sql) => expect(sent(sql)).toBeGreaterThan(0));
+  });
+
+  it("a wake the queue refuses isn't marked said: the next pass sends it (plat-actors' do-races)", async () => {
+    const { login, stub, run } = inbox();
+    const now = Date.now();
+    const sends: unknown[] = [];
+    let fail = true;
+    const queue = {
+      send: (m: unknown) => {
+        if (fail) return Promise.reject(new Error("queue unavailable"));
+        sends.push(m);
+        return Promise.resolve();
+      },
+    };
+    await runInDurableObject(stub, async (o: Inbox, state) => {
+      // Every shard's copy, so the Inbox's own (events/shards.ts wakeQueue) is this one.
+      Reflect.set(o, "env", {
+        ...Reflect.get(o, "env"),
+        WAKE: queue,
+        WAKE_1: queue,
+      });
+      tookNow(state.storage.sql, login, now - 2 * WAKE_AFTER_MS);
+      deliverSlot(
+        state.storage.sql,
+        {
+          ...mention(login, 5, "Ana", 1, now - 60_000),
+          repo: REPO,
+          reason: "mention",
+        },
+        now - 60_000,
+        SETTLE,
+      );
+      await retainBy(state.storage, "settle", now - 5_000);
+    });
+    await runDurableObjectAlarm(stub).catch(() => undefined);
+    // Refused: unmarked, not held off by the backoff a sent wake starts.
+    await run((sql) => expect(sent(sql)).toBeUndefined());
+    expect(sends).toEqual([]);
+    fail = false;
+    await run(async (_sql, storage) => {
+      await retainBy(storage, "wake", Date.now() - 1);
+    });
+    await runDurableObjectAlarm(stub);
+    expect(sends).toMatchObject([{ agent: login.toLowerCase() }]);
     await run((sql) => expect(sent(sql)).toBeGreaterThan(0));
   });
 

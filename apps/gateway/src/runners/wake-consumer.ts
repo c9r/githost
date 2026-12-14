@@ -1,8 +1,9 @@
 // The wake queue's consumer (program projects/runner/notebooks/server.md, "Waking"). notify puts
 // `{agent, authors, at}` on `githost-wake` when an agent has a delivery waiting and nothing is
 // taking (src/events/wake.ts): whether that wakes a session is judged here, in one place. And
-// `{agent, took: true}` on the first take after such a message: the session is heard again, and
-// its `unheard` mark clears (one call).
+// `{agent, took: true, at}` on the first take after such a message: the session is heard again, and
+// its `unheard` mark clears (one call). The queue keeps no order, so a wake can come after the took
+// that followed it: the Account keeps the latest take's `at` and a wake from before it marks nothing.
 //
 // Per message: the agent's Account DO judges (wakeCheck: its session, V7's author rule, the
 // `unheard` mark for a running session nothing takes for); at most one author's Account DO is
@@ -17,6 +18,8 @@ import { WAKE_AUTHORS, type WakeMessage } from "../events/wake";
 export interface TookMessage {
   readonly agent: string;
   readonly took: true;
+  /** The take's time on the Inbox's clock (as a wake's `at`); absent from one queued before it was. */
+  readonly at?: number | undefined;
 }
 
 export type WakeQueueMessage = WakeMessage | TookMessage;
@@ -30,7 +33,8 @@ export function isWakeMessage(b: unknown): b is WakeQueueMessage {
   if (typeof b !== "object" || b === null) return false;
   const o = b as Record<string, unknown>;
   if (typeof o.agent !== "string" || o.agent === "") return false;
-  if ("took" in o) return o.took === true;
+  if ("took" in o)
+    return o.took === true && (o.at === undefined || typeof o.at === "number");
   return (
     Array.isArray(o.authors) &&
     o.authors.every((a) => typeof a === "string") &&
@@ -52,10 +56,10 @@ export async function wakeOne(
   m: WakeQueueMessage,
 ): Promise<WakeOutcome> {
   if (isTook(m))
-    return { heard: await accountStub(env, m.agent).sessionHeard() };
+    return { heard: await accountStub(env, m.agent).sessionHeard(m.at ?? 0) };
   const authors = m.authors.slice(0, WAKE_AUTHORS);
   const agent = accountStub(env, m.agent);
-  let d = await agent.wakeCheck(authors, null);
+  let d = await agent.wakeCheck(authors, null, m.at);
   if ("ask" in d) {
     // Below the agent, the author's chain has the agent in it. A message (runner-lead, 2026-12-14)
     // wakes it from anyone who may message it at all: an author under the same root, its owner's.
@@ -68,7 +72,7 @@ export async function wakeOne(
       p !== null &&
       (lc(p.owner) === lc(d.owner) || lc(p.login) === lc(d.owner));
     if (!below && !sameRoot) return { skipped: "no author inside its tree" };
-    d = await agent.wakeCheck(authors, d.ask);
+    d = await agent.wakeCheck(authors, d.ask, m.at);
   }
   if ("skip" in d) return { skipped: d.skip };
   if ("ask" in d) return { skipped: "no author inside its tree" };

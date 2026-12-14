@@ -396,8 +396,9 @@ await check(
       gw.ratelimits.every((x) => x.namespace_id === "4242"),
       "rate limit namespace",
     );
-    // Three event shards (apps/gateway/src/events/shards.ts): shards 1 and 2 of events and index
-    // created, bound and consumed as shard 0 is, and EVENT_SHARDS set.
+    // Three event shards (apps/gateway/src/events/shards.ts): shards 1 and 2 of events, index and
+    // wake created, bound and consumed as shard 0 is, each giving up to its own shard's dead-letter
+    // queue, and EVENT_SHARDS set.
     const sharded =
       generated<Template>("apps/gateway/wrangler.selfhost-dry-run.jsonc")
         .queues ?? {};
@@ -408,6 +409,7 @@ await check(
     for (const [binding, queue] of [
       ["EVENTS", "acme-events"],
       ["INDEX_QUEUE", "acme-index"],
+      ["WAKE", "acme-wake"],
     ] as const) {
       const c0 = sharded.consumers?.find((c) => c.queue === queue);
       for (const i of [1, 2]) {
@@ -423,12 +425,28 @@ await check(
           `no ${binding}_${i} producer on ${queue}-${i}`,
         );
         const c = sharded.consumers?.find((x) => x.queue === `${queue}-${i}`);
+        const dead =
+          c0?.dead_letter_queue === undefined
+            ? {}
+            : { dead_letter_queue: `${c0.dead_letter_queue}-${i}` };
         assert(
           c0 !== undefined &&
-            JSON.stringify({ ...c, queue }) === JSON.stringify(c0),
+            JSON.stringify(c) ===
+              JSON.stringify({ ...c0, queue: `${queue}-${i}`, ...dead }),
           `${queue}-${i}'s consumer isn't configured as ${queue}'s: ${JSON.stringify(c)}`,
         );
       }
+    }
+    const dead0 = sharded.consumers?.find((c) => c.queue === "acme-dead");
+    for (const i of [1, 2]) {
+      const c = sharded.consumers?.find((x) => x.queue === `acme-dead-${i}`);
+      assert(
+        r2.created.includes(`queue acme-dead-${i}`) &&
+          dead0 !== undefined &&
+          JSON.stringify(c) ===
+            JSON.stringify({ ...dead0, queue: `acme-dead-${i}` }),
+        `acme-dead-${i} isn't created and consumed as acme-dead: ${JSON.stringify(c)}`,
+      );
     }
     assert(
       [...gw.queues.producers, ...gw.queues.consumers].every(

@@ -21,7 +21,13 @@ import local from "../wrangler.jsonc?raw";
 import production from "../wrangler.production.jsonc?raw";
 
 type Consumers = {
-  queues?: { consumers?: { queue: string; max_batch_size?: number }[] };
+  queues?: {
+    consumers?: {
+      queue: string;
+      max_batch_size?: number;
+      dead_letter_queue?: string;
+    }[];
+  };
 };
 
 /** JSONC as JSON: comments out (outside strings), then trailing commas. */
@@ -99,7 +105,8 @@ describe("batches: each consumer takes its configured batch whole", () => {
       expect(dev[q], `wrangler.jsonc ${q}`).toBe(dev[q.slice(0, -2)]);
       delete dev[q];
     }
-    // Every queue past the router is sharded (scripts/selfhost/render.ts SHARDED); wake and dead aren't.
+    // Every queue is sharded: past the router (scripts/selfhost/render.ts SHARDED), wake, and each
+    // shard's dead-letter queue.
     expect(
       Object.keys(sizes(jsonc(local) as Consumers))
         .filter((k) => k.endsWith("-1"))
@@ -116,10 +123,18 @@ describe("batches: each consumer takes its configured batch whole", () => {
         Q.hookDeliveries,
         Q.pushed,
         Q.search,
+        Q.wake,
+        Q.dead,
       ]
         .map((q) => `${q}-1`)
         .sort(),
     );
+    // A shard gives up to its own dead-letter queue, so one tenant's failures stay in its shard.
+    for (const c of (jsonc(local) as Consumers).queues?.consumers ?? [])
+      if (c.dead_letter_queue !== undefined)
+        expect(c.dead_letter_queue, c.queue).toBe(
+          c.queue.endsWith("-1") ? `${Q.dead}-1` : Q.dead,
+        );
     expect(Object.keys(dev).sort(), "wrangler.jsonc").toEqual(
       Object.keys(BATCHES).sort(),
     );

@@ -59,6 +59,7 @@
       { "binding": "NOTIFY_DELIVER", "queue": "githost-notify-deliver" },
       // An agent with a delivery waiting and no one taking (src/events/wake.ts): the runner consumes it.
       { "binding": "WAKE", "queue": "githost-wake" },
+      { "binding": "WAKE_1", "queue": "githost-wake-1" },
       { "binding": "HOOKS_QUEUE", "queue": "githost-hooks" },
       { "binding": "HOOK_DELIVERIES", "queue": "githost-hook-deliveries" },
       // register.ts's `pushed` reactions (src/pushhooks/consumer.ts).
@@ -95,14 +96,14 @@
         "max_batch_size": 50,
         "max_batch_timeout": 0,
         "max_retries": 10,
-        "dead_letter_queue": "githost-dead",
+        "dead_letter_queue": "githost-dead-1",
       },
       {
         "queue": "githost-index-1",
         "max_batch_size": 100,
         "max_batch_timeout": 0,
         "max_retries": 10,
-        "dead_letter_queue": "githost-dead",
+        "dead_letter_queue": "githost-dead-1",
       },
       // Owned by the ci stream (src/ci/consumer.ts).
       {
@@ -151,6 +152,12 @@
         "max_batch_timeout": 0,
         "max_retries": 3,
       },
+      {
+        "queue": "githost-wake-1",
+        "max_batch_size": 3,
+        "max_batch_timeout": 0,
+        "max_retries": 3,
+      },
       // Webhooks: ≤ 5 events (one Repo DO call per repository) → deliveries; each delivery is
       // build + fetch + record, 4 per batch. Retries carry their own backoff (src/hooks/deliver.ts).
       {
@@ -180,42 +187,42 @@
         "max_batch_size": 10,
         "max_batch_timeout": 0,
         "max_retries": 5,
-        "dead_letter_queue": "githost-dead",
+        "dead_letter_queue": "githost-dead-1",
       },
       {
         "queue": "githost-collab-1",
         "max_batch_size": 1,
         "max_batch_timeout": 0,
         "max_retries": 10,
-        "dead_letter_queue": "githost-dead",
+        "dead_letter_queue": "githost-dead-1",
       },
       {
         "queue": "githost-notify-1",
         "max_batch_size": 10,
         "max_batch_timeout": 0,
         "max_retries": 10,
-        "dead_letter_queue": "githost-dead",
+        "dead_letter_queue": "githost-dead-1",
       },
       {
         "queue": "githost-notify-deliver-1",
         "max_batch_size": 10,
         "max_batch_timeout": 0,
         "max_retries": 10,
-        "dead_letter_queue": "githost-dead",
+        "dead_letter_queue": "githost-dead-1",
       },
       {
         "queue": "githost-hooks-1",
         "max_batch_size": 5,
         "max_batch_timeout": 0,
         "max_retries": 10,
-        "dead_letter_queue": "githost-dead",
+        "dead_letter_queue": "githost-dead-1",
       },
       {
         "queue": "githost-hook-deliveries-1",
         "max_batch_size": 4,
         "max_batch_timeout": 0,
         "max_retries": 10,
-        "dead_letter_queue": "githost-dead",
+        "dead_letter_queue": "githost-dead-1",
       },
       {
         "queue": "githost-search-1",
@@ -228,12 +235,18 @@
         "max_batch_size": 1,
         "max_batch_timeout": 0,
         "max_retries": 10,
-        "dead_letter_queue": "githost-dead",
+        "dead_letter_queue": "githost-dead-1",
       },
       // What every queue above gave up on (src/events/dead.ts): each lost event is marked in its
       // tenant, which resyncs its source. No dead-letter queue of its own: past its retries, gone.
       {
         "queue": "githost-dead",
+        "max_batch_size": 8,
+        "max_batch_timeout": 1,
+        "max_retries": 10,
+      },
+      {
+        "queue": "githost-dead-1",
         "max_batch_size": 8,
         "max_batch_timeout": 1,
         "max_retries": 10,

@@ -22,9 +22,11 @@ import {
   sleptNow,
   type TookMessage,
   tookNow,
+  unsayWake,
   WAKE_AFTER_MS,
   type WakeMessage,
 } from "./wake";
+import { wakeQueue } from "./shards";
 import { handleOf } from "./emit";
 import { tenantStub } from "../env";
 import { ACCEPTANCE_TENANT } from "../tenant";
@@ -882,13 +884,25 @@ export class Inbox extends CountedDurableObject<Env> {
     const r = this.ctx.storage.transactionSync(() =>
       checkWake(this.sql, login, this.waiters.size > 0, t),
     );
-    if (r.wake !== undefined) await this.sendWake(r.wake);
+    if (r.wake !== undefined && r.said !== undefined) {
+      const said = r.said;
+      try {
+        await this.sendWake(r.wake);
+      } catch (e) {
+        // Not sent: unmarked, so the retried pass (or the next) sends it rather than skipping it.
+        this.ctx.storage.transactionSync(() => unsayWake(this.sql, said));
+        throw e;
+      }
+    }
     return r.next;
   }
 
-  /** Every message this Inbox puts on the wake queue goes here (1 subrequest). */
+  /**
+   * Every message this Inbox puts on the wake queue goes here (1 subrequest), to this Inbox's shard
+   * of it (events/shards.ts wakeQueue): by its own DO id, so a login rename doesn't move it.
+   */
   private async sendWake(m: WakeMessage | TookMessage): Promise<void> {
-    if (this.env.WAKE !== undefined) await this.env.WAKE.send(m);
+    await wakeQueue(this.env, this.ctx.id.toString())?.send(m);
   }
 
   /** wakeTurn, with its next look put on the alarm's "wake" pass. */

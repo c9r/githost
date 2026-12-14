@@ -89,12 +89,13 @@ export const SHARDED = [
   "HOOK_DELIVERIES",
   "PUSHED_QUEUE",
   "SEARCH_INDEX",
+  "WAKE",
 ];
 
 /**
  * The template with `n` event shards (apps/gateway/src/events/shards.ts): for each of SHARDED, shard
- * i > 0's producer `<binding>_i` on `<queue>-i` with a consumer configured as shard 0's, and
- * EVENT_SHARDS. With 1 it's the template as it is. Applied before everything else reads the
+ * i > 0's producer `<binding>_i` on `<queue>-i` with a consumer configured as shard 0's, each
+ * dead-letter queue's copy `<queue>-i` taking shard i's give-ups, and EVENT_SHARDS. With 1 it's the template as it is. Applied before everything else reads the
  * template, so the shard queues are provisioned, rendered and kept like any other.
  */
 export function shardTemplate(template: Template, n = 1): Template {
@@ -104,6 +105,7 @@ export function shardTemplate(template: Template, n = 1): Template {
   if (n === 1) return t;
   const producers = t.queues?.producers ?? [];
   const consumers = t.queues?.consumers ?? [];
+  const base = [...consumers];
   for (const binding of SHARDED) {
     const p = producers.find((x) => x.binding === binding);
     const c = consumers.find((x) => x.queue === p?.queue);
@@ -115,11 +117,38 @@ export function shardTemplate(template: Template, n = 1): Template {
         binding: `${binding}_${i}`,
         queue: `${p.queue}-${i}`,
       });
-      consumers.push({ ...c, queue: `${c.queue}-${i}` });
+      consumers.push(shardCopy(c, i));
     }
+  }
+  // Each shard's give-ups go to its own dead-letter queue, consumed as shard 0's where it has a
+  // consumer: nothing sends to one, so it has no producer, and a tenant's failure storm fills its
+  // own shard's.
+  const dead = new Set(
+    base.flatMap((c) =>
+      c.dead_letter_queue === undefined ? [] : [c.dead_letter_queue],
+    ),
+  );
+  for (const queue of dead) {
+    // One nothing consumes (search's, kept for an operator) is only created, from the copies' names.
+    const c = base.find((x) => x.queue === queue);
+    if (c !== undefined)
+      for (let i = 1; i < n; i++) consumers.push(shardCopy(c, i));
   }
   t.vars = { ...t.vars, EVENT_SHARDS: String(n) };
   return t;
+}
+
+/** Shard i's copy of a consumer: on `<queue>-i`, its dead letters to `<dead_letter_queue>-i`. */
+function shardCopy<
+  C extends { queue: string; dead_letter_queue?: string | undefined },
+>(c: C, i: number): C {
+  return {
+    ...c,
+    queue: `${c.queue}-${i}`,
+    ...(c.dead_letter_queue === undefined
+      ? {}
+      : { dead_letter_queue: `${c.dead_letter_queue}-${i}` }),
+  };
 }
 
 /** What the template asks to exist in the account. */

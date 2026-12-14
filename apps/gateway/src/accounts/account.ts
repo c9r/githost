@@ -462,6 +462,9 @@ type AccountRow = {
   stopped: string | null;
 };
 
+/** The DO storage key of the latest take notify reported (Account.sessionHeard). */
+const HEARD_AT = "wake-heard-at";
+
 /** Changes the system makes (org creation by an administrator, the acceptance org). */
 const SYSTEM: EventActor = actorOf("admin", "admin");
 
@@ -4277,11 +4280,20 @@ export class Account extends CountedDurableObject<Env> {
     return true;
   }
 
+  /** The latest take's time notify reported (sessionHeard), on the Inbox's clock; 0 if none. */
+  private heardAt(): number {
+    return this.ctx.storage.kv.get<number>(HEARD_AT) ?? 0;
+  }
+
   /**
    * notify says something takes this agent's deliveries again, after a wake was asked for: its
-   * live session is no longer `unheard` (the owner's list hears, one call, only if it was).
+   * live session is no longer `unheard` (the owner's list hears, one call, only if it was). `at` is
+   * the take's time on the Inbox's clock, kept so a wake from before it, delivered after it (the
+   * queue doesn't keep order), doesn't mark the session again (wakeCheck). 0 from a message queued
+   * before takes carried it.
    */
-  async sessionHeard(): Promise<boolean> {
+  async sessionHeard(at = 0): Promise<boolean> {
+    if (at > this.heardAt()) this.ctx.storage.kv.put(HEARD_AT, at);
     const s = SessionsSql.live(this.sql);
     if (s === undefined || !SessionsSql.markHeard(this.sql, s.id)) return false;
     const a = this.info();
@@ -4301,6 +4313,7 @@ export class Account extends CountedDurableObject<Env> {
   async wakeCheck(
     authors: string[],
     trusted: string | null,
+    at = Number.POSITIVE_INFINITY,
   ): Promise<
     | {
         wake: {
@@ -4343,6 +4356,8 @@ export class Account extends CountedDurableObject<Env> {
         : { skip: "no author inside its tree" };
     }
     if (s.state === "running") {
+      // A take since this wake was said (sessionHeard): it's listening, whatever came first here.
+      if (at <= this.heardAt()) return { skip: "running, heard since" };
       if (SessionsSql.markUnheard(this.sql, s.id, Date.now()))
         await this.listCompact(a, SessionsSql.recompact(this.sql));
       return { skip: "running, unheard" };

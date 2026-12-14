@@ -8,7 +8,8 @@
 // `<BINDING>_i` on `<queue>-i` (scripts/selfhost/render.ts shardTemplate writes them for SHARDED).
 // The outbox (events/emit.ts) picks a tenant's shard; the router and every consumer after it send
 // on to their own shard's queues (shardOfQueue of the batch they're draining), and the Repo DO's
-// direct sends pick its tenant's. Only `wake` and `dead` are single.
+// direct sends pick its tenant's. An Inbox's `wake` sends go to its own shard (wakeQueue), and each
+// shard's consumers give up to that shard's `dead` (`<prefix>-dead-i`).
 import type { Env } from "../env";
 import type { QueueBody } from "./emit";
 
@@ -75,7 +76,8 @@ export type Sharded =
   | "HOOKS_QUEUE"
   | "HOOK_DELIVERIES"
   | "PUSHED_QUEUE"
-  | "SEARCH_INDEX";
+  | "SEARCH_INDEX"
+  | "WAKE";
 
 /**
  * Shard i's producer for `binding`. Past the events and index pair (which must be bound), an
@@ -116,6 +118,19 @@ export const keyedQueue = <
   binding: K,
   key: ShardKey,
 ): E[K] | undefined => shardQueue(env, binding, shardOf(key, shardCount(env)));
+
+/**
+ * An agent's `wake` producer: the shard of its Inbox DO's id (hashed), not its tenant's, since an
+ * agent works across tenants. The id is the Inbox's own, so the shard stays as long as the Inbox
+ * does: across a login rename once Inboxes are named by account id. Nothing relies on the order of
+ * an agent's wake messages (the Account compares their `at`), so the shard is only for spread.
+ */
+export const wakeQueue = <
+  E extends Partial<Record<Sharded, unknown>> & Pick<Env, "EVENT_SHARDS">,
+>(
+  env: E,
+  inbox: string,
+): E["WAKE"] | undefined => keyedQueue(env, "WAKE", { login: inbox });
 
 /** A DO outbox's `events` queue (events/emit.ts OutboxHost): its key's shard's. */
 export const eventsFor =
