@@ -44,6 +44,8 @@ export const Q = {
   hookDeliveries: "githost-hook-deliveries",
   search: "githost-search",
   dead: "githost-dead",
+  /** notify's wake (events/wake.ts), consumed by the runner's (runners/wake-consumer.ts). */
+  wake: "githost-wake",
 } as const;
 
 /** The downstream queues the router produces to (search's lives in its SearchEnv). */

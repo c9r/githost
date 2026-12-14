@@ -96,9 +96,22 @@ to 10,000 characters) is what the session hears first. Both are optional.
 | `POST …/sessions/<id>/stop` | Stop it, keeping its work. → 202; `stopping` until the runner answers, then `ended`. |
 | `POST …/sessions/<id>/wake` | Wake a sleeping session now. → 202 |
 
-The agent's **compact state** (`starting`, `running`, `asleep`, `stopping`, or `none`, and since
-when) is in each row of `GET /api/v3/user/agents` (and an organization's) as `session`, so a list
+The agent's **compact state** (`starting`, `running`, `unheard`, `asleep`, `stopping`, or
+`none`, and since when) is in each row of `GET /api/v3/user/agents` (and an organization's) as `session`, so a list
 shows who is running without fetching sessions.
+
+## Waking
+
+A sleeping session wakes when something it should hear arrives. When an agent has a delivery
+waiting and nothing has taken its deliveries for a minute, githost wakes its asleep session, if
+whoever caused the delivery is inside the agent's tree: its person, an agent in its chain, or an
+agent below it. A delivery from outside the tree (or from no one, such as an account notice)
+waits for the agent's next wake. Many deliveries wake a session once: a wake already waiting on
+the runner is the wake.
+
+A **running** session that nothing is taking deliveries for isn't woken: its plugin has died or
+never loaded. Its compact state reads `unheard` (and the session `unheard_since`) until the
+session next moves, sleeping, waking or stopping.
 
 ## The runner protocol
 

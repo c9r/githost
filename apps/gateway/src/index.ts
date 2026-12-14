@@ -62,6 +62,11 @@ export { Account } from "./accounts/account";
 export { Inbox } from "./events/inbox";
 export { RunnerQueue } from "./runners/runner-queue";
 import { isRunnerApi, runnerApi } from "./runners/runner-api";
+import {
+  isWakeMessage,
+  WAKE_BATCH,
+  wakeConsumer,
+} from "./runners/wake-consumer";
 export { Tenant } from "./tenant";
 import {
   isDeliverBody,
@@ -498,6 +503,7 @@ export const BATCHES: Record<string, number> = {
   [Q.hookDeliveries]: HOOK_DELIVERY_BATCH,
   [Q.search]: SEARCH_BATCH,
   [Q.dead]: DEAD_BATCH,
+  [Q.wake]: WAKE_BATCH,
 };
 export const CONSUMERS: Record<string, Consumer> = {
   [Q.events]: router,
@@ -510,6 +516,7 @@ export const CONSUMERS: Record<string, Consumer> = {
   [Q.hookDeliveries]: checked(isDeliveryMessage, deliveryConsumer),
   [Q.search]: searchConsumer,
   [Q.dead]: deadConsumer,
+  [Q.wake]: checked(isWakeMessage, wakeConsumer),
 };
 
 /**

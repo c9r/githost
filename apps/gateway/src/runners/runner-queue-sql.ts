@@ -373,6 +373,16 @@ export function enqueue(
     const s = session(sql, spec.session);
     if (s === undefined || s.agent !== agent) return { refused: "no-session" };
     if (s.state === "ended") return { refused: "ended" };
+    // A wake already waiting is the wake: many deliveries wake a session once.
+    if (spec.kind === "wake") {
+      const waiting = sql
+        .exec<{ id: string }>(
+          "SELECT id FROM jobs WHERE session = ? AND kind = 'wake' AND state != 'done' LIMIT 1",
+          spec.session,
+        )
+        .toArray()[0];
+      if (waiting !== undefined) return { id: waiting.id };
+    }
   }
   const id = crypto.randomUUID().replace(/-/g, "").slice(0, 16);
   sql.exec(

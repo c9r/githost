@@ -78,6 +78,9 @@
       // Notifications: ≤ 6 events, in ≤ 6 tenants → ≤ 300 deliveries; deliveries: one inbox call each.
       { "queue": "githost-notify", "max_batch_size": 6, "max_batch_timeout": 1, "max_retries": 10, "dead_letter_queue": "githost-dead" },
       { "queue": "githost-notify-deliver", "max_batch_size": 10, "max_batch_timeout": 1, "max_retries": 10, "dead_letter_queue": "githost-dead" },
+      // Waking agents (src/runners/wake-consumer.ts): ≤ 4 calls a message, 3 a batch. No dead-letter
+      // queue: a lost wake waits for the next delivery.
+      { "queue": "githost-wake", "max_batch_size": 3, "max_batch_timeout": 1, "max_retries": 3 },
       // Webhooks: ≤ 5 events (one Repo DO call per repository) → deliveries; each delivery is
       // build + fetch + record, 4 per batch. Retries carry their own backoff (src/hooks/deliver.ts).
       { "queue": "githost-hooks", "max_batch_size": 5, "max_batch_timeout": 1, "max_retries": 10, "dead_letter_queue": "githost-dead" },

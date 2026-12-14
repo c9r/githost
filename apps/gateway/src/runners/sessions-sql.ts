@@ -7,10 +7,12 @@
 // session ends. On a person's or org's Account DO: each agent's compact state in its list.
 import type { Migration } from "../migrate";
 import sessions0001 from "../../migrations/sessions/0001-sessions.sql";
+import sessions0002 from "../../migrations/sessions/0002-unheard.sql";
 import type { Goal, SessionState } from "./runners";
 
 export const migrations: readonly Migration[] = [
   { aspect: "sessions", version: 1, name: "sessions", sql: sessions0001 },
+  { aspect: "sessions", version: 2, name: "unheard", sql: sessions0002 },
 ];
 
 /** Sessions an agent keeps (newest); older ended ones go as new ones start. */
@@ -34,11 +36,16 @@ export interface SessionRow {
   readonly workdir: string | null;
   readonly endedAt: number | null;
   readonly endedWhy: string | null;
+  /** Running, but notify says nothing takes its deliveries (since when); null once it moves. */
+  readonly unheardAt: number | null;
 }
 
-/** What lists show of an agent: its live session's state and since when, or `none` since its last ended. */
+/**
+ * What lists show of an agent: its live session's state and since when, `unheard` for a running
+ * one nothing is taking deliveries for, or `none` since its last ended.
+ */
 export interface Compact {
-  readonly state: SessionState | "none";
+  readonly state: SessionState | "unheard" | "none";
   readonly since: number | null;
   readonly session: string | null;
 }
@@ -59,6 +66,7 @@ type Db = {
   workdir: string | null;
   ended_at: number | null;
   ended_why: string | null;
+  unheard_at: number | null;
 };
 
 const rowOf = (r: Db): SessionRow => ({
@@ -77,6 +85,7 @@ const rowOf = (r: Db): SessionRow => ({
   workdir: r.workdir,
   endedAt: r.ended_at,
   endedWhy: r.ended_why,
+  unheardAt: r.unheard_at,
 });
 
 export function get(sql: SqlStorage, id: string): SessionRow | undefined {
@@ -172,11 +181,13 @@ export function move(
   )
     return undefined;
   sql.exec(
-    `UPDATE sessions SET state = ?, since = CASE WHEN state = ? THEN since ELSE ? END,
+    `UPDATE sessions SET unheard_at = CASE WHEN state = ? THEN unheard_at ELSE NULL END,
+       state = ?, since = CASE WHEN state = ? THEN since ELSE ? END,
        native_id = coalesce(?, native_id), workdir = coalesce(?, workdir),
        ended_at = CASE WHEN ? = 'ended' THEN ? ELSE ended_at END,
        ended_why = CASE WHEN ? = 'ended' THEN ? ELSE ended_why END
      WHERE id = ?`,
+    to,
     to,
     to,
     now,
@@ -189,6 +200,17 @@ export function move(
     id,
   );
   return get(sql, id);
+}
+
+/** A running session nothing takes deliveries for: true when newly so. */
+export function markUnheard(sql: SqlStorage, id: string, now: number): boolean {
+  return (
+    sql.exec(
+      "UPDATE sessions SET unheard_at = ? WHERE id = ? AND state = 'running' AND unheard_at IS NULL",
+      now,
+      id,
+    ).rowsWritten > 0
+  );
 }
 
 /** Put a session back as it was (a renew the runner refused): only from stopping. */
@@ -232,7 +254,13 @@ export function recompact(sql: SqlStorage): Compact | undefined {
     )
     .toArray()[0];
   let next: Compact;
-  if (open !== undefined)
+  if (
+    open !== undefined &&
+    open.state === "running" &&
+    open.unheard_at !== null
+  )
+    next = { state: "unheard", since: open.unheard_at, session: open.id };
+  else if (open !== undefined)
     next = {
       state: open.state as SessionState,
       since: open.since,
