@@ -1,0 +1,69 @@
+// Waking an agent whose session isn't taking (program project/notify notebooks/plugin.md, "With
+// runner"). An agent takes its deliveries by long-poll (Inbox.take). When a slot settles and no one
+// is taking (no take waiting in this Inbox, and none in the last WAKE_AFTER_MS), the Inbox puts one
+// message on the wake queue, and says it once until the agent takes again. Whether the agent has a
+// session to wake, and whether this delivery should wake it, is the wake consumer's to judge (the
+// runner's): the Inbox knows only that something waits and who caused it.
+//
+// The message: { agent, authors, at }. `authors` are the logins that caused the settled lines,
+// lowercased, deduplicated, at most WAKE_AUTHORS; a line with no known author adds none. A person's
+// Inbox sends one too, once, since a person doesn't take; the consumer ignores logins it has no
+// session for.
+
+/** A take within this long means the agent's session is taking: about two long-polls. */
+export const WAKE_AFTER_MS = 60_000;
+/** The most authors a wake names. */
+export const WAKE_AUTHORS = 4;
+
+export interface WakeMessage {
+  agent: string;
+  authors: string[];
+  at: number;
+}
+
+/** A take began: the agent is taking, and a later wake may be said again. DO-local. */
+export function tookNow(sql: SqlStorage, at: number): void {
+  sql.exec(
+    "INSERT INTO wake (k, took_at, sent_at) VALUES (1, ?, NULL) ON CONFLICT (k) DO UPDATE SET took_at = excluded.took_at, sent_at = NULL",
+    at,
+  );
+}
+
+/**
+ * The wake to send now, or undefined: something settled (`authors` from its lines), no take is
+ * waiting, none began within WAKE_AFTER_MS, and no wake was said since the last take. Marks it
+ * said. DO-local; the caller sends it (one subrequest).
+ */
+export function wakeDue(
+  sql: SqlStorage,
+  login: string,
+  waiting: boolean,
+  causedBy: (string | undefined)[],
+  at: number,
+): WakeMessage | undefined {
+  if (waiting) return undefined;
+  const row = sql
+    .exec<{ took_at: number | null; sent_at: number | null }>(
+      "SELECT took_at, sent_at FROM wake WHERE k = 1",
+    )
+    .toArray()[0];
+  if (row !== undefined && row.sent_at !== null) return undefined;
+  if (
+    row !== undefined &&
+    row.took_at !== null &&
+    at - row.took_at < WAKE_AFTER_MS
+  )
+    return undefined;
+  sql.exec(
+    "INSERT INTO wake (k, took_at, sent_at) VALUES (1, NULL, ?) ON CONFLICT (k) DO UPDATE SET sent_at = excluded.sent_at",
+    at,
+  );
+  const authors = [
+    ...new Set(
+      causedBy
+        .filter((a): a is string => a !== undefined && a !== "")
+        .map((a) => a.toLowerCase()),
+    ),
+  ].slice(0, WAKE_AUTHORS);
+  return { agent: login.toLowerCase(), authors, at };
+}

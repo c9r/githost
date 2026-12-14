@@ -21,6 +21,7 @@ export const BINDINGS: Record<string, BindingKind> = {
   COLLAB_QUEUE: "service",
   NOTIFY_QUEUE: "service",
   NOTIFY_DELIVER: "service",
+  WAKE: "service",
   HOOKS_QUEUE: "service",
   HOOK_DELIVERIES: "service",
   SEARCH_INDEX: "service",
