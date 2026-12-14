@@ -116,13 +116,14 @@
         "max_retries": 10,
         "dead_letter_queue": "githost-dead",
       },
-      // The runner's (src/runners/wake-consumer.ts): ≤ 4 calls a message. No dead-letter queue: a
-      // lost wake waits for the next delivery (notify says it again after the agent's next take).
+      // The runner's (src/runners/wake-consumer.ts): ≤ 4 calls a message. A failed one is retried
+      // after 2, 10, then 30 s; one that still fails goes to githost-dead, which logs it.
       {
         "queue": "githost-wake",
         "max_batch_size": 3,
         "max_batch_timeout": 0,
         "max_retries": 3,
+        "dead_letter_queue": "githost-dead",
       },
       // Webhooks: ≤ 5 events (one Repo DO call per repository) → deliveries; each delivery is
       // build + fetch + record, 4 per batch. Retries carry their own backoff (src/hooks/deliver.ts).

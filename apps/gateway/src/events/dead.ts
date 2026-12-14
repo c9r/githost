@@ -2,7 +2,7 @@
 // event the index never applied is a fact a tenant holds stale: a removal it never saw keeps
 // someone reading. Each dead event is noted as lost in its tenant (Tenant.noteLost), which resyncs
 // that repository or org from its source on its next alarm, so every real loss is repaired at a
-// cost proportional to losses. Other bodies (deliveries, webhooks, CI) are only logged. The
+// cost proportional to losses. Other bodies (deliveries, webhooks, CI, wakes) are only logged. The
 // messages are acked: the log line is what's kept of them.
 import type { MessageBatch } from "@cloudflare/workers-types";
 import type { Env } from "../env";
@@ -57,6 +57,9 @@ function describe(body: unknown): string {
   if (typeof body !== "object" || body === null)
     return "a body that isn't an object";
   const b = body as Record<string, unknown>;
+  // The wake queue's (src/runners/wake-consumer.ts): an agent left asleep with deliveries waiting.
+  if (typeof b.agent === "string")
+    return `${b.took === true ? "took" : "wake"} ${b.agent}`;
   const kind = [b.type, b.action]
     .filter((x) => typeof x === "string")
     .join(".");
