@@ -83,7 +83,7 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
         <div><dt>Started</dt><dd><Time at={s.startedAt} /> by {s.startedBy}</dd></div>
         <div><dt>Goal</dt><dd>{s.goal !== null && goalHref !== null ? <><a href={goalHref}>{goalWords(s.goal)}</a>{s.goalSetBy !== null && s.goalSetAt !== null && s.goalSetAt > s.startedAt + 1000 && <span class="muted"> · set by {s.goalSetBy} <Time at={s.goalSetAt} /></span>}</> : <span class="muted">none</span>}</dd></div>
         <div><dt>Runner</dt><dd>{runner !== null ? <a href={runnersPath(owner === me?.name ? null : owner, s.runner)}>{runner}</a> : <span class="mono">{s.runner.slice(0, 8)}</span>}</dd></div>
-        {older && <div><dt>Renews</dt><dd><a href={sessionPath(name, older.id)}>the session of <Time at={older.startedAt} /></a></dd></div>}
+        {older && <div><dt>Renewed from</dt><dd><a href={sessionPath(name, older.id)}>the session of <Time at={older.startedAt} /></a></dd></div>}
         {newer && <div><dt>Renewed as</dt><dd><a href={sessionPath(name, newer.id)}>the session of <Time at={newer.startedAt} /></a></dd></div>}
         {s.workdir !== null && <div><dt>Folder</dt><dd><span class="mono ss-path" title={s.workdir}>{s.workdir}</span></dd></div>}
       </dl>
