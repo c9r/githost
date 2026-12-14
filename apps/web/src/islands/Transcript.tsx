@@ -9,7 +9,7 @@ import { ICONS } from "../components/icons";
 import { lookOf } from "../components/states";
 import type { EventPage } from "../lib/api";
 import { SHOWN_TYPES } from "../lib/api";
-import { pageOf } from "../lib/sessions";
+import { budgetOf, pageOf, sessionOf, shownState } from "../lib/sessions";
 import { type Act, anchor, into, parse, type Row } from "../lib/transcript";
 import { sessionActs } from "../lib/acts";
 
@@ -58,6 +58,7 @@ const STATE_WORDS: Record<string, string> = {
   starting: "Starting: lines appear once the runner has started it.",
   running: "Live: new lines appear as the session works.",
   unheard: "Live, but unreachable: nothing has taken its messages lately.",
+  exhausted: "Out of budget: it goes on here once it's funded.",
   asleep: "Asleep: the transcript goes on when it wakes.",
   stopping: "Stopping: its last lines arrive as the runner ends it.",
 };
@@ -300,23 +301,17 @@ export default function Transcript(p: Props) {
             );
             if (sr.ok) {
               const all = (await sr.json()) as {
-                state: string;
                 session: string | null;
-                sessions: {
-                  id: string;
-                  state: string;
-                  unheard_since?: string | null;
-                  ended_at?: string | null;
-                }[];
+                sessions: Record<string, unknown>[];
+                budget?: unknown;
               };
               const me = all.sessions.find((x) => x.id === p.session);
               if (me !== undefined) {
-                const st =
-                  me.state === "running" &&
-                  me.unheard_since !== undefined &&
-                  me.unheard_since !== null
-                    ? "unheard"
-                    : me.state;
+                // As the page reads it (shownState): out of budget, the agent's, on its live session.
+                const st = shownState(
+                  sessionOf(me),
+                  all.session === p.session ? budgetOf(all.budget) : null,
+                );
                 setState(st);
                 ended = st === "ended";
               }

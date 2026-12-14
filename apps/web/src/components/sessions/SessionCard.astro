@@ -12,7 +12,7 @@ import StateLabel from "../StateLabel.astro";
 import Time from "../Time.astro";
 import { issuePath, sessionPath, sessionsPath } from "../../lib/format";
 import { issueFilePath } from "../../lib/record";
-import { goalWords, usageWords, type AgentSession, type Compact, type Usage } from "../../lib/sessions";
+import { goalWords, usageWords, usd, type AgentSession, type Budget, type Compact, type Usage } from "../../lib/sessions";
 
 interface Props {
   agent: string;
@@ -20,21 +20,29 @@ interface Props {
   /** The live session (compact.session's). */
   live?: AgentSession | undefined;
   runner?: string | null | undefined;
-  /** What its harness reported using across all its sessions (its budget goes beside it). */
+  /** What its harness reported using across all its sessions. */
   usage?: Usage | null | undefined;
+  /** Its budget; nothing shows without one (an agent with no budget spends freely). */
+  budget?: Budget | null | undefined;
   /** The viewer may start, stop, renew and wake it (the server still decides). */
   canAct: boolean;
+  /** The viewer may fund it: its person or creator chain, never the agent itself (the server decides). */
+  canFund?: boolean | undefined;
 }
-const { agent, compact, live, runner, canAct, usage = null } = Astro.props;
-const state = compact.state;
-const none = state === "none" || live === undefined;
+const { agent, compact, live, runner, canAct, usage = null, budget = null, canFund = false } = Astro.props;
+const none = compact.state === "none" || live === undefined;
+// Out of budget is the agent's, seen through its live session: the cause a supervisor acts on.
+const exhausted = budget?.exhausted === true && !none && compact.state !== "stopping";
+const state = exhausted ? "exhausted" : compact.state;
+const since = exhausted ? (budget.exhaustedAt ?? compact.since) : compact.since;
 const goal = live?.goal ?? null;
+const limited = budget !== null && budget.budget !== null;
 ---
 <section class="sc" aria-labelledby="sc-h">
   <h2 id="sc-h" class="sc-h">Session</h2>
   <p class="sc-state">
     <StateLabel kind="session" state={none ? "none" : state} size="sm" />
-    {!none && compact.since !== null && <span class="sc-since">since <Time at={compact.since} /></span>}
+    {!none && since !== null && <span class="sc-since">since <Time at={since} /></span>}
   </p>
   {!none && live && (
     <p class="sc-facts ink-links">
@@ -45,12 +53,23 @@ const goal = live?.goal ?? null;
   {state === "unheard" && (
     <p class="sc-why">Nothing has taken its messages{live?.unheardSince ? <> since <Time at={live.unheardSince} /></> : null}. Its githost plugin is usually missing or stopped; renewing starts it fresh.</p>
   )}
-  {usage !== null && (
-    <p class="sc-use"><span class="sc-use-k">Reported use</span> {usageWords(usage, false)}</p>
+  {exhausted && (
+    <p class="sc-why">Its budget is spent. It stopped where it was and waits, its memory kept, until it's funded.</p>
   )}
-  {canAct && (
+  {usage !== null && (
+    <p class="sc-use"><span class="sc-use-k">Reported use</span> {usageWords(usage.models)}</p>
+  )}
+  {limited && budget.budget !== null && (
+    <div id="budget" class="sc-budget">
+      <p class="sc-use"><span class="sc-use-k">Budget</span> {budget.headroom !== null && budget.headroom > 0 ? <>{usd(budget.headroom)} left of {usd(budget.budget)}</> : <>{usd(budget.budget)}, all spent</>}</p>
+      <p class="sc-use">{usd(budget.spent)} spent, as reported{budget.allotted > 0 && <>; {usd(budget.allotted)} given to the agents it made</>}</p>
+      <div class="sc-meter" aria-hidden="true"><span style={`--spent: ${Math.min(1, budget.budget > 0 ? (budget.spent + budget.allotted) / budget.budget : 1)}`} class:list={{ out: exhausted }}></span></div>
+    </div>
+  )}
+  {(canAct || (canFund && limited)) && (
     <div class="sc-acts">
-      {none ? (
+      {canFund && limited && <Button size="sm" variant={exhausted ? "primary" : "default"} href={`${sessionsPath(agent, { fund: "1" })}#fund`}>Fund…</Button>}
+      {!canAct ? null : none ? (
         <Button size="sm" href={sessionsPath(agent, { start: "1" })}>Start a session…</Button>
       ) : (
         <>
@@ -74,6 +93,11 @@ const goal = live?.goal ?? null;
   .sc-why { font-size: var(--text-meta); color: var(--fg-muted); }
   .sc-use { font-size: var(--text-meta); color: var(--fg-muted); }
   .sc-use-k { color: var(--fg-default); }
+  .sc-budget { display: flex; flex-direction: column; gap: 2px; }
+  /* What's gone of the budget, spent and handed down: a quiet bar that backs up the words. */
+  .sc-meter { height: 4px; margin-top: var(--space-1); border-radius: 2px; background: var(--border-muted); overflow: hidden; }
+  .sc-meter span { display: block; height: 100%; width: calc(var(--spent) * 100%); background: var(--fg-muted); }
+  .sc-meter span.out { background: var(--fg-danger); }
   .sc-acts { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-1); }
   .sc-acts form { display: contents; }
 </style>

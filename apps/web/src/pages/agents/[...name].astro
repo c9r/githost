@@ -18,7 +18,7 @@ import SessionItem from "../../components/sessions/SessionItem.astro";
 import { ApiError } from "../../lib/api";
 import { latest, tally } from "../../lib/feed";
 import { agentPath, loginParam, profilePath, repoPath, sessionPath, sessionsPath } from "../../lib/format";
-import { goalInput, listRunners, loadSessions, parseGoal, renewSession, setGoal, startSession, stopSession, wakeSession, type Goal, type Runner } from "../../lib/sessions";
+import { fundAgent, goalInput, listRunners, loadBudget, loadSessions, usd, parseGoal, renewSession, setGoal, startSession, stopSession, wakeSession, type Goal, type Runner } from "../../lib/sessions";
 import { PROFILE_TABS, type ProfileTabKey } from "../../lib/nav";
 import { flash, load } from "../../lib/page";
 import { loadAccount } from "../../lib/users";
@@ -45,6 +45,20 @@ if (Astro.request.method === "POST") {
   const action = String(form.get("action") ?? "");
   // Sessions (docs/api/runners.md): start, change the goal, renew, stop and wake. The server decides
   // who may; its refusal comes back as a flash on the Sessions tab.
+  // Fund it (docs/api/runners.md "Budgets"): its person or creator chain may; the agent itself never.
+  if (action === "fund") {
+    const raw = String(form.get("amount") ?? "").trim().replace(/^\$/, "");
+    const amount = Number(raw);
+    const backTo = (q: Record<string, string>) => Astro.redirect(`${sessionsPath(name, q)}#budget`, 303);
+    if (raw === "" || !Number.isFinite(amount) || amount <= 0) return backTo({ fund: "1", failed: "An amount is a number of dollars above zero, as 5 or 12.50." });
+    try {
+      const r = await fundAgent(api, name, Math.round(amount * 100) / 100);
+      return backTo({ done: `Funded ${usd(amount)}.${r.resumed ? ` ${name} had run out: it goes on in the same session, with its memory.` : ""}` });
+    } catch (e) {
+      if (!(e instanceof ApiError) || e.status >= 500) throw e;
+      return backTo({ fund: "1", failed: `That didn't work: ${e.message}.` });
+    }
+  }
   if (["start", "goal", "renew", "stop", "wake"].includes(action)) {
     const field = (k: string) => String(form.get(k) ?? "").trim();
     const back = (q: Record<string, string>) => Astro.redirect(sessionsPath(name, q), 303);
@@ -117,6 +131,14 @@ if (sess !== null && (tab === "sessions" || live !== undefined) && owner !== nul
   }
 }
 const runnerName = (id: string) => runners.find((r) => r.id === id)?.name ?? null;
+// Its budget, from the sessions list; with none, nothing shows. Its ledger only on the Sessions tab:
+// one call there.
+const budget = sess?.budget ?? null;
+const limited = budget !== null && budget.budget !== null;
+const canFund = sess !== null && !isSelf;
+const ledger = tab === "sessions" && limited ? ((await loadBudget(api, name, 10))?.ledger ?? []) : [];
+const fundForm = tab === "sessions" && canFund && limited && Astro.url.searchParams.get("fund") !== null;
+const LEDGER: Record<string, string> = { set: "Budget set", spend: "Spent", allot: "Given to", release: "Released by", fund: "Funded", return: "Returned to its creator", returned: "Returned by" };
 const sessionForm = tab === "sessions" && canAct ? (Astro.url.searchParams.get("start") ? "start" : Astro.url.searchParams.get("goal") && live ? "goal" : null) : null;
 const goalText = (g: Goal | null | undefined) => goalInput(g ?? null);
 const counts = new Map<string, { words: [string, string]; n: number }>();
@@ -141,7 +163,7 @@ const creds = `${tabPath()}#credentials`;
     {account?.creator && <><dt>Made by</dt><dd><a href={profilePath(account.creator)}>{account.creator}</a></dd></>}
     {account && account.chain.length > 0 && <><dt>Limited to</dt><dd>what {account.chain.map((l, i) => <>{i > 0 && ", "}<a href={profilePath(l)}>{l}</a></>)} can do</dd></>}
   </Fragment>
-  {sess !== null && <SessionCard slot="aside" agent={name} compact={compact} live={live} runner={live ? runnerName(live.runner) : null} usage={sess.usage} canAct={canAct} />}
+  {sess !== null && <SessionCard slot="aside" agent={name} compact={compact} live={live} runner={live ? runnerName(live.runner) : null} usage={sess.usage} budget={budget} canAct={canAct} canFund={canFund} />}
   {account?.stopped && (
     <Flash variant="attention" title="Stopped." class="profile-flash">
       Its creator left {account.stopped.org}, so {name} can do nothing there. An owner of {account.stopped.org} can adopt it to bring it back.
@@ -346,7 +368,54 @@ const creds = `${tabPath()}#credentials`;
         <Blankslate icon="history" title="No sessions yet" level={3}>A session is one conversation {name} has, on a runner. {canAct ? "Start one to have githost run it." : ""}</Blankslate>
       ) : (
         <ul class="sheet sheet-rows sess-list" aria-labelledby="sess-h">
-          {sessions.map((x) => <SessionItem s={x} runner={runnerName(x.runner)} renewedBy={sessions.find((y) => y.renews === x.id)?.startedBy ?? null} />)}
+          {sessions.map((x) => <SessionItem s={x} runner={runnerName(x.runner)} renewedBy={sessions.find((y) => y.renews === x.id)?.startedBy ?? null} budget={budget} />)}
+        </ul>
+      )}
+    </section>
+  )}
+  {tab === "sessions" && limited && budget.budget !== null && (
+    <section aria-labelledby="ledger-h" class="pf-sec">
+      <div class="pf-head">
+        <h2 id="ledger-h">Budget</h2>
+        <span class="pf-sub">in notional dollars, at list prices</span>
+        {canFund && !fundForm && <Button size="sm" variant={budget.exhausted ? "primary" : "default"} href={`${sessionsPath(name, { fund: "1" })}#fund`}>Fund…</Button>}
+      </div>
+      {fundForm && (
+        <form id="fund" method="post" action={sessionsPath(name)} class="set-sheet" aria-labelledby="fund-h">
+          <div class="set-body stack">
+            <h3 id="fund-h" class="sess-form-h">Fund {name}</h3>
+            <div class="field">
+              <label for="fund-amount">Amount, in dollars</label>
+              <input id="fund-amount" name="amount" type="text" inputmode="decimal" class="fund-amount" required autocomplete="off" placeholder="10.00" aria-describedby="fund-hint" />
+              <span class="hint" id="fund-hint">{budget.exhausted ? `${name} has spent its budget and waits. Funding it lets it go on in the same session, with its memory.` : `Its budget grows by this much: ${usd(budget.headroom ?? 0)} is left now.`}</span>
+            </div>
+          </div>
+          <div class="set-foot">
+            <Button href={`${sessionsPath(name)}#ledger-h`}>Cancel</Button>
+            <Button type="submit" variant="primary" name="action" value="fund">Fund</Button>
+          </div>
+        </form>
+      )}
+      <dl class="summary panel">
+        <div><dt>Budget</dt><dd>{usd(budget.budget)}</dd></div>
+        <div><dt>Spent</dt><dd>{usd(budget.spent)}<span class="muted">as reported</span></dd></div>
+        {budget.allotted > 0 && <div><dt>Given to its agents</dt><dd>{usd(budget.allotted)}</dd></div>}
+        <div><dt>Left</dt><dd>{budget.exhausted ? <span class="danger-ink">none: out of budget{budget.exhaustedAt !== null && <> <Time at={budget.exhaustedAt} /></>}</span> : usd(budget.headroom ?? 0)}</dd></div>
+        {budget.unpriced.length > 0 && <div><dt>Priced at the dearest model</dt><dd>{budget.unpriced.join(", ")}</dd></div>}
+      </dl>
+      {ledger.length > 0 && (
+        <ul class="sheet sheet-rows ledger" aria-label="Budget changes, newest first">
+          {ledger.map((e) => (
+            <li class="item-row ledger-row">
+              <span class="ledger-what ink-links">
+                {LEDGER[e.kind]}{(e.kind === "allot" || e.kind === "release" || e.kind === "returned") && e.agent !== null && <> <a href={agentPath(e.agent)}>{e.agent}</a></>}
+                {e.kind === "spend" && e.session !== null && <> in <a href={sessionPath(name, e.session)}>a session</a></>}
+                {e.by !== null && e.kind !== "spend" && <span class="muted"> by {e.by}</span>}
+              </span>
+              <span class={`ledger-amt mono${e.kind === "spend" || e.kind === "allot" || e.kind === "return" ? " out" : ""}`}>{e.kind === "spend" || e.kind === "allot" || e.kind === "return" ? "−" : "+"}{usd(e.amount)}</span>
+              <span class="ledger-when muted"><Time at={e.at} /></span>
+            </li>
+          ))}
         </ul>
       )}
     </section>
@@ -355,6 +424,12 @@ const creds = `${tabPath()}#credentials`;
 <style>
   .sess-form-h { margin: 0; font-size: var(--text-md); }
   .sess-list { list-style: none; margin: 0; padding: 0; }
+  .fund-amount { max-width: 10rem; }
+  .danger-ink { color: var(--fg-danger); }
+  .ledger { list-style: none; margin: 0; padding: 0; }
+  .ledger-row { display: grid; grid-template-columns: minmax(0, 1fr) auto 6rem; align-items: baseline; gap: var(--space-3); font-size: var(--text-sm); }
+  .ledger-amt { font-variant-numeric: tabular-nums; text-align: right; }
+  .ledger-when { font-size: var(--text-meta); text-align: right; }
   .pf-stats-note {
     margin: var(--space-2) 0 0;
     font-size: var(--text-meta);
