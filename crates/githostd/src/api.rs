@@ -223,10 +223,16 @@ impl Client {
         let _ = r.body_mut().as_reader().read_to_string(&mut s);
         match status {
             200..=299 => Ok(()),
-            409 => Err(serde_json::from_str::<serde_json::Value>(&s)
-                .ok()
-                .and_then(|v| v["have"].as_u64())
-                .ok_or_else(|| format!("transcript: 409 {s}"))),
+            409 => {
+                let v: serde_json::Value = serde_json::from_str(&s).unwrap_or_default();
+                // Already closed: githost has the whole transcript and takes no more.
+                if v["final"] == serde_json::json!(true) {
+                    return Ok(());
+                }
+                Err(v["have"]
+                    .as_u64()
+                    .ok_or_else(|| format!("transcript: 409 {s}")))
+            }
             _ => Err(Err(format!("transcript: githost answered {status}: {s}"))),
         }
     }

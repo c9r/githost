@@ -953,7 +953,8 @@ impl Runner {
             return;
         };
         let mut off = s.transcript_offset.min(data.len() as u64);
-        loop {
+        // Bounded: a piece per 4 MiB, plus a few offset corrections from githost.
+        for _ in 0..(data.len() >> 22) + 4 {
             let end = (off as usize + (4 << 20)).min(data.len());
             let fin = last && end == data.len();
             if end as u64 == off && !fin {
@@ -963,12 +964,10 @@ impl Runner {
                 .api
                 .transcript(&s.session, off, &data[off as usize..end], fin)
             {
+                Ok(()) if fin => break,
                 Ok(()) => off = end as u64,
-                Err(Ok(have)) if have <= data.len() as u64 => off = have,
-                Err(Ok(_)) | Err(Err(_)) => break,
-            }
-            if fin || off as usize == data.len() && !last {
-                break;
+                Err(Ok(have)) if have <= data.len() as u64 && have != off => off = have,
+                Err(_) => break,
             }
         }
         self.with_state(|st| {
