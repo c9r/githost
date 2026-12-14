@@ -885,8 +885,8 @@ and 390, six at a time per width, by day (the checks measure geometry, which the
 axe checks contrast in both). Each must answer its expected status and pass the checks in the DOM: the overflow
 check as the page loads, then, with every `<details>` open, the line checks and the inset rule above.
 Wherever the platform gives a WebKit endpoint (`$PROGRAM_WEBKIT`), the same views run in WebKit too,
-Safari's engine and the owner's browser, beside Chromium's in the same serve and seed (about a
-minute more); `--engines chromium,webkit` asks for a local Playwright WebKit where there is no
+Safari's engine and the owner's browser, beside Chromium's in the same serve and seed (the pages take
+about 400 s instead of 200 s; the seed, about 9 minutes, is shared); `--engines chromium,webkit` asks for a local Playwright WebKit where there is no
 endpoint, `--engines chromium` leaves it out. WebKit is measured, not compared with Chromium: a
 WebKit view fails on its own overflow, lines, insets and headings. A failure names page, theme,
 width and the element, and `webkit` after the width when only WebKit's view failed it. It compares no pixels and takes no images, so a
