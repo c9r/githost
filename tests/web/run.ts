@@ -4917,6 +4917,91 @@ try {
   );
 
   await check(
+    "a card whose file its project's branch and main both changed says so, linking main's version",
+    async () => {
+      const { url: durl } = await api<{ url: string }>(
+        "POST",
+        "/acceptance/repos",
+        { body: { name: "dvg", writers: ["builder"], readers: [] } },
+      );
+      const dremote = durl.replace(
+        "://",
+        `://builder:${encodeURIComponent(builder.token)}@`,
+      );
+      const dw = join(tmp, "dvg");
+      await git(tmp, "init", "-q", "-b", "main", dw);
+      for (const d of [".githost", "launch/issues"])
+        mkdirSync(join(dw, d), { recursive: true });
+      writeFileSync(
+        join(dw, ".githost", "config"),
+        "status: STATUS.md\nissues: issues/\nboard:\n  column: state\n  order: rank\n  columns: [todo, doing, done]\n",
+      );
+      writeFileSync(join(dw, "STATUS.md"), "# Status\n\nOne launch.\n");
+      writeFileSync(join(dw, "launch", "STATUS.md"), "# Launch\n\nSoon.\n");
+      const issue = join(dw, "launch", "issues", "copy.md");
+      writeFileSync(issue, "---\nstate: todo\n---\n# Write the copy\n");
+      writeFileSync(
+        join(dw, "launch", "issues", "nav.md"),
+        "---\nstate: todo\n---\n# Fix the nav\n",
+      );
+      await git(dw, "add", ".");
+      await git(dw, "commit", "-qm", "File two issues");
+      await git(dw, "push", "-q", dremote, "main");
+      // The project's branch and main each change copy.md after they part.
+      await git(dw, "checkout", "-qb", "project/launch");
+      writeFileSync(issue, "---\nstate: doing\n---\n# Write the copy\n");
+      await git(dw, "commit", "-qam", "launch: copy under way");
+      await git(dw, "push", "-q", dremote, "project/launch");
+      await git(dw, "checkout", "-q", "main");
+      writeFileSync(issue, "---\nstate: todo\n---\n# Write the copy, short\n");
+      await git(dw, "commit", "-qam", "copy: keep it short");
+      await git(dw, "push", "-q", dremote, "main");
+      type Cards = {
+        pending: boolean;
+        columns: { cards: { path: string; diverged: boolean }[] }[];
+      };
+      let board: Cards | null = null;
+      for (let i = 0; i < 80; i++) {
+        board = await api<Cards>(
+          "GET",
+          "/api/repos/dvg/record/board?project=launch",
+        ).catch(() => null);
+        if (
+          board !== null &&
+          !board.pending &&
+          board.columns.some((c) =>
+            c.cards.some((k) => k.path.endsWith("copy.md") && k.diverged),
+          )
+        )
+          break;
+        await new Promise((ok) => setTimeout(ok, 250));
+      }
+      const page = await b.get("/acceptance/dvg/projects/launch/board");
+      const card = (title: string) => {
+        const at = page.html.indexOf(`>${title}</a>`);
+        return at < 0
+          ? ""
+          : page.html.slice(at, page.html.indexOf("</li>", at));
+      };
+      expect(
+        page.status === 200 &&
+          /Changed on main too: <a[^>]*href="\/acceptance\/dvg\/blob\?ref=main&amp;path=launch%2Fissues%2Fcopy\.md"[^>]*>main’s version<\/a>/.test(
+            card("Write the copy"),
+          ) &&
+          !card("Fix the nav").includes("Changed on main too"),
+        `the diverged card says it and links main's version, the other doesn't: ${page.status} ${card(
+          "Write the copy",
+        )
+          .replace(/<[^>]*>/g, " ")
+          .replace(/\s+/g, " ")
+          .slice(0, 300)}`,
+      );
+      const v = await audit("/acceptance/dvg/projects/launch/board", page.html);
+      expect(v.length === 0, v.join("\n    "));
+    },
+  );
+
+  await check(
     "the Issues tab lists issue files and database issues together: their states, labels and assignees, each linked, both states counted, filters kept",
     async () => {
       const { url: iurl } = await api<{ url: string }>(
