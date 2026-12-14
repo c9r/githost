@@ -73,8 +73,8 @@ pub fn adopt(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<Value> {
     if !valid_repo(&r.source) || r.source == repo || !valid_key(&r.key, repo) {
         return Err("invalid adopt request".into());
     }
-    ensure_packs(cfg, &r.source, &r.from)?;
-    ensure_packs(cfg, repo, &r.packs)?;
+    let _source = ensure_packs(cfg, &r.source, &r.from)?;
+    let _using = ensure_packs(cfg, repo, &r.packs)?;
     let db = odb(cfg, &r.source)?;
     let wants = parse_oids(&r.head);
     if wants.is_empty() || wants.len() != r.head.len() {
@@ -114,8 +114,7 @@ pub fn adopt(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<Value> {
     let known: Vec<gix_pack::index::File> = r
         .packs
         .iter()
-        .filter_map(|k| std::fs::read_to_string(marker(cfg, repo, k)).ok())
-        .filter_map(|n| gix_pack::index::File::at(objects_dir(cfg, repo).join("pack").join(format!("pack-{}.idx", n.trim())), gix::hash::Kind::Sha1).ok())
+        .filter_map(|k| crate::listed_index(cfg, repo, k).ok().map(|(_, f)| f))
         .collect();
     let (mut commits, mut duplicates) = (Vec::new(), 0u32);
     for e in idx.iter() {

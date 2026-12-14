@@ -405,10 +405,14 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
                 .filter(|k| !k.is_empty())
                 .map(str::to_owned)
                 .collect();
-            if let Err(e) = ensure_packs(cfg, &repo, &keys) {
-                respond_json(req, 500, &serde_json::json!({"error": e.to_string()}));
-                return;
-            }
+            // Held while the response streams: no pack it lists is deleted under it.
+            let _using = match ensure_packs(cfg, &repo, &keys) {
+                Ok(u) => u,
+                Err(e) => {
+                    respond_json(req, 500, &serde_json::json!({"error": e.to_string()}));
+                    return;
+                }
+            };
             let v2 = header(&req, "x-githost-protocol") == Some("2");
             let tags = header(&req, "x-githost-tags").unwrap_or("").to_owned();
             let not = header(&req, "x-githost-deepen-not").map(str::to_owned);
@@ -746,12 +750,176 @@ fn record(cfg: &Cfg, repo: &str, key: &str, o: &gix_pack::bundle::write::Outcome
     Ok(())
 }
 
+/// Requests using each repository's packs, and retired pack files waiting for them. gix lists a
+/// repository's packs when a request opens it but maps a pack's data only when it first reads
+/// from it, so a pack deleted under a request (a repack's merged packs, a rewrite's replaced
+/// ones) failed that request with "No such file or directory". Deletion waits instead, but only
+/// for the requests that began before the retire: retiring hides a pack's index at once, so a
+/// request that begins later never lists the pack, and a repository that is never idle still
+/// drains its retired packs as the requests that could have seen them end.
+#[derive(Default)]
+struct InUse {
+    /// The sequence number the next request gets.
+    next: u64,
+    /// Requests in progress, by sequence number.
+    live: std::collections::BTreeSet<u64>,
+    /// Retired packs, each with the sequence number of the first request that can't have seen it.
+    doomed: Vec<(u64, Retired)>,
+    /// Markers removed (a key's file name in `keys/`, and the pack it named), kept the same way:
+    /// a request reads its listed keys' markers when it needs their indexes, after it began.
+    unmarked: Vec<(u64, String, String)>,
+}
+
+/// A retired pack's files: its hidden index and its data, under the pack's name.
+struct Retired {
+    name: String,
+    idx: PathBuf,
+    pack: PathBuf,
+}
+
+fn in_use() -> &'static Mutex<HashMap<PathBuf, InUse>> {
+    static M: std::sync::OnceLock<Mutex<HashMap<PathBuf, InUse>>> = std::sync::OnceLock::new();
+    M.get_or_init(Mutex::default)
+}
+
+/// A request's use of a repository's packs (`ensure_packs`), from before it fills them until it
+/// ends. Nested uses (a code read's retry, a helper thread) are requests of their own.
+#[must_use]
+pub(crate) struct Using {
+    dir: PathBuf,
+    seq: u64,
+}
+
+impl Using {
+    fn new(cfg: &Cfg, repo: &str) -> Using {
+        let dir = cfg.data.join(repo);
+        let mut m = in_use().lock().unwrap_or_else(|e| e.into_inner());
+        let u = m.entry(dir.clone()).or_default();
+        let seq = u.next;
+        u.next += 1;
+        u.live.insert(seq);
+        Using { dir, seq }
+    }
+}
+
+impl Drop for Using {
+    fn drop(&mut self) {
+        let due = {
+            let mut m = in_use().lock().unwrap_or_else(|e| e.into_inner());
+            let Some(u) = m.get_mut(&self.dir) else { return };
+            u.live.remove(&self.seq);
+            // A retired pack is due once no request older than its retire is left.
+            let oldest = u.live.first().copied().unwrap_or(u64::MAX);
+            let (due, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut u.doomed).into_iter().partition(|(seq, _)| *seq <= oldest);
+            u.doomed = waiting;
+            u.unmarked.retain(|(seq, _, _)| *seq > oldest);
+            if u.live.is_empty() && u.doomed.is_empty() && u.unmarked.is_empty() {
+                m.remove(&self.dir);
+            }
+            due.into_iter().map(|(_, r)| r).collect()
+        };
+        delete_retired(&self.dir, due);
+    }
+}
+
+/// Delete retired packs' files: always the hidden index, and the data unless a marker names the
+/// pack again (one fetched again meanwhile stays). `dir`: the repository's.
+fn delete_retired(dir: &Path, retired: Vec<Retired>) -> u64 {
+    if retired.is_empty() {
+        return 0;
+    }
+    let held: HashSet<String> = std::fs::read_dir(dir.join("keys"))
+        .map(|d| d.flatten().filter_map(|e| std::fs::read_to_string(e.path()).ok().map(|n| n.trim().to_owned())).collect())
+        .unwrap_or_default();
+    let mut freed = 0;
+    let mut remove = |f: &Path| {
+        let len = std::fs::metadata(f).map(|m| m.len()).unwrap_or(0);
+        if std::fs::remove_file(f).is_ok() {
+            freed += len;
+        }
+    };
+    for r in retired {
+        remove(&r.idx);
+        if !held.contains(&r.name) {
+            remove(&r.pack);
+        }
+    }
+    freed
+}
+
+/// Retire pack `name` from the repository's cache: hide its index from requests that begin from
+/// now on, and delete its files once the requests that began before have ended (now, if there are
+/// none). A request that listed the pack and hasn't read its index yet finds it gone, which gix
+/// tolerates: it looks again and finds the objects where they went. Returns the bytes freed now
+/// (or to be freed).
+pub(crate) fn retire_pack(cfg: &Cfg, repo: &str, name: &str) -> u64 {
+    let dir = cfg.data.join(repo);
+    let pack_dir = objects_dir(cfg, repo).join("pack");
+    let idx = pack_dir.join(format!("pack-{name}.idx"));
+    let hidden = pack_dir.join(format!("pack-{name}.idx.retired"));
+    let r = Retired { name: name.to_owned(), idx: if std::fs::rename(&idx, &hidden).is_ok() { hidden } else { idx }, pack: pack_dir.join(format!("pack-{name}.pack")) };
+    let len = [&r.idx, &r.pack].iter().map(|f| std::fs::metadata(f).map_or(0, |m| m.len())).sum();
+    let mut m = in_use().lock().unwrap_or_else(|e| e.into_inner());
+    match m.get_mut(&dir) {
+        Some(u) if !u.live.is_empty() => {
+            let seq = u.next;
+            u.doomed.push((seq, r));
+            len
+        }
+        _ => {
+            drop(m);
+            delete_retired(&dir, vec![r])
+        }
+    }
+}
+
+/// Remove marker `m` (naming pack `name`), remembering it for the requests in progress, which
+/// may still read it (`listed_index`). False when it was already gone.
+pub(crate) fn unmark(cfg: &Cfg, repo: &str, m: &Path, name: &str) -> bool {
+    if std::fs::remove_file(m).is_err() {
+        return false;
+    }
+    let mut map = in_use().lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(u) = map.get_mut(&cfg.data.join(repo)) {
+        if !u.live.is_empty() {
+            let seq = u.next;
+            u.unmarked.push((seq, m.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default(), name.to_owned()));
+        }
+    }
+    true
+}
+
+/// A listed pack's name and index, for a request using the repository's packs: the key's
+/// marker or, when a repack or rewrite removed it since the request began, the name it had; the
+/// index where it was or, once retired, where retiring moved it (kept until the request ends).
+pub(crate) fn listed_index(cfg: &Cfg, repo: &str, key: &str) -> Res<(String, gix_pack::index::File)> {
+    let m = marker(cfg, repo, key);
+    let name = match std::fs::read_to_string(&m) {
+        Ok(n) => n.trim().to_owned(),
+        Err(e) => {
+            let file = m.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+            let map = in_use().lock().unwrap_or_else(|e| e.into_inner());
+            let found = map.get(&cfg.data.join(repo)).and_then(|u| u.unmarked.iter().rev().find(|(_, f, _)| *f == file).map(|(_, _, n)| n.clone()));
+            found.ok_or(e)?
+        }
+    };
+    let dir = objects_dir(cfg, repo).join("pack");
+    let idx = dir.join(format!("pack-{name}.idx"));
+    let at = if idx.exists() { idx } else { dir.join(format!("pack-{name}.idx.retired")) };
+    let f = gix_pack::index::File::at(&at, gix::hash::Kind::Sha1).or_else(|e| {
+        // Retired between the check and the open: it was renamed, not deleted.
+        gix_pack::index::File::at(dir.join(format!("pack-{name}.idx.retired")), gix::hash::Kind::Sha1).map_err(|_| e)
+    })?;
+    Ok((name, f))
+}
+
 /// Make sure every accepted pack is in the cache: a pack this engine received and staged is
 /// adopted (the live list naming it is how a push's acceptance reaches the engine); any other
 /// is linked from a fork's owner or fetched from R2 (after a restart or cache loss).
-fn ensure_packs(cfg: &Cfg, repo: &str, keys: &[String]) -> Res<()> {
+fn ensure_packs(cfg: &Cfg, repo: &str, keys: &[String]) -> Res<Using> {
+    let using = Using::new(cfg, repo);
     if keys.iter().all(|k| marker(cfg, repo, k).exists()) {
-        return Ok(());
+        return Ok(using);
     }
     let _g = cfg.fill.lock().unwrap_or_else(|e| e.into_inner());
     for k in keys {
@@ -763,7 +931,7 @@ fn ensure_packs(cfg: &Cfg, repo: &str, keys: &[String]) -> Res<()> {
             record(cfg, repo, k, &o)?;
         }
     }
-    Ok(())
+    Ok(using)
 }
 
 struct ReceiveReq {
@@ -1049,13 +1217,7 @@ fn live_indexes(cfg: &Cfg, repo: &str, keys: &[String]) -> Res<Vec<gix_pack::ind
     // The listed packs only, never every index on disk: a pack the frozen-pack rewrite replaced
     // (reclaim.rs) may linger in the cache, refilled by a read that still listed it, and its
     // dropped objects must not vouch for a push.
-    let dir = objects_dir(cfg, repo).join("pack");
-    keys.iter()
-        .map(|k| {
-            let name = std::fs::read_to_string(marker(cfg, repo, k))?;
-            Ok(gix_pack::index::File::at(dir.join(format!("pack-{}.idx", name.trim())), gix::hash::Kind::Sha1)?)
-        })
-        .collect()
+    keys.iter().map(|k| Ok(listed_index(cfg, repo, k)?.1)).collect()
 }
 
 #[derive(Serialize)]
@@ -1114,7 +1276,7 @@ fn has_workflows(db: impl Find, id: &gix::oid) -> Res<bool> {
 /// older history. Only then is the pack stored in R2.
 fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res<ReceiveRes> {
     let t0 = std::time::Instant::now();
-    ensure_packs(cfg, repo, &r.packs)?;
+    let _using = ensure_packs(cfg, repo, &r.packs)?;
     sweep_staging(cfg, repo);
     eprintln!("receive {repo}: ensure {:?}", t0.elapsed());
     let mut body = BufReader::with_capacity(1 << 20, body);
@@ -1994,7 +2156,7 @@ fn repack(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Value> {
         return Err("invalid repack request".into());
     }
     let t = std::time::Instant::now();
-    ensure_packs(cfg, repo, &r.packs)?;
+    let _using = ensure_packs(cfg, repo, &r.packs)?;
     let pack_dir = objects_dir(cfg, repo).join("pack");
     // The merge cap (LANDING #124): the gateway's plan never merges more than it, so this
     // refuses only a misconfiguration (the gateway's cap above the engine's), before any work.
@@ -2067,7 +2229,6 @@ fn drop_merged(cfg: &Cfg, repo: &str, r: &RepackReq, new_name: Option<&str>) -> 
     let name_of = |k: &String| std::fs::read_to_string(marker(cfg, repo, k)).ok().map(|n| n.trim().to_owned());
     let mut keep: HashSet<String> = r.packs.iter().filter(|k| !r.merge.contains(k)).filter_map(name_of).collect();
     keep.extend(new_name.map(str::to_owned));
-    let pack_dir = objects_dir(cfg, repo).join("pack");
     // The merged keys, plus any other key no longer live: a fetch that raced an earlier swap
     // refilled it. A marker younger than a minute may be a push not yet in the pack list.
     // Invariant the sweep relies on: a key gets a marker only once its pack is stored in R2
@@ -2082,16 +2243,10 @@ fn drop_merged(cfg: &Cfg, repo: &str, r: &RepackReq, new_name: Option<&str>) -> 
     let mut freed = 0;
     for m in doomed {
         let Some(name) = std::fs::read_to_string(&m).ok().map(|n| n.trim().to_owned()) else { continue };
-        if std::fs::remove_file(&m).is_err() || !keep.insert(name.clone()) {
+        if !unmark(cfg, repo, &m, &name) || !keep.insert(name.clone()) {
             continue;
         }
-        for ext in ["idx", "pack"] {
-            let f = pack_dir.join(format!("pack-{name}.{ext}"));
-            let len = std::fs::metadata(&f).map(|m| m.len()).unwrap_or(0);
-            if std::fs::remove_file(&f).is_ok() {
-                freed += len;
-            }
-        }
+        freed += retire_pack(cfg, repo, &name);
     }
     freed
 }
@@ -2407,6 +2562,138 @@ mod drop_merged_tests {
         assert!(marker(&cfg, r, &k("kept")).exists());
         std::fs::remove_dir_all(data).ok();
     }
+
+    /// A repack's merged packs stay on disk for the requests that may have listed them: gix opens
+    /// a pack's data only when it first reads from it, so a receive that listed a merged pack
+    /// before the repack swapped it failed its check with "No such file or directory" (seed-demo's
+    /// pushes to atlas, a merge queue's repack racing them). Requests that begin after the retire
+    /// don't list it and don't hold it, so a repository that is never idle still drains.
+    #[test]
+    fn merged_packs_outlive_the_requests_using_them() {
+        let data = std::env::temp_dir().join(format!("drop-in-use-{}", std::process::id()));
+        let cfg = Cfg { data: data.clone(), gateway: String::new(), inbound: String::new(), egress: String::new(), grants: Arc::default(), fill: Arc::default() };
+        let (r, k) = ("r", |n: &str| format!("r/{n}.pack"));
+        put(&cfg, r, &k("kept"), "aaaa");
+        put(&cfg, r, &k("m1"), "bbbb");
+        put(&cfg, r, &k("out"), "dddd");
+        let pack = objects_dir(&cfg, r).join("pack");
+        let file = |n: &str, e: &str| pack.join(format!("pack-{n}.{e}"));
+        let listed = |n: &str| file(n, "idx").exists();
+        let readable = |n: &str| file(n, "pack").exists();
+        let gone = |n: &str| !file(n, "pack").exists() && !file(n, "idx").exists() && !file(n, "idx.retired").exists();
+        let receive = ensure_packs(&cfg, r, &[k("kept"), k("m1")]).unwrap();
+        let req = RepackReq { packs: vec![k("kept"), k("m1")], merge: vec![k("m1")], key: k("out") };
+        drop_merged(&cfg, r, &req, Some("dddd"));
+        assert!(!marker(&cfg, r, &k("m1")).exists(), "the merged key's marker goes at once");
+        assert!(!listed("bbbb"), "a request beginning now doesn't list the merged pack");
+        assert!(readable("bbbb"), "a request that may have listed it can still read it");
+        // Busy: requests keep beginning and ending, overlapping, and never all at once.
+        let later = ensure_packs(&cfg, r, &[k("kept"), k("out")]).unwrap();
+        drop(receive);
+        assert!(gone("bbbb"), "the merged pack goes once the requests older than the repack end, newer ones notwithstanding");
+        // A pack fetched again before the older requests end (its marker back) stays.
+        put(&cfg, r, &k("m2"), "cccc");
+        let fetch = ensure_packs(&cfg, r, &[k("kept"), k("m2")]).unwrap();
+        let req = RepackReq { packs: vec![k("kept"), k("m2")], merge: vec![k("m2")], key: k("out") };
+        drop_merged(&cfg, r, &req, Some("dddd"));
+        put(&cfg, r, &k("again"), "cccc");
+        drop(later);
+        assert!(readable("cccc") && file("cccc", "idx.retired").exists(), "a request older than the repack still holds it");
+        drop(fetch);
+        assert!(readable("cccc") && listed("cccc"), "a pack a marker names again stays");
+        assert!(!file("cccc", "idx.retired").exists(), "its retired index goes");
+        std::fs::remove_dir_all(data).ok();
+    }
+
+    /// What `retire_pack` relies on in gix: a handle that listed a pack but hadn't read its index
+    /// yet, when the index is renamed away, skips the pack and finds its objects in the pack that
+    /// replaced it.
+    #[test]
+    fn a_listed_pack_whose_index_is_retired_is_found_in_its_replacement() {
+        use gix::prelude::FindExt;
+        let dir = std::env::temp_dir().join(format!("retire-gix-{}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        let git = |args: &[&str], input: &str| {
+            let mut c = std::process::Command::new("git").arg("-C").arg(&dir).args(args).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().unwrap();
+            std::io::Write::write_all(c.stdin.as_mut().unwrap(), input.as_bytes()).unwrap();
+            let out = c.wait_with_output().unwrap();
+            assert!(out.status.success(), "git {args:?}");
+            String::from_utf8(out.stdout).unwrap().trim().to_owned()
+        };
+        std::fs::create_dir_all(&dir).unwrap();
+        git(&["init", "-q", "--bare"], "");
+        let x = git(&["hash-object", "-w", "--stdin"], "the retired pack's object\n");
+        let a = git(&["pack-objects", "-q", "objects/pack/pack"], &format!("{x}\n"));
+        std::fs::remove_dir_all(dir.join(format!("objects/{}", &x[..2]))).unwrap();
+        let pack = dir.join("objects/pack");
+        let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        for e in ["idx", "pack"] {
+            std::fs::File::open(pack.join(format!("pack-{a}.{e}"))).unwrap().set_modified(long_ago).unwrap();
+        }
+        let y = git(&["hash-object", "-w", "--stdin"], "another pack's object\n");
+        git(&["pack-objects", "-q", "objects/pack/pack"], &format!("{y}\n"));
+        std::fs::remove_dir_all(dir.join(format!("objects/{}", &y[..2]))).unwrap();
+        let odb = gix::odb::at(dir.join("objects"), gix::hash::Kind::Sha1).unwrap();
+        let mut buf = Vec::new();
+        odb.find_blob(&gix::ObjectId::from_hex(y.as_bytes()).unwrap(), &mut buf).unwrap();
+        let m = odb.store_ref().metrics();
+        assert_eq!((m.known_reachable_indices, m.open_reachable_indices), (2, 1), "the older pack is listed, its index not read");
+        // The repack: a merged pack holding x, then the old pack's index retired.
+        git(&["pack-objects", "-q", "objects/pack/pack"], &format!("{x}\n{y}\n"));
+        std::fs::rename(pack.join(format!("pack-{a}.idx")), pack.join(format!("pack-{a}.idx.retired"))).unwrap();
+        let blob = odb.find_blob(&gix::ObjectId::from_hex(x.as_bytes()).unwrap(), &mut buf).unwrap();
+        assert_eq!(blob.data, b"the retired pack's object\n");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// A real pack of one blob in the repository's cache under `key` (git writes it) → its name.
+    fn put_real(cfg: &Cfg, repo: &str, key: &str, content: &str) -> String {
+        let git = std::env::temp_dir().join(format!("put-real-{}-{content}", std::process::id()));
+        std::fs::create_dir_all(&git).unwrap();
+        let run = |args: &[&str], input: &str| {
+            let mut c = std::process::Command::new("git").arg("-C").arg(&git).args(args).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().unwrap();
+            std::io::Write::write_all(c.stdin.as_mut().unwrap(), input.as_bytes()).unwrap();
+            let out = c.wait_with_output().unwrap();
+            assert!(out.status.success(), "git {args:?}");
+            String::from_utf8(out.stdout).unwrap().trim().to_owned()
+        };
+        run(&["init", "-q", "--bare"], "");
+        let id = run(&["hash-object", "-w", "--stdin"], content);
+        let name = run(&["pack-objects", "-q", "objects/pack/pack"], &format!("{id}\n"));
+        let pack = objects_dir(cfg, repo).join("pack");
+        std::fs::create_dir_all(&pack).unwrap();
+        for e in ["pack", "idx"] {
+            std::fs::copy(git.join(format!("objects/pack/pack-{name}.{e}")), pack.join(format!("pack-{name}.{e}"))).unwrap();
+        }
+        std::fs::remove_dir_all(&git).ok();
+        let m = marker(cfg, repo, key);
+        std::fs::create_dir_all(m.parent().unwrap()).unwrap();
+        std::fs::write(m, &name).unwrap();
+        name
+    }
+
+    /// A receive reads its listed packs' indexes by their markers after it began (`live_indexes`),
+    /// so a repack between the two, which removes the merged keys' markers and retires their
+    /// packs, failed the push with "No such file or directory" though the files were kept.
+    #[test]
+    fn a_receive_reads_the_indexes_of_packs_merged_since_it_began() {
+        let data = std::env::temp_dir().join(format!("listed-in-use-{}", std::process::id()));
+        std::fs::remove_dir_all(&data).ok();
+        let cfg = Cfg { data: data.clone(), gateway: String::new(), inbound: String::new(), egress: String::new(), grants: Arc::default(), fill: Arc::default() };
+        let (r, k) = ("r", |n: &str| format!("r/{n}.pack"));
+        put_real(&cfg, r, &k("kept"), "kept\n");
+        let m1 = put_real(&cfg, r, &k("m1"), "merged\n");
+        let out = put_real(&cfg, r, &k("out"), "the repack's output\n");
+        let receive = ensure_packs(&cfg, r, &[k("kept"), k("m1")]).unwrap();
+        let req = RepackReq { packs: vec![k("kept"), k("m1")], merge: vec![k("m1")], key: k("out") };
+        drop_merged(&cfg, r, &req, Some(&out));
+        let idx = live_indexes(&cfg, r, &[k("kept"), k("m1")]).expect("the receive's listed packs, merged since it began");
+        assert_eq!(idx.iter().map(|i| i.num_objects()).sum::<u32>(), 2);
+        assert_eq!(listed_index(&cfg, r, &k("m1")).unwrap().0, m1);
+        drop(receive);
+        assert!(listed_index(&cfg, r, &k("m1")).is_err(), "once the requests that began before end, the name goes too");
+        std::fs::remove_dir_all(data).ok();
+    }
 }
 
 #[cfg(test)]
@@ -2429,7 +2716,7 @@ mod staging_tests {
         let cfg = Cfg { data: data.clone(), gateway: "http://127.0.0.1:1".into(), inbound: String::new(), egress: String::new(), grants: Arc::default(), fill: Arc::default() };
         let (r, key) = ("r", "r/1-a.pack".to_string());
         let st = stage(&cfg, r, &key, "abcd");
-        ensure_packs(&cfg, r, std::slice::from_ref(&key)).unwrap();
+        let _using = ensure_packs(&cfg, r, std::slice::from_ref(&key)).unwrap();
         assert!(objects_dir(&cfg, r).join("pack/pack-abcd.pack").exists() && objects_dir(&cfg, r).join("pack/pack-abcd.idx").exists());
         assert_eq!(std::fs::read_to_string(marker(&cfg, r, &key)).unwrap(), "abcd");
         assert!(!st.exists(), "the stage is gone once adopted");
