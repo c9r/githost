@@ -821,7 +821,7 @@ run existing GETs in one invocation (`…/pulls/:n/page`: the pull, its reviews 
 from one Repo DO call; `…/issues/:n/page`: issue, comments, events; `…/issues/:n/lists`: labels,
 open milestones, assignees; their gateway ceilings are in tests/api/audit.ts). The pull request
 page went from 15 to 9 (repo + those three, where it made ten calls), the issue page from 10 to 6
-(repo + the last two, where it made seven), and the Files tab from 8 to 6 (repo, `…/pulls/:n/page`
+(repo + the last two, where it made seven), and the Files changed tab from 8 to 6 (repo, `…/pulls/:n/page`
 and the files with highlighting); the rest is the shell's and the page's fixed calls.
 
 ## Checking your page

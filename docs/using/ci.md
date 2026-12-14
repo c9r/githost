@@ -394,7 +394,7 @@ Each job gets a token of its own, as on GitHub: `${{ secrets.GITHUB_TOKEN }}` an
   one without a `file` is on `.github` line 1. Columns are kept only on a single line. A message
   is cut at 4 KiB. The runner sends them with the job's status, at most 50 at a time.
   A job keeps at most 1000; the rest are counted in `output.annotations_count`, not stored.
-  They show through the checks API ([Actions API](../api/ci.md)) and on the pull request's Files tab, under
+  They show through the checks API ([Actions API](../api/ci.md)) and on the pull request's Files changed tab, under
   their line where the diff has it.
 - Environment: `CI`, `GITHUB_ACTIONS`, the `GITHUB_*` variables GitHub sets (including
   `GITHUB_EVENT_PATH`), `RUNNER_OS`, `RUNNER_ARCH`, `RUNNER_NAME`, `RUNNER_TEMP`,
