@@ -1,32 +1,52 @@
 #!/usr/bin/env node
-// The gate's proof of `pnpm selfhost`, short of a Cloudflare account: dry runs against the
-// recording wrangler stand-in and the stand-in registries, with `wrangler deploy --dry-run` checking
-// every generated config.
+// The gate's proof of `pnpm selfhost`, short of a Cloudflare account: dry runs of the real `cf`
+// against a stand-in of Cloudflare's API (scripts/selfhost/dry-api.ts) and the stand-in registries.
+// The first two runs build both Workers for their instance and check each with `cf deploy
+// --dry-run`; the rest are quick (GITHOST_SELFHOST_DEPLOY_CHECK=skip): the same run, its deploys
+// recorded without building.
 //
-// 1. main's own template, on a fresh pretend account: everything is created, both Workers deploy
-//    in first-run order, and wrangler accepts the generated configs.
-// 2. A template with what's coming (D1 databases, required secrets), a prefix, sign-in and the
-//    acceptance interface configured: every database is created and its id rendered, every name
-//    carries the prefix, and the right secrets are generated.
+// 1. main's own resources, on a fresh pretend account: everything is created, both Workers deploy
+//    in first-run order, and the first deploy gives the gateway every secret it declares.
+// 2. Resources with what's coming (a second D1 database), a prefix, sign-in and the acceptance
+//    interface configured: every database is created and its id resolved, every name carries the
+//    prefix, and the right secrets are generated.
 // 3. Rerun on the same account (the upgrade): nothing is created, no secret but SETUP_TOKEN is
-//    replaced, the gateway deploys before the web UI.
+//    replaced, the gateway deploys before the web UI. A secret the Worker lost, or one a rerun
+//    newly declares, is passed with that deploy.
 // 4. --new-claim issues a new claim, and only that; --rotate replaces exactly what it names.
-// 5. Image tags: the hash covers every input of each Dockerfile, and the workflow builds every
-//    image the template names.
-// 6. The preflight: an account without R2 and a hostname with a DNS record are refused together,
+// 5. The secrets folder: every value kept, mode 600, outside the checkout.
+// 6. Versions, required stops, reserved logins, unused resources.
+// 7. The preflight: an account without R2 and a hostname with a DNS record are refused together,
 //    before anything is built or created; a zone off Cloudflare's nameservers is warned about; a
 //    real deploy from uncommitted changes to tracked files is refused, and one off a release warned.
+// 8. The post-deploy sync; image tags.
 //
 //   node tests/selfhost/run.ts [--no-build]
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { resources as gatewayResources } from "../../apps/gateway/resources.ts";
+import type {
+  GatewayResources,
+  QueueConsumer,
+} from "../../apps/gateway/resources.ts";
+import { dryCf } from "../../scripts/selfhost/cf.ts";
+import type { DryState, LogEntry } from "../../scripts/selfhost/dry-api.ts";
 import {
   dockerfileInputs,
   imageTag,
   root,
 } from "../../scripts/selfhost/images.ts";
+import type { Instance } from "../../scripts/selfhost/instance.ts";
 import { parseJsonc } from "../../scripts/selfhost/jsonc.ts";
 import { StillFilling, migrate } from "../../scripts/selfhost/migrate.ts";
 import type { MigrateOptions } from "../../scripts/selfhost/migrate.ts";
@@ -35,61 +55,16 @@ import {
   checkHostname,
 } from "../../scripts/selfhost/preflight.ts";
 import type { Finding, Lookup } from "../../scripts/selfhost/preflight.ts";
-import { resourcesOf } from "../../scripts/selfhost/render.ts";
-import type { Template } from "../../scripts/selfhost/render.ts";
+import { LEGACY_TEMPLATE } from "../../scripts/selfhost/prune.ts";
+import { inside } from "../../scripts/selfhost/secrets.ts";
 import { gitIn } from "../../scripts/selfhost/stops.ts";
-import type { DryState } from "../../scripts/selfhost/wrangler.ts";
 
-/** One entry of a dry run's command log. */
-interface LogEntry {
-  effect: string;
-  args: string[];
-}
 /** What a dry run's log file records, with its stdout. */
 interface DryRun {
   log: LogEntry[];
   created: string[];
   put: string[];
   stdout: string;
-}
-/** A generated wrangler config, as far as these checks read it. */
-interface Generated {
-  name: string;
-  routes: { pattern: string; custom_domain: boolean }[];
-  workers_dev: boolean;
-  vars: Record<string, string>;
-  d1_databases: {
-    binding: string;
-    database_name: string;
-    database_id: string;
-  }[];
-  ratelimits: { namespace_id: string }[];
-  queues: {
-    producers: { queue: string; dead_letter_queue?: string | undefined }[];
-    consumers: { queue: string; dead_letter_queue?: string | undefined }[];
-  };
-  r2_buckets: { bucket_name: string }[];
-  services: { service: string; binding?: string }[];
-  containers: {
-    class_name: string;
-    images: Record<string, { image?: string }>;
-  }[];
-}
-/** The instance's state file, as far as these checks read it. */
-interface State {
-  d1: {
-    name: string;
-    uuid: string;
-    accounts?: { login: string; type: string }[];
-  }[];
-  queues: string[];
-  r2: Record<
-    string,
-    {
-      lifecycle: { id: string; prefix: string; action: string }[];
-      objects?: Record<string, string>;
-    }
-  >;
 }
 /** The record of what an instance deployed (selfhost/deployed.json). */
 interface Deployed {
@@ -113,12 +88,15 @@ type Route = MigrateFetch & { calls: () => number };
 const dir = mkdtempSync(join(tmpdir(), "githost-selfhost-test-"));
 let failures = 0;
 let built = process.argv.includes("--no-build");
+/** Runs that build both Workers and check them with `cf deploy --dry-run`; the rest are quick. */
+let fullRuns = 2;
 const t0 = Date.now();
 
 async function check(name: string, fn: () => void | Promise<void>) {
+  const t = Date.now();
   try {
     await fn();
-    console.log(`ok   ${name}`);
+    console.log(`ok   ${name} (${((Date.now() - t) / 1000).toFixed(0)} s)`);
   } catch (e) {
     failures++;
     console.log(
@@ -134,8 +112,9 @@ const eqSet = (a: Iterable<string>, b: Iterable<string>, what: string) => {
   const y = [...b].sort().join(", ");
   assert(x === y, `${what}: got [${x}], want [${y}]`);
 };
+const readJson = <T>(f: string): T => JSON.parse(readFileSync(f, "utf8")) as T;
 
-/** One dry run; returns its log (wrangler commands, what it created, which secrets it set). */
+/** One dry run; returns its log (Cloudflare API calls and deploys, what it created, which secrets it set). */
 function selfhost(
   name: string,
   args: string[],
@@ -143,6 +122,7 @@ function selfhost(
 ): DryRun {
   const logFile = join(dir, `${name}.log.json`);
   const out = join(dir, `${name}.out`);
+  const full = fullRuns > 0;
   let stdout: Buffer;
   try {
     stdout = execFileSync(
@@ -155,7 +135,12 @@ function selfhost(
       ],
       {
         cwd: root,
-        env: { ...process.env, GITHOST_SELFHOST_LOG: logFile, ...env },
+        env: {
+          ...process.env,
+          GITHOST_SELFHOST_LOG: logFile,
+          ...(full ? {} : { GITHOST_SELFHOST_DEPLOY_CHECK: "skip" }),
+          ...env,
+        },
         stdio: ["ignore", "pipe", "pipe"],
         maxBuffer: 64 << 20,
       },
@@ -168,40 +153,74 @@ function selfhost(
     );
   }
   built = true;
+  if (full) fullRuns--;
   return {
-    ...(JSON.parse(readFileSync(logFile, "utf8")) as Omit<DryRun, "stdout">),
+    ...readJson<Omit<DryRun, "stdout">>(logFile),
     stdout: String(stdout),
   };
 }
+/** Each deploy, as "<Worker> <instance file>". */
 const deploys = (r: DryRun) =>
   r.log
     .filter((l) => l.effect === "deploy")
-    .map((l) => l.args[l.args.indexOf("-c") + 1]);
-const generated = <T = Generated>(rel: string) =>
-  parseJsonc<T>(readFileSync(join(root, rel), "utf8"), rel);
+    .map((l) => `${l.worker ?? "?"} ${l.instance ?? "?"}`);
+/** The instance files the last dry run wrote (scripts/selfhost/instance.ts). */
+const instance = (first = false) =>
+  readJson<Instance>(
+    join(
+      root,
+      ".cloudflare/selfhost-dry-run",
+      first ? "instance-first.json" : "instance.json",
+    ),
+  );
+const stateOf = (file: string) => readJson<DryState>(file);
+/** The pretend account's D1 database, as the stand-in keeps it: a SQLite file. */
+const d1File = (stateFile: string, name: string) => {
+  const db = stateOf(stateFile).d1.find((d) => d.name === name);
+  assert(db !== undefined, `${stateFile}: no D1 database ${name}`);
+  return join(`${stateFile}.d1`, `${db.uuid}.sqlite`);
+};
+const secretsFolder = (stateFile: string) => `${stateFile}.secrets`;
 
-const production = parseJsonc<Template>(
-  readFileSync(join(root, "apps/gateway/wrangler.production.jsonc"), "utf8"),
-);
+const production = gatewayResources("production");
+const resourcesFile = (name: string, r: GatewayResources) => {
+  const f = join(dir, `${name}.resources.json`);
+  writeFileSync(f, JSON.stringify(r, null, 2));
+  return f;
+};
 
-// 1. main's template, fresh.
+// 1. main's resources, fresh.
 let r1!: DryRun;
 await check(
-  "main's template on a fresh account: creates everything, deploys gateway (no WEB), web, gateway",
+  "main's resources on a fresh account: creates everything, deploys gateway (no WEB), web, gateway, every declared secret given",
   () => {
+    const st = join(dir, "main-state.json");
     r1 = selfhost("main", [
       "--host",
       "git.example.com",
       "--config",
       join(dir, "main.jsonc"),
       "--state",
-      join(dir, "main-state.json"),
+      st,
     ]);
-    const res = resourcesOf(production);
-    for (const q of res.queues)
+    const queues = new Set(
+      [
+        ...production.queues.producers.map((q) => q.queue),
+        ...production.queues.consumers.flatMap((c) => [
+          c.queue,
+          ...(c.deadLetterQueue !== undefined ? [c.deadLetterQueue] : []),
+        ]),
+      ],
+    );
+    for (const q of queues)
       assert(r1.created.includes(`queue ${q}`), `queue ${q} not created`);
-    for (const b of res.r2)
-      assert(r1.created.includes(`R2 bucket ${b}`), `bucket ${b} not created`);
+    for (const b of production.r2)
+      assert(
+        r1.created.includes(`R2 bucket ${b.name}`),
+        `bucket ${b.name} not created`,
+      );
+    for (const d of production.d1)
+      assert(r1.created.includes(`D1 ${d.name}`), `D1 ${d.name} not created`);
     assert(
       r1.created.includes("R2 lifecycle expire-fetch-tmp") &&
         r1.created.includes("R2 lifecycle expire-ci-live"),
@@ -219,60 +238,73 @@ await check(
       ],
       "secrets set",
     );
+    const inst = instance();
     assert(
-      !(
-        "VAPID_SUBJECT" in
-        generated("apps/gateway/wrangler.selfhost-dry-run.jsonc").vars
-      ),
-      "VAPID_SUBJECT rendered without push.subject",
+      !("VAPID_SUBJECT" in inst.vars),
+      "VAPID_SUBJECT set without push.subject",
     );
     assert(
-      deploys(r1).join(" ") ===
-        "wrangler.selfhost-dry-run-first.jsonc wrangler.selfhost-dry-run.json wrangler.selfhost-dry-run.jsonc",
-      `deploy order: ${deploys(r1).join(",")}`,
+      deploys(r1).join(", ") ===
+        "githost-gateway instance-first.json, githost-web instance.json, githost-gateway instance.json",
+      `deploy order: ${deploys(r1).join(", ")}`,
     );
-    // Each consumer's batch is production's (apps/gateway/test/batches.test.ts holds the template
+    // The first deploy declares exactly what it gives (cf refuses a declared secret a Worker that
+    // doesn't exist yet isn't given: deps.md, sh-cfdeploy), and the gateway ends with all of them.
+    const firstDeploy = r1.log.find((l) => l.effect === "deploy");
+    assert(
+      firstDeploy?.args.includes("--secrets-file") === true,
+      "the first deploy has no --secrets-file",
+    );
+    eqSet(instance(true).resources.secrets, r1.put, "the first deploy's declared secrets");
+    eqSet(
+      stateOf(st).workers["githost-gateway"]?.secrets ?? [],
+      inst.resources.secrets,
+      "the gateway's secrets",
+    );
+    // Each consumer's batch is production's (apps/gateway/test/batches.test.ts holds resources.ts
     // to the code's BATCHES): a self-hosted instance is a production too.
-    const sizes = (t: Template) =>
-      Object.fromEntries(
-        (t.queues?.consumers ?? []).map((c) => [
-          c.queue.replace(/^[^-]+(?=-)/, "githost"),
-          c.max_batch_size,
-        ]),
+    const sizes = (cs: readonly QueueConsumer[]) =>
+      JSON.stringify(
+        Object.fromEntries(cs.map((c) => [c.queue, c.maxBatchSize])),
       );
-    const rendered = generated<Template>(
-      "apps/gateway/wrangler.selfhost-dry-run.jsonc",
-    );
     assert(
-      JSON.stringify(sizes(rendered)) === JSON.stringify(sizes(production)),
-      `rendered batch sizes ${JSON.stringify(sizes(rendered))}, production's ${JSON.stringify(sizes(production))}`,
+      sizes(inst.resources.queues.consumers) ===
+        sizes(production.queues.consumers),
+      `batch sizes ${sizes(inst.resources.queues.consumers)}, production's ${sizes(production.queues.consumers)}`,
     );
-    const first = generated<Template>(
-      "apps/gateway/wrangler.selfhost-dry-run-first.jsonc",
-    );
+    const first = instance(true);
     assert(
-      !(first.services ?? []).some((s) => s.binding === "WebService"),
+      !first.withWeb &&
+        !first.resources.services.some((s) => s.binding === "WebService"),
       "the first gateway deploy binds WEB",
+    );
+    // The web UI's Build Output names this instance's Workers, with no public URL of its own.
+    const web = readJson<{
+      name: string;
+      workersDev: boolean;
+      env: Record<string, { worker?: string }>;
+    }>(join(root, "apps/web/.cloudflare/output/v1/workers/default/worker.config.json"));
+    assert(
+      web.name === "githost-web" &&
+        web.env.GatewayService?.worker === "githost-gateway" &&
+        !web.workersDev,
+      `web: ${JSON.stringify(web)}`,
     );
   },
 );
 
 // 2. What's coming, with every option.
-const fixture = structuredClone(production);
-fixture.d1_databases = [
-  {
-    binding: "accounts",
-    database_name: "githost-accounts",
-    database_id: "00000000-0000-0000-0000-000000000000",
-  },
-  {
-    binding: "DB_INDEX",
-    database_name: "githost-index",
-    database_id: "00000000-0000-0000-0000-000000000000",
-  },
-];
-const fixturePath = join(dir, "wrangler.template.jsonc");
-writeFileSync(fixturePath, JSON.stringify(fixture, null, 2));
+const acmeResources = resourcesFile("acme", {
+  ...production,
+  d1: [
+    ...production.d1,
+    {
+      binding: "DB_INDEX",
+      name: "githost-index",
+      migrationsDir: "migrations/d1-index",
+    },
+  ],
+});
 const acmeCfg = join(dir, "acme.jsonc");
 writeFileSync(
   acmeCfg,
@@ -290,6 +322,7 @@ writeFileSync(
     eventShards: 3,
   }),
 );
+const acmeState = join(dir, "acme-state.json");
 const acmeArgs = [
   "--host",
   "code.acme.dev",
@@ -298,14 +331,14 @@ const acmeArgs = [
   "--acceptance",
   "--config",
   acmeCfg,
-  "--template",
-  fixturePath,
+  "--resources",
+  acmeResources,
   "--state",
-  join(dir, "acme-state.json"),
+  acmeState,
 ];
 let r2!: DryRun;
 await check(
-  "D1, prefix, sign-in and acceptance: databases created and rendered, names prefixed, secrets generated",
+  "D1, prefix, sign-in and acceptance: databases created and resolved, names prefixed, secrets generated",
   () => {
     r2 = selfhost("acme", acmeArgs);
     assert(
@@ -337,49 +370,50 @@ await check(
       ],
       "secrets set",
     );
-    const gw = generated("apps/gateway/wrangler.selfhost-dry-run.jsonc");
-    const state = JSON.parse(
-      readFileSync(join(dir, "acme-state.json"), "utf8"),
-    ) as State;
-    for (const d of gw.d1_databases) {
-      const real = state.d1.find((x) => x.name === d.database_name);
+    const inst = instance();
+    const gw = inst.resources;
+    const state = stateOf(acmeState);
+    for (const d of gw.d1) {
+      const real = state.d1.find((x) => x.name === d.name);
       assert(
-        real !== undefined && real.uuid === d.database_id,
-        `${d.binding}: id ${d.database_id} isn't ${d.database_name}'s`,
+        real !== undefined && real.uuid === d.id,
+        `${d.binding}: id ${String(d.id)} isn't ${d.name}'s`,
       );
     }
-    const route = gw.routes[0];
     assert(
-      gw.name === "acme-gateway" &&
-        route?.pattern === "code.acme.dev" &&
-        route.custom_domain,
-      `name/route: ${gw.name} ${JSON.stringify(gw.routes)}`,
+      inst.gateway === "acme-gateway" &&
+        inst.web === "acme-web" &&
+        inst.host === "code.acme.dev",
+      `names: ${inst.gateway} ${inst.web} ${inst.host}`,
     );
-    assert(gw.workers_dev === false, "workers_dev isn't off");
+    // The custom domain: the stand-in records the DNS record a deploy's custom domain makes.
+    assert(
+      (state.dns?.records?.["code.acme.dev"] ?? []).length > 0,
+      "the deploy made no custom domain",
+    );
     // The dev clock moves Date.now and every alarm (apps/gateway/src/devclock.ts): only a local
     // serve may turn it on, never a deployed config or command.
     assert(
-      !("DEV_CLOCK" in gw.vars) &&
-        !("DEV_CLOCK" in (production.vars ?? {})) &&
+      !("DEV_CLOCK" in inst.vars) &&
         !r1.log.some((l) => l.args.some((x) => x.includes("DEV_CLOCK"))),
       "a deployed gateway sets DEV_CLOCK",
     );
     assert(
-      gw.vars.VAPID_SUBJECT === "mailto:ops@acme.dev",
-      `VAPID_SUBJECT ${String(gw.vars.VAPID_SUBJECT)}`,
+      inst.vars.VAPID_SUBJECT === "mailto:ops@acme.dev",
+      `VAPID_SUBJECT ${String(inst.vars.VAPID_SUBJECT)}`,
     );
     assert(
-      gw.vars.PUBLIC_ORIGIN === "https://code.acme.dev",
-      `PUBLIC_ORIGIN ${gw.vars.PUBLIC_ORIGIN}`,
+      inst.vars.PUBLIC_ORIGIN === "https://code.acme.dev",
+      `PUBLIC_ORIGIN ${String(inst.vars.PUBLIC_ORIGIN)}`,
     );
     assert(
-      gw.vars.AUTH_GITHUB_CLIENT_ID === "Iv1.abc" &&
-        gw.vars.AUTH_OIDC_ISSUER === "https://idp.example.com" &&
-        gw.vars.AUTH_OIDC_NAME === "Okta",
+      inst.vars.AUTH_GITHUB_CLIENT_ID === "Iv1.abc" &&
+        inst.vars.AUTH_OIDC_ISSUER === "https://idp.example.com" &&
+        inst.vars.AUTH_OIDC_NAME === "Okta",
       "sign-in vars",
     );
     assert(
-      !("AUTH_GOOGLE_CLIENT_ID" in gw.vars),
+      !("AUTH_GOOGLE_CLIENT_ID" in inst.vars),
       "an unconfigured provider has vars",
     );
     // The callbacks it prints are the gateway's own (src/signin/providers.ts callbackUrl; tests/signin drives them).
@@ -393,24 +427,21 @@ await check(
       assert(r2.stdout.includes(url), `the summary doesn't print ${url}`);
     }
     assert(
-      gw.ratelimits.every((x) => x.namespace_id === "4242"),
+      gw.ratelimits.every((x) => x.namespaceId === "4242"),
       "rate limit namespace",
     );
     // eventShards 3, from before one queue each (scripts/selfhost/render.ts drainShards): shards 1
     // and 2 of each queue drain through consumers configured as shard 0's, nothing sends to them,
     // and the run says to remove eventShards once they're empty.
-    const queues =
-      generated<Template>("apps/gateway/wrangler.selfhost-dry-run.jsonc")
-        .queues ?? {};
-    assert(gw.vars.EVENT_SHARDS === undefined, "EVENT_SHARDS is set");
+    assert(inst.vars.EVENT_SHARDS === undefined, "EVENT_SHARDS is set");
     assert(
-      queues.producers?.every((p) => !/-\d+$/.test(p.queue)) === true,
-      `a producer on a shard queue: ${JSON.stringify(queues.producers)}`,
+      gw.queues.producers.every((p) => !/-\d+$/.test(p.queue)),
+      `a producer on a shard queue: ${JSON.stringify(gw.queues.producers)}`,
     );
     for (const queue of ["acme-events", "acme-index", "acme-notify-deliver"]) {
-      const c0 = queues.consumers?.find((c) => c.queue === queue);
+      const c0 = gw.queues.consumers.find((c) => c.queue === queue);
       for (const i of [1, 2]) {
-        const c = queues.consumers?.find((x) => x.queue === `${queue}-${i}`);
+        const c = gw.queues.consumers.find((x) => x.queue === `${queue}-${i}`);
         assert(
           c0 !== undefined &&
             JSON.stringify({ ...c, queue }) === JSON.stringify(c0),
@@ -427,13 +458,14 @@ await check(
       [...gw.queues.producers, ...gw.queues.consumers].every(
         (q) =>
           q.queue.startsWith("acme-") &&
-          (q.dead_letter_queue === undefined ||
-            q.dead_letter_queue.startsWith("acme-")),
+          (!("deadLetterQueue" in q) ||
+            q.deadLetterQueue === undefined ||
+            q.deadLetterQueue.startsWith("acme-")),
       ),
       "queue names",
     );
     assert(
-      gw.r2_buckets.every((b) => b.bucket_name === "acme-packs"),
+      gw.r2.every((b) => b.name === "acme-packs"),
       "bucket name",
     );
     assert(
@@ -441,23 +473,25 @@ await check(
       "WEB binding",
     );
     for (const c of gw.containers)
-      for (const [k, img] of Object.entries(c.images))
-        assert(
+      assert(
+        c.name.startsWith("acme-") &&
           /^registry\.cloudflare\.com\/[0-9a-f]{32}\/acme-[a-z]+@sha256:[0-9a-f]{64}$/.test(
-            img.image ?? "",
+            c.image ?? "",
           ),
-          `${c.class_name}/${k}: ${JSON.stringify(img)}`,
-        );
-    const web = generated<{
+        `${c.className}/${c.key}: ${c.name} ${String(c.image)}`,
+      );
+    const web = readJson<{
       name: string;
-      services: { service: string }[];
-      workers_dev: boolean;
-    }>("apps/web/dist/server/wrangler.selfhost-dry-run.json");
+      workersDev: boolean;
+      previewUrls: boolean;
+      env: Record<string, { worker?: string }>;
+    }>(join(root, "apps/web/.cloudflare/output/v1/workers/default/worker.config.json"));
     assert(
       web.name === "acme-web" &&
-        web.services.every((s) => s.service === "acme-gateway") &&
-        web.workers_dev === false,
-      `web: ${web.name} ${JSON.stringify(web.services)}`,
+        web.env.GatewayService?.worker === "acme-gateway" &&
+        !web.workersDev &&
+        !web.previewUrls,
+      `web: ${JSON.stringify(web)}`,
     );
   },
 );
@@ -474,46 +508,147 @@ await check(
       "a create command ran",
     );
     assert(
-      deploys(r3).join(" ") ===
-        "wrangler.selfhost-dry-run.jsonc wrangler.selfhost-dry-run.json",
-      `deploy order: ${deploys(r3).join(",")}`,
+      deploys(r3).join(", ") ===
+        "acme-gateway instance.json, acme-web instance.json",
+      `deploy order: ${deploys(r3).join(", ")}`,
     );
   },
 );
 
 await check(
-  "lifecycle: each rule records what its flags say; a lost multipart-abort rule comes back as one",
+  "secrets: a secret the gateway lacks is given from the folder, a newly declared one with its deploy, and the stand-in refuses one neither had nor given",
+  async () => {
+    // The Worker lost AUTH_SECRET (or never had it): the folder's value goes with the deploy.
+    const folder = join(secretsFolder(acmeState), "gateway.json");
+    const before = readJson<Record<string, string>>(folder);
+    const st = stateOf(acmeState);
+    const w = st.workers["acme-gateway"];
+    assert(w !== undefined, "no acme-gateway");
+    w.secrets = w.secrets.filter((s) => s !== "AUTH_SECRET");
+    writeFileSync(acmeState, JSON.stringify(st));
+    const lost = selfhost("acme-lost", acmeArgs);
+    eqSet(lost.put, ["SETUP_TOKEN", "AUTH_SECRET"], "secrets set");
+    assert(
+      readJson<Record<string, string>>(folder).AUTH_SECRET ===
+        before.AUTH_SECRET,
+      "AUTH_SECRET was made anew, not taken from the folder",
+    );
+    // A rerun that newly declares a secret (Google sign-in configured since): it's given then.
+    const cfg = readJson<Record<string, unknown>>(acmeCfg);
+    const withGoogle = join(dir, "acme-google.jsonc");
+    writeFileSync(
+      withGoogle,
+      JSON.stringify({
+        ...cfg,
+        signin: {
+          ...(cfg.signin as object),
+          google: { clientId: "g.apps" },
+        },
+      }),
+    );
+    const args = acmeArgs.map((a) => (a === acmeCfg ? withGoogle : a));
+    const google = selfhost("acme-google", args, {
+      GITHOST_AUTH_GOOGLE_CLIENT_SECRET: "google-secret",
+    });
+    eqSet(
+      google.put,
+      ["SETUP_TOKEN", "AUTH_GOOGLE_CLIENT_SECRET"],
+      "secrets set",
+    );
+    assert(
+      instance().resources.secrets.includes("AUTH_GOOGLE_CLIENT_SECRET") &&
+        (stateOf(acmeState).workers["acme-gateway"]?.secrets ?? []).includes(
+          "AUTH_GOOGLE_CLIENT_SECRET",
+        ),
+      "the new secret isn't declared, or the gateway doesn't have it",
+    );
+    // The stand-in holds cf deploy to Cloudflare's rule (deps.md, sh-cfdeploy): a declared secret
+    // the Worker neither has nor is given fails the deploy, on a new Worker and an existing one.
+    const standIn = join(dir, "standin-state.json");
+    const inst: Instance = {
+      gateway: "x-gateway",
+      web: "x-web",
+      host: "x.example.com",
+      vars: {},
+      withWeb: true,
+      resources: { ...production, secrets: ["ONE"] },
+    };
+    const instFile = join(dir, "standin-instance.json");
+    writeFileSync(instFile, JSON.stringify(inst));
+    const secretsFile = join(dir, "standin-secrets.json");
+    writeFileSync(secretsFile, JSON.stringify({ ONE: "1" }));
+    const cf = await dryCf({ stateFile: standIn, check: false });
+    try {
+      const d = { dir: root, worker: "x-gateway", instance: instFile };
+      const fresh = await cf.deploy(d);
+      assert(
+        fresh.code === 1 &&
+          /required secrets have not been set: ONE/.test(fresh.stderr) &&
+          /does not exist yet/.test(fresh.stderr),
+        `a new Worker's missing secret: ${JSON.stringify(fresh)}`,
+      );
+      assert(
+        (await cf.deploy({ ...d, secretsFile })).code === 0,
+        "refused with the secret given",
+      );
+      assert((await cf.deploy(d)).code === 0, "a kept secret refused");
+      writeFileSync(
+        instFile,
+        JSON.stringify({
+          ...inst,
+          resources: { ...production, secrets: ["ONE", "TWO"] },
+        }),
+      );
+      const added = await cf.deploy(d);
+      assert(
+        added.code === 1 &&
+          /have not been set: TWO/.test(added.stderr) &&
+          !/does not exist/.test(added.stderr),
+        `an existing Worker's new secret: ${JSON.stringify(added)}`,
+      );
+    } finally {
+      await cf.close();
+    }
+  },
+);
+
+await check(
+  "lifecycle: each rule records what it's given; a lost multipart-abort rule comes back as one",
   () => {
-    const stateFile = join(dir, "acme-state.json");
-    const actions = () => {
-      const b = (JSON.parse(readFileSync(stateFile, "utf8")) as State).r2[
-        "acme-packs"
-      ];
+    const rules = () => {
+      const b = stateOf(acmeState).r2["acme-packs"];
       assert(b !== undefined, "no acme-packs bucket");
-      return b.lifecycle.map((r) => `${r.id}: ${r.action}`);
+      return b.lifecycle.map((r) => {
+        const t =
+          r.deleteObjectsTransition ?? r.abortMultipartUploadsTransition;
+        const days = (t?.condition.maxAge ?? 0) / 86400;
+        return `${r.id}: ${r.abortMultipartUploadsTransition !== undefined ? "abort uploads" : "expire"} ${r.conditions.prefix !== "" ? r.conditions.prefix : "*"} after ${days} days`;
+      });
     };
     eqSet(
-      actions(),
+      rules(),
       [
-        "Default Multipart Abort Rule: Abort incomplete multipart uploads after 7 days",
-        "expire-fetch-tmp: Expire objects after 1 days",
-        "expire-ci-live: Expire objects after 7 days",
+        "Default Multipart Abort Rule: abort uploads * after 7 days",
+        "expire-fetch-tmp: expire tmp/ after 1 days",
+        "expire-ci-live: expire ci/live/ after 7 days",
       ],
       "rules",
     );
-    const st = JSON.parse(readFileSync(stateFile, "utf8")) as State;
+    const st = stateOf(acmeState);
     const b = st.r2["acme-packs"];
     assert(b !== undefined, "no acme-packs bucket");
-    b.lifecycle = b.lifecycle.filter((r) => !/^Abort/.test(r.action));
-    writeFileSync(stateFile, JSON.stringify(st));
+    b.lifecycle = b.lifecycle.filter(
+      (r) => r.abortMultipartUploadsTransition === undefined,
+    );
+    writeFileSync(acmeState, JSON.stringify(st));
     const r = selfhost("acme-lifecycle", acmeArgs);
     eqSet(r.created, ["R2 lifecycle abort-multipart"], "created");
     eqSet(
-      actions(),
+      rules(),
       [
-        "expire-fetch-tmp: Expire objects after 1 days",
-        "expire-ci-live: Expire objects after 7 days",
-        "abort-multipart: Abort incomplete multipart uploads after 7 days",
+        "expire-fetch-tmp: expire tmp/ after 1 days",
+        "expire-ci-live: expire ci/live/ after 7 days",
+        "abort-multipart: abort uploads * after 7 days",
       ],
       "rules",
     );
@@ -526,8 +661,10 @@ await check("--new-claim: a new claim, nothing else new", () => {
 });
 
 await check(
-  "--rotate: replaces exactly the secrets named; refuses ones it can't make",
+  "--rotate: replaces exactly the secrets named, and keeps the new values; refuses ones it can't make",
   () => {
+    const folder = join(secretsFolder(acmeState), "gateway.json");
+    const before = readJson<Record<string, string>>(folder);
     const r = selfhost("acme-rotate", [
       ...acmeArgs,
       "--rotate",
@@ -539,6 +676,13 @@ await check(
       r.put,
       ["SETUP_TOKEN", "INTERNAL_SECRET", "JOB_TOKEN_KEYS"],
       "secrets set",
+    );
+    const after = readJson<Record<string, string>>(folder);
+    assert(
+      after.INTERNAL_SECRET !== before.INTERNAL_SECRET &&
+        after.JOB_TOKEN_KEYS !== before.JOB_TOKEN_KEYS &&
+        after.AUTH_SECRET === before.AUTH_SECRET,
+      "the folder doesn't hold the rotated values, or lost another",
     );
     let refused = false;
     try {
@@ -588,6 +732,56 @@ await check(
   },
 );
 
+// 5. The secrets folder (scripts/selfhost/secrets.ts).
+await check(
+  "the secrets folder: every generated and given value, mode 600 in a 700 folder, never SETUP_TOKEN; refused inside the checkout",
+  () => {
+    const folder = secretsFolder(acmeState);
+    const values = readJson<Record<string, string>>(
+      join(folder, "gateway.json"),
+    );
+    eqSet(
+      Object.keys(values),
+      [
+        "INTERNAL_SECRET",
+        "AUTH_SECRET",
+        "JOB_TOKEN_KEYS",
+        "ADMIN_CLAIM",
+        "ACCEPTANCE_TOKEN",
+        "AUTH_GITHUB_CLIENT_SECRET",
+        "AUTH_GOOGLE_CLIENT_SECRET",
+        "AUTH_OIDC_CLIENT_SECRET",
+        "VAPID_KEYS",
+      ],
+      "kept",
+    );
+    assert(
+      Object.values(values).every((v) => v !== ""),
+      "an empty value was kept",
+    );
+    const mode = (p: string) => statSync(p).mode & 0o777;
+    assert(
+      mode(folder) === 0o700 &&
+        mode(join(folder, "gateway.json")) === 0o600 &&
+        mode(join(folder, "README.md")) === 0o600,
+      `modes: ${mode(folder).toString(8)} ${mode(join(folder, "gateway.json")).toString(8)}`,
+    );
+    assert(
+      /apart from the instance's backups/.test(
+        readFileSync(join(folder, "README.md"), "utf8"),
+      ),
+      "the folder's README doesn't say to keep it apart from backups",
+    );
+    assert(
+      inside(join(root, ".cloudflare/secrets"), root) &&
+        inside(root, root) &&
+        !inside(folder, root) &&
+        !inside(`${root}-other`, root),
+      "inside() misjudges the checkout",
+    );
+  },
+);
+
 await check(
   "private images: GITHOST_GHCR_TOKEN reaches the source registry's token endpoint, and nothing keeps it",
   () => {
@@ -599,8 +793,9 @@ await check(
     eqSet(r.put, ["SETUP_TOKEN"], "secrets set");
     for (const f of [
       acmeCfg,
-      join(dir, "acme-state.json"),
-      join(root, "apps/gateway/wrangler.selfhost-dry-run.jsonc"),
+      acmeState,
+      join(secretsFolder(acmeState), "gateway.json"),
+      join(root, ".cloudflare/selfhost-dry-run/instance.json"),
     ])
       assert(
         !readFileSync(f, "utf8").includes(token),
@@ -609,7 +804,7 @@ await check(
   },
 );
 
-// 4. Versions and required stops (scripts/selfhost/stops.ts), against this checkout's own history:
+// 6. Versions and required stops (scripts/selfhost/stops.ts), against this checkout's own history:
 // the stop is HEAD~1, so HEAD is past it.
 const rev = (r: string) =>
   execFileSync("git", ["-C", root, "rev-parse", r], {
@@ -617,8 +812,9 @@ const rev = (r: string) =>
   }).trim();
 const head = rev("HEAD");
 const record = (stateFile: string, bucket: string): Deployed | null => {
-  const raw = (JSON.parse(readFileSync(stateFile, "utf8")) as State).r2[bucket]
-    ?.objects?.["selfhost/deployed.json"];
+  const raw = stateOf(stateFile).r2[bucket]?.objects?.[
+    "selfhost/deployed.json"
+  ];
   return raw !== undefined ? (JSON.parse(raw) as Deployed) : null;
 };
 const setRecord = (
@@ -626,7 +822,7 @@ const setRecord = (
   bucket: string,
   value: Deployed | null,
 ) => {
-  const st = JSON.parse(readFileSync(stateFile, "utf8")) as State;
+  const st = stateOf(stateFile);
   const b = st.r2[bucket];
   if (b === undefined) throw new Error(`${stateFile}: no R2 bucket ${bucket}`);
   const objects = (b.objects ??= {});
@@ -642,25 +838,34 @@ await check(
       m?.commit === head && (m.version === head || /^v\d/.test(m.version)),
       `main's record: ${JSON.stringify(m)}`,
     );
-    const a = record(join(dir, "acme-state.json"), "acme-packs");
+    const a = record(acmeState, "acme-packs");
     assert(a?.commit === head, `acme's record: ${JSON.stringify(a)}`);
-    const put = r1.log.findIndex((l) => l.effect === "write");
+    const put = r1.log.findIndex(
+      (l) =>
+        l.effect === "write" &&
+        l.args.some((x) => /objects\/selfhost(%2F|\/)deployed\.json/.test(x)),
+    );
     const lastDeploy = r1.log.findLastIndex((l) => l.effect === "deploy");
-    assert(put > lastDeploy, "the record was written before the deploy");
+    assert(
+      put > lastDeploy,
+      `the record was written before the deploy (${put}, ${lastDeploy})`,
+    );
   },
 );
 
 await check(
   "reserved logins: refuses to deploy over accounts that hold one, naming them; --accept-reserved deploys",
   () => {
-    const st = join(dir, "acme-state.json");
-    const seed = (accounts?: { login: string; type: string }[]) => {
-      const state = JSON.parse(readFileSync(st, "utf8")) as State;
-      const db = state.d1.find((d) => d.name === "acme-accounts");
-      assert(db !== undefined, "acme has no accounts database");
-      if (accounts !== undefined) db.accounts = accounts;
-      else delete db.accounts;
-      writeFileSync(st, JSON.stringify(state));
+    const seed = (accounts: { login: string; type: string }[]) => {
+      const db = new DatabaseSync(d1File(acmeState, "acme-accounts"));
+      db.exec(
+        "CREATE TABLE IF NOT EXISTS accounts (login TEXT, login_lc TEXT, type TEXT); DELETE FROM accounts",
+      );
+      const ins = db.prepare(
+        "INSERT INTO accounts (login, login_lc, type) VALUES (?, ?, ?)",
+      );
+      for (const a of accounts) ins.run(a.login, a.login.toLowerCase(), a.type);
+      db.close();
     };
     // `mcp` became reserved after accounts could take it: one that did, beside one that's fine.
     seed([
@@ -698,7 +903,7 @@ await check(
       !/reserves/.test(clean.stdout),
       "warned with no reserved login held",
     );
-    seed();
+    seed([]);
   },
 );
 
@@ -706,7 +911,6 @@ await check(
   "required stops: refuses to skip one, says how; passes a new instance, one at the stop, and --deployed",
   () => {
     const stops = { GITHOST_SELFHOST_STOPS: rev("HEAD~1") };
-    const st = join(dir, "acme-state.json");
     const refused = (name: string, args = acmeArgs) => {
       try {
         selfhost(name, args, stops);
@@ -716,7 +920,7 @@ await check(
       return null;
     };
     // An instance that runs a version before the stop.
-    setRecord(st, "acme-packs", {
+    setRecord(acmeState, "acme-packs", {
       version: rev("HEAD~2"),
       commit: rev("HEAD~2"),
     });
@@ -728,11 +932,11 @@ await check(
       `skipping a stop wasn't refused: ${before}`,
     );
     assert(
-      record(st, "acme-packs")!.commit === rev("HEAD~2"),
+      record(acmeState, "acme-packs")!.commit === rev("HEAD~2"),
       "a refused run changed the record",
     );
     // An existing instance with no record (deployed before records): refused, unless told.
-    setRecord(st, "acme-packs", null);
+    setRecord(acmeState, "acme-packs", null);
     const none = refused("stop-unrecorded");
     assert(
       none !== null && /no record/.test(none) && /--deployed/.test(none),
@@ -744,12 +948,12 @@ await check(
       stops,
     );
     assert(
-      record(st, "acme-packs")!.commit === head,
+      record(acmeState, "acme-packs")!.commit === head,
       "--deployed: not recorded",
     );
     assert(/over /.test(told.stdout), "--deployed: no version line");
     // At the stop: passes.
-    setRecord(st, "acme-packs", {
+    setRecord(acmeState, "acme-packs", {
       version: rev("HEAD~1"),
       commit: rev("HEAD~1"),
     });
@@ -776,29 +980,31 @@ await check(
   },
 );
 
+/** A child of HEAD (an object, no ref): an instance running something newer than this checkout. */
+const childOfHead = (msg: string) =>
+  execFileSync(
+    "git",
+    [
+      "-C",
+      root,
+      "-c",
+      "user.name=t",
+      "-c",
+      "user.email=t@t",
+      "commit-tree",
+      `${head}^{tree}`,
+      "-p",
+      head,
+      "-m",
+      msg,
+    ],
+    { encoding: "utf8" },
+  ).trim();
+
 await check(
   "required stops, down: refuses to go back across a contract, says restore instead; allows a rollback on one side of it",
   () => {
-    // An instance running something newer than this checkout: a child of HEAD (an object, no ref).
-    const child = execFileSync(
-      "git",
-      [
-        "-C",
-        root,
-        "-c",
-        "user.name=t",
-        "-c",
-        "user.email=t@t",
-        "commit-tree",
-        `${head}^{tree}`,
-        "-p",
-        head,
-        "-m",
-        "newer",
-      ],
-      { encoding: "utf8" },
-    ).trim();
-    const st = join(dir, "acme-state.json");
+    const child = childOfHead("newer");
     const refusedWith = (name: string, stops: string) => {
       try {
         selfhost(name, acmeArgs, { GITHOST_SELFHOST_STOPS: stops });
@@ -808,7 +1014,7 @@ await check(
       return null;
     };
     // The contract is the child: HEAD is before it.
-    setRecord(st, "acme-packs", { version: "v9.9.9", commit: child });
+    setRecord(acmeState, "acme-packs", { version: "v9.9.9", commit: child });
     const down = refusedWith("down-contract", `${rev("HEAD~1")}:${child}`);
     assert(
       down !== null &&
@@ -817,7 +1023,7 @@ await check(
       `going back across the contract wasn't refused: ${down}`,
     );
     assert(
-      record(st, "acme-packs")!.commit === child,
+      record(acmeState, "acme-packs")!.commit === child,
       "a refused run changed the record",
     );
     // No contract tag in this checkout yet: anything past the stop counts as past it.
@@ -833,7 +1039,7 @@ await check(
       "a rollback past the contract on both sides was refused",
     );
     // A record naming a commit this checkout doesn't have: fetch first.
-    setRecord(st, "acme-packs", {
+    setRecord(acmeState, "acme-packs", {
       version: "f".repeat(40),
       commit: "f".repeat(40),
     });
@@ -842,32 +1048,14 @@ await check(
       unknown !== null && /git fetch --tags/.test(unknown),
       `an unknown running commit wasn't refused: ${unknown}`,
     );
-    setRecord(st, "acme-packs", { version: head, commit: head });
+    setRecord(acmeState, "acme-packs", { version: head, commit: head });
   },
 );
 
 await check(
   "rollback floor: the record carries the latest contract; an older checkout that doesn't list it still refuses to go below it",
   () => {
-    const child = execFileSync(
-      "git",
-      [
-        "-C",
-        root,
-        "-c",
-        "user.name=t",
-        "-c",
-        "user.email=t@t",
-        "commit-tree",
-        `${head}^{tree}`,
-        "-p",
-        head,
-        "-m",
-        "newer contract",
-      ],
-      { encoding: "utf8" },
-    ).trim();
-    const st = join(dir, "acme-state.json");
+    const child = childOfHead("newer contract");
     const run = (name: string, stops: string) => {
       try {
         selfhost(name, acmeArgs, { GITHOST_SELFHOST_STOPS: stops });
@@ -877,14 +1065,14 @@ await check(
       return null;
     };
     // Recorded: a run past a contract records it as the floor.
-    setRecord(st, "acme-packs", { version: head, commit: head });
+    setRecord(acmeState, "acme-packs", { version: head, commit: head });
     assert(
       run("floor-record", `${rev("HEAD~2")}:${rev("HEAD~1")}`) === null,
       "a run at the far side of a contract was refused",
     );
     assert(
-      record(st, "acme-packs")!.floor?.commit === rev("HEAD~1"),
-      `floor not recorded: ${JSON.stringify(record(st, "acme-packs")!.floor)}`,
+      record(acmeState, "acme-packs")!.floor?.commit === rev("HEAD~1"),
+      `floor not recorded: ${JSON.stringify(record(acmeState, "acme-packs")!.floor)}`,
     );
     // Kept: a checkout that lists no contract keeps the floor a newer release wrote.
     assert(
@@ -892,11 +1080,11 @@ await check(
       "a run above the floor was refused",
     );
     assert(
-      record(st, "acme-packs")!.floor?.commit === rev("HEAD~1"),
+      record(acmeState, "acme-packs")!.floor?.commit === rev("HEAD~1"),
       "a checkout that lists fewer contracts dropped the floor",
     );
     // Refused: the instance runs a newer release whose contract (the child) this checkout doesn't list.
-    setRecord(st, "acme-packs", {
+    setRecord(acmeState, "acme-packs", {
       version: "v9.9.9",
       commit: child,
       floor: { version: "v9.9.9", commit: child },
@@ -909,11 +1097,11 @@ await check(
       `going below the recorded floor wasn't refused: ${below}`,
     );
     assert(
-      record(st, "acme-packs")!.commit === child,
+      record(acmeState, "acme-packs")!.commit === child,
       "a refused run changed the record",
     );
     // A floor this checkout can't resolve: fetch first.
-    setRecord(st, "acme-packs", {
+    setRecord(acmeState, "acme-packs", {
       version: head,
       commit: head,
       floor: { version: "v9.9.9", commit: "e".repeat(40) },
@@ -923,26 +1111,31 @@ await check(
       unknown !== null && /git fetch --tags/.test(unknown),
       `an unknown floor wasn't refused: ${unknown}`,
     );
-    setRecord(st, "acme-packs", { version: head, commit: head });
+    setRecord(acmeState, "acme-packs", { version: head, commit: head });
   },
 );
 
 await check(
   "unused resources: listed after a release drops them, carried until pruned; --prune needs --yes, deletes exactly those",
   () => {
-    const withLegacy = structuredClone(production);
-    withLegacy.d1_databases = [
-      ...(withLegacy.d1_databases ?? []),
-      {
-        binding: "DB_LEGACY",
-        database_name: "githost-legacy",
-        database_id: "00000000-0000-0000-0000-000000000000",
+    const withLegacy = resourcesFile("with-legacy", {
+      ...production,
+      d1: [
+        ...production.d1,
+        {
+          binding: "DB_LEGACY",
+          name: "githost-legacy",
+          migrationsDir: "migrations/d1-legacy",
+        },
+      ],
+      queues: {
+        ...production.queues,
+        producers: [
+          ...production.queues.producers,
+          { binding: "LEGACY_Q", queue: "githost-legacy-q" },
+        ],
       },
-    ];
-    const legacyQ = { binding: "LEGACY_Q", queue: "githost-legacy-q" }; // a binding too: wrangler's shape, wider than render.ts reads
-    withLegacy.queues!.producers = [...withLegacy.queues!.producers!, legacyQ];
-    const a = join(dir, "with-legacy.jsonc");
-    writeFileSync(a, JSON.stringify(withLegacy));
+    });
     const st = join(dir, "shrink-state.json");
     const base = [
       "--host",
@@ -954,11 +1147,10 @@ await check(
       "--state",
       st,
     ];
-    const stateNow = () => JSON.parse(readFileSync(st, "utf8")) as State;
-    selfhost("shrink-1", [...base, "--template", a]);
+    selfhost("shrink-1", [...base, "--resources", withLegacy]);
     assert(
-      stateNow().d1.some((d) => d.name === "shrink-legacy") &&
-        stateNow().queues.includes("shrink-legacy-q"),
+      stateOf(st).d1.some((d) => d.name === "shrink-legacy") &&
+        stateOf(st).queues.includes("shrink-legacy-q"),
       "the legacy resources weren't created",
     );
     const listed = (r: DryRun) =>
@@ -987,49 +1179,79 @@ await check(
     assert(
       refused !== null &&
         /--yes/.test(refused) &&
-        stateNow().d1.some((d) => d.name === "shrink-legacy"),
+        stateOf(st).d1.some((d) => d.name === "shrink-legacy"),
       `--prune without --yes: ${refused}`,
     );
+    const legacyUuid = stateOf(st).d1.find(
+      (d) => d.name === "shrink-legacy",
+    )?.uuid;
     const r5 = selfhost("shrink-prune", [...base, "--prune", "--yes"]);
     const deleted = r5.log
       .filter((l) => l.effect === "delete")
-      .map((l) => l.args.slice(0, 3).join(" "));
-    eqSet(
-      deleted,
-      ["d1 delete shrink-legacy", "queues delete shrink-legacy-q"],
-      "deleted",
+      .map((l) => l.args.join(" "));
+    assert(
+      deleted.length === 2 &&
+        deleted.some((d) => d.endsWith(`/d1/database/${String(legacyUuid)}`)) &&
+        deleted.some((d) => /\/queues\/[0-9a-f]{32}$/.test(d)),
+      `deleted: ${deleted.join(", ")}`,
     );
     assert(
-      !stateNow().d1.some((d) => d.name === "shrink-legacy") &&
-        stateNow().queues.includes("shrink-events"),
+      !stateOf(st).d1.some((d) => d.name === "shrink-legacy") &&
+        !stateOf(st).queues.includes("shrink-legacy-q") &&
+        stateOf(st).queues.includes("shrink-events"),
       "pruned the wrong things",
     );
     assert(
       !/No longer used/.test(selfhost("shrink-after", base).stdout),
       "still listed after pruning",
     );
-    // A record from before records listed resources: the template at its commit stands in.
-    const last = production.queues!.producers!.at(-1)!.queue;
-    const less = structuredClone(production);
-    const lq = less.queues!;
-    lq.producers = lq.producers!.filter((q) => q.queue !== last);
-    lq.consumers = (lq.consumers ?? []).filter(
-      (q) => q.queue !== last && q.dead_letter_queue !== last,
-    );
-    const lessPath = join(dir, "less.jsonc");
-    writeFileSync(lessPath, JSON.stringify(less));
-    setRecord(st, "shrink-packs", { version: head, commit: head });
-    const r7 = selfhost("shrink-old-record", [...base, "--template", lessPath]);
+    // A record from before records listed resources: the wrangler template at its commit stands in
+    // (scripts/selfhost/prune.ts LEGACY_TEMPLATE).
+    const git = gitIn(root);
+    const old = git(
+      "log",
+      "-1",
+      "--format=%H",
+      "--diff-filter=AM",
+      "HEAD",
+      "--",
+      LEGACY_TEMPLATE,
+    )?.trim();
+    assert(old !== undefined && old !== "", `no commit has ${LEGACY_TEMPLATE}`);
+    const oldText = git("show", `${old}:${LEGACY_TEMPLATE}`);
+    assert(oldText !== null, `${LEGACY_TEMPLATE} at ${old}`);
+    const oldQueues = (
+      parseJsonc<{ queues?: { producers?: { queue: string }[] } }>(
+        oldText,
+      ).queues?.producers ?? []
+    ).map((q) => q.queue);
+    const gone = production.queues.producers
+      .map((q) => q.queue)
+      .find((q) => oldQueues.includes(q) && !/dead|dlq/.test(q));
+    assert(gone !== undefined, "no queue in both the old template and now");
+    const less = resourcesFile("less", {
+      ...production,
+      queues: {
+        producers: production.queues.producers.filter((q) => q.queue !== gone),
+        consumers: production.queues.consumers.filter(
+          (q) => q.queue !== gone && q.deadLetterQueue !== gone,
+        ),
+      },
+    });
+    setRecord(st, "shrink-packs", { version: old, commit: old });
+    const r7 = selfhost("shrink-old-record", [...base, "--resources", less], {
+      GITHOST_SELFHOST_STOPS: old,
+    });
     assert(
       new RegExp(
-        `No longer used by this release: shrink-${last.replace(/^githost-/, "")} \\(queue\\)`,
+        `No longer used by this release: [^\\n]*shrink-${gone.replace(/^githost-/, "")} \\(queue\\)`,
       ).test(r7.stdout),
       `old record: ${r7.stdout.split("\n").slice(-6).join("\n")}`,
     );
   },
 );
 
-// 4b. The preflight (scripts/selfhost/preflight.ts): what would stop a run partway is said before
+// 7. The preflight (scripts/selfhost/preflight.ts): what would stop a run partway is said before
 // anything is built or created.
 /** A dry run expected to stop: its output (stdout and stderr), or a throw if it didn't stop. */
 const refusedRun = (name: string, args: string[]): string => {
@@ -1096,7 +1318,7 @@ await check(
       /Nothing was built or created/.test(out) && !/▸ Building|▸ D1/.test(out),
       `went past the preflight:\n${out}`,
     );
-    const after = JSON.parse(readFileSync(st, "utf8")) as DryState;
+    const after = stateOf(st);
     assert(
       after.d1.length === 0 &&
         Object.keys(after.r2).length === 0 &&
@@ -1132,9 +1354,8 @@ await check(
       ) && r.log.some((l) => l.effect === "deploy"),
       `the wildcard was taken for a record, or nothing deployed:\n${r.stdout}`,
     );
-    const after = JSON.parse(readFileSync(st, "utf8")) as DryState;
     assert(
-      (after.dns?.records?.["staging.githost.ai"] ?? []).length > 0,
+      (stateOf(st).dns?.records?.["staging.githost.ai"] ?? []).length > 0,
       "the deploy's custom domain made no DNS record",
     );
     // The rerun: the hostname now has a record, the instance's own, so it isn't checked.
@@ -1257,7 +1478,7 @@ await check(
   },
 );
 
-// 5. The post-deploy sync outlasting its token (scripts/selfhost/migrate.ts).
+// 8. The post-deploy sync outlasting its token (scripts/selfhost/migrate.ts).
 await check(
   "sync: pages until pending 0; stops, saying rerun, when the token runs out or is refused; waits out a blip",
   async () => {
@@ -1458,15 +1679,14 @@ await check(
   },
 );
 
-// 5. Images.
+// Images.
+const gatewayPath = (p: string) =>
+  join("apps/gateway", p).replace(/^\.\.\/\.\.\//, "");
 await check(
   "image tags: every Dockerfile input is hashed; a change to one changes the tag",
   () => {
-    for (const img of resourcesOf(production).images) {
-      const df = join("apps/gateway", img.dockerfile!).replace(
-        /^apps\/gateway\/\.\.\/\.\.\//,
-        "",
-      );
+    for (const img of production.containers) {
+      const df = gatewayPath(img.dockerfile);
       const inputs = dockerfileInputs(df);
       for (const p of ["Cargo.toml", "Cargo.lock", "crates", df])
         assert(
@@ -1531,11 +1751,11 @@ await check(
 );
 
 await check(
-  "the images workflow builds every image the template names, tagged by scripts/selfhost/images.ts",
+  "the images workflow builds every image the gateway's resources name, tagged by scripts/selfhost/images.ts",
   () => {
     const wf = readFileSync(join(root, ".github/workflows/images.yml"), "utf8");
-    for (const img of resourcesOf(production).images) {
-      const df = img.dockerfile!.replace(/^\.\.\/\.\.\//, "");
+    for (const img of production.containers) {
+      const df = img.dockerfile.replace(/^\.\.\/\.\.\//, "");
       assert(
         wf.includes(`dockerfile: ${df}`) &&
           wf.includes(`name: githost-${img.key}`),
@@ -1553,11 +1773,17 @@ await check(
   },
 );
 
-for (const f of [
-  "wrangler.selfhost-dry-run.jsonc",
-  "wrangler.selfhost-dry-run-first.jsonc",
-])
-  rmSync(join(root, "apps/gateway", f), { force: true });
+// The dry runs' instance files, and the web UI built for an instance: serve's next build replaces
+// it (its stamp is gone with the output it described), but nothing should leave a deploy's build lying about.
+rmSync(join(root, ".cloudflare/selfhost-dry-run"), {
+  recursive: true,
+  force: true,
+});
+if (existsSync(join(root, "apps/web/.cloudflare/output")))
+  rmSync(join(root, "apps/web/.cloudflare/output"), {
+    recursive: true,
+    force: true,
+  });
 if (failures === 0) rmSync(dir, { recursive: true, force: true });
 console.log(
   `\nselfhost: ${failures > 0 ? `${failures} failed (logs in ${dir})` : "all passed"} in ${((Date.now() - t0) / 1000).toFixed(0)} s`,
