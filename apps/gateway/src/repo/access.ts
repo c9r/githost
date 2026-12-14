@@ -24,6 +24,8 @@ export interface Collaborator {
   type: string;
   role: Role;
   refs: string[] | null;
+  /** Folders and files its writes are narrowed to (null: every path); see auth/paths.ts. */
+  paths: string[] | null;
   /** The account's id, kept from when ids were (delegation pins principals by id); absent on older rows. */
   id?: number | null;
 }
@@ -124,6 +126,7 @@ type InvitationRow = {
   owner: string | null;
   role: Role;
   refs: string | null;
+  paths: string | null;
   inviter: string;
   inviter_id: number | null;
   created_at: number;
@@ -190,7 +193,7 @@ export function policyFor(
   if (m === undefined) return null;
   const collaborators = new Map<
     string,
-    { role: Role; refs: string[] | undefined }
+    { role: Role; refs: string[] | undefined; paths: string[] | undefined }
   >();
   // Anonymous callers come as null, or as the anonymous subject's login, "".
   const logins =
@@ -202,13 +205,15 @@ export function policyFor(
       login_lc: string;
       role: Role;
       refs: string | null;
+      paths: string | null;
     }>(
-      "SELECT login_lc, role, refs FROM collaborators WHERE login_lc IN (SELECT value FROM json_each(?))",
+      "SELECT login_lc, role, refs, paths FROM collaborators WHERE login_lc IN (SELECT value FROM json_each(?))",
       JSON.stringify(logins),
     ))
       collaborators.set(c.login_lc, {
         role: c.role,
         refs: refsOf(c.refs) ?? undefined,
+        paths: refsOf(c.paths) ?? undefined,
       });
   return {
     id: m.id,
@@ -246,6 +251,7 @@ type CollaboratorRow = {
   type: string;
   role: Role;
   refs: string | null;
+  paths: string | null;
   account_id: number | null;
 };
 const toCollaborator = (c: CollaboratorRow): Collaborator => ({
@@ -253,6 +259,7 @@ const toCollaborator = (c: CollaboratorRow): Collaborator => ({
   type: c.type,
   role: c.role,
   refs: refsOf(c.refs),
+  paths: refsOf(c.paths),
   id: c.account_id,
 });
 
@@ -268,7 +275,7 @@ export function collaboratorsAfter(
 ): Collaborator[] {
   return sql
     .exec<CollaboratorRow>(
-      "SELECT login, type, role, refs, account_id FROM collaborators WHERE login_lc > ? ORDER BY login_lc LIMIT ? OFFSET ?",
+      "SELECT login, type, role, refs, paths, account_id FROM collaborators WHERE login_lc > ? ORDER BY login_lc LIMIT ? OFFSET ?",
       after.toLowerCase(),
       limit,
       offset,
@@ -285,7 +292,7 @@ export function collaboratorsNamed(
   if (logins.length === 0) return [];
   return sql
     .exec<CollaboratorRow>(
-      "SELECT login, type, role, refs, account_id FROM collaborators WHERE login_lc IN (SELECT value FROM json_each(?)) ORDER BY login_lc",
+      "SELECT login, type, role, refs, paths, account_id FROM collaborators WHERE login_lc IN (SELECT value FROM json_each(?)) ORDER BY login_lc",
       JSON.stringify(logins.map((l) => l.toLowerCase())),
     )
     .toArray()
@@ -348,12 +355,13 @@ export function setCollaborator(sql: SqlStorage, c: Collaborator): Role | null {
       )
       .toArray()[0]?.role ?? null;
   sql.exec(
-    "INSERT OR REPLACE INTO collaborators (login_lc, login, type, role, refs, account_id) VALUES (?, ?, ?, ?, ?, ?)",
+    "INSERT OR REPLACE INTO collaborators (login_lc, login, type, role, refs, paths, account_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
     lc,
     c.login,
     c.type,
     c.role,
     refsJson(c.refs),
+    refsJson(c.paths),
     c.id ?? null,
   );
   return prev;
@@ -415,6 +423,7 @@ export interface Invitation {
   owner: string | null;
   role: Role;
   refs: string[] | null;
+  paths: string[] | null;
   inviter: string;
   inviterId: number | null;
   createdAt: number;
@@ -429,6 +438,7 @@ const toInvitation = (r: InvitationRow): Invitation => ({
   owner: r.owner,
   role: r.role,
   refs: refsOf(r.refs),
+  paths: refsOf(r.paths),
   inviter: r.inviter,
   inviterId: r.inviter_id,
   createdAt: r.created_at,
@@ -480,7 +490,7 @@ export function invite(
     return { limited: true };
   const id = prev === undefined ? newId() : prev.id;
   sql.exec(
-    "INSERT OR REPLACE INTO repo_invitations (id, login_lc, login, type, account_id, owner, role, refs, inviter, inviter_id, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "INSERT OR REPLACE INTO repo_invitations (id, login_lc, login, type, account_id, owner, role, refs, paths, inviter, inviter_id, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     id,
     lc,
     c.login,
@@ -489,6 +499,7 @@ export function invite(
     c.owner ?? null,
     c.role,
     refsJson(c.refs),
+    refsJson(c.paths),
     by.login,
     by.id,
     now,

@@ -267,6 +267,8 @@ export interface JudgeInput {
   updates: Update[];
   pusher: { name: string; kind: string };
   admin: boolean;
+  /** A path grant naming the hooks' files allowed this push's change to them (git.ts). */
+  hooksGranted?: boolean | undefined;
   /** `-o githost.hooks=skip`. */
   skip: boolean;
   /** register.ts's code, for a cold isolate (one Repo DO call). */
@@ -311,9 +313,9 @@ export async function judge(x: JudgeInput): Promise<Judged> {
       (typeof next !== "string" &&
         JSON.stringify(next ?? NO_BUILTINS) !==
           JSON.stringify(x.reg?.builtins ?? NO_BUILTINS));
-    if (judging && !x.admin) {
+    if (judging && !x.admin && x.hooksGranted !== true) {
       refuse(g.ref, {
-        refuse: `only a repository admin can change the hooks (.githost/register.ts, or builtins: in .githost/config) on ${g.ref.replace(/^refs\/heads\//, "")}. Put the change on a branch and ask an admin to land it.`,
+        refuse: `only a repository admin, or a grant naming .githost/, can change the hooks (.githost/register.ts, or builtins: in .githost/config) on ${g.ref.replace(/^refs\/heads\//, "")}. Put the change on a branch and ask an admin to land it.`,
         by: HOST,
       });
     } else {

@@ -29,6 +29,7 @@ mod tags;
 mod forks;
 mod code;
 mod owners;
+mod pathgrant;
 mod markdown;
 mod rawdiff;
 mod session;
@@ -239,6 +240,7 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
             objects: header(&req, "x-githost-objects").and_then(|v| v.parse().ok()).unwrap_or(0),
             max_objects: header(&req, "x-githost-max-objects").and_then(|v| v.parse().ok()),
             hooks: None,
+            grant: None,
             default_update: None,
         };
         // x-githost-hooks: the repository's push-hook matchers (pushhooks.rs), sent only when it has a
@@ -247,6 +249,15 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
             None => None,
             Some(Ok(s)) => Some(s),
             Some(Err(e)) => return respond_json(req, 400, &serde_json::json!({"error": e, "capabilities": null})),
+        };
+        // x-githost-paths: a path-limited writer's scopes (pathgrant.rs), sent only for one. A bad
+        // header is the gateway's bug: refused, never ignored (ignoring it would pass the push).
+        let grant_spec = match header(&req, "x-githost-paths").map(pathgrant::Spec::parse) {
+            None => None,
+            Some(Ok(s)) => Some(s),
+            Some(Err(e)) => {
+                return respond_json(req, 400, &serde_json::json!({"error": e, "capabilities": null}));
+            }
         };
         // x-githost-head: "<default branch ref> <tip>" (the Repo DO's, read with the live packs):
         // what new branches' paths are compared against (overlap.rs).
@@ -283,6 +294,10 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
                     if let Some(spec) = spec {
                         let w = pushhooks::wants(&all, head_ref);
                         r.hooks = Some((spec, w));
+                    }
+                    if let Some(spec) = grant_spec {
+                        let w = pathgrant::wants(&all, head_ref);
+                        r.grant = Some((spec, w));
                     }
                     r.default_update = default_update(&all, head.as_ref().map(|(n, _)| n.as_str()));
                     commands = Some(c);
@@ -644,6 +659,8 @@ struct ReceiveReq {
     /// Push hooks (pushhooks.rs): the repository's matchers, when it has any, and the refs whose
     /// change lists they want.
     hooks: Option<(pushhooks::Spec, Vec<pushhooks::Want>)>,
+    /// Path grants (pathgrant.rs): a path-limited writer's scopes, and the branches to check.
+    grant: Option<(pathgrant::Spec, Vec<pathgrant::Want>)>,
     /// The default branch's update in this push (name, old, new; None: zero), for `.githost/`.
     default_update: Option<(String, Option<ObjectId>, Option<ObjectId>)>,
 }
@@ -684,6 +701,10 @@ struct ReceiveRes {
     /// the push changes it (pushhooks.rs). Absent when there's nothing to say.
     #[serde(skip_serializing_if = "pushhooks::Answer::is_empty")]
     hooks: pushhooks::Answer,
+    /// Path grants: per checked branch, the paths it introduces outside the writer's scopes, or
+    /// `unknown` (pathgrant.rs). Present only when the gateway sent scopes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    paths_outside: Option<Vec<pathgrant::RefCheck>>,
 }
 
 fn is_zero(n: &usize) -> bool {
@@ -1044,6 +1065,7 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
     let mut protected = Vec::new();
     let mut paths = Vec::new();
     let mut hooks = pushhooks::Answer::default();
+    let mut paths_outside = None;
     let checked = (|| -> Res<Vec<TipInfo>> {
         // `live`: every accepted pack. `new`: the staged pack alone (self-contained: no-thin).
         let live = odb(cfg, repo)?;
@@ -1134,6 +1156,17 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
             });
             eprintln!("receive {repo}: push-hook changes of {} refs in {:?}", hooks.refs.len(), th.elapsed());
         }
+        // Path grants: a fault here refuses the push (every checked ref unknown), never passes it.
+        if let Some((spec, w)) = r.grant.take() {
+            let tg = std::time::Instant::now();
+            let names: Vec<String> = w.iter().map(|w| w.name.clone()).collect();
+            let got = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| pathgrant::check(db, &spec, w))).unwrap_or_else(|_| {
+                eprintln!("receive {repo}: path grant check panicked; every ref unknown");
+                names.into_iter().map(|name| pathgrant::RefCheck { name, unknown: true, ..Default::default() }).collect()
+            });
+            eprintln!("receive {repo}: path grant check of {} refs in {:?}", got.len(), tg.elapsed());
+            paths_outside = Some(got);
+        }
         if let Some((name, old, new)) = r.default_update.take() {
             hooks.githost = pushhooks::githost(db, &name, old, new);
         }
@@ -1195,6 +1228,7 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
             res.protected = std::mem::take(&mut protected);
             res.paths = std::mem::take(&mut paths);
             res.hooks = std::mem::take(&mut hooks);
+            res.paths_outside = paths_outside.take();
             Ok(res)
         }
         (Ok(tips), new_pack) => {
@@ -1206,6 +1240,7 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
             res.protected = protected;
             res.paths = paths;
             res.hooks = hooks;
+            res.paths_outside = paths_outside;
             Ok(res)
         }
         (Err(e), new_pack) => {
@@ -1692,7 +1727,7 @@ fn import(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Value> {
             }
         }
     }
-    let res = receive(cfg, repo, ReceiveReq { body_len: None, skip_parsed: 0, key: r.key, skip: 0, packs: r.packs, tips, protect: Vec::new(), paths: Vec::new(), objects: 0, max_objects: None, hooks: None, default_update: None }, &mut reader)?;
+    let res = receive(cfg, repo, ReceiveReq { body_len: None, skip_parsed: 0, key: r.key, skip: 0, packs: r.packs, tips, protect: Vec::new(), paths: Vec::new(), objects: 0, max_objects: None, hooks: None, grant: None, default_update: None }, &mut reader)?;
     let mut v = serde_json::to_value(&res)?;
     v["refs"] = serde_json::Value::Array(refs);
     Ok(v)

@@ -69,6 +69,8 @@ export interface NewGrant {
   login: string;
   role: Role;
   refs: string[] | null;
+  /** Folders and files its writes are narrowed to (null: every path). */
+  paths: string[] | null;
 }
 
 export async function createRepo(

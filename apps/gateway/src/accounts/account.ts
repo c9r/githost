@@ -38,6 +38,7 @@ import account0007 from "../../migrations/account/0007-retired.sql";
 import account0008 from "../../migrations/account/0008-children.sql";
 import account0009 from "../../migrations/account/0009-connectors.sql";
 import account0010 from "../../migrations/account/0010-teams-by-id.sql";
+import account0011 from "../../migrations/account/0011-token-paths.sql";
 import {
   type CodeRequest,
   type Connection,
@@ -255,6 +256,8 @@ export interface TokenRow {
   permissions: Record<string, "read" | "write">;
   repositories: string[] | "all";
   refs: string[] | null;
+  /** Folders and files narrowing writes (auth/paths.ts); null: every path. */
+  paths: string[] | null;
   expiresAt: number | null;
   lastUsedAt: number | null;
   revokedAt: number | null;
@@ -332,6 +335,7 @@ type TokenDbRow = {
   permissions: string;
   repositories: string;
   refs: string | null;
+  paths: string | null;
   expires_at: number | null;
   last_used_at: number | null;
   revoked_at: number | null;
@@ -557,6 +561,7 @@ export const ACCOUNT_MIGRATIONS: readonly Migration[] = [
   { aspect: "account", version: 9, name: "connectors", sql: account0009 },
   // Teams by id, for a Tenant's resync to page memberships in index order (teamPage).
   { aspect: "account", version: 10, name: "teams-by-id", sql: account0010 },
+  { aspect: "account", version: 11, name: "token-paths", sql: account0011 },
   // Billing (src/billing) and the actor queue its webhook events go through (accounts/queue).
   ...QueueSql.migrations,
   ...BillingSql.migrations,
@@ -780,7 +785,8 @@ export class Account extends CountedDurableObject<Env> {
       Array.isArray(g.repositories) &&
       g.repositories.length === 0 &&
       g.expiresAt === null &&
-      g.refs === undefined;
+      g.refs === undefined &&
+      g.paths === undefined;
     if (!empty) return "set already";
     this.sql.exec("UPDATE account SET grant_json = ?", JSON.stringify(grant));
     return "set";
@@ -1181,6 +1187,8 @@ export class Account extends CountedDurableObject<Env> {
         repositories: JSON.parse(t.repositories) as TokenRow["repositories"],
         expiresAt: t.expires_at,
         refs: t.refs !== null ? (JSON.parse(t.refs) as string[]) : undefined,
+        paths:
+          t.paths !== null ? (JSON.parse(t.paths) as string[]) : undefined,
       },
     };
   }
@@ -1358,6 +1366,7 @@ export class Account extends CountedDurableObject<Env> {
       permissions: JSON.parse(t.permissions) as TokenRow["permissions"],
       repositories: JSON.parse(t.repositories) as TokenRow["repositories"],
       refs: t.refs !== null ? (JSON.parse(t.refs) as string[]) : null,
+      paths: t.paths !== null ? (JSON.parse(t.paths) as string[]) : null,
       expiresAt: t.expires_at,
       lastUsedAt: t.last_used_at,
       revokedAt: t.revoked_at,
@@ -1373,6 +1382,7 @@ export class Account extends CountedDurableObject<Env> {
     permissions?: Record<string, "read" | "write">;
     repositories?: string[] | "all";
     refs?: string[] | null;
+    paths?: string[] | null;
     expiresAt?: number | null;
   }): Promise<{ token: string; row: TokenRow } | null> {
     const a = this.info();
@@ -1381,12 +1391,13 @@ export class Account extends CountedDurableObject<Env> {
       return null;
     const kind = o.kind ?? "p";
     const refs = o.refs ?? null;
+    const paths = o.paths ?? null;
     const expiresAt = o.expiresAt ?? null;
     const token = mintToken(kind, a.login);
     const id = crypto.randomUUID();
     const now = Date.now();
     this.sql.exec(
-      "INSERT INTO tokens (id, kind, name, hash, full, permissions, repositories, refs, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO tokens (id, kind, name, hash, full, permissions, repositories, refs, paths, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       id,
       kind,
       o.name ?? "",
@@ -1395,6 +1406,7 @@ export class Account extends CountedDurableObject<Env> {
       JSON.stringify(o.permissions ?? {}),
       JSON.stringify(o.repositories ?? "all"),
       refs !== null ? JSON.stringify(refs) : null,
+      paths !== null ? JSON.stringify(paths) : null,
       expiresAt,
       now,
     );

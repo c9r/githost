@@ -6,6 +6,7 @@
 import { deleteRepo } from "../accounts/create";
 import { ACCEPTANCE_ORG, validLogin } from "../accounts/names";
 import { rank, type Role } from "../auth/actions";
+import { parsePaths } from "../auth/paths";
 import {
   chainCap,
   inRepository,
@@ -435,10 +436,21 @@ async function listCollaborators(c: V3Ctx): Promise<Response> {
   ]);
   const merged = new Map<
     string,
-    { role: Role; sources: PeopleSource[]; refs: string[] | null }
+    {
+      role: Role;
+      sources: PeopleSource[];
+      refs: string[] | null;
+      paths: string[] | null;
+    }
   >();
+  // Paths are kept by the repository alone: a direct grant's, below.
   for (const x of got?.rows ?? [])
-    merged.set(x.login, { role: x.role, sources: x.sources, refs: x.refs });
+    merged.set(x.login, {
+      role: x.role,
+      sources: x.sources,
+      refs: x.refs,
+      paths: null,
+    });
   // The tenant's answer is complete through `through`; direct grants past it wait for the next page.
   const through = got === null ? null : got.through;
   for (const d of direct ?? []) {
@@ -452,11 +464,13 @@ async function listCollaborators(c: V3Ctx): Promise<Response> {
       ]);
       if (rank(d.role) > rank(m.role)) m.role = d.role;
       m.refs = d.refs;
+      m.paths = d.paths;
     } else
       merged.set(l, {
         role: d.role,
         sources: [{ kind: "direct", role_name: d.role }],
         refs: d.refs,
+        paths: d.paths,
       });
   }
   if (trimmed)
@@ -504,6 +518,7 @@ async function listCollaborators(c: V3Ctx): Promise<Response> {
         permissions: permissionsOf(x.role),
         role_name: x.role,
         ref_patterns: x.refs,
+        paths: x.paths,
         sources: x.sources,
         ...(a.type === "Bot" ? { limited_by: lim } : {}),
       },
@@ -632,7 +647,12 @@ async function putCollaborator(c: V3Ctx): Promise<Response> {
   const [a] = await accountsForWrite(c.env, [name]);
   if (a === undefined || a.type === "Organization")
     return ghFail(404, "Not Found");
-  const out = await inviteOrAdd(c, a, { role, refs }, actor(c));
+  const paths =
+    b.paths === undefined || b.paths === null
+      ? null
+      : parsePaths(b.paths, "paths");
+  if (typeof paths === "string") return ghFail(422, paths);
+  const out = await inviteOrAdd(c, a, { role, refs, paths }, actor(c));
   if ("added" in out) return noContent();
   return ghJson(
     invitationShape(

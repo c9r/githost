@@ -162,11 +162,17 @@ async function acceptance(req: Request, env: Env, url: URL): Promise<Response> {
     const grants = [
       ...readers
         .filter((r) => !w.has(r.toLowerCase()))
-        .map((login) => ({ login, role: "read" as const, refs: null })),
+        .map((login) => ({
+          login,
+          role: "read" as const,
+          refs: null,
+          paths: null,
+        })),
       ...writers.map((login) => ({
         login,
         role: "write" as const,
         refs: null,
+        paths: null,
       })),
     ];
     const r = await createRepo(env, ACCEPTANCE_ORG, name, { grants });

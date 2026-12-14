@@ -4,6 +4,7 @@
 // a new agent's grant must lie within its creator's (a person's is everything its roles allow).
 import { TOKEN_PERMISSIONS } from "../auth/actions";
 import type { AgentGrant } from "../auth/can";
+import { parsePaths, pathsExceed } from "../auth/paths";
 import { query } from "../d1";
 import { normalizePattern } from "../patterns";
 
@@ -18,12 +19,14 @@ export type GrantInput = {
   repositories: string[] | "all";
   /** undefined: no ref restriction (the API's null or absent refs). */
   refs: string[] | undefined;
+  /** undefined: every path (the API's null or absent paths); see auth/paths.ts. */
+  paths: string[] | undefined;
   expiresAt: number | null;
 };
 
 export function parseGrant(v: unknown, now = Date.now()): GrantInput | string {
   if (v === null || typeof v !== "object" || Array.isArray(v))
-    return 'grant must be an object: {"permissions", "repositories", "refs"?, "expires_at"?}';
+    return 'grant must be an object: {"permissions", "repositories", "refs"?, "paths"?, "expires_at"?}';
   const g = v as Record<string, unknown>;
   const p = g.permissions;
   if (p === null || typeof p !== "object" || Array.isArray(p))
@@ -60,6 +63,12 @@ export function parseGrant(v: unknown, now = Date.now()): GrantInput | string {
       return `grant.refs must be a list of 1 to ${MAX_GRANT_REFS} ref patterns`;
     refs = [...new Set((g.refs as string[]).map((x) => normalizePattern(x)))];
   }
+  let paths: string[] | undefined;
+  if (g.paths !== undefined && g.paths !== null) {
+    const p = parsePaths(g.paths, "grant.paths");
+    if (typeof p === "string") return p;
+    paths = p;
+  }
   let expiresAt: number | null = null;
   if (g.expires_at !== undefined && g.expires_at !== null) {
     const raw = g.expires_at;
@@ -70,7 +79,7 @@ export function parseGrant(v: unknown, now = Date.now()): GrantInput | string {
     if (!Number.isFinite(expiresAt) || expiresAt <= now)
       return "grant.expires_at must be an ISO 8601 time in the future";
   }
-  return { permissions, repositories, refs, expiresAt };
+  return { permissions, repositories, refs, paths, expiresAt };
 }
 
 /** Repository ids by owner/name (lower case), from the directory: one D1 query. */
@@ -109,9 +118,10 @@ export async function repoNames(
 
 const LEVEL = { read: 1, write: 2 } as const;
 
-/** A grant as stored (grant_json): refs null or absent for "no ref restriction", as written before. */
-export type StoredGrant = Omit<AgentGrant, "refs"> & {
+/** A grant as stored (grant_json): refs or paths null or absent for "no restriction", as written before. */
+export type StoredGrant = Omit<AgentGrant, "refs" | "paths"> & {
   refs?: string[] | null | undefined;
+  paths?: string[] | null | undefined;
 };
 
 /**
@@ -120,15 +130,20 @@ export type StoredGrant = Omit<AgentGrant, "refs"> & {
  * closed).
  */
 export function storedGrant(g: StoredGrant): AgentGrant {
-  const { refs, ...rest } = g;
-  return refs === null || refs === undefined ? rest : { ...rest, refs };
+  const { refs, paths, ...rest } = g;
+  return {
+    ...rest,
+    ...(refs === null || refs === undefined ? {} : { refs }),
+    ...(paths === null || paths === undefined ? {} : { paths }),
+  };
 }
 
 /**
  * Whether `child` lies within `parent` (null: a person's, everything): the words naming what
  * exceeds it, or null. Permissions by level, repositories as a set (by id), refs as a set of
  * patterns (the child must keep every one the parent has, or narrower ones it lists itself, which
- * this checks as a subset), and expiry no later.
+ * this checks as a subset), paths each inside one of the parent's (a folder within a folder, or a
+ * file within either), and expiry no later.
  */
 export function exceeds(
   child: AgentGrant,
@@ -161,6 +176,15 @@ export function exceeds(
     if (extra !== undefined)
       return `ref pattern ${extra} is outside the creator's grant (${parentRefs.join(", ")})`;
   }
+  const parentPaths = parent.paths;
+  if (parentPaths !== undefined) {
+    const childPaths = child.paths;
+    if (childPaths === undefined)
+      return `paths: the creator's grant is limited to ${parentPaths.join(", ")}`;
+    const extra = pathsExceed(childPaths, parentPaths);
+    if (extra !== null)
+      return `path ${extra} is outside the creator's grant (${parentPaths.join(", ")})`;
+  }
   if (
     parent.expiresAt !== null &&
     (child.expiresAt === null || child.expiresAt > parent.expiresAt)
@@ -179,6 +203,7 @@ export function grantJson(g: AgentGrant | null, names: Map<number, string>) {
         ? "all"
         : g.repositories.map((id) => names.get(id) ?? `#${id}`),
     refs: g.refs ?? null,
+    paths: g.paths ?? null,
     expires_at:
       g.expiresAt == null ? null : new Date(g.expiresAt).toISOString(),
   };

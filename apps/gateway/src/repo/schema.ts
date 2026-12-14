@@ -21,6 +21,7 @@ import retention0001 from "../../migrations/retention/0001-due.sql";
 import ci0003 from "../../migrations/ci/0003-retention.sql";
 import access0002 from "../../migrations/access/0002-invitations.sql";
 import access0003 from "../../migrations/access/0003-team-grants-team-id.sql";
+import access0004 from "../../migrations/access/0004-paths.sql";
 import ci0004 from "../../migrations/ci/0004-archive.sql";
 import search0001 from "../../migrations/search/0001-repo.sql";
 import search0002 from "../../migrations/search/0002-involve.sql";
@@ -254,4 +255,5 @@ export const REPO_MIGRATIONS: readonly Migration[] = [
   { aspect: "queue", version: 2, name: "enqueuer-owner", sql: queue0002 },
   { aspect: "collab", version: 5, name: "pending-reviews", sql: collab0005 },
   { aspect: "ci", version: 6, name: "actor-owner", sql: ci0006 },
+  { aspect: "access", version: 4, name: "paths", sql: access0004 },
 ];

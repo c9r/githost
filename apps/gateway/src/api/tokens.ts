@@ -1,6 +1,6 @@
 // Fine-grained tokens (MODEL.md §3). GitHub has no REST API for these, so the paths are ours:
 //   GET    /api/v3/user/tokens                 the caller's tokens (never the secrets)
-//   POST   /api/v3/user/tokens                 mint one: {name, permissions, repositories, refs?, expires_at?}
+//   POST   /api/v3/user/tokens                 mint one: {name, permissions, repositories, refs?, paths?, expires_at?}
 //   DELETE /api/v3/user/tokens/:id             revoke (immediate: the next request's verify sees it)
 //   …      /api/v3/users/:login/tokens[/:id]   the same, for a Bot, by its owner (or an org owner
 //                                              of the org that owns it, or a site admin)
@@ -9,6 +9,7 @@
 import type { TokenRow } from "../accounts/account";
 import { DEFAULT_TOKEN_MS, MAX_TOKEN_MS } from "../accounts/tokens";
 import { TOKEN_PERMISSIONS } from "../auth/actions";
+import { parsePaths } from "../auth/paths";
 import type { Authenticated } from "../auth/authorize";
 import { accountStub, type Env, json } from "../env";
 import { body, fail, optStr, patterns } from "./http";
@@ -24,12 +25,20 @@ export function tokenJson(t: TokenRow, secret?: string) {
     permissions: t.permissions,
     repositories: t.repositories,
     refs: t.refs,
+    paths: t.paths,
     expires_at: iso(t.expiresAt),
     last_used_at: iso(t.lastUsedAt),
     revoked_at: iso(t.revokedAt),
     created_at: iso(t.createdAt),
     ...(secret === undefined ? {} : { token: secret }),
   };
+}
+
+/** A token's `paths` (auth/paths.ts): null (every path) when absent; 422 when malformed. */
+function pathsOf(v: unknown): string[] | null {
+  if (v === undefined || v === null) return null;
+  const p = parsePaths(v, "paths");
+  return typeof p === "string" ? fail(422, p) : p;
 }
 
 function permissions(v: unknown): Record<string, "read" | "write"> {
@@ -161,6 +170,7 @@ export async function tokenRoutes(
         v.refs === undefined || v.refs === null
           ? null
           : patterns(v.refs, "refs"),
+      paths: pathsOf(v.paths),
       expiresAt,
     });
     if (out === null) return fail(404, "not found");
