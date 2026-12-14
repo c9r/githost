@@ -1,6 +1,7 @@
 // The Tenant Domain's types (backend-types): its entity, Context and access shapes.
 // program projects/platform/notebooks/tenant-domain.md.
 import type { Env } from "../env";
+import type { Claims } from "./tenant-auth";
 
 /** The address of a Tenant: the account it's named for. */
 interface TenantRef {
@@ -37,6 +38,20 @@ interface TenantContext {
   readonly storage: DurableObjectStorage;
   readonly sql: SqlStorage;
   entity: TenantVal;
+  /** The running queue message's abort, while one runs (backend-actor preemption). */
+  activeStream: AbortController | undefined;
+}
+
+/** For operations inside the Domain: its context, and who asked (undefined: anonymous). */
+interface TenantContextAccess {
+  readonly context: TenantContext;
+  readonly claims: Claims | undefined;
+}
+
+/** For callers outside the Domain: the namespace, and the seal to send (backend-client). */
+interface TenantDomainAccess {
+  readonly TenantDomain: DurableObjectNamespace;
+  readonly token: string | undefined;
 }
 
 /** The name a Tenant's object is addressed by. */
@@ -51,5 +66,7 @@ export type {
   TenantRow as Row,
   TenantKind as Kind,
   TenantContext as Context,
+  TenantContextAccess as ContextAccess,
+  TenantDomainAccess as DomainAccess,
 };
 export { tenantObjectName as objectName };
