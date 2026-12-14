@@ -41,6 +41,16 @@ pub struct Session {
     /// off). A session adopted after a restart assumes yes; githost refuses an upload it doesn't want.
     #[serde(default = "yes")]
     pub transcripts: bool,
+    /// Where in the conversation file githost's transcript for this session begins: 0, or for a
+    /// session that resumed a stopped one, the file's length at the resume (what came before is
+    /// the earlier session's transcript).
+    #[serde(default)]
+    pub transcript_base: u64,
+    /// The githost session whose settings files the conversation was launched with, when it isn't
+    /// this one: a resume after a stop reuses the old launch's `--settings` and `--mcp-config`
+    /// paths, so this session's credentials are written there.
+    #[serde(default)]
+    pub files_of: Option<String>,
 }
 
 fn yes() -> bool {
@@ -270,7 +280,10 @@ impl Runner {
     // ---- launching ----
 
     fn files(&self, s: &Session) -> Res<(PathBuf, PathBuf)> {
-        let dir = self.home.join("sessions").join(&s.session);
+        let dir = self
+            .home
+            .join("sessions")
+            .join(s.files_of.as_deref().unwrap_or(&s.session));
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let exe = quote(&self.exe.display().to_string());
         let addr = self.helper_addr();
@@ -342,11 +355,20 @@ impl Runner {
     }
 
     fn prompt(&self, job: &Job) -> String {
-        let mut p = format!(
-            "Begin. You are {} on githost ({}).",
-            job.agent.login,
-            self.cfg.host()
-        );
+        let mut p = if job.kind == "resume" {
+            format!(
+                "You were stopped, and you're started again: this conversation goes on where it \
+                 stopped. You are {} on githost ({}), in a new session.",
+                job.agent.login,
+                self.cfg.host()
+            )
+        } else {
+            format!(
+                "Begin. You are {} on githost ({}).",
+                job.agent.login,
+                self.cfg.host()
+            )
+        };
         if let Some(g) = &job.goal {
             let repo = g["repo"].as_str().unwrap_or("");
             if let Some(n) = g["number"].as_u64() {
@@ -357,8 +379,9 @@ impl Runner {
         }
         if let Some(m) = job.message.as_deref().filter(|m| !m.trim().is_empty()) {
             p += &format!(
-                "\n\nFrom {}, who started you:\n{m}",
-                job.by.as_deref().unwrap_or("the person")
+                "\n\nFrom {}, who started you{}:\n{m}",
+                job.by.as_deref().unwrap_or("the person"),
+                if job.kind == "resume" { " again" } else { "" }
             );
         }
         p
@@ -411,6 +434,7 @@ impl Runner {
         }
         let r = match job.kind.as_str() {
             "start" => self.start(job),
+            "resume" => self.resume(job),
             "wake" => self.wake(job),
             "fresh" => self.fresh(job),
             "stop" => self.stop(job),
@@ -473,6 +497,8 @@ impl Runner {
             helper_at: None,
             transcript_offset: 0,
             transcripts: job.transcripts != Some(false),
+            transcript_base: 0,
+            files_of: None,
         };
         // The session is the runner's from here, so the helpers answer for it while it clones.
         self.with_state(|st| {
@@ -563,6 +589,91 @@ impl Runner {
             }
         }
         Ok(())
+    }
+
+    /// A stopped agent started again: the new session continues the old one's conversation in its
+    /// folder (`claude --resume <native_id>`), or, when that can't be done here, starts fresh in the
+    /// same folder and says why. Either way the ack says which (`resumed`).
+    fn resume(&self, job: &Job) -> Res<serde_json::Value> {
+        let session = job.session.clone().ok_or("a resume job needs a session")?;
+        if let Some(s) = self.state.lock().unwrap().sessions.get(&session) {
+            return Ok(
+                json!({ "ok": true, "native_id": s.native.session_id, "workdir": s.workdir, "resumed": s.files_of.is_some() }),
+            );
+        }
+        let fresh = |why: String| -> Res<serde_json::Value> {
+            let mut v = self.start(job)?;
+            v["resumed"] = json!(false);
+            v["why"] = json!(why);
+            Ok(v)
+        };
+        let Some(native_id) = job.native_id.clone().filter(|n| !n.is_empty()) else {
+            return fresh("no native id on the job".into());
+        };
+        let folder = folder_for(&self.root(), &job.agent.login)?;
+        let Ok(workdir) = folder.canonicalize() else {
+            return fresh("its folder was reclaimed".into());
+        };
+        if self.running() >= self.cfg.capacity {
+            return Err(format!(
+                "this runner is at its capacity of {} sessions",
+                self.cfg.capacity
+            ));
+        }
+        self.check_disk()?;
+        let mut s = Session {
+            session: session.clone(),
+            agent: job.agent.clone(),
+            native: Native {
+                id: String::new(),
+                session_id: native_id.clone(),
+            },
+            nonce: crate::util::hex(&crate::util::rand_bytes::<24>()),
+            workdir: workdir.clone(),
+            state: "running".into(),
+            started: now(),
+            launched_at: Some(now()),
+            helper_at: None,
+            transcript_offset: 0,
+            transcripts: job.transcripts != Some(false),
+            transcript_base: 0,
+            files_of: job.resumes.clone(),
+        };
+        let Some(old) = self.transcript_path(&s) else {
+            return fresh(format!("no conversation {native_id} in its folder"));
+        };
+        let old_len = std::fs::metadata(&old).map(|m| m.len()).unwrap_or(0);
+        s.transcript_base = old_len;
+        self.with_state(|st| {
+            st.ended.remove(&job.agent.login);
+            st.sessions.insert(session.clone(), s.clone());
+        });
+        let r = (|| {
+            self.token_for(&session)?;
+            self.clone_repos(&s, &job.repos)?;
+            let l = self.launch(&s, self.prompt(job))?;
+            self.claude.wake(&s.native, &l)
+        })();
+        match r {
+            Ok(native) => {
+                self.with_state(|st| {
+                    if let Some(x) = st.sessions.get_mut(&session) {
+                        x.native = native.clone();
+                    }
+                });
+                Ok(
+                    json!({ "ok": true, "native_id": native.session_id, "workdir": workdir, "resumed": true }),
+                )
+            }
+            Err(e) => {
+                // claude couldn't continue it: start fresh in the same folder, and say why.
+                self.with_state(|st| {
+                    st.sessions.remove(&session);
+                });
+                self.tokens.lock().unwrap().remove(&session);
+                fresh(format!("claude couldn't resume it: {e}"))
+            }
+        }
     }
 
     fn wake(&self, job: &Job) -> Res<serde_json::Value> {
@@ -747,6 +858,9 @@ impl Runner {
         });
         self.tokens.lock().unwrap().remove(session);
         let _ = std::fs::remove_dir_all(self.home.join("sessions").join(session));
+        if let Some(f) = &s.files_of {
+            let _ = std::fs::remove_dir_all(self.home.join("sessions").join(f));
+        }
         let mut v = json!({ "ok": true, "kept": kept, "swept": swept });
         if let Err(e) = stopped {
             v["stop_note"] = json!(e);
@@ -1016,9 +1130,10 @@ impl Runner {
             }
             return;
         };
-        let Ok(data) = std::fs::read(&path) else {
+        let Ok(whole) = std::fs::read(&path) else {
             return;
         };
+        let data = &whole[(s.transcript_base as usize).min(whole.len())..];
         let mut off = s.transcript_offset.min(data.len() as u64);
         // Bounded: a piece per 4 MiB, plus a few offset corrections from githost.
         for _ in 0..(data.len() >> 22) + 4 {
@@ -1124,6 +1239,8 @@ impl Runner {
                 helper_at: None,
                 transcript_offset: 0,
                 transcripts: true,
+                transcript_base: 0,
+                files_of: None,
             };
             if row.is_none() && self.transcript_path(&s).is_none() {
                 self.unresumable(

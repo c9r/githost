@@ -295,6 +295,64 @@ fn an_agent_starts_sleeps_wakes_stops_and_retires() {
         "transcript not closed"
     );
 
+    // Started again after the stop: a new session continues the stopped one's conversation in
+    // its folder, launched with the old settings paths, which now carry the new session's token.
+    fake.push_job(json!({ "id": "j3r", "kind": "resume", "agent": { "login": "alice", "name": "Alice", "email": "7+alice@noreply.githost.test" }, "session": "s-alice-2", "resumes": "s-alice-1", "native_id": native, "message": "Carry on.", "by": "owner", "repos": [{ "url": url }] }));
+    let a = ack_of(&fake, "j3r", 60);
+    assert_eq!(a["ok"], true, "{a}");
+    assert_eq!(a["resumed"], true, "{a}");
+    assert_eq!(a["native_id"].as_str(), Some(native.as_str()), "{a}");
+    assert!(
+        folder.join("work/scratch.txt").exists(),
+        "the folder isn't as it was left"
+    );
+    fake.wait_call(30, |c| {
+        c.1 == "/api/runner/sessions/s-alice-2/state" && c.2["state"] == "asleep"
+    });
+    let t2 = |f: &Fake| {
+        f.state
+            .0
+            .lock()
+            .unwrap()
+            .transcripts
+            .get("s-alice-2")
+            .map(|v| String::from_utf8_lossy(v).to_string())
+            .unwrap_or_default()
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while !t2(&fake).contains("done for now") && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    let t = t2(&fake);
+    assert!(
+        t.contains("who started you again:\\nCarry on."),
+        "the resume's prompt: {t}"
+    );
+    assert!(
+        !t.contains("Fix the thing."),
+        "the stopped session's transcript was sent again: {t}"
+    );
+    assert!(
+        t.contains("\"type\":\"mcp\",\"server\":\"githost\",\"ok\":true"),
+        "the resumed session's MCP got no token: {t}"
+    );
+    fake.push_job(json!({ "id": "j3s", "kind": "stop", "agent": { "login": "alice" }, "session": "s-alice-2", "by": "owner" }));
+    let a = ack_of(&fake, "j3s", 60);
+    assert_eq!(a["ok"], true, "{a}");
+
+    // A resume this runner can't do starts fresh in the same folder, and says why.
+    fake.push_job(json!({ "id": "j3x", "kind": "resume", "agent": { "login": "alice" }, "session": "s-alice-3", "resumes": "s-alice-2", "native_id": "00000000-0000-4000-8000-000000000000", "by": "owner" }));
+    let a = ack_of(&fake, "j3x", 60);
+    assert_eq!(a["ok"], true, "{a}");
+    assert_eq!(a["resumed"], false, "{a}");
+    assert!(
+        a["why"].as_str().unwrap().starts_with("no conversation"),
+        "{a}"
+    );
+    assert_ne!(a["native_id"].as_str(), Some(native.as_str()), "{a}");
+    fake.push_job(json!({ "id": "j3y", "kind": "stop", "agent": { "login": "alice" }, "session": "s-alice-3", "by": "owner" }));
+    assert_eq!(ack_of(&fake, "j3y", 60)["ok"], true);
+
     // Retire: the folder is removed, with a record.
     fake.push_job(
         json!({ "id": "j4", "kind": "retire", "agent": { "login": "alice" }, "by": "owner" }),
