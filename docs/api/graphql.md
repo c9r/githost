@@ -23,7 +23,7 @@ GitHub's GraphQL API, the subset `gh` sends (pinned gh 2.107.0: repo view/clone/
 | `first` or `last` on a connection whose `nodes` or `edges` are selected | required, 1–100 | `MISSING_PAGINATION_BOUNDARIES`, `EXCESSIVE_PAGINATION` |
 | Nodes: each connection's `first`/`last` times its parents' | ≤ 100,000 | `MAX_NODE_LIMIT_EXCEEDED` |
 | Depth (introspection exempt) | ≤ 12 | `MAX_DEPTH_EXCEEDED` |
-| Repositories per request | ≤ 3 | `RESOURCE_LIMITS_EXCEEDED` |
+| Repositories per request, counting every node id in the arguments however long the list | ≤ 3 | `RESOURCE_LIMITS_EXCEEDED` |
 | Worst-case subrequests: authorize (1 + 2 per repository) plus each route the query can reach, at that route's audited ceiling | ≤ 10 (the program holds every route to 10 of the 16-subrequest budget) | `RESOURCE_LIMITS_EXCEEDED` |
 | A field that needs its own route call (comments, reviews, a pull request's merge state, status checks) under a list of more than one object | refused | `RESOURCE_LIMITS_EXCEEDED` |
 

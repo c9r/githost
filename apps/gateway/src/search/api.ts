@@ -20,6 +20,8 @@ const TEXT_MATCH = "application/vnd.github.text-match+json";
 export interface EngineQueryResult {
   total_count: number;
   incomplete_results: boolean;
+  /** Files in what was searched indexed by path only (over 1 MiB, binary or minified). */
+  path_only?: number | undefined;
   items: {
     repo: string;
     path: string;
@@ -27,6 +29,10 @@ export interface EngineQueryResult {
     language: string | null;
     score: number;
     matches: { line: number; text: string; ranges: [number, number][] }[];
+    /** Every matching line, of which `matches` shows the first 5. */
+    match_lines?: number | undefined;
+    /** False when the file is indexed by path only: its content can't match. */
+    content_indexed?: boolean | undefined;
   }[];
 }
 
@@ -175,6 +181,10 @@ export async function searchApi(
     incomplete_results:
       result.incomplete_results || behind || unindexed.length > 0,
     ...(unindexed.length > 0 ? { unindexed: unindexed.map(fullOf) } : {}),
+    // Ours: files a content query can't match, indexed by path only (docs/api/code.md).
+    ...((result.path_only ?? 0) > 0
+      ? { path_only_files: result.path_only }
+      : {}),
     items: result.items.map((it) => {
       const api = apiUrl(origin, it.repo);
       const ref = commits.get(it.repo) ?? "";
@@ -189,6 +199,12 @@ export async function searchApi(
         repository: repoObject(origin, it.repo),
         score: it.score,
         language: it.language,
+        ...(it.content_indexed === false ? { path_only: true } : {}),
+        ...(textMatch &&
+        it.match_lines !== undefined &&
+        it.match_lines > it.matches.length
+          ? { text_matches_omitted: it.match_lines - it.matches.length }
+          : {}),
         ...(textMatch
           ? {
               text_matches: it.matches.map((m) => ({

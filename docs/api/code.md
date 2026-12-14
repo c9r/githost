@@ -141,7 +141,17 @@ As [GitHub's `/search/code`](https://docs.github.com/rest/search/search#search-c
 - **Text matches:** with `Accept: application/vnd.github.text-match+json`, each item has
   `text_matches: [{object_url, object_type: "FileContent", property: "content", fragment, line, matches: [{text, indices: [start, end]}]}]`:
   one entry per matching line (at most 5 per file), `indices` in UTF-16 code units of
-  `fragment`, and `line` (1-based, our addition).
+  `fragment`, and `line` (1-based, our addition). A file with more matching lines than that
+  says how many it left out in `text_matches_omitted` (ours), counted among each term's first
+  1,000 matches in the file. A line longer than 1,000 characters is cut to a window around its
+  first match.
+- **What's indexed:** a file's content is searchable when it's text of at most 1 MiB. A larger
+  file, a binary one (a NUL byte in its first 8 KiB), or a minified one (lines averaging over
+  4,096 bytes) is indexed by path only, so a word in its content never matches it, though its path can. (GitHub doesn't
+  index files over 384 KB.) An item matched only by path that way says `path_only: true`
+  (ours), and the answer counts every such file in what it searched as `path_only_files`
+  (ours, left out when there are none), so a search that found nothing in them says they
+  were there.
 - **Paging:** `per_page` ≤ 100; only the first 1000 results are available (422 past that).
   `Link` has `prev`, `next`, `last` and `first` as GitHub's.
 - **Cost:** your credential check 1, each named repository 1 (access and its index's manifest),
