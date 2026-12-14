@@ -162,8 +162,11 @@ export const repoParam = (p: Record<string, string | undefined>) =>
 /** `/<login>`: a user's profile, as on GitHub. Users, agents and organizations share one namespace,
  *  so any login works here: an organization's page renders, and an agent's redirects to agentPath. */
 export const profilePath = (login: string) => `/${seg(login)}`;
-/** `/agents/<login>`: an agent's page. A user's login here answers 301 to profilePath. */
-export const agentPath = (login: string) => `/agents/${seg(login)}`;
+/**
+ * `/agents/<login>`: an agent's page; an owned agent's is `/agents/<owner>/<name>` (pages/agents/
+ * [owner]/[name].astro). A user's login here answers 301 to profilePath.
+ */
+export const agentPath = (login: string) => `/agents/${repoSeg(login)}`;
 /** An agent's Sessions tab, with an optional form or confirmation (`start`, `goal`, `confirm=stop`). Target: `/agents/<name>?tab=sessions…`. */
 export const sessionsPath = (login: string, q: Record<string, string> = {}) =>
   `${agentPath(login)}?${new URLSearchParams({ tab: "sessions", ...q })}`;
