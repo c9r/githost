@@ -1,13 +1,7 @@
 // Collab's issues and pull requests in platform's /api/v3 router (api/v3.ts): the same handlers
 // as /api/repos/:repo/… (api.ts dispatches those), with the router's context mapped onto
 // CollabCtx. The router has run authorize() and can(route.action) before a handler runs.
-import {
-  association,
-  pathGate,
-  pathsWritable,
-  refScopes,
-  roleOf,
-} from "../auth/can";
+import { association, pathGate, refScopes, roleOf } from "../auth/can";
 import { repoHtmlUrl, repoName, repoRef } from "../accounts/names";
 import { teamIdsOf, teamsOf } from "../pulls/owners";
 import { conditional, GhError, type Route, type V3Ctx } from "../api/v3";
@@ -56,16 +50,6 @@ export function collabCtxV3(c: V3Ctx): CollabCtx {
     owner: p.owner,
     paths: pathGate(c.subject, p, roleOf(c.subject, p)),
     isProtected: (r) => matchesAny(r, p.protected),
-    writePaths: (paths, toDefault) => {
-      const r = pathsWritable(
-        c.subject,
-        p,
-        roleOf(c.subject, p) ?? "read",
-        paths,
-        { complete: true, toDefault },
-      );
-      return r.ok ? null : r.reason;
-    },
     association: () => association(c.subject, p),
     // The answer depends on the caller's access too (the viewer block, gate's code owners): their
     // role, ref scopes, token limits and teams join the Repo DO's version.

@@ -10,7 +10,6 @@ import {
   inRepository,
   pathScopes,
   pathsAllowed,
-  pathsWritable,
   pathGate,
 } from "./auth/can";
 import { CODE_AREAS, codeApi } from "./code/routes";
@@ -428,17 +427,6 @@ function collabCtx(req: Request, c: Ctx, url: URL): Omit<CollabCtx, "params"> {
     paths: pathGate(c.auth.subject, c.auth.policy, c.auth.role()),
     isProtected: (ref: string) =>
       matchesAny(ref, c.auth.policy?.protected ?? []),
-    writePaths: (paths, toDefault) => {
-      if (c.auth.policy === null) return null;
-      const r = pathsWritable(
-        c.auth.subject,
-        c.auth.policy,
-        c.auth.role() ?? "read",
-        paths,
-        { complete: true, toDefault },
-      );
-      return r.ok ? null : r.reason;
-    },
     association: () => association(c.auth.subject, c.auth.policy),
     conditional: async () => ({ notModified: null, headers: {} }),
     ...assignableHere(
