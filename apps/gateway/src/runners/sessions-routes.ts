@@ -118,11 +118,16 @@ export const sessionOut = (agent: string, s: SessionRow) => ({
   unheard_since: iso(s.unheardAt),
   // Its role (V11), and the guide read for it from its program at a commit: the text while it lives.
   ...(s.guide !== undefined
-    ? { role: s.guide?.role ?? null, guide: guideOut(s.guide) }
+    ? { role: s.guide?.role ?? null, guide: guideOut(s.guide, s.startedAt) }
     : {}),
 });
 
-export const guideOut = (g: GuideRow | null) =>
+/**
+ * A role set at the start is `set_at` the session's `started_at`; one set anew is in milliseconds,
+ * and later than the last (SessionsSql.setGuide), so a plugin that says each `set_at` once says a
+ * recast within the same second too.
+ */
+export const guideOut = (g: GuideRow | null, startedAt: number) =>
   g === null
     ? null
     : {
@@ -132,7 +137,10 @@ export const guideOut = (g: GuideRow | null) =>
         files: g.files,
         cut: g.cut,
         text: g.text,
-        set_at: iso(g.setAt),
+        set_at:
+          g.setAt === startedAt
+            ? iso(g.setAt)
+            : new Date(g.setAt).toISOString(),
         set_by: g.setBy,
       };
 

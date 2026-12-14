@@ -103,7 +103,11 @@ export interface GuideRow {
   readonly setBy: string;
 }
 
-/** Record (or set anew) a session's role and guide. */
+/**
+ * Record (or set anew) a session's role and guide. Set anew, its `set_at` is later than the last
+ * one's even within the same millisecond: what the plugin says the role by (sessions-routes.ts,
+ * guideOut).
+ */
 export function setGuide(
   sql: SqlStorage,
   session: string,
@@ -119,7 +123,7 @@ export function setGuide(
   now: number,
 ): void {
   sql.exec(
-    "INSERT INTO session_guides (session, role, program, commit_id, files, cut, text, set_at, set_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (session) DO UPDATE SET role = excluded.role, program = excluded.program, commit_id = excluded.commit_id, files = excluded.files, cut = excluded.cut, text = excluded.text, set_at = excluded.set_at, set_by = excluded.set_by",
+    "INSERT INTO session_guides (session, role, program, commit_id, files, cut, text, set_at, set_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (session) DO UPDATE SET role = excluded.role, program = excluded.program, commit_id = excluded.commit_id, files = excluded.files, cut = excluded.cut, text = excluded.text, set_at = MAX(excluded.set_at, session_guides.set_at + 1), set_by = excluded.set_by",
     session,
     g.role,
     g.program,

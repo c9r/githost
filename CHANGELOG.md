@@ -11,6 +11,7 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
+- **Fix — roles:** a session's role recast within a second of the last is now said to the agent. A guide's `set_at` goes out in milliseconds once set anew, each later than the last; a role set at the start keeps `started_at` ([docs/api/runners.md](docs/api/runners.md)). No action needed.
 - **Fix — waking:** a wake that fails (an Account or runner call down) is retried after 2, 10, then 30 seconds rather than at once, and one that still fails goes to `githost-dead`, which logs the agent it was for; before, it was dropped without a trace. **Config:** the generated wrangler config gives `githost-wake` a `dead_letter_queue`; nothing to set.
 - **Fix — runners:** a runner's moves reach the agent in the order the runner made them. Two passes telling them at once could send an older move after a newer one, leaving a session shown running after its runner said it slept. They now run one at a time. No action needed.
 - **Fix — runners:** a runner's report taken before it leased a wake no longer puts the waking session back to asleep for a few seconds (and, since a move to asleep ends its take, wakes it again). A session with a job in flight waits for that job's answer, as starting and stopping ones do. No action needed.

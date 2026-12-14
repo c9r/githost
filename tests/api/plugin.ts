@@ -227,9 +227,7 @@ export async function run(t: Helpers): Promise<void> {
           new RegExp(`your session's goal was cleared by ${maya.name}$`),
         );
 
-        // A new role: said once as the session wakes, its guide in the system prompt. Its
-        // set_at is in whole seconds, like the start's: a second on, so the two differ.
-        await new Promise((r) => setTimeout(r, 1100));
+        // A new role: said once as the session wakes, its guide in the system prompt.
         await ok("PATCH", `/api/v3/users/${scribe}/sessions/${started.id}`, {
           auth: bearer(maya),
           body: { role: "editor" },
@@ -248,6 +246,18 @@ export async function run(t: Helpers): Promise<void> {
         );
         assert.equal(await new Courier(port(s.host)).begin(), true);
         assert.equal(s.transcript.length, 3, "a restart doesn't say it again");
+        // Recast again at once, well within the same second: said again all the same.
+        await ok("PATCH", `/api/v3/users/${scribe}/sessions/${started.id}`, {
+          auth: bearer(maya),
+          body: { role: "editor" },
+        });
+        assert.equal(await new Courier(port(s.host)).begin(), true);
+        assert.equal(
+          s.transcript.length,
+          4,
+          "a recast in the same second, said",
+        );
+        assert.notEqual(s.transcript[3], s.transcript[2]);
 
         // Metering, as a runner's session does it: the runner takes the start, and the session's
         // own token (all a runner session's MCP connection holds) reports what each turn used.
@@ -303,11 +313,10 @@ export async function run(t: Helpers): Promise<void> {
             id: string;
             reported_usage: {
               activity: string;
-              turns: number;
               models: {
                 model: string;
-                requests: number;
-                input_tokens: number;
+                uncached_input_tokens: number;
+                cached_input_tokens: number;
               }[];
             } | null;
           }[];
@@ -319,8 +328,8 @@ export async function run(t: Helpers): Promise<void> {
         );
         assert.equal(mine.reported_usage?.activity, "idle");
         assert.deepEqual(
-          [opus?.requests, opus?.input_tokens],
-          [1, 1000],
+          [opus?.uncached_input_tokens, opus?.cached_input_tokens],
+          [1300, 5000],
           "counted once",
         );
         await own.client.close();
