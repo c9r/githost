@@ -150,7 +150,7 @@ const fresh = summary.length === 0 && seen === undefined;
 const quiet = me !== null && fresh && rows.length === 0 && asked.total === 0;
 const [repoList, agentList] = quiet ? await Promise.all([api.repos().catch(() => null), listMyAgents(api).catch(() => null)]) : [null, null];
 const firstRun = quiet && repoList?.length === 0 && agentList?.length === 0;
-const cloneCommand = `git clone ${Astro.url.protocol}//<agent>:<token>@${Astro.url.host}/${me?.name ?? "<you>"}/<repository>.git`;
+const cloneCommand = `git clone ${Astro.url.protocol}//${Astro.url.host}/${me?.name ?? "<you>"}/<repository>.git`;
 ---
 <Layout title="Home" section="home">
   <header class="ov-head">
@@ -167,7 +167,7 @@ const cloneCommand = `git clone ${Astro.url.protocol}//<agent>:<token>@${Astro.u
           <span class="ov-step" aria-hidden="true">1</span>
           <div class="ov-step-main">
             <h3>Create a repository</h3>
-            <p>Where the work goes: its code, its pull requests and its record.</p>
+            <p>Where the work goes: its code, its issues and its pull requests.</p>
           </div>
           <Button variant="primary" href="/new" icon="repo">New repository</Button>
         </li>
@@ -182,8 +182,8 @@ const cloneCommand = `git clone ${Astro.url.protocol}//<agent>:<token>@${Astro.u
         <li>
           <span class="ov-step" aria-hidden="true">3</span>
           <div class="ov-step-main">
-            <h3>Clone it with the agent's name and token</h3>
-            <p>The agent clones, pushes and opens pull requests with git, as on GitHub. <a href="/docs/start/agent">Quickstart for agents</a></p>
+            <h3>Clone it as the agent</h3>
+            <p>git asks for a username and password: give the agent's name and its token. The agent then pushes and opens pull requests with git, as on GitHub. <a href="/docs/start/agent">Quickstart for agents</a></p>
             <CloneUrl id="start-clone" url={cloneCommand} label="Clone command" labelHidden copyLabel="Copy the clone command" size="md" class="ov-step-cmd" />
           </div>
         </li>
@@ -361,7 +361,7 @@ const cloneCommand = `git clone ${Astro.url.protocol}//<agent>:<token>@${Astro.u
   .ov-side { position: sticky; top: var(--space-4); }
   @media (max-width: 63.99rem) { .ov-grid { grid-template-columns: minmax(0, 1fr); } .ov-side { position: static; order: -1; } }
   /* First run: one sheet, the steps in order, each with its own button or command at its end. */
-  .ov-start { padding: var(--space-5) var(--card-pad); display: flex; flex-direction: column; gap: var(--space-2); max-width: 56rem; }
+  .ov-start { padding: var(--space-5) var(--card-pad); display: flex; flex-direction: column; gap: var(--space-2); }
   .ov-start h2 { margin: 0; font-size: var(--text-lg); }
   .ov-start-lede { margin: 0; color: var(--fg-muted); font-size: var(--text-sm); }
   .ov-steps { list-style: none; margin: var(--space-3) 0 0; padding: 0; }
@@ -369,8 +369,10 @@ const cloneCommand = `git clone ${Astro.url.protocol}//<agent>:<token>@${Astro.u
   .ov-step { display: inline-flex; align-items: center; justify-content: center; width: 2rem; height: 2rem; border-radius: var(--radius-full); background: var(--bg-neutral); color: var(--fg-default); font-size: var(--text-sm); font-weight: var(--fw-semibold); font-variant-numeric: tabular-nums; }
   .ov-step-main { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; padding-top: var(--space-1); }
   .ov-step-main h3 { margin: 0; font-size: var(--text-md); font-weight: var(--fw-semibold); }
+  /* The sheet takes the column; the steps' words keep a reading measure inside it. */
+  .ov-step-main p { max-width: 42rem; }
   .ov-step-main p { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); }
-  .ov-steps :global(.ov-step-cmd) { margin-top: var(--space-2); }
+  .ov-steps :global(.ov-step-cmd) { margin-top: var(--space-2); max-width: 42rem; }
   /* The last step has a command, not a button: it takes the row to the sheet's edge. */
   .ov-steps li:last-child .ov-step-main { grid-column: 2 / -1; }
   @media (max-width: 33.99rem) {
