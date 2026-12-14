@@ -39,7 +39,7 @@
     "oxlint": "1.97.0",
     "oxlint-tsgolint": "7.0.2009",
     "pixelmatch": "^7.2.0",
-    "playwright-core": "^1.65.2",
+    "playwright-core": "^1.66.0",
     "pngjs": "^7.0.0",
     "typescript": "7.0.2"
   }
