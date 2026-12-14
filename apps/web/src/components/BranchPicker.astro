@@ -1,10 +1,11 @@
 ---
 /**
  * The branch picker: one button showing the current branch or tag that opens a list of the
- * repository's branches and tags. Each is a link, so choosing one navigates. It's a native
- * <details> (a Menu: Enter or Space opens it, Escape closes it and returns focus), and it works
- * without JavaScript: the whole list shows and scrolls. With JavaScript a filter field at its top
- * narrows the list as you type. Styles: styles/components/branch-picker.css.
+ * repository's branches and tags. Each is a link, so choosing one navigates. It's a Menu, a
+ * button and a native popover (Enter or Space opens it; Escape or a tap elsewhere closes it and
+ * returns focus), and it works without JavaScript: the whole list shows and scrolls. With
+ * JavaScript a filter field at its top narrows the list as you type, and has focus when it opens.
+ * Styles: styles/components/branch-picker.css.
  *
  * @example
  * <BranchPicker current="main" defaultBranch="main" branches={["main", "docs/folding"]} tags={["v1.0.0"]}
@@ -26,7 +27,7 @@ interface Props {
   /** What the list is for, as its heading and the button's accessible description. */
   label?: string;
   align?: "start" | "end";
-  /** Render open (the component library shows it this way). */
+  /** Render the panel in place, showing, with no popover (the component library shows it this way). */
   open?: boolean;
   class?: string;
 }
@@ -37,13 +38,19 @@ const isCommit = !isTag && !branches.includes(short) && /^[0-9a-f]{7,40}$/.test(
 const shown = isCommit ? short.slice(0, 8) : short;
 const id = `bp-${Math.random().toString(36).slice(2, 8)}`;
 ---
-<details class:list={["menu", "bpick", cls]} data-menu data-bpick open={open}>
-  <summary class="btn btn-sm has-caret bpick-btn" aria-describedby={`${id}-k`}>
+<div class:list={["menu", "bpick", cls]} data-bpick>
+  <button
+    type="button"
+    class="menu-btn btn btn-sm has-caret bpick-btn"
+    popovertarget={open ? undefined : `${id}-p`}
+    aria-expanded={open ? "true" : undefined}
+    aria-describedby={`${id}-k`}
+  >
     <Icon name={isTag ? "tag" : isCommit ? "git-commit" : "git-branch"} />
     <span class="bpick-cur"><span class="sr-only">{isTag ? "Tag" : isCommit ? "Commit" : "Branch"}: </span>{shown}</span>
     <Icon name="triangle-down" class="caret" />
-  </summary>
-  <div class:list={["menu-panel", "bpick-panel", `align-${align}`]}>
+  </button>
+  <div id={`${id}-p`} class:list={["menu-panel", "bpick-panel", `align-${align}`]} popover={open ? undefined : "auto"}>
     <p class="bpick-title" id={`${id}-k`}>{label}</p>
     <div class="bpick-find" hidden>
       <label for={`${id}-q`} class="sr-only">Filter branches and tags</label>
@@ -79,10 +86,10 @@ const id = `bp-${Math.random().toString(36).slice(2, 8)}`;
     </div>
     {all && <p class="bpick-foot"><a href={all}>View all branches</a></p>}
   </div>
-</details>
+</div>
 <script>
   // The filter: shown only with JavaScript; narrows both lists as you type, and says when nothing matches.
-  for (const d of document.querySelectorAll<HTMLDetailsElement>("details[data-bpick]")) {
+  for (const d of document.querySelectorAll<HTMLElement>("[data-bpick]")) {
     const find = d.querySelector<HTMLElement>(".bpick-find");
     const q = d.querySelector<HTMLInputElement>(".bpick-q");
     const none = d.querySelector<HTMLElement>(".bpick-none");
@@ -112,6 +119,10 @@ const id = `bp-${Math.random().toString(36).slice(2, 8)}`;
       e.preventDefault();
       d.querySelector<HTMLAnchorElement>(".bpick-lists li:not([hidden]) a")?.click();
     });
-    d.addEventListener("toggle", () => { if (d.open) q.focus(); });
+    // Opening it puts focus in the filter, ready to type.
+    const panel = d.querySelector<HTMLElement>(".menu-panel[popover]");
+    panel?.addEventListener("toggle", () => {
+      if (panel.matches(":popover-open")) q.focus();
+    });
   }
 </script>

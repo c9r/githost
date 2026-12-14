@@ -380,8 +380,8 @@ summary.avatar-btn {
   filter: brightness(1.1);
 }
 
-/* ---- Menus: Menu.astro (a button and a popover panel) and the details[data-menu] still on
-   <details> (BranchPicker; the drawer is its own, below). */
+/* ---- Menus: Menu.astro and BranchPicker (a button and a popover panel). The navigation drawer
+   is still a details[data-menu], below. */
 .menu {
   position: relative;
 }
