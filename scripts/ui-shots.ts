@@ -450,82 +450,70 @@ const STATES = ["rest", "hover", "focus", "active"];
 type Clip = { x: number; y: number; w: number; h: number };
 const README_SHOTS: {
   id: string;
-  theme: "light" | "dark";
   width: number;
+  /** The files' stem: `<to>.<theme>.webp` for the hero, else `<to>.<theme>.<width>.webp` and its thumbnail. */
   to: string;
   clip?: Clip | undefined;
-  thumb?: string | undefined;
+  /** A grid image: the whole page, and the clip as its 16:10 thumbnail (`<to>.<theme>.thumb.webp`). */
+  thumb?: boolean | undefined;
 }[] = [
   // The hero: the Overview's head, its counts line, and Agent activity beside Open questions, at 1024
-  // wide (it follows the reader's theme in the README).
+  // wide. Every image comes in both themes: the README and the front page follow the reader's.
   {
     id: "needs-you",
-    theme: "light",
     width: 1024,
-    to: "hero.light.webp",
-    clip: { x: 0, y: 0, w: 1024, h: 590 },
-  },
-  {
-    id: "needs-you",
-    theme: "dark",
-    width: 1024,
-    to: "hero.dark.webp",
+    to: "hero",
     clip: { x: 0, y: 0, w: 1024, h: 590 },
   },
   // The grid, in the README's order, each clip what its caption says.
-  // A run: the checks on an agent's push, and their log (the hero is already the Overview).
+  // The status, its Waiting on, and the projects beneath.
   {
-    id: "job-failed",
-    theme: "light",
+    id: "record",
     width: 1440,
-    to: "run.light.1440.webp",
-    thumb: "run.light.thumb.webp",
-    clip: { x: 92, y: 185, w: 1002, h: 626 },
+    to: "record",
+    thumb: true,
+    clip: { x: 92, y: 200, w: 930, h: 556 },
   },
-  // The pull request's head, builder-7 for ines, through the start of rhea's review.
+  // The board's head and its columns' tops, at 1024 so its cards read at the README's 420 wide.
   {
-    id: "pull-branch",
-    theme: "dark",
-    width: 1440,
-    to: "pull.dark.1440.webp",
-    thumb: "pull.dark.thumb.webp",
-    clip: { x: 92, y: 120, w: 920, h: 575 },
+    id: "board",
+    width: 1024,
+    to: "board",
+    thumb: true,
+    clip: { x: 0, y: 170, w: 1024, h: 640 },
   },
   // From the path above the question through both options: who it asks, what, and the choices.
   {
     id: "decision",
-    theme: "dark",
     width: 390,
-    to: "decision.dark.390.webp",
-    thumb: "decision.dark.thumb.webp",
+    to: "decision",
+    thumb: true,
     clip: { x: 0, y: 168, w: 390, h: 522 },
   },
-  // Todo and Doing, with the board's head.
+  // A run: githost's failing links beside builder-7's own report, and the broken link in the diff,
+  // at 1024 so its text reads at the README's 420-wide thumbnail.
   {
-    id: "board",
-    theme: "light",
+    id: "commit-links",
+    width: 1024,
+    to: "run",
+    thumb: true,
+    clip: { x: 0, y: 236, w: 1024, h: 640 },
+  },
+  // The pull request's head, builder-7 for ines, through ines's comment on its line.
+  {
+    id: "pull-radius",
     width: 1440,
-    to: "board.light.1440.webp",
-    thumb: "board.light.thumb.webp",
-    clip: { x: 92, y: 170, w: 820, h: 512 },
+    to: "pull",
+    thumb: true,
+    clip: { x: 92, y: 175, w: 920, h: 575 },
   },
   // The identity card beside Recent work and the latest activity.
   {
     id: "agent-busy",
-    theme: "light",
     width: 1440,
-    to: "agent.light.1440.webp",
-    thumb: "agent.light.thumb.webp",
-    clip: { x: 92, y: 72, w: 830, h: 519 },
-  },
-  // The status, its own For you included.
-  {
-    id: "record",
-    theme: "dark",
-    width: 1440,
-    to: "record.dark.1440.webp",
-    thumb: "record.dark.thumb.webp",
-    clip: { x: 92, y: 200, w: 930, h: 556 },
+    to: "agent",
+    thumb: true,
+    clip: { x: 92, y: 72, w: 1000, h: 625 },
   },
 ];
 /** The README's shots are at 2x: each crop reads where GitHub shows it smaller. */
@@ -539,8 +527,18 @@ const CHANGELOG_SHOTS: {
   el: string;
   to: string;
   pad?: number | undefined;
+  /** At most this tall (css px) from the box's top: a long page's head, as the README's thumbnail cuts it. */
+  maxH?: number | undefined;
 }[] = [
-  { id: "board", width: 1024, el: ".board-cols", to: "board", pad: 24 },
+  // The columns' tops: the long Todo column would make it tall and small on a phone.
+  {
+    id: "board",
+    width: 1024,
+    el: ".board-cols",
+    to: "board",
+    pad: 24,
+    maxH: 450,
+  },
   {
     id: "project",
     width: 1024,
@@ -582,9 +580,7 @@ const CHANGELOG_SHOTS: {
 const VIEWS = opt("--views")?.split(",");
 const wanted = (id: string, theme: string, width: number) =>
   README
-    ? README_SHOTS.some(
-        (r) => r.id === id && r.theme === theme && r.width === width,
-      )
+    ? README_SHOTS.some((r) => r.id === id && r.width === width)
     : CHANGELOG
       ? CHANGELOG_SHOTS.some((c) => c.id === id && c.width === width)
       : VIEWS === undefined || VIEWS.includes(`${theme}.${width}`);
@@ -908,7 +904,7 @@ try {
             (c) => c.id === s.id && c.width === width,
           )) {
             const clip = await page.evaluate(
-              ({ el, pad, width }) => {
+              ({ el, pad, width, maxH }) => {
                 scrollTo(0, 0);
                 const boxes = [...document.querySelectorAll(el)].map((e) =>
                   e.getBoundingClientRect(),
@@ -931,10 +927,15 @@ try {
                   x: Math.floor(x),
                   y: Math.floor(y),
                   width: Math.ceil(right - x),
-                  height: Math.ceil(bottom - y),
+                  height: Math.ceil(Math.min(bottom - y, maxH)),
                 };
               },
-              { el: c.el, pad: c.pad ?? 0, width },
+              {
+                el: c.el,
+                pad: c.pad ?? 0,
+                width,
+                maxH: c.maxH ?? Number.POSITIVE_INFINITY,
+              },
             );
             if (clip === undefined) {
               bad++;
@@ -1368,21 +1369,25 @@ async function readmeImages(dir: string) {
           w: c.w * README_SCALE,
           h: c.h * README_SCALE,
         };
-  for (const r of README_SHOTS) {
-    const from = `${r.id}.${r.theme}.${r.width}.png`;
-    // The hero is its clip; a grid image is its whole page, and its thumbnail the clip at 16:10.
-    if (r.thumb === undefined) await webp(from, r.to, { clip: px(r.clip) });
-    else {
-      await webp(from, r.to, {});
-      await webp(from, r.thumb, { clip: px(r.clip), aspect: 16 / 10 });
+  const files = (r: (typeof README_SHOTS)[number], theme: string) =>
+    r.thumb === true
+      ? [`${r.to}.${theme}.${r.width}.webp`, `${r.to}.${theme}.thumb.webp`]
+      : [`${r.to}.${theme}.webp`];
+  for (const r of README_SHOTS)
+    for (const theme of THEMES) {
+      const from = `${r.id}.${theme}.${r.width}.png`;
+      const [to, thumb] = files(r, theme);
+      // The hero is its clip; a grid image is its whole page, and its thumbnail the clip at 16:10.
+      if (thumb === undefined) await webp(from, to!, { clip: px(r.clip) });
+      else {
+        await webp(from, to!, {});
+        await webp(from, thumb, { clip: px(r.clip), aspect: 16 / 10 });
+      }
     }
-  }
   await page.close();
-  // Only these files: an image the README no longer shows goes.
+  // Only these files: an image the README and the front page no longer show goes.
   const keep = new Set(
-    README_SHOTS.flatMap((r) =>
-      r.thumb !== undefined ? [r.to, r.thumb] : [r.to],
-    ),
+    README_SHOTS.flatMap((r) => THEMES.flatMap((t) => files(r, t))),
   );
   for (const f of readdirSync(join(root, "docs/screenshots")))
     if (f.endsWith(".webp") && !keep.has(f))
