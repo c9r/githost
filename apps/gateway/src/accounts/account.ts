@@ -48,6 +48,7 @@ import account0009 from "../../migrations/account/0009-connectors.sql";
 import account0010 from "../../migrations/account/0010-teams-by-id.sql";
 import account0011 from "../../migrations/account/0011-token-paths.sql";
 import account0012 from "../../migrations/account/0012-org-type.sql";
+import account0013 from "../../migrations/account/0013-notice-pages.sql";
 import {
   type CodeRequest,
   type Connection,
@@ -511,12 +512,6 @@ function accountBaseline(sql: SqlStorage): void {
       revoked_at INTEGER,
       created_at INTEGER NOT NULL
     );
-    CREATE TABLE IF NOT EXISTS notice_pages (
-      event TEXT PRIMARY KEY,
-      title TEXT NOT NULL,
-      url TEXT NOT NULL,
-      after TEXT NOT NULL
-    );
     CREATE TABLE IF NOT EXISTS members (
       login_lc TEXT PRIMARY KEY,
       login TEXT NOT NULL,
@@ -624,6 +619,8 @@ export const ACCOUNT_MIGRATIONS: readonly Migration[] = [
   { aspect: "account", version: 11, name: "token-paths", sql: account0011 },
   // The account's type in its events' identity, for a tenant to tell an org's own events (orgApplied).
   { aspect: "account", version: 12, name: "org-type", sql: account0012 },
+  // An org notice paged across alarm turns (noticeWork).
+  { aspect: "account", version: 13, name: "notice-pages", sql: account0013 },
   // Billing (src/billing) and the actor queue its webhook events go through (accounts/queue).
   ...QueueSql.migrations,
   ...BillingSql.migrations,
