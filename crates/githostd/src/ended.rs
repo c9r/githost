@@ -233,8 +233,8 @@ fn keep_inner(
     let advertised = advertise(http, &url, ctx)?;
     let haves: Vec<ObjectId> = advertised
         .iter()
+        .map(|(_, o)| *o)
         .filter(|o| repo.has_object(*o))
-        .copied()
         .collect();
     let hidden = commits_from(&repo, &haves);
 
@@ -266,6 +266,19 @@ fn keep_inner(
                 }
             }
         }
+    }
+    // The folder's branch behind githost's (work pushed another way, through githost's tools,
+    // never fetched): the snapshot is the folder as it was, and says so.
+    if let (Some(b), Some(h)) = (&head_name, head)
+        && let Some((_, rid)) = advertised
+            .iter()
+            .find(|(n, _)| *n == format!("refs/heads/{b}"))
+        && *rid != h
+        && !(repo.has_object(*rid) && commits_from(&repo, &[h]).contains(rid))
+    {
+        k.notes.push(format!(
+            "githost's {b} is at {rid}, which this folder's clone doesn't have: commits pushed another way aren't in this snapshot"
+        ));
     }
     let unpushed: Vec<(String, ObjectId)> = tips
         .iter()
@@ -424,7 +437,8 @@ fn pkt_lines(mut b: &[u8]) -> Res<Vec<Vec<u8>>> {
     Ok(out)
 }
 
-fn advertise(http: &ureq::Agent, url: &str, ctx: &Ctx) -> Res<Vec<ObjectId>> {
+/// githost's refs for the repository: (name, id), as receive-pack advertises them.
+fn advertise(http: &ureq::Agent, url: &str, ctx: &Ctx) -> Res<Vec<(String, ObjectId)>> {
     let u = format!("{url}/info/refs?service=git-receive-pack");
     let mut r = http
         .get(&u)
@@ -441,7 +455,14 @@ fn advertise(http: &ureq::Agent, url: &str, ctx: &Ctx) -> Res<Vec<ObjectId>> {
         if let Ok(id) = ObjectId::from_hex(&l[..40])
             && !id.is_null()
         {
-            out.push(id);
+            let rest = String::from_utf8_lossy(&l[40..]);
+            let name = rest
+                .trim_start()
+                .split(['\0', '\n', ' '])
+                .next()
+                .unwrap_or("")
+                .to_string();
+            out.push((name, id));
         }
     }
     Ok(out)

@@ -64,6 +64,12 @@ impl Row {
             _ => false,
         }
     }
+
+    /// The harness says the session isn't in a turn: not `working`, not `busy`. (Mid-turn,
+    /// even on a long tool call, it's working.)
+    pub fn idle(&self) -> bool {
+        self.state.as_deref() != Some("working") && self.status.as_deref() != Some("busy")
+    }
 }
 
 pub struct Claude {
@@ -71,6 +77,8 @@ pub struct Claude {
     pub plugin_dir: Option<PathBuf>,
     pub permission_mode: Option<String>,
     pub resume_repeats_flags: bool,
+    pub setting_sources: Option<String>,
+    pub strict_mcp: bool,
 }
 
 fn run(
@@ -136,6 +144,12 @@ impl Claude {
             "--mcp-config".into(),
             l.mcp.display().to_string(),
         ];
+        if self.strict_mcp {
+            a.push("--strict-mcp-config".into());
+        }
+        if let Some(src) = &self.setting_sources {
+            a.extend(["--setting-sources".into(), src.clone()]);
+        }
         if let Some(p) = &self.plugin_dir {
             a.extend(["--plugin-dir".into(), p.display().to_string()]);
         }

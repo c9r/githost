@@ -106,6 +106,51 @@ fn quote(s: &str) -> String {
 
 /// An agent's folder under the root: its login's parts (`acme/reviewer` → `acme/reviewer`), each
 /// checked so a login can't name a path outside the root.
+/// What the session's sandbox may reach: githost (git over HTTP to it, from any shell), and the
+/// runner's helper socket. Claude Code's sandbox refuses every other connection by default, and git
+/// to githost fails at connect without this (the first real run). A githost on loopback needs
+/// `allowLocalBinding` on macOS, which opens every localhost port to the session: a known edge of
+/// running githost on the same machine.
+pub fn sandbox_network(host: &str, helper: &str) -> serde_json::Value {
+    let mut net = serde_json::Map::new();
+    let authority = host
+        .split_once("://")
+        .map(|(_, r)| r)
+        .unwrap_or(host)
+        .split('/')
+        .next()
+        .unwrap_or("");
+    let https = host.starts_with("https://");
+    let (name, port) = match authority.rsplit_once(':') {
+        Some((h, p)) if !h.is_empty() && !p.contains(']') && p.parse::<u16>().is_ok() => {
+            (h.to_string(), p.to_string())
+        }
+        _ => (
+            authority.to_string(),
+            if https { "443" } else { "80" }.to_string(),
+        ),
+    };
+    let bare = name
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_ascii_lowercase();
+    let loopback = bare == "localhost" || bare == "::1" || bare.starts_with("127.");
+    if !name.is_empty() {
+        let mut domains = vec![json!(format!("{name}:{port}"))];
+        if bare == "localhost" {
+            domains.push(json!(format!("127.0.0.1:{port}")));
+        }
+        net.insert("allowedDomains".into(), json!(domains));
+    }
+    if loopback || crate::helper::is_tcp(helper) {
+        net.insert("allowLocalBinding".into(), json!(true));
+    }
+    if !crate::helper::is_tcp(helper) {
+        net.insert("allowUnixSockets".into(), json!([helper]));
+    }
+    serde_json::Value::Object(net)
+}
+
 pub fn folder_for(root: &Path, login: &str) -> Res<PathBuf> {
     let parts: Vec<&str> = login.split('/').collect();
     if parts.is_empty()
@@ -133,6 +178,8 @@ impl Runner {
             program: cfg.claude.clone(),
             plugin_dir: cfg.plugin_dir.clone(),
             permission_mode: cfg.permission_mode.clone(),
+            setting_sources: cfg.setting_sources.clone(),
+            strict_mcp: cfg.strict_mcp,
             resume_repeats_flags: cfg.resume_repeats_flags,
         };
         let api = Client::new(cfg.host(), runner_token);
@@ -314,9 +361,26 @@ impl Runner {
         // The platform's settings (handover §1): no worktree isolation (E28), no auto-memory (E30),
         // a sandbox writing only the agent's folder that can reach the runner's socket. Chrome is
         // off by flag (E29); plugins are only the one passed by flag (E27).
-        let mut sandbox = json!({ "enabled": true, "filesystem": { "allowWrite": [s.workdir.display().to_string()] } });
-        if !crate::helper::is_tcp(&addr) {
-            sandbox["network"] = json!({ "allowUnixSockets": [addr] });
+        // A temporary folder of the session's own: zsh writes here-documents under TMPPREFIX
+        // (/tmp/zsh by default), which the sandbox refuses.
+        let tmp = self.tmp_dir(s)?;
+        env.insert("TMPPREFIX".into(), format!("{}/zsh", tmp.display()).into());
+        let mut sandbox = json!({
+            "enabled": true,
+            "filesystem": {
+                "allowWrite": [s.workdir.display().to_string(), tmp.display().to_string()],
+                // The folder's own Claude Code settings are a settings source: not the agent's to
+                // rewrite from a shell.
+                "denyWrite": [s.workdir.join(".claude").display().to_string()]
+            },
+            "network": sandbox_network(host, &addr)
+        });
+        if sandbox["network"]
+            .as_object()
+            .map(|o| o.is_empty())
+            .unwrap_or(true)
+        {
+            sandbox.as_object_mut().unwrap().remove("network");
         }
         let settings = json!({
             "autoMemoryEnabled": false,
@@ -339,6 +403,21 @@ impl Runner {
         crate::util::write_private(&mp, &serde_json::to_vec_pretty(&mcp).unwrap())
             .map_err(|e| e.to_string())?;
         Ok((sp, mp))
+    }
+
+    /// The session's temporary folder (writable in its sandbox), made if missing.
+    fn tmp_dir(&self, s: &Session) -> Res<PathBuf> {
+        let d = self
+            .home
+            .join("tmp")
+            .join(s.files_of.as_deref().unwrap_or(&s.session));
+        std::fs::create_dir_all(&d).map_err(|e| format!("{}: {e}", d.display()))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o700));
+        }
+        Ok(d)
     }
 
     fn launch(&self, s: &Session, prompt: String) -> Res<Launch> {
@@ -377,6 +456,10 @@ impl Runner {
                 p += &format!("\nYour goal: {repo}, {path}.");
             }
         }
+        // Nobody answers this session's terminal (the first run's turns ended in questions and
+        // sat blocked).
+        p += "\nNo one watches this terminal. When you need a person, ask on githost (a comment \
+              on your goal, or a mention), then end your turn: their answer wakes you.";
         if let Some(m) = job.message.as_deref().filter(|m| !m.trim().is_empty()) {
             p += &format!(
                 "\n\nFrom {}, who started you{}:\n{m}",
@@ -501,9 +584,9 @@ impl Runner {
             files_of: None,
         };
         // The session is the runner's from here, so the helpers answer for it while it clones.
-        self.with_state(|st| {
-            st.ended.remove(&job.agent.login);
+        let prior = self.with_state(|st| {
             st.sessions.insert(session.clone(), s.clone());
+            st.ended.remove(&job.agent.login)
         });
         let r = (|| {
             self.token_for(&session)?;
@@ -521,18 +604,22 @@ impl Runner {
                 Ok(json!({ "ok": true, "native_id": native.session_id, "workdir": workdir }))
             }
             Err(e) => {
+                // Nothing of the agent's ran: the folder is as it was before (kept or not, as
+                // its last session left it), and the files holding this session's nonce go.
                 self.with_state(|st| {
                     st.sessions.remove(&session);
                     st.ended.insert(
                         job.agent.login.clone(),
-                        EndedFolder {
+                        prior.unwrap_or(EndedFolder {
                             workdir,
                             at: now(),
-                            kept: false,
-                        },
+                            kept: true,
+                        }),
                     );
                 });
                 self.tokens.lock().unwrap().remove(&session);
+                let _ = std::fs::remove_dir_all(self.home.join("sessions").join(&session));
+                let _ = std::fs::remove_dir_all(self.home.join("tmp").join(&session));
                 Err(e)
             }
         }
@@ -645,7 +732,6 @@ impl Runner {
         let old_len = std::fs::metadata(&old).map(|m| m.len()).unwrap_or(0);
         s.transcript_base = old_len;
         self.with_state(|st| {
-            st.ended.remove(&job.agent.login);
             st.sessions.insert(session.clone(), s.clone());
         });
         let r = (|| {
@@ -657,6 +743,7 @@ impl Runner {
         match r {
             Ok(native) => {
                 self.with_state(|st| {
+                    st.ended.remove(&job.agent.login);
                     if let Some(x) = st.sessions.get_mut(&session) {
                         x.native = native.clone();
                     }
@@ -671,6 +758,10 @@ impl Runner {
                     st.sessions.remove(&session);
                 });
                 self.tokens.lock().unwrap().remove(&session);
+                if let Some(f) = &s.files_of {
+                    let _ = std::fs::remove_dir_all(self.home.join("sessions").join(f));
+                    let _ = std::fs::remove_dir_all(self.home.join("tmp").join(f));
+                }
                 fresh(format!("claude couldn't resume it: {e}"))
             }
         }
@@ -857,9 +948,9 @@ impl Runner {
             );
         });
         self.tokens.lock().unwrap().remove(session);
-        let _ = std::fs::remove_dir_all(self.home.join("sessions").join(session));
-        if let Some(f) = &s.files_of {
-            let _ = std::fs::remove_dir_all(self.home.join("sessions").join(f));
+        for dir in [Some(session), s.files_of.as_deref()].into_iter().flatten() {
+            let _ = std::fs::remove_dir_all(self.home.join("sessions").join(dir));
+            let _ = std::fs::remove_dir_all(self.home.join("tmp").join(dir));
         }
         let mut v = json!({ "ok": true, "kept": kept, "swept": swept });
         if let Err(e) = stopped {
@@ -887,14 +978,29 @@ impl Runner {
         };
         for s in self.sessions() {
             if let Some(rows) = &rows {
-                let alive = rows
-                    .iter()
-                    .find(|r| {
-                        r.session_id.as_deref() == Some(&s.native.session_id)
-                            || (!s.native.id.is_empty() && r.id.as_deref() == Some(&s.native.id))
-                    })
-                    .map(|r| r.alive())
-                    .unwrap_or(false);
+                let row = rows.iter().find(|r| {
+                    r.session_id.as_deref() == Some(&s.native.session_id)
+                        || (!s.native.id.is_empty() && r.id.as_deref() == Some(&s.native.id))
+                });
+                let mut alive = row.map(|r| r.alive()).unwrap_or(false);
+                // Idle: the harness says it isn't working (first), and its transcript has been
+                // quiet a while (second), so a long tool call mid-turn never looks idle. Claude
+                // Code would keep the finished process for an hour; stop it, keeping the
+                // conversation, and it's asleep.
+                if s.state == "running"
+                    && alive
+                    && self.cfg.idle_sleep_secs > 0
+                    && row.map(|r| r.idle()).unwrap_or(false)
+                    && self.quiet_for(&s) >= self.cfg.idle_sleep_secs as i64
+                {
+                    match self.claude.stop(&s.native, &env) {
+                        Ok(()) => alive = false,
+                        Err(e) => record(
+                            &self.home,
+                            json!({ "warning": format!("stopping idle session {}: {e}", s.session) }),
+                        ),
+                    }
+                }
                 if s.state == "running" && !alive {
                     let swept = sweep::sweep(&s.nonce, &s.workdir, &[], Duration::from_secs(5));
                     self.upload_transcript(&s, false);
@@ -1047,6 +1153,20 @@ impl Runner {
     }
 
     // ---- transcripts ----
+
+    /// Seconds since the session last did anything: its transcript's last write, or its launch
+    /// or wake, whichever is later.
+    fn quiet_for(&self, s: &Session) -> i64 {
+        let wrote = self
+            .transcript_path(s)
+            .and_then(|p| std::fs::metadata(p).ok())
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        let last = wrote.max(s.launched_at.unwrap_or(0)).max(s.started);
+        now() - last
+    }
 
     fn transcript_path(&self, s: &Session) -> Option<PathBuf> {
         let base = std::env::var_os("CLAUDE_CONFIG_DIR")
@@ -1280,6 +1400,15 @@ impl Runner {
             &self.home,
             json!({ "started": self.cfg.host(), "capacity": self.cfg.capacity, "sessions": self.sessions().len() }),
         );
+        let root = self.root().canonicalize().unwrap_or_else(|_| self.root());
+        if !crate::trust::trusted(&crate::trust::state_file(), &root) {
+            let w = format!(
+                "Claude Code doesn't trust {} yet, so `claude --bg` will refuse to start sessions there: run `githostd trust`",
+                root.display()
+            );
+            record(&self.home, json!({ "warning": w }));
+            self.warnings.lock().unwrap().push(w);
+        }
         self.tick();
         let me = self.clone();
         let ticker = std::thread::spawn(move || {
