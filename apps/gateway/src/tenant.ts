@@ -10,6 +10,7 @@ import {
   retainBy,
 } from "./retention";
 import { warnIfLarge } from "./storagewatch";
+import { DEAD_BATCH, type Lost } from "./events/dead";
 import retention0001 from "../migrations/retention/0001-due.sql";
 import tenant0001 from "../migrations/tenant/0001-index.sql";
 import tenant0002 from "../migrations/tenant/0002-views.sql";
@@ -28,6 +29,7 @@ import tenant0014 from "../migrations/tenant/0014-applied-prefix.sql";
 import tenant0015 from "../migrations/tenant/0015-team-resync.sql";
 import tenant0016 from "../migrations/tenant/0016-seq-marks.sql";
 import tenant0017 from "../migrations/tenant/0017-feed-agent-nocase.sql";
+import tenant0018 from "../migrations/tenant/0018-org-first-seen.sql";
 import { accountStub, registry, repoStub, tenantStub } from "./env";
 import { REACH_PAGE, REACH_RESEND_MS } from "./registry";
 import type { RepoRow as SearchRepoRow, Search } from "./search/meta";
@@ -103,6 +105,8 @@ export const TENANT_MIGRATIONS: readonly Migration[] = [
   { aspect: "tenant", version: 16, name: "seq-marks", sql: tenant0016 },
   // The feed\'s ?agent= under any casing of the login (feed_agent_nocase).
   { aspect: "tenant", version: 17, name: "feed-agent-nocase", sql: tenant0017 },
+  // Where org event tracking starts: 0 for a new tenant, the first seen for one from before (orgStart).
+  { aspect: "tenant", version: 18, name: "org-first-seen", sql: tenant0018 },
 ];
 
 type TeamPage = {
@@ -126,12 +130,13 @@ const RESYNCS = "('members', 'teams', 'sync')";
 export const GAP_MS = 60_000;
 
 /**
- * The quiet-loss check (quietCheck): how often a tenant compares each source's last event seq with what
- * it has applied, how many sources one alarm asks (one call each, only in an alarm that took no
- * resync page), and how far apart a sweep's alarms are. A source ahead gets a mark in seq_early,
- * which ages into a resync like any gap: a lost event that nothing after it would show.
+ * The quiet-loss check (quietCheck), the backstop to the dead-letter consumer (noteLost): how often
+ * a tenant compares each source's last event seq with what it has applied, how many sources one
+ * alarm asks (one call each, only in an alarm that took no resync page), and how far apart a
+ * sweep's alarms are. A source ahead gets a mark in seq_early, which ages into a resync like any
+ * gap. It catches what no dead letter names: a loss that never reached a queue's consumer.
  */
-export const CHECK_EVERY_MS = 3_600_000;
+export const CHECK_EVERY_MS = 86_400_000;
 export const CHECK_CALLS = 3;
 const CHECK_PACE_MS = 500;
 
@@ -899,21 +904,20 @@ export class Tenant extends CountedDurableObject<Env> {
         );
         return true;
       }
-      const org = this.sql
-        .exec<{ login: string }>(
-          "SELECT login FROM accounts WHERE id = ? AND type = 'Organization'",
-          this.self(),
-        )
-        .toArray()[0]?.login;
+      const org = this.orgLogin();
       if (org === undefined) return (drop(), true);
       if (j.kind === "members") {
         const page = await accountStub(this.env, org).memberPage(
           j.after,
           RESYNC_PAGE,
         );
-        this.ctx.storage.transactionSync(() =>
-          this.applyMemberPage(j.after, page),
-        );
+        this.ctx.storage.transactionSync(() => {
+          // The org's own row too: its `created` event, lost, would leave its repositories
+          // without their org (RANK_SQL's member term).
+          if (j.after === "")
+            this.setAccount(org, this.self(), "Organization", null, page.seq);
+          this.applyMemberPage(j.after, page);
+        });
         return true;
       }
       const after =
@@ -2774,7 +2778,17 @@ export class Tenant extends CountedDurableObject<Env> {
   private applyOrgEvent(ev: OrgEvent): void {
     const p = ev.payload as Record<string, unknown>;
     const seq = ev.seq;
-    if (ev.organization.id === this.self()) this.orgApplied(seq, Date.now());
+    // An org's own events say it's an org (an envelope from before the type was carried: its own
+    // account event does), so the first of them is tracked too.
+    if (ev.organization.id === this.self())
+      this.orgApplied(seq, Date.now(), {
+        login: ev.organization.login,
+        type:
+          ev.organization.type ??
+          (ev.type === "account"
+            ? (p.account as { type?: string } | undefined)?.type
+            : undefined),
+      });
     if (ev.type === "account") {
       const a = (p.account ?? {}) as {
         id?: number;
@@ -2965,21 +2979,14 @@ export class Tenant extends CountedDurableObject<Env> {
    * `account` events) aren't tracked: they set a type, a bot's owner, or make a site
    * administrator, and none of those, lost, gives anyone access.
    */
-  private orgApplied(seq: number | null, now: number): void {
-    // Only an org's own tenant has an org to resync: a person's account events carry the person
-    // as their organization too, and are tracked nowhere.
-    if (!this.isOrgTenant()) {
-      this.sql.exec("DELETE FROM tenant_meta WHERE k = 'org_applied'");
-      this.sql.exec("DELETE FROM seq_early WHERE rid = 0");
-      return;
-    }
-    const m = this.meta("org_applied");
-    if (m === undefined) {
-      // Tracking starts with the first event seen (tenants from before begin there).
-      if (seq !== null) this.setMeta("org_applied", String(seq));
-      return;
-    }
-    const r = this.advance(0, Number(m), seq, now);
+  private orgApplied(
+    seq: number | null,
+    now: number,
+    org?: { login: string; type: string | undefined },
+  ): void {
+    const m = this.orgStart(org, seq);
+    if (m === undefined) return;
+    const r = this.advance(0, m, seq, now);
     if (r === null) return;
     this.setMeta("org_applied", String(r.p));
     if (r.lost)
@@ -2988,12 +2995,51 @@ export class Tenant extends CountedDurableObject<Env> {
       );
   }
 
-  /** Whether this tenant is an org's: its own account (id = the tenant's) is an Organization here. */
-  private isOrgTenant(): boolean {
-    return this.has(
-      "SELECT 1 FROM accounts WHERE id = ? AND type = 'Organization'",
-      this.self(),
+  /**
+   * Where this tenant's own org events stand (org_applied), for an event of its own account (`org`,
+   * with the type its envelope carries), or undefined when they aren't tracked. Only an org's
+   * tenant tracks them: a person's account events carry the person as their organization too, and
+   * clear any tracking. A new org tenant starts at 0, so every seq from 1 must come; one from
+   * before tracking (org_first_seen, tenant migration 18) starts at the first `seq` it sees.
+   */
+  private orgStart(
+    org: { login: string; type: string | undefined } | undefined,
+    seq: number | null,
+  ): number | undefined {
+    if (org?.type === "Organization") {
+      if (this.meta("org_login") !== org.login.toLowerCase())
+        this.setMeta("org_login", org.login.toLowerCase());
+    } else if (org?.type !== undefined || !this.isOrgTenant()) {
+      this.sql.exec(
+        "DELETE FROM tenant_meta WHERE k IN ('org_applied', 'org_login')",
+      );
+      this.sql.exec("DELETE FROM seq_early WHERE rid = 0");
+      return undefined;
+    }
+    const m = this.meta("org_applied");
+    if (m !== undefined) return Number(m);
+    if (seq === null) return undefined;
+    const start = this.meta("org_first_seen") !== undefined ? seq - 1 : 0;
+    this.setMeta("org_applied", String(start));
+    return start;
+  }
+
+  /** This tenant's own org's login: known from its events (org_login), or from its account row. */
+  private orgLogin(): string | undefined {
+    return (
+      this.meta("org_login") ??
+      this.sql
+        .exec<{ login: string }>(
+          "SELECT login FROM accounts WHERE id = ? AND type = 'Organization'",
+          this.self(),
+        )
+        .toArray()[0]?.login
     );
+  }
+
+  /** Whether this tenant is an org's. */
+  private isOrgTenant(): boolean {
+    return this.orgLogin() !== undefined;
   }
 
   /** Gaps GAP_MS old, given up on even with no event since (a repository gone quiet after a loss). */
@@ -3021,12 +3067,7 @@ export class Tenant extends CountedDurableObject<Env> {
     if (after === undefined && !(due <= now)) return;
     const org =
       after === undefined && this.meta("org_applied") !== undefined
-        ? this.sql
-            .exec<{ login: string }>(
-              "SELECT login FROM accounts WHERE id = ? AND type = 'Organization'",
-              this.self(),
-            )
-            .toArray()[0]?.login
+        ? this.orgLogin()
         : undefined;
     const want = CHECK_CALLS - (org !== undefined ? 1 : 0);
     const repos = this.sql
@@ -3100,6 +3141,49 @@ export class Tenant extends CountedDurableObject<Env> {
         ? now + CHECK_PACE_MS
         : Number(due),
     );
+  }
+
+  /**
+   * Events a queue gave up on (events/dead.ts): each repository event, or this org's own event,
+   * that this tenant hasn't applied gets a mark already GAP_MS old, so the next alarm resyncs its
+   * source (ageGaps). One already applied, a repository this tenant doesn't hold, or an org event
+   * in a tenant that isn't that org's is skipped.
+   */
+  async noteLost(lost: Lost[]): Promise<void> {
+    const at = Date.now() - GAP_MS - 1;
+    let noted = 0;
+    for (const l of lost.slice(0, DEAD_BATCH)) {
+      let rid: number;
+      if (l.org) {
+        if (l.id !== this.self()) continue;
+        // Even the org's first event, lost: its envelope says it's an org, and the members
+        // resync this mark ages into writes the org's own row.
+        const m = this.orgStart(
+          l.login !== undefined ? { login: l.login, type: l.type } : undefined,
+          l.seq,
+        );
+        if (m === undefined || l.seq <= m) continue;
+        rid = 0;
+      } else {
+        const p = this.sql
+          .exec<{ p: number }>(
+            "SELECT applied_seq AS p FROM repos WHERE id = ? AND deleted = 0",
+            l.id,
+          )
+          .toArray()[0]?.p;
+        if (p === undefined || l.seq <= p) continue;
+        rid = l.id;
+      }
+      // An applied row (mark 0) stays as it is; a mark notify or the check left ages now.
+      this.sql.exec(
+        "INSERT INTO seq_early (rid, seq, at, mark) VALUES (?, ?, ?, 1) ON CONFLICT (rid, seq) DO UPDATE SET at = MIN(at, excluded.at) WHERE mark = 1",
+        rid,
+        l.seq,
+        at,
+      );
+      noted++;
+    }
+    if (noted > 0) await alarmBy(this.ctx.storage, Date.now());
   }
 
   /** An alarm for when the oldest gap waiting will be GAP_MS old. */

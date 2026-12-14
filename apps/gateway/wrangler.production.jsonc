@@ -81,7 +81,9 @@
       { "queue": "githost-hooks", "max_batch_size": 5, "max_batch_timeout": 1, "max_retries": 10, "dead_letter_queue": "githost-dead" },
       { "queue": "githost-hook-deliveries", "max_batch_size": 4, "max_batch_timeout": 1, "max_retries": 10, "dead_letter_queue": "githost-dead" },
       // Search (src/search/consumer.ts): batches of at most 2 keep the consumer within 10 subrequests.
-      { "queue": "githost-search", "max_batch_size": 2, "max_batch_timeout": 1, "max_retries": 10, "dead_letter_queue": "githost-search-dlq" }
+      { "queue": "githost-search", "max_batch_size": 2, "max_batch_timeout": 1, "max_retries": 10, "dead_letter_queue": "githost-search-dlq" },
+      // What every queue above gave up on (src/events/dead.ts): ≤ 8 lost events, one Tenant call each.
+      { "queue": "githost-dead", "max_batch_size": 8, "max_batch_timeout": 1, "max_retries": 10 }
     ]
   },
   "services": [{ "binding": "WEB", "service": "githost-web" }],

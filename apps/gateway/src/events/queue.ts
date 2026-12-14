@@ -43,6 +43,7 @@ export const Q = {
   hooks: "githost-hooks",
   hookDeliveries: "githost-hook-deliveries",
   search: "githost-search",
+  dead: "githost-dead",
 } as const;
 
 /** The downstream queues the router produces to (search's lives in its SearchEnv). */

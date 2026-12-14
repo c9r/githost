@@ -12,7 +12,15 @@ import {
 import { describe, expect, it } from "vitest";
 import { TEAM_PAGE_MAX } from "../src/accounts/account";
 import { accountStub, repoStub, tenantStub } from "../src/env";
-import { repoIdentity } from "../src/events/emit";
+import {
+  repoIdentity,
+  type OrgEvent,
+  type RepoEvent,
+} from "../src/events/emit";
+import type { JsonObject } from "../src/json";
+import { CONSUMERS } from "../src/index";
+import { Q } from "../src/events/queue";
+import { fakeBatch, fakeMessage } from "./batch";
 import type { Repo } from "../src/repo";
 import {
   CHECK_CALLS,
@@ -640,6 +648,204 @@ describe("tenant team resync", () => {
       tracked: 0,
       marks: 0,
       jobs: [],
+    });
+  });
+
+  describe("an org's own events, tracked from its first", () => {
+    const orgEvent = (
+      id: number,
+      login: string,
+      seq: number,
+      type = "ping",
+      payload: JsonObject = {},
+    ): OrgEvent => ({
+      seq,
+      id: `org:${id}:${seq}`,
+      repo: null,
+      organization: { id, login, tenant: id, type: "Organization" },
+      type,
+      action: "edited",
+      actor: { id: 0, login: "o", type: "User" },
+      at: new Date().toISOString(),
+      payload,
+    });
+    const state = (t: ReturnType<typeof tenantStub>) =>
+      runInDurableObject(t, (_t: Tenant, s) => {
+        const sql = s.storage.sql;
+        return {
+          applied:
+            sql
+              .exec<{
+                v: string;
+              }>("SELECT v FROM tenant_meta WHERE k = 'org_applied'")
+              .toArray()[0]?.v ?? null,
+          early: sql
+            .exec("SELECT seq FROM seq_early WHERE rid = 0 ORDER BY seq")
+            .toArray(),
+        };
+      });
+
+    it("seq 2 before seq 1: a new org tenant starts at 0, waits for 1, then moves past both", async () => {
+      const T = 9120;
+      const t = tenantStub(env, T);
+      await t.ingest(T, [orgEvent(T, "early-org", 2)]);
+      expect(await state(t)).toEqual({ applied: "0", early: [{ seq: 2 }] });
+      await t.ingest(T, [
+        orgEvent(T, "early-org", 1, "account", {
+          account: { id: T, login: "early-org", type: "Organization" },
+        }),
+      ]);
+      expect(await state(t)).toEqual({ applied: "2", early: [] });
+    });
+
+    it("an early removal lost (seq 2, of 1..3) resyncs the org's members, and the removed member goes", async () => {
+      const org = "early-loss-org";
+      const owner = await post("/api/users", { login: `${org}-owner` }, ADMIN);
+      const made = await post(
+        "/api/orgs",
+        { login: org, baseRole: "none" },
+        { authorization: `Bearer ${String(owner.token)}` },
+      );
+      const T = Number(made.id);
+      const t = tenantStub(env, T);
+      // zed's membership, whose removal (seq 2) is the event lost.
+      await runInDurableObject(t, (_t: Tenant, s) => {
+        s.storage.sql.exec(
+          "INSERT INTO org_members (login, role, seq) VALUES ('zed', 'member', 1)",
+        );
+      });
+      await t.ingest(T, [orgEvent(T, org, 1), orgEvent(T, org, 3)]);
+      expect(await state(t)).toEqual({ applied: "1", early: [{ seq: 3 }] });
+      await runInDurableObject(t, (_t: Tenant, s) => {
+        s.storage.sql.exec("UPDATE seq_early SET at = at - ?", GAP_MS + 1000);
+        return s.storage.setAlarm(Date.now());
+      });
+      await runDurableObjectAlarm(t); // aged: given up on, members resync
+      await runDurableObjectAlarm(t); // then teams
+      const after = await runInDurableObject(t, (_t: Tenant, s) => ({
+        zed: s.storage.sql
+          .exec("SELECT role FROM org_members WHERE login = 'zed'")
+          .toArray(),
+        own: s.storage.sql
+          .exec("SELECT type FROM accounts WHERE id = ?", T)
+          .toArray(),
+      }));
+      expect(after).toEqual({
+        zed: [{ role: null }],
+        own: [{ type: "Organization" }],
+      });
+      expect((await state(t)).applied).toBe("3");
+    });
+  });
+
+  describe("the dead-letter consumer", () => {
+    it("a repository event a queue gave up on is resynced at the tenant's next alarm: a lost revoke ends", async () => {
+      const owner = await post("/api/users", { login: "dead-owner" }, ADMIN);
+      const auth = { authorization: `Bearer ${String(owner.token)}` };
+      await post(
+        "/api/repos",
+        { owner: "dead-owner", name: "d", visibility: "private" },
+        auth,
+      );
+      const rid = await runInDurableObject(
+        repoStub(env, "dead-owner/d"),
+        (_r: Repo, s) => repoIdentity(s.storage.sql)!.id!,
+      );
+      const T = 9121;
+      const t = tenantStub(env, T);
+      await runInDurableObject(t, (_t: Tenant, s) => {
+        const sql = s.storage.sql;
+        sql.exec(
+          "INSERT INTO repos (id, repo, owner, visibility, applied_seq) VALUES (?, 'dead-owner/d', 'dead-owner', 'private', 0)",
+          rid,
+        );
+        sql.exec(
+          "INSERT INTO access (rid, login, role, exact, refs, seq) VALUES (?, 'zed', 'reader', 'read', NULL, 0)",
+          rid,
+        );
+      });
+      const dead: RepoEvent = {
+        seq: 1,
+        id: `${rid}:1`,
+        repo: {
+          id: rid,
+          full_name: "dead-owner/d",
+          visibility: "private",
+          tenant: T,
+        },
+        type: "member",
+        action: "removed",
+        actor: { id: 0, login: "dead-owner", type: "User" },
+        at: new Date().toISOString(),
+        payload: { member: { login: "zed" } },
+      };
+      const m = fakeMessage(dead);
+      await CONSUMERS[Q.dead]!(fakeBatch(Q.dead, [m]), env);
+      expect(m.retried).toBeNull();
+      await runDurableObjectAlarm(t); // aged already: resync, identity and collaborators
+      await runDurableObjectAlarm(t); // team grants
+      const zed = await runInDurableObject(t, (_t: Tenant, s) =>
+        s.storage.sql
+          .exec("SELECT role FROM access WHERE rid = ? AND login = 'zed'", rid)
+          .toArray(),
+      );
+      expect(zed).toEqual([{ role: null }]);
+    });
+
+    it("an org's own first event, lost, still makes its tenant an org's: tracked, resynced, its own row written", async () => {
+      const org = "dead-first-org";
+      const owner = await post("/api/users", { login: `${org}-owner` }, ADMIN);
+      const made = await post(
+        "/api/orgs",
+        { login: org, baseRole: "none" },
+        { authorization: `Bearer ${String(owner.token)}` },
+      );
+      const T = Number(made.id);
+      const t = tenantStub(env, T);
+      await runInDurableObject(t, (_t: Tenant, s) =>
+        s.storage.sql.exec(
+          "INSERT OR IGNORE INTO tenant_meta (k, v) VALUES ('tenant', ?)",
+          String(T),
+        ),
+      );
+      const first: OrgEvent = {
+        seq: 1,
+        id: `org:${T}:1`,
+        repo: null,
+        organization: { id: T, login: org, tenant: T, type: "Organization" },
+        type: "account",
+        action: "created",
+        actor: { id: 0, login: `${org}-owner`, type: "User" },
+        at: new Date().toISOString(),
+        payload: { account: { id: T, login: org, type: "Organization" } },
+      };
+      await CONSUMERS[Q.dead]!(fakeBatch(Q.dead, [fakeMessage(first)]), env);
+      await runDurableObjectAlarm(t); // members
+      await runDurableObjectAlarm(t); // teams
+      const after = await runInDurableObject(t, (_t: Tenant, s) => {
+        const sql = s.storage.sql;
+        return {
+          own: sql
+            .exec("SELECT login, type FROM accounts WHERE id = ?", T)
+            .toArray(),
+          owner: sql
+            .exec(
+              "SELECT role FROM org_members WHERE login = ?",
+              `${org}-owner`,
+            )
+            .toArray(),
+          applied: sql
+            .exec<{
+              v: string;
+            }>("SELECT v FROM tenant_meta WHERE k = 'org_applied'")
+            .toArray()[0]?.v,
+        };
+      });
+      expect(after).toEqual({
+        own: [{ login: org, type: "Organization" }],
+        owner: [{ role: "admin" }],
+        applied: "1",
+      });
     });
   });
 });
