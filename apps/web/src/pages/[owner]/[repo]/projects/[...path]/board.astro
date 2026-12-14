@@ -32,7 +32,7 @@ import { viewerCan } from "../../../../../lib/can";
 import { blobPath, repoParam, shortDate, treePath } from "../../../../../lib/format";
 import { withKeys } from "../../../../../../../gateway/src/repo/front-matter";
 import { load } from "../../../../../lib/page";
-import { boardPath, loadRecord, projectsPath, recordPath, shortRef, type Board } from "../../../../../lib/record";
+import { boardPath, holdsProjects, loadRecord, projectsPath, recordPath, shortRef, type Board } from "../../../../../lib/record";
 
 const name = repoParam(Astro.params);
 const project = (Astro.params.path ?? "").replace(/^\/+|\/+$/g, "");
@@ -54,7 +54,10 @@ const data = await load(Astro, () =>
 );
 if (data instanceof Response) return data;
 const [repo, read] = data as [Awaited<ReturnType<typeof api.repo>>, Board | null];
-if (read === null && (await loadRecord(api, name, project)) === null) return Astro.rewrite("/404");
+// No board: a path that isn't a project is a 404; otherwise its record says which of the two it is.
+const rec = read === null ? await loadRecord(api, name, project) : null;
+if (read === null && rec === null) return Astro.rewrite("/404");
+const noProject = rec !== null && !holdsProjects(rec);
 
 const base = shortRef(repo.defaultBranch ?? "main");
 const me = Astro.locals.me?.name;
@@ -231,7 +234,9 @@ const crumbs = [
     </header>
 
     {board === null ? (
-      <Unset what="Board: issue files grouped by their state" step="Issues are turned off here (issues: [] in .githost/config), or this folder holds no project." />
+      <Unset what="Board: issue files grouped by their state" step={noProject
+        ? `Write a STATUS.md ${project !== "" ? "in this folder" : "at the top of the repository"} to make it a project; its issues go in issues/.`
+        : "Issues are turned off for this repository (issues: [] in .githost/config)."} />
     ) : (
       <>
         {error !== undefined && <Flash variant="danger" title="Not moved." focus>{error}</Flash>}

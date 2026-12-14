@@ -3,7 +3,6 @@
  * the record summary's, GET /api/repos/:repo/record (docs/api/record.md "The record summary"): computed
  * by the engine after ref updates, read in one bounded request.
  */
-import { wholeSentences } from "./sentences";
 import { ApiError, type Api } from "./api";
 import { repoPath } from "./format";
 
@@ -408,7 +407,7 @@ export function projectLine(p: RecordProject): string | null {
       ? [p.branch.status_line, p.status_line]
       : [p.status_line];
   const line = lines.find((l) => l !== null && l !== "" && !isByline(l));
-  return line === undefined || line === null ? null : wholeSentences(line);
+  return line === undefined || line === null ? null : line;
 }
 
 /**
