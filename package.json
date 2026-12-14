@@ -31,10 +31,12 @@
     "fmt:check": "oxfmt --check '**/*.ts' '**/*.tsx'"
   },
   "devDependencies": {
+    "@cloudflare/build-output-utils": "catalog:",
     "@modelcontextprotocol/client": "catalog:",
     "@octokit/plugin-throttling": "catalog:",
     "@octokit/rest": "catalog:",
     "@types/node": "catalog:",
+    "miniflare": "catalog:",
     "oxfmt": "catalog:",
     "oxlint": "catalog:",
     "oxlint-tsgolint": "catalog:",
