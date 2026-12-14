@@ -338,7 +338,10 @@ const webSkip = new Set([
   "test",
 ]);
 /** The web UI's Build Output (adapter 15, Vite plugin 2): its worker.config.json, bundle/ and assets/. */
-export const webOutput = join(root, "apps/web/.cloudflare/output/v1/workers/default");
+export const webOutput = join(
+  root,
+  "apps/web/.cloudflare/output/v1/workers/default",
+);
 // In the output directory, which every build of apps/web empties: a build by anything else (pnpm
 // selfhost's production build for an instance) leaves no stamp, so the next serve rebuilds.
 const webStamp = join(webOutput, ".githost-build");
@@ -462,7 +465,12 @@ export async function buildGateway(): Promise<void> {
   await run(
     "[gateway]",
     process.execPath,
-    [join(root, "apps/gateway/node_modules/cf/bin/cf"), "build", "--mode", "local"],
+    [
+      join(root, "apps/gateway/node_modules/cf/bin/cf"),
+      "build",
+      "--mode",
+      "local",
+    ],
     {
       cwd: join(root, "apps/gateway"),
       env: {

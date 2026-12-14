@@ -20,17 +20,29 @@ import {
 import { Log, LogLevel, Miniflare, type WorkerOptions } from "miniflare";
 
 /** A Worker's module, as Miniflare takes it. */
-type Module = NonNullable<WorkerOptions["config"]["manifest"]>["modules"][string];
+type Module = NonNullable<
+  WorkerOptions["config"]["manifest"]
+>["modules"][string];
 
 /** Module types whose contents Miniflare takes as text; the rest as bytes. */
-const TEXT = new Set(["esm", "cjs", "text", "json", "python", "python-requirement", "sourcemap"]);
+const TEXT = new Set([
+  "esm",
+  "cjs",
+  "text",
+  "json",
+  "python",
+  "python-requirement",
+  "sourcemap",
+]);
 
 /** A binding from the Build Output, as Miniflare takes it. The two packages' types differ only for
  * Hyperdrive (Miniflare requires its `dev` settings), which githost doesn't use. */
 type Binding = NonNullable<BuildOutputWorker["config"]["env"]>[string];
 function binding(name: string, b: Binding) {
   if (b.type === "hyperdrive")
-    throw new Error(`${name}: a Hyperdrive binding, which serve doesn't support`);
+    throw new Error(
+      `${name}: a Hyperdrive binding, which serve doesn't support`,
+    );
   return b;
 }
 
@@ -75,7 +87,10 @@ function workerOptions(
           Object.entries(env ?? {}).map(([k, b]) => [k, binding(k, b)]),
         ),
         ...Object.fromEntries(
-          Object.entries(text).map(([k, value]) => [k, { type: "text", value }]),
+          Object.entries(text).map(([k, value]) => [
+            k,
+            { type: "text", value },
+          ]),
         ),
       },
       ...(exports !== undefined

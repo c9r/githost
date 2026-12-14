@@ -11,7 +11,13 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { createHmac, randomBytes } from "node:crypto";
 import { type AddressInfo, createServer, type Server } from "node:net";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
@@ -142,7 +148,9 @@ async function shutdown(code: number): Promise<void> {
   // Miniflare's workerd first, so nothing writes the Workers' state once it is gone; then whole
   // groups, not only the direct children. A caller that stops serve gives it ~10 s
   // (tests/battery): 5 + 2 + the removal.
-  await miniflare?.dispose().catch((e: unknown) => log(`stopping the Workers: ${String(e)}`));
+  await miniflare
+    ?.dispose()
+    .catch((e: unknown) => log(`stopping the Workers: ${String(e)}`));
   for (const c of children) killGroup(c, "SIGTERM");
   await groupsGone(5000);
   for (const c of children) killGroup(c, "SIGKILL");
@@ -183,7 +191,9 @@ const gatewayPort = port;
 await new Promise<void>((resolve) => {
   const probe = createServer();
   probe.once("error", (e: NodeJS.ErrnoException) => {
-    console.error(`error: 127.0.0.1:${port} is not available (${e.code ?? e.message})`);
+    console.error(
+      `error: 127.0.0.1:${port} is not available (${e.code ?? e.message})`,
+    );
     process.exit(1);
   });
   probe.listen(port, "127.0.0.1", () => probe.close(() => resolve()));
@@ -216,10 +226,7 @@ const freePorts = async (n: number): Promise<number[]> => {
 // gateway treats a runner it can't reach as unavailable. Its failing doesn't stop serve.
 const ownRunner = env("RUNNER_URL") === undefined;
 const [enginePort, runnerPort] = await freePorts(2);
-if (
-  enginePort === undefined ||
-  runnerPort === undefined
-)
+if (enginePort === undefined || runnerPort === undefined)
   throw new Error("freePorts(2) gave fewer than 2 ports");
 const engineAddr = `127.0.0.1:${enginePort}`;
 const runnerAddr = ownRunner ? `127.0.0.1:${runnerPort}` : "";
@@ -298,7 +305,8 @@ const since = () => `${((performance.now() - t0) / 1000).toFixed(1)}s`;
 // serves this way, so parallel serves in one checkout neither queue on the build lock nor see
 // another suite rebuild the web UI (apps/web's ui.test.ts runs `astro build`).
 const prebuilt = env("GITHOST_PREBUILT");
-const webDir = prebuilt !== undefined ? join(prebuilt, "web") : join(root, "apps/web");
+const webDir =
+  prebuilt !== undefined ? join(prebuilt, "web") : join(root, "apps/web");
 const gatewayDir = join(root, "apps/gateway");
 const manifest = (dir: string) =>
   join(dir, ".cloudflare/output/v1/workers/default/worker.config.json");
@@ -468,7 +476,10 @@ function ghLocal(): WorkerOptions {
       manifest: {
         mainModule: "gh-local.js",
         modules: {
-          "gh-local.js": { type: "esm", contents: stripTypeScriptTypes(source) },
+          "gh-local.js": {
+            type: "esm",
+            contents: stripTypeScriptTypes(source),
+          },
         },
       },
     },
@@ -489,7 +500,8 @@ async function startGateway(): Promise<void> {
     ],
     port: gatewayPort,
     persist: join(state, "wrangler", "v3"),
-    onLog: (l) => process.stderr.write(`[gateway] ${l.replace(/ready/gi, "up")}\n`),
+    onLog: (l) =>
+      process.stderr.write(`[gateway] ${l.replace(/ready/gi, "up")}\n`),
   });
 }
 
