@@ -4155,7 +4155,10 @@ export class Repo extends CountedDurableObject<Env> {
         edits,
         message: `Comment on ${rows.map((f) => `#${f.n}`).join(", ")} by register.ts's hook ${[...new Set(rows.map((f) => f.hook))].join(", ")}, on ${first.pusher}'s push\n`,
       });
-      if ("ok" in r) return void ph.dropFiles(this.sql, seq, ref);
+      if ("ok" in r) {
+        ph.dropFiles(this.sql, seq, ref);
+        return;
+      }
       // A name taken, or the branch moved: read it again and take the next names.
       if (r.conflict !== undefined) continue;
       // Refused (a hook, a check): recorded. Anything else may pass later: the job retries.

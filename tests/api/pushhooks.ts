@@ -1177,7 +1177,7 @@ export async function pushHooks(t: Helpers) {
           runs
             .filter((r) => r.after === head)
             .map((r) => [r.hook, r.outcome])
-            .sort(),
+            .sort((a, b) => (a[0] ?? "").localeCompare(b[0] ?? "")),
           runs.filter((r) => r.after === mine).length,
         ],
         [
