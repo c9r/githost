@@ -227,7 +227,7 @@ interface Notification {
 }
 
 export async function collab(t: Helpers): Promise<CollabRepo> {
-  const { check, ok, call, git, eq, bearer, remote, mk, tmp } = t;
+  const { check, ok, call, git, eq, bearer, remote, mk, tmp, until } = t;
   const expect: Helpers["expect"] = t.expect;
   const R = `${t.R}-c`;
   const alice = await mk("calice"); // writer
@@ -3300,10 +3300,15 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
     "collab: a pull request whose head is a repository its author can no longer read stops receiving its commits",
     async () => {
       // olga reads V, forks it, and opens a pull request in her fork from V's main. Once she can't
-      // read V, V's later pushes no longer reach her fork (program repo hardening.md M1).
+      // read V, V's later pushes no longer reach her fork (program repo hardening.md M1). walt,
+      // who still reads V, does the same: his pull request is the witness that a push was synced.
       const V = `${R}-victim`;
       await ok("POST", "/api/repos", {
-        body: { name: V, writers: [alice.name], readers: [olga.name] },
+        body: {
+          name: V,
+          writers: [alice.name],
+          readers: [olga.name, walt.name],
+        },
       });
       const vw = join(tmp, "collab-victim");
       await git(tmp, "init", "-q", "-b", "main", vw);
@@ -3338,6 +3343,24 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
         [422, "a fork of a private repository can't be made public"],
         `fork made public ${pub.text}`,
       );
+      // walt's fork and pull request. A push syncs the pull requests it names in order of their
+      // base (repo.ts outgoing_pulls: by base, then number), and walt's fork sorts after olga's,
+      // so once walt's has a push, olga's has had whatever that push was going to give it.
+      const wfork = `${walt.name}/${V}-w`;
+      eq(
+        (
+          await call("POST", `/api/v3/repos/acceptance/${V}/forks`, {
+            auth: bearer(walt),
+            body: { name: `${V}-w` },
+          })
+        ).status,
+        202,
+        "walt forks V",
+      );
+      expect(
+        wfork > fork,
+        `walt's fork (${wfork}) syncs after olga's (${fork})`,
+      );
       const x1 = await commit("one\n");
       const P = `/api/v3/repos/${fork}/pulls`;
       // A refusal has no head or number: this reads whatever answers.
@@ -3354,11 +3377,33 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
       const n = must(r.json.number, `the pull request's number ${r.text}`);
       const headNow = async () =>
         (await ok<Pull>("GET", `${P}/${n}`, { auth: bearer(olga) })).head.sha;
+      const WP = `/api/v3/repos/${wfork}/pulls`;
+      const w = await call<Partial<Pull>>("POST", WP, {
+        auth: bearer(walt),
+        body: {
+          title: "V's main",
+          head: "acceptance:main",
+          head_repo: `acceptance/${V}`,
+          base: "main",
+        },
+      });
+      eq(w.status, 201, `walt opens from V ${w.text}`);
+      const wn = must(w.json.number, `walt's number ${w.text}`);
+      const synced = (sha: string, what: string) =>
+        until(
+          async () =>
+            (await ok<Pull>("GET", `${WP}/${wn}`, { auth: bearer(walt) })).head
+              .sha,
+          (x) => x === sha,
+          what,
+        );
       const x2 = await commit("two\n");
-      let h!: string;
-      for (let i = 0; i < 60 && (h = await headNow()) !== x2; i++)
-        await new Promise((res) => setTimeout(res, 500));
-      eq(h, x2, "while olga reads V, its pushes reach the pull request");
+      await synced(x2, "walt's pull request has V's second push");
+      eq(
+        await headNow(),
+        x2,
+        "while olga reads V, its pushes reach the pull request",
+      );
       // The acceptance repository's admin (the administrator token) takes olga's access away.
       eq(
         (
@@ -3370,18 +3415,20 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
         204,
         "olga loses access",
       );
-      // The Index learns it from V's events (a queue hop): wait until olga's repository list drops V.
-      for (let i = 0; i < 40; i++) {
-        const mine = await ok<{ full_name: string }[]>(
-          "GET",
-          "/api/v3/user/repos?per_page=100",
-          { auth: bearer(olga) },
-        );
-        if (!mine.some((x) => x.full_name === `acceptance/${V}`)) break;
-        await new Promise((res) => setTimeout(res, 250));
-      }
+      // The removal reached the index in its own request (events/tenant-reads.ts hideRemoved):
+      // olga's very next read lacks V, and so does the check a push's sync makes (readersOf).
+      const mine = await ok<{ full_name: string }[]>(
+        "GET",
+        "/api/v3/user/repos?per_page=100",
+        { auth: bearer(olga) },
+      );
+      eq(
+        mine.filter((x) => x.full_name === `acceptance/${V}`),
+        [],
+        "olga's repositories no longer include V",
+      );
       const x3 = await commit("three\n");
-      await new Promise((res) => setTimeout(res, 4000));
+      await synced(x3, "walt's pull request has V's third push");
       eq(await headNow(), x2, "after, V's pushes don't");
       const commits = await ok<{ sha: string }[]>("GET", `${P}/${n}/commits`, {
         auth: bearer(olga),
