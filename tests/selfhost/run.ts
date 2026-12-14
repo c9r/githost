@@ -203,15 +203,13 @@ await check(
       "--state",
       st,
     ]);
-    const queues = new Set(
-      [
-        ...production.queues.producers.map((q) => q.queue),
-        ...production.queues.consumers.flatMap((c) => [
-          c.queue,
-          ...(c.deadLetterQueue !== undefined ? [c.deadLetterQueue] : []),
-        ]),
-      ],
-    );
+    const queues = new Set([
+      ...production.queues.producers.map((q) => q.queue),
+      ...production.queues.consumers.flatMap((c) => [
+        c.queue,
+        ...(c.deadLetterQueue !== undefined ? [c.deadLetterQueue] : []),
+      ]),
+    ]);
     for (const q of queues)
       assert(r1.created.includes(`queue ${q}`), `queue ${q} not created`);
     for (const b of production.r2)
@@ -255,7 +253,11 @@ await check(
       firstDeploy?.args.includes("--secrets-file") === true,
       "the first deploy has no --secrets-file",
     );
-    eqSet(instance(true).resources.secrets, r1.put, "the first deploy's declared secrets");
+    eqSet(
+      instance(true).resources.secrets,
+      r1.put,
+      "the first deploy's declared secrets",
+    );
     eqSet(
       stateOf(st).workers["githost-gateway"]?.secrets ?? [],
       inst.resources.secrets,
@@ -283,7 +285,12 @@ await check(
       name: string;
       workersDev: boolean;
       env: Record<string, { worker?: string }>;
-    }>(join(root, "apps/web/.cloudflare/output/v1/workers/default/worker.config.json"));
+    }>(
+      join(
+        root,
+        "apps/web/.cloudflare/output/v1/workers/default/worker.config.json",
+      ),
+    );
     assert(
       web.name === "githost-web" &&
         web.env.GatewayService?.worker === "githost-gateway" &&
@@ -485,7 +492,12 @@ await check(
       workersDev: boolean;
       previewUrls: boolean;
       env: Record<string, { worker?: string }>;
-    }>(join(root, "apps/web/.cloudflare/output/v1/workers/default/worker.config.json"));
+    }>(
+      join(
+        root,
+        "apps/web/.cloudflare/output/v1/workers/default/worker.config.json",
+      ),
+    );
     assert(
       web.name === "acme-web" &&
         web.env.GatewayService?.worker === "acme-gateway" &&
@@ -814,9 +826,8 @@ const rev = (r: string) =>
   }).trim();
 const head = rev("HEAD");
 const record = (stateFile: string, bucket: string): Deployed | null => {
-  const raw = stateOf(stateFile).r2[bucket]?.objects?.[
-    "selfhost/deployed.json"
-  ];
+  const raw =
+    stateOf(stateFile).r2[bucket]?.objects?.["selfhost/deployed.json"];
   return raw !== undefined ? (JSON.parse(raw) as Deployed) : null;
 };
 const setRecord = (
@@ -1223,9 +1234,8 @@ await check(
     const oldText = git("show", `${old}:${LEGACY_TEMPLATE}`);
     assert(oldText !== null, `${LEGACY_TEMPLATE} at ${old}`);
     const oldQueues = (
-      parseJsonc<{ queues?: { producers?: { queue: string }[] } }>(
-        oldText,
-      ).queues?.producers ?? []
+      parseJsonc<{ queues?: { producers?: { queue: string }[] } }>(oldText)
+        .queues?.producers ?? []
     ).map((q) => q.queue);
     const gone = production.queues.producers
       .map((q) => q.queue)

@@ -164,8 +164,7 @@ export async function startDryApi({
       return { result: { id: "dry-run", status: "active" } };
     if (path === "/user")
       return { result: { id: "dry-run", email: "operator@example.com" } };
-    if (path === "/accounts")
-      return { result: [state.account], info: page(1) };
+    if (path === "/accounts") return { result: [state.account], info: page(1) };
     if (path === "/memberships")
       return {
         result: [{ id: "m", status: "accepted", account: state.account }],

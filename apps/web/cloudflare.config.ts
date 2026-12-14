@@ -24,7 +24,9 @@ export default defineConfig(({ mode }) => {
         }),
       },
       // Reached only through the gateway's binding: no public URL of its own.
-      ...(instance !== undefined ? { workersDev: false, previewUrls: false } : {}),
+      ...(instance !== undefined
+        ? { workersDev: false, previewUrls: false }
+        : {}),
     },
   };
 });

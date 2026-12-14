@@ -42,7 +42,11 @@ interface LegacyTemplate {
 }
 
 /** What a legacy template used, from its text. */
-function usedByLegacy(text: string, path: string, rn: (name: string) => string): Names {
+function usedByLegacy(
+  text: string,
+  path: string,
+  rn: (name: string) => string,
+): Names {
   const t = parseJsonc<LegacyTemplate>(text, path);
   const queues = new Set<string>();
   for (const p of t.queues?.producers ?? []) queues.add(p.queue);

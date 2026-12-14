@@ -81,14 +81,14 @@ The gateway's optional settings are Worker vars. Put them under `vars` in `githo
 
 Never set `DEV_CLOCK` in production (only a local build sets it, and `pnpm selfhost` refuses it). It is the local demo switch: it turns on `/api/dev/clock`, which moves the clock of every timestamp the host records, and `/api/dev/r2`, which lists R2 object keys (storage keys, artifact and log names). Both are administrator-only, but neither belongs on a real host. Without it both answer 404, and test:api checks that.
 
-`pnpm deploy:dry-run` results (wrangler 4.171.1):
+The Workers as a production build makes them (`pnpm deploy:dry-run`, cf 1.1.0, 2026-12-14; each Worker's Build Output in `.cloudflare/output/v1/`, source maps and the web UI's static assets left out):
 
-| Worker | Upload | gzip | Limit (Workers Paid) |
+| Worker | Size | gzip | Limit (Workers Paid) |
 |---|---|---|---|
-| githost-gateway | 320 KiB | 105 KiB | 64 MiB uncompressed |
-| githost-web | 1.2 MiB | 287 KiB | 64 MiB uncompressed |
+| githost-gateway | 5.0 MiB (4.0 MiB of it the script, unminified; the rest wasm and SQL) | 1.2 MiB | 64 MiB uncompressed |
+| githost-web | 4.7 MiB | 1.1 MiB | 64 MiB uncompressed |
 
-`pnpm deploy:dry-run` skips the container images (`--containers-rollout=none`), because wrangler builds images from a Dockerfile with Docker even in a dry run. `pnpm selfhost` doesn't build them: GitHub Actions does, and the command copies the matching image into the account's registry and pins it by digest (SELFHOST.md, "Container images").
+`pnpm deploy:dry-run` is `pnpm selfhost --dry-run --host git.example.com`: it builds both Workers for a pretend instance and checks each with `cf deploy --dry-run`, against a stand-in of Cloudflare's API, so it needs no account. The container images in it are references to images copied into a stand-in registry, so it needs no Docker either: `cf` builds an image from a Dockerfile with Docker even in a dry run. `pnpm selfhost` doesn't build them: GitHub Actions does, and the command copies the matching image into the account's registry and pins it by digest ([Container images](index.md#container-images)).
 
 Production limits the design stays within:
 
