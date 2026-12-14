@@ -2534,13 +2534,20 @@ const viewDecide: Tool = {
           "the decision changed since it was shown: show it again",
         );
       const option = str(a, "option") ?? "";
-      const content = withDecided(f.content, option);
-      if (content === undefined)
-        return refusal(
-          "view_decide",
-          "stale",
-          `${b.p} is no longer a decision file`,
-        );
+      const decided = withDecided(f.content, option);
+      if ("refused" in decided)
+        return decided.refused === "not an option"
+          ? refusal(
+              "view_decide",
+              "stale",
+              `${option} isn't one of ${b.p}'s options: show it again`,
+            )
+          : refusal(
+              "view_decide",
+              "stale",
+              `${b.p} is no longer a decision file`,
+            );
+      const content = decided.text;
       const r = repoOf({ repo: b.r }) as Exclude<
         ReturnType<typeof repoOf>,
         string
@@ -2766,13 +2773,23 @@ function forYouRead(a: Args, status: number, data: unknown): void {
   const read = (g.read as Record<string, unknown> | undefined) ?? {};
   g.read = read;
   if (typeof g.pending !== "string") return;
-  const d = data as { oid?: unknown; viewer?: { can_decide?: unknown } } | null;
+  const d = data as {
+    oid?: unknown;
+    options?: unknown;
+    viewer?: { can_decide?: unknown };
+  } | null;
+  // The options shown and sealed are this read's, with its oid: the feed's card may lag the file.
   read[g.pending] =
     status === 200 &&
     d !== null &&
     typeof d.oid === "string" &&
     d.viewer?.can_decide === true
-      ? d.oid
+      ? {
+          oid: d.oid,
+          options: Array.isArray(d.options)
+            ? d.options.filter((x): x is string => typeof x === "string")
+            : [],
+        }
       : null;
   delete g.pending;
 }
@@ -2785,20 +2802,27 @@ async function forYouResult(a: Args, ctx: ToolCtx): Promise<Result> {
   // Each decision row carries its own binding, sealed over what that row showed.
   const items: ForYouItem[] = [];
   for (const i of shown) {
-    const oid = i.kind === "decision" ? read[`${i.repo} ${i.path}`] : undefined;
+    const file = (
+      i.kind === "decision" ? read[`${i.repo} ${i.path}`] : undefined
+    ) as { oid: string; options: string[] } | null | undefined;
     const binding =
-      typeof oid === "string" &&
+      file !== null &&
+      file !== undefined &&
       ctx.secret !== undefined &&
       grant !== undefined &&
       i.path !== undefined
         ? await seal(
             ctx.secret,
             BINDING_USE,
-            { g: grant, r: i.repo, p: i.path, o: oid, opts: i.options ?? [] },
+            { g: grant, r: i.repo, p: i.path, o: file.oid, opts: file.options },
             BINDING_MS,
           )
         : undefined;
-    items.push(binding !== undefined ? { ...i, binding } : i);
+    items.push(
+      binding !== undefined && file !== null && file !== undefined
+        ? { ...i, options: file.options, binding }
+        : i,
+    );
   }
   gathered.delete(a);
   const lines = items.map(
@@ -2922,7 +2946,11 @@ const showProject: Tool = {
     const r = repoOf(a);
     if (typeof r === "string") return r;
     const path = str(a, "project") ?? "";
-    if (path === "")
+    // Each segment goes into a route's path (the marker's), where `.` and `..` would move it.
+    if (
+      path === "" ||
+      path.split("/").some((x) => x === "" || x === "." || x === "..")
+    )
       return "project must be a project's path in the program repository";
     scratch(a);
     return { method: "GET", path: `/api/repos/${r.api}` };

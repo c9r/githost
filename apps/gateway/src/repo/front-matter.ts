@@ -86,22 +86,35 @@ export function withoutKeys(lines: string[], keys: string[]): string[] {
 
 /**
  * The file with its answer set (or, with `decided` undefined, removed: the decision reopens).
- * `reported` marks an answer given in words and recorded by someone else. Undefined when the file
- * has no front matter, so it isn't a decision.
+ * `reported` marks an answer given in words and recorded by someone else. Refused when the file
+ * has no front matter, so it isn't a decision, or when it lists options and the answer isn't one
+ * of them (an answer reported in words may be anything).
  */
 export function withDecided(
   text: string,
   decided: string | undefined,
   reported = false,
-): string | undefined {
+): { text: string } | { refused: "not a decision" | "not an option" } {
   const front = frontOf(text);
-  if (front === null) return undefined;
+  if (front === null) return { refused: "not a decision" };
+  const listed = frontValue(front.lines, "options");
+  const options =
+    listed === undefined ? [] : Array.isArray(listed) ? listed : [listed];
+  if (
+    decided !== undefined &&
+    !reported &&
+    options.length > 0 &&
+    !options.includes(decided)
+  )
+    return { refused: "not an option" };
   const lines = [
     ...withoutKeys(front.lines, ["decided", "reported"]),
     ...(decided !== undefined ? [`decided: ${yamlValue(decided)}`] : []),
     ...(decided !== undefined && reported ? ["reported: true"] : []),
   ];
-  return `${text.slice(0, front.open)}${lines.join("\n")}\n${text.slice(front.end)}`;
+  return {
+    text: `${text.slice(0, front.open)}${lines.join("\n")}\n${text.slice(front.end)}`,
+  };
 }
 
 /**
