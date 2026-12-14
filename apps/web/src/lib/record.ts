@@ -184,7 +184,13 @@ export type Board = {
   pending: boolean;
   built_from: string | null;
   /** "No state" (value null) first when any card lacks the key, then the listed columns, then others in use. At most 50 cards each; `count` is the column's size. */
-  columns: { value: string | null; count: number; cards: Card[] }[];
+  /** `unlisted`: a state set that no schema here lists, a column of its own before the closed one. */
+  columns: {
+    value: string | null;
+    count: number;
+    cards: Card[];
+    unlisted: boolean;
+  }[];
   /** The page's issue folder's README. */
   description: Description | null;
 };

@@ -121,7 +121,12 @@ interface Board {
   order: string;
   pending: boolean;
   built_from: string | null;
-  columns: { value: string | null; count: number; cards: Card[] }[];
+  columns: {
+    value: string | null;
+    count: number;
+    cards: Card[];
+    unlisted: boolean;
+  }[];
   schema: { source: string; warnings: string[] };
   closed: string | null;
   states: string[];
@@ -771,13 +776,19 @@ export async function run(t: Helpers) {
       eq(
         cols(b),
         [
-          [null, 2, ["No state yet", "Calibrate"]],
+          [null, 1, ["No state yet"]],
           ["todo", 2, ["Pick the palette", "Name the host"]],
           ["doing", 1, ["Measure the gauge"]],
           ["review", 0, []],
+          ["blocked", 1, ["Calibrate"]],
           ["done", 0, []],
         ],
-        "No state first (none, or one the schema doesn't list), then the schema's states in order, even empty; cards by rank as numbers (9.5 < 10), then by path",
+        "No state first (none set), then the schema's states in order, even empty, with a state it doesn't list before the closed one; cards by rank as numbers (9.5 < 10), then by path",
+      );
+      eq(
+        b.columns.map((c) => [c.value, c.unlisted]).filter(([, u]) => u),
+        [["blocked", true]],
+        "the unlisted state's column says so",
       );
       eq(
         b.outside,
@@ -785,12 +796,15 @@ export async function run(t: Helpers) {
         "the unlisted state, as a suggestion",
       );
       eq(
-        must(b.columns[0], "No state").cards.map((k) => [k.column, k.state]),
+        b.columns
+          .flatMap((c) => c.cards)
+          .filter((k) => k.title === "No state yet" || k.title === "Calibrate")
+          .map((k) => [k.column, k.state]),
         [
           [null, null],
-          [null, "blocked"],
+          ["blocked", "blocked"],
         ],
-        "a card in No state keeps its state as written",
+        "a card keeps its state as written; one unlisted is in its own column",
       );
       const card = must(must(b.columns[1], "column 1").cards[0], "a card");
       eq(
@@ -810,8 +824,8 @@ export async function run(t: Helpers) {
         cols(beta)
           .filter((c) => c[1] > 0)
           .map((c) => c[2]),
-        [["No state yet", "Calibrate"], ["Measure the gauge"]],
-        "beta's board rolls up the gauge's issues, not the root's, in the root's columns (inherited)",
+        [["No state yet"], ["Measure the gauge"], ["Calibrate"]],
+        "beta's board rolls up the gauge's issues, not the root's, in the root's columns (inherited), the unlisted state before done",
       );
       eq((await board("projects/nope")).status, 404, "no such project");
       eq(

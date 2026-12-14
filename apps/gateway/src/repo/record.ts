@@ -2018,7 +2018,7 @@ export type Card = {
   path: string;
   project: string;
   title: string;
-  /** Its column: its state when that's one of the schema's state values; null ("No state") otherwise. */
+  /** Its column: its state when its schema lists it, or when it's an unlisted state with a column of its own; null ("No state") otherwise. */
   column: string | null;
   /** Its state as written, in or out of the schema; null when it has none. */
   state: string | null;
@@ -2081,11 +2081,18 @@ export type Board = {
   /** The commit the index was built from. */
   built_from: string | null;
   /**
-   * "No state" (value null) first when any issue has no state or one outside its schema, then the
-   * schema's state values in order, empty ones too. A state of a project below with a schema of its
-   * own that this one lacks has a column too, while it holds cards, before the closed one.
+   * "No state" (value null) first when any issue has none, then the schema's state values in order,
+   * empty ones too. Before the closed one, while they hold cards: a state of a project below with a
+   * schema of its own that this one lacks, then a state set that no schema here lists (`unlisted`,
+   * at most 20, most used first; any others stay in "No state").
    */
-  columns: { value: string | null; count: number; cards: Card[] }[];
+  columns: {
+    value: string | null;
+    count: number;
+    cards: Card[];
+    /** A state set that no schema here lists. */
+    unlisted: boolean;
+  }[];
   /** States in use that the issues' own schemas don't list, most used first (at most 20): suggestions to add, never errors. */
   outside: { value: string; count: number }[];
   /** The page's own issue folder's README; null without one. */
@@ -2176,30 +2183,8 @@ export function readBoard(
     page,
     ...inRange.args,
   ];
-  const rows = sql
-    .exec<{
-      path: string;
-      project: string;
-      title: string;
-      front: string;
-      at: number;
-      raw: string | null;
-      col: string | null;
-      rnk: string | null;
-      total: number;
-      branch: string | null;
-      parent: string | null;
-      diverged: number;
-    }>(
-      `${cards}, n AS (
-         SELECT *, ROW_NUMBER() OVER (PARTITION BY col ORDER BY num IS NULL, num, path) AS rn,
-           COUNT(*) OVER (PARTITION BY col) AS total FROM c
-       )
-       SELECT path, project, title, front, at, raw, col, rnk, total, branch, parent, diverged FROM n WHERE rn <= ? ORDER BY rn`,
-      ...args,
-      BOARD_CARDS,
-    )
-    .toArray();
+  // States set that their schemas don't list, most used first: suggestions to add, and columns of
+  // their own (at most 20, as `outside` names them), so "No state" means only none.
   const outside = sql
     .exec<{ value: string; count: number }>(
       `${cards}
@@ -2208,14 +2193,50 @@ export function readBoard(
       ...args,
     )
     .toArray();
-  const byValue = new Map<
-    string | null,
-    { value: string | null; count: number; cards: Card[] }
-  >();
+  // Each card's column (`place`): its state when its schema lists it, else when it's one of those.
+  const rows = sql
+    .exec<{
+      path: string;
+      project: string;
+      title: string;
+      front: string;
+      at: number;
+      raw: string | null;
+      place: string | null;
+      rnk: string | null;
+      total: number;
+      branch: string | null;
+      parent: string | null;
+      diverged: number;
+    }>(
+      `${cards}, p AS (
+         SELECT *, COALESCE(col, CASE WHEN raw IN (SELECT value FROM json_each(?)) THEN raw END) AS place FROM c
+       ), n AS (
+         SELECT *, ROW_NUMBER() OVER (PARTITION BY place ORDER BY num IS NULL, num, path) AS rn,
+           COUNT(*) OVER (PARTITION BY place) AS total FROM p
+       )
+       SELECT path, project, title, front, at, raw, place, rnk, total, branch, parent, diverged FROM n WHERE rn <= ? ORDER BY rn`,
+      ...args,
+      JSON.stringify(outside.map((o) => o.value)),
+      BOARD_CARDS,
+    )
+    .toArray();
+  const byValue = new Map<string | null, Board["columns"][number]>();
   const col = (v: string | null) => {
     let c = byValue.get(v);
     if (c === undefined)
-      byValue.set(v, (c = { value: v, count: 0, cards: [] }));
+      byValue.set(
+        v,
+        (c = {
+          value: v,
+          count: 0,
+          cards: [],
+          unlisted:
+            v !== null &&
+            !listed.includes(v) &&
+            !own.schemas.some((o) => o.states.includes(v)),
+        }),
+      );
     return c;
   };
   const talk = commentsOf(
@@ -2226,13 +2247,13 @@ export function readBoard(
   for (const r of rows) {
     // A list where a value belongs reads as its first item (the query's raw and rnk), as a card sits in one column.
     const front = JSON.parse(r.front) as Record<string, unknown>;
-    const c = col(r.col);
+    const c = col(r.place);
     c.count = r.total;
     c.cards.push({
       path: r.path,
       project: r.project,
       title: r.title,
-      column: r.col,
+      column: r.place,
       state: r.raw,
       rank: r.rnk,
       assignees: strings(front["assignees"]),
@@ -2250,10 +2271,14 @@ export function readBoard(
   if (none !== undefined) columns.push(none);
   // States only projects below have, while they hold cards: in their schemas' order (by project),
   // before the closed column, so what's still open reads before what's done.
+  // Then states set that no schema here lists, most used first, as `outside` orders them.
   const extra = Array.from(
-    new Set(
-      own.schemas.flatMap((o) => o.states.filter((v) => !listed.includes(v))),
-    ),
+    new Set([
+      ...own.schemas.flatMap((o) =>
+        o.states.filter((v) => !listed.includes(v)),
+      ),
+      ...outside.map((o) => o.value).filter((v) => !listed.includes(v)),
+    ]),
   ).flatMap((v) => {
     const c = byValue.get(v);
     return c === undefined ? [] : [c];
@@ -2262,7 +2287,9 @@ export function readBoard(
     schema.state.closed === null ? -1 : listed.indexOf(schema.state.closed);
   listed.forEach((v, i) => {
     if (i === closedAt) columns.push(...extra);
-    columns.push(byValue.get(v) ?? { value: v, count: 0, cards: [] });
+    columns.push(
+      byValue.get(v) ?? { value: v, count: 0, cards: [], unlisted: false },
+    );
   });
   if (closedAt < 0) columns.push(...extra);
   return {
