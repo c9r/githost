@@ -2747,21 +2747,32 @@ function forYouPage(a: Args, g: Record<string, unknown>, ctx: ToolCtx) {
   };
 }
 
+/** A shown decision's file as read: its blob and options, or null when this person can't decide it. */
+type ReadFile = { oid: string; options: string[] } | null;
+/** The decision files read so far in one call of show_for_you, by `<repo> <path>`. */
+const filesRead = new WeakMap<Args, Map<string, ReadFile>>();
+const readOf = (a: Args): Map<string, ReadFile> => {
+  const known = filesRead.get(a);
+  if (known !== undefined) return known;
+  const read = new Map<string, ReadFile>();
+  filesRead.set(a, read);
+  return read;
+};
+
 /** The next shown decision without its file read yet (its blob, for a binding), or the result. */
 async function forYouNext(a: Args, ctx: ToolCtx): Promise<Plan | Result> {
   const g = scratch(a);
   const { shown } = forYouPage(a, g, ctx);
-  const read = (g.read as Record<string, unknown> | undefined) ?? {};
-  g.read = read;
+  const read = readOf(a);
   const next = shown.find(
-    (i) => i.kind === "decision" && !Object.hasOwn(read, `${i.repo} ${i.path}`),
+    (i) => i.kind === "decision" && !read.has(`${i.repo} ${i.path}`),
   );
   if (next !== undefined) {
     const key = `${next.repo} ${next.path}`;
     g.pending = key;
     const plan = await decision.plan({ repo: next.repo, path: next.path }, ctx);
     if (typeof plan !== "string") return plan;
-    read[key] = null;
+    read.set(key, null);
     return forYouNext(a, ctx);
   }
   return forYouResult(a, ctx);
@@ -2770,8 +2781,7 @@ async function forYouNext(a: Args, ctx: ToolCtx): Promise<Plan | Result> {
 /** A decision page read for a For you row: its blob and whether this person may decide it. */
 function forYouRead(a: Args, status: number, data: unknown): void {
   const g = scratch(a);
-  const read = (g.read as Record<string, unknown> | undefined) ?? {};
-  g.read = read;
+  const read = readOf(a);
   if (typeof g.pending !== "string") return;
   const d = data as {
     oid?: unknown;
@@ -2779,32 +2789,33 @@ function forYouRead(a: Args, status: number, data: unknown): void {
     viewer?: { can_decide?: unknown };
   } | null;
   // The options shown and sealed are this read's, with its oid: the feed's card may lag the file.
-  read[g.pending] =
+  read.set(
+    g.pending,
     status === 200 &&
-    d !== null &&
-    typeof d.oid === "string" &&
-    d.viewer?.can_decide === true
+      d !== null &&
+      typeof d.oid === "string" &&
+      d.viewer?.can_decide === true
       ? {
           oid: d.oid,
           options: Array.isArray(d.options)
             ? d.options.filter((x): x is string => typeof x === "string")
             : [],
         }
-      : null;
+      : null,
+  );
   delete g.pending;
 }
 
 async function forYouResult(a: Args, ctx: ToolCtx): Promise<Result> {
   const g = scratch(a);
   const { page, shown, more, total } = forYouPage(a, g, ctx);
-  const read = (g.read as Record<string, unknown> | undefined) ?? {};
+  const read = readOf(a);
   const grant = connectorScope()?.grant;
   // Each decision row carries its own binding, sealed over what that row showed.
   const items: ForYouItem[] = [];
   for (const i of shown) {
-    const file = (
-      i.kind === "decision" ? read[`${i.repo} ${i.path}`] : undefined
-    ) as { oid: string; options: string[] } | null | undefined;
+    const file =
+      i.kind === "decision" ? read.get(`${i.repo} ${i.path}`) : undefined;
     const binding =
       file !== null &&
       file !== undefined &&
@@ -2825,6 +2836,7 @@ async function forYouResult(a: Args, ctx: ToolCtx): Promise<Result> {
     );
   }
   gathered.delete(a);
+  filesRead.delete(a);
   const lines = items.map(
     (i) =>
       `${i.kind === "decision" ? "Decide" : i.kind === "review" ? "Review" : "Confirm done"}: ${i.title} (${i.repo}) ${i.page}`,
