@@ -211,7 +211,7 @@ const PAGES = (s: { pulls: Record<string, string | number> }): UiPage[] => [
   { id: "pull-satisfied", path: `/acceptance/atlas/pull/${s.pulls.satisfied}` },
   { id: "code", path: "/acceptance/atlas" },
   // A record repository's home (.githost/config), and a long notebook read as a document.
-  { id: "record", path: "/acceptance/orbit/record" },
+  { id: "record", path: "/acceptance/orbit" },
   {
     id: "notebook",
     path: "/acceptance/orbit/blob?ref=main&path=projects%2Fgeocoding%2Fnotebooks%2Flatency.md",

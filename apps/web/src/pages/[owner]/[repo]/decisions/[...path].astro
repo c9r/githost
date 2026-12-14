@@ -24,7 +24,7 @@ import Who from "../../../../components/Who.astro";
 import { ApiError } from "../../../../lib/api";
 import { blobPath, commitPath, repoParam, short } from "../../../../lib/format";
 import { load } from "../../../../lib/page";
-import { decisionPath, recordPath, type DecisionPage } from "../../../../lib/record";
+import { decisionPath, projectsPath, recordPath, type DecisionPage } from "../../../../lib/record";
 import { withDecided, withFeedback, withFor } from "../../../../../../gateway/src/repo/front-matter";
 import { personOf } from "../../../../lib/people";
 import { consequence, decisionHtml, decisionText } from "../../../../../../gateway/src/repo/decision-text";
@@ -145,12 +145,12 @@ const parts = doc !== null ? decisionHtml(doc.html, d.options) : null;
 // The rest of an option's section, shown outside its button (nothing inside a button can be tapped), only where there's more.
 const about = (o: string): string | undefined => parts?.more.get(o);
 const crumbs = [
-  { label: "Overview", href: recordPath(name) },
+  { label: "Projects", href: projectsPath(name) },
   ...(project !== "" ? [{ label: project.split("/").at(-1) ?? project, href: recordPath(name, project) }] : []),
 ];
 // The trail ends at the project: the page's own title is the h1 right under it.
 ---
-<Layout title={`${d.title} · Decision · ${repo.name}`} repo={{ name, tab: "record", detail: { ...repo, record: true } }}>
+<Layout title={`${d.title} · Decision · ${repo.name}`} repo={{ name, tab: "projects", detail: { ...repo, record: true } }}>
   <article class="decision stack-lg" aria-labelledby="decision-h">
     <header class="stack">
       <Breadcrumbs items={crumbs} />

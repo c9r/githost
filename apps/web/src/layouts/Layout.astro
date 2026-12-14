@@ -20,7 +20,7 @@ import Breadcrumbs, { type Crumb } from "../components/Breadcrumbs.astro";
 import RepoHeader, { type Props as RepoHeaderProps } from "../components/RepoHeader.astro";
 import UnderlineNav from "../components/UnderlineNav.astro";
 import Mermaid from "../components/Mermaid.astro";
-import { CODE_VIEWS, type SectionKey } from "../lib/nav";
+import { CODE_VIEWS, codeHome, type SectionKey } from "../lib/nav";
 import { icon } from "../lib/icons";
 
 interface Props {
@@ -88,7 +88,7 @@ const current: SectionKey | null = section === "reviews" || section === "pulls" 
       {repo && <RepoHeader {...repo} />}
       <div class:list={["page", { narrow }]}>
         {crumbs.length > 0 && <Breadcrumbs items={crumbs} />}
-        {repo?.code && <UnderlineNav label="Code" class="code-nav" items={CODE_VIEWS.filter((v) => v.enabled).map((v) => ({ label: v.label, href: v.href(repo.name), icon: v.icon, current: v.key === repo.code }))} />}
+        {repo?.code && <UnderlineNav label="Code" class="code-nav" items={CODE_VIEWS.filter((v) => v.enabled).map((v) => ({ label: v.label, href: v.key === "files" ? codeHome(repo.name, repo.detail?.record) : v.href(repo.name), icon: v.icon, current: v.key === repo.code }))} />}
         <slot />
       </div>
     </main>

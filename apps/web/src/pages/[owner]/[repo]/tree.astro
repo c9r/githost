@@ -2,8 +2,11 @@
 /**
  * A folder at a ref (Code → Files below the front page): the ref context in one row (RefBar:
  * the branch picker, the path, Watch and Clone), then the folder's entries under its latest commit
- * and History (FileList), as the front page shows the root.
+ * and History (FileList), as the front page shows the root. At the top of a program repository,
+ * whose root is its Overview, this is Code's front page (CodeHome), README and all.
  */
+import CodeHome from "../../../components/CodeHome.astro";
+import { codeHomeData } from "../../../lib/code-home";
 import CloneMenu from "../../../components/CloneMenu.astro";
 import FileList from "../../../components/FileList.astro";
 import Flash from "../../../components/Flash.astro";
@@ -24,7 +27,9 @@ const { api } = Astro.locals;
 const loaded = await load(Astro, () => Promise.all([api.repo(name), api.refs(name)]));
 if (loaded instanceof Response) return loaded;
 const [repo, refs] = loaded;
-const ref = Astro.url.searchParams.get("ref") ?? repo.defaultBranch ?? "";
+const home = path === "" && repo.record === true ? await codeHomeData(Astro, name, Astro.url.searchParams.get("ref") || undefined, repo, refs) : undefined;
+if (home instanceof Response) return home;
+const ref = home !== undefined ? "" : (Astro.url.searchParams.get("ref") ?? repo.defaultBranch ?? "");
 // The viewer's watches here, beside the tree: Watch on this folder shows whether they already do.
 const canWatch = Astro.locals.me !== null && ref !== "" && watchable(ref);
 const watches = canWatch ? api.watches(name).catch((): Watch[] => []) : Promise.resolve<Watch[]>([]);
@@ -57,6 +62,7 @@ const base = repo.defaultBranch ?? "main";
 const watching = findWatch(await watches, glob, on, base) !== undefined;
 const head = await latest;
 ---
+{home !== undefined ? <CodeHome name={name} asked={Astro.url.searchParams.get("ref") || undefined} {...home} /> : (
 <Layout title={`${path || "Files"} · ${name}`} repo={{ name, tab: "code", code: "files", detail: repo, primary: true }}>
   {!tree ? <p class="empty">This repository is empty.</p> : (
     <div class="stack">
@@ -76,3 +82,4 @@ const head = await latest;
     </div>
   )}
 </Layout>
+)}

@@ -269,12 +269,16 @@ export type FileConversation = {
   pending: boolean;
   viewer: { write: boolean; comment: boolean; triage: boolean };
 };
-/** An issue file's page: the file's own path under the record, /<owner>/<repo>/record/<path>.md. */
+const segs = (path: string) =>
+  path.split("/").map(encodeURIComponent).join("/");
+/** An issue file's page, under Issues at the file's own path: /<owner>/<repo>/issues/<path>.md. */
 export const issueFilePath = (repo: string, path: string) =>
-  `${repoPath(repo)}/record/${path.split("/").map(encodeURIComponent).join("/")}`;
-/** A project's board: /<owner>/<repo>/board, or /board/<project>. */
+  `${repoPath(repo)}/issues/${segs(path)}`;
+/** A board, under Projects: every project's at /projects/board, a project's at /projects/<path>/board. */
 export const boardPath = (repo: string, project = "") =>
-  `${repoPath(repo)}/board${project !== "" ? `/${project.split("/").map(encodeURIComponent).join("/")}` : ""}`;
+  `${repoPath(repo)}/projects/${project !== "" ? `${segs(project)}/` : ""}board`;
+/** The Projects tab: every project, root first, with the board of all of them on top. */
+export const projectsPath = (repo: string) => `${repoPath(repo)}/projects`;
 /** GET /api/repos/:repo/decisions/<path>. */
 export type DecisionPage = Decision & {
   /** The file's blob: the `base` of the commit that decides. */
@@ -354,9 +358,11 @@ export function plain(line: string): string {
 export const isByline = (line: string | null): boolean =>
   line !== null && line !== "" && /^\s*[*_(][^*_]*[*_)]\s*$/.test(line);
 
-/** A project's Record page: the root at /record, a project at /record/<its path>. */
+/** A project's page: the root project's is the repository's Overview (its root), another's /projects/<its path>. */
 export const recordPath = (repo: string, project = ""): string =>
-  `${repoPath(repo)}/record${project !== "" ? "/" + project.split("/").map(encodeURIComponent).join("/") : ""}`;
+  project !== ""
+    ? `${repoPath(repo)}/projects/${segs(project)}`
+    : repoPath(repo);
 /**
  * What to call a plan or status file: its heading, unless that's only a generic word ("Plan",
  * "Status", "README", "Notes"), which says nothing beside "Plan:"; then its path.

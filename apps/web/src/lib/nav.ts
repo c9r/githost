@@ -141,6 +141,7 @@ export type RepoTabKey =
   | "code"
   | "issues"
   | "pulls"
+  | "projects"
   | "actions"
   | "settings";
 export interface RepoTab {
@@ -164,7 +165,7 @@ export const REPO_TABS: readonly RepoTab[] = [
     key: "record",
     label: "Overview",
     icon: "book",
-    href: (r) => `${repoPath(r)}/record`,
+    href: repoPath,
     enabled: (c) => c.record === true,
   },
   { key: "code", label: "Code", icon: "code", href: repoPath, enabled: true },
@@ -183,6 +184,14 @@ export const REPO_TABS: readonly RepoTab[] = [
     href: repoPullsPath,
     count: (c) => c.openPulls,
     enabled: true,
+  },
+  /** A program repository's projects (its folders with a status or plan), and the board of all of them. */
+  {
+    key: "projects",
+    label: "Projects",
+    icon: "table",
+    href: (r) => `${repoPath(r)}/projects`,
+    enabled: (c) => c.record === true,
   },
   {
     key: "actions",
@@ -207,10 +216,19 @@ export function repoTabs(
     typeof t.enabled === "function" ? t.enabled(ctx) : t.enabled,
   ).map((t) => ({
     ...t,
-    url: t.href(ctx.name),
+    // A program repository's root is its Overview, so Code opens on the tree at the default branch.
+    url:
+      t.key === "code" && ctx.record === true
+        ? codeHome(ctx.name, true)
+        : t.href(ctx.name),
     n: t.count?.(ctx) ?? null,
   }));
 }
+
+/** Code's front page (tree and README): the repository's root, or for a program repository, whose
+ *  root is its Overview, /tree (the default branch). */
+export const codeHome = (repo: string, record: boolean | undefined): string =>
+  record === true ? `${repoPath(repo)}/tree` : repoPath(repo);
 
 /** The Code tab's own sub-navigation. Files is the repository's front page (tree and README). */
 export type CodeViewKey =
@@ -378,7 +396,7 @@ export interface SettingsLink {
   /** A heading the entry sits under, after the ungrouped ones ("Instance"). */
   group?: string;
 }
-/** The viewer's settings; `admin`: also the instance's (administrators only); `plans`: the host has plans (Me.plans), so "Plan" is listed. */
+/** The viewer's settings; `admin`: also the instance's (administrators only); `plans`: the host has plans (Me.plans), so "Billing" is listed. */
 export function userSettingsNav(
   viewer: {
     admin?: boolean | undefined;
@@ -438,7 +456,7 @@ export function userSettingsNav(
     },
     {
       key: "plan",
-      label: "Plan",
+      label: "Billing",
       icon: "pulse",
       href: settingsPath("plan"),
       enabled: viewer.plans === true,

@@ -3953,7 +3953,7 @@ try {
           break;
         await new Promise((ok) => setTimeout(ok, 250));
       }
-      const r = await b.get("/acceptance/rec/record");
+      const r = await b.get("/acceptance/rec");
       expect(r.status === 200, `got ${r.status}`);
       expect(
         r.html.includes(">Status</h2>") &&
@@ -3974,17 +3974,17 @@ try {
           r.html.includes("Tile cache notes"),
         "latest changes and recent notes",
       );
-      const v = await audit("/acceptance/rec/record", r.html);
+      const v = await audit("/acceptance/rec", r.html);
       expect(v.length === 0, v.join("\n    "));
-      const p = await b.get("/acceptance/rec/record/projects/maps");
+      const p = await b.get("/acceptance/rec/projects/projects/maps");
       expect(
         p.status === 200 &&
           p.html.includes("Prefetch along routes is in review."),
         `the project's page, with its branch's status: ${p.status}`,
       );
-      const pv = await audit("/acceptance/rec/record/projects/maps", p.html);
+      const pv = await audit("/acceptance/rec/projects/projects/maps", p.html);
       expect(pv.length === 0, pv.join("\n    "));
-      const missing = await b.get("/acceptance/rec/record/projects/nowhere");
+      const missing = await b.get("/acceptance/rec/projects/projects/nowhere");
       expect(
         missing.status === 404,
         `a path that isn't a project: ${missing.status}`,
@@ -4017,7 +4017,7 @@ try {
           break;
         await new Promise((ok) => setTimeout(ok, 250));
       }
-      const again = (await b.get("/acceptance/rec/record")).html;
+      const again = (await b.get("/acceptance/rec")).html;
       const since = again.indexOf("New since your last visit");
       expect(
         since > 0 &&
@@ -4028,16 +4028,65 @@ try {
       // Another device: a second session of ada's has the same marker, already past that change.
       const other = browser();
       await other.post("/signin", { name: "ada", token: ada.token });
-      const there = await other.get("/acceptance/rec/record");
+      const there = await other.get("/acceptance/rec");
       expect(
         there.status === 200 &&
           !there.html.includes("New since your last visit"),
         "the other device: nothing new, the marker is one place",
       );
-      const plain = await b.get("/acceptance/wide/record");
+      // Where the Record tab's pages were: each answers 301 to where it is now.
+      for (const [from, to] of [
+        ["/acceptance/wide/record", "/acceptance/wide"],
+        ["/acceptance/rec/record", "/acceptance/rec"],
+        [
+          "/acceptance/rec/record/projects/maps?x=1",
+          "/acceptance/rec/projects/projects/maps?x=1",
+        ],
+        [
+          "/acceptance/rec/record/projects/maps/notes.md",
+          "/acceptance/rec/issues/projects/maps/notes.md",
+        ],
+        ["/acceptance/rec/board", "/acceptance/rec/projects/board"],
+        [
+          "/acceptance/rec/board/projects/maps?by=assignees",
+          "/acceptance/rec/projects/projects/maps/board?by=assignees",
+        ],
+      ] as const) {
+        const moved = await b.get(from);
+        expect(
+          moved.status === 301 && moved.location === to,
+          `${from}: ${moved.status} ${moved.location} (wanted 301 ${to})`,
+        );
+      }
+      // Projects: the root first (its page is the Overview), then each project; the tab is current.
+      const projects = await b.get("/acceptance/rec/projects");
       expect(
-        plain.status === 302 && plain.location === "/acceptance/wide",
-        `a plain repository's /record: ${plain.status} ${plain.location}`,
+        projects.status === 200 &&
+          projects.html.includes(
+            'href="/acceptance/rec/projects/projects/maps"',
+          ) &&
+          projects.html.includes('href="/acceptance/rec"') &&
+          /aria-current="page"[^>]*>(?:(?!<\/a>)[\s\S])*>Projects</.test(
+            projects.html,
+          ),
+        `the Projects tab lists the projects: ${projects.status}`,
+      );
+      const projv = await audit("/acceptance/rec/projects", projects.html);
+      expect(projv.length === 0, projv.join("\n    "));
+      // A program repository's root is its Overview, so Code opens at /tree, the files at the top.
+      expect(
+        r.html.includes('href="/acceptance/rec/tree"') &&
+          /aria-current="page"[^>]*>(?:(?!<\/a>)[\s\S])*>Overview</.test(
+            r.html,
+          ),
+        "the Overview is the root's current tab, and Code goes to /tree",
+      );
+      const code = await b.get("/acceptance/rec/tree");
+      expect(
+        code.status === 200 &&
+          code.html.includes(">STATUS.md<") &&
+          /aria-current="page"[^>]*>(?:(?!<\/a>)[\s\S])*>Code</.test(code.html),
+        `Code's front page at /tree: ${code.status}`,
       );
     },
   );
@@ -4119,7 +4168,7 @@ try {
         /name="base" value="([0-9a-f]+)"/.exec(html)?.[1] ?? "";
       const v = await audit(page, r.html);
       expect(v.length === 0, v.join("\n    "));
-      const home = await b.get("/acceptance/dec/record");
+      const home = await b.get("/acceptance/dec");
       expect(
         home.html.includes("Decide: Ship on Friday?") &&
           home.html.includes(
@@ -4326,7 +4375,7 @@ try {
         if (s !== null && !s.pending && s.columns.length > 0) break;
         await new Promise((ok) => setTimeout(ok, 250));
       }
-      const page = "/acceptance/brd/board/launch";
+      const page = "/acceptance/brd/projects/launch/board";
       const r = await b.get(page);
       expect(r.status === 200, `the board: ${r.status}`);
       const col = (name: string, n: number) =>
@@ -4353,16 +4402,16 @@ try {
         "done folds to its count",
       );
       expect(
-        /href="\/acceptance\/brd\/record\/launch\/issues\/tiles\.md"/.test(
+        /href="\/acceptance\/brd\/issues\/launch\/issues\/tiles\.md"/.test(
           r.html,
         ) && /board-card-m[^>]*>\s*<span[^>]*>web<\/span>/.test(r.html),
         `a card opens its issue page, and one from below names its project: ${/href="[^"]*tiles[^"]*"/.exec(r.html)?.[0] ?? "no link"} ${/board-card-m[^>]*>\s*<span[^>]*>[^<]*<\/span>/.exec(r.html)?.[0] ?? "no project"}`,
       );
       const v = await audit(page, r.html);
       expect(v.length === 0, v.join("\n    "));
-      const rec = await b.get("/acceptance/brd/record/launch");
+      const rec = await b.get("/acceptance/brd/projects/launch");
       expect(
-        rec.html.includes('href="/acceptance/brd/board/launch"') &&
+        rec.html.includes('href="/acceptance/brd/projects/launch/board"') &&
           rec.html.includes("Warm the tiles"),
         "the project's Record links its board, and For you lists the issue assigned to ada",
       );
@@ -4372,7 +4421,7 @@ try {
         /<h1[^>]*>launch<\/h1>/.test(rec.html) &&
           !/<h1[^>]*class="[^"]*repo-title/.test(rec.html) &&
           /3 open · 1 in doing · updated/.test(rec.html) &&
-          /class="btn[^"]*"[^>]*href="\/acceptance\/brd\/board\/launch"|href="\/acceptance\/brd\/board\/launch"[^>]*class="btn/.test(
+          /class="btn[^"]*"[^>]*href="\/acceptance\/brd\/projects\/launch\/board"|href="\/acceptance\/brd\/projects\/launch\/board"[^>]*class="btn/.test(
             rec.html,
           ),
         `the project's head: its name, what's open, Board: ${/<h1[^>]*>[^<]*<\/h1>/.exec(rec.html)?.[0] ?? "no h1"} ${/\d+ open[^<]*/.exec(rec.html)?.[0] ?? "no meta"}`,
@@ -4385,7 +4434,7 @@ try {
           rec.html.includes('aria-label="Move “Write the launch copy”"'),
         "Being worked follows the status, with the open columns' cards, Next on each top card, and a writer's Move menus",
       );
-      const none = await b.get("/acceptance/brd/board/nowhere");
+      const none = await b.get("/acceptance/brd/projects/nowhere/board");
       expect(none.status === 404, `a board for no project: ${none.status}`);
 
       // Steering: a writer's cards each carry a Move menu offering only what it will do; a move
@@ -4537,13 +4586,13 @@ try {
           .filter(
             (k) => k.updated !== null && Date.parse(k.updated) > statusAt,
           ).length;
-        const html = (await b.get("/acceptance/brd/record/launch")).html;
+        const html = (await b.get("/acceptance/brd/projects/launch")).html;
         const line = /Written by[\s\S]{0,8000}?<\/p>/.exec(html)?.[0] ?? "";
         const ok = Number.isFinite(statusAt)
           ? /(just now|ago)<\/time>/.test(line) &&
             (since > 0
               ? line.includes(
-                  `<a href="/acceptance/brd/board/launch">${since === 1 ? "1 card" : `${since} cards`} changed since</a>`,
+                  `<a href="/acceptance/brd/projects/launch/board">${since === 1 ? "1 card" : `${since} cards`} changed since</a>`,
                 )
               : !line.includes("changed since"))
           : line === "";
@@ -4581,7 +4630,7 @@ try {
       await git(bw, "add", ".");
       await git(bw, "commit", "-qm", "A goal and its children");
       await git(bw, "push", "-q", bremote, "main");
-      const issue = "/acceptance/brd/record/launch/issues/goal.md";
+      const issue = "/acceptance/brd/issues/launch/issues/goal.md";
       let g = await b.get(issue);
       for (let i = 0; i < 40 && !g.html.includes("1 of 2 done"); i++) {
         await new Promise((ok) => setTimeout(ok, 250));
@@ -4592,19 +4641,19 @@ try {
           /<h1[^>]*>Ship the docs<\/h1>/.test(g.html) &&
           g.html.includes("1 of 2 done") &&
           g.html.includes(
-            'href="/acceptance/brd/record/launch/issues/shots.md"',
+            'href="/acceptance/brd/issues/launch/issues/shots.md"',
           ) &&
           g.html.indexOf("Take the screenshots") <
             g.html.indexOf("Write the start page") &&
           />Done when</.test(g.html),
         `the issue page: its title, its text, its children open first with how many are done: ${g.status}`,
       );
-      const kid = await b.get("/acceptance/brd/record/launch/issues/shots.md");
+      const kid = await b.get("/acceptance/brd/issues/launch/issues/shots.md");
       const stray = await b.get(
-        "/acceptance/brd/record/launch/issues/stray.md",
+        "/acceptance/brd/issues/launch/issues/stray.md",
       );
       expect(
-        /Part of\s*<a href="\/acceptance\/brd\/record\/launch\/issues\/goal\.md"[^>]*>Ship the docs<\/a>/.test(
+        /Part of\s*<a href="\/acceptance\/brd\/issues\/launch\/issues\/goal\.md"[^>]*>Ship the docs<\/a>/.test(
           kid.html,
         ) &&
           /launch\/issues\/gone\.md<\/code>\s*<span[^>]*>\(not found\)/.test(
@@ -4636,7 +4685,7 @@ try {
       const fromBoard = await b.get(page);
       expect(
         fromBoard.html.includes(
-          'href="/acceptance/brd/record/launch/issues/tiles.md"',
+          'href="/acceptance/brd/issues/launch/issues/tiles.md"',
         ),
         "a card on the board opens its issue page",
       );
@@ -4730,7 +4779,7 @@ try {
         `both states counted: ${(r.html.match(/(Open|Closed)(?:<\/span>)?<span class="counter">.{0,60}/g) ?? []).join(" | ")}`,
       );
       expect(
-        /href="\/acceptance\/isl\/record\/projects\/web\/issues\/tabs\.md"/.test(
+        /href="\/acceptance\/isl\/issues\/projects\/web\/issues\/tabs\.md"/.test(
           r.html,
         ) && /href="\/acceptance\/isl\/issues\/1"/.test(r.html),
         "an issue file links its issue page, a database issue its page",
@@ -4805,7 +4854,7 @@ try {
         pressed(file.html) === "false",
         `a file in it is a watch of its own: ${pressed(file.html)}`,
       );
-      const project = await b.get("/acceptance/brd/record/launch");
+      const project = await b.get("/acceptance/brd/projects/launch");
       expect(
         pressed(project.html) === "true",
         `the project page is the same watch (its folder; it has no branch of its own): ${pressed(project.html)}`,
@@ -5398,10 +5447,10 @@ try {
           nav.includes(">Profile<") && nav.includes(">Tokens<"),
           `${path}: settings nav lacks Profile or Tokens`,
         );
-        // Plans are off here (no PLANS): no Plan entry, and its page is a 404.
+        // Plans are off here (no PLANS): no Billing entry, and its page is a 404.
         expect(
-          !nav.includes(">Plan<"),
-          `${path}: a Plan entry without plans configured`,
+          !nav.includes(">Billing<"),
+          `${path}: a Billing entry without plans configured`,
         );
         const v = await audit(path, r.html);
         expect(v.length === 0, `${path}: ${v.join("\n    ")}`);

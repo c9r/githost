@@ -1,0 +1,50 @@
+---
+/**
+ * The Projects tab: a program repository's projects, the root first (its page is the Overview),
+ * then every folder with a status or plan, most recently active first. The board of every project
+ * is on top, since that's where most visits here are going. A repository without `.githost/` has
+ * no projects: not found.
+ */
+import Layout from "../../../../layouts/Layout.astro";
+import PageHeader from "../../../../components/PageHeader.astro";
+import Icon from "../../../../components/Icon.astro";
+import ProjectRow from "../../../../components/record/ProjectRow.astro";
+import { repoParam } from "../../../../lib/format";
+import { load } from "../../../../lib/page";
+import { boardPath, loadRecord, shortRef, type Record } from "../../../../lib/record";
+
+const name = repoParam(Astro.params);
+const { api } = Astro.locals;
+const data = await load(Astro, () => Promise.all([api.repo(name), loadRecord(api, name, "")]));
+if (data instanceof Response) return data;
+const [repo, record] = data as [Awaited<ReturnType<typeof api.repo>>, Record | null];
+if (record === null) return Astro.rewrite("/404");
+const short = name.split("/").pop() ?? name;
+const base = shortRef(record.ref ?? repo.defaultBranch ?? "main");
+const projects = [...(record.project !== null ? [{ ...record.project, name: record.project.name !== "" ? record.project.name : short }] : []), ...record.projects];
+const unlisted = Math.max(0, record.projects_total - record.projects.length);
+---
+<Layout title={`Projects · ${repo.name}`} repo={{ name, tab: "projects", detail: { ...repo, record: true } }}>
+  <div class="stack-lg">
+    <PageHeader title="Projects">
+      <Fragment slot="description">Every folder with a status or plan: who's working in it, where it stands, and its latest change.</Fragment>
+    </PageHeader>
+    <ul class="box box-rows projects" aria-label="Projects">
+      {record.issues !== null && (
+        <li class="box-row every">
+          <a class="every-name" href={boardPath(name)}><Icon name="table" class="dir-icon" />Board, every project</a>
+          <p class="small muted">Every project's issues by state, in priority order.</p>
+        </li>
+      )}
+      {projects.map((p) => <ProjectRow repo={name} base={base} project={p} />)}
+    </ul>
+    {projects.length === 0 && <p class="muted">No folder has a status or plan yet. One that does appears here as a project.</p>}
+    {unlisted > 0 && <p class="small muted">and {unlisted} more not listed here</p>}
+  </div>
+</Layout>
+<style>
+  .every { display: grid; row-gap: var(--space-1); }
+  .every-name { font-weight: var(--fw-semibold); }
+  .every-name :global(.octicon) { margin-right: var(--space-2); position: relative; top: calc((16px - 1cap) / 2); color: var(--fg-muted); }
+  .every p { margin: 0; }
+</style>

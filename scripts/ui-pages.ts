@@ -103,7 +103,7 @@ export function shots(s: Seed): Shot[] {
     {
       id: "record",
       title: "Record home: a record repository (orbit, .githost/config)",
-      path: "/acceptance/orbit/record",
+      path: "/acceptance/orbit",
     },
     {
       id: "decision",
@@ -113,25 +113,25 @@ export function shots(s: Seed): Shot[] {
     {
       id: "project",
       title: "A project's page: geocoding in orbit (status, plan, its board)",
-      path: "/acceptance/orbit/record/projects/geocoding",
+      path: "/acceptance/orbit/projects/projects/geocoding",
     },
     {
       id: "board",
       title:
         "The board: orbit's issue files by state, rolled up from its projects",
-      path: "/acceptance/orbit/board",
+      path: "/acceptance/orbit/projects/board",
     },
     {
       id: "board-lanes",
       title:
         "The board by assignee: each person's open cards in orbit, as their queue",
-      path: "/acceptance/orbit/board?by=assignees",
+      path: "/acceptance/orbit/projects/board?by=assignees",
     },
     {
       id: "issue-file",
       title:
         "An issue file's page: orbit's reverse geocoding GA, its children by state, its text and who it's for",
-      path: "/acceptance/orbit/record/issues/reverse-ga.md",
+      path: "/acceptance/orbit/issues/issues/reverse-ga.md",
     },
     { id: "branches", title: "Branches", path: "/acceptance/atlas/branches" },
     { id: "tags", title: "Tags", path: "/acceptance/atlas/tags" },
