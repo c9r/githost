@@ -15,7 +15,7 @@ import {
   roleOf,
   type Subject,
 } from "../auth/can";
-import { accountStub, repoStub, tenantStub } from "../env";
+import { repoStub, tenantStub, accountStub, accountStubByLogin } from "../env";
 import { ownValue } from "../own";
 import { feedRow, NOT_IN_FEED, type OutEvent } from "../events/feed";
 import { actorId, REPO_EVENTS_MAX } from "../events/emit";
@@ -722,13 +722,13 @@ async function listRepoTeams(c: V3Ctx): Promise<Response> {
     return keyPageResponse(c, p, [], null);
   const [rows, org] = await Promise.all([
     c.repo.teamGrantPage(p.after, p.perPage + 1, p.offset),
-    accountStub(c.env, c.policy!.owner).profile(),
+    accountStubByLogin(c.env, c.policy!.owner).profile(),
   ]);
   if (org === null) return ghFail(404, "Not Found");
   const { page, next } = keyPage(rows, p, (g) => g.slug);
   const bySlug = new Map(
     (page.length > 0
-      ? await accountStub(c.env, org.login).teamsNamed(page.map((g) => g.slug))
+      ? await accountStub(c.env, org).teamsNamed(page.map((g) => g.slug))
       : []
     ).map((t) => [t.slug, t]),
   );

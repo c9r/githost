@@ -4,7 +4,7 @@
 // and refreshing never moves the year. tests/api/oauth.ts covers the flow over HTTP.
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { accountStub, sha256Hex } from "../src/env";
+import { accountStubByLogin, sha256Hex } from "../src/env";
 import type { Account } from "../src/accounts/account";
 import {
   ACCESS_MS,
@@ -84,7 +84,7 @@ const live = async (sql: SqlStorage, t: TokenPair, now: number) =>
 describe("connector time rules", () => {
   it("a code lasts CODE_MS; an access token ACCESS_MS, for its resource only", async () => {
     await runInDurableObject(
-      accountStub(env, "conn-t1"),
+      accountStubByLogin(env, "conn-t1"),
       async (_: Account, state) => {
         const sql = state.storage.sql;
         const t0 = 1_000_000;
@@ -119,7 +119,7 @@ describe("connector time rules", () => {
 
   it("the replaced refresh token: one retry within the grace, revoked after it", async () => {
     await runInDurableObject(
-      accountStub(env, "conn-t2"),
+      accountStubByLogin(env, "conn-t2"),
       async (_: Account, state) => {
         const sql = state.storage.sql;
         const t0 = 2_000_000;
@@ -151,7 +151,7 @@ describe("connector time rules", () => {
 
   it("a grant ends after IDLE_MS unused, and GRANT_MS after it was granted however it's used", async () => {
     await runInDurableObject(
-      accountStub(env, "conn-t3"),
+      accountStubByLogin(env, "conn-t3"),
       async (_: Account, state) => {
         const sql = state.storage.sql;
         const t0 = 3_000_000;

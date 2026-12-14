@@ -9,7 +9,7 @@ import type { RepoPolicyPart } from "../repo/access";
 import type { AccessAlso, AccessAnswer } from "../repo";
 import { ACCEPTANCE_ORG, loginShaped, type RepoName } from "../accounts/names";
 import { parseToken } from "../accounts/tokens";
-import { accountStub, type Env, repoStub, sha256Hex } from "../env";
+import { type Env, repoStub, sha256Hex, accountStubByLogin } from "../env";
 import type { Kind, Principal } from "../registry";
 import type { Action, Role } from "./actions";
 import type { Reader } from "../events/feed";
@@ -173,7 +173,7 @@ function start(env: Env, req: Request): Pending {
           scope === undefined
           ? Promise.resolve(null)
           : sha256Hex(claimed.token).then((h) =>
-              accountStub(env, claimed.login)
+              accountStubByLogin(env, claimed.login)
                 .verifyConnector(h, scope.resource, meter?.meter)
                 .then((v) => {
                   if (v?.connector !== undefined) {
@@ -184,7 +184,7 @@ function start(env: Env, req: Request): Pending {
                 }),
             )
         : sha256Hex(claimed.token).then((h) =>
-            accountStub(env, claimed.login).verify(h, meter?.meter),
+            accountStubByLogin(env, claimed.login).verify(h, meter?.meter),
           );
   const job =
     cred !== undefined && cred !== "invalid" && cred.kind === "job"
@@ -660,7 +660,8 @@ export async function authorizeAs(
 }> {
   const { login } = who;
   // The account first: an agent's chain (V2) goes with the Repo DO call. Rare, so the order costs nothing that matters.
-  const a = login === "admin" ? null : await accountStub(env, login).profile();
+  const a =
+    login === "admin" ? null : await accountStubByLogin(env, login).profile();
   const chain = a?.type === "Bot" ? a.chain.map((c) => c.login) : [];
   // Fresh: this acts for someone without a request, rarely; it needn't trust the cache.
   const { part, owner } = await repoStub(env, repo.full).access(

@@ -23,7 +23,7 @@ import {
 import { routeRepo } from "../api/route-repo";
 import type { Route as V3Route, V3Ctx } from "../api/v3";
 import { param } from "../api/param";
-import { accountStub } from "../env";
+import { accountStubByLogin } from "../env";
 
 export const MAX_RULES = 100;
 
@@ -667,7 +667,7 @@ async function getProtection(c: PCtx): Promise<Response> {
 async function resolveTeams(c: PCtx, rule: Rule): Promise<Rule> {
   if (rule.bypassTeams.length === 0) return rule;
   const want = rule.bypassTeams.map((t) => t.slug);
-  const found = await accountStub(c.env, c.owner)
+  const found = await accountStubByLogin(c.env, c.owner)
     .teamsNamed(want)
     .catch(() =>
       fail(

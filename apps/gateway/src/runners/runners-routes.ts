@@ -2,7 +2,7 @@
 // `/user/runners`, an org's (its owners) under `/orgs/:org/runners`. The credential is shown once,
 // at registration. Each route: the caller's verify, the owner's Account DO (and for an org, its
 // owner view, from ownerOf), and at most one RunnerQueue call: ≤ 4 subrequests.
-import { ownerOf, type Owner } from "../api/agents";
+import { ownerOf } from "../api/agents";
 import { iso } from "../api/shapes";
 import {
   ghBody,
@@ -12,7 +12,7 @@ import {
   type Route,
   type V3Ctx,
 } from "../api/v3";
-import { accountStub, runnerQueueStub } from "../env";
+import { runnerQueueStub, accountStub } from "../env";
 import type { QueueSession, RunnerRow } from "./runners";
 import {
   DEFAULT_CAPACITY,
@@ -94,12 +94,12 @@ const runnerId = (c: V3Ctx): string => {
 };
 
 async function register(c: V3Ctx): Promise<Response> {
-  const owner: Owner = await ownerOf(c, true);
+  const owner = await ownerOf(c, true);
   const b = await ghBody(c.req);
   const name = nameOf(b.name);
   const kind = kindOf(b.kind);
   const capacity = capacityOf(b.capacity);
-  const out = await accountStub(c.env, owner.login).addRunner({
+  const out = await accountStub(c.env, owner).addRunner({
     name,
     kind,
     capacity,
@@ -127,7 +127,7 @@ async function register(c: V3Ctx): Promise<Response> {
 
 async function list(c: V3Ctx): Promise<Response> {
   const owner = await ownerOf(c, false);
-  const rows = await accountStub(c.env, owner.login).runners();
+  const rows = await accountStub(c.env, owner).runners();
   return ghJson({
     total_count: rows.length,
     runners: rows.map((r) => runnerOut(r, owner.login)),
@@ -140,7 +140,7 @@ const RUNNER_JOBS_SHOWN = 20;
 async function show(c: V3Ctx): Promise<Response> {
   const owner = await ownerOf(c, false);
   const id = runnerId(c);
-  const r = await accountStub(c.env, owner.login).runner(id);
+  const r = await accountStub(c.env, owner).runner(id);
   if (r === null) return ghFail(404, "Not Found");
   // The newest RUNNER_JOBS_SHOWN, and one more that only says there are more (`jobs_truncated`).
   const v = await runnerQueueStub(c.env, id).view(RUNNER_JOBS_SHOWN + 1);
@@ -164,10 +164,10 @@ async function update(c: V3Ctx): Promise<Response> {
   const id = runnerId(c);
   const b = await ghBody(c.req);
   const capacity = capacityOf(b.capacity);
-  if (!(await accountStub(c.env, owner.login).setRunnerCapacity(id, capacity)))
+  if (!(await accountStub(c.env, owner).setRunnerCapacity(id, capacity)))
     return ghFail(404, "Not Found");
   await runnerQueueStub(c.env, id).setCapacity(capacity);
-  const r = await accountStub(c.env, owner.login).runner(id);
+  const r = await accountStub(c.env, owner).runner(id);
   return r === null
     ? ghFail(404, "Not Found")
     : ghJson(runnerOut(r, owner.login));
@@ -176,7 +176,7 @@ async function update(c: V3Ctx): Promise<Response> {
 async function remove(c: V3Ctx): Promise<Response> {
   const owner = await ownerOf(c, true);
   const id = runnerId(c);
-  if (!(await accountStub(c.env, owner.login).removeRunner(id)))
+  if (!(await accountStub(c.env, owner).removeRunner(id)))
     return ghFail(404, "Not Found");
   await runnerQueueStub(c.env, id).revoke();
   return noContent();

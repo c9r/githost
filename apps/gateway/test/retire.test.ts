@@ -11,7 +11,7 @@ import {
   SELF,
 } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { accountStub, repoStub } from "../src/env";
+import { accountStubByLogin, repoStub } from "../src/env";
 import type { Repo } from "../src/repo";
 import { ownersAndAdmins } from "../src/registry-client";
 import {
@@ -481,7 +481,7 @@ describe("retiring, through the API", () => {
     });
     expect((await call("GET", "/api/v3/user", undefined, a2)).status).toBe(401);
     // The alarm moves what it held (nothing here), then the cascade clears.
-    await runDurableObjectAlarm(accountStub(env, a2Login));
+    await runDurableObjectAlarm(accountStubByLogin(env, a2Login));
     await until(
       async () =>
         (

@@ -10,7 +10,7 @@
 // page in the same request; the alarm tells the rest, TELL_PER_ALARM a turn, retrying on failure.
 import { CEILINGS } from "../ceilings";
 import { budgetEntryPoints, CountedDurableObject } from "../counted";
-import { accountStub, type Env } from "../env";
+import { type Env, accountStubByLogin } from "../env";
 import { alarmBy } from "../retention";
 import { applyAspectMigrations } from "../migrate";
 import * as Q from "./runner-queue-sql";
@@ -171,7 +171,7 @@ export class RunnerQueue extends CountedDurableObject<Env> {
     if (runner === undefined) return;
     for (const m of Q.untold(this.sql, n)) {
       try {
-        await accountStub(this.env, m.agent).sessionMoved({
+        await accountStubByLogin(this.env, m.agent).sessionMoved({
           session: m.session,
           runner: runner.id,
           state: m.state,

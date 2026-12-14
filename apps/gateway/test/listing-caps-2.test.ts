@@ -2,14 +2,14 @@
 // cut, a branch finds its pull request however old, and push-hook runs page past the first 100.
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { accountStub, repoStub } from "../src/env";
+import { accountStubByLogin, repoStub } from "../src/env";
 import type { Account } from "../src/accounts/account";
 import type { Repo } from "../src/repo";
 import { listRuns } from "../src/pushhooks/store";
 
 describe("org members by role", () => {
   it("finds owners past the first 1001 members, filtered in the read", async () => {
-    const stub = accountStub(env, "lc2-org");
+    const stub = accountStubByLogin(env, "lc2-org");
     expect(
       await stub.create({
         id: 990_601,

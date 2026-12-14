@@ -12,7 +12,7 @@ import {
 import { isRole, type Role } from "../auth/actions";
 import { tokenScope } from "../auth/can";
 import type { Authenticated } from "../auth/authorize";
-import { accountStub, type Env, json, publicOrigin } from "../env";
+import { type Env, json, publicOrigin, accountStubByLogin } from "../env";
 import { actorOf } from "../events/emit";
 import { body, fail, intParam, optStr, str } from "./http";
 import { accountsForWrite } from "../registry-client";
@@ -106,7 +106,7 @@ export async function orgRoutes(
       baseRole: role,
     });
     if (id === undefined) fail(409, "name taken");
-    const org = accountStub(env, login);
+    const org = accountStubByLogin(env, login);
     if (v.baseRole !== undefined) await org.setBaseRole(role, by);
     // Only the creator joins at once; anyone else a site admin names is invited to own it.
     const self = found.filter(
@@ -147,7 +147,7 @@ export async function orgRoutes(
   const [name, a, b, c, d] = parts.map((s) => (s === "" ? undefined : s));
   if (name === undefined) return fail(404, "not found");
   if (name.toLowerCase() === ACCEPTANCE_ORG) await ensureAcceptanceOrg(env);
-  const org = accountStub(env, name);
+  const org = accountStubByLogin(env, name);
   // The anonymous subject's login is empty: it asks as no one.
   const view = await org.ownerView(me.login === "" ? null : me.login);
   if (view === null || view.type !== "Organization")

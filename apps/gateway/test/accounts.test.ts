@@ -6,7 +6,7 @@ import {
   runInDurableObject,
   SELF,
 } from "cloudflare:test";
-import { accountStub, repoStub } from "../src/env";
+import { accountStubByLogin, repoStub } from "../src/env";
 import type { Account } from "../src/accounts/account";
 import { packKey } from "../src/packstore";
 import type { Repo } from "../src/repo";
@@ -198,7 +198,7 @@ describe("memberships, team repositories, deletion", () => {
       ).status,
     ).toBe(204);
     const rows = await runInDurableObject(
-      accountStub(env, "acc-eorg"),
+      accountStubByLogin(env, "acc-eorg"),
       (_: Account, state) =>
         state.storage.sql
           .exec<{
@@ -837,7 +837,7 @@ describe("authorizeAs (auto-merge acting for its enabler, no request)", () => {
       ).status,
     ).toBe(204);
     const rn = parseRepo("aas-owner/am")!;
-    const id = (await accountStub(env, "aas-writer").profile())!.id;
+    const id = (await accountStubByLogin(env, "aas-writer").profile())!.id;
     const as = (who: { login: string; id: number | null }) =>
       authorizeAs(env, who, rn);
     expect(

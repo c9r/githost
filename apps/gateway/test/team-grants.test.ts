@@ -6,7 +6,7 @@ import { env, runInDurableObject, SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { subjectHere } from "../src/auth/authorize";
 import { roleOf } from "../src/auth/can";
-import { accountStub, repoStub } from "../src/env";
+import { accountStubByLogin, repoStub } from "../src/env";
 import type { Repo } from "../src/repo";
 import { teamGrants } from "../src/repo/access";
 
@@ -108,7 +108,7 @@ async function seed(org: string) {
     { owner: org, name: "svc", visibility: "private" },
     owner.auth,
   );
-  await runInDurableObject(accountStub(env, org), (_i, s) => {
+  await runInDurableObject(accountStubByLogin(env, org), (_i, s) => {
     const sql = s.storage.sql;
     sql.exec(
       `INSERT INTO teams (slug, name, created_at, tid) ${upTo(500, "SELECT printf('t%04d', i), printf('T%04d', i), 1, i FROM c")}`,
@@ -280,7 +280,7 @@ describe("team grants past 500", () => {
     });
 
     // A team's members: 501 of the org's members on one team.
-    await runInDurableObject(accountStub(env, org), (_i, s) => {
+    await runInDurableObject(accountStubByLogin(env, org), (_i, s) => {
       const sql = s.storage.sql;
       sql.exec(
         `INSERT INTO members (login_lc, login, role) ${upTo(501, "SELECT printf('tp-m%04d', i), printf('tp-m%04d', i), 'member' FROM c")}`,
@@ -305,7 +305,7 @@ describe("team grants past 500", () => {
 
     // An account's orgs: 501 memberships on its own Account DO.
     const many = await user("tp-many");
-    await runInDurableObject(accountStub(env, many.login), (_i, s) => {
+    await runInDurableObject(accountStubByLogin(env, many.login), (_i, s) => {
       s.storage.sql.exec(
         `INSERT INTO memberships (org_lc, org, role) ${upTo(501, "SELECT printf('tp-o%04d', i), printf('tp-o%04d', i), 'member' FROM c")}`,
       );

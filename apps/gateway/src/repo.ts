@@ -13,7 +13,12 @@ import {
   roleOf,
   type Subject,
 } from "./auth/can";
-import { accountStub, configuredOrigin, type Env, repoStub } from "./env";
+import {
+  configuredOrigin,
+  type Env,
+  repoStub,
+  accountStubByLogin,
+} from "./env";
 import type { Warning } from "./plans/plans";
 import { plansOn } from "./plans/plans-config";
 import * as PlansCi from "./plans/plans-ci";
@@ -971,7 +976,7 @@ export class Repo extends CountedDurableObject<Env> {
     if (!fresh && hit !== undefined && now - hit.at < OWNER_FACTS_MS)
       return { view: await hit.view, cached: true };
     const entry = {
-      view: accountStub(this.env, owner).ownerView(login, chain),
+      view: accountStubByLogin(this.env, owner).ownerView(login, chain),
       at: now,
       settled: false,
     };
@@ -1676,7 +1681,7 @@ export class Repo extends CountedDurableObject<Env> {
     const seq = Number(this.meta("plans_seq") ?? 0) + 1;
     this.setMeta("plans_seq", String(seq));
     try {
-      await accountStub(this.env, m.owner).setRepoStorage(
+      await accountStubByLogin(this.env, m.owner).setRepoStorage(
         key,
         `${m.owner}/${m.name}`,
         0,
@@ -1736,12 +1741,10 @@ export class Repo extends CountedDurableObject<Env> {
     const seq = Number(this.meta("plans_seq") ?? 0) + 1;
     this.setMeta("plans_seq", String(seq));
     try {
-      const warnings = await accountStub(this.env, m.owner).setRepoStorage(
-        key,
-        `${m.owner}/${m.name}`,
-        bytes,
-        seq,
-      );
+      const warnings = await accountStubByLogin(
+        this.env,
+        m.owner,
+      ).setRepoStorage(key, `${m.owner}/${m.name}`, bytes, seq);
       if (Number(this.meta("plans_seq")) === seq)
         this.setMeta("plans_bytes", String(bytes));
       this.setPlanWarnings(warnings);
@@ -6563,7 +6566,7 @@ export class Repo extends CountedDurableObject<Env> {
     if (calls.n >= 1)
       throw new StoreError(500, "decisions: one account lookup per act");
     calls.n++;
-    const a = await accountStub(this.env, login).profile();
+    const a = await accountStubByLogin(this.env, login).profile();
     if (a === null || a.type === "Organization")
       throw new StoreError(422, `${login} is not a user or agent`);
     if (a.revokedAt !== null)
@@ -7234,7 +7237,7 @@ export class Repo extends CountedDurableObject<Env> {
         ? readMeta(this.sql)
         : undefined;
     if (m !== undefined) {
-      const refused = await accountStub(this.env, m.owner).storageRoom(
+      const refused = await accountStubByLogin(this.env, m.owner).storageRoom(
         asset.size,
         "release asset",
       );

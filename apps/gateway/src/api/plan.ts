@@ -7,7 +7,7 @@
 //   PUT /api/v3/admin/accounts/:login/plan        {plan, reason?}: set a plan (site administrators; a restore adds source, changed_at)
 // Each is one Account DO call after authentication.
 
-import { accountStub } from "../env";
+import { accountStub, accountStubByLogin } from "../env";
 import type { UsageView } from "../plans/plans";
 import { plansOn } from "../plans/plans-config";
 import { ghBody, ghFail, ghJson, type Route, type V3Ctx } from "./v3";
@@ -76,7 +76,7 @@ const off = (c: V3Ctx) => {
 async function myPlan(c: V3Ctx): Promise<Response> {
   off(c);
   const me = c.auth?.account ?? ghFail(404, "Not Found");
-  const u = await accountStub(c.env, me.login).planUsage(me.login);
+  const u = await accountStub(c.env, me).planUsage(me.login);
   return u === null ? ghFail(404, "Not Found") : ghJson(planShape(u));
 }
 
@@ -84,14 +84,16 @@ async function orgPlan(c: V3Ctx): Promise<Response> {
   off(c);
   // A "user" route: the caller is signed in, so their login is never empty.
   const viewer = c.subject.siteAdmin ? "admin" : c.subject.login;
-  const u = await accountStub(c.env, param(c, "org")).planUsage(viewer);
+  const u = await accountStubByLogin(c.env, param(c, "org")).planUsage(viewer);
   return u === null ? ghFail(404, "Not Found") : ghJson(planShape(u));
 }
 
 async function adminPlan(c: V3Ctx): Promise<Response> {
   off(c);
   if (!c.subject.siteAdmin) ghFail(404, "Not Found");
-  const u = await accountStub(c.env, param(c, "login")).planUsage("admin");
+  const u = await accountStubByLogin(c.env, param(c, "login")).planUsage(
+    "admin",
+  );
   return u === null ? ghFail(404, "Not Found") : ghJson(planShape(u));
 }
 
@@ -120,7 +122,7 @@ async function setPlan(c: V3Ctx): Promise<Response> {
           !Number.isNaN(Date.parse(b.changed_at))
         ? Date.parse(b.changed_at)
         : ghFail(422, "changed_at must be an ISO 8601 time");
-  const r = await accountStub(c.env, login).setPlan({
+  const r = await accountStubByLogin(c.env, login).setPlan({
     plan,
     source,
     ...(reason !== undefined ? { reason } : {}),
