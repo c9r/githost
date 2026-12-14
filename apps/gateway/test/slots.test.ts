@@ -20,6 +20,8 @@ import {
   lookSlot,
   nextDue,
   SETTLE,
+  settleOf,
+  IMMEDIATE,
   type Settled,
   type SlotDelivery,
   type SlotState,
@@ -93,6 +95,16 @@ function fireDue(sql: SqlStorage, t: number): Settled[] {
 }
 
 describe("settling", () => {
+  it("NOTIFY_SETTLE: 0 fires at once, a factor scales every wait and the ceiling, anything else is production's", () => {
+    expect(settleOf("0")).toEqual(IMMEDIATE);
+    expect(settleOf("0.1")).toEqual({
+      ms: { comment: 500, file: 3_000, board: 6_000, watch: 6_000 },
+      ceiling: 30_000,
+    });
+    for (const v of [undefined, "", "1", "2", "-1", "x"])
+      expect(settleOf(v)).toEqual(SETTLE);
+  });
+
   it("a card dragged and dragged back delivers nothing, and appears in no Inbox", async () => {
     const { login, run } = inbox();
     await run((sql) => {
