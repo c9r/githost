@@ -10,7 +10,8 @@
 // from that moment on, advancing in real time; {"at": null} goes back to the real clock. It moves
 // a process-wide offset: locally the gateway and its Durable Objects share one isolate, so every
 // timestamp the host records (events, ref log, reviews, comments) follows it. Seeding is serial;
-// concurrent requests would all see the same shifted clock.
+// concurrent requests would all see the same shifted clock. Durable Objects' alarm times follow
+// it too (devAlarms, below): workerd fires alarms by the real clock, so each is polled.
 //
 // GET /api/dev/r2?prefix=<p> (administrator, same switch) lists up to 100 object keys under a
 // non-empty prefix (and their sizes): one R2 list, so tests can see that a deletion's sweep has run,
@@ -26,6 +27,65 @@ let offset = 0;
 let installed = false;
 
 export const devClockEnabled = (env: Env): boolean => env.DEV_CLOCK === "1";
+
+/** How far ahead a Durable Object's alarm is set at most while the dev clock is on. */
+export const DEV_ALARM_POLL_MS = 2_000;
+
+/** A Durable Object as devAlarms takes it: its alarm handler, if it has one. */
+interface Alarmed {
+  alarm?: ((info?: AlarmInvocationInfo) => void | Promise<void>) | undefined;
+}
+
+/**
+ * Alarms on the shifted clock. workerd fires an alarm by the real clock, but every alarm time is
+ * read from the shifted Date.now: an alarm due at a real time the shifted clock hadn't reached
+ * fired at once, found nothing due and set itself again, re-arming every 50-100 ms on every
+ * touched repository through a seed (3,493 alarm turns in one seed-demo run, 193 after), and an
+ * alarm set on a clock years ahead never fired at all.
+ *
+ * With the dev clock on, a Durable Object's alarm times are on the shifted clock: setAlarm keeps
+ * the time asked for and sets the real alarm to that moment by the offset in force, but never
+ * more than DEV_ALARM_POLL_MS ahead, because the clock may move before then (a test puts it back
+ * to real time and waits for a grace to pass). When the real alarm fires before the time asked
+ * for on the shifted clock, it is set again the same way and the handler doesn't run; once due,
+ * the handler runs. getAlarm reports the time asked for.
+ */
+export function devAlarms(
+  storage: DurableObjectStorage,
+  obj: Alarmed,
+  env: object,
+): void {
+  if (!("DEV_CLOCK" in env) || env.DEV_CLOCK !== "1") return;
+  const set = storage.setAlarm.bind(storage);
+  const get = storage.getAlarm.bind(storage);
+  const remove = storage.deleteAlarm.bind(storage);
+  let wanted: number | undefined;
+  const arm = (at: number, options?: DurableObjectSetAlarmOptions) =>
+    set(Math.min(at - offset, realNow() + DEV_ALARM_POLL_MS), options);
+  storage.setAlarm = (at, options) => {
+    wanted = typeof at === "number" ? at : at.getTime();
+    return arm(wanted, options);
+  };
+  storage.getAlarm = async (options) => {
+    const at = await get(options);
+    if (at === null) return null;
+    return wanted ?? at + offset;
+  };
+  storage.deleteAlarm = (options) => {
+    wanted = undefined;
+    return remove(options);
+  };
+  const handler = obj.alarm;
+  if (handler === undefined) return;
+  obj.alarm = async (info) => {
+    if (wanted !== undefined && Date.now() < wanted) {
+      await arm(wanted);
+      return;
+    }
+    wanted = undefined;
+    await handler.call(obj, info);
+  };
+}
 
 export async function devClock(
   req: Request,

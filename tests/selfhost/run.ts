@@ -356,6 +356,14 @@ await check(
       `name/route: ${gw.name} ${JSON.stringify(gw.routes)}`,
     );
     assert(gw.workers_dev === false, "workers_dev isn't off");
+    // The dev clock moves Date.now and every alarm (apps/gateway/src/devclock.ts): only a local
+    // serve may turn it on, never a deployed config or command.
+    assert(
+      !("DEV_CLOCK" in gw.vars) &&
+        !("DEV_CLOCK" in (production.vars ?? {})) &&
+        !r1.log.some((l) => l.args.some((x) => x.includes("DEV_CLOCK"))),
+      "a deployed gateway sets DEV_CLOCK",
+    );
     assert(
       gw.vars.VAPID_SUBJECT === "mailto:ops@acme.dev",
       `VAPID_SUBJECT ${String(gw.vars.VAPID_SUBJECT)}`,
