@@ -92,7 +92,12 @@ export function changeOf(c: Change, reason: string): string | undefined {
     case "edited":
       return EDITED[c.field];
     case "state":
-      return c.to === "closed" ? "closed" : "reopened";
+      return c.to === "open" ? "reopened" : c.to;
+    case "asked":
+      if (c.on && reason === "decision") return undefined;
+      return c.on ? "decision asked of you" : "no longer asked of you";
+    case "feedback":
+      return "new feedback";
     case "head":
       return c.commits === undefined
         ? "new commits"

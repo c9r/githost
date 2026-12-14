@@ -48,6 +48,8 @@ type Row = {
   asked_sha: string | null;
   asked_login: string | null;
   parent: string | null;
+  /** A decision's newest commit that grew its "## Feedback" (absent in a note from before it was kept). */
+  feedback_sha?: string | null | undefined;
 };
 
 export type Snapshot = {
@@ -91,8 +93,9 @@ function rowOf(sql: SqlStorage, path: string): Row | undefined {
       asked_sha: string | null;
       asked_author: string | null;
       parent: string | null;
+      feedback_sha: string | null;
     }>(
-      "SELECT project, kind, title, front, body, assigned_by, asked_sha, asked_author, parent FROM record_issues WHERE path = ?",
+      "SELECT project, kind, title, front, body, assigned_by, asked_sha, asked_author, parent, feedback_sha FROM record_issues WHERE path = ?",
       path,
     )
     .toArray()[0];
@@ -114,6 +117,7 @@ function rowOf(sql: SqlStorage, path: string): Row | undefined {
     asked_sha: r.asked_sha,
     asked_login: author ?? null,
     parent: r.parent,
+    feedback_sha: r.feedback_sha,
   };
 }
 
@@ -278,7 +282,14 @@ function addTo(
   state: FacetChange | undefined,
 ): void {
   const rank = (r: Participant["reason"]) =>
-    ["assign", "goal_closed", "state_change", "next", "comment"].indexOf(r);
+    [
+      "decision",
+      "assign",
+      "goal_closed",
+      "state_change",
+      "next",
+      "comment",
+    ].indexOf(r);
   const key = login.toLowerCase();
   const had = out.get(key);
   const merged: FacetChange | undefined =
@@ -466,6 +477,68 @@ export function notifyAfter(
       {
         now: { body: bodyNow, comments: String(count) },
         was: { body: bodyWas, comments: String(before) },
+      },
+    );
+  }
+
+  // Decision files: who `for:` asks, as it changes (own facet `asked`), and their asker (who filed
+  // it) when it's decided or gets feedback. The subject's text (facet `body`) folds a rewording.
+  const decisionPaths = files
+    .filter((f) => f.kind === "decision" && !("deleted" in f))
+    .map((f) => f.path)
+    .sort()
+    .slice(0, NOTIFY_ISSUES);
+  for (const path of decisionPaths) {
+    const now = rowOf(sql, path);
+    if (now === undefined || now.kind !== "decision") continue;
+    const old = snap.rows.get(path);
+    const decided = (r: Row | undefined) =>
+      r !== undefined && (first(r.front["decided"]) ?? "") !== "";
+    const askedOf = (r: Row | undefined) =>
+      r === undefined || decided(r)
+        ? new Map<string, string>()
+        : new Map(
+            list(r.front["for"])
+              .map(loginOf)
+              .map((l) => [l.toLowerCase(), l] as const),
+          );
+    const [askedNow, askedWas] = [askedOf(now), askedOf(old)];
+    const bodyNow = digest(now.body);
+    const bodyWas = old === undefined ? bodyNow : digest(old.body);
+    const people = new Map<string, Participant>();
+    for (const [k, login] of new Map([...askedWas, ...askedNow])) {
+      const [n, w] = [askedNow.has(k), askedWas.has(k)];
+      if (n !== w)
+        addTo(people, login, "decision", {
+          now: { asked: n ? "1" : "0" },
+          was: { asked: w ? "1" : "0" },
+        });
+      else if (n && bodyNow !== bodyWas)
+        addTo(people, login, "decision", undefined);
+    }
+    const asker = filerOf(sql, now);
+    if (asker !== null && old !== undefined) {
+      if (decided(now) !== decided(old))
+        addTo(people, asker, "state_change", {
+          now: { state: decided(now) ? "decided" : "open" },
+          was: { state: decided(old) ? "decided" : "open" },
+        });
+      const [fbNow, fbWas] = [now.feedback_sha ?? "", old.feedback_sha ?? ""];
+      if (fbNow !== fbWas)
+        addTo(people, asker, "comment", {
+          now: { feedback: fbNow },
+          was: { feedback: fbWas },
+        });
+    }
+    send(
+      path,
+      now,
+      actor(null),
+      old === undefined ? "asked" : "changed",
+      people,
+      {
+        now: { body: bodyNow },
+        was: { body: bodyWas },
       },
     );
   }
