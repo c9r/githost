@@ -692,6 +692,10 @@ describe("the claims seal", () => {
       // JSON writes each as a 6-byte escape: a control character, half a surrogate pair.
       { ...connector, token: { ...token, refs: ["refs/heads/\u0001"] } },
       { ...connector, token: { ...token, paths: ["docs/\ud800"] } },
+      // A row stored before creation refused control characters: refused, never cut.
+      { ...connector, token: { ...token, paths: ["docs/\u0001.md"] } },
+      { ...connector, token: { ...token, paths: ["docs/\u007f.md"] } },
+      { ...connector, token: { ...token, refs: ["refs/heads/\u007f"] } },
     ])
       expect(
         await refusalOf(mintClaims(env, { sub, aud: [REPO], rid: RID })),

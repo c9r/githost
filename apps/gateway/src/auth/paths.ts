@@ -39,7 +39,8 @@ function invalidEntry(e: string): string | null {
     return "is relative to the repository's root: no leading slash";
   if (/[*?[\]\\]/.test(e)) return "has a wildcard; name the folder instead";
   for (let i = 0; i < e.length; i++)
-    if (e.charCodeAt(i) < 0x20) return "has a control character";
+    if (e.charCodeAt(i) < 0x20 || e.charCodeAt(i) === 0x7f)
+      return "has a control character";
   // Half a surrogate pair isn't text, and JSON would carry it as a six-byte escape, past what the
   // claims seal's bound allows per byte (auth/claims.ts MAX_SEAL_BYTES).
   if (/\p{Cs}/u.test(e)) return "has half of a surrogate pair";

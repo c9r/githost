@@ -56,11 +56,15 @@ function badMint(message: string): HttpError {
   return new HttpError({ status: 500, type: "bad-claims", message });
 }
 
-/** Whether `text` has a character JSON writes as a 6-byte escape: a control character, half a surrogate pair. */
+/**
+ * Whether `text` has a character creation refuses: a control character (DEL included) or half a
+ * surrogate pair. JSON writes all but DEL as a 6-byte escape, past what MAX_SEAL_BYTES allows per
+ * byte; DEL is refused with them so a seal never names what creation wouldn't make.
+ */
 function hasLongEscape(text: string): boolean {
   if (/\p{Cs}/u.test(text)) return true;
   for (let i = 0; i < text.length; i++)
-    if (text.charCodeAt(i) < 0x20) return true;
+    if (text.charCodeAt(i) < 0x20 || text.charCodeAt(i) === 0x7f) return true;
   return false;
 }
 

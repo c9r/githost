@@ -92,10 +92,13 @@ it("refuses at creation a token past any cap its claims seal's bound assumes (au
     // 400 characters, 1200 bytes: under the cap as characters, over it as bytes.
     [{ paths: ["€".repeat(MAX_PATH)] }, 422],
     [{ paths: ["docs/\ud800"] }, 422],
+    [{ paths: ["docs/\u0001.md"] }, 422],
+    [{ paths: ["docs/\u007f.md"] }, 422],
     [{ refs: many(MAX_GRANT_REFS + 1, 8) }, 422],
     [{ refs: many(1, MAX_PATTERN + 1) }, 400],
     [{ refs: ["€".repeat(MAX_PATTERN)] }, 400],
     [{ refs: ["main\u0001"] }, 422],
+    [{ refs: ["main\u007f"] }, 422],
     [{ refs: ["main\ud800"] }, 422],
     [
       {
