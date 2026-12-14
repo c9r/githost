@@ -290,6 +290,13 @@ export function gate(
           hint: `code owners for head ${short(r.head)} aren't known yet: they're worked out with mergeability (open the pull request, or merge again)`,
           scope: "pull",
         });
+      else if (o.error !== undefined)
+        add({
+          rule: "require_code_owner_reviews",
+          reason: "code owners unreadable",
+          hint: `${o.error.file ?? "CODEOWNERS"} can't be read (${o.error.message}), so no code owner can approve: bring it under 3 MB on ${branch(r.target)}, or someone on the rule's bypass list merges`,
+          scope: "pull",
+        });
       else if (o.truncated)
         add({
           rule: "require_code_owner_reviews",

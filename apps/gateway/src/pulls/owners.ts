@@ -26,6 +26,11 @@ export interface Owners {
   paths: number;
   /** More than 50 sets: the rest aren't listed, and the requirement can't be met by reviews. */
   truncated: boolean;
+  /**
+   * Why the file was found but not read (over 3 MB): no sets then, and a rule that requires code
+   * owners can't be met by reviews, rather than requiring no one.
+   */
+  error?: string | undefined;
 }
 
 export interface CodeOwnerReview {
@@ -34,6 +39,8 @@ export interface CodeOwnerReview {
   /** Owners are known for the current head and the base's tip. */
   known: boolean;
   truncated: boolean;
+  /** The CODEOWNERS file couldn't be read (Owners.error), with its path. */
+  error?: { file: string | null; message: string } | undefined;
 }
 
 /** reviews.checked as JSON, the keys read here (pulls/routes.ts live() writes owners only when known). */
@@ -108,6 +115,9 @@ export function codeOwnerReview(
       .map((x) => x.owners),
     known: true,
     truncated: s.owners.truncated,
+    ...(s.owners.error !== undefined
+      ? { error: { file: s.owners.file, message: s.owners.error } }
+      : {}),
   };
 }
 

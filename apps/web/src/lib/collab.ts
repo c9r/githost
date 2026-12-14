@@ -287,6 +287,8 @@ export interface Pull {
     state: "failing" | "pending" | "passing";
     failing: { name: string; required: boolean; url: string | null }[];
   } | null;
+  /** The base's CODEOWNERS as read for this change (GET pull; docs/api/pulls.md "Code owners"): `error` when it couldn't be. */
+  code_owners?: { file: string | null; error?: string };
   /** What stands between it and its merge under the base's protection rule, in order (open pulls only). */
   merge_blockers?: Blocker[];
   merged_at: string | null;

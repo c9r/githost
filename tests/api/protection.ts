@@ -11,6 +11,7 @@ import type { CollabRepo, Helpers, Principal, Resp } from "./types.ts";
 interface Reviews {
   required_approving_review_count: number;
   dismiss_stale_reviews: boolean;
+  require_merger_approval: boolean;
   require_last_push_approval: boolean;
   bypass_pull_request_allowances: { users: { login: string }[] };
 }
@@ -45,6 +46,7 @@ interface Checks {
   failing: { name: string; required: boolean; url?: string }[];
 }
 interface PullView {
+  code_owners?: { file: string | null; error?: string } | undefined;
   number: number;
   head: { sha: string };
   mergeable_state: string;
@@ -122,6 +124,7 @@ export async function protection(t: Helpers, c: CollabRepo) {
           p.migrated,
           rv?.required_approving_review_count,
           rv?.dismiss_stale_reviews,
+          rv?.require_merger_approval,
           rv?.require_last_push_approval,
           p.enforce_admins.enabled,
           p.allow_force_pushes.enabled,
@@ -223,6 +226,7 @@ export async function protection(t: Helpers, c: CollabRepo) {
           p.required_status_checks!.strict,
           p.required_status_checks!.contexts,
           p.required_pull_request_reviews!.required_approving_review_count,
+          p.required_pull_request_reviews!.require_merger_approval,
           p.required_pull_request_reviews!.bypass_pull_request_allowances.users.map(
             (u) => u.login,
           ),
@@ -469,6 +473,7 @@ export async function protection(t: Helpers, c: CollabRepo) {
         required_pull_request_reviews: {
           required_approving_review_count: 2,
           dismiss_stale_reviews: false,
+          require_merger_approval: true,
           ...o.reviews,
         },
         required_status_checks: { strict: true, contexts: ["gate/ci"] },
@@ -487,14 +492,17 @@ export async function protection(t: Helpers, c: CollabRepo) {
       let p = await pull(g2.number, walt);
       eq(
         [p.mergeable_state, reasons(p)],
-        ["blocked", ["approval required", "checks pending"]],
+        [
+          "blocked",
+          ["approval required", "checks pending", "approval required"],
+        ],
         `blockers ${JSON.stringify(p.merge_blockers)}`,
       );
       const b0 = must(blockers(p)[0], "merge_blockers[0]");
       expect(b0.hint.includes("2 more approving reviews"), `hint ${b0.hint}`);
       eq(
         blockers(p).map((b) => b.scope),
-        ["pull", "pull"],
+        ["pull", "pull", "you"],
         "scopes",
       );
       const m = await call<Refused>("PUT", api(`/pulls/${g2.number}/merge`), {
@@ -503,7 +511,7 @@ export async function protection(t: Helpers, c: CollabRepo) {
       });
       eq(
         [m.status, m.json.merge_blockers?.length],
-        [405, 2],
+        [405, 3],
         `merge refused ${m.text}`,
       );
       await ok("POST", api(`/pulls/${g2.number}/reviews`), {
@@ -528,9 +536,13 @@ export async function protection(t: Helpers, c: CollabRepo) {
         ["clean", []],
         "approved, checks green",
       );
-      // The author may merge it too, once others have approved.
+      // The author is blocked personally (merger approval), not the pull request.
       p = await pull(g2.number, alice);
-      eq([p.mergeable_state, reasons(p)], ["clean", []], "author's view");
+      eq(
+        [p.mergeable_state, reasons(p), blockers(p)[0]?.scope],
+        ["clean", ["author"], "you"],
+        "author's view",
+      );
     },
   );
 
@@ -764,6 +776,7 @@ export async function protection(t: Helpers, c: CollabRepo) {
         body: {
           required_pull_request_reviews: {
             required_approving_review_count: 1,
+            require_merger_approval: true,
             bypass_pull_request_allowances: { users: [walt.name] },
           },
           required_status_checks: null,
@@ -774,7 +787,7 @@ export async function protection(t: Helpers, c: CollabRepo) {
       const g4 = await branchPr("g4", "g4.txt");
       eq(
         reasons(await pull(g4.number, pat)),
-        ["approval required"],
+        ["approval required", "approval required"],
         "pat is blocked",
       );
       eq(reasons(await pull(g4.number, walt)), [], "walt bypasses");
@@ -1059,6 +1072,42 @@ export async function protection(t: Helpers, c: CollabRepo) {
         ).status,
         405,
         "fails closed",
+      );
+
+      // A CODEOWNERS past 3 MB isn't read. GitHub then requires no owner; githost fails closed
+      // and says why, on the pull and in its blocker.
+      await git(ow, "checkout", "-q", "-B", "main", "FETCH_HEAD");
+      put(
+        "CODEOWNERS",
+        `${"# padding to push the file past 3 MB\n".repeat(90_000)}*  @${walt.name}\n`,
+      );
+      await git(ow, "commit", "-qam", "big owners");
+      await git(ow, "push", "-q", remote(O, walt), "HEAD:main");
+      const pr3 = await change("co3", ["src/z.txt"]);
+      await ok("POST", oa(`/pulls/${pr3.number}/reviews`), {
+        auth: bearer(bob),
+        body: { event: "APPROVE" },
+      });
+      p = await get(pr3.number, bob);
+      eq(
+        [
+          p.mergeable_state,
+          owner(p)?.reason,
+          p.code_owners?.file,
+          p.code_owners?.error,
+        ],
+        ["blocked", "code owners unreadable", "CODEOWNERS", "it is over 3 MB"],
+        `oversize ${JSON.stringify(p.merge_blockers)}`,
+      );
+      eq(
+        (
+          await call("PUT", oa(`/pulls/${pr3.number}/merge`), {
+            auth: bearer(bob),
+            body: {},
+          })
+        ).status,
+        405,
+        "an unreadable CODEOWNERS fails closed",
       );
     },
   );

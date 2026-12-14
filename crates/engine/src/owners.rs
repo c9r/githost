@@ -237,7 +237,7 @@ pub fn for_merge(g: &gix::Repository, base: ObjectId, head: ObjectId, changed: O
     let Some((file, id)) = found else { return Ok(json!({"file": null, "sets": [], "unowned": 0, "unowned_sample": [], "paths": 0, "truncated": false})) };
     let data = g.find_blob(id)?.data.clone();
     if data.len() > MAX_FILE {
-        return Ok(json!({"file": file, "sets": [], "unowned": 0, "unowned_sample": [], "paths": 0, "truncated": false, "error": "CODEOWNERS is over 3 MB: ignored"}));
+        return Ok(json!({"file": file, "sets": [], "unowned": 0, "unowned_sample": [], "paths": 0, "truncated": false, "error": "it is over 3 MB"}));
     }
     let rules = parse(&String::from_utf8_lossy(&data));
     let owned;
