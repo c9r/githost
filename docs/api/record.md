@@ -849,6 +849,16 @@ root's schema, as the Issues tab reads it), `labels` (all of them), `assignee` (
 `since`. A file has no milestone, so `milestone` other than `none`, or `pulls=true`, leaves files
 out. Still one Repo DO read.
 
+GitHub's closing keywords close issue files too: "Fixes #12" (or close, closes, closed, fix,
+fixed, resolve, resolves, resolved, before `#n` or `owner/repo#n` naming this repository) in a
+commit that reaches the default branch, or in the body of a pull request merged into it, closes
+issue file 12 as it closes a database issue. Closing a file is a commit: its state key set to the
+schema's closing value (`done` by default), every other line as it was, authored by whoever pushed
+or merged, `Close <title>` with `Closed by #<pull>.` or `Closed by commit <sha>.` and the files it
+closed. It's made after the push, from the queue: a few seconds later, not in the push. Files on one
+branch close in one commit; files on several branches take one commit each. At most 20 numbers a
+push; an issue already closed is left alone.
+
 ### Decisions: `GET /api/repos/:repo/decisions/<path>`
 Readers of the repository. The repository's `authorize` plus one Repo DO read (4 subrequests at
 most). A decision is a Markdown file in a folder `.githost/config` names, per project like

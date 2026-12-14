@@ -320,9 +320,14 @@ export const QUEUE_CEILINGS: Record<string, number> = {
   // A push's commits past a page (pulls/consumer.ts MAX_PUSH_COMMITS, COMMIT_PAGE_CHARS) go on as
   // collab.commit_refs pages: each page 4 and the next page's send 1, so a push's own first page
   // is 5 when more follow (4 + 1 + the fork re-sync's send 1 is 6, under push's 12).
+  // Closing numbers no database issue holds (issue files') go on as collab.close_files: one more
+  // send (a page 6; a push's first page 7, under 12).
   push: 12,
-  "collab.commit_refs": 5,
+  "collab.commit_refs": 6,
   "collab.fork_sync": 12,
+  // Issue files a push closes (conversations/close.ts), one branch an envelope: Repo DO, engine
+  // blobs, the commit; read again once if the branch moved (6); the rest on as one send (7).
+  "collab.close_files": 7,
   // A deleted repository (pulls/forks.ts forkDeleted): one Repo DO call per outgoing pull request
   // and per incoming fork, FORK_LINKS_ON_DELETE (5) each: 10 by construction. test:api measures 5
   // (one of each kind, three repositories); the ceiling is the code's bound, not driven.

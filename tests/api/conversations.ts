@@ -1,8 +1,8 @@
 // The conversations layer (docs/API.md "Conversations"): issue files (shape C, from the record
 // index) and database issues read through one model, listed together, and written as the caller.
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Helpers } from "./types.ts";
+import { must, type Helpers } from "./types.ts";
 
 interface Who {
   login: string | null;
@@ -1499,6 +1499,127 @@ export async function run(t: Helpers) {
         ],
         [[everyone[1]], true],
         `paged across both, with Link's last: ${paged.headers.get("link") ?? "no Link"}`,
+      );
+    },
+  );
+
+  await check(
+    'conversations: "Fixes #n" in a commit on main, or "Closes #n" in a merged pull request, closes issue file n, as a commit by whoever pushed or merged',
+    async () => {
+      const K = `${R}-closes`;
+      await ok("POST", "/api/repos", {
+        body: { name: K, writers: [writer.name], readers: [] },
+      });
+      const as = { auth: bearer(writer) };
+      const w = join(tmp, "conversations-closes");
+      await git(tmp, "init", "-q", "-b", "main", w);
+      const at = (p: string, text: string) => {
+        mkdirSync(join(w, p, ".."), { recursive: true });
+        writeFileSync(join(w, p), text);
+      };
+      const commitAll = async (msg: string) => {
+        await git(w, "add", ".");
+        await git(
+          w,
+          "commit",
+          "-qm",
+          msg,
+          `--author=${writer.name} <${writer.name}@agents.invalid>`,
+        );
+      };
+      at(".githost/config", "status: STATUS.md\nissues: issues/\n");
+      at("STATUS.md", "# Closes\n");
+      at(
+        "issues/pushed.md",
+        "---\nstate: todo\nrank: 1\n---\n# Fixed by a push\n",
+      );
+      at("issues/merged.md", "---\nstate: doing\n---\n# Fixed by a merge\n");
+      await commitAll("two issues");
+      await git(w, "push", "-q", remote(K, writer), "main");
+      const capi = `/api/repos/${K}/conversations`;
+      const subject = async (p: string) =>
+        (
+          await until(
+            () => call<Conversation>("GET", `${capi}/${enc(`file:${p}`)}`, as),
+            (x) => x.status === 200 && x.json.subject.number !== null,
+            `${p} numbered`,
+          )
+        ).json.subject;
+      const pushed = must(
+        (await subject("issues/pushed.md")).number ?? undefined,
+        "pushed's number",
+      );
+      const merged = must(
+        (await subject("issues/merged.md")).number ?? undefined,
+        "merged's number",
+      );
+      // A push straight to main.
+      at("README.md", "# Closes\n");
+      await commitAll(`Add a readme\n\nFixes #${pushed}`);
+      await git(w, "push", "-q", remote(K, writer), "main");
+      const closed = async (p: string) =>
+        until(
+          () => call<Conversation>("GET", `${capi}/${enc(`file:${p}`)}`, as),
+          (x) => x.status === 200 && x.json.subject.state === "closed",
+          `${p} closed`,
+        );
+      await closed("issues/pushed.md");
+      await git(w, "pull", "-q", remote(K, writer), "main");
+      eq(
+        [
+          await git(
+            w,
+            "log",
+            "-1",
+            "--format=%an|%s",
+            "--",
+            "issues/pushed.md",
+          ),
+          readFileSync(join(w, "issues/pushed.md"), "utf8"),
+        ],
+        [
+          `${writer.name}|Close Fixed by a push`,
+          "---\nstate: done\nrank: 1\n---\n# Fixed by a push\n",
+        ],
+        "closed by a commit as the pusher, other lines as they were",
+      );
+      // A pull request whose body says it closes the other.
+      await git(w, "checkout", "-q", "-b", "fix");
+      at("notes.md", "Fixed.\n");
+      await commitAll("A note");
+      await git(w, "push", "-q", remote(K, writer), "fix");
+      const pr = await ok<{ number: number }>("POST", `/api/repos/${K}/pulls`, {
+        ...as,
+        body: {
+          title: "A note",
+          head: "fix",
+          base: "main",
+          body: `Closes #${merged}.`,
+        },
+      });
+      await until(
+        () =>
+          call("PUT", `/api/repos/${K}/pulls/${pr.number}/merge`, {
+            ...as,
+            body: {},
+          }),
+        (x) => x.status === 200,
+        "the merge",
+      );
+      await closed("issues/merged.md");
+      await git(w, "checkout", "-q", "main");
+      await git(w, "pull", "-q", remote(K, writer), "main");
+      eq(
+        await git(
+          w,
+          "log",
+          "-1",
+          "--format=%an|%s|%b",
+          "--",
+          "issues/merged.md",
+        ),
+        `${writer.name}|Close Fixed by a merge|Closed by #${pr.number}.\n\n- issues/merged.md`,
+        "closed by a commit as the merger, naming the pull request",
       );
     },
   );

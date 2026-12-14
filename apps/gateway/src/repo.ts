@@ -2226,6 +2226,69 @@ export class Repo extends CountedDurableObject<Env> {
       : convRead.readConversation(this.sql, { kind: "file", path }, "");
   }
 
+  /**
+   * What CLOSE_FILES closes (conversations/close.ts): the open issue files among `numbers` that the
+   * first one found's branch holds, each with its schema's state key and closing value, that
+   * branch's tip and packs; `rest`, the numbers held on other branches. DO SQL only.
+   */
+  closeTargets(numbers: number[]): {
+    key: string;
+    ref: string;
+    tip: string;
+    packs: string[];
+    files: { path: string; title: string; column: string; closed: string }[];
+    rest: number[];
+  } | null {
+    record.recordFirst(this.sql);
+    const rows = this.sql
+      .exec<{
+        number: number;
+        path: string;
+        project: string;
+        branch: string | null;
+        title: string;
+        front: string;
+      }>(
+        `SELECT fn.number, i.path, i.project, i.branch, i.title, i.front
+         FROM file_numbers fn JOIN record_issues i ON i.path = fn.path AND i.kind = 'issue'
+         WHERE fn.number IN (SELECT value FROM json_each(?)) ORDER BY fn.number`,
+        JSON.stringify(numbers),
+      )
+      .toArray()
+      .flatMap((r) => {
+        const keys = record.issueKeys(this.sql, r.project);
+        if (keys === null || keys.closed === null) return [];
+        const v: unknown = (JSON.parse(r.front) as Record<string, unknown>)[
+          keys.column
+        ];
+        const now = Array.isArray(v) ? (v[0] as unknown) : v;
+        return now === keys.closed
+          ? []
+          : [{ ...r, column: keys.column, closed: keys.closed }];
+      });
+    const branch = rows[0]?.branch;
+    if (branch === undefined) return null;
+    const s = this.stateFor([branch === null ? null : `refs/heads/${branch}`]);
+    const ref = branch === null ? s.head : `refs/heads/${branch}`;
+    const tip = s.refs.find((r) => r.name === ref)?.oid;
+    if (s.key === null || ref === null || tip === undefined) return null;
+    return {
+      key: s.key,
+      ref,
+      tip,
+      packs: s.packs,
+      files: rows
+        .filter((r) => r.branch === branch)
+        .map(({ path, title, column, closed }) => ({
+          path,
+          title,
+          column,
+          closed,
+        })),
+      rest: rows.filter((r) => r.branch !== branch).map((r) => r.number),
+    };
+  }
+
   /** GET …/conversations (conversations/read.ts listSubjects): one query, DO SQL only. */
   async subjects(filter: conv.SubjectFilter): Promise<conv.SubjectPage> {
     record.recordFirst(this.sql);
