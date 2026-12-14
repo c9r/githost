@@ -973,7 +973,10 @@ export function hero(
       spread: 0.42,
       taper: !day,
     };
-    return `<g opacity="${op}" filter="url(#${id}f${k})">${colony(body, mode, `${id}${k}`).replace(new RegExp(`${id}${k}b`, "g"), `${id}b`)}</g>`;
+    // The invisible full-canvas rect widens the group's paint bounds. Without it,
+    // Chrome clips the nested blurs at large sizes and a hard square shows around
+    // the far colony's head (front-a, 2026-12-13).
+    return `<g opacity="${op}" filter="url(#${id}f${k})"><rect x="-200" y="-200" width="1840" height="960" fill="#000" fill-opacity="0"/>${colony(body, mode, `${id}${k}`).replace(new RegExp(`${id}${k}b`, "g"), `${id}b`)}</g>`;
   };
   const ctrl: Pt[] = [
     [180, 110],
