@@ -134,7 +134,8 @@ type CheckStub = Pick<ReturnType<typeof repoStub>, "noteCheck">;
 async function forkSync(env: Env, e: RepoEvent, fork: ForkPush): Promise<void> {
   const rest = await syncForkPulls(env, fork);
   if (rest.length === 0) return;
-  const queue = env.COLLAB_QUEUE;
+  // The repository's own shard, as every send here picks it.
+  const queue = keyedQueue(env, "COLLAB_QUEUE", keyOf(e));
   if (queue === undefined) {
     console.error(
       `fork sync ${fork.fork} ${fork.ref}: ${rest.length} pull requests left for the next push (no queue)`,
