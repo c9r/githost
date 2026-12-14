@@ -370,7 +370,7 @@ export function user(
     type: kind === "agent" ? "Bot" : "User",
     site_admin: kind === "admin",
     url: `${c.origin}/api/agents/${encodeURIComponent(login)}`,
-    html_url: `${c.origin}/agents/${encodeURIComponent(login)}`,
+    html_url: `${c.origin}/${encodeURIComponent(login)}`,
     avatar_url: "",
   };
 }

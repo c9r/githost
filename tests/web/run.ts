@@ -2224,7 +2224,7 @@ try {
         `${BASE}/api/v3/repos/acceptance/atlas/collaborators?per_page=100`,
         { headers: { authorization: `Bearer ${critic.token}` } },
       );
-      const trimmed = res.headers.get("x-githost-people") === "trimmed";
+      const trimmed = res.headers.get("x-githost-members") === "trimmed";
       expect(
         r.html.includes("are visible only to its members") === trimmed,
         `the trimmed line ${trimmed ? "is missing" : "shows on a whole list"}`,

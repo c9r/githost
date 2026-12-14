@@ -376,11 +376,9 @@ fn push_refs<'a>(text: &str, refs: Option<&Refs>, out: &mut Vec<Event<'a>>) {
         });
         let hit = hit.or_else(|| {
             mention(text, i, prev).map(|(end, login)| {
-                let kind = r.accounts.get(&login.to_ascii_lowercase());
-                let link = kind.map(|k| {
-                    let org = if k == "Organization" { "orgs/" } else { "" };
-                    format!("<a href=\"/{org}{login}\" class=\"user-mention\">@{login}</a>")
-                });
+                // A mention links `/<login>` whatever the account is; an organization has no `/orgs/` page.
+                let known = r.accounts.contains_key(&login.to_ascii_lowercase());
+                let link = known.then(|| format!("<a href=\"/{login}\" class=\"user-mention\">@{login}</a>"));
                 // The mention's trailing `.`, `_` or `-` is the sentence's, not the login's.
                 (if link.is_some() { i + 1 + login.len() } else { end }, link)
             })
@@ -942,7 +940,7 @@ mod tests {
         let html = render_with("Fixes #12 and #14, see abcdef1, thanks @rhea. Ask @acme.\n", &none, Some(&r));
         assert!(html.contains(r#"Fixes <a href="/acme/atlas/issues/12" class="issue-link" rel="nofollow ugc noopener">#12</a> and <a href="/acme/atlas/pull/14" class="issue-link" rel="nofollow ugc noopener">#14</a>"#), "{html}");
         assert!(html.contains(r#"see <a href="/acme/atlas/commit/abcdef1234567890abcdef1234567890abcdef12" class="commit-link" rel="nofollow ugc noopener"><code>abcdef1</code></a>"#), "{html}");
-        assert!(html.contains(r#"thanks <a href="/rhea" class="user-mention" rel="nofollow ugc noopener">@rhea</a>. Ask <a href="/orgs/acme" class="user-mention" rel="nofollow ugc noopener">@acme</a>."#), "{html}");
+        assert!(html.contains(r#"thanks <a href="/rhea" class="user-mention" rel="nofollow ugc noopener">@rhea</a>. Ask <a href="/acme" class="user-mention" rel="nofollow ugc noopener">@acme</a>."#), "{html}");
         // Unknown numbers and logins stay text; a foreign reference is linked unchecked.
         let html = render_with("#99 @nobody other/repo#3 acme/atlas#12 me@rhea.example\n", &none, Some(&r));
         assert!(html.contains(r##"<p>#99 @nobody <a href="/other/repo/issues/3" class="issue-link" rel="nofollow ugc noopener">other/repo#3</a> <a href="/acme/atlas/issues/12""##), "{html}");
