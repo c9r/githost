@@ -1,34 +1,69 @@
 ---
-// Open an issue: title and text for anyone who can read the repository; labels, assignees and a
-// milestone too for those who may triage (the API drops them for others, so they aren't offered).
+// Open an issue. In a program repository with `issues:`, an issue file: a commit by the writer in a
+// project's issue folder, with a title, its text ("Done when" set out), assignees and labels; the
+// state is the schema's first. As the title is typed, an island lists open issues like it; without
+// JavaScript the form files the same. Elsewhere, a database issue: title and text for anyone who can
+// read the repository; labels, assignees and a milestone too for those who may triage (the API
+// drops them for others, so they aren't offered).
 import Button from "../../../../components/Button.astro";
 import Flash from "../../../../components/Flash.astro";
 import PageHeader from "../../../../components/PageHeader.astro";
 import Who from "../../../../components/Who.astro";
 import IssueLabel from "../../../../components/collab/IssueLabel.astro";
+import SimilarIssues from "../../../../islands/SimilarIssues";
 import Layout from "../../../../layouts/Layout.astro";
+import { viewerCan } from "../../../../lib/can";
 import { abilities, kindOf } from "../../../../lib/collab";
 import { failure } from "../../../../lib/collab-forms";
-import { issuePath, repoIssuesPath, repoParam } from "../../../../lib/format";
+import { issuePath, repoIssuesPath, repoParam, repoPath } from "../../../../lib/format";
 import { load } from "../../../../lib/page";
+import { issueFilePath, loadRecord } from "../../../../lib/record";
 
 const name = repoParam(Astro.params);
 const { api, me } = Astro.locals;
 // Writing takes an account: signed out, sign in and come back here.
 if (me === null) return Astro.redirect(`/signin?next=${encodeURIComponent(Astro.url.pathname + Astro.url.search)}`, 303);
+// An issue file's text sets out where it's done: whoever takes it judges by that.
+const DONE_WHEN = "\n\n## Done when\n\n- ";
+// The form for an issue file says so in its action (?kind=file), so filing needs no read first.
+const asFile = Astro.url.searchParams.get("kind") === "file";
 let error: string | null = null;
-let values = { title: "", body: "" };
+let values = { title: "", body: "", project: Astro.url.searchParams.get("project") ?? "", labels: "", assignees: [] as string[] };
 
 if (Astro.request.method === "POST") {
   const form = await Astro.request.formData();
-  values = { title: String(form.get("title") ?? "").trim(), body: String(form.get("body") ?? "") };
-  const labels = form.getAll("label").map(String).filter(Boolean);
-  const assignees = form.getAll("assignee").map(String).filter(Boolean);
-  const milestone = Number(form.get("milestone")) || undefined;
-  if (!values.title) error = "Give the issue a title.";
-  else {
+  const text = (k: string) => {
+    const v = form.get(k);
+    return typeof v === "string" ? v : "";
+  };
+  const all = (k: string) => form.getAll(k).filter((v): v is string => typeof v === "string" && v !== "");
+  values = { title: text("title").trim(), body: text("body"), project: text("project"), labels: text("labels"), assignees: all("assignee") };
+  if (values.title === "") error = "Give the issue a title.";
+  else if (asFile) {
+    const labels = values.labels.split(",").map((l) => l.trim()).filter((l) => l !== "");
     try {
-      const i = await api.createIssue(name, { title: values.title, body: values.body, ...(labels.length ? { labels } : {}), ...(assignees.length ? { assignees } : {}), ...(milestone ? { milestone } : {}) });
+      const made = await api.openIssue(name, {
+        title: values.title,
+        markdown: values.body.trim(),
+        ...(values.project !== "" ? { project: values.project } : {}),
+        ...(values.assignees.length > 0 ? { assignees: values.assignees } : {}),
+        ...(labels.length > 0 ? { labels } : {}),
+      });
+      const done = new URLSearchParams({ done: `Opened “${values.title}”.` });
+      // `file:<path>`, or `issue:<n>` where the repository turns out to have no `issues:`.
+      const file = /^file:(.+)$/.exec(made.subject)?.[1];
+      const number = Number(/^issue:(\d+)$/.exec(made.subject)?.[1]);
+      if (file !== undefined) return Astro.redirect(`${issueFilePath(name, file)}?${done}`, 303);
+      if (Number.isInteger(number)) return Astro.redirect(`${issuePath(name, number)}?${done}`, 303);
+      return Astro.redirect(`${repoIssuesPath(name)}?${done}`, 303);
+    } catch (e) {
+      error = failure(e);
+    }
+  } else {
+    const labels = all("label");
+    const milestone = Number(text("milestone")) || undefined;
+    try {
+      const i = await api.createIssue(name, { title: values.title, body: values.body, ...(labels.length ? { labels } : {}), ...(values.assignees.length ? { assignees: values.assignees } : {}), ...(milestone ? { milestone } : {}) });
       return Astro.redirect(`${issuePath(name, i.number)}?${new URLSearchParams({ done: `Opened issue #${i.number}.` })}`, 303);
     } catch (e) {
       error = failure(e);
@@ -36,55 +71,115 @@ if (Astro.request.method === "POST") {
   }
 }
 
-const data = await load(Astro, () => Promise.all([api.repo(name), api.labels(name), api.milestones(name), api.assignees(name)]));
+const repo = await load(Astro, () => api.repo(name));
+if (repo instanceof Response) return repo;
+// A program repository with `issues:` files issue files; any other, database issues.
+const record = repo.record === true ? await loadRecord(api, name) : null;
+const files = record !== null && record.issues !== null;
+const data = await load(Astro, () => (files ? Promise.all([api.assignees(name)]) : Promise.all([api.assignees(name), api.labels(name), api.milestones(name)])));
 if (data instanceof Response) return data;
-const [repo, labels, milestones, people] = data;
-// Triage rights decide whether labels, assignees and milestone are offered (a stand-in issue: the
-// viewer's own new one).
+const [people, labels, milestones] = data;
+// Triage rights decide whether labels, assignees and milestone are offered on a database issue (a
+// stand-in issue: the viewer's own new one).
 const can = abilities(me, repo, { user: { login: me?.name ?? "", type: "User" }, state: "open", locked: false } as never);
+// An issue file is a commit: filing one takes write access.
+const canFile = viewerCan(repo, "contents:write");
+const rootName = name.split("/").pop() ?? name;
+// Where it can go: the root project, its projects, and a project the link named.
+const places = record === null ? [] : [{ path: "", label: `${rootName}, the root project` }, ...record.projects.map((p) => ({ path: p.path, label: p.path }))];
+if (values.project !== "" && !places.some((p) => p.path === values.project)) places.push({ path: values.project, label: values.project });
+const body = values.body !== "" || Astro.request.method === "POST" ? values.body : DONE_WHEN;
 ---
 <Layout title={`New issue · ${name}`} repo={{ name, tab: "issues", detail: repo }}>
   <div class="stack-lg narrow-form">
-    <PageHeader title="New issue" description="Describe the problem or the request. Users and agents read the same page." />
+    <PageHeader title="New issue" description={files ? "An issue file in a project's issue folder, so people and agents read it on the board and in git alike." : "Describe the problem or the request. Users and agents read the same page."} />
     {error && <Flash variant="danger" title="Not opened." focus>{error}</Flash>}
-    <form method="post" class="stack">
-      <div class="field">
-        <label for="title">Title</label>
-        <input id="title" name="title" type="text" required maxlength="1024" value={values.title} autocomplete="off" />
-      </div>
-      <div class="field">
-        <label for="body">Description</label>
-        <textarea id="body" name="body" rows="10" aria-describedby="body-hint">{values.body}</textarea>
-        <span class="hint" id="body-hint">Plain text. Mention someone with @name to notify them; fence code with ```.</span>
-      </div>
-      {can.can_label.ok ? (
-        <div class="triage">
-          {labels.items.length > 0 && (
-            <fieldset class="stack-sm"><legend>Labels</legend>
-              {labels.items.map((l) => <label class="choice"><input type="checkbox" name="label" value={l.name} /><IssueLabel label={l} /></label>)}
-            </fieldset>
-          )}
+    {files ? (
+      canFile ? (
+        <form method="post" action={`${Astro.url.pathname}?kind=file`} class="stack">
+          <div class="field">
+            <label for="title">Title</label>
+            <input id="title" name="title" type="text" required maxlength="256" value={values.title} autocomplete="off" />
+            <SimilarIssues client:idle input="title" endpoint={`/api/repos/${encodeURIComponent(name)}/conversations`} issueBase={`${repoPath(name)}/issues/`} rootName={rootName} />
+          </div>
+          <div class="field">
+            <label for="project">Project</label>
+            <select id="project" name="project" aria-describedby="project-hint">
+              {places.map((p) => <option value={p.path} selected={p.path === values.project}>{p.label}</option>)}
+            </select>
+            <span class="hint" id="project-hint">It goes in that project's issue folder, on its branch when it has one.</span>
+          </div>
+          <div class="field">
+            <label for="body">Description</label>
+            <textarea id="body" name="body" rows="12" aria-describedby="body-hint">{body}</textarea>
+            <span class="hint" id="body-hint">Markdown. Say under Done when what finished looks like: whoever takes it judges by that.</span>
+          </div>
           {people.items.length > 0 && (
             <fieldset class="stack-sm"><legend>Assignees</legend>
-              {people.items.map((u) => <label class="choice"><input type="checkbox" name="assignee" value={u.login} /><Who name={u.login} kind={kindOf(u)} link={false} showKind /></label>)}
+              {people.items.map((u) => <label class="choice"><input type="checkbox" name="assignee" value={u.login} checked={values.assignees.includes(u.login)} /><Who name={u.login} kind={kindOf(u)} link={false} showKind /></label>)}
             </fieldset>
           )}
-          {milestones.items.length > 0 && (
-            <fieldset class="stack-sm"><legend>Milestone</legend>
-              <label class="choice"><input type="radio" name="milestone" value="" checked />No milestone</label>
-              {milestones.items.map((m) => <label class="choice"><input type="radio" name="milestone" value={String(m.number)} />{m.title}</label>)}
-            </fieldset>
-          )}
+          <div class="field">
+            <label for="labels">Labels</label>
+            <input id="labels" name="labels" type="text" value={values.labels} autocomplete="off" aria-describedby="labels-hint" />
+            <span class="hint" id="labels-hint">Separated by commas.</span>
+          </div>
+          <div class="submit">
+            <div class="btn-group">
+              <Button type="submit" variant="primary">Open issue</Button>
+              <Button href={repoIssuesPath(name)}>Cancel</Button>
+            </div>
+            <p class="hint">Saved as a commit by you.</p>
+          </div>
+        </form>
+      ) : (
+        <p>An issue here is a file in the repository, so opening one takes write access, which you don't have. Ask someone who writes here to open it, or comment on an issue that's close.</p>
+      )
+    ) : (
+      <form method="post" class="stack">
+        <div class="field">
+          <label for="title">Title</label>
+          <input id="title" name="title" type="text" required maxlength="1024" value={values.title} autocomplete="off" />
         </div>
-      ) : <p class="hint">{can.can_label.why}</p>}
-      <div class="btn-group">
-        <Button type="submit" variant="primary">Open issue</Button>
-        <Button href={repoIssuesPath(name)}>Cancel</Button>
-      </div>
-    </form>
+        <div class="field">
+          <label for="body">Description</label>
+          <textarea id="body" name="body" rows="10" aria-describedby="body-hint">{values.body}</textarea>
+          <span class="hint" id="body-hint">Plain text. Mention someone with @name to notify them; fence code with ```.</span>
+        </div>
+        {can.can_label.ok ? (
+          <div class="triage">
+            {labels !== undefined && labels.items.length > 0 && (
+              <fieldset class="stack-sm"><legend>Labels</legend>
+                {labels.items.map((l) => <label class="choice"><input type="checkbox" name="label" value={l.name} /><IssueLabel label={l} /></label>)}
+              </fieldset>
+            )}
+            {people.items.length > 0 && (
+              <fieldset class="stack-sm"><legend>Assignees</legend>
+                {people.items.map((u) => <label class="choice"><input type="checkbox" name="assignee" value={u.login} /><Who name={u.login} kind={kindOf(u)} link={false} showKind /></label>)}
+              </fieldset>
+            )}
+            {milestones !== undefined && milestones.items.length > 0 && (
+              <fieldset class="stack-sm"><legend>Milestone</legend>
+                <label class="choice"><input type="radio" name="milestone" value="" checked />No milestone</label>
+                {milestones.items.map((m) => <label class="choice"><input type="radio" name="milestone" value={String(m.number)} />{m.title}</label>)}
+              </fieldset>
+            )}
+          </div>
+        ) : <p class="hint">{can.can_label.why}</p>}
+        <div class="btn-group">
+          <Button type="submit" variant="primary">Open issue</Button>
+          <Button href={repoIssuesPath(name)}>Cancel</Button>
+        </div>
+      </form>
+    )}
   </div>
 </Layout>
 <style>
   .narrow-form { max-width: 48rem; }
   .triage { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: var(--space-4); }
+  .submit { display: grid; gap: var(--space-2); }
+  .submit .hint { margin: 0; }
+  /* The island's hint, under the title; empty (and taking no room) when there's nothing like it. */
+  .field :global(.similar-h) { margin: var(--space-1) 0 0; }
+  .field :global(.similar-list) { list-style: none; margin: var(--space-1) 0 0; padding: 0; display: grid; gap: var(--space-1); }
 </style>

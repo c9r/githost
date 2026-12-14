@@ -5428,6 +5428,126 @@ try {
   );
 
   await check(
+    "New issue in a program repository files an issue file as the writer, Done when set out, in the project chosen; a reader is told why not",
+    async () => {
+      const { url: nurl } = await api<{ url: string }>(
+        "POST",
+        "/acceptance/repos",
+        { body: { name: "nif", writers: ["builder"], readers: ["critic"] } },
+      );
+      const nremote = nurl.replace(
+        "://",
+        `://builder:${encodeURIComponent(builder.token)}@`,
+      );
+      const nw = join(tmp, "nif");
+      await git(tmp, "init", "-q", "-b", "main", nw);
+      for (const d of [".githost", "launch/issues"])
+        mkdirSync(join(nw, d), { recursive: true });
+      writeFileSync(
+        join(nw, ".githost", "config"),
+        "status: STATUS.md\nissues: issues/\nboard:\n  column: state\n  order: rank\n  columns: [todo, doing, done]\n",
+      );
+      writeFileSync(join(nw, "STATUS.md"), "# Status\n\nOne launch.\n");
+      writeFileSync(join(nw, "launch", "STATUS.md"), "# Launch\n\nSoon.\n");
+      writeFileSync(
+        join(nw, "launch", "issues", "nav.md"),
+        "---\nstate: todo\n---\n# Fix the nav\n",
+      );
+      await git(nw, "add", ".");
+      await git(nw, "commit", "-qm", "Start");
+      await git(nw, "push", "-q", nremote, "main");
+      for (let i = 0; i < 80; i++) {
+        const s = await api<{ pending: boolean; projects: unknown[] }>(
+          "GET",
+          "/api/repos/nif/record",
+        ).catch(() => null);
+        if (s !== null && !s.pending && s.projects.length > 0) break;
+        await new Promise((ok) => setTimeout(ok, 250));
+      }
+      const page = "/acceptance/nif/issues/new";
+      const r = await b.get(`${page}?project=launch`);
+      const form = r.html.slice(
+        r.html.indexOf("<form"),
+        r.html.indexOf("</select>"),
+      );
+      for (const [ok, what] of [
+        [r.status === 200, `the page: ${r.status}`],
+        [
+          r.html.includes('action="/acceptance/nif/issues/new?kind=file"'),
+          "the form files an issue file",
+        ],
+        [
+          /<option value="launch"[^>]*selected[^>]*>launch<\/option>/.test(
+            r.html,
+          ),
+          "the project the link named is chosen",
+        ],
+        [
+          /<option value(="")?(\s[^>]*)?>nif, the root project<\/option>/.test(
+            r.html,
+          ),
+          "the root project is a choice",
+        ],
+        [r.html.includes("## Done when"), "Done when is set out"],
+        [r.html.includes("Saved as a commit by you."), "it says it's a commit"],
+        [!r.html.includes('name="milestone"'), "no milestone"],
+      ] as const)
+        expect(
+          ok,
+          `New issue for an issue file: ${what}: ${form.replace(/\s+/g, " ").slice(0, 600)}`,
+        );
+      const v = await audit(page, r.html);
+      expect(v.length === 0, v.join("\n    "));
+      const reader = browser();
+      await reader.post("/signin", { name: "critic", token: critic.token });
+      const asReader = await reader.get(page);
+      expect(
+        asReader.status === 200 &&
+          !asReader.html.includes('name="title"') &&
+          asReader.html.includes("takes write access"),
+        `a reader is told opening one takes write access, with no form: ${asReader.status}`,
+      );
+      const made = await b.post(`${page}?kind=file`, {
+        title: "Write the launch copy",
+        body: "The page's words.\n\n## Done when\n\n- read aloud once\n",
+        project: "launch",
+        assignee: "builder",
+        labels: "copy, launch",
+      });
+      const there = await b.get(made.location ?? page);
+      expect(
+        made.status === 303 &&
+          (made.location ?? "").startsWith(
+            "/acceptance/nif/issues/launch/issues/write-the-launch-copy.md?",
+          ) &&
+          there.status === 200 &&
+          there.html.includes("Opened “Write the launch copy”.") &&
+          /<h1[^>]*>\s*Write the launch copy/.test(there.html),
+        `it lands on the new issue's page with a flash: ${made.status} ${made.location}`,
+      );
+      const file = await api<{ content: string }>(
+        "GET",
+        "/api/repos/nif/blob?path=launch%2Fissues%2Fwrite-the-launch-copy.md",
+      );
+      expect(
+        /^---\n[\s\S]*state: todo[\s\S]*\n---\n# Write the launch copy\n/.test(
+          file.content,
+        ) &&
+          /assignees: \[builder\]/.test(file.content) &&
+          /labels: \[copy, launch\]/.test(file.content) &&
+          file.content.includes("## Done when\n\n- read aloud once"),
+        `the file: the schema's first state, its assignees and labels, then its title and text: ${JSON.stringify(file.content)}`,
+      );
+      const untitled = await b.post(`${page}?kind=file`, { title: " " });
+      expect(
+        untitled.status === 200 &&
+          untitled.html.includes("Give the issue a title."),
+        `no title, nothing filed: ${untitled.status}`,
+      );
+    },
+  );
+
+  await check(
     "the Issues tab lists issue files and database issues together: their states, labels and assignees, each linked, both states counted, filters kept",
     async () => {
       const { url: iurl } = await api<{ url: string }>(

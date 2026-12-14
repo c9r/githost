@@ -930,6 +930,14 @@ function qs(q: Query = {}): string {
   return s !== "" ? `?${s}` : "";
 }
 
+/** An open issue file whose title is like another's (docs/api/record.md, `similar`). */
+export type SimilarIssue = {
+  path: string;
+  title: string;
+  state: "open";
+  project: string;
+};
+
 const seg = encodeURIComponent;
 const repoSeg = (r: string) => r.split("/").map(seg).join("/");
 
@@ -1688,6 +1696,26 @@ export function api(
         undefined,
         markdown === null ? undefined : { markdown },
       ),
+    /**
+     * Open an issue as the caller (docs/api/record.md): an issue file committed in `project`'s
+     * issue folder where the repository has `issues:`, else a database issue (`issue:<n>`). Its
+     * `similar` lists open issue files like it: a hint, filed either way.
+     */
+    openIssue: (
+      r: string,
+      body: {
+        title: string;
+        markdown: string;
+        project?: string;
+        assignees?: string[];
+        labels?: string[];
+      },
+    ) =>
+      call<{
+        subject: string;
+        commit: string | null;
+        similar: SimilarIssue[];
+      }>("POST", `${repo(r)}/conversations`, undefined, body),
     /** An issue file's unticked checklist item made a child issue, the item a link to it, in one commit as the caller (docs/api/record.md): the child's subject id, `file:<path>`. */
     promote: (r: string, path: string, item: string) =>
       call<{ subject: string; commit: string }>(
