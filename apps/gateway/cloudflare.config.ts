@@ -1,0 +1,169 @@
+// The gateway Worker, local and production in one config (`cf build --mode local` for serve and
+// tests, `--mode production` to deploy). There are no hand-kept copies: wrangler.production.jsonc
+// let the two drift, and production went out without HookLoader.
+//
+// Durable Object classes are declared as they are now, with no migration history: githost
+// migrates its own storage (each aspect's .sql through applyAspectMigrations), and a tombstone
+// goes in only when a class a deploy has created is retired (the owner, via lead, 2026-12-14).
+//
+// An instance's names, ids, host and vars come resolved from scripts/selfhost (GITHOST_INSTANCE),
+// and this config only maps them to bindings.
+import {
+  bindings,
+  defineConfig,
+  defineContainer,
+  exports,
+  triggers,
+  type Bindings,
+} from "cf/config";
+import { readInstance } from "../../scripts/selfhost/instance.ts";
+import { resources, type GatewayResources, type Mode } from "./resources.ts";
+import * as entrypoint from "./src/index.ts" with { type: "cf-worker" };
+
+/** The Durable Object classes with storage, each bound under its env.ts name. */
+const CLASSES: readonly (readonly [binding: string, className: string])[] = [
+  ["REGISTRY", "Registry"],
+  ["REPO", "Repo"],
+  ["ACCOUNT", "Account"],
+  ["INBOX", "Inbox"],
+  ["TENANT", "Tenant"],
+  ["RUNNER_QUEUE", "RunnerQueue"],
+];
+
+/**
+ * The vars serve always sets, declared locally with a placeholder it replaces in the Build
+ * Output (scripts/serve.ts). Vars serve sets only when given (NOTIFY_SETTLE, ORPHAN_AGE_MS, the
+ * sign-in providers…) aren't declared: the code reads absent and "" differently, and serve adds
+ * them only when set.
+ */
+const LOCAL_VARS: readonly string[] = [
+  "ACCEPTANCE_TOKEN",
+  "INTERNAL_SECRET",
+  "JOB_TOKEN_KEYS",
+  "AUTH_SECRET",
+  "VAPID_KEYS",
+  "ENGINE_URL",
+  "RUNNER_URL",
+  "RUN_ID",
+  "PUBLIC_ORIGIN",
+  "STRICT",
+  "DEV_CLOCK",
+  "AUDIT",
+  "SUBREQUEST_BUDGET",
+];
+
+export default defineConfig(({ mode }) => {
+  // cf's default mode differs between its bundlers, so anything but "production" is local.
+  const m: Mode = mode === "production" ? "production" : "local";
+  const production = m === "production";
+  const instance = readInstance();
+  const r: GatewayResources = instance?.resources ?? resources(m);
+  const name = instance?.gateway ?? "githost-gateway";
+
+  const containers = r.containers.map((c) => ({
+    resource: c,
+    definition: defineContainer({
+      name: c.name,
+      schedulingPolicy: "durable-object",
+      images: {
+        [c.key]:
+          c.image !== undefined
+            ? { reference: c.image }
+            : { dockerfile: c.dockerfile, buildContext: c.buildContext },
+      },
+    }),
+  }));
+
+  const env: Bindings = {};
+  for (const [binding, exportName] of CLASSES)
+    env[binding] = bindings.durableObject({ worker: name, exportName });
+  for (const { resource } of containers)
+    env[resource.binding] = bindings.durableObject({
+      worker: name,
+      exportName: resource.className,
+    });
+  for (const d of r.d1)
+    env[d.binding] = bindings.d1({
+      name: d.name,
+      ...(d.id !== undefined ? { id: d.id } : {}),
+    });
+  for (const b of r.r2) env[b.binding] = bindings.r2({ name: b.name });
+  for (const q of r.queues.producers)
+    env[q.binding] = bindings.queue({ name: q.queue });
+  // The web Worker, bound one way: web binds nothing back (carrier.md, the gateway as entry).
+  // An instance's first deploy has no web Worker yet; selfhost deploys web first, then this.
+  if (instance === undefined || instance.withWeb)
+    for (const s of r.services)
+      env[s.binding] = bindings.worker({
+        worker: instance?.web ?? s.service,
+        ...(s.entrypoint !== undefined ? { exportName: s.entrypoint } : {}),
+      });
+  for (const l of r.ratelimits)
+    env[l.binding] = bindings.rateLimit({
+      namespace: l.namespaceId,
+      simple: { limit: l.limit, period: l.period },
+    });
+  // Push hooks (src/pushhooks/): a repository's .githost/register.ts runs in a Dynamic Worker.
+  env.HookLoader = bindings.workerLoader();
+
+  if (production) {
+    env.ENGINE_URL = bindings.text("http://engine");
+    env.PUBLIC_ORIGIN = bindings.text(
+      `https://${instance?.host ?? "git.example.com"}`,
+    );
+    env.SUBREQUEST_BUDGET = bindings.text("count");
+    for (const [k, v] of Object.entries(instance?.vars ?? {}))
+      env[k] = bindings.text(v);
+    for (const s of r.secrets) env[s] = bindings.secret();
+  } else {
+    for (const k of LOCAL_VARS) env[k] = bindings.text("");
+    env.ENGINE_URL = bindings.text("http://127.0.0.1:8788");
+  }
+
+  return {
+    worker: {
+      name,
+      entrypoint,
+      compatibilityDate: "2026-12-01",
+      compatibilityFlags: ["nodejs_compat"],
+      exports: {
+        ...Object.fromEntries(
+          CLASSES.map(([, c]) => [
+            c,
+            exports.durableObject({ storage: "sqlite" }),
+          ]),
+        ),
+        ...Object.fromEntries(
+          containers.map(({ resource, definition }) => [
+            resource.className,
+            exports.durableObject({ storage: "sqlite", container: definition }),
+          ]),
+        ),
+      },
+      env,
+      triggers: r.queues.consumers.map((q) =>
+        triggers.queue({
+          name: q.queue,
+          maxBatchSize: q.maxBatchSize,
+          maxBatchTimeout: q.maxBatchTimeout,
+          maxRetries: q.maxRetries,
+          ...(q.deadLetterQueue !== undefined
+            ? { deadLetterQueue: q.deadLetterQueue }
+            : {}),
+        }),
+      ),
+      // The subrequest limit: plat-record supplies `subrequests`, with the test that ties it to
+      // src/budget.ts.
+      limits: {},
+      ...(production
+        ? {
+            domains: [instance?.host ?? "git.example.com"],
+            workersDev: false,
+            previewUrls: false,
+            observability: { enabled: true },
+          }
+        : {}),
+    },
+    containers: containers.map(({ definition }) => definition),
+  };
+});
