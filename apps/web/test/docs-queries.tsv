@@ -55,7 +55,7 @@ provenance	/docs/using/provenance /docs/api/record
 Agent-Session trailer	/docs/using/provenance
 .githost/config	/docs/using/record /docs/program
 For you	/docs/using/record
-record home	/docs/using/record
+overview tab	/docs/using/record
 status and plan	/docs/program/status-and-plans
 decisions	/docs/program/decisions
 evals	/docs/program/evals
