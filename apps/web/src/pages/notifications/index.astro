@@ -139,7 +139,8 @@ function link(t: NotificationThread): string {
   const r = handle(t.repository.full_name);
   const n = numberOf(t);
   if (n && t.subject.type === "PullRequest") return pullPath(r, n);
-  if (n && t.subject.type === "Issue") return issuePath(r, n);
+  // An issue file with its number opens as the issue it is (its subject URL is the issue's).
+  if (n && (t.subject.type === "Issue" || t.subject.type === "File")) return issuePath(r, n);
   // GitHub's URL for accepting or declining (design-pages builds the page).
   if (t.subject.type === "RepositoryInvitation") return `${repoPath(r)}/invitations`;
   // An org's: its thread's "repository" is the org (GitHub's page is /orgs/:org/invitation).

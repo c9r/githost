@@ -377,8 +377,21 @@ export function notifyAfter(
     if (a === undefined) actors.set(login, (a = actorFor(sql, login)));
     return a;
   };
-  const url = (path: string) =>
-    `/${repo}/blob?path=${encodeURIComponent(path)}`;
+  // An issue file is an issue: once it has its number (repo/record.ts numberFile, given when it's
+  // first indexed, before this runs), its page is the issue's, and the Inbox row and the push say
+  // and open "Issue #N" as for any issue. A decision file, never numbered, opens as the file.
+  // (The subject keeps no `number`: its thread and slot stay keyed by path.)
+  const url = (path: string) => {
+    const n = sql
+      .exec<{ number: number }>(
+        "SELECT number FROM file_numbers WHERE path = ?",
+        path,
+      )
+      .toArray()[0]?.number;
+    return n !== undefined
+      ? `/${repo}/issues/${String(n)}`
+      : `/${repo}/blob?path=${encodeURIComponent(path)}`;
+  };
   const send = (
     path: string,
     row: Row,
