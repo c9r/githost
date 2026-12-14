@@ -992,11 +992,12 @@ describe("tenant index: notify waits for a gap-free prefix, not the highest seq 
           )
           .one().p,
       ).toBe(7);
+      // Only notify's note of 8 (asked about above, never applied here) waits.
       expect(
         state.storage.sql
-          .exec("SELECT 1 FROM seq_early WHERE rid = 61")
+          .exec("SELECT seq FROM seq_early WHERE rid = 61")
           .toArray(),
-      ).toEqual([]);
+      ).toEqual([{ seq: 8 }]);
     });
   });
 });

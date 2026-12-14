@@ -985,14 +985,19 @@ export class Tenant extends CountedDurableObject<Env> {
         S,
         page.visibility,
       ).rowsWritten;
-      this.sql.exec(
-        "UPDATE repos SET repo = ?, name_seq = ? WHERE id = ? AND name_seq <= ?",
+      // A corrected name is fanned too: homes show the repository by it.
+      const renamed = this.sql.exec(
+        "UPDATE repos SET repo = ?1, name_seq = ?2 WHERE id = ?3 AND name_seq <= ?2 AND repo <> ?1",
         handleOf(page.full_name),
         S,
         rid,
+      ).rowsWritten;
+      this.sql.exec(
+        "UPDATE repos SET name_seq = ?1 WHERE id = ?2 AND name_seq < ?1",
         S,
+        rid,
       );
-      const row = n > 0 ? this.repoRow(rid) : undefined;
+      const row = n + renamed > 0 ? this.repoRow(rid) : undefined;
       if (row !== undefined) this.fan(rid, { k: "repo", repo: row });
     }
     const last = page.done ? null : (page.rows.at(-1)?.key ?? null);
@@ -2216,7 +2221,7 @@ export class Tenant extends CountedDurableObject<Env> {
    * `@org/team` mentions) expand to the present members (≤ TEAM_MEMBERS) who read it, when `actor`
    * can see the team: a member of the org, or a site admin.
    */
-  readersOf(
+  async readersOf(
     items: {
       repo: string;
       logins: string[];
@@ -2227,11 +2232,12 @@ export class Tenant extends CountedDurableObject<Env> {
       after?: string;
     }[],
     admins: string[] = [],
-  ): Readers {
+  ): Promise<Readers> {
     const out: Record<string, string[]> & { behind?: string[] } = {};
     const teams: Record<string, Record<string, string[]>> = {};
     const teamCuts: Record<string, Record<string, string>> = {};
     const isAdmin = new Set(admins.map((a) => a.toLowerCase()));
+    let marked = false;
     for (const it of items.slice(0, 100)) {
       const r = this.sql
         .exec<{ id: number; v: string; applied: number; early: number | null }>(
@@ -2240,6 +2246,18 @@ export class Tenant extends CountedDurableObject<Env> {
           it.repo,
         )
         .toArray()[0];
+      // An event notify has and the index hasn't applied: noted as seen (a seq_early marker,
+      // removed when it's applied), so a loss of the repository's last event ages like any gap
+      // and resyncs it (advance), rather than waiting for a next event that may never come.
+      if (it.seq !== undefined && r !== undefined && r.applied < it.seq) {
+        this.sql.exec(
+          "INSERT OR IGNORE INTO seq_early (rid, seq, at) VALUES (?, ?, ?)",
+          r.id,
+          it.seq,
+          Date.now(),
+        );
+        marked = true;
+      }
       // Behind: an event before this one isn't applied yet, and the gap is young enough to wait for.
       if (
         it.seq !== undefined &&
@@ -2304,6 +2322,7 @@ export class Tenant extends CountedDurableObject<Env> {
         ];
       }
     }
+    if (marked) await this.gapAlarm();
     return Object.keys(teams).length > 0
       ? (Object.assign(
           out,

@@ -219,6 +219,122 @@ describe("tenant team resync", () => {
     });
   });
 
+  it("a repository's last event lost is still resynced: notify's readersOf notes the seq it saw, and the corrected name reaches homes", async () => {
+    const owner = await post("/api/users", { login: "last-owner" }, ADMIN);
+    const auth = { authorization: `Bearer ${String(owner.token)}` };
+    await post(
+      "/api/repos",
+      { owner: "last-owner", name: "svc2", visibility: "private" },
+      auth,
+    );
+    const rid = await runInDurableObject(
+      repoStub(env, "last-owner/svc2"),
+      (_r: Repo, s) => repoIdentity(s.storage.sql)!.id!,
+    );
+    const t = tenantStub(env, 9103);
+    const home = tenantStub(env, 9104);
+    await runInDurableObject(t, (_t: Tenant, s) => {
+      const sql = s.storage.sql;
+      // The tenant's copy: a stale spelling of the name (the Repo DO is addressed by the name
+      // lowercased, so only case can differ) and zed's grant; the next event (seq 2) never reaches
+      // it, and none comes after it, so the index alone sees no gap.
+      sql.exec(
+        "INSERT INTO repos (id, repo, owner, visibility, applied_seq) VALUES (?, 'Last-Owner/SVC2', 'last-owner', 'private', 1)",
+        rid,
+      );
+      sql.exec(
+        "INSERT INTO access (rid, login, role, exact, refs, seq) VALUES (?, 'zed', 'reader', 'read', NULL, 1)",
+        rid,
+      );
+      sql.exec(
+        "INSERT INTO readers (rid, login, home, role) VALUES (?, 'ann', 9104, 'read')",
+        rid,
+      );
+    });
+    await runInDurableObject(home, (_t: Tenant, s) => {
+      s.storage.sql.exec(
+        "INSERT INTO views (login, rid, tenant, role, at) VALUES ('ann', ?, 9103, 'read', ?)",
+        rid,
+        Date.now(),
+      );
+    });
+    // notify has seq 2 (its copy of the event did arrive) and asks who reads.
+    await t.readersOf([{ repo: "Last-Owner/SVC2", logins: ["zed"], seq: 2 }]);
+    const old = Date.now() - GAP_MS - 5000;
+    const marked = await runInDurableObject(t, async (_t: Tenant, s) => {
+      const sql = s.storage.sql;
+      const early = sql
+        .exec("SELECT rid, seq FROM seq_early ORDER BY seq")
+        .toArray();
+      const alarm = await s.storage.getAlarm();
+      // As if GAP_MS passed with seq 2 never applied.
+      sql.exec("UPDATE seq_early SET at = ?", old);
+      sql.exec("DELETE FROM jobs");
+      await s.storage.setAlarm(Date.now());
+      return { early, alarm: alarm !== null };
+    });
+    expect(marked).toEqual({ early: [{ rid, seq: 2 }], alarm: true });
+    await runDurableObjectAlarm(t); // identity and collaborators
+    const viewName = await runInDurableObject(home, (_t: Tenant, s) =>
+      s.storage.sql
+        .exec<{ repo: string }>(
+          "SELECT repo FROM view_repos WHERE rid = ?",
+          rid,
+        )
+        .toArray()
+        .map((r) => r.repo),
+    );
+    expect(viewName).toEqual(["last-owner/svc2"]);
+    await runDurableObjectAlarm(t); // team grants
+    const after = await runInDurableObject(t, (_t: Tenant, s) => {
+      const sql = s.storage.sql;
+      return {
+        zed: sql
+          .exec("SELECT role FROM access WHERE rid = ? AND login = 'zed'", rid)
+          .toArray(),
+        repo: sql
+          .exec("SELECT repo, applied_seq AS p FROM repos WHERE id = ?", rid)
+          .one(),
+        early: sql.exec("SELECT 1 FROM seq_early").toArray().length,
+      };
+    });
+    expect(after).toEqual({
+      zed: [{ role: null }],
+      repo: { repo: "last-owner/svc2", p: 2 },
+      early: 0,
+    });
+  });
+
+  it("an event notify noted that the index then applies leaves no marker behind", async () => {
+    const t = tenantStub(env, 9105);
+    await runInDurableObject(t, (_t: Tenant, s) => {
+      s.storage.sql.exec(
+        "INSERT INTO repos (id, repo, owner, visibility, applied_seq) VALUES (777001, 'o/quiet', 'o', 'public', 4)",
+      );
+    });
+    // Seen by notify first (seq 5), then applied; and one the index already has (seq 4) isn't noted.
+    await t.readersOf([
+      { repo: "o/quiet", logins: ["a"], seq: 5 },
+      { repo: "o/quiet", logins: ["a"], seq: 4 },
+    ]);
+    const left = await runInDurableObject(t, (tn: Tenant, s) => {
+      const before = s.storage.sql.exec("SELECT seq FROM seq_early").toArray();
+      (
+        tn as unknown as {
+          applied(rid: number, seq: number | null, now: number): void;
+        }
+      ).applied(777001, 5, Date.now());
+      return {
+        before,
+        after: s.storage.sql.exec("SELECT seq FROM seq_early").toArray(),
+        p: s.storage.sql
+          .exec("SELECT applied_seq AS p FROM repos WHERE id = 777001")
+          .one().p,
+      };
+    });
+    expect(left).toEqual({ before: [{ seq: 5 }], after: [], p: 5 });
+  });
+
   it("an org event lost for good resyncs the org's members, then its teams: a lost removal ends", async () => {
     const org = "lost-org";
     const owner = await post("/api/users", { login: `${org}-owner` }, ADMIN);
