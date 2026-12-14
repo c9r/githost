@@ -162,6 +162,15 @@ export const repoParam = (p: Record<string, string | undefined>) =>
 /** `/<login>`: a user's profile, as on GitHub. Users, agents and organizations share one namespace,
  *  so any login works here: an organization's page renders, and an agent's redirects to agentPath. */
 export const profilePath = (login: string) => `/${seg(login)}`;
+/** A login from a route's param. An owned agent's page is `/agents/<owner>/<name>`, and a link that
+ *  encodes the slash (`/agents/ada%2Fada-runs`) reaches the same page, its param still encoded. */
+export const loginParam = (s: string | undefined): string => {
+  try {
+    return decodeURIComponent(s ?? "");
+  } catch {
+    return s ?? "";
+  }
+};
 /**
  * `/agents/<login>`: an agent's page; an owned agent's is `/agents/<owner>/<name>` (pages/agents/
  * [...name].astro). A user's login here answers 301 to profilePath.

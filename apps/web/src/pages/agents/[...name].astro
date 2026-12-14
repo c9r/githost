@@ -16,13 +16,13 @@ import SessionCard from "../../components/sessions/SessionCard.astro";
 import SessionItem from "../../components/sessions/SessionItem.astro";
 import { ApiError } from "../../lib/api";
 import { latest, tally } from "../../lib/feed";
-import { agentPath, profilePath, repoPath, sessionPath, sessionsPath } from "../../lib/format";
+import { agentPath, loginParam, profilePath, repoPath, sessionPath, sessionsPath } from "../../lib/format";
 import { goalInput, listRunners, loadSessions, parseGoal, renewSession, setGoal, startSession, stopSession, wakeSession, type Goal, type Runner } from "../../lib/sessions";
 import { PROFILE_TABS, type ProfileTabKey } from "../../lib/nav";
 import { flash, load } from "../../lib/page";
 import { loadAccount } from "../../lib/users";
 
-const name = Astro.params.name!;
+const name = loginParam(Astro.params.name);
 const { api, me } = Astro.locals;
 const served = Astro.locals.profileAt;
 const early = served === undefined ? await loadAccount(api, name) : undefined;

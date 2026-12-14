@@ -8,7 +8,7 @@ import Box from "../components/Box.astro";
 import Label from "../components/Label.astro";
 import Time from "../components/Time.astro";
 import ProfileLayout from "../layouts/ProfileLayout.astro";
-import { agentPath, profilePath, repoPath } from "../lib/format";
+import { agentPath, loginParam, profilePath, repoPath } from "../lib/format";
 import { orgTabs } from "../lib/nav";
 import { loadOrg } from "../lib/orgs";
 import { loadAccount, loadAccountRepos } from "../lib/users";
@@ -16,7 +16,7 @@ import Count from "../components/Count.astro";
 import Pagination from "../components/Pagination.astro";
 import { pageParam, withParam } from "../lib/paging";
 
-const login = Astro.params.org!;
+const login = loginParam(Astro.params.org);
 const { api } = Astro.locals;
 const [o, repoPage] = await Promise.all([loadOrg(api, login), loadAccountRepos(api, login, "Organization", pageParam(Astro.url))]);
 const repos = repoPage?.items ?? null;
