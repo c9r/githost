@@ -150,12 +150,17 @@ describe("waking an agent", () => {
   it("a message wakes it from a peer under the same root, never from a stranger's agent", async () => {
     const { person, agent, runner, session } = await asleep("wk-peer");
     // A peer: another agent of the same person, outside its tree.
-    await ok("POST", "/api/v3/user/agents", { login: "wk-peer-other" }, person);
+    await ok(
+      "POST",
+      "/api/v3/user/agents",
+      { login: "wk-peer/wk-peer-other" },
+      person,
+    );
     const stranger = await user("wk-peer-stranger");
     await ok(
       "POST",
       "/api/v3/user/agents",
-      { login: "wk-peer-strangers" },
+      { login: "wk-peer-stranger/wk-peer-strangers" },
       stranger,
     );
     const message = (authors: string[]) => ({
@@ -163,14 +168,18 @@ describe("waking an agent", () => {
       reasons: ["message"],
     });
     // Not a message: the tree rule, so a peer doesn't wake it.
-    expect(await wakeOne(env, msg(agent, ["wk-peer-other"]))).toEqual({
+    expect(await wakeOne(env, msg(agent, ["wk-peer/wk-peer-other"]))).toEqual({
       skipped: "no author inside its tree",
     });
-    expect(await wakeOne(env, message(["wk-peer-strangers"]))).toEqual({
+    expect(
+      await wakeOne(env, message(["wk-peer-stranger/wk-peer-strangers"])),
+    ).toEqual({
       skipped: "no author inside its tree",
     });
     expect(await take(runner)).toBeNull();
-    expect(await wakeOne(env, message(["wk-peer-other"]))).toMatchObject({
+    expect(
+      await wakeOne(env, message(["wk-peer/wk-peer-other"])),
+    ).toMatchObject({
       woke: session,
     });
     expect(await take(runner)).toMatchObject({ kind: "wake", session });

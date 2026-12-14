@@ -339,17 +339,19 @@ export async function run(t: Helpers): Promise<void> {
         "/api/users",
         { body: { login: `pl-ada-${R}` } },
       );
-      const agent = async (login: string) => {
-        await ok("POST", "/api/v3/user/agents", {
-          auth: bearer(ada),
-          body: { login },
-        });
+      // Her agents' logins are `ada…/name` (scoped agents): the creation's answer says.
+      const agent = async (bare: string) => {
+        const { login } = await ok<{ login: string }>(
+          "POST",
+          "/api/v3/user/agents",
+          { auth: bearer(ada), body: { login: bare } },
+        );
         return {
           name: login,
           token: (
             await ok<{ token: string }>(
               "POST",
-              `/api/principals/${login}/token`,
+              `/api/principals/${encodeURIComponent(login)}/token`,
             )
           ).token,
         };

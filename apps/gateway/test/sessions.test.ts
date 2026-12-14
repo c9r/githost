@@ -586,12 +586,15 @@ describe("starting an agent on a runner", () => {
     await ok(
       "POST",
       "/api/v3/user/agents",
-      { login: "ss-tree-mine", grant: { permissions: {}, repositories: [] } },
+      {
+        login: "ss-tree/ss-tree-mine",
+        grant: { permissions: {}, repositories: [] },
+      },
       person,
     );
     expect(await listed(lead, sub)).toMatchObject({ state: "starting" });
-    expect(await listed(lead, "ss-tree-mine")).toBeUndefined();
-    expect(await listed(person, "ss-tree-mine")).toMatchObject({
+    expect(await listed(lead, "ss-tree/ss-tree-mine")).toBeUndefined();
+    expect(await listed(person, "ss-tree/ss-tree-mine")).toMatchObject({
       state: "none",
     });
   });
@@ -600,12 +603,16 @@ describe("starting an agent on a runner", () => {
 describe("a start that names no runner", () => {
   it("goes to the owner's online runner with room, else the one seen last, and says how it stands", async () => {
     const person = await user("ss-pick");
-    for (const a of ["ss-pick-a", "ss-pick-b", "ss-pick-c"])
+    for (const a of [
+      "ss-pick/ss-pick-a",
+      "ss-pick/ss-pick-b",
+      "ss-pick/ss-pick-c",
+    ])
       await ok("POST", "/api/v3/user/agents", { login: a }, person);
     // No runner at all: the only refusal.
     const none = await call(
       "POST",
-      "/api/v3/users/ss-pick-a/sessions",
+      "/api/v3/users/ss-pick/ss-pick-a/sessions",
       {},
       person,
     );
@@ -624,7 +631,12 @@ describe("a start that names no runner", () => {
     const two = await reg("two");
     // `one` calls in: online, with room.
     await ok("GET", "/api/runner", undefined, one.cred);
-    const a = await ok("POST", "/api/v3/users/ss-pick-a/sessions", {}, person);
+    const a = await ok(
+      "POST",
+      "/api/v3/users/ss-pick/ss-pick-a/sessions",
+      {},
+      person,
+    );
     expect(a).toMatchObject({
       runner: one.id,
       picked: {
@@ -636,15 +648,27 @@ describe("a start that names no runner", () => {
       },
     });
     // `one` is full and `two` never called: the start still queues, on the one seen last.
-    const b = await ok("POST", "/api/v3/users/ss-pick-b/sessions", {}, person);
+    const b = await ok(
+      "POST",
+      "/api/v3/users/ss-pick/ss-pick-b/sessions",
+      {},
+      person,
+    );
     expect(b).toMatchObject({
       runner: one.id,
       picked: { name: "one", online: true, sessions: 1, capacity: 1 },
     });
-    expect((await sessions(person, "ss-pick-b")).state).toBe("starting");
+    expect((await sessions(person, "ss-pick/ss-pick-b")).state).toBe(
+      "starting",
+    );
     // `two` calls in: online with room beats full.
     await ok("GET", "/api/runner", undefined, two.cred);
-    const c = await ok("POST", "/api/v3/users/ss-pick-c/sessions", {}, person);
+    const c = await ok(
+      "POST",
+      "/api/v3/users/ss-pick/ss-pick-c/sessions",
+      {},
+      person,
+    );
     expect(c).toMatchObject({
       runner: two.id,
       picked: { name: "two", online: true, sessions: 0 },
