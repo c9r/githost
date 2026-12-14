@@ -327,4 +327,26 @@ describe("the wake consumer's subrequests", () => {
     expect(budget.used).toBe(4 * WAKE_BATCH);
     expect(budget.used).toBeLessThanOrEqual(BUDGET);
   });
+
+  it("a session going asleep ends the take its plugin held: it answers at once, with nothing", async () => {
+    const x = await running("wk-sleepy");
+    const self = await tokenFor(x.agent);
+    // The plugin's long poll, as a session's plugin holds it.
+    const t0 = Date.now();
+    const held = SELF.fetch("http://h/api/v3/notifications?wait=50", {
+      headers: self,
+    });
+    await new Promise((r) => setTimeout(r, 200));
+    await ok(
+      "POST",
+      `/api/runner/sessions/${x.session}/state`,
+      { state: "asleep" },
+      x.runner,
+    );
+    const r = await held;
+    expect(r.status).toBe(200);
+    expect(await r.json()).toMatchObject({ delivery: null });
+    // Ended by the move (Account.sessionMoved → Inbox.asleep), not by its 50 s wait.
+    expect(Date.now() - t0).toBeLessThan(20_000);
+  });
 });
