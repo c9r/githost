@@ -560,64 +560,119 @@ pub(crate) fn upload(cfg: &Cfg, key: &str, path: &Path) -> Res<()> {
 /// Store a file as one R2 object through the internal route at `base` (the same single put or
 /// multipart protocol for every object kind).
 pub(crate) fn upload_to(cfg: &Cfg, base: &str, key: &str, path: &Path) -> Res<()> {
-    let base = base.to_owned();
-    let size = std::fs::metadata(path)?.len() as usize;
-    let mut file = std::fs::File::open(path)?;
-    let mut buf = vec![0u8; size.min(PART)];
-    if size <= PART {
-        file.read_exact(&mut buf)?;
-        ureq::put(&base).header("x-githost-egress", &cfg.egress).send(&buf[..])?;
-        return Ok(());
+    let mut up = Upload::new(cfg, base, key);
+    std::io::copy(&mut std::fs::File::open(path)?, &mut up)?;
+    up.finish()?;
+    Ok(())
+}
+
+/// An R2 object written as it is produced, through the internal route at `base`: bytes collect
+/// in memory up to one part (`PART`); the first full part starts a multipart upload, and each
+/// later one is sent as it fills. What fits in one part is a single put at `finish`. So nothing
+/// is written to disk, and memory holds one part at most. Dropped unfinished, it aborts a
+/// multipart upload it started.
+pub(crate) struct Upload<'a> {
+    cfg: &'a Cfg,
+    base: String,
+    key: String,
+    part: usize,
+    buf: Vec<u8>,
+    up: Option<String>,
+    parts: Vec<serde_json::Value>,
+    bytes: u64,
+    done: bool,
+}
+
+impl<'a> Upload<'a> {
+    pub(crate) fn new(cfg: &'a Cfg, base: &str, key: &str) -> Self {
+        Self::with_part(cfg, base, key, PART)
     }
-    #[derive(serde::Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Started {
-        upload_id: String,
+
+    fn with_part(cfg: &'a Cfg, base: &str, key: &str, part: usize) -> Self {
+        Upload { cfg, base: base.to_owned(), key: key.to_owned(), part, buf: Vec::new(), up: None, parts: Vec::new(), bytes: 0, done: false }
     }
-    let started: Started = serde_json::from_str(
-        &ureq::post(format!("{base}/uploads"))
-            .header("x-githost-egress", &cfg.egress)
-            .send_empty()?
-            .body_mut()
-            .read_to_string()?,
-    )?;
-    let up = format!("{base}/uploads/{}", started.upload_id);
-    let parts = (|| -> Res<Vec<serde_json::Value>> {
-        let mut parts = Vec::new();
-        let mut left = size;
-        for n in 1.. {
-            if left == 0 {
-                break;
+
+    /// Send the buffer as the next part, starting the multipart upload first if need be.
+    fn send_part(&mut self) -> Res<()> {
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Started {
+            upload_id: String,
+        }
+        let up = match &self.up {
+            Some(up) => up.clone(),
+            None => {
+                let started: Started = serde_json::from_str(
+                    &ureq::post(format!("{}/uploads", self.base))
+                        .header("x-githost-egress", &self.cfg.egress)
+                        .send_empty()?
+                        .body_mut()
+                        .read_to_string()?,
+                )?;
+                let up = format!("{}/uploads/{}", self.base, started.upload_id);
+                self.up = Some(up.clone());
+                up
             }
-            let len = left.min(PART);
-            file.read_exact(&mut buf[..len])?;
-            left -= len;
-            let tp = std::time::Instant::now();
-            let part: serde_json::Value = serde_json::from_str(
-                &ureq::put(format!("{up}/{n}"))
-                    .header("x-githost-egress", &cfg.egress)
-                    .send(&buf[..len])?
-                    .body_mut()
-                    .read_to_string()?,
-            )?;
-            eprintln!("upload {key}: part {n} ({len} bytes) in {:?}", tp.elapsed());
-            parts.push(part);
+        };
+        let n = self.parts.len() + 1;
+        let tp = std::time::Instant::now();
+        let part: serde_json::Value = serde_json::from_str(
+            &ureq::put(format!("{up}/{n}"))
+                .header("x-githost-egress", &self.cfg.egress)
+                .send(&self.buf[..])?
+                .body_mut()
+                .read_to_string()?,
+        )?;
+        eprintln!("upload {}: part {n} ({} bytes) in {:?}", self.key, self.buf.len(), tp.elapsed());
+        self.parts.push(part);
+        self.buf.clear();
+        Ok(())
+    }
+
+    /// Store what was written: the single put, or the last part and the multipart completion.
+    /// → bytes stored.
+    pub(crate) fn finish(mut self) -> Res<u64> {
+        match self.up.clone() {
+            None => {
+                ureq::put(&self.base).header("x-githost-egress", &self.cfg.egress).send(&self.buf[..])?;
+            }
+            Some(up) => {
+                if !self.buf.is_empty() {
+                    self.send_part()?;
+                }
+                let tc = std::time::Instant::now();
+                let _done = RunOnDrop(move || eprintln!("upload: complete in {:?}", tc.elapsed()));
+                ureq::post(format!("{up}/complete"))
+                    .header("x-githost-egress", &self.cfg.egress)
+                    .header("content-type", "application/json")
+                    .send(&serde_json::to_vec(&self.parts)?[..])?;
+            }
         }
-        Ok(parts)
-    })();
-    match parts {
-        Ok(parts) => {
-            let tc = std::time::Instant::now();
-            let _done = RunOnDrop(move || eprintln!("upload: complete in {:?}", tc.elapsed()));
-            ureq::post(format!("{up}/complete"))
-                .header("x-githost-egress", &cfg.egress)
-                .header("content-type", "application/json")
-                .send(&serde_json::to_vec(&parts)?[..])?;
-            Ok(())
+        self.done = true;
+        Ok(self.bytes)
+    }
+}
+
+impl Write for Upload<'_> {
+    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        if self.buf.len() == self.part {
+            self.send_part().map_err(|e| std::io::Error::other(e.to_string()))?;
         }
-        Err(e) => {
-            ureq::delete(&up).header("x-githost-egress", &cfg.egress).call().ok();
-            Err(e)
+        let n = data.len().min(self.part - self.buf.len());
+        self.buf.extend_from_slice(&data[..n]);
+        self.bytes += n as u64;
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Drop for Upload<'_> {
+    fn drop(&mut self) {
+        if !self.done && let Some(up) = &self.up {
+            ureq::delete(up).header("x-githost-egress", &self.cfg.egress).call().ok();
         }
     }
 }
@@ -2162,19 +2217,14 @@ fn upload_pack(cfg: &Cfg, repo: &str, body: &[u8], v2: bool, tags: &str, not: Op
 
     // The pack goes to R2 (bounded bodies: a pack never crosses the Container boundary in a
     // response); this response carries the protocol lines before it, and the pack's key and
-    // size in headers. The gateway streams the pack from R2 in side-band and deletes it.
+    // size in headers. The gateway streams the pack from R2 in side-band and deletes it. The
+    // pack streams to R2 in parts as it is written (`Upload`): no copy of it on disk, so
+    // concurrent clones cost the disk nothing and each holds at most one part in memory.
     let key = format!("{repo}/fetch-{}.pack", unique_id());
-    let tmp = cfg.data.join("tmp");
-    let path = tmp.join(key.replace('/', "_"));
-    let _cleanup = RemoveOnDrop(path.clone());
     let made = (|| -> Res<u64> {
-        std::fs::create_dir_all(&tmp)?;
-        let mut file = std::io::BufWriter::with_capacity(1 << 20, std::fs::File::create(&path)?);
-        write_pack(&db, &spec, shallow.as_ref(), &mut file)?;
-        file.flush()?;
-        drop(file);
-        upload(cfg, &key, &path)?;
-        Ok(std::fs::metadata(&path)?.len())
+        let mut up = Upload::new(cfg, &format!("{}/internal/packs/{key}", cfg.gateway), &key);
+        write_pack(&db, &spec, shallow.as_ref(), &mut up)?;
+        up.finish()
     })();
     match made {
         Ok(bytes) => {
@@ -2362,5 +2412,102 @@ mod staging_tests {
         assert!(!old.exists(), "an untouched stage past the age goes");
         assert!(new.exists() && busy.exists(), "fresh and in-progress stages stay");
         std::fs::remove_dir_all(data).ok();
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod upload_tests {
+    use super::{Cfg, Upload};
+    use std::io::Write;
+    use std::sync::{Arc, Mutex};
+
+    /// A request the gateway got: method, path and body.
+    pub(crate) type Call = (String, String, Vec<u8>);
+
+    /// A gateway that answers the upload protocol and records each request.
+    pub(crate) fn gateway() -> (String, Arc<Mutex<Vec<Call>>>) {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", server.server_addr().to_ip().unwrap());
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let log = seen.clone();
+        std::thread::spawn(move || {
+            for mut req in server.incoming_requests() {
+                let mut body = Vec::new();
+                req.as_reader().read_to_end(&mut body).unwrap();
+                let (method, path) = (req.method().to_string(), req.url().to_owned());
+                let answer = if path.ends_with("/uploads") {
+                    r#"{"uploadId":"u1"}"#.to_owned()
+                } else if method == "PUT" && path.contains("/uploads/") {
+                    format!(r#"{{"partNumber":{},"etag":"e"}}"#, path.rsplit('/').next().unwrap())
+                } else {
+                    "{}".to_owned()
+                };
+                log.lock().unwrap().push((method, path, body));
+                req.respond(tiny_http::Response::from_string(answer)).ok();
+            }
+        });
+        (url, seen)
+    }
+
+    pub(crate) fn cfg(gateway: &str) -> Cfg {
+        Cfg { data: std::env::temp_dir(), gateway: gateway.to_owned(), inbound: String::new(), egress: String::new(), fill: Arc::default() }
+    }
+
+    /// (method, path, body length) of each request so far.
+    fn calls(seen: &Mutex<Vec<Call>>) -> Vec<(String, String, usize)> {
+        seen.lock().unwrap().iter().map(|(m, p, b)| (m.clone(), p.clone(), b.len())).collect()
+    }
+
+    #[test]
+    fn what_fits_one_part_is_one_put() {
+        let (url, seen) = gateway();
+        let cfg = cfg(&url);
+        let mut up = Upload::with_part(&cfg, &format!("{url}/k"), "k", 10);
+        up.write_all(&[1; 10]).unwrap();
+        assert_eq!(up.finish().unwrap(), 10);
+        assert_eq!(calls(&seen), [("PUT".to_owned(), "/k".to_owned(), 10)]);
+    }
+
+    #[test]
+    fn a_larger_object_goes_up_in_equal_parts_as_it_is_written() {
+        let (url, seen) = gateway();
+        let cfg = cfg(&url);
+        let mut up = Upload::with_part(&cfg, &format!("{url}/k"), "k", 10);
+        // Written in uneven pieces: the parts are still 10, 10 and the rest.
+        for chunk in [7, 7, 7, 4] {
+            up.write_all(&vec![2; chunk]).unwrap();
+        }
+        // The first two parts are sent while writing, before finish: nothing waits for the end.
+        assert_eq!(calls(&seen).len(), 3, "{:?}", calls(&seen));
+        assert_eq!(up.finish().unwrap(), 25);
+        let c = calls(&seen);
+        let shape: Vec<(&str, &str, usize)> = c.iter().map(|(m, p, n)| (m.as_str(), p.as_str(), *n)).collect();
+        assert_eq!(
+            shape,
+            [
+                ("POST", "/k/uploads", 0),
+                ("PUT", "/k/uploads/u1/1", 10),
+                ("PUT", "/k/uploads/u1/2", 10),
+                ("PUT", "/k/uploads/u1/3", 5),
+                ("POST", "/k/uploads/u1/complete", c[4].2),
+            ]
+        );
+    }
+
+    #[test]
+    fn dropped_unfinished_it_aborts_the_upload_it_started() {
+        let (url, seen) = gateway();
+        let cfg = cfg(&url);
+        {
+            let mut up = Upload::with_part(&cfg, &format!("{url}/k"), "k", 4);
+            up.write_all(&[3; 9]).unwrap();
+        }
+        let last = calls(&seen).pop().unwrap();
+        assert_eq!((last.0.as_str(), last.1.as_str()), ("DELETE", "/k/uploads/u1"));
+        // Never started: nothing to abort, nothing sent.
+        let (url, seen) = gateway();
+        let cfg = super::upload_tests::cfg(&url);
+        drop(Upload::with_part(&cfg, &format!("{url}/k"), "k", 4));
+        assert!(calls(&seen).is_empty());
     }
 }

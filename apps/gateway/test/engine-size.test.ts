@@ -28,7 +28,7 @@ describe("engine size", () => {
     expect(of()).toBe("standard-2");
     expect(of(0)).toBe("standard-2");
     expect(of(0, 5)).toBe("standard-2");
-    expect(of(undefined, 4_000_000_000)).toBe("standard-3");
+    expect(of(undefined, 7_000_000_000)).toBe("standard-3");
     expect(of(1)).toBe("basic");
     expect(of(2_000_000)).toBe("basic");
     expect(of(2_000_001)).toBe("standard-1");
@@ -40,24 +40,24 @@ describe("engine size", () => {
   it("bytes past a class's disk move a repository of few objects up", () => {
     const of = (objects: number, bytes: number) =>
       classFor({ objects, bytes }, ENGINE_CLASSES).instance;
-    expect(of(50_000, 1_100_000_000)).toBe("basic");
-    expect(of(50_000, 1_100_000_001)).toBe("standard-1");
-    expect(of(50_000, 2_300_000_001)).toBe("standard-2");
-    expect(of(50_000, 3_500_000_001)).toBe("standard-3");
-    expect(of(50_000, 5_000_000_001)).toBe("standard-4");
+    expect(of(50_000, 1_600_000_000)).toBe("basic");
+    expect(of(50_000, 1_600_000_001)).toBe("standard-1");
+    expect(of(50_000, 3_500_000_001)).toBe("standard-2");
+    expect(of(50_000, 6_500_000_001)).toBe("standard-3");
+    expect(of(50_000, 10_000_000_001)).toBe("standard-4");
     expect(of(50_000, 50_000_000_000)).toBe("standard-4");
     // Both limits hold: many objects in few bytes still need standard-1.
     expect(of(3_000_000, 1_000)).toBe("standard-1");
   });
 
-  it("each byte limit leaves its disk room for the packs, a merge, a clone the engine writes, and the reserve", () => {
+  it("each byte limit leaves its disk room for the packs, a merge and the reserve (clones the engine serves stream to R2 and take none)", () => {
     const rMax = 4 * 2 ** 30;
     for (const c of ENGINE_CLASSES) {
       if (c.maxBytes === null) continue;
       const p = c.maxBytes;
       const reserve = reserveFor(c);
-      // Packs, a merge's output (at most the packs, at most R_max), and a clone of them all.
-      const peak = p + Math.min(p, rMax) + p + reserve;
+      // Packs and a merge's output (at most the packs, at most R_max).
+      const peak = p + Math.min(p, rMax) + reserve;
       // With at least 250 MB to spare, for the code caches.
       expect(peak + 250e6, c.instance).toBeLessThanOrEqual(
         ENGINE_DISK[c.instance],
@@ -82,8 +82,8 @@ describe("engine size", () => {
     ).toEqual([
       [20, 1000],
       [100, 2000],
-      [18_000_000, 3_500_000_000],
-      [24_000_000, 5_000_000_000],
+      [18_000_000, 6_500_000_000],
+      [24_000_000, 10_000_000_000],
       [null, null],
     ]);
     for (const v of ["", "20", "100,20", "x,y", "-1,5", "0,5", "1,2,3,4,5"]) {
@@ -94,10 +94,10 @@ describe("engine size", () => {
 
   it("a running class is outgrown when a call says the repository's bytes or objects are past it, never the largest", () => {
     const [basic, s1, , , s4] = ENGINE_CLASSES;
-    expect(outgrown(basic!, { objects: 10, bytes: 1_100_000_000 })).toBe(false);
-    expect(outgrown(basic!, { objects: 10, bytes: 1_100_000_001 })).toBe(true);
+    expect(outgrown(basic!, { objects: 10, bytes: 1_600_000_000 })).toBe(false);
+    expect(outgrown(basic!, { objects: 10, bytes: 1_600_000_001 })).toBe(true);
     expect(outgrown(basic!, { objects: 2_000_001 })).toBe(true);
-    expect(outgrown(s1!, { objects: 10, bytes: 1_100_000_001 })).toBe(false);
+    expect(outgrown(s1!, { objects: 10, bytes: 1_600_000_001 })).toBe(false);
     expect(outgrown(s4!, { objects: 1e9, bytes: 1e12 })).toBe(false);
     // The class a size picks is never outgrown by it.
     for (const size of [

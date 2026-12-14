@@ -4,7 +4,9 @@
 // push that would take a small repository past its engine's class is refused in git's own terms
 // ("push again"), and the same push again lands on the larger class, attributed in the log. A
 // repository whose packs outgrow its class's bytes moves up by itself: its next push, past the
-// small class's object limit, lands on the first try.
+// small class's object limit, lands on the first try. Concurrent clones the engine serves take
+// none of its disk: their packs stream to R2 as they're written (when this script serves the host,
+// so it can watch the engine's data directory).
 //
 // It serves its own host with tiny classes (GITHOST_ENGINE_CLASS_OBJECTS=20,100000: "basic"
 // holds 20 objects; GITHOST_ENGINE_CLASS_BYTES=20000,1000000000: and 20 KB of packs), so other
@@ -12,7 +14,14 @@
 //   node tests/api/engine-size.ts --serve        (or PORT=… against a host served with that setting)
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { createWriteStream, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  createWriteStream,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  watch,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
@@ -36,6 +45,8 @@ function stopServer(): void {
   }
 }
 let failed = 0;
+/** The served host's state; its engine's data is `engine/` (scripts/serve.ts). */
+const state = join(tmp, "state");
 
 async function serve(): Promise<ChildProcess> {
   const log = createWriteStream(join(tmp, "serve.log"));
@@ -48,6 +59,8 @@ async function serve(): Promise<ChildProcess> {
       ACCEPTANCE_TOKEN: TOKEN,
       GITHOST_ENGINE_CLASS_OBJECTS: "20,100000",
       GITHOST_ENGINE_CLASS_BYTES: "20000,1000000000",
+      // Kept under this run's scratch directory, so the engine's disk can be watched.
+      GITHOST_STATE_DIR: state,
     },
     stdio: ["ignore", "pipe", "pipe"],
     detached: true,
@@ -259,6 +272,70 @@ async function main(): Promise<void> {
         many.code === 0,
         `refused, as if still on the class its bytes outgrew: ${many.out}`,
       );
+
+      // Clones the engine serves (shallow ones always are) write nothing to its disk, however
+      // many run at once: each pack streams to R2 in parts. Watched only on a host this run
+      // serves. The push before them is the watch's control: its staged pack must be seen.
+      if (server === null) return;
+      const engine = join(state, "engine");
+      mkdirSync(engine, { recursive: true });
+      const seen: string[] = [];
+      const watcher = watch(engine, { recursive: true }, (_e, f) => {
+        if (f !== null) seen.push(f);
+      });
+      try {
+        writeFileSync(join(g, "big.bin"), randomBytes(8 * 1024 * 1024));
+        await git(g, "add", "-A");
+        await git(
+          g,
+          "-c",
+          "user.name=es",
+          "-c",
+          "user.email=es@example.com",
+          "commit",
+          "-qm",
+          "big",
+        );
+        const big = await git(g, "push", "-q", "origin", "main");
+        expect(big.code === 0, `the 8 MB push: ${big.out}`);
+        const tip = (await git(g, "rev-parse", "HEAD")).out.trim();
+        const url = grow.url.replace("://", `://${a.name}:${a.token}@`);
+        const clones = await Promise.all(
+          [1, 2, 3, 4].map(async (i) => {
+            const c = await git(
+              tmp,
+              "clone",
+              "-q",
+              "--depth",
+              "1",
+              url,
+              join(tmp, `shallow-${i}`),
+            );
+            const head = (
+              await git(join(tmp, `shallow-${i}`), "rev-parse", "HEAD")
+            ).out.trim();
+            return { ...c, head };
+          }),
+        );
+        for (const c of clones)
+          expect(
+            c.code === 0 && c.head === tip,
+            `a shallow clone: ${c.out} ${c.head}`,
+          );
+        // Events arrive a moment after the writes they report.
+        await new Promise((r) => setTimeout(r, 1000));
+        expect(
+          seen.some((f) => f.endsWith(".pack")),
+          `the watch saw no pack written, not even the push's: ${JSON.stringify(seen.slice(0, 20))}`,
+        );
+        const temporaries = seen.filter((f) => f.includes("fetch-"));
+        expect(
+          temporaries.length === 0,
+          `the engine wrote clones to its disk: ${JSON.stringify(temporaries)}`,
+        );
+      } finally {
+        watcher.close();
+      }
     },
   );
 }
