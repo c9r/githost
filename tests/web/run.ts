@@ -765,6 +765,16 @@ try {
     [
       "/acceptance/atlas",
       [
+        'id="user-content-atlas"',
+        'id="about-clone"',
+        "Recent activity",
+        "Open pull requests",
+        'class="repo-owner" href="/acceptance">acceptance<',
+      ],
+    ],
+    [
+      "/acceptance/atlas/tree",
+      [
         "main",
         "builder",
         "README.md",
@@ -2087,10 +2097,11 @@ try {
       const blanks: [path: string, text: string][] = [
         ["/acceptance/blank", "git push"],
         ["/acceptance/blank/commits", "No commits yet"],
-        ["/acceptance/blank/tree", "empty"],
+        ["/acceptance/blank/tree", "No commits yet"],
         ["/acceptance/blank/log", "No ref updates"],
         ["/acceptance/blank/pulls", "No pull requests yet"],
         ["/acceptance/blank/issues", "No open issues"],
+        ["/acceptance/blank/projects", "No projects yet"],
       ];
       for (const [path, text] of blanks) {
         const r = await b.get(path);
@@ -2099,6 +2110,23 @@ try {
         const v = await audit(path, r.html);
         expect(v.length === 0, `${path}: ${v.join("\n    ")}`);
       }
+      // The empty repository leads on to a first push: its clone URL to copy, how git signs you
+      // in (a token, and where to make one), and an agent as the other way in.
+      const home = (await b.get("/acceptance/blank")).html;
+      expect(
+        /<input id="start-clone"[^>]*value="http[^"]*blank[^"]*"/.test(home),
+        "no clone URL to copy",
+      );
+      expect(
+        home.includes("give your name and a token") &&
+          home.includes("/settings/tokens?new=1#new"),
+        "no word of a token",
+      );
+      expect(
+        home.includes("Or have an agent push") &&
+          home.includes("/settings/agents#new"),
+        "no agent step",
+      );
     },
   );
 
@@ -2126,17 +2154,21 @@ try {
       expect(h.includes('action="/signout"'), "no sign-out in the avatar menu");
       const tabs =
         h.split('aria-label="Repository"')[1]?.split("</nav>")[0] ?? "";
+      // Every repository has the same tabs: none appears because of what its files hold.
       for (const t of [
+        "Overview",
         "Code",
         "Issues",
         "Pull requests",
+        "Projects",
         "Actions",
         "Settings",
       ])
         expect(tabs.includes(`>${t}<`), `tab ${t} missing`);
       expect(
-        /aria-current="page"[^>]*>(?:(?!<\/a>)[\s\S])*>Code</.test(tabs),
-        "Code tab not current",
+        /aria-current="page"[^>]*>(?:(?!<\/a>)[\s\S])*>Overview</.test(tabs) &&
+          tabs.includes('href="/acceptance/atlas/tree"'),
+        "the root isn't the Overview, with Code at /tree",
       );
       const bell = (html: string) =>
         /<a[^>]*class="icon-btn notif"[^>]*>/.exec(html)?.[0] ?? "";
@@ -4513,7 +4545,7 @@ try {
           !there.html.includes("New since your last visit"),
         "the other device: nothing new, the marker is one place",
       );
-      // Where the Record tab's pages were: each answers 301 to where it is now.
+      // Where the pages under /record and /board were: each answers 301 to where it is now.
       for (const [from, to] of [
         ["/acceptance/wide/record", "/acceptance/wide"],
         ["/acceptance/rec/record", "/acceptance/rec"],
@@ -4566,7 +4598,7 @@ try {
       );
       const projv = await audit("/acceptance/rec/projects", projects.html);
       expect(projv.length === 0, projv.join("\n    "));
-      // A program repository's root is its Overview, so Code opens at /tree, the files at the top.
+      // A repository's root is its Overview, so Code opens at /tree, the files at the top.
       expect(
         r.html.includes('href="/acceptance/rec/tree"') &&
           /aria-current="page"[^>]*>(?:(?!<\/a>)[\s\S])*>Overview</.test(

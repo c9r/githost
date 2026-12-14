@@ -2,8 +2,8 @@
 /**
  * A folder at a ref (Code → Files below the front page): the ref context in one row (RefBar:
  * the branch picker, the path, Watch and Clone), then the folder's entries under its latest commit
- * and History (FileList), as the front page shows the root. At the top of a program repository,
- * whose root is its Overview, this is Code's front page (CodeHome), README and all.
+ * and History (FileList). At the top it's Code's front page (CodeHome), README and all: the
+ * repository's root is its Overview.
  */
 import CodeHome from "../../../components/CodeHome.astro";
 import { codeHomeData } from "../../../lib/code-home";
@@ -27,7 +27,7 @@ const { api } = Astro.locals;
 const loaded = await load(Astro, () => Promise.all([api.repo(name), api.refs(name)]));
 if (loaded instanceof Response) return loaded;
 const [repo, refs] = loaded;
-const home = path === "" && repo.record === true ? await codeHomeData(Astro, name, Astro.url.searchParams.get("ref") || undefined, repo, refs) : undefined;
+const home = path === "" ? await codeHomeData(Astro, name, Astro.url.searchParams.get("ref") || undefined, repo, refs) : undefined;
 if (home instanceof Response) return home;
 const ref = home !== undefined ? "" : (Astro.url.searchParams.get("ref") ?? repo.defaultBranch ?? "");
 // The viewer's watches here, beside the tree: Watch on this folder shows whether they already do.

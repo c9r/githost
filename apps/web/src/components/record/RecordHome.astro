@@ -1,8 +1,8 @@
 ---
 /**
- * A project's Record page: where it stands, For you, its sub-projects, latest changes (who did what),
- * notes. A project is any directory holding a status or plan file; the root's page
- * is the repository's Record home, and every project directory renders the same page scoped to
+ * A project's page: where it stands, For you, its sub-projects, latest changes (who did what),
+ * notes. A project is any directory holding a status or plan file; the root's parts are on the
+ * repository's Overview, and every project directory renders the same page scoped to
  * its path (`record.project`). Who is always the commit's author, never whoever pushed it.
  * Copy: program project/brand messaging/home-copy.md.
  */
@@ -66,7 +66,9 @@ const notes = record.notes.slice(0, 6);
 const projects = record.projects;
 // The root's side column is the map: its projects, a line each. A project's page is one column, so
 // its board has the width.
-const side = !path && projects.length > 0;
+// The root is the repository's Overview, whose page puts its own parts first in that column (the
+// `side` slot: About, activity, access) and its README after the main column's (`after`).
+const side = !path && (projects.length > 0 || Astro.slots.has("side"));
 const moreProjects = Math.max(0, projects.length - 8);
 // Sub-projects past what the summary lists (it lists 100).
 const unlisted = Math.max(0, record.projects_total - projects.length);
@@ -134,10 +136,10 @@ const crumbs = path
   : [];
 ---
   {record.pending ? (
-    <Blankslate icon="book" title="Reading the record" level={2}>Reload in a moment.</Blankslate>
+    <Blankslate icon="book" title="Reading the status and projects" level={2}>Reload in a moment.</Blankslate>
   ) : (
   <>
-  {record.config_error && <p class="flash flash-attention small" role="status">.githost/config didn't parse, so the record reads none of it: {record.config_error}</p>}
+  {record.config_error && <p class="flash flash-attention small" role="status">.githost/config didn't parse, so none of it is read: {record.config_error}</p>}
   {path && (
     <div class="project-head stack-sm">
       <Breadcrumbs items={crumbs} />
@@ -154,6 +156,7 @@ const crumbs = path
   )}
   <div class:list={["cols", { solo: !side }]}>
     <div class="stack-lg main">
+      <slot name="before" />
       {hasForYou ? <ForYou repo={name} rows={forYou} decisions={asks} issues={assigned} project={path} base={ref} me={Astro.locals.me?.name} id="foryou-h" />
         : !path && <p class="small muted nothing">Nothing for you in the status or plans.</p>}
       {config.status.length > 0 ? (<section class="stack" aria-labelledby="stands-h">
@@ -249,11 +252,13 @@ const crumbs = path
           </ul>
         )}
       </section>}
+      <slot name="after" />
     </div>
 
     {side && (
-      <aside class="stack-lg" aria-labelledby="map-h">
-        <section class="panel panel-pad stack map">
+      <aside class="stack-lg" aria-label="About this repository">
+        <slot name="side" />
+        {projects.length > 0 && <section class="panel panel-pad stack map" aria-labelledby="map-h">
           <div class="section-head"><h2 id="map-h">Projects</h2><a class="small" href={projectsPath(name)}>All projects</a></div>
           <ul class="map-list">
             {projects.slice(0, 8).map((p) => {
@@ -270,7 +275,7 @@ const crumbs = path
             })}
           </ul>
           <p class="small map-links">{record.issues !== null && <a href={boardPath(name)}>Board, every project</a>}<a href={branchesPath(name)}>Branches</a></p>
-        </section>
+        </section>}
       </aside>
     )}
   </div>

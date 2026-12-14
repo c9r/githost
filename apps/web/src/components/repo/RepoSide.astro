@@ -1,0 +1,117 @@
+---
+/**
+ * A repository's side column, on its Overview and Code's front page: About (its description, and
+ * on the Overview a quiet Clone, since Code has its own in the file toolbar), recent ref updates,
+ * who's added directly, and open pull requests. What a page adds goes first, in the default slot.
+ *
+ * @example <RepoSide name={name} repo={repo} refs={refs} log={log} openPulls={openPulls} url={url} clone />
+ */
+import Badge from "../Badge.astro";
+import CloneUrl from "../CloneUrl.astro";
+import Ref from "../Ref.astro";
+import Time from "../Time.astro";
+import Who from "../Who.astro";
+import type { LogEntry, Ref as GitRef, RepoDetail } from "../../lib/api";
+import type { ListPage, Pull } from "../../lib/collab";
+import { refLimitWords } from "../../lib/access";
+import { kindOf } from "../../lib/collab";
+import { branchesPath, describeUpdate, peoplePath, pullPath, refName, repoLogPath, repoPullsPath, settingsPath } from "../../lib/format";
+interface Props {
+  name: string;
+  repo: RepoDetail;
+  refs: GitRef[];
+  log: LogEntry[];
+  openPulls: ListPage<Pull>;
+  /** The repository's own description, when it has one. */
+  description?: string | null | undefined;
+  /** The clone URL, shown in About (the Overview); Code's file toolbar has its own Clone. */
+  url?: string | undefined;
+  /** Open pull requests here; false where the page lists them in its main column (the Overview). */
+  pulls?: boolean;
+}
+const { name, repo, refs, log, openPulls, description = null, url, pulls = true } = Astro.props;
+const branches = refs.filter((r) => r.name.startsWith("refs/heads/"));
+const tags = refs.filter((r) => r.name.startsWith("refs/tags/"));
+const sortedGrants = [...(repo.grants ?? [])].sort((a, b) => (a.role === b.role ? a.name.localeCompare(b.name) : a.role === "writer" ? -1 : 1));
+const verb = { created: "created", deleted: "deleted", updated: "pushed to" } as const;
+// The sidebar shows the five most recently updated; the rest are a link away.
+const REVIEWS_SHOWN = 5;
+const reviews = pulls ? openPulls.items.slice(0, REVIEWS_SHOWN) : [];
+const moreReviews = openPulls.items.length > REVIEWS_SHOWN;
+const signedIn = Astro.locals.me !== null;
+---
+<slot />
+<section class="panel panel-pad stack" aria-labelledby="about-h">
+  <h2 id="about-h">About</h2>
+  {description !== null && description !== "" && <p class="about-desc">{description}</p>}
+  {url !== undefined && (
+    <div class="about-clone">
+      <CloneUrl id="about-clone" url={url} label="Clone" />
+      {signedIn && <p class="small muted">git asks for your name and a token: <a href={`${settingsPath("tokens")}?new=1#new`}>make one</a> if you have none.</p>}
+    </div>
+  )}
+  <dl class="facts">
+    <dt>Default</dt><dd>{repo.defaultBranch ? <Ref name={repo.defaultBranch} /> : "none yet"}</dd>
+    <dt>Protected</dt><dd>{repo.protected.length ? repo.protected.map((p) => <span class="ref" title={p}><span class="ref-t">{refName(p)}</span></span>) : "None"}</dd>
+    <dt>Branches</dt><dd><a href={branchesPath(name)}>{branches.length}</a></dd>
+    <dt>Tags</dt><dd>{tags.length}</dd>
+  </dl>
+</section>
+<section class="panel panel-pad stack" aria-labelledby="activity-h">
+  <div class="section-head"><h2 id="activity-h">Recent activity</h2><a class="small" href={repoLogPath(name)}>Ref log</a></div>
+  {log.length === 0 ? <p class="muted small">No pushes yet.</p> : (
+    <ul class="activity">
+      {log.slice(0, 5).map((l) => (
+        <li>
+          <Who name={l.agent} kind={l.kind} /> <span class="muted">{l.pull_request ? (describeUpdate(l.old, l.new) === "created" ? "opened" : "pushed to") : verb[describeUpdate(l.old, l.new)]}</span> {l.pull_request ? <a href={pullPath(name, l.pull_request)}>#{l.pull_request}</a> : <Ref name={l.ref} max={20} />}
+          <div class="small muted"><Time at={l.at} />{l.reason !== "push" && !l.pull_request && <> · by {l.reason}</>}</div>
+        </li>
+      ))}
+    </ul>
+  )}
+</section>
+{repo.grants !== null && <section class="panel panel-pad stack" aria-labelledby="access-h">
+  {/* The repository's own grants only; owners, org members and teams are on People (githost-product: say what this lists). */}
+  <div class="section-head"><h2 id="access-h">Access</h2><a class="see-all" href={peoplePath(name)}>Everyone with access</a></div>
+  {sortedGrants.length === 0 ? <p class="muted">No one is added directly.</p> : (<>
+    <p class="muted small">Added directly to {(repo.full_name ?? repo.name).split("/").pop()}:</p>
+    <ul class="grants access">
+      {sortedGrants.map((g) => (
+        <li>
+          <span class="grant"><Who name={g.name} kind={g.kind} /><Badge value={g.role} plain /></span>
+          {g.refs && <div class="small muted">limited to {g.refs.map((p, i) => <>{i > 0 && ", "}<span title={p}>{refLimitWords(p)}</span></>)}</div>}
+        </li>
+      ))}
+    </ul>
+  </>)}
+</section>}
+{reviews.length > 0 && (
+  <section class="panel panel-pad stack" aria-labelledby="pending-h">
+    <h2 id="pending-h">Open pull requests</h2>
+    <ul class="grants">
+      {reviews.map((r) => <li><a href={pullPath(name, r.number)}>{r.title}</a> <Badge value={r.review_state} label={r.review_state === "rejected" ? "changes requested" : undefined} /> <div class="small muted">by <Who name={r.user.login} kind={kindOf(r.user)} link={false} /> into <span class="ref"><span class="ref-t">{r.base.ref}</span></span></div></li>)}
+    </ul>
+    {moreReviews && <a class="small" href={repoPullsPath(name)}>All pull requests</a>}
+  </section>
+)}
+<style>
+  .grants,
+  .activity { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); }
+  /* A feed entry: the mark in a gutter, "who did what" on line 1, when under the who on line 2.
+     A hanging indent (the mark's 20px and its gap) keeps both lines on one left edge, the name's. */
+  .activity li { --hang: calc(20px + var(--space-1)); padding-left: var(--hang); text-indent: calc(-1 * var(--hang)); /* spacing: the hang is the mark's width and the gap after it */ }
+  .activity li > :global(*) { text-indent: 0; } /* inherited: the indent is the entry's first line only */
+  .facts .ref + .ref { margin-left: 0.3rem; }
+  /* Access, added directly: a long name gives way (ellipsis, the full name in its title), never the role. */
+  .grant { display: flex; align-items: baseline; gap: var(--space-2); min-width: 0; }
+  .grant > :global(.who) { flex: 0 1 auto; min-width: 0; }
+  .grant > :global(.who > a) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .grant > :global(:last-child) { flex: none; }
+  /* Every sheet's head has the same air under it (the lists' own margin: 0 had canceled the stack's). */
+  .panel > :is(h2, .section-head) { margin-bottom: 0; }
+  .panel > :is(h2, .section-head) + :is(ul, p, .about-clone, .facts) { margin-top: var(--space-4); }
+  .about-clone + .facts { margin-top: var(--space-4); }
+  .about-desc { margin: 0; }
+  .about-clone { display: flex; flex-direction: column; gap: var(--space-1); }
+  .about-clone p { margin: 0; }
+</style>

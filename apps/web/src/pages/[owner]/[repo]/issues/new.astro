@@ -1,5 +1,5 @@
 ---
-// Open an issue. In a program repository with `issues:`, an issue file: a commit by the writer in a
+// Open an issue. Where the repository keeps issue files (`issues:`), an issue file: a commit by the writer in a
 // project's issue folder, with a title, its text ("Done when" set out), assignees and labels; the
 // state is the schema's first. As the title is typed, an island lists open issues like it; without
 // JavaScript the form files the same. Elsewhere, a database issue: title and text for anyone who can
@@ -73,7 +73,7 @@ if (Astro.request.method === "POST") {
 
 const repo = await load(Astro, () => api.repo(name));
 if (repo instanceof Response) return repo;
-// A program repository with `issues:` files issue files; any other, database issues.
+// A repository that keeps issue files (`issues:`) files one; any other, a database issue.
 const record = repo.record === true ? await loadRecord(api, name) : null;
 const files = record !== null && record.issues !== null;
 const data = await load(Astro, () => (files ? Promise.all([api.assignees(name)]) : Promise.all([api.assignees(name), api.labels(name), api.milestones(name)])));

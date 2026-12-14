@@ -48,7 +48,7 @@ export const CEILINGS: Record<string, number> = {
   "[owner]/[repo]/commit/[oid].astro": 8, // the commit, its check runs and statuses, the pull request it landed (GET …/commits/:sha/pulls), plus the shell's fixed calls
   "[owner]/[repo]/commits.astro": 8,
   "[owner]/[repo]/compare.astro": 9, // refs, repo, compare, the open pull request for this head and base (branches, writers), plus the shell's and page's fixed calls; a refused "Create pull request" post adds POST /pulls
-  "[owner]/[repo]/index.astro": 10, // the repo first (a program repository's root is its Overview: the record summary, the status rendered, the read marker, the watches); any other's is Code: refs, the ref log, open pulls, the tree, the latest commit and README; plus the shell's fixed calls
+  "[owner]/[repo]/index.astro": 12, // the Overview: repo (with its description), refs, the ref log (30), open pulls (100), the README, the status-and-projects summary, the status rendered, the read marker, the watches, plus the shell's fixed calls (was 10, when a root was one or the other)
   "[owner]/[repo]/record/[...path].astro": 3, // where the Record tab's pages were: a 301, past the shell's fixed calls
   "[owner]/[repo]/projects/index.astro": 5, // the Projects tab: repo, the root's record summary, plus the shell's fixed calls
   "[owner]/[repo]/projects/[...path].astro": 11, // a project: repo, its record summary (one Repo DO read), the status rendered, the read marker, the watches, its plan rendered, its board, plus the shell's fixed calls
@@ -78,7 +78,7 @@ export const CEILINGS: Record<string, number> = {
   "[owner]/[repo]/settings/index.astro": 6,
   // Watch or Unwatch: the session's calls, then at most your watches here and one write.
   "[owner]/[repo]/watch.ts": 4,
-  "[owner]/[repo]/tree.astro": 10, // at the top of a program repository, Code's front page: repo, refs, the ref log, open pulls, the tree, the latest commit, README, plus the shell's; elsewhere repo, refs (the branch picker), the tree, the folder's latest commit (one history page of 1), the viewer's watches here (Watch), plus the shell's fixed calls; the header has the repo (was 7, with no picker or latest commit)
+  "[owner]/[repo]/tree.astro": 10, // at the top, Code's front page: repo, refs, the ref log, open pulls, the tree, the latest commit, README, plus the shell's; below it repo, refs (the branch picker), the tree, the folder's latest commit and the viewer's watches, plus the shell's
   "activity.astro": 3,
   "agents/[...name].astro": 7, // the agent, its activity, its account, its sessions (docs/api/runners.md), and the owner's runners (names), plus the shell's
   // A session: the agent's sessions, the transcript's first page, the agent's activity (its acts), its account, the owner's runners.

@@ -1,0 +1,36 @@
+---
+/**
+ * One of Steps: its number, its title, its words (the default slot) and, in `action`, a button at
+ * the row's end. A step without one (a command in its words, say) takes the row to the sheet's edge.
+ *
+ * @example <Step n={2} title="Make an agent">An agent is an account for one AI agent.<Button slot="action" href="/settings/agents#new">New agent</Button></Step>
+ */
+interface Props {
+  n: number;
+  title: string;
+}
+const { n, title } = Astro.props;
+const action = Astro.slots.has("action");
+---
+<li class="step">
+  <span class="step-n" aria-hidden="true">{n}</span>
+  <div class:list={["step-main", { wide: !action }]}>
+    <h3>{title}</h3>
+    <slot />
+  </div>
+  {action && <slot name="action" />}
+</li>
+<style>
+  .step { display: grid; grid-template-columns: 2rem minmax(0, 1fr) auto; gap: var(--space-2) var(--space-4); align-items: start; padding: var(--space-4) 0; border-top: 1px solid var(--border-muted); }
+  .step-n { display: inline-flex; align-items: center; justify-content: center; width: 2rem; height: 2rem; border-radius: var(--radius-full); background: var(--bg-neutral); color: var(--fg-default); font-size: var(--text-sm); font-weight: var(--fw-semibold); font-variant-numeric: tabular-nums; }
+  .step-main { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; padding-top: var(--space-1); }
+  .step-main.wide { grid-column: 2 / -1; }
+  .step-main h3 { margin: 0; font-size: var(--text-md); font-weight: var(--fw-semibold); }
+  /* The step takes the column; its words keep a reading measure inside it. */
+  .step-main :global(p) { max-width: 42rem; margin: 0; font-size: var(--text-sm); color: var(--fg-muted); }
+  .step-main :global(.clone-url) { margin-top: var(--space-2); max-width: 42rem; }
+  @media (max-width: 33.99rem) {
+    .step { grid-template-columns: 2rem minmax(0, 1fr); }
+    .step > :global(.btn) { grid-column: 2; justify-self: start; }
+  }
+</style>

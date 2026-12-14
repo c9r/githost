@@ -194,6 +194,8 @@ export interface RepoDetail {
   /** What the viewer may do (platform adds it; until then lib/can.ts falls back to role). */
   permissions?: RepoPermissions;
   name: string;
+  /** The repository's own description, or null when it has none. */
+  description?: string | null;
   /** `owner/name`, and the owning account (`acceptance` for acceptance repositories). */
   full_name?: string;
   owner?: string;
