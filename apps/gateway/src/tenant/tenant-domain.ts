@@ -16,6 +16,7 @@
 // - await storage.deleteAll / deleteAlarm (deleteTenant): after them the cached context is cleared,
 //   so a request that ran meanwhile and read it can't write through it again (its next init finds
 //   no entity row).
+import type { DurableObjectState } from "@cloudflare/workers-types";
 import { CEILINGS } from "../ceilings";
 import { budgetEntryPoints, CountedDurableObject } from "../counted";
 import type { Env } from "../env";
