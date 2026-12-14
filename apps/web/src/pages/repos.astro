@@ -42,7 +42,7 @@ const ROLE: Record<string, string> = { reader: "read", writer: "write", admin: "
                 <p class="rp-title"><a href={repoPath(r.name)}>{r.name}</a> <Label size="sm" title="Your role in this repository"><span class="sr-only">Your role: </span>{ROLE[r.role] ?? r.role}</Label></p>
                 <p class="rp-meta">
                   {r.lastPush ? (
-                    <><Who name={r.lastPush.agent} kind={kinds.get(r.lastPush.agent) ?? "agent"} size={16} /> <span>pushed to <span class="ref" title={r.lastPush.ref}><span class="ref-t">{refName(r.lastPush.ref)}</span></span></span> <Time at={r.lastPush.at} /></>
+                    <span class="rp-lead"><Who name={r.lastPush.agent} kind={kinds.get(r.lastPush.agent) ?? "agent"} size={16} /> <span>pushed to <span class="ref" title={r.lastPush.ref}><span class="ref-t">{refName(r.lastPush.ref)}</span></span></span> <Time at={r.lastPush.at} /></span>
                   ) : <span>Nothing pushed yet</span>}
                   {r.defaultBranch && r.lastPush && refName(r.defaultBranch) !== refName(r.lastPush.ref) && <span class="rp-dot">default <span class="ref" title={r.defaultBranch}><span class="ref-t">{refName(r.defaultBranch)}</span></span></span>}
                   {r.refs > 1 && <span class="rp-dot">{plural(r.refs, "ref")}</span>}
@@ -119,11 +119,16 @@ const ROLE: Record<string, string> = { reader: "read", writer: "write", admin: "
     color: var(--fg-accent);
     text-decoration: underline;
   }
+  /* Each "·" belongs to the item after it and sits in the gap before it (CommitWho's way): an
+     item that starts a line has its dot left of the line's box, where clip-path clips it, so no
+     line starts or ends with a separator. */
   .rp-meta {
+    --dot-gap: calc(var(--space-2) * 2 + 0.35em);
     display: flex;
     flex-wrap: wrap;
     align-items: baseline;
-    gap: 0 var(--space-2);
+    gap: 0 var(--dot-gap);
+    clip-path: inset(-3px);
     min-height: 24px;
     font-size: var(--text-meta);
     color: var(--fg-muted);
@@ -134,10 +139,24 @@ const ROLE: Record<string, string> = { reader: "read", writer: "write", admin: "
   .rp-meta .ref {
     max-width: 18rem;
   }
+  .rp-dot {
+    position: relative;
+  }
   .rp-dot::before {
     content: "·";
-    margin-right: var(--space-2);
+    position: absolute;
+    right: 100%;
+    width: var(--dot-gap);
+    text-align: center;
     color: var(--fg-subtle);
+  }
+  /* Who pushed what, when: one run, spaced as words. */
+  .rp-lead {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 var(--space-2);
+    min-width: 0;
   }
   .rp-side {
     font-size: var(--text-meta);

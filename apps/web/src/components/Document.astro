@@ -64,7 +64,7 @@ const url = (v: string) => /^https?:\/\/\S+$/.test(v);
      stays open to the right. */
   .doc { display: grid; grid-template-columns: minmax(0, auto); justify-content: start; gap: var(--gap-section); align-items: start; }
   @media (min-width: 63.25rem) {
-    .doc.has-outline { grid-template-columns: minmax(0, auto) 15rem; }
+    .doc.has-outline { grid-template-columns: minmax(0, auto) fit-content(13rem); }
   }
   .doc-sheet { background: var(--bg-canvas); border: 1px solid var(--border-surface); border-radius: var(--radius-container); box-shadow: var(--shadow-card); padding: var(--gap-section) var(--sheet-inset); min-width: 0; }
   .doc-prov { margin: 0 0 var(--gap-rows); }
@@ -95,13 +95,15 @@ const url = (v: string) => /^https?:\/\/\S+$/.test(v);
   .doc-text :global(.doc-table:focus-visible) { outline: var(--focus-width, 2px) solid var(--focus-color); outline-offset: 2px; }
   .doc-cut { margin: var(--gap-rows) 0 0; }
 
-  /* The outline: the sections, sticky beside the text. */
-  .doc-outline { position: sticky; top: var(--gap-rows); max-block-size: calc(100vh - 2 * var(--gap-rows)); overflow-y: auto; font-size: var(--text-sm); }
+  /* The outline: the sections, sticky beside the text, as wide as its entries up to a modest cap
+     (fit-content above), a longer entry wrapping. Quieter than the text: the meta size, muted, the
+     same in /docs (docs.css .docs-toc). */
+  .doc-outline { position: sticky; top: var(--gap-rows); max-block-size: calc(100vh - 2 * var(--gap-rows)); overflow-y: auto; font-size: var(--text-meta); }
   .doc-outline-h { font-size: var(--text-meta); font-weight: var(--fw-semibold); color: var(--fg-muted); margin: 0 0 var(--space-inline); }
   .doc-outline ol { list-style: none; margin: 0; padding: 0 0 0 var(--space-inline); border-left: 1px solid var(--border-muted); }
   .doc-outline li > a { display: block; padding: var(--space-pair) 0; color: var(--fg-muted); text-decoration: none; line-height: var(--lh-tight); }
-  .doc-outline li > a:hover { color: var(--fg-accent); text-decoration: underline; }
-  .doc-outline li.sub > a { padding-left: var(--space-inline); font-size: var(--text-meta); }
+  .doc-outline li > a:hover { color: var(--fg-default); text-decoration: underline; }
+  .doc-outline li.sub > a { padding-left: var(--space-inline); }
   @media (max-width: 63.24rem) {
     .doc-outline { display: none; }
   }

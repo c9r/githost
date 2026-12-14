@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// `node scripts/ui-shots.ts --shoot [--views light.1440,dark.390] [--states | --rows [ids] [--scales 1,2]] [--executable PATH] [--out DIR] [--only id,id] [--base URL --seed FILE]`
+// `node scripts/ui-shots.ts --shoot [--views light.1440,dark.390,dark.2000] [--as name:token] [--states | --rows [ids] [--scales 1,2]] [--executable PATH] [--out DIR] [--only id,id] [--base URL --seed FILE]`
 // `node scripts/ui-shots.ts --readme [--base URL --seed FILE]`
 // `node scripts/ui-shots.ts --check [...]`
 //
@@ -275,7 +275,18 @@ const ROWS_PER_TARGET = 6;
 const THEMES: ("light" | "dark")[] = ["light", "dark"];
 // The README's hero is the Overview at 1024 wide: its two columns reflow to a width that reads in
 // GitHub's 880px README column, where a 1440 page would be shrunk to illegible.
-const WIDTHS = README || CHANGELOG ? [1440, 1024, 390] : [1440, 390];
+// --views may name other widths (dark.2000, the owner's window): each width a view names is shot.
+const viewWidths = [
+  ...new Set(
+    (opt("--views")?.split(",") ?? []).map((v) => Number(v.split(".")[1])),
+  ),
+].filter((w) => w > 0);
+const WIDTHS =
+  README || CHANGELOG
+    ? [1440, 1024, 390]
+    : viewWidths.length > 0
+      ? viewWidths
+      : [1440, 390];
 // Interaction-state targets (see stateShots below).
 const STATE_TARGETS = [
   {
@@ -754,6 +765,14 @@ try {
   });
   const cookie = `githost_session=${session.session}`;
   seed.commits = await findCommits(BASE, seed, cookie);
+  // --as name:token: the pages read as that principal (a new account with nothing, for the empty
+  // states); the seed's ids still come from the seeded human.
+  const as = opt("--as")?.split(":");
+  const viewer =
+    as === undefined
+      ? session
+      : await post("/api/session", { name: as[0], token: as[1] });
+  const viewerCookie = `githost_session=${viewer.session}`;
   const list = README
     ? shots(seed).filter((s) => README_SHOTS.some((r) => r.id === s.id))
     : CHANGELOG
@@ -765,7 +784,7 @@ try {
   let bad = 0;
   for (const s of list) {
     const res = await fetch(BASE + s.path, {
-      headers: s.auth === false ? {} : { cookie },
+      headers: s.auth === false ? {} : { cookie: viewerCookie },
       redirect: "manual",
     });
     const want = s.status ?? 200;
@@ -819,7 +838,7 @@ try {
       try {
         if (s.auth !== false)
           await ctx.addCookies([
-            { name: "githost_session", value: session.session, url: BASE },
+            { name: "githost_session", value: viewer.session, url: BASE },
           ]);
         // Under SEED_NOW: the host's clock back to the seed's now before each page, so in the minutes a
         // shoot takes nothing it records (or a run its watchdog stalls) is dated after SEED_NOW,

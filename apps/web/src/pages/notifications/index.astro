@@ -460,11 +460,16 @@ const unreadAll = recent.filter((t) => t.unread).length;
     color: var(--fg-accent);
     text-decoration: underline;
   }
+  /* Each "·" belongs to the item after it and sits in the gap before it (CommitWho's way): an
+     item that starts a line has its dot left of the line's box, where clip-path clips it, so no
+     line starts or ends with a separator. */
   .meta {
+    --dot-gap: calc(var(--space-2) * 2 + 0.35em);
     display: flex;
     flex-wrap: wrap;
     align-items: baseline;
-    gap: 0 var(--space-2);
+    gap: 0 var(--dot-gap);
+    clip-path: inset(-3px);
     min-height: 24px;
     margin: 0;
     font-size: var(--text-meta);
@@ -473,9 +478,15 @@ const unreadAll = recent.filter((t) => t.unread).length;
   .meta :global(.who a) {
     line-height: 24px;
   }
+  .nt-dot {
+    position: relative;
+  }
   .nt-dot::before {
     content: "·";
-    margin-right: var(--space-2);
+    position: absolute;
+    right: 100%;
+    width: var(--dot-gap);
+    text-align: center;
     color: var(--fg-subtle);
   }
   .by {

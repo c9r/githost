@@ -130,7 +130,9 @@ mark { background: var(--bg-attention-subtle); color: inherit; border-radius: 2p
 .docs-head .page-header-desc { font-size: var(--text-md); }
 .docs-toc { display: none; }
 @media (min-width: 80rem) {
-  .docs.has-toc .docs-main { grid-template-columns: minmax(0, 1fr) 13rem; }
+  /* The text keeps its whole measure; the outline takes what's left beside it, as wide as its
+     entries need up to 13rem, and no wider than that leaves (about 11.5rem at 1280). */
+  .docs.has-toc .docs-main { grid-template-columns: 46rem fit-content(13rem); justify-content: start; column-gap: var(--space-6); }
   .docs-toc {
     display: block;
     grid-column: 2;
@@ -140,12 +142,13 @@ mark { background: var(--bg-attention-subtle); color: inherit; border-radius: 2p
     align-self: start;
     max-height: calc(100vh - var(--space-6));
     overflow-y: auto;
-    font-size: var(--text-sm);
+    font-size: var(--text-meta);
   }
 }
-.docs-toc h2 { margin: 0 0 var(--space-2); font-size: var(--text-xs); font-weight: var(--fw-semibold); color: var(--fg-muted); text-transform: uppercase; letter-spacing: 0.04em; }
+/* Headed as a document's outline is (Document.astro): sentence case, the meta size. */
+.docs-toc h2 { margin: 0 0 var(--space-2); font-size: var(--text-meta); font-weight: var(--fw-semibold); color: var(--fg-muted); }
 .docs-toc ul { list-style: none; margin: 0; padding: 0; border-left: 1px solid var(--border-muted); }
-.docs-toc a { display: block; padding: 3px var(--space-3); color: var(--fg-muted); margin-left: -1px; border-left: 2px solid transparent; }
+.docs-toc a { display: block; padding: 3px var(--space-3); color: var(--fg-muted); line-height: var(--lh-tight); margin-left: -1px; border-left: 2px solid transparent; }
 .docs-toc .d3 a { padding-left: var(--space-5); }
 /* An h3 shows only under the h2 being read (set by the page's script; without it, h2s alone). */
 .docs-toc .d3:not([data-open]) { display: none; }
@@ -163,12 +166,15 @@ mark { background: var(--bg-attention-subtle); color: inherit; border-radius: 2p
 /* Code: githost's code frame, the language on its top edge, a copy button. */
 .docs-code { position: relative; margin: 0 0 var(--space-4); }
 .docs-code pre { margin: 0; }
-.docs-code:has(.docs-code-lang) pre { padding-top: calc(var(--space-4) + 0.75rem); }
+/* The language and the Copy button share a band above the first line, so Copy never covers code,
+   with or without a language. */
+.docs-code pre { padding-top: 2.5rem; }
 .docs-code-lang {
   position: absolute;
   z-index: 1; /* above the pre, which is a positioned surface of its own */
-  top: var(--space-2);
+  top: var(--space-3);
   left: var(--space-4);
+  line-height: 1rem;
   font-family: var(--font-mono);
   font-size: var(--text-xs);
   color: var(--fg-muted);
@@ -179,7 +185,7 @@ mark { background: var(--bg-attention-subtle); color: inherit; border-radius: 2p
   z-index: 1;
   top: var(--space-2);
   right: var(--space-2);
-  min-height: 1.75rem;
+  min-height: 1.5rem;
   padding: 0 var(--space-2);
   font-size: var(--text-xs);
   color: var(--fg-muted);
@@ -234,8 +240,11 @@ mark { background: var(--bg-attention-subtle); color: inherit; border-radius: 2p
 /* ---- The search page */
 .docs-searchpage { max-width: 46rem; }
 .docs-searchpage .docs-search { margin-bottom: var(--space-5); }
-.docs-hits { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-4); }
-.docs-hits a { display: inline-grid; gap: 2px; }
+/* One column that never outgrows the page: a hit titled with a long API path (no spaces) breaks
+   inside it rather than widening the page on a phone. */
+.docs-hits { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
+.docs-hits a { display: inline-grid; gap: 2px; max-width: 100%; }
+.docs-hits :is(.docs-hit-title, .docs-hit-snippet) { overflow-wrap: anywhere; }
 .docs-hits .docs-hit-title { font-size: var(--text-md); }
 .docs-hits .docs-hit-snippet { margin: var(--space-1) 0 0; font-size: var(--text-sm); }
 .docs-hits-more, .docs-hits-start { color: var(--fg-muted); margin-top: var(--space-5); }
