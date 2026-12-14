@@ -1,6 +1,7 @@
 // GitHub v3 issue endpoints, relative to a repository: issues, comments, labels, assignees,
 // milestones, reactions and issue events (docs/api/pulls.md "Issues"). Each handler makes one or two
 // Repo DO calls (plus, when assigning, one collaborator lookup): bounded by construction.
+import { withBodiesHtml } from "../bodies";
 import type { CollabOp } from "../repo";
 import { param } from "../api/param";
 import { viewing } from "../push/presence";
@@ -438,6 +439,9 @@ export const issueRoutes: Route[] = [
       const all = { per_page: "100" };
       const pg = query(c.url, "page");
       const parts = await pageBundle(c, n, all, pg);
+      // The issue's and its comments' Markdown as HTML, through the one renderer (../bodies.ts):
+      // at most 3 more subrequests, whatever the page holds.
+      await withBodiesHtml(c, [parts.issue, parts.comments]);
       // Presence (push/presence.ts): an issue's page tells the viewer's Inbox here; a pull
       // request's tabs all read …/pulls/:n/page, which tells it there, so this skips them.
       const issue = parts.issue;

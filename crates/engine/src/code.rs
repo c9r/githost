@@ -1371,7 +1371,9 @@ mod tests {
 }
 
 /// Most documents one `markdown` call renders, and the most bytes of each (longer ones are cut).
-const MAX_DOCS: usize = 100;
+/// A pull request's page is its body, a page of 100 reviews and one of 100 review comments, each
+/// cut where it suggests a change (apps/gateway/src/bodies.ts): 512 leaves room for that.
+const MAX_DOCS: usize = 512;
 /// Most commit id prefixes one `markdown` call resolves.
 const MAX_SHAS: usize = 100;
 const MAX_DOC: usize = 128 * 1024;

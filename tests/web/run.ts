@@ -970,7 +970,7 @@ try {
       );
       expect(
         one.html.includes(
-          `href="/builder" class="user-mention" rel="nofollow ugc noopener">@builder</a>`,
+          `href="/agents/builder" class="user-mention" rel="nofollow ugc noopener">@builder</a>`,
         ),
         "@builder links to the profile",
       );
@@ -3435,7 +3435,8 @@ try {
         "bug",
         "builder",
         "Reopen issue",
-        'href="/acceptance/atlas/issues/1"',
+        // #1 is a pull request: linked to it, as GitHub links it.
+        'href="/acceptance/atlas/pull/1" class="issue-link"',
         'href="/agents/builder"',
       ])
         expect(shown.html.includes(t), `issue page lacks ${t}`);

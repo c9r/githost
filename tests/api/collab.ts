@@ -3304,5 +3304,81 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
     },
   );
 
+  await check(
+    "collab: the issue and pull request pages' bodies are Markdown through the one renderer, references linked",
+    async () => {
+      // A repository of its own, so the numbers the checks above and after expect don't move.
+      const M = `${R}-md`;
+      const mapi = (p: string) => `/api/repos/${M}${p}`;
+      await ok("POST", "/api/repos", {
+        body: {
+          name: M,
+          writers: [alice.name, walt.name],
+          readers: [rita.name],
+        },
+      });
+      await git(
+        work,
+        "push",
+        "-q",
+        "-o",
+        "title=Seed",
+        remote(M, alice),
+        `${c1}:refs/for/main`,
+      );
+      const pn = must(
+        (
+          await ok<Pull[]>("GET", mapi("/pulls?state=all"), {
+            auth: bearer(rita),
+          })
+        )[0],
+        "the pull request",
+      ).number;
+      const short = c1.slice(0, 7);
+      const is = await ok<{ number: number }>("POST", mapi("/issues"), {
+        auth: bearer(alice),
+        body: {
+          title: "Rendered",
+          body: `**Bold** see #${pn}, @${walt.name} and ${short}.\n\n> [!NOTE]\n> Heed this.\n\n<script>alert(1)</script>`,
+        },
+      });
+      await ok("POST", mapi(`/issues/${is.number}/comments`), {
+        auth: bearer(walt),
+        body: { body: "Try:\n```suggestion\nlet x = 1;\n```\n_done_" },
+      });
+      type Html = { body: string | null; body_html?: string };
+      const page = await ok<{
+        issue: { body: Html };
+        comments: { body: Html[] };
+      }>("GET", mapi(`/issues/${is.number}/page`), { auth: bearer(rita) });
+      const h = page.issue.body.body_html ?? "";
+      for (const want of [
+        "<strong>Bold</strong>",
+        `/pull/${pn}" class="issue-link"`,
+        `class="user-mention" rel="nofollow ugc noopener">@${walt.name}</a>`,
+        `/commit/${c1}" class="commit-link" rel="nofollow ugc noopener"><code>${short}</code>`,
+        '<div class="markdown-alert markdown-alert-note">',
+      ])
+        expect(h.includes(want), `issue body_html has ${want}: ${h}`);
+      expect(!h.includes("<script"), `no script: ${h}`);
+      // A suggestion block is cut out of the HTML and marked, for the page to draw as a change.
+      eq(
+        (page.comments.body[0]?.body_html ?? "").split(
+          "<!--githost:suggestion-->",
+        ),
+        ["<p>Try:</p>\n", "<p><em>done</em></p>\n"],
+        "comment body_html, cut at its suggestion",
+      );
+      const pull = await ok<{ pull: { body: Html } }>(
+        "GET",
+        mapi(`/pulls/${pn}/page`),
+        { auth: bearer(rita) },
+      );
+      expect(
+        pull.pull.body.body_html !== undefined,
+        "the pull request page's body is rendered too",
+      );
+    },
+  );
   return { R, alice, walt, rita, olga, work, api, n1 };
 }

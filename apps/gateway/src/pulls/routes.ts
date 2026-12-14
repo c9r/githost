@@ -1,6 +1,7 @@
 // GitHub v3 pull request endpoints, relative to a repository (docs/api/pulls.md "Pull requests").
 // A pull request is the same row refs/for pushes open (the internal `reviews` table).
 // Bounded: at most one state read, three engine calls and two Repo DO writes per request.
+import { withBodiesHtml } from "../bodies";
 import { viewing } from "../push/presence";
 import { provenanceJson } from "../provenance/shape";
 import type { ProvRow } from "../provenance/store";
@@ -1168,24 +1169,45 @@ export const pullRoutes: Route[] = [
       const at = (path: string) => new URL(`${c.apiBase}/pulls/${n}${path}`);
       const rv = view.reviews!;
       const rc = view.reviewComments!;
+      const pull = await part(reply(withViewer(c, settled)));
+      const reviews = await part(
+        page(
+          at("/reviews"),
+          rv.items.map((v) => reviewJson(c, n, v)),
+          rv.total,
+          first,
+        ),
+      );
+      const reviewComments = await part(
+        page(
+          at("/comments"),
+          rc.items.map((m) => reviewCommentJson(c, m)),
+          rc.total,
+          first,
+        ),
+      );
+      const pending =
+        view.pending === undefined || view.pending === null
+          ? null
+          : {
+              review: reviewJson(c, n, view.pending.review),
+              comments: view.pending.comments.map((m) =>
+                reviewCommentJson(c, m),
+              ),
+            };
+      // The pull request's, its reviews', their comments' and the viewer's pending comments'
+      // Markdown as HTML, through the one renderer (../bodies.ts): at most 3 more subrequests,
+      // whatever the page holds.
+      await withBodiesHtml(c, [
+        pull,
+        reviews,
+        reviewComments,
+        { status: 200, body: pending?.comments ?? [] },
+      ]);
       return reply({
-        pull: await part(reply(withViewer(c, settled))),
-        reviews: await part(
-          page(
-            at("/reviews"),
-            rv.items.map((v) => reviewJson(c, n, v)),
-            rv.total,
-            first,
-          ),
-        ),
-        review_comments: await part(
-          page(
-            at("/comments"),
-            rc.items.map((m) => reviewCommentJson(c, m)),
-            rc.total,
-            first,
-          ),
-        ),
+        pull,
+        reviews,
+        review_comments: reviewComments,
         // Ours (V3): other branches and pull requests changing this one's files, from the same call
         // (overlap/store.ts pullOverlaps; ≤ 50 rows read). The page's "Also changing these files".
         overlaps: {
@@ -1196,15 +1218,7 @@ export const pullRoutes: Route[] = [
         // Ours: the viewer's pending review and its comments, or null (same call): only they see it.
         pending_review: {
           status: 200,
-          body:
-            view.pending === undefined || view.pending === null
-              ? null
-              : {
-                  review: reviewJson(c, n, view.pending.review),
-                  comments: view.pending.comments.map((m) =>
-                    reviewCommentJson(c, m),
-                  ),
-                },
+          body: pending,
           link: null,
         },
         // The base's required checks at the head, as the view's required_checks (same call; the

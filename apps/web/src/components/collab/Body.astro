@@ -1,17 +1,22 @@
 ---
 /**
- * A comment's text: paragraphs kept as written, fenced code as code, and a ```suggestion block
- * shown as the change it proposes (the lines it replaces, from `original`, above it). No HTML
- * from the text is interpreted.
+ * A comment's text, as GitHub shows it: its Markdown rendered by the engine's one renderer (`html`,
+ * the gateway's body_html: sanitized, references linked), with each ```suggestion block shown as the
+ * change it proposes (the lines it replaces, from `original`, above it). Without `html` (a body
+ * the page bundle didn't render), the text is shown as written: paragraphs, fenced code, `code`,
+ * #n and @name, and no HTML from the text interpreted.
  *
- * @example <Body text={comment.body} />
+ * @example <Body text={comment.body} html={comment.body_html} />
  */
-import { inline, splitBody } from "../../lib/markdown";
+import { inline, splitBody, SUGGESTION_MARK, type BodyPart } from "../../lib/markdown";
+import { nested } from "../../lib/nest";
 import { issuePath, profilePath } from "../../lib/format";
 import type { Tokens } from "../../lib/diff";
 import Hl from "../Hl.astro";
 interface Props {
   text: string | null;
+  /** The body's HTML from the gateway (body_html), its suggestion blocks marked. */
+  html?: string | undefined;
   /** For a suggestion: the lines it would replace (from the comment's anchor), and the file. */
   original?: string[] | null;
   /** Highlighting for `original`, line by line (null where none). */
@@ -19,16 +24,29 @@ interface Props {
   path?: string;
   empty?: string;
 }
-const { text, original, originalTokens, path, empty = "No description provided." } = Astro.props;
+const { text, html, original, originalTokens, path, empty = "No description provided." } = Astro.props;
 const hl = !!originalTokens?.some(Boolean);
-const parts = splitBody(text ?? "");
+const written = splitBody(text ?? "");
+// The rendered HTML, cut where each suggestion stood; used when its cuts match the text's
+// suggestions (else the text is shown as written). Headings nest under the page's (nest.ts).
+const suggestions = written.filter((p) => p.k === "suggestion");
+const segs = html?.split(SUGGESTION_MARK);
+type Part = BodyPart | { k: "html"; html: string };
+const parts: Part[] =
+  segs !== undefined && segs.length === suggestions.length + 1
+    ? segs.flatMap((h, i): Part[] => [
+        ...(h.trim() === "" ? [] : [{ k: "html" as const, html: nested(h, 2) }]),
+        ...(suggestions[i] === undefined ? [] : [suggestions[i]]),
+      ])
+    : written;
 // `#12` links to the issue or pull request (an issue URL redirects to a pull request's page).
 const repo = Astro.params.repo;
 ---
 {parts.length === 0 ? <p class="muted body-empty">{empty}</p> : (
   <div class="body-text">
     {parts.map((p) =>
-      p.k === "text" ? <p>{inline(p.text).map((t) => t.k === "code" ? <code>{t.text}</code> : t.k === "ref" && repo ? <a href={issuePath(repo, t.n)}>{t.text}</a> : t.k === "mention" ? (Astro.locals.me !== null ? <a href={profilePath(t.login)}>{t.text}</a> : <span class="mention">{t.text}</span>) : t.text)}</p>
+      p.k === "html" ? <div class="markdown body-md" set:html={p.html} />
+      : p.k === "text" ? <p>{inline(p.text).map((t) => t.k === "code" ? <code>{t.text}</code> : t.k === "ref" && repo ? <a href={issuePath(repo, t.n)}>{t.text}</a> : t.k === "mention" ? (Astro.locals.me !== null ? <a href={profilePath(t.login)}>{t.text}</a> : <span class="mention">{t.text}</span>) : t.text)}</p>
       : p.k === "code" ? <pre class="code-block" tabindex="0"><code class={/^[\w-]{1,40}$/.test(p.lang) ? `language-${p.lang}` : undefined}>{p.text}</code></pre>
       : (
         <figure class="suggestion">

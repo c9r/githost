@@ -5,7 +5,7 @@
  * menu in its head: Edit opens the text in place as a form, Delete asks first (Confirm). Both are
  * links that render the page with the form, so it all works without JavaScript.
  *
- * @example <Comment id="issuecomment-4" user={c.user} at={c.created_at} body={c.body} reactions={c.reactions} target="comment:4" canReact />
+ * @example <Comment id="issuecomment-4" user={c.user} at={c.created_at} body={c.body} html={c.body_html} reactions={c.reactions} target="comment:4" canReact />
  */
 import type { Reactions as R, User } from "../../lib/collab";
 import { kindOf, ms } from "../../lib/collab";
@@ -25,6 +25,8 @@ interface Props {
   /** "commented", "opened this", "approved these changes"… */
   verb?: string;
   body: string | null;
+  /** The body's HTML (body_html), when the page bundle rendered it. */
+  html?: string | undefined;
   reactions?: R | null;
   /** `issue:<n>` / `comment:<id>` for the reactions form; leave out for none. */
   target?: string;
@@ -46,7 +48,7 @@ interface Props {
   /** Confirm the deletion: `action=delete-comment` and `entry`, posted to `action`; `consequence` in words. */
   deleting?: { action: string; entry: string; cancel: string; consequence: string } | undefined;
 }
-const { id, user, at, verb = "commented", body, reactions, target, canReact = false, isAuthor = false, empty, variant = "default", forWhom = null, note, edited = null, actions, editing, deleting } = Astro.props;
+const { id, user, at, verb = "commented", body, html, reactions, target, canReact = false, isAuthor = false, empty, variant = "default", forWhom = null, note, edited = null, actions, editing, deleting } = Astro.props;
 const editedAt = edited !== null ? ms(edited) : NaN;
 // A review that is only its verdict (no body, nothing below it) is a row, not a card with an empty
 // body: it gets a row's padding and centers its line, whether or not it has a border.
@@ -87,7 +89,7 @@ const bare = !body?.trim() && empty === "" && !Astro.slots.has("default") && !ta
         </div>
       </form>
     ) : !bare && <div class="comment-body">
-      {!(!body?.trim() && empty === "") && <Body text={body} empty={empty} />}
+      {!(!body?.trim() && empty === "") && <Body text={body} html={html} empty={empty} />}
       <slot />
       {target && <Reactions reactions={reactions} target={target} can={canReact} anchor={id} />}
     </div>}
