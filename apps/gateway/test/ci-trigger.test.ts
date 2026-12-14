@@ -1,5 +1,6 @@
 // Triggering (src/ci/trigger.ts): the `ci` queue's envelopes (MODEL.md §5) become dispatches.
 // Envelopes are sent straight to the consumer here; the queue and router are platform's.
+import { constructed } from "./construct";
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { Budget, budgeted } from "../src/budget";
@@ -103,11 +104,13 @@ async function due(
   now = Date.now() + 1000,
 ) {
   const sent: Dispatch[] = [];
-  await runInDurableObject(repoStub(env, full), (_: Repo, state) =>
-    new CiStore(state.storage, env, full).retryDispatches(
-      async (d) => (sent.push(d), send(d)),
-      now,
-    ),
+  await runInDurableObject(
+    await constructed(repoStub(env, full)),
+    (_: Repo, state) =>
+      new CiStore(state.storage, env, full).retryDispatches(
+        async (d) => (sent.push(d), send(d)),
+        now,
+      ),
   );
   return sent;
 }
@@ -333,7 +336,7 @@ describe("merge_group", () => {
 
   it("destroyed cancels the group's running runs and ends a dispatch no runner took", async () => {
     const r = repo();
-    const stub = repoStub(env, r);
+    const stub = await constructed(repoStub(env, r));
     await ciConsumer(batch([group(r, `${r}:g1`, "checks_requested")]).b, env);
     const d = await firstDue(r);
     expect([d.event, d.ref, d.mergeGroup]).toEqual([
@@ -385,7 +388,7 @@ describe("merge_group", () => {
 
   it("a group destroyed while a runner has its dispatch: what it registers ends cancelled, nothing runs", async () => {
     const r = repo();
-    const stub = repoStub(env, r);
+    const stub = await constructed(repoStub(env, r));
     await ciConsumer(batch([group(r, `${r}:g1`, "checks_requested")]).b, env);
     const d = await firstDue(r);
     await ciConsumer(
@@ -402,6 +405,7 @@ describe("merge_group", () => {
 describe("ciConsumer", () => {
   it("records pushes and PRs as dispatches due now, arms the alarm, acks every message", async () => {
     const r = repo();
+    await constructed(repoStub(env, r));
     const { b, log } = batch([
       push(r, `${r}:1`),
       push(r, `${r}:2`, { after: Z, deleted: true }),
@@ -411,8 +415,9 @@ describe("ciConsumer", () => {
     await ciConsumer(b, env);
     expect(log.acked.sort((a, b) => a - b)).toEqual([0, 1, 2, 3]);
     expect(log.retried).toEqual([]);
-    const alarm = await runInDurableObject(repoStub(env, r), (_: Repo, state) =>
-      state.storage.getAlarm(),
+    const alarm = await runInDurableObject(
+      await constructed(repoStub(env, r)),
+      (_: Repo, state) => state.storage.getAlarm(),
     );
     expect(alarm).not.toBeNull();
     expect(alarm!).toBeLessThanOrEqual(Date.now());
@@ -427,6 +432,7 @@ describe("ciConsumer", () => {
 
   it("a flat name (an acceptance repository) is dispatched as owner/name", async () => {
     const r = repo();
+    await constructed(repoStub(env, r));
     await ciConsumer(
       batch([push(r.slice("acceptance/".length), `${r}:flat`)]).b,
       env,
@@ -437,6 +443,7 @@ describe("ciConsumer", () => {
 
   it("is idempotent on the event id: a redelivered event makes no second dispatch", async () => {
     const r = repo();
+    await constructed(repoStub(env, r));
     await ciConsumer(batch([push(r, `${r}:9`)]).b, env);
     await ciConsumer(batch([push(r, `${r}:9`)]).b, env);
     expect((await due(r)).length).toBe(1);
@@ -444,6 +451,7 @@ describe("ciConsumer", () => {
 
   it("while no runner is up the dispatch stays queued and is retried with the same id", async () => {
     const r = repo();
+    await constructed(repoStub(env, r));
     const first = batch([push(r, `${r}:5`)]);
     await ciConsumer(first.b, env);
     expect([first.log.acked, first.log.retried]).toEqual([[0], []]);
@@ -480,7 +488,7 @@ describe("ciConsumer", () => {
 
   it("a workflow registered twice for one dispatch gets the same run back; a re-run's registration makes the next attempt", async () => {
     const r = repo();
-    const stub = repoStub(env, r);
+    const stub = await constructed(repoStub(env, r));
     await ciConsumer(batch([push(r, `${r}:1`)]).b, env);
     const d = await firstDue(r);
     const reg = {

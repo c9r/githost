@@ -2,6 +2,7 @@
 // a job token's limit in the Repo DO's policy() call (which leaves version() and so collab's
 // 304s alone), the admin exemption, verify() without a meter counting nothing (git), and
 // GraphQL's cost in points. The HTTP side is tests/api/limits.ts.
+import { constructed } from "./construct";
 import { env, runInDurableObject, SELF } from "cloudflare:test";
 import { assert, describe, expect, it } from "vitest";
 import { stringContaining } from "./matchers";
@@ -39,7 +40,7 @@ const req = (headers: Record<string, string>) =>
 describe("charge()", () => {
   it("counts per window, refuses past the limit without counting, and resets", async () => {
     await runInDurableObject(
-      accountStubByLogin(env, "rl-unit-1"),
+      await constructed(accountStubByLogin(env, "rl-unit-1")),
       (_: Account, state) => {
         const sql = state.storage.sql;
         ensureRateTables(sql);
@@ -91,7 +92,7 @@ describe("charge()", () => {
 
   it("the secondary limit: a sliding window over writes, refused with Retry-After", async () => {
     await runInDurableObject(
-      accountStubByLogin(env, "rl-unit-2"),
+      await constructed(accountStubByLogin(env, "rl-unit-2")),
       (_: Account, state) => {
         const sql = state.storage.sql;
         ensureRateTables(sql);

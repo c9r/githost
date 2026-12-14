@@ -1,6 +1,7 @@
 // Repository search over DB_ACCOUNTS (S2, projects/platform/notebooks/search.md): the Registry's
 // repo_facts (written from Repo DO state messages, by repository id, an hour's step for pushed_at),
 // mirrored to D1, where repos_fts follows by triggers, even through the mirror's INSERT OR REPLACE.
+import { constructed } from "./construct";
 import {
   env,
   runDurableObjectAlarm,
@@ -286,7 +287,7 @@ describe("repository search (S2)", () => {
 
   it("a Repo DO's state message carries the facts only when they change, or pushed_at moves an hour", async () => {
     await runInDurableObject(
-      repoStub(e, "acceptance/srs-gate"),
+      await constructed(repoStub(e, "acceptance/srs-gate")),
       async (r: Repo) => {
         const st = () => r["indexState"]();
         let s = st();

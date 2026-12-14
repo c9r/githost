@@ -3,6 +3,7 @@
 // agent that pushed between the index's last tip and this one; else unknown (null). A login
 // already assigned keeps its pusher, a rebuild knows no new one, and githost's own commit records
 // its caller.
+import { constructed } from "./construct";
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { repoStub } from "../src/env";
@@ -40,7 +41,7 @@ const file = (front: Front, sha: string): RawIssueFile => ({
 
 describe("assigned by", () => {
   it("is the pusher that added each assignee, or unknown", async () => {
-    const stub = repoStub(env, `assigned-by-${Date.now()}`);
+    const stub = await constructed(repoStub(env, `assigned-by-${Date.now()}`));
     await stub.state(); // schema
     await runInDurableObject(stub, (_: Repo, s) => {
       const sql = s.storage.sql;

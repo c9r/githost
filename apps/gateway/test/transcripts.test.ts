@@ -1,6 +1,7 @@
 // A session's transcript (program projects/runner/issues/transcripts.md): the runner appends it by
 // offset, so a retry repeats nothing, and closes it; whoever may see the agent's sessions reads it
 // a page at a time; parts of sessions the record lets go are deleted from R2 by a retention pass.
+import { constructed } from "./construct";
 import {
   env,
   runDurableObjectAlarm,
@@ -265,7 +266,7 @@ describe("a session's transcript", () => {
     const key = part(4);
     expect(await env.packs.head(key)).not.toBeNull();
     await runInDurableObject(
-      accountStubByLogin(env, agent),
+      await constructed(accountStubByLogin(env, agent)),
       async (_, state) => {
         const sql = state.storage.sql;
         // As the record's own prune does past KEEP_SESSIONS.
@@ -353,31 +354,34 @@ describe("a session's transcript", () => {
 
   it("keeps the newest bytes: past the most it keeps, the oldest parts go", async () => {
     const { agent, session } = await running("tr-long");
-    await runInDurableObject(accountStubByLogin(env, agent), (_, state) => {
-      const sql = state.storage.sql;
-      const piece = TranscriptsSql.MAX_PIECE;
-      const n = TranscriptsSql.MAX_BYTES / piece + 2;
-      for (let i = 0; i < n; i++)
+    await runInDurableObject(
+      await constructed(accountStubByLogin(env, agent)),
+      (_, state) => {
+        const sql = state.storage.sql;
+        const piece = TranscriptsSql.MAX_PIECE;
+        const n = TranscriptsSql.MAX_BYTES / piece + 2;
+        for (let i = 0; i < n; i++)
+          expect(
+            TranscriptsSql.append(
+              sql,
+              agent,
+              session,
+              i * piece,
+              piece,
+              false,
+              0,
+            ),
+          ).toMatchObject({ ok: true, gone: i >= n - 2 });
+        const t = TranscriptsSql.get(sql, session);
+        expect(t.bytes).toBe(n * piece);
+        expect(t.keptFrom).toBe(2 * piece);
+        expect(t.bytes - t.keptFrom).toBe(TranscriptsSql.MAX_BYTES);
+        expect(t.parts).toBe(n - 2);
         expect(
-          TranscriptsSql.append(
-            sql,
-            agent,
-            session,
-            i * piece,
-            piece,
-            false,
-            0,
-          ),
-        ).toMatchObject({ ok: true, gone: i >= n - 2 });
-      const t = TranscriptsSql.get(sql, session);
-      expect(t.bytes).toBe(n * piece);
-      expect(t.keptFrom).toBe(2 * piece);
-      expect(t.bytes - t.keptFrom).toBe(TranscriptsSql.MAX_BYTES);
-      expect(t.parts).toBe(n - 2);
-      expect(
-        sql.exec("SELECT count(*) AS n FROM transcript_gone").one().n,
-      ).toBe(2);
-    });
+          sql.exec("SELECT count(*) AS n FROM transcript_gone").one().n,
+        ).toBe(2);
+      },
+    );
   });
 });
 
@@ -413,32 +417,37 @@ describe("how long a transcript is kept", () => {
       { ok: true },
       runner,
     );
-    await runInDurableObject(accountStubByLogin(env, agent), (_, state) => {
-      const sql = state.storage.sql;
-      const day = 24 * 3600_000;
-      // Its end scheduled the pass for then.
-      const due = sql
-        .exec<{ due: number }>(
-          "SELECT due FROM _retention WHERE pass = 'transcripts-age'",
-        )
-        .one().due;
-      expect(due).toBeGreaterThan(Date.now() + 89 * day);
-      // Before then, kept; after, gone, its parts waiting for the gone pass.
-      expect(TranscriptsSql.expire(sql, agent, Date.now()).dropped).toBe(false);
-      const r = TranscriptsSql.expire(sql, agent, due);
-      expect(r).toEqual({ next: undefined, dropped: true });
-      expect(TranscriptsSql.get(sql, session).bytes).toBe(0);
-      expect(
-        sql.exec("SELECT count(*) AS n FROM transcript_gone").one().n,
-      ).toBe(1);
-    });
+    await runInDurableObject(
+      await constructed(accountStubByLogin(env, agent)),
+      (_, state) => {
+        const sql = state.storage.sql;
+        const day = 24 * 3600_000;
+        // Its end scheduled the pass for then.
+        const due = sql
+          .exec<{ due: number }>(
+            "SELECT due FROM _retention WHERE pass = 'transcripts-age'",
+          )
+          .one().due;
+        expect(due).toBeGreaterThan(Date.now() + 89 * day);
+        // Before then, kept; after, gone, its parts waiting for the gone pass.
+        expect(TranscriptsSql.expire(sql, agent, Date.now()).dropped).toBe(
+          false,
+        );
+        const r = TranscriptsSql.expire(sql, agent, due);
+        expect(r).toEqual({ next: undefined, dropped: true });
+        expect(TranscriptsSql.get(sql, session).bytes).toBe(0);
+        expect(
+          sql.exec("SELECT count(*) AS n FROM transcript_gone").one().n,
+        ).toBe(1);
+      },
+    );
   });
 });
 
 describe("a program's .githost/config says how its sessions' transcripts are kept", () => {
   /** The goal repository's config as a record compute stored it. */
-  const config = (repo: string, keys: Record<string, unknown>) =>
-    runInDurableObject(repoStub(env, repo), (_, state) => {
+  const config = async (repo: string, keys: Record<string, unknown>) =>
+    runInDurableObject(await constructed(repoStub(env, repo)), (_, state) => {
       state.storage.sql.exec(
         "INSERT OR REPLACE INTO record_summary (id, githost, config, body, tips, gen, computed_at) VALUES (1, 1, ?, '{}', '{}', 1, 0)",
         JSON.stringify({ keys, warnings: [] }),
@@ -486,11 +495,14 @@ describe("a program's .githost/config says how its sessions' transcripts are kep
       [a, 7],
       [b, null],
     ] as const)
-      await runInDurableObject(accountStubByLogin(env, x.agent), (_, state) => {
-        expect(TranscriptsSql.keepDays(state.storage.sql, x.session)).toBe(
-          days,
-        );
-      });
+      await runInDurableObject(
+        await constructed(accountStubByLogin(env, x.agent)),
+        (_, state) => {
+          expect(TranscriptsSql.keepDays(state.storage.sql, x.session)).toBe(
+            days,
+          );
+        },
+      );
   });
 });
 
@@ -505,34 +517,37 @@ describe("retention says what it let go", () => {
         person,
       );
     expect((await listed()).pruned_before).toBeNull();
-    await runInDurableObject(accountStubByLogin(env, agent), (_, state) => {
-      const sql = state.storage.sql;
-      // KEEP_SESSIONS + 5 ended sessions, started at 1..205 s, older than the real one.
-      sql.exec("UPDATE sessions SET state = 'ended'");
-      for (let t = 1; t <= SessionsSql.KEEP_SESSIONS + 5; t++)
-        sql.exec(
-          "INSERT INTO sessions (id, runner, runner_owner, state, since, started_at, started_by) VALUES (?, 'r', 'o', 'ended', ?, ?, 'p')",
-          `old-${t}`,
-          t * 1000,
-          t * 1000,
-        );
-      // A start prunes: of 206 ended, the 6 oldest go.
-      SessionsSql.insert(sql, {
-        id: "new",
-        runner: "r",
-        runnerOwner: "o",
-        startedBy: "p",
-        goal: null,
-        message: null,
-        renews: null,
-        now: Date.now(),
-      });
-      expect(
-        sql
-          .exec("SELECT count(*) AS n FROM sessions WHERE id LIKE 'old-%'")
-          .one().n,
-      ).toBe(SessionsSql.KEEP_SESSIONS - 1);
-    });
+    await runInDurableObject(
+      await constructed(accountStubByLogin(env, agent)),
+      (_, state) => {
+        const sql = state.storage.sql;
+        // KEEP_SESSIONS + 5 ended sessions, started at 1..205 s, older than the real one.
+        sql.exec("UPDATE sessions SET state = 'ended'");
+        for (let t = 1; t <= SessionsSql.KEEP_SESSIONS + 5; t++)
+          sql.exec(
+            "INSERT INTO sessions (id, runner, runner_owner, state, since, started_at, started_by) VALUES (?, 'r', 'o', 'ended', ?, ?, 'p')",
+            `old-${t}`,
+            t * 1000,
+            t * 1000,
+          );
+        // A start prunes: of 206 ended, the 6 oldest go.
+        SessionsSql.insert(sql, {
+          id: "new",
+          runner: "r",
+          runnerOwner: "o",
+          startedBy: "p",
+          goal: null,
+          message: null,
+          renews: null,
+          now: Date.now(),
+        });
+        expect(
+          sql
+            .exec("SELECT count(*) AS n FROM sessions WHERE id LIKE 'old-%'")
+            .one().n,
+        ).toBe(SessionsSql.KEEP_SESSIONS - 1);
+      },
+    );
     expect((await listed()).pruned_before).toBe("1970-01-01T00:00:06Z");
   });
 
@@ -543,17 +558,20 @@ describe("retention says what it let go", () => {
     const page = () =>
       ok("GET", `/api/v3/user/runners/${id}`, undefined, person);
     expect((await page()).jobs_pruned_before).toBeNull();
-    await runInDurableObject(runnerQueueStub(env, id), (_, state) => {
-      // 205 done jobs, done at 1..205 s, older than the real one.
-      for (let t = 1; t <= 205; t++)
-        state.storage.sql.exec(
-          "INSERT INTO jobs (id, kind, agent, session, spec, state, created_at, done_at) VALUES (?, 'start', ?, 's', '{}', 'done', ?, ?)",
-          `old-${t}`,
-          agent,
-          t * 1000,
-          t * 1000,
-        );
-    });
+    await runInDurableObject(
+      await constructed(runnerQueueStub(env, id)),
+      (_, state) => {
+        // 205 done jobs, done at 1..205 s, older than the real one.
+        for (let t = 1; t <= 205; t++)
+          state.storage.sql.exec(
+            "INSERT INTO jobs (id, kind, agent, session, spec, state, created_at, done_at) VALUES (?, 'start', ?, 's', '{}', 'done', ?, ?)",
+            `old-${t}`,
+            agent,
+            t * 1000,
+            t * 1000,
+          );
+      },
+    );
     // A job finishing prunes: stop the session, and the runner acks it.
     const sessions = await ok(
       "GET",

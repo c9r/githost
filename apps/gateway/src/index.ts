@@ -611,15 +611,17 @@ const handler = {
       if (isNamed(e, "BodyTooLarge"))
         return new Response(`${e.message}\n`, { status: 502 });
       // A store's refusal is returned as a value; one a method forgot to catch still answers its own status.
-      if (isNamed(e, "StoreError")) {
+      if (isNamed(e, "StoreError") || isNamed(e, "NotFound")) {
         const status = statusOf(e);
-        if (status !== undefined) return ghError(status, e.message);
+        if (status !== undefined) res = ghError(status, e.message);
+        else throw e;
+      } else {
+        if (!isNamed(e, "SubrequestBudgetExceeded")) throw e;
+        console.error(
+          `${req.method} ${new URL(req.url).pathname}: ${e.message}: ${budget.log.join(", ")}`,
+        );
+        res = new Response(`${e.message}\n`, { status: 500 });
       }
-      if (!isNamed(e, "SubrequestBudgetExceeded")) throw e;
-      console.error(
-        `${req.method} ${new URL(req.url).pathname}: ${e.message}: ${budget.log.join(", ")}`,
-      );
-      res = new Response(`${e.message}\n`, { status: 500 });
     }
     // Subrequests made while a streamed body is read are counted (and enforced) but come
     // after this header.
