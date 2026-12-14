@@ -180,6 +180,8 @@ export type Card = {
 /** GET /api/repos/:repo/record/board[?project=<path>]: a project's issues by column, rolled up from the projects below it. */
 export type Board = {
   project: string;
+  /** May the viewer add and rename columns (push to the schema file's branch, its path grants reaching the file)? */
+  columns_editable: boolean;
   /** The front-matter key it groups by, and the one it orders by. */
   column: string;
   order: string;

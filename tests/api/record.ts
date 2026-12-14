@@ -1112,6 +1112,17 @@ export async function run(t: Helpers) {
         commit: string;
       };
       try {
+        const editable = async (who: { token: string }) =>
+          (
+            await call<{ columns_editable: boolean }>("GET", `${path}/board`, {
+              auth: bearer(who),
+            })
+          ).json.columns_editable;
+        eq(
+          [await editable(kim), await editable(sync)],
+          [false, true],
+          "columns_editable: a reader may not change the columns, a writer may",
+        );
         eq(
           (
             await call("POST", columns, {
@@ -1193,6 +1204,41 @@ export async function run(t: Helpers) {
           404,
           "no such column",
         );
+        // An issue in the column on a project's branch: a rename here would leave it behind there,
+        // so it's refused, naming the branch.
+        await git(work, "fetch", "-q", remote(R, sync), "project/alpha");
+        await git(work, "checkout", "-q", "-B", "project/alpha", "FETCH_HEAD");
+        put(
+          "projects/alpha/issues/col-c.md",
+          "---\nstate: todo\n---\n# Column C\n",
+        );
+        await commit("an issue on alpha's branch", bot);
+        await git(work, "push", "-q", remote(R, sync), "project/alpha");
+        await poll(
+          () =>
+            call(
+              "GET",
+              `/api/repos/${R}/conversations/${encodeURIComponent("file:projects/alpha/issues/col-c.md")}`,
+            ),
+          (x) => x.status === 200,
+          "alpha's issue indexed",
+        );
+        const split = await call("PATCH", `${columns}/todo`, {
+          auth: bearer(sync),
+          body: { value: "queued" },
+        });
+        eq(
+          [
+            split.status,
+            split.text.includes("1 issue in todo is on project/alpha"),
+          ],
+          [422, true],
+          `a column with issues on another branch isn't renamed: ${split.text}`,
+        );
+        await git(work, "rm", "-q", "projects/alpha/issues/col-c.md");
+        await commit("alpha's issue goes", bot);
+        await git(work, "push", "-q", remote(R, sync), "project/alpha");
+        await git(work, "checkout", "-q", "main");
       } finally {
         // As it was for the checks after: the column's old name back on every issue, then no file.
         await call("PATCH", `${columns}/${encodeURIComponent("in progress")}`, {
