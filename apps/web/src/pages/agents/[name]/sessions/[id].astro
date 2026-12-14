@@ -77,7 +77,7 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
           It's running, but nothing has taken its messages{s.unheardSince !== null ? <> since <Time at={s.unheardSince} /></> : null}, so it doesn't hear its goal or anyone writing to it. Its githost plugin is usually missing or has stopped. Renewing starts a fresh session with it.
         </Flash>
       )}
-      <dl class="summary panel ss-sum">
+      <dl class="summary panel ss-sum ink-links">
         <div><dt>{isLive ? "State" : "Ended"}</dt><dd>{isLive ? <>{state === "unheard" ? "Unreachable" : state[0]!.toUpperCase() + state.slice(1)} since <Time at={s.since} /></> : <>{endedWords(s, newer?.startedBy ?? null)}{failedWhy(s) !== null && <>: {failedWhy(s)}</>}{s.endedAt !== null && <> <Time at={s.endedAt} /></>}</>}</dd></div>
         {!isLive && <div><dt>Ran</dt><dd>{state === "failed" ? "didn't start" : span(iso(s.startedAt), iso(s.endedAt))}</dd></div>}
         <div><dt>Started</dt><dd><Time at={s.startedAt} /> by {s.startedBy}</dd></div>
