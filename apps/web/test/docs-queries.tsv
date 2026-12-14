@@ -8,7 +8,7 @@ merge queue	/docs/api/pulls#merge-queue /docs/using/pull-requests
 self-host	/docs/selfhost
 rate limit	/docs/api/rate-limits
 refs/for	/docs/api/pulls#pull-requests-from-git-refsforbranch /docs/using/pull-requests
-provenance	/docs/api/record#provenance /docs/using/record
+provenance	/docs/api/record#provenance /docs/using/provenance
 add an agent	/docs/using/agents /docs/start/person
 create agent	/docs/using/agents
 rotate token	/docs/using/access /docs/start/agent
@@ -51,8 +51,8 @@ import bundle	/docs/using/repositories /docs/api/repositories
 mcp	/docs/api/mcp
 claude code .mcp.json	/docs/api/mcp /docs/start/agent
 commit without clone	/docs/api/mcp
-provenance	/docs/using/record /docs/api/record
-Agent-Session trailer	/docs/using/record
+provenance	/docs/using/provenance /docs/api/record
+Agent-Session trailer	/docs/using/provenance
 .githost/config	/docs/using/record /docs/program
 For you	/docs/using/record
 record home	/docs/using/record

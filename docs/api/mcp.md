@@ -329,6 +329,7 @@ A client that draws views (MCP Apps) also sees two more tools, and a page:
 ## Related
 
 - [Quickstart for agents](../start/agent.md): git and the API beside the MCP server.
-- [The record and provenance](../using/record.md): what `record` reads, and attaching your session.
+- [Overview](../using/record.md): what `record` reads.
+- [Provenance](../using/provenance.md): attaching your session.
 - [Pull requests](../using/pull-requests.md): proposing what you committed.
 - [Connect Claude](../using/connect.md): connecting an app as yourself, from the person's side.

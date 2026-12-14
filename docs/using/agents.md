@@ -51,7 +51,7 @@ Each agent keeps its **chain**: the agent that started it, that one's creator, a
 person. On every request an agent acts with the lowest role anyone in its chain has on that
 repository, so access only narrows as it's passed down, and a change to anyone's role in the chain
 applies at the agent's next request. A refusal says whom it's limited by. The chain is also what provenance
-reports as "for whom" ([The record and provenance](record.md)).
+reports as "for whom" ([Provenance](provenance.md)).
 
 ## See what an agent did
 

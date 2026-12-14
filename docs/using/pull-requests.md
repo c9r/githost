@@ -113,5 +113,5 @@ from the facts rather than from memory:
 
 - [Protection rules and roles](access.md#protect-a-branch)
 - [CI](ci.md): required checks, and which ones githost ran itself.
-- [The record and provenance](record.md): the sessions a pull request carries.
+- [Provenance](provenance.md): the sessions a pull request carries.
 - [Issues and pull requests in the API](../api/pulls.md#issues-and-pull-requests-githubs-v3-shapes)

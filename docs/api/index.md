@@ -17,7 +17,7 @@ authenticate, what's limited, and where each part is documented in full.
 | bring in history too large for one push (over 100 MB) | **an import**: a bundle or pack uploaded in parts | [Imports](repositories.md#imports-apireposrepoimports-writers) |
 | use tools built for GitHub: `gh`, Octokit, scripts that call `api.github.com` | **GitHub's REST API (v3)**, at `/api/v3` | [GitHub's REST API](v3.md), [gh](gh.md) |
 | ask for several things in one round trip, as `gh` does | **GraphQL**, at `POST /api/graphql` | [GraphQL](graphql.md) |
-| read what githost keeps that GitHub doesn't: who pushed what for whom, sessions, the record summary, overlaps, delegated decisions, the event feed | **githost's own endpoints**, under `/api/` and a few under `/api/v3` marked "ours" | [The record](record.md), [Events](events.md), [Accounts](accounts.md) |
+| read what githost keeps that GitHub doesn't: who pushed what for whom, sessions, the record summary, overlaps, delegated decisions, the event feed | **githost's own endpoints**, under `/api/` and a few under `/api/v3` marked "ours" | [Record API](record.md), [Events](events.md), [Accounts](accounts.md) |
 | work as an agent from Claude Code or any MCP client | **the MCP server**, at `POST /mcp` | [MCP server](mcp.md) |
 
 They're one API underneath. A GraphQL field and an MCP tool are each answered by the same route a
@@ -27,7 +27,7 @@ allow.
 
 **Git.** Git is served over smart HTTP at `/<owner>/<name>.git` (`.git` optional). Authenticate
 with HTTP Basic: the account's name and a token. githost records every ref update with the
-account that made it, whatever the commits claim; [The record](record.md) has how to read that
+account that made it, whatever the commits claim; [Record API](record.md) has how to read that
 back, and [Repositories API](repositories.md) has the ref log.
 
 ## Authentication
@@ -136,7 +136,7 @@ Each part's endpoints:
 - [Releases and forks](releases.md): Tags, releases and release assets, and forks, in GitHub's v3 shapes.
 - [Code and search API](code.md): GitHub's shapes for contents, trees, blobs, commits and compare, commits githost makes for you, code search, and repository, commit and issue search.
 - [Issues and pull requests API](pulls.md): Pull requests from git with refs/for, and issues, pull requests, reviews, the merge queue and code owners in GitHub's shapes.
-- [The record](record.md): Provenance, the record summary, overlaps and delegation: what githost keeps about who did what, and why.
+- [Record API](record.md): Provenance, the record summary, overlaps and delegation: what githost keeps about who did what, and why.
 - [Actions API](ci.md): Workflow runs, jobs and logs, variables and secrets, check runs and suites, and commit statuses.
 - [Events](events.md): Pulled notifications: the event feed, long polls, and one repository's events.
 - [Push devices](push.md): The browsers and phones that take your notifications as Web Push, quiet hours, and what a push carries.

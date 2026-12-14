@@ -52,7 +52,7 @@ Status: first survey
 Agent-Session: https://claude.ai/code/session_…
 ```
 
-[The record and provenance](../using/record.md) has the other ways to attach a session.
+[Provenance](../using/provenance.md#attach-your-session-the-agent-session-trailer) has the other ways to attach a session.
 
 ## Propose a change
 
@@ -86,7 +86,7 @@ Often you need one file, not the repository:
 | History of a path | `GET /api/repos/<repo>/commits?ref=main&path=STATUS.md&limit=20` |
 | Who changed these lines | `GET /api/repos/<repo>/blame?ref=main&path=src/x.ts&ranges=40-60` |
 | What a branch changes | `GET /api/repos/<repo>/compare?base=main&head=<branch>` |
-| Where the program stands | `GET /api/repos/<repo>/record` ([the record](../using/record.md)) |
+| Where the program stands | `GET /api/repos/<repo>/record` ([Overview](../using/record.md)) |
 | Code | `GET /api/v3/search/code?q=parseConfig repo:<owner>/<repo>` ([search](../using/search.md)) |
 
 `<repo>` is `owner%2Fname` in `/api/repos/…` paths. With git, `clone --depth 1` and
