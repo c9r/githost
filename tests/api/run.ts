@@ -530,7 +530,7 @@ const ok: Ok = async <T>(
 // Cross-repository views (/api/events, /api/repos, /api/pulls) read the index, which queues
 // feed after the write returns: poll until it has caught up (MODEL.md §5; lag is reported).
 const lags: Record<string, number[]> = {};
-const until: Helpers["until"] = async (f, okf, what = "index") => {
+const until: Helpers["until"] = async (f, okf, what = "index", ms = 15_000) => {
   const t = Date.now();
   for (;;) {
     const v = await f();
@@ -538,9 +538,9 @@ const until: Helpers["until"] = async (f, okf, what = "index") => {
       (lags[what] ??= []).push(Date.now() - t);
       return v;
     }
-    if (Date.now() - t > 15_000)
+    if (Date.now() - t > ms)
       throw new Error(
-        `${what}: not caught up after 15 s: ${JSON.stringify(v).slice(0, 300)}`,
+        `${what}: not caught up after ${ms / 1000} s: ${JSON.stringify(v).slice(0, 300)}`,
       );
     await new Promise((r) => setTimeout(r, 25));
   }

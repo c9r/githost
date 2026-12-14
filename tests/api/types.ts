@@ -68,11 +68,12 @@ export interface Helpers {
   eq: (a: unknown, b: unknown, what: string) => void;
   sh: (cmd: string, args: string[], cwd?: string) => Promise<ShResult>;
   git: (cwd: string, ...args: string[]) => Promise<string>;
-  /** Polls `f` until `done` says so (an index catching up), at most 15 s. */
+  /** Polls `f` until `done` says so (an index catching up), at most `ms` (15 s). */
   until: <T>(
     f: () => Promise<T>,
     done: (v: T) => boolean,
     what?: string,
+    ms?: number,
   ) => Promise<T>;
   /** A new principal, `name-R`, lifted past the rate limits. */
   mk: (
