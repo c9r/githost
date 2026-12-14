@@ -1,4 +1,12 @@
 //! githostd: githost's local runner. See `main.rs` for what it does and the program's
 //! projects/runner/notebooks/local-runner.md for why.
 
+pub mod api;
+pub mod config;
+pub mod disk;
 pub mod ended;
+pub mod harness;
+pub mod helper;
+pub mod runner;
+pub mod sweep;
+pub mod util;

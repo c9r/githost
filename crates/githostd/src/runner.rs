@@ -1,0 +1,1142 @@
+//! The runner: pulls jobs from githost and does them, and reconciles what's running against what
+//! githost believes. It holds no program state of its own: `state.json` only remembers which
+//! sessions it started (ids, nonce, folder) so a restarted runner picks up where it was.
+
+use crate::api::{Agent, Client, Job, Token};
+use crate::config::Config;
+use crate::harness::{Claude, Launch, Native};
+use crate::util::{now, record, stamp};
+use crate::{disk, ended, sweep};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+pub type Res<T> = Result<T, String>;
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Session {
+    /// githost's session id.
+    pub session: String,
+    pub agent: Agent,
+    pub native: Native,
+    pub nonce: String,
+    pub workdir: PathBuf,
+    /// `running` or `asleep`.
+    pub state: String,
+    pub started: i64,
+    /// When the runner last started or woke it, until the session's MCP asks for its token.
+    #[serde(default)]
+    pub launched_at: Option<i64>,
+    /// The last time a helper asked for this session's token.
+    #[serde(default)]
+    pub helper_at: Option<i64>,
+    /// Transcript bytes githost has.
+    #[serde(default)]
+    pub transcript_offset: u64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct EndedFolder {
+    pub workdir: PathBuf,
+    pub at: i64,
+    /// Every repository's work was kept (pushed, or nothing to push), so the folder may be reclaimed.
+    pub kept: bool,
+}
+
+#[derive(Serialize, Deserialize, Default, Debug)]
+pub struct State {
+    /// By githost session id.
+    pub sessions: BTreeMap<String, Session>,
+    /// Folders of agents with no session here, by login.
+    #[serde(default)]
+    pub ended: BTreeMap<String, EndedFolder>,
+}
+
+pub struct Runner {
+    pub home: PathBuf,
+    pub cfg: Config,
+    pub api: Client,
+    pub claude: Claude,
+    /// This binary, for the helpers the sessions' settings name.
+    pub exe: PathBuf,
+    state: Mutex<State>,
+    tokens: Mutex<HashMap<String, Token>>,
+    /// Jobs and reconciles take turns.
+    ops: Mutex<()>,
+    pub stopping: AtomicBool,
+    git_http: ureq::Agent,
+    last_report: Mutex<i64>,
+    warnings: Mutex<Vec<String>>,
+    /// The helpers' address once bound.
+    helper: Mutex<String>,
+    /// Sessions githost has live that can't be resumed here, to report as ended (with why).
+    unresumable: Mutex<Vec<serde_json::Value>>,
+}
+
+fn quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+/// An agent's folder under the root: its login's parts (`acme/reviewer` → `acme/reviewer`), each
+/// checked so a login can't name a path outside the root.
+pub fn folder_for(root: &Path, login: &str) -> Res<PathBuf> {
+    let parts: Vec<&str> = login.split('/').collect();
+    if parts.is_empty()
+        || parts.len() > 3
+        || parts.iter().any(|p| {
+            p.is_empty()
+                || p.starts_with('.')
+                || !p
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+        })
+    {
+        return Err(format!("login {login:?} can't name a folder"));
+    }
+    Ok(parts.iter().fold(root.to_path_buf(), |p, x| p.join(x)))
+}
+
+impl Runner {
+    pub fn new(home: PathBuf, cfg: Config, runner_token: &str) -> Arc<Runner> {
+        let state: State = std::fs::read(home.join("state.json"))
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
+        let claude = Claude {
+            program: cfg.claude.clone(),
+            plugin_dir: cfg.plugin_dir.clone(),
+            permission_mode: cfg.permission_mode.clone(),
+            resume_repeats_flags: cfg.resume_repeats_flags,
+        };
+        let api = Client::new(cfg.host(), runner_token);
+        let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("githostd"));
+        let git_http: ureq::Agent = ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(600)))
+            .build()
+            .into();
+        Arc::new(Runner {
+            home,
+            cfg,
+            api,
+            claude,
+            exe,
+            state: Mutex::new(state),
+            tokens: Mutex::default(),
+            ops: Mutex::default(),
+            stopping: AtomicBool::new(false),
+            git_http,
+            last_report: Mutex::new(0),
+            warnings: Mutex::default(),
+            helper: Mutex::default(),
+            unresumable: Mutex::default(),
+        })
+    }
+
+    fn save(&self, st: &State) {
+        let _ = crate::util::write_private(
+            &self.home.join("state.json"),
+            &serde_json::to_vec_pretty(st).unwrap_or_default(),
+        );
+    }
+
+    fn with_state<T>(&self, f: impl FnOnce(&mut State) -> T) -> T {
+        let mut g = self.state.lock().unwrap();
+        let r = f(&mut g);
+        self.save(&g);
+        r
+    }
+
+    pub fn sessions(&self) -> Vec<Session> {
+        self.state
+            .lock()
+            .unwrap()
+            .sessions
+            .values()
+            .cloned()
+            .collect()
+    }
+
+    fn root(&self) -> PathBuf {
+        self.cfg.root(&self.home)
+    }
+
+    fn helper_addr(&self) -> String {
+        let h = self.helper.lock().unwrap().clone();
+        if h.is_empty() {
+            self.cfg.helper(&self.home)
+        } else {
+            h
+        }
+    }
+
+    /// Bind the helpers' address. A TCP port chosen once is reused, so sessions started before a
+    /// restart still reach the runner.
+    fn bind_helper(self: &Arc<Self>) -> Res<()> {
+        let want = self.cfg.helper(&self.home);
+        let saved = self.home.join("helper-addr");
+        let mut tries = vec![want.clone()];
+        if want.starts_with("tcp:")
+            && want.ends_with(":0")
+            && let Ok(prev) = std::fs::read_to_string(&saved)
+        {
+            tries.insert(0, prev.trim().to_string());
+        }
+        let mut last = String::new();
+        for a in tries {
+            let me = self.clone();
+            match crate::helper::serve(&a, move |n| me.lookup(n)) {
+                Ok(bound) => {
+                    let _ = std::fs::write(&saved, &bound);
+                    *self.helper.lock().unwrap() = bound;
+                    return Ok(());
+                }
+                Err(e) => last = format!("helpers at {a}: {e}"),
+            }
+        }
+        Err(last)
+    }
+
+    /// The environment `claude` runs in, from nothing: never CLAUDECODE, CLAUDE_CODE_* or AI_AGENT
+    /// from wherever the runner was started.
+    pub fn base_env(&self) -> Vec<(String, String)> {
+        let mut keys: Vec<String> = [
+            "PATH",
+            "HOME",
+            "USER",
+            "LOGNAME",
+            "SHELL",
+            "LANG",
+            "LC_ALL",
+            "TMPDIR",
+            "CLAUDE_CONFIG_DIR",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        keys.extend(self.cfg.pass_env.iter().cloned());
+        keys.iter()
+            .filter_map(|k| std::env::var(k).ok().map(|v| (k.clone(), v)))
+            .collect()
+    }
+
+    // ---- credentials ----
+
+    /// The session's current token, minted or renewed when it has less than ten minutes left.
+    fn token_for(&self, session: &str) -> Res<Token> {
+        if let Some(t) = self.tokens.lock().unwrap().get(session)
+            && t.expires_at - now() > 600
+        {
+            return Ok(t.clone());
+        }
+        let t = self.api.token(session)?;
+        self.tokens
+            .lock()
+            .unwrap()
+            .insert(session.to_string(), t.clone());
+        Ok(t)
+    }
+
+    /// For the helpers: the login and token of the session whose nonce this is.
+    pub fn lookup(&self, nonce: &str) -> Option<(String, String)> {
+        let s = {
+            let mut g = self.state.lock().unwrap();
+            let s = g.sessions.values_mut().find(|s| s.nonce == nonce)?;
+            s.helper_at = Some(now());
+            s.clone()
+        };
+        let t = self.token_for(&s.session).ok()?;
+        Some((s.agent.login.clone(), t.token))
+    }
+
+    // ---- launching ----
+
+    fn files(&self, s: &Session) -> Res<(PathBuf, PathBuf)> {
+        let dir = self.home.join("sessions").join(&s.session);
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let exe = quote(&self.exe.display().to_string());
+        let addr = self.helper_addr();
+        let sock = quote(&addr);
+        let host = self.cfg.host();
+        let helper = format!("!{exe} credential --socket {sock} --session {}", s.nonce);
+        let email = s.agent.email();
+        let name = s
+            .agent
+            .name
+            .clone()
+            .unwrap_or_else(|| s.agent.login.clone());
+        let mut env = serde_json::Map::new();
+        for (k, v) in [
+            ("GITHOST_URL", host.to_string()),
+            ("GITHOST_AGENT", s.agent.login.clone()),
+            ("GITHOST_SESSION", s.nonce.clone()),
+            // Git asks the runner for the agent's credential on githost, and only there.
+            ("GIT_CONFIG_COUNT", "2".into()),
+            ("GIT_CONFIG_KEY_0", format!("credential.{host}.helper")),
+            ("GIT_CONFIG_VALUE_0", helper),
+            ("GIT_CONFIG_KEY_1", format!("credential.{host}.useHttpPath")),
+            ("GIT_CONFIG_VALUE_1", "false".into()),
+            ("GIT_AUTHOR_NAME", name.clone()),
+            ("GIT_AUTHOR_EMAIL", email.clone()),
+            ("GIT_COMMITTER_NAME", name),
+            ("GIT_COMMITTER_EMAIL", email),
+            ("GIT_TERMINAL_PROMPT", "0".into()),
+        ] {
+            env.insert(k.into(), v.into());
+        }
+        // The platform's settings (handover §1): no worktree isolation (E28), no auto-memory (E30),
+        // a sandbox writing only the agent's folder that can reach the runner's socket. Chrome is
+        // off by flag (E29); plugins are only the one passed by flag (E27).
+        let mut sandbox = json!({ "enabled": true, "filesystem": { "allowWrite": [s.workdir.display().to_string()] } });
+        if !crate::helper::is_tcp(&addr) {
+            sandbox["network"] = json!({ "allowUnixSockets": [addr] });
+        }
+        let settings = json!({
+            "autoMemoryEnabled": false,
+            "worktree": { "bgIsolation": "none" },
+            "env": env,
+            "sandbox": sandbox
+        });
+        let mcp = json!({
+            "mcpServers": {
+                "githost": {
+                    "type": "http",
+                    "url": format!("{host}/mcp"),
+                    "headersHelper": format!("{exe} token --socket {sock} --session {}", s.nonce)
+                }
+            }
+        });
+        let (sp, mp) = (dir.join("settings.json"), dir.join("mcp.json"));
+        crate::util::write_private(&sp, &serde_json::to_vec_pretty(&settings).unwrap())
+            .map_err(|e| e.to_string())?;
+        crate::util::write_private(&mp, &serde_json::to_vec_pretty(&mcp).unwrap())
+            .map_err(|e| e.to_string())?;
+        Ok((sp, mp))
+    }
+
+    fn launch(&self, s: &Session, prompt: String) -> Res<Launch> {
+        let (settings, mcp) = self.files(s)?;
+        Ok(Launch {
+            workdir: s.workdir.clone(),
+            prompt,
+            session_uuid: s.native.session_id.clone(),
+            name: s.agent.login.clone(),
+            settings,
+            mcp,
+            env: self.base_env(),
+        })
+    }
+
+    fn prompt(&self, job: &Job) -> String {
+        let mut p = format!(
+            "Begin. You are {} on githost ({}).",
+            job.agent.login,
+            self.cfg.host()
+        );
+        if let Some(g) = &job.goal {
+            let repo = g["repo"].as_str().unwrap_or("");
+            if let Some(n) = g["number"].as_u64() {
+                p += &format!("\nYour goal: {repo}#{n}.");
+            } else if let Some(path) = g["path"].as_str() {
+                p += &format!("\nYour goal: {repo}, {path}.");
+            }
+        }
+        if let Some(m) = job.message.as_deref().filter(|m| !m.trim().is_empty()) {
+            p += &format!(
+                "\n\nFrom {}, who started you:\n{m}",
+                job.by.as_deref().unwrap_or("the person")
+            );
+        }
+        p
+    }
+
+    fn running(&self) -> usize {
+        self.state
+            .lock()
+            .unwrap()
+            .sessions
+            .values()
+            .filter(|s| s.state == "running")
+            .count()
+    }
+
+    fn check_disk(&self) -> Res<()> {
+        let root = self.root();
+        let _ = std::fs::create_dir_all(&root);
+        let free = disk::free(&root);
+        if free < self.cfg.min_free_bytes {
+            self.reclaim(true);
+            let free = disk::free(&root);
+            if free < self.cfg.min_free_bytes {
+                return Err(format!(
+                    "the disk is nearly full: {} free, the runner keeps {} free",
+                    disk::gib(free),
+                    disk::gib(self.cfg.min_free_bytes)
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    // ---- jobs ----
+
+    pub fn handle(&self, job: &Job) -> serde_json::Value {
+        let _g = self.ops.lock().unwrap();
+        let r = match job.kind.as_str() {
+            "start" => self.start(job),
+            "wake" => self.wake(job),
+            "fresh" => self.fresh(job),
+            "stop" => self.stop(job),
+            "retire" => self.retire(job),
+            k => Err(format!("this runner doesn't know job kind {k:?}")),
+        };
+        let v = match r {
+            Ok(v) => v,
+            Err(e) => json!({ "ok": false, "error": e }),
+        };
+        record(
+            &self.home,
+            json!({ "job": job.id, "kind": job.kind, "agent": job.agent.login, "session": job.session, "result": v }),
+        );
+        v
+    }
+
+    fn start(&self, job: &Job) -> Res<serde_json::Value> {
+        let session = job.session.clone().ok_or("a start job needs a session")?;
+        if let Some(s) = self.state.lock().unwrap().sessions.get(&session) {
+            return Ok(
+                json!({ "ok": true, "native_id": s.native.session_id, "workdir": s.workdir }),
+            );
+        }
+        if let Some(other) = self
+            .state
+            .lock()
+            .unwrap()
+            .sessions
+            .values()
+            .find(|s| s.agent.login == job.agent.login)
+        {
+            return Err(format!(
+                "{} already has session {} on this runner",
+                job.agent.login, other.session
+            ));
+        }
+        if self.running() >= self.cfg.capacity {
+            return Err(format!(
+                "this runner is at its capacity of {} sessions",
+                self.cfg.capacity
+            ));
+        }
+        self.check_disk()?;
+        let workdir = folder_for(&self.root(), &job.agent.login)?;
+        std::fs::create_dir_all(&workdir).map_err(|e| format!("{}: {e}", workdir.display()))?;
+        let workdir = workdir.canonicalize().map_err(|e| e.to_string())?;
+        let s = Session {
+            session: session.clone(),
+            agent: job.agent.clone(),
+            native: Native {
+                id: String::new(),
+                session_id: crate::util::uuid(),
+            },
+            nonce: crate::util::hex(&crate::util::rand_bytes::<24>()),
+            workdir: workdir.clone(),
+            state: "running".into(),
+            started: now(),
+            launched_at: Some(now()),
+            helper_at: None,
+            transcript_offset: 0,
+        };
+        // The session is the runner's from here, so the helpers answer for it while it clones.
+        self.with_state(|st| {
+            st.ended.remove(&job.agent.login);
+            st.sessions.insert(session.clone(), s.clone());
+        });
+        let r = (|| {
+            self.token_for(&session)?;
+            self.clone_repos(&s, &job.repos)?;
+            let l = self.launch(&s, self.prompt(job))?;
+            self.claude.start(&l)
+        })();
+        match r {
+            Ok(native) => {
+                self.with_state(|st| {
+                    if let Some(x) = st.sessions.get_mut(&session) {
+                        x.native = native.clone();
+                    }
+                });
+                Ok(json!({ "ok": true, "native_id": native.session_id, "workdir": workdir }))
+            }
+            Err(e) => {
+                self.with_state(|st| {
+                    st.sessions.remove(&session);
+                    st.ended.insert(
+                        job.agent.login.clone(),
+                        EndedFolder {
+                            workdir,
+                            at: now(),
+                            kept: false,
+                        },
+                    );
+                });
+                self.tokens.lock().unwrap().remove(&session);
+                Err(e)
+            }
+        }
+    }
+
+    /// Clone the job's repositories that aren't in the folder yet. This is the only git the runner
+    /// runs, into a fresh directory, where nothing of the agent's exists yet.
+    fn clone_repos(&self, s: &Session, repos: &[crate::api::Repo]) -> Res<()> {
+        for r in repos {
+            let name = r.dir.clone().unwrap_or_else(|| {
+                r.url
+                    .trim_end_matches('/')
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or("repo")
+                    .trim_end_matches(".git")
+                    .to_string()
+            });
+            if name.is_empty() || name.contains("..") || name.starts_with('/') {
+                return Err(format!("repository folder {name:?} isn't a plain name"));
+            }
+            let dest = s.workdir.join(&name);
+            if dest.exists() {
+                continue;
+            }
+            let helper = format!(
+                "!{} credential --socket {} --session {}",
+                quote(&self.exe.display().to_string()),
+                quote(&self.helper_addr()),
+                s.nonce
+            );
+            let o = std::process::Command::new("git")
+                .env_clear()
+                .envs(self.base_env())
+                .env("GIT_TERMINAL_PROMPT", "0")
+                .args([
+                    "-c",
+                    "credential.helper=",
+                    "-c",
+                    &format!("credential.helper={helper}"),
+                    "clone",
+                    "-q",
+                    &r.url,
+                ])
+                .arg(&dest)
+                .output()
+                .map_err(|e| format!("git clone: {e}"))?;
+            if !o.status.success() {
+                return Err(format!(
+                    "cloning {}: {}",
+                    r.url,
+                    String::from_utf8_lossy(&o.stderr).trim()
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn wake(&self, job: &Job) -> Res<serde_json::Value> {
+        let session = job.session.clone().ok_or("a wake job needs a session")?;
+        let Some(s) = self.state.lock().unwrap().sessions.get(&session).cloned() else {
+            // Nothing here can resume it; say so once, as ended, rather than failing every wake.
+            self.unresumable(
+                &session,
+                &job.agent.login,
+                "lost: this runner holds no such session",
+            );
+            return Err(format!(
+                "session {session} isn't on this runner; reported ended"
+            ));
+        };
+        let alive = self
+            .claude
+            .list(&self.base_env())
+            .ok()
+            .and_then(|rows| {
+                rows.into_iter()
+                    .find(|r| r.session_id.as_deref() == Some(&s.native.session_id))
+            })
+            .map(|r| r.alive())
+            .unwrap_or(false);
+        if alive {
+            return Ok(
+                json!({ "ok": true, "native_id": s.native.session_id, "already": "running" }),
+            );
+        }
+        if self.running() >= self.cfg.capacity {
+            return Err(format!(
+                "this runner is at its capacity of {} sessions",
+                self.cfg.capacity
+            ));
+        }
+        self.check_disk()?;
+        self.token_for(&session)?;
+        let l = self.launch(&s, String::new())?;
+        let native = self.claude.wake(&s.native, &l)?;
+        self.with_state(|st| {
+            if let Some(x) = st.sessions.get_mut(&session) {
+                x.native = native.clone();
+                x.state = "running".into();
+                x.launched_at = Some(now());
+            }
+        });
+        let _ = self.api.state(&session, "running", None);
+        Ok(json!({ "ok": true, "native_id": native.session_id }))
+    }
+
+    fn fresh(&self, job: &Job) -> Res<serde_json::Value> {
+        let why = format!("renewed by {}", job.by.as_deref().unwrap_or("githost"));
+        let mut ended = json!(null);
+        if let Some(old) = &job.ends
+            && self.state.lock().unwrap().sessions.contains_key(old)
+        {
+            ended = self.end(old, &why)?;
+            if ended["ok"] == json!(false) {
+                return Ok(ended);
+            }
+        }
+        let mut v = self.start(job)?;
+        v["ended"] = ended;
+        Ok(v)
+    }
+
+    fn stop(&self, job: &Job) -> Res<serde_json::Value> {
+        let session = job.session.clone().ok_or("a stop job needs a session")?;
+        if !self.state.lock().unwrap().sessions.contains_key(&session) {
+            return Ok(json!({ "ok": true, "note": "not running on this runner" }));
+        }
+        self.end(
+            &session,
+            &format!("stopped by {}", job.by.as_deref().unwrap_or("githost")),
+        )
+    }
+
+    fn retire(&self, job: &Job) -> Res<serde_json::Value> {
+        let login = &job.agent.login;
+        let live = self
+            .state
+            .lock()
+            .unwrap()
+            .sessions
+            .values()
+            .find(|s| &s.agent.login == login)
+            .map(|s| s.session.clone());
+        let mut v = match live {
+            Some(sid) => self.end(
+                &sid,
+                &format!("retired by {}", job.by.as_deref().unwrap_or("githost")),
+            )?,
+            None => json!({ "ok": true }),
+        };
+        let folder = self.state.lock().unwrap().ended.get(login).cloned();
+        let Some(f) = folder else {
+            v["note"] = json!("no folder on this runner");
+            return Ok(v);
+        };
+        if !f.kept {
+            v["ok"] = json!(false);
+            v["error"] = json!(format!(
+                "{}'s work wasn't all kept, so its folder stays at {}",
+                login,
+                f.workdir.display()
+            ));
+            return Ok(v);
+        }
+        let bytes = disk::remove(&self.root(), &f.workdir)?;
+        self.with_state(|st| {
+            st.ended.remove(login);
+        });
+        v["reclaimed"] = json!({ "bytes": bytes, "path": f.workdir });
+        record(
+            &self.home,
+            json!({ "reclaimed": f.workdir, "bytes": bytes, "agent": login, "why": "retired" }),
+        );
+        Ok(v)
+    }
+
+    /// End a session for good: stop it, stop what it left running, keep its unpushed work, close
+    /// its transcript. Its token stays valid until githost has this job's ack.
+    fn end(&self, session: &str, why: &str) -> Res<serde_json::Value> {
+        let s = self
+            .state
+            .lock()
+            .unwrap()
+            .sessions
+            .get(session)
+            .cloned()
+            .ok_or_else(|| format!("session {session} isn't on this runner"))?;
+        let token = self.token_for(session);
+        let env = self.base_env();
+        let stopped = self.claude.stop(&s.native, &env);
+        let swept = sweep::sweep(&s.nonce, &s.workdir, &[], Duration::from_secs(5));
+        let mut kept = Vec::new();
+        let mut all_kept = true;
+        match &token {
+            Ok(t) => {
+                let branch = format!("ended/{}/{}", s.agent.login, stamp(now()));
+                let email = s.agent.email();
+                let ctx = ended::Ctx {
+                    host: self.cfg.host(),
+                    login: &s.agent.login,
+                    email: &email,
+                    token: &t.token,
+                    branch: &branch,
+                    why: &format!("Session {} {why}.", s.session),
+                    now: now(),
+                    limits: ended::Limits::default(),
+                };
+                for repo in ended::find_repos(&s.workdir) {
+                    let k = ended::keep(&s.workdir, &repo, &ctx, &self.git_http);
+                    all_kept &= k.result == "kept" || k.result == "nothing";
+                    kept.push(k);
+                }
+            }
+            Err(e) => {
+                all_kept = false;
+                kept.push(ended::Kept {
+                    repo: ".".into(),
+                    url: None,
+                    result: "failed",
+                    ref_name: None,
+                    sha: None,
+                    notes: vec![format!("no token to push with: {e}")],
+                });
+            }
+        }
+        self.upload_transcript(&s, true);
+        self.with_state(|st| {
+            st.sessions.remove(session);
+            st.ended.insert(
+                s.agent.login.clone(),
+                EndedFolder {
+                    workdir: s.workdir.clone(),
+                    at: now(),
+                    kept: all_kept,
+                },
+            );
+        });
+        self.tokens.lock().unwrap().remove(session);
+        let _ = std::fs::remove_dir_all(self.home.join("sessions").join(session));
+        let mut v = json!({ "ok": true, "kept": kept, "swept": swept });
+        if let Err(e) = stopped {
+            v["stop_note"] = json!(e);
+        }
+        Ok(v)
+    }
+
+    // ---- reconcile ----
+
+    /// Notice sessions falling asleep or waking, upload transcripts, renew tokens, check wakes,
+    /// reclaim under pressure, and report every so often.
+    pub fn tick(&self) {
+        let _g = self.ops.lock().unwrap();
+        let env = self.base_env();
+        let rows = match self.claude.list(&env) {
+            Ok(r) => Some(r),
+            Err(e) => {
+                record(
+                    &self.home,
+                    json!({ "warning": format!("listing sessions: {e}") }),
+                );
+                None
+            }
+        };
+        for s in self.sessions() {
+            if let Some(rows) = &rows {
+                let alive = rows
+                    .iter()
+                    .find(|r| {
+                        r.session_id.as_deref() == Some(&s.native.session_id)
+                            || (!s.native.id.is_empty() && r.id.as_deref() == Some(&s.native.id))
+                    })
+                    .map(|r| r.alive())
+                    .unwrap_or(false);
+                if s.state == "running" && !alive {
+                    let swept = sweep::sweep(&s.nonce, &s.workdir, &[], Duration::from_secs(5));
+                    self.upload_transcript(&s, false);
+                    self.with_state(|st| {
+                        if let Some(x) = st.sessions.get_mut(&s.session) {
+                            x.state = "asleep".into();
+                        }
+                    });
+                    let _ = self.api.state(&s.session, "asleep", None);
+                    record(
+                        &self.home,
+                        json!({ "session": s.session, "agent": s.agent.login, "state": "asleep", "swept": swept }),
+                    );
+                    continue;
+                }
+                if s.state == "asleep" && alive {
+                    self.with_state(|st| {
+                        if let Some(x) = st.sessions.get_mut(&s.session) {
+                            x.state = "running".into();
+                        }
+                    });
+                    let _ = self
+                        .api
+                        .state(&s.session, "running", Some("resumed outside githost"));
+                }
+            }
+            if s.state == "running" {
+                self.upload_transcript(&s, false);
+                let _ = self.token_for(&s.session);
+                if let Some(at) = s.launched_at {
+                    if s.helper_at.map(|h| h >= at).unwrap_or(false) {
+                        self.with_state(|st| {
+                            if let Some(x) = st.sessions.get_mut(&s.session) {
+                                x.launched_at = None;
+                            }
+                        });
+                    } else if now() - at > self.cfg.wake_check_secs as i64 {
+                        let w = format!(
+                            "session {} of {} hasn't asked for its token in the {}s since it was started or woken: githost's MCP server (and likely the plugin) didn't come with it. If this followed a wake, set resume_repeats_flags in config.json.",
+                            s.session, s.agent.login, self.cfg.wake_check_secs
+                        );
+                        record(&self.home, json!({ "warning": w }));
+                        let _ = self.api.state(&s.session, "running", Some(&w));
+                        self.warnings.lock().unwrap().push(w);
+                        self.with_state(|st| {
+                            if let Some(x) = st.sessions.get_mut(&s.session) {
+                                x.launched_at = None;
+                            }
+                        });
+                    }
+                }
+            }
+        }
+        self.reclaim(false);
+        let due = { now() - *self.last_report.lock().unwrap() >= self.cfg.report_secs as i64 };
+        if due {
+            drop(_g);
+            self.report();
+        }
+    }
+
+    /// Under disk pressure (or `force`), remove ended agents' folders whose work is kept and that
+    /// have been idle past the grace period, with a record.
+    fn reclaim(&self, force: bool) {
+        let root = self.root();
+        if !force && disk::free(&root) >= self.cfg.min_free_bytes {
+            return;
+        }
+        let ended: Vec<(String, EndedFolder)> = self
+            .state
+            .lock()
+            .unwrap()
+            .ended
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        for (login, f) in ended {
+            if !f.kept || now() - f.at < self.cfg.reclaim_grace_secs as i64 {
+                continue;
+            }
+            match disk::remove(&root, &f.workdir) {
+                Ok(bytes) => {
+                    self.with_state(|st| {
+                        st.ended.remove(&login);
+                    });
+                    record(
+                        &self.home,
+                        json!({ "reclaimed": f.workdir, "bytes": bytes, "agent": login, "why": "disk pressure" }),
+                    );
+                }
+                Err(e) => record(
+                    &self.home,
+                    json!({ "warning": format!("reclaiming {}: {e}", f.workdir.display()) }),
+                ),
+            }
+            if disk::free(&root) >= self.cfg.min_free_bytes {
+                break;
+            }
+        }
+    }
+
+    pub fn report(&self) {
+        *self.last_report.lock().unwrap() = now();
+        let mut sessions: Vec<serde_json::Value> = self.sessions().iter().map(|s| json!({ "session": s.session, "agent": s.agent.login, "native_id": s.native.session_id, "state": s.state })).collect();
+        let gone: Vec<serde_json::Value> = std::mem::take(&mut *self.unresumable.lock().unwrap());
+        sessions.extend(gone.iter().cloned());
+        let mut folders: Vec<serde_json::Value> = self
+            .sessions()
+            .iter()
+            .map(|s| json!({ "agent": s.agent.login, "bytes": disk::size(&s.workdir) }))
+            .collect();
+        let ended: Vec<(String, EndedFolder)> = self
+            .state
+            .lock()
+            .unwrap()
+            .ended
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        folders.extend(
+            ended.iter().filter(|(_, f)| f.workdir.exists()).map(
+                |(l, f)| json!({ "agent": l, "bytes": disk::size(&f.workdir), "ended": true }),
+            ),
+        );
+        let warnings: Vec<String> = std::mem::take(&mut *self.warnings.lock().unwrap());
+        let body = json!({ "sessions": sessions, "folders": folders, "disk_free": disk::free(&self.root()), "capacity": self.cfg.capacity, "warnings": warnings });
+        match self.api.report(&body) {
+            Ok(a) => {
+                for sid in a.stop {
+                    if self.state.lock().unwrap().sessions.contains_key(&sid) {
+                        let _g = self.ops.lock().unwrap();
+                        let v = self
+                            .end(&sid, "ended: githost doesn't expect it to run")
+                            .unwrap_or_else(|e| json!({ "ok": false, "error": e }));
+                        record(&self.home, json!({ "session": sid, "ended_by_report": v }));
+                    }
+                }
+                for sid in a.unknown {
+                    record(
+                        &self.home,
+                        json!({ "warning": format!("githost has no record of session {sid} on this runner; left as it is") }),
+                    );
+                }
+            }
+            Err(e) => {
+                self.unresumable.lock().unwrap().extend(gone);
+                record(&self.home, json!({ "warning": format!("report: {e}") }))
+            }
+        }
+    }
+
+    // ---- transcripts ----
+
+    fn transcript_path(&self, s: &Session) -> Option<PathBuf> {
+        let base = std::env::var_os("CLAUDE_CONFIG_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".claude")
+            });
+        let projects = base.join("projects");
+        let file = format!("{}.jsonl", s.native.session_id);
+        let cwd: String = s
+            .workdir
+            .display()
+            .to_string()
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+            .collect();
+        let p = projects.join(&cwd).join(&file);
+        if p.exists() {
+            return Some(p);
+        }
+        // Long folder names are truncated and hashed by Claude Code: look for the file instead.
+        std::fs::read_dir(&projects)
+            .ok()?
+            .flatten()
+            .map(|d| d.path().join(&file))
+            .find(|p| p.exists())
+    }
+
+    /// Send githost what it hasn't got of the transcript, by offset, in pieces of at most 4 MiB.
+    fn upload_transcript(&self, s: &Session, last: bool) {
+        if !self.cfg.transcripts {
+            return;
+        }
+        let Some(path) = self.transcript_path(s) else {
+            if last {
+                let _ = self
+                    .api
+                    .transcript(&s.session, s.transcript_offset, &[], true);
+            }
+            return;
+        };
+        let Ok(data) = std::fs::read(&path) else {
+            return;
+        };
+        let mut off = s.transcript_offset.min(data.len() as u64);
+        loop {
+            let end = (off as usize + (4 << 20)).min(data.len());
+            let fin = last && end == data.len();
+            if end as u64 == off && !fin {
+                break;
+            }
+            match self
+                .api
+                .transcript(&s.session, off, &data[off as usize..end], fin)
+            {
+                Ok(()) => off = end as u64,
+                Err(Ok(have)) if have <= data.len() as u64 => off = have,
+                Err(Ok(_)) | Err(Err(_)) => break,
+            }
+            if fin || off as usize == data.len() && !last {
+                break;
+            }
+        }
+        self.with_state(|st| {
+            if let Some(x) = st.sessions.get_mut(&s.session) {
+                x.transcript_offset = off;
+            }
+        });
+    }
+
+    // ---- the loop ----
+
+    /// githost is the source of truth for which sessions this runner holds. A session it has
+    /// running or asleep that the runner's own record lacks (state.json lost, or a new machine
+    /// with the same folders) is taken back when it can be resumed here: its folder exists and its
+    /// conversation is still on disk. Otherwise the next report says it ended, and why: nothing
+    /// here could resume it (githost ends a session only when told).
+    pub fn adopt(&self) {
+        let known = match self.api.view() {
+            Ok(k) => k,
+            Err(e) => {
+                record(
+                    &self.home,
+                    json!({ "warning": format!("reading githost's sessions: {e}") }),
+                );
+                return;
+            }
+        };
+        let rows = self.claude.list(&self.base_env()).unwrap_or_default();
+        for k in known {
+            if (k.state != "running" && k.state != "asleep")
+                || self.state.lock().unwrap().sessions.contains_key(&k.session)
+            {
+                continue;
+            }
+            let Some(native) = k.native_id.clone() else {
+                self.unresumable(
+                    &k.session,
+                    &k.agent,
+                    "lost: githost has no native session id for it",
+                );
+                continue;
+            };
+            let Ok(workdir) = folder_for(&self.root(), &k.agent)
+                .and_then(|p| p.canonicalize().map_err(|e| e.to_string()))
+            else {
+                self.unresumable(
+                    &k.session,
+                    &k.agent,
+                    "lost: its folder isn't on this runner",
+                );
+                continue;
+            };
+            let row = rows
+                .iter()
+                .find(|r| r.session_id.as_deref() == Some(native.as_str()));
+            let s = Session {
+                session: k.session.clone(),
+                agent: Agent {
+                    login: k.agent.clone(),
+                    name: None,
+                    email: None,
+                },
+                native: Native {
+                    id: row.and_then(|r| r.id.clone()).unwrap_or_default(),
+                    session_id: native,
+                },
+                nonce: crate::util::hex(&crate::util::rand_bytes::<24>()),
+                workdir,
+                state: if row.map(|r| r.alive()).unwrap_or(false) {
+                    "running".into()
+                } else {
+                    "asleep".into()
+                },
+                started: now(),
+                launched_at: None,
+                helper_at: None,
+                transcript_offset: 0,
+            };
+            if row.is_none() && self.transcript_path(&s).is_none() {
+                self.unresumable(
+                    &k.session,
+                    &k.agent,
+                    "lost: its conversation isn't on this runner",
+                );
+                continue;
+            }
+            record(
+                &self.home,
+                json!({ "session": k.session, "agent": k.agent, "adopted": s.state }),
+            );
+            self.with_state(|st| {
+                st.ended.remove(&k.agent);
+                st.sessions.insert(k.session.clone(), s);
+            });
+        }
+    }
+
+    fn unresumable(&self, session: &str, agent: &str, why: &str) {
+        record(
+            &self.home,
+            json!({ "session": session, "agent": agent, "unresumable": why }),
+        );
+        self.unresumable
+            .lock()
+            .unwrap()
+            .push(json!({ "session": session, "agent": agent, "state": "ended", "why": why }));
+    }
+
+    pub fn run(self: &Arc<Self>) -> Res<()> {
+        std::fs::create_dir_all(self.root()).map_err(|e| e.to_string())?;
+        self.bind_helper()?;
+        self.adopt();
+        record(
+            &self.home,
+            json!({ "started": self.cfg.host(), "capacity": self.cfg.capacity, "sessions": self.sessions().len() }),
+        );
+        self.tick();
+        let me = self.clone();
+        let ticker = std::thread::spawn(move || {
+            while !me.stopping.load(Ordering::Relaxed) {
+                for _ in 0..me.cfg.tick_secs * 10 {
+                    if me.stopping.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                me.tick();
+            }
+        });
+        println!(
+            "githostd ready: {} (capacity {})",
+            self.cfg.host(),
+            self.cfg.capacity
+        );
+        let mut backoff = 1;
+        while !self.stopping.load(Ordering::Relaxed) {
+            match self.api.take(25) {
+                Ok(Some(job)) => {
+                    backoff = 1;
+                    let v = self.handle(&job);
+                    if let Err(e) = self.api.ack(&job.id, &v) {
+                        record(
+                            &self.home,
+                            json!({ "warning": format!("ack {}: {e}", job.id) }),
+                        );
+                    }
+                }
+                Ok(None) => backoff = 1,
+                Err(e) => {
+                    record(&self.home, json!({ "warning": format!("take: {e}") }));
+                    for _ in 0..backoff * 10 {
+                        if self.stopping.load(Ordering::Relaxed) {
+                            break;
+                        }
+                        std::thread::sleep(Duration::from_millis(100));
+                    }
+                    backoff = (backoff * 2).min(60);
+                }
+            }
+        }
+        let _ = ticker.join();
+        if !crate::helper::is_tcp(&self.helper_addr()) {
+            let _ = std::fs::remove_file(self.helper_addr());
+        }
+        record(
+            &self.home,
+            json!({ "stopped": "signal", "sessions_left_running": self.running() }),
+        );
+        Ok(())
+    }
+}
