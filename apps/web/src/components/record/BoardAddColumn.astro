@@ -23,7 +23,7 @@ const { action, before, open } = Astro.props;
   <form method="post" action={action} class="board-add-form stack-sm">
     <input type="hidden" name="op" value="add" />
     <label for="board-add-name">Column name</label>
-    <input id="board-add-name" name="value" value={open?.value ?? ""} required maxlength={64} autocomplete="off" aria-describedby="board-add-note" {...(open !== undefined ? { "aria-invalid": "true", "aria-errormessage": "board-add-err", "data-focus-on-load": "" } : {})} />
+    <input type="text" id="board-add-name" name="value" value={open?.value ?? ""} required maxlength={64} autocomplete="off" aria-describedby="board-add-note" {...(open !== undefined ? { "aria-invalid": "true", "aria-errormessage": "board-add-err", "data-focus-on-load": "" } : {})} />
     {open !== undefined && <p class="board-add-err small" id="board-add-err">{open.error}</p>}
     <p class="small muted" id="board-add-note">{before !== null ? `Goes before ${before}, ` : "Goes last, "}as a commit by you to the schema.</p>
     <p class="board-add-acts"><button type="submit" class="btn btn-sm btn-primary">Add column</button></p>
@@ -38,7 +38,6 @@ const { action, before, open } = Astro.props;
   /* The stack spaces the form's parts; a paragraph adds none of its own below. */
   .board-add-form p { margin-bottom: 0; }
   .board-add-form label { font-weight: var(--fw-semibold); font-size: var(--text-sm); }
-  .board-add-form input:not([type="hidden"]) { width: 100%; }
   .board-add-err { color: var(--fg-danger); }
   .board-add-acts { display: flex; justify-content: flex-end; }
   @media (min-width: 720px) {
