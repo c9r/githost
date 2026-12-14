@@ -778,7 +778,7 @@ mod open_tests {
     #[test]
     fn concurrent_first_opens_never_see_a_partial_head() {
         let root = std::env::temp_dir().join(format!("githost-open-race-{}", crate::unique_id()));
-        let cfg = std::sync::Arc::new(Cfg { data: root.join("data"), gateway: String::new(), inbound: String::new(), egress: String::new(), fill: Default::default() });
+        let cfg = std::sync::Arc::new(Cfg { data: root.join("data"), gateway: String::new(), inbound: String::new(), egress: String::new(), grants: Default::default(), fill: Default::default() });
         for round in 0..300 {
             let repo = format!("race{round}");
             let barrier = std::sync::Arc::new(std::sync::Barrier::new(16));

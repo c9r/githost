@@ -793,7 +793,7 @@ pub fn load(cfg: &Cfg, repo: &str, key: &str) -> Res<Arc<Segment>> {
     }
     let path = cache_path(cfg, repo, name);
     if !path.exists() {
-        let resp = ureq::get(format!("{}/internal/{key}", cfg.gateway)).header("x-githost-egress", &cfg.egress).call()?;
+        let resp = super::internal_get(cfg, &format!("{}/internal/{key}", cfg.gateway), key).call()?;
         std::fs::create_dir_all(path.parent().ok_or("bad path")?)?;
         let tmp = path.with_extension(format!("tmp-{}", super::unique_id()));
         let res = (|| -> Res<()> {

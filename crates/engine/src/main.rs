@@ -9,7 +9,7 @@
 //! - `POST /repos/<repo>/upload-pack` (header `x-githost-packs: key,key,...`), body: the client's
 //!   upload-pack request -> the upload-pack response (negotiation lines and side-band pack).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
@@ -59,8 +59,40 @@ struct Cfg {
     /// own calls to /internal carry. It reaches only the repository the request is about: its own
     /// prefix to write, and the pack prefixes the request names to read. Empty outside a request.
     egress: String,
+    /// This request's read grants (`x-githost-egress-grants`, or a JSON body's `egress_grants`):
+    /// one per other storage prefix it may read, sent back on each read as `x-githost-grant`.
+    grants: Arc<HashMap<String, String>>,
     /// Serializes cache fills so two requests don't download the same pack.
     fill: Arc<Mutex<()>>,
+}
+
+/// The request's grants with a JSON body's `egress_grants` added (the gateway sends them there when
+/// the call names its packs in the body).
+fn body_grants(cfg: &Cfg, body: &[u8]) -> Cfg {
+    #[derive(serde::Deserialize)]
+    struct Grants {
+        #[serde(default)]
+        egress_grants: HashMap<String, String>,
+    }
+    match serde_json::from_slice::<Grants>(body) {
+        Ok(g) if !g.egress_grants.is_empty() => {
+            let mut all = (*cfg.grants).clone();
+            all.extend(g.egress_grants);
+            Cfg { grants: Arc::new(all), ..cfg.clone() }
+        }
+        _ => cfg.clone(),
+    }
+}
+
+/// A GET of `key` from the gateway's /internal: the request's token, and its grant for the key's
+/// storage prefix when it has one (another repository's: a fork's ancestors, a search's page).
+pub(crate) fn internal_get(cfg: &Cfg, url: &str, key: &str) -> ureq::RequestBuilder<ureq::typestate::WithoutBody> {
+    let prefix = key.strip_prefix("search/").unwrap_or(key).split('/').next().unwrap_or("");
+    let r = ureq::get(url).header("x-githost-egress", &cfg.egress);
+    match cfg.grants.get(prefix) {
+        Some(g) => r.header("x-githost-grant", g),
+        None => r,
+    }
 }
 
 fn main() {
@@ -88,7 +120,7 @@ fn main() {
     let proxy = std::env::var("GITHOST_PROXY_KEY").expect("GITHOST_PROXY_KEY");
     std::fs::create_dir_all(&data).expect("data dir");
     markdown::init_proxy(&proxy).expect("GITHOST_PROXY_KEY: 64 hex digits");
-    let cfg = Cfg { data, gateway, inbound, egress: String::new(), fill: Arc::default() };
+    let cfg = Cfg { data, gateway, inbound, egress: String::new(), grants: Arc::default(), fill: Arc::default() };
     highlight::warm();
     let server = tiny_http::Server::http(&listen).expect("listen");
     println!("engine listening on {}", server.server_addr().to_ip().expect("ip address"));
@@ -199,7 +231,13 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
         return;
     }
     // This request's calls to the gateway carry its egress token, and nothing else.
-    let cfg = &Cfg { egress: header(&req, "x-githost-egress").unwrap_or_default().to_string(), ..cfg.clone() };
+    let grants = header(&req, "x-githost-egress-grants")
+        .unwrap_or_default()
+        .split(',')
+        .filter_map(|g| g.split_once(':'))
+        .map(|(p, g)| (p.to_owned(), g.to_owned()))
+        .collect();
+    let cfg = &Cfg { egress: header(&req, "x-githost-egress").unwrap_or_default().to_string(), grants: Arc::new(grants), ..cfg.clone() };
     // What the engine holds in memory now and at most since it started (engine-ceiling: a
     // container's size is the peak of what it serves).
     if url == "/memory" {
@@ -213,6 +251,7 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
             if let Err(e) = req.as_reader().read_to_end(&mut body) {
                 return respond_json(req, 400, &serde_json::json!({"error": e.to_string()}));
             }
+            let cfg = &body_grants(cfg, &body);
             let (status, v) = search::handle(cfg, &repo, &op, &body);
             return respond_json(req, status, &v);
         }
@@ -223,6 +262,7 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
         if let Err(e) = req.as_reader().read_to_end(&mut body) {
             return respond_json(req, 400, &serde_json::json!({"error": e.to_string()}));
         }
+        let cfg = &body_grants(cfg, &body);
         return respond_api(req, code::handle(cfg, &action, &body));
     }
     let (repo, action) = match parts.as_slice() {
@@ -356,6 +396,7 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
         respond_json(req, 400, &serde_json::json!({"error": e.to_string()}));
         return;
     }
+    let cfg = &body_grants(cfg, &body);
     match action.as_str() {
         "upload-pack" => {
             let keys: Vec<String> = header(&req, "x-githost-packs")
@@ -526,9 +567,7 @@ fn index_in(pack_dir: &Path, reader: &mut dyn std::io::BufRead) -> Res<gix_pack:
 /// Download the pack stored under `key` from the gateway and index it into the cache, as it
 /// arrives: the indexer's file is the only copy (a failed download leaves none).
 fn fetch_and_index(cfg: &Cfg, repo: &str, key: &str) -> Res<gix_pack::bundle::write::Outcome> {
-    let resp = ureq::get(format!("{}/internal/packs/{}", cfg.gateway, key))
-        .header("x-githost-egress", &cfg.egress)
-        .call()?;
+    let resp = internal_get(cfg, &format!("{}/internal/packs/{}", cfg.gateway, key), key).call()?;
     index_into(cfg, repo, &mut BufReader::with_capacity(1 << 20, resp.into_body().into_reader()))
 }
 
@@ -2335,7 +2374,7 @@ mod drop_merged_tests {
     #[test]
     fn drops_merged_packs_but_not_kept_or_output() {
         let data = std::env::temp_dir().join(format!("drop-merged-{}", std::process::id()));
-        let cfg = Cfg { data: data.clone(), gateway: String::new(), inbound: String::new(), egress: String::new(), fill: Arc::default() };
+        let cfg = Cfg { data: data.clone(), gateway: String::new(), inbound: String::new(), egress: String::new(), grants: Arc::default(), fill: Arc::default() };
         let (r, k) = ("r", |n: &str| format!("r/{n}.pack"));
         put(&cfg, r, &k("kept"), "aaaa");
         put(&cfg, r, &k("m1"), "bbbb");
@@ -2378,7 +2417,7 @@ mod staging_tests {
     fn live_list_adopts_staged_pack_without_fetching() {
         let data = std::env::temp_dir().join(format!("adopt-{}", std::process::id()));
         // No gateway: a fetch from R2 would fail, so success means the staged pack was adopted.
-        let cfg = Cfg { data: data.clone(), gateway: "http://127.0.0.1:1".into(), inbound: String::new(), egress: String::new(), fill: Arc::default() };
+        let cfg = Cfg { data: data.clone(), gateway: "http://127.0.0.1:1".into(), inbound: String::new(), egress: String::new(), grants: Arc::default(), fill: Arc::default() };
         let (r, key) = ("r", "r/1-a.pack".to_string());
         let st = stage(&cfg, r, &key, "abcd");
         ensure_packs(&cfg, r, std::slice::from_ref(&key)).unwrap();
@@ -2391,7 +2430,7 @@ mod staging_tests {
     #[test]
     fn sweep_drops_only_old_stages() {
         let data = std::env::temp_dir().join(format!("sweep-{}", std::process::id()));
-        let cfg = Cfg { data: data.clone(), gateway: String::new(), inbound: String::new(), egress: String::new(), fill: Arc::default() };
+        let cfg = Cfg { data: data.clone(), gateway: String::new(), inbound: String::new(), egress: String::new(), grants: Arc::default(), fill: Arc::default() };
         let r = "r";
         let old = stage(&cfg, r, "r/1-old.pack", "aaaa");
         let new = stage(&cfg, r, "r/2-new.pack", "bbbb");

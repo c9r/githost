@@ -4,13 +4,13 @@ import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import {
   EGRESS_TOKEN_MS,
-  EgressTooWide,
-  MAX_EGRESS_PREFIXES,
   engineInbound,
   engineProxyKey,
-  mintEgressToken,
+  grantsHeader,
+  mintEgress,
   readsNamed,
   verifyEgressToken,
+  verifyGrant,
 } from "../src/engine-auth";
 import { internal } from "../src/internal";
 import { packKey } from "../src/packstore";
@@ -20,12 +20,11 @@ const E = { INTERNAL_SECRET: "k".repeat(64) };
 describe("egress tokens", () => {
   it("verify with their claims until they expire, under this secret only", async () => {
     const t0 = 1_000_000;
-    const tok = (await mintEgressToken(E, "r1", ["r9", "bad/x"], t0))!;
+    const { token: tok } = (await mintEgress(E, "r1", ["r9", "bad/x"], t0))!;
     expect(tok.startsWith("gee_")).toBe(true);
-    expect(await verifyEgressToken(E, tok, t0 + 1)).toEqual({
-      v: 1,
+    expect(await verifyEgressToken(E, tok, t0 + 1)).toMatchObject({
+      v: 2,
       w: "r1",
-      r: ["r1", "r9"],
       exp: t0 + EGRESS_TOKEN_MS,
     });
     expect(
@@ -37,7 +36,7 @@ describe("egress tokens", () => {
     expect(await verifyEgressToken({}, tok, t0 + 1)).toBeUndefined();
     // Any edit to the claims or the mac.
     const [body, mac] = tok.split(".");
-    const other = (await mintEgressToken(E, "r2", [], t0))!.split(".")[0];
+    const other = (await mintEgress(E, "r2", [], t0))!.token.split(".")[0];
     expect(
       await verifyEgressToken(E, `${other}.${mac}`, t0 + 1),
     ).toBeUndefined();
@@ -48,26 +47,32 @@ describe("egress tokens", () => {
   });
 
   it("aren't minted without a secret or for a key that isn't one", async () => {
-    expect(await mintEgressToken({}, "r1", [])).toBeUndefined();
-    expect(await mintEgressToken(E, "a/b", [])).toBeUndefined();
-    expect(await mintEgressToken(E, "", [])).toBeUndefined();
+    expect(await mintEgress({}, "r1", [])).toBeUndefined();
+    expect(await mintEgress(E, "a/b", [])).toBeUndefined();
+    expect(await mintEgress(E, "", [])).toBeUndefined();
   });
 
-  it("carry up to the cap, and past it aren't minted, with an error that names it", async () => {
-    const most = Array.from(
-      { length: MAX_EGRESS_PREFIXES - 1 },
-      (_, i) => `p${i}`,
+  it("grant each named prefix, at any count, bound to the call and the prefix", async () => {
+    // Past the 256 the token once carried: 1,000 prefixes, as a fork 1,000 deep would name.
+    const many = Array.from({ length: 1000 }, (_, i) => `r${i + 2}`);
+    const a = (await mintEgress(E, "r1", [...many, "r1", "bad/x"]))!;
+    const b = (await mintEgress(E, "r1", many))!;
+    // The token's size doesn't grow with them; its own prefix needs no grant.
+    expect(a.token.length).toBe((await mintEgress(E, "r1", []))!.token.length);
+    expect(a.grants.size).toBe(1000);
+    expect(a.grants.has("r1")).toBe(false);
+    const ca = (await verifyEgressToken(E, a.token))!;
+    for (const p of [many[0]!, many[499]!, many[999]!])
+      expect(await verifyGrant(E, ca, p, a.grants.get(p)!)).toBe(true);
+    // A grant is for its prefix, and for its call: not another prefix, not another call's.
+    expect(await verifyGrant(E, ca, many[1]!, a.grants.get(many[0]!)!)).toBe(
+      false,
     );
-    const tok = (await mintEgressToken(E, "r1", most))!;
-    expect((await verifyEgressToken(E, tok))!.r).toHaveLength(
-      MAX_EGRESS_PREFIXES,
+    expect(await verifyGrant(E, ca, many[0]!, b.grants.get(many[0]!)!)).toBe(
+      false,
     );
-    await expect(
-      mintEgressToken(E, "r1", [...most, "one-more"]),
-    ).rejects.toThrow(EgressTooWide);
-    await expect(
-      mintEgressToken(E, "r1", [...most, "one-more"]),
-    ).rejects.toThrow(`cap of ${MAX_EGRESS_PREFIXES}`);
+    expect(await verifyGrant(E, ca, many[0]!, "")).toBe(false);
+    expect(grantsHeader(a.grants).split(",")).toHaveLength(1000);
   });
 });
 
@@ -152,23 +157,30 @@ describe("/internal with an egress token", () => {
     await env.PACKS.put(packKey("r1/a.pack"), "aaaa");
     await env.PACKS.put(packKey("r2/b.pack"), "bbbb");
     await env.PACKS.put(packKey("r3/c.pack"), "cccc");
-    const tok = (await mintEgressToken(env, "r1", ["r2"]))!;
+    const eg = (await mintEgress(env, "r1", ["r2"]))!;
+    const tok = eg.token;
     const egress = { "x-githost-egress": tok };
+    const granted = { ...egress, "x-githost-grant": eg.grants.get("r2")! };
     // Reads: its own and the named; not another's.
     expect(await call("GET", "/internal/packs/r1/a.pack", egress)).toBe(200);
-    expect(await call("GET", "/internal/packs/r2/b.pack", egress)).toBe(200);
+    expect(await call("GET", "/internal/packs/r2/b.pack", granted)).toBe(200);
+    // Without its grant, or with r2's grant for r3: no.
+    expect(await call("GET", "/internal/packs/r2/b.pack", egress)).toBe(403);
+    expect(await call("GET", "/internal/packs/r3/c.pack", granted)).toBe(403);
     expect(await call("GET", "/internal/packs/r3/c.pack", egress)).toBe(403);
     expect(await call("GET", "/internal/search/r3/1.seg", egress)).toBe(403);
     // Writes: its own only, even where it may read.
     expect(await call("PUT", "/internal/packs/r1/n.pack", egress, "x")).toBe(
       201,
     );
-    expect(await call("PUT", "/internal/packs/r2/n.pack", egress, "x")).toBe(
+    expect(await call("PUT", "/internal/packs/r2/n.pack", granted, "x")).toBe(
       403,
     );
-    expect(await call("DELETE", "/internal/packs/r2/b.pack", egress)).toBe(403);
+    expect(await call("DELETE", "/internal/packs/r2/b.pack", granted)).toBe(
+      403,
+    );
     expect(
-      await call("POST", "/internal/packs/r2/n.pack/uploads", egress),
+      await call("POST", "/internal/packs/r2/n.pack/uploads", granted),
     ).toBe(403);
     expect(await env.PACKS.head(packKey("r2/b.pack"))).not.toBeNull();
     // Nothing outside storage.

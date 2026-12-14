@@ -8,6 +8,7 @@ import {
   isEgressToken,
   prefixOf,
   verifyEgressToken,
+  verifyGrant,
 } from "./engine-auth";
 import {
   PART,
@@ -82,17 +83,28 @@ export async function internal(
     if (url.pathname === "/internal/mirror/sync" && req.method === "POST")
       return mirrorSync(env);
   }
-  /** With a token: reads under any prefix it names, writes only under its own repository's. */
-  const allowed = (key: string, write: boolean) => {
+  /** With a token: writes only under its own repository's prefix; reads there, or under a
+   * prefix this call holds a grant for (`x-githost-grant`, engine-auth.ts). */
+  const allowed = async (key: string, write: boolean) => {
     if (scope === undefined) return true;
     const p = prefixOf(key);
-    return p !== undefined && (write ? p === scope.w : scope.r.includes(p));
+    if (p === undefined) return false;
+    if (p === scope.w) return true;
+    return (
+      !write &&
+      (await verifyGrant(
+        env,
+        scope,
+        p,
+        req.headers.get("x-githost-grant") ?? "",
+      ))
+    );
   };
   const imp = /^\/internal\/imports\/(.+)$/.exec(url.pathname)?.[1];
   if (imp !== undefined && req.method === "GET") {
     if (!validImportObject(imp))
       return new Response("not found\n", { status: 404 });
-    if (!allowed(imp, false)) return forbidden();
+    if (!(await allowed(imp, false))) return forbidden();
     const obj = await env.PACKS.get(importKey(imp));
     if (obj === null) return new Response("not found\n", { status: 404 });
     return objectResponse(obj);
@@ -107,7 +119,8 @@ export async function internal(
   if (kind === "packs" ? !validPackKey(key) : !validSegmentKey(key))
     return new Response("not found\n", { status: 404 });
   const isUpload = url.pathname.includes("/uploads");
-  if (!allowed(key, isUpload || req.method !== "GET")) return forbidden();
+  if (!(await allowed(key, isUpload || req.method !== "GET")))
+    return forbidden();
   const packKey =
     kind === "packs" ? storedPackKey : (k: string) => `search/${k}`;
   const sized = (): number | Response => {
