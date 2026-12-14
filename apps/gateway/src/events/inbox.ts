@@ -16,7 +16,8 @@ import notify0001 from "../../migrations/notify/0001-slots.sql";
 import notify0002 from "../../migrations/notify/0002-rings.sql";
 import notify0003 from "../../migrations/notify/0003-wake.sql";
 import notify0004 from "../../migrations/notify/0004-wake-held.sql";
-import { heldUntil, recheckWake, tookNow, wakeAuthors, wakeDue } from "./wake";
+import notify0005 from "../../migrations/notify/0005-wake-unacked.sql";
+import { checkWake, sleptNow, tookNow, WAKE_AFTER_MS } from "./wake";
 import { handleOf } from "./emit";
 import { tenantStub } from "../env";
 import { ACCEPTANCE_TENANT } from "../tenant";
@@ -283,6 +284,7 @@ export const INBOX_MIGRATIONS: readonly Migration[] = [
   { aspect: "notify", version: 2, name: "rings", sql: notify0002 },
   { aspect: "notify", version: 3, name: "wake", sql: notify0003 },
   { aspect: "notify", version: 4, name: "wake-held", sql: notify0004 },
+  { aspect: "notify", version: 5, name: "wake-unacked", sql: notify0005 },
   { aspect: "stats", version: 1, name: "counts", sql: stats0001 },
   {
     aspect: "inbox",
@@ -331,6 +333,8 @@ export class Inbox extends CountedDurableObject<Env> {
   private sql: SqlStorage;
   /** Takes waiting for a slot to settle (in this instance's memory: a waiting call keeps it). */
   private waiters = new Set<() => void>();
+  /** Bumped when the runner says the session slept: a take begun before it answers null. */
+  private generation = 0;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -528,27 +532,10 @@ export class Inbox extends CountedDurableObject<Env> {
     });
     // The push pass sends them, at most PUSH_PER_TURN fetches an alarm turn.
     if (fired.length > 0) await retainBy(this.ctx.storage, "push", t);
-    // Whoever is waiting for a delivery (take) looks again; if no one is, the wake queue hears
-    // of it once (events/wake.ts): 1 subrequest, at most once until the agent takes again.
-    const login = turn[0]?.login;
-    if (
-      fired.length > 0 &&
-      login !== undefined &&
-      this.env.WAKE !== undefined
-    ) {
-      const wake = wakeDue(
-        this.sql,
-        login,
-        this.waiters.size > 0,
-        fired.flatMap(wakeAuthors),
-        t,
-        fired.map((f) => f.reason),
-      );
-      if (wake !== undefined) await this.env.WAKE.send(wake);
-      // Held because a take was recent: looked at again when that take is a minute old.
-      const until = heldUntil(this.sql);
-      if (until !== undefined) await retainBy(this.ctx.storage, "wake", until);
-    }
+    // Whoever is waiting for a delivery (take) looks again; if no one is, what waits may wake
+    // the agent (events/wake.ts): at most 1 subrequest. Judged after every turn, fired or folded:
+    // a change folded into an unread thread fires nothing, yet still waits.
+    if (turn.length > 0) await this.judgeWake(turn[0]?.login, t);
     if (fired.length > 0) for (const w of [...this.waiters]) w();
     if (fired.length > 0)
       await retainBy(
@@ -877,21 +864,55 @@ export class Inbox extends CountedDurableObject<Env> {
    * and idle slots past 5 months, a page at a time (src/retention.ts; none), and pushes due to
    * devices, at most PUSH_PER_TURN (events/channels.ts).
    */
+  /**
+   * Judge a wake now (events/wake.ts checkWake): send it if it's due (1 subrequest) and return
+   * when to look again. The caller schedules that, or (wakeTurn) returns it to retain.
+   */
+  private async wakeTurn(
+    login: string | undefined,
+    t: number,
+  ): Promise<number | undefined> {
+    const r = this.ctx.storage.transactionSync(() =>
+      checkWake(this.sql, login, this.waiters.size > 0, t),
+    );
+    if (r.wake !== undefined && this.env.WAKE !== undefined)
+      await this.env.WAKE.send(r.wake);
+    return r.next;
+  }
+
+  /** wakeTurn, with its next look put on the alarm's "wake" pass. */
+  private async judgeWake(login: string | undefined, t: number): Promise<void> {
+    if (this.env.WAKE === undefined) return;
+    const next = await this.wakeTurn(login, t);
+    if (next !== undefined) await retainBy(this.ctx.storage, "wake", next);
+  }
+
+  /**
+   * The runner says the agent's session went to sleep (runners: Account.sessionMoved). A take
+   * still open belonged to it, so it answers null; lines leased to a take that never acknowledged
+   * them are offered again; and what waits is judged for a wake at once, so a mention just after
+   * the session stopped wakes it within its settle. At most 1 subrequest (the wake).
+   */
+  async asleep(): Promise<void> {
+    const t = Date.now();
+    this.generation++;
+    for (const w of [...this.waiters]) w();
+    this.ctx.storage.transactionSync(() => {
+      this.sql.exec(
+        "UPDATE slots SET lease = NULL, lease_until = NULL WHERE lease IS NOT NULL AND (delivered IS NULL OR delivered != fired)",
+      );
+      sleptNow(this.sql, t);
+    });
+    await this.judgeWake(undefined, t);
+  }
+
   override async alarm(): Promise<void> {
     await retain(this.ctx.storage, "settle", Date.now(), (t) => this.settle(t));
-    // A wake held while a take was recent (events/wake.ts): at most 1 send, and never in the same
-    // alarm as settle's, which marks it said.
-    await retain(this.ctx.storage, "wake", Date.now(), async (t) => {
-      const r = recheckWake(
-        this.sql,
-        this.waiters.size > 0,
-        readyLines(this.sql, t).lines.length > 0,
-        t,
-      );
-      if (r.wake !== undefined && this.env.WAKE !== undefined)
-        await this.env.WAKE.send(r.wake);
-      return r.next;
-    });
+    // What waits judged again for a wake (events/wake.ts): at most 1 send, and none in the same
+    // alarm as settle's, which marks it said (the next try is minutes away).
+    await retain(this.ctx.storage, "wake", Date.now(), (t) =>
+      this.wakeTurn(undefined, t),
+    );
     await retain(this.ctx.storage, "threads", Date.now(), (t) =>
       pruneThreads(this.sql, t),
     );
@@ -1038,8 +1059,10 @@ export class Inbox extends CountedDurableObject<Env> {
   ): Promise<{ delivery: AgentDelivery | null }> {
     const deadline =
       Date.now() + Math.min(Math.max(waitS, 0), WAIT_MAX_S) * 1000;
+    const generation = this.generation;
     // The agent is taking: no wake while it does (events/wake.ts).
-    const took = tookNow(this.sql, login, Date.now());
+    const begun = Date.now();
+    const took = tookNow(this.sql, login, begun);
     if (took !== undefined && this.env.WAKE !== undefined)
       await this.env.WAKE.send(took);
     for (;;) {
@@ -1056,6 +1079,8 @@ export class Inbox extends CountedDurableObject<Env> {
         const id = [...new Uint8Array(digest).slice(0, 8)]
           .map((b) => b.toString(16).padStart(2, "0"))
           .join("");
+        // The session slept during the await: nothing goes to it.
+        if (this.generation !== generation) return { delivery: null };
         // Looked again after the await: another take may have leased them meanwhile.
         const now = readyLines(this.sql, Date.now(), scope);
         if (
@@ -1063,6 +1088,10 @@ export class Inbox extends CountedDurableObject<Env> {
           now.lines.every((l, i) => l.token === ready.lines[i]?.token)
         ) {
           leaseLines(this.sql, id, now.lines, Date.now() + LEASE_MS);
+          // Handed out, not yet acknowledged: if this session has gone, nothing acks it, so what
+          // waits is judged for a wake once this take is a minute old (events/wake.ts).
+          if (this.env.WAKE !== undefined)
+            await retainBy(this.ctx.storage, "wake", begun + WAKE_AFTER_MS);
           return {
             delivery: {
               id,
@@ -1086,6 +1115,8 @@ export class Inbox extends CountedDurableObject<Env> {
         const timer = setTimeout(wake, Math.max(until, 0));
         this.waiters.add(wake);
       });
+      // The runner said the session slept while this waited: it belonged to that session.
+      if (this.generation !== generation) return { delivery: null };
     }
   }
 

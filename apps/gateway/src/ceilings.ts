@@ -19,8 +19,10 @@ export const CEILINGS = {
   // Alarm ≤ 14: DELIVER_HOMES receives, the facts query, forgetFacts, the reach page, and a resync
   // page or the quiet-loss check's CHECK_CALLS (3) sources.
   Tenant: 16,
-  // Alarm ≤ 9: settle's one readersOf, then the push pass's PUSH_PER_TURN sends, one fetch each.
-  // RPC ≤ 1: deliver settles inline (one readersOf) only with NOTIFY_SETTLE=0; else local storage.
+  // Alarm ≤ 10: settle's one readersOf, one wake (events/wake.ts: settle's or the wake pass's,
+  // never both), then the push pass's PUSH_PER_TURN sends, one fetch each.
+  // RPC ≤ 2: deliver settles inline (one readersOf, one wake) only with NOTIFY_SETTLE=0; else
+  // local storage. take ≤ 1 (the first after a wake says it took), asleep ≤ 1 (a wake).
   Inbox: 16,
   // Alarm ≤ 8: TELL_PER_ALARM moves told to agents' Account DOs. RPC ≤ 2: take, ack, state and
   // report tell TELL_INLINE (src/runners/runner-queue.ts).
