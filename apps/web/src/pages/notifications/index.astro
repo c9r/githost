@@ -187,6 +187,11 @@ const RECENT = 100;
 const bounded = recent.length >= RECENT;
 const countText = (n: number) => (bounded ? `${n}+` : String(n));
 const countTitle = bounded ? `At least: counted from your newest ${RECENT} notifications` : undefined;
+// Messages and account notices come 20 at a time (…/user/notices): a full read says "20+".
+const NOTICES = 20;
+const noticesCut = noRepo.length >= NOTICES;
+const noticeCount = (n: number) => (noticesCut ? `${n}+` : String(n));
+const noticeTitle = noticesCut ? `At least: from your newest ${NOTICES} messages and notices` : undefined;
 ---
 <Layout title="Notifications" section={null}>
   <PageHeader title="Notifications" description="Pull requests, issues and runs you take part in, newest first.">
@@ -228,7 +233,7 @@ const countTitle = bounded ? `At least: counted from your newest ${RECENT} notif
         <section class="nt-group" aria-labelledby="g-messages">
           <div class="nt-group-head">
             <h2 id="g-messages">Messages</h2>
-            <span class="nt-group-n">{messages.length}</span>
+            <span class="nt-group-n" title={noticeTitle}>{noticeCount(messages.length)}</span>
           </div>
           <ul class="nt-rows">
             {messages.map((t) => {
@@ -274,7 +279,7 @@ const countTitle = bounded ? `At least: counted from your newest ${RECENT} notif
         <section class="nt-group" aria-labelledby="g-account">
           <div class="nt-group-head">
             <h2 id="g-account">Your account</h2>
-            <span class="nt-group-n">{notices.length}</span>
+            <span class="nt-group-n" title={noticeTitle}>{noticeCount(notices.length)}</span>
           </div>
           <ul class="nt-rows">
             {notices.map((t) => (

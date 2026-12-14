@@ -131,14 +131,15 @@ const decider = by ? (by.pusher?.login ?? by.author.login ?? by.author.name) : u
 const deciderKind = by ? (by.pusher ? (by.pusher.kind === "agent" ? "agent" : "user") : by.author.kind === "unknown" ? undefined : by.author.kind) : undefined;
 const isObject = (j: unknown): j is { [key: string]: unknown } => typeof j === "object" && j !== null;
 // The file's text, rendered; and for whoever can decide, who could take it instead (writers: "Hand to…").
-const [doc, writers] = await Promise.all([
+// Past the first 100 people, Hand to… takes a typed login, those writers as suggestions.
+const [doc, { writers, cut: writersCut }] = await Promise.all([
   d.body.trim() !== "" ? api.readme(name, { path }).catch(() => null) : Promise.resolve(null),
   d.viewer.can_decide
     ? api
         .people(name, { per_page: 100 })
-        .then((r) => r.items.filter(isObject).map(personOf).flatMap((p) => (p !== undefined && p.role !== "read" && p.role !== "triage" && !d.for.includes(p.login) ? [p] : [])))
-        .catch(() => [])
-    : Promise.resolve([]),
+        .then((r) => ({ cut: r.items.length >= 100, writers: r.items.filter(isObject).map(personOf).flatMap((p) => (p !== undefined && p.role !== "read" && p.role !== "triage" && !d.for.includes(p.login) ? [p] : [])) }))
+        .catch(() => ({ cut: false, writers: [] }))
+    : Promise.resolve({ cut: false, writers: [] }),
 ]);
 // Two to four options are all buttons; past four, the recommended one leads and the rest fold under "Other options…".
 const shown = d.options.length <= 4 ? d.options : d.options.filter((o) => o === d.recommend || o === decided);
@@ -245,7 +246,9 @@ const crumbs = [
               <input type="hidden" name="action" value="hand" />
               <input type="hidden" name="base" value={base} />
               <label for="dc-to">Someone with write access decides instead</label>
-              {writers.length > 0 ? (
+              {writersCut ? (
+                <><input id="dc-to" name="to" type="text" required autocomplete="off" placeholder="A login" list="dc-writers" /><datalist id="dc-writers">{writers.map((p) => <option value={p.login} />)}</datalist></>
+              ) : writers.length > 0 ? (
                 <select id="dc-to" name="to" required>
                   {writers.map((p) => <option value={p.login}>{p.login}{p.type === "Bot" ? " (agent)" : ""}</option>)}
                 </select>

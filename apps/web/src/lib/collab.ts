@@ -654,15 +654,21 @@ export function collabApi({ call, list, repo, seg, error }: Wire) {
       ),
     /** The first 100 labels; `q` (ours) narrows them by name on the server, past the first page. */
     labels: (r: string, q = "") =>
-      list<Label>(`${repo(r)}/labels`, { per_page: 100, q: q || undefined }),
+      list<Label>(`${repo(r)}/labels`, {
+        per_page: 100,
+        q: q !== "" ? q : undefined,
+      }),
     milestones: (r: string, state = "open", q = "") =>
       list<Milestone>(`${repo(r)}/milestones`, {
         state,
         per_page: 100,
-        q: q || undefined,
+        q: q !== "" ? q : undefined,
       }),
     assignees: (r: string, q = "") =>
-      list<User>(`${repo(r)}/assignees`, { per_page: 100, q: q || undefined }),
+      list<User>(`${repo(r)}/assignees`, {
+        per_page: 100,
+        q: q !== "" ? q : undefined,
+      }),
 
     pulls: (
       r: string,
