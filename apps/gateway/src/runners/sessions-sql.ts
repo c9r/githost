@@ -9,12 +9,14 @@ import type { Migration } from "../migrate";
 import sessions0001 from "../../migrations/sessions/0001-sessions.sql";
 import sessions0002 from "../../migrations/sessions/0002-unheard.sql";
 import sessions0003 from "../../migrations/sessions/0003-goal-set.sql";
+import sessions0004 from "../../migrations/sessions/0004-goal-version.sql";
 import type { Goal, SessionState } from "./runners";
 
 export const migrations: readonly Migration[] = [
   { aspect: "sessions", version: 1, name: "sessions", sql: sessions0001 },
   { aspect: "sessions", version: 2, name: "unheard", sql: sessions0002 },
   { aspect: "sessions", version: 3, name: "goal-set", sql: sessions0003 },
+  { aspect: "sessions", version: 4, name: "goal-version", sql: sessions0004 },
 ];
 
 /** Sessions an agent keeps (newest); older ended ones go as new ones start. */
@@ -43,6 +45,10 @@ export interface SessionRow {
   /** When the goal (and message) was last set, and by whom: at start, started_at and started_by. */
   readonly goalSetAt: number;
   readonly goalSetBy: string;
+  /** Times the goal was set anew: 0 at start. */
+  readonly goalVersion: number;
+  /** Who asked it to end (stop, renew): null when the runner ended it, or it hasn't. */
+  readonly endedBy: string | null;
 }
 
 /**
@@ -74,6 +80,8 @@ type Db = {
   unheard_at: number | null;
   goal_set_at: number | null;
   goal_set_by: string | null;
+  goal_version: number;
+  ended_by: string | null;
 };
 
 const rowOf = (r: Db): SessionRow => ({
@@ -95,6 +103,8 @@ const rowOf = (r: Db): SessionRow => ({
   unheardAt: r.unheard_at,
   goalSetAt: r.goal_set_at ?? r.started_at,
   goalSetBy: r.goal_set_by ?? r.started_by,
+  goalVersion: r.goal_version,
+  endedBy: r.ended_by,
 });
 
 export function get(sql: SqlStorage, id: string): SessionRow | undefined {
@@ -175,6 +185,8 @@ export function move(
     why?: string | null | undefined;
     nativeId?: string | null | undefined;
     workdir?: string | null | undefined;
+    /** Who asked it to stop (moving to stopping): its ended_by. */
+    by?: string | undefined;
   } = {},
 ): SessionRow | undefined {
   const before = get(sql, id);
@@ -194,7 +206,8 @@ export function move(
        state = ?, since = CASE WHEN state = ? THEN since ELSE ? END,
        native_id = coalesce(?, native_id), workdir = coalesce(?, workdir),
        ended_at = CASE WHEN ? = 'ended' THEN ? ELSE ended_at END,
-       ended_why = CASE WHEN ? = 'ended' THEN ? ELSE ended_why END
+       ended_why = CASE WHEN ? = 'ended' THEN ? ELSE ended_why END,
+       ended_by = coalesce(ended_by, ?)
      WHERE id = ?`,
     to,
     to,
@@ -206,6 +219,7 @@ export function move(
     now,
     to,
     o.why ?? null,
+    o.by ?? null,
     id,
   );
   return get(sql, id);
@@ -219,7 +233,7 @@ export function setGoal(
 ): boolean {
   return (
     sql.exec(
-      "UPDATE sessions SET goal = ?, message = ?, goal_set_at = ?, goal_set_by = ? WHERE id = ? AND state IN ('starting', 'running', 'asleep')",
+      "UPDATE sessions SET goal = ?, message = ?, goal_set_at = ?, goal_set_by = ?, goal_version = goal_version + 1 WHERE id = ? AND state IN ('starting', 'running', 'asleep')",
       o.goal !== null ? JSON.stringify(o.goal) : null,
       o.message,
       o.now,

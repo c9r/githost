@@ -195,6 +195,7 @@ describe("starting an agent on a runner", () => {
     expect((ended.sessions as J[])[0]).toMatchObject({
       state: "ended",
       ended_why: "stopped",
+      ended_by: "ss-maya",
     });
     expect(await listed(person, agent)).toMatchObject({ state: "none" });
   });
@@ -208,7 +209,7 @@ describe("starting an agent on a runner", () => {
       person,
     );
     const id = String(s.id);
-    expect(s).toMatchObject({ goal_set_by: "ss-ines" });
+    expect(s).toMatchObject({ goal_set_by: "ss-ines", goal_version: 0 });
     expect(s.goal_set_at).toBe(s.started_at);
     await ack(runner, (await take(runner))!, { ok: true });
     const path = `/api/v3/users/${agent}/sessions/${id}`;
@@ -230,6 +231,7 @@ describe("starting an agent on a runner", () => {
       goal: { repo: "ss-ines/notes", path: "TODO.md" },
       message: "Now this.",
       goal_set_by: "ss-ines",
+      goal_version: 1,
       waking: false,
     });
     expect(await take(runner)).toBeNull();
@@ -248,6 +250,7 @@ describe("starting an agent on a runner", () => {
     expect(await ok("PATCH", path, { goal: null }, person)).toMatchObject({
       goal: null,
       message: null,
+      goal_version: 2,
       waking: true,
     });
     const w = (await take(runner))!;
@@ -263,10 +266,11 @@ describe("starting an agent on a runner", () => {
 
   it("renews: the old session stops and the new one starts in its folder, on its runner", async () => {
     const { person, agent, runnerId, runner } = await setup("ss-ren");
+    const goal = { repo: "ss-ren/notes", number: 3 };
     const s = await ok(
       "POST",
       `/api/v3/users/${agent}/sessions`,
-      { runner: runnerId },
+      { runner: runnerId, goal },
       person,
     );
     await ack(runner, (await take(runner))!, { ok: true, native_id: "old" });
@@ -276,24 +280,36 @@ describe("starting an agent on a runner", () => {
       { message: "Bring your record current first." },
       person,
     );
+    // Left out, the goal carries over.
     expect(fresh).toMatchObject({
       state: "starting",
       renews: s.id,
       runner: runnerId,
+      goal,
     });
     const job = (await take(runner))!;
     expect(job).toMatchObject({
       kind: "fresh",
       session: fresh.id,
       ends: s.id,
+      goal,
       message: "Bring your record current first.",
     });
     await ack(runner, job, { ok: true, native_id: "new" });
     const all = (await sessions(person, agent)).sessions as J[];
-    expect(all.map((x) => [x.id, x.state, x.ended_why])).toEqual([
-      [fresh.id, "running", null],
-      [s.id, "ended", "renewed"],
+    expect(all.map((x) => [x.id, x.state, x.ended_why, x.ended_by])).toEqual([
+      [fresh.id, "running", null, null],
+      [s.id, "ended", "renewed", "ss-ren"],
     ]);
+    // A null goal clears it.
+    const cleared = await ok(
+      "POST",
+      `/api/v3/users/${agent}/sessions/${String(fresh.id)}/renew`,
+      { goal: null },
+      person,
+    );
+    expect(cleared.goal).toBeNull();
+    expect((await take(runner))!.goal).toBeUndefined();
   });
 
   it("only its person or chain may start it, and only on its owner's runner; a refused start leaves nothing live", async () => {
