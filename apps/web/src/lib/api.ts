@@ -1072,9 +1072,13 @@ export function api(
   }
 
   /** A body as text with its answer's headers (a session's transcript: ndjson, paged by Link). */
-  async function raw(path: string): Promise<{ text: string; headers: Headers }> {
+  async function raw(
+    path: string,
+  ): Promise<{ text: string; headers: Headers }> {
     budget?.spend(`API GET ${path}`);
-    const headers = new Headers({ accept: "application/x-ndjson, application/json" });
+    const headers = new Headers({
+      accept: "application/x-ndjson, application/json",
+    });
     if (given(session)) headers.set("authorization", `Bearer ${session}`);
     let res: Response;
     try {

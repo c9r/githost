@@ -15,7 +15,18 @@ export type Row =
   /** What the session said. */
   | { kind: "said"; n: number; at: number | null; text: string }
   /** A tool it used: its name, one line saying what with, the input, and its answer when it came. */
-  | { kind: "tool"; n: number; at: number | null; id: string; name: string; what: string; input: string; result: string | null; error: boolean; resultAt: number | null }
+  | {
+      kind: "tool";
+      n: number;
+      at: number | null;
+      id: string;
+      name: string;
+      what: string;
+      input: string;
+      result: string | null;
+      error: boolean;
+      resultAt: number | null;
+    }
   /** Its thinking, folded. */
   | { kind: "thought"; n: number; at: number | null; text: string }
   /** Anything else the harness logged (a summary, a compaction, a line it couldn't read). */
@@ -40,7 +51,11 @@ function textOf(c: unknown): string {
   if (typeof c === "string") return c;
   if (!Array.isArray(c)) return "";
   return c
-    .map((b) => (typeof b === "object" && b !== null && (b as Json).type === "text" ? s((b as Json).text) : ""))
+    .map((b) =>
+      typeof b === "object" && b !== null && (b as Json).type === "text"
+        ? s((b as Json).text)
+        : "",
+    )
     .filter((x) => x !== "")
     .join("\n\n");
 }
@@ -62,21 +77,30 @@ export function toolWhat(name: string, input: Json, cwd = ""): string {
     case "Edit":
     case "MultiEdit":
     case "NotebookEdit":
-      return rel(s(input.file_path) !== "" ? s(input.file_path) : s(input.notebook_path), cwd);
+      return rel(
+        s(input.file_path) !== "" ? s(input.file_path) : s(input.notebook_path),
+        cwd,
+      );
     case "Grep":
     case "Glob":
-      return s(input.pattern) + (s(input.path) !== "" ? ` in ${rel(s(input.path), cwd)}` : "");
+      return (
+        s(input.pattern) +
+        (s(input.path) !== "" ? ` in ${rel(s(input.path), cwd)}` : "")
+      );
     case "WebFetch":
       return s(input.url);
     case "WebSearch":
       return s(input.query);
     case "Task":
     case "Agent":
-      return s(input.description) !== "" ? s(input.description) : first(s(input.prompt));
+      return s(input.description) !== ""
+        ? s(input.description)
+        : first(s(input.prompt));
     case "TodoWrite":
       return Array.isArray(input.todos) ? `${input.todos.length} to-dos` : "";
   }
-  for (const v of Object.values(input)) if (typeof v === "string" && v !== "") return first(v);
+  for (const v of Object.values(input))
+    if (typeof v === "string" && v !== "") return first(v);
   return "";
 }
 
@@ -90,7 +114,15 @@ function resultText(c: unknown): string {
   if (typeof c === "string") return c;
   if (Array.isArray(c))
     return c
-      .map((b) => (typeof b === "object" && b !== null ? (s((b as Json).text) !== "" ? s((b as Json).text) : (b as Json).type === "image" ? "[image]" : "") : ""))
+      .map((b) =>
+        typeof b === "object" && b !== null
+          ? s((b as Json).text) !== ""
+            ? s((b as Json).text)
+            : (b as Json).type === "image"
+              ? "[image]"
+              : ""
+          : "",
+      )
       .join("\n");
   return "";
 }
@@ -100,7 +132,11 @@ function resultText(c: unknown): string {
  * `from`. `open` holds tool rows still waiting for their answer, by tool id, across pages: an answer
  * on a later page fills its row in place.
  */
-export function parse(text: string, from = 1, open: Map<string, Extract<Row, { kind: "tool" }>> = new Map()): Parsed {
+export function parse(
+  text: string,
+  from = 1,
+  open: Map<string, Extract<Row, { kind: "tool" }>> = new Map(),
+): Parsed {
   const parts = text.split("\n");
   const rest = parts.pop() ?? "";
   const rows: Row[] = [];
@@ -112,16 +148,31 @@ export function parse(text: string, from = 1, open: Map<string, Extract<Row, { k
     try {
       o = JSON.parse(line) as Json;
     } catch {
-      rows.push({ kind: "note", n: here, at: null, text: "A line that isn't JSON." });
+      rows.push({
+        kind: "note",
+        n: here,
+        at: null,
+        text: "A line that isn't JSON.",
+      });
       continue;
     }
     const at = t(o.timestamp);
     const cwd = s(o.cwd);
-    const msg = (typeof o.message === "object" && o.message !== null ? o.message : {}) as Json;
+    const msg = (
+      typeof o.message === "object" && o.message !== null ? o.message : {}
+    ) as Json;
     const type = s(o.type);
     if (type === "user") {
       const c = msg.content;
-      if (Array.isArray(c) && c.some((b) => typeof b === "object" && b !== null && (b as Json).type === "tool_result")) {
+      if (
+        Array.isArray(c) &&
+        c.some(
+          (b) =>
+            typeof b === "object" &&
+            b !== null &&
+            (b as Json).type === "tool_result",
+        )
+      ) {
         for (const b of c as Json[]) {
           if (b.type !== "tool_result") continue;
           const row = open.get(s(b.tool_use_id));
@@ -135,18 +186,34 @@ export function parse(text: string, from = 1, open: Map<string, Extract<Row, { k
         continue;
       }
       const words = textOf(c);
-      if (words !== "" && o.isMeta !== true) rows.push({ kind: "told", n: here, at, text: words });
+      if (words !== "" && o.isMeta !== true)
+        rows.push({ kind: "told", n: here, at, text: words });
       continue;
     }
     if (type === "assistant") {
       const c = Array.isArray(msg.content) ? (msg.content as Json[]) : [];
       for (const b of c) {
-        if (b.type === "text" && s(b.text).trim() !== "") rows.push({ kind: "said", n: here, at, text: s(b.text) });
-        else if (b.type === "thinking" && s(b.thinking).trim() !== "") rows.push({ kind: "thought", n: here, at, text: s(b.thinking) });
+        if (b.type === "text" && s(b.text).trim() !== "")
+          rows.push({ kind: "said", n: here, at, text: s(b.text) });
+        else if (b.type === "thinking" && s(b.thinking).trim() !== "")
+          rows.push({ kind: "thought", n: here, at, text: s(b.thinking) });
         else if (b.type === "tool_use") {
-          const input = (typeof b.input === "object" && b.input !== null ? b.input : {}) as Json;
+          const input = (
+            typeof b.input === "object" && b.input !== null ? b.input : {}
+          ) as Json;
           const name = s(b.name);
-          const row: Extract<Row, { kind: "tool" }> = { kind: "tool", n: here, at, id: s(b.id), name: toolName(name), what: toolWhat(name, input, cwd), input: JSON.stringify(input, null, 2), result: null, error: false, resultAt: null };
+          const row: Extract<Row, { kind: "tool" }> = {
+            kind: "tool",
+            n: here,
+            at,
+            id: s(b.id),
+            name: toolName(name),
+            what: toolWhat(name, input, cwd),
+            input: JSON.stringify(input, null, 2),
+            result: null,
+            error: false,
+            resultAt: null,
+          };
           rows.push(row);
           open.set(row.id, row);
         }
@@ -154,7 +221,12 @@ export function parse(text: string, from = 1, open: Map<string, Extract<Row, { k
       continue;
     }
     if (type === "summary") {
-      rows.push({ kind: "note", n: here, at, text: `Summary: ${s(o.summary)}` });
+      rows.push({
+        kind: "note",
+        n: here,
+        at,
+        text: `Summary: ${s(o.summary)}`,
+      });
       continue;
     }
     if (type === "system") {
@@ -187,11 +259,20 @@ export interface Act {
   href: string;
   /** A short commit id or a ref, shown in mono after it. */
   code?: string | undefined;
-  icon: "git-commit" | "comment" | "git-pull-request" | "issue-opened" | "check-circle" | "git-merge";
+  icon:
+    | "git-commit"
+    | "comment"
+    | "git-pull-request"
+    | "issue-opened"
+    | "check-circle"
+    | "git-merge";
 }
 
 /** The line each act follows: the last row at or before its time (by githost's clock). */
-export function anchor<A extends Act>(rows: Row[], acts: A[]): Map<number, A[]> {
+export function anchor<A extends Act>(
+  rows: Row[],
+  acts: A[],
+): Map<number, A[]> {
   const out = new Map<number, A[]>();
   for (const a of acts) {
     let n: number | null = null;
@@ -206,23 +287,85 @@ export function anchor<A extends Act>(rows: Row[], acts: A[]): Map<number, A[]> 
 }
 
 /** An event of the agent's as an act of this session's, or null when it isn't one to show. */
-export function actOf(e: GitEvent): (Act & { key: string; session: string | null }) | null {
+export function actOf(
+  e: GitEvent,
+): (Act & { key: string; session: string | null }) | null {
   const key = `e${String(e.id)}`;
   if (e.type === "ref.updated") {
     if (/^0+$/.test(e.new)) return null;
     const r = refWords(e.ref);
     if (r.kind === "pull") return null;
     const s = sessionOf(e) ?? null;
-    return { key, session: s, at: e.at, verb: r.kind === "tag" ? "tagged" : "pushed to", what: `${r.name} in ${e.repo}`, href: commitPath(e.repo, e.new), code: e.new.slice(0, 7), icon: "git-commit" };
+    return {
+      key,
+      session: s,
+      at: e.at,
+      verb: r.kind === "tag" ? "tagged" : "pushed to",
+      what: `${r.name} in ${e.repo}`,
+      href: commitPath(e.repo, e.new),
+      code: e.new.slice(0, 7),
+      icon: "git-commit",
+    };
   }
   const where = `${e.repo}#${e.number}`;
-  const href = e.pull ? pullPath(e.repo, e.number) : issuePath(e.repo, e.number);
-  if (e.type === "issue_comment") return { key, session: null, at: e.at, verb: "commented on", what: where, href, icon: "comment" };
-  if (e.type === "pull_request_review") return { key, session: null, at: e.at, verb: e.state === "APPROVED" ? "approved" : e.state === "CHANGES_REQUESTED" ? "requested changes on" : "reviewed", what: where, href, icon: "check-circle" };
-  if (e.type === "pull_request_review_comment") return { key, session: null, at: e.at, verb: "commented on", what: where, href, icon: "comment" };
-  const verb = e.merged === true ? "merged" : e.action === "opened" ? "opened" : e.action === "closed" ? "closed" : e.action === "reopened" ? "reopened" : null;
+  const href = e.pull
+    ? pullPath(e.repo, e.number)
+    : issuePath(e.repo, e.number);
+  if (e.type === "issue_comment")
+    return {
+      key,
+      session: null,
+      at: e.at,
+      verb: "commented on",
+      what: where,
+      href,
+      icon: "comment",
+    };
+  if (e.type === "pull_request_review")
+    return {
+      key,
+      session: null,
+      at: e.at,
+      verb:
+        e.state === "APPROVED"
+          ? "approved"
+          : e.state === "CHANGES_REQUESTED"
+            ? "requested changes on"
+            : "reviewed",
+      what: where,
+      href,
+      icon: "check-circle",
+    };
+  if (e.type === "pull_request_review_comment")
+    return {
+      key,
+      session: null,
+      at: e.at,
+      verb: "commented on",
+      what: where,
+      href,
+      icon: "comment",
+    };
+  const verb =
+    e.merged === true
+      ? "merged"
+      : e.action === "opened"
+        ? "opened"
+        : e.action === "closed"
+          ? "closed"
+          : e.action === "reopened"
+            ? "reopened"
+            : null;
   if (verb === null) return null;
-  return { key, session: null, at: e.at, verb, what: where, href, icon: e.merged === true ? "git-merge" : "git-pull-request" };
+  return {
+    key,
+    session: null,
+    at: e.at,
+    verb,
+    what: where,
+    href,
+    icon: e.merged === true ? "git-merge" : "git-pull-request",
+  };
 }
 
 /**
@@ -230,7 +373,10 @@ export function actOf(e: GitEvent): (Act & { key: string; session: string | null
  * by githost's clock. A push that names a session (its Agent-Session trailer) counts only for the
  * session it names.
  */
-export function sessionActs(events: GitEvent[], s: { id: string; start: number; end: number | null; url: string }): (Act & { key: string })[] {
+export function sessionActs(
+  events: GitEvent[],
+  s: { id: string; start: number; end: number | null; url: string },
+): (Act & { key: string })[] {
   const out: (Act & { key: string })[] = [];
   for (const e of events) {
     // An act made with a session token names its session (runner-server, coming): that decides.
@@ -240,7 +386,12 @@ export function sessionActs(events: GitEvent[], s: { id: string; start: number; 
     } else if (e.at < s.start || (s.end !== null && e.at > s.end)) continue;
     const a = actOf(e);
     if (a === null) continue;
-    if (a.session !== null && !/^[0-9a-f]{20}$/.test(a.session) && !sameSession(a.session, s.url)) continue;
+    if (
+      a.session !== null &&
+      !/^[0-9a-f]{20}$/.test(a.session) &&
+      !sameSession(a.session, s.url)
+    )
+      continue;
     out.push(a);
   }
   return out.sort((x, y) => x.at - y.at);
@@ -249,7 +400,10 @@ export function sessionActs(events: GitEvent[], s: { id: string; start: number; 
 /** Whether a session URL names this session's page (on whatever host wrote it). */
 export function sameSession(url: string, page: string): boolean {
   try {
-    return new URL(url).pathname.replace(/\/$/, "") === new URL(page, "http://x").pathname.replace(/\/$/, "");
+    return (
+      new URL(url).pathname.replace(/\/$/, "") ===
+      new URL(page, "http://x").pathname.replace(/\/$/, "")
+    );
   } catch {
     return false;
   }

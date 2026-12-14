@@ -5,11 +5,24 @@ import { ApiError, type Api } from "./api";
 type Json = Record<string, unknown>;
 
 /** A goal: an issue (a number in a repository) or an issue file (a path in one). */
-export type Goal = { repo: string; number: number } | { repo: string; path: string };
+export type Goal =
+  | { repo: string; number: number }
+  | { repo: string; path: string };
 
-export type SessionState = "starting" | "running" | "asleep" | "stopping" | "ended";
+export type SessionState =
+  | "starting"
+  | "running"
+  | "asleep"
+  | "stopping"
+  | "ended";
 /** The agent's compact state: its live session's, `unheard` while nothing takes its deliveries, or `none`. */
-export type CompactState = "starting" | "running" | "unheard" | "asleep" | "stopping" | "none";
+export type CompactState =
+  | "starting"
+  | "running"
+  | "unheard"
+  | "asleep"
+  | "stopping"
+  | "none";
 
 export interface AgentSession {
   id: string;
@@ -42,15 +55,18 @@ export interface Compact {
   session: string | null;
 }
 
-const str = (v: unknown): string | null => (typeof v === "string" && v !== "" ? v : null);
+const str = (v: unknown): string | null =>
+  typeof v === "string" && v !== "" ? v : null;
 /** A string or number field as text; anything else as `or`. */
-const txt = (v: unknown, or = ""): string => (typeof v === "string" ? v : typeof v === "number" ? String(v) : or);
+const txt = (v: unknown, or = ""): string =>
+  typeof v === "string" ? v : typeof v === "number" ? String(v) : or;
 /** A form field as text ("" when absent or a file). */
 const field = (f: FormData, k: string): string => {
   const v = f.get(k);
   return typeof v === "string" ? v : "";
 };
-const time = (v: unknown): number | null => (typeof v === "string" ? Date.parse(v) : null);
+const time = (v: unknown): number | null =>
+  typeof v === "string" ? Date.parse(v) : null;
 
 export function goalOf(v: unknown): Goal | null {
   if (typeof v !== "object" || v === null) return null;
@@ -87,34 +103,90 @@ export function sessionOf(s: Json): AgentSession {
 
 export function compactOf(v: unknown): Compact {
   const o = (typeof v === "object" && v !== null ? v : {}) as Json;
-  return { state: (str(o.state) ?? "none") as CompactState, since: time(o.since), session: str(o.session) };
+  return {
+    state: (str(o.state) ?? "none") as CompactState,
+    since: time(o.since),
+    session: str(o.session),
+  };
 }
 
-const agentBase = (agent: string) => `/users/${encodeURIComponent(agent)}/sessions`;
+const agentBase = (agent: string) =>
+  `/users/${encodeURIComponent(agent)}/sessions`;
 
 /** The agent's compact state and its sessions, newest first; null when the viewer may not see them. */
-export async function loadSessions(api: Api, agent: string): Promise<{ compact: Compact; sessions: AgentSession[] } | null> {
+export async function loadSessions(
+  api: Api,
+  agent: string,
+): Promise<{ compact: Compact; sessions: AgentSession[] } | null> {
   try {
     const r = await api.v3<Json>(agentBase(agent));
     const list = Array.isArray(r.sessions) ? (r.sessions as Json[]) : [];
     return { compact: compactOf(r), sessions: list.map(sessionOf) };
   } catch (e) {
-    if (e instanceof ApiError && (e.status === 403 || e.status === 404)) return null;
+    if (e instanceof ApiError && (e.status === 403 || e.status === 404))
+      return null;
     throw e;
   }
 }
 
-export const startSession = async (api: Api, agent: string, b: { runner: string; goal: Goal | null; message: string | null }) =>
-  sessionOf(await api.v3send<Json>("POST", agentBase(agent), { runner: b.runner, ...(b.goal !== null ? { goal: b.goal } : {}), ...(b.message !== null && b.message !== "" ? { message: b.message } : {}) }));
-export const setGoal = async (api: Api, agent: string, id: string, goal: Goal | null, message: string | null) =>
-  sessionOf(await api.v3send<Json>("PATCH", `${agentBase(agent)}/${encodeURIComponent(id)}`, { goal, ...(message !== null && message !== "" ? { message } : {}) }));
-export const renewSession = async (api: Api, agent: string, id: string, b: { goal?: Goal | null | undefined; message: string | null }) =>
-  sessionOf(await api.v3send<Json>("POST", `${agentBase(agent)}/${encodeURIComponent(id)}/renew`, { ...(b.goal !== undefined ? { goal: b.goal } : {}), ...(b.message !== null && b.message !== "" ? { message: b.message } : {}) }));
-export const stopSession = (api: Api, agent: string, id: string) => api.v3send<Json>("POST", `${agentBase(agent)}/${encodeURIComponent(id)}/stop`);
-export const wakeSession = (api: Api, agent: string, id: string) => api.v3send<Json>("POST", `${agentBase(agent)}/${encodeURIComponent(id)}/wake`);
+export const startSession = async (
+  api: Api,
+  agent: string,
+  b: { runner: string; goal: Goal | null; message: string | null },
+) =>
+  sessionOf(
+    await api.v3send<Json>("POST", agentBase(agent), {
+      runner: b.runner,
+      ...(b.goal !== null ? { goal: b.goal } : {}),
+      ...(b.message !== null && b.message !== "" ? { message: b.message } : {}),
+    }),
+  );
+export const setGoal = async (
+  api: Api,
+  agent: string,
+  id: string,
+  goal: Goal | null,
+  message: string | null,
+) =>
+  sessionOf(
+    await api.v3send<Json>(
+      "PATCH",
+      `${agentBase(agent)}/${encodeURIComponent(id)}`,
+      { goal, ...(message !== null && message !== "" ? { message } : {}) },
+    ),
+  );
+export const renewSession = async (
+  api: Api,
+  agent: string,
+  id: string,
+  b: { goal?: Goal | null | undefined; message: string | null },
+) =>
+  sessionOf(
+    await api.v3send<Json>(
+      "POST",
+      `${agentBase(agent)}/${encodeURIComponent(id)}/renew`,
+      {
+        ...(b.goal !== undefined ? { goal: b.goal } : {}),
+        ...(b.message !== null && b.message !== ""
+          ? { message: b.message }
+          : {}),
+      },
+    ),
+  );
+export const stopSession = (api: Api, agent: string, id: string) =>
+  api.v3send<Json>(
+    "POST",
+    `${agentBase(agent)}/${encodeURIComponent(id)}/stop`,
+  );
+export const wakeSession = (api: Api, agent: string, id: string) =>
+  api.v3send<Json>(
+    "POST",
+    `${agentBase(agent)}/${encodeURIComponent(id)}/wake`,
+  );
 
 /** The transcript's API path (the island reads it from the browser, same origin). */
-export const transcriptApi = (agent: string, id: string) => `/api/v3${agentBase(agent)}/${encodeURIComponent(id)}/transcript`;
+export const transcriptApi = (agent: string, id: string) =>
+  `/api/v3${agentBase(agent)}/${encodeURIComponent(id)}/transcript`;
 
 export interface TranscriptPage {
   text: string;
@@ -127,22 +199,42 @@ export interface TranscriptPage {
 }
 
 /** A page of the transcript from byte `offset`; an empty page when there's none yet. */
-export async function readTranscript(api: Api, agent: string, id: string, offset = 0): Promise<TranscriptPage> {
+export async function readTranscript(
+  api: Api,
+  agent: string,
+  id: string,
+  offset = 0,
+): Promise<TranscriptPage> {
   try {
-    const { text, headers } = await api.v3text(`${agentBase(agent)}/${encodeURIComponent(id)}/transcript?offset=${offset}`);
+    const { text, headers } = await api.v3text(
+      `${agentBase(agent)}/${encodeURIComponent(id)}/transcript?offset=${offset}`,
+    );
     return pageOf(text, headers, offset);
   } catch (e) {
-    if (e instanceof ApiError && e.status === 404) return { text: "", next: null, bytes: 0, complete: false };
+    if (e instanceof ApiError && e.status === 404)
+      return { text: "", next: null, bytes: 0, complete: false };
     throw e;
   }
 }
 
 /** The page's facts from its headers (shared with the island). */
-export function pageOf(text: string, headers: Headers, offset: number): TranscriptPage {
+export function pageOf(
+  text: string,
+  headers: Headers,
+  offset: number,
+): TranscriptPage {
   const link = headers.get("link") ?? "";
   const m = /<[^>]*[?&]offset=(\d+)[^>]*>;\s*rel="next"/.exec(link);
-  const bytes = Number(headers.get("x-githost-transcript-bytes") ?? offset + new TextEncoder().encode(text).length);
-  return { text, next: m !== null ? Number(m[1]) : null, bytes, complete: headers.get("x-githost-transcript-complete") === "true" };
+  const bytes = Number(
+    headers.get("x-githost-transcript-bytes") ??
+      offset + new TextEncoder().encode(text).length,
+  );
+  return {
+    text,
+    next: m !== null ? Number(m[1]) : null,
+    bytes,
+    complete: headers.get("x-githost-transcript-complete") === "true",
+  };
 }
 
 /** Runners (the owner's: a person's or an organization's). */
@@ -158,9 +250,25 @@ export interface Runner {
   /** The detail's: when it last reported. */
   seenAt: number | null;
   diskFree: number | null;
-  sessions: { id: string; agent: string; state: string; since: number | null; why: string | null }[];
+  sessions: {
+    id: string;
+    agent: string;
+    state: string;
+    since: number | null;
+    why: string | null;
+  }[];
   folders: { agent: string; bytes: number; at: number | null }[];
-  jobs: { id: string; kind: string; agent: string; session: string | null; state: string; tries: number; createdAt: number | null; doneAt: number | null; error: string | null }[];
+  jobs: {
+    id: string;
+    kind: string;
+    agent: string;
+    session: string | null;
+    state: string;
+    tries: number;
+    createdAt: number | null;
+    doneAt: number | null;
+    error: string | null;
+  }[];
 }
 
 export function runnerOf(r: Json): Runner {
@@ -176,42 +284,96 @@ export function runnerOf(r: Json): Runner {
     lastUsedAt: time(r.last_used_at),
     seenAt: time(r.seen_at),
     diskFree: typeof r.disk_free === "number" ? r.disk_free : null,
-    sessions: arr(r.sessions).map((s) => ({ id: txt(s.id), agent: txt(s.agent), state: txt(s.state), since: time(s.since), why: str(s.why) })),
-    folders: arr(r.folders).map((f) => ({ agent: txt(f.agent), bytes: Number(f.bytes ?? 0), at: time(f.at) })),
+    sessions: arr(r.sessions).map((s) => ({
+      id: txt(s.id),
+      agent: txt(s.agent),
+      state: txt(s.state),
+      since: time(s.since),
+      why: str(s.why),
+    })),
+    folders: arr(r.folders).map((f) => ({
+      agent: txt(f.agent),
+      bytes: Number(f.bytes ?? 0),
+      at: time(f.at),
+    })),
     jobs: arr(r.jobs).map((j) => {
-      const result = (typeof j.result === "object" && j.result !== null ? j.result : {}) as Json;
-      return { id: txt(j.id), kind: txt(j.kind), agent: txt(j.agent, ""), session: str(j.session), state: txt(j.state, ""), tries: Number(j.tries ?? 0), createdAt: time(j.created_at), doneAt: time(j.done_at), error: str(result.error) };
+      const result = (
+        typeof j.result === "object" && j.result !== null ? j.result : {}
+      ) as Json;
+      return {
+        id: txt(j.id),
+        kind: txt(j.kind),
+        agent: txt(j.agent, ""),
+        session: str(j.session),
+        state: txt(j.state, ""),
+        tries: Number(j.tries ?? 0),
+        createdAt: time(j.created_at),
+        doneAt: time(j.done_at),
+        error: str(result.error),
+      };
     }),
   };
 }
 
 /** Where an owner's runners are: a person's (`null`: the viewer) or an organization's. */
-const runnersBase = (org: string | null) => (org === null ? "/user/runners" : `/orgs/${encodeURIComponent(org)}/runners`);
+const runnersBase = (org: string | null) =>
+  org === null ? "/user/runners" : `/orgs/${encodeURIComponent(org)}/runners`;
 
-export async function listRunners(api: Api, org: string | null): Promise<Runner[]> {
+export async function listRunners(
+  api: Api,
+  org: string | null,
+): Promise<Runner[]> {
   const r = await api.v3<Json>(runnersBase(org));
   return (Array.isArray(r.runners) ? (r.runners as Json[]) : []).map(runnerOf);
 }
-export const loadRunner = async (api: Api, org: string | null, id: string) => runnerOf(await api.v3<Json>(`${runnersBase(org)}/${encodeURIComponent(id)}`));
-export async function registerRunner(api: Api, org: string | null, name: string, capacity: number): Promise<{ runner: Runner; token: string }> {
-  const r = await api.v3send<Json>("POST", runnersBase(org), { name, capacity });
+export const loadRunner = async (api: Api, org: string | null, id: string) =>
+  runnerOf(await api.v3<Json>(`${runnersBase(org)}/${encodeURIComponent(id)}`));
+export async function registerRunner(
+  api: Api,
+  org: string | null,
+  name: string,
+  capacity: number,
+): Promise<{ runner: Runner; token: string }> {
+  const r = await api.v3send<Json>("POST", runnersBase(org), {
+    name,
+    capacity,
+  });
   return { runner: runnerOf(r), token: txt(r.token, "") };
 }
-export const setCapacity = async (api: Api, org: string | null, id: string, capacity: number) =>
-  runnerOf(await api.v3send<Json>("PATCH", `${runnersBase(org)}/${encodeURIComponent(id)}`, { capacity }));
-export const removeRunner = (api: Api, org: string | null, id: string) => api.v3send<void>("DELETE", `${runnersBase(org)}/${encodeURIComponent(id)}`);
+export const setCapacity = async (
+  api: Api,
+  org: string | null,
+  id: string,
+  capacity: number,
+) =>
+  runnerOf(
+    await api.v3send<Json>(
+      "PATCH",
+      `${runnersBase(org)}/${encodeURIComponent(id)}`,
+      { capacity },
+    ),
+  );
+export const removeRunner = (api: Api, org: string | null, id: string) =>
+  api.v3send<void>("DELETE", `${runnersBase(org)}/${encodeURIComponent(id)}`);
 
 /** Reported within this long: online (the runner reports every few minutes). */
 export const ONLINE_MS = 10 * 60_000;
-export const online = (r: Pick<Runner, "seenAt" | "lastUsedAt">, now: number) => {
+export const online = (
+  r: Pick<Runner, "seenAt" | "lastUsedAt">,
+  now: number,
+) => {
   const t = r.seenAt ?? r.lastUsedAt;
   return t !== null && now - t < ONLINE_MS;
 };
 
 /** The goal in words: `atlas#12`, or the issue file's name (`atlas: duplicates.md`); goalInput has the whole path. */
 export function goalWords(g: Goal): string {
-  const repo = g.repo.startsWith("acceptance/") ? g.repo.slice("acceptance/".length) : g.repo;
-  return "number" in g ? `${repo}#${g.number}` : `${repo}: ${g.path.split("/").at(-1) ?? g.path}`;
+  const repo = g.repo.startsWith("acceptance/")
+    ? g.repo.slice("acceptance/".length)
+    : g.repo;
+  return "number" in g
+    ? `${repo}#${g.number}`
+    : `${repo}: ${g.path.split("/").at(-1) ?? g.path}`;
 }
 
 /**
@@ -227,11 +389,17 @@ export function parseGoal(v: string): Goal | null | undefined {
   if (p !== null) return { repo: p[1]!, path: p[2]! };
   return undefined;
 }
-export const goalInput = (g: Goal | null) => (g === null ? "" : "number" in g ? `${g.repo}#${g.number}` : `${g.repo}/${g.path}`);
+export const goalInput = (g: Goal | null) =>
+  g === null
+    ? ""
+    : "number" in g
+      ? `${g.repo}#${g.number}`
+      : `${g.repo}/${g.path}`;
 
 /** The state a session shows: an ended one that never started reads "failed to start", a running one nothing hears "unheard". */
 export function shownState(s: AgentSession): string {
-  if (s.state === "ended" && s.endedWhy?.startsWith("failed") === true) return "failed";
+  if (s.state === "ended" && s.endedWhy?.startsWith("failed") === true)
+    return "failed";
   if (s.state === "running" && s.unheardSince !== null) return "unheard";
   return s.state;
 }
@@ -242,7 +410,8 @@ export function shownState(s: AgentSession): string {
  */
 export function endedWords(s: AgentSession, renewedBy: string | null): string {
   const why = s.endedWhy ?? "";
-  const by = (who: string | null) => (who !== null && who !== "" ? ` by ${who}` : "");
+  const by = (who: string | null) =>
+    who !== null && who !== "" ? ` by ${who}` : "";
   if (why === "stopped") return `Stopped${by(s.endedBy)}`;
   if (why === "renewed") return `Renewed${by(renewedBy ?? s.endedBy)}`;
   if (why === "retired") return `Retired${by(s.endedBy)}`;
@@ -260,7 +429,9 @@ export function bytesWords(n: number): string {
     v /= 1000;
     i++;
   }
-  return i === 0 ? `${n} bytes` : `${v >= 100 ? Math.round(v) : v.toFixed(1).replace(/\.0$/, "")} ${u[i]}`;
+  return i === 0
+    ? `${n} bytes`
+    : `${v >= 100 ? Math.round(v) : v.toFixed(1).replace(/\.0$/, "")} ${u[i]}`;
 }
 
 /**
@@ -271,30 +442,52 @@ export async function runnersPost(
   api: Api,
   org: string | null,
   form: FormData,
-): Promise<{ redirect: string } | { created: Runner; token: string } | { formError: string }> {
+): Promise<
+  | { redirect: string }
+  | { created: Runner; token: string }
+  | { formError: string }
+> {
   const action = field(form, "action");
-  const list = org === null ? "/settings/runners" : `/orgs/${encodeURIComponent(org)}/settings/runners`;
-  const back = (path: string, q: Record<string, string>) => ({ redirect: `${path}?${new URLSearchParams(q)}` });
+  const list =
+    org === null
+      ? "/settings/runners"
+      : `/orgs/${encodeURIComponent(org)}/settings/runners`;
+  const back = (path: string, q: Record<string, string>) => ({
+    redirect: `${path}?${new URLSearchParams(q)}`,
+  });
   try {
     if (action === "register") {
       const name = field(form, "name").trim();
       const capacity = Number(form.get("capacity") ?? 4);
-      if (name === "") return { formError: "A runner needs a name: the machine's, so you know which one it is." };
-      if (!Number.isInteger(capacity) || capacity < 1 || capacity > 64) return { formError: "Capacity is a whole number from 1 to 64." };
+      if (name === "")
+        return {
+          formError:
+            "A runner needs a name: the machine's, so you know which one it is.",
+        };
+      if (!Number.isInteger(capacity) || capacity < 1 || capacity > 64)
+        return { formError: "Capacity is a whole number from 1 to 64." };
       const r = await registerRunner(api, org, name, capacity);
       return { created: r.runner, token: r.token };
     }
     const id = field(form, "id");
     if (action === "capacity") {
       const capacity = Number(form.get("capacity"));
-      if (!Number.isInteger(capacity) || capacity < 1 || capacity > 64) return back(`${list}/${encodeURIComponent(id)}`, { failed: "Capacity is a whole number from 1 to 64." });
+      if (!Number.isInteger(capacity) || capacity < 1 || capacity > 64)
+        return back(`${list}/${encodeURIComponent(id)}`, {
+          failed: "Capacity is a whole number from 1 to 64.",
+        });
       const r = await setCapacity(api, org, id, capacity);
-      return back(`${list}/${encodeURIComponent(id)}`, { done: `${r.name} runs up to ${capacity} ${capacity === 1 ? "session" : "sessions"} at once.` });
+      return back(`${list}/${encodeURIComponent(id)}`, {
+        done: `${r.name} runs up to ${capacity} ${capacity === 1 ? "session" : "sessions"} at once.`,
+      });
     }
     if (action === "remove") {
-      const name = (field(form, "name") !== "" ? field(form, "name") : "the runner");
+      const name =
+        field(form, "name") !== "" ? field(form, "name") : "the runner";
       await removeRunner(api, org, id);
-      return back(list, { done: `${name} is removed. Its credential no longer works.` });
+      return back(list, {
+        done: `${name} is removed. Its credential no longer works.`,
+      });
     }
     return { formError: "Nothing to do." };
   } catch (e) {
