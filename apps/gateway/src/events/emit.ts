@@ -40,6 +40,9 @@ export type NotifySpec = {
       // An issue file (the record pass, repo/record.ts): its thread is keyed by `path`.
       | "File"
       | "AccountNotice"
+      // An agent's live session (runners/sessions-routes.ts setGoal): its goal set anew. No
+      // repository; only the agent's own channel offers it (events/slots.ts NO_REPO).
+      | "Session"
       | "RepositoryInvitation"
       | "OrganizationInvitation";
     number?: number | undefined;
@@ -68,7 +71,9 @@ export type NotifySpec = {
       // The record pass's (events/slots.ts): your card is now the top of your column, facet `top`
       // 0/1; and a goal you set was closed, for you to confirm, facet `state` open/closed.
       | "next"
-      | "goal_closed";
+      | "goal_closed"
+      // An agent's session's goal set anew or cleared (facet `goal`): told to the agent alone.
+      | "goal";
     /** Notify this participant even when they are the event's actor (ci_activity: your run failed). */
     self?: boolean | undefined;
     /** This participant's own subject, and so its own thread (collab.overlap: each side is told

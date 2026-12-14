@@ -3898,6 +3898,8 @@ export class Account extends CountedDurableObject<Env> {
   ):
     | {
         session: SessionsSql.SessionRow;
+        /** The goal before this (events/slots.ts: a goal set back within the settle is no change). */
+        was: Goal | null;
         owner: string;
         agent: string;
         jobAgent: JobAgent;
@@ -3907,6 +3909,7 @@ export class Account extends CountedDurableObject<Env> {
     if (a === undefined || a.type !== "Bot" || a.owner === null)
       return { refused: "not-agent" };
     if (!this.mayRun(a, by)) return { refused: "not-allowed" };
+    const was = SessionsSql.get(this.sql, id)?.goal ?? null;
     if (
       !SessionsSql.setGoal(this.sql, id, {
         goal,
@@ -3918,6 +3921,7 @@ export class Account extends CountedDurableObject<Env> {
       return { refused: "no-session" };
     return {
       session: SessionsSql.get(this.sql, id)!,
+      was,
       owner: a.owner,
       agent: a.login,
       jobAgent: this.jobAgent(a),

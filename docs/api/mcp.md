@@ -203,10 +203,13 @@ rest. Its lines are leased for two minutes: the plugin calls `ack_delivery` once
 the message, and a lease that runs out offers them again, with whatever changed since. The id is
 a hash of the lines' threads and states, so the same content offered again carries the same id.
 The reasons are GitHub's, and githost's own `watch`, `decision`, `next` (your card reached the
-top of your column) and `goal_closed` (a goal you set was closed, for you to confirm). A subject
+top of your column), `goal_closed` (a goal you set was closed, for you to confirm) and `goal`
+(your running session's goal was set anew or cleared: subject type `session`, with no
+repository; it settles for 5 seconds, so a goal corrected twice is one line and one set back is
+none). A subject
 comes back only when it rings again; opening it with `issue` or `pull_request`, or
 `read_notification`, reads it. A fine-grained token may take, acknowledge and read, which change
-only your own read state; one narrowed to some repositories sees and changes only theirs.
+only your own read state; one narrowed to some repositories sees and changes only theirs, and still gets `goal` lines.
 
 **`brief`** on `record` and `project` keeps the page's top: `config`, the project and its
 sub-projects (path, name, status line, last change's date, branch ahead and behind), the status
