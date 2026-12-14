@@ -13,7 +13,7 @@ import type {
   Queue,
   SqlStorage,
 } from "@cloudflare/workers-types";
-import { prunePrefix, retain, retainBy } from "../retention";
+import { alarmBy, prunePrefix, retain, retainBy } from "../retention";
 import { NOT_IN_FEED } from "./feed";
 import type { InvolveMessage } from "../search/involve";
 import type { JsonObject } from "../json";
@@ -766,10 +766,13 @@ export class Outbox {
           const more = await this.once();
           if (more) {
             // Bounded per invocation: the rest goes out from the alarm.
-            await this.h.storage.setAlarm(Date.now());
+            await alarmBy(this.h.storage, Date.now());
             break;
           }
         } while (this.askedAgain() && ++rounds < 3);
+        // Stopped at the bound with a flush asked for meanwhile: what its caller wrote goes out
+        // from the alarm, not whenever the next write comes (program issues/do-outbox-flush-tail.md).
+        if (this.askedAgain()) await alarmBy(this.h.storage, Date.now());
       } finally {
         this.running = undefined;
       }
@@ -880,7 +883,7 @@ export class Outbox {
       );
     } catch (e) {
       console.error(`outbox: sendBatch failed: ${(e as Error).message}`);
-      await this.h.storage.setAlarm(Date.now() + 2000);
+      await alarmBy(this.h.storage, Date.now() + 2000);
       return false;
     }
     if (attached.length > 0) this.h.involvedSent?.(attached);
