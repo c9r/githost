@@ -432,6 +432,27 @@ writes `rank:` as a plain decimal between its neighbors (`3`, `1.5`, `-1`), renu
 neighbors in the same commit when a gap is crowded. A list where a single
 value belongs reads as its first item.
 
+**Adding and renaming a column.** A board's columns are its schema's state values, so changing
+them is a commit to the schema file, as the caller, on the project's branch. It needs a push's
+permission there, and a protected branch is 422. `POST /api/repos/:repo/record/board/columns[?project=<path>]`
+with `{value, before?}` adds a column before `before`, or before the closed one by default (the
+last value closes an issue, and stays last): 201. `PATCH …/record/board/columns/<value>[?project=<path>]`
+with `{value}` renames a column. In the same commit, every issue file in it moves to the new name:
+the state key set in place, every other line as it was. Those issues are the ones this schema
+governs: the project's own, and those of projects below it without a schema file of their own.
+At most 50 of them; past that it's 422, and the rename is git's to do. Both answer
+`{project, schema, columns, moved, commit}`: the schema file written, the columns now, the issues
+moved and the commit. The file is the project's own: the one it reads, when that's in its issue
+folder. Otherwise it's a new `schema.yaml` there, written out from the schema that applies (the
+default, or a file above it), and it then governs the projects below it as any schema file does. A YAML file
+keeps its comments and layout; a JSON file is rewritten with two-space indents. A value starts
+with a letter or digit, then letters, digits, spaces, `_`, `.` or `-`, at most 64 characters; one
+that's already a column is 422, and renaming one that isn't is 404. Every file is
+compare-and-swapped against the blob read: a file changed meanwhile is read again once, then
+409. At most 9 subrequests: `authorize`, then at most 2 rounds of one Repo DO read, one engine
+read of the schema file and the issues together, and the commit. The next board read has the
+new columns.
+
 **The issue index.** The record pass keeps an index of every issue file's front matter in the
 Repo DO, with no engine call of its own: each push's diff updates it (at most 500 issue files,
 each with the front-matter keys it changed, and `#body` first when the text after the front

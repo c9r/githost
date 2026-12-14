@@ -2121,6 +2121,59 @@ export class Repo extends CountedDurableObject<Env> {
     };
   }
 
+  /**
+   * A board's columns changed (conversations/routes.ts): where the project's issues are written
+   * (its branch, the tip and packs) and what the change touches (record.ts readColumnPlan): its
+   * schema, and with `value`, the issue files in that state. DO SQL only.
+   */
+  columnTarget(
+    project: string,
+    value: string | null,
+  ): {
+    ref: string;
+    tip: string | null;
+    packs: string[];
+    plan: {
+      schema: {
+        source: string;
+        text: string;
+        write_to: string;
+        state: { key: string; values: string[] };
+      };
+      folder: string;
+      issues: string[];
+      more: boolean;
+    };
+  } | null {
+    const t = convRead.newIssueTarget(this.sql, project);
+    if (t === null) return null;
+    const s = this.stateFor([t.ref]);
+    const ref = t.ref ?? s.head;
+    if (ref === null) return null;
+    const plan = record.readColumnPlan(
+      this.sql,
+      project,
+      value,
+      t.ref === null ? null : t.ref.replace(/^refs\/heads\//, ""),
+    );
+    if (plan === null) return null;
+    const { source, text, write_to, state } = plan.schema;
+    return {
+      ref,
+      tip: s.refs.find((r) => r.name === ref)?.oid ?? null,
+      packs: s.packs,
+      plan: {
+        ...plan,
+        schema: {
+          source,
+          text,
+          write_to,
+          state: { key: state.key, values: state.values },
+        },
+      },
+    };
+  }
+
   /** GET …/conversations?similar=<title> (conversations/read.ts similarIssues): DO SQL only. */
   similarTo(title: string): convRead.Similar[] {
     return convRead.similarIssues(this.sql, [title])[0] ?? [];

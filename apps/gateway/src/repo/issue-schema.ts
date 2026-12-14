@@ -5,7 +5,7 @@
 // in the same diff. A project without one uses its parent project's, up to the root's; without any,
 // the documented default. The nearest file that reads wins whole; one that doesn't read is a warning,
 // and the next one up applies. Loose: front matter outside the schema is surfaced, never refused.
-import { parse as parseYaml, stringify as yamlOf } from "yaml";
+import { parse as parseYaml, parseDocument, stringify as yamlOf } from "yaml";
 
 /**
  * The default, byte for byte as docs/api/record.md shows it (test/issue-schema.test.ts holds them
@@ -269,4 +269,35 @@ export function resolveParent(from: string, value: string): string | undefined {
   }
   const path = out.join("/");
   return path.endsWith(".md") ? path : undefined;
+}
+
+/**
+ * A schema file's text with `key`'s values set to `values` (the board's columns, in order), every
+ * other line as it was: YAML keeps its comments and layout, the list written in flow style as the
+ * default writes it; JSON is rewritten with two-space indents. Undefined when the text doesn't read.
+ */
+export function withStates(
+  path: string,
+  text: string,
+  key: string,
+  values: string[],
+): string | undefined {
+  if (path.endsWith(".json")) {
+    const r = parseSchema(path, text);
+    if ("error" in r) return undefined;
+    const props = isObject(r.schema["properties"])
+      ? r.schema["properties"]
+      : {};
+    const prop = isObject(props[key]) ? props[key] : {};
+    const schema = {
+      ...r.schema,
+      properties: { ...props, [key]: { ...prop, enum: values } },
+    };
+    return `${JSON.stringify(schema, null, 2)}\n`;
+  }
+  const doc = parseDocument(text);
+  if (doc.errors.length > 0 || !isObject(doc.toJS())) return undefined;
+  const list = doc.createNode(values, { flow: true });
+  doc.setIn(["properties", key, "enum"], list);
+  return doc.toString({ flowCollectionPadding: false, lineWidth: 0 });
 }

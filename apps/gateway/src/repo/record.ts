@@ -26,6 +26,7 @@ import { emailLogin } from "../pulls/people";
 import {
   effectiveSchema,
   type IssueSchema,
+  SCHEMA_NAMES,
   resolveParent,
 } from "./issue-schema";
 import type { AccountRef } from "../registry";
@@ -3243,6 +3244,76 @@ export function issueKeys(sql: SqlStorage, project = ""): IssueKeys | null {
   };
 }
 
+/** Issues one column rename moves, at most: one commit, one engine read with the schema file. */
+export const COLUMN_MOVES = 50;
+/** Index rows a column rename looks through for them, at most. */
+const COLUMN_ROWS = 2000;
+
+/**
+ * What changing a project's columns touches (conversations/routes.ts, the board's columns): its
+ * schema as it applies now, and with `value`, the issue files on `branch` in that state that the
+ * project's own schema file governs: its own issues, and those of projects below it without a
+ * schema file of their own between. At most COLUMN_MOVES; `more` when there are others.
+ */
+export function readColumnPlan(
+  sql: SqlStorage,
+  project: string,
+  value: string | null,
+  branch: string | null,
+): {
+  schema: IssueSchema;
+  folder: string;
+  issues: string[];
+  more: boolean;
+} | null {
+  const row = sql
+    .exec<{ githost: number; config: string | null }>(
+      "SELECT githost, config FROM record_summary WHERE id = 1",
+    )
+    .toArray()[0];
+  if (row === undefined || row.githost === 0) return null;
+  const parsed = storedConfig(row.config);
+  const folder = folderOf(parsed, "issues");
+  const schema = schemaOf(sql, parsed, project);
+  if (folder === null || schema === undefined) return null;
+  if (value === null) return { schema, folder, issues: [], more: false };
+  const under = project === "" ? "" : `${project}/`;
+  // An issue below goes by this schema when its own project's is the same: no file of its own
+  // between (its source, by the same lookup, is this one's).
+  const source = new Map<string, string | undefined>([
+    [project, schema.source],
+  ]);
+  const governed = (q: string): boolean => {
+    if (!source.has(q)) source.set(q, schemaOf(sql, parsed, q)?.source);
+    return source.get(q) === schema.source;
+  };
+  const issues: string[] = [];
+  let more = false;
+  for (const r of sql
+    .exec<{ path: string; project: string }>(
+      `SELECT path, project FROM record_issues
+        WHERE kind = 'issue' AND branch IS ? AND (project = ? OR substr(project, 1, length(?)) = ?)
+          AND json_extract(front, '$.' || json_quote(?)) = ?
+        ORDER BY path LIMIT ?`,
+      branch,
+      project,
+      under,
+      under,
+      schema.state.key,
+      value,
+      COLUMN_ROWS,
+    )
+    .toArray()) {
+    if (!governed(r.project)) continue;
+    if (issues.length === COLUMN_MOVES) {
+      more = true;
+      break;
+    }
+    issues.push(r.path);
+  }
+  return { schema, folder, issues, more };
+}
+
 // ---- a commit githost made, noted at once (conversations/routes.ts; read-your-writes) ----
 
 const FRONT_BYTES = 16 * 1024;
@@ -3411,6 +3482,13 @@ export function noteCommitted(sql: SqlStorage, n: Noted): void {
       sql.exec("DELETE FROM record_issues WHERE path = ?", file.path);
       continue;
     }
+    const name = file.path.slice(file.path.lastIndexOf("/") + 1);
+    if (SCHEMA_NAMES.includes(name)) {
+      noteSchema(sql, n, folder, file.path, file.text);
+      continue;
+    }
+    // Only Markdown files are issues and comments.
+    if (!file.path.endsWith(".md")) continue;
     const f = { path: file.path, text: file.text };
     const head = frontMatter(text16(f.text));
     const { front } = head;
@@ -3514,6 +3592,57 @@ export function noteCommitted(sql: SqlStorage, n: Noted): void {
     );
     countsAdjust(sql, project, front, 1);
   }
+}
+
+/** A schema file's text, kept whole up to this (issues.rs): past it, the record pass reads it. */
+const SCHEMA_BYTES = 64 * 1024;
+
+/**
+ * A schema file githost committed (the board's columns), noted as the index notes a pushed one:
+ * its project's row (`issue_schema`), when the file is that project's issue folder's and the index
+ * reads the project from this commit's branch.
+ */
+function noteSchema(
+  sql: SqlStorage,
+  n: Noted,
+  folder: string,
+  path: string,
+  text: string,
+): void {
+  if (new TextEncoder().encode(text).length > SCHEMA_BYTES) return;
+  const dir = path.slice(0, Math.max(0, path.lastIndexOf("/")));
+  const project =
+    dir === folder
+      ? ""
+      : dir.endsWith(`/${folder}`)
+        ? dir.slice(0, -folder.length - 1)
+        : undefined;
+  if (project === undefined) return;
+  if (
+    project !== "" &&
+    sql.exec("SELECT 1 FROM record_projects WHERE path = ?", project).toArray()
+      .length === 0
+  )
+    return;
+  if (readFrom(sql, project) !== n.branch) return;
+  putIssueFile(
+    sql,
+    "record_issues",
+    {
+      path,
+      project,
+      kind: "issue_schema",
+      title: "",
+      front: {},
+      ...(n.branch !== null ? { branch: n.branch } : {}),
+      body: text,
+      body_truncated: false,
+    },
+    n.at,
+    n.sha,
+    () => n.author,
+    undefined,
+  );
 }
 
 /** The first FRONT_BYTES of a text, as issues.rs reads front matter and the title from. */
