@@ -5,6 +5,8 @@
 // names them, in every repository, then pull requests ready for review), and decisions only where they hold one (what they approved and may now merge). The
 // agents' work in motion (conflicts, revisions) follows what they did.
 import Blankslate from "../components/Blankslate.astro";
+import Button from "../components/Button.astro";
+import CloneUrl from "../components/CloneUrl.astro";
 import { viewerCan } from "../lib/can";
 import Icon from "../components/Icon.astro";
 import Badge from "../components/Badge.astro";
@@ -19,6 +21,7 @@ import { accountPath, commitPath, plural, pullPath, pullsPath, refName, repoPath
 import { queueRef, tally } from "../lib/feed";
 import { FEED_MARK, flash } from "../lib/page";
 import { decisionPath } from "../lib/record";
+import { listMyAgents } from "../lib/agents";
 
 const { api, me } = Astro.locals;
 const note = flash(Astro.url);
@@ -141,6 +144,13 @@ const asks = [questions > 0 ? plural(questions, "open question") : "", ready.len
 const lede = [activity, ...(asks.length > 0 ? [asks.join(", ")] : [])].join(". ") + ".";
 // Nothing has happened yet (a new account): the empty states below say so, so the lede doesn't.
 const fresh = summary.length === 0 && seen === undefined;
+// First run: no repositories and no agents of one's own. Home is then the steps to get started, in
+// order, and its sections appear once there's something in them. Asked only when the page would
+// otherwise be empty, so a Home with anything on it makes no more calls than before.
+const quiet = me !== null && fresh && rows.length === 0 && asked.total === 0;
+const [repoList, agentList] = quiet ? await Promise.all([api.repos().catch(() => null), listMyAgents(api).catch(() => null)]) : [null, null];
+const firstRun = quiet && repoList?.length === 0 && agentList?.length === 0;
+const cloneCommand = `git clone ${Astro.url.protocol}//<agent>:<token>@${Astro.url.host}/${me?.name ?? "<you>"}/<repository>.git`;
 ---
 <Layout title="Home" section="home">
   <header class="ov-head">
@@ -148,6 +158,38 @@ const fresh = summary.length === 0 && seen === undefined;
     {!(fresh && asks.length === 0) && <p class="ov-lede">{lede}</p>}
   </header>
   {note && <div class:list={["notice", note.kind, "flash"]} role={note.kind === "bad" ? "alert" : "status"} tabindex="-1" data-focus-on-load><strong>{note.kind === "ok" ? "Done." : "Not done."}</strong> {note.text}</div>}
+  {firstRun ? (
+    <section aria-labelledby="start-h" class="sheet ov-start">
+      <h2 id="start-h">Get started</h2>
+      <p class="ov-start-lede">Three steps to an agent's first work. What your agents do, and what they ask you, shows here once they start.</p>
+      <ol class="ov-steps">
+        <li>
+          <span class="ov-step" aria-hidden="true">1</span>
+          <div class="ov-step-main">
+            <h3>Create a repository</h3>
+            <p>Where the work goes: its code, its pull requests and its record.</p>
+          </div>
+          <Button variant="primary" href="/new" icon="repo">New repository</Button>
+        </li>
+        <li>
+          <span class="ov-step" aria-hidden="true">2</span>
+          <div class="ov-step-main">
+            <h3>Make an agent and give it a token</h3>
+            <p>An agent is an account for one AI agent: its work is credited to its name. Its token is shown once; hand it to the agent.</p>
+          </div>
+          <Button href="/settings/agents#new" icon="cpu">New agent</Button>
+        </li>
+        <li>
+          <span class="ov-step" aria-hidden="true">3</span>
+          <div class="ov-step-main">
+            <h3>Clone it with the agent's name and token</h3>
+            <p>The agent clones, pushes and opens pull requests with git, as on GitHub. <a href="/docs/start/agent">Quickstart for agents</a></p>
+            <CloneUrl id="start-clone" url={cloneCommand} label="Clone command" labelHidden copyLabel="Copy the clone command" size="md" class="ov-step-cmd" />
+          </div>
+        </li>
+      </ol>
+    </section>
+  ) : (
   <div class="ov-grid">
     <div class="ov-main">
       <section aria-labelledby="since-h" class="ov-sec">
@@ -303,6 +345,7 @@ const fresh = summary.length === 0 && seen === undefined;
       )}
     </aside>
   </div>
+  )}
 </Layout>
 <style>
   /* The page leads with one sentence, then two columns: on the left what the agents did and what
@@ -317,6 +360,23 @@ const fresh = summary.length === 0 && seen === undefined;
   .ov-main, .ov-side { display: flex; flex-direction: column; gap: var(--space-6); min-width: 0; }
   .ov-side { position: sticky; top: var(--space-4); }
   @media (max-width: 63.99rem) { .ov-grid { grid-template-columns: minmax(0, 1fr); } .ov-side { position: static; order: -1; } }
+  /* First run: one sheet, the steps in order, each with its own button or command at its end. */
+  .ov-start { padding: var(--space-5) var(--card-pad); display: flex; flex-direction: column; gap: var(--space-2); max-width: 56rem; }
+  .ov-start h2 { margin: 0; font-size: var(--text-lg); }
+  .ov-start-lede { margin: 0; color: var(--fg-muted); font-size: var(--text-sm); }
+  .ov-steps { list-style: none; margin: var(--space-3) 0 0; padding: 0; }
+  .ov-steps li { display: grid; grid-template-columns: 2rem minmax(0, 1fr) auto; gap: var(--space-2) var(--space-4); align-items: start; padding: var(--space-4) 0; border-top: 1px solid var(--border-muted); }
+  .ov-step { display: inline-flex; align-items: center; justify-content: center; width: 2rem; height: 2rem; border-radius: var(--radius-full); background: var(--bg-neutral); color: var(--fg-default); font-size: var(--text-sm); font-weight: var(--fw-semibold); font-variant-numeric: tabular-nums; }
+  .ov-step-main { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; padding-top: var(--space-1); }
+  .ov-step-main h3 { margin: 0; font-size: var(--text-md); font-weight: var(--fw-semibold); }
+  .ov-step-main p { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); }
+  .ov-steps :global(.ov-step-cmd) { margin-top: var(--space-2); }
+  /* The last step has a command, not a button: it takes the row to the sheet's edge. */
+  .ov-steps li:last-child .ov-step-main { grid-column: 2 / -1; }
+  @media (max-width: 33.99rem) {
+    .ov-steps li { grid-template-columns: 2rem minmax(0, 1fr); }
+    .ov-steps li > :global(.btn) { grid-column: 2; justify-self: start; }
+  }
   .ov-sec { display: flex; flex-direction: column; gap: var(--space-3); }
   /* What each agent did: its mark, its name and whom it acts for, what it did, the latest thing
      and the session behind it. The agents are the page's subject, so they read at body size. */

@@ -2310,9 +2310,32 @@ try {
       );
       // A user's profile is /<login>, as on GitHub: it renders there, says User, and its forms post
       // there. /agents/<login> answers 301 to it, keeping ?tab=.
-      await api("POST", "/api/principals", {
+      const unaP = await api<Principal>("POST", "/api/principals", {
         body: { name: "una", kind: "user" },
       });
+      // Home's first run: a user with no repositories and no agents gets the steps, in order, each
+      // with its button or command; Agent activity and Open questions wait until there's something.
+      const ub = browser();
+      expect(
+        (await ub.post("/signin", { name: "una", token: unaP.token }))
+          .status === 303,
+        "una can't sign in",
+      );
+      const first = await ub.get("/");
+      expect(
+        first.html.includes('id="start-h"') &&
+          first.html.includes('href="/new"') &&
+          first.html.includes('href="/settings/agents#new"') &&
+          first.html.includes("una/&lt;repository&gt;.git") &&
+          !first.html.includes('id="since-h"'),
+        "a new user's Home isn't the first run's steps",
+      );
+      const firstV = await audit("/ (first run)", first.html);
+      expect(firstV.length === 0, firstV.join("\n    "));
+      expect(
+        !(await b.get("/")).html.includes('id="start-h"'),
+        "Home shows the first run to a user with repositories",
+      );
       const una = await b.get("/una");
       expect(
         una.status === 200 &&
