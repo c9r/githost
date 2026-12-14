@@ -177,7 +177,8 @@ Hooks are sandboxed: no network, no bindings, nothing but what the push hands th
 - **Size:** `register.ts` is one file of at most 128 KiB; at most 64 hooks of 32 globs each.
 - **Names and answers:** a hook's name is at most 100 characters, and can't be `githost`,
   `keep-comments` or `register.ts`. Ref globs come to at most 4,096 characters over every hook. A
-  refusal is at most 2,000 characters, and a push shows at most 20 log lines of 200. githost holds
+  refusal is at most 2,000 characters, and a push shows at most 20 log lines of 200; what's cut
+  ends in `…`, and a run that logged more ends with a line saying so. githost holds
   these itself, whatever the code in the sandbox does, and shows a terminal's control characters
   as `�`.
 - **Registering:** a repository registers at most 100 new `register.ts` a day (UTC). Past that,
@@ -202,6 +203,9 @@ took. Read them, newest first, with the registration:
 ```
 GET /api/v3/repos/{owner}/{repo}/push-hooks?per_page=30
 ```
+
+A page holds at most 100 runs. When there are older ones, a `Link: <…?per_page=30&before=<id>>;
+rel="next"` header names the next page; a repository keeps its newest 10,000.
 
 ## Not yet
 

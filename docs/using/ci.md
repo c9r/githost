@@ -640,7 +640,8 @@ At most 256 jobs a run, 1000 steps a job, 100 secrets (48 KiB each) a repository
 statuses and 1000 check runs a commit. Lists page at 100. Every request does a fixed amount of
 work, whatever the history.
 
-Job timeouts are capped at 360 minutes, as on GitHub: a larger `timeout-minutes` counts as 360.
+Job timeouts are capped at 360 minutes, as on GitHub: a larger `timeout-minutes` counts as 360,
+and the job's log says so in a line.
 
 A push starts runs for its default branch and at most 20 other branches. If it pushes more than 3
 tags, it starts none for tags, as GitHub does. Every ref still updates.

@@ -347,12 +347,31 @@ function pathRefusal(
 }
 
 /** A side-band progress line (band 2): git prints it as `remote: <text>`. */
-function remoteLine(text: string, sideband: number): Uint8Array {
+export function remoteLine(text: string, sideband: number): Uint8Array {
   if (sideband === 0) return new Uint8Array();
-  // One packet per line, each within the side-band's packet size (995 bytes for side-band).
+  // One packet per line, each within the side-band's packet size (995 bytes for side-band): a
+  // longer line goes on in the next packets, each its own `remote:` line, never cut.
   const enc = new TextEncoder();
-  const pkts = text.split("\n").map((line) => {
-    const body = enc.encode(`\x02${line}\n`).slice(0, sideband);
+  const room = sideband - 2; // the band byte and the newline
+  const parts = text.split("\n").flatMap((line) => {
+    const b = enc.encode(line);
+    const out: Uint8Array[] = [];
+    let i = 0;
+    do {
+      let end = Math.min(b.length, i + room);
+      // Not inside a UTF-8 character: back off continuation bytes (10xxxxxx).
+      while (end < b.length && end > i + 1 && ((b[end] ?? 0) & 0xc0) === 0x80)
+        end--;
+      out.push(b.subarray(i, end));
+      i = end;
+    } while (i < b.length);
+    return out;
+  });
+  const pkts = parts.map((part) => {
+    const body = new Uint8Array(part.length + 2);
+    body[0] = 2;
+    body.set(part, 1);
+    body[part.length + 1] = 0x0a;
     const head = enc.encode((body.length + 4).toString(16).padStart(4, "0"));
     const out = new Uint8Array(head.length + body.length);
     out.set(head);

@@ -677,7 +677,8 @@ export function queueChecksChanged(
   try {
     const rows = sql
       .exec<Entry>(
-        `SELECT ${COLS} FROM queue_entries WHERE group_head = ? AND state = 'awaiting_checks' LIMIT 5`,
+        // Every entry the group's head carries (one base's queue: local rows).
+        `SELECT ${COLS} FROM queue_entries WHERE group_head = ? AND state = 'awaiting_checks'`,
         sha,
       )
       .toArray();
@@ -797,13 +798,14 @@ function failingDetail(
     : null;
 }
 
-/** Every base with entries (bounded): the alarm and rule changes visit each. */
+/**
+ * Every base with entries: the alarm and rule changes visit each, so every queue's check timeouts
+ * fire. Bases are branches whose rules require a merge queue, and each visit is local SQL.
+ */
 export function queuedBases(sql: SqlStorage): string[] {
   try {
     return sql
-      .exec<{ base: string }>(
-        "SELECT DISTINCT base FROM queue_entries LIMIT 20",
-      )
+      .exec<{ base: string }>("SELECT DISTINCT base FROM queue_entries")
       .toArray()
       .map((r) => r.base);
   } catch {

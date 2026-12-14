@@ -294,7 +294,8 @@ export function recordPullSessions(
   if (!ref.startsWith("refs/heads/")) return;
   const pulls = sql
     .exec<{ id: number }>(
-      "SELECT r.id FROM reviews r JOIN issues i ON i.number = r.id WHERE r.head_ref = ? AND r.head_repo IS NULL AND i.state = 'open' LIMIT 100",
+      // Every one: a head has one open pull per base, and each takes a few local rows.
+      "SELECT r.id FROM reviews r JOIN issues i ON i.number = r.id WHERE r.head_ref = ? AND r.head_repo IS NULL AND i.state = 'open'",
       ref,
     )
     .toArray();
@@ -387,6 +388,11 @@ export type PullProvenance = {
     on_behalf_of: { login: string; id: number | null } | null;
   }[];
   truncated: boolean;
+  /**
+   * More agents pushed it than `agents` lists: past MAX_PULL_AGENTS, or before the
+   * PULL_AGENTS_SCAN pushes read.
+   */
+  agents_truncated: boolean;
 };
 
 /** A pull's summary: its sessions and the agents that pushed its head branch (since it opened). */
@@ -437,10 +443,22 @@ export function pullProvenance(
             from === null ? PULL_AGENTS_LATEST : PULL_AGENTS_FROM,
             pull.headRef,
             ...(from === null ? [] : [from]),
-            MAX_PULL_AGENTS,
+            MAX_PULL_AGENTS + 1,
           )
           .toArray()
       : [];
+  // The scan stopped at PULL_AGENTS_SCAN pushes with more behind it.
+  const scanFull =
+    pull.headRef !== null &&
+    sql
+      .exec(
+        from === null
+          ? `SELECT 1 FROM ref_log WHERE ref = ? AND ${LIVE} LIMIT 1 OFFSET ${PULL_AGENTS_SCAN}`
+          : `SELECT 1 FROM ref_log WHERE ref = ? AND seq >= ? AND ${LIVE} LIMIT 1 OFFSET ${PULL_AGENTS_SCAN}`,
+        pull.headRef,
+        ...(from === null ? [] : [from]),
+      )
+      .toArray().length > 0;
   const truncated =
     (sql
       .exec<{ t: number }>(
@@ -450,13 +468,14 @@ export function pullProvenance(
       .toArray()[0]?.t ?? 0) > 0;
   return {
     sessions,
-    agents: rows.map((r) => ({
+    agents: rows.slice(0, MAX_PULL_AGENTS).map((r) => ({
       login: r.agent,
       id: r.agent_id,
       on_behalf_of:
         r.owner !== null ? { login: r.owner, id: r.owner_id } : null,
     })),
     truncated,
+    agents_truncated: rows.length > MAX_PULL_AGENTS || scanFull,
   };
 }
 

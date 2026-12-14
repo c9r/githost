@@ -134,12 +134,16 @@ async function list(c: V3Ctx): Promise<Response> {
   });
 }
 
+/** Jobs one runner's view shows, newest first (of up to MAX_OPEN_JOBS open and the done ones kept). */
+const RUNNER_JOBS_SHOWN = 20;
+
 async function show(c: V3Ctx): Promise<Response> {
   const owner = await ownerOf(c, false);
   const id = runnerId(c);
   const r = await accountStub(c.env, owner.login).runner(id);
   if (r === null) return ghFail(404, "Not Found");
-  const v = await runnerQueueStub(c.env, id).view(20);
+  // The newest RUNNER_JOBS_SHOWN, and one more that only says there are more (`jobs_truncated`).
+  const v = await runnerQueueStub(c.env, id).view(RUNNER_JOBS_SHOWN + 1);
   return ghJson({
     ...runnerOut(r, owner.login),
     seen_at: iso(v?.runner.seenAt ?? null),
@@ -150,7 +154,8 @@ async function show(c: V3Ctx): Promise<Response> {
       bytes: f.bytes,
       at: iso(f.at),
     })),
-    jobs: (v?.jobs ?? []).map(jobOut),
+    jobs: (v?.jobs ?? []).slice(0, RUNNER_JOBS_SHOWN).map(jobOut),
+    jobs_truncated: (v?.jobs.length ?? 0) > RUNNER_JOBS_SHOWN,
   });
 }
 

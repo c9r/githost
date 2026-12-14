@@ -19,7 +19,12 @@
 import type { Env } from "../env";
 import { tenantStub } from "../env";
 import { ownersAndAdmins } from "../registry-client";
-import { INVOLVE, type InvolveMessage, peopleOf } from "../search/involve";
+import {
+  INVOLVE,
+  type InvolveMessage,
+  involvedFor,
+  peopleOf,
+} from "../search/involve";
 import { ACCEPTANCE_TENANT } from "../tenant";
 import {
   byteSize,
@@ -392,7 +397,10 @@ export async function notifyConsumer(
     }
     if (ev.involved !== undefined)
       for (const login of want.logins)
-        if (ok.has(login)) add(login, { involved: ev.involved });
+        if (ok.has(login))
+          add(login, {
+            involved: involvedFor(ev.involved, login, dir.agentOwners),
+          });
     // The actor's own change is a look at the subject (events/slots.ts): it closes the actor's
     // pending slot, so the net change it hears of later is only what others did. It rides on the
     // actor's snapshot delivery when there is one, and is keyed by the event like every delivery,
@@ -557,7 +565,8 @@ export const NOTICE_RECIPIENTS = 100;
 /**
  * An account notice (subject type "AccountNotice": a plan's warning, billing) to `recipients`, a
  * person or an org's owners: one `notify-deliver` sendBatch (1 subrequest), whatever the org's
- * size. An org with more owners than NOTICE_RECIPIENTS reaches the first of them by login.
+ * size. An org with more owners than NOTICE_RECIPIENTS is told a page at a time (the Account DO's
+ * accountNotice and noticeWork), so every owner hears.
  * `event` is the notice's stable id: a resend (a retried caller, a redelivered message) is one
  * thread, deduplicated in the Inbox's write.
  */

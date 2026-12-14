@@ -244,8 +244,9 @@ repositories you can still read, with `body: null` (open the item for it). They'
 own inbox, updated when an item changes in a way the search can see (its title, state, labels,
 assignees, draft or participants): you're involved once you author it, are
 assigned, are asked to review, comment, or are mentioned, and so are the owners of agents who
-are. `mentions:` counts mentions in the description and in comments. When an item has more than 50 participants, the first
-50 get its updates. After an upgrade, each repository sends its open items in the background, a
+are. `mentions:` counts mentions in the description and in comments. Every participant gets its updates. An item
+keeps up to 200 each of its requested reviewers, commenters and mentioned logins (in login order);
+the rest aren't found through that item by involvement search, though a `repo:` search still finds them. After an upgrade, each repository sends its open items in the background, a
 page at a time, at its next activity; closed items enter at their next change. A new comment
 alone doesn't send the item again, so `sort=updated`, `updated:`, `comments:` and `sort=comments`
 are accurate to the hour: they move when something else changes, or once an hour of activity has

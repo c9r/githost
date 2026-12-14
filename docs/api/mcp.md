@@ -189,7 +189,7 @@ of their own.
 | `pull_request` (`repo`, `number`) | `POST /api/v3/notifications/read` (its notification is read), then `GET /api/repos/:repo/pulls/:number` |
 | `pull_files` (`repo`, `number`, `page`, `per_page`) | `GET /api/repos/:repo/pulls/:number/files` |
 | `overlaps` (`repo`, `ref`, `path`) | `GET /api/v3/repos/{owner}/{repo}/overlaps`, with `truncated: true` when more share the paths than it lists |
-| `search` (`repo`, `query`, `page`, `per_page`) | `GET /api/v3/search/code` with `repo:` added, as `text-match`: each file's `text_matches` (`fragment`, `line`, `matches`), at most 5 a file and 100 a result, fragments cut at 300 characters |
+| `search` (`repo`, `query`, `page`, `per_page`) | `GET /api/v3/search/code` with `repo:` added, as `text-match`: each file's `text_matches` (`fragment`, `line`, `matches`), at most 5 a file and 100 a result (`"matches_truncated": true` when more matched), fragments cut at 300 characters |
 | `issues` (`repo`, `state`, `project`, `assignee`, `sort`, `cursor`, or `similar` with a title) | `GET /api/repos/:repo/conversations` ([Conversations, one model](record.md#conversations-one-model-get-apireposrepoconversationssubject)); with `similar`, the open issues like that title, to check before filing |
 | `issue` (`repo`, `subject`, `cursor`) | `POST /api/v3/notifications/read` (its notification is read), then `GET /api/repos/:repo/conversations/<subject>` |
 | `open_issue` (`repo`, `title`, `markdown`, `project`, `assignees`, `labels`, or `issues` for several) | `POST /api/repos/:repo/conversations`: an issue file committed as you, or a database issue where the repository has no `issues:`; several files in one commit with `issues` (up to 20). Its text names possible duplicates: open issues with similar titles (`similar`) |
@@ -394,8 +394,9 @@ Two more views, for the same clients:
   `ui://githost/for-you`. Goals past their due date aren't listed: githost knows them only per
   repository.
 - **`show_project(repo, project)`** draws a project: its status's opening, its plan's outline (the
-  plan's `##` headings), its board's counts with what's in Doing and who has it, and what changed
-  since you last looked. Its view is `ui://githost/project`. Showing it marks nothing seen.
+  plan's `##` headings), its board's counts with what's in Doing and who has it (the first 5, and
+  `doing_more` counts the rest), and what changed since you last looked (the newest 10, and
+  `changed_more` counts the rest). Its view is `ui://githost/project`. Showing it marks nothing seen.
 - **`view_mark_seen(binding)`** is the project view's Mark seen, hidden from the model. It moves
   your read marker for the project (the same one the project's page moves) to the newest change the
   view showed, and no further. Its binding is sealed over the connection, the project and that

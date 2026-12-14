@@ -201,7 +201,8 @@ export function checkRef(
   }
   const logs: string[] = [];
   for (const l of Array.isArray(r.logs) ? (r.logs as unknown[]) : []) {
-    if (logs.length >= LOG_LINES) break;
+    // One more than LOG_LINES: the line sandbox.ts adds when a run logged more.
+    if (logs.length > LOG_LINES) break;
     if (typeof l === "string")
       logs.push(clean(l.slice(0, LOG_CHARS).replace(/[\r\n]+/g, " ")));
   }

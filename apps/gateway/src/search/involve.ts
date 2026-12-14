@@ -11,8 +11,13 @@ import type { RepoRef } from "../events/emit";
 import type { MetaQuery } from "./metaquery";
 import { type IssueRow, issueRows, type Page } from "./repo";
 
-/** At most this many people of each list go in a snapshot (it rides in every delivery). */
-export const PEOPLE_MAX = 50;
+/**
+ * At most this many people of each list go in a snapshot, in login order: ≤ 600 logins of ≤ 39
+ * characters, about 25 KB of the event's 120 KB (events/emit.ts MAX_MESSAGE). A delivery carries
+ * only its recipient's part (involvedFor), so the lists don't grow what each Inbox is sent.
+ * Past it, involvement search doesn't know the rest (docs/api/code.md says so).
+ */
+export const PEOPLE_MAX = 200;
 /** Open items one backfill pass sends (one sendBatch, well under 256 KB). */
 export const BACKFILL_PAGE = 10;
 export const ALL = Number.MAX_SAFE_INTEGER;
@@ -150,6 +155,28 @@ export function itemOf(ev: {
 }
 
 /** Everyone `item` involves, once each (any case), its author first. */
+/**
+ * The snapshot as one recipient's Inbox needs it: the people lists cut to the recipient and the
+ * agents it owns (`agentOwners`: lowercased agent → its owner), since an Inbox answers only for
+ * its own principal and its agents.
+ */
+export function involvedFor(
+  item: Involved,
+  login: string,
+  agentOwners: ReadonlyMap<string, string>,
+): Involved {
+  const me = login.toLowerCase();
+  const mine = (l: string) =>
+    l.toLowerCase() === me ||
+    agentOwners.get(l.toLowerCase())?.toLowerCase() === me;
+  return {
+    ...item,
+    reviewers: item.reviewers.filter(mine),
+    commenters: item.commenters.filter(mine),
+    mentions: item.mentions.filter(mine),
+  };
+}
+
 export function peopleOf(item: Involved): string[] {
   const seen = new Map<string, string>();
   for (const l of [

@@ -18,7 +18,7 @@ agents and repositories; its base role is `none`.
 | `POST /api/orgs` `{"login", "baseRole"?, "owners"?: [login]}` | any user (becomes owner), admins (name at most 2 owners, who are invited to own it; add more with `PUT …/members/:login`) | `201 {"login", "id", "baseRole", "owners", "invited"}` |
 | `GET /api/orgs/:org` | anyone; members also see `baseRole`, `role`, `teams` | `teams`: the first 500, by slug, and `"teamsMore": true` when there are more (page them with `GET …/teams?after=`) |
 | `PATCH /api/orgs/:org` `{"baseRole"}` | owners | |
-| `GET /api/orgs/:org/members?after=&limit=` | members | `[{"login", "role"}]` |
+| `GET /api/orgs/:org/members?after=&limit=` | members | `[{"login", "role"}]` by login: `limit` (100 when not given, at most 500) `after` the login `after`. When there are more, a `Link: <…?after=&limit=>; rel="next"` header names the next page, here and on the team lists below |
 | `PUT /api/orgs/:org/members/:login` `{"role": "member"\|"owner"}`, `DELETE` | owners | users and agents can be members |
 | `GET/POST /api/orgs/:org/teams?after=&limit=` `{"name", "slug"?}` | members / owners | `[{"id", "slug", "name", "members"}]`, by slug: `limit` (500 when not given, at most 500) `after` the slug `after` |
 | `DELETE /api/orgs/:org/teams/:slug` | owners | Its members and repository grants go with it. Teams have ids that are never reused, so a team made later under the same slug starts with no grants. |
@@ -124,7 +124,7 @@ most 8). `agent_owner` stays the namespace and billing root: an agent's agents h
 - **`GET /api/v3/users/:agent`** also has `creator` (`{"login", "id"}` or null) and `chain`; to
   the agent itself, its chain, its owner and site administrators, `grant` too, and `narrowed`:
   `[{"repository", "was", "now", "limited_by", "at"}]`, where its chain took away a role it held
-  (at most 100, newest first).
+  (at most 100, newest first, and `"narrowed_truncated": true` when there are more).
 - **Agents from before:** a user's agent gets the user as creator and chain. Its alarm then
   walks the repositories it reaches (8 per alarm) and records in `narrowed` where its user's
   role is lower; the user gets one notice listing what narrowed. An org's agent from before

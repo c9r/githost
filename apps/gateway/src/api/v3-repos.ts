@@ -306,7 +306,7 @@ async function removeRepo(c: V3Ctx): Promise<Response> {
  */
 /**
  * The roles here of the page's agents' ancestors (V2): from this answer where it's complete for
- * them (`all`: after < login ≤ through), else one more tenant call for the rest (≤ 64, by key).
+ * them (`all`: after < login ≤ through), else one more tenant call for the rest (≤ ROLES_MAX, by key).
  * The owner of a person's repository administers it. Not known (the tenant hasn't the repository
  * yet): left out, and no limit is claimed from it.
  */

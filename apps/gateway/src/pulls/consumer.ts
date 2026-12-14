@@ -14,7 +14,8 @@
 // - `collab.cross_reference_out` from a public repository: the issues it named in other
 //   repositories get a cross-referenced event (1 each, at most MAX_FOREIGN_REFS);
 // - a push naming the fork branch's pull requests (`outgoing_pulls`): each is re-synced
-//   (pulls/forks.ts syncForkPulls: at most 12). A push that is both (a fork's default branch)
+//   (pulls/forks.ts syncForkPulls: at most 12, FORK_PULLS_FOLLOWED of them; the rest go on as
+//   one `collab.fork_sync` envelope, 1 more). A push that is both (a fork's default branch)
 //   reads its commits here (4) and sends the re-sync as its own `collab.fork_sync` envelope (1).
 // - `repository deleted` naming fork links: each other side is told (1 each, at most 10).
 // - `collab.queue` (pulls/queue.ts), one merge queue entry per envelope: build its group (Repo DO
@@ -32,7 +33,7 @@ import { actorId, type QueueBody, type RepoEvent } from "../events/emit";
 import { keyedQueue, keyOf } from "../events/shards";
 import { MAX_FOREIGN_REFS } from "../issues/store";
 import type { Kind } from "../registry";
-import { forkDeleted, forkPushOf, syncForkPulls } from "./forks";
+import { type ForkPush, forkDeleted, forkPushOf, syncForkPulls } from "./forks";
 import type { Owners } from "./owners";
 import { REF_PATHS } from "../overlap/store";
 import { type BuildResult, headCommit, type QueueStep } from "./queue";
@@ -125,6 +126,28 @@ export const lastDelivery = (m: { attempts: number }): boolean =>
 /** What a check needs of the Repo DO: a real stub, or a test's fake. */
 type CheckStub = Pick<ReturnType<typeof repoStub>, "noteCheck">;
 
+/**
+ * Re-sync a fork push's pull requests, FORK_PULLS_FOLLOWED here and the rest on as one more
+ * `collab.fork_sync` envelope naming only them (1 send). Without a queue (no binding) the rest
+ * wait for the branch's next push, and the log says so.
+ */
+async function forkSync(env: Env, e: RepoEvent, fork: ForkPush): Promise<void> {
+  const rest = await syncForkPulls(env, fork);
+  if (rest.length === 0) return;
+  const queue = env.COLLAB_QUEUE;
+  if (queue === undefined) {
+    console.error(
+      `fork sync ${fork.fork} ${fork.ref}: ${rest.length} pull requests left for the next push (no queue)`,
+    );
+    return;
+  }
+  await queue.send({
+    ...e,
+    type: FORK_SYNC,
+    payload: { ...(e.payload as object), outgoing_pulls: rest },
+  });
+}
+
 async function handle(env: Env, b: QueueBody, last: boolean): Promise<void> {
   if (b.type === "githost.state") return;
   const e = b as RepoEvent;
@@ -142,7 +165,7 @@ async function handle(env: Env, b: QueueBody, last: boolean): Promise<void> {
     const queue = keyedQueue(env, "COLLAB_QUEUE", keyOf(e));
     if (fork !== undefined && moved && queue !== undefined)
       await queue.send({ ...e, type: FORK_SYNC });
-    else if (fork !== undefined) await syncForkPulls(env, fork);
+    else if (fork !== undefined) await forkSync(env, e, fork);
   } else if (e.type === COMMIT_REFS) {
     await commitRefs(env, e, e.payload as PushPayload);
   } else if (e.type === CLOSE_FILES) {
@@ -154,7 +177,7 @@ async function handle(env: Env, b: QueueBody, last: boolean): Promise<void> {
     }
   } else if (e.type === FORK_SYNC) {
     const fork = forkPushOf({ ...e, type: "push" });
-    if (fork !== undefined) await syncForkPulls(env, fork);
+    if (fork !== undefined) await forkSync(env, e, fork);
   } else if (e.type === "pull_request") {
     await headCheck(env, e, last);
   } else if (e.type === "collab.mergeable") {

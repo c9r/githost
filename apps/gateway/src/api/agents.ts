@@ -445,8 +445,11 @@ async function createAgent(c: V3Ctx): Promise<Response> {
     v.name === undefined || v.name === null
       ? ""
       : typeof v.name === "string"
-        ? v.name.trim().slice(0, MAX_NAME)
+        ? v.name.trim()
         : ghFail(422, "name must be a string");
+  // Refused, as PATCH /user refuses it, not cut.
+  if (name.length > MAX_NAME)
+    ghFail(422, `name is at most ${MAX_NAME} characters`);
   const list = accountStub(c.env, owner.login);
   // Reserve the place first, so a full list never leaves an agent nobody lists.
   const r = await list.addAgent(login);

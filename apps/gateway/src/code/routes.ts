@@ -454,35 +454,41 @@ async function route(
       s.head !== null
         ? (s.refs.find((r) => r.name === s.head)?.oid ?? null)
         : null;
-    const [out, pulls] = await Promise.all([
-      codeJson<{
-        total: number;
-        branches: { name: string; author: { email: string } }[];
-      }>(env, key, "branches", s.packs, {
-        base,
-        default: s.head ?? null,
-        tips: heads.map((r) => [r.name, r.oid]),
-        page,
-        perPage,
-      }),
-      heads.length > 1
-        ? c.stub.pulls({
+    const out = await codeJson<{
+      total: number;
+      branches: { name: string; author: { email: string } }[];
+    }>(env, key, "branches", s.packs, {
+      base,
+      default: s.head ?? null,
+      tips: heads.map((r) => [r.name, r.oid]),
+      page,
+      perPage,
+    });
+    // The open pull requests from this page's branches (≤ 100 of them), whatever their age: one
+    // Repo DO read after the engine's, so an old pull request still shows on its branch.
+    const pulls =
+      heads.length > 1 && out.branches.length > 0
+        ? await c.stub.pulls({
             state: "open",
             head: undefined,
+            heads: out.branches.map((b) => b.name),
             base: undefined,
             sort: "updated",
             direction: "desc",
             page: 1,
             perPage: 100,
           })
-        : Promise.resolve({ items: [], total: 0 }),
-    ]);
+        : { items: [], total: 0 };
     const byHead = new Map<
       string,
       { number: number; title: string; state: string; draft: boolean }
     >();
     for (const p of pulls.items)
-      if (p.pull.headRef !== null && !byHead.has(p.pull.headRef))
+      if (
+        p.pull.headRef !== null &&
+        p.pull.headRepo === null &&
+        !byHead.has(p.pull.headRef)
+      )
         byHead.set(p.pull.headRef, {
           number: p.pull.id,
           title: p.issue.title,

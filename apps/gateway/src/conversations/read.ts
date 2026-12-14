@@ -224,7 +224,8 @@ function issueConversation(
   const from = page === 1 ? 0 : (items[0]?.at ?? Number.MAX_SAFE_INTEGER);
   const more = page * PAGE < total;
   const to = more ? (items.at(-1)?.at ?? 0) : Number.MAX_SAFE_INTEGER;
-  const events = sql
+  // One past the page's events, to say they were cut (events_truncated).
+  const eventRows = sql
     .exec<{
       event: string;
       actor: string;
@@ -238,24 +239,25 @@ function issueConversation(
       n,
       from,
       to,
-      PAGE * 4,
+      PAGE * 4 + 1,
     )
-    .toArray()
-    .map((e): Event => {
-      const data = JSON.parse(e.data) as {
-        label?: { name?: string | undefined } | undefined;
-        assignee?: { login?: string | undefined } | undefined;
-      };
-      return {
-        kind: e.event,
-        who: dbWho(e.actor, e.kind),
-        at: iso(e.at),
-        ...(data.label?.name !== undefined ? { label: data.label.name } : {}),
-        ...(data.assignee?.login !== undefined
-          ? { assignee: data.assignee.login }
-          : {}),
-      };
-    });
+    .toArray();
+  const eventsCut = eventRows.length > PAGE * 4;
+  const events = eventRows.slice(0, PAGE * 4).map((e): Event => {
+    const data = JSON.parse(e.data) as {
+      label?: { name?: string | undefined } | undefined;
+      assignee?: { login?: string | undefined } | undefined;
+    };
+    return {
+      kind: e.event,
+      who: dbWho(e.actor, e.kind),
+      at: iso(e.at),
+      ...(data.label?.name !== undefined ? { label: data.label.name } : {}),
+      ...(data.assignee?.login !== undefined
+        ? { assignee: data.assignee.login }
+        : {}),
+    };
+  });
   return {
     subject: {
       id: `issue:${n}`,
@@ -296,6 +298,7 @@ function issueConversation(
     children: null,
     events,
     events_earlier: null,
+    ...(eventsCut ? { events_truncated: true } : {}),
     count: total,
     next: more ? String(page + 1) : null,
     pending: false,
@@ -788,6 +791,8 @@ export function newIssueTarget(
 /** Rows a subtree count reads at most, and how deep it follows parents (cycles stop there too). */
 export const SUBTREE_ROWS = 1000;
 const SUBTREE_DEPTH = 32;
+/** Late children (open, due after their parent) a subject lists, earliest first; `late_more` past them. */
+const LATE_SHOWN = 20;
 
 /** The parent an issue file names (its `parent` column), and whether it's there or where it went. */
 function parentRef(sql: SqlStorage, path: string): ParentRef | null {
@@ -896,13 +901,14 @@ function childrenOf(
                FROM record_issues WHERE kind = 'issue' AND parent = ?
              )
              WHERE d GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND d > ? AND (? IS NULL OR s IS NOT ?)
-             ORDER BY d, path LIMIT 20`,
+             ORDER BY d, path LIMIT ?`,
             at[0],
             at[1],
             path,
             due,
             closedValue,
             closedValue,
+            LATE_SHOWN + 1,
           )
           .toArray();
   const stale = sql
@@ -916,6 +922,8 @@ function childrenOf(
     .toArray();
   return {
     total,
+    // The recursive read stops at SUBTREE_ROWS: reaching it means there may be more.
+    incomplete: total >= SUBTREE_ROWS,
     counts,
     closed,
     items: direct.slice(0, PAGE).map((d) => {
@@ -931,11 +939,12 @@ function childrenOf(
       };
     }),
     more: direct.length > PAGE,
-    late: late.map((l) => ({
+    late: late.slice(0, LATE_SHOWN).map((l) => ({
       id: `file:${l.path}`,
       title: l.title,
       due: l.due,
     })),
+    late_more: late.length > LATE_SHOWN,
     stale: { count: stale[0]?.n ?? 0, paths: stale.map((r) => r.path) },
   };
 }

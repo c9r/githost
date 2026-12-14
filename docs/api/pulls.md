@@ -38,11 +38,13 @@ last round plus anyone whose review is requested; `nobody` when merged or closed
 with the pull request, so the index carries it too.
 
 **`checks`** (on a pull and its list items, and on `/api/pulls` rows): the head's checks,
-`{"state": "failing"|"pending"|"passing", "failing": [{"name", "required", "url"}]}` or `null`
+`{"state": "failing"|"pending"|"passing", "failing": [{"name", "required", "url"}], "truncated"}` or `null`
 when nothing has reported and nothing is required. `state` is `failing` when any check failed,
 `pending` while one runs or a required one hasn't reported; `failing` lists required ones
 first; `url` is the status's `target_url`, or the check run's page as an origin-relative path
-(`/<owner>/<repo>/actions/runs/<run>/job/<id>` for workflow jobs). Both `checks` and
+(`/<owner>/<repo>/actions/runs/<run>/job/<id>` for workflow jobs). Past 50 contexts at the
+head, `truncated` is true: `state` and `failing` are of the required ones and the first 50
+others, and the checks page lists them all. Both `checks` and
 `waiting_on` are recomputed when a status, check run or workflow job at the head changes, not
 only on push or review.
 
@@ -374,8 +376,8 @@ commit authored by the pull request's author; `rebase` replays the commits (fast
 possible); the committer is the merger, and the ref update is attributed to them. `sha` must
 be the current head (409 otherwise). 405 when closed, merged, a draft, or conflicting
 (`"conflicts": [path]`); 409 if the base moved meanwhile (retry). On a **protected** base the
-reviews rule holds: the pull request must be approved at its current head, and the merger
-must be one who approved it (never the author).
+reviews rule holds: the pull request must be approved at its current head by someone other than
+its author. Anyone who can write may then merge it, its author too.
 
 #### `PUT|DELETE /api/repos/:repo/pulls/:number/auto-merge` (also under `/api/v3`)
 GitHub enables auto-merge only through GraphQL (`enablePullRequestAutoMerge`); here it's REST.

@@ -108,8 +108,15 @@ export interface RunRow extends Run {
   at: number;
 }
 
-/** The newest runs, newest first: at most `limit` (≤ 100). */
-export function listRuns(sql: SqlStorage, limit: number): RunRow[] {
+/**
+ * The newest runs, newest first: at most `limit` (≤ 101: a page of 100 and one more that says
+ * there are more), and only those older than run `before` when it's given.
+ */
+export function listRuns(
+  sql: SqlStorage,
+  limit: number,
+  before: number = Number.MAX_SAFE_INTEGER,
+): RunRow[] {
   return sql
     .exec<{
       seq: number;
@@ -125,8 +132,9 @@ export function listRuns(sql: SqlStorage, limit: number): RunRow[] {
       bundle: string | null;
       at: number;
     }>(
-      "SELECT * FROM push_hook_runs ORDER BY seq DESC LIMIT ?",
-      Math.max(1, Math.min(100, limit)),
+      "SELECT * FROM push_hook_runs WHERE seq < ? ORDER BY seq DESC LIMIT ?",
+      before,
+      Math.max(1, Math.min(101, limit)),
     )
     .toArray()
     .map((r) => ({

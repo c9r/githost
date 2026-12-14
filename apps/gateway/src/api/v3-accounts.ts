@@ -366,7 +366,11 @@ async function getUserByLogin(c: V3Ctx): Promise<Response> {
  */
 async function agentTree(
   c: V3Ctx,
-  a: AccountInfo & { narrowed?: Narrowed[]; cascade?: unknown },
+  a: AccountInfo & {
+    narrowed?: Narrowed[];
+    narrowedMore?: boolean | undefined;
+    cascade?: unknown;
+  },
 ) {
   const s = c.subject;
   const chain = a.chain.map((l) => ({
@@ -406,6 +410,7 @@ async function agentTree(
       limited_by: n.by,
       at: iso(n.at),
     })),
+    ...(a.narrowedMore === true ? { narrowed_truncated: true } : {}),
   };
 }
 
@@ -417,7 +422,8 @@ async function getOrg(c: V3Ctx): Promise<Response> {
 
 /**
  * `GET /orgs/:org/members?role=all|admin|member`. Members see every member; others see the
- * public ones, and no membership is public here, so their list is empty. 3 calls; the first 1000.
+ * public ones, and no membership is public here, so their list is empty. 3 calls; the first 1000
+ * (of the role asked for), and a page past them is refused with 422 saying so.
  */
 async function listMembers(c: V3Ctx): Promise<Response> {
   const want = c.url.searchParams.get("role") ?? "all";
@@ -428,10 +434,12 @@ async function listMembers(c: V3Ctx): Promise<Response> {
   if (!v.member) return pageResponse(c, p, [], false);
   const end = p.page * p.perPage;
   if (end > 1000) ghFail(422, "only the first 1000 members are listed");
-  // `role` filters after the read: read past the page so a filtered page can still fill.
-  const all = await accountStub(c.env, v.org.login).members("", 1001);
-  const rows = all.filter(
-    (m) => want === "all" || (want === "admin") === (m.role === "owner"),
+  // `role` filters in the read, so a page of owners holds owners however many members come first;
+  // one past the page says whether there are more.
+  const rows = await accountStub(c.env, v.org.login).members(
+    "",
+    end + 1,
+    want === "all" ? undefined : want === "admin" ? "owner" : "member",
   );
   const slice = rows.slice((p.page - 1) * p.perPage, end);
   const ids = new Map(

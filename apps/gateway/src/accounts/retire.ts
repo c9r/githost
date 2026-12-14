@@ -41,6 +41,8 @@ export interface RetireState {
   seen: number;
   /** Items in repositories `to` can't reach: the retired agent left them, and nobody was added. */
   unreached: number;
+  /** Items whose 10 assignees left no room for `to`: the retired agent left them, nobody was added. */
+  full: number;
   /** Its owner's list shows it revoked. */
   listed: boolean;
   /** `to` as a request's subject (its grant and chain, from its account once): its reach in each repository. */
@@ -100,11 +102,12 @@ export async function handPage(
 ): Promise<{
   handed: number;
   unreached: number;
+  full: number;
   seen: number;
   next: number | null;
 }> {
   if (s.to === null || s.toSubject === undefined)
-    return { handed: 0, unreached: 0, seen: 0, next: null };
+    return { handed: 0, unreached: 0, full: 0, seen: 0, next: null };
   const to = s.toSubject;
   const after = Number(s.after);
   const items: OpenWork[] = await inboxStub(env, agent.login).openWork(
@@ -115,6 +118,7 @@ export async function handPage(
   const page = items.slice(0, RETIRE_PAGE);
   let handed = 0;
   let unreached = 0;
+  let full = 0;
   for (const it of page) {
     const rn = parseRepo(it.repo.full_name);
     if (rn === null) continue;
@@ -137,6 +141,7 @@ export async function handPage(
           `retire ${agent.login}: ${it.repo.full_name}#${it.number}: ${"error" in r ? r.error : "?"}`,
         );
       else if (v.unreached) unreached++;
+      else if (v.full) full++;
       else if (v.assigned || v.reviewer || v.authored || v.autoMerge) handed++;
     } catch (e) {
       console.error(
@@ -148,6 +153,7 @@ export async function handPage(
   return {
     handed,
     unreached,
+    full,
     seen: page.length,
     next: items.length > RETIRE_PAGE && last !== undefined ? last.id : null,
   };
@@ -163,11 +169,15 @@ export function retireNotice(login: string, s: RetireState): string {
     unreached > 0
       ? `; ${unreached === 1 ? "1 item in a repository you can't reach was" : `${unreached} items in repositories you can't reach were`} left unassigned`
       : "";
+  const crowded =
+    s.full > 0
+      ? `; ${s.full === 1 ? "1 item already had 10 assignees, so you weren't added to it" : `${s.full} items already had 10 assignees, so you weren't added to them`}`
+      : "";
   const kids =
     s.children > 0
       ? `; ${s.children === 1 ? "1 agent it made reports" : `${s.children} agents it made report`} to you now`
       : "";
-  return `${login} was retired: ${work} handed to you${left}${kids}`;
+  return `${login} was retired: ${work} handed to you${left}${crowded}${kids}`;
 }
 
 /** A page of an account's own agents, from its own list (Account.childPage): logins, and the cursor for more; null while its list from before V2-2 is still filling. */

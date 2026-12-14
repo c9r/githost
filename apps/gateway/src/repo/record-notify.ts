@@ -18,8 +18,9 @@
 // - A column whose top card changed: `next` to the new top's assignees (`top` 1, was 0) and the old
 //   top's (`top` 0, was 1), one event per card. A column is a project's own state value, ordered as
 //   its board orders (rank as a number, then path), the closed value aside.
-// At most NOTIFY_ISSUES issues and NOTIFY_COLUMNS columns a pass, in path order; the rest change
-// the index but tell no one.
+// Every changed issue and column is told: a diff names at most MAX_FILES (500) files (engine
+// record/issues.rs; past that the pass is a rebuild, which tells no one), so at most 500 issues
+// and 2 columns each (where it was, where it is). NOTIFY_ISSUES and NOTIFY_COLUMNS state that.
 import {
   actorOf,
   emit,
@@ -29,9 +30,12 @@ import {
 } from "../events/emit";
 import type { Front, RawIssueFile } from "./record";
 
-/** Issues one pass tells people about, at most, and columns whose top it compares. */
-export const NOTIFY_ISSUES = 50;
-export const NOTIFY_COLUMNS = 20;
+/** A diff's files, at most (the engine's record/issues.rs MAX_FILES). */
+export const DIFF_FILES = 500;
+/** Issues one pass tells people about, at most: every one a diff can name. */
+export const NOTIFY_ISSUES = DIFF_FILES;
+/** Columns whose top one pass compares, at most: each told issue's old and new column. */
+export const NOTIFY_COLUMNS = 2 * NOTIFY_ISSUES;
 /** Paths a push's tallies name, at most (the engine's `notes` names as many). */
 const TALLY_PATHS = 5;
 

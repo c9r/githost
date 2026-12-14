@@ -67,6 +67,9 @@ export function sandboxRuntime(): Runtime {
     textChars: 500,
     keyChars: 100,
   };
+  // Self-contained (see above), so not text-cut.ts: the same "…" at the end of what's cut.
+  const cut = (s: string, n: number): string =>
+    s.length > n ? `${s.slice(0, n - 1)}…` : s;
 
   const strings = (v: unknown, what: string): string[] | null => {
     if (v === undefined) return null;
@@ -144,7 +147,7 @@ export function sandboxRuntime(): Runtime {
           : e === undefined
             ? "undefined"
             : JSON.stringify(e);
-    return s.slice(0, MESSAGE_CHARS);
+    return cut(s, MESSAGE_CHARS);
   };
 
   /** What hook `h` (registered `i`th) sees of `changes`: its own, with text only if it asked. */
@@ -174,11 +177,13 @@ export function sandboxRuntime(): Runtime {
     (...parts: unknown[]) => {
       if (logs.length < LOG_LINES)
         logs.push(
-          `${name}: ${parts.map((p) => (typeof p === "string" ? p : JSON.stringify(p))).join(" ")}`.slice(
-            0,
+          cut(
+            `${name}: ${parts.map((p) => (typeof p === "string" ? p : JSON.stringify(p))).join(" ")}`,
             LOG_CHARS,
           ),
         );
+      else if (logs.length === LOG_LINES)
+        logs.push(`… (a run keeps ${LOG_LINES} log lines)`);
     };
 
   const freeze = <T>(v: T): T => {
@@ -202,7 +207,7 @@ export function sandboxRuntime(): Runtime {
       throw new Error("{refuse}: the message is a non-empty string");
     // next(e)'s own result handed back unchanged keeps the name of the layer that refused.
     if (beneath !== null && r.refuse === beneath.refuse) return beneath;
-    return { refuse: r.refuse.slice(0, MESSAGE_CHARS), by };
+    return { refuse: cut(r.refuse, MESSAGE_CHARS), by };
   };
 
   return {

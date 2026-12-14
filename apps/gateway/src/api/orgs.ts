@@ -45,6 +45,27 @@ const limitParam = (url: URL, def = 100): number => {
   return n === 0 ? def : n;
 };
 
+/**
+ * A page asked for with one more row than `limit`: the extra one only says there are more, as
+ * `Link: <…?after=<the last one>&limit=>; rel="next"` (as /api/v3 says it, docs/api/accounts.md).
+ */
+function pageOf<T>(
+  url: URL,
+  rows: readonly T[],
+  limit: number,
+  key: (r: T) => string,
+): Response {
+  const res = json(rows.slice(0, limit));
+  const last = rows[limit - 1];
+  if (rows.length > limit && last !== undefined) {
+    const next = new URL(url);
+    next.searchParams.set("after", key(last));
+    next.searchParams.set("limit", String(limit));
+    res.headers.set("link", `<${next.pathname}${next.search}>; rel="next"`);
+  }
+  return res;
+}
+
 /** The teams GET /api/orgs/:org lists (the first, by slug); `teamsMore` says there are more (GET …/teams?after= pages them). */
 const ORG_TEAMS_LISTED = 500;
 
@@ -169,8 +190,11 @@ export async function orgRoutes(
     if (b === undefined && m === "GET") {
       if (!isMember) fail(404, "no such organization");
       const limit = limitParam(url);
-      return json(
-        await org.members(url.searchParams.get("after") ?? "", limit),
+      return pageOf(
+        url,
+        await org.members(url.searchParams.get("after") ?? "", limit + 1),
+        limit,
+        (r) => r.login,
       );
     }
     if (b !== undefined && c === undefined && (m === "PUT" || m === "DELETE")) {
@@ -214,11 +238,12 @@ export async function orgRoutes(
     if (b === undefined && m === "GET") {
       if (!isMember) fail(404, "no such organization");
       // By slug, `after` the last one; 500 when no limit is asked, all there was before paging.
-      return json(
-        await org.teams(
-          url.searchParams.get("after") ?? "",
-          limitParam(url, 500),
-        ),
+      const limit = limitParam(url, 500);
+      return pageOf(
+        url,
+        await org.teams(url.searchParams.get("after") ?? "", limit + 1),
+        limit,
+        (t) => t.slug,
       );
     }
     if (b === undefined && m === "POST") {
@@ -245,20 +270,25 @@ export async function orgRoutes(
       const rs = await org.teamRepos(
         b,
         url.searchParams.get("after") ?? "",
-        limit,
+        limit + 1,
         // A fine-grained token limited to some repositories lists only those, like every list.
         tokenScope(me.token),
       );
-      return rs === null ? fail(404, "no such team") : json(rs);
+      return rs === null
+        ? fail(404, "no such team")
+        : pageOf(url, rs, limit, (r) => r.repo);
     }
     if (b !== undefined && c === "members" && d === undefined && m === "GET") {
       if (!isMember) fail(404, "no such organization");
+      const limit = limitParam(url, 500);
       const ms = await org.teamMembers(
         b,
         url.searchParams.get("after") ?? "",
-        limitParam(url, 500),
+        limit + 1,
       );
-      return ms === null ? fail(404, "no such team") : json(ms);
+      return ms === null
+        ? fail(404, "no such team")
+        : pageOf(url, ms, limit, (r) => r.login);
     }
     if (
       b !== undefined &&

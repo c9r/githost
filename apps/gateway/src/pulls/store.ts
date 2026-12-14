@@ -628,6 +628,8 @@ export interface PullQuery {
   state: "open" | "closed" | "all";
   // Unset filters are undefined: the route reads a missing or empty query parameter as unset.
   head: string | undefined;
+  /** Ours: only pull requests from these branches (head_ref), as the branch list asks for its page's. */
+  heads?: readonly string[] | undefined;
   base: string | undefined;
   sort: "created" | "updated" | "popularity" | "long-running";
   direction: "asc" | "desc";
@@ -649,6 +651,10 @@ export function listPulls(
   if (q.head !== undefined) {
     where.push("r.head_ref = ?");
     args.push(q.head);
+  }
+  if (q.heads !== undefined) {
+    where.push("r.head_ref IN (SELECT value FROM json_each(?))");
+    args.push(JSON.stringify(q.heads));
   }
   if (q.base !== undefined) {
     where.push("r.target = ?");
@@ -1830,6 +1836,8 @@ export type HandedBack = {
   authored: boolean;
   autoMerge: boolean;
   unreached: boolean;
+  /** `to` wasn't assigned: the item already has GitHub's 10 assignees. */
+  full: boolean;
 };
 
 /**
@@ -1861,6 +1869,7 @@ export function handBack(
     authored: false,
     autoMerge: false,
     unreached: false,
+    full: false,
   };
   const issue = mustIssue(db.sql, n);
   if (issue.state !== "open") return out;
@@ -1881,13 +1890,11 @@ export function handBack(
   }
   const r = issue.pull === 1 ? pullRow(db.sql, n) : undefined;
   const authored = r !== undefined && lc(issue.author) === lc(from.login);
-  // GitHub's cap of 10 assignees: a full list keeps its people (the notice still names the item).
-  if (
-    (was !== undefined || authored) &&
-    !holds(to.login) &&
-    assignees.length - (was === undefined ? 0 : 1) < 10
-  ) {
-    if (reach.read) assignIssue(db, a, n, [to], "add", now, ctx);
+  // GitHub's cap of 10 assignees: a full list keeps its people, and `full` says `to` wasn't added
+  // (the retirement's notice counts them).
+  if ((was !== undefined || authored) && !holds(to.login)) {
+    if (assignees.length - (was === undefined ? 0 : 1) >= 10) out.full = true;
+    else if (reach.read) assignIssue(db, a, n, [to], "add", now, ctx);
     else out.unreached = true;
   }
   out.authored = authored;

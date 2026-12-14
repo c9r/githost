@@ -227,6 +227,7 @@ describe("handBack (the Repo DO's side of retiring)", () => {
       authored: true,
       autoMerge: true,
       unreached: false,
+      full: false,
     });
     expect(
       await q(stub, (sql) =>
@@ -272,6 +273,7 @@ describe("handBack (the Repo DO's side of retiring)", () => {
       authored: false,
       autoMerge: false,
       unreached: false,
+      full: false,
     });
     expect(
       await q(stub, (sql) =>
@@ -314,6 +316,7 @@ describe("handBack (the Repo DO's side of retiring)", () => {
       authored: false,
       autoMerge: false,
       unreached: false,
+      full: false,
     });
     expect(
       await q(stub, (sql) =>
@@ -330,7 +333,7 @@ describe("handBack (the Repo DO's side of retiring)", () => {
     for (const n of [1, 2, 3])
       expect(
         ((await stub.handBack(plead(repo), n, from, outside)) as { ok: J }).ok,
-      ).toMatchObject({ unreached: true });
+      ).toMatchObject({ unreached: true, full: false });
     expect(
       await q(stub, (sql) =>
         sql
@@ -370,6 +373,7 @@ describe("handBack (the Repo DO's side of retiring)", () => {
       handed: 2,
       seen: 2,
       unreached: 0,
+      full: 0,
       listed: false,
     };
     expect(cascadeOf(s)).toEqual({
@@ -386,6 +390,9 @@ describe("handBack (the Repo DO's side of retiring)", () => {
     );
     expect(retireNotice("w", { ...s, children: 0, unreached: 2 })).toBe(
       "w was retired: 2 open items were handed to you; 2 items in repositories you can't reach were left unassigned",
+    );
+    expect(retireNotice("w", { ...s, children: 0, full: 1 })).toBe(
+      "w was retired: 2 open items were handed to you; 1 item already had 10 assignees, so you weren't added to it",
     );
   });
 });

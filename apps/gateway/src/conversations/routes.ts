@@ -8,6 +8,7 @@
 // each, a moved file re-read once). A database subject's write is its GitHub route's (issues/routes.ts).
 // A board's columns: per round (≤ 2), a Repo DO call for the plan, one engine read of the schema
 // file and the issues it moves, and a commit.
+import { cutText } from "../text-cut";
 import { viewing } from "../push/presence";
 import { codeEngine } from "../code/engine";
 import {
@@ -704,7 +705,7 @@ export const conversationRoutes: Route[] = [
         })),
         items.length === 1
           ? `Issue: ${items[0]?.title ?? ""}`
-          : `Issues: ${items.map((i) => i.title).join("; ")}`.slice(0, 200),
+          : cutText(`Issues: ${items.map((i) => i.title).join("; ")}`, 200),
       );
       const subjects = made.paths.map((p) => `file:${p}`);
       // A batch checks itself: earlier issues in it whose titles match come first.

@@ -7,6 +7,7 @@
 // network errors retry with backoff (1 m, 5 m, 30 m, 2 h, 6 h; HOOK_BACKOFF overrides), then
 // the delivery gives up; the log keeps every attempt.
 
+import { cutText } from "../text-cut";
 import type { Env } from "../env";
 import { repoStub } from "../env";
 import type { QueueBody, RepoEvent } from "../events/emit";
@@ -201,7 +202,7 @@ export async function deliverOne(
   return retry ? "retry" : "done";
 }
 
-/** At most RESPONSE_EXCERPT characters of the response, reading no more than that from it. */
+/** At most RESPONSE_EXCERPT characters of the response (ending in "…" when cut), reading no more than that from it. */
 async function excerpt(res: Response): Promise<string> {
   if (res.body === null) return "";
   // A Response body is bytes (workers-types leaves the chunk type `any`).
@@ -223,9 +224,7 @@ async function excerpt(res: Response): Promise<string> {
     o += c.byteLength;
   }
   const text = new TextDecoder().decode(bytes);
-  return text.length > RESPONSE_EXCERPT
-    ? text.slice(0, RESPONSE_EXCERPT)
-    : text;
+  return cutText(text, RESPONSE_EXCERPT);
 }
 
 /** Deliveries per invocation (its max_batch_size): prepare + POST + record each. */

@@ -376,6 +376,25 @@ describe("the record pass's notifications", () => {
         ["bo", "decision", { asked: "0" }],
         ["ana", "state_change", { state: "decided" }],
       ]);
+
+      // Past the old cap of 50: a push of 120 new issues tells every assignee.
+      const many = Array.from({ length: 120 }, (_, i) =>
+        issue(`issues/many-${String(i).padStart(3, "0")}.md`, {
+          state: "todo",
+          assignees: [`p${i}`],
+        }),
+      );
+      out = push("ana", many);
+      expect(
+        out
+          .filter(
+            (e) =>
+              e.type === "githost.issue_file" &&
+              e.notify?.subject.path?.startsWith("issues/many-") === true,
+          )
+          .map((e) => e.notify?.participants[0]?.login),
+        "every new issue's assignee told",
+      ).toEqual(many.map((_, i) => `p${i}`));
     });
   });
 });

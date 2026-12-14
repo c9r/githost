@@ -47,7 +47,7 @@ An organization's owners register the organization's runners the same way, at
 | Request | What it does |
 |---|---|
 | `GET …/runners` | The runners, by name: `{total_count, runners}`. |
-| `GET …/runners/<id>` | One runner, with when it last reported, its free disk, its live sessions, its folders and its newest jobs. |
+| `GET …/runners/<id>` | One runner, with when it last reported, its free disk, its live sessions, its folders and its 20 newest jobs (`"jobs_truncated": true` when it has more). |
 | `PATCH …/runners/<id>` `{"capacity"}` | Change its capacity. |
 | `DELETE …/runners/<id>` | Remove it: its credential stops at once. → 204 |
 
