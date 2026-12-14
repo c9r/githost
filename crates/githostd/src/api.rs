@@ -51,6 +51,11 @@ pub struct Job {
     /// runner's own setting decides; the stricter of the two wins.
     #[serde(default)]
     pub transcripts: Option<bool>,
+    /// For `resume`: the stopped session this one continues, and its conversation's id.
+    #[serde(default)]
+    pub resumes: Option<String>,
+    #[serde(default)]
+    pub native_id: Option<String>,
 }
 
 #[derive(Deserialize)]

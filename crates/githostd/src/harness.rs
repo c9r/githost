@@ -218,6 +218,10 @@ impl Claude {
             args.push("--no-chrome".into());
             args.extend(self.config_flags(l));
         }
+        // A resume after a stop says why it's back (a wake has nothing to add).
+        if !l.prompt.is_empty() {
+            args.push(l.prompt.clone());
+        }
         let (code, out, err) = run(
             &self.program,
             &args,
