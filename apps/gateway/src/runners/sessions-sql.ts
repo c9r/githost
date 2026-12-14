@@ -51,6 +51,12 @@ export interface SessionRow {
   readonly goalVersion: number;
   /** Who asked it to end (stop, renew): null when the runner ended it, or it hasn't. */
   readonly endedBy: string | null;
+  /** Its transcript, as a listing shows it (transcripts-sql.ts); absent elsewhere. */
+  readonly transcript?: {
+    readonly bytes: number;
+    readonly keptFrom: number;
+    readonly final: boolean;
+  } | null;
 }
 
 /**

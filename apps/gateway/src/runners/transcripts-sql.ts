@@ -12,6 +12,7 @@
 // pass a batch at a time, GONE_GRACE_MS later, so a read that listed them still finds them.
 import transcripts0001 from "../../migrations/transcripts/0001-transcripts.sql";
 import transcripts0002 from "../../migrations/transcripts/0002-merge.sql";
+import transcripts0003 from "../../migrations/transcripts/0003-keep-days.sql";
 
 export const migrations = [
   {
@@ -21,7 +22,19 @@ export const migrations = [
     sql: transcripts0001,
   },
   { aspect: "transcripts", version: 2, name: "merge", sql: transcripts0002 },
+  {
+    aspect: "transcripts",
+    version: 3,
+    name: "keep-days",
+    sql: transcripts0003,
+  },
 ];
+
+/** Days a transcript is kept after its session ends, unless its session says otherwise. */
+export const TRANSCRIPT_DAYS = 90;
+const DAY_MS = 24 * 3600_000;
+/** Transcripts one expiry pass deletes. */
+const EXPIRE_PER_PASS = 10;
 
 /** One append at most: the runner sends 4 MiB pieces. */
 export const MAX_PIECE = 4 << 20;
@@ -305,18 +318,74 @@ export function prune(sql: SqlStorage, agent: string, now: number): boolean {
     )
     .toArray()
     .map((r) => r.session);
-  for (const s of gones) {
-    for (const p of sql
-      .exec<PartDb>(
-        "SELECT start, length, merged FROM transcript_parts WHERE session = ?",
-        s,
-      )
-      .toArray())
-      gone(sql, partKey(agent, s, partOf(p)), now);
-    sql.exec("DELETE FROM transcript_parts WHERE session = ?", s);
-    sql.exec("DELETE FROM transcripts WHERE session = ?", s);
-  }
+  for (const s of gones) drop(sql, agent, s, now);
   return gones.length > 0;
+}
+
+/** A transcript gone: its parts' keys to the gone list, its rows deleted. */
+function drop(
+  sql: SqlStorage,
+  agent: string,
+  session: string,
+  now: number,
+): void {
+  for (const p of sql
+    .exec<PartDb>(
+      "SELECT start, length, merged FROM transcript_parts WHERE session = ?",
+      session,
+    )
+    .toArray())
+    gone(sql, partKey(agent, session, partOf(p)), now);
+  sql.exec("DELETE FROM transcript_parts WHERE session = ?", session);
+  sql.exec("DELETE FROM transcripts WHERE session = ?", session);
+}
+
+const EXPIRES = `s.ended_at + coalesce(t.keep_days, ${TRANSCRIPT_DAYS}) * ${DAY_MS}`;
+
+/**
+ * The "transcripts-age" retention pass: transcripts kept their days past their session's end go
+ * (EXPIRE_PER_PASS a pass; their parts then wait for the gone pass). When it's next due, and
+ * whether any went.
+ */
+export function expire(
+  sql: SqlStorage,
+  agent: string,
+  now: number,
+): { next: number | null; dropped: boolean } {
+  const due = sql
+    .exec<{ session: string }>(
+      `SELECT t.session FROM transcripts t JOIN sessions s ON s.id = t.session
+       WHERE s.ended_at IS NOT NULL AND ${EXPIRES} <= ? LIMIT ?`,
+      now,
+      EXPIRE_PER_PASS,
+    )
+    .toArray()
+    .map((r) => r.session);
+  for (const s of due) drop(sql, agent, s, now);
+  if (due.length === EXPIRE_PER_PASS) return { next: now, dropped: true };
+  const next = sql
+    .exec<{ at: number | null }>(
+      `SELECT min(${EXPIRES}) AS at FROM transcripts t JOIN sessions s ON s.id = t.session
+       WHERE s.ended_at IS NOT NULL`,
+    )
+    .one().at;
+  return { next, dropped: due.length > 0 };
+}
+
+/** When a session's transcript expires, if its session ended at `endedAt`. */
+export function expiresAt(
+  sql: SqlStorage,
+  session: string,
+  endedAt: number,
+): number {
+  const days =
+    sql
+      .exec<{ d: number | null }>(
+        "SELECT keep_days AS d FROM transcripts WHERE session = ?",
+        session,
+      )
+      .toArray()[0]?.d ?? TRANSCRIPT_DAYS;
+  return endedAt + days * DAY_MS;
 }
 
 /** The retention pass: one batch of gone keys past their grace deleted from R2. When it's next due. */

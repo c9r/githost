@@ -346,3 +346,57 @@ describe("a session's transcript", () => {
     });
   });
 });
+
+describe("how long a transcript is kept", () => {
+  it("a listed session says how much transcript it has, from where, and whether it's closed", async () => {
+    const { person, agent, runner, session } = await running("tr-list");
+    const listed = async () =>
+      (
+        (await ok("GET", `/api/v3/users/${agent}/sessions`, undefined, person))
+          .sessions as J[]
+      )[0]!.transcript;
+    expect(await listed()).toBeNull();
+    await put(runner, session, 0, "one\n");
+    expect(await listed()).toEqual({ bytes: 4, start: 0, complete: false });
+    await put(runner, session, 4, "", true);
+    expect(await listed()).toEqual({ bytes: 4, start: 0, complete: true });
+  });
+
+  it("goes 90 days after its session ends", async () => {
+    const { person, agent, runner, session } = await running("tr-age");
+    await put(runner, session, 0, "one\n");
+    await ok(
+      "POST",
+      `/api/v3/users/${agent}/sessions/${session}/stop`,
+      undefined,
+      person,
+    );
+    const job = (await ok("POST", "/api/runner/jobs/take", { wait: 0 }, runner))
+      .job as J;
+    await ok(
+      "POST",
+      `/api/runner/jobs/${String(job.id)}/ack`,
+      { ok: true },
+      runner,
+    );
+    await runInDurableObject(accountStub(env, agent), (_, state) => {
+      const sql = state.storage.sql;
+      const day = 24 * 3600_000;
+      // Its end scheduled the pass for then.
+      const due = sql
+        .exec<{ due: number }>(
+          "SELECT due FROM _retention WHERE pass = 'transcripts-age'",
+        )
+        .one().due;
+      expect(due).toBeGreaterThan(Date.now() + 89 * day);
+      // Before then, kept; after, gone, its parts waiting for the gone pass.
+      expect(TranscriptsSql.expire(sql, agent, Date.now()).dropped).toBe(false);
+      const r = TranscriptsSql.expire(sql, agent, due);
+      expect(r).toEqual({ next: null, dropped: true });
+      expect(TranscriptsSql.get(sql, session).bytes).toBe(0);
+      expect(
+        sql.exec("SELECT count(*) AS n FROM transcript_gone").one().n,
+      ).toBe(1);
+    });
+  });
+});
