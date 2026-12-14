@@ -9,7 +9,7 @@ shot:
   name: watch
   alt: "The geocoding project's Board and Watch buttons, and For you below them: a decision on reverse lookups, and an issue in Doing."
   width: 688
-  height: 526
+  height: 542
   narrow: true
 ---
 
