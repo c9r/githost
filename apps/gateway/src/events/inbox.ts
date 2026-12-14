@@ -657,6 +657,22 @@ export class Inbox extends CountedDurableObject<Env> {
     return { items, total };
   }
 
+  /**
+   * The repositories holding open decisions asked of this principal, by id: at most `limit`, and
+   * whether there are more (GET /api/user/decisions looks in these, then keeps the readable ones).
+   */
+  decisionRepos(limit: number): { ids: number[]; more: boolean } {
+    const n = Math.max(1, limit);
+    const ids = this.sql
+      .exec<{ repo_id: number }>(
+        "SELECT DISTINCT repo_id FROM decisions WHERE open = 1 ORDER BY repo_id LIMIT ?",
+        n + 1,
+      )
+      .toArray()
+      .map((r) => r.repo_id);
+    return { ids: ids.slice(0, n), more: ids.length > n };
+  }
+
   /** Involvement search for this principal (search/involve.ts searchInvolved), in the repositories `readable` names. */
   searchInvolved(
     q: MetaQuery,

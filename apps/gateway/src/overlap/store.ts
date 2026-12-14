@@ -407,13 +407,26 @@ export function forgetPull(sql: SqlStorage, n: number): void {
     forgetRef(sql, r.head_ref);
 }
 
-/** Overlaps for GET …/overlaps and the pull request page: ≤ API_ROWS rows, each with its pull request. */
+/** Overlaps for the pull request page: ≤ API_ROWS rows, each with its pull request. */
 export function overlaps(
   sql: SqlStorage,
   q: { ref?: string; path?: string },
   limit = API_ROWS,
 ): Hit[] {
+  return overlapPage(sql, q, limit).hits;
+}
+
+/**
+ * GET …/overlaps: ≤ `limit` (≤ API_ROWS) rows, each with its pull request, and whether more share
+ * the paths than were read (`more`), so the answer can say it was cut.
+ */
+export function overlapPage(
+  sql: SqlStorage,
+  q: { ref?: string; path?: string },
+  limit = API_ROWS,
+): { hits: Hit[]; more: boolean } {
   const n = Math.max(1, Math.min(limit, API_ROWS));
+  // One row past the limit says whether there are more; it's dropped below.
   // No ORDER BY in SQL: the LIMIT then stops the join early (≤ REF_PATHS rows of `ref` walked).
   const rows =
     q.ref !== undefined
@@ -423,7 +436,7 @@ export function overlaps(
            FROM branch_paths a JOIN branch_paths b ON b.path = a.path AND b.ref != a.ref
            WHERE a.ref = ?${q.path !== undefined ? " AND a.path = ?" : ""} LIMIT ?`,
             ...(q.path !== undefined ? [q.ref, q.path] : [q.ref]),
-            n,
+            n + 1,
           )
           .toArray()
       : q.path !== undefined
@@ -431,10 +444,12 @@ export function overlaps(
             .exec<Hit>(
               "SELECT path, ref, agent, agent_kind, author, pr, last_push_at FROM branch_paths WHERE path = ? LIMIT ?",
               q.path,
-              n,
+              n + 1,
             )
             .toArray()
         : [];
+  const more = rows.length > n;
+  rows.splice(n);
   if (q.ref !== undefined) {
     const sameLine = lineOf(sql, q.ref);
     rows.splice(0, rows.length, ...rows.filter((r) => !sameLine(r.ref)));
@@ -442,7 +457,7 @@ export function overlaps(
   const prs = new Map<string, number | undefined>();
   for (const r of rows)
     if (r.pr === null && !prs.has(r.ref)) prs.set(r.ref, prOf(sql, r.ref));
-  return rows
+  const hits = rows
     .map((r) => ({ ...r, pr: r.pr ?? prs.get(r.ref) ?? null }))
     .sort((a, b) =>
       firstDiff(
@@ -451,6 +466,7 @@ export function overlaps(
         a.path.localeCompare(b.path),
       ),
     );
+  return { hits, more };
 }
 
 /** The pull request page's "Also changing these files": other refs on its paths, grouped (≤ API_ROWS rows read). */

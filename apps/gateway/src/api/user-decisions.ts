@@ -9,8 +9,12 @@
 // Inbox may answer from, and their current names. So a repository the caller lost, or that was
 // deleted, shows nothing, and a renamed one shows its new name.
 //
-// Subrequests: authenticate + the home Tenant (readableEach) + the Inbox DO 1, fixed. The caller's
-// first MAX_READABLE_PAGE readable repositories, by name, are the ones looked in.
+// The Inbox names the repositories holding open decisions asked of the caller (at most
+// MAX_DECISION_REPOS), and the home Tenant says which of those the caller reads, in one call. Past
+// that many repositories the answer says so: `incomplete_results` is true.
+//
+// Subrequests: authenticate + the Inbox DO 1 (which repositories) + the home Tenant (readableEach,
+// narrowed to them) + the Inbox DO 1 (the page), fixed.
 import { ACCEPTANCE_ORG } from "../accounts/names";
 import { MAX_READABLE_PAGE, readableEach } from "../auth/readable";
 import { type Env, json, publicOrigin } from "../env";
@@ -18,6 +22,9 @@ import { handleOf } from "../events/emit";
 import { inboxStub } from "../events/notify";
 import { pageOf, perPage } from "../events/paging";
 import type { DecisionCard } from "../repo/record-feed";
+
+/** Repositories with open decisions asked of one caller that one answer looks in: past it, `incomplete_results`. */
+export const MAX_DECISION_REPOS = MAX_READABLE_PAGE;
 
 /** One decision asked of the caller, as the list answers it. */
 export type AskedDecision = DecisionCard & {
@@ -54,8 +61,14 @@ export async function userDecisions(
     );
   const per = perPage(url, 30);
   const page = pageOf(url);
+  let asked: { ids: number[]; more: boolean } = { ids: [], more: false };
   const readable = await readableEach(env, req, ["contents:read"], {
-    limit: MAX_READABLE_PAGE,
+    limit: MAX_DECISION_REPOS,
+    ids: async (who) => {
+      if (who.type === "Anonymous") return [];
+      asked = await inboxStub(env, who.login).decisionRepos(MAX_DECISION_REPOS);
+      return asked.ids;
+    },
   });
   const s = readable.subject;
   if (s.type === "Anonymous")
@@ -80,5 +93,5 @@ export async function userDecisions(
       ...d.card,
     });
   }
-  return json({ items, total: got.total });
+  return json({ items, total: got.total, incomplete_results: asked.more });
 }

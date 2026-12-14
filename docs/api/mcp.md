@@ -152,7 +152,7 @@ of their own.
 
 | Tool | Route |
 |---|---|
-| `repos` (`limit`, `after`) | `GET /api/repos`, each with `full_name`, the `owner/name` other tools take |
+| `repos` (`limit`, `after`) | `GET /api/repos`, each with `full_name`, the `owner/name` other tools take, and `next_after`: pass it as `after` for the next page (null on the last) |
 | `record` (`repo`, `brief`) | `GET /api/repos/:repo/record` (`brief`: below) |
 | `project` (`repo`, `path`, `brief`) | `GET /api/repos/:repo/record?project=<path>` |
 | `board` (`repo`, `path`) | `GET /api/repos/:repo/record/board[?project=<path>]` |
@@ -164,7 +164,7 @@ of their own.
 | `compare` (`repo`, `base`, `head`, `page`, `per_page`) | `GET /api/repos/:repo/compare` (patches over 8,000 characters cut) |
 | `pull_request` (`repo`, `number`) | `POST /api/v3/notifications/read` (its notification is read), then `GET /api/repos/:repo/pulls/:number` |
 | `pull_files` (`repo`, `number`, `page`, `per_page`) | `GET /api/repos/:repo/pulls/:number/files` |
-| `overlaps` (`repo`, `ref`, `path`) | `GET /api/v3/repos/{owner}/{repo}/overlaps` |
+| `overlaps` (`repo`, `ref`, `path`) | `GET /api/v3/repos/{owner}/{repo}/overlaps`, with `truncated: true` when more share the paths than it lists |
 | `search` (`repo`, `query`, `page`, `per_page`) | `GET /api/v3/search/code` with `repo:` added, as `text-match`: each file's `text_matches` (`fragment`, `line`, `matches`), at most 5 a file and 100 a result, fragments cut at 300 characters |
 | `issues` (`repo`, `state`, `project`, `assignee`, `sort`, `cursor`, or `similar` with a title) | `GET /api/repos/:repo/conversations` ([Conversations, one model](record.md#conversations-one-model-get-apireposrepoconversationssubject)); with `similar`, the open issues like that title, to check before filing |
 | `issue` (`repo`, `subject`, `cursor`) | `POST /api/v3/notifications/read` (its notification is read), then `GET /api/repos/:repo/conversations/<subject>` |

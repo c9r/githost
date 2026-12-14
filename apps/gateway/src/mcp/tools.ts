@@ -278,7 +278,7 @@ const repos: Tool = {
       after: {
         type: "string",
         description:
-          "Continue after this repository name (from the previous page).",
+          "Continue after this repository name: the previous answer's `next_after`, which is null on the last page.",
       },
     },
     [],
@@ -293,7 +293,7 @@ const repos: Tool = {
       path: `/api/repos${qs({ limit: limit ?? 100, after: str(a, "after") })}`,
     };
   },
-  shape(status, data) {
+  shape(status, data, _a, _ctx, headers) {
     if (status !== 200 || !Array.isArray(data))
       return failed(status, data, "repos");
     // `name` is the handle (no owner for the built-in org's): every other tool takes `full_name`.
@@ -301,7 +301,13 @@ const repos: Tool = {
       full_name: typeof x.name === "string" ? fullOf(x.name) : null,
       ...x,
     }));
-    return toolResult(false, { repositories });
+    // The next page's `after`, when the route says there is one (its Link header), else null.
+    const next = nextLink(headers);
+    const after =
+      next === null
+        ? null
+        : new URL(next, "http://x").searchParams.get("after");
+    return toolResult(false, { repositories, next_after: after });
   },
 };
 
@@ -661,10 +667,14 @@ const overlaps: Tool = {
       path: `/api/v3/repos/${r.owner}/${r.name}/overlaps${qs({ ref, path, per_page: 50 })}`,
     };
   },
-  shape(status, data) {
+  shape(status, data, _a, _ctx, headers) {
     if (status !== 200 || !Array.isArray(data))
       return failed(status, data, "overlaps");
-    return toolResult(false, { overlaps: data });
+    // The route answers at most 50 and says when more share the paths.
+    return toolResult(false, {
+      overlaps: data,
+      truncated: headers.get("x-githost-truncated") === "true",
+    });
   },
 };
 

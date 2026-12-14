@@ -137,6 +137,15 @@ const grantOf = (sql: SqlStorage, id: string): GrantRow | undefined =>
 const stands = (g: GrantRow, now: number): boolean =>
   g.revoked_at === null && now < g.ends_at && now - g.last_used_at < IDLE_MS;
 
+/** `stands` as SQL, for the two binds `now, now - IDLE_MS`. */
+const STANDS_SQL = "revoked_at IS NULL AND ends_at > ? AND last_used_at > ?";
+
+/**
+ * Most connections an account holds at once. Settings → Connections lists them all, so a new
+ * connection past this is refused, saying so, rather than listed past a cut.
+ */
+export const MAX_CONNECTIONS = 100;
+
 /** End a grant and every token it issued. */
 export function revokeGrant(sql: SqlStorage, id: string, now: number): boolean {
   const changed = sql.exec(
@@ -287,6 +296,18 @@ export function exchangeCode(
       error: "invalid_grant",
       why: "code_verifier doesn't match the challenge",
     };
+  const held = sql
+    .exec<{ n: number }>(
+      `SELECT count(*) AS n FROM connector_grants WHERE ${STANDS_SQL}`,
+      now,
+      now - IDLE_MS,
+    )
+    .one().n;
+  if (held >= MAX_CONNECTIONS)
+    return {
+      error: "invalid_grant",
+      why: `the account already holds ${MAX_CONNECTIONS} connections; revoke one in Settings → Connections`,
+    };
   const id = crypto.randomUUID();
   sql.exec(
     "INSERT INTO connector_grants (id, client_id, client_name, redirect_uri, resource, scope, created_at, ends_at, last_used_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -430,10 +451,12 @@ export function standing(
 export function connections(sql: SqlStorage, now: number): Connection[] {
   return sql
     .exec<GrantRow>(
-      "SELECT * FROM connector_grants WHERE revoked_at IS NULL ORDER BY created_at DESC LIMIT 100",
+      `SELECT * FROM connector_grants WHERE ${STANDS_SQL} ORDER BY created_at DESC LIMIT ?`,
+      now,
+      now - IDLE_MS,
+      MAX_CONNECTIONS,
     )
     .toArray()
-    .filter((g) => stands(g, now))
     .map((g) => ({
       id: g.id,
       client_id: g.client_id,

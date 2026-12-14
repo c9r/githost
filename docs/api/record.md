@@ -799,6 +799,7 @@ type AskedDecisions = {
     updated: string;
   }[];
   total: number;       // across every page
+  incomplete_results: boolean; // true past 500 repositories holding decisions asked of you: only the first 500, by id, were looked in
 };
 ```
 

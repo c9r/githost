@@ -925,6 +925,8 @@ export interface PrincipalItem {
   createdAt: number;
   /** Repositories shared with the caller (GET /api/agents); absent from a site administrator's list. */
   repos?: { name: string; role: Role }[];
+  /** `repos` was cut: more are shared than it lists (open the principal, or its profile, for them). */
+  reposMore?: boolean;
   /**
    * How many repositories it reaches, as its home tenant last counted them (Registry account_reach):
    * a site administrator's list only, and absent until its home has counted.

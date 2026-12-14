@@ -23,6 +23,7 @@ interface Asked {
 interface List {
   items: Asked[];
   total: number;
+  incomplete_results: boolean;
 }
 
 export async function run(t: Helpers) {
@@ -81,7 +82,12 @@ export async function run(t: Helpers) {
   };
   const list = (a: { token: string }, q = "") =>
     ok<List>("GET", `/api/user/decisions?state=open${q}`, as(a));
-  const mine = (l: List) => l.items.filter((d) => d.repo === R);
+  const mine = (l: List) => {
+    // Every repository holding a decision asked of the caller was looked in (Inbox.decisionRepos).
+    if (l.incomplete_results)
+      throw new Error("incomplete_results with a handful of repositories");
+    return l.items.filter((d) => d.repo === R);
+  };
 
   // A decision folder belongs to a project: the root is one once it has a status.
   put(".githost/config", "status: STATUS.md\ndecisions: decisions/\n");

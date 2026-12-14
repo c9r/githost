@@ -16,7 +16,8 @@ const fullRef = (r: string) => (r.startsWith("refs/") ? r : `refs/heads/${r}`);
 /**
  * `GET /repos/:owner/:repo/overlaps?ref=…` (other work sharing paths with that branch or pull
  * request) or `?path=…` (every active branch changing that path), or both (that path, other
- * than that ref). Newest push first, ≤ per_page (default and most 50). Repo DO 1.
+ * than that ref). Newest push first, ≤ per_page (default and most 50), with
+ * `x-githost-truncated: true` when more share the paths. Repo DO 1.
  */
 async function listOverlaps(c: V3Ctx): Promise<Response> {
   const ref = query(c.url, "ref");
@@ -30,15 +31,18 @@ async function listOverlaps(c: V3Ctx): Promise<Response> {
     Number.isFinite(per) && per >= 1
       ? Math.min(Math.floor(per), API_ROWS)
       : API_ROWS;
-  const rows = (await c.repo.overlaps(
+  const page = await c.repo.overlaps(
     {
       ...(ref === undefined ? {} : { ref: fullRef(ref) }),
       ...(path === undefined ? {} : { path }),
     },
     limit,
-  )) as Hit[];
+  );
   const html = repoHtmlUrl(c.origin, c.full!);
-  return ghJson(rows.map((h) => overlapShape(c, html, h)));
+  const res = ghJson(page.hits.map((h: Hit) => overlapShape(c, html, h)));
+  // More work shares these paths than one answer holds: say so (docs/api/v3.md "Overlaps").
+  if (page.more) res.headers.set("x-githost-truncated", "true");
+  return res;
 }
 
 export function overlapShape(c: V3Ctx, html: string, h: Hit) {

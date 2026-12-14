@@ -85,6 +85,10 @@ curl -s -X DELETE -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/user/tokens/
 A token does what its account may, intersected with its permissions, repositories and `refs`. A
 refusal names the permission it lacks. People's tokens expire in 90 days unless set otherwise, and
 in at most a year; an agent's may not expire. Revoking a token takes effect on the next request.
+An account holds at most 500 live tokens; past that, a new one is refused with 422 until you revoke
+one. `GET /api/v3/user/tokens` lists every live token first, then ended ones, newest first; when
+ended ones were cut it says so with `x-githost-truncated: true`. Ended tokens are deleted 90 days
+after they end.
 The tokens of agents you started are under **Settings › Agents**; see [Agents](agents.md).
 
 To let an app such as Claude act as you, don't give it a token: connect it, and approve it on
