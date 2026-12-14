@@ -1,0 +1,191 @@
+// What comes back from the Dynamic Worker, checked (program project/hooks
+// issues/stranger-safety-review.md). register.ts shares its isolate with the runtime (sandbox.ts),
+// so it can patch any builtin the runtime uses (Array.prototype.map, String.prototype.slice, …)
+// and answer anything at all. The runtime's caps and shapes are a courtesy to honest code; the
+// gateway holds them here, and nothing the sandbox answers is trusted further than this file says.
+import type { Outcome, RegisteredHook, Registration, Verdict } from "./types";
+
+/** As sandbox.ts holds them for honest code. */
+export const LOG_LINES = 20;
+export const LOG_CHARS = 200;
+export const MESSAGE_CHARS = 2000;
+/** A hook's name, and one ref glob, at most. */
+export const NAME_CHARS = 100;
+export const REF_GLOB_CHARS = 256;
+/**
+ * Ref globs' characters over the whole registration, at most: matching costs this × the ref's
+ * length per update (push.ts refMatches), so the cost is fixed whatever register.ts asks.
+ */
+export const REF_GLOBS_TOTAL = 4096;
+/** Ref globs per hook, and path globs, at most (as push.ts MAX_GLOBS). */
+const GLOBS = 32;
+const MATCHERS = 64;
+/** Names githost speaks with itself: a hook can't take one. */
+const RESERVED = new Set(["githost", "keep-comments", "register.ts"]);
+const RAN: readonly Outcome[] = ["pass", "refuse", "threw", "not-reached"];
+
+const isObject = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+
+const globs = (v: unknown, max: number, what: string): string | null => {
+  if (v === null) return null;
+  if (!Array.isArray(v)) return `${what} is null or a list`;
+  if (v.length > GLOBS) return `${what} has at most ${GLOBS} globs`;
+  for (const g of v as unknown[])
+    if (typeof g !== "string" || g === "" || g.length > max)
+      return `${what}: each glob is a string of 1 to ${max} characters`;
+  return null;
+};
+
+/** One registered hook's problem, or null. */
+function hookProblem(h: unknown): string | null {
+  if (!isObject(h)) return "a hook isn't an object";
+  if (
+    typeof h.name !== "string" ||
+    h.name === "" ||
+    h.name.length > NAME_CHARS ||
+    RESERVED.has(h.name)
+  )
+    return `a hook's name is 1 to ${NAME_CHARS} characters, and not githost, keep-comments or register.ts`;
+  if (h.event !== "push") return `${h.name}: the event is "push"`;
+  const r =
+    globs(h.ref, REF_GLOB_CHARS, `${h.name}: ref`) ??
+    globs(h.paths, 1024, `${h.name}: paths`);
+  if (r !== null) return r;
+  for (const k of ["content", "partial", "catches"] as const)
+    if (typeof h[k] !== "boolean") return `${h.name}: ${k} is true or false`;
+  return null;
+}
+
+/**
+ * The hooks register() answered, checked and copied field by field (nothing else carried), or why
+ * they can't be registered.
+ */
+export function checkRegistered(
+  got: unknown,
+): Omit<RegisteredHook, "module">[] | { error: string } {
+  if (!isObject(got)) return { error: "the runtime answered nothing" };
+  if (typeof got.error === "string")
+    return { error: got.error.slice(0, MESSAGE_CHARS) };
+  if (!Array.isArray(got.hooks))
+    return { error: "the runtime answered no list of hooks" };
+  // A few past MATCHERS are let through to push.ts, whose refusal says how to combine them.
+  if (got.hooks.length > 4 * MATCHERS)
+    return { error: `at most ${MATCHERS} hooks` };
+  const names = new Set<string>();
+  const out: Omit<RegisteredHook, "module">[] = [];
+  for (const h of got.hooks as unknown[]) {
+    const p = hookProblem(h);
+    if (p !== null) return { error: p };
+    const x = h as RegisteredHook;
+    if (names.has(x.name)) return { error: `two hooks are named ${x.name}` };
+    names.add(x.name);
+    out.push({
+      name: x.name,
+      event: "push",
+      ref: x.ref === null ? null : [...x.ref],
+      paths: x.paths === null ? null : [...x.paths],
+      content: x.content,
+      partial: x.partial,
+      catches: x.catches,
+    });
+  }
+  const total = out.reduce(
+    (n, h) => n + (h.ref ?? []).reduce((m, g) => m + g.length, 0),
+    0,
+  );
+  if (total > REF_GLOBS_TOTAL)
+    return {
+      error: `ref globs come to ${total} characters; at most ${REF_GLOBS_TOTAL} over every hook`,
+    };
+  return out;
+}
+
+/** A stored registration's problem (one written before these checks), or null. */
+export function registrationProblem(reg: Registration): string | null {
+  if (!Array.isArray(reg.hooks) || reg.hooks.length > 4 * MATCHERS)
+    return "its hooks aren't a list";
+  const names = new Set<string>();
+  for (const h of reg.hooks) {
+    const p = hookProblem(h);
+    if (p !== null) return p;
+    if (names.has(h.name)) return `two hooks are named ${h.name}`;
+    names.add(h.name);
+  }
+  const kc: unknown = isObject(reg.builtins)
+    ? reg.builtins["keep-comments"]
+    : undefined;
+  if (kc !== null && globs(kc, 1024, "keep-comments") !== null)
+    return "builtins: keep-comments isn't a list of globs";
+  return null;
+}
+
+export interface CheckedRef {
+  verdict: Verdict;
+  runs: {
+    hook: string;
+    outcome: Outcome;
+    message: string | null;
+    ms: number;
+  }[];
+  logs: string[];
+}
+
+/** Control characters (a terminal's escapes) reach the pusher as U+FFFD; newlines are kept in messages. */
+// oxlint-disable-next-line no-control-regex -- matching them is the point
+const CONTROLS = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g;
+const clean = (s: string) => s.replace(CONTROLS, "\ufffd");
+
+const message = (v: unknown): string | null =>
+  typeof v === "string" ? clean(v.slice(0, MESSAGE_CHARS)) : null;
+
+/**
+ * The runtime's answer for `ref`, whose matched hooks are `names`: a refusal stands for one of
+ * them (else for register.ts), its runs name only them, and logs and messages keep the runtime's
+ * caps. null: no usable answer for the ref (the caller refuses, failing closed).
+ */
+export function checkRef(
+  got: unknown,
+  ref: string,
+  names: readonly string[],
+  maxMs: number,
+): CheckedRef | null {
+  if (!Array.isArray(got)) return null;
+  const r: unknown = (got as unknown[]).find(
+    (x) => isObject(x) && x.ref === ref,
+  );
+  if (!isObject(r)) return null;
+  let verdict: Verdict = null;
+  if (r.verdict !== null) {
+    if (!isObject(r.verdict)) return null;
+    const refuse = message(r.verdict.refuse);
+    const by = r.verdict.by;
+    verdict = {
+      refuse: refuse === null || refuse === "" ? "refused" : refuse,
+      by: typeof by === "string" && names.includes(by) ? by : "register.ts",
+    };
+  }
+  const runs: CheckedRef["runs"] = [];
+  const seen = new Set<string>();
+  for (const x of Array.isArray(r.runs) ? (r.runs as unknown[]) : []) {
+    if (runs.length >= names.length) break;
+    if (!isObject(x) || typeof x.hook !== "string") continue;
+    if (!names.includes(x.hook) || seen.has(x.hook)) continue;
+    if (!RAN.includes(x.outcome as Outcome)) continue;
+    seen.add(x.hook);
+    const ms = typeof x.ms === "number" && Number.isFinite(x.ms) ? x.ms : 0;
+    runs.push({
+      hook: x.hook,
+      outcome: x.outcome as Outcome,
+      message: message(x.message),
+      ms: Math.max(0, Math.min(maxMs, Math.round(ms))),
+    });
+  }
+  const logs: string[] = [];
+  for (const l of Array.isArray(r.logs) ? (r.logs as unknown[]) : []) {
+    if (logs.length >= LOG_LINES) break;
+    if (typeof l === "string")
+      logs.push(clean(l.slice(0, LOG_CHARS).replace(/[\r\n]+/g, " ")));
+  }
+  return { verdict, runs, logs };
+}
