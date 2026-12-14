@@ -1,8 +1,8 @@
 ---
 /**
- * Add column, on a board for someone who may write its schema: a quiet button where the new column
- * will stand (before the closed one), opening to a name and what adding it does. After a refusal it
- * shows open again, with what was typed and the reason beside the field.
+ * Add column, on a board for someone who may write its schema: a quiet button at the end of the
+ * board's toolbar, opening to a name and what adding it does (it goes before the closed column).
+ * After a refusal it shows open again, with what was typed and the reason beside the field.
  *
  * @example <BoardAddColumn action="/acme/plans/projects/board" before="Done" />
  */
@@ -30,20 +30,16 @@ const { action, before, open } = Astro.props;
   </form>
 </details>
 <style>
+  /* A button at the toolbar's end; its form drops below it, over the board, as a column's Rename does. */
+  .board-add { position: relative; margin-inline-start: auto; }
+  .board-add[open] { z-index: 4; }
   .board-add > summary { list-style: none; color: var(--fg-muted); }
   .board-add > summary::-webkit-details-marker { display: none; }
-  .board-add[open] > summary { color: var(--fg-default); }
-  /* As wide as a column on a phone; beside the columns, a column's narrowest. */
-  .board-add-form { width: 100%; margin-top: var(--space-2); padding: var(--space-3); background: var(--bg-subtle); border-radius: var(--radius-container); }
+  .board-add[open] > summary { color: var(--fg-default); background: var(--bg-hover); }
+  .board-add-form { position: absolute; right: 0; top: calc(100% + 4px); width: min(18rem, calc(100vw - 2 * var(--space-4))); padding: var(--space-3); background: var(--bg-canvas); border: 1px solid var(--border-default); border-radius: var(--radius-container); box-shadow: var(--shadow-overlay, var(--shadow-card)); }
   /* The stack spaces the form's parts; a paragraph adds none of its own below. */
   .board-add-form p { margin-bottom: 0; }
   .board-add-form label { font-weight: var(--fw-semibold); font-size: var(--text-sm); }
-  /* Focused on a board that scrolls sideways, the field brings its form's edge into view too. */
-  .board-add-form input { scroll-margin-inline: calc(var(--space-3) + var(--space-4)); }
   .board-add-err { color: var(--fg-danger); }
   .board-add-acts { display: flex; justify-content: flex-end; }
-  @media (min-width: 720px) {
-    .board-add { padding-top: var(--space-2); }
-    .board-add-form { width: 16rem; }
-  }
 </style>

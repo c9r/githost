@@ -5,12 +5,11 @@
  * is marked Next (No state, and a state no schema lists, aren't queues, so they have none), and
  * someone who may reorder gets a Move menu on every card, offering only the moves the board page
  * will make (lib/board-order.ts `place`). Someone who may write the schema file can rename a column
- * from its head and add one before the closed column: each a commit to the schema, said before
+ * from its head (the board page adds one, BoardAddColumn): a commit to the schema, said before
  * it's made.
  *
  * @example <BoardColumns repo="acme/plans" board={board} base="main" me="ada" steer={{ action }} />
  */
-import BoardAddColumn from "./BoardAddColumn.astro";
 import BoardCard from "./BoardCard.astro";
 import Icon from "../Icon.astro";
 import { plural } from "../../lib/format";
@@ -44,8 +43,6 @@ const done = closedOf(board);
 const folded = (v: string | null) => v === done;
 const columns = max !== undefined ? board.columns.filter((c) => !folded(c.value)) : board.columns;
 const doneCount = board.columns.find((c) => folded(c.value))?.count ?? 0;
-// The add control stands where a new column goes: before the closed one, else at the end.
-const addAt = edit === undefined || max !== undefined ? -1 : done !== null && columns.some((c) => c.value === done) ? columns.findIndex((c) => c.value === done) : columns.length;
 // What a rename would do, said before anyone confirms. It moves the column's issues this schema
 // governs (a project below with its own states keeps its own). One of those read from a project's
 // branch can't move in the same commit, so the rename is refused: the note says where they are and
@@ -68,10 +65,9 @@ const renameNote = (c: Board["columns"][number], value: string): { said: string;
   };
 };
 const renaming = (v: string) => edit?.open?.op === "rename" && edit.open.from === v ? edit.open : undefined;
-const adding = edit?.open?.op === "add" ? edit.open : undefined;
 ---
 <div class:list={["board-cols", { compact: max !== undefined }]}>
-  {columns.flatMap((c, i) => {
+  {columns.map((c, i) => {
     const id = `col-${board.project.replace(/\W+/g, "-")}-${i}`;
     const cards = max !== undefined ? c.cards.slice(0, max) : c.cards;
     const open = !folded(c.value);
@@ -142,9 +138,8 @@ const adding = edit?.open?.op === "add" ? edit.open : undefined;
         )}
       </div>
     );
-    return i === addAt && edit !== undefined ? [<div class="board-slot add"><BoardAddColumn action={edit.action} before={done !== null ? label(done) : null} open={adding} /></div>, slot] : [slot];
+    return slot;
   })}
-  {addAt === columns.length && edit !== undefined && <div class="board-slot add"><BoardAddColumn action={edit.action} before={done !== null ? label(done) : null} open={adding} /></div>}
 </div>
 {max !== undefined && doneCount > 0 && <p class="small muted board-done">{doneCount} {label(done)} · on the board</p>}
 <style>
@@ -156,8 +151,6 @@ const adding = edit?.open?.op === "add" ? edit.open : undefined;
     .board-cols { display: flex; align-items: flex-start; overflow-x: auto; padding-bottom: var(--space-2); }
     .board-cols > .board-slot { flex: 1 1 0; min-width: 16rem; }
     .board-cols > .board-slot:has(> details.board-col:not([open])) { flex: 0 0 auto; min-width: 0; }
-    /* Add column: as wide as its button, or its form. */
-    .board-cols > .board-slot.add { flex: 0 0 auto; min-width: 0; }
   }
   .board-col { display: grid; gap: var(--space-2); align-content: start; padding: var(--space-3); background: var(--bg-subtle); border-radius: var(--radius-container); }
   .board-col-h { display: flex; align-items: baseline; gap: var(--space-2); margin: 0; font-size: var(--text-md); font-weight: var(--fw-semibold); }

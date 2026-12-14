@@ -19,6 +19,7 @@
 import { nested } from "../../../../../lib/nest";
 import Layout from "../../../../../layouts/Layout.astro";
 import Blankslate from "../../../../../components/Blankslate.astro";
+import BoardAddColumn from "../../../../../components/record/BoardAddColumn.astro";
 import BoardColumns from "../../../../../components/record/BoardColumns.astro";
 import BoardLanes from "../../../../../components/record/BoardLanes.astro";
 import SubNav from "../../../../../components/SubNav.astro";
@@ -237,7 +238,11 @@ const crumbs = [
         {movedCard !== undefined && error === undefined && said !== "" && <Flash variant="success" title={`${said}:`}>{movedCard.title}</Flash>}
         {added !== null && <Flash variant="success" title="Column added:" focus>{titleOf(added)}, as a commit by you.</Flash>}
         {renamedFrom !== null && renamedTo !== null && <Flash variant="success" title="Column renamed:" focus>{titleOf(renamedFrom)} is now {titleOf(renamedTo)}{Number.isInteger(renamedN) && renamedN > 0 ? `, and ${renamedN === 1 ? "1 issue" : `${renamedN} issues`} moved with it` : ""}, in one commit by you.</Flash>}
-        <SubNav label="Arrange the board" items={[{ label: "By state", href: view(false), current: !lanes }, { label: "By assignee", href: view(true), current: lanes }]} />
+        {/* How the board is arranged, and (by state, for someone who may write its schema) Add column at the row's end. */}
+        <div class="board-bar">
+          <SubNav label="Arrange the board" items={[{ label: "By state", href: view(false), current: !lanes }, { label: "By assignee", href: view(true), current: lanes }]} />
+          {canColumns && !lanes && <BoardAddColumn action={back([])} before={board.closed !== null ? titleOf(board.closed) : null} open={columnForm?.op === "add" ? columnForm : undefined} />}
+        </div>
         {board.pending && <p class="flash flash-attention small" role="status">Catching up with the latest push. This is the last complete board.</p>}
         {description !== null && (
           <section class="board-about" aria-label="About this board">
@@ -260,6 +265,8 @@ const crumbs = [
   </div>
 </Layout>
 <style>
+  /* The arrangement on the left, Add column at the right; on a phone, Add column under it, at the right. */
+  .board-bar { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: var(--space-2); }
   .board-h { margin: 0; font-size: var(--text-2xl); line-height: 1.2; }
   .board header p { margin: 0; }
   .board-about { max-width: 48rem; }
