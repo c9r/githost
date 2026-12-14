@@ -9,9 +9,11 @@ import RecordHome from "../../../../components/record/RecordHome.astro";
 import { repoPath, repoParam } from "../../../../lib/format";
 import { viewerCan } from "../../../../lib/can";
 import { projectView } from "../../../../lib/record-views";
+import { projectOf } from "../../../../lib/record";
 
 const name = repoParam(Astro.params);
-const path = (Astro.params.path ?? "").replace(/^\/+|\/+$/g, "");
+// A project folder named `board` or `overview` is at <its path>/overview (recordPath).
+const path = projectOf((Astro.params.path ?? "").replace(/^\/+|\/+$/g, ""));
 if (path === "") return Astro.redirect(`${repoPath(name)}/projects`, 301);
 const view = await projectView(Astro, name, path);
 if (view instanceof Response) return view;

@@ -60,9 +60,11 @@ export interface Notice {
   readonly title: string;
 }
 
-/** The settings page that shows `account`'s plan: a person's own, or an org's. */
+/** The settings page that shows `account`'s plan: a person's Billing, or an org's settings. */
 export const planPage = (account: string, org: boolean): string =>
-  org ? `/orgs/${encodeURIComponent(account)}/settings#plan` : "/settings/plan";
+  org
+    ? `/orgs/${encodeURIComponent(account)}/settings#plan`
+    : "/settings/billing";
 
 /** A push's admission: refused, or allowed with what storage it may still add. */
 export type PushAdmission =

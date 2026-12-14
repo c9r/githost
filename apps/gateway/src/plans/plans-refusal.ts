@@ -10,7 +10,7 @@ const link = (page: string | undefined, origin: string) =>
 /** A refusal as one line of text for git (report-status or a remote: line) or a check run. */
 export function gitLine(r: Refusal, origin: string): string {
   const l = link(r.page, origin);
-  return `githost: ${r.message}${l !== undefined ? ` Plan and usage: ${l}` : ""}`;
+  return `githost: ${r.message}${l !== undefined ? ` Billing: ${l}` : ""}`;
 }
 
 /** A warning as one `remote:` line on a push. */
@@ -32,7 +32,7 @@ export function ghRefusal(
   return {
     message: r.message,
     extra: {
-      ...(l !== undefined ? { hint: `Plan and usage: ${l}` } : {}),
+      ...(l !== undefined ? { hint: `Billing: ${l}` } : {}),
       plan_limit: {
         code: r.code,
         account: r.account,

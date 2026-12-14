@@ -78,6 +78,11 @@ repository's (one with `.githost/` on the default branch), and its pages sit und
 - `/issues/<path>.md`: an issue file, beside `/issues/<n>` for a database issue.
 - `/record`, `/record/<path>`, `/board` and `/board/<path>` answer 301 to where they are now.
 
+`/projects/<path>/board` is always a board, and `/projects/board` every project's. So a project
+folder named `board` (or `overview`) has its page one step down, at `/projects/<its path>/overview`:
+`recordPath` adds it and `projectOf` reads it back. Every other URL mirrors its folder, `projects/`
+twice included (`/projects/projects/maps`), so an address is predictable from the path.
+
 **Header menus.** The create menu (`createMenu()`) and avatar menu (`avatarMenu()`) in
 `lib/nav.ts` are registries: an entry has `enabled`, and is shown only when its page exists.
 The notifications dot reads `Astro.locals.unread`, which middleware sets from

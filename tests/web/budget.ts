@@ -115,7 +115,8 @@ export const CEILINGS: Record<string, number> = {
   "settings/notifications.astro": 6,
   // The service worker's renewal: the session's calls, then one Inbox write.
   "settings/notifications/renew.ts": 3,
-  "settings/plan.astro": 3, // GET /api/v3/user/plan (plans), plus the shell's fixed calls; without plans a 404 at 2
+  "settings/plan.astro": 3, // where Billing was: a 301, past the shell's fixed calls
+  "settings/billing.astro": 3, // GET /api/v3/user/plan (plans), plus the shell's fixed calls; without plans a 404 at 2
   "settings/profile.astro": 3,
   "settings/tokens.astro": 4,
   // The enabled providers, and a token sign-in's one call.

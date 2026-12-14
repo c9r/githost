@@ -204,8 +204,8 @@ async function account(
   }
   const stub = accountStub(env, login);
   const origin = publicOrigin(env, url);
-  // The billing box's page: a person's Plan settings, or the org's settings.
-  const page = `${origin}${isOrg ? `/orgs/${encodeURIComponent(login)}/settings` : "/settings/plan"}`;
+  // The billing box's page: a person's Billing settings, or the org's settings.
+  const page = `${origin}${isOrg ? `/orgs/${encodeURIComponent(login)}/settings` : "/settings/billing"}`;
 
   if (action === undefined && req.method === "GET") {
     const v = await stub.billingView();

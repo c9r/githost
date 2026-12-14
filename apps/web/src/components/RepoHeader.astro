@@ -79,7 +79,7 @@ const overLine = (() => {
       </span>
     </div>
     {overLine && (
-      <p class="repo-plan-over"><Icon name="alert" /> <span>{overLine} <a href={detail!.plan_page ?? "/settings/plan"}>Plan and usage</a></span></p>
+      <p class="repo-plan-over"><Icon name="alert" /> <span>{overLine} <a href={detail!.plan_page ?? "/settings/billing"}>Billing</a></span></p>
     )}
     <UnderlineNav label="Repository" class="repo-tabs" items={tabs.map((t) => ({ label: t.label, href: t.url, icon: t.icon, count: t.n, countLabel: "open", current: t.key === tab }))} />
   </div>

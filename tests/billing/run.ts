@@ -643,12 +643,12 @@ await check(
     );
     eq(
       s.form.success_url,
-      `${BASE}/settings/plan?checkout=done`,
+      `${BASE}/settings/billing?checkout=done`,
       "success_url",
     );
     eq(
       s.form.cancel_url,
-      `${BASE}/settings/plan?checkout=canceled`,
+      `${BASE}/settings/billing?checkout=canceled`,
       "cancel_url",
     );
     eq((await viewOf(alice)).json.hasCustomer, true, "hasCustomer after");
@@ -824,7 +824,7 @@ await check(
     const p = lastCall("POST", "/v1/billing_portal/sessions");
     eq(
       [p!.mockStatus, p!.form.customer, p!.form.return_url],
-      [200, aliceCustomer, `${BASE}/settings/plan`],
+      [200, aliceCustomer, `${BASE}/settings/billing`],
       "portal params",
     );
   },
@@ -1408,7 +1408,7 @@ await check(
   async () => {
     const erin = await mkUser("erin");
     const c = await signIn(erin);
-    const p = await page(c, "GET", "/settings/plan");
+    const p = await page(c, "GET", "/settings/billing");
     eq(p.status, 200, "page");
     expect(
       p.text.includes("Upgrade to Paid") &&
@@ -1420,7 +1420,7 @@ await check(
       !p.html.includes("Manage billing"),
       "no portal before a customer exists",
     );
-    const up = await page(c, "POST", "/settings/plan", {
+    const up = await page(c, "POST", "/settings/billing", {
       action: "billing-checkout",
       plan: "paid",
     });
@@ -1429,13 +1429,13 @@ await check(
       /^https:\/\/checkout\.stripe\.com\//.test(up.location ?? ""),
       `to Checkout: ${up.location}`,
     );
-    const after = await page(c, "GET", "/settings/plan?checkout=canceled");
+    const after = await page(c, "GET", "/settings/billing?checkout=canceled");
     expect(
       after.text.includes("Manage billing") &&
         after.text.includes("nothing was charged"),
       "back from a canceled Checkout",
     );
-    const portal = await page(c, "POST", "/settings/plan", {
+    const portal = await page(c, "POST", "/settings/billing", {
       action: "billing-portal",
     });
     expect(

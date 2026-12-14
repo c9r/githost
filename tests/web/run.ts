@@ -4008,6 +4008,12 @@ try {
         join(rw, "projects", "maps", "notes.md"),
         "# Tile cache notes\n\nWarm the last 4,000 tiles.\n",
       );
+      // A project folder named board: /projects/board is the board, so its page is …/board/overview.
+      mkdirSync(join(rw, "board"), { recursive: true });
+      writeFileSync(
+        join(rw, "board", "STATUS.md"),
+        "# Board\n\nThe board folder keeps its own status.\n",
+      );
       await git(rw, "add", ".");
       await git(rw, "commit", "-qm", "Start the record");
       await git(rw, "push", "-q", rremote, "main");
@@ -4149,6 +4155,20 @@ try {
             projects.html,
           ),
         `the Projects tab lists the projects: ${projects.status}`,
+      );
+      // /projects/board is always the board; a project folder named board is at …/board/overview.
+      const folder = await b.get("/acceptance/rec/projects/board/overview");
+      const everyBoard = await b.get("/acceptance/rec/projects/board");
+      expect(
+        projects.html.includes(
+          'href="/acceptance/rec/projects/board/overview"',
+        ) &&
+          folder.status === 200 &&
+          folder.html.includes("The board folder keeps its own status.") &&
+          everyBoard.status === 200 &&
+          everyBoard.html.includes('class="board-h') &&
+          !everyBoard.html.includes("The board folder keeps its own status."),
+        `a folder named board: its page ${folder.status}, the board ${everyBoard.status}`,
       );
       const projv = await audit("/acceptance/rec/projects", projects.html);
       expect(projv.length === 0, projv.join("\n    "));
@@ -5591,8 +5611,13 @@ try {
         "/settings doesn't go to Profile",
       );
       expect(
-        (await b.get("/settings/plan")).status === 404,
-        "/settings/plan exists without plans configured",
+        (await b.get("/settings/billing")).status === 404,
+        "/settings/billing exists without plans configured",
+      );
+      const wasPlan = await b.get("/settings/plan?x=1");
+      expect(
+        wasPlan.status === 301 && wasPlan.location === "/settings/billing?x=1",
+        `/settings/plan, where Billing was: ${wasPlan.status} ${wasPlan.location}`,
       );
       const made = await b.post("/settings/tokens", {
         action: "create",

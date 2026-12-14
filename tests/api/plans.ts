@@ -522,7 +522,7 @@ async function main() {
         `message: ${r.json.message}`,
       );
       expect(
-        r.json.hint?.endsWith("/settings/plan") === true &&
+        r.json.hint?.endsWith("/settings/billing") === true &&
           r.json.documentation_url !== undefined &&
           r.json.documentation_url !== "",
         `hint ${r.json.hint}`,
@@ -691,7 +691,7 @@ async function main() {
       );
       eq(
         [detail.plan_warnings?.[0]?.code, detail.plan_page],
-        ["storage_warning", "/settings/plan"],
+        ["storage_warning", "/settings/billing"],
         "the header's warning, for the admin",
       );
       await setPlan(a.name, "tiny");

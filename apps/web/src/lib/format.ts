@@ -183,7 +183,7 @@ export const settingsPath = (
     | "tokens"
     | "connections"
     | "agents"
-    | "plan",
+    | "billing",
 ) => `/settings${section !== undefined ? `/${section}` : ""}`;
 /** The notifications inbox (platform). */
 export const notificationsPath = () => "/notifications";
