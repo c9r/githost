@@ -130,6 +130,9 @@ const title = wf ? wf.name : "All workflows";
   .wf-nav .nav-list a { min-height: 2.25rem; font-weight: var(--fw-normal); gap: var(--space-2); }
   .wf-nav .nav-list a[aria-current="page"] { font-weight: var(--fw-medium); }
   .wf-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* A workflow's name and its file (mono, smaller) on one baseline, the line centered in the row by
+     padding: centered boxes of two fonts met only by chance, 0.67px apart in Safari. */
+  .wf-nav .nav-list a:has(.wf-file) { align-items: baseline; padding-block: calc((2.25rem - 1lh) / 2); }
   .wf-file { margin-left: auto; font-size: var(--text-xs); color: var(--fg-muted); }
   .run-search { display: flex; flex-wrap: wrap; min-width: 0; align-items: center; gap: var(--space-2); }
   /* The fields as tall as the Filter button beside them (a small button: 28px). */
