@@ -320,7 +320,7 @@ function actorFor(sql: SqlStorage, login: string): EventActor {
       login,
     )
     .toArray()[0];
-  return actorOf(login, r?.kind ?? "agent", r?.agent_id ?? 0);
+  return actorOf(login, r?.kind ?? "agent", r?.agent_id ?? null);
 }
 
 /** The tallies of one push, for `githost.record`. */
