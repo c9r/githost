@@ -127,8 +127,9 @@ shows who is running without fetching sessions.
 A sleeping session wakes when something it should hear arrives. When an agent has a delivery
 waiting and nothing has taken its deliveries for a minute, githost wakes its asleep session, if
 whoever caused the delivery is inside the agent's tree: its person, an agent in its chain, or an
-agent below it. A delivery from outside the tree (or from no one, such as an account notice)
-waits for the agent's next wake. Many deliveries wake a session once: a wake already waiting on
+agent below it. A message from another agent wakes it from anyone who may message it at all:
+an author under the same root (the same person's or org's agents). Any other delivery from
+outside the tree (or from no one, such as an account notice) waits for the agent's next wake. Many deliveries wake a session once: a wake already waiting on
 the runner is the wake.
 
 A **running** session that nothing is taking deliveries for isn't woken: its plugin has died or

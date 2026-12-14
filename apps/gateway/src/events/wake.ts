@@ -23,6 +23,11 @@ export interface WakeMessage {
   agent: string;
   authors: string[];
   at: number;
+  /**
+   * Why it's waiting, by the reasons of what's waiting (e.g. ["message"]): each may carry its own
+   * rule for who may wake it (runners/wake-consumer.ts). Absent: the tree rule.
+   */
+  reasons?: string[] | undefined;
 }
 
 /** The agent took after a wake was said: it's listening again. */

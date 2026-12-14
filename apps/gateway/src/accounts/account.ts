@@ -4101,7 +4101,7 @@ export class Account extends CountedDurableObject<Env> {
           jobAgent: JobAgent;
         };
       }
-    | { ask: string }
+    | { ask: string; owner: string }
     | { skip: string }
   > {
     const a = this.info();
@@ -4129,7 +4129,7 @@ export class Account extends CountedDurableObject<Env> {
     if (!others.some((x) => tree.has(x))) {
       const unknown = others.find((x) => !tree.has(x));
       return unknown !== undefined && trusted === null
-        ? { ask: unknown }
+        ? { ask: unknown, owner: a.owner }
         : { skip: "no author inside its tree" };
     }
     if (s.state === "running") {

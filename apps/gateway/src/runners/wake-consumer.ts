@@ -6,7 +6,8 @@
 //
 // Per message: the agent's Account DO judges (wakeCheck: its session, V7's author rule, the
 // `unheard` mark for a running session nothing takes for); at most one author's Account DO is
-// asked for its chain, when the author may be below the agent; then the runner's queue gets the
+// asked for its chain, when the author may be below the agent, or, for a message (`reasons`), its
+// owner: a message wakes it from anyone under the same root; then the runner's queue gets the
 // wake. ≤ 4 subrequests a message, WAKE_BATCH messages: ≤ 12 an invocation. A person's Inbox
 // sends one too: it isn't an agent, and is skipped after its one call.
 import { accountStub, runnerQueueStub, type Env } from "../env";
@@ -33,7 +34,10 @@ export function isWakeMessage(b: unknown): b is WakeQueueMessage {
   return (
     Array.isArray(o.authors) &&
     o.authors.every((a) => typeof a === "string") &&
-    typeof o.at === "number"
+    typeof o.at === "number" &&
+    (o.reasons === undefined ||
+      (Array.isArray(o.reasons) &&
+        o.reasons.every((r) => typeof r === "string")))
   );
 }
 
@@ -53,12 +57,17 @@ export async function wakeOne(
   const agent = accountStub(env, m.agent);
   let d = await agent.wakeCheck(authors, null);
   if ("ask" in d) {
-    // Below the agent, the author's chain has the agent in it.
+    // Below the agent, the author's chain has the agent in it. A message (runner-lead, 2026-12-14)
+    // wakes it from anyone who may message it at all: an author under the same root, its owner's.
     const p = await accountStub(env, d.ask).profile();
+    const lc = (x: string | null | undefined) => (x ?? "").toLowerCase();
     const below =
+      p !== null && p.chain.some((l) => lc(l.login) === lc(m.agent));
+    const sameRoot =
+      (m.reasons ?? []).includes("message") &&
       p !== null &&
-      p.chain.some((l) => l.login.toLowerCase() === m.agent.toLowerCase());
-    if (!below) return { skipped: "no author inside its tree" };
+      (lc(p.owner) === lc(d.owner) || lc(p.login) === lc(d.owner));
+    if (!below && !sameRoot) return { skipped: "no author inside its tree" };
     d = await agent.wakeCheck(authors, d.ask);
   }
   if ("skip" in d) return { skipped: d.skip };
