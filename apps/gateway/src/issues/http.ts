@@ -41,11 +41,11 @@ export interface CollabCtx {
   /** The repository owner's login. */
   owner: string;
   /**
-   * May the caller write these paths (auth/can.ts pathsWritable: its path grants, and the hooks
-   * file on the default branch)? Null if so, else the refusal, naming the path and the grant.
+   * The caller's path check (auth/can.ts pathGate, over platform's pathsWritable): every
+   * conversation commit, merge and queue step calls `check`, naming the path and the grant when
+   * it refuses. `needed` says whether a write must read its paths at all (a merge's come from the
+   * engine), so callers without a path grant skip that read.
    */
-  writePaths(paths: readonly string[], toDefault: boolean): string | null;
-  /** The caller's path check on a merge's or an enqueue's paths (auth/can.ts pathGate). */
   paths: PathGate;
   /** Is `ref` protected (changes only by merging a reviewed pull request)? */
   isProtected(ref: string): boolean;

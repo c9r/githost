@@ -99,7 +99,7 @@ function viewerOf(c: CollabCtx, id: SubjectId, branch: string | null) {
   const ref = branch === null ? undefined : `refs/heads/${branch}`;
   // A path grant narrows it: a comment is a file beside the issue, in the same folder.
   const write =
-    c.can("contents:write", ref) && c.writePaths([id.path], false) === null;
+    c.can("contents:write", ref) && c.paths.check([id.path], true, false).ok;
   return { write, comment: write, triage: write };
 }
 
@@ -145,11 +145,12 @@ async function commitAs(
   edits: FileEdit[],
   message: string,
 ): Promise<CommitResult> {
-  const refused = c.writePaths(
+  const refused = c.paths.check(
     edits.map((e) => e.path),
+    true,
     t.toDefault,
   );
-  if (refused !== null) return fail(403, refused);
+  if (!refused.ok) return fail(refused.status, refused.reason);
   return c.stub.conversationCommit(c.actor, {
     ref: t.ref,
     expect: t.tip,
@@ -504,11 +505,12 @@ async function changeColumns(
           base: f.oid,
         });
       }
-    const refused = c.writePaths(
+    const refused = c.paths.check(
       edits.map((e) => e.path),
+      true,
       t.toDefault,
     );
-    if (refused !== null) return fail(403, refused);
+    if (!refused.ok) return fail(refused.status, refused.reason);
     const r = await c.stub.conversationCommit(c.actor, {
       ref: t.ref,
       expect: tip,
