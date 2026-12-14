@@ -131,7 +131,7 @@ describe("sign-in settings and identities from D1", () => {
     expect(ids).toEqual(await reg.signinIdentities("sm-ida"));
   });
   it("without the copy's mirrored marker, the reads still never call the Registry", async () => {
-    const db = e.DB_ACCOUNTS.withSession("first-primary");
+    const db = e.accounts.withSession("first-primary");
     const was = await db
       .prepare("SELECT value FROM SignInSetting WHERE key = 'mirrored'")
       .first<{ value: string }>();

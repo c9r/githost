@@ -153,7 +153,7 @@ interface Pending {
   job: Promise<JobClaims | undefined> | undefined;
   /** The request's rate-limit meter (api/v3, api/graphql), if this check is the one that charges. */
   meter: MeterCtx | undefined;
-  /** Anonymous with a meter: the ANON_LIMITER binding's answer (one call). */
+  /** Anonymous with a meter: the AnonLimiter binding's answer (one call). */
   anon: Promise<boolean> | undefined;
   /** The caller's IP (CF-Connecting-IP), for charging credentials that don't verify; undefined: none or empty. */
   ip: string | undefined;
@@ -211,10 +211,10 @@ function start(env: Env, req: Request): Pending {
   return { cred, claimed, verified, job, meter, anon, ip };
 }
 
-/** The IP's anonymous limit (the ANON_LIMITER binding, one call): true if within it, or without the binding. An IPv6 client is its /64 (auth/client.ts). */
+/** The IP's anonymous limit (the AnonLimiter binding, one call): true if within it, or without the binding. An IPv6 client is its /64 (auth/client.ts). */
 export function limitIp(env: Env, ip: string): Promise<boolean> {
-  return env.ANON_LIMITER !== undefined
-    ? env.ANON_LIMITER.limit({ key: `ip:${clientKey(ip)}` }).then(
+  return env.AnonLimiter !== undefined
+    ? env.AnonLimiter.limit({ key: `ip:${clientKey(ip)}` }).then(
         (r) => r.success,
         () => true,
       )

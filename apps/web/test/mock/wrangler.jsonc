@@ -5,5 +5,5 @@
   "main": "api.ts",
   "compatibility_date": "2026-12-01",
   // Like the gateway: everything outside /api goes to the UI.
-  "services": [{ "binding": "WEB", "service": "githost-web" }],
+  "services": [{ "binding": "WebService", "service": "githost-web" }],
 }

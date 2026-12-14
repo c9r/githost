@@ -144,7 +144,7 @@ describe("batches: each consumer takes its configured batch whole", () => {
       }),
     );
     const n = delivered(Q.notify, pushes, BATCHES[Q.notify]!);
-    const ne = envWith({ NOTIFY_DELIVER: sink(out) });
+    const ne = envWith({ NotifyDeliverQueue: sink(out) });
     for (const b of n.batches) await notifyConsumer(b, ne);
     expect(retried(n.messages)).toEqual([]);
     // Three participants' notifications and the actor's look (events/slots.ts) an event.

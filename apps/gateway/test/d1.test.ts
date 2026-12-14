@@ -19,10 +19,10 @@ describe("D1 migrations", () => {
   it("the Registry brings its database up to the bundled files on first use", async () => {
     const reg = e.REGISTRY.get(e.REGISTRY.idFromName("registry"));
     await reg.accountsForWrite(["acceptance"]);
-    expect(await tables(e.DB_ACCOUNTS)).toEqual(
+    expect(await tables(e.accounts)).toEqual(
       expect.arrayContaining(["accounts", "repos", "repo_facts", "agents"]),
     );
-    expect(await tables(e.DB_ACCOUNTS)).not.toContain("grants"); // retired in v0.3.0 (accounts 0004)
+    expect(await tables(e.accounts)).not.toContain("grants"); // retired in v0.3.0 (accounts 0004)
     await runInDurableObject(reg, (_i, state) =>
       expect(d1Version(state.storage.sql, "accounts")).toBe(
         D1_MIGRATIONS.accounts.length,
@@ -43,9 +43,11 @@ describe("D1 migrations", () => {
 
 // A scratch table of the same shape as the retired grants: these check D1 itself, not a schema.
 const scratch = () =>
-  e.DB_ACCOUNTS.prepare(
-    "CREATE TABLE IF NOT EXISTS scratch (repo TEXT NOT NULL, agent TEXT NOT NULL, role TEXT NOT NULL, PRIMARY KEY (repo, agent))",
-  ).run();
+  e.accounts
+    .prepare(
+      "CREATE TABLE IF NOT EXISTS scratch (repo TEXT NOT NULL, agent TEXT NOT NULL, role TEXT NOT NULL, PRIMARY KEY (repo, agent))",
+    )
+    .run();
 
 describe("local D1", () => {
   it("sessions: bookmarks advance, a bookmark reads its own write, any string is accepted", async () => {
@@ -53,7 +55,7 @@ describe("local D1", () => {
       [],
     );
     await scratch();
-    const s0 = e.DB_ACCOUNTS.withSession("first-primary");
+    const s0 = e.accounts.withSession("first-primary");
     expect(s0.getBookmark()).toBeNull();
     const w = await s0
       .prepare(
@@ -62,24 +64,25 @@ describe("local D1", () => {
       .first();
     const b1 = s0.getBookmark();
     expect(b1).toMatch(/^[0-9a-f]{8}-/);
-    const s1 = e.DB_ACCOUNTS.withSession(b1!);
+    const s1 = e.accounts.withSession(b1!);
     expect(
       await s1.prepare("SELECT agent FROM scratch WHERE repo = 's/r'").first(),
     ).toEqual(w);
     expect(s1.getBookmark()! > b1!).toBe(true);
     // Locally there are no replicas: every read is the primary's, and a garbage bookmark isn't refused.
-    const r = await e.DB_ACCOUNTS.withSession("first-unconstrained")
+    const r = await e.accounts
+      .withSession("first-unconstrained")
       .prepare("SELECT 1")
       .all();
     expect(r.meta.served_by_primary).toBe(true);
     await expect(
-      e.DB_ACCOUNTS.withSession("not-a-bookmark").prepare("SELECT 1").first(),
+      e.accounts.withSession("not-a-bookmark").prepare("SELECT 1").first(),
     ).resolves.toBeTruthy();
-    await e.DB_ACCOUNTS.prepare("DELETE FROM scratch WHERE repo = 's/r'").run();
+    await e.accounts.prepare("DELETE FROM scratch WHERE repo = 's/r'").run();
   });
 
   it("batch is atomic, and one JSON parameter carries many rows", async () => {
-    const db = e.DB_ACCOUNTS;
+    const db = e.accounts;
     await scratch();
     await expect(
       db.batch([
@@ -152,15 +155,15 @@ describe("D1 in the subrequest budget", () => {
       [],
     );
     const b = new Budget(16, true);
-    const be = budgeted(e, b, { DB_ACCOUNTS: "d1" });
-    const st = be.DB_ACCOUNTS.prepare("SELECT ? AS x").bind(1);
-    const s = be.DB_ACCOUNTS.withSession("first-unconstrained");
+    const be = budgeted(e, b, { accounts: "d1" });
+    const st = be.accounts.prepare("SELECT ? AS x").bind(1);
+    const s = be.accounts.withSession("first-unconstrained");
     expect(b.used).toBe(0);
     expect(await st.first("x")).toBe(1);
     await s.prepare("SELECT 1").all();
-    await be.DB_ACCOUNTS.batch([
-      be.DB_ACCOUNTS.prepare("SELECT 1"),
-      be.DB_ACCOUNTS.prepare("SELECT 2").bind(),
+    await be.accounts.batch([
+      be.accounts.prepare("SELECT 1"),
+      be.accounts.prepare("SELECT 2").bind(),
     ]);
     await s.batch([s.prepare("SELECT 1"), s.prepare("SELECT 2")]);
     expect(b.used).toBe(4);

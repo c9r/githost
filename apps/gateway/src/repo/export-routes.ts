@@ -139,7 +139,7 @@ export async function exportRoutes(
       return err(400, "prefix must index the manifest's prefixes");
     const real = prefix.replace("{key}", man.repo.key);
     const cursor = param(url, "cursor");
-    const l = await env.PACKS.list({
+    const l = await env.packs.list({
       prefix: real,
       ...(cursor === undefined ? {} : { cursor }),
       limit: 1000,
@@ -155,7 +155,7 @@ export async function exportRoutes(
     const k = path === undefined ? undefined : exportedObjectKey(man, path);
     if (k === undefined)
       return err(400, "path must be one of the export's packs or objects");
-    const o = await env.PACKS.get(k);
+    const o = await env.packs.get(k);
     // Packs are pinned; another object can go meanwhile (a retention window, a deleted asset).
     if (o === null)
       return err(404, "no such object: deleted since it was listed");
@@ -228,7 +228,7 @@ export async function restoreRoutes(
           413,
           `send objects over ${PART} bytes in parts (POST …/uploads)`,
         );
-      const o = await env.PACKS.put(key, req.body, {
+      const o = await env.packs.put(key, req.body, {
         httpMetadata: {
           contentType:
             req.headers.get("content-type") ?? "application/octet-stream",
@@ -237,12 +237,12 @@ export async function restoreRoutes(
       return json({ path, size: o.size });
     }
     if (what === "uploads" && arg === undefined && m === "POST") {
-      const up = await env.PACKS.createMultipartUpload(key);
+      const up = await env.packs.createMultipartUpload(key);
       return json({ upload: b64url(up.uploadId), partSize: PART }, 201);
     }
     const uploadId = arg === undefined ? undefined : unb64url(arg);
     if (uploadId === undefined) return err(404, "no such upload");
-    const upload = env.PACKS.resumeMultipartUpload(key, uploadId);
+    const upload = env.packs.resumeMultipartUpload(key, uploadId);
     if (sub === "parts" && n !== undefined && m === "PUT") {
       const part = Number(n);
       const len = Number(req.headers.get("content-length") ?? NaN);

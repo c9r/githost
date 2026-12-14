@@ -72,10 +72,10 @@ export const CEILINGS: Record<string, number> = {
   // repository's tenant from the directory, + one probe; `wait=` long-polls by at most 3 probes
   // (reads.md decision 3), whatever the wait: 1 + 1 + 3.
   "GET /api/events": 5,
-  "GET /api/me": 2, // verify; a token that doesn't verify is charged to its IP too (H4 4a: +1 ANON_LIMITER call)
+  "GET /api/me": 2, // verify; a token that doesn't verify is charged to its IP too (H4 4a: +1 AnonLimiter call)
   "GET /api/me/orgs": 2,
   // Sign-in settings and identities from D1's copy, never the Registry (src/registry-client.ts):
-  // the instance's facts are one query (+1 ANON_LIMITER from outside; the Registry instead of D1
+  // the instance's facts are one query (+1 AnonLimiter from outside; the Registry instead of D1
   // only until the copy is marked mirrored); identities, verify + one D1 batch.
   "GET /api/instance": 2,
   "GET /api/signin": 2,
@@ -149,7 +149,7 @@ export const CEILINGS: Record<string, number> = {
   // A goal: verify, the agent, its Inbox (the goal line, events/goal.ts), an asleep one's runner
   // queue. A role: verify, the session's read, its guide (≤ 6), the agent, its Inbox: 10.
   "PATCH /api/v3/users/{u}/sessions/{id}": 10,
-  "GET /api/v3/user": 2, // verify; a token that doesn't verify is charged to its IP too (H4 4a: +1 ANON_LIMITER call)
+  "GET /api/v3/user": 2, // verify; a token that doesn't verify is charged to its IP too (H4 4a: +1 AnonLimiter call)
   // Plans (api/plan.ts): authenticate 1 + the Account DO 1 (an agent's owner is asked by its DO, not here).
   "GET /api/v3/user/plan": 2,
   // Account notices (events/notifications.ts): authenticate 1 + the Inbox DO 1.
@@ -172,7 +172,7 @@ export const CEILINGS: Record<string, number> = {
   "PATCH /api/v3/users/{u}/repository_invitations/{id}": 8,
   "DELETE /api/v3/users/{u}/repository_invitations/{id}": 8,
   "GET /api/v3/user/tokens": 2,
-  // Authenticated since rate limits (verify, or anonymous from outside: the ANON_LIMITER binding),
+  // Authenticated since rate limits (verify, or anonymous from outside: the AnonLimiter binding),
   // then the profile; for the built-in `acceptance` org, its ensure call too.
   "GET /api/v3/users/{u}": 3,
   // Rate limits (docs/api/rate-limits.md "Rate limits"): GET /rate_limit is verify's answer; caps cost the

@@ -330,7 +330,7 @@ export async function indexConsumer(
   const people = fetched.flatMap((x) => grantees(x.b));
   const looked =
     (unknown.length > 0 || people.length > 0
-      ? await tenantsOfLogins(env.DB_ACCOUNTS, [...unknown, ...people])
+      ? await tenantsOfLogins(env.accounts, [...unknown, ...people])
       : undefined) ?? new Map<string, number>();
   const byTenant = new Map<number, QueueBody[]>();
   const ready: QueueBody[] = [];

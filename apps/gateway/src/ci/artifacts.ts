@@ -417,7 +417,7 @@ export async function expireArtifacts(
     )
     .toArray();
   if (due.length === 0) return false;
-  await s.env.PACKS.delete(due.map((a) => artifactKey(s.key, a.id)));
+  await s.env.packs.delete(due.map((a) => artifactKey(s.key, a.id)));
   for (const a of due)
     s.sql.exec(
       "UPDATE ci_artifacts SET status = ?, updated_at = ? WHERE id = ?",
@@ -672,7 +672,7 @@ export async function artifactInternal(
       { job: jobId },
     );
     if (isErr(r)) return out(r);
-    await env.PACKS.put((r as { key: string }).key, body, {
+    await env.packs.put((r as { key: string }).key, body, {
       httpMetadata: { contentType: "text/markdown; charset=utf-8" },
     });
     return json({}, 201);
@@ -691,7 +691,7 @@ export async function artifactInternal(
     if (!Number.isSafeInteger(id)) return bad(404, "not found");
     const a = await ci("artifactZip", { id }, { artifact: id });
     if (isErr(a)) return out(a);
-    const obj = await env.PACKS.get((a as { key: string }).key);
+    const obj = await env.packs.get((a as { key: string }).key);
     if (obj === null) return bad(404, "the artifact's archive is missing");
     return new Response(obj.body, {
       headers: {
@@ -727,7 +727,7 @@ export async function artifactInternal(
       key: string;
       expiresAt: string;
     };
-    const up = await env.PACKS.createMultipartUpload(c.key, {
+    const up = await env.packs.createMultipartUpload(c.key, {
       httpMetadata: { contentType: "application/zip" },
     });
     const uploadId = await sealUpload(
@@ -771,10 +771,9 @@ export async function artifactInternal(
     const up = await opened(token);
     if (up === undefined)
       return bad(403, "x-githost-upload-id isn't this artifact's upload");
-    const p = await env.PACKS.resumeMultipartUpload(
-      up.key,
-      up.uploadId,
-    ).uploadPart(part, req.body);
+    const p = await env.packs
+      .resumeMultipartUpload(up.key, up.uploadId)
+      .uploadPart(part, req.body);
     return json({ partNumber: p.partNumber, etag: p.etag });
   }
 
@@ -790,7 +789,7 @@ export async function artifactInternal(
     if (up === undefined)
       return bad(403, "uploadId isn't this artifact's upload");
     const { key } = up;
-    const upload = env.PACKS.resumeMultipartUpload(key, up.uploadId);
+    const upload = env.packs.resumeMultipartUpload(key, up.uploadId);
     if (rest[2] === "abort") {
       await upload.abort().catch(() => {});
       return out(await ci("artifactAbort", { id, jobId }, { job: jobId }));
@@ -804,11 +803,11 @@ export async function artifactInternal(
       { job: jobId },
     );
     if (isErr(r)) {
-      await env.PACKS.delete(key);
+      await env.packs.delete(key);
       return out(r);
     }
     const deleted = (r as { deleted: string[] }).deleted;
-    if (deleted.length > 0) await env.PACKS.delete(deleted);
+    if (deleted.length > 0) await env.packs.delete(deleted);
     return json({ id, size: obj.size });
   }
 
@@ -862,7 +861,7 @@ export function artifactRoutes(h: ApiHelpers, R: string): Route[] {
       size: number;
       digest: string | null;
     }>(c, "artifactZip", { id });
-    const obj = await c.env.PACKS.get(a.key);
+    const obj = await c.env.packs.get(a.key);
     if (obj === null) h.fail(404, "the artifact's archive is missing");
     const headers: Record<string, string> = {
       "content-type": "application/zip",
@@ -879,7 +878,7 @@ export function artifactRoutes(h: ApiHelpers, R: string): Route[] {
       "deleteArtifact",
       { id: h.idParam(c, "artifact_id") },
     );
-    if (r.stored) await c.env.PACKS.delete(r.key);
+    if (r.stored) await c.env.packs.delete(r.key);
     return new Response(null, { status: 204 });
   }
 
@@ -888,7 +887,7 @@ export function artifactRoutes(h: ApiHelpers, R: string): Route[] {
     const r = await h.op<{ key: string }>(c, "summaryInfo", {
       id: h.idParam(c, "job_id"),
     });
-    const obj = await c.env.PACKS.get(r.key);
+    const obj = await c.env.packs.get(r.key);
     if (obj === null) h.fail(404, "this job wrote no summary");
     return new Response(obj.body, {
       headers: {

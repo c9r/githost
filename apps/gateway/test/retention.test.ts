@@ -459,12 +459,12 @@ describe("CI logs, annotations, artifacts and caches", () => {
       const carried = check(sql, now - 91 * DAY, { logJob: old }); // a re-run's copy: it doesn't own the key
       const kept = check(sql, now - DAY, { ann: 1 });
       for (const id of [old, kept])
-        await env.PACKS.put(logKey("rtest", id), "log");
-      expect(await expireCiLogs(state.storage, env.PACKS, "rtest", now)).toBe(
+        await env.packs.put(logKey("rtest", id), "log");
+      expect(await expireCiLogs(state.storage, env.packs, "rtest", now)).toBe(
         now - DAY + 90 * DAY,
       );
-      expect(await env.PACKS.get(logKey("rtest", old))).toBeNull();
-      expect(await env.PACKS.get(logKey("rtest", kept))).not.toBeNull();
+      expect(await env.packs.get(logKey("rtest", old))).toBeNull();
+      expect(await env.packs.get(logKey("rtest", kept))).not.toBeNull();
       expect(
         sql
           .exec<{ id: number }>("SELECT check_id AS id FROM ci_annotations")
@@ -537,7 +537,7 @@ describe("CI logs, annotations, artifacts and caches", () => {
           )
           .one().due,
       ).toBeLessThanOrEqual(Date.now());
-      await expireCiLogs(state.storage, env.PACKS, "rtest", now);
+      await expireCiLogs(state.storage, env.packs, "rtest", now);
       expect(
         sql
           .exec<{ e: number | null }>(
@@ -666,15 +666,15 @@ describe("check runs past 90 days", () => {
       const carried = add(now - ARCHIVE_AFTER_MS - DAY, old);
       const huge = add(now - ARCHIVE_AFTER_MS - DAY, null, big);
       const young = add(now - DAY);
-      expect(await archiveChecks(state.storage, env.PACKS, k, now)).toBe(
+      expect(await archiveChecks(state.storage, env.packs, k, now)).toBe(
         now - DAY + ARCHIVE_AFTER_MS,
       );
       // Ordinary steps stay in the row (lists read them); only output.text moves. Steps over 8 KB move too.
       expect(
-        await (await env.PACKS.get(checkArchiveKey(k, old)))!.json(),
+        await (await env.packs.get(checkArchiveKey(k, old)))!.json(),
       ).toEqual({ text: "long details", steps: null });
       expect(
-        await (await env.PACKS.get(checkArchiveKey(k, huge)))!.json(),
+        await (await env.packs.get(checkArchiveKey(k, huge)))!.json(),
       ).toEqual({ text: "long details", steps: JSON.parse(big) as unknown });
       expect(
         sql
@@ -684,7 +684,7 @@ describe("check runs past 90 days", () => {
           )
           .one().s,
       ).toBeNull();
-      expect(await env.PACKS.get(checkArchiveKey(k, carried))).toBeNull(); // reads the job it copies
+      expect(await env.packs.get(checkArchiveKey(k, carried))).toBeNull(); // reads the job it copies
       const row = sql
         .exec<{
           steps: string | null;

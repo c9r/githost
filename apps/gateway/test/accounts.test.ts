@@ -702,7 +702,7 @@ describe("memberships, team repositories, deletion", () => {
     const stub = repoStub(env, "acc-powner/packs");
     const id = (await stub.policy(null))!.id;
     const keepId = (await repoStub(env, "acc-powner/keep").policy(null))!.id;
-    const R2 = env.PACKS;
+    const R2 = env.packs;
     const mine: readonly [string, ...string[]] = [
       packKey(`r${id}/1-test.pack`),
       `search/r${id}/seg-1.seg`,
@@ -760,7 +760,7 @@ describe("memberships, team repositories, deletion", () => {
     ).toBe(201);
     const stub = repoStub(env, "acc-nowner/root");
     const id = (await stub.policy(null))!.id;
-    const R2 = env.PACKS;
+    const R2 = env.packs;
     const shared = `r${id}/1-shared.pack`;
     const own = `r${id}/2-own.pack`;
     for (const k of [shared, own]) {

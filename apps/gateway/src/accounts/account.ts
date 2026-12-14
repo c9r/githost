@@ -3069,7 +3069,7 @@ export class Account extends CountedDurableObject<Env> {
       return r.next;
     });
     await retain(this.ctx.storage, "transcripts", now, (t) =>
-      TranscriptsSql.dropGone(this.sql, this.env.PACKS, t),
+      TranscriptsSql.dropGone(this.sql, this.env.packs, t),
     );
     await warnIfLarge(
       this.ctx.storage,
@@ -4521,7 +4521,7 @@ export class Account extends CountedDurableObject<Env> {
       return TranscriptsSql.mergeFailed(this.sql, m.session);
     const objects = await Promise.all(
       m.parts.map((p) =>
-        this.env.PACKS.get(TranscriptsSql.partKey(a.login, m.session, p)),
+        this.env.packs.get(TranscriptsSql.partKey(a.login, m.session, p)),
       ),
     );
     const bodies: ArrayBuffer[] = [];
@@ -4541,7 +4541,7 @@ export class Account extends CountedDurableObject<Env> {
       whole.set(new Uint8Array(b), at);
       at += b.byteLength;
     }
-    await this.env.PACKS.put(
+    await this.env.packs.put(
       TranscriptsSql.partKey(a.login, m.session, {
         start: first.start,
         length: whole.byteLength,

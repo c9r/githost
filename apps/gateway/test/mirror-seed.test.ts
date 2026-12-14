@@ -11,7 +11,8 @@ const ROWS = MIRROR_KEYS * 2 + 37;
 const BASE = 800_000_000;
 const d1Count = async () =>
   (
-    await env.DB_ACCOUNTS.withSession("first-primary")
+    await env.accounts
+      .withSession("first-primary")
       .prepare("SELECT count(*) AS n FROM account_reach WHERE id > ?")
       .bind(BASE)
       .first<{ n: number }>()
@@ -46,7 +47,8 @@ describe("remirror pages a whole table", () => {
     });
     for (let i = 0; i < 20 && (await sync()) > 0; i++);
     expect(await d1Count()).toBe(ROWS);
-    await env.DB_ACCOUNTS.prepare("DELETE FROM account_reach WHERE id > ?")
+    await env.accounts
+      .prepare("DELETE FROM account_reach WHERE id > ?")
       .bind(BASE)
       .run();
 

@@ -2,7 +2,7 @@
 // Rate limits end to end (docs/api/rate-limits.md "Rate limits"): GitHub's X-RateLimit-* headers, the
 // primary limit (403, remaining 0) and its reset, free 304s and the 200-after-conditional's
 // late charge (and its +1 subrequest), the secondary limit (429, Retry-After), owners' caps
-// on their agents, the admin token's exemption, anonymous callers by IP (the ANON_LIMITER
+// on their agents, the admin token's exemption, anonymous callers by IP (the AnonLimiter
 // binding), GraphQL's points, git and /acceptance unthrottled, and Octokit's throttling plugin
 // reacting to the headers.
 //
@@ -776,7 +776,7 @@ async function main() {
   });
 
   await check(
-    "anonymous callers are limited per IP (60 a minute, the ANON_LIMITER binding)",
+    "anonymous callers are limited per IP (60 a minute, the AnonLimiter binding)",
     async () => {
       const ip = {
         "cf-connecting-ip": `10.9.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}`,

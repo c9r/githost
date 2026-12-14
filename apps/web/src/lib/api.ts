@@ -990,7 +990,7 @@ export function api(
     });
     let res: Response;
     try {
-      res = await (await workers()).API.fetch(req);
+      res = await (await workers()).GatewayService.fetch(req);
     } catch (e) {
       throw new ApiError(
         502,
@@ -1076,7 +1076,9 @@ export function api(
     try {
       res = await (
         await workers()
-      ).API.fetch(new Request(`http://gateway/api${path}`, { headers }));
+      ).GatewayService.fetch(
+        new Request(`http://gateway/api${path}`, { headers }),
+      );
     } catch (e) {
       throw new ApiError(
         502,
@@ -1112,7 +1114,9 @@ export function api(
     try {
       res = await (
         await workers()
-      ).API.fetch(new Request(`http://gateway/api${path}`, { headers }));
+      ).GatewayService.fetch(
+        new Request(`http://gateway/api${path}`, { headers }),
+      );
     } catch (e) {
       throw new ApiError(
         502,

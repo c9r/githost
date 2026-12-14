@@ -154,9 +154,9 @@ describe("/internal with an egress token", () => {
   };
 
   it("reaches its own repository's storage and what it names, and nothing else", async () => {
-    await env.PACKS.put(packKey("r1/a.pack"), "aaaa");
-    await env.PACKS.put(packKey("r2/b.pack"), "bbbb");
-    await env.PACKS.put(packKey("r3/c.pack"), "cccc");
+    await env.packs.put(packKey("r1/a.pack"), "aaaa");
+    await env.packs.put(packKey("r2/b.pack"), "bbbb");
+    await env.packs.put(packKey("r3/c.pack"), "cccc");
     const eg = (await mintEgress(env, "r1", ["r2"]))!;
     const tok = eg.token;
     const egress = { "x-githost-egress": tok };
@@ -182,7 +182,7 @@ describe("/internal with an egress token", () => {
     expect(
       await call("POST", "/internal/packs/r2/n.pack/uploads", granted),
     ).toBe(403);
-    expect(await env.PACKS.head(packKey("r2/b.pack"))).not.toBeNull();
+    expect(await env.packs.head(packKey("r2/b.pack"))).not.toBeNull();
     // Nothing outside storage.
     expect(await call("POST", "/internal/mirror/sync", egress)).toBe(403);
     expect(await call("GET", "/internal/ci/anything", egress)).toBe(403);

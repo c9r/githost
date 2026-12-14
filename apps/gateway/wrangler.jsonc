@@ -52,11 +52,11 @@
       { "binding": "CI_QUEUE", "queue": "githost-ci" },
       { "binding": "COLLAB_QUEUE", "queue": "githost-collab" },
       { "binding": "NOTIFY_QUEUE", "queue": "githost-notify" },
-      { "binding": "NOTIFY_DELIVER", "queue": "githost-notify-deliver" },
+      { "binding": "NotifyDeliverQueue", "queue": "githost-notify-deliver" },
       // An agent with a delivery waiting and no one taking (src/events/wake.ts): the runner consumes it.
-      { "binding": "WAKE", "queue": "githost-wake" },
+      { "binding": "WakeQueue", "queue": "githost-wake" },
       { "binding": "HOOKS_QUEUE", "queue": "githost-hooks" },
-      { "binding": "HOOK_DELIVERIES", "queue": "githost-hook-deliveries" },
+      { "binding": "HookDeliveriesQueue", "queue": "githost-hook-deliveries" },
       // register.ts's `pushed` reactions (src/pushhooks/consumer.ts).
       { "binding": "PUSHED_QUEUE", "queue": "githost-pushed" },
       // Search (owned by the search stream): the router sends it `push` envelopes.
@@ -158,12 +158,12 @@
     ],
   },
   // The web UI (apps/web) serves every path that isn't git, /api, /acceptance or /internal.
-  "services": [{ "binding": "WEB", "service": "githost-web" }],
+  "services": [{ "binding": "WebService", "service": "githost-web" }],
   // Anonymous /api/v3 and /api/graphql callers, per IP (src/auth/authorize.ts; docs/selfhost/deploy.md
   // "Rate limits"). The binding's period is 10 or 60 s: 60 a minute, not GitHub's 60 an hour.
   "ratelimits": [
     {
-      "name": "ANON_LIMITER",
+      "name": "AnonLimiter",
       "namespace_id": "1001",
       "simple": { "limit": 60, "period": 60 },
     },
@@ -173,15 +173,15 @@
   // applied by the writer DO on first use (src/d1migrate.ts). Local ids are placeholders.
   "d1_databases": [
     {
-      "binding": "DB_ACCOUNTS",
+      "binding": "accounts",
       "database_name": "githost-accounts",
       "database_id": "local-accounts",
     },
   ],
   // Push hooks (src/pushhooks/): a repository's .githost/register.ts runs in a Dynamic Worker,
   // sandboxed (no network, no bindings), one Loader call per push that matches.
-  "worker_loaders": [{ "binding": "LOADER" }],
-  "r2_buckets": [{ "binding": "PACKS", "bucket_name": "githost-packs" }],
+  "worker_loaders": [{ "binding": "HookLoader" }],
+  "r2_buckets": [{ "binding": "packs", "bucket_name": "githost-packs" }],
   "rules": [
     { "type": "CompiledWasm", "globs": ["**/*.wasm"], "fallthrough": true },
     // Migration SQL (migrations/<aspect>/NNNN-name.sql), imported as strings (src/migrate.ts).

@@ -305,15 +305,17 @@ describe("the Repo DO's snapshots", () => {
 
 describe("the notify consumer", () => {
   it("sends the snapshot to everyone involved (the actor too) and to their agents' owners, with notifications merged", async () => {
-    await e.DB_ACCOUNTS.prepare(
-      "INSERT OR REPLACE INTO accounts (id, login_lc, login, type, owner, created_at) VALUES (990001, 'si-bot', 'si-bot', 'Bot', 'si-owner', 0)",
-    ).run();
+    await e.accounts
+      .prepare(
+        "INSERT OR REPLACE INTO accounts (id, login_lc, login, type, owner, created_at) VALUES (990001, 'si-bot', 'si-bot', 'Bot', 'si-owner', 0)",
+      )
+      .run();
     const out: { login: string; reason?: string; involved?: Involved }[] = [];
     const fake = envWith({
       TENANT: tenantAnswering((xs) =>
         Object.fromEntries(xs.map((x) => [x.repo, x.logins])),
       ),
-      NOTIFY_DELIVER: sink(out),
+      NotifyDeliverQueue: sink(out),
     });
     const it1 = item(1, "Tabs", { commenters: ["bob", "si-bot"] });
     const ev: RepoEvent = {
@@ -354,7 +356,7 @@ describe("the notify consumer, decision events", () => {
           r[x.repo] = [...new Set([...(r[x.repo] ?? []), ...x.logins])];
         return r;
       }),
-      NOTIFY_DELIVER: sink(out),
+      NotifyDeliverQueue: sink(out),
     });
     const base: Pick<RepoEvent, "repo" | "type" | "actor" | "at"> = {
       repo: { id: 2, full_name: "acceptance/dl", visibility: "private" },
@@ -455,9 +457,11 @@ describe("the Inbox DO and GET /search/issues without repo:", () => {
           })
         ).status,
       ).toBe(201);
-    await e.DB_ACCOUNTS.prepare(
-      "INSERT OR REPLACE INTO accounts (id, login_lc, login, type, owner, created_at) VALUES (990002, 'si-ubot', 'si-ubot', 'Bot', 'si-u', 0)",
-    ).run();
+    await e.accounts
+      .prepare(
+        "INSERT OR REPLACE INTO accounts (id, login_lc, login, type, owner, created_at) VALUES (990002, 'si-ubot', 'si-ubot', 'Bot', 'si-u', 0)",
+      )
+      .run();
     const repo = (name: string, id: number) => ({
       id,
       full_name: `acceptance/${name}`,

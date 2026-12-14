@@ -19,7 +19,7 @@ export interface Query<T> {
 
 // One database since v0.2.0: the index's (DB_INDEX) went with the Index DO; its tenants hold that now.
 export type Database = "accounts";
-const BINDING = { accounts: "DB_ACCOUNTS" } as const satisfies Record<
+const BINDING = { accounts: "accounts" } as const satisfies Record<
   Database,
   string
 >;

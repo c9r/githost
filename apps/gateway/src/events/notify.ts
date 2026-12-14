@@ -116,7 +116,7 @@ export async function notifyConsumer(
   // Past the cap (a batch larger than configured): come back for the rest.
   for (const m of all.slice(NOTIFY_EVENTS)) m.retry();
   const first = all.slice(0, NOTIFY_EVENTS);
-  const deliver = env.NOTIFY_DELIVER;
+  const deliver = env.NotifyDeliverQueue;
   if (first.length === 0 || deliver === undefined) return;
   // Involvement (search/involve.ts): everyone the item involves, and the owners of the agents
   // among them (in the directory batch below), get the snapshot.
@@ -146,7 +146,7 @@ export async function notifyConsumer(
   const actorOf = (m: Message<NotifyBody>) =>
     "actor" in m.body ? m.body.actor.login : undefined;
   const dir = await ownersAndAdmins(
-    env.DB_ACCOUNTS,
+    env.accounts,
     first
       .filter(
         (m) =>
@@ -578,7 +578,7 @@ export async function notifyAccount(
   const to = [...recipients]
     .sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()))
     .slice(0, NOTICE_RECIPIENTS);
-  const deliver = to[0] === undefined ? undefined : env.NOTIFY_DELIVER;
+  const deliver = to[0] === undefined ? undefined : env.NotifyDeliverQueue;
   if (deliver === undefined) return;
   const body = (login: string): Delivery => ({
     login,

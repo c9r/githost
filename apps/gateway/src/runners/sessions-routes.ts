@@ -693,7 +693,7 @@ async function transcript(c: V3Ctx): Promise<Response> {
   }
   const objects = await Promise.all(
     slices.map((s) =>
-      c.env.PACKS.get(s.key, {
+      c.env.packs.get(s.key, {
         range: { offset: s.offset, length: s.length },
       }),
     ),

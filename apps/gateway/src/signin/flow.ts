@@ -260,7 +260,7 @@ async function start(
     login = a.account.login;
   }
   // Every instance may have strangers on it: starts are limited per address, like any anonymous
-  // caller (the ANON_LIMITER binding, accounts/ratelimit.ts), so nobody can churn flows or guess claims.
+  // caller (the AnonLimiter binding, accounts/ratelimit.ts), so nobody can churn flows or guess claims.
   if (!(await allowed(env, `signin:${clientIp(req)}`)))
     return redirect(errorPage(intent, "busy"));
   let claimHash: string | undefined;
@@ -376,7 +376,7 @@ async function callback(
     return redirect(errorPage("claim", "code"), [done]);
   // A returning sign-in with nothing to record reads D1 alone: the Registry is written only when
   // something changes (a new identity, a claim, a day-old stamp, a new email).
-  const known = claim ? undefined : await signinUnchanged(env.DB_ACCOUNTS, ext);
+  const known = claim ? undefined : await signinUnchanged(env.accounts, ext);
   const r: SignInResolved =
     known !== undefined
       ? { login: known, claimed: false }
@@ -493,16 +493,16 @@ async function join(
 const clientIp = (req: Request) =>
   req.headers.get("cf-connecting-ip") ?? "local";
 
-/** Under the per-address limit (ANON_LIMITER)? A limiter that fails lets the request through, as authorize.ts does. */
+/** Under the per-address limit (AnonLimiter)? A limiter that fails lets the request through, as authorize.ts does. */
 const allowed = (env: Env, key: string): Promise<boolean> =>
-  env.ANON_LIMITER !== undefined
-    ? env.ANON_LIMITER.limit({ key }).then(
+  env.AnonLimiter !== undefined
+    ? env.AnonLimiter.limit({ key }).then(
         (r) => r.success,
         () => true,
       )
     : Promise.resolve(true);
 
-/** The username page with its "too many" notice, as a 429 (one WEB call; a plain 429 without the web UI). */
+/** The username page with its "too many" notice, as a 429 (one WebService call; a plain 429 without the web UI). */
 async function busyJoin(
   env: Env,
   origin: string,
@@ -513,12 +513,12 @@ async function busyJoin(
     "retry-after": "60",
     "cache-control": "no-store",
   };
-  if (env.WEB === undefined)
+  if (env.WebService === undefined)
     return new Response(
       "Too many sign-ups from here. Wait a minute, then try again.\n",
       { status: 429, headers },
     );
-  const page = await env.WEB.fetch(new Request(new URL(path, origin)));
+  const page = await env.WebService.fetch(new Request(new URL(path, origin)));
   const h = new Headers(page.headers);
   h.set("retry-after", "60");
   h.set("cache-control", "no-store");

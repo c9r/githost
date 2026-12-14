@@ -74,7 +74,7 @@ const clientIp = (req: Request): string | null =>
   req.headers.get("cf-connecting-ip");
 
 /**
- * Under the per-address limit (the ANON_LIMITER binding, one call)? authorize and token make githost
+ * Under the per-address limit (the AnonLimiter binding, one call)? authorize and token make githost
  * fetch a URL the client names, so both are limited. A request from inside (no CF-Connecting-IP)
  * isn't, and a limiter that fails lets the request through, as everywhere else.
  */
@@ -84,8 +84,8 @@ async function withinLimit(
   what: string,
 ): Promise<boolean> {
   const ip = clientIp(req);
-  if (ip === null || env.ANON_LIMITER === undefined) return true;
-  return env.ANON_LIMITER.limit({ key: `oauth-${what}:${ip}` }).then(
+  if (ip === null || env.AnonLimiter === undefined) return true;
+  return env.AnonLimiter.limit({ key: `oauth-${what}:${ip}` }).then(
     (r) => r.success,
     () => true,
   );

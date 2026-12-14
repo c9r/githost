@@ -15,7 +15,7 @@ const job = { key: "k", packs: [], head: HEAD, tip: TIP };
 const env = {
   ENGINE_URL: "http://engine",
   INTERNAL_SECRET: "s",
-  ENGINE: {
+  EngineDomain: {
     idFromName: (name: string) => name,
     get: () => ({
       fetch: () => Promise.resolve(new Response("down", { status: 503 })),
@@ -70,7 +70,7 @@ describe("a failed mergeability check", () => {
   it("past the engine's caps (a 422), is noted as error at once: a retry can't change it", async () => {
     const capped = {
       ...env,
-      ENGINE: {
+      EngineDomain: {
         idFromName: (name: string) => name,
         get: () => ({
           fetch: () =>

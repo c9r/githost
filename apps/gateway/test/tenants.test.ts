@@ -45,7 +45,8 @@ async function call<T = Record<string, unknown>>(
   return (r.status === 204 ? {} : await r.json()) as T;
 }
 const d1 = (sql: string, ...args: unknown[]) =>
-  e.DB_ACCOUNTS.prepare(sql)
+  e.accounts
+    .prepare(sql)
     .bind(...args)
     .first<Record<string, unknown>>();
 const idOf = async (login: string) =>

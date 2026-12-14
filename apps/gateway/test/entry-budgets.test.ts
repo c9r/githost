@@ -68,7 +68,7 @@ describe("entry-point budgets", () => {
       const probe = new Probe(state, { ...env, SUBREQUEST_BUDGET: "enforce" });
       await probe.heads(2);
       expect(lastInvocation(probe)?.used).toBe(2);
-      expect(lastInvocation(probe)?.log).toEqual(["PACKS.head", "PACKS.head"]);
+      expect(lastInvocation(probe)?.log).toEqual(["packs.head", "packs.head"]);
       await expect(probe.heads(3)).rejects.toThrow(SubrequestBudgetExceeded);
       expect(lastInvocation(probe)?.used).toBe(3);
       // A subclass the runtime makes of its own (local development wraps each Durable Object class)
@@ -92,7 +92,7 @@ class Probe extends CountedDurableObject<Env> {
   private readonly held: R2Bucket;
   constructor(ctx: DurableObjectState, e: Env) {
     super(ctx, e);
-    this.held = this.env.PACKS;
+    this.held = this.env.packs;
   }
   async heads(n: number): Promise<void> {
     for (let i = 0; i < n; i++) await this.headOnce();

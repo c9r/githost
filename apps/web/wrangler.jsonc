@@ -7,5 +7,5 @@
   "assets": { "binding": "ASSETS", "directory": "./dist" },
   // The UI reads and writes only through the gateway's JSON API, by its UiApi entrypoint: the UI's
   // own calls aren't rate limited (apps/gateway/src/index.ts, docs/api/rate-limits.md "Rate limits").
-  "services": [{ "binding": "API", "service": "githost-gateway", "entrypoint": "UiApi" }]
+  "services": [{ "binding": "GatewayService", "service": "githost-gateway", "entrypoint": "UiApi" }]
 }

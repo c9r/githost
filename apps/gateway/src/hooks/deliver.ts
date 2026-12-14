@@ -92,7 +92,7 @@ export async function hooksConsumer(
           guid: await deliveryGuid(ev.id, hook),
         });
   }
-  const queue = env.HOOK_DELIVERIES;
+  const queue = env.HookDeliveriesQueue;
   if (queue !== undefined)
     for (let i = 0; i < out.length; i += 100)
       await queue.sendBatch(

@@ -135,12 +135,12 @@ export async function devR2(
     const key = url.searchParams.get("key") ?? "";
     if (!/^packs\/[^/]+\/[A-Za-z0-9-]+\.pack$/.test(key))
       return json({ error: "key must be packs/<repo>/<id>.pack" }, 400);
-    await env.PACKS.put(key, await req.arrayBuffer());
+    await env.packs.put(key, await req.arrayBuffer());
     return json({ key }, 201);
   }
   const key = url.searchParams.get("key");
   if (key !== null) {
-    const o = await env.PACKS.get(key);
+    const o = await env.packs.get(key);
     if (o === null) return json({ error: "not found" }, 404);
     return new Response(o.body, {
       headers: { "content-type": "application/octet-stream" },
@@ -148,7 +148,7 @@ export async function devR2(
   }
   const prefix = url.searchParams.get("prefix") ?? "";
   if (prefix === "") return json({ error: "prefix is required" }, 400);
-  const l = await env.PACKS.list({ prefix, limit: 100 });
+  const l = await env.packs.list({ prefix, limit: 100 });
   return json({
     keys: l.objects.map((o) => o.key),
     sizes: l.objects.map((o) => o.size),

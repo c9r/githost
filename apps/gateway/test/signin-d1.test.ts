@@ -36,7 +36,7 @@ describe("sign-in reads D1, and writes only on change", () => {
     const reg = registry(env);
     const me = ext("401", "dee@example.org");
     // Unknown to D1: the Registry answers.
-    expect(await signinUnchanged(env.DB_ACCOUNTS, me)).toBeUndefined();
+    expect(await signinUnchanged(env.accounts, me)).toBeUndefined();
     await reg.signinRestoreIdentity("sd-dee", {
       ...me,
       login: "sd-dee",
@@ -44,27 +44,23 @@ describe("sign-in reads D1, and writes only on change", () => {
       lastUsedAt: 2000,
     });
     // Last used long ago: this sign-in stamps it.
-    expect(await signinUnchanged(env.DB_ACCOUNTS, me)).toBeUndefined();
+    expect(await signinUnchanged(env.accounts, me)).toBeUndefined();
     const r = await reg.signinResolve(me, { claim: false });
     expect(r.value).toEqual({ login: "sd-dee", claimed: false });
     // The write awaited its flush: D1's primary has the stamp, so the next sign-in reads D1 alone.
-    expect(await signinUnchanged(env.DB_ACCOUNTS, me)).toBe("sd-dee");
-    expect(await signinUnchanged(env.DB_ACCOUNTS, { ...me, email: null })).toBe(
+    expect(await signinUnchanged(env.accounts, me)).toBe("sd-dee");
+    expect(await signinUnchanged(env.accounts, { ...me, email: null })).toBe(
       "sd-dee",
     );
     // A new email, or a day on: the Registry records it.
     expect(
-      await signinUnchanged(env.DB_ACCOUNTS, {
+      await signinUnchanged(env.accounts, {
         ...me,
         email: "dee@example.com",
       }),
     ).toBeUndefined();
     expect(
-      await signinUnchanged(
-        env.DB_ACCOUNTS,
-        me,
-        Date.now() + LAST_USED_STEP_MS,
-      ),
+      await signinUnchanged(env.accounts, me, Date.now() + LAST_USED_STEP_MS),
     ).toBeUndefined();
   });
 
@@ -90,7 +86,7 @@ describe("sign-in reads D1, and writes only on change", () => {
         lastUsedAt: null,
       });
     await reg.signinResolve(drop, { claim: false });
-    expect(await signinUnchanged(env.DB_ACCOUNTS, drop)).toBe("sd-ula");
+    expect(await signinUnchanged(env.accounts, drop)).toBe("sd-ula");
 
     // A backlog longer than one flush drains (8 pages): keys of accounts that don't exist, as a
     // migration's re-queue leaves (their drain deletes nothing that's there).
@@ -112,8 +108,9 @@ describe("sign-in reads D1, and writes only on change", () => {
       );
       expect(un.value).toBe("ok");
       // Gone from D1 as the unlink returns: sign-in can't find it there.
-      expect(await signinUnchanged(env.DB_ACCOUNTS, drop)).toBeUndefined();
-      const row = await env.DB_ACCOUNTS.withSession("first-primary")
+      expect(await signinUnchanged(env.accounts, drop)).toBeUndefined();
+      const row = await env.accounts
+        .withSession("first-primary")
         .prepare(
           "SELECT 1 FROM SignInIdentity WHERE provider = ? AND subject = ?",
         )
@@ -152,7 +149,8 @@ describe("sign-in reads D1, and writes only on change", () => {
     });
     // ...and a write that queues an identity flushes both before it returns.
     await reg.signinResolve(me, { claim: false });
-    const row = await env.DB_ACCOUNTS.withSession("first-primary")
+    const row = await env.accounts
+      .withSession("first-primary")
       .prepare("SELECT value FROM SignInSetting WHERE key = 'name'")
       .first<{ value: string }>();
     expect(row?.value).toBe(JSON.stringify("Flush Hall"));

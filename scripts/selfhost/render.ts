@@ -224,7 +224,8 @@ export function renderGateway(
       if (ref !== "") c.images![key] = { image: ref };
     }
   if (withWeb) for (const s of t.services ?? []) s.service = rn(s.service);
-  else t.services = (t.services ?? []).filter((s) => s.binding !== "WEB");
+  else
+    t.services = (t.services ?? []).filter((s) => s.binding !== "WebService");
   // Unset when left out, empty or 0 (the config file's own JSON).
   const ns = cfg.rateLimitNamespace;
   if (ns !== undefined && ns !== "" && ns !== 0)

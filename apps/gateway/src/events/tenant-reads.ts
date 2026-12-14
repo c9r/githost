@@ -117,7 +117,7 @@ export async function hideRemoved(
   owner: string,
   rid: number,
 ): Promise<void> {
-  const m = await tenantsOfLogins(env.DB_ACCOUNTS, [login, owner]);
+  const m = await tenantsOfLogins(env.accounts, [login, owner]);
   const home = m?.get(login.toLowerCase());
   const t =
     owner.toLowerCase() === "acceptance"

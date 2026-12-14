@@ -26,7 +26,7 @@ function fakeEngine(status = 200) {
     }),
   };
   const env: Env = envWith({
-    ENGINE: ns,
+    EngineDomain: ns,
     ENGINE_URL: "http://engine",
     INTERNAL_SECRET: "s",
   });
@@ -42,7 +42,7 @@ async function read(
   payload: Record<string, unknown>,
 ): Promise<{ body: unknown; status: number; used: number }> {
   const b = new Budget(16, true);
-  const e = budgeted(env, b, { ENGINE: "durable-object" });
+  const e = budgeted(env, b, { EngineDomain: "durable-object" });
   const res = await runWith(b, () =>
     strangerReads(anonymous, () =>
       codeEngine(e, repo, action, ["p1"], payload),

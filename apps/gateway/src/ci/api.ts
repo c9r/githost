@@ -333,7 +333,7 @@ async function liveText(
   const seqs = [];
   for (let s = from; s < to; s++) seqs.push(s);
   const objs = await Promise.all(
-    seqs.map((s) => c.env.PACKS.get(liveKey(rkey(c), info.job, s))),
+    seqs.map((s) => c.env.packs.get(liveKey(rkey(c), info.job, s))),
   );
   const texts = await Promise.all(
     objs.map((o) => (o !== null ? o.text() : Promise.resolve(""))),
@@ -346,7 +346,7 @@ async function jobLogs(c: CiCtx): Promise<Response> {
   const info = await op<LogInfo>(c, "logInfo", { id });
   if (info.expired) logExpired(info.days);
   if (info.stored) {
-    const obj = await c.env.PACKS.get(logKey(rkey(c), info.job));
+    const obj = await c.env.packs.get(logKey(rkey(c), info.job));
     if (obj !== null)
       return new Response(obj.body, {
         headers: {
@@ -475,7 +475,7 @@ async function runLogs(c: CiCtx): Promise<Response> {
   const found = await Promise.all(
     jobs.map(async (j) => ({
       j,
-      o: await c.env.PACKS.get(logKey(rkey(c), j.log_job)),
+      o: await c.env.packs.get(logKey(rkey(c), j.log_job)),
     })),
   );
   const entries: ZipEntry[] = [];

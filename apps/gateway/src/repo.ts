@@ -735,7 +735,7 @@ export class Repo extends CountedDurableObject<Env> {
     if (prefixes.length <= 4) {
       const have = new Set<string>();
       for (const prefix of prefixes)
-        for (const o of (await this.env.PACKS.list({ prefix, limit: 1000 }))
+        for (const o of (await this.env.packs.list({ prefix, limit: 1000 }))
           .objects)
           have.add(o.key);
       missing = packs.filter((k) => !have.has(packKey(k)));
@@ -2093,7 +2093,7 @@ export class Repo extends CountedDurableObject<Env> {
       await retain(this.ctx.storage, "ci_archive", Date.now(), async (t) => {
         const next = await archiveChecks(
           this.ctx.storage,
-          this.env.PACKS,
+          this.env.packs,
           this.meta("key") ?? "",
           t,
         );
@@ -2617,7 +2617,7 @@ export class Repo extends CountedDurableObject<Env> {
       hooks.pruneDeliveries(this.sql, t),
     );
     await retain(this.ctx.storage, "ci_logs", now, (t) =>
-      expireCiLogs(this.ctx.storage, this.env.PACKS, this.meta("key") ?? "", t),
+      expireCiLogs(this.ctx.storage, this.env.packs, this.meta("key") ?? "", t),
     );
     await retain(this.ctx.storage, "ci_artifacts", now, (t) =>
       pruneArtifactRows(this.sql, t),
@@ -2648,7 +2648,7 @@ export class Repo extends CountedDurableObject<Env> {
   /** One page of the record feed (repo/record-feed.ts): sent, then forgotten. Null when none are left. */
   private async recordFeedPass(now: number): Promise<number | undefined> {
     const id = repoIdentity(this.sql)?.id;
-    const q = this.env.NOTIFY_DELIVER;
+    const q = this.env.NotifyDeliverQueue;
     // A repository without an id has no key in any Inbox; a host without the queue has no Inboxes to feed.
     if (id === undefined || q === undefined) {
       feedDrop(this.sql);
@@ -2841,19 +2841,19 @@ export class Repo extends CountedDurableObject<Env> {
       )
       .toArray()[0];
     if (due !== undefined) {
-      const page = await this.env.PACKS.list({
+      const page = await this.env.packs.list({
         prefix: due.prefix,
         limit: 1000,
       });
       if (page.objects.length > 0)
-        await this.env.PACKS.delete(page.objects.map((o) => o.key));
+        await this.env.packs.delete(page.objects.map((o) => o.key));
       if (!page.truncated)
         this.sql.exec("DELETE FROM sweeps WHERE prefix = ?", due.prefix);
     }
     // Code search segments past their grace period (search/repo.ts): one batched delete.
     const garbage = rs.dueGarbage(this.sql, now);
     if (garbage.length > 0) {
-      await this.env.PACKS.delete(garbage);
+      await this.env.packs.delete(garbage);
       rs.forgetGarbage(this.sql, garbage);
     }
     const next = this.nextSweep();
@@ -3269,7 +3269,7 @@ export class Repo extends CountedDurableObject<Env> {
     if (key === undefined || next === undefined) return;
     if (next > now) return this.alarmBy(next);
     const cursor = this.meta("orphans_cursor");
-    const page = await this.env.PACKS.list({
+    const page = await this.env.packs.list({
       prefix: `packs/${key}/`,
       limit: 1000,
       ...(cursor !== undefined ? { cursor } : {}),
@@ -4882,7 +4882,7 @@ export class Repo extends CountedDurableObject<Env> {
       if ("refused" in built) return { error: built.refused, status: 422 };
       const { out, pack, trees } = built;
       const key = `${storageKey}/${now}-${crypto.randomUUID()}.pack`;
-      await this.env.PACKS.put(packKey(key), pack);
+      await this.env.packs.put(packKey(key), pack);
       const known = this.packList().map((p) => p.key);
       // Push hooks see the commit before the branch moves, as they would a push of it: stored
       // first, so the engine reads it; a refusal leaves nothing but the witnessed runs.

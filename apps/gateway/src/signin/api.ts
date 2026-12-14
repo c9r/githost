@@ -41,8 +41,8 @@ export async function signInInfo(env: Env, req?: Request): Promise<Response> {
   const ip = req?.headers.get("cf-connecting-ip") ?? "";
   if (
     ip !== "" &&
-    env.ANON_LIMITER !== undefined &&
-    !(await env.ANON_LIMITER.limit({ key: `ip:${ip}` }).then(
+    env.AnonLimiter !== undefined &&
+    !(await env.AnonLimiter.limit({ key: `ip:${ip}` }).then(
       (r) => r.success,
       () => true,
     ))

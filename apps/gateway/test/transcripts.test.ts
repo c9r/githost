@@ -263,7 +263,7 @@ describe("a session's transcript", () => {
         merged: false,
       });
     const key = part(4);
-    expect(await env.PACKS.head(key)).not.toBeNull();
+    expect(await env.packs.head(key)).not.toBeNull();
     await runInDurableObject(
       accountStubByLogin(env, agent),
       async (_, state) => {
@@ -274,14 +274,14 @@ describe("a session's transcript", () => {
         expect(TranscriptsSql.prune(sql, agent, now)).toBe(true);
         expect(TranscriptsSql.get(sql, session).parts).toBe(0);
         // Kept for reads that listed them, then deleted.
-        expect(await TranscriptsSql.dropGone(sql, env.PACKS, now)).toBe(
+        expect(await TranscriptsSql.dropGone(sql, env.packs, now)).toBe(
           now + TranscriptsSql.GONE_GRACE_MS,
         );
-        expect(await env.PACKS.head(key)).not.toBeNull();
+        expect(await env.packs.head(key)).not.toBeNull();
         expect(
           await TranscriptsSql.dropGone(
             sql,
-            env.PACKS,
+            env.packs,
             now + TranscriptsSql.GONE_GRACE_MS,
           ),
         ).toBeUndefined();
@@ -290,8 +290,8 @@ describe("a session's transcript", () => {
         ).toBe(0);
       },
     );
-    expect(await env.PACKS.head(key)).toBeNull();
-    expect(await env.PACKS.head(part(0))).toBeNull();
+    expect(await env.packs.head(key)).toBeNull();
+    expect(await env.packs.head(part(0))).toBeNull();
   });
 
   it("merges a run of small appends into one part, and the transcript reads the same", async () => {

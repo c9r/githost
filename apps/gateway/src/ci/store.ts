@@ -3626,7 +3626,7 @@ async function withArchive<T>(s: CiStore, id: number, out: T): Promise<T> {
   if (isErr(out)) return out;
   const row = s.checkRow(id);
   if (row === undefined || row.archived_at === null) return out;
-  const a = await readCheckArchive(s.env.PACKS, s.key, row);
+  const a = await readCheckArchive(s.env.packs, s.key, row);
   if (a === undefined) return out;
   const o = out as Record<string, unknown>;
   if ("steps" in o && a.steps !== null)

@@ -86,7 +86,7 @@ export async function runnerFetch(
   // A container serves one dispatch and takes that dispatch's own secret; a native runner, the one.
   const secret = await runnerSecret(
     env,
-    env.RUNNER !== undefined ? dispatchId : undefined,
+    env.RunnerDomain !== undefined ? dispatchId : undefined,
   );
   const init: RequestInit = {
     method: "POST",
@@ -97,9 +97,9 @@ export async function runnerFetch(
     },
     body: JSON.stringify(body),
   };
-  if (env.RUNNER !== undefined)
+  if (env.RunnerDomain !== undefined)
     return bounded(
-      env.RUNNER.get(env.RUNNER.idFromName(dispatchId)).fetch(
+      env.RunnerDomain.get(env.RunnerDomain.idFromName(dispatchId)).fetch(
         new Request(`http://runner${path}`, init),
       ),
       waitMs,

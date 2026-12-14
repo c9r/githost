@@ -29,14 +29,14 @@ export async function archiveResponse(
   );
   let obj =
     method === "HEAD"
-      ? await env.PACKS.head(packKey(a.key))
-      : await env.PACKS.get(packKey(a.key));
+      ? await env.packs.head(packKey(a.key))
+      : await env.packs.get(packKey(a.key));
   if (obj === null) {
     a = await codeJson(env, repo, "archive", packs, { ...req, force: true });
     obj =
       method === "HEAD"
-        ? await env.PACKS.head(packKey(a.key))
-        : await env.PACKS.get(packKey(a.key));
+        ? await env.packs.head(packKey(a.key))
+        : await env.packs.get(packKey(a.key));
     if (obj === null)
       return new Response("archive unavailable\n", { status: 503 });
   }

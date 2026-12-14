@@ -44,7 +44,8 @@ const facts = (id: number) =>
         .toArray()[0] ?? null,
   );
 const idOf = async (handle: string) =>
-  (await e.DB_ACCOUNTS.prepare("SELECT id FROM repos WHERE handle = ?")
+  (await e.accounts
+    .prepare("SELECT id FROM repos WHERE handle = ?")
     .bind(handle)
     .first<{ id: number }>())!.id;
 const search = (
@@ -63,7 +64,7 @@ const search = (
   });
 };
 const ftsCount = async () =>
-  (await e.DB_ACCOUNTS.prepare("SELECT count(*) AS n FROM repos_fts").first<{
+  (await e.accounts.prepare("SELECT count(*) AS n FROM repos_fts").first<{
     n: number;
   }>())!.n;
 
@@ -77,9 +78,8 @@ describe("repository search (S2)", () => {
     const a = await idOf("srs-a");
     const b = await idOf("srs-b");
     const row = (id: number) =>
-      e.DB_ACCOUNTS.prepare(
-        "SELECT name, description FROM repo_facts WHERE id = ?",
-      )
+      e.accounts
+        .prepare("SELECT name, description FROM repo_facts WHERE id = ?")
         .bind(id)
         .first();
     // Created private (the acceptance interface's): no facts in the directory; its tenant has them.
@@ -153,9 +153,10 @@ describe("repository search (S2)", () => {
     expect(await facts(987654)).toBeNull();
     await drain();
     expect(
-      await e.DB_ACCOUNTS.prepare(
-        "SELECT description, default_branch, pushed_at FROM repo_facts WHERE id = ?",
-      )
+      await e.accounts
+        .prepare(
+          "SELECT description, default_branch, pushed_at FROM repo_facts WHERE id = ?",
+        )
         .bind(a)
         .first(),
     ).toEqual({
@@ -183,9 +184,9 @@ describe("repository search (S2)", () => {
     await reg().remirror();
     await drain();
     expect(await ftsCount()).toBe(before);
-    await e.DB_ACCOUNTS.prepare(
-      "INSERT INTO repos_fts (repos_fts) VALUES ('integrity-check')",
-    ).run();
+    await e.accounts
+      .prepare("INSERT INTO repos_fts (repos_fts) VALUES ('integrity-check')")
+      .run();
     // The Registry's part of deleting a repository (acceptance repositories can't be deleted by API).
     await reg().deleteRepo("acceptance/srs-b");
     await drain();
@@ -204,13 +205,13 @@ describe("repository search (S2)", () => {
     // (pushed before 2001) lie past the walk.
     const seq = (sel: string) =>
       `WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM c WHERE i < ${n}) ${sel}`;
-    await e.DB_ACCOUNTS.batch([
-      e.DB_ACCOUNTS.prepare(
+    await e.accounts.batch([
+      e.accounts.prepare(
         seq(
           `INSERT INTO repos (id, full_name_lc, owner, name, handle, created_at) SELECT ${base} + i, 'capdir/r' || i, 'capdir', 'r' || i, 'capdir/r' || i, 0 FROM c`,
         ),
       ),
-      e.DB_ACCOUNTS.prepare(
+      e.accounts.prepare(
         seq(
           `INSERT INTO repo_facts (id, name, description, pushed_at) SELECT ${base} + i, 'r' || i, 'capdir walk', CASE WHEN i <= 100 THEN 946684800000 - 1000 + i ELSE 4000000000000 + i END FROM c`,
         ),
@@ -229,20 +230,19 @@ describe("repository search (S2)", () => {
       expect(old.rows.filter((r) => r.owner === "capdir")).toEqual([]);
       expect(old.incomplete).toBe(true);
     } finally {
-      await e.DB_ACCOUNTS.batch([
-        e.DB_ACCOUNTS.prepare(
-          "DELETE FROM repo_facts WHERE id > ? AND id <= ?",
-        ).bind(base, base + n),
-        e.DB_ACCOUNTS.prepare(
-          "DELETE FROM repos WHERE id > ? AND id <= ?",
-        ).bind(base, base + n),
+      await e.accounts.batch([
+        e.accounts
+          .prepare("DELETE FROM repo_facts WHERE id > ? AND id <= ?")
+          .bind(base, base + n),
+        e.accounts
+          .prepare("DELETE FROM repos WHERE id > ? AND id <= ?")
+          .bind(base, base + n),
       ]);
     }
     expect(
       (
-        await e.DB_ACCOUNTS.prepare(
-          "SELECT count(*) AS n FROM repo_recency WHERE id > ?",
-        )
+        await e.accounts
+          .prepare("SELECT count(*) AS n FROM repo_recency WHERE id > ?")
           .bind(base)
           .first<{ n: number }>()
       )?.n,

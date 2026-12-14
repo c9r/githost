@@ -399,9 +399,9 @@ async function route(req: Request, env: Env): Promise<Response> {
       api(req, env, url),
     );
   // The engine's and runner's door, on the public route only where they are native processes on
-  // loopback (wrangler.jsonc, serve). With the ENGINE Container binding (wrangler.production.jsonc)
+  // loopback (wrangler.jsonc, serve). With the EngineDomain Container binding (wrangler.production.jsonc)
   // it doesn't exist here at all: containers reach it through EngineEgress and RunnerEgress.
-  if (path.startsWith("/internal/") && env.ENGINE === undefined)
+  if (path.startsWith("/internal/") && env.EngineDomain === undefined)
     return internal(req, env, url);
   // Signing in with GitHub, Google or OIDC: the redirects, callbacks and joining (signin/flow.ts).
   if (isSignInFlow(req.method, path, url.searchParams))
@@ -417,8 +417,8 @@ async function route(req: Request, env: Env): Promise<Response> {
   if (repo !== undefined && rest !== undefined)
     return limited(false, true, () => git(req, env, url, repo, rest));
   // Everything else is the web UI (apps/web), reached through a service binding.
-  if (env.WEB !== undefined && !path.startsWith("/api/"))
-    return withPagePolicy(await env.WEB.fetch(req));
+  if (env.WebService !== undefined && !path.startsWith("/api/"))
+    return withPagePolicy(await env.WebService.fetch(req));
   return new Response("not found\n", { status: 404 });
 }
 
@@ -652,7 +652,7 @@ const handler = {
 export default handler;
 
 /**
- * The web UI's way in (apps/web's `API` service binding names this entrypoint): the same
+ * The web UI's way in (apps/web's `GatewayService` service binding names this entrypoint): the same
  * handler, but its /api/v3 and /api/graphql calls are the UI rendering pages for a signed-in
  * person, not an API client, so they aren't rate limited (docs/api/rate-limits.md "Rate limits"). A named
  * entrypoint is reachable only through a service binding, never from outside, so nothing a
@@ -668,9 +668,9 @@ async function anonymousPageView(
   ip: string | null,
 ): Promise<Response> {
   const ok =
-    ip === null || ip === "" || env.ANON_LIMITER === undefined
+    ip === null || ip === "" || env.AnonLimiter === undefined
       ? true
-      : await env.ANON_LIMITER.limit({ key: `page:${clientKey(ip)}` }).then(
+      : await env.AnonLimiter.limit({ key: `page:${clientKey(ip)}` }).then(
           (r) => r.success,
           () => true,
         );

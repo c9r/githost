@@ -272,7 +272,7 @@ export async function callLoader<T>(
   code: () => Promise<string>,
   run: (w: Fetcher<HookWorker>) => Promise<T>,
 ): Promise<T> {
-  const loader = env.LOADER;
+  const loader = env.HookLoader;
   if (loader === undefined)
     throw new Error("this host runs no hooks (no Worker Loader bound)");
   const worker = loader.get(

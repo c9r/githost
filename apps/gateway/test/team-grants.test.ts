@@ -338,9 +338,11 @@ describe("team grants past 500", () => {
     const org = "tc-org";
     const owner = await seed(org);
     // 501 accounts (the directory's read copy) with a direct grant each, past the old 500.
-    await env.DB_ACCOUNTS.prepare(
-      `INSERT INTO accounts (id, login_lc, login, type, created_at) ${upTo(501, "SELECT 7700000 + i, printf('tc-c%04d', i), printf('tc-c%04d', i), 'User', 1 FROM c")}`,
-    ).run();
+    await env.accounts
+      .prepare(
+        `INSERT INTO accounts (id, login_lc, login, type, created_at) ${upTo(501, "SELECT 7700000 + i, printf('tc-c%04d', i), printf('tc-c%04d', i), 'User', 1 FROM c")}`,
+      )
+      .run();
     await runInDurableObject(repoStub(env, `${org}/svc`), (_i, s) => {
       s.storage.sql.exec(
         `INSERT INTO collaborators (login_lc, login, type, role, refs, account_id) ${upTo(501, "SELECT printf('tc-c%04d', i), printf('tc-c%04d', i), 'User', 'write', NULL, 7700000 + i FROM c")}`,

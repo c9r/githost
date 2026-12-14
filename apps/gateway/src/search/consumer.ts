@@ -90,7 +90,7 @@ export async function indexRepo(
     out.drop,
     fresh,
   );
-  if (r.garbage.length > 0) await env.PACKS.delete(r.garbage);
+  if (r.garbage.length > 0) await env.packs.delete(r.garbage);
   return { outcome: r.swapped ? "indexed" : "raced", st };
 }
 

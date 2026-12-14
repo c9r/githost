@@ -414,13 +414,13 @@ const me = { name: "ada", kind: "user", admin: true };
 
 /** What the handler needs of the worker's bindings: the UI worker it passes non-API requests to. */
 interface Env {
-  WEB: { fetch(req: Request): Promise<Response> };
+  WebService: { fetch(req: Request): Promise<Response> };
 }
 
 const handler = {
   async fetch(req: Request, env: Env) {
     const url = new URL(req.url);
-    if (!url.pathname.startsWith("/api/")) return env.WEB.fetch(req);
+    if (!url.pathname.startsWith("/api/")) return env.WebService.fetch(req);
     const p = url.pathname.replace(/^\/api/, "");
     const q = url.searchParams;
     if (p === "/session" && req.method === "POST") {

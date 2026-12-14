@@ -3,7 +3,7 @@
 declare namespace Cloudflare {
   interface Env {
     /** The gateway, whose /api/* is the JSON API (docs/API.md). */
-    API: Fetcher;
+    GatewayService: Fetcher;
     ASSETS: Fetcher;
   }
 }

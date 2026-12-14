@@ -134,11 +134,11 @@ describe("an event past one message's participants", () => {
   it("notify tells a part's participants, and gives the actor no second look", async () => {
     const out: { login: string; reason?: string; look?: boolean }[] = [];
     const e = envWith({
-      DB_ACCOUNTS: NO_DIRECTORY,
+      accounts: NO_DIRECTORY,
       TENANT: tenantAnswering((xs) =>
         Object.fromEntries(xs.map((x) => [x.repo, x.logins])),
       ),
-      NOTIFY_DELIVER: sink(out),
+      NotifyDeliverQueue: sink(out),
     });
     const part: RepoEvent = {
       seq: 2,
