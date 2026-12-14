@@ -11,6 +11,7 @@
 //
 // Every statement is idempotent: CREATE … IF NOT EXISTS, ADD COLUMN that tolerates "duplicate
 // column", and a one-time copy of existing reviews into `issues` guarded by meta.collab_schema.
+import type { DurableObjectStorage } from "@cloudflare/workers-types";
 
 export const COLLAB_SCHEMA = 1;
 

@@ -2,6 +2,7 @@
 // are numbered and append-only: a change to the Repo DO's tables is a new entry with its aspect's
 // next version, never an edit to one that has shipped. The order of REPO_MIGRATIONS is the
 // order entries apply in.
+import type { DurableObjectStorage } from "@cloudflare/workers-types";
 import { ensureRateTables } from "../accounts/ratelimit";
 import {
   ensureSchema as ensureCiSchema,

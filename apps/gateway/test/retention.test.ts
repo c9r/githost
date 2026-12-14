@@ -1,5 +1,6 @@
 // Retention (src/retention.ts, docs/selfhost/retention.md): what githost keeps only for a while goes in
 // bounded alarm pages, judged by each row's own time.
+import type { SqlStorage } from "@cloudflare/workers-types";
 import {
   SELF,
   env,

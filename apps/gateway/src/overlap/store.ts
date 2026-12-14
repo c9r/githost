@@ -16,6 +16,7 @@
 //
 // Notices are informational, never "conflict", and they never block. Agents get them as inbox
 // deliveries (reason `subscribed`); people see them in the feed and on the pull request page.
+import type { SqlStorage } from "@cloudflare/workers-types";
 import { ZERO_ID } from "../wire";
 
 /** Paths one ref keeps at most, over all its pushes (each push brings ≤ OVERLAP_PATHS). */

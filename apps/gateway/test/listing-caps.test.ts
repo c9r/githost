@@ -4,6 +4,7 @@
 // Connections lists them all. GET /api/agents: a principal's shared repositories past the listed
 // few say there are more (`more`, then `reposMore`). Overlaps: one row past the page says `more`
 // (x-githost-truncated).
+import type { SqlStorage } from "@cloudflare/workers-types";
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import {

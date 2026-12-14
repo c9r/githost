@@ -4,6 +4,10 @@
 // customer portal, and Stripe's webhooks move its plan. All of it is off unless the operator
 // configured Stripe (billing-stripe.ts stripeConfig). The plan itself is the plans
 // aspect's (applyPlan); billing decides which plan the subscriptions entitle.
+import type {
+  DurableObjectStorage,
+  SqlStorage,
+} from "@cloudflare/workers-types";
 import type { AccountInfo } from "../accounts/account";
 import type { Env } from "../env";
 import type { StripeConfig } from "./billing-stripe";

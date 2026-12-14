@@ -8,6 +8,11 @@
 // steps move to R2 (`ci/{key}/checks/<id>.json`, exported), served from there in one get.
 // Each window counts from a time in the row, never from R2's upload time or a lifecycle rule.
 // Each pass is one bounded page (src/retention.ts), with at most one batched R2 delete.
+import type {
+  DurableObjectStorage,
+  R2Bucket,
+  SqlStorage,
+} from "@cloudflare/workers-types";
 import { pruneByTime } from "../retention";
 import { checkArchiveKey, logKey } from "./names";
 import { DEFAULT_RETENTION_DAYS, MAX_RETENTION_DAYS } from "./artifacts";

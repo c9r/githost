@@ -1,6 +1,10 @@
 // Waking an agent that isn't taking (src/events/wake.ts): judged on what waits unacknowledged,
 // said again with backoff while nothing takes, sooner for a new cause; and the runner's "asleep"
 // ending a take that belonged to a session that's gone. Time is a parameter in the unit cases.
+import type {
+  DurableObjectStorage,
+  SqlStorage,
+} from "@cloudflare/workers-types";
 import {
   env,
   runDurableObjectAlarm,

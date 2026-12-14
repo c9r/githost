@@ -2,6 +2,7 @@
 // What comes out of the isolate is checked in the gateway (check.ts checkPushed); caps are errors,
 // never cuts; each hook's reaction to an event applies once (store.ts takePushed). End to end with
 // git and the queue: tests/api/pushhooks.ts.
+import type { WorkerLoader } from "@cloudflare/workers-types";
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { repoStub } from "../src/env";

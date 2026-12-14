@@ -10,6 +10,7 @@
 // The runner never holds INTERNAL_SECRET (ci/dispatchtoken.ts): each dispatch carries a token for
 // that dispatch alone, and the runner's own door takes a derived secret.
 
+import type { Container } from "@cloudflare/workers-types";
 import { CEILINGS } from "../ceilings";
 import {
   budgetEntryPoints,

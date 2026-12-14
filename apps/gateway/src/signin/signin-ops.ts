@@ -2,6 +2,7 @@
 // transactions: who may join (the instance's policy over the provider's verified emails),
 // linking and unlinking (never the last), the first-admin claim, and invites.
 
+import type { SqlStorage } from "@cloudflare/workers-types";
 import type * as SignIn from "./signin";
 import * as SignInSql from "./signin-sql";
 

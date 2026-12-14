@@ -1,6 +1,7 @@
 // `agent_owner` is {login, type} everywhere (API.md): on users, on what an agent wrote (kept at
 // write, collab/3), in collaborator lists (the directory's self-join), and on an agent made before
 // the type was kept, once its alarm has filled it in (Account v5).
+import type { DurableObjectState } from "@cloudflare/workers-types";
 import {
   env,
   runDurableObjectAlarm,

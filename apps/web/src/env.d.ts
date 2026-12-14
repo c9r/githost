@@ -1,13 +1,5 @@
 /// <reference types="astro/client" />
 
-declare namespace Cloudflare {
-  interface Env {
-    /** The gateway, whose /api/* is the JSON API (docs/API.md). */
-    GatewayService: Fetcher;
-    ASSETS: Fetcher;
-  }
-}
-
 declare namespace App {
   interface Locals {
     /** A /docs address with no page, for pages/-/docs-missing.astro. */

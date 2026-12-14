@@ -3,7 +3,8 @@
 // session as a bearer token; in the browser (islands) it uses same-origin fetch and the cookie.
 import { exactly, paged, type Paged } from "./paging";
 import { BOOKMARK_HEADER, type Bookmarks } from "./bookmark";
-import type { Budget } from "../../../gateway/src/budget";
+import type { Budget } from "../../../gateway/src/budget-count";
+import type { Env } from "../cloudflare";
 import type { SubjectPage } from "../../../gateway/src/conversations/model";
 import {
   collabApi,
@@ -777,7 +778,7 @@ export interface CheckAnnotation {
 
 /** The Worker's bindings, loaded when a call is made: pages prerendered in Node at build time
  * (/docs) import this module through the middleware but never call the API. */
-const workers = async (): Promise<Cloudflare.Env> =>
+const workers = async (): Promise<Env> =>
   (await import("cloudflare:workers")).env;
 
 export interface CheckRun {

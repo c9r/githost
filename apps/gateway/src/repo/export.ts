@@ -17,6 +17,11 @@
 // repository's identity and access.
 //
 // Everything that crosses a boundary is a bounded page; the rest is local SQLite work.
+import type {
+  DurableObjectStorage,
+  SqlStorage,
+  SqlStorageValue,
+} from "@cloudflare/workers-types";
 import { ftsRebuild } from "../search/repo";
 import {
   appliedMigrations,

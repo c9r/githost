@@ -1,5 +1,6 @@
 // ctx.exports' loopback bindings, read with a check. Without GlobalProps, workers-types types
 // ctx.exports as {}; this is its typed boundary, run once when a container starts.
+import type { Fetcher } from "@cloudflare/workers-types";
 
 function isFetcher(v: unknown): v is Fetcher {
   return (

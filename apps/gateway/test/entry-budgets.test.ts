@@ -1,6 +1,8 @@
 // Every Durable Object and WorkerEntrypoint the Worker exports runs each invocation under its own
 // subrequest budget (src/counted.ts): this holds a new class, or a new RPC method on one, to it.
+import type { DurableObjectState, R2Bucket } from "@cloudflare/workers-types";
 import { env, runInDurableObject } from "cloudflare:test";
+import type { Repo } from "../src/repo";
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import * as worker from "../src/index";
@@ -53,7 +55,7 @@ describe("entry-point budgets", () => {
 
   it("counts an invocation's binding calls, nested calls included, and enforces the ceiling", async () => {
     const stub = repoStub(env, "entry-budgets/one");
-    await runInDurableObject(stub, async (repo) => {
+    await runInDurableObject(stub, async (repo: Repo) => {
       // Constructor-held bindings and nested methods charge the outer invocation.
       await repo.alarm();
       const b = lastInvocation(repo);

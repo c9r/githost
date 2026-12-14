@@ -4,6 +4,7 @@
 // uploaded, so a second request for the same tree and prefix costs no rebuild; `tmp/` expires
 // (R2 lifecycle, docs/selfhost/deploy.md), and if the object is gone the engine rebuilds it (`force`).
 // Cost: engine 1 + R2 get 1, or 2 + 2 when the object expired under a fresh marker.
+import type { R2ObjectBody } from "@cloudflare/workers-types";
 import type { Env } from "../env";
 import { packKey, sliced } from "../packstore";
 import { bytesOf, codeJson } from "./engine";

@@ -25,6 +25,12 @@
 // MIRROR_PAGES_PER_ALARM rounds, each a drain page and, when that empties the outbox, a prune page
 // (≤ 16), then re-arms. Within CEILINGS.Registry with the D1 migrations' catch-up (≤ 9, once).
 
+import type {
+  D1Database,
+  D1PreparedStatement,
+  DurableObjectState,
+  SqlStorage,
+} from "@cloudflare/workers-types";
 import { SIZE_WARN_BYTES } from "./storagewatch";
 import type { Migration } from "./migrate";
 import outbox0001 from "../migrations/mirror/0001-outbox.sql";

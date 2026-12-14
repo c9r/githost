@@ -1,6 +1,7 @@
 // V2-2 (program agents-tree.md "V2-2 revocation, as decided"): a revoke reaches everything below,
 // pushed from each Account DO's own children list. A small subtree stops before the revoke
 // answers; a wide one stops a page per alarm on every DO at once, in about its depth in hops.
+import type { DurableObjectState } from "@cloudflare/workers-types";
 import { env, runInDurableObject, SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { anyNumber, anyString } from "./matchers";

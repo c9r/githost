@@ -2,6 +2,7 @@
 // A callback makes a fixed number of fetches: OIDC 3 at most (the token endpoint, plus discovery
 // and JWKS when this isolate hasn't cached them), GitHub 3 (token, user, emails).
 
+import type { JsonWebKey } from "@cloudflare/workers-types";
 import {
   GOOGLE_ISSUER,
   type GitHubProvider,

@@ -20,6 +20,7 @@
 //   keeps the newest `v` per (repository id, path), so a redelivery or a late page changes nothing.
 // - Readability is checked when the list is read (api/user-decisions.ts), never here: access
 //   changes after the write.
+import type { SqlStorage } from "@cloudflare/workers-types";
 import { byteSize, MAX_BATCH_BYTES, MAX_BATCH_MESSAGES } from "../events/emit";
 import type { Asker, Decision } from "./record";
 

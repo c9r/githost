@@ -6,6 +6,7 @@
 // consumer (pulls/consumer.ts) then merges as the enabler, with the merge the merge route uses
 // (pulls/merge.ts), and the Repo DO checks the gate again inside the transaction that moves the
 // base. No subrequests here: everything is the DO's own tables.
+import type { SqlStorage } from "@cloudflare/workers-types";
 import { mergeDecisionHolds } from "../repo/decisions";
 import type { Actor } from "../repo";
 import { actorOf, emit as emitRaw, type EventActor } from "../events/emit";

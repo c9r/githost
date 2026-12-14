@@ -1,3 +1,8 @@
+import type {
+  DurableObjectState,
+  DurableObjectStub,
+  SqlStorage,
+} from "@cloudflare/workers-types";
 import { CEILINGS } from "../ceilings";
 import { gitIdentity, noreplyHost } from "./git-identity";
 import type { JobAgent, KeptWork } from "../runners/runners";

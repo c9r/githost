@@ -1,5 +1,6 @@
 // Push hooks (src/pushhooks/): register.ts run in the Worker Loader, the chain, built-ins beneath
 // `next`, fail-closed caps, and the Loader calls made. End to end with git: tests/api/pushhooks.ts.
+import type { WorkerLoader } from "@cloudflare/workers-types";
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import {

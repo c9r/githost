@@ -3,6 +3,7 @@
 // each, and the code index's manifest. A query is one Repo DO call per repository, and the
 // access check runs in that call (Repo.search), so a search costs the caller's verify, ≤5 Repo
 // DO calls and at most one engine call.
+import type { SqlStorage } from "@cloudflare/workers-types";
 import { ownValue } from "../own";
 import type { RateState } from "../accounts/ratelimit";
 import type { EngineCommit } from "./meta";

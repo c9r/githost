@@ -2,6 +2,7 @@
 // text indexed by triggers below a watermark, a bounded backfill for rows from before the
 // migration, the qualifiers over the Repo DO's own tables, and GET /search/issues and /commits
 // needing repo:, with access checked inside each Repo DO call.
+import type { SqlStorage } from "@cloudflare/workers-types";
 import {
   env,
   runDurableObjectAlarm,

@@ -9,6 +9,7 @@
 // counts Actions minutes. The runner's idle tail is the operator's to absorb. A job that never
 // started charges nothing; neither does a run no runner took.
 
+import type { SqlStorage } from "@cloudflare/workers-types";
 import { type Env, accountStubByLogin } from "../env";
 import { plansOn } from "./plans-config";
 import type { StorageUse } from "./plans-ops";

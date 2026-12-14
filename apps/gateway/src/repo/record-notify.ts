@@ -21,6 +21,7 @@
 // Every changed issue and column is told: a diff names at most MAX_FILES (500) files (engine
 // record/issues.rs; past that the pass is a rebuild, which tells no one), so at most 500 issues
 // and 2 columns each (where it was, where it is). NOTIFY_ISSUES and NOTIFY_COLUMNS state that.
+import type { SqlStorage } from "@cloudflare/workers-types";
 import {
   actorOf,
   emit,

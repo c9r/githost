@@ -12,6 +12,7 @@
 //                 ├──▶ notify ──▶ notify-deliver ──▶ inbox, one DO call per message
 //                 └──▶ hooks  ──▶ hook-deliveries ──▶ one fetch per message
 
+import type { Message, MessageBatch, Queue } from "@cloudflare/workers-types";
 import type { Env } from "../env";
 import { repoStub, tenantStub } from "../env";
 import type { SearchEnv } from "../search/seam";

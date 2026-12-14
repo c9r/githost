@@ -6,6 +6,7 @@
 // held to a fixed ceiling, so a change that makes it grow with the batch fails here. The table
 // is in program projects/platform/notebooks/events.md. CI, collab and search consumers are their
 // streams' (ci-gateway's ci/budget-audit pattern); the HTTP routes are plat-api's (tests/api/budget.ts).
+import type { MessageBatch } from "@cloudflare/workers-types";
 import { env, runInDurableObject } from "cloudflare:test";
 import { assert, describe, expect, it } from "vitest";
 import { Budget, BUDGET, budgeted, runWith } from "../src/budget";

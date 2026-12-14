@@ -1,6 +1,7 @@
 // The seam between search and the platform: who is calling, which repositories they may search
 // (platform's authorize()/can() and readableRepos(), MODEL.md §2), and the search queue
 // (fed by platform's events router, src/events/queue.ts).
+import type { ExecutionContext, Queue } from "@cloudflare/workers-types";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { parseRepo } from "../accounts/names";
 import type { Action } from "../auth/actions";

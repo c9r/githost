@@ -11,6 +11,7 @@
 //
 // Large directories also keep their encoded tree (`tree_bytes`), so a commit splices one entry
 // into it instead of reading and encoding every row.
+import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Row } from "./commitwasm";
 
 /** Directories this large keep their tree's bytes, cached the first time a commit reads them. */

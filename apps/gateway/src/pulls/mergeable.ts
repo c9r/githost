@@ -10,6 +10,7 @@
 // - `head`: the next 20 open pull requests whose head is a commit whose checks changed, each
 //   refreshed and reconsidered (pulls/store.ts headChecksChanged), and the rest as one more step.
 // So no invocation grows with the number of pull requests a base has; the queue carries the pages.
+import type { SqlStorage } from "@cloudflare/workers-types";
 import { actorOf, emit as emitRaw, type EventActor } from "../events/emit";
 import type { Actor } from "../repo";
 import { ZERO_ID } from "../wire";

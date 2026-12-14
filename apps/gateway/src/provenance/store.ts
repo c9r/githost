@@ -4,6 +4,7 @@
 // not stored: the engine reads them from the commit at read time.
 //
 // Everything here runs inside the Repo DO call the route already makes: no subrequests.
+import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Actor } from "../repo";
 import { githostSessionUrl } from "./session";
 

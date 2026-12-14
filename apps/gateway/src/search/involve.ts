@@ -6,6 +6,7 @@
 // to the owners of the agents among them (events/notify.ts); each Inbox DO keeps one row per item
 // (migrations/inbox/0003-involve.sql) and answers author:, assignee:, mentions:, commenter:,
 // review-requested:, involves:, is:, label:, draft: and title words for its principal.
+import type { SqlStorage } from "@cloudflare/workers-types";
 import { ownValue } from "../own";
 import type { RepoRef } from "../events/emit";
 import type { MetaQuery } from "./metaquery";

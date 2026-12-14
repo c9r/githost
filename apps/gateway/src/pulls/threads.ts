@@ -4,6 +4,7 @@
 // (resolveReviewThread); ours is REST, GitHub-shaped, and every change is attributed and emitted
 // as GitHub's `pull_request_review_thread` webhook event (resolved / unresolved). The gate counts
 // unresolved threads for required_conversation_resolution (pulls/gate.ts).
+import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Actor } from "../repo";
 import {
   type CommentData,

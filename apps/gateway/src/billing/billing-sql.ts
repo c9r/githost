@@ -1,4 +1,5 @@
 // Billing's DO SQL (backend-sql): the account's customer, its subscriptions, its accepted events.
+import type { SqlStorage, SqlStorageValue } from "@cloudflare/workers-types";
 import type { Migration } from "../migrate";
 import migration0001 from "../../migrations/billing/0001-initial.sql";
 import type * as Billing from "./billing";

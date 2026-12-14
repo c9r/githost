@@ -2,6 +2,7 @@
 // session (src/d1.ts), one query each; writes through the Registry DO, whose answer carries the
 // bookmark the response passes on. Only a write's own checks ask the DO (accountsForWrite).
 
+import type { D1Database } from "@cloudflare/workers-types";
 import { query, type Query, wrote } from "./d1";
 import type * as SignIn from "./signin/signin";
 import { settingsFrom } from "./signin/signin-ops";

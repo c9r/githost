@@ -2,6 +2,7 @@
 // reads or writes them. Every row carries the account (login, lowercased) in its key, though the
 // DO implies it. Every RETURNING cursor is read (.one(), .toArray()): in workerd an unread one
 // fails the DO's commit with an opaque "internal error".
+import type { SqlStorage } from "@cloudflare/workers-types";
 
 // ---- plans_account ----
 

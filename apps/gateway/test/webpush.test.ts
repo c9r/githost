@@ -1,3 +1,4 @@
+import type { CryptoKeyPair, JsonWebKey } from "@cloudflare/workers-types";
 import { describe, expect, it } from "vitest";
 import { b64url, unb64url } from "../src/signin/seal";
 import {

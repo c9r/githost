@@ -1,5 +1,6 @@
 // Push hooks in the Repo DO's SQL (migrations/pushhooks): the registration a push judges by, and
 // every run githost witnessed. Synchronous, called inside the Repo DO's transactions.
+import type { SqlStorage } from "@cloudflare/workers-types";
 import type { PushHooksWrite, Registration, Run } from "./types";
 
 /** Runs kept per repository, newest first; older ones go in the transaction that adds new ones. */

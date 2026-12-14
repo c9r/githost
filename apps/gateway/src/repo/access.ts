@@ -1,6 +1,7 @@
 // The Repo DO's access table (MODEL.md §2): collaborators (role and ref patterns), team
 // grants, protected refs, visibility. Platform owns this section of the Repo DO; other
 // streams ask authorize()/can() rather than reading it.
+import type { SqlStorage } from "@cloudflare/workers-types";
 import { rank, type Role } from "../auth/actions";
 import type { RateState } from "../accounts/ratelimit";
 import type { RepoPolicy } from "../auth/can";

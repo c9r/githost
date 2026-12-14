@@ -7,6 +7,7 @@
 //   was sent (a summary's lines are its subjects).
 // An admin reads them (GET /api/v3/admin/users/:login/notification-stats); scripts/notify-stats.ts
 // reports the medians across an instance.
+import type { SqlStorage } from "@cloudflare/workers-types";
 
 /** How many hours of counters are kept: a week. */
 export const STATS_HOURS = 168;

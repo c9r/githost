@@ -4,6 +4,7 @@
 // them in `reviews.checked` beside mergeability, for that (head, tip). From there, in the DO and
 // without subrequests: the gate asks which sets still lack an approval (codeOwnerReview), and
 // the owners are asked for a review once per head (ownersToRequest).
+import type { SqlStorage } from "@cloudflare/workers-types";
 
 /** What the engine returns for one (head, tip). */
 export interface Owners {

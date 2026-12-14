@@ -14,6 +14,7 @@
 // it replaces come from the comment's anchor, collab/Body.astro), so a body is rendered in
 // segments, cut where a suggestion block stands, and the segments are joined with SUGGESTION_MARK.
 // The mark is a comment the sanitizer would strip from user text, so it can only be ours.
+import type { DurableObjectStub } from "@cloudflare/workers-types";
 import type { Env } from "./env";
 import type { Repo } from "./repo";
 import type { CollabCtx } from "./issues/http";

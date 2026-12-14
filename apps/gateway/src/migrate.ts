@@ -1,3 +1,7 @@
+import type {
+  DurableObjectStorage,
+  SqlStorage,
+} from "@cloudflare/workers-types";
 /**
  * Schema migrations for Durable Object SQLite (docs/selfhost/upgrading.md).
  *

@@ -3,6 +3,7 @@
 // D1 and never the Registry DO (program reads.md, "No request reads a singleton"). Proved with a
 // Registry binding that throws on any call: the reads answer from D1 alone, with what the Registry
 // holds (and defaults for what D1 doesn't have yet: a new instance's).
+import type { DurableObjectNamespace } from "@cloudflare/workers-types";
 import { env, SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import type { Env } from "../src/env";

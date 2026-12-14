@@ -2,6 +2,7 @@
 // owner's view of each subject for up to a minute, so a busy org's Account DO is asked at most
 // once a minute per repository and subject. A refusal on cached facts is asked again, fresh, so a
 // member added seconds ago isn't refused; a removal takes effect within the minute (API.md).
+import type { DurableObjectId } from "@cloudflare/workers-types";
 import { env, runInDurableObject, SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { repoStub } from "../src/env";

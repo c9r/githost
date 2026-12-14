@@ -299,7 +299,7 @@ export default function Transcript(p: Props) {
               },
             );
             if (sr.ok) {
-              const all = await sr.json<{
+              const all = (await sr.json()) as {
                 state: string;
                 session: string | null;
                 sessions: {
@@ -308,7 +308,7 @@ export default function Transcript(p: Props) {
                   unheard_since?: string | null;
                   ended_at?: string | null;
                 }[];
-              }>();
+              };
               const me = all.sessions.find((x) => x.id === p.session);
               if (me !== undefined) {
                 const st =
@@ -334,7 +334,8 @@ export default function Transcript(p: Props) {
               },
             );
             if (ar.ok) {
-              const ev = (await ar.json<EventPage>()).events;
+              const page = (await ar.json()) as EventPage;
+              const ev = page.events;
               const now = sessionActs(ev, {
                 id: p.session,
                 start: p.start,

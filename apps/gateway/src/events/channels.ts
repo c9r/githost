@@ -9,6 +9,7 @@
 // for the next turn, which the pass asks for at once (the alarm fires again), so a backlog drains
 // at 8 pushes an alarm, each alarm its own invocation.
 
+import type { SqlStorage } from "@cloudflare/workers-types";
 import { dropViewedPushes } from "../push/presence";
 import type { Env } from "../env";
 import {

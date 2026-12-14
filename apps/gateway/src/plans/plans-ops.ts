@@ -16,6 +16,7 @@
 // engine time pushes keep running, min(minutes since the repository's last push, ENGINE_IDLE_MS)
 // per push, at least 1. Reads are never charged.
 
+import type { SqlStorage } from "@cloudflare/workers-types";
 import {
   engineIdleMs,
   type Plan,

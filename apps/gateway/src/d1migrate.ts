@@ -8,6 +8,7 @@
 // as one batch() (atomic) and must be safe to run again (IF NOT EXISTS …): the DO can stop between
 // D1's commit and its record. Statements end with `;` at the end of a line.
 
+import type { D1Database, SqlStorage } from "@cloudflare/workers-types";
 import { appliedMigrations, recordMigration } from "./migrate";
 import accounts0001 from "../migrations/d1-accounts/0001-registry.sql";
 import accounts0002 from "../migrations/d1-accounts/0002-repos-fts.sql";

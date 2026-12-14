@@ -6,6 +6,7 @@
 // synchronous and the Account DO runs each in one transaction: two refreshes of one token can't
 // both see it unused.
 
+import type { SqlStorage } from "@cloudflare/workers-types";
 import { mintToken } from "./tokens";
 
 /** An access token's life. */

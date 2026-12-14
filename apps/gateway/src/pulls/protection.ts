@@ -5,6 +5,7 @@
 // `PUT /protected` has always had: a pull request, one approval of the current head, stale
 // approvals dismissed, and the merger one of the approvers.
 // Bounded: one Repo DO call per request; at most MAX_RULES rules per repository.
+import type { SqlStorage } from "@cloudflare/workers-types";
 import type { ProtectionSummary } from "../auth/can";
 import { RUNNER_APP_ID } from "../ci/shape";
 import { mostSpecific, normalizePattern, validPattern } from "../patterns";

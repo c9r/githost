@@ -1,5 +1,6 @@
 // Fan-out past its page: every recipient is reached (program limits-fanout-recipients).
 import { env, runInDurableObject } from "cloudflare:test";
+import type { Repo } from "../src/repo";
 import { describe, expect, it, vi } from "vitest";
 import { accountStubByLogin, repoStub, tenantStub } from "../src/env";
 import { ROLES_MAX } from "../src/tenant";
@@ -155,16 +156,19 @@ describe("a collaborators page's ancestors past 64", () => {
 
 describe("merge queues past 20 bases", () => {
   it("the alarm visits every base, so every queue's timeouts fire", async () => {
-    await runInDurableObject(repoStub(env, "fan/queues"), async (r, s) => {
-      r.state(); // schema, migrations included
-      const sql = s.storage.sql;
-      for (let i = 0; i < 25; i++)
-        sql.exec(
-          "INSERT INTO queue_entries (pull, base, seq, head, state, enqueuer, enqueuer_kind, enqueued_at, gen) VALUES (?, ?, 1, 'h', 'queued', 'a', 'user', 1, 0)",
-          i + 1,
-          `refs/heads/b${i}`,
-        );
-      expect(queuedBases(sql)).toHaveLength(25);
-    });
+    await runInDurableObject(
+      repoStub(env, "fan/queues"),
+      async (r: Repo, s) => {
+        r.state(); // schema, migrations included
+        const sql = s.storage.sql;
+        for (let i = 0; i < 25; i++)
+          sql.exec(
+            "INSERT INTO queue_entries (pull, base, seq, head, state, enqueuer, enqueuer_kind, enqueued_at, gen) VALUES (?, ?, 1, 'h', 'queued', 'a', 'user', 1, 0)",
+            i + 1,
+            `refs/heads/b${i}`,
+          );
+        expect(queuedBases(sql)).toHaveLength(25);
+      },
+    );
   });
 });

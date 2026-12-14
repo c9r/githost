@@ -17,6 +17,7 @@
 //   PUT    …/restore/<id>/uploads/<upload>/parts/<n>?path= → {partNumber, etag}
 //   POST   …/restore/<id>/uploads/<upload>/complete?path= {parts} → {path, size}
 //   POST   …/restore/<id>/commit                    → {rows}
+import type { R2UploadedPart } from "@cloudflare/workers-types";
 import { type Env, json, type repoStub } from "../env";
 import { PART } from "../packstore";
 import { isJsonObject, type Json, type JsonObject, parseJson } from "../json";

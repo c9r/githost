@@ -13,6 +13,7 @@
 //   GET /repos/{o}/{r}/commits/{sha}/check-annotations?path=          ours: a commit's newest
 //     check run per name, their annotations together (the PR's Files tab), capped at MAX_FOR_SHA
 
+import type { SqlStorage } from "@cloudflare/workers-types";
 import type { CiError } from "./store";
 
 /** Annotations stored per check run; beyond it they are counted, not stored. */

@@ -2,6 +2,7 @@
 // computed inside the Repo DO from CI's own tables (no subrequests), stored on the review row
 // (`reviews.checks`) and refreshed when a check or status for the head changes
 // (headChecksChanged, called by ci/store.ts in the same transaction as the write).
+import type { SqlStorage } from "@cloudflare/workers-types";
 import { requiredChecksState } from "../ci/store";
 import { repoIdentity } from "../events/emit";
 import { ruleFor } from "./gate";

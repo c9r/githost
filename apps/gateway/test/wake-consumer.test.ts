@@ -2,6 +2,7 @@
 // waiting" (src/events/wake.ts) wakes an agent's asleep session only when an author is inside its
 // tree (its chain, its person, or an agent below it); a running session nothing takes for is shown
 // `unheard`, never woken; many messages wake a session once.
+import type { MessageBatch } from "@cloudflare/workers-types";
 import { env, SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { fakeBatch, fakeMessage } from "./batch";

@@ -1,4 +1,5 @@
 // The actor queue's DO SQL (backend-sql).
+import type { SqlStorage, SqlStorageValue } from "@cloudflare/workers-types";
 import type { Migration } from "../../migrate";
 import migration0001 from "../../../migrations/queue/0001-initial.sql";
 import type * as Queue from "./queue";

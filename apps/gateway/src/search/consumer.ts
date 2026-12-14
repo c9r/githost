@@ -7,6 +7,7 @@
 // come back), so it makes at most 14 of
 // its 16. Issue and pull request text needs no queue: the Repo DO's triggers index it as it's
 // written (migrations/search/0001-repo.sql).
+import type { Message, MessageBatch } from "@cloudflare/workers-types";
 import { budgetOf, engineFetch } from "../budget";
 import { repoStub } from "../env";
 import type { EngineCommit } from "./meta";

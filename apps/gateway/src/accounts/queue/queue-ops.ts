@@ -4,6 +4,10 @@
 // its own retries. So the queue never moves the alarm later than it is: it arms min(existing,
 // wanted), and the alarm handler runs both the outbox and this drain, each re-arming for what it
 // still has.
+import type {
+  DurableObjectStorage,
+  SqlStorage,
+} from "@cloudflare/workers-types";
 import type * as Queue from "./queue";
 import { DRAIN_BATCH } from "./queue";
 import * as QueueSql from "./queue-sql";

@@ -4,6 +4,7 @@
 // hears even when it's the one retiring), and the directory's heirs (a retired agent's nearest
 // active ancestor, for mentions). The whole path, with git clients and the queues, is
 // tests/api/retire.ts.
+import type { SqlStorage } from "@cloudflare/workers-types";
 import {
   env,
   runDurableObjectAlarm,

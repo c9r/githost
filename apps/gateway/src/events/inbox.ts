@@ -1,3 +1,4 @@
+import type { DurableObjectState, SqlStorage } from "@cloudflare/workers-types";
 import { CEILINGS } from "../ceilings";
 import { budgetEntryPoints, CountedDurableObject } from "../counted";
 import { applyAspectMigrations, baseline, type Migration } from "../migrate";

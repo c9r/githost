@@ -2,6 +2,7 @@
 // GitHub's webhook event name and action, the actor, and GitHub's payload minus repository and
 // sender. Each goes to platform's outbox (events/emit.ts: webhooks, feed, notifications) and to
 // this Repo DO's own `ci_events` table (GET actions/events), in the same transaction as the change.
+import type { SqlStorage } from "@cloudflare/workers-types";
 import { emit as emitRepoEvent, type NotifySpec } from "../events/emit";
 import { prunePrefix } from "../retention";
 

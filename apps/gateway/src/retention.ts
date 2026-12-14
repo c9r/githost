@@ -7,6 +7,10 @@
 // next due: `now` while a page was full, the time its oldest kept row comes due, or undefined when
 // nothing is left to expire. The DO's alarm runs every pass; `retain` skips one that isn't due
 // yet and keeps the alarm set for the earliest.
+import type {
+  DurableObjectStorage,
+  SqlStorage,
+} from "@cloudflare/workers-types";
 
 /** Make sure the alarm fires by `at`: an earlier alarm stays, a later one moves up. */
 export async function alarmBy(
