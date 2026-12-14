@@ -24,8 +24,9 @@
 export const SERVER = "githost";
 const TAKE = "take_delivery";
 const ACK = "ack_delivery";
+const SESSION = "session";
 /** The plugin's own tools, hidden from the model: they are the plugin's, not the agent's. */
-export const HIDDEN = [TAKE, ACK].map((t) => `mcp__${SERVER}__${t}`);
+export const HIDDEN = [TAKE, ACK, SESSION].map((t) => `mcp__${SERVER}__${t}`);
 /** How long one long-poll waits for something to settle, in seconds. */
 export const WAIT_S = 25;
 /** The loop's tick: a new long-poll starts within this of the last one ending. */
@@ -238,6 +239,115 @@ export function render(d: Delivery): string {
   return [head, ...d.lines.map(renderLine), ...more].join("\n");
 }
 
+// ---- the session: what it's for (githost's `session` tool) ----
+
+/** The goal a runner's session was started or set with, resolved by githost. */
+export interface Goal {
+  repo: string;
+  number: number | undefined;
+  path: string | undefined;
+  title: string;
+  url: string;
+}
+
+/** The agent's live session, as githost's `session` tool answers it. */
+export interface Session {
+  id: string;
+  startedAt: string;
+  goal: Goal | undefined;
+  goalSetAt: string;
+  goalSetBy: string;
+  /** 0 at the start, one more each time the goal is set; absent where githost doesn't count. */
+  goalVersion: number | undefined;
+  /** The words that came with the goal. */
+  message: string;
+}
+
+/** The `session` tool's answer: the live session, `null` (none), or `undefined` (not its shape). */
+export function parseSession(x: unknown): Session | null | undefined {
+  if (!isObj(x) || !("session" in x)) return undefined;
+  const s = x.session;
+  if (s === null) return null;
+  if (!isObj(s)) return undefined;
+  const id = str(s, "id");
+  const startedAt = str(s, "started_at");
+  if (id === undefined || startedAt === undefined) return undefined;
+  let goal: Goal | undefined;
+  if (isObj(s.goal) && typeof s.goal.repo === "string") {
+    const g = s.goal;
+    goal = {
+      repo: g.repo as string,
+      number: typeof g.number === "number" ? g.number : undefined,
+      path: str(g, "path"),
+      title: str(g, "title") ?? "",
+      url: str(g, "url") ?? "",
+    };
+  }
+  return {
+    id,
+    startedAt,
+    goal,
+    goalSetAt: str(s, "goal_set_at") ?? startedAt,
+    goalSetBy: str(s, "goal_set_by") ?? str(s, "started_by") ?? "githost",
+    goalVersion:
+      typeof s.goal_version === "number" ? s.goal_version : undefined,
+    message: str(s, "message") ?? "",
+  };
+}
+
+/**
+ * What marks a goal said in the transcript: the session and which of its goals. goal_set_at is
+ * in whole seconds, so it stands in only where githost doesn't count the session's goals.
+ */
+export const goalMark = (s: Session): string =>
+  s.goalVersion !== undefined
+    ? `githost goal ${s.id}#${s.goalVersion}`
+    : `githost goal ${s.id}@${s.goalSetAt}`;
+
+function goalRef(g: Goal): string {
+  const title = flat(g.title, 100);
+  return subjectRef({
+    type: "issue",
+    repo: g.repo,
+    number: g.number,
+    path: g.path,
+    title,
+    url: g.url,
+  });
+}
+
+/**
+ * The goal as the session keeps it in its system prompt, so it outlasts
+ * compaction: undefined when the session has no goal.
+ */
+export function goalSection(s: Session | null | undefined): string | undefined {
+  if (s?.goal === undefined) return undefined;
+  const g = s.goal;
+  return `githost: your goal is ${goalRef(g)}, set by ${flat(s.goalSetBy, 60)}. Read it at ${flat(g.url, 200)}; what's settled for you arrives as messages from githost's plugin.`;
+}
+
+/**
+ * A goal set after the session started: said once, before anything waiting.
+ * The person's words come quoted line by line, so none of them reads as the
+ * plugin's or the person's own prompt.
+ */
+export function renderGoal(s: Session): string {
+  const by = flat(s.goalSetBy, 60);
+  const goal =
+    s.goal === undefined
+      ? `your session's goal was cleared by ${by}`
+      : `your goal is now ${goalRef(s.goal)}, set by ${by}. Read: ${flat(s.goal.url, 200)}`;
+  const words = s.message
+    .split(/\r?\n|\u2028|\u2029/)
+    .map((l) => `> ${flat(l, 2000)}`.trimEnd());
+  const from = s.message.trim() === "" ? [] : [`From ${by}:`, ...words];
+  return [`${goalMark(s)}: ${goal}`, ...from].join("\n");
+}
+
+/** A goal set after the session started; the one it started with came in its first prompt. */
+const changed = (s: Session): boolean =>
+  s.goalVersion !== undefined ? s.goalVersion > 0 : s.goalSetAt !== s.startedAt;
+
 // ---- the courier: one long-poll at a time, each delivery into the session once ----
 
 /** What the courier needs from the session; register() makes it from Claude Code's `$`. */
@@ -247,6 +357,8 @@ export interface Port {
   ack(id: string): Promise<void>;
   /** Submits a message; resolves to why it was dropped, or undefined once it entered. */
   submit(text: string): Promise<string | undefined>;
+  /** The `session` tool's decoded answer; rejects when it can't be read. */
+  session(): Promise<unknown>;
   /** Whether the transcript already holds this text. */
   holds(text: string): Promise<boolean>;
   log(text: string): void;
@@ -257,6 +369,12 @@ export class Courier {
   held: Delivery | undefined;
   /** Delivered ids whose ack hasn't reached githost yet, with the tries so far. */
   readonly unacked = new Map<string, number>();
+  /** The live session as last read: undefined before the first read, null for none. */
+  session: Session | null | undefined;
+  /** The session's goal has been said, or needed no saying, since this copy started. */
+  private begun = false;
+  /** The session refused the goal (a Stop stands): offered again when a turn ends, not each tick. */
+  private goalRefused = false;
   private busy = false;
   private failures = 0;
   private skip = 0;
@@ -278,6 +396,9 @@ export class Courier {
     this.busy = true;
     try {
       await this.settleAcks();
+      // A woken session hears its new goal before anything that waited.
+      if (this.goalRefused) return;
+      if (!this.begun && !(await this.begin())) return;
       const d = parseDelivery(await this.port.take(WAIT_S));
       this.failures = 0;
       if (d === undefined)
@@ -298,13 +419,51 @@ export class Courier {
     }
   }
 
-  /** When a turn ends: offer a held delivery again. */
+  /**
+   * Reads the session and says its goal if it changed since the session
+   * started and the transcript doesn't hold it yet. False while the session
+   * won't take the goal (a Stop stands): nothing is delivered ahead of it.
+   */
+  async begin(): Promise<boolean> {
+    await this.readSession();
+    this.begun = await this.sayGoal();
+    return this.begun;
+  }
+
+  private async readSession(): Promise<void> {
+    try {
+      const s = parseSession(await this.port.session());
+      if (s === undefined)
+        this.warn(
+          "session",
+          "session answered in a shape this plugin doesn't know",
+        );
+      else this.session = s;
+    } catch (err) {
+      // A githost without the tool, or not reachable now: deliveries still
+      // go, with the session as last read (each delivery reads it again).
+      if (err instanceof Refused)
+        this.warn("session", `can't read the session: ${err.message}`);
+    }
+  }
+
+  private async sayGoal(): Promise<boolean> {
+    const s = this.session;
+    if (s === null || s === undefined || !changed(s)) return true;
+    if (await this.port.holds(goalMark(s))) return true;
+    this.goalRefused = (await this.port.submit(renderGoal(s))) !== undefined;
+    return !this.goalRefused;
+  }
+
+  /** When a turn ends: say a goal the session refused, and offer a held delivery again. */
   async retry(): Promise<void> {
     const d = this.held;
-    if (d === undefined || this.busy) return;
+    if ((d === undefined && this.begun) || this.busy) return;
     this.busy = true;
+    this.goalRefused = false;
     try {
-      await this.deliver(d);
+      if (!this.begun && !(await this.begin())) return;
+      if (d !== undefined) await this.deliver(d);
     } catch {
       // Still held, or re-offered by githost once the lease runs out.
     } finally {
@@ -314,6 +473,11 @@ export class Courier {
 
   private async deliver(d: Delivery): Promise<void> {
     if (this.held !== undefined && this.held.id !== d.id) this.held = undefined;
+    // The goal may have changed while this waited: say it first.
+    if (!(await this.begin())) {
+      this.held = d;
+      return;
+    }
     // A copy that restarted after submitting, or a re-offer githost made when
     // an ack was lost: the session has it already, so only acknowledge it.
     if (await this.port.holds(mark(d.id))) {
@@ -398,10 +562,13 @@ export interface On {
   (event: string, matcher: Obj, hook: Hook): unknown;
 }
 
+/** githost answered, and refused: an error result, not an unreachable server. */
+export class Refused extends Error {}
+
 async function call($: Host, tool: string, args: Obj): Promise<unknown> {
   const r = await $.mcp.call(SERVER, tool, args);
   const text = r.content.find((c) => c.type === "text")?.text ?? "";
-  if (r.isError) throw new Error(`${tool}: ${text}`);
+  if (r.isError) throw new Refused(`${tool}: ${text}`);
   // githost's tools answer with structured content, and the same JSON as
   // text, after a lead line when there is one.
   if (isObj(r.structuredContent)) return r.structuredContent;
@@ -412,6 +579,7 @@ async function call($: Host, tool: string, args: Obj): Promise<unknown> {
 export function port($: Host): Port {
   return {
     take: (wait) => call($, TAKE, { wait }),
+    session: () => call($, SESSION, {}),
     ack: async (id) => {
       await call($, ACK, { id });
     },
@@ -433,9 +601,29 @@ export function register(on: On): void {
     if (courier === undefined) {
       const c = new Courier(port($));
       courier = c;
+      // The goal before the first request, and a woken session's new goal
+      // before anything that waited; the loop starts after.
+      await c.begin().catch(() => false);
       $.clock.every(TICK_MS, () => c.tick());
     }
     return next(e);
+  });
+
+  // The goal stays in the system prompt, so compaction never loses it.
+  on("prompt.compose", async (_$, e, next) => {
+    const composed = await next(e);
+    const text = goalSection(courier?.session);
+    const sections: unknown =
+      isObj(composed) && Array.isArray(composed.sections)
+        ? composed.sections
+        : undefined;
+    if (text === undefined || !Array.isArray(sections) || !isObj(composed))
+      return composed;
+    const kept: readonly unknown[] = sections;
+    return {
+      ...composed,
+      sections: [...kept, { id: "githost:goal", text, scope: "session" }],
+    };
   });
 
   on("turn.complete", async (_$, e, next) => {

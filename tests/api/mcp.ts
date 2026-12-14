@@ -70,6 +70,7 @@ const TOOLS = [
   "read_notification",
   "take_delivery",
   "ack_delivery",
+  "session",
 ];
 const WRITES = [
   "open_issue",

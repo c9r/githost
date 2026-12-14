@@ -13,6 +13,10 @@ import {
   type Host,
   type Line,
   flat,
+  goalMark,
+  goalSection,
+  parseSession,
+  renderGoal,
   mark,
   parseDelivery,
   port,
@@ -466,6 +470,177 @@ void describe("delivery, against githost's wire", () => {
   });
 });
 
+const started = "2026-12-14T09:00:00Z";
+const sessionAt = (setAt: string, message = "") => ({
+  id: "s1",
+  state: "asleep",
+  started_at: started,
+  started_by: "maya",
+  goal: {
+    repo: "maya/notes",
+    number: 12,
+    title: "Index the field notes",
+    url: "https://g.example/maya/notes/issues/12",
+  },
+  goal_set_at: setAt,
+  goal_set_by: "maya",
+  message,
+});
+
+void describe("the goal", () => {
+  void test("a goal set after the start is said once, its words quoted line by line", () => {
+    const s = parseSession({
+      session: sessionAt(
+        "2026-12-14T10:00:00Z",
+        "Start with the index.\nThen the maps.",
+      ),
+    });
+    assert.ok(s !== null && s !== undefined);
+    assert.equal(
+      renderGoal(s),
+      [
+        'githost goal s1@2026-12-14T10:00:00Z: your goal is now maya/notes#12 "Index the field notes", set by maya. Read: https://g.example/maya/notes/issues/12',
+        "From maya:",
+        "> Start with the index.",
+        "> Then the maps.",
+      ].join("\n"),
+    );
+    assert.equal(
+      goalSection(s),
+      "githost: your goal is maya/notes#12 \"Index the field notes\", set by maya. Read it at https://g.example/maya/notes/issues/12; what's settled for you arrives as messages from githost's plugin.",
+    );
+    assert.equal(goalSection(null), undefined);
+    assert.equal(parseSession({ session: null }), null);
+    assert.equal(parseSession({}), undefined);
+  });
+
+  void test("where githost counts goals, a change in the start's own second is said, and each change once", async () => {
+    const s = await startStub();
+    try {
+      // Set in the second it started: only the count tells it changed.
+      s.setSession({
+        ...sessionAt(started, "Fix: the maps."),
+        goal_version: 1,
+      });
+      const session = new Session();
+      const c = new Courier(port(host(s, session)));
+      assert.equal(await c.begin(), true);
+      assert.equal(session.submitted, 1);
+      assert.match(
+        session.transcript[0] ?? "",
+        /githost goal s1#1: your goal is now/,
+      );
+      // Set again within that second: a new count, said again; a restart says neither again.
+      s.setSession({
+        ...sessionAt(started, "No, the index."),
+        goal_version: 2,
+      });
+      assert.equal(await new Courier(port(host(s, session))).begin(), true);
+      assert.equal(await new Courier(port(host(s, session))).begin(), true);
+      assert.equal(session.submitted, 2);
+      assert.match(
+        session.transcript[1] ?? "",
+        /githost goal s1#2: .*\nFrom maya:\n> No, the index\.$/,
+      );
+      // The start's own goal, counted 0, says nothing.
+      s.setSession({ ...sessionAt(started), id: "s2", goal_version: 0 });
+      assert.equal(await new Courier(port(host(s, session))).begin(), true);
+      assert.equal(session.submitted, 2);
+    } finally {
+      await s.close();
+    }
+  });
+
+  void test("a woken session hears its new goal before the delivery that waited, and a restart doesn't repeat it", async () => {
+    const s = await startStub();
+    try {
+      s.setSession(sessionAt("2026-12-14T10:00:00Z"));
+      s.settle(issue(1), "a");
+      const session = new Session();
+      const c = new Courier(port(host(s, session)));
+      assert.equal(await c.begin(), true);
+      await c.tick();
+      assert.equal(session.submitted, 2);
+      assert.match(
+        session.transcript[0] ?? "",
+        /githost goal s1@2026-12-14T10:00:00Z: your goal is now/,
+      );
+      assert.match(session.transcript[1] ?? "", /githost delivery /);
+      // A copy started again (a reload, or the next wake) finds the goal said.
+      const again = new Courier(port(host(s, session)));
+      assert.equal(await again.begin(), true);
+      assert.equal(session.submitted, 2);
+    } finally {
+      await s.close();
+    }
+  });
+
+  void test("the goal a session started with came in its first prompt: nothing is said", async () => {
+    const s = await startStub();
+    try {
+      s.setSession(sessionAt(started));
+      const session = new Session();
+      const c = new Courier(port(host(s, session)));
+      await c.begin();
+      assert.equal(session.submitted, 0);
+      assert.notEqual(goalSection(c.session), undefined);
+    } finally {
+      await s.close();
+    }
+  });
+
+  void test("a goal changed while running comes before the next delivery", async () => {
+    const s = await startStub();
+    try {
+      s.setSession(sessionAt(started));
+      const session = new Session();
+      const c = new Courier(port(host(s, session)));
+      await c.begin();
+      s.setSession(sessionAt("2026-12-14T11:00:00Z", "Drop the maps."));
+      s.settle(issue(2), "a");
+      await c.tick();
+      assert.equal(session.submitted, 2);
+      assert.match(
+        session.transcript[0] ?? "",
+        /githost goal s1@2026-12-14T11:00:00Z/,
+      );
+      assert.match(session.transcript[0] ?? "", /> Drop the maps\./);
+      assert.match(session.transcript[1] ?? "", /githost delivery /);
+    } finally {
+      await s.close();
+    }
+  });
+
+  void test("a goal the session refuses holds every delivery until a turn ends", async () => {
+    const s = await startStub();
+    try {
+      s.setSession(sessionAt("2026-12-14T10:00:00Z"));
+      s.settle(issue(3), "a");
+      const session = new Session();
+      session.refuse = "stopped and nobody has sent input";
+      const c = new Courier(port(host(s, session)));
+      assert.equal(await c.begin(), false);
+      // While the Stop stands, ticks offer nothing: not the goal, not the delivery.
+      for (let i = 0; i < 3; i++) await c.tick();
+      assert.equal(session.submitted, 0);
+      assert.deepEqual(s.taken, []);
+      // A turn ends: the goal first, then what waited.
+      await c.retry();
+      await c.tick();
+      assert.equal(session.submitted, 2);
+      const said = parseSession({ session: sessionAt("2026-12-14T10:00:00Z") });
+      assert.ok(said !== null && said !== undefined);
+      assert.equal(
+        session.transcript[0]?.includes(`: ${goalMark(said)}: `),
+        true,
+      );
+      assert.match(session.transcript[1] ?? "", /githost delivery /);
+    } finally {
+      await s.close();
+    }
+  });
+});
+
 void describe("in Claude Code", () => {
   void test("hides its own tools, polls from session.start, and retries at a turn's end", async () => {
     const hooks = new Map<string, { matcher: unknown; hook: Hook }>();
@@ -492,6 +667,7 @@ void describe("in Claude Code", () => {
     assert.deepEqual(HIDDEN, [
       "mcp__githost__take_delivery",
       "mcp__githost__ack_delivery",
+      "mcp__githost__session",
     ]);
 
     const s = await startStub();
@@ -519,12 +695,39 @@ void describe("in Claude Code", () => {
       await sleep(20);
       assert.equal(session.submitted, 0);
       await hooks.get("turn.complete")?.hook(h, {}, next);
-      await sleep(50);
+      const count = () => session.submitted; // read after the asserts above narrowed it
+      for (let i = 0; i < 200 && count() < 1; i++) await sleep(10);
       assert.equal(session.submitted, 1);
       assert.equal(
         session.transcript[0]?.includes(mark(s.taken[0]?.id ?? "")),
         true,
       );
+
+      // The system prompt: no session, nothing added; a session's goal, one section.
+      const compose = hooks.get("prompt.compose");
+      assert.ok(compose !== undefined);
+      const base = { sections: [{ id: "core", text: "…", scope: "session" }] };
+      const composeNext = () => Promise.resolve(base);
+      assert.deepEqual(await compose.hook(h, {}, composeNext), base);
+      s.setSession(sessionAt(started));
+      s.settle(issue(7), "a"); // each delivery reads the session again
+      // A tick can find the courier busy (an ack settling) under load: tick until it delivers.
+      for (let i = 0; i < 100 && count() < 2; i++) {
+        await ticker();
+        await sleep(10);
+      }
+      assert.equal(session.submitted, 2);
+      const composed = await compose.hook(h, {}, composeNext);
+      assert.deepEqual(composed, {
+        sections: [
+          ...base.sections,
+          {
+            id: "githost:goal",
+            text: goalSection(parseSession({ session: sessionAt(started) })),
+            scope: "session",
+          },
+        ],
+      });
     } finally {
       await s.close();
     }

@@ -39,6 +39,8 @@ export interface Stub {
   url: string;
   /** A slot settles with a net change (as the Inbox's alarm would fire it). */
   settle(line: StubLine, now: string): void;
+  /** What the `session` tool answers: the agent's live session (as githost shapes it), or null. */
+  setSession(session: Record<string, unknown> | null): void;
   /** Every ack_delivery, in order. */
   readonly acks: string[];
   /** Every delivery handed out, in order. */
@@ -54,6 +56,7 @@ export async function startStub(
   const leaseMs = opts.leaseMs ?? 120_000;
   const slots = new Map<string, Slot>();
   const acks: string[] = [];
+  let live: Record<string, unknown> | null = null;
   const taken: { id: string; threads: string[] }[] = [];
   /** Each delivery's (thread, now) pairs, for its ack. */
   const deliveries = new Map<string, [string, string][]>();
@@ -136,6 +139,12 @@ export async function startStub(
       },
     },
     {
+      name: "session",
+      description:
+        "For githost's plugin: your live session, if a runner started you.",
+      inputSchema: { type: "object", properties: {} },
+    },
+    {
       name: "ack_delivery",
       description: "For githost's plugin: the session took this delivery in.",
       inputSchema: {
@@ -179,6 +188,7 @@ export async function startStub(
           );
         if (m.params?.name === "ack_delivery" && typeof a.id === "string")
           return text(ack(a.id));
+        if (m.params?.name === "session") return text({ session: live });
         return {
           content: [{ type: "text", text: "unknown tool" }],
           isError: true,
@@ -245,6 +255,9 @@ export async function startStub(
   return {
     url: `http://127.0.0.1:${port}/mcp`,
     settle,
+    setSession: (v) => {
+      live = v;
+    },
     acks,
     taken,
     close: () =>

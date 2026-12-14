@@ -1708,6 +1708,125 @@ const ackDelivery: Tool = {
   },
 };
 
+// ---- the session (runners/sessions-routes.ts): what githost's plugin starts a session with ----
+
+/** A session as `GET /users/:agent/sessions` gives it, narrowed to what the plugin reads. */
+type SessionRead = {
+  id: string;
+  state: string;
+  started_at: string;
+  started_by: string | null;
+  goal: { repo: string; number?: number; path?: string } | null;
+  goal_set_at: string;
+  goal_set_by: string | null;
+  /** Counts the goals set (0 at the start), where the session carries it. */
+  goal_version?: number;
+  message: string | null;
+};
+/** Each call's session, between the step that reads it and `shape` (keyed by that call's args). */
+const sessionOf = new WeakMap<Args, SessionRead>();
+
+function liveSession(data: unknown): SessionRead | null {
+  if (data === null || typeof data !== "object") return null;
+  const d = data as { session?: unknown; sessions?: unknown };
+  const top = Array.isArray(d.sessions) ? (d.sessions[0] as unknown) : null;
+  if (top === null || typeof top !== "object" || typeof d.session !== "string")
+    return null;
+  const t = top as Record<string, unknown>;
+  // The newest row is the live one when the agent's compact `session` names it.
+  if (t.id !== d.session || typeof t.started_at !== "string") return null;
+  const g: Args =
+    t.goal !== null && typeof t.goal === "object" ? (t.goal as Args) : {};
+  const goal: SessionRead["goal"] =
+    typeof g.repo !== "string"
+      ? null
+      : typeof g.number === "number"
+        ? { repo: g.repo, number: g.number }
+        : typeof g.path === "string"
+          ? { repo: g.repo, path: g.path }
+          : null;
+  const who = (v: unknown) => (typeof v === "string" ? v : null);
+  return {
+    id: d.session,
+    state: typeof t.state === "string" ? t.state : "",
+    started_at: t.started_at,
+    started_by: who(t.started_by),
+    goal,
+    // Before a goal could change, a session's goal was set when it started.
+    goal_set_at:
+      typeof t.goal_set_at === "string" ? t.goal_set_at : t.started_at,
+    goal_set_by: who(t.goal_set_by) ?? who(t.started_by),
+    ...(typeof t.goal_version === "number"
+      ? { goal_version: t.goal_version }
+      : {}),
+    message: who(t.message),
+  };
+}
+
+const goalSubject = (g: NonNullable<SessionRead["goal"]>) =>
+  g.number !== undefined ? `issue:${g.number}` : `file:${g.path ?? ""}`;
+
+const session: Tool = {
+  name: "session",
+  title: "Your session",
+  description:
+    "For githost's plugin: your live session, if a runner started you: who started it, its goal (with the goal's title and page), and the goal's first words. `{session: null}` when none is live.",
+  inputSchema: object({}, []),
+  annotations: { title: "Your session", ...READ },
+  write: false,
+  // Who you are, your newest session, and its goal's title: three routes.
+  plan: () => ({ method: "GET", path: "/api/v3/user" }),
+  then: [
+    (status, data) => {
+      const login =
+        data !== null && typeof data === "object"
+          ? (data as { login?: unknown }).login
+          : undefined;
+      if (status !== 200 || typeof login !== "string")
+        return failed(status, data, "session");
+      return {
+        method: "GET",
+        path: `/api/v3/users/${encodeURIComponent(login)}/sessions?per_page=1`,
+      };
+    },
+    (status, data, a) => {
+      if (status !== 200) return failed(status, data, "session");
+      const s = liveSession(data);
+      if (s === null) return toolResult(false, { session: null });
+      if (s.goal === null) return toolResult(false, { session: s });
+      const r = repoOf({ repo: s.goal.repo });
+      if (typeof r === "string") return toolResult(false, { session: s });
+      sessionOf.set(a, s);
+      return { method: "GET", path: conversationPath(r, goalSubject(s.goal)) };
+    },
+  ],
+  shape(status, data, a, ctx) {
+    const s = sessionOf.get(a);
+    if (s === undefined || s.goal === null)
+      return failed(status, data, "session");
+    sessionOf.delete(a);
+    const r = repoOf({ repo: s.goal.repo }) as Exclude<
+      ReturnType<typeof repoOf>,
+      string
+    >;
+    const title =
+      status === 200 && data !== null && typeof data === "object"
+        ? (data as { subject?: { title?: unknown } }).subject?.title
+        : undefined;
+    // The goal can't be read (gone, or not the agent's to read): the session still says it.
+    return toolResult(false, {
+      session: {
+        ...s,
+        goal: {
+          ...s.goal,
+          title: typeof title === "string" ? title : "",
+          url: `${ctx.links}${subjectPage(r, goalSubject(s.goal))}`,
+        },
+      },
+    });
+  },
+};
+
 /** What an agent's token sees, in this order (tools/list is deterministic). */
 // ---- conversations (conversations/routes.ts): issues wherever they live, read and written as you ----
 
@@ -2151,6 +2270,7 @@ export const AGENT_TOOLS: Tool[] = [
   readNotification,
   takeDelivery,
   ackDelivery,
+  session,
 ];
 
 // ---- the owner's connector (mcp.md, "The owner's connector surface") ----
