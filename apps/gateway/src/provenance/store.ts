@@ -5,8 +5,24 @@
 //
 // Everything here runs inside the Repo DO call the route already makes: no subrequests.
 import type { Actor } from "../repo";
+import { githostSessionUrl } from "./session";
 
 export type Via = "trailer" | "push" | "api" | "rebase" | "squash";
+
+/**
+ * The session an actor's write records. A push option is already a URL; an agent acting with a
+ * session token (gha_) carries its githost session's bare id, which becomes that session's run
+ * page, `<origin>/agents/<agent>/sessions/<id>`, as git.ts makes it for a push. Without an origin
+ * to build it on, nothing is recorded rather than a bare id that links nowhere.
+ */
+export function actorSession(
+  a: Actor,
+  origin: string | undefined,
+): string | null {
+  const s = a.session ?? null;
+  if (s === null || s.includes("://")) return s;
+  return origin === undefined ? null : githostSessionUrl(origin, a.name, s);
+}
 
 /** One commit's stored provenance (commit_pushes, else the first ref update to it). */
 export type ProvRow = {
@@ -218,9 +234,10 @@ export function recordRewrites(
 /** The columns ref_log rows gain: who (by id), for whom, the push's session option, and the agent's chain (V2). */
 export function refLogProvenance(
   a: Actor,
+  origin: string | undefined,
 ): [number | null, string | null, number | null, string | null, string | null] {
   const o = ownerOf(a);
-  return [a.id ?? null, o.owner, o.owner_id, a.session ?? null, o.chain];
+  return [a.id ?? null, o.owner, o.owner_id, actorSession(a, origin), o.chain];
 }
 
 /** A squash commit made by a merge: its trailer sessions show `via: "squash"`. */
@@ -232,7 +249,11 @@ export function markSquash(sql: SqlStorage, oid: string): void {
 }
 
 /** The push event's (and webhook's) `provenance`: from the principal and the push being applied. */
-export function pushEventProvenance(a: Actor, p: PushProvenance | null) {
+export function pushEventProvenance(
+  a: Actor,
+  p: PushProvenance | null,
+  origin: string | undefined,
+) {
   const o = ownerOf(a);
   return {
     pushed_by: {
@@ -244,7 +265,7 @@ export function pushEventProvenance(a: Actor, p: PushProvenance | null) {
     on_behalf_of: o.owner !== null ? { login: o.owner, id: o.owner_id } : null,
     // V2: from its creator up to a person ([] for a person or a root agent).
     chain: chainJson(a.chain),
-    session: a.session ?? null,
+    session: actorSession(a, origin),
     sessions: p?.trailers ?? [],
     sessions_truncated: p?.truncated === true,
   };

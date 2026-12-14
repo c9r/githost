@@ -13,7 +13,7 @@ import {
   roleOf,
   type Subject,
 } from "./auth/can";
-import { accountStub, type Env, repoStub } from "./env";
+import { accountStub, configuredOrigin, type Env, repoStub } from "./env";
 import type { Warning } from "./plans/plans";
 import { plansOn } from "./plans/plans-config";
 import * as PlansCi from "./plans/plans-ci";
@@ -4079,7 +4079,7 @@ export class Repo extends CountedDurableObject<Env> {
       now,
       a.kind,
       reason,
-      ...prov.refLogProvenance(a),
+      ...prov.refLogProvenance(a, configuredOrigin(this.env)),
     );
     // A push of very many refs emits events for a bounded few (quietRefs): the rest update, logged.
     if (!quiet) this.emitRefUpdate(a, u, reason, now);
@@ -4166,7 +4166,11 @@ export class Repo extends CountedDurableObject<Env> {
         reason,
         // Ours: provenance (docs/api/record.md "Provenance"): who pushed (by id), for whom, the push's
         // session option, and its commits' trailer sessions (≤20).
-        provenance: prov.pushEventProvenance(a, deleted ? null : this.pushing),
+        provenance: prov.pushEventProvenance(
+          a,
+          deleted ? null : this.pushing,
+          configuredOrigin(this.env),
+        ),
         // Ours: the repository's default branch after this update (search indexes only it).
         default_branch: this.headRef()?.replace(/^refs\/heads\//, "") ?? null,
         // Ours: false when the new tip has no `.github/workflows/*.yml|*.yaml` (the engine looked
@@ -4449,7 +4453,7 @@ export class Repo extends CountedDurableObject<Env> {
           a,
           seq,
           now,
-          a.session ?? null,
+          prov.actorSession(a, configuredOrigin(this.env)),
         );
       }
       // Pull requests following a pushed branch keep the push's sessions (their summary).

@@ -189,6 +189,14 @@ describe("a session's transcript", () => {
       complete: "true",
       text: '{"a":1}\n{"b":2}\n',
     });
+    // Completeness is the transcript's: a page short of the end says so too, and links on.
+    const early = await SELF.fetch(
+      `http://h/api/v3/users/${agent}/sessions/${session}/transcript?limit=8`,
+      { headers: person },
+    );
+    expect(await early.text()).toBe('{"a":1}\n');
+    expect(early.headers.get("x-githost-transcript-complete")).toBe("true");
+    expect(early.headers.get("link")).toContain("offset=8");
   });
 
   it("only the session's own runner appends, and a piece is at most 4 MiB", async () => {

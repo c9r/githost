@@ -703,7 +703,8 @@ async function transcript(c: V3Ctx): Promise<Response> {
     "x-githost-transcript-bytes": String(p.bytes),
     // The first byte still kept: past 512 MiB the oldest parts go, and a read starts here.
     "x-githost-transcript-start": String(p.keptFrom),
-    "x-githost-transcript-complete": String(p.final && next >= p.bytes),
+    // The transcript's, not the page's: closed, it takes no more. `Link` says whether pages remain.
+    "x-githost-transcript-complete": String(p.final),
   });
   if (next < p.bytes) {
     const more = new URL(c.url);

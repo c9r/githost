@@ -11,6 +11,7 @@ import {
   PULL_AGENTS_LATEST,
   PULL_AGENTS_SCAN,
   type ProvRow,
+  actorSession,
 } from "../src/provenance/store";
 
 const oid = (i: number) => i.toString(16).padStart(40, "0");
@@ -97,5 +98,35 @@ describe("a pull's agents read its head branch through ref_log(ref, seq), a boun
         expect(q).toContain(`LIMIT ${PULL_AGENTS_SCAN}`);
       }
     });
+  });
+});
+
+describe("an actor's recorded session", () => {
+  const agent = {
+    repo: "o/r",
+    name: "ada/scribe",
+    kind: "agent" as const,
+    chain: [],
+  };
+  it("a session token's bare id becomes the session's run page; a push option's URL stays", () => {
+    expect(
+      actorSession(
+        { ...agent, session: "6de23c2b7b26bd92099d" },
+        "https://git.example.com",
+      ),
+    ).toBe(
+      "https://git.example.com/agents/ada/scribe/sessions/6de23c2b7b26bd92099d",
+    );
+    expect(
+      actorSession(
+        { ...agent, session: "https://agents.example/s" },
+        "https://git.example.com",
+      ),
+    ).toBe("https://agents.example/s");
+    expect(actorSession(agent, "https://git.example.com")).toBeNull();
+    // No origin to build a link on: nothing, rather than an id that links nowhere.
+    expect(
+      actorSession({ ...agent, session: "6de23c2b7b26bd92099d" }, undefined),
+    ).toBeNull();
   });
 });
