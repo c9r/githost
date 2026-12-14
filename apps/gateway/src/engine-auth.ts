@@ -23,8 +23,23 @@ type Secrets = { INTERNAL_SECRET?: string | undefined };
 export const EGRESS_TOKEN_PREFIX = "gee_";
 /** A call's token lasts this long: past any one call's work (a repack, an import). */
 export const EGRESS_TOKEN_MS = 6 * 3600_000;
-/** Readable prefixes in one token, at most; past it the token covers only the repository's own. */
+/**
+ * Readable prefixes in one token, at most (it rides in a header on every call back to /internal).
+ * Nothing bounds a call's prefixes below this by construction: a repository's calls name one per
+ * fork ancestor (a fork reads its network's packs), and commit search names every repository on
+ * its page with theirs. Real calls stay far under it; one past it isn't made (EgressTooWide).
+ */
 export const MAX_EGRESS_PREFIXES = 256;
+
+/** A call that would read more storage prefixes than an egress token carries: refused, never narrowed. */
+export class EgressTooWide extends Error {
+  constructor(repo: string, n: number) {
+    super(
+      `engine call for ${repo} names ${n} storage prefixes to read, past the egress token's cap of ${MAX_EGRESS_PREFIXES} (engine-auth.ts)`,
+    );
+    this.name = "EgressTooWide";
+  }
+}
 const MAX_TOKEN_LENGTH = 16_384;
 const INBOUND_LABEL = "githost/engine/inbound/v1";
 const EGRESS_LABEL = "githost/engine/egress/v1";
@@ -117,6 +132,7 @@ export const prefixOf = (key: string): string | undefined => {
 /**
  * A token for one call about repository `repo` (its storage key), reading the prefixes `reads`
  * besides its own (readsNamed); undefined without INTERNAL_SECRET or for a key that isn't one.
+ * Throws EgressTooWide past MAX_EGRESS_PREFIXES.
  */
 export async function mintEgressToken(
   env: Secrets,
@@ -128,11 +144,11 @@ export async function mintEgressToken(
   if (secret === undefined || !validPrefix(repo)) return undefined;
   const r = new Set([repo]);
   for (const p of reads) if (validPrefix(p)) r.add(p);
+  if (r.size > MAX_EGRESS_PREFIXES) throw new EgressTooWide(repo, r.size);
   const claims: EgressClaims = {
     v: 1,
     w: repo,
-    // Past the cap, only its own: a read it can't make fails, never one it shouldn't.
-    r: r.size <= MAX_EGRESS_PREFIXES ? [...r] : [repo],
+    r: [...r],
     exp: now + EGRESS_TOKEN_MS,
   };
   const body = EGRESS_TOKEN_PREFIX + b64url(enc.encode(JSON.stringify(claims)));

@@ -4,6 +4,7 @@ import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import {
   EGRESS_TOKEN_MS,
+  EgressTooWide,
   MAX_EGRESS_PREFIXES,
   engineInbound,
   engineProxyKey,
@@ -52,10 +53,21 @@ describe("egress tokens", () => {
     expect(await mintEgressToken(E, "", [])).toBeUndefined();
   });
 
-  it("past the cap, read only their own repository", async () => {
-    const many = Array.from({ length: MAX_EGRESS_PREFIXES }, (_, i) => `p${i}`);
-    const tok = (await mintEgressToken(E, "r1", many))!;
-    expect((await verifyEgressToken(E, tok))!.r).toEqual(["r1"]);
+  it("carry up to the cap, and past it aren't minted, with an error that names it", async () => {
+    const most = Array.from(
+      { length: MAX_EGRESS_PREFIXES - 1 },
+      (_, i) => `p${i}`,
+    );
+    const tok = (await mintEgressToken(E, "r1", most))!;
+    expect((await verifyEgressToken(E, tok))!.r).toHaveLength(
+      MAX_EGRESS_PREFIXES,
+    );
+    await expect(
+      mintEgressToken(E, "r1", [...most, "one-more"]),
+    ).rejects.toThrow(EgressTooWide);
+    await expect(
+      mintEgressToken(E, "r1", [...most, "one-more"]),
+    ).rejects.toThrow(`cap of ${MAX_EGRESS_PREFIXES}`);
   });
 });
 
