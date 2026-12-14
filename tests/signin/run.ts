@@ -21,7 +21,6 @@ import { fileURLToPath } from "node:url";
 import type { Page } from "playwright-core";
 import { servePort } from "../port.ts";
 import { startMockIdp } from "./mock-idp.ts";
-import { serveSlot } from "../../scripts/serve-slots.ts";
 
 /** The environment variable `k`, or `fallback` where it's unset or empty. */
 const envOr = (k: string, fallback: string): string => {
@@ -134,7 +133,6 @@ const idp = await startMockIdp({
 
 async function serve(): Promise<ChildProcess> {
   const log = createWriteStream(join(tmp, "serve.log"));
-  await serveSlot();
   const child = spawn("pnpm", ["acceptance:serve"], {
     cwd: root,
     env: {

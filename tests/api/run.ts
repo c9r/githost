@@ -53,7 +53,6 @@ import {
 import { defaultOrder } from "./order.ts";
 import type { AddressInfo } from "node:net";
 import type { IncomingHttpHeaders } from "node:http";
-import { serveSlot } from "../../scripts/serve-slots.ts";
 
 // The API shapes this file reads (only the fields it reads), named where `ok<…>` / `call<…>` take them.
 interface Pull {
@@ -554,7 +553,6 @@ async function serve() {
   const log = createWriteStream(join(tmp, "serve.log"));
   // The fake runner leaves most dispatches without a completed run, so one repository passes 20 in
   // flight; CI's limit on that is apps/gateway/test/ci-inflight.test.ts's to check, not this run's.
-  await serveSlot();
   const child = spawn("pnpm", ["acceptance:serve"], {
     cwd: root,
     env: {

@@ -14,8 +14,8 @@ export async function servePort(
 
 /**
  * The port, kept listening until `release`: a free port that is let go at once is anyone's
- * again, and while a run waits (for a serve slot, minutes under load) another process's
- * listen(0) can take it, and whatever it is then answers the run's requests.
+ * again: before the run's serve binds it, another process's listen(0) can take it, and whatever
+ * it is then answers the run's requests.
  */
 export async function holdPort(
   given: string = process.env.PORT ?? "",
