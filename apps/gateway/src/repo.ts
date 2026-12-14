@@ -1246,7 +1246,7 @@ export class Repo extends CountedDurableObject<Env> {
           this.sql,
           "all",
           now,
-          actorOf(a.name, a.kind, a.id ?? 0),
+          actorOf(a.name, a.kind, a.id ?? null),
         );
         // A merge queue taken off a rule clears it; one changed may start or land something.
         for (const base of queue.queuedBases(this.sql))
@@ -3275,7 +3275,7 @@ export class Repo extends CountedDurableObject<Env> {
       this.sql,
       { target: u.ref },
       now,
-      actorOf(a.name, a.kind, a.id ?? 0),
+      actorOf(a.name, a.kind, a.id ?? null),
     );
     // A merge queue's base that moved outside the queue: its groups are built again (one
     // indexed read when the ref has no queue).
