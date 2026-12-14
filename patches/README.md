@@ -5,7 +5,7 @@ to an exact version, so an upgrade that the patch no longer fits fails the insta
 dropping the patch silently. When you upgrade, check whether upstream has fixed the cause, and
 drop the patch if it has.
 
-## wrangler@4.171.1: the dev proxy doesn't log each request
+## wrangler@4.173.1: the dev proxy doesn't log each request
 
 **What it changes:** `wrangler dev`'s ProxyWorker gets `logRequests: false` (in
 `ProxyController.createProxyWorker`). That's the same setting wrangler already gives the user
@@ -27,6 +27,8 @@ worker's Miniflare.
 **Measured** on one serve, with /healthz at 64 concurrent requests: 1,852 request lines and 713
 sockets before; none and 527 after. tests/serve/run.ts, check 7, holds both: connections stay flat,
 and no request lines appear.
+
+**Moved from 4.171.1 to 4.173.1** (lead, 2026-12-14): the same two lines in `ProxyController`. 4.173.1 also configures a ProxyWorker in `BaseController`; check 7 decides whether that path needs it too.
 
 **Upstream, checked on 2026-12-14:** wrangler 4.173.1 still leaves the proxy's `logRequests` at its
 default, and miniflare 5.20261208.1's `maybeLogRequest` still doesn't consume the body. Drop the
