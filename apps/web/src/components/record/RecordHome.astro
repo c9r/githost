@@ -24,7 +24,7 @@ import ProjectMap from "./ProjectMap.astro";
 import BoardColumns from "./BoardColumns.astro";
 import type { Readme, Watch } from "../../lib/api";
 import { findWatch, folderGlob } from "../../lib/watch";
-import { blobPath } from "../../lib/format";
+import { blobPath, commitsPath } from "../../lib/format";
 import { boardPath, docName, recordPath, shortRef, whoName, type Board, type Record } from "../../lib/record";
 
 interface Props {
@@ -254,6 +254,7 @@ const crumbs = path
             ))}
           </ul>
         )}
+        {record.notes.length > notes.length && <p class="small muted">The newest {notes.length} of {record.notes.length} changed lately. <a href={commitsPath(name, { ref })}>Every change, in History</a></p>}
       </section>}
       <slot name="after" />
     </div>
