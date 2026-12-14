@@ -989,8 +989,9 @@ try {
       const r = await b.get("/acceptance/atlas/compare?base=main&head=web-hl");
       expect(r.status === 200, `got ${r.status}`);
       expect(
+        // Code lines carry <wbr> break hints of our own (Hl.astro): the text between them is what's checked.
         /<span class="t-s"[^>]*>[^<]*&lt;script&gt;alert\(1\)&lt;\/script&gt;/.test(
-          r.html,
+          r.html.replaceAll("<wbr>", ""),
         ),
         "the string is a t-s span holding escaped <script>",
       );
@@ -5015,7 +5016,7 @@ try {
       );
       const [lines = ""] = after.split('class="note"');
       expect(
-        /^<table class="code hl"/.test(
+        /^<table class="code hl[ "]/.test(
           before.slice(before.lastIndexOf("<table")),
         ) && syntax.test(lines),
         "the diff's lines carry no syntax classes",
