@@ -127,14 +127,23 @@ export interface NetChange {
 }
 
 /** A slot that fired with a net change: what every channel delivers. */
+/** Who caused a change: an account, and for an agent, the login of who made it (its owner). */
+export type ActorRef = {
+  login: string;
+  type: string;
+  owner?: string | undefined;
+};
+
 export interface Settled {
+  /** The recipient (absent from a push queued before it was carried). */
+  login?: string | undefined;
   thread: number;
   key: string;
   repo: RepoRef;
   subject: NotifySpec["subject"];
   reason: string;
   change: NetChange;
-  actor: { login: string; type: string } | undefined;
+  actor: ActorRef | undefined;
   at: number;
 }
 
@@ -245,7 +254,7 @@ export interface SlotDelivery {
   reason: string;
   event: string;
   at: number;
-  actor?: { login: string; type: string } | undefined;
+  actor?: ActorRef | undefined;
   watch?: WatchMatch | undefined;
   retired_mention?: string | undefined;
   admin?: boolean | undefined;
@@ -559,9 +568,7 @@ export function fireSlot(
     };
   }
   const actor =
-    row.actor !== null
-      ? (JSON.parse(row.actor) as { login: string; type: string })
-      : undefined;
+    row.actor !== null ? (JSON.parse(row.actor) as ActorRef) : undefined;
   const reason = reasonOf(seen, now);
   // Until it's read, a thread folds later changes in silently (thesis rule 5: an agent answers
   // every ring). It rings again only when what's asked of you rises: a review request or an
@@ -621,6 +628,7 @@ export function fireSlot(
   );
   touched(sql, t);
   return {
+    login: row.login,
     thread: id,
     key,
     repo,

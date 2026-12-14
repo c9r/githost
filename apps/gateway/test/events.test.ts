@@ -238,6 +238,53 @@ describe("queues", () => {
     ]);
   });
 
+  it("notify carries who made an agent actor, in the same directory batch (a delegation's push names it)", async () => {
+    const out: { login: string; actor?: { login: string; owner?: string } }[] =
+      [];
+    const statements: unknown[][] = [];
+    const directory: typeof NO_DIRECTORY = {
+      withSession: () => ({
+        prepare: () => ({ bind: () => ({}) }),
+        batch: async (xs) => {
+          statements.push(xs);
+          return [
+            { results: [] },
+            { results: [] },
+            { results: [{ login: "builder-7", owner: "maya" }] },
+          ];
+        },
+      }),
+    };
+    const e = envWith({
+      DB_ACCOUNTS: directory,
+      TENANT: tenantAnswering((xs) =>
+        Object.fromEntries(xs.map((x) => [x.repo, x.logins])),
+      ),
+      NOTIFY_DELIVER: sink(out),
+    });
+    const ev: RepoEvent = {
+      seq: 1,
+      id: "d:1",
+      repo: { id: 1, full_name: "acceptance/d", visibility: "private" },
+      type: "decision",
+      action: "decided",
+      actor: { id: 0, login: "builder-7", type: "Bot", kind: "agent" },
+      at: new Date().toISOString(),
+      payload: {},
+      notify: {
+        subject: { type: "Issue", number: 1, title: "Cache?", url: "/x" },
+        participants: [{ login: "maya", reason: "delegated" }],
+      },
+    };
+    await notifyConsumer(fakeBatch("githost-notify", [fakeMessage(ev, 1)]), e);
+    expect(statements.length, "one directory batch").toBe(1);
+    expect(out.find((d) => d.login === "maya")?.actor).toEqual({
+      login: "builder-7",
+      type: "Bot",
+      owner: "maya",
+    });
+  });
+
   it("notify expands @org/team participants (team_mention) through the same tenant call; direct reasons win", async () => {
     const out: { login: string; reason: string }[] = [];
     const calls: unknown[] = [];
