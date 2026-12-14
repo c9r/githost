@@ -263,7 +263,7 @@ const crumbs = path
                   <a class="map-name" href={recordPath(name, p.path)}><Icon name="file-directory-fill" class="dir-icon" />{p.name}</a>
                   {line !== null && <p class="small muted clamp">{plain(line)}</p>}
                   {p.branch !== null && (p.branch.ahead > 0 || projectAheadCapped(p)) && (
-                    <p class="small muted"><a href={comparePath(name, ref, shortRef(p.branch.name))}>{shortRef(p.branch.name).replace(/^project\//, "")}</a>{`, ${p.branch.ahead}${projectAheadCapped(p) ? "+" : ""} not yet on ${ref}`}</p>
+                    <p class="small muted"><a href={comparePath(name, ref, shortRef(p.branch.name))}>{`${p.branch.ahead}${projectAheadCapped(p) ? "+" : ""} ${p.branch.ahead === 1 && !projectAheadCapped(p) ? "change" : "changes"}`}</a>{` not yet on ${ref}`}</p>
                   )}
                 </li>
               );
@@ -296,7 +296,7 @@ const crumbs = path
   .status-file { color: inherit; }
   /* The root's map: each project's name and its status line. */
   .map h2 { margin: 0; }
-  .map-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-3); }
+  .map-list { list-style: none; margin: 0 0 var(--space-4); padding: 0; display: grid; gap: var(--space-3); }
   .map-list li { min-width: 0; overflow-wrap: anywhere; }
   .map-list p { margin: var(--space-1) 0 0; }
   .map-name { font-weight: var(--fw-semibold); }
