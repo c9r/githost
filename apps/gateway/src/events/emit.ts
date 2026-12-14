@@ -9,6 +9,7 @@
 // that a repository keeps its newest REPO_EVENTS_MAX for up to 90 days (GET /repos/:o/:r/events).
 
 import { prunePrefix, retain, retainBy } from "../retention";
+import { NOT_IN_FEED } from "./feed";
 import type { InvolveMessage } from "../search/involve";
 import type { JsonObject } from "../json";
 import type { ShardKey } from "./shards";
@@ -494,6 +495,12 @@ export const OUTBOX_KEEP_MS = 7 * 86_400_000;
 /** Rows one prune pass deletes at most: one alarm's bounded page. */
 export const PRUNE_PAGE = 2_000;
 
+/** The events GET /repos/:o/:r/events lists (recentEvents with NOT_IN_FEED skipped), as SQL. */
+const LISTED = {
+  where: `type NOT LIKE 'githost.%' AND type NOT LIKE 'review.%' AND type NOT IN (${[...NOT_IN_FEED].map(() => "?").join(", ")})`,
+  args: [...NOT_IN_FEED],
+};
+
 /**
  * Delete one page of sent events older than OUTBOX_KEEP_MS by their own `at`, oldest first. The
  * page is a prefix in seq order that stops at the first event still inside the window, so a late
@@ -503,11 +510,11 @@ export const PRUNE_PAGE = 2_000;
  * whose cursor falls behind it knows it missed events (issues/search.ts). Returns when to come
  * back: `now` while more are due, the time the oldest kept sent event comes due, or null.
  *
- * `keepNewest` (a repository: REPO_EVENTS_MAX): the newest that many stay past 7 days, as GET
- * /repos/:o/:r/events lists them, and a second pass deletes any sent event older than
- * REPO_EVENTS_MS (90 days) all the same, the newest still excepted. Kept rows are counted by
- * seq, so our own `githost.*` markers count among them: a repository with many lists a few
- * fewer than REPO_EVENTS_MAX events (accepted; markers are rare).
+ * `keepNewest` (a repository: REPO_EVENTS_MAX): the newest that many *listed* events stay past 7
+ * days, as GET /repos/:o/:r/events lists them (LISTED: not our `githost.*` markers, `review.*`
+ * rows or the types the feed leaves out, such as check runs, which a busy CI writes many of). The
+ * unlisted ones go after 7 days on a pass of their own, and a last pass deletes any sent event
+ * older than REPO_EVENTS_MS (90 days) all the same, the newest still excepted.
  */
 export function pruneOutbox(
   sql: SqlStorage,
@@ -518,17 +525,45 @@ export function pruneOutbox(
     sql
       .exec<{ s: number | null }>("SELECT MAX(seq) AS s FROM repo_events")
       .one().s ?? 0;
+  // The seq of the keepNewest-th newest listed event: from it up, everything stays the 90 days.
+  // Fewer listed than that: all stay (0).
+  const kth =
+    keepNewest > 0
+      ? (sql
+          .exec<{ seq: number }>(
+            `SELECT seq FROM repo_events WHERE ${LISTED.where} ORDER BY seq DESC LIMIT 1 OFFSET ?`,
+            ...LISTED.args,
+            keepNewest - 1,
+          )
+          .toArray()[0]?.seq ?? 0)
+      : top;
   const week = prunePrefix(sql, {
     table: "repo_events",
     key: "seq",
     time: "at",
     where: "sent = 1",
-    keepAbove: keepNewest > 0 ? Math.min(top, top - keepNewest + 1) : top,
+    keepAbove: Math.min(top, kth),
     cutoff: now - OUTBOX_KEEP_MS,
     keepMs: OUTBOX_KEEP_MS,
     page: PRUNE_PAGE,
     now,
   });
+  // What isn't listed doesn't need the 90 days: it goes after 7, wherever it falls among the kept.
+  const unlisted =
+    keepNewest > 0
+      ? prunePrefix(sql, {
+          table: "repo_events",
+          key: "seq",
+          time: "at",
+          where: `sent = 1 AND NOT (${LISTED.where})`,
+          args: LISTED.args,
+          keepAbove: top,
+          cutoff: now - OUTBOX_KEEP_MS,
+          keepMs: OUTBOX_KEEP_MS,
+          page: PRUNE_PAGE,
+          now,
+        })
+      : { through: 0, next: null };
   const old =
     keepNewest > 0
       ? prunePrefix(sql, {
@@ -543,10 +578,12 @@ export function pruneOutbox(
           now,
         })
       : { through: 0, next: null };
-  const through = Math.max(week.through, old.through);
+  const through = Math.max(week.through, unlisted.through, old.through);
   if (through > prunedThrough(sql))
     setMeta(sql, "events_pruned_through", String(through));
-  const due = [week.next, old.next].filter((t): t is number => t !== null);
+  const due = [week.next, unlisted.next, old.next].filter(
+    (t): t is number => t !== null,
+  );
   return due.length > 0 ? Math.min(...due) : null;
 }
 
