@@ -14,6 +14,7 @@ import { nested } from "../../../../lib/nest";
 import Layout from "../../../../layouts/Layout.astro";
 import DecisionChoice from "../../../../components/record/DecisionChoice.astro";
 import Breadcrumbs from "../../../../components/Breadcrumbs.astro";
+import PageHeader from "../../../../components/PageHeader.astro";
 import Button from "../../../../components/Button.astro";
 import Flash from "../../../../components/Flash.astro";
 import Icon from "../../../../components/Icon.astro";
@@ -146,18 +147,20 @@ const about = (o: string): string | undefined => parts?.more.get(o);
 const crumbs = [
   { label: "Record", href: recordPath(name) },
   ...(project !== "" ? [{ label: project.split("/").at(-1) ?? project, href: recordPath(name, project) }] : []),
-  { label: d.title },
 ];
+// The trail ends at the project: the page's own title is the h1 right under it.
 ---
 <Layout title={`${d.title} · Decision · ${repo.name}`} repo={{ name, tab: "record", detail: { ...repo, record: true } }}>
   <article class="decision stack-lg" aria-labelledby="decision-h">
     <header class="stack">
       <Breadcrumbs items={crumbs} />
-      <p class="dc-state">
+      {/* The system's page top: the title first, its state and who it's for on the line under it, as on a pull request. */}
+      <PageHeader title={d.title} id="decision-h">
+        <span slot="description" class="dc-state">
         {open ? <Label variant="attention">Open</Label> : <Label variant="done">Decided</Label>}
         <span class="muted small">{asked ? <>For {asked.map((l, i) => <>{i > 0 && (i === asked.length - 1 ? " and " : ", ")}<Who name={l} size={16} /></>)}</> : "For the repository's administrators"}{d.asked_by !== null && <> · from <Who name={d.asked_by.login ?? d.asked_by.name} link={d.asked_by.login !== null} size={16} /></>} · updated <Time at={Date.parse(d.updated)} />{open && d.feedback !== null && <> · feedback from <Who name={d.feedback.login ?? d.feedback.name} link={d.feedback.login !== null} size={16} /> <Time at={Date.parse(d.feedback.at)} /></>}</span>
-      </p>
-      <h1 id="decision-h" class="dc-title">{d.title}</h1>
+        </span>
+      </PageHeader>
     </header>
     {parts !== null && parts.intro.trim() !== "" && <div class="dc-context markdown" set:html={nested(parts.intro)} />}
 
@@ -259,8 +262,7 @@ const crumbs = [
 </Layout>
 <style>
   .decision { max-width: 44rem; }
-  .dc-state { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2); margin: 0; }
-  .dc-title { margin: 0; font-size: var(--text-2xl); line-height: 1.2; text-wrap: balance; }
+  .dc-state { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2); }
   .dc-h { font-size: var(--text-md); font-weight: var(--fw-semibold); margin: 0 0 var(--space-2); }
   .dc-why { margin: 0 0 var(--space-3); }
   .dc-context :global(> :last-child) { margin-bottom: 0; }
