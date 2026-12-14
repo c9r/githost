@@ -1095,7 +1095,9 @@ ines: geocoding: decide cache-ttl: honor
   .heard-h { display: flex; align-items: center; gap: 0.375rem; margin-bottom: 0.375rem !important; }
 
   /* ---- Facts apart from claims: the big moment, full width, on the deep. */
-  .facts { margin-top: 9rem; padding: 7rem var(--b-pad); background: light-dark(#ebe6dc, #0b1119); }
+  /* The band clips sideways: the claim enters from 3rem to its right, and before it does, an unclipped
+     card would widen the whole document past a phone's screen from the first scroll. */
+  .facts { overflow-x: clip; margin-top: 9rem; padding: 7rem var(--b-pad); background: light-dark(#ebe6dc, #0b1119); }
   .facts-in { max-width: var(--page-max); margin: 0 auto; }
   .facts-head { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 4rem; align-items: end; margin-bottom: 3.5rem; }
   .facts h2 { font-size: clamp(2.25rem, 1.2rem + 2.8vw, 3.75rem); letter-spacing: -0.03em; margin: 0; }
