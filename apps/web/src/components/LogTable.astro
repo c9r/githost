@@ -45,4 +45,10 @@ const { repo, entries, caption } = Astro.props;
 </DataTable>
 <style>
   .log-table :global(td.refcell) { white-space: nowrap; }
+  /* As a phone's card, each update reads in three lines of fixed parts: who, the ref, then the
+     change, how and when. Flowed, the ref and change broke wherever they ran out, so one card
+     said "push · 3 d ago" on a line of its own and the next didn't. */
+  @media (max-width: 40rem) {
+    :global(.log-table table.data td.refcell) { flex-basis: 100%; }
+  }
 </style>
