@@ -112,9 +112,17 @@ describe("alarm turns at their worst cases", () => {
     const person = String(
       (await post("/api/users", { login: "ab-ret-p" })).token,
     );
-    await post("/api/v3/user/agents", { login: "ab-ret-a" }, person);
+    const aLogin = String(
+      (await post("/api/v3/user/agents", { login: "ab-ret-a" }, person)).login,
+    );
+    expect(aLogin).toBe("ab-ret-p/ab-ret-a");
     const agent = String(
-      (await post("/api/principals/ab-ret-a/token", undefined)).token,
+      (
+        await post(
+          `/api/principals/${encodeURIComponent(aLogin)}/token`,
+          undefined,
+        )
+      ).token,
     );
     const children = 2 * RETIRE_PAGE + 3;
     for (let i = 0; i < children; i++)
@@ -129,9 +137,13 @@ describe("alarm turns at their worst cases", () => {
         },
         agent,
       );
-    await post("/api/v3/users/ab-ret-a/retire", undefined, person);
+    await post(
+      `/api/v3/users/${encodeURIComponent(aLogin)}/retire`,
+      undefined,
+      person,
+    );
     await runInDurableObject(
-      accountStub(env, "ab-ret-a"),
+      accountStub(env, aLogin),
       async (inst: Account, state) => {
         const phase = () =>
           state.storage.sql

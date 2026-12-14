@@ -40,11 +40,18 @@ async function getRepo(c: V3Ctx): Promise<Response> {
 async function tokens(c: V3Ctx): Promise<Response> {
   try {
     csrf(c.req, c.url, c.auth!);
-    const parts = c.url.pathname
-      .slice("/api/v3/".length)
-      .replace(/\/+$/, "")
-      .split("/")
-      .map(decodeURIComponent);
+    // `/users/:login/…` from the matched route's params: an owned agent's login (`owner/name`)
+    // arrives encoded or literal (api/v3.ts scopedUserPath), one segment either way.
+    const login = c.params.login;
+    const id = c.params.id;
+    const parts =
+      login !== undefined
+        ? ["users", login, "tokens", ...(id !== undefined ? [id] : [])]
+        : c.url.pathname
+            .slice("/api/v3/".length)
+            .replace(/\/+$/, "")
+            .split("/")
+            .map(decodeURIComponent);
     return (
       (await tokenRoutes(c.req, c.env, c.auth!, parts)) ??
       ghFail(404, "Not Found")

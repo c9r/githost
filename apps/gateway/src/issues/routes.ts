@@ -63,9 +63,19 @@ export async function collaborators(
   field: string,
 ): Promise<Who[]> {
   if (logins.length === 0) return [];
-  const all = await c.assignable(logins);
+  // A bare name in the owner's repository is the owner's agent of that name when it has one (it
+  // wins over a user of that name), looked up in the same read.
+  const mine = (l: string) => `${c.owner}/${l}`.toLowerCase();
+  const all = await c.assignable([
+    ...logins,
+    ...logins.filter((l) => !l.includes("/")).map(mine),
+  ]);
   return logins.map((l) => {
-    const w = all.find((x) => x.login.toLowerCase() === l.toLowerCase());
+    const w =
+      (l.includes("/")
+        ? undefined
+        : all.find((x) => x.login.toLowerCase() === mine(l))) ??
+      all.find((x) => x.login.toLowerCase() === l.toLowerCase());
     return w === undefined
       ? fail(422, `${field}: ${l} cannot be assigned in this repository`)
       : { login: w.login, kind: w.kind };

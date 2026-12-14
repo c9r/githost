@@ -52,7 +52,19 @@ const ok = async (
 const user = async (login: string) =>
   as(String((await ok("POST", "/api/users", { login })).token));
 const tokenFor = async (agent: string) =>
-  as(String((await ok("POST", `/api/principals/${agent}/token`)).token));
+  as(
+    String(
+      (await ok("POST", `/api/principals/${encodeURIComponent(agent)}/token`))
+        .token,
+    ),
+  );
+/** Makes an agent as `by`; its login is the owner's, then the name (the response's). */
+const mk = async (
+  body: J,
+  by: H,
+  path = "/api/v3/user/agents",
+): Promise<string> => String((await ok("POST", path, body, by)).login);
+const at = (login: string) => encodeURIComponent(login);
 /** An agent's own request: 200 while it stands, 401 once revoked. */
 const me = async (who: H) =>
   (await call("GET", "/api/v3/user", undefined, who)).status;
@@ -84,28 +96,19 @@ describe("a revoke reaches everything below", () => {
       { owner: "rc-ines", name: "app", visibility: "private" },
       ines,
     );
-    await ok("POST", "/api/v3/user/agents", { login: "rc-a" }, ines);
-    const a = await tokenFor("rc-a");
-    await ok(
-      "POST",
-      "/api/v3/user/agents",
-      { login: "rc-b", grant: GRANT("rc-ines/app") },
-      a,
-    );
-    const b = await tokenFor("rc-b");
-    await ok(
-      "POST",
-      "/api/v3/user/agents",
-      { login: "rc-c", grant: GRANT("rc-ines/app") },
-      b,
-    );
-    const c = await tokenFor("rc-c");
+    const aLogin = await mk({ login: "rc-a" }, ines);
+    expect(aLogin).toBe("rc-ines/rc-a");
+    const a = await tokenFor(aLogin);
+    const bLogin = await mk({ login: "rc-b", grant: GRANT("rc-ines/app") }, a);
+    const b = await tokenFor(bLogin);
+    const cLogin = await mk({ login: "rc-c", grant: GRANT("rc-ines/app") }, b);
+    const c = await tokenFor(cLogin);
     expect([await me(a), await me(b), await me(c)]).toEqual([200, 200, 200]);
 
     // Its person revokes the middle one: it and its child stop before the revoke answers.
     const rv = await call(
       "DELETE",
-      "/api/v3/user/agents/rc-b",
+      `/api/v3/user/agents/${at(bLogin)}`,
       undefined,
       ines,
     );
@@ -120,14 +123,20 @@ describe("a revoke reaches everything below", () => {
     )) as J[];
     expect(
       Object.fromEntries(list.map((x) => [x.login, x.revoked])),
-    ).toMatchObject({ "rc-a": false, "rc-b": true, "rc-c": true });
+    ).toMatchObject({ [aLogin]: false, [bLogin]: true, [cLogin]: true });
     expect(
-      (await ok("GET", "/api/v3/users/rc-b", undefined, ines)).cascade ?? null,
+      (await ok("GET", `/api/v3/users/${at(bLogin)}`, undefined, ines))
+        .cascade ?? null,
     ).toBeNull();
 
     // Restoring the middle one brings back only it: undoing a stop is per agent.
-    await ok("POST", "/api/v3/user/agents/rc-b/restore", undefined, ines);
-    expect(await me(await tokenFor("rc-b"))).toBe(200);
+    await ok(
+      "POST",
+      `/api/v3/user/agents/${at(bLogin)}/restore`,
+      undefined,
+      ines,
+    );
+    expect(await me(await tokenFor(bLogin))).toBe(200);
     expect(await me(c)).toBe(401);
   });
 
@@ -139,30 +148,29 @@ describe("a revoke reaches everything below", () => {
       { owner: "rw-ines", name: "app", visibility: "private" },
       ines,
     );
-    await ok("POST", "/api/v3/user/agents", { login: "rw-root" }, ines);
-    const root = await tokenFor("rw-root");
+    const rootLogin = await mk({ login: "rw-root" }, ines);
+    const root = await tokenFor(rootLogin);
     const tokens: H[] = [];
     for (let i = 0; i < 20; i++) {
-      await ok(
-        "POST",
-        "/api/v3/user/agents",
-        { login: `rw-k${i}`, grant: GRANT("rw-ines/app") },
-        root,
+      const k = await tokenFor(
+        await mk({ login: `rw-k${i}`, grant: GRANT("rw-ines/app") }, root),
       );
-      const k = await tokenFor(`rw-k${i}`);
-      await ok(
-        "POST",
-        "/api/v3/user/agents",
-        { login: `rw-g${i}`, grant: GRANT("rw-ines/app") },
-        k,
+      const g = await tokenFor(
+        await mk({ login: `rw-g${i}`, grant: GRANT("rw-ines/app") }, k),
       );
-      tokens.push(k, await tokenFor(`rw-g${i}`));
+      tokens.push(k, g);
     }
 
     const t0 = Date.now();
     expect(
-      (await call("DELETE", "/api/v3/user/agents/rw-root", undefined, ines))
-        .status,
+      (
+        await call(
+          "DELETE",
+          `/api/v3/user/agents/${at(rootLogin)}`,
+          undefined,
+          ines,
+        )
+      ).status,
     ).toBe(204);
     const answered = Date.now() - t0;
     expect(await me(root)).toBe(401);
@@ -170,7 +178,7 @@ describe("a revoke reaches everything below", () => {
     // rest goes on the alarms, visibly, unless they've already finished.
     const shown = (await ok(
       "GET",
-      "/api/v3/users/rw-root",
+      `/api/v3/users/${at(rootLogin)}`,
       undefined,
       ines,
     )) as J;
@@ -198,7 +206,8 @@ describe("a revoke reaches everything below", () => {
     expect(stopped).toBeLessThan(15_000);
     await until(
       async () =>
-        (await ok("GET", "/api/v3/users/rw-root", undefined, ines)).cascade,
+        (await ok("GET", `/api/v3/users/${at(rootLogin)}`, undefined, ines))
+          .cascade,
       (x) => x === null,
       "the cascade clears",
     );
@@ -206,10 +215,16 @@ describe("a revoke reaches everything below", () => {
 
   it("a child that reaches its creator's list after the revoke (made in the race) is revoked within an alarm hop", async () => {
     const ines = await user("rr-ines");
-    await ok("POST", "/api/v3/user/agents", { login: "rr-a" }, ines);
+    const aLogin = await mk({ login: "rr-a" }, ines);
     expect(
-      (await call("DELETE", "/api/v3/user/agents/rr-a", undefined, ines))
-        .status,
+      (
+        await call(
+          "DELETE",
+          `/api/v3/user/agents/${at(aLogin)}`,
+          undefined,
+          ines,
+        )
+      ).status,
     ).toBe(204);
     // Its cascade has run and cleared; then a child it made in the race arrives in its list.
     const late = (await ok(
@@ -218,10 +233,11 @@ describe("a revoke reaches everything below", () => {
       { login: "rr-late" },
       ines,
     )) as J;
-    const lateT = await tokenFor("rr-late");
+    const lateLogin = String(late.login);
+    const lateT = await tokenFor(lateLogin);
     expect(await me(lateT)).toBe(200);
-    const stub = e.ACCOUNT.get(e.ACCOUNT.idFromName("rr-a"));
-    await stub.addChild(Number(late.id), "rr-late");
+    const stub = e.ACCOUNT.get(e.ACCOUNT.idFromName(aLogin.toLowerCase()));
+    await stub.addChild(Number(late.id), lateLogin);
     const t0 = Date.now();
     while ((await me(lateT)) === 200 && Date.now() - t0 < 10_000)
       await new Promise((r) => setTimeout(r, 50));
@@ -230,8 +246,7 @@ describe("a revoke reaches everything below", () => {
 
   it("an administrator's revoke of a person reaches the agents they made", async () => {
     const pat = await user("rp-pat");
-    await ok("POST", "/api/v3/user/agents", { login: "rp-a" }, pat);
-    const a = await tokenFor("rp-a");
+    const a = await tokenFor(await mk({ login: "rp-a" }, pat));
     expect((await call("DELETE", "/api/principals/rp-pat/token")).status).toBe(
       204,
     );
@@ -271,14 +286,16 @@ describe("adoption", () => {
       { login: "ad-shared" },
       m,
     )) as J;
+    const sharedLogin = String(made.login);
+    expect(sharedLogin).toBe("ad-org/ad-shared");
     expect((made.chain as J[]).map((l) => l.login)).toEqual(["ad-m"]);
     await ok("PUT", "/api/orgs/ad-org/members/ad-m", { role: "member" }, own);
-    const shared = await tokenFor("ad-shared");
+    const shared = await tokenFor(sharedLogin);
 
     // Only its owner, or an org owner, may adopt it.
     const refused = await call(
       "POST",
-      "/api/v3/users/ad-shared/adopt",
+      `/api/v3/users/${at(sharedLogin)}/adopt`,
       undefined,
       q,
     );
@@ -286,7 +303,7 @@ describe("adoption", () => {
     expect(JSON.stringify(refused.json)).toContain("an owner of the org");
     const adopted = (await ok(
       "POST",
-      "/api/v3/users/ad-shared/adopt",
+      `/api/v3/users/${at(sharedLogin)}/adopt`,
       undefined,
       own,
     )) as J;
@@ -294,7 +311,7 @@ describe("adoption", () => {
     expect((adopted.chain as J[]).map((l) => l.login)).toEqual(["ad-own"]);
     const seen = (await ok(
       "GET",
-      "/api/v3/users/ad-shared",
+      `/api/v3/users/${at(sharedLogin)}`,
       undefined,
       own,
     )) as J;
@@ -305,11 +322,17 @@ describe("adoption", () => {
       undefined,
       own,
     )) as J[];
-    expect(listed.find((x) => x.login === "ad-shared")?.creator).toBe("ad-own");
+    expect(listed.find((x) => x.login === sharedLogin)?.creator).toBe("ad-own");
     // Again: nothing changes.
     expect(
-      ((await ok("POST", "/api/v3/users/ad-shared/adopt", undefined, own)) as J)
-        .creator,
+      (
+        (await ok(
+          "POST",
+          `/api/v3/users/${at(sharedLogin)}/adopt`,
+          undefined,
+          own,
+        )) as J
+      ).creator,
     ).toBe("ad-own");
 
     // Revoking its old creator no longer reaches it; it's ad-own's now.
@@ -339,20 +362,26 @@ describe("an orphaned org agent is never silent", () => {
       { owner: "or-org", name: "app", visibility: "private" },
       own,
     );
-    await ok("POST", "/api/v3/orgs/or-org/agents", { login: "or-bot" }, m);
+    const botLogin = await mk(
+      { login: "or-bot" },
+      m,
+      "/api/v3/orgs/or-org/agents",
+    );
+    expect(botLogin).toBe("or-org/or-bot");
     await ok("PUT", "/api/orgs/or-org/members/or-m", { role: "member" }, own);
     await ok(
       "PUT",
-      "/api/v3/repos/or-org/app/collaborators/or-bot",
+      `/api/v3/repos/or-org/app/collaborators/${at(botLogin)}`,
       { permission: "push" },
       own,
     );
-    const bot = await tokenFor("or-bot");
+    const bot = await tokenFor(botLogin);
     expect(
       (await call("GET", "/api/v3/repos/or-org/app", undefined, bot)).status,
     ).toBe(200);
     const stoppedOf = async () =>
-      ((await ok("GET", "/api/v3/users/or-bot", undefined, own)) as J).stopped;
+      ((await ok("GET", `/api/v3/users/${at(botLogin)}`, undefined, own)) as J)
+        .stopped;
     expect(await stoppedOf()).toBeNull();
 
     // or-m leaves: the agent's reach falls to nothing at once, and on the org's alarm it's marked.
@@ -371,7 +400,7 @@ describe("an orphaned org agent is never silent", () => {
         .map((r) => r.agent),
       jobs: st.storage.sql.exec("SELECT 1 FROM orphan_jobs").toArray().length,
     }));
-    expect(rec).toEqual({ orphaned: ["or-bot"], jobs: 0 });
+    expect(rec).toEqual({ orphaned: [botLogin], jobs: 0 });
     const refused = await call(
       "GET",
       "/api/v3/repos/or-org/app",
@@ -380,7 +409,7 @@ describe("an orphaned org agent is never silent", () => {
     );
     expect(refused.status).toBe(403);
     expect(JSON.stringify(refused.json)).toContain(
-      "its creator left or-org; an org owner can adopt it (POST /api/v3/users/or-bot/adopt)",
+      "its creator left or-org; an org owner can adopt it (POST /api/v3/users/or-org/or-bot/adopt)",
     );
 
     // They come back: cleared.
@@ -403,7 +432,7 @@ describe("an orphaned org agent is never silent", () => {
     // They leave again; an org owner adopts it: cleared, and it works within the adopter's reach.
     await ok("DELETE", "/api/v3/orgs/or-org/members/or-m", undefined, own);
     await until(stoppedOf, (x) => x !== null, "or-bot marked again");
-    await ok("POST", "/api/v3/users/or-bot/adopt", undefined, own);
+    await ok("POST", `/api/v3/users/${at(botLogin)}/adopt`, undefined, own);
     expect(await stoppedOf()).toBeNull();
     expect(
       (await call("GET", "/api/v3/repos/or-org/app", undefined, bot)).status,

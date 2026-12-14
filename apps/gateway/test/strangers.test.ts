@@ -116,19 +116,19 @@ describe("a stranger on a public repository", () => {
     );
     const inv = await ok(
       "PUT",
-      "/api/v3/repos/st-ina/site/collaborators/st-triage",
+      "/api/v3/repos/st-ina/site/collaborators/st-guild%2Fst-triage",
       { permission: "triage" },
       ina,
     );
     await ok(
       "PATCH",
-      `/api/v3/users/st-triage/repository_invitations/${text(inv, "id")}`,
+      `/api/v3/users/st-guild%2Fst-triage/repository_invitations/${text(inv, "id")}`,
       undefined,
       ina,
     );
     const minted = await ok(
       "POST",
-      "/api/v3/users/st-triage/tokens",
+      "/api/v3/users/st-guild%2Fst-triage/tokens",
       {
         name: "t",
         permissions: { issues: "write", metadata: "read" },
@@ -160,9 +160,13 @@ describe("a stranger on a public repository", () => {
     const anon = await call("GET", comments);
     expect(anon.status).toBe(200);
     expect(anon.text).toContain("on it");
-    expect(anon.text).toContain("st-triage");
+    expect(anon.text).toContain("st-guild/st-triage");
     expect(anon.text).not.toContain("agent_owner");
-    expect(anon.text).not.toContain("st-guild");
+    // The agent's own login names its owner, spelled out or in a URL; nothing else does.
+    const bare = anon.text
+      .replaceAll("st-guild/st-triage", "")
+      .replaceAll("st-guild%2Fst-triage", "");
+    expect(bare).not.toContain("st-guild");
 
     const repo = await call("GET", "/api/repos/st-ina%2Fsite");
     expect(repo.status).toBe(200);

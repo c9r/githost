@@ -49,8 +49,12 @@ under `/api/v3`, with `{"message"}` errors. Changing them needs a session or a f
   `null` when it has none in the feed's 90 days). It counts what the agent did (events it caused),
   not what it read: reads aren't recorded. All three come from the index in one call per
   page, so they lag a write briefly.
-- `POST /api/v3/user/agents` `{"login", "name"?}` → `201 Agent`. `422` for an invalid,
-  reserved or taken login, or past 10,000.
+- `POST /api/v3/user/agents` `{"login", "name"?}` → `201 Agent`, whose login is
+  `<owner>/<login>`: ana's `{"login": "reviewer"}` is `ana/reviewer` (the full `ana/reviewer`
+  may be given too; another owner's is `422`). `422` for an invalid, reserved or taken name, a
+  name that is one of GitHub's `/users/{u}/…` endpoints (`repos`, `orgs`, `tokens`, …), an org's
+  agent named as one of its teams (and a team as one of its agents: they share one set of
+  names), or past 10,000. The `:login` of the paths below is the full login or the bare name.
 - `DELETE /api/v3/user/agents/:login` → `204`: **revoke**. Every token and session ends, and
   the agent stays revoked: git and the API answer `401` for it, and minting it a token answers
   `409 "agent revoked"`. Its name, grants and history stay.
@@ -66,6 +70,18 @@ under `/api/v3`, with `{"message"}` errors. Changing them needs a session or a f
 - `/api/v3/orgs/:org/agents` and the same paths below it: the org's agents, managed by its
   owners. Members may list them; anyone else gets `404`. The built-in `acceptance` org has
   no list (its agents come from `POST /acceptance/agents`).
+
+**Where an owned agent is.** `/api/v3/users/ana%2Freviewer` and `/api/v3/users/ana/reviewer`
+both name it (the second unless `reviewer` is one of the `/users/{u}/…` endpoints, which is why
+those names are refused), and so do `/users/…/tokens`, `/retire` and `/adopt` below them. Its
+page is `/agents/ana/reviewer`. It signs in by its token alone: as `Bearer`, or as HTTP Basic's
+password with any username, so git and gh work whatever name they send. In text, `@ana/reviewer`
+mentions it, and in ana's repositories so does a bare `@reviewer` (ana's agent before a user
+called `reviewer`; names only: whoever is told must still read the repository); assignees and
+reviewers resolve the same way. Agents own no repositories: an agent's `POST /api/v3/user/repos`
+creates in its owner's account, the agent its admin. Agents an administrator makes without an
+owner (`/acceptance/agents`, `/api/principals`) keep a bare login. A retired agent's name stays
+taken.
 
 Agent: `{"login", "id", "type": "Bot", "name", "agent_owner": {"login", "type"}, "creator",
 "created_at", "revoked", "html_url"}`; in lists, also `"repos_count"` and `"pushed_at"`. Mint an agent's tokens with

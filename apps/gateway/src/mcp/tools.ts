@@ -1084,7 +1084,9 @@ const decision: StatelessTool = {
   },
 };
 
-const LOGIN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+/** A login: a bare one, or an owned agent's `owner/name`. */
+const LOGIN =
+  /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}(?:\/[A-Za-z0-9][A-Za-z0-9._-]{0,63})?$/;
 /** An option, a recommendation or an answer: one line, as front matter keeps it. */
 function choiceError(v: unknown, what: string): string | null {
   if (typeof v !== "string" || v.trim() === "")

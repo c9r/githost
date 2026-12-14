@@ -58,14 +58,16 @@ describe("agent_owner", () => {
   it("is {login, type}: an org's agent on its user, its comment and the collaborators list", async () => {
     const ina = await user("ao-ina");
     await ok("POST", "/api/orgs", { login: "ao-guild" }, ina);
-    await ok(
+    const made = await ok(
       "POST",
       "/api/v3/orgs/ao-guild/agents",
       { login: "ao-triage" },
       ina,
     );
+    expect(made.login).toBe("ao-guild/ao-triage");
+    const triage = encodeURIComponent(String(made.login));
     const O = { login: "ao-guild", type: "Organization" };
-    expect((await ok("GET", "/api/v3/users/ao-triage")).agent_owner).toEqual(O);
+    expect((await ok("GET", `/api/v3/users/${triage}`)).agent_owner).toEqual(O);
 
     await ok(
       "POST",
@@ -75,20 +77,20 @@ describe("agent_owner", () => {
     );
     const inv = await ok(
       "PUT",
-      "/api/v3/repos/ao-ina/site/collaborators/ao-triage",
+      `/api/v3/repos/ao-ina/site/collaborators/${triage}`,
       { permission: "triage" },
       ina,
     );
     assert(typeof inv.id === "number", "the invitation has no id");
     await ok(
       "PATCH",
-      `/api/v3/users/ao-triage/repository_invitations/${inv.id}`,
+      `/api/v3/users/${triage}/repository_invitations/${inv.id}`,
       undefined,
       ina,
     );
     const minted = await ok(
       "POST",
-      "/api/v3/users/ao-triage/tokens",
+      `/api/v3/users/${triage}/tokens`,
       {
         name: "t",
         permissions: { issues: "write", metadata: "read" },
@@ -132,23 +134,35 @@ describe("agent_owner", () => {
       undefined,
       ina,
     )) as J[];
-    expect(people.find((p) => p.login === "ao-triage")?.agent_owner).toEqual(O);
+    expect(
+      people.find((p) => p.login === "ao-guild/ao-triage")?.agent_owner,
+    ).toEqual(O);
   });
 
   it("an agent made before the type was kept gets it from its alarm, once", async () => {
     const ina = await user("ao-pat");
-    await ok("POST", "/api/v3/user/agents", { login: "ao-pbot" }, ina);
-    const stub = e.ACCOUNT.get(e.ACCOUNT.idFromName("ao-pbot"));
+    const made = await ok(
+      "POST",
+      "/api/v3/user/agents",
+      { login: "ao-pbot" },
+      ina,
+    );
+    expect(made.login).toBe("ao-pat/ao-pbot");
+    const stub = e.ACCOUNT.get(e.ACCOUNT.idFromName("ao-pat/ao-pbot"));
     // As an agent made before Account v5: the owner's login and id, no type.
     await runInDurableObject(stub, (_i, state: DurableObjectState) =>
       state.storage.sql.exec("UPDATE account SET owner_type = NULL"),
     );
-    expect((await ok("GET", "/api/v3/users/ao-pbot")).agent_owner).toEqual({
+    expect(
+      (await ok("GET", "/api/v3/users/ao-pat%2Fao-pbot")).agent_owner,
+    ).toEqual({
       login: "ao-pat",
       type: null,
     });
     await runDurableObjectAlarm(stub);
-    expect((await ok("GET", "/api/v3/users/ao-pbot")).agent_owner).toEqual({
+    expect(
+      (await ok("GET", "/api/v3/users/ao-pat%2Fao-pbot")).agent_owner,
+    ).toEqual({
       login: "ao-pat",
       type: "User",
     });
@@ -156,8 +170,14 @@ describe("agent_owner", () => {
 
   it("an agent whose owner is gone looks once, records that it did, and shows type null", async () => {
     const ina = await user("ao-quin");
-    await ok("POST", "/api/v3/user/agents", { login: "ao-qbot" }, ina);
-    const stub = e.ACCOUNT.get(e.ACCOUNT.idFromName("ao-qbot"));
+    const made = await ok(
+      "POST",
+      "/api/v3/user/agents",
+      { login: "ao-qbot" },
+      ina,
+    );
+    expect(made.login).toBe("ao-quin/ao-qbot");
+    const stub = e.ACCOUNT.get(e.ACCOUNT.idFromName("ao-quin/ao-qbot"));
     // As an older agent whose owner (id known) has since gone: no type, and none to find.
     await runInDurableObject(stub, (_i, state: DurableObjectState) =>
       state.storage.sql.exec(
@@ -173,7 +193,9 @@ describe("agent_owner", () => {
           .one().t,
     );
     expect(kept).toBe("");
-    expect((await ok("GET", "/api/v3/users/ao-qbot")).agent_owner).toEqual({
+    expect(
+      (await ok("GET", "/api/v3/users/ao-quin%2Fao-qbot")).agent_owner,
+    ).toEqual({
       login: "ao-gone",
       type: null,
     });

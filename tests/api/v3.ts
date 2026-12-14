@@ -52,7 +52,11 @@ interface AgentRow {
   pushed_at: string | null;
 }
 
-function run(cmd: string, args: string[], env: Record<string, string> = {}) {
+export function run(
+  cmd: string,
+  args: string[],
+  env: Record<string, string> = {},
+) {
   return new Promise<RunResult>((resolve) =>
     execFile(
       cmd,
@@ -68,7 +72,7 @@ function run(cmd: string, args: string[], env: Record<string, string> = {}) {
  * A `gh` binary: $GH_BIN, else `gh` on PATH, else GitHub's release download of GH_VERSION into
  * node_modules/.cache (checksum verified). null if none can be had (the gh checks then skip).
  */
-async function findGh() {
+export async function findGh() {
   const ghBin = process.env.GH_BIN ?? "";
   if (ghBin !== "") return existsSync(ghBin) ? ghBin : null;
   const onPath = await run("gh", ["--version"]);
@@ -1167,12 +1171,12 @@ export async function v3Checks(t: Helpers) {
       );
       eq(await status(asOlga.rest.repos.get(own)), 404, "olga has nothing");
       // Someone else's agent: its owner sees the invitation among their own, and answers for it.
-      const moBot = `v3-mobot-${stamp}`;
-      eq(
-        (await asMo.request("POST /user/agents", { login: moBot })).status,
-        201,
-        "mo's agent",
-      );
+      const moMade = await asMo.request("POST /user/agents", {
+        login: `v3-mobot-${stamp}`,
+      });
+      eq(moMade.status, 201, "mo's agent");
+      const moBot = moMade.data.login;
+      eq(moBot, `${mo.name}/v3-mobot-${stamp}`, "its full login");
       const ib = await asUma.rest.repos.addCollaborator({
         ...own,
         username: moBot,
@@ -1436,11 +1440,11 @@ export async function v3Checks(t: Helpers) {
         "cancelled: gone",
       );
       // The org's own agent joins at once.
-      const bot = `v3-iob-${stamp}`;
-      await ok("POST", `/api/v3/orgs/${io}/agents`, {
-        auth: `Bearer ${uma.token}`,
-        body: { login: bot },
-      });
+      const { login: bot } = await ok<{ login: string }>(
+        "POST",
+        `/api/v3/orgs/${io}/agents`,
+        { auth: `Bearer ${uma.token}`, body: { login: `v3-iob-${stamp}` } },
+      );
       eq(
         (await asUma.rest.orgs.setMembershipForUser({ org: io, username: bot }))
           .data.state,
@@ -1989,13 +1993,13 @@ export async function v3Checks(t: Helpers) {
     "v3 (octokit): agents: repos_count and pushed_at on the list, paged by after",
     async () => {
       // Two of uma's agents; one is a collaborator on a1. Neither has pushed.
-      const [b1, b2] = [`uma-b1-${R}`, `uma-b2-${R}`];
-      for (const login of [b1, b2])
-        eq(
-          (await asUma.request("POST /user/agents", { login })).status,
-          201,
-          `created ${login}`,
-        );
+      const [b1, b2] = await Promise.all(
+        [`uma-b1-${R}`, `uma-b2-${R}`].map(async (login) => {
+          const r = await asUma.request("POST /user/agents", { login });
+          eq(r.status, 201, `created ${login}`);
+          return r.data.login;
+        }),
+      );
       await asUma.rest.repos.addCollaborator({
         owner: org,
         repo: "a1",

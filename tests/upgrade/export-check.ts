@@ -234,26 +234,37 @@ export async function exportRestoreCheck({
   const hal = manifest.principals.hal;
   if (hal === undefined) throw new Error("the manifest has no principal hal");
   const halC = client(base, hal.token);
-  await halC.json("POST", "/api/v3/user/agents", {
-    body: { login: "tr-lead" },
-  });
+  // An owned agent's login is `owner/name`: the creation responses give the full logins.
+  const trLead = (
+    await halC.json<{ login: string }>("POST", "/api/v3/user/agents", {
+      body: { login: "tr-lead" },
+    })
+  ).login;
   const leadC = client(
     base,
-    (await c.json<{ token: string }>("POST", "/api/principals/tr-lead/token"))
-      .token,
+    (
+      await c.json<{ token: string }>(
+        "POST",
+        `/api/principals/${encodeURIComponent(trLead)}/token`,
+      )
+    ).token,
   );
-  await leadC.json("POST", "/api/v3/user/agents", {
-    body: {
-      login: "tr-kid",
-      grant: {
-        permissions: { contents: "read", metadata: "read" },
-        repositories: ["acceptance/upa"],
+  const trKid = (
+    await leadC.json<{ login: string }>("POST", "/api/v3/user/agents", {
+      body: {
+        login: "tr-kid",
+        grant: {
+          permissions: { contents: "read", metadata: "read" },
+          repositories: ["acceptance/upa"],
+        },
       },
-    },
-  });
-  await halC.json("POST", "/api/v3/orgs/uporg/agents", {
-    body: { login: "tr-org" },
-  });
+    })
+  ).login;
+  const trOrg = (
+    await halC.json<{ login: string }>("POST", "/api/v3/orgs/uporg/agents", {
+      body: { login: "tr-org" },
+    })
+  ).login;
   for (
     const t0 = Date.now();
     (await c.json<{ creator?: string }>("GET", "/api/admin/accounts/bot-b"))
@@ -320,11 +331,12 @@ export async function exportRestoreCheck({
 
     // The tree came back no wider: each agent's creator, chain and grant as they were (the accounts
     // compare above holds creator and grant by name), and tr-kid reaches upa alone.
-    const tree = (l: string) => o.json<Tree>("GET", `/api/v3/users/${l}`);
-    const kid = await tree("tr-kid");
+    const tree = (l: string) =>
+      o.json<Tree>("GET", `/api/v3/users/${encodeURIComponent(l)}`);
+    const kid = await tree(trKid);
     if (
       JSON.stringify(kid.chain?.map((x) => x.login)) !==
-      JSON.stringify(["tr-lead", "hal"])
+      JSON.stringify([trLead, "hal"])
     )
       problems.push(
         `restored on another instance: tr-kid's chain is ${JSON.stringify(kid.chain)}`,
@@ -336,7 +348,7 @@ export async function exportRestoreCheck({
       problems.push(
         `restored on another instance: tr-kid's grant is ${JSON.stringify(kid.grant)}`,
       );
-    const org = await tree("tr-org");
+    const org = await tree(trOrg);
     if (
       JSON.stringify(org.chain?.map((x) => x.login)) !== JSON.stringify(["hal"])
     )

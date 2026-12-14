@@ -96,11 +96,11 @@ export async function run(t: Helpers) {
   const ana = await ok<{ name: string; token: string }>("POST", "/api/users", {
     body: { login: `dl-ana-${R}` },
   });
-  const anaBotLogin = `dl-anabot-${R}`;
-  await ok("POST", "/api/v3/user/agents", {
-    auth: bearer(ana),
-    body: { login: anaBotLogin },
-  });
+  const { login: anaBotLogin } = await ok<{ login: string }>(
+    "POST",
+    "/api/v3/user/agents",
+    { auth: bearer(ana), body: { login: `dl-anabot-${R}` } },
+  );
   const repo = `dl-${R}`;
   await ok("POST", "/api/repos", {
     body: {
@@ -118,7 +118,7 @@ export async function run(t: Helpers) {
   });
   const minted = await ok<{ token: string }>(
     "POST",
-    `/api/v3/users/${anaBotLogin}/tokens`,
+    `/api/v3/users/${encodeURIComponent(anaBotLogin)}/tokens`,
     {
       auth: bearer(ana),
       body: {
@@ -153,7 +153,15 @@ export async function run(t: Helpers) {
     writeFileSync(join(work, `${name}.txt`), `${name}\n`);
     await git(work, "add", ".");
     await git(work, "commit", "-qm", name);
-    await git(work, "push", "-q", remote(repo, who), `${name}:${name}`);
+    // Basic for an owned agent ignores the username (and `owner/name` can't sit in a URL's userinfo).
+    const basicName = who.name.slice(who.name.lastIndexOf("/") + 1);
+    await git(
+      work,
+      "push",
+      "-q",
+      remote(repo, { name: basicName, token: who.token }),
+      `${name}:${name}`,
+    );
     await git(work, "checkout", "-q", "main");
     return (
       await ok<{ number: number }>("POST", `${V}/pulls`, {
@@ -896,7 +904,7 @@ export async function run(t: Helpers) {
 
   // ---- lead's decisions before landing step 2 ----
   await check(
-    "delegation: the gate cites the chain of a delegated approval, and the owner who gave it merges",
+    "delegation: require_merger_approval: the owner who approved its agent's change (delegated) merges it; the agent can't (405); the gate cites the chain",
     async () => {
       await ok(
         "PUT",
@@ -906,6 +914,7 @@ export async function run(t: Helpers) {
             required_pull_request_reviews: {
               required_approving_review_count: 2,
               dismiss_stale_reviews: true,
+              require_merger_approval: true,
             },
             enforce_admins: false,
             required_status_checks: null,
@@ -937,6 +946,12 @@ export async function run(t: Helpers) {
           ...as(kim),
           body: { event: "APPROVE" },
         });
+        const m = await call("PUT", `${V}/pulls/${pr}/merge`, {
+          auth: bearer(anaBot),
+          body: { merge_method: "merge" },
+        });
+        eq(m.status, 405, `the agent merges its own: ${m.text}`);
+        expect(m.text.includes("require_merger_approval"), `why: ${m.text}`);
         const ok2 = await call("PUT", `${V}/pulls/${pr}/merge`, {
           auth: bearer(anaAuth),
           body: { merge_method: "merge" },

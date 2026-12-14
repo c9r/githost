@@ -466,27 +466,31 @@ async function main() {
       await ok("PATCH", v3(`/admin/users/${pia.name}/rate_limit`), {
         body: { rate_limit: { core: 100, writes_per_minute: 100 } },
       });
-      const bot = `pia-bot-${R}`;
-      eq(
-        (
-          await call("POST", v3("/user/agents"), {
-            auth: bearer(pia),
-            body: { login: bot },
-          })
-        ).status,
-        201,
-        "agent",
-      );
-      const tok = (
-        await ok<{ token: string }>("POST", v3(`/users/${bot}/tokens`), {
-          auth: bearer(pia),
-          body: { name: "t", permissions: { metadata: "read" } },
-        })
-      ).token;
-      const set = await call("PATCH", v3(`/user/agents/${bot}`), {
+      const made = await call<{ login: string }>("POST", v3("/user/agents"), {
         auth: bearer(pia),
-        body: { rate_limit: { core: 2 } },
+        body: { login: `pia-bot-${R}` },
       });
+      eq(made.status, 201, "agent");
+      const bot = made.json.login;
+      eq(bot, `${pia.name}/pia-bot-${R}`, "the agent's full login");
+      const tok = (
+        await ok<{ token: string }>(
+          "POST",
+          v3(`/users/${encodeURIComponent(bot)}/tokens`),
+          {
+            auth: bearer(pia),
+            body: { name: "t", permissions: { metadata: "read" } },
+          },
+        )
+      ).token;
+      const set = await call(
+        "PATCH",
+        v3(`/user/agents/${encodeURIComponent(bot)}`),
+        {
+          auth: bearer(pia),
+          body: { rate_limit: { core: 2 } },
+        },
+      );
       eq(
         [set.status, set.json],
         [200, { login: bot, rate_limit: { core: 2 } }],
@@ -494,7 +498,7 @@ async function main() {
       );
       eq(
         (
-          await call("PATCH", v3(`/user/agents/${bot}`), {
+          await call("PATCH", v3(`/user/agents/${encodeURIComponent(bot)}`), {
             auth: bearer(pia),
             body: { rate_limit: { core: LIMITS.core + 1 } },
           })
@@ -507,7 +511,7 @@ async function main() {
       });
       eq(
         (
-          await call("PATCH", v3(`/user/agents/${bot}`), {
+          await call("PATCH", v3(`/user/agents/${encodeURIComponent(bot)}`), {
             auth: bearer(other),
             body: { rate_limit: { core: 1 } },
           })
@@ -529,10 +533,14 @@ async function main() {
       );
       eq(
         (
-          await call<RateCaps>("PATCH", v3(`/user/agents/${bot}`), {
-            auth: bearer(pia),
-            body: { rate_limit: null },
-          })
+          await call<RateCaps>(
+            "PATCH",
+            v3(`/user/agents/${encodeURIComponent(bot)}`),
+            {
+              auth: bearer(pia),
+              body: { rate_limit: null },
+            },
+          )
         ).json.rate_limit,
         null,
         "cleared",
@@ -573,7 +581,7 @@ async function main() {
       );
       eq(
         (
-          await call("PATCH", v3(`/user/agents/${bot}`), {
+          await call("PATCH", v3(`/user/agents/${encodeURIComponent(bot)}`), {
             auth: bearer(pia),
             body: { rate_limit: { writes_per_minute: 1 } },
           })

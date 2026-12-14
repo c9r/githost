@@ -395,49 +395,96 @@ describe("retiring, through the API", () => {
     const ines = as(
       String((await ok("POST", "/api/users", { login: "rt-ines" })).token),
     );
-    await ok("POST", "/api/v3/user/agents", { login: "rt-a1" }, ines);
+    const a1Login = String(
+      (await ok("POST", "/api/v3/user/agents", { login: "rt-a1" }, ines)).login,
+    );
+    expect(a1Login).toBe("rt-ines/rt-a1");
     const a1 = as(
-      String((await ok("POST", "/api/principals/rt-a1/token")).token),
+      String(
+        (
+          await ok(
+            "POST",
+            `/api/principals/${encodeURIComponent(a1Login)}/token`,
+          )
+        ).token,
+      ),
     );
-    await ok(
-      "POST",
-      "/api/v3/user/agents",
-      {
-        login: "rt-a2",
-        grant: {
-          permissions: { contents: "read", metadata: "read" },
-          repositories: "all",
-        },
-      },
-      a1,
+    const a2Login = String(
+      (
+        await ok(
+          "POST",
+          "/api/v3/user/agents",
+          {
+            login: "rt-a2",
+            grant: {
+              permissions: { contents: "read", metadata: "read" },
+              repositories: "all",
+            },
+          },
+          a1,
+        )
+      ).login,
     );
+    expect(a2Login).toBe("rt-ines/rt-a2");
     const a2 = as(
-      String((await ok("POST", "/api/principals/rt-a2/token")).token),
+      String(
+        (
+          await ok(
+            "POST",
+            `/api/principals/${encodeURIComponent(a2Login)}/token`,
+          )
+        ).token,
+      ),
     );
     const other = as(
       String((await ok("POST", "/api/users", { login: "rt-other" })).token),
     );
 
     expect(
-      (await call("POST", "/api/v3/users/rt-a2/retire", undefined, other))
-        .status,
+      (
+        await call(
+          "POST",
+          `/api/v3/users/${encodeURIComponent(a2Login)}/retire`,
+          undefined,
+          other,
+        )
+      ).status,
     ).toBe(403);
     expect(
-      (await call("POST", "/api/v3/users/rt-a1/retire", undefined, a2)).status,
+      (
+        await call(
+          "POST",
+          `/api/v3/users/${encodeURIComponent(a1Login)}/retire`,
+          undefined,
+          a2,
+        )
+      ).status,
     ).toBe(403);
-    const r = await call("POST", "/api/v3/users/rt-a2/retire", undefined, a1);
+    const r = await call(
+      "POST",
+      `/api/v3/users/${encodeURIComponent(a2Login)}/retire`,
+      undefined,
+      a1,
+    );
     expect(r.status, JSON.stringify(r.json)).toBe(202);
     expect(r.json).toMatchObject({
-      login: "rt-a2",
+      login: a2Login,
       revoked: true,
       cascade: { kind: "retire" },
     });
     expect((await call("GET", "/api/v3/user", undefined, a2)).status).toBe(401);
     // The alarm moves what it held (nothing here), then the cascade clears.
-    await runDurableObjectAlarm(accountStub(env, "rt-a2"));
+    await runDurableObjectAlarm(accountStub(env, a2Login));
     await until(
       async () =>
-        (await ok("GET", "/api/v3/users/rt-a2", undefined, ines)).cascade,
+        (
+          await ok(
+            "GET",
+            `/api/v3/users/${encodeURIComponent(a2Login)}`,
+            undefined,
+            ines,
+          )
+        ).cascade,
       (c) => c === null,
       "the cascade clears",
     );
@@ -448,27 +495,39 @@ describe("retiring, through the API", () => {
         [],
         [],
         [],
-        ["RT-A2", "rt-a1", "rt-ines"],
+        [a2Login.toUpperCase(), a1Login, "rt-ines"],
       ).then((d) => Object.fromEntries(d.heirs));
     expect(
-      await until(heirs, (h) => h["rt-a2"] === "rt-a1", "rt-a2's heir"),
-    ).toEqual({ "rt-a2": "rt-a1" });
+      await until(heirs, (h) => h[a2Login] === a1Login, "rt-a2's heir"),
+    ).toEqual({ [a2Login]: a1Login });
     // Its creator retired too: the next one up, a person.
     expect(
-      (await call("POST", "/api/v3/users/rt-a1/retire", undefined, ines))
-        .status,
+      (
+        await call(
+          "POST",
+          `/api/v3/users/${encodeURIComponent(a1Login)}/retire`,
+          undefined,
+          ines,
+        )
+      ).status,
     ).toBe(202);
     expect(
       await until(
         heirs,
-        (h) => h["rt-a2"] === "rt-ines",
+        (h) => h[a2Login] === "rt-ines",
         "past a retired creator",
       ),
-    ).toEqual({ "rt-a2": "rt-ines", "rt-a1": "rt-ines" });
+    ).toEqual({ [a2Login]: "rt-ines", [a1Login]: "rt-ines" });
     // For good: no restore.
     expect(
-      (await call("POST", "/api/v3/user/agents/rt-a1/restore", undefined, ines))
-        .status,
+      (
+        await call(
+          "POST",
+          `/api/v3/user/agents/${encodeURIComponent(a1Login)}/restore`,
+          undefined,
+          ines,
+        )
+      ).status,
     ).toBe(404);
   });
 });

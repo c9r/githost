@@ -206,8 +206,11 @@ async function patchUser(c: V3Ctx): Promise<Response> {
  * under the owner the route is about. A full login of another owner's agent stays as given, so
  * the owner's list (ownsAgent) refuses it.
  */
+/** An owner's agent by its full or bare name; the acceptance org's agents keep bare logins. */
 const owned = (owner: string, raw: string): string =>
-  scopedParts(raw) !== null ? raw : scopedLogin(owner, raw);
+  scopedParts(raw) !== null || owner.toLowerCase() === ACCEPTANCE_ORG
+    ? raw
+    : scopedLogin(owner, raw);
 
 export async function ownerOf(c: V3Ctx, write: boolean): Promise<Owner> {
   const org = c.params.org;
@@ -417,7 +420,10 @@ async function createAgent(c: V3Ctx): Promise<Response> {
   const raw = typeof v.login === "string" ? v.login.trim() : "";
   const given = scopedParts(raw);
   if (given !== null && given.owner.toLowerCase() !== owner.login.toLowerCase())
-    ghFail(422, `invalid login: ${raw} isn't ${owner.login}'s; give the name alone`);
+    ghFail(
+      422,
+      `invalid login: ${raw} isn't ${owner.login}'s; give the name alone`,
+    );
   const bare = given?.name ?? raw;
   if (!validAgentName(bare))
     ghFail(
@@ -671,10 +677,10 @@ async function setAgentLimit(c: V3Ctx): Promise<Response> {
   // A site administrator's person form has no owner to check (the admin token has no account).
   const owner =
     c.params.org !== undefined ? (await ownerOf(c, true)).login : me(c).login;
-  const r = await accountStub(c.env, owned(owner, param(c, "login"))).setRateLimit(
-    owner,
-    caps as Exclude<typeof caps, string>,
-  );
+  const r = await accountStub(
+    c.env,
+    owned(owner, param(c, "login")),
+  ).setRateLimit(owner, caps as Exclude<typeof caps, string>);
   if (!r.ok) ghFail(404, "Not Found");
   return ghJson({
     login: (r as { login: string }).login,

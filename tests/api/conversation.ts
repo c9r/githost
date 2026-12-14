@@ -461,20 +461,22 @@ export async function run(t: Helpers) {
   await check(
     "conversation: a Bot's comments, reviews and review comments name its owner (user.agent_owner); people's don't",
     async () => {
-      const botLogin = `cv-tm1bot-${R}`;
-      await ok("POST", "/api/v3/user/agents", {
-        ...as(tm1),
-        body: { login: botLogin },
-      });
+      const botName = `cv-tm1bot-${R}`;
+      const { login: botLogin } = await ok<{ login: string }>(
+        "POST",
+        "/api/v3/user/agents",
+        { ...as(tm1), body: { login: botName } },
+      );
+      eq(botLogin, `${tm1.name}/${botName}`, "the agent's full login");
       // Invited (tm1 owns it, not the inviter or the org); tm1 accepts for it.
       const inv = await ok<{ id: number }>(
         "PUT",
-        `${V}/collaborators/${botLogin}`,
+        `${V}/collaborators/${encodeURIComponent(botLogin)}`,
         { ...as(own), body: { permission: "push" } },
       );
       await ok(
         "PATCH",
-        `/api/v3/users/${botLogin}/repository_invitations/${inv.id}`,
+        `/api/v3/users/${encodeURIComponent(botLogin)}/repository_invitations/${inv.id}`,
         as(tm1),
       );
       // tm1 writes too: an agent does at most what its person can (V2), and the bot pushes below.
@@ -492,7 +494,7 @@ export async function run(t: Helpers) {
         );
       const minted = await ok<{ token: string }>(
         "POST",
-        `/api/v3/users/${botLogin}/tokens`,
+        `/api/v3/users/${encodeURIComponent(botLogin)}/tokens`,
         {
           ...as(tm1),
           body: {
@@ -611,7 +613,7 @@ export async function run(t: Helpers) {
         work,
         "push",
         "-q",
-        `http://${botLogin}:${encodeURIComponent(bot.token)}@127.0.0.1:${u.port}${u.pathname}`,
+        `http://${botName}:${encodeURIComponent(bot.token)}@127.0.0.1:${u.port}${u.pathname}`,
         "HEAD:refs/for/main%topic=bot-change",
       );
       const pulls = await ok<Pull[]>(

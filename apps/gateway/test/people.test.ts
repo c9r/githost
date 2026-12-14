@@ -106,7 +106,7 @@ async function collaborator(
 ) {
   const r = await ok(
     "PUT",
-    `/api/v3/repos/${repo}/collaborators/${who}`,
+    `/api/v3/repos/${repo}/collaborators/${encodeURIComponent(who)}`,
     { permission },
     by,
   );
@@ -174,8 +174,15 @@ describe("GET /repos/:o/:r/collaborators", () => {
         cy.h,
       );
     // ann's agent reads it (its person accepts for it).
-    await ok("POST", "/api/v3/user/agents", { login: "pp-bot" }, ann.h);
-    await collaborator("pp-org/app", ann.h, "pp-bot", "pull", ann.h);
+    const made = await ok(
+      "POST",
+      "/api/v3/user/agents",
+      { login: "pp-bot" },
+      ann.h,
+    );
+    const bot = String(made.json.login);
+    expect(bot).toBe("pp-ann/pp-bot");
+    await collaborator("pp-org/app", ann.h, bot, "pull", ann.h);
 
     const list = (q: string, h = bob.h) =>
       call("GET", `/api/v3/repos/pp-org/app/collaborators${q}`, undefined, h);
@@ -189,8 +196,8 @@ describe("GET /repos/:o/:r/collaborators", () => {
     );
     expect(brief(all.json)).toEqual([
       ["pp-ann", "admin", "org=admin"],
+      [bot, "read", "direct=read"],
       ["pp-bob", "maintain", "team:core=maintain,org=read"],
-      ["pp-bot", "read", "direct=read"],
       ["pp-cy", "write", "direct=write"],
     ]);
     const person = (login: string) => {
@@ -205,7 +212,7 @@ describe("GET /repos/:o/:r/collaborators", () => {
       triage: true,
       pull: true,
     });
-    expect([person("pp-bot").type, person("pp-bot").agent_owner]).toEqual([
+    expect([person(bot).type, person(bot).agent_owner]).toEqual([
       "Bot",
       { login: "pp-ann", type: "User" },
     ]);
@@ -213,7 +220,7 @@ describe("GET /repos/:o/:r/collaborators", () => {
     expect(person("pp-ann").agent_owner).toBeUndefined();
 
     expect(brief((await list("?affiliation=direct")).json), "direct").toEqual([
-      ["pp-bot", "read", "direct=read"],
+      [bot, "read", "direct=read"],
       ["pp-cy", "write", "direct=write"],
     ]);
     // Outside collaborators come from the tenant, which has each grant once the index delivers it
@@ -224,7 +231,7 @@ describe("GET /repos/:o/:r/collaborators", () => {
       "both outside collaborators in the tenant",
     );
     expect(brief(outside.json)).toEqual([
-      ["pp-bot", "read", "direct=read"],
+      [bot, "read", "direct=read"],
       ["pp-cy", "write", "direct=write"],
     ]);
     expect((await list("?affiliation=members")).status).toBe(422);
@@ -244,7 +251,7 @@ describe("GET /repos/:o/:r/collaborators", () => {
       seen.push(...pg.json.map((p) => p.login));
       next = /<([^>]*)>; rel="next"/.exec(pg.link ?? "")?.[1] ?? null;
     }
-    expect(seen).toEqual(["pp-ann", "pp-bob", "pp-bot", "pp-cy"]);
+    expect(seen).toEqual(["pp-ann", bot, "pp-bob", "pp-cy"]);
 
     // Someone who can't read the repository gets 404, as for the repository itself.
     expect((await list("", dee.h)).status).toBe(404);

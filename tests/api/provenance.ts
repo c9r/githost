@@ -100,14 +100,16 @@ export async function run(t: Helpers) {
     "/api/users",
     { body: { login: `pv-ana-${R}` } },
   );
-  const botLogin = `pv-bot-${R}`;
-  const made = await ok<{ id: number }>("POST", "/api/v3/user/agents", {
-    auth: bearer(ana),
-    body: { login: botLogin },
-  });
+  const botName = `pv-bot-${R}`;
+  const made = await ok<{ id: number; login: string }>(
+    "POST",
+    "/api/v3/user/agents",
+    { auth: bearer(ana), body: { login: botName } },
+  );
+  const botLogin = made.login;
   const minted = await ok<{ token: string }>(
     "POST",
-    `/api/v3/users/${botLogin}/tokens`,
+    `/api/v3/users/${encodeURIComponent(botLogin)}/tokens`,
     {
       auth: bearer(ana),
       body: {
@@ -122,7 +124,8 @@ export async function run(t: Helpers) {
       },
     },
   );
-  const bot = { name: botLogin, token: minted.token };
+  // Basic for an owned agent ignores the username (the token alone identifies it): the bare name serves the git URL.
+  const bot = { name: botName, token: minted.token };
   const kai = await mk("pv-kai"); // writer, not the pusher
   const rdr = await mk("pv-rdr"); // reader
   const out = await mk("pv-out"); // outsider

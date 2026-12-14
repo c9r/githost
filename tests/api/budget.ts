@@ -593,16 +593,16 @@ export async function budgetChecks(h: Helpers) {
         });
       });
       await par(range(55), async (i) => {
-        const login = `bw-oa${i}-${R}`;
-        await ok("POST", `${V}/orgs/${org}/agents`, {
-          ...bearer(owner),
-          body: { login },
-        });
+        const { login } = await ok<{ login: string }>(
+          "POST",
+          `${V}/orgs/${org}/agents`,
+          { ...bearer(owner), body: { login: `bw-oa${i}-${R}` } },
+        );
         eq(
           (
             await ok<{ state: string }>(
               "PUT",
-              `${V}/orgs/${org}/memberships/${login}`,
+              `${V}/orgs/${org}/memberships/${encodeURIComponent(login)}`,
               { ...bearer(owner), body: { role: "member" } },
             )
           ).state,
@@ -651,14 +651,14 @@ export async function budgetChecks(h: Helpers) {
         );
       });
       await par(range(55), async (i) => {
-        const login = `bw-own${i}-${R}`;
-        await ok("POST", `${V}/user/agents`, {
-          ...bearer(owner),
-          body: { login },
-        });
+        const { login } = await ok<{ login: string }>(
+          "POST",
+          `${V}/user/agents`,
+          { ...bearer(owner), body: { login: `bw-own${i}-${R}` } },
+        );
         const r = await call(
           "PUT",
-          `${V}/repos/${big}/collaborators/${login}`,
+          `${V}/repos/${big}/collaborators/${encodeURIComponent(login)}`,
           { ...bearer(owner), body: { permission: "push" } },
         );
         expect(

@@ -51,7 +51,12 @@ const ok = async (
 const user = async (login: string) =>
   as(String((await ok("POST", "/api/users", { login })).token));
 const tokenFor = async (agent: string) =>
-  as(String((await ok("POST", `/api/principals/${agent}/token`)).token));
+  as(
+    String(
+      (await ok("POST", `/api/principals/${encodeURIComponent(agent)}/token`))
+        .token,
+    ),
+  );
 /** A direct grant, accepted at once. */
 async function grant(
   repo: string,
@@ -63,7 +68,7 @@ async function grant(
   // An invitation (with an id) when the grantee has to accept; nothing when it's applied at once.
   const r: unknown = await ok(
     "PUT",
-    `/api/v3/repos/${repo}/collaborators/${login}`,
+    `/api/v3/repos/${repo}/collaborators/${encodeURIComponent(login)}`,
     { permission },
     by,
   );
@@ -75,7 +80,7 @@ async function grant(
   )
     await ok(
       "PATCH",
-      `/api/v3/users/${login}/repository_invitations/${r.id}`,
+      `/api/v3/users/${encodeURIComponent(login)}/repository_invitations/${r.id}`,
       undefined,
       acceptor,
     );
@@ -113,9 +118,16 @@ describe("an agent's grant shapes its listings", () => {
         ines,
       );
     }
-    await ok("POST", "/api/v3/user/agents", { login: "gl-lead" }, ines);
-    const lead = await tokenFor("gl-lead");
-    await ok(
+    const leadMade = await ok(
+      "POST",
+      "/api/v3/user/agents",
+      { login: "gl-lead" },
+      ines,
+    );
+    const leadLogin = String(leadMade.login);
+    expect(leadLogin).toBe("gl-ines/gl-lead");
+    const lead = await tokenFor(leadLogin);
+    const kidMade = await ok(
       "POST",
       "/api/v3/user/agents",
       {
@@ -127,7 +139,8 @@ describe("an agent's grant shapes its listings", () => {
       },
       lead,
     );
-    const kid = await tokenFor("gl-kid");
+    const kidLogin = String(kidMade.login);
+    const kid = await tokenFor(kidLogin);
     // An empty grant (a fail-closed restore's: no repositories) lists nothing.
     const made = (await ok("POST", "/api/principals", {
       name: "gl-empty",
@@ -138,7 +151,7 @@ describe("an agent's grant shapes its listings", () => {
     expect(made.restore).toEqual({ creator: "ok", grant: "empty" });
     const empty = await tokenFor("gl-empty");
     // Roles on both, docs first and gl-empty's before the others': once the others list app, those reached the index too.
-    for (const a of ["gl-empty", "gl-lead", "gl-kid"])
+    for (const a of ["gl-empty", leadLogin, kidLogin])
       for (const n of ["docs", "app"])
         await grant(`gl-ines/${n}`, a, "pull", ines, ines);
 

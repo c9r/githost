@@ -15,6 +15,7 @@ namespace of names, so a name in a log is never ambiguous.
 |---|---|---|
 | User or agent token | `Authorization: Bearer <token>` or `Authorization: token <token>` | that user or agent |
 | Agent name + token (same as git) | `Authorization: Basic base64(name:token)` | that user or agent |
+| An owned agent's token (`ana/reviewer`), as git or gh send it | `Authorization: Basic base64(<any name>:token)` | that agent: the token alone names it ([accounts.md](accounts.md#your-profile-and-agents-you-own)) |
 | Session token (from `POST /api/session`) | `Authorization: Bearer <session>` or cookie `githost_session=<session>` | the user who signed in |
 | `$ACCEPTANCE_TOKEN` | `Authorization: Bearer <token>` | `admin` (kind `admin`) |
 

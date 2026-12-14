@@ -60,7 +60,12 @@ const user = async (login: string) =>
   as(String((await ok("POST", "/api/users", { login })).token));
 /** A full-access token for an agent (the administrator's rotation, as an operator hands one over). */
 const tokenFor = async (agent: string) =>
-  as(String((await ok("POST", `/api/principals/${agent}/token`)).token));
+  as(
+    String(
+      (await ok("POST", `/api/principals/${encodeURIComponent(agent)}/token`))
+        .token,
+    ),
+  );
 /** A direct grant, accepted at once (an agent's by its owner, a person's by themselves). */
 async function grant(
   repo: string,
@@ -72,7 +77,7 @@ async function grant(
   // An invitation (with an id) when the grantee has to accept; nothing when it's applied at once.
   const r: unknown = await ok(
     "PUT",
-    `/api/v3/repos/${repo}/collaborators/${login}`,
+    `/api/v3/repos/${repo}/collaborators/${encodeURIComponent(login)}`,
     { permission },
     by,
   );
@@ -84,7 +89,7 @@ async function grant(
   )
     await ok(
       "PATCH",
-      `/api/v3/users/${login}/repository_invitations/${r.id}`,
+      `/api/v3/users/${encodeURIComponent(login)}/repository_invitations/${r.id}`,
       undefined,
       acceptor,
     );
@@ -139,7 +144,7 @@ describe("the four-level tree", () => {
     expect(lead.chain).toEqual([
       { login: "tr-ines", id: anyNumber, type: "User" },
     ]);
-    const leadT = await tokenFor("tr-lead");
+    const leadT = await tokenFor("tr-ines/tr-lead");
 
     // Level 3: an agent's agent must be given a grant…
     const none = await call(
@@ -163,10 +168,10 @@ describe("the four-level tree", () => {
     )) as J;
     expect(plat.agent_owner).toEqual({ login: "tr-ines", type: "User" });
     expect((plat.chain as J[]).map((l) => l.login)).toEqual([
-      "tr-lead",
+      "tr-ines/tr-lead",
       "tr-ines",
     ]);
-    const platT = await tokenFor("tr-plat");
+    const platT = await tokenFor("tr-ines/tr-plat");
 
     // Level 4: …within its creator's, or 422 naming the excess.
     const wider = await call(
@@ -210,15 +215,15 @@ describe("the four-level tree", () => {
       platT,
     )) as J;
     expect((d1.chain as J[]).map((l) => l.login)).toEqual([
-      "tr-plat",
-      "tr-lead",
+      "tr-ines/tr-plat",
+      "tr-ines/tr-lead",
       "tr-ines",
     ]);
     expect((d1.grant as J).repositories).toEqual(["tr-ines/app"]);
-    const d1T = await tokenFor("tr-d1");
+    const d1T = await tokenFor("tr-ines/tr-d1");
 
     // Each holds its own write; tr-ines owns the repository.
-    for (const a of ["tr-lead", "tr-plat", "tr-d1"])
+    for (const a of ["tr-ines/tr-lead", "tr-ines/tr-plat", "tr-ines/tr-d1"])
       await grant("tr-ines/app", a, "push", ines, ines);
     expect((await writeProbe("tr-ines/app", platT)).status).not.toBe(403);
     // tr-d1's grant is read: its write is refused by the grant, saying so.
@@ -226,7 +231,7 @@ describe("the four-level tree", () => {
     expect(byGrant.status).toBe(403);
     expect(JSON.stringify(byGrant.json)).toContain("grant");
     // Outside its grant's repositories: not there.
-    await grant("tr-ines/docs", "tr-d1", "pull", ines, ines);
+    await grant("tr-ines/docs", "tr-ines/tr-d1", "pull", ines, ines);
     const outside = await call(
       "GET",
       "/api/v3/repos/tr-ines/docs",
@@ -236,11 +241,11 @@ describe("the four-level tree", () => {
     expect(outside.status, JSON.stringify(outside.json)).toBe(404);
 
     // tr-lead drops to read: tr-plat, below it, now writes no more, and the refusal names tr-lead.
-    await grant("tr-ines/app", "tr-lead", "pull", ines, ines);
+    await grant("tr-ines/app", "tr-ines/tr-lead", "pull", ines, ines);
     const capped = await writeProbe("tr-ines/app", platT);
     expect(capped.status).toBe(403);
     expect(JSON.stringify(capped.json)).toContain(
-      "limited to what tr-lead can do",
+      "limited to what tr-ines/tr-lead can do",
     );
     expect(
       (await call("GET", "/api/v3/repos/tr-ines/app", undefined, platT)).status,
@@ -248,20 +253,20 @@ describe("the four-level tree", () => {
     // The permission API reports the role can() acts on, and by whom it's limited.
     const perm = (await ok(
       "GET",
-      "/api/v3/repos/tr-ines/app/collaborators/tr-plat/permission",
+      "/api/v3/repos/tr-ines/app/collaborators/tr-ines%2Ftr-plat/permission",
       undefined,
       ines,
     )) as J;
     expect([perm.role_name, perm.permission, perm.limited_by]).toEqual([
       "read",
       "read",
-      { login: "tr-lead", role_name: "read" },
+      { login: "tr-ines/tr-lead", role_name: "read" },
     ]);
     expect(
       (
         (await ok(
           "GET",
-          "/api/v3/repos/tr-ines/app/collaborators/tr-lead/permission",
+          "/api/v3/repos/tr-ines/app/collaborators/tr-ines%2Ftr-lead/permission",
           undefined,
           ines,
         )) as J
@@ -281,17 +286,22 @@ describe("the four-level tree", () => {
       "the owner listed",
     );
     const row = (l: string) => people.find((p) => p.login === l)!;
-    expect(row("tr-plat").role_name).toBe("write");
-    expect(row("tr-plat").limited_by).toEqual({
-      login: "tr-lead",
+    expect(row("tr-ines/tr-plat").role_name).toBe("write");
+    expect(row("tr-ines/tr-plat").limited_by).toEqual({
+      login: "tr-ines/tr-lead",
       role_name: "read",
     });
-    expect(row("tr-lead").limited_by).toBeNull();
+    expect(row("tr-ines/tr-lead").limited_by).toBeNull();
     expect(row("tr-ines").limited_by).toBeUndefined();
 
     // Its page: creator and chain for anyone; grant only for those near it.
-    const seen = (await ok("GET", "/api/v3/users/tr-d1", undefined, ines)) as J;
-    expect((seen.creator as J).login).toBe("tr-plat");
+    const seen = (await ok(
+      "GET",
+      "/api/v3/users/tr-ines%2Ftr-d1",
+      undefined,
+      ines,
+    )) as J;
+    expect((seen.creator as J).login).toBe("tr-ines/tr-plat");
     expect((seen.grant as J).permissions).toEqual({
       contents: "read",
       metadata: "read",
@@ -299,7 +309,7 @@ describe("the four-level tree", () => {
     const stranger = await user("tr-stranger");
     const far = (await ok(
       "GET",
-      "/api/v3/users/tr-d1",
+      "/api/v3/users/tr-ines%2Ftr-d1",
       undefined,
       stranger,
     )) as J;
@@ -316,7 +326,7 @@ describe("the four-level tree", () => {
       ines,
     );
     await ok("POST", "/api/v3/user/agents", { login: "tr-ana-lead" }, ines);
-    const leadT = await tokenFor("tr-ana-lead");
+    const leadT = await tokenFor("tr-ana/tr-ana-lead");
     await ok(
       "POST",
       "/api/v3/user/agents",
@@ -333,20 +343,20 @@ describe("the four-level tree", () => {
       },
       leadT,
     );
-    for (const a of ["tr-ana-lead", "tr-ana-rev"])
+    for (const a of ["tr-ana/tr-ana-lead", "tr-ana/tr-ana-rev"])
       await grant("tr-ana/rv", a, "push", ines, ines);
     // The rule itself, as the gate and every review path apply it.
     const { isAuthorish } = await import("../src/auth/can");
     const rev = (await ok(
       "GET",
-      "/api/v3/users/tr-ana-rev",
+      "/api/v3/users/tr-ana%2Ftr-ana-rev",
       undefined,
       ines,
     )) as J;
     const ids = (rev.chain as J[]).map((l) => l.id as number);
     const lead = (await ok(
       "GET",
-      "/api/v3/users/tr-ana-lead",
+      "/api/v3/users/tr-ana%2Ftr-ana-lead",
       undefined,
       ines,
     )) as J;
@@ -354,20 +364,20 @@ describe("the four-level tree", () => {
     assert(ownerId !== undefined, "tr-ana-rev's chain has no second link");
     const who = {
       id: rev.id as number,
-      login: "tr-ana-rev",
+      login: "tr-ana/tr-ana-rev",
       type: "Bot" as const,
       owner: "tr-ana",
       ownerId,
       chainIds: ids,
     };
     expect(
-      isAuthorish(who, { login: "tr-ana-lead", id: lead.id as number }),
+      isAuthorish(who, { login: "tr-ana/tr-ana-lead", id: lead.id as number }),
     ).toBe(true);
     expect(isAuthorish(who, { login: "tr-ana", id: ownerId })).toBe(true);
     expect(
       isAuthorish(
         { ...who, chainIds: [], owner: null, ownerId: null },
-        { login: "tr-ana-lead", id: lead.id as number },
+        { login: "tr-ana/tr-ana-lead", id: lead.id as number },
       ),
     ).toBe(false);
   });
@@ -431,14 +441,14 @@ describe("the team case", () => {
     await grant("tc-org/app", "tc-p", "push", owner, p);
 
     for (const [a, by] of [
-      ["tc-p-bot", p],
-      ["tc-q-bot", q],
-      ["tc-o-builder", owner],
+      ["tc-p/tc-p-bot", p],
+      ["tc-q/tc-q-bot", q],
+      ["tc-org/tc-o-builder", owner],
     ] as const)
       await grant("tc-org/app", a, "admin", owner, by);
-    const qT = await tokenFor("tc-q-bot");
-    const pT = await tokenFor("tc-p-bot");
-    const oT = await tokenFor("tc-o-builder");
+    const qT = await tokenFor("tc-q/tc-q-bot");
+    const pT = await tokenFor("tc-p/tc-p-bot");
+    const oT = await tokenFor("tc-org/tc-o-builder");
     // q-bot reads (Q's role), p-bot and the shared agent write (P's), none administers.
     expect((await writeProbe("tc-org/app", qT)).status).toBe(403);
     expect(
@@ -462,15 +472,15 @@ describe("the team case", () => {
       owner,
     )) as J[];
     const row = (l: string) => people.find((x) => x.login === l)!;
-    expect(row("tc-q-bot").limited_by).toEqual({
+    expect(row("tc-q/tc-q-bot").limited_by).toEqual({
       login: "tc-q",
       role_name: "read",
     });
-    expect(row("tc-p-bot").limited_by).toEqual({
+    expect(row("tc-p/tc-p-bot").limited_by).toEqual({
       login: "tc-p",
       role_name: "write",
     });
-    expect(row("tc-o-builder").limited_by).toEqual({
+    expect(row("tc-org/tc-o-builder").limited_by).toEqual({
       login: "tc-p",
       role_name: "write",
     });
@@ -482,7 +492,7 @@ describe("a person's agent from before V2", () => {
     const pat = await user("tw-pat");
     const zed = await user("tw-zed");
     await ok("POST", "/api/v3/user/agents", { login: "tw-bot" }, pat);
-    const stub = e.ACCOUNT.get(e.ACCOUNT.idFromName("tw-bot"));
+    const stub = e.ACCOUNT.get(e.ACCOUNT.idFromName("tw-pat/tw-bot"));
     // As an agent made before V2: a root, nothing walked.
     await runInDurableObject(stub, (_i, state: DurableObjectState) =>
       state.storage.sql.exec(
@@ -495,9 +505,9 @@ describe("a person's agent from before V2", () => {
       { owner: "tw-zed", name: "lib", visibility: "private" },
       zed,
     );
-    await grant("tw-zed/lib", "tw-bot", "push", zed, pat);
+    await grant("tw-zed/lib", "tw-pat/tw-bot", "push", zed, pat);
     await grant("tw-zed/lib", "tw-pat", "pull", zed, pat);
-    const botT = await tokenFor("tw-bot");
+    const botT = await tokenFor("tw-pat/tw-bot");
     // A root: its own write.
     expect((await writeProbe("tw-zed/lib", botT)).status).not.toBe(403);
 
@@ -513,7 +523,7 @@ describe("a person's agent from before V2", () => {
     await runDurableObjectAlarm(stub);
     const after = (await ok(
       "GET",
-      "/api/v3/users/tw-bot",
+      "/api/v3/users/tw-pat%2Ftw-bot",
       undefined,
       pat,
     )) as J;
