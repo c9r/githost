@@ -31,16 +31,16 @@
     "fmt:check": "oxfmt --check '**/*.ts' '**/*.tsx'"
   },
   "devDependencies": {
-    "@modelcontextprotocol/client": "2.5.0",
-    "@octokit/plugin-throttling": "^11.0.5",
-    "@octokit/rest": "^22.0.1",
-    "@types/node": "24.19.5",
-    "oxfmt": "0.82.0",
-    "oxlint": "1.97.0",
-    "oxlint-tsgolint": "7.0.2009",
-    "pixelmatch": "^7.2.0",
-    "playwright-core": "^1.65.2",
-    "pngjs": "^7.0.0",
-    "typescript": "7.0.2"
+    "@modelcontextprotocol/client": "catalog:",
+    "@octokit/plugin-throttling": "catalog:",
+    "@octokit/rest": "catalog:",
+    "@types/node": "catalog:",
+    "oxfmt": "catalog:",
+    "oxlint": "catalog:",
+    "oxlint-tsgolint": "catalog:",
+    "pixelmatch": "catalog:",
+    "playwright-core": "catalog:",
+    "pngjs": "catalog:",
+    "typescript": "catalog:"
   }
 }

@@ -5,7 +5,7 @@ to an exact version, so an upgrade that the patch no longer fits fails the insta
 dropping the patch silently. When you upgrade, check whether upstream has fixed the cause, and
 drop the patch if it has.
 
-## wrangler@4.171.1: the dev proxy doesn't log each request, and serve runs without the inspector
+## wrangler@4.173.1: the dev proxy doesn't log each request, and serve runs without the inspector
 
 **What it changes:** `wrangler dev`'s ProxyWorker gets `logRequests: false` (in
 `ProxyController.createProxyWorker`). That's the same setting wrangler already gives the user
