@@ -88,7 +88,7 @@ export const CEILINGS: Record<string, number> = {
   "orgs/[org]/settings/runners/[id].astro": 4, // the org, the runner, plus the shell's
   "settings/runners/index.astro": 4, // the runners, plus the shell's (registering adds one write)
   "settings/runners/[id].astro": 3, // the runner, plus the shell's (a write redirects before it)
-  "index.astro": 8, // the shell's calls, the review index, the feed and its marker (PUT /user/marks) in parallel, the decisions asked of you (GET /api/user/decisions); no mergeability checks on read (computed on write, pulls/mergeable.ts). Only when all of that is empty, the first run's two: your repositories and your agents (GET /repos, GET /api/v3/user/agents), fixed whatever the data
+  "index.astro": 8, // the shell's calls, the review index, the feed and its marker (PUT /user/marks) in parallel, the decisions asked of you (GET /api/user/decisions); no mergeability checks on read (computed on write, pulls/mergeable.ts). Only when nothing waits on you, the first run's two: your repositories and your agents (GET /repos, GET /api/v3/user/agents), fixed whatever the data
   "new.astro": 4,
   "notifications/index.astro": 5, // 4, +1 the threads with no repository (GET /api/v3/user/notices: messages, account notices) on the first page
   "notifications/[id].astro": 5, // the shell's, the thread, marking it read; a reply sends instead of reading (POST /api/v3/users/:login/messages)
