@@ -696,7 +696,7 @@ async function putCollaborator(c: V3Ctx): Promise<Response> {
 
 /**
  * `DELETE /repos/:owner/:repo/collaborators/:username` (admins): 204 whether or not they were one.
- * 1 call, and their home tenant drops what it holds in the same request (2 more, when one was removed).
+ * 1 call; when one was removed, the index forgets their access in the same request (hideRemoved, 3 more).
  */
 async function deleteCollaborator(c: V3Ctx): Promise<Response> {
   const name = username(c);

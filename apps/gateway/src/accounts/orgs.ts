@@ -7,7 +7,7 @@ import { hideRemoved } from "../events/tenant-reads";
 
 export type OrgRole = "member" | "owner";
 
-/** Add, change (role) or remove (null) `login`'s membership of `org`. False: wasn't a member. 2 calls; a removal also hides the org's repositories in their home tenant (hideRemoved, 2 more). */
+/** Add, change (role) or remove (null) `login`'s membership of `org`. False: wasn't a member. 2 calls; a removal also takes the org's repositories from the index at once (hideRemoved, 3 more). */
 export async function setMembership(
   env: Env,
   org: string,
