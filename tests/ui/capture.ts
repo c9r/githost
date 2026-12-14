@@ -261,12 +261,34 @@ async function webkitShot(
   { full, clip, above }: CaptureOptions,
 ): Promise<Buffer> {
   await page.evaluate(() => window.scrollTo(0, 0));
-  const shot = await page.screenshot({
-    fullPage: full === true,
-    ...(clip !== undefined ? { clip } : {}),
-    animations: "disabled",
-    caret: "hide",
-  });
+  // As the screencast path does: the viewport made as tall as the page (twice at most, for a layout
+  // that depends on the viewport's height), so lazy images load and 100vh is the page, as in Chrome's
+  // shots; then every image decoded. The page's own size is put back after.
+  const vp = page.viewportSize();
+  if (full === true && vp !== null)
+    for (let i = 0, h = vp.height; i < 2; i++) {
+      const next = await page.evaluate(() =>
+        Math.ceil(document.documentElement.scrollHeight),
+      );
+      if (next === h) break;
+      h = next;
+      await page.setViewportSize({ width: vp.width, height: h });
+    }
+  await page.evaluate(() =>
+    Promise.all(
+      [...document.images].map((img) => img.decode().catch(() => undefined)),
+    ),
+  );
+  const shot = await page
+    .screenshot({
+      fullPage: full === true,
+      ...(clip !== undefined ? { clip } : {}),
+      animations: "disabled",
+      caret: "hide",
+    })
+    .finally(async () => {
+      if (full === true && vp !== null) await page.setViewportSize(vp);
+    });
   if (above === undefined) return shot;
   const img = PNG.sync.read(shot),
     top = PNG.sync.read(above);
