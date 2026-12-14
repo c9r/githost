@@ -22,10 +22,6 @@ const BAD_CREDENTIALS = (): HttpError =>
     message: "Bad credentials",
   });
 
-/** A seal's audience: 1–5 object names, each a kind letter and an id. */
-const AUD_ENTRY = /^[airtq][1-9][0-9]{0,15}$/;
-const MAX_AUD = 5;
-
 /** What verify is asked: the raw credential (from the bearer), who the seal is for, and the request's id and meter. */
 interface CredentialVerifyParams {
   readonly credential: string;
@@ -103,22 +99,8 @@ function principalOf(
   };
 }
 
-/** Check a seal's requested audience; 400 when it isn't 1–5 well-formed object names. */
-function checkAud(aud: readonly string[]): void {
-  if (
-    aud.length < 1 ||
-    aud.length > MAX_AUD ||
-    !aud.every((a) => AUD_ENTRY.test(a))
-  )
-    throw new HttpError({
-      status: 400,
-      type: "bad_aud",
-      message: "aud: 1 to " + MAX_AUD + " object names",
-    });
-}
-
 /**
- * Verify a raw credential and mint its seal. Charges the rate limit when there's a meter; a refused
+ * Verify a raw credential and mint its seal (mintClaims checks the audience: 1-5 object names). Charges the rate limit when there's a meter; a refused
  * charge answers with no seal and the state to report. Expiry is this object's own clock + 60 s
  * (inside mintClaims): no caller supplies a time that reaches the seal.
  */
@@ -126,7 +108,6 @@ async function verify(
   access: Account.ContextAccess,
   params: CredentialVerifyParams,
 ): Promise<CredentialVerified> {
-  checkAud(params.aud);
   const token = await liveToken(access, params.credential, params.now);
   const { context } = access;
   if (
