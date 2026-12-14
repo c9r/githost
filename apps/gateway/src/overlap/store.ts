@@ -30,8 +30,12 @@ export const REMOTE_LINES = 3;
 export const API_ROWS = 50;
 /** Paths a collab.overlap event names at most. */
 export const EVENT_PATHS = 20;
-/** Other refs one push's index step checks for new overlaps (one event each, at most). */
-const EVENT_REFS = 5;
+/**
+ * Other refs one push's index step announces a new overlap with (one event each), at most. A step
+ * folds STEP_ROWS pushes, so ≤ 1,250 local joins of ≤ OVERLAP_PATHS rows. Past it a branch isn't
+ * told by event; the push's `remote:` count and GET …/overlaps still name every one.
+ */
+export const EVENT_REFS = 50;
 /** Agents one collab.watched_path_changed event names: the notify consumer's per-event cap (events/notify.ts PER_EVENT). */
 export const WATCH_PAGE = 50;
 /** Pending rows one index step folds in (a push leaves ≤ 21). */
@@ -802,7 +806,7 @@ function announce(
           .filter((s) => s.agent_kind === "agent" && s.agent !== p.name)
           .map((s) => s.agent),
       ),
-    ].slice(0, 10);
+    ]; // every one: ≤ OVERLAP_PATHS rows, and the notify consumer pages them (PER_EVENT)
     const participants = [
       ...(p.kind === "agent"
         ? [{ login: p.name, reason: "subscribed" as const, self: true }]

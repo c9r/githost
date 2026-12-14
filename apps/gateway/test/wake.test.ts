@@ -52,7 +52,7 @@ describe("waking an agent that isn't taking", () => {
         ),
       ).toEqual({
         agent: "scout",
-        authors: ["ana", "bo", "cy", "di"],
+        authors: ["ana", "bo", "cy", "di", "ed"],
         reasons: ["comment", "message"],
         at: T,
       });

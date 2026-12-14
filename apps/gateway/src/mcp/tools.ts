@@ -1153,11 +1153,17 @@ type TextMatch = {
   matches?: ({ text: string; indices: [number, number] } | null)[];
 };
 /** A file's text_matches, as GitHub shapes them, capped: the lines and where each matched. */
-function textMatches(v: unknown, budget: { left: number }): TextMatch[] {
+function textMatches(
+  v: unknown,
+  budget: { left: number; cut: boolean },
+): TextMatch[] {
   if (!Array.isArray(v)) return [];
   const out: TextMatch[] = [];
   for (const m of v as TextMatch[]) {
-    if (out.length >= MATCHES_PER_FILE || budget.left <= 0) break;
+    if (out.length >= MATCHES_PER_FILE || budget.left <= 0) {
+      budget.cut = true;
+      break;
+    }
     budget.left--;
     const fragment =
       typeof m.fragment === "string" ? m.fragment.slice(0, MAX_FRAGMENT) : "";
@@ -1176,7 +1182,7 @@ const search: Tool = {
   name: "search",
   title: "Search code",
   description:
-    "Search a repository's files, with each match's line and text (at most 5 a file, 100 in all): words match anywhere (case-insensitive), \"an exact phrase\", /a regex/, NOT term, a OR b, path:dir/, language:ts, extension:md.",
+    "Search a repository's files, with each match's line and text (at most 5 a file, 100 in all; matches_truncated says when more matched): words match anywhere (case-insensitive), \"an exact phrase\", /a regex/, NOT term, a OR b, path:dir/, language:ts, extension:md.",
   inputSchema: object(
     {
       repo: S.repo,
@@ -1212,7 +1218,7 @@ const search: Tool = {
       return failed(status, data, "search");
     const r = repoOf(a) as Exclude<ReturnType<typeof repoOf>, string>;
     const d = data as Record<string, unknown>;
-    const budget = { left: MAX_MATCHES };
+    const budget = { left: MAX_MATCHES, cut: false };
     const items = Array.isArray(d.items)
       ? (d.items as Record<string, unknown>[]).map((i) => ({
           path: i.path,
@@ -1232,6 +1238,8 @@ const search: Tool = {
         ? { path_only_files: d.path_only_files }
         : {}),
       items,
+      // Some file had more matching lines than shown (5 a file, 100 in all): read the file for the rest.
+      ...(budget.cut ? { matches_truncated: true } : {}),
       page: `${ctx.links}${r.page}/search${qs({ q: str(a, "query") })}`,
     });
   },
@@ -3761,6 +3769,9 @@ const NOTHING: Plan = { method: "GET", path: "/api/v3/rate_limit" };
 
 /** The board's column for work under way. */
 const DOING = /^(doing|in progress|in-progress|wip)$/i;
+/** Cards of the doing column, and unseen changes, the project status view lists; it counts the rest. */
+const DOING_SHOWN = 5;
+const CHANGED_SHOWN = 10;
 
 /** A project's record page, as show_project reads it (GET /api/repos/:repo/record?project=). */
 type ProjectRecord = {
@@ -3888,13 +3899,14 @@ const showProject = stateful<ProjectState>({
         : null;
     const seenAt = typeof seen === "string" ? Date.parse(seen) : Number.NaN;
     const activity = Array.isArray(rec.activity) ? rec.activity : [];
-    const changed = activity
-      .filter(
-        (c) =>
-          typeof c.date === "string" &&
-          (Number.isNaN(seenAt) || Date.parse(c.date) > seenAt),
-      )
-      .slice(0, 10)
+    const unseen = activity.filter(
+      (c) =>
+        typeof c.date === "string" &&
+        (Number.isNaN(seenAt) || Date.parse(c.date) > seenAt),
+    );
+    // The view lists the first CHANGED_SHOWN and counts the rest (Mark seen covers them too).
+    const changed = unseen
+      .slice(0, CHANGED_SHOWN)
       .map((c) => ({ subject: c.subject, date: c.date, author: c.author }));
     const newest = Math.max(
       0,
@@ -3949,7 +3961,14 @@ const showProject = stateful<ProjectState>({
                 value: c.value ?? null,
                 count: c.count ?? 0,
               })),
-              doing: (doingCol?.cards ?? []).slice(0, 5).map((c) => ({
+              // The column's count is all of its cards; the board itself may send fewer.
+              doing_more: Math.max(
+                0,
+                (typeof doingCol?.count === "number"
+                  ? doingCol.count
+                  : (doingCol?.cards ?? []).length) - DOING_SHOWN,
+              ),
+              doing: (doingCol?.cards ?? []).slice(0, DOING_SHOWN).map((c) => ({
                 title: c.title,
                 assignees: Array.isArray(c.assignees) ? c.assignees : [],
                 page:
@@ -3959,6 +3978,7 @@ const showProject = stateful<ProjectState>({
               })),
             },
       changed,
+      changed_more: unseen.length - changed.length,
       seen_at: seen,
       binding,
     };

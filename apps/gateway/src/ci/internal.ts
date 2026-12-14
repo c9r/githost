@@ -17,6 +17,7 @@
 //   POST /internal/ci/concurrency/<owner>/<name>/(runs|jobs)/<id>            concurrency.ts (≤ 2)
 //   (registering a run with `concurrency` may add 1: the runner's /cancel for the run it replaces)
 
+import { cutText } from "../text-cut";
 import { type Env, json, repoStub } from "../env";
 import { infoRefs, uploadPack, wantsV2 } from "../git";
 import { codeEngine } from "../code/engine";
@@ -305,7 +306,7 @@ export async function ciInternal(
         // An empty subject is none.
         title:
           typeof v.title === "string" && v.title !== ""
-            ? v.title.slice(0, 256)
+            ? cutText(v.title, 256)
             : undefined,
       },
       { register: true },

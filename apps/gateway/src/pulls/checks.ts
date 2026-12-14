@@ -12,6 +12,12 @@ export type HeadChecks = {
   state: "failing" | "pending" | "passing";
   /** Failing checks, required first; `url`: the status's target_url, or the check run's page (origin-relative). */
   failing: { name: string; required: boolean; url: string | null }[];
+  /**
+   * More than MAX_CONTEXTS contexts reported at the head: `state` and `failing` are of the
+   * required ones and the first 50 others (the checks page lists them all). Absent on checks
+   * stored before it was added.
+   */
+  truncated?: boolean | undefined;
 } | null;
 
 /** Contexts reported at a sha: the newest attempt's jobs, API check runs and statuses (bounded). */
@@ -30,7 +36,7 @@ export function headChecks(
       .exec<{ name: string }>(
         `SELECT DISTINCT name FROM ci_checks c WHERE head_sha = ?
            AND (c.kind = 'check' OR c.attempt = (SELECT attempt FROM ci_runs WHERE id = c.run_id))
-         UNION SELECT DISTINCT context FROM ci_statuses WHERE sha = ? LIMIT ${MAX_CONTEXTS}`,
+         UNION SELECT DISTINCT context FROM ci_statuses WHERE sha = ? LIMIT ${MAX_CONTEXTS + 1}`,
         head,
         head,
       )
@@ -39,7 +45,8 @@ export function headChecks(
   } catch {
     names = []; // no CI tables yet
   }
-  const all = [...new Set([...required, ...names])];
+  const truncated = names.length > MAX_CONTEXTS;
+  const all = [...new Set([...required, ...names.slice(0, MAX_CONTEXTS)])];
   if (all.length === 0) return null;
   const s = requiredChecksState(sql, head, all, runnerContexts(rc));
   const req = new Set(required);
@@ -66,6 +73,7 @@ export function headChecks(
           ? "pending"
           : "passing",
     failing,
+    truncated,
   };
 }
 

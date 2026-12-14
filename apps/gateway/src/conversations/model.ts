@@ -105,6 +105,12 @@ export type ParentRef = {
 export type Children = {
   /** Issues in the subtree, at any depth. */
   total: number;
+  /**
+   * The subtree has more than the count reads (conversations/read.ts SUBTREE_ROWS, 1000 issues):
+   * `total` and `counts` are of the first 1000 only. Levels past 32 aren't counted (a cycle of
+   * parents stops there too); a tree that deep is past any plan's.
+   */
+  incomplete: boolean;
   /** The subtree by state value (`""`: none), and how many of them are closed. */
   counts: Record<string, number>;
   closed: number;
@@ -120,6 +126,8 @@ export type Children = {
   more: boolean;
   /** Open direct children due after this issue (its own `due`), earliest first, ≤ 20: "2 are due after this". Empty without a date. */
   late: { id: string; title: string; due: string }[];
+  /** More open children are due after this issue than `late` lists. */
+  late_more: boolean;
   /** Children whose parent names a path this issue was renamed from: "update N links". */
   stale: { count: number; paths: string[] };
 };
@@ -154,6 +162,11 @@ export type Conversation = {
    * back to the file's creation, and for database issues.
    */
   events_earlier: "dropped" | "not_indexed" | null;
+  /**
+   * A database issue's page span had more timeline events than a page shows (4 × 50, the first
+   * by id): the rest are on GET /repos/:owner/:repo/issues/:n/events. Absent otherwise.
+   */
+  events_truncated?: boolean | undefined;
   /** All the comments, past this page too. */
   count: number;
   /** The cursor for the next page, opaque; null on the last. */

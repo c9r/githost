@@ -34,11 +34,19 @@ export interface ForkPush {
 }
 
 /**
- * Pull requests one fork branch keeps in step (the push event lists at most these). Re-syncing
- * them is at most 12 subrequests (syncForkPulls), its own collab invocation when the push also
- * moved the default branch (pulls/consumer.ts FORK_SYNC).
+ * Pull requests one invocation re-syncs: at most 12 subrequests (syncForkPulls). Past these, the
+ * rest go on as a `collab.fork_sync` envelope (1 more), FORK_PULLS_FOLLOWED at a time, as do all
+ * of them when the push also moved the default branch (pulls/consumer.ts FORK_SYNC).
  */
 export const FORK_PULLS_FOLLOWED = 3;
+
+/**
+ * Pull requests one fork branch keeps in step: the push event lists at most these (repo.ts
+ * outgoingPulls), about 80 bytes each, so 8 KB of an envelope. A branch open against more than
+ * 100 bases at once is past anything a tenant does in practice; the 101st and later are synced
+ * by the next push that names them, never silently by this one.
+ */
+export const FORK_PULLS_LISTED = 100;
 
 /**
  * Links one `repository deleted` event names, per side (outgoing pull requests of a deleted fork,
@@ -106,7 +114,8 @@ export function forkPushOf(e: RepoEvent): ForkPush | undefined {
 }
 
 /**
- * Re-sync the pull requests a fork push moved: the fork's state (1, once), then each: the base's
+ * Re-sync the first FORK_PULLS_FOLLOWED pull requests a fork push moved, and return the rest
+ * for the caller to send on (none when the branch has moved again). The fork's state (1, once), then each: the base's
  * view of the pull request and its packs (1); whether their authors can still read the fork (the
  * fork's tenant from the directory, 1, and its readersOf, 1, for all); then each: adopt (1), the new
  * revision (1). At most 1 + 3 + 2 + 3 × 2 = 12.
@@ -114,10 +123,14 @@ export function forkPushOf(e: RepoEvent): ForkPush | undefined {
  * Only while the pull request's author can read the fork: someone who opened one from a
  * repository they could read then, and can't now, gets none of its later commits (hardening.md M1).
  */
-export async function syncForkPulls(env: Env, m: ForkPush): Promise<void> {
+export async function syncForkPulls(
+  env: Env,
+  m: ForkPush,
+): Promise<ForkPush["pulls"]> {
   const fork = stubOf(env, m.fork);
   const fs = await fork.state();
-  if (fs.refs.find((r) => r.name === m.ref)?.oid !== m.head) return; // moved again: a later push carries it
+  if (fs.refs.find((r) => r.name === m.ref)?.oid !== m.head) return []; // moved again: a later push carries it
+  const rest = m.pulls.slice(FORK_PULLS_FOLLOWED);
   const due: {
     p: ForkPush["pulls"][number];
     base: ReturnType<typeof stubOf>;
@@ -141,7 +154,7 @@ export async function syncForkPulls(env: Env, m: ForkPush): Promise<void> {
       continue;
     due.push({ p, base, info });
   }
-  if (due.length === 0) return;
+  if (due.length === 0) return rest;
   const repo = m.fork; // tenants key repositories by handle too, as forkPushOf names the fork
   const t = await tenantOfRepo(env, repo);
   const readers =
@@ -177,4 +190,5 @@ export async function syncForkPulls(env: Env, m: ForkPush): Promise<void> {
     if ("error" in r)
       console.error(`fork pull ${p.base}#${p.number}: ${r.error}`);
   }
+  return rest;
 }

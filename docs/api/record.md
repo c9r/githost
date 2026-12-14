@@ -94,10 +94,10 @@ file.
   most 2000 (past that, `provenance_truncated: true` and the rest have no `provenance`; use
   `ranges` to ask for the lines you need).
 - A pull request (`GET …/pulls/{n}`; not the list): `provenance: {sessions: [{url, via, pushed_by:
-  {login, id}}], agents: [{login, id, on_behalf_of}], truncated}`: the sessions of pushes to its
+  {login, id}}], agents: [{login, id, on_behalf_of}], truncated, agents_truncated}`: the sessions of pushes to its
   head branch since it opened (≤20; then `truncated`) and of API attachments to its head commit,
   and the agents that pushed the branch (≤20, from the push that made its first head on; at most
-  the 200 updates after it are read).
+  the 200 updates after it are read; past either, `agents_truncated`).
 - `GET /api/v3/repos/{owner}/{repo}/provenance/{ref}`: one commit's provenance without the
   commit, `{sha, commit_url, pushed_by, on_behalf_of, sessions, origin?}` (≤5 subrequests). Reading
   provenance follows reading the commit (`contents: read`): readers see it; outsiders get 404.
@@ -220,11 +220,11 @@ type Record = {
   branches_truncated: boolean;
   // Both pages, for the page's project and everything below it:
   notes: { path: string; project: string | null; heading: string; last: Commit }[];   // ≤ 20 *.md changed in the default branch's last 20 commits, status files left out
-  activity: (Commit & { branch: string; project: string })[];   // ≤ 30, newest first. `project`: the deepest project it counts toward, "" the root (Activity's project). The root: across branches (gh-readonly-queue/* left out). A project: its commits and its sub-projects', on any branch
+  activity: (Commit & { branch: string; project: string })[];   // ≤ 30, newest first; `activity_more` (a project page) says it has more, in its git log. `project`: the deepest project it counts toward, "" the root (Activity's project). The root: across branches (gh-readonly-queue/* left out). A project: its commits and its sub-projects', on any branch
   for_you: { path: string; branch: string; project: string | null; line: number; text: string;
              last: Commit | null }[];   // ≤ 50, the repository's administrators only (others: [])
   decisions: Decisions | null;   // the page's project and below; null without `decisions:` (see "Decisions")
-  issues: { for_you: Card[] } | null;   // open issues assigned to this viewer, the page's project and below; null without `issues:` (see the board)
+  issues: { for_you: Card[]; for_you_more: boolean } | null;   // open issues assigned to this viewer, the page's project and below; null without `issues:` (see the board)
 };
 ```
 
@@ -393,7 +393,8 @@ folder's README, and the record's `decisions.description` is its decision folder
 
 **Assigned to you.** The record's `issues.for_you` lists the viewer's open issues in the page's
 project and below: `assignees` names them (case aside, and a leading `@` allowed), and their state
-isn't the page's schema's closed value. At most 20, newest first, as cards.
+isn't the page's schema's closed value. At most 20, newest first, as cards; `for_you_more` says
+there are more (the board, filtered by assignee, has them all).
 Any viewer who can read the repository gets their own; an anonymous one gets none. An issue
 leaves the list when its state becomes the closed one or it's reassigned, on the next push's diff.
 
@@ -926,6 +927,7 @@ type Decisions = {   // on the record summary's pages
   open: Decision[]; open_total: number;   // ≤ 20, newest first
   for_you: Decision[];                     // of those, the ones waiting on this viewer: asking them, or their own with feedback
   decided: Decision[];                     // ≤ 10, most recently decided first
+  decided_more: boolean;                   // more were decided than `decided` lists
   description: Description | null;         // the page's decision folder's README (see the board)
 };
 // GET /api/repos/:repo/decisions/<path>: 404 when the index has no decision at <path>.
@@ -945,7 +947,8 @@ type DecisionPage = Decision & {
 Signed in. Every open decision whose `for:` names the caller, in every repository the caller may
 read, oldest asked first (the adding commit's author time; when the asker isn't known, when the
 file last changed), then by repository and path. Home's Open questions reads it. A
-decision with no `for:` asks the repository's administrators on its own page, and is nobody's here.
+decision with no `for:` asks the repository's administrators on its own page, and is nobody's here. A `for:` asks its first 100 logins here; a decision naming more asks a crowd, and those past
+the 100th aren't told.
 
 ```ts
 type AskedDecisions = {
@@ -1028,7 +1031,7 @@ The second pusher always learns at push. The first learns from the event below. 
 the Repo DO's own index in the same call that updates the refs, so a push makes no extra request.
 
 **Events.** Shortly after a push (the Repo DO's alarm), the repository emits:
-- `collab.overlap` `{ref, other_ref, paths (≤20), paths_total, pr, other_pr, other: {agent, agent_kind, author}}` when two branches newly share a path. It is sent once per new shared path, not on every push, and not when the same agent changed both sides. `ref` is the pusher's branch. Each agent's notification is in its own words and its own thread: it names the *other* branch ("src/geo.ts also changed by ovb on feat/geo (pull request #1)") and links its own branch's overlaps (`subject.url` `…/overlaps?ref=fix/geo`).
+- `collab.overlap` `{ref, other_ref, paths (≤20), paths_total, pr, other_pr, other: {agent, agent_kind, author}}` when two branches newly share a path. It is sent once per new shared path, not on every push, and not when the same agent changed both sides. A push announces new overlaps with at most 50 other branches this way; past that, the `remote:` count and `GET …/overlaps` still name every one. Every agent with work on the other branch is told. `ref` is the pusher's branch. Each agent's notification is in its own words and its own thread: it names the *other* branch ("src/geo.ts also changed by ovb on feat/geo (pull request #1)") and links its own branch's overlaps (`subject.url` `…/overlaps?ref=fix/geo`).
 - `collab.watched_path_changed` `{ref, before, after, paths, page, last_page}` when a push to the default branch, or a pull request merged into it, changes a watched path: `AGENTS.md`, `CLAUDE.md`, `.github/AGENTS.md` or `CODEOWNERS`. It goes out in pages of 50 agents, covering every agent with active work in the repository.
 
 Agents get both as notifications (`GET /api/v3/notifications`, reason `subscribed`). The pusher

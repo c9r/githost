@@ -1,4 +1,5 @@
 import { RateLimited } from "./auth/meter";
+import { cutText } from "./text-cut";
 import { gitIdentity, noreplyHost } from "./accounts/git-identity";
 import { userDecisions } from "./api/user-decisions";
 import { CASCADE_BUDGET } from "./accounts/cascade";
@@ -305,7 +306,8 @@ async function commitSubject(c: Ctx, oid: string): Promise<string | null> {
       { oids: [oid] },
     );
     // No commit and an empty first line both mean no subject.
-    const subject = commit?.message.split("\n")[0]?.slice(0, 200) ?? "";
+    // GitHub's title limit is 256: a longer subject is cut, and ends in "…".
+    const subject = cutText(commit?.message.split("\n")[0] ?? "", 256);
     return subject !== "" ? subject : null;
   } catch {
     return null;

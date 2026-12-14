@@ -75,6 +75,11 @@ import {
  */
 
 /** This class's schema migrations, in the order they apply. Append only (docs/selfhost/upgrading.md). */
+/**
+ * Logins one roles() call resolves: every ancestor a collaborators page can ask about (100
+ * accounts, each a chain of at most MAX_CHAIN, 8).
+ */
+export const ROLES_MAX = 800;
 export const TENANT_MIGRATIONS: readonly Migration[] = [
   { aspect: "tenant", version: 1, name: "index", sql: tenant0001 },
   // When each retention pass is next due (src/retention.ts).
@@ -2514,8 +2519,9 @@ export class Tenant extends CountedDurableObject<Env> {
   }
 
   /**
-   * V2: each of `logins`' (lower case, ≤ 64: an agent's ancestors on a collaborators page) highest
-   * role on repository `rid` here, from every source, direct grants included; null for none. By key, ≤ 64 probes.
+   * V2: each of `logins`' (lower case, ≤ ROLES_MAX: the ancestors of a collaborators page's
+   * agents) highest role on repository `rid` here, from every source, direct grants included; null
+   * for none. By key: ≤ ROLES_MAX logins of a few local probes each.
    */
   roles(
     rid: number,
@@ -2551,7 +2557,9 @@ export class Tenant extends CountedDurableObject<Env> {
             ? [own.bot_owner]
             : []),
         ].map((l) => l.toLowerCase());
-    for (const login of logins.slice(0, 64).map((l) => l.toLowerCase())) {
+    for (const login of logins
+      .slice(0, ROLES_MAX)
+      .map((l) => l.toLowerCase())) {
       let role: ExactRole | null = owners.includes(login) ? "admin" : null;
       const d = this.sql
         .exec<{ role: string; exact: string | null }>(

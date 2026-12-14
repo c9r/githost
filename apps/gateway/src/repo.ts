@@ -143,7 +143,7 @@ import { type Owners, ownersToRequest } from "./pulls/owners";
 import { ledgerName } from "./forks/store";
 import {
   FORK_LINKS_ON_DELETE,
-  FORK_PULLS_FOLLOWED,
+  FORK_PULLS_LISTED,
   type ForkLinks,
 } from "./pulls/forks";
 import {
@@ -3909,15 +3909,18 @@ export class Repo extends CountedDurableObject<Env> {
     return ph.admitRegistering(this.sql, Date.now());
   }
 
-  /** The newest hook runs, newest first (≤ 100), the registration, and today's registrations. One call. */
-  pushHookRunList(limit: number): {
+  /** The newest hook runs (older than `before`), newest first (≤ 101), the registration, and today's registrations. One call. */
+  pushHookRunList(
+    limit: number,
+    before?: number,
+  ): {
     registration: Registration | null;
     runs: ph.RunRow[];
     registering: { count: number; limit: number; resets: number };
   } {
     return {
       registration: ph.readRegistration(this.sql),
-      runs: ph.listRuns(this.sql, limit),
+      runs: ph.listRuns(this.sql, limit, before),
       registering: ph.registeringToday(this.sql, Date.now()),
     };
   }
@@ -4062,7 +4065,7 @@ export class Repo extends CountedDurableObject<Env> {
       .exec<{ base: string; base_key: string; number: number }>(
         "SELECT base, base_key, number FROM outgoing_pulls WHERE ref = ? ORDER BY base, number LIMIT ?",
         u.ref,
-        FORK_PULLS_FOLLOWED,
+        FORK_PULLS_LISTED,
       )
       .toArray();
     return rows.length > 0 ? { outgoing_pulls: rows } : {};
@@ -4104,8 +4107,8 @@ export class Repo extends CountedDurableObject<Env> {
         // at receive), so CI starts no runner for it (ci/trigger.ts); absent when not known.
         ...(u.workflows === undefined ? {} : { has_workflows: u.workflows }),
         // Ours: this fork branch's pull requests into the network, so the router hands the push
-        // to collab's consumer (pulls/consumer.ts), which re-syncs them. At most
-        // FORK_PULLS_FOLLOWED, which keeps that consumer's invocation bounded.
+        // to collab's consumer (pulls/consumer.ts), which re-syncs them FORK_PULLS_FOLLOWED per
+        // invocation. At most FORK_PULLS_LISTED, which keeps the envelope small.
         ...this.outgoingPulls(u),
         // Ours: the repository's `pushed` hooks react to it (pushhooks/pushed.ts), so the router
         // hands it to their queue. A hook's own write never sets it: hooks can't loop.
@@ -4902,7 +4905,8 @@ export class Repo extends CountedDurableObject<Env> {
       const now = Date.now();
       const heads = this.sql
         .exec<{ id: number }>(
-          "SELECT r.id FROM reviews r JOIN issues i ON i.number = r.id WHERE r.head IN (SELECT value FROM json_each(?)) AND i.state = 'open' LIMIT 100",
+          // Every one: ≤ MAX_ATTACH commits, each the head of one open pull per base (local rows).
+          "SELECT r.id FROM reviews r JOIN issues i ON i.number = r.id WHERE r.head IN (SELECT value FROM json_each(?)) AND i.state = 'open'",
           JSON.stringify(oids),
         )
         .toArray();

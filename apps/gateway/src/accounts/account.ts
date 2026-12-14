@@ -511,6 +511,12 @@ function accountBaseline(sql: SqlStorage): void {
       revoked_at INTEGER,
       created_at INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS notice_pages (
+      event TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      url TEXT NOT NULL,
+      after TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS members (
       login_lc TEXT PRIMARY KEY,
       login TEXT NOT NULL,
@@ -661,17 +667,22 @@ export function pruneEndedTokens(sql: SqlStorage, now: number): number | null {
  * One per account (idFromName(login lowercased)), SQLite: the profile; for people and agents,
  * their tokens and sessions (hashed); for orgs, members, teams and the base role.
  */
-/** A retirement as stored: one written before `unreached` and `listed` were kept lacks them. */
-type StoredRetire = Omit<RetireState, "unreached" | "listed"> & {
+/** A retirement as stored: one written before `unreached`, `full` and `listed` were kept lacks them. */
+type StoredRetire = Omit<RetireState, "unreached" | "full" | "listed"> & {
   unreached?: number | undefined;
+  full?: number | undefined;
   listed?: boolean | undefined;
 };
 /** The stored state with its counters defaulted once: none unreached, not listed yet. */
 const storedRetire = (s: StoredRetire): RetireState => ({
   ...s,
   unreached: s.unreached ?? 0,
+  full: s.full ?? 0,
   listed: s.listed ?? false,
 });
+
+/** Narrowed repositories an agent's profile lists (GET /api/v3/users/:agent `narrowed`), newest first. */
+const NARROWED_SHOWN = 100;
 
 export class Account extends CountedDurableObject<Env> {
   // Every invocation (fetch, alarm, each RPC method) has its own subrequest budget (src/counted.ts).
@@ -857,10 +868,14 @@ export class Account extends CountedDurableObject<Env> {
     return "set";
   }
 
-  /** The account, and for an agent where its chain narrowed what it held (V2; at most 100, newest first). */
+  /**
+   * The account, and for an agent where its chain narrowed what it held (V2; at most
+   * NARROWED_SHOWN, newest first, and `narrowedMore` when there are more).
+   */
   profile():
     | (AccountInfo & {
         narrowed?: Narrowed[];
+        narrowedMore?: boolean | undefined;
         cascade?:
           | ReturnType<typeof cascadeOf>
           | ReturnType<typeof cascadeShape>;
@@ -877,7 +892,8 @@ export class Account extends CountedDurableObject<Env> {
         by_login: string;
         at: number;
       }>(
-        "SELECT repo, was, now, by_login, at FROM narrowed ORDER BY at DESC, repo LIMIT 100",
+        "SELECT repo, was, now, by_login, at FROM narrowed ORDER BY at DESC, repo LIMIT ?",
+        NARROWED_SHOWN + 1,
       )
       .toArray()
       .map((r) => ({
@@ -890,7 +906,8 @@ export class Account extends CountedDurableObject<Env> {
     const revoking = this.revokeCascade();
     return {
       ...a,
-      narrowed,
+      narrowed: narrowed.slice(0, NARROWED_SHOWN),
+      ...(narrowed.length > NARROWED_SHOWN ? { narrowedMore: true } : {}),
       ...(a.retiredAt !== null
         ? { cascade: cascadeOf(this.retireState()) }
         : revoking !== null
@@ -2047,6 +2064,7 @@ export class Account extends CountedDurableObject<Env> {
       handed: 0,
       seen: 0,
       unreached: 0,
+      full: 0,
       listed: false,
     };
     this.ctx.storage.transactionSync(() => {
@@ -2227,6 +2245,7 @@ export class Account extends CountedDurableObject<Env> {
         const page = await handPage(this.env, a, s);
         s.handed += page.handed;
         s.unreached += page.unreached;
+        s.full += page.full;
         s.seen += page.seen;
         if (page.next === null) s.phase = "done";
         else s.after = page.next;
@@ -2339,27 +2358,88 @@ export class Account extends CountedDurableObject<Env> {
   ): Promise<void> {
     const a = this.info();
     if (a === undefined) return;
-    const to =
-      a.type === "Organization"
-        ? this.sql
-            .exec<{ login: string }>(
-              "SELECT login FROM members WHERE role = 'owner' ORDER BY login_lc LIMIT ?",
-              NOTICE_RECIPIENTS,
-            )
-            .toArray()
-            .map((r) => r.login)
-        : [a.login];
-    try {
-      await notifyAccount(
-        this.env,
-        to,
-        { title, url: url ?? this.planPage() ?? "/" },
+    const notice = { title, url: url ?? this.planPage() ?? "/" };
+    if (a.type !== "Organization") {
+      await this.sendNotice([a.login], notice, event);
+      return;
+    }
+    // An org's owners, a page (NOTICE_RECIPIENTS) at a time: this call sends the first, and the
+    // alarm the rest, one a turn (noticeWork), so every owner hears however many there are.
+    const page = this.ownersAfter("");
+    await this.sendNotice(page.logins, notice, event);
+    if (page.more !== null) {
+      this.sql.exec(
+        "INSERT OR REPLACE INTO notice_pages (event, title, url, after) VALUES (?, ?, ?, ?)",
         event,
+        notice.title,
+        notice.url,
+        page.more,
       );
+      await alarmBy(this.ctx.storage, Date.now() + 1000);
+    }
+  }
+
+  /** The org's owners after `after` (a lowercased login), a page; `more`: the page's last, if more follow. */
+  private ownersAfter(after: string): {
+    logins: string[];
+    more: string | null;
+  } {
+    const rows = this.sql
+      .exec<{ login: string; login_lc: string }>(
+        "SELECT login, login_lc FROM members WHERE role = 'owner' AND login_lc > ? ORDER BY login_lc LIMIT ?",
+        after,
+        NOTICE_RECIPIENTS + 1,
+      )
+      .toArray();
+    const page = rows.slice(0, NOTICE_RECIPIENTS);
+    return {
+      logins: page.map((r) => r.login),
+      more:
+        rows.length > NOTICE_RECIPIENTS
+          ? (page.at(-1)?.login_lc ?? null)
+          : null,
+    };
+  }
+
+  private async sendNotice(
+    to: string[],
+    notice: { title: string; url: string },
+    event: string,
+  ): Promise<void> {
+    try {
+      await notifyAccount(this.env, to, notice, event);
     } catch (e) {
       // A notice is a courtesy: the warning also shows on every push and the plan page.
       console.error(`plans: notice ${event}: ${(e as Error).message}`);
     }
+  }
+
+  /** An org notice with owners left to tell (accountNotice). */
+  private noticePage():
+    | { event: string; title: string; url: string; after: string }
+    | undefined {
+    return this.sql
+      .exec<{ event: string; title: string; url: string; after: string }>(
+        "SELECT event, title, url, after FROM notice_pages ORDER BY event LIMIT 1",
+      )
+      .toArray()[0];
+  }
+
+  /** The next page of an org notice's owners (one sendBatch); re-arms while pages remain. */
+  private async noticeWork(): Promise<void> {
+    const n = this.noticePage();
+    if (n === undefined) return;
+    const page = this.ownersAfter(n.after);
+    await this.sendNotice(page.logins, { title: n.title, url: n.url }, n.event);
+    if (page.more !== null)
+      this.sql.exec(
+        "UPDATE notice_pages SET after = ? WHERE event = ?",
+        page.more,
+        n.event,
+      );
+    else this.sql.exec("DELETE FROM notice_pages WHERE event = ?", n.event);
+    if (this.noticePage() !== undefined)
+      await alarmBy(this.ctx.storage, Date.now() + 1000);
   }
 
   private async sendNotices(
@@ -2936,6 +3016,11 @@ export class Account extends CountedDurableObject<Env> {
         pending: () => settled && this.rechainAfter() !== null,
         run: () => this.rechainWork(),
       },
+      // An org notice's next page of owners (1 sendBatch).
+      {
+        pending: () => this.noticePage() !== undefined,
+        run: () => this.noticeWork(),
+      },
       // Transcripts' small parts merged (≤ 9: MERGE_PARTS gets and one put).
       {
         pending: () => TranscriptsSql.mergeDue(this.sql),
@@ -3424,15 +3509,19 @@ export class Account extends CountedDurableObject<Env> {
       .one().v;
   }
 
+  /** Members by login, `after` one; only those with `role` when it's given (filtered in the read). */
   members(
     after: string,
     limit: number,
+    role?: "member" | "owner",
   ): { login: string; role: "member" | "owner" }[] {
     this.org();
     return this.sql
       .exec<{ login: string; role: "member" | "owner" }>(
-        "SELECT login, role FROM members WHERE login_lc > ? ORDER BY login_lc LIMIT ?",
+        "SELECT login, role FROM members WHERE login_lc > ? AND (? IS NULL OR role = ?) ORDER BY login_lc LIMIT ?",
         after.toLowerCase(),
+        role ?? null,
+        role ?? null,
         limit,
       )
       .toArray();
@@ -3726,7 +3815,8 @@ export class Account extends CountedDurableObject<Env> {
         slug,
         after.toLowerCase(),
         ...wa,
-        Math.max(1, Math.min(limit, 500)),
+        // 501: a page of 500 and one more, that says there are more (api/orgs.ts pageOf).
+        Math.max(1, Math.min(limit, 501)),
       )
       .toArray();
   }
@@ -4211,7 +4301,7 @@ export class Account extends CountedDurableObject<Env> {
     const tree = new Set(a.chain.map((l) => l.login.toLowerCase()));
     if (a.ownerType !== "Organization") tree.add(a.owner.toLowerCase());
     if (trusted !== null) tree.add(trusted.toLowerCase());
-    // The agents it made, from its own list (at most the 4 authors are looked up).
+    // The agents it made, from its own list (at most WAKE_AUTHORS authors are looked up).
     if (others.length > 0)
       for (const r of this.sql
         .exec<{ login: string }>(

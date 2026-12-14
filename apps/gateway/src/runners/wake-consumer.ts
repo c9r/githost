@@ -11,7 +11,7 @@
 // wake. ≤ 4 subrequests a message, WAKE_BATCH messages: ≤ 12 an invocation. A person's Inbox
 // sends one too: it isn't an agent, and is skipped after its one call.
 import { accountStub, runnerQueueStub, type Env } from "../env";
-import type { WakeMessage } from "../events/wake";
+import { WAKE_AUTHORS, type WakeMessage } from "../events/wake";
 
 /** Something takes the agent's deliveries again, after a wake was asked for. */
 export interface TookMessage {
@@ -53,7 +53,7 @@ export async function wakeOne(
 ): Promise<WakeOutcome> {
   if (isTook(m))
     return { heard: await accountStub(env, m.agent).sessionHeard() };
-  const authors = m.authors.slice(0, 4);
+  const authors = m.authors.slice(0, WAKE_AUTHORS);
   const agent = accountStub(env, m.agent);
   let d = await agent.wakeCheck(authors, null);
   if ("ask" in d) {

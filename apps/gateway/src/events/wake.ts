@@ -20,8 +20,13 @@ import { HOOK_ACTOR } from "../pushhooks/types";
 
 /** A take within this long means the agent's session is taking: about two long-polls. */
 export const WAKE_AFTER_MS = 60_000;
-/** The most authors a wake names. */
-export const WAKE_AUTHORS = 4;
+/**
+ * The most authors a wake names: ≤ 4 KB of logins, and the consumer judges them all in local SQL
+ * (Account wakeCheck) with at most one profile read. Past it, a wake judges the first 100
+ * distinct authors of what waits; more than that many different people at once isn't the tree's
+ * own work an agent wakes for.
+ */
+export const WAKE_AUTHORS = 100;
 
 export interface WakeMessage {
   agent: string;

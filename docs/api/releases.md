@@ -74,6 +74,7 @@ Bytes live in R2 (`assets/r<repo id>/<release>/<asset>`: renames move nothing); 
 - `GET /{owner}/{repo}/releases/download/{tag}/{name}` (`browser_download_url`): the bytes, with
   any credential above (browsers: the session cookie). Downloads count in `download_count`.
 - `PATCH …/releases/assets/{asset}` `{name?, label?}`, `DELETE …/releases/assets/{asset}` → 204.
+  A `label` is at most 1,000 characters: a longer one is refused with `422` (`field: "label"`), on upload too.
 
 **Asset**: `{url, browser_download_url, id, node_id, name, label, state, content_type, size, download_count, created_at, updated_at, uploader}`.
 

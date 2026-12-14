@@ -63,6 +63,9 @@ const err = (status: number, message: string): CiError => ({
   message,
 });
 
+/** The end of a runner annotation's message cut at GitHub's 64 KB. */
+const CUT_MARK = "… (cut at 65,535 characters)";
+
 const str = (v: unknown, max: number): string | undefined =>
   typeof v === "string" ? (v.length > max ? v.slice(0, max) : v) : undefined;
 const pos = (v: unknown): number | undefined =>
@@ -115,7 +118,11 @@ export function annotation(v: unknown, strict: boolean): Annotation | string {
     end_column: ec,
     annotation_level: level as Level,
     title: str(a.title, 255),
-    message: message.length > 65_535 ? message.slice(0, 65_535) : message,
+    // The runner's (a workflow prints what it likes): cut, and says so; the API's refused above.
+    message:
+      message.length > 65_535
+        ? `${message.slice(0, 65_535 - CUT_MARK.length)}${CUT_MARK}`
+        : message,
     raw_details: str(a.raw_details, 65_535),
   };
 }

@@ -26,6 +26,25 @@ import { assetJson, type Base, releaseJson } from "./shape";
 import { bodiesHtml } from "../bodies";
 import { nodeId as gqlNodeId } from "../api/graphql/ids";
 
+/** A release asset's label, at most (characters). */
+const MAX_ASSET_LABEL = 1000;
+
+/** A label past MAX_ASSET_LABEL is refused, not cut: it's a tenant's write. Null when it's fine. */
+function labelRefusal(label: string | null | undefined): Response | null {
+  if (label === null || label === undefined || label.length <= MAX_ASSET_LABEL)
+    return null;
+  return ghError(422, "Validation Failed", {
+    errors: [
+      {
+        resource: "ReleaseAsset",
+        field: "label",
+        code: "invalid",
+        message: `label is at most ${MAX_ASSET_LABEL} characters`,
+      },
+    ],
+  });
+}
+
 /** R2's smallest multipart part (all but the last). */
 const MIN_PART = 5 << 20;
 const HEX40 = /^[0-9a-f]{40}$/;
@@ -497,6 +516,8 @@ async function reserve(
         { resource: "ReleaseAsset", field: "name", code: "missing_field" },
       ],
     });
+  const long = labelRefusal(c.url.searchParams.get("label"));
+  if (long !== null) return long;
   const contentType = c.req.headers.get("content-type");
   const out = await c.stub.reserveAsset(actorOf(c), id, {
     name,
@@ -733,8 +754,9 @@ async function patchAsset(c: V3Ctx): Promise<Response> {
     return ghError(422, "Validation Failed", {
       errors: [{ resource: "ReleaseAsset", field: "name", code: "invalid" }],
     });
-  const label =
-    typeof v.label === "string" ? v.label.slice(0, 1000) : undefined;
+  const label = typeof v.label === "string" ? v.label : undefined;
+  const long = labelRefusal(label);
+  if (long !== null) return long;
   const a = await c.stub.patchAsset(id, name, label);
   if (a === "exists")
     return ghError(422, "Validation Failed", {

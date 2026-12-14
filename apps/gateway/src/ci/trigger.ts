@@ -12,6 +12,7 @@
 // At-least-once end to end: a redelivered event gets its first dispatch (same dispatchId) back
 // from the DO, and a repeated registration of a dispatchId's workflow returns the same run.
 
+import { cutText } from "../text-cut";
 import { JOB_ACTOR } from "../auth/jobtoken";
 import { type Env, repoStub } from "../env";
 import { fullName, repoDoName, splitRepo } from "./names";
@@ -183,7 +184,7 @@ export function dispatchFor(ev: Envelope): NewDispatch | undefined {
         headRef: short(head.ref),
         action: ev.action,
         ...(typeof pr?.title === "string" && pr.title !== ""
-          ? { title: pr.title.slice(0, 256) }
+          ? { title: cutText(pr.title, 256) }
           : {}),
         // A head in another repository (a fork) runs without secrets and with a read-only token,
         // and waits for a writer's approval unless its author can write here (store.ts holdsFork).

@@ -150,6 +150,8 @@ export type RecordSummary = {
   branches_truncated: boolean;
   /** The root: recent commits across branches. A project: its work and its sub-projects', on any branch. */
   activity: Activity[];
+  /** A project page: it has more commits than PAGE_ACTIVITY (the rest are in its git log). */
+  activity_more: boolean;
   for_you: ForYou[];
   /** Decision files (`decisions:` in .githost/config; docs/API.md "Decisions"), in the page's project and below; null without `decisions:`. */
   decisions: Decisions | null;
@@ -157,8 +159,8 @@ export type RecordSummary = {
   issues: Issues | null;
 };
 
-/** Open issues assigned to the viewer, in the page's project and below, newest first, at most ASSIGNED. */
-export type Issues = { for_you: Card[] };
+/** Open issues assigned to the viewer, in the page's project and below, newest first, at most ASSIGNED; `for_you_more` past them. */
+export type Issues = { for_you: Card[]; for_you_more: boolean };
 
 /** Who decided: the commit that set `decided:` and, where githost witnessed it, who pushed that commit. */
 export type DecidedBy = {
@@ -202,8 +204,9 @@ export type Decisions = {
   open_total: number;
   /** Open decisions waiting on this viewer: they're asked to decide (`for` names them, or names nobody and they administer the repository), or they asked it and it has feedback. */
   for_you: Decision[];
-  /** Decided, most recently first, at most DECISIONS_DECIDED. */
+  /** Decided, most recently first, at most DECISIONS_DECIDED; `decided_more` past them. */
   decided: Decision[];
+  decided_more: boolean;
   /** The page's own decision folder's README; null without one. */
   description: Description | null;
 };
@@ -657,6 +660,7 @@ type Stored = Omit<
   | "decisions"
   | "issues"
   | "config"
+  | "activity_more"
 >;
 type Shaped = {
   body: Stored;
@@ -2186,6 +2190,7 @@ export function readRecord(
       branches_total: 0,
       branches_truncated: false,
       activity: [],
+      activity_more: false,
       for_you: [],
       decisions: null,
       issues: null,
@@ -2254,10 +2259,7 @@ export function readRecord(
     ...body,
     // Read from the stored config, so a summary computed before a key was listed has it too.
     config: configOf(config, issues, decisions),
-    issues:
-      issues === null
-        ? null
-        : { for_you: readAssigned(sql, viewer, page, config) },
+    issues: issues === null ? null : readAssigned(sql, viewer, page, config),
     decisions: decisions === null ? null : readDecisions(sql, viewer, page),
     computed_at: row.computed_at,
     pending: unprojected,
@@ -2265,18 +2267,22 @@ export function readRecord(
     projects: children,
     projects_total: total,
     for_you: forYou,
+    // The root's activity is the engine's window of recent commits (record.rs), not a list to page.
+    activity_more: false,
   };
   if (page === "") return common;
   // A project page: its own and its sub-projects' work on any branch, newest first, each once.
   const b = below(page, "project");
-  const activity = sql
+  const activityRows = sql
     .exec<{ body: string }>(
       `SELECT body, max(at) AS at FROM record_activity WHERE project = ? OR (${b.where}) GROUP BY sha ORDER BY at DESC, min(rowid) LIMIT ?`,
       page,
       ...b.args,
-      PAGE_ACTIVITY,
+      PAGE_ACTIVITY + 1,
     )
-    .toArray()
+    .toArray();
+  const activity = activityRows
+    .slice(0, PAGE_ACTIVITY)
     .map((r) => projected(JSON.parse(r.body) as Activity));
   return {
     ...common,
@@ -2290,6 +2296,7 @@ export function readRecord(
     branches_total: 0,
     branches_truncated: false,
     activity,
+    activity_more: activityRows.length > PAGE_ACTIVITY,
   };
 }
 
@@ -3172,8 +3179,8 @@ function readAssigned(
   viewer: Viewer,
   page: string,
   config: Parsed,
-): Card[] {
-  if (viewer.login === undefined) return [];
+): Issues {
+  if (viewer.login === undefined) return { for_you: [], for_you_more: false };
   const schema = schemaOf(sql, config, page);
   // Keys go into the JSON paths below, so only KEY's are used.
   const key = (v: string | undefined) =>
@@ -3184,7 +3191,7 @@ function readAssigned(
   const range = below(page, "project");
   const first = (front: string, k: string) =>
     `COALESCE(json_extract(${front}, '$."${k}"[0]'), json_extract(${front}, '$."${k}"'))`;
-  const rows = sql
+  const all = sql
     .exec<{
       path: string;
       project: string;
@@ -3204,9 +3211,11 @@ function readAssigned(
       ...range.args,
       closed,
       viewer.login.toLowerCase(),
-      ASSIGNED,
+      ASSIGNED + 1,
     )
     .toArray();
+  const more = all.length > ASSIGNED;
+  const rows = all.slice(0, ASSIGNED);
   const talk = commentsOf(
     sql,
     rows.map((r) => r.path),
@@ -3219,7 +3228,7 @@ function readAssigned(
     key(schema?.due) ?? "due",
   );
   const active = activeOf(sql, rows);
-  return rows.map((r) => {
+  const cards = rows.map((r): Card => {
     const front = JSON.parse(r.front) as Record<string, unknown>;
     const one = (k: string | undefined) =>
       k === undefined ? null : (strings(front[k])[0] ?? null);
@@ -3250,6 +3259,7 @@ function readAssigned(
       schema: null,
     };
   });
+  return { for_you: cards, for_you_more: more };
 }
 
 // ---- decisions (docs/API.md "Decisions"; migrations/record/0004-decisions.sql) ----
@@ -3410,17 +3420,20 @@ function readDecisions(
       ...range.args,
     )
     .one().n;
+  // One past the page's decided ones, to say there are more (decided_more).
+  const decided = rows(
+    `NOT ${open}`,
+    "d.decided_at IS NULL, d.decided_at DESC, d.path",
+    DECISIONS_DECIDED + 1,
+  );
   return {
     open: openRows,
     open_total: total,
     for_you: openRows.filter(
       (d) => askedOf(d, viewer) || feedbackFor(d, viewer),
     ),
-    decided: rows(
-      `NOT ${open}`,
-      "d.decided_at IS NULL, d.decided_at DESC, d.path",
-      DECISIONS_DECIDED,
-    ),
+    decided: decided.slice(0, DECISIONS_DECIDED),
+    decided_more: decided.length > DECISIONS_DECIDED,
     description: readDescription(sql, "decision_readme", page),
   };
 }

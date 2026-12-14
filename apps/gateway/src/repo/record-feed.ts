@@ -25,14 +25,20 @@ import type { Asker, Decision } from "./record";
 
 /** The notify-deliver message type (events/notify.ts notifyDeliverConsumer). */
 export const RECORD_FEED = "githost.record_feed";
-/** Logins one decision's `for:` feeds at most (the rest aren't told). */
-export const FOR_LOGINS = 20;
+/**
+ * Logins one decision's `for:` feeds at most. A pass holds at most 500 decisions (a diff's files),
+ * so at most 50,000 local rows. A `for:` naming more than this asks a crowd, not deciders: the
+ * rest aren't told, and docs/api/record.md says so.
+ */
+export const FOR_LOGINS = 100;
 /** Entries one message carries at most: a card is at most ~6 KB, well under the 128 KB message limit. */
 export const FEED_ENTRIES = 10;
 /** Messages one send carries at most (one sendBatch). */
 export const FEED_MESSAGES = MAX_BATCH_MESSAGES;
 /** Pending rows one send reads at most. */
 const FEED_READ = FEED_MESSAGES * FEED_ENTRIES;
+/** Names a card shows of its `for:` (display: everyone named is asked, up to FOR_LOGINS). */
+const CARD_FOR = 20;
 /** Characters a card's text field keeps, and the options it lists. */
 const TEXT = 300;
 const OPTIONS = 10;
@@ -126,7 +132,7 @@ export function cardOf(d: Decision): DecisionCard {
   return {
     project: d.project,
     title: clip(d.title),
-    for: d.for.slice(0, FOR_LOGINS).map(clip),
+    for: d.for.slice(0, CARD_FOR).map(clip),
     asked_by:
       d.asked_by === null
         ? null

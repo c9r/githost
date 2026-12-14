@@ -1,4 +1,5 @@
 // CI state, inside the Repo DO (shared decision 4: the Repo DO holds checks). The Repo DO's one
+import { cutText } from "../text-cut";
 import { isJsonObject, type Json, type JsonObject } from "../json";
 // delegating method, `ci(op, args)`, lands in `ciOp` here, so repo.ts barely changes.
 //
@@ -739,7 +740,7 @@ export class CiStore {
       "UPDATE ci_dispatches SET tries = ?, next_at = ?, error = ? WHERE id = ?",
       d.tries + 1,
       now + retryDelay(d.tries + 1),
-      error.slice(0, 500),
+      cutText(error, 500),
       id,
     );
     await this.armWatchdog();
@@ -1607,7 +1608,7 @@ export class CiStore {
     this.tx(() => {
       this.sql.exec(
         "UPDATE ci_dispatches SET state = 'failed', next_at = NULL, error = ? WHERE id = ?",
-        message.slice(0, 500),
+        cutText(message, 500),
         id,
       );
       const r = d.run_id === null ? undefined : this.runRow(d.run_id);
@@ -2187,7 +2188,7 @@ export class CiStore {
         this.sql.exec(
           "UPDATE ci_dispatches SET tries = tries + 1, next_at = ?, error = ? WHERE id = ? AND state = 'pending'",
           Date.now() + retryDelay(d.tries + 1),
-          error.slice(0, 500),
+          cutText(error, 500),
           d.id,
         );
     }

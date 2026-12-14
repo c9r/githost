@@ -1,10 +1,13 @@
 // Queue consumers hold their batch bounds in code, not only in wrangler's max_batch_size (issue
 // queue-batch-caps-in-code): a batch larger than configured is worked up to the bound and the rest
 // retried, so an invocation's subrequests stay fixed whatever the runtime hands it.
-import { env } from "cloudflare:test";
+import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { Budget, budgeted, runWith } from "../src/budget";
+import { repoStub } from "../src/env";
 import { BINDINGS } from "../src/index";
+import { FORK_PULLS_FOLLOWED } from "../src/pulls/forks";
+import type { Repo } from "../src/repo";
 import type { QueueBody, RepoEvent } from "../src/events/emit";
 import { collabConsumer, FORK_SYNC } from "../src/pulls/consumer";
 import { consume, MAX_BATCH } from "../src/search/consumer";
@@ -87,5 +90,62 @@ describe("queue consumers bound their batches in code", () => {
     expect(sent).toEqual([{ ...body, type: FORK_SYNC }]);
     // The commit read (this repository has none: 1) and the send; no fork re-sync here.
     expect(budget.used).toBe(2);
+  });
+
+  it("a fork branch's pull requests past FORK_PULLS_FOLLOWED go on as one more fork_sync naming only them", async () => {
+    const head = "c".repeat(40);
+    await runInDurableObject(repoStub(env, "qc-org/fork5"), async (r: Repo) => {
+      r["sql"].exec(
+        "INSERT OR REPLACE INTO refs (name, oid) VALUES ('refs/heads/fx', ?)",
+        head,
+      );
+    });
+    const sent: QueueBody[] = [];
+    const queue: { send(body: QueueBody): Promise<unknown> } = {
+      send: async (b) => void sent.push(b),
+    };
+    const pulls = Array.from({ length: 8 }, (_, i) => ({
+      base: "qc-org/gone",
+      base_key: "k",
+      number: i + 1,
+    }));
+    const body = push("qc-org/fork5", {
+      payload: {
+        ref: "refs/heads/fx",
+        before: "a".repeat(40),
+        after: head,
+        default_branch: "main",
+        created: false,
+        deleted: false,
+        outgoing_pulls: pulls,
+      },
+    });
+    const run = async (b: QueueBody): Promise<number> => {
+      const budget = new Budget(100);
+      const m = fakeMessage<QueueBody>(b);
+      await runWith(budget, () =>
+        collabConsumer(
+          fakeBatch("githost-collab", [m]),
+          budgeted(envWith({ COLLAB_QUEUE: queue }), budget, BINDINGS),
+        ),
+      );
+      expect(m.acked).toBe(true);
+      return budget.used;
+    };
+    // The fork's state 1; each base gone: its lookup and the fork's unlink 2 × 3; the send 1.
+    expect(await run(body)).toBe(1 + 2 * FORK_PULLS_FOLLOWED + 1);
+    expect(sent).toHaveLength(1);
+    const next = sent[0] as RepoEvent;
+    expect(next.type).toBe(FORK_SYNC);
+    expect(
+      (next.payload as { outgoing_pulls: typeof pulls }).outgoing_pulls,
+    ).toEqual(pulls.slice(FORK_PULLS_FOLLOWED));
+    await run(next);
+    expect(
+      (sent[1] as RepoEvent).payload as { outgoing_pulls: typeof pulls },
+    ).toMatchObject({ outgoing_pulls: pulls.slice(2 * FORK_PULLS_FOLLOWED) });
+    // The last two: nothing left to send.
+    await run(sent[1]!);
+    expect(sent).toHaveLength(2);
   });
 });

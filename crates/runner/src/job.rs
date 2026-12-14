@@ -141,6 +141,8 @@ const MAX_ANNOTATIONS: usize = 1000;
 const ANNOTATION_BATCH: usize = 50;
 /// Longest annotation message sent (GitHub's limit is 64 KB).
 const ANNOTATION_MESSAGE_MAX: usize = 4096;
+/// How a cut annotation message ends (the whole line is in the job's log).
+const ANNOTATION_CUT_MARK: &str = "… (cut at 4096 bytes; the log has it all)";
 
 /// Uploads one part (number, bytes) of a multipart upload.
 type PutPart<'a> = dyn Fn(u32, &[u8]) -> Result<UploadedPart, String> + 'a;
@@ -232,6 +234,14 @@ pub const MAX_TIMEOUT_MINUTES: f64 = 360.0;
 fn minutes(v: &Value) -> Option<Duration> {
     let m = expr::to_number(v);
     (m.is_finite() && m > 0.0).then(|| Duration::from_secs_f64(m.min(MAX_TIMEOUT_MINUTES) * 60.0))
+}
+
+/// The log line a `timeout-minutes` past MAX_TIMEOUT_MINUTES gets, saying it was lowered; none otherwise.
+fn clamp_note(what: &str, v: &Value) -> Option<String> {
+    let m = expr::to_number(v);
+    (m > MAX_TIMEOUT_MINUTES).then(|| {
+        format!("{what}: {m} is over the limit of {MAX_TIMEOUT_MINUTES} minutes; it runs for at most {MAX_TIMEOUT_MINUTES}")
+    })
 }
 
 /// `NAME=value` lines and `NAME<<DELIM` heredocs, as GITHUB_ENV and GITHUB_OUTPUT hold them.
@@ -457,7 +467,12 @@ impl Runner<'_> {
         }
         let timeout = match &job.timeout_minutes {
             Some(v) => match expr::eval_deep(v, &scope1) {
-                Ok(v) => minutes(&v).unwrap_or(Duration::from_secs(MAX_TIMEOUT_MINUTES as u64 * 60)),
+                Ok(v) => {
+                    if let Some(note) = clamp_note(&format!("jobs.{}.timeout-minutes", job.id), &v) {
+                        self.line(&note);
+                    }
+                    minutes(&v).unwrap_or(Duration::from_secs(MAX_TIMEOUT_MINUTES as u64 * 60))
+                }
                 Err(e) => return fail(self, &format!("timeout-minutes: {e}")),
             },
             None => Duration::from_secs(MAX_TIMEOUT_MINUTES as u64 * 60),
@@ -503,7 +518,12 @@ impl Runner<'_> {
             self.step_outputs = Map::new();
 
             let step_timeout = match &step.timeout_minutes {
-                Some(v) => expr::eval_deep(v, &scope).ok().and_then(|v| minutes(&v)),
+                Some(v) => expr::eval_deep(v, &scope).ok().and_then(|v| {
+                    if let Some(note) = clamp_note(&format!("steps[{number}].timeout-minutes"), &v) {
+                        self.line(&note);
+                    }
+                    minutes(&v)
+                }),
                 None => None,
             };
             let step_deadline = step_timeout.map_or(deadline, |t| deadline.min(Instant::now() + t));
@@ -1044,11 +1064,12 @@ impl Runner<'_> {
         let end_col = num("endColumn").filter(|_| one_line);
         let mut message = mask(&unescape_data(data));
         if message.len() > ANNOTATION_MESSAGE_MAX {
-            let mut cut = ANNOTATION_MESSAGE_MAX;
+            let mut cut = ANNOTATION_MESSAGE_MAX - ANNOTATION_CUT_MARK.len();
             while !message.is_char_boundary(cut) {
                 cut -= 1;
             }
             message.truncate(cut);
+            message.push_str(ANNOTATION_CUT_MARK);
         }
         if message.is_empty() {
             message = cmd.into();
@@ -1547,6 +1568,8 @@ mod tests {
         // Huge values used to panic in from_secs_f64; now they're the cap too.
         assert_eq!(minutes(&json!(1e300)), Some(Duration::from_secs(360 * 60)));
         assert_eq!(minutes(&json!(0)), None);
+        assert!(clamp_note("timeout-minutes", &json!(100000)).is_some_and(|n| n.contains("over the limit of 360")));
+        assert_eq!(clamp_note("timeout-minutes", &json!(360)), None);
         assert_eq!(minutes(&json!("nope")), None);
     }
 
