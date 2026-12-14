@@ -23,6 +23,7 @@ import { servePort } from "../port.ts";
 import { auditCheck, installRecorder } from "./budget.ts";
 import { must } from "./types.ts";
 import type { CallOpts, Helpers, ShResult } from "./types.ts";
+import { serveSlot } from "../../scripts/serve-slots.ts";
 
 /** A principal made through POST /acceptance/agents or /api/users: its name and token. */
 interface Account {
@@ -194,6 +195,7 @@ async function ok<T = unknown>(
 
 async function serve() {
   const log = createWriteStream(join(tmp, "serve.log"));
+  await serveSlot();
   const child = spawn("pnpm", ["acceptance:serve"], {
     cwd: root,
     env: {

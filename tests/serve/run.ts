@@ -32,6 +32,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { lock, targetDir } from "../../scripts/build.ts";
 import { servePort } from "../port.ts";
+import { serveSlot } from "../../scripts/serve-slots.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const PORT = await servePort();
@@ -114,6 +115,7 @@ const engineBin = join(targetDir, "release/githost-engine");
 if (existsSync(engineBin)) rmSync(engineBin);
 
 const log = createWriteStream(join(tmp, "serve.log"));
+await serveSlot();
 const child = spawn(process.execPath, [join(root, "scripts/serve.ts")], {
   cwd: root,
   // The bin cache off: cargo must build the engine, which is what this checks.
@@ -350,6 +352,7 @@ await check(
     writeFileSync(fake, "#!/bin/sh\necho src-000000000000000000000000\n");
     chmodSync(fake, 0o755);
     symlinkSync(join(root, "apps/web/dist"), join(pre, "web"));
+    await serveSlot();
     const c = spawn(process.execPath, [join(root, "scripts/serve.ts")], {
       cwd: root,
       env: {

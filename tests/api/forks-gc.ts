@@ -24,6 +24,7 @@ import { servePort } from "../port.ts";
 import { startFakeRunner } from "./fake-runner.ts";
 import type { ChildProcess } from "node:child_process";
 import type { ShResult } from "./types.ts";
+import { serveSlot } from "../../scripts/serve-slots.ts";
 
 /** GET /api/v3/repos/:repo/forks/network: the pack ledger. */
 interface Network {
@@ -155,6 +156,7 @@ async function until<T>(
 
 async function serve(): Promise<ChildProcess> {
   const log = createWriteStream(join(tmp, "serve.log"));
+  await serveSlot();
   const child = spawn("pnpm", ["acceptance:serve"], {
     cwd: root,
     env: {

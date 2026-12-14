@@ -30,6 +30,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { servePort } from "../port.ts";
 import { toolPath } from "./fetch-pinned.ts";
+import { serveSlot } from "../../scripts/serve-slots.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const SERVE = process.argv.includes("--serve");
@@ -344,6 +345,7 @@ const PORT = await servePort();
 const BASE = `http://127.0.0.1:${PORT}`;
 {
   const log = createWriteStream(join(tmp, "serve.log"));
+  await serveSlot();
   const child = spawn("pnpm", ["acceptance:serve"], {
     cwd: root,
     env: {

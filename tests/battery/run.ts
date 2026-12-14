@@ -35,6 +35,7 @@ import { fileURLToPath } from "node:url";
 import { performance } from "node:perf_hooks";
 import { randomBytes } from "node:crypto";
 import { servePort } from "../port.ts";
+import { serveSlot } from "../../scripts/serve-slots.ts";
 
 const SERVE = process.argv.includes("--serve");
 // --serve: PORT if given (and free; taken stops the run), else a free port, and a fresh token
@@ -452,7 +453,9 @@ async function earlyRequest(isReady: () => boolean): Promise<EarlyResult> {
   });
 }
 
-function startServer(logPath: string): Promise<ChildProcess> {
+async function startServer(logPath: string): Promise<ChildProcess> {
+  // A machine-wide serve slot first (scripts/serve-slots.ts): the wait isn't the start-up's time.
+  await serveSlot();
   return new Promise<ChildProcess>((resolve, reject) => {
     const child = spawn("pnpm", ["acceptance:serve"], {
       cwd: REPO_ROOT,

@@ -46,6 +46,7 @@ import { snapshot, compare } from "./snapshot.ts";
 import { exercise } from "./exercise.ts";
 import { schemaDrift } from "./schema.ts";
 import { exportRestoreCheck } from "./export-check.ts";
+import { serveSlot } from "../../scripts/serve-slots.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "../..");
@@ -185,6 +186,7 @@ async function serve(
     env.CARGO_TARGET_DIR = join(cache, "target");
   }
   const logPath = join(work, `serve-${label}.log`);
+  await serveSlot();
   const child = spawn(process.execPath, [script(checkout, "serve")], {
     cwd: checkout,
     env,
