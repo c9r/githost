@@ -330,7 +330,8 @@ export const QUEUE_CEILINGS: Record<string, number> = {
   // The merge queue's steps (pulls/queue.ts), one entry each: build = queueBuildJob, engine merge,
   // queueBuilt; land = queueLandJob ‖ authorizeAs (3), the enqueuer's path check's changed paths
   // (engine) 1, queueLand; enqueue and tick one Repo DO call.
-  "collab.queue.build": 3,
+  // build + push hooks: a Loader call, the code on a cold isolate, a refused group's pack delete.
+  "collab.queue.build": 6,
   "collab.queue.land": 6,
   "collab.queue.enqueue": 1,
   "collab.queue.tick": 1,

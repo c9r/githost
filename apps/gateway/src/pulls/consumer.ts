@@ -23,6 +23,7 @@
 import { gitIdentity, noreplyHost } from "../accounts/git-identity";
 import { parseRepo } from "../accounts/names";
 import { engineFetch } from "../budget";
+import { ZERO_ID } from "../wire";
 import type { Env } from "../env";
 import { repoStub } from "../env";
 import { authorizeAs } from "../auth/authorize";
@@ -35,6 +36,9 @@ import type { Owners } from "./owners";
 import { REF_PATHS } from "../overlap/store";
 import { type BuildResult, headCommit, type QueueStep } from "./queue";
 import type { MergeableStep } from "./mergeable";
+import { deletePacks } from "../packstore";
+import type { PushHooksWrite } from "../pushhooks/types";
+import { judgeWrite } from "../pushhooks/write";
 
 /** Commits read per default-branch push (the newest first); more are left unreferenced. */
 export const MAX_PUSH_COMMITS = 100;
@@ -344,7 +348,8 @@ async function mergeableStep(
 /**
  * One merge queue step (pulls/queue.ts). Every DO half checks the entry's generation, so a
  * step that's stale (the queue moved on) or delivered twice does nothing.
- * - build: queueBuildJob 1, engine merge 1, queueBuilt 1 = 3. On an engine failure, queueBuilt
+ * - build: queueBuildJob 1, engine merge 1, queueBuilt 1 = 3; push hooks +1 Loader, +1 the code
+ *   on a cold isolate, +1 the pack's delete when they refuse = 6. On an engine failure, queueBuilt
  *   counts the attempt and the message is retried (each delivery is its own invocation).
  * - land: queueLandJob 1 ‖ the enqueuer's grants 3, the changed paths when a path check needs
  *   them (engine 1), then queueLand 1 = 6.
@@ -397,6 +402,7 @@ async function queueStep(env: Env, e: RepoEvent): Promise<void> {
   if (job === undefined) return;
   let result: BuildResult;
   let pack: { key: string; objects: number; bytes: number } | null = null;
+  let hookWrite: PushHooksWrite | undefined;
   try {
     const res = await engineFetch(
       env,
@@ -427,6 +433,20 @@ async function queueStep(env: Env, e: RepoEvent): Promise<void> {
           ),
           // The host's clock (the ref log's and events'), not the engine machine's.
           now: Math.floor(Date.now() / 1000),
+          // Push hooks: the change lists for the base's move to this group.
+          ...(job.hooks !== null
+            ? {
+                hooks: {
+                  ref: job.hooks.ref,
+                  ...(job.hooks.spec !== undefined
+                    ? { spec: job.hooks.spec }
+                    : {}),
+                  ...(job.hooks.head !== undefined
+                    ? { head: job.hooks.head }
+                    : {}),
+                },
+              }
+            : {}),
         }),
       },
     );
@@ -456,12 +476,46 @@ async function queueStep(env: Env, e: RepoEvent): Promise<void> {
           ],
         };
         if ("pack" in v) pack = v.pack;
+        // Push hooks judge the base's move to the group, as they would a merge (pulls/merge.ts):
+        // as no admin, since no one's authorization is read here.
+        if (job.hooks !== null) {
+          const [headRef, headTip] = job.hooks.head ?? [];
+          const verdict = await judgeWrite(
+            {
+              env,
+              repoKey: job.key,
+              reg: job.hooks.reg,
+              packs: job.packs,
+              update: { ref: job.base, old: job.ours, new: v.oid },
+              head:
+                headRef === undefined
+                  ? null
+                  : { ref: headRef, oid: headTip ?? ZERO_ID },
+              pusher: { name: job.enqueuer.name, kind: job.enqueuer.kind },
+              admin: false,
+              bundleCode: async (bundle) => {
+                const code = await stub.pushHookBundle(bundle);
+                if (code === null)
+                  throw new Error("the registration changed meanwhile");
+                return code;
+              },
+            },
+            v.hooks ?? { error: "the engine's merge didn't answer them" },
+          );
+          hookWrite = verdict.write;
+          if (verdict.refused !== null) {
+            result = { ok: false, refused: verdict.refused };
+            if (pack !== null)
+              await deletePacks(env, [pack.key]).catch(() => {});
+            pack = null;
+          }
+        }
       }
     }
   } catch (err) {
     result = { ok: false, error: (err as Error).message };
   }
-  const r = await stub.queueBuilt(p.number, p.gen, result, pack);
+  const r = await stub.queueBuilt(p.number, p.gen, result, pack, hookWrite);
   if ("error" in r)
     throw new Error(`merge queue build ${rn.full}#${p.number}: ${r.error}`);
   // The engine failed and the entry has attempts left: the queue delivers the step again.

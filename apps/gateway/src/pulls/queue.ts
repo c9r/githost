@@ -856,6 +856,8 @@ export interface BuildJob {
   /** The author's account id (reviews.author_id; null: not known), for its commit email. */
   authorId: number | null;
   enqueuer: Actor;
+  /** The base the group lands on (push hooks judge its move: pulls/consumer.ts). */
+  base: string;
 }
 
 /** What the engine needs to build entry `n`'s group at generation `gen`, or undefined when stale. */
@@ -902,6 +904,7 @@ export function buildJob(
     author: p.author,
     authorId: p.author_id,
     enqueuer: enqueuerOf(sql, e),
+    base: e.base,
   };
 }
 
@@ -936,7 +939,9 @@ export type BuildResult =
       made: string[];
     }
   | { ok: false; conflicts: string[] }
-  | { ok: false; error: string };
+  | { ok: false; error: string }
+  /** A push hook refused the group (pushhooks/): git's lines. */
+  | { ok: false; refused: string };
 
 /**
  * The engine built (or couldn't build) entry `n`'s group. Stale (another generation, or not
@@ -971,6 +976,13 @@ export function built(
         ? `conflicts with the pull requests ahead of it: ${r.conflicts.slice(0, 5).join(", ")}`
         : null,
     );
+    schedule(db.sql, e.base, now);
+    return "removed";
+  }
+  // A push hook refused the group's move of the base: a rule of the repository, so GitHub's
+  // BRANCH_PROTECTIONS, with the hook's lines as the entry's detail.
+  if (!r.ok && "refused" in r) {
+    remove(db, null, e, "BRANCH_PROTECTIONS", now, r.refused);
     schedule(db.sql, e.base, now);
     return "removed";
   }
