@@ -3718,6 +3718,39 @@ export class Account extends CountedDurableObject<Env> {
     return { runner: s.runner, agent: a.login, owner: a.owner, state: s.state };
   }
 
+  /**
+   * Set a live session's goal (and first words) anew: an act like the start, recorded as when and
+   * by whom. The session as it is now, with its runner and owner, for the caller to wake it if
+   * it's asleep. No calls.
+   */
+  setSessionGoal(
+    id: string,
+    by: SessionCaller,
+    goal: Goal | null,
+    message: string | null,
+  ):
+    | { session: SessionsSql.SessionRow; owner: string; agent: string }
+    | { refused: SessionRefusal } {
+    const a = this.info();
+    if (a === undefined || a.type !== "Bot" || a.owner === null)
+      return { refused: "not-agent" };
+    if (!this.mayRun(a, by)) return { refused: "not-allowed" };
+    if (
+      !SessionsSql.setGoal(this.sql, id, {
+        goal,
+        message,
+        by: by.login,
+        now: Date.now(),
+      })
+    )
+      return { refused: "no-session" };
+    return {
+      session: SessionsSql.get(this.sql, id)!,
+      owner: a.owner,
+      agent: a.login,
+    };
+  }
+
   /** May `by` wake this agent's session `id`? The runner it's on, if it's asleep or running. */
   wakeable(
     id: string,

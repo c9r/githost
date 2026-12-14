@@ -8,11 +8,13 @@
 import type { Migration } from "../migrate";
 import sessions0001 from "../../migrations/sessions/0001-sessions.sql";
 import sessions0002 from "../../migrations/sessions/0002-unheard.sql";
+import sessions0003 from "../../migrations/sessions/0003-goal-set.sql";
 import type { Goal, SessionState } from "./runners";
 
 export const migrations: readonly Migration[] = [
   { aspect: "sessions", version: 1, name: "sessions", sql: sessions0001 },
   { aspect: "sessions", version: 2, name: "unheard", sql: sessions0002 },
+  { aspect: "sessions", version: 3, name: "goal-set", sql: sessions0003 },
 ];
 
 /** Sessions an agent keeps (newest); older ended ones go as new ones start. */
@@ -38,6 +40,9 @@ export interface SessionRow {
   readonly endedWhy: string | null;
   /** Running, but notify says nothing takes its deliveries (since when); null once it moves. */
   readonly unheardAt: number | null;
+  /** When the goal (and message) was last set, and by whom: at start, started_at and started_by. */
+  readonly goalSetAt: number;
+  readonly goalSetBy: string;
 }
 
 /**
@@ -67,6 +72,8 @@ type Db = {
   ended_at: number | null;
   ended_why: string | null;
   unheard_at: number | null;
+  goal_set_at: number | null;
+  goal_set_by: string | null;
 };
 
 const rowOf = (r: Db): SessionRow => ({
@@ -86,6 +93,8 @@ const rowOf = (r: Db): SessionRow => ({
   endedAt: r.ended_at,
   endedWhy: r.ended_why,
   unheardAt: r.unheard_at,
+  goalSetAt: r.goal_set_at ?? r.started_at,
+  goalSetBy: r.goal_set_by ?? r.started_by,
 });
 
 export function get(sql: SqlStorage, id: string): SessionRow | undefined {
@@ -200,6 +209,24 @@ export function move(
     id,
   );
   return get(sql, id);
+}
+
+/** A live session's goal and first words, set anew by `by`. False if it isn't live. */
+export function setGoal(
+  sql: SqlStorage,
+  id: string,
+  o: { goal: Goal | null; message: string | null; by: string; now: number },
+): boolean {
+  return (
+    sql.exec(
+      "UPDATE sessions SET goal = ?, message = ?, goal_set_at = ?, goal_set_by = ? WHERE id = ? AND state IN ('starting', 'running', 'asleep')",
+      o.goal !== null ? JSON.stringify(o.goal) : null,
+      o.message,
+      o.now,
+      o.by,
+      id,
+    ).rowsWritten > 0
+  );
 }
 
 /** A running session nothing takes deliveries for: true when newly so. */

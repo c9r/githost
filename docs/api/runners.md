@@ -81,7 +81,9 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/users/maya-scr
   "native_id": null,
   "workdir": null,
   "ended_at": null,
-  "ended_why": null
+  "ended_why": null,
+  "goal_set_at": "2026-12-14T09:00:00Z",
+  "goal_set_by": "maya"
 }
 ```
 
@@ -92,6 +94,7 @@ to 10,000 characters) is what the session hears first. Both are optional.
 |---|---|
 | `GET /api/v3/users/<agent>/sessions` | Its compact state (`state`, `since`, `session`) and its sessions, newest first. The agent may read its own. |
 | `POST /api/v3/users/<agent>/sessions` `{"runner", "goal"?, "message"?}` | Start it. → 201 the session, `starting`. 409 while it has a live session; 422 on a runner that isn't its owner's. |
+| `PATCH …/sessions/<id>` `{"goal", "message"?}` | Set a live session's goal (an issue, an issue file, or `null`) and the words that go with it, recorded as `goal_set_at` and `goal_set_by`. An asleep session is woken to it (`"waking": true` in the answer); a running one reads it at its next turn. → the session |
 | `POST …/sessions/<id>/renew` `{"goal"?, "message"?}` | A fresh session in the same folder, on the same runner, replacing the live one (which goes to `stopping`). → 201 the new session. |
 | `POST …/sessions/<id>/stop` | Stop it, keeping its work. → 202; `stopping` until the runner answers, then `ended`. |
 | `POST …/sessions/<id>/wake` | Wake a sleeping session now. → 202 |

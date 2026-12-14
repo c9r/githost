@@ -5,6 +5,7 @@
 //
 //   GET  /users/:agent/sessions                  → {state, since, sessions}, newest first
 //   POST /users/:agent/sessions {runner, goal?, message?}            → 201 the session, starting
+//   PATCH /users/:agent/sessions/:id {goal, message?}               → the session, its goal set anew
 //   POST /users/:agent/sessions/:id/renew {goal?, message?}         → 201 the new session
 //   POST /users/:agent/sessions/:id/stop                            → 202 the session, stopping
 //   POST /users/:agent/sessions/:id/wake                            → 202
@@ -39,6 +40,9 @@ export const sessionOut = (agent: string, s: SessionRow) => ({
   started_by: s.startedBy,
   goal: s.goal,
   message: s.message,
+  // When the goal was last set, and by whom (at start: started_at, started_by).
+  goal_set_at: iso(s.goalSetAt),
+  goal_set_by: s.goalSetBy,
   renews: s.renews,
   native_id: s.nativeId,
   workdir: s.workdir,
@@ -227,6 +231,8 @@ async function open(
       endedAt: null,
       endedWhy: null,
       unheardAt: null,
+      goalSetAt: now,
+      goalSetBy: by.login,
     }),
     201,
   );
@@ -270,6 +276,38 @@ async function stop(c: V3Ctx): Promise<Response> {
   return ghJson({ id, state: "stopping" }, 202);
 }
 
+/**
+ * A live session's goal set anew (`goal` required; null clears it), with `message` as what it
+ * hears with it. An asleep session is woken to hear it; a running one reads it at its next turn
+ * (the plugin re-reads its session before each delivery).
+ */
+async function setGoal(c: V3Ctx): Promise<Response> {
+  const by = caller(c);
+  const id = idParam(c);
+  const b = await ghBody(c.req);
+  if (!("goal" in b)) return ghFail(422, "goal is required (null clears it)");
+  const goal = goalOf(b.goal);
+  const message = messageOf(b.message);
+  const out = await accountStub(c.env, c.params.agent ?? "").setSessionGoal(
+    id,
+    by,
+    goal,
+    message,
+  );
+  if ("refused" in out) return agentRefused(out.refused);
+  // The goal stands whether or not the runner takes the wake (revoked, say): `waking` says which.
+  const waking =
+    out.session.state === "asleep" &&
+    !(
+      "refused" in
+      (await runnerQueueStub(c.env, out.session.runner).enqueue(
+        { kind: "wake", agent: { login: out.agent }, session: id },
+        out.owner,
+      ))
+    );
+  return ghJson({ ...sessionOut(out.agent, out.session), waking });
+}
+
 async function wake(c: V3Ctx): Promise<Response> {
   const by = caller(c);
   const id = idParam(c);
@@ -298,6 +336,12 @@ export const routes: Route[] = [
     pattern: "/users/:agent/sessions",
     action: "user",
     handler: (c) => open(c, { runner: null, renews: null }),
+  },
+  {
+    method: "PATCH",
+    pattern: "/users/:agent/sessions/:session_id",
+    action: "user",
+    handler: setGoal,
   },
   {
     method: "POST",
