@@ -62,10 +62,10 @@ function permissions(v: unknown): Record<string, "read" | "write"> {
   return out;
 }
 
-/** Whether `text` has a control character (below U+0020). */
+/** Whether `text` has a control character (below U+0020, or DEL), which git refuses in a ref too. */
 function hasControl(text: string): boolean {
   for (let i = 0; i < text.length; i++)
-    if (text.charCodeAt(i) < 0x20) return true;
+    if (text.charCodeAt(i) < 0x20 || text.charCodeAt(i) === 0x7f) return true;
   return false;
 }
 
