@@ -88,7 +88,7 @@ const caption = `${state === "all" ? "All" : state === "open" ? "Open" : "Closed
           revision={p.revision}
           review={p.review_state === "approved" ? "approved" : p.review_state === "rejected" ? "rejected" : null}
           conflict={p.mergeable === false}
-          wait={waitOf({ open: p.state === "open", author: p.user.login, base: p.base.ref, waitingOn: p.waiting_on, conflict: p.mergeable === false, queued: p.merge_queue_entry?.position ?? null, failing: p.checks?.failing ?? [], me: me?.name, canReview })}
+          wait={waitOf({ open: p.state === "open", author: p.user.login, base: p.base.ref, waitingOn: p.waiting_on, draft: p.draft, conflict: p.mergeable === false, queued: p.merge_queue_entry?.position ?? null, failing: p.checks?.failing ?? [], me: me?.name, canReview })}
           requested={p.requested_reviewers.map((u) => ({ login: u.login, kind: kindOf(u) }))}
           comments={p.comments + p.review_comments}
         >
