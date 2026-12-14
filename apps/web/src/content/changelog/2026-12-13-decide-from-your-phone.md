@@ -9,7 +9,7 @@ shot:
   name: decide
   alt: "A decision on a phone: Billing cutover, week 49 or week 50, for rhea from planner; the context, then the two options, week-49 marked Recommended."
   width: 780
-  height: 1234
+  height: 1284
   narrow: true
 ---
 
