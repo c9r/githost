@@ -31,7 +31,7 @@ export interface RepoSummaryRow {
 
 export type RepoListItem = Omit<RepoSummaryRow, "head" | "lastPush"> & {
   name: string;
-  /** The Registry's id (null until an event carrying it reached the index). */
+  /** The directory's id (null until an event carrying it reached the index). */
   id: number | null;
   role: string;
   createdAt: number;

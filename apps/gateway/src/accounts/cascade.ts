@@ -35,7 +35,7 @@ export function cascadeShape(s: CascadeState, remaining: number) {
 
 /**
  * An account revoked by a cascade says so where it's listed: the directory (admin lists) and its
- * owner's list. The agent's own credentials have already ended. Registry 1 + the owner's Account 1.
+ * owner's list. The agent's own credentials have already ended. D1 1 + the owner's Account 1.
  */
 export async function listRevoked(
   env: Env,

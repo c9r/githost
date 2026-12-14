@@ -12,7 +12,7 @@ import { applyD1, d1Expected } from "./d1-schema";
 import { type Env, json } from "./env";
 
 export async function mirrorSync(env: Env): Promise<Response> {
-  const applied = await applyD1(env.DB_ACCOUNTS, "accounts");
+  const applied = await applyD1(env.accounts, "accounts");
   const status = {
     accounts: { pending: 0, applied, expected: d1Expected("accounts") },
   };

@@ -9,6 +9,8 @@
 // d1_migrations: every write's schema guard counts them), expand then contract. Statements end
 // with `;` at the end of a line.
 
+import type { D1Database } from "@cloudflare/workers-types";
+
 import accounts0001 from "../migrations/d1-accounts/0001-registry.sql";
 import accounts0002 from "../migrations/d1-accounts/0002-repos-fts.sql";
 import accounts0003 from "../migrations/d1-accounts/0003-tenants.sql";

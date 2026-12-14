@@ -10,6 +10,7 @@
 // it back.
 
 import { AsyncLocalStorage } from "node:async_hooks";
+import type { D1Database, D1DatabaseSession } from "@cloudflare/workers-types";
 import { d1Expected } from "./d1-schema";
 
 /** A statement whose `results` are `T` (rows). */

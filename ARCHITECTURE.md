@@ -35,7 +35,7 @@ flowchart LR
 
   gw --> repo & acct & inbox
   gw -->|cross-repository reads| tenant
-  gw -->|the directory: reads and writes| d1acc[("D1 DB_ACCOUNTS: accounts, repos,<br/>public repositories' search facts,<br/>sign-in settings and identities,<br/>and the directory: each one's tenant")]
+  gw -->|the directory: reads and writes| d1acc[("D1 accounts: accounts, repos,<br/>public repositories' search facts,<br/>sign-in settings and identities,<br/>and the directory: each one's tenant")]
   gw -->|the directory, sessions| d1acc
   gw -->|stream stored packs| r2[("R2: packs, archives,<br/>logs, assets, search segments")]
 

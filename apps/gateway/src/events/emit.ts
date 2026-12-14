@@ -183,14 +183,14 @@ export interface StateMessage {
     updated_at: number;
     data: unknown;
   }[];
-  /** For the Registry's repository search (registry.ts repo_facts): present only when it changed, or pushed_at moved an hour. */
+  /** For the directory's repository search (directory/facts-d1.ts repo_facts): present only when it changed, or pushed_at moved an hour. */
   registry?: RepoFacts | undefined;
 }
 
-/** pushed_at reaches the Registry only when it moves this far (S2: ≤1 write per repository per hour). */
+/** pushed_at reaches the directory only when it moves this far (S2: ≤1 write per repository per hour). */
 export const PUSHED_AT_STEP_MS = 3_600_000;
 
-/** What repository search shows of a repository, as its Repo DO last sent it to the Registry. */
+/** What repository search shows of a repository, as its Repo DO last sent it to the directory. */
 export interface RepoFacts {
   description: string | null;
   default_branch: string | null;

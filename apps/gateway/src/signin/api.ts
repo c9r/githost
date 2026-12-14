@@ -1,5 +1,5 @@
 // The sign-in API (docs/api/auth.md "Sign-in"): what the sign-in pages show, a person's linked
-// identities, and an administrator's join policy and invites. One Registry call each.
+// identities, and an administrator's join policy and invites. One D1 call each.
 //
 //   GET    /api/instance (= /api/signin)        the instance's public facts (no credential): its name,
 //                                               join mode, providers, whether the claim is open
@@ -36,11 +36,11 @@ const publicProviders = (env: Env) =>
   providers(env).map((p) => ({ id: p.id, name: p.name }));
 
 /**
- * GET /api/instance (also /api/signin): no credential needed, one Registry read. The join mode is
+ * GET /api/instance (also /api/signin): no credential needed, one D1 read. The join mode is
  * public (it says whether to ask for an invite); the domain list and invites never are.
  */
 export async function signInInfo(env: Env, req?: Request): Promise<Response> {
-  // It reads the Registry, so callers from outside are limited per address like any anonymous API
+  // It reads D1, so callers from outside are limited per address like any anonymous API
   // call (authorize.ts; the web UI's own calls come through its binding, without CF-Connecting-IP).
   const ip = req?.headers.get("cf-connecting-ip") ?? "";
   if (
@@ -55,7 +55,7 @@ export async function signInInfo(env: Env, req?: Request): Promise<Response> {
       { message: "API rate limit exceeded. Wait a minute, then try again." },
       429,
     );
-  // D1's copy (registry-client.ts): the front page's every view, so never the Registry.
+  // D1 (registry-client.ts): the front page's every view, so never a Durable Object.
   const s = await signinSettings(env);
   // The claim is open only while unclaimed and with a code long enough to count (flow.ts MIN_CLAIM).
   const claim = (env.ADMIN_CLAIM ?? "").length >= 32 && s.claimed === null;

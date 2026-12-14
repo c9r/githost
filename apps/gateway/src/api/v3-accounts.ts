@@ -1,6 +1,6 @@
 // GitHub's users and organizations, read side (/api/v3; docs/api/v3.md, "REST API v3"): profiles,
 // an account's repositories, an org's members and teams. Data: Account DOs (profile, members,
-// teams; accounts/account.ts) and the Registry's index (repositories the viewer reads). Every
+// teams; accounts/account.ts) and the directory's index (repositories the viewer reads). Every
 // handler makes at most 3 subrequests of its own, named on each (plus the router's one to
 // authenticate a caller); every list is one bounded DO call.
 import type { AccountInfo, Narrowed } from "../accounts/account";
@@ -221,7 +221,7 @@ async function repoList(
           );
   const page = rows.slice(skip, skip + pg.perPage);
   const more = rows.length > skip + pg.perPage;
-  // Owners' ids: the account in hand, else one Registry call for the page's owners.
+  // Owners' ids: the account in hand, else one D1 query for the page's owners.
   const owners =
     owner === undefined
       ? await ownerIds(
@@ -245,7 +245,7 @@ async function repoList(
   return res;
 }
 
-/** Registry ids and types of `logins` (≤ 100), by lowercased login. 1 call (none for none). */
+/** Directory ids and types of `logins` (≤ 100), by lowercased login. 1 call (none for none). */
 export async function ownerIds(
   c: V3Ctx,
   logins: string[],
@@ -496,7 +496,7 @@ async function listTeams(c: V3Ctx): Promise<Response> {
 
 /**
  * `GET /user/orgs`: the caller's organizations, by login (a page of the copy on the caller's own
- * Account DO; keyPaging), with their Registry ids. 2 calls in sequence.
+ * Account DO; keyPaging), with their directory ids. 2 calls in sequence.
  */
 async function listUserOrgs(c: V3Ctx): Promise<Response> {
   const p = keyPaging(c.url);

@@ -62,6 +62,6 @@ A store's approach shows in the logs long before it reaches the cap.
 - Durable Object SQLite has no `dbstat`, so tables are ranked by row count, read from `MAX(rowid)`.
 - When it last warned is kept in the object's key-value storage.
 
-The directory database (`githost-accounts`, D1) has its own trigger: past 5 GB, half of D1's 10 GB limit, its writes log `storage: DB_ACCOUNTS holds … bytes (past …): plan its split`, at most once a day per Worker isolate, from the size D1 reports with each result. The split is by tenant (program `projects/platform/notebooks/registry-design.md`, "The later split").
+The directory database (`githost-accounts`, D1) has its own trigger: past 5 GB, half of D1's 10 GB limit, its writes log `storage: accounts holds … bytes (past …): plan its split`, at most once a day per Worker isolate, from the size D1 reports with each result. The split is by tenant (program `projects/platform/notebooks/registry-design.md`, "The later split").
 
 **Next:** [Deploying](deploy.md): the reference behind it all, for when you need to know what runs where. When something goes wrong, [Troubleshooting](../using/troubleshooting.md#running-your-own-instance) has what each error means.

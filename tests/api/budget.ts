@@ -211,7 +211,7 @@ export const CEILINGS: Record<string, number> = {
   "POST /api/v3/repos/{o}/{r}/hooks": 5,
   "POST /api/v3/repos/{o}/{r}/hooks/{n}/deliveries/{n}/attempts": 5,
   "POST /api/v3/repos/{o}/{r}/hooks/{n}/pings": 5,
-  // Authentication, the owner's Account, the caller's list (add, made) and the Registry; an agent
+  // Authentication, the owner's Account, the caller's list (add, made) and D1; an agent
   // giving a grant with a repository list: + the directory's ids (one D1 query); an agent: + its
   // budget's allot (V9), and its release when the agent isn't made. Fixed: 8.
   "POST /api/v3/user/agents": 8,
@@ -219,9 +219,9 @@ export const CEILINGS: Record<string, number> = {
   "POST /api/v3/user/repos": 6,
   "POST /api/v3/user/tokens": 2,
   "POST /api/v3/users/{u}/tokens": 4,
-  // V2-3 (api/agents.ts retireAgent): authentication + the agent's Account + Registry; an org's owner not in its chain: + the org's ownerView + the Account again.
+  // V2-3 (api/agents.ts retireAgent): authentication + the agent's Account + D1; an org's owner not in its chain: + the org's ownerView + the Account again.
   "POST /api/v3/users/{u}/retire": 6, // + its runner's queue, for the retire job
-  // V2-2 (api/agents.ts adoptAgent): authentication + the agent's Account (+ the org's ownerView) + reparent + Registry + the owner's list.
+  // V2-2 (api/agents.ts adoptAgent): authentication + the agent's Account (+ the org's ownerView) + reparent + D1 + the owner's list.
   "POST /api/v3/users/{u}/adopt": 6,
   // A push: Account 1 + Repo 2 (authorize with its start; the CAS) + engine 1 + (an R2 delete if
   // refused, or a search send if the default branch moved). Push hooks (src/pushhooks/): +0 when
@@ -230,8 +230,8 @@ export const CEILINGS: Record<string, number> = {
   "POST {git}/git-receive-pack": 8,
   "PUT /api/orgs/{org}/members/{u}": 9,
   // A restore (scripts/backup.ts), administrators only, measured at the org of 100 members and the
-  // repository of 100 collaborators: the Registry read, then the org's DO and the member's
-  // memberships copy; or the repository's authorization, the Registry read and the Repo DO's write.
+  // repository of 100 collaborators: the D1 read, then the org's DO and the member's
+  // memberships copy; or the repository's authorization, the D1 read and the Repo DO's write.
   "PUT /api/admin/orgs/{org}/members/{u}": 3,
   "PUT /api/admin/repos/{r}/grants/{u}": 3,
   "GET /api/admin/repos/{r}/tree-mirror": 4, // authorize ≤ 3 + the Repo DO's read (tests/api/files.ts)
@@ -338,7 +338,7 @@ export const CEILINGS: Record<string, number> = {
   "DELETE /api/v3/users/{u}/memberships/orgs/{org}": 8,
   "PUT /api/v3/orgs/{org}/teams/{t}/memberships/{u}": 4,
   "PUT /api/v3/orgs/{org}/teams/{t}/repos/{o}/{r}": 5,
-  // authorize, the Registry, the agent's Account DO (agents), the Repo DO, and for an invitation
+  // authorize, D1, the agent's Account DO (agents), the Repo DO, and for an invitation
   // the invitee's and an agent's owner's Account DOs and the inbox (threat review H6).
   "PUT /api/v3/repos/{o}/{r}/collaborators/{u}": 9,
   "PUT /api/v3/repos/{o}/{r}/notifications": 4,

@@ -488,7 +488,7 @@ export async function exportAccounts(c: Client, file: string): Promise<number> {
     }) + "\n",
   );
   let n = 0;
-  // From the Registry itself (GET /api/admin/export/accounts), not its D1 read copy.
+  // From D1's primary (GET /api/admin/export/accounts).
   for await (const page of pages<{ name: string }>(
     c,
     "/api/admin/export/accounts?limit=500",

@@ -29,9 +29,10 @@ const post = (path: string, body: unknown) =>
     body: JSON.stringify(body),
   });
 const facts = (id: number) =>
-  e.DB_ACCOUNTS.prepare(
-    "SELECT id, name, description, default_branch, pushed_at, state_v FROM repo_facts WHERE id = ?",
-  )
+  e.accounts
+    .prepare(
+      "SELECT id, name, description, default_branch, pushed_at, state_v FROM repo_facts WHERE id = ?",
+    )
     .bind(id)
     .first();
 const idOf = async (handle: string) =>
@@ -178,9 +179,9 @@ describe("repository search (S2)", () => {
       [{ id: await idOf("srs-a"), seq: 9, public: true }],
     );
     expect(await ftsCount()).toBe(before);
-    await e.accounts.prepare(
-      "INSERT INTO repos_fts (repos_fts) VALUES ('integrity-check')",
-    ).run();
+    await e.accounts
+      .prepare("INSERT INTO repos_fts (repos_fts) VALUES ('integrity-check')")
+      .run();
     // The directory's part of deleting a repository (acceptance repositories can't be deleted by API).
     await releaseRepo(e, await idOf("srs-b"));
     expect(await ftsCount()).toBe(before - 1);

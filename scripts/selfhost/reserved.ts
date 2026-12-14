@@ -6,7 +6,7 @@
 // has decided and passes --accept-reserved.
 import { RESERVED } from "../../apps/gateway/src/accounts/names.ts";
 
-/** An account row from the accounts database (DB_ACCOUNTS, the Registry's read copy): both
+/** An account row from the accounts database (the `accounts` D1 binding): both
  * columns are NOT NULL there. */
 export interface AccountRow {
   login: string;

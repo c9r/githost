@@ -1,7 +1,7 @@
 // authenticate() and authorize(): load the Subject (and, for a repository, its RepoPolicy) for
 // one request. MODEL.md §2: at most 3 Durable Object calls, made in parallel: the caller's
 // Account DO (verify the credential), the Repo DO (its access table), and the owner's Account
-// DO (org membership and base role, or a Bot's owner). The Registry is never involved.
+// DO (org membership and base role, or a Bot's owner). The directory is never involved.
 import { clientKey } from "./client";
 import { homeOf } from "../events/tenant-reads";
 import type { AccountInfo, OwnerView, Verified } from "../accounts/account";

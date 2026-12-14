@@ -10,7 +10,7 @@
 // An agent's tokens are /api/v3/users/:agent/tokens (api/tokens.ts), which its owner manages.
 // Listing adds one Index call per page (repos_count, pushed_at, last_active_at).
 // Subrequests per request, besides the router's authentication: at most 5 (creating an org's
-// agent: the org's owner view, its list, the Registry, the agent's Account DO, the list again).
+// agent: the org's owner view, its list, the directory, the agent's Account DO, the list again).
 import { tokensOut } from "../runners/sessions-routes";
 import * as BudgetSql from "../runners/budget-sql";
 import { usd } from "../runners/prices";
@@ -600,7 +600,7 @@ async function revokeAgent(c: V3Ctx): Promise<Response> {
  * and for good; its children and open work move up to its creator on its own alarm, a bounded
  * page at a time, which `cascade` shows. 202 when it starts, 200 when it was already retired.
  * Subrequests: the agent's Account 1 (+ the org's ownerView 1 and the Account again, for an org
- * owner not in its chain) + Registry 1: at most 4.
+ * owner not in its chain) + D1 1: at most 4.
  */
 async function retireAgent(c: V3Ctx): Promise<Response> {
   fullCredential(c);
@@ -668,7 +668,7 @@ async function retireAgent(c: V3Ctx): Promise<Response> {
  * follow on its alarm) and it moves from its old creator's children to the adopter's. Its grant
  * stays: an adopter is a person, so any grant lies within theirs. The way back for an org's agent
  * whose creator left the org. Subrequests: authentication 1 + the agent's Account 1 (+ the org's
- * ownerView 1) + reparent 1 + Registry 1 + the owner's list 1: at most 6.
+ * ownerView 1) + reparent 1 + D1 1 + the owner's list 1: at most 6.
  */
 async function adoptAgent(c: V3Ctx): Promise<Response> {
   fullCredential(c);

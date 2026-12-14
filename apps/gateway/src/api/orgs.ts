@@ -204,7 +204,7 @@ export async function orgRoutes(
           ? new Response(null, { status: 204 })
           : fail(404, "not a member");
       const role = memberRole((await body(req)).role);
-      // The org's id comes with them, from the same Registry call.
+      // The org's id comes with them, from the same directory call.
       const both = await accountsForWrite(env, [b, view.login]);
       const acct = both.find((x) => x.login.toLowerCase() === b.toLowerCase());
       const orgId = both.find(

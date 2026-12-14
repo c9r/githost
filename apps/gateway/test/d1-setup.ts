@@ -3,4 +3,4 @@
 import { env } from "cloudflare:test";
 import { applyD1 } from "../src/d1-schema";
 
-await applyD1(env.DB_ACCOUNTS, "accounts");
+await applyD1(env.accounts, "accounts");

@@ -66,8 +66,7 @@ rows shaped as `GET /api/repos`'s, with `role` `admin`, `updatedAt` the last pus
 rel="next"` when the page is full. One D1 query.
 
 ### `GET /api/admin/export/accounts?after=<login>&limit=500` (admin)
-The same list, from the Registry Durable Object rather than its D1 read copy, for the accounts
-backup: a backup must not miss an account the copy lags behind. One call a page.
+The same list, read from the D1 primary, for the accounts backup. One query a page.
 
 ### `GET /api/admin/accounts/:login` (admin)
 One account's profile, for the accounts backup: `{"login", "id", "type", "name", "bio", "owner",

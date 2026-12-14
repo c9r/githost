@@ -88,7 +88,7 @@ export async function createRepo(
     visibility?: "private" | "public";
     protected?: string[];
     ownedBy?: { logins: string[]; ownerless: boolean };
-    /** Who creates it; the repository's handle is filled in once the Registry names it. */
+    /** Who creates it; the repository's handle is filled in once the directory names it. */
     by: Omit<Actor, "repo">;
   },
 ): Promise<

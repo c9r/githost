@@ -2,6 +2,7 @@
 // and the schema guard; the directory's writes under concurrency (UNIQUE decides names, the insert
 // counts a plan's limit); local D1's sessions, bookmarks and batch behave as the read paths rely
 // on; every D1 run and batch is a subrequest.
+import type { D1Database } from "@cloudflare/workers-types";
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { Budget, budgeted } from "../src/budget";
@@ -38,15 +39,13 @@ describe("D1 migrations", () => {
     );
     expect(await tables(e.accounts)).not.toContain("grants"); // retired in v0.3.0 (accounts 0004)
     const names = (
-      await e.accounts.prepare(
-        "SELECT name FROM d1_migrations ORDER BY id",
-      ).all<{ name: string }>()
+      await e.accounts
+        .prepare("SELECT name FROM d1_migrations ORDER BY id")
+        .all<{ name: string }>()
     ).results.map((r) => r.name);
     expect(names).toEqual(D1_MIGRATIONS.accounts.map((m) => m.name));
     // Current: nothing to apply, the same count.
-    expect(await applyD1(e.accounts, "accounts")).toBe(
-      d1Expected("accounts"),
-    );
+    expect(await applyD1(e.accounts, "accounts")).toBe(d1Expected("accounts"));
     // One database since v0.2.0: DB_INDEX went with the Index DO.
     expect(Object.keys(D1_MIGRATIONS)).toEqual(["accounts"]);
   });
@@ -63,7 +62,8 @@ describe("D1 migrations", () => {
     const last = D1_MIGRATIONS.accounts[D1_MIGRATIONS.accounts.length - 1]!;
     // As if the deploy's migration step hadn't run: the code expects one more file than D1 has.
     // (Only a test removes a record: production never does, src/d1-schema.ts.)
-    await e.DB_ACCOUNTS.prepare("DELETE FROM d1_migrations WHERE name = ?")
+    await e.accounts
+      .prepare("DELETE FROM d1_migrations WHERE name = ?")
       .bind(last.name)
       .run();
     try {
@@ -74,12 +74,15 @@ describe("D1 migrations", () => {
       expect(err).toBeInstanceOf(Refused);
       expect((err as Refused).reason).toBe("upgrading");
       expect(
-        await e.DB_ACCOUNTS.prepare(
-          "SELECT 1 AS x FROM accounts WHERE login_lc = 'guard-behind'",
-        ).first(),
+        await e.accounts
+          .prepare(
+            "SELECT 1 AS x FROM accounts WHERE login_lc = 'guard-behind'",
+          )
+          .first(),
       ).toBeNull();
     } finally {
-      await e.DB_ACCOUNTS.prepare("INSERT INTO d1_migrations (name) VALUES (?)")
+      await e.accounts
+        .prepare("INSERT INTO d1_migrations (name) VALUES (?)")
         .bind(last.name)
         .run();
     }
@@ -158,7 +161,8 @@ describe("the directory's writes under concurrency", () => {
     if ("error" in r) throw new Error(r.error);
     const state = async () =>
       (
-        await e.DB_ACCOUNTS.prepare("SELECT state FROM repos WHERE id = ?")
+        await e.accounts
+          .prepare("SELECT state FROM repos WHERE id = ?")
           .bind(r.id)
           .first<{ state: string }>()
       )?.state;

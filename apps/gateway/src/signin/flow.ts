@@ -11,7 +11,7 @@
 // administrator, with the setup command's one-time code). Every page these redirect to is the
 // web UI's. Subrequests per request are fixed: start ≤ 3 (the rate limiter; discovery when not
 // cached; a session check for "link"), callback ≤ 6 (token, discovery, JWKS or GitHub's user and
-// emails; the Registry; the Account DO), join ≤ 4 (the rate limiter, then the Registry, Account
+// emails; D1; the Account DO), join ≤ 4 (the rate limiter, then D1, Account
 // create and session, or the web UI's "too many" page).
 
 import { validLogin } from "../accounts/names";

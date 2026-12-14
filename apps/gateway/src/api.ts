@@ -1227,7 +1227,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
         : {}),
     });
 
-  // The post-deploy call for the D1 read copies (src/mirror-sync.ts): site administrators, never a
+  // The post-deploy call for the directory D1 (src/mirror-sync.ts): site administrators, never a
   // fine-grained token. Repeat until "pending" is 0 (docs/selfhost/deploy.md).
   if (
     parts[0] === "admin" &&
@@ -1476,8 +1476,8 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
   // An instance's accounts, for its backup (docs/selfhost/backup.md): every account by login, then one
   // account's profile. Never a token, session or secret. Restore goes through the ordinary
   // create, member and team calls, so their events and indexes follow.
-  // The accounts export's pages come from the Registry DO, the source of truth (a backup must
-  // not miss what the D1 copy lags or lost): one call a page.
+  // The accounts export's pages come from D1, the source of truth (exportAccounts in
+  // directory/accounts-d1.ts): one query a page.
   if (
     parts[0] === "admin" &&
     parts[1] === "export" &&
@@ -1865,7 +1865,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
           ? []
           : protectedList(v.protected, "protected");
       // Threat review H6: grants are added at once, so they may name only agents the creator or the
-      // owner owns (checked in the Registry's write); others are invited once it exists. A site
+      // owner owns (checked in the directory's write); others are invited once it exists. A site
       // admin's repository in the acceptance org is POST /acceptance/repos (docs/API.md), whose
       // grants are direct like that endpoint's.
       const acceptancePath =

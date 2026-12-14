@@ -505,7 +505,7 @@ function planWarningsOf(text: string): PlanWarningRow[] {
   });
 }
 
-/** What the Registry last heard of a repository's facts (meta `registry_sent`, JSON). */
+/** What the directory last heard of a repository's facts (meta `registry_sent`, JSON). */
 type SentMark = { d: string | null; b: string | null; p: number | null };
 
 /** Meta `registry_sent`: undefined when there's none, or it isn't a mark ("null": the facts go whole). */
@@ -1822,11 +1822,11 @@ export class Repo extends CountedDurableObject<Env> {
   }
 
   /**
-   * What the Registry's repository search should hear (registry.ts repo_facts), or undefined if nothing
+   * What the directory's repository search should hear (directory/facts-d1.ts repo_facts), or undefined if nothing
    * it shows changed since the last state message that carried it (meta `registry_sent`, set once
    * that message is sent): the description or default branch changed, or the last push is an hour
    * or more past the pushed_at sent. So at most one message an hour per repository carries it
-   * for pushes, and the Registry is asked only for those (events/queue.ts indexConsumer).
+   * for pushes, and the directory is asked only for those (events/queue.ts indexConsumer).
    */
   private registryFacts(
     s: RepoSummaryRow,
@@ -1869,7 +1869,7 @@ export class Repo extends CountedDurableObject<Env> {
     return storedEvent(this.sql, seq);
   }
 
-  /** A review as the Registry indexes it. */
+  /** A review as the directory indexes it. */
   private indexed(id: number): IndexedReview | undefined {
     const r = this.review(id);
     if (r === undefined) return undefined;

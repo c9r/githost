@@ -611,7 +611,7 @@ describe("reads from tenants", () => {
   });
 });
 
-// Step 4b: GET /api/agents reads one tenant, not the Registry's grants.
+// Step 4b: GET /api/agents reads one tenant, not the directory's grants.
 describe("principals from tenants (GET /api/agents)", () => {
   type P = {
     name: string;
@@ -1048,9 +1048,10 @@ describe("repository search from tenants (GET /search/repositories)", () => {
       "SELECT id FROM repos WHERE full_name_lc = 'fs-kit/vault'",
     ))!.id as number;
     // As if written before the contract: the private repository's facts in the directory.
-    await e.DB_ACCOUNTS.prepare(
-      "INSERT INTO repo_facts (id, name, description) VALUES (?, 'vault', 'Secret plans')",
-    )
+    await e.accounts
+      .prepare(
+        "INSERT INTO repo_facts (id, name, description) VALUES (?, 'vault', 'Secret plans')",
+      )
       .bind(id)
       .run();
     const t = tenantStub(e, await idOf("fs-kit"));

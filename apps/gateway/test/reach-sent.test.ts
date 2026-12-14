@@ -36,15 +36,16 @@ describe("repository counts reach the directory only when they change", () => {
       }),
     });
     expect(made.status).toBe(201);
-    const where = (await env.DB_ACCOUNTS.prepare(
-      "SELECT a.id, t.tenant FROM accounts a JOIN account_tenants t ON t.id = a.id WHERE a.login_lc = 'rs-amy'",
-    ).first<{ id: number; tenant: number }>())!;
+    const where = (await env.accounts
+      .prepare(
+        "SELECT a.id, t.tenant FROM accounts a JOIN account_tenants t ON t.id = a.id WHERE a.login_lc = 'rs-amy'",
+      )
+      .first<{ id: number; tenant: number }>())!;
     const tenant = tenantStub(env, where.tenant);
     const sentCount = async () =>
       (
-        await env.DB_ACCOUNTS.prepare(
-          "SELECT repos FROM account_reach WHERE id = ?",
-        )
+        await env.accounts
+          .prepare("SELECT repos FROM account_reach WHERE id = ?")
           .bind(where.id)
           .first<{ repos: number }>()
       )?.repos;
@@ -67,9 +68,8 @@ describe("repository counts reach the directory only when they change", () => {
     expect(real).toBeGreaterThanOrEqual(1);
 
     // Wrong behind the Tenant's back; marked again, the same count isn't sent.
-    await env.DB_ACCOUNTS.prepare(
-      "UPDATE account_reach SET repos = 999 WHERE id = ?",
-    )
+    await env.accounts
+      .prepare("UPDATE account_reach SET repos = 999 WHERE id = ?")
       .bind(where.id)
       .run();
     await markDue();

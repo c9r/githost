@@ -568,7 +568,7 @@ const handler = {
   async fetch(req, rawEnv, ctx): Promise<Response> {
     const path = new URL(req.url).pathname;
     // The JSON API and the UI are bounded by construction (cross-repository views are one
-    // Registry call), so they enforce in every mode; git and /internal follow SUBREQUEST_BUDGET.
+    // D1 query), so they enforce in every mode; git and /internal follow SUBREQUEST_BUDGET.
     const bounded =
       !/^\/(internal|acceptance)\//.test(path) && !GIT_PATH.test(path);
     const budget = newBudget(bounded ? "enforce" : rawEnv.SUBREQUEST_BUDGET);
