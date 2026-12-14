@@ -36,6 +36,7 @@ import {
   type SubjectFilter,
   type SubjectId,
 } from "./model";
+import { SIMILAR, similarWithin } from "./read";
 
 /** The subject a route names (one URL segment, percent-encoded), or 404. */
 export function subjectOf(c: CollabCtx): SubjectId {
@@ -368,7 +369,6 @@ export const conversationRoutes: Route[] = [
         );
       }
       const at = project === undefined ? allowed(c, t) : t;
-      const similar = t.similar;
       const dir = at.dir ?? "issues";
       const made = await createMany(
         c,
@@ -386,6 +386,17 @@ export const conversationRoutes: Route[] = [
           : `Issues: ${items.map((i) => i.title).join("; ")}`.slice(0, 200),
       );
       const subjects = made.paths.map((p) => `file:${p}`);
+      // A batch checks itself: earlier issues in it whose titles match come first.
+      const within = similarWithin(
+        items.map((it, i) => ({
+          title: it.title,
+          path: made.paths[i] ?? "",
+          project: project ?? "",
+        })),
+      );
+      const similar = t.similar.map((s, i) =>
+        [...(within[i] ?? []), ...s].slice(0, SIMILAR),
+      );
       return reply(
         batch
           ? { subjects, commit: made.commit, similar }

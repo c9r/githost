@@ -695,7 +695,26 @@ const STOP = new Set(
   ),
 );
 
-/** A title's significant words: lowercase letters and digits, three or more, not common. */
+/**
+ * A word's plain form, so forms of one word match: a plural's `-s`/`-es`/`-ies`, then `-ing` or
+ * `-ed`, a doubled last consonant, and a final `e` come off (drag, drags, dragging and dragged are
+ * all `drag`; close and closed `clos`). Small and deterministic, not a stemmer: what's left is a
+ * prefix of the word, but for `-ies`, whose `y` replaces the `i`.
+ */
+export function fold(word: string): string {
+  let w = word;
+  if (w.length > 4 && w.endsWith("ies")) w = `${w.slice(0, -3)}y`;
+  else if (/(?:ss|x|z|ch|sh)es$/.test(w)) w = w.slice(0, -2);
+  else if (w.length > 3 && w.endsWith("s") && !w.endsWith("ss"))
+    w = w.slice(0, -1);
+  if (w.length >= 6 && w.endsWith("ing")) w = w.slice(0, -3);
+  else if (w.length >= 5 && w.endsWith("ed")) w = w.slice(0, -2);
+  if (/([b-df-hj-np-tv-z])\1$/.test(w)) w = w.slice(0, -1);
+  if (w.length > 3 && w.endsWith("e")) w = w.slice(0, -1);
+  return w;
+}
+
+/** A title's significant words, folded: lowercase letters and digits, three or more, not common. */
 export function titleWords(title: string): string[] {
   return Array.from(
     new Set(
@@ -703,10 +722,17 @@ export function titleWords(title: string): string[] {
         .normalize("NFKD")
         .toLowerCase()
         .split(/[^a-z0-9]+/)
-        .filter((w) => w.length >= 3 && !STOP.has(w)),
+        .filter((w) => w.length >= 3 && !STOP.has(w))
+        .map(fold),
     ),
   ).slice(0, 8);
 }
+
+/**
+ * What a candidate's title must contain for a folded word to match it: the fold less its last
+ * letter (at least two), a prefix of every form that folds to it, so the query finds them all.
+ */
+const needle = (w: string): string => w.slice(0, Math.max(2, w.length - 1));
 
 /**
  * For each title, the open issue files (any project) whose titles share the most significant words
@@ -716,7 +742,7 @@ export function titleWords(title: string): string[] {
  */
 export function similarIssues(sql: SqlStorage, titles: string[]): Similar[][] {
   const words = titles.map(titleWords);
-  const all = Array.from(new Set(words.flat()));
+  const all = Array.from(new Set(words.flat().map(needle)));
   if (all.length === 0) return titles.map(() => []);
   const rows = sql
     .exec<{ path: string; title: string; project: string; front: string }>(
@@ -743,10 +769,7 @@ export function similarIssues(sql: SqlStorage, titles: string[]): Similar[][] {
   return words.map((want) => {
     const need = Math.min(2, want.length);
     return open
-      .map((r) => {
-        const have = new Set(titleWords(r.title));
-        return { r, n: want.filter((w) => have.has(w)).length };
-      })
+      .map((r) => ({ r, n: shared(want, r.title) }))
       .filter((x) => need > 0 && x.n >= need)
       .sort((a, b) =>
         b.n !== a.n ? b.n - a.n : a.r.path.localeCompare(b.r.path),
@@ -757,6 +780,35 @@ export function similarIssues(sql: SqlStorage, titles: string[]): Similar[][] {
         title: r.title,
         state: "open",
         project: r.project,
+      }));
+  });
+}
+
+/** How many of a new title's folded words another title has. */
+function shared(want: string[], title: string): number {
+  const have = new Set(titleWords(title));
+  return want.filter((w) => have.has(w)).length;
+}
+
+/**
+ * A batch checks itself: for each new issue, the earlier ones in the same batch whose titles match
+ * it by similarIssues' rule, nearest first. No read: the titles are the batch's.
+ */
+export function similarWithin(
+  made: { title: string; path: string; project: string }[],
+): Similar[][] {
+  return made.map((m, i) => {
+    const want = titleWords(m.title);
+    const need = Math.min(2, want.length);
+    return made
+      .slice(0, i)
+      .filter((e) => need > 0 && shared(want, e.title) >= need)
+      .reverse()
+      .map((e) => ({
+        path: e.path,
+        title: e.title,
+        state: "open" as const,
+        project: e.project,
       }));
   });
 }
