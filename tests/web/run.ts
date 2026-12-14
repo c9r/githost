@@ -3699,6 +3699,117 @@ try {
   );
 
   await check(
+    "pull request: a line comment's ⋯ menu edits and deletes it, on the conversation and the files tab; a review's author edits its body",
+    async () => {
+      const pr = `/acceptance/atlas/pull/${r2.number}`;
+      const files = `${pr}/files`;
+      const r = await b.post(files, {
+        action: "line-comment",
+        path: "README.md",
+        line: "3",
+        side: "RIGHT",
+        body: "Name the dialect here.",
+      });
+      expect(said(r, "done") !== "", `line comment: ${r.location}`);
+      const cs = await api<Comment[]>(
+        "GET",
+        `/api/repos/atlas/pulls/${r2.number}/comments`,
+      );
+      const id = must(
+        cs.find((c) => c.body === "Name the dialect here."),
+        "the line comment",
+      ).id;
+      const conv = await b.get(pr);
+      const onFiles = await b.get(files);
+      const menu = new RegExp(
+        `href="${pr}\\?edit-line=${id}#discussion_r${id}"`,
+      );
+      expect(
+        menu.test(conv.html) &&
+          onFiles.html.includes(`edit-line=${id}#discussion_r${id}`),
+        "the line comment's menu on the conversation and on the files tab",
+      );
+      const ed = await b.get(`${pr}?edit-line=${id}`);
+      expect(
+        /<textarea[^>]*name="body"[^>]*>Name the dialect here\./.test(
+          ed.html,
+        ) && ed.html.includes('value="line-edit"'),
+        "its Edit form in place",
+      );
+      const ev = await audit(`${pr}?edit-line`, ed.html);
+      expect(ev.length === 0, ev.join("\n    "));
+      await new Promise((ok) => setTimeout(ok, 1100));
+      const saved = await b.post(pr, {
+        action: "line-edit",
+        comment: String(id),
+        body: "Name the dialect here: RFC 4180.",
+      });
+      const afterEdit = await b.get(saved.location ?? pr);
+      expect(
+        saved.status === 303 &&
+          afterEdit.html.includes("Name the dialect here: RFC 4180.") &&
+          afterEdit.html.includes("· edited"),
+        `edited in place, marked edited: ${saved.status} ${saved.location}`,
+      );
+      const del = await b.get(`${files}?delete-line=${id}`);
+      expect(
+        del.html.includes("Delete this comment?") &&
+          del.html.includes('value="line-delete"'),
+        "Delete asks first, on the files tab too",
+      );
+      const dv = await audit(`${files}?delete-line`, del.html);
+      expect(dv.length === 0, dv.join("\n    "));
+      const gone = await b.post(files, {
+        action: "line-delete",
+        comment: String(id),
+      });
+      const afterDelete = await b.get(gone.location ?? files);
+      expect(
+        gone.status === 303 && !afterDelete.html.includes(`discussion_r${id}"`),
+        `deleted: ${gone.status} ${gone.location}`,
+      );
+      // A review's body: its author edits it; GitHub deletes none once submitted, so Edit only.
+      const rv = await b.post(pr, {
+        action: "review",
+        event: "COMMENT",
+        body: "Reads well; one nit.",
+      });
+      expect(said(rv, "done") !== "", `review: ${rv.location}`);
+      const reviews = await api<{ id: number; body: string }[]>(
+        "GET",
+        `/api/repos/atlas/pulls/${r2.number}/reviews`,
+      );
+      const rid = must(
+        reviews.find((x) => x.body === "Reads well; one nit."),
+        "the review",
+      ).id;
+      const withReview = await b.get(pr);
+      expect(
+        withReview.html.includes(
+          `?edit-review=${rid}#pullrequestreview-${rid}`,
+        ),
+        "the review's menu offers Edit to its author",
+      );
+      const red = await b.get(`${pr}?edit-review=${rid}`);
+      expect(
+        /<textarea[^>]*name="markdown"[^>]*>Reads well; one nit\./.test(
+          red.html,
+        ) && red.html.includes('value="edit-review"'),
+        "the review's Edit form in place",
+      );
+      const rsaved = await b.post(pr, {
+        action: "edit-review",
+        entry: String(rid),
+        markdown: "Reads well; no nits after all.",
+      });
+      const afterReview = await b.get(rsaved.location ?? pr);
+      expect(
+        rsaved.status === 303 && afterReview.html.includes("no nits after all"),
+        `the review's body edited: ${rsaved.status} ${rsaved.location}`,
+      );
+    },
+  );
+  await check(
     "a pending review from the files tab: comments only you see, edited, then sent as one review",
     async () => {
       const files = `/acceptance/atlas/pull/${r2.number}/files`;

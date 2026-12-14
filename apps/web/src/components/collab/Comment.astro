@@ -45,7 +45,7 @@ interface Props {
       An issue's opening body has Edit only: it goes with its issue, never on its own. */
   actions?: { edit: string; remove?: string | undefined } | undefined;
   /** Edit in place: a form posting `markdown` with `action=edit-comment` and `entry` to `action`. */
-  editing?: { action: string; entry: string; cancel: string } | undefined;
+  editing?: { action: string; entry: string; cancel: string; value?: string | undefined } | undefined;
   /** Confirm the deletion: `action=delete-comment` and `entry`, posted to `action`; `consequence` in words. */
   deleting?: { action: string; entry: string; cancel: string; consequence: string } | undefined;
 }
@@ -86,7 +86,7 @@ const bare = !body?.trim() && empty === "" && !Astro.slots.has("default") && !ta
         <textarea id={`${id}-text`} name="markdown" rows="6" required data-focus-on-load>{body ?? ""}</textarea>
         <div class="comment-edit-acts">
           <a class="btn" href={editing.cancel}>Cancel</a>
-          <button class="btn btn-primary" type="submit" name="action" value="edit-comment">Update comment</button>
+          <button class="btn btn-primary" type="submit" name="action" value={editing.value ?? "edit-comment"}>Update comment</button>
         </div>
       </form>
     ) : !bare && <div class="comment-body">

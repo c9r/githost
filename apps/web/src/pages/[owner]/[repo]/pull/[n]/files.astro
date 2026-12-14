@@ -36,6 +36,8 @@ const data = await load(Astro, () => Promise.all([api.repo(name), api.pullPage(n
 if (data instanceof Response) return data;
 const [repo, { pull, reviews, reviewComments: comments, pending }, files] = data;
 const can = abilities(me, repo, pull, reviews.items);
+// Line comments' ⋯ menus (ReviewThread): their author's, or anyone's who may triage.
+const lineChange = { may: (login: string) => me !== null && (me.name === login || can.can_label.ok), here, editing: Astro.url.searchParams.get("edit-line"), deleting: Astro.url.searchParams.get("delete-line") };
 // The head's check-run annotations (one call, the first 100 by path and line; CI's, not collab's):
 // each shows under its line where this page's diff has it. Without them the page still works.
 const notes = await api.ci.checkAnnotations(name, pull.head.sha).catch(() => null);
@@ -62,7 +64,7 @@ const total = pull.changed_files ?? files.items.length;
         <section class="files" aria-labelledby="files-h">
           <h2 id="files-h" class="sr-only">Changed files</h2>
           {files.items.map((f, i) => (
-            <FileDiff file={f} index={i} threads={ts.filter((t) => t.path === f.filename)} here={here} can={can} head={pull.head.sha} author={pull.user.login} open={openFile === String(i) ? openAt.join(":") : null} annotations={notesOf(f.filename)} pending={draft?.id ?? null} />
+            <FileDiff change={lineChange} file={f} index={i} threads={ts.filter((t) => t.path === f.filename)} here={here} can={can} head={pull.head.sha} author={pull.user.login} open={openFile === String(i) ? openAt.join(":") : null} annotations={notesOf(f.filename)} pending={draft?.id ?? null} />
           ))}
           <Pagination label="Changed file pages" newer={files.prev ? pullFilesPath(name, n) + `?page=${files.prev}` : undefined} older={files.next ? pullFilesPath(name, n) + `?page=${files.next}` : undefined} />
           <ReviewForm pull={pull} can={can} me={me?.name} pending={draft} />

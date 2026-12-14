@@ -360,6 +360,25 @@ export async function pullAction(
       await api.editReviewComment(repo, id, body);
       return { done: "Pending comment updated.", anchor: `discussion_r${id}` };
     }
+    case "line-edit": {
+      // A posted line comment, edited in place (its author, or anyone who may triage).
+      if (body === "") throw new ApiError(422, "A comment needs some text.");
+      const id = formText(form, "comment");
+      await api.editReviewComment(repo, id, body);
+      return { done: "Comment updated.", anchor: `discussion_r${id}` };
+    }
+    case "edit-review": {
+      // A submitted review's body, by its author: GitHub keeps no way to delete one.
+      const text = formText(form, "markdown").trim();
+      if (text === "") throw new ApiError(422, "A review's comment needs some text.");
+      const id = formText(form, "entry");
+      await api.editReview(repo, n, id, text);
+      return { done: "Review updated.", anchor: `pullrequestreview-${id}` };
+    }
+    case "line-delete": {
+      await api.deleteReviewComment(repo, formText(form, "comment"));
+      return { done: "Comment deleted." };
+    }
     case "pending-delete": {
       await api.deleteReviewComment(repo, formText(form, "comment"));
       return { done: "Pending comment deleted.", anchor: "review" };
