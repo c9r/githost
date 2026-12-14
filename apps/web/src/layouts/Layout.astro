@@ -109,11 +109,24 @@ const current: SectionKey | null = section === "reviews" || section === "pulls" 
       //    Delegated from the document, so menus that arrive later (the docs' header, a server
       //    island) behave the same: toggle doesn't bubble, so it's caught on the way down.
       const menus = () => Array.from(document.querySelectorAll<HTMLDetailsElement>("details[data-menu]"));
+      // A tap on an open menu's own box, outside its summary and its panel, is a tap outside it:
+      // the navigation drawer's scrim is the <details>' own ::before, so a tap there targets the
+      // <details> itself, which the outside-click rule below counts as inside. It closes the menu
+      // and returns focus to its toggle. Bound on the menu itself, not delegated: iOS Safari doesn't
+      // send a tap on something that isn't a control up to the document.
+      const dismissOnSelf = (e: Event) => {
+        const d = e.currentTarget;
+        if (!(d instanceof HTMLDetailsElement) || e.target !== d || !d.open) return;
+        e.preventDefault();
+        d.open = false;
+        d.querySelector<HTMLElement>("summary")?.focus();
+      };
       document.addEventListener(
         "toggle",
         (e) => {
           const d = e.target;
           if (!(d instanceof HTMLDetailsElement) || !d.matches("[data-menu]") || !d.open) return;
+          d.addEventListener("click", dismissOnSelf);
           for (const o of menus()) if (o !== d && o.open && !o.contains(d)) o.open = false;
         },
         true,
