@@ -78,7 +78,7 @@ describe("decisions without ids", () => {
     });
   });
 
-  it("a decider without an id is never the holder, nor in the chain, of one without", () => {
+  it("a decider without an id holds only a place without an id under its own login", () => {
     const pat = { id: null, login: "Pat" };
     const f: DecisionFacts = {
       kind: "ask",
@@ -99,6 +99,22 @@ describe("decisions without ids", () => {
     };
     expect(canDecide(f, noId, "approve").ok).toBe(false);
     expect(canDecide(f, noId, "take_back").ok).toBe(false);
+    // Its own place (a review it answers directly) is its to decide...
+    const mine = { ...f, holder: { id: null, login: "admin" } };
+    expect(canDecide(mine, noId, "approve").ok).toBe(true);
+    // ...but never an account's, even one that shared the login.
+    expect(
+      canDecide({ ...f, holder: { id: 5, login: "admin" } }, noId, "approve")
+        .ok,
+    ).toBe(false);
+    // Nor a job's place a different id-less actor holds.
+    expect(
+      canDecide(
+        mine,
+        { ...noId, login: "github-actions", type: "Bot" },
+        "approve",
+      ).ok,
+    ).toBe(false);
     expect(
       canDecide(f, { ...noId, type: "Anonymous", role: null }, "feedback"),
     ).toMatchObject({ ok: false, reason: "sign in to decide" });
