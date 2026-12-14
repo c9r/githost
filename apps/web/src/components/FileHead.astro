@@ -1,15 +1,15 @@
 ---
 /**
- * The head of a file page (file view, blame): the path as the page's title, the directories before
- * it as quiet links, the ref and size under it, and on the right the file's two views (Code, Blame)
- * as one segmented switch (Preview · Code · Blame for Markdown, which opens on its preview), then
- * History and Raw. One place, so moving between a file's views keeps
- * everything else still.
+ * A file's toolbar, the head band of its box (file view, blame): the file's views as one segmented
+ * switch (Preview · Code · Blame for Markdown, which opens on its preview; Code · Blame otherwise),
+ * what the file is (lines, language, size), and at the right History (when the box has no latest
+ * commit row to carry it) and Raw. Where the file is, and on which ref, is the RefBar above the box,
+ * the same row a folder has, so walking from a folder into a file keeps the frame.
  *
- * @example <FileHead repo={name} ref={ref} path={path} view="blame" meta="25 lines · TypeScript" />
+ * @example <FileHead repo={name} ref={ref} path={path} view="blame" meta="25 lines · TypeScript" history />
  */
 import Icon from "./Icon.astro";
-import { blamePath, blobPath, commitsPath, rawPath, refName, treePath } from "../lib/format";
+import { blamePath, blobPath, commitsPath, rawPath } from "../lib/format";
 interface Props {
   repo: string;
   ref: string;
@@ -17,59 +17,34 @@ interface Props {
   view: "preview" | "code" | "blame";
   /** A Markdown file: it has a Preview, and its Code view is `&plain=1`. */
   markdown?: boolean;
-  meta?: string;
-  /** The page's h1 is the document's own title (a Markdown preview that opens with one), so the
-   * file's name here is the path's last part, not a second h1. */
-  titled?: boolean;
+  meta?: string | undefined;
+  /** Show History here: the box has no latest commit row (LatestCommit) that links it. */
+  history?: boolean;
 }
-const { repo, ref, path, view, markdown = false, meta, titled = false } = Astro.props;
-const Name = titled ? "span" : "h1";
+const { repo, ref, path, view, markdown = false, meta, history = false } = Astro.props;
 const codeHref = markdown ? `${blobPath(repo, ref, path)}&plain=1` : blobPath(repo, ref, path);
-const parts = path.split("/");
-const file = parts.at(-1)!;
 ---
-<header class="file-head">
-  <div class="fh-title">
-    <nav aria-label="Path" class="fh-path mono">
-      <a href={treePath(repo, ref)}>{repo.split("/").at(-1)}</a>
-      {parts.slice(0, -1).map((p, i) => <><span class="sep" aria-hidden="true">/</span><wbr /><a href={treePath(repo, ref, parts.slice(0, i + 1).join("/"))}>{p}</a></>)}
-      <span class="sep" aria-hidden="true">/</span><wbr />
-    </nav>
-    <Name class="mono fh-name">{file}</Name>
-    <p class="fh-meta">{refName(ref) && <span class="ref"><span class="ref-t">{refName(ref)}</span></span>}{refName(ref) && meta && " · "}{meta}</p>
-  </div>
+<div class="fh">
+  <nav class="subnav fh-views" aria-label="View">
+    <ul>
+      {markdown && <li><a href={blobPath(repo, ref, path)} aria-current={view === "preview" ? "page" : undefined}><Icon name="eye" />Preview</a></li>}
+      <li><a href={codeHref} aria-current={view === "code" ? "page" : undefined}><Icon name="code" />Code</a></li>
+      <li><a href={blamePath(repo, ref, path)} aria-current={view === "blame" ? "page" : undefined}><Icon name="history" />Blame</a></li>
+    </ul>
+  </nav>
+  {meta && <p class="fh-meta">{meta}</p>}
   <div class="fh-actions">
-    <nav class="subnav fh-views" aria-label="View">
-      <ul>
-        {markdown && <li><a href={blobPath(repo, ref, path)} aria-current={view === "preview" ? "page" : undefined}><Icon name="eye" />Preview</a></li>}
-        <li><a href={codeHref} aria-current={view === "code" ? "page" : undefined}><Icon name="code" />Code</a></li>
-        <li><a href={blamePath(repo, ref, path)} aria-current={view === "blame" ? "page" : undefined}><Icon name="history" />Blame</a></li>
-      </ul>
-    </nav>
-    <a class="btn" href={commitsPath(repo, { ref: ref || null, path })}>History</a>
-    <a class="btn" href={rawPath(repo, ref, path)}>Raw</a>
-    <slot name="actions" />
+    {history && <a class="btn btn-sm" href={commitsPath(repo, { ref: ref || null, path })}><Icon name="history" />History</a>}
+    <a class="btn btn-sm" href={rawPath(repo, ref, path)}>Raw</a>
+    <slot />
   </div>
-</header>
+</div>
 <style>
-  .file-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-end;
-    justify-content: space-between;
-    gap: var(--space-3) var(--space-5);
-    margin-bottom: var(--space-4);
-  }
-  /* The path and the file's name are one line of text: it wraps between words like a sentence, so a
-     deep path on a phone never squeezes the name into a column. The segments touch, so each
-     separator is followed by a break opportunity (<wbr>): a deep path wraps after a "/". */
-  .fh-title { min-width: 0; font-size: var(--text-lg); }
-  .fh-path { display: inline; color: var(--fg-muted); }
-  .fh-path a { color: var(--fg-muted); }
-  .fh-path a:hover { color: var(--fg-accent); }
-  .sep { padding: 0 0.35em; color: var(--fg-subtle); }
-  .fh-name { display: inline; margin: 0; font-size: var(--text-lg); font-weight: var(--fw-semibold); color: var(--fg-default); overflow-wrap: anywhere; }
-  .fh-meta { margin: var(--space-1) 0 0; font-size: var(--text-meta); color: var(--fg-muted); }
-  .fh-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
-  .fh-actions .btn { font-size: var(--text-sm); }
+  /* The box's toolbar, on the canvas under the commit band: the views at the start, what the file is beside them, the file's own
+     actions at the end, all on one middle. */
+  .fh { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); padding: var(--space-2) var(--sheet-inset); border-bottom: 1px solid var(--border-muted); }
+  .fh-views :global(ul) { flex-wrap: nowrap; }
+  .fh-views :global(a) { min-height: var(--control-sm); padding-block: max(0px, calc((var(--control-sm) - 1lh) / 2)); font-size: var(--text-sm); }
+  .fh-meta { margin: 0; font-size: var(--text-meta); color: var(--fg-muted); }
+  .fh-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-left: auto; }
 </style>

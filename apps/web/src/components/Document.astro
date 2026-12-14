@@ -1,27 +1,23 @@
 ---
 /**
- * A Markdown file read as a document: who last changed it, for whom and when, the time linking to
- * that commit (from the history
- * call the page already makes), its title, its front matter as quiet Facts under the title (never
- * raw YAML), then its text at a reading measure. A side outline of its sections appears on wide
- * screens when it has three or more h2s. The page's FileHead keeps Code one click away.
+ * A Markdown file read as a document, as the body of the file's box (who last changed it is the
+ * box's latest commit row; its views, FileHead): its title, its front matter as quiet Facts under
+ * the title (never raw YAML), then its text. The box takes its column's width; the reading measure
+ * belongs to the prose inside it (paragraphs, lists, headings, quotes), while tables, code,
+ * diagrams and pictures use the box's full width. With three or more h2s an outline of its sections
+ * sits inside the box at its right, on wide screens: nothing beside the box reserves a track.
+ * docs/contributing/ui.md "Widths".
  *
- * @example <Document html={preview.html} facts={frontMatter(blob.content)} commit={latest} commitHref={commitPath(name, latest.oid)} />
+ * @example <Document html={preview.html} facts={frontMatter(blob.content)} />
  */
-import type { Commit } from "../lib/api";
 import { type Fact, factLabel, outline, splitTitle } from "../lib/doc";
-import CommitWho from "./CommitWho.astro";
-import Time from "./Time.astro";
 interface Props {
   html: string;
   facts: Fact[] | null;
-  commit: Commit | null;
-  /** The commit that last changed the file: its time links there. */
-  commitHref: string | null;
   /** The engine cut the render short: say so, and point at the code. */
   truncated?: string | null;
 }
-const { html, facts, commit, commitHref, truncated } = Astro.props;
+const { html, facts, truncated } = Astro.props;
 const { title, rest } = splitTitle(html);
 const heads = outline(html);
 // Three or more sections get an outline; a long notebook lists its sections only, not their parts.
@@ -30,8 +26,7 @@ const sections = h2s.length >= 3 ? (heads.length > 16 ? h2s : heads) : [];
 const url = (v: string) => /^https?:\/\/\S+$/.test(v);
 ---
 <div class:list={["doc", sections.length && "has-outline"]}>
-  <article class="doc-sheet">
-    {commit && <p class="doc-prov meta-line">Changed by <CommitWho commit={commit} size={16} when={false} session={false} /><span aria-hidden="true">·</span>{commitHref ? <a href={commitHref}><Time at={commit.pushedBy?.at ?? commit.author.at} /></a> : <Time at={commit.pushedBy?.at ?? commit.author.at} />}</p>}
+  <article class="doc-body">
     <div class="markdown doc-text">
       {title && <Fragment set:html={title} />}
       {facts && facts.length > 0 && (
@@ -58,18 +53,18 @@ const url = (v: string) => /^https?:\/\/\S+$/.test(v);
   )}
 </div>
 <style>
-  /* The document: a sheet on the page, its text at a reading measure; beside it on wide screens,
-     the outline. Spacing is the levels (tokens.css), nothing else. */
-  /* The sheet holds the measure and no more; the outline sits beside it, and the page's own width
-     stays open to the right. */
-  .doc { display: grid; grid-template-columns: minmax(0, auto); justify-content: start; gap: var(--gap-section); align-items: start; }
+  /* The document fills its box: the text in the first track, and on wide screens the outline in a
+     second one as wide as its entries (up to a modest cap), both inside the box's padding. Spacing
+     is the levels (tokens.css), nothing else. */
+  .doc { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gap-section); align-items: start; padding: var(--gap-section) var(--sheet-inset); }
   @media (min-width: 63.25rem) {
-    .doc.has-outline { grid-template-columns: minmax(0, auto) fit-content(13rem); }
+    .doc.has-outline { grid-template-columns: minmax(0, 1fr) fit-content(15rem); }
   }
-  .doc-sheet { background: var(--bg-canvas); border: 1px solid var(--border-surface); border-radius: var(--radius-container); box-shadow: var(--shadow-card); padding: var(--gap-section) var(--sheet-inset); min-width: 0; }
-  .doc-prov { margin: 0 0 var(--gap-rows); }
-  .doc-prov :global(.cw) { display: inline-flex; align-items: baseline; gap: var(--space-pair) var(--space-inline); flex-wrap: wrap; }
-  .doc-text { inline-size: var(--measure); max-inline-size: 100%; font-size: var(--text-md); line-height: var(--lh-body); }
+  .doc-body { min-width: 0; }
+  .doc-text { font-size: var(--text-md); line-height: var(--lh-body); }
+  /* The measure is the prose's: a line of text stays readable however wide the box is. Tables,
+     code, diagrams and pictures take the text track's full width. */
+  .doc-text > :global(:is(p, ul, ol, dl, blockquote, h1, h2, h3, h4, h5, h6, details, .doc-facts)) { max-inline-size: var(--measure); }
 
   /* The type scale for a document: the brand's sizes, h1 at a title's size. Headings carry no rules:
      space sets them apart. */
@@ -107,6 +102,6 @@ const url = (v: string) => /^https?:\/\/\S+$/.test(v);
     .doc-outline { display: none; }
   }
   @media (max-width: 47.99rem) {
-    .doc-sheet { padding: var(--pad-sheet); }
+    .doc { padding: var(--pad-sheet); }
   }
 </style>

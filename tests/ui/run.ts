@@ -69,6 +69,7 @@ import {
   centerRule,
   h1Rule,
   rowRule,
+  widthRule,
 } from "./rule.ts";
 import type { Overflow } from "./rule.ts";
 import {
@@ -673,6 +674,11 @@ try {
                       baselines.push(
                         `${p.id} (${p.path}) ${view}: a table row: ${v.selector} (${v.text})`,
                       );
+                  if (RULE !== "overflow")
+                    for (const v of await page.evaluate(widthRule, {}))
+                      baselines.push(
+                        `${p.id} (${p.path}) ${view}: a box ${v.offset}px short of its column, with nothing past it: ${v.selector} (${v.text})`,
+                      );
                   return;
                 }
                 const shot = await fullShot(page);
@@ -770,6 +776,10 @@ try {
                 for (const v of await page.evaluate(rowRule, {}))
                   baselines.push(
                     `${p.id} (${p.path}) ${view}: a table row: ${v.selector} (${v.text})`,
+                  );
+                for (const v of await page.evaluate(widthRule, {}))
+                  baselines.push(
+                    `${p.id} (${p.path}) ${view}: a box ${v.offset}px short of its column, with nothing past it: ${v.selector} (${v.text})`,
                   );
               } catch (e) {
                 // One page that won't settle (a diagram still busy under load) is that page's failure,

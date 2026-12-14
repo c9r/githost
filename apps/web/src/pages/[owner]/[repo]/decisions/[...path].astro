@@ -261,7 +261,9 @@ const crumbs = [
   </article>
 </Layout>
 <style>
-  .decision { max-width: 44rem; }
+  /* The page takes the column like every page (ui.md, "Widths"): the options are boxes at its width,
+     and the reading measure is on the words. */
+  .decision > header, .dc-context, .dc-why, .dc-list, .dc-doc > .markdown { max-inline-size: var(--measure); }
   .dc-state { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2); }
   .dc-h { font-size: var(--text-md); font-weight: var(--fw-semibold); margin: 0 0 var(--space-2); }
   .dc-why { margin: 0 0 var(--space-3); }

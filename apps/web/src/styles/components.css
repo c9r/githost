@@ -351,11 +351,12 @@
   scrollbar-width: none;
 }
 /* When the tabs overflow (narrow screens), the hidden side fades out so it reads as "more this way":
-   a long fade, clear for its last 1.5rem, so a tab cut by the edge dissolves instead of showing a
-   sharp half word or icon. The Layout script sets data-more and scrolls the current tab into view. */
-.underline-nav[data-more="end"] { mask-image: linear-gradient(to right, #000 calc(100% - 5rem), transparent calc(100% - 1.5rem)); }
-.underline-nav[data-more="start"] { mask-image: linear-gradient(to left, #000 calc(100% - 5rem), transparent calc(100% - 1.5rem)); }
-.underline-nav[data-more="both"] { mask-image: linear-gradient(to right, transparent 1.5rem, #000 5rem, #000 calc(100% - 5rem), transparent calc(100% - 1.5rem)); }
+   a long fade, clear for its last 2.5rem (past the chevron button over it, --control-sm wide), so a
+   tab cut by the edge dissolves instead of showing a sharp half word, or a sliver of one beside the
+   chevron. The Layout script sets data-more and scrolls the current tab into view. */
+.underline-nav[data-more="end"] { mask-image: linear-gradient(to right, #000 calc(100% - 5.5rem), transparent calc(100% - 2.5rem)); }
+.underline-nav[data-more="start"] { mask-image: linear-gradient(to left, #000 calc(100% - 5.5rem), transparent calc(100% - 2.5rem)); }
+.underline-nav[data-more="both"] { mask-image: linear-gradient(to right, transparent 2.5rem, #000 5.5rem, #000 calc(100% - 5.5rem), transparent calc(100% - 2.5rem)); }
 .underline-nav ul {
   list-style: none;
   margin: 0;

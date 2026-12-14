@@ -458,6 +458,17 @@ one-line rows are all one height. The gate's `rowRule` checks all three. A folde
 table: they are FileList's rows, under RefBar's one line of ref context (the branch picker, the
 path, Watch and Clone), on the front page and every folder alike.
 
+**Widths.** A box takes its column's width. The reading measure (`--measure`, 68ch) belongs to the
+text inside it, so a paragraph, a list or a heading stays readable however wide the window is, while
+tables, code, diagrams and pictures may use the box's full width. An outline, when a document has
+one, sits inside the box at its right, as part of the same width. Nothing reserves a track it
+doesn't fill. The reason: on a wide window (the owner's is 2000px) a box sized to its text sits
+narrower than the bars and headers above it, with an empty strip beside it, and the page reads as
+broken. A wide box with a readable line inside it reads as one thing. Document.astro is the
+pattern: the file's box at full width, the prose at the measure. The UI gate's `widthRule` flags a
+box that stops more than 96px short of its column with nothing beside it. A centered card standing
+alone (an error page) and a box in a `narrow` page are exempt.
+
 **Spacing.** Every padding, margin and gap is one of the levels in `tokens.css`: `--space-pair` (an
 icon and its own word), `--space-inline` (between things in a line), `--pad-row` (inside a row, which
 centers its content), `--pad-sheet` (a sheet's head, body and foot), `--gap-rows` (between items in a
