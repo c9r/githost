@@ -520,6 +520,15 @@ describe("a person's agent from before V2", () => {
       (n) => n.includes("tw-zed/lib"),
       "tw-bot's repositories list tw-zed/lib",
     );
+    // Any alarm of its own (an invitation's, a grant's) runs pending work, so under load the walk
+    // may already have run while the tenant didn't list tw-zed/lib yet, found nothing and finished.
+    // Before V2 again, now that the list has it: the walk below is the one that counts.
+    await runInDurableObject(stub, (_i, state: DurableObjectState) => {
+      state.storage.sql.exec(
+        "UPDATE account SET creator_id = NULL, creator_login = NULL, chain = NULL, narrow_state = NULL, narrow_after = NULL",
+      );
+      state.storage.sql.exec("DELETE FROM narrowed");
+    });
     await runDurableObjectAlarm(stub);
     const after = (await ok(
       "GET",
