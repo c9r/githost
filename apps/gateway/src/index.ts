@@ -23,6 +23,8 @@ import {
 import { createAccount, createRepo } from "./accounts/create";
 import { SYSTEM } from "./repo";
 import { credential } from "./auth/credentials";
+import { refuseOutsideSeal } from "./auth/claims-auth";
+import { HttpError } from "./util/http-error";
 import { api } from "./api";
 import {
   advertiseAlso,
@@ -571,6 +573,14 @@ export { BINDINGS };
 const handler = {
   // Every request gets its own subrequest budget; every binding it uses counts against it.
   async fetch(req, rawEnv, ctx): Promise<Response> {
+    // A claims seal is minted inside, for a Domain; one presented from outside is refused before
+    // anything reads the request (auth/claims-auth.ts). UiApi's page loads come through here too.
+    try {
+      refuseOutsideSeal(req);
+    } catch (e) {
+      if (e instanceof HttpError) return ghError(e.status, e.message);
+      throw e;
+    }
     const path = new URL(req.url).pathname;
     // The JSON API and the UI are bounded by construction (cross-repository views are one
     // Registry call), so they enforce in every mode; git and /internal follow SUBREQUEST_BUDGET.

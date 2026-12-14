@@ -1,0 +1,584 @@
+// The claims seal (src/auth/claims.ts): minted per kind and opened by getAuthClaims at a Domain's
+// edge; refused for each reason with a 401; refused from outside by the gateway; keyed by a key
+// derived from INTERNAL_SECRET; and minted only where the import boundaries say.
+import { env as workerEnv, SELF } from "cloudflare:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { b64url, unb64url } from "../src/auth/b64url";
+import type * as Claims from "../src/auth/claims";
+import {
+  CLAIMS_MS,
+  CLAIMS_SKEW_MS,
+  MAX_CLAIMS_CHAIN,
+  MAX_CLAIMS_QUEUES,
+  MAX_SEAL_BYTES,
+  SEAL_PREFIX,
+} from "../src/auth/claims";
+import {
+  getAuthClaims,
+  openSealWith,
+  refuseOutsideSeal,
+} from "../src/auth/claims-auth";
+import { CLAIMS_LABEL, claimsKeys } from "../src/auth/claims-keys";
+import { mintClaims, mintClaimsWith } from "../src/auth/claims-mint";
+import { mintServiceClaims } from "../src/auth/service-claims";
+import {
+  accountDoName,
+  inboxDoName,
+  OBJECT_NAME,
+  repoDoName,
+  runnerQueueDoName,
+} from "../src/env";
+import { formatAuthorization } from "../src/util/domain-fetch";
+import { HttpError } from "../src/util/http-error";
+
+const env = { INTERNAL_SECRET: "claims-test-secret" };
+const T0 = 1_800_000_000_000;
+const RID = "req-1";
+const REPO = repoDoName(7);
+const RUNNER = "0123456789abcdef";
+
+const user: Claims.Principal = {
+  kind: "user",
+  id: 5,
+  login: "ana",
+  owner: null,
+  chain: [],
+  token: { id: "tok-1", scopes: { contents: "write" }, repos: [7, 9] },
+};
+const agent: Claims.Principal = {
+  kind: "agent",
+  id: 12,
+  login: "ana/helper",
+  owner: 5,
+  chain: [5],
+  token: null,
+  session: "sess-1",
+};
+const connector: Claims.Principal = {
+  kind: "connector",
+  id: 5,
+  login: "ana",
+  owner: null,
+  chain: [],
+  token: { id: "tok-2", scopes: {}, repos: "all" },
+};
+const job: Claims.Job = {
+  kind: "job",
+  r: REPO,
+  repo: "ana/site",
+  run: 3,
+  job: 4,
+  att: 1,
+  perms: { contents: "read", issues: "write" },
+};
+const runner: Claims.Runner = {
+  kind: "runner",
+  runner: RUNNER,
+  owner: 5,
+  queues: ["default", "gpu"],
+};
+
+/** A request to a Domain carrying `token` as a DomainAccess would (backend-client). */
+function requestWith(token: string | undefined): Request {
+  return new Request("https://repo.local/", {
+    headers: formatAuthorization(token),
+  });
+}
+
+/** The status and type an HttpError carries, for matching a rejection. */
+interface Refusal {
+  readonly status: number;
+  readonly type: string;
+}
+
+async function refusalOf(promise: Promise<unknown>): Promise<Refusal> {
+  try {
+    await promise;
+  } catch (error) {
+    if (error instanceof HttpError)
+      return { status: error.status, type: error.type ?? "" };
+    throw error;
+  }
+  throw new Error("expected a refusal");
+}
+
+function syncRefusalOf(run: () => void): Refusal | undefined {
+  try {
+    run();
+  } catch (error) {
+    if (error instanceof HttpError)
+      return { status: error.status, type: error.type ?? "" };
+    throw error;
+  }
+  return undefined;
+}
+
+/** A seal's payload, decoded (the test reads what was signed). */
+function payloadOf(seal: string): unknown {
+  const body = unb64url(seal.split(".")[1] ?? "");
+  if (body === undefined) throw new Error("no payload");
+  return JSON.parse(new TextDecoder().decode(body));
+}
+
+/** A seal of any payload under `key`: what a holder of the key could sign around mintClaims. */
+async function signRaw(key: CryptoKey, payload: unknown): Promise<string> {
+  const body =
+    SEAL_PREFIX + b64url(new TextEncoder().encode(JSON.stringify(payload)));
+  const mac = new Uint8Array(
+    await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(body)),
+  );
+  return body + "." + b64url(mac);
+}
+
+async function hmacKey(raw: BufferSource): Promise<CryptoKey> {
+  return await crypto.subtle.importKey(
+    "raw",
+    raw,
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign", "verify"],
+  );
+}
+
+async function firstKey(): Promise<CryptoKey> {
+  const [key] = await claimsKeys(env);
+  if (key === undefined) throw new Error("no key");
+  return key;
+}
+
+function at(now: number): void {
+  vi.spyOn(Date, "now").mockReturnValue(now);
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe("the claims seal", () => {
+  it("round-trips each kind through getAuthClaims at the Domain it's addressed to", async () => {
+    at(T0);
+    for (const claims of [user, agent, connector, job, runner]) {
+      const seal = await mintClaims(env, claims, [REPO], RID);
+      expect(seal.startsWith(SEAL_PREFIX)).toBe(true);
+      expect(await getAuthClaims(env, requestWith(seal), REPO)).toEqual(claims);
+    }
+    const service = await mintServiceClaims(
+      env,
+      { from: inboxDoName(5), purpose: "deliver", for: 5 },
+      [REPO],
+      RID,
+    );
+    expect(await getAuthClaims(env, requestWith(service), REPO)).toEqual({
+      kind: "service",
+      from: "i5",
+      purpose: "deliver",
+      for: 5,
+    });
+  });
+
+  it("signs the payload's shape: v, claims, aud, exp, rid", async () => {
+    at(T0);
+    const seal = await mintClaims(env, runner, [REPO, accountDoName(5)], RID);
+    expect(payloadOf(seal)).toEqual({
+      v: 1,
+      claims: runner,
+      aud: ["r7", "a5"],
+      exp: T0 + CLAIMS_MS,
+      rid: RID,
+    });
+  });
+
+  it("caps a job's permissions on open, as its token does", async () => {
+    at(T0);
+    const seal = await signRaw(await firstKey(), {
+      v: 1,
+      claims: { ...job, perms: { contents: "write", administration: "write" } },
+      aud: [REPO],
+      exp: T0 + CLAIMS_MS,
+      rid: RID,
+    });
+    expect(await getAuthClaims(env, requestWith(seal), REPO)).toEqual({
+      ...job,
+      perms: { contents: "write" },
+    });
+  });
+
+  it("sets exp from the minting clock: a caller's claims can't carry one in", async () => {
+    at(T0);
+    const stretched = { ...user, exp: T0 + 3_600_000 };
+    const seal = await mintClaims(env, stretched, [REPO], RID);
+    const payload = payloadOf(seal);
+    expect(payload).toMatchObject({ exp: T0 + CLAIMS_MS });
+    at(T0 + CLAIMS_MS + CLAIMS_SKEW_MS + 1);
+    expect(
+      await refusalOf(getAuthClaims(env, requestWith(seal), REPO)),
+    ).toEqual({ status: 401, type: "seal-expired" });
+  });
+
+  it("expires after its minute, with the skew", async () => {
+    at(T0);
+    const seal = await mintClaims(env, user, [REPO], RID);
+    at(T0 + CLAIMS_MS + CLAIMS_SKEW_MS);
+    expect(await getAuthClaims(env, requestWith(seal), REPO)).toEqual(user);
+    at(T0 + CLAIMS_MS + CLAIMS_SKEW_MS + 1);
+    expect(
+      await refusalOf(getAuthClaims(env, requestWith(seal), REPO)),
+    ).toEqual({ status: 401, type: "seal-expired" });
+  });
+
+  it("takes a minting clock ahead within the skew, and refuses one further ahead", async () => {
+    at(T0 + CLAIMS_SKEW_MS);
+    const near = await mintClaims(env, user, [REPO], RID);
+    at(T0 + CLAIMS_SKEW_MS + 1);
+    const far = await mintClaims(env, user, [REPO], RID);
+    at(T0);
+    expect(await getAuthClaims(env, requestWith(near), REPO)).toEqual(user);
+    expect(await refusalOf(getAuthClaims(env, requestWith(far), REPO))).toEqual(
+      {
+        status: 401,
+        type: "seal-early",
+      },
+    );
+  });
+
+  it("refuses a seal whose aud doesn't name the Domain: minted for X, presented at Y", async () => {
+    at(T0);
+    const seal = await mintClaims(env, user, [repoDoName(1)], RID);
+    expect(
+      await refusalOf(getAuthClaims(env, requestWith(seal), repoDoName(2))),
+    ).toEqual({ status: 401, type: "seal-audience" });
+    // The same id at another Domain kind is another name.
+    const forAccount = await mintClaims(env, user, [accountDoName(5)], RID);
+    expect(
+      await refusalOf(
+        getAuthClaims(env, requestWith(forAccount), inboxDoName(5)),
+      ),
+    ).toEqual({ status: 401, type: "seal-audience" });
+    expect(
+      await getAuthClaims(env, requestWith(forAccount), accountDoName(5)),
+    ).toEqual(user);
+  });
+
+  it("refuses at mint an aud that isn't 1 to 5 object names", async () => {
+    at(T0);
+    for (const aud of [
+      [],
+      ["r1", "r2", "r3", "r4", "r5", "r6"],
+      ["r:7"],
+      ["x7"],
+      ["r07"],
+      ["R7"],
+      ["r0"],
+      ["a1234567890123456"],
+      ["0123456789ABCDEF"],
+    ])
+      expect(await refusalOf(mintClaims(env, user, aud, RID))).toEqual({
+        status: 500,
+        type: "bad-claims",
+      });
+    // Five is the most: a `repo:` search's.
+    const five = [1, 2, 3, 4, 5].map((id) => repoDoName(id));
+    await mintClaims(env, user, five, RID);
+  });
+
+  it("names objects by the env.ts helpers, which the aud pattern takes", () => {
+    expect([
+      accountDoName(5),
+      inboxDoName(5),
+      repoDoName(7),
+      runnerQueueDoName(RUNNER),
+    ]).toEqual(["a5", "i5", "r7", RUNNER]);
+    for (const name of ["a5", "i5", "r7", RUNNER, "r99999999999999"])
+      expect(OBJECT_NAME.test(name)).toBe(true);
+    // A letter name is at most 15 characters, so it is never also a runner's 16 hex digits.
+    expect(OBJECT_NAME.test("a" + "1".repeat(15))).toBe(true);
+    expect(OBJECT_NAME.test("r" + "1".repeat(15))).toBe(false);
+  });
+
+  it("caps the chain and the queues at mint, and refuses a signed one over them at open", async () => {
+    at(T0);
+    const longChain = {
+      ...agent,
+      chain: Array.from({ length: MAX_CLAIMS_CHAIN + 1 }, (_, i) => i + 1),
+    };
+    const manyQueues = {
+      ...runner,
+      queues: Array.from({ length: MAX_CLAIMS_QUEUES + 1 }, (_, i) =>
+        String(i),
+      ),
+    };
+    expect(await refusalOf(mintClaims(env, longChain, [REPO], RID))).toEqual({
+      status: 500,
+      type: "bad-claims",
+    });
+    expect(await refusalOf(mintClaims(env, manyQueues, [REPO], RID))).toEqual({
+      status: 500,
+      type: "bad-claims",
+    });
+    const key = await firstKey();
+    for (const claims of [longChain, manyQueues]) {
+      const seal = await signRaw(key, {
+        v: 1,
+        claims,
+        aud: [REPO],
+        exp: T0 + CLAIMS_MS,
+        rid: RID,
+      });
+      expect(
+        await refusalOf(getAuthClaims(env, requestWith(seal), REPO)),
+      ).toEqual({ status: 401, type: "seal-malformed" });
+    }
+    // At the caps, both mint and open.
+    const atCaps = await mintClaims(
+      env,
+      { ...longChain, chain: longChain.chain.slice(1) },
+      [REPO],
+      RID,
+    );
+    expect(await getAuthClaims(env, requestWith(atCaps), REPO)).toMatchObject({
+      kind: "agent",
+    });
+  });
+
+  it("refuses an oversize seal unopened, and won't mint one", async () => {
+    at(T0);
+    const big = { ...user, login: "x".repeat(MAX_SEAL_BYTES) };
+    expect(await refusalOf(mintClaims(env, big, [REPO], RID))).toEqual({
+      status: 500,
+      type: "bad-claims",
+    });
+    const seal = await signRaw(await firstKey(), {
+      v: 1,
+      claims: big,
+      aud: [REPO],
+      exp: T0 + CLAIMS_MS,
+      rid: RID,
+    });
+    expect(
+      await refusalOf(getAuthClaims(env, requestWith(seal), REPO)),
+    ).toEqual({ status: 401, type: "seal-oversize" });
+  });
+
+  it("refuses a tampered payload or MAC, and a malformed seal", async () => {
+    at(T0);
+    const seal = await mintClaims(env, user, [REPO], RID);
+    const [prefix, body, mac] = seal.split(".");
+    const forged = b64url(
+      new TextEncoder().encode(
+        JSON.stringify({
+          v: 1,
+          claims: { ...user, id: 1 },
+          aud: [REPO],
+          exp: T0 + CLAIMS_MS,
+          rid: RID,
+        }),
+      ),
+    );
+    const flipped = (mac ?? "").startsWith("A")
+      ? "B" + (mac ?? "").slice(1)
+      : "A" + (mac ?? "").slice(1);
+    for (const [bad, type] of [
+      [[prefix, forged, mac].join("."), "seal-signature"],
+      [[prefix, body, flipped].join("."), "seal-signature"],
+      [[prefix, body].join("."), "seal-malformed"],
+      [[prefix, body, mac, mac].join("."), "seal-malformed"],
+      [[prefix, body + "!", mac].join("."), "seal-malformed"],
+    ] as const)
+      expect(
+        await refusalOf(getAuthClaims(env, requestWith(bad), REPO)),
+      ).toEqual({ status: 401, type });
+  });
+
+  it("is anonymous with no Authorization, and refuses a raw token or another scheme", async () => {
+    expect(await getAuthClaims(env, requestWith(undefined), REPO)).toBe(
+      undefined,
+    );
+    const raw = "ghp_" + "A".repeat(43) + "ana";
+    expect(await refusalOf(getAuthClaims(env, requestWith(raw), REPO))).toEqual(
+      { status: 401, type: "raw-token" },
+    );
+    expect(
+      await refusalOf(getAuthClaims(env, requestWith("ghs_x.y"), REPO)),
+    ).toEqual({ status: 401, type: "raw-token" });
+    const basic = new Request("https://repo.local/", {
+      headers: { Authorization: "Basic " + btoa("ana:" + raw) },
+    });
+    expect(await refusalOf(getAuthClaims(env, basic, REPO))).toEqual({
+      status: 401,
+      type: "raw-token",
+    });
+    const empty = new Request("https://repo.local/", {
+      headers: { Authorization: "Bearer " },
+    });
+    expect(await refusalOf(getAuthClaims(env, empty, REPO))).toEqual({
+      status: 401,
+      type: "raw-token",
+    });
+  });
+
+  it("is keyed by HMAC(INTERNAL_SECRET, label), never the secret itself", async () => {
+    at(T0);
+    const encoder = new TextEncoder();
+    const base = await hmacKey(encoder.encode(env.INTERNAL_SECRET));
+    const derived = await hmacKey(
+      await crypto.subtle.sign("HMAC", base, encoder.encode(CLAIMS_LABEL)),
+    );
+    const payload = {
+      v: 1,
+      claims: user,
+      aud: [REPO],
+      exp: T0 + CLAIMS_MS,
+      rid: RID,
+    };
+    const underDerived = await signRaw(derived, payload);
+    expect(await getAuthClaims(env, requestWith(underDerived), REPO)).toEqual(
+      user,
+    );
+    const underSecret = await signRaw(base, payload);
+    expect(
+      await refusalOf(getAuthClaims(env, requestWith(underSecret), REPO)),
+    ).toEqual({ status: 401, type: "seal-signature" });
+    // Another secret's key opens nothing.
+    const other = await mintClaims(
+      { INTERNAL_SECRET: "another-secret" },
+      user,
+      [REPO],
+      RID,
+    );
+    expect(
+      await refusalOf(getAuthClaims(env, requestWith(other), REPO)),
+    ).toEqual({ status: 401, type: "seal-signature" });
+  });
+
+  it("opens with any key in the list: a rotation's second slot", async () => {
+    at(T0);
+    const current = await firstKey();
+    const [previous] = await claimsKeys({ INTERNAL_SECRET: "previous-secret" });
+    if (previous === undefined) throw new Error("no key");
+    const old = await mintClaimsWith([previous], user, [REPO], RID);
+    expect((await openSealWith([current, previous], old, REPO)).claims).toEqual(
+      user,
+    );
+    expect(await refusalOf(openSealWith([current], old, REPO))).toEqual({
+      status: 401,
+      type: "seal-signature",
+    });
+  });
+
+  it("fails closed without INTERNAL_SECRET", async () => {
+    at(T0);
+    const seal = await mintClaims(env, user, [REPO], RID);
+    for (const unset of [{}, { INTERNAL_SECRET: "" }]) {
+      expect(await refusalOf(mintClaims(unset, user, [REPO], RID))).toEqual({
+        status: 500,
+        type: "no-claims-key",
+      });
+      expect(
+        await refusalOf(getAuthClaims(unset, requestWith(seal), REPO)),
+      ).toEqual({ status: 500, type: "no-claims-key" });
+    }
+  });
+});
+
+describe("the gateway's refuseOutsideSeal", () => {
+  it("refuses a seal in any place an outside request carries a token", async () => {
+    at(T0);
+    const seal = await mintClaims(env, user, [REPO], RID);
+    for (const headers of [
+      { Authorization: "Bearer " + seal },
+      { Authorization: "token " + seal },
+      { Authorization: "Basic " + btoa("x-access-token:" + seal) },
+      { Cookie: "githost_session=" + seal },
+      { Cookie: "a=b; __Host-githost_session=" + seal },
+    ])
+      expect(
+        syncRefusalOf(() => {
+          refuseOutsideSeal(new Request("https://githost.test/", { headers }));
+        }),
+      ).toEqual({ status: 401, type: "outside-seal" });
+  });
+
+  it("lets raw tokens and no credential through", () => {
+    const raw = "ghp_" + "A".repeat(43) + "ana";
+    for (const headers of [
+      {},
+      { Authorization: "Bearer " + raw },
+      { Authorization: "Basic " + btoa("ana:" + raw) },
+      { Authorization: "Basic !!" },
+      { Cookie: "githost_session=gho_" + "A".repeat(43) + "ana" },
+    ])
+      expect(
+        syncRefusalOf(() => {
+          refuseOutsideSeal(new Request("https://githost.test/", { headers }));
+        }),
+      ).toBe(undefined);
+  });
+});
+
+describe("the gateway's public entry", () => {
+  it("answers 401 to a seal from outside before any route reads it", async () => {
+    const seal = await mintClaims(workerEnv, user, [REPO], RID);
+    const refusedSeal = await SELF.fetch("http://h/api/v3/user", {
+      headers: { Authorization: "Bearer " + seal },
+    });
+    expect(refusedSeal.status).toBe(401);
+    expect(await refusedSeal.json()).toMatchObject({
+      message: "A seal is never accepted from outside",
+    });
+    // A request without one goes on to its route (here, anonymous: GitHub's 401 for /user).
+    const anonymous = await SELF.fetch("http://h/api/v3/user");
+    expect(await anonymous.json()).toMatchObject({
+      message: "Requires authentication",
+    });
+  });
+});
+
+describe("the seal's import boundaries", () => {
+  const sources = import.meta.glob<string>("../src/**/*.ts", {
+    query: "?raw",
+    import: "default",
+    eager: true,
+  });
+  /** The modules whose source imports `module` (auth/<module>.ts). */
+  function importersOf(module: string): string[] {
+    const importer = new RegExp(
+      "(?:from\\s+|import\\s*\\(\\s*)[\"'][^\"']*/" +
+        module +
+        "(?:\\.ts)?[\"']",
+    );
+    return Object.entries(sources)
+      .filter(([, text]) => importer.test(text))
+      .map(([path]) => path.replace(/^\.\.\/src\//, ""));
+  }
+  // The same sets .oxlintrc.json names.
+  const route =
+    /^(?:api\/|mcp\/|signin\/|oauth\/|(?:api|index|v3mount|git)\.ts$)|-(?:routes|domain)\.ts$/;
+  const accountDomain = /^(?:account|credential)\//;
+  const sender = /-(?:actor|ops)\.ts$/;
+
+  it("scans the gateway's sources", () => {
+    expect(Object.keys(sources).length).toBeGreaterThan(100);
+    expect(importersOf("claims-auth")).toContain("index.ts");
+  });
+
+  it("no route, API or web-facing module mints service claims", () => {
+    expect(importersOf("service-claims").filter((p) => route.test(p))).toEqual(
+      [],
+    );
+    expect(
+      importersOf("service-claims").filter((p) => !sender.test(p)),
+    ).toEqual([]);
+  });
+
+  it("only the Account Domain and service-claims.ts mint, and only the seal's modules read the key", () => {
+    expect(
+      importersOf("claims-mint").filter(
+        (p) => !accountDomain.test(p) && p !== "auth/service-claims.ts",
+      ),
+    ).toEqual([]);
+    expect(importersOf("claims-keys").sort()).toEqual([
+      "auth/claims-auth.ts",
+      "auth/claims-mint.ts",
+    ]);
+  });
+});

@@ -170,8 +170,44 @@ export function tenantStub(env: Env, tenant: number) {
 
 /** A registered runner's queue (src/runners/runner-queue.ts), by the runner's id. */
 export function runnerQueueStub(env: Env, runner: string) {
-  return env.RUNNER_QUEUE.get(env.RUNNER_QUEUE.idFromName(runner));
+  return env.RUNNER_QUEUE.get(
+    env.RUNNER_QUEUE.idFromName(runnerQueueDoName(runner)),
+  );
 }
+
+// The object names of the Domains rebuilt in the owner's shape. A claims seal's `aud` names its
+// targets by these (auth/claims.ts), and each Domain checks it against its own name, so the stub
+// and the audience are built by the same function and can't drift. Account, Inbox and Repo are a
+// letter and the numeric id (no colon: plat-retire's spelling). RunnerQueue keeps today's name,
+// the runner's id alone (16 lowercase hex, accounts/account.ts addRunner), so its objects don't
+// move; the two forms stay apart by length (see OBJECT_NAME).
+
+/** The Account Domain's object name for account `id`. */
+export function accountDoName(id: number): string {
+  return "a" + String(id);
+}
+
+/** The Inbox Domain's object name for account `id`. */
+export function inboxDoName(id: number): string {
+  return "i" + String(id);
+}
+
+/** The Repo Domain's object name for repository `id`. */
+export function repoDoName(id: number): string {
+  return "r" + String(id);
+}
+
+/** The RunnerQueue Domain's object name for runner `runner` (its registration id). */
+export function runnerQueueDoName(runner: string): string {
+  return runner;
+}
+
+/**
+ * A well-formed object name from the helpers above: a letter and an id of at most 14 digits (ids
+ * are autoincrement and far below 10^14), or a runner's 16 hex digits. A letter name is at most 15
+ * characters and a runner's exactly 16, so `a` and 15 digits, which is also hex, can't be both.
+ */
+export const OBJECT_NAME = /^(?:[air][1-9][0-9]{0,13}|[0-9a-f]{16})$/;
 
 /**
  * An account as storage addresses it: its id, which is never reused, and its login, which a retired
