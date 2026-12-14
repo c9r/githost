@@ -39,7 +39,11 @@ import { hostname } from "node:os";
 import { dirname, join } from "node:path";
 import { binCacheDir } from "./bin-cache.ts";
 
-export const DEFAULT_SLOTS = 4;
+// 8, not the first 4 (2026-12-13): with 4, short suites (test:web) waited 20+ minutes behind
+// full test:api runs that hold a slot for 30-45, while the machine's load (about 60-160 on 10
+// cores) came mostly from builds and sessions, not serves. 4 serving gates ran out of ports only
+// alongside a socket leak (program projects/platform/issues/local-serves-leak-sockets.md).
+export const DEFAULT_SLOTS = 8;
 export const HEARTBEAT_MS = 15_000;
 export const STALE_MS = 90_000;
 const POLL_MS = 2000;
