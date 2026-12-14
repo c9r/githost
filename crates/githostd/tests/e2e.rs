@@ -128,7 +128,7 @@ fn an_agent_starts_sleeps_wakes_stops_and_retires() {
     .unwrap();
 
     // Start.
-    fake.push_job(json!({ "id": "j1", "kind": "start", "agent": { "login": "alice", "name": "Alice" }, "session": "s-alice-1", "goal": { "repo": "work", "number": 1 }, "message": "Fix the thing.", "by": "owner", "repos": [{ "url": url }] }));
+    fake.push_job(json!({ "id": "j1", "kind": "start", "agent": { "login": "alice", "name": "Alice", "email": "7+alice@noreply.githost.test" }, "session": "s-alice-1", "goal": { "repo": "work", "number": 1 }, "message": "Fix the thing.", "by": "owner", "repos": [{ "url": url }] }));
     let a = ack_of(&fake, "j1", 60);
     assert_eq!(a["ok"], true, "{a}");
     let native = a["native_id"].as_str().unwrap().to_string();
@@ -144,7 +144,7 @@ fn an_agent_starts_sleeps_wakes_stops_and_retires() {
             &bare,
             &["log", "-1", "--format=%an <%ae>", "refs/heads/topic"]
         ),
-        "Alice <alice@agents.invalid>"
+        "Alice <7+alice@noreply.githost.test>"
     );
 
     // The session's settings: the platform's, built from nothing.
@@ -273,6 +273,18 @@ fn an_agent_starts_sleeps_wakes_stops_and_retires() {
         &["log", "-1", "--format=%B", &format!("refs/heads/{branch}")],
     );
     assert!(msg.contains("Session s-alice-1 stopped by owner."), "{msg}");
+    assert_eq!(
+        git(
+            &bare,
+            &[
+                "log",
+                "-1",
+                "--format=%an <%ae>",
+                &format!("refs/heads/{branch}")
+            ]
+        ),
+        "Alice <7+alice@noreply.githost.test>"
+    );
     assert!(
         fake.state
             .0

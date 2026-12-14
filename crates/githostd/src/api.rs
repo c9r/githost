@@ -6,21 +6,16 @@ use serde::{Deserialize, Serialize};
 use std::io::Read;
 use std::time::Duration;
 
+/// The agent a job is for. githost always sends its commit identity (name, and
+/// `<id>+<login>@noreply.<host>`); they're empty only for a session the runner took back from
+/// `GET /api/runner`, until the next job for it brings them.
 #[derive(Deserialize, Serialize, Clone, Debug, Default)]
 pub struct Agent {
     pub login: String,
     #[serde(default)]
-    pub name: Option<String>,
+    pub name: String,
     #[serde(default)]
-    pub email: Option<String>,
-}
-
-impl Agent {
-    pub fn email(&self) -> String {
-        self.email
-            .clone()
-            .unwrap_or_else(|| format!("{}@agents.invalid", self.login.replace('/', ".")))
-    }
+    pub email: String,
 }
 
 #[derive(Deserialize, Serialize, Clone, Debug)]
