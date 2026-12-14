@@ -709,7 +709,8 @@ describe("storage size warning", () => {
       repoStub(env, "ret/size"),
       async (_: Repo, state) => {
         const sql = state.storage.sql;
-        put(sql, 50, Date.now(), 1);
+        // More events than the DO has migration rows (_migrations grows a row per migration).
+        put(sql, 500, Date.now(), 1);
         const now = Date.now();
         // A small repository is under 2 GB: nothing.
         expect(
@@ -723,7 +724,7 @@ describe("storage size warning", () => {
           1,
         );
         expect(msg).toMatch(
-          /^storage: Repo DO ret\/size holds \d+\.\d\d GB of SQLite \(warning at 2 GB; the cap is 10 GB; see docs\/selfhost\/retention.md\)\. Largest tables by row count: repo_events ≈50/,
+          /^storage: Repo DO ret\/size holds \d+\.\d\d GB of SQLite \(warning at 2 GB; the cap is 10 GB; see docs\/selfhost\/retention.md\)\. Largest tables by row count: repo_events ≈500/,
         );
         expect(
           await warnIfLarge(
