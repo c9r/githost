@@ -75,14 +75,21 @@ const ack = (runner: Record<string, string>, job: J, body: J) =>
   ok("POST", `/api/runner/jobs/${String(job.id)}/ack`, body, runner);
 const sessions = async (who: Record<string, string>, agent: string) =>
   ok("GET", `/api/v3/users/${agent}/sessions`, undefined, who);
+/** The agent's row in its person's list: its `session`, the compact state. */
 async function listed(person: Record<string, string>, agent: string) {
-  const rows = (await ok(
-    "GET",
-    "/api/v3/user/agents",
-    undefined,
-    person,
-  )) as unknown as J[];
-  return rows.find((r) => r.login === agent)?.session as J | undefined;
+  const rows: unknown = (
+    await call("GET", "/api/v3/user/agents", undefined, person)
+  ).json;
+  if (!Array.isArray(rows)) throw new Error("the agents list isn't a list");
+  for (const r of rows as unknown[])
+    if (
+      typeof r === "object" &&
+      r !== null &&
+      "login" in r &&
+      r.login === agent
+    )
+      return "session" in r ? (r.session as J) : undefined;
+  return undefined;
 }
 
 describe("starting an agent on a runner", () => {
