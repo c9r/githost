@@ -21,7 +21,8 @@ import type {
 import type { Involved } from "../src/search/involve";
 import type { Repo } from "../src/repo";
 import { Q, ROUTES } from "../src/events/queue";
-import { MAX_SENDS } from "../src/events/notify";
+import { MAX_SENDS, NOTIFY_EVENTS, PER_EVENT } from "../src/events/notify";
+import { TEAM_MEMBERS } from "../src/events/feed";
 import { deliveryConsumer, HOOK_EVENTS } from "../src/hooks/deliver";
 import { MAX_HOOKS, type DeliveryMessage } from "../src/hooks/store";
 import type { Delivery } from "../src/events/inbox";
@@ -40,7 +41,7 @@ const CEILINGS: Record<string, { max: number; why: string }> = {
   },
   [Q.notify]: {
     max: 12,
-    why: "1 directory batch (tenants, site admins) + ≤ 6 Tenant readersOf (one per event of a batch) + ≤ MAX_SENDS (4) sendBatches + 1 send of an event delivered in part (resume_after)",
+    why: "1 directory batch (tenants, site admins) + ≤ 6 Tenant readersOf (one per event of a batch) + ≤ MAX_SENDS (4) sendBatches + 1 sendBatch of the events delivered in part (resume_after)",
   },
   [Q.notifyDeliver]: { max: 10, why: "1 Inbox call each, 10 per invocation" },
   [Q.hooks]: {
@@ -274,8 +275,10 @@ describe("queue consumers: worst-case subrequests per invocation, held to fixed 
         sendBatch: async (ms) =>
           void delivered.push(...ms.map((m) => (m.body as Delivery).login)),
       };
-      const notify: { send(body: NotifyMessage): Promise<unknown> } = {
-        send: async (b) => void again.push(b),
+      const notify: {
+        sendBatch(ms: { body: NotifyMessage }[]): Promise<unknown>;
+      } = {
+        sendBatch: async (ms) => void again.push(...ms.map((m) => m.body)),
       };
       const e = envWith({ NOTIFY_DELIVER: deliver, NOTIFY_QUEUE: notify });
       const budget = new Budget(1000);
@@ -293,6 +296,91 @@ describe("queue consumers: worst-case subrequests per invocation, held to fixed 
     }
     // Everyone once, in recipient order, across the rounds.
     expect(delivered).toEqual([...people].sort());
+  });
+
+  it("notify: past a page's people and a team's members, an event goes on in bounded invocations until everyone has heard, once, in order", async () => {
+    const T = QA + 300;
+    await made(() => T, 1);
+    const members = Array.from(
+      { length: 2 * TEAM_MEMBERS + 20 },
+      (_, i) => `qa-m${String(i).padStart(3, "0")}`,
+    );
+    await runInDurableObject(tenantStub(env, T), (_i, st) => {
+      const sql = st.storage.sql;
+      sql.exec(
+        "INSERT INTO accounts (login, id, type, bot_owner, seq) VALUES ('qa-org', ?, 'Organization', NULL, 1)",
+        T,
+      );
+      sql.exec(
+        "INSERT INTO org_members (login, role, seq) VALUES ('qa-actor', 'member', 1)",
+      );
+      sql.exec("INSERT INTO teams (tid, slug, seq) VALUES (1, 'big', 1)");
+      for (const m of members)
+        sql.exec(
+          "INSERT INTO team_members (tid, login, present, seq) VALUES (1, ?, 1, 1)",
+          m,
+        );
+    });
+    const people = Array.from(
+      { length: 2 * PER_EVENT + 20 },
+      (_, i) => `qa-p${String(i).padStart(3, "0")}`,
+    );
+    let body: NotifyMessage = ev(0, {
+      repo: {
+        id: 900_000,
+        full_name: "qa-org/r0",
+        visibility: "public",
+        tenant: T,
+      },
+      notify: {
+        subject: { type: "PullRequest", number: 1, title: "qa", url: "/qa" },
+        participants: [
+          ...people.map((login) => ({ login, reason: "mention" as const })),
+          { login: "qa-org/big", reason: "team_mention" },
+        ],
+      },
+    });
+    const delivered: string[] = [];
+    let rounds = 0;
+    for (; rounds < 20; rounds++) {
+      const again: NotifyMessage[] = [];
+      const deliver: {
+        sendBatch(ms: { body: unknown }[]): Promise<unknown>;
+      } = {
+        sendBatch: async (ms) =>
+          void delivered.push(
+            ...ms.map((m) => {
+              const d = m.body as Delivery;
+              return d.look === true ? `look:${d.login}` : d.login;
+            }),
+          ),
+      };
+      const notify: {
+        sendBatch(ms: { body: NotifyMessage }[]): Promise<unknown>;
+      } = {
+        sendBatch: async (ms) => void again.push(...ms.map((m) => m.body)),
+      };
+      const e = envWith({ NOTIFY_DELIVER: deliver, NOTIFY_QUEUE: notify });
+      const budget = new Budget(1000);
+      await runWith(budget, () =>
+        consumerOf(Q.notify)(
+          batchOf(Q.notify, [body]) as MessageBatch<QueueBody>,
+          budgeted(e, budget, BINDINGS),
+        ),
+      );
+      hold(Q.notify, budget.used);
+      const next = again[0];
+      if (next === undefined) break;
+      expect(again.length).toBe(1);
+      body = next;
+    }
+    // Everyone once, people and the team's members, and the actor's look, in key order.
+    expect(delivered).toEqual(
+      [...people, ...members, "qa-actor"]
+        .sort()
+        .map((l) => (l === "qa-actor" ? "look:qa-actor" : l)),
+    );
+    expect(rounds).toBeGreaterThan(2);
   });
 
   it("notify-deliver: 100 deliveries to 100 inboxes", async () => {
@@ -439,29 +527,36 @@ describe("queue consumers: worst-case subrequests per invocation, held to fixed 
             secret: null,
           },
         });
-    // notify: 100 events × 50 readers each = 5000 deliveries, and 100 looks.
+    // notify: 100 events × 60 readers each = 6000 deliveries, and 100 looks.
     const n = await drain(
       Q.notify,
       Array.from({ length: N }, (_, i) => ev(i)),
-      (sink) =>
-        envWith({
-          NOTIFY_DELIVER: sink,
-          NOTIFY_QUEUE: { send: (b: NotifyMessage) => sink.send(b) },
-        }),
+      (sink) => {
+        const again: {
+          sendBatch(ms: { body: NotifyMessage }[]): Promise<unknown>;
+        } = {
+          sendBatch: (ms) => Promise.all(ms.map((m) => sink.send(m.body))),
+        };
+        return envWith({ NOTIFY_DELIVER: sink, NOTIFY_QUEUE: again });
+      },
     );
-    // 51 deliveries an event (its 50 readers and the actor's look): a run fills at most MAX_SENDS
-    // batches and an event cut short resumes in a message of its own (resume_after), so the runs are
-    // the batches' worth and at most one more for the remainders.
-    const full = Math.ceil((N * 51) / (MAX_SENDS * 100));
-    expect(n.runs).toBeGreaterThanOrEqual(full);
-    expect(n.runs).toBeLessThanOrEqual(full + 1);
+    // 61 deliveries an event (its 60 readers and the actor's look), in two pages (PER_EVENT people,
+    // then the rest): a run fills at most MAX_SENDS batches or works at most NOTIFY_EVENTS
+    // messages, and an event cut short (by its page or the batches) goes on in a message of its own
+    // (resume_after). So the runs are at least the batches' worth and the pages' worth, and at most
+    // their sum.
+    const per = 61;
+    const full = Math.ceil((N * per) / (MAX_SENDS * 100));
+    const pages = Math.ceil((N * 2) / NOTIFY_EVENTS);
+    expect(n.runs).toBeGreaterThanOrEqual(Math.max(full, pages));
+    expect(n.runs).toBeLessThanOrEqual(full + pages);
     expect(
       new Set(
         (n.sent as { login: string; event: string }[]).map(
           (d) => `${d.event} ${d.login}`,
         ),
       ).size,
-    ).toBe(N * 51); // and each event's actor's look (events/slots.ts)
+    ).toBe(N * per); // every reader, and each event's actor's look (events/slots.ts)
     // hooks: 100 events in the 5 repositories with MAX_HOOKS hooks = 2000 deliveries, HOOK_EVENTS events a run.
     const h = await drain(
       Q.hooks,

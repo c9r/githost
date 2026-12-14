@@ -262,8 +262,15 @@ export const TEAM_MEMBERS = 50;
 // Bare `?:`: the index signature's string[] can't admit an explicit undefined.
 export type Readers = Record<string, string[]> & {
   behind?: string[];
+  /** Mentioned teams' readable members, by teamKey(repo, after) and team: one page each. */
   teams?: Record<string, Record<string, string[]>>;
+  /** A team with members past its page: the page's last member (lowercased), by the same keys. */
+  teamCuts?: Record<string, Record<string, string>>;
 };
+
+/** Readers' key for one page of a repository's mentioned teams (Tenant.readersOf `after`). */
+export const teamKey = (repo: string, after: string | undefined) =>
+  after === undefined || after === "" ? repo : `${repo}\t${after}`;
 
 /** How long the feed keeps an event, and the index a closed review (the storage audit, program reads.md). */
 export const FEED_KEEP_MS = 90 * 86_400_000;
