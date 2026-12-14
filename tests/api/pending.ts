@@ -1,7 +1,7 @@
 // Pending reviews end to end (docs/api/pulls.md "Pending reviews"; src/pulls/pending.ts): a
 // reviewer gathers line comments only they can see, edits and deletes them, then submits them
 // with a verdict as one review that keeps its id and its comments' ids. Nobody else sees a draft
-// anywhere (lists, by id, counts, the timeline). An approval is for the head the reviewer read.
+// anywhere (lists, by id, counts, the timeline). A verdict is on the head the reviewer read.
 // Run by tests/api/run.ts in the collab part, on a repository of its own.
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -12,6 +12,7 @@ interface Review {
   state: string;
   body: string;
   submitted_at?: string | null;
+  commit_id?: string;
   user: { login: string };
 }
 interface Comment {
@@ -236,7 +237,7 @@ export async function pendingReviews(t: Helpers) {
   );
 
   await check(
-    "pending review: deleted, it is gone; approving after a new head is refused, commenting isn't; the author can't approve their own",
+    "pending review: deleted, it is gone; approved after a new head, it is recorded on the head it was started on; the author can't approve their own",
     async () => {
       const d = await ok<Review>("POST", P("/reviews"), {
         ...as(rev),
@@ -260,16 +261,18 @@ export async function pendingReviews(t: Helpers) {
       writeFileSync(join(work, "a.txt"), "one\ntwo\nthree\nfour\n");
       await git(work, "commit", "-qam", "four");
       await git(work, "push", "-q", remote(R, author), "change");
-      const stale = await call("POST", P(`/reviews/${s.id}/events`), {
+      const head = (await ok<{ head: { sha: string } }>("GET", P(""), as(rev)))
+        .head.sha;
+      eq(s.commit_id === head, false, "the draft is on the older head");
+      const a = await ok<Review>("POST", P(`/reviews/${s.id}/events`), {
         ...as(rev),
         body: { event: "APPROVE" },
       });
-      eq(stale.status, 422, `approve after a push: ${stale.text}`);
-      const c = await ok<Review>("POST", P(`/reviews/${s.id}/events`), {
-        ...as(rev),
-        body: { event: "COMMENT" },
-      });
-      eq([c.id, c.state], [s.id, "COMMENTED"], "commented");
+      eq(
+        [a.id, a.state, a.commit_id],
+        [s.id, "APPROVED", s.commit_id],
+        "an approval of the head the reviewer read, as on GitHub",
+      );
 
       const own = await ok<Review>("POST", P("/reviews"), {
         ...as(author),

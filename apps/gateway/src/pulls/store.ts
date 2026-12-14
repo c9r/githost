@@ -1215,10 +1215,19 @@ export function submitReview(
     id?: number | undefined;
     /** Its comments keep the commits they were written on (a draft may span pushes). */
     keepCommits?: boolean | undefined;
+    /**
+     * The head the review was written on, when not the current one (a pending review started
+     * before a push): the verdict is recorded there, so the rule's stale-approval handling
+     * decides whether it counts, as on GitHub.
+     */
+    at?: { commit: string; revision: number } | undefined;
   },
   now: number,
 ): number {
   const r = mustPull(db.sql, n);
+  const on = p.at ?? { commit: r.head, revision: r.revision };
+  // A verdict on an earlier head doesn't move the pull request's state or answer a decision.
+  const current = on.revision === r.revision;
   // The author rule, by the same check deciding through /decisions uses (repo/decisions.ts
   // reviewCheck → canDecide): the author and the author's own Bots never approve or request changes.
   if (p.event !== "COMMENT") {
@@ -1272,10 +1281,10 @@ export function submitReview(
     a.kind,
     verdict,
     p.body,
-    r.revision,
+    on.revision,
     now,
     state,
-    r.head,
+    on.commit,
     // Every team: CODEOWNERS' team owners are matched against them (pulls/owners.ts).
     listJson(p.teams),
   );
@@ -1299,7 +1308,7 @@ export function submitReview(
     a.name,
   );
   // A review submitted directly answers the reviewer's open review decision too.
-  if (verdict !== "comment" && p.via === undefined)
+  if (verdict !== "comment" && p.via === undefined && current)
     settleBy(
       decisionDbOf(db),
       a,
@@ -1321,7 +1330,7 @@ export function submitReview(
       id,
       now,
     );
-  if (verdict !== "comment") {
+  if (verdict !== "comment" && current) {
     db.sql.exec(
       "UPDATE reviews SET state = ?, updated_at = ?, dirty = dirty + 1 WHERE id = ?",
       verdict === "approve" ? "approved" : "rejected",

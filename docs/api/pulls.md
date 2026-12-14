@@ -400,7 +400,10 @@ A pull request enters the queue in one of two ways:
 - **auto-merge** (`PUT …/auto-merge`, GraphQL `enablePullRequestAutoMerge`, `gh pr merge --auto`):
   it enters once nothing else blocks the enabler. `merge_method` is ignored, as on GitHub.
 - **`PUT /pulls/:number/queue {"expected_head_sha"?, "jump"?}`** (GraphQL `enqueuePullRequest`):
-  it enters now, or the request fails with 422 and the blockers.
+  it enters now, or the request fails with 422 and the blockers. `"jump": true` puts it at the
+  front, rebuilding every group behind it: as on GitHub, only for those who may bypass the rule
+  (an admin where admins aren't enforced, or the bypass list's users and teams); anyone else
+  gets 403.
 
 Either way, the pull request must satisfy the rest of the rule first, including the required
 checks at its head.
