@@ -99,7 +99,7 @@ import {
   type UsageView,
   type Warning,
 } from "../plans/plans";
-import { NOTICE_RECIPIENTS, notifyAccount } from "../events/notify";
+import { inboxStub, NOTICE_RECIPIENTS, notifyAccount } from "../events/notify";
 import { inScope, type Scope } from "../events/slots";
 import { plansOn } from "../plans/plans-config";
 import { ACCEPTANCE_ORG, agentPage, scopedLogin, scopedParts } from "./names";
@@ -4268,6 +4268,16 @@ export class Account extends CountedDurableObject<Env> {
     });
     const a = this.info();
     if (a !== undefined) await this.listCompact(a, c);
+    // Asleep: whatever take its plugin held is dead. Its Inbox ends it, frees what it leased, and
+    // judges a wake now (events/inbox.ts asleep), so a mention just after it sleeps wakes it
+    // within the settle time. One call, from here, whatever moved it (the state route or a
+    // report's reconcile). Without it the producer still wakes it about a minute after its last take.
+    if (m.state === "asleep" && a !== undefined)
+      await inboxStub(this.env, a.login)
+        .asleep()
+        .catch((e: unknown) =>
+          console.error(`${a.login}: telling its Inbox it sleeps`, e),
+        );
     // Its transcript is kept its days from now, then the "transcripts-age" pass deletes it.
     if (m.state === "ended") {
       const now = Date.now();

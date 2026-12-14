@@ -238,7 +238,10 @@ sessions, checked against what it holds (the agent's folder, the harness's saved
 reports `ended`, with why, those it can no longer resume.
 
 Each call is two subrequests inside githost (the owner's account, which checks the credential,
-and the runner's queue), whatever the runner holds. A transcript append is five: those two, the
+and the runner's queue), whatever the runner holds. A session the runner says is asleep, by
+`state` or by leaving it out of a report, has its agent's take ended at once, and a wake judged
+for what's waiting: the queue tells the agent's account, which tells its notifications, one call
+each per session moved. A transcript append is five: those two, the
 agent's account twice, and one stored part.
 
 ## Session tokens
