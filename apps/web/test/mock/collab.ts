@@ -245,6 +245,83 @@ export function collab({
       .filter((i) => label === "" || i.labels.some((l) => l.name === label));
     return list(items.slice(0, numberOr(q.get("per_page"), 30)));
   }
+  // The Issues tab's list (docs/api/record.md "Conversations, one model"): these database issues,
+  // and one issue file, as subjects, with both states' counts under the same filters.
+  if (rest === "/conversations" && req.method === "GET") {
+    const state = q.get("state") ?? "open";
+    const label = (q.get("label") ?? "").toLowerCase();
+    const who = q.get("assignee") ?? "";
+    const subjects = [
+      ...issues.map((i) => ({
+        id: `issue:${String(i.number)}`,
+        kind: "issue" as const,
+        title: i.title,
+        state: i.state === "closed" ? ("closed" as const) : ("open" as const),
+        column: null,
+        rank: null,
+        assignees: i.assignees.map((a) => a.login),
+        labels: i.labels.map((l) => l.name),
+        author: {
+          login: i.user.login,
+          name: i.user.login,
+          kind: i.user.type === "Bot" ? ("agent" as const) : ("human" as const),
+          pushed_by: null,
+        },
+        created: i.created_at,
+        updated: i.updated_at,
+        comments: i.comments,
+        path: null,
+        project: null,
+        branch: null,
+        number: i.number,
+      })),
+      ...(empty
+        ? []
+        : [
+            {
+              id: "file:projects/parser/issues/streaming.md",
+              kind: "file" as const,
+              title: "Stream large inputs",
+              state: "open" as const,
+              column: "doing",
+              rank: 1,
+              assignees: ["writer-bot"],
+              labels: ["parser"],
+              author: {
+                login: "ada",
+                name: "Ada",
+                kind: "human" as const,
+                pushed_by: null,
+              },
+              created: iso(now - 6 * H),
+              updated: iso(now - 2 * H),
+              comments: 2,
+              path: "projects/parser/issues/streaming.md",
+              project: "projects/parser",
+              branch: null,
+              number: null,
+            },
+          ]),
+    ].filter(
+      (x) =>
+        (label === "" || x.labels.some((l) => l.toLowerCase() === label)) &&
+        (who === "" ||
+          (who === "none"
+            ? x.assignees.length === 0
+            : who === "*"
+              ? x.assignees.length > 0
+              : x.assignees.includes(who))),
+    );
+    return json({
+      subjects: subjects.filter((x) => state === "all" || x.state === state),
+      next: null,
+      pending: false,
+      counts: {
+        open: subjects.filter((x) => x.state === "open").length,
+        closed: subjects.filter((x) => x.state === "closed").length,
+      },
+    });
+  }
   if ((m = /^\/issues\/(\d+)(\/[\w/]+)?$/.exec(rest)) !== null) {
     const n = Number(m[1]);
     const i = issues.find((x) => x.number === n);
