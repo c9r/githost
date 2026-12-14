@@ -17,6 +17,7 @@ import {
   createWriteStream,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -219,6 +220,9 @@ interface Session {
   ended_why: string | null;
   ended_by: string | null;
   native_id: string | null;
+  resumes?: string | null;
+  resumed?: boolean | null;
+  fresh_why?: string | null;
 }
 interface Sessions {
   state: string;
@@ -593,6 +597,74 @@ async function main(): Promise<void> {
         ),
         "no clone in the folder",
       );
+    },
+  );
+
+  await check(
+    "started again after the stop: it resumes the same conversation, with its memory",
+    async () => {
+      const old = (await state()).sessions.find((x) => x.id === session);
+      const native = old?.native_id ?? "";
+      must(native !== "", "the stopped session has no native id");
+      const s2 = await ok<Session>("POST", sessionsPath, person.token, {
+        runner: runner.id,
+        repos: [repo.full_name],
+        message: "What did you do last time?",
+      });
+      must(
+        s2.resumes === session,
+        `resumes ${String(s2.resumes)}, not ${session}`,
+      );
+      const r = await until("the runner's answer", 120, async () => {
+        const x = (await state()).sessions.find((y) => y.id === s2.id);
+        return typeof x?.resumed === "boolean" ? x : undefined;
+      });
+      must(r.resumed === true, `started fresh: ${String(r.fresh_why)}`);
+      must(
+        r.native_id === native,
+        `native ${String(r.native_id)}, not ${native}`,
+      );
+      // Its transcript on githost starts at the resume: the new prompt, not the old lines.
+      const t = await until("its transcript", 60, async () => {
+        const a = await call(
+          "GET",
+          `${sessionsPath}/${s2.id}/transcript?offset=0`,
+          person.token,
+        );
+        return a.text.includes("done for now") ? a : undefined;
+      });
+      must(
+        t.text.includes("You were stopped, and you're started again") &&
+          t.text.includes(`From ${person.name}, who started you again`),
+        `the resume's prompt: ${t.text.slice(0, 400)}`,
+      );
+      must(
+        !t.text.includes("Push a topic branch."),
+        "the stopped session's lines were sent again",
+      );
+      // Its memory: the conversation it continues holds the first session's words.
+      const projects = join(home, "claude", "projects");
+      const convo = readdirSync(projects, { recursive: true })
+        .map(String)
+        .find((f) => f.endsWith(`${native}.jsonl`));
+      must(convo !== undefined, "no conversation file");
+      const text = readFileSync(join(projects, convo ?? ""), "utf8");
+      must(
+        text.includes("Push a topic branch.") &&
+          text.includes("who started you again"),
+        "the conversation didn't continue",
+      );
+      // Stop it again: a second ended branch.
+      const st = await call(
+        "POST",
+        `${sessionsPath}/${s2.id}/stop`,
+        person.token,
+      );
+      must(st.status === 202, `stop → ${st.status} ${st.text}`);
+      await until("ended", 120, async () => {
+        const x = (await state()).sessions.find((y) => y.id === s2.id);
+        return x?.state === "ended" ? true : undefined;
+      });
     },
   );
 
