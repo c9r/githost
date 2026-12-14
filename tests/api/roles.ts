@@ -31,7 +31,8 @@ export async function run(t: Helpers): Promise<void> {
         "/api/users",
         { body: { login: `ro-ada-${R}` } },
       );
-      const lead = `ro-lead-${R}`;
+      // ada's agent: `ada…/ro-lead-…` (scoped agents).
+      const lead = `${ada.name}/ro-lead-${R}`;
       await ok("POST", "/api/v3/user/agents", {
         auth: bearer(ada),
         body: { login: lead },

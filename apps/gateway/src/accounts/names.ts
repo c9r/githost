@@ -48,7 +48,7 @@ export const USER_ENDPOINTS = new Set(
     "gpg_keys ssh_signing_keys hovercard packages projects settings docker installation attestations",
     "social_accounts",
     // Ours (api/agents.ts, api/tokens.ts, api/v3-repos.ts).
-    "tokens retire restore adopt memberships repository_invitations agents sessions runners",
+    "tokens retire restore adopt memberships repository_invitations agents sessions runners messages",
   ]
     .join(" ")
     .split(" "),

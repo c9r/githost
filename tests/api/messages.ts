@@ -32,7 +32,10 @@ export async function run(t: Helpers) {
   const agentOf = async (login: string): Promise<User> => ({
     name: login,
     token: (
-      await ok<{ token: string }>("POST", `/api/principals/${login}/token`)
+      await ok<{ token: string }>(
+        "POST",
+        `/api/principals/${encodeURIComponent(login)}/token`,
+      )
     ).token,
   });
   const ALL = {
@@ -47,17 +50,17 @@ export async function run(t: Helpers) {
     ...as(person),
     body: { login: `ms-lead-${R}` },
   });
-  const lead = await agentOf(`ms-lead-${R}`);
+  const lead = await agentOf(`${person.name}/ms-lead-${R}`);
   await ok("POST", "/api/v3/user/agents", {
     ...as(lead),
     body: { login: `ms-worker-${R}`, grant: ALL },
   });
-  const worker = await agentOf(`ms-worker-${R}`);
+  const worker = await agentOf(`${person.name}/ms-worker-${R}`);
   await ok("POST", "/api/v3/user/agents", {
     ...as(person),
     body: { login: `ms-sibling-${R}` },
   });
-  const sibling = await agentOf(`ms-sibling-${R}`);
+  const sibling = await agentOf(`${person.name}/ms-sibling-${R}`);
   const outsider = await ok<User>("POST", "/api/users", {
     body: { login: `ms-outsider-${R}` },
   });
@@ -65,7 +68,7 @@ export async function run(t: Helpers) {
     ...as(outsider),
     body: { login: `ms-stray-${R}` },
   });
-  const stray = await agentOf(`ms-stray-${R}`);
+  const stray = await agentOf(`${outsider.name}/ms-stray-${R}`);
 
   const send = (from: User, to: string, text: unknown) =>
     call<Sent>("POST", `/api/v3/users/${to}/messages`, {
