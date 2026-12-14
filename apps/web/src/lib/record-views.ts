@@ -100,7 +100,8 @@ export async function projectView(
 /**
  * An issue file: its conversation, and the file rendered from the branch it's read on. Its page
  * posts back to itself to comment, close or reopen: a commit as the caller on the issue's branch,
- * the comment first, so "Close with comment" reads as the comment, then the close.
+ * the comment first, so "Close with comment" reads as the comment, then the close. A comment's
+ * Edit and Delete post here too, each a commit to the comment file.
  */
 export async function issueView(
   Astro: AstroGlobal,
@@ -117,6 +118,34 @@ export async function issueView(
     };
     const text = field("markdown").trim();
     const act = field("action");
+    if (form !== null && (act === "edit-comment" || act === "delete-comment")) {
+      const entry = field("entry");
+      const anchor = `c-${entry.split("/").pop()?.replace(/\.md$/, "") ?? ""}`;
+      if (act === "edit-comment" && text === "")
+        return Astro.redirect(
+          after(here, { failed: "A comment needs some text.", anchor }),
+          303,
+        );
+      try {
+        await api.changeComment(
+          name,
+          `file:${path}`,
+          entry,
+          act === "edit-comment" ? text : null,
+        );
+        return Astro.redirect(
+          after(
+            here,
+            act === "edit-comment"
+              ? { done: "Comment updated.", anchor }
+              : { done: "Comment deleted." },
+          ),
+          303,
+        );
+      } catch (e) {
+        return Astro.redirect(after(here, { failed: failure(e), anchor }), 303);
+      }
+    }
     const state =
       act === "close" ? "closed" : act === "reopen" ? "open" : undefined;
     if (form === null || (text === "" && state === undefined))

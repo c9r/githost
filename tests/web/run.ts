@@ -4763,6 +4763,57 @@ try {
       );
       const cv = await audit(issue, c.html);
       expect(cv.length === 0, cv.join("\n    "));
+      // A comment's ⋯ menu: Edit opens its text in place, Delete asks first; both post back
+      // here, each a commit to the comment file. No JavaScript needed: links and forms.
+      const anchor = /id="(c-\d{4}-\d{2}-\d{2}-[^"]+)"/.exec(c.html)?.[1] ?? "";
+      const key = `${anchor.slice(2)}.md`;
+      const entry = `launch/issues/goal/${key}`;
+      const ed = await b.get(
+        `${issue}?edit-comment=${encodeURIComponent(key)}`,
+      );
+      expect(
+        anchor !== "" &&
+          /aria-label="Actions on [^"]+(&#39;|&#x27;|')s comment"/.test(
+            c.html,
+          ) &&
+          /<textarea[^>]*name="markdown"[^>]*>Landed the start page/.test(
+            ed.html,
+          ) &&
+          ed.html.includes("Update comment"),
+        `a comment's menu, and its Edit form in place: ${anchor}`,
+      );
+      const ev = await audit(`${issue}?edit-comment`, ed.html);
+      expect(ev.length === 0, ev.join("\n    "));
+      const saved = await b.post(issue, {
+        action: "edit-comment",
+        entry,
+        markdown: "Landed the start page; timed it three times.",
+      });
+      const afterEdit = await b.get(saved.location ?? issue);
+      expect(
+        saved.status === 303 &&
+          afterEdit.html.includes("timed it three times") &&
+          afterEdit.html.includes("· edited"),
+        `an edited comment reads its new text, marked edited: ${saved.status} ${saved.location}`,
+      );
+      const del = await b.get(
+        `${issue}?delete-comment=${encodeURIComponent(key)}`,
+      );
+      expect(
+        del.html.includes("Delete this comment?") &&
+          del.html.includes("Yes, delete the comment"),
+        "Delete asks first",
+      );
+      const dv = await audit(`${issue}?delete-comment`, del.html);
+      expect(dv.length === 0, dv.join("\n    "));
+      const gone = await b.post(issue, { action: "delete-comment", entry });
+      const afterDelete = await b.get(gone.location ?? issue);
+      expect(
+        gone.status === 303 &&
+          !afterDelete.html.includes("timed it three times") &&
+          afterDelete.html.includes("Comment deleted."),
+        `a deleted comment is gone: ${gone.status} ${gone.location}`,
+      );
       const fromBoard = await b.get(page);
       expect(
         fromBoard.html.includes(

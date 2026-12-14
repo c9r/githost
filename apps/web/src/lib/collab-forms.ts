@@ -50,6 +50,24 @@ export async function issueAction(
       await api.updateIssue(repo, n, { state: "open" });
       return { done: "Reopened." };
     }
+    // A comment's Edit and Delete (Comment's ⋯ menu): through the conversation, as on an issue file.
+    case "edit-comment":
+    case "delete-comment": {
+      if (noun !== "issue") return null;
+      const entry = formText(form, "entry");
+      const text = formText(form, "markdown").trim();
+      if (action === "edit-comment" && text === "")
+        throw new ApiError(422, "A comment needs some text.");
+      await api.changeComment(
+        repo,
+        `issue:${n}`,
+        entry,
+        action === "edit-comment" ? text : null,
+      );
+      return action === "edit-comment"
+        ? { done: "Comment updated.", anchor: `issuecomment-${entry}` }
+        : { done: "Comment deleted." };
+    }
     case "edit": {
       const title = formText(form, "title").trim();
       if (title === "") throw new ApiError(422, "The title can't be empty.");

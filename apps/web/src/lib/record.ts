@@ -218,6 +218,8 @@ export type ConversationEntry = {
   markdown: string;
   /** Cut at 16 KiB: the whole file is at its path. */
   truncated: boolean;
+  /** When it last changed, if after it was written; null otherwise. */
+  edited: string | null;
 };
 /** GET /api/repos/:repo/conversations/file:<path>: an issue file, its entries, its parent and children. */
 export type FileConversation = {

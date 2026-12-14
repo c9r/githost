@@ -1574,6 +1574,22 @@ export function api(
         undefined,
         { markdown },
       ),
+    /**
+     * Edit a comment (`markdown`), or delete it (null), on an issue file (`file:<path>`) or a
+     * database issue (`issue:<n>`): a commit as the caller, or the comment row.
+     */
+    changeComment: (
+      r: string,
+      subject: string,
+      entry: string,
+      markdown: string | null,
+    ) =>
+      call<{ entry: string; commit: string | null }>(
+        markdown === null ? "DELETE" : "PATCH",
+        `${repo(r)}/conversations/${seg(subject)}/entries/${seg(entry)}`,
+        undefined,
+        markdown === null ? undefined : { markdown },
+      ),
     /** Close or reopen an issue file: its state key set in place, as the caller. */
     setFileState: (r: string, path: string, state: "open" | "closed") =>
       call<{ commit: { sha: string } | null }>(

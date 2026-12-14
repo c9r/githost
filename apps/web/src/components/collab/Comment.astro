@@ -1,7 +1,9 @@
 ---
 /**
  * One comment in a conversation: who wrote it (mark and kind: agent or person), when, an "Author"
- * label when they opened the issue, the text, and its reactions.
+ * label when they opened the issue, the text, and its reactions. For someone who may change it, a ⋯
+ * menu in its head: Edit opens the text in place as a form, Delete asks first (Confirm). Both are
+ * links that render the page with the form, so it all works without JavaScript.
  *
  * @example <Comment id="issuecomment-4" user={c.user} at={c.created_at} body={c.body} reactions={c.reactions} target="comment:4" canReact />
  */
@@ -11,6 +13,8 @@ import IdentityMark from "../IdentityMark.astro";
 import Label from "../Label.astro";
 import Time from "../Time.astro";
 import Who from "../Who.astro";
+import Confirm from "../Confirm.astro";
+import Menu from "../Menu.astro";
 import Body from "./Body.astro";
 import Reactions from "./Reactions.astro";
 interface Props {
@@ -33,8 +37,17 @@ interface Props {
   forWhom?: string | null;
   /** A label in the head saying what this comment is, such as "The assignee's account". */
   note?: string | undefined;
+  /** When it was last edited, if after it was written: a muted "· edited" after the time. */
+  edited?: string | null | undefined;
+  /** The ⋯ menu's two links (the page with `editing` or `deleting` set), for someone who may change it. */
+  actions?: { edit: string; remove: string } | undefined;
+  /** Edit in place: a form posting `markdown` with `action=edit-comment` and `entry` to `action`. */
+  editing?: { action: string; entry: string; cancel: string } | undefined;
+  /** Confirm the deletion: `action=delete-comment` and `entry`, posted to `action`; `consequence` in words. */
+  deleting?: { action: string; entry: string; cancel: string; consequence: string } | undefined;
 }
-const { id, user, at, verb = "commented", body, reactions, target, canReact = false, isAuthor = false, empty, variant = "default", forWhom = null, note } = Astro.props;
+const { id, user, at, verb = "commented", body, reactions, target, canReact = false, isAuthor = false, empty, variant = "default", forWhom = null, note, edited = null, actions, editing, deleting } = Astro.props;
+const editedAt = edited !== null ? ms(edited) : NaN;
 // A review that is only its verdict (no body, nothing below it) is a row, not a card with an empty
 // body: it gets a row's padding and centers its line, whether or not it has a border.
 const bare = !body?.trim() && empty === "" && !Astro.slots.has("default") && !target;
@@ -43,13 +56,37 @@ const bare = !body?.trim() && empty === "" && !Astro.slots.has("default") && !ta
   <span class="comment-avatar"><IdentityMark name={user.login} kind={kindOf(user)} size={32} /></span>
   <article class="comment" id={id} aria-labelledby={`${id}-h`}>
     <header class="comment-head">
-      <p class="comment-who" id={`${id}-h`}><Who name={user.login} kind={kindOf(user)} showKind forWhom={forWhom} /> <span class="comment-verb">{verb}{at !== null && <>{" "}<a href={`#${id}`}><Time at={ms(at)} /></a></>}</span></p>
+      <p class="comment-who" id={`${id}-h`}><Who name={user.login} kind={kindOf(user)} showKind forWhom={forWhom} /> <span class="comment-verb">{verb}{at !== null && <>{" "}<a href={`#${id}`}><Time at={ms(at)} /></a></>}{Number.isFinite(editedAt) && <span class="comment-edited" title={`Edited ${new Date(editedAt).toISOString().slice(0, 16).replace("T", " ")} UTC`}> · edited</span>}</span></p>
       {/* A review's verb says its verdict ("requested changes at 62409087") and its card's edge
           carries the tone: a "changes requested" badge beside the verb said it again. */}
       {isAuthor && <Label size="sm">Author</Label>}
       {note !== undefined && <Label size="sm">{note}</Label>}
+      {actions !== undefined && editing === undefined && (
+        <Menu label={`Actions on ${user.login}'s comment`} icon="kebab-horizontal" align="end" summaryClass="btn btn-sm btn-invisible" class="comment-menu">
+          <ul class="menu-list">
+            <li><a href={actions.edit}>Edit</a></li>
+            <li><a class="menu-danger" href={actions.remove}>Delete</a></li>
+          </ul>
+        </Menu>
+      )}
     </header>
-    {!bare && <div class="comment-body">
+    {deleting !== undefined && (
+      <Confirm id={`${id}-delete`} title="Delete this comment?" action={deleting.action} value="delete-comment" confirm="Yes, delete the comment" cancel={deleting.cancel}>
+        {deleting.consequence}
+        <input slot="fields" type="hidden" name="entry" value={deleting.entry} />
+      </Confirm>
+    )}
+    {editing !== undefined ? (
+      <form method="post" action={editing.action} class="comment-edit">
+        <input type="hidden" name="entry" value={editing.entry} />
+        <label for={`${id}-text`} class="sr-only">Comment text</label>
+        <textarea id={`${id}-text`} name="markdown" rows="6" required data-focus-on-load>{body ?? ""}</textarea>
+        <div class="comment-edit-acts">
+          <a class="btn" href={editing.cancel}>Cancel</a>
+          <button class="btn btn-primary" type="submit" name="action" value="edit-comment">Update comment</button>
+        </div>
+      </form>
+    ) : !bare && <div class="comment-body">
       {!(!body?.trim() && empty === "") && <Body text={body} empty={empty} />}
       <slot />
       {target && <Reactions reactions={reactions} target={target} can={canReact} anchor={id} />}
@@ -68,10 +105,18 @@ const bare = !body?.trim() && empty === "" && !Astro.slots.has("default") && !ta
   .comment-success .comment { border-color: color-mix(in oklab, var(--fg-success) 35%, var(--border-default)); }
   .comment-danger .comment { border-color: color-mix(in oklab, var(--fg-danger) 35%, var(--border-default)); }
   .comment-head { display: flex; align-items: baseline; gap: var(--space-inline); flex-wrap: wrap; }
-  .comment-who { margin: 0; font-size: var(--text-sm); min-width: 0; flex: 1 1 auto; }
+  /* The name's line shrinks and wraps before the ⋯ menu leaves the head's line for one of its own. */
+  .comment-who { margin: 0; font-size: var(--text-sm); min-width: 0; flex: 1 1 10rem; }
   .comment-who :global(.who > .mark) { display: none; }
   .comment-verb { color: var(--fg-muted); }
   .comment-verb a { color: inherit; text-decoration: none; }
+  .comment-edited { color: var(--fg-muted); }
+  .comment-head :global(.comment-menu) { margin-block: calc(-1 * var(--space-1)); /* spacing: the 28px toggle sits on the head's 24px line without growing it */ }
+  .comment-head :global(.comment-menu .menu-danger) { color: var(--fg-danger); }
+  .comment-head :global(.comment-menu .menu-danger:hover) { background: var(--bg-danger-subtle); }
+  .comment-edit { display: flex; flex-direction: column; gap: var(--space-2); }
+  .comment-edit textarea { width: 100%; }
+  .comment-edit-acts { display: flex; justify-content: flex-end; gap: var(--space-2); }
   .comment-verb a:hover { text-decoration: underline; color: var(--fg-default); }
   /* The head's links are 24px targets: a narrow head wraps the time under the name, and two 21px
      lines stacked put the targets too close (WCAG 2.5.8). */

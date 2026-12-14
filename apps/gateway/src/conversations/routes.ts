@@ -277,7 +277,11 @@ async function changeEntry(
       fail(404, `no comment ${raw} on issue ${id.number}`);
     if (text === null)
       await viaIssues(c, "DELETE", `/issues/comments/${raw}`, {});
-    else await viaIssues(c, "PATCH", `/issues/comments/${raw}`, { body: text });
+    else
+      await viaIssues(c, "PATCH", `/issues/comments/${raw}`, {
+        // A row keeps the text as typed, as the issue's own comment route does: no file's newline.
+        body: text.replace(/\n$/, ""),
+      });
     return reply({ entry: raw, commit: null });
   }
   // A comment is a Markdown file directly in the folder named for its issue.
