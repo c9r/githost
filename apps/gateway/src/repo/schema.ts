@@ -58,6 +58,7 @@ import record0013 from "../../migrations/record/0013-assigned-by.sql";
 import record0014 from "../../migrations/record/0014-history.sql";
 import record0015 from "../../migrations/record/0015-diverged.sql";
 import collab0004 from "../../migrations/collab/0004-actor-owner.sql";
+import kinds0001 from "../../migrations/kinds/0001-repo.sql";
 import queue0002 from "../../migrations/queue/0002-enqueuer-owner.sql";
 import collab0005 from "../../migrations/collab/0005-pending-reviews.sql";
 import ci0006 from "../../migrations/ci/0006-actor-owner.sql";
@@ -260,4 +261,6 @@ export const REPO_MIGRATIONS: readonly Migration[] = [
   { aspect: "access", version: 4, name: "paths", sql: access0004 },
   { aspect: "core", version: 5, name: "pack-cuts", sql: core0005 },
   { aspect: "decisions", version: 3, name: "null-ids", sql: decisions0003 },
+  // users-and-agents: a person's kind is "user" in rows stored as "human".
+  { aspect: "kinds", version: 1, name: "user", sql: kinds0001 },
 ];

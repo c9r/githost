@@ -227,7 +227,7 @@ const reviewHead = q === null && !can.ok && !conflict && !failing && (changes.le
               {alsoShown.map((o) => (
                 <li>
                   <p class="meta-line">
-                    <Who name={o.agent.login} kind={o.agent.type === "Bot" ? "agent" : "human"} size={16} forWhom={o.on_behalf_of?.login ?? null} />
+                    <Who name={o.agent.login} kind={o.agent.type === "Bot" ? "agent" : "user"} size={16} forWhom={o.on_behalf_of?.login ?? null} />
                     {o.branch && <><span aria-hidden="true">·</span><a class="mono" href={treePath(repo, o.branch)}>{o.branch}</a></>}
                     {o.pull_request && <><span aria-hidden="true">·</span><a href={o.pull_request.html_url}>#{o.pull_request.number}</a></>}
                     <span aria-hidden="true">·</span><span>pushed <Time at={ms(o.pushed_at)} /></span>

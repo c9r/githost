@@ -17,11 +17,11 @@ const SHA = "c".repeat(40);
 function seed(sql: SqlStorage, n: number, auto: boolean): void {
   for (let id = 1; id <= n; id++)
     sql.exec(
-      "INSERT INTO reviews (id, title, target, author, author_kind, state, head, revision, created_at, updated_at, auto_merge) VALUES (?, 't', 'refs/heads/main', 'ann', 'human', 'open', ?, 1, 0, 0, ?)",
+      "INSERT INTO reviews (id, title, target, author, author_kind, state, head, revision, created_at, updated_at, auto_merge) VALUES (?, 't', 'refs/heads/main', 'ann', 'user', 'open', ?, 1, 0, 0, ?)",
       id,
       SHA,
       auto
-        ? JSON.stringify({ by: "ann", byKind: "human", method: "merge" })
+        ? JSON.stringify({ by: "ann", byKind: "user", method: "merge" })
         : null,
     );
 }
@@ -42,7 +42,7 @@ describe("auto-merge and head checks page past their first", () => {
       (_: Repo, state) => {
         const sql = state.storage.sql;
         seed(sql, AUTO_MERGE_SCAN + 5, true);
-        const a = actorOf("ann", "human");
+        const a = actorOf("ann", "user");
         autoMergeDueWhere(sql, "all", 0, a);
         expect(steps(sql)).toEqual([
           { op: "auto", where: "all", after: AUTO_MERGE_SCAN },

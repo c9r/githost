@@ -2226,7 +2226,7 @@ export class Repo extends CountedDurableObject<Env> {
         login: a.name,
         name: a.name,
         email: `${a.name}@githost`,
-        kind: a.kind === "agent" ? "agent" : "human",
+        kind: a.kind === "agent" ? "agent" : "user",
         owner: a.kind === "agent" ? (a.owner ?? null) : null,
       },
       branch:
@@ -5143,7 +5143,7 @@ export class Repo extends CountedDurableObject<Env> {
       rank(role) >= rank("write");
     const who = {
       login: to.login,
-      kind: (to.type === "Bot" ? "agent" : "human") as Kind,
+      kind: (to.type === "Bot" ? "agent" : "user") as Kind,
     };
     return this.tx((db, now) =>
       pulls.handBack(db, a, n, from, who, now, { read, write }),
@@ -5396,7 +5396,7 @@ export class Repo extends CountedDurableObject<Env> {
   ): void {
     const input = (x: { action: DecisionAct }) => x.action;
     const d = r.decision;
-    const kindOfP = (t?: string): Kind => (t === "Bot" ? "agent" : "human");
+    const kindOfP = (t?: string): Kind => (t === "Bot" ? "agent" : "user");
     if (d.kind === "merge" && d.state === "approved" && r.result.counts) {
       // Approving a merge: auto-merge as the decider, for the head approved. The gate still
       // applies, automerge re-checks the decider's write access when it merges

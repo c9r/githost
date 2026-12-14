@@ -161,7 +161,7 @@ const q = path === "/search" ? (Astro.url.searchParams.get("q") ?? "") : "";
           <IdentityMark slot="summary" name={me.name} kind={me.kind} size={24} />
           <div class="menu-head">
             <IdentityMark name={me.name} kind={me.kind} size={32} />
-            <div><span class="menu-title">{me.name}</span><span class="menu-sub">{me.kind === "human" ? "person" : me.kind}{me.admin ? ", administrator" : ""}</span></div>
+            <div><span class="menu-title">{me.name}</span><span class="menu-sub">{me.kind === "user" ? "person" : me.kind}{me.admin ? ", administrator" : ""}</span></div>
           </div>
           <ul class="menu-list">
             {mine.map((l) => <li><a href={l.href}><Icon name={l.icon} />{l.label}</a></li>)}

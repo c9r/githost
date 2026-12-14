@@ -161,7 +161,7 @@ const log = [
   {
     seq: 4,
     agent: "ada",
-    kind: "human",
+    kind: "user",
     ref: "refs/heads/main",
     old: oid(0x9f),
     new: oid(0xa0),
@@ -228,7 +228,7 @@ const events = [
     type: "pull_request_review",
     action: "submitted",
     agent: "ada",
-    kind: "human",
+    kind: "user",
     repo: "atlas",
     number: 3,
     title: "Quote-aware CSV parsing",
@@ -268,7 +268,7 @@ const events = [
     type: "pull_request",
     action: "closed",
     agent: "ada",
-    kind: "human",
+    kind: "user",
     repo: "atlas",
     number: 1,
     title: "Document the parse API",
@@ -302,7 +302,7 @@ const repos = [
 const principals = [
   {
     name: "ada",
-    kind: "human",
+    kind: "user",
     createdAt: now - 90 * H,
     repos: [{ name: "atlas", role: "admin" }],
   },
@@ -384,7 +384,7 @@ const detail = (r: Review) => ({
       ? [
           {
             by: "ada",
-            byKind: "human",
+            byKind: "user",
             verdict: "reject",
             body: "Handle escaped quotes too, then push a new revision.",
             revision: 1,
@@ -395,7 +395,7 @@ const detail = (r: Review) => ({
         ? [
             {
               by: "ada",
-              byKind: "human",
+              byKind: "user",
               verdict: "approve",
               body: null,
               revision: 1,
@@ -410,7 +410,7 @@ const json = (v: unknown, status = 200) =>
     status,
     headers: { "content-type": "application/json" },
   });
-const me = { name: "ada", kind: "human", admin: true };
+const me = { name: "ada", kind: "user", admin: true };
 
 /** What the handler needs of the worker's bindings: the UI worker it passes non-API requests to. */
 interface Env {

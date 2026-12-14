@@ -210,7 +210,7 @@ describe("run approval: the author rule and settling", () => {
     const stub = fresh();
     await seedRun(
       stub,
-      { login: "ana", kind: "human", id: 21, owner: null },
+      { login: "ana", kind: "user", id: 21, owner: null },
       { id: 20, login: "anabot", type: "Bot" },
     );
     const out = await approve(stub, {
@@ -227,7 +227,7 @@ describe("run approval: the author rule and settling", () => {
     const stub = fresh();
     await seedRun(
       stub,
-      { login: "ana", kind: "human", id: 21, owner: null },
+      { login: "ana", kind: "user", id: 21, owner: null },
       { id: 1, login: "lee", type: "User" },
     );
     expect(
@@ -252,7 +252,7 @@ describe("run approval: the author rule and settling", () => {
     const stub = fresh();
     await seedRun(
       stub,
-      { login: "rita", kind: "human", id: 30, owner: null },
+      { login: "rita", kind: "user", id: 30, owner: null },
       { id: 40, login: "dlg", type: "User" },
     );
     const out = await approve(stub, { id: 40, login: "dlg", type: "User" });
@@ -260,7 +260,7 @@ describe("run approval: the author rule and settling", () => {
     const other = fresh();
     await seedRun(
       other,
-      { login: "rita", kind: "human", id: 30, owner: null },
+      { login: "rita", kind: "user", id: 30, owner: null },
       { id: 40, login: "dlg", type: "User" },
     );
     const o2 = await approve(other, { id: 50, login: "kim", type: "User" });

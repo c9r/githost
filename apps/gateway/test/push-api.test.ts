@@ -16,7 +16,7 @@ async function person(name: string): Promise<Record<string, string>> {
   const r = await SELF.fetch("http://h/api/principals", {
     method: "POST",
     headers: ADMIN,
-    body: JSON.stringify({ name, kind: "human" }),
+    body: JSON.stringify({ name, kind: "user" }),
   });
   expect(r.status).toBe(201);
   const { token } = await r.json<{ token: string }>();

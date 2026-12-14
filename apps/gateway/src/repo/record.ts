@@ -39,7 +39,7 @@ export type Who = {
   login: string | null;
   name: string;
   email: string;
-  kind: "agent" | "human" | "unknown";
+  kind: "agent" | "user" | "unknown";
   owner: string | null;
 };
 export type Commit = {
@@ -490,7 +490,7 @@ async function people(
       login: acct.login,
       name: a.name,
       email: a.email,
-      kind: acct.type === "Bot" ? "agent" : "human",
+      kind: acct.type === "Bot" ? "agent" : "user",
       owner: acct.type === "Bot" ? acct.owner : null,
     };
   };

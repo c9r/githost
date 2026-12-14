@@ -34,7 +34,7 @@ const refs = (m: Record<string, string>) =>
 
 void test("the viewer's own push and their agent's push on their behalf are offered, newest first", () => {
   const log = [
-    push("mine", "rhea", A, 60_000, null, "human"),
+    push("mine", "rhea", A, 60_000, null, "user"),
     push("scouted", "rhea-scout", B, 120_000, { login: "rhea" }),
     push("theirs", "other", C, 1000),
   ];

@@ -346,7 +346,7 @@ export interface CommitProvenance {
     login: string;
     id: number | null;
     type: "Bot" | "User";
-    kind: "agent" | "human" | "admin";
+    kind: "agent" | "user" | "admin";
   } | null;
   /** Absent in a stranger's answer (the gateway's auth/strangers.ts). */
   on_behalf_of?: { login: string; id: number | null } | null | undefined;
@@ -838,7 +838,7 @@ export function collabApi({ call, list, repo, seg, error }: Wire) {
 
 /** The identity kind of a v3 user, for IdentityMark / Who. */
 export const kindOf = (u: User | null | undefined): Kind | "User" | "Bot" =>
-  u?.type === "Bot" ? "agent" : "human";
+  u?.type === "Bot" ? "agent" : "user";
 export const ms = (iso: string | null | undefined) =>
   iso !== null && iso !== undefined && iso !== "" ? Date.parse(iso) : 0;
 

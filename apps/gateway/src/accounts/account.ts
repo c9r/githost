@@ -97,6 +97,7 @@ import { ACCEPTANCE_ORG } from "./names";
 import * as PlansOps from "../plans/plans-ops";
 import type { StorageUse } from "../plans/plans-ops";
 import plans0001 from "../../migrations/plans/account/0001-plans.sql";
+import kinds0001 from "../../migrations/kinds/0001-account.sql";
 import * as Billing from "../billing/billing";
 import * as BillingOps from "../billing/billing-ops";
 import * as BillingSql from "../billing/billing-sql";
@@ -578,6 +579,8 @@ export const ACCOUNT_MIGRATIONS: readonly Migration[] = [
   ...BillingSql.migrations,
   // Runners (src/runners): the runners this person or org registered, with their credentials.
   ...RunnersSql.migrations,
+  // users-and-agents: a person's kind is "user" in rows stored as "human".
+  { aspect: "kinds", version: 1, name: "user", sql: kinds0001 },
 ];
 
 /** How long a revoked or expired personal access token is kept after it ended (docs/selfhost/retention.md). */

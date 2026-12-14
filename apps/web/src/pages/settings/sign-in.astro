@@ -16,7 +16,7 @@ import { flash } from "../../lib/page";
 import { errorText } from "../../lib/signin";
 
 const { api, me } = Astro.locals;
-if (me?.kind !== "human") return Astro.rewrite("/404");
+if (me?.kind !== "user") return Astro.rewrite("/404");
 const here = settingsPath("sign-in");
 
 if (Astro.request.method === "POST") {

@@ -122,7 +122,7 @@ export function collab({
           state_reason: "not_planned",
           title: "Support TSV",
           body: "",
-          user: user("ada", "human"),
+          user: user("ada", "user"),
           labels: [],
           assignees: [],
           milestone: null,
@@ -131,7 +131,7 @@ export function collab({
           closed_at: iso(now - 2 * H),
           created_at: iso(now - 9 * H),
           updated_at: iso(now - 2 * H),
-          closed_by: user("ada", "human"),
+          closed_by: user("ada", "user"),
           reactions: reactions(),
         },
       ];
@@ -152,7 +152,7 @@ export function collab({
     mergeable: r.state === "merged" ? null : r.mergeable !== "conflict",
     mergeable_state: r.mergeable === "conflict" ? "dirty" : "clean",
     merged_at: r.state === "merged" ? iso(r.updatedAt) : null,
-    merged_by: r.mergedBy !== null ? user(r.mergedBy, "human") : null,
+    merged_by: r.mergedBy !== null ? user(r.mergedBy, "user") : null,
     merge_commit_sha: r.mergedOid,
     comments: 1,
     review_comments: 1,
@@ -231,7 +231,7 @@ export function collab({
   if (rest === "/milestones") return list(milestones);
   if (rest === "/assignees")
     return list([
-      user("ada", "human"),
+      user("ada", "user"),
       user("builder-1", "agent"),
       user("writer-bot", "agent"),
     ]);
@@ -264,7 +264,7 @@ export function collab({
         author: {
           login: i.user.login,
           name: i.user.login,
-          kind: i.user.type === "Bot" ? ("agent" as const) : ("human" as const),
+          kind: i.user.type === "Bot" ? ("agent" as const) : ("user" as const),
           pushed_by: null,
         },
         created: i.created_at,
@@ -290,7 +290,7 @@ export function collab({
               author: {
                 login: "ada",
                 name: "Ada",
-                kind: "human" as const,
+                kind: "user" as const,
                 pushed_by: null,
               },
               created: iso(now - 6 * H),
@@ -349,7 +349,7 @@ export function collab({
           {
             id: 99,
             body: "x",
-            user: user("ada", "human"),
+            user: user("ada", "user"),
             created_at: iso(now),
             updated_at: iso(now),
             reactions: reactions(),
@@ -374,7 +374,7 @@ export function collab({
       return list([
         {
           id: 1,
-          actor: user("ada", "human"),
+          actor: user("ada", "user"),
           event: "labeled",
           created_at: iso(now - 3 * H),
           commit_id: null,
@@ -382,7 +382,7 @@ export function collab({
         },
         {
           id: 2,
-          actor: user("ada", "human"),
+          actor: user("ada", "user"),
           event: "assigned",
           created_at: iso(now - 3 * H),
           commit_id: null,
@@ -390,7 +390,7 @@ export function collab({
         },
         {
           id: 3,
-          actor: user("ada", "human"),
+          actor: user("ada", "user"),
           event: "milestoned",
           created_at: iso(now - 3 * H),
           commit_id: null,
@@ -450,7 +450,7 @@ export function collab({
       if (req.method === "POST")
         return json({
           id: 50,
-          user: user("ada", "human"),
+          user: user("ada", "user"),
           body: null,
           state: "APPROVED",
           commit_id: r.head,
@@ -462,7 +462,7 @@ export function collab({
           ? [
               {
                 id: 40,
-                user: user("ada", "human"),
+                user: user("ada", "user"),
                 body: "Handle escaped quotes too, then push again.",
                 state: "CHANGES_REQUESTED",
                 commit_id: oid(0xa2),
@@ -474,7 +474,7 @@ export function collab({
             ? [
                 {
                   id: 41,
-                  user: user("ada", "human"),
+                  user: user("ada", "user"),
                   body: null,
                   state: "APPROVED",
                   commit_id: r.head,

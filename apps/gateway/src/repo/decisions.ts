@@ -540,7 +540,7 @@ function fromRow(sql: SqlStorage, r: DecisionRow): DecisionRecord {
             login: r.author_login,
             id: r.author_id,
             owner: r.author_owner,
-            kind: r.author_kind ?? "human",
+            kind: r.author_kind ?? "user",
           },
     // decided_by_login is set wherever decided_by_id is (actOn, settleBy, approveRun).
     decided_by:
@@ -1190,7 +1190,7 @@ export function askRunApproval(
   const a: Actor = {
     repo: full,
     name: pr.author,
-    kind: au?.kind ?? "human",
+    kind: au?.kind ?? "user",
     id: au?.id ?? null,
   };
   askDecision(
@@ -1211,7 +1211,7 @@ export function askRunApproval(
         login: pr.author,
         id: au?.id ?? null,
         owner: au?.owner ?? null,
-        kind: au?.kind ?? "human",
+        kind: au?.kind ?? "user",
       },
     },
     now,
@@ -1278,7 +1278,7 @@ export function approveRun(
   const a: Actor = {
     repo: "",
     name: approver.login,
-    kind: who.type === "Bot" ? "agent" : "human",
+    kind: who.type === "Bot" ? "agent" : "user",
     ...(approver.id !== undefined ? { id: approver.id } : {}),
     owner: approver.owner ?? null,
     ownerId: who.ownerId ?? null,

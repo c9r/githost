@@ -7,7 +7,7 @@ import type { Helpers } from "./types.ts";
 interface Who {
   login: string | null;
   name: string;
-  kind: "human" | "agent" | null;
+  kind: "user" | "agent" | null;
   pushed_by: string | null;
 }
 interface Entry {

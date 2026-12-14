@@ -50,18 +50,18 @@ const prov = (oid: string) => {
   const c = blame.commits[oid] as C;
   const p = c.provenance;
   const who = p?.pushed_by?.login ?? c.account?.login ?? c.author.name;
-  const kind = p?.pushed_by ? (p.pushed_by.kind === "agent" ? "agent" : "human") : c.account?.type === "Bot" ? "agent" : "human";
+  const kind = p?.pushed_by ? (p.pushed_by.kind === "agent" ? "agent" : "user") : c.account?.type === "Bot" ? "agent" : "user";
   const owner = p?.on_behalf_of?.login && p.on_behalf_of.login !== "acceptance" ? p.on_behalf_of.login : null;
   const session = p?.sessions.at(-1)?.url ?? null;
   const author = c.account?.login ?? c.author.name;
-  return { c, who, kind: kind as "agent" | "human", owner, session, author: author !== who ? author : null };
+  return { c, who, kind: kind as "agent" | "user", owner, session, author: author !== who ? author : null };
 };
 // Recency, as GitHub's blame shows it: newer changes in a stronger tone, in five steps.
 const times = Object.values(blame.commits).map((c) => c.committer.at);
 const t0 = Math.min(...times), t1 = Math.max(...times);
 const age = (at: number) => (t1 === t0 ? 4 : Math.round(((at - t0) / (t1 - t0)) * 4));
 // Who wrote this file: lines and commits per pusher (and whom they act for), most lines first.
-const byWho = new Map<string, { who: string; kind: "agent" | "human"; owner: string | null; lines: number; commits: Set<string>; sessions: Set<string> }>();
+const byWho = new Map<string, { who: string; kind: "agent" | "user"; owner: string | null; lines: number; commits: Set<string>; sessions: Set<string> }>();
 for (const h of blame.ranges) {
   const p = prov(h.commit);
   const e = byWho.get(p.who) ?? { who: p.who, kind: p.kind, owner: p.owner, lines: 0, commits: new Set<string>(), sessions: new Set<string>() };

@@ -417,7 +417,7 @@ const stop = () => {
 try {
   // ---- Seed: an admin human, two agents, a repo with history and two reviews on main.
   const ada = await api<Principal>("POST", "/api/principals", {
-    body: { name: "ada", kind: "human", admin: true },
+    body: { name: "ada", kind: "user", admin: true },
   });
   // ada writes in bulk through the whole run (settings, orgs, agents, pages): on a quiet machine
   // that's more than 80 writes a minute, the secondary limit, and later checks were refused at
@@ -2321,7 +2321,7 @@ try {
     async () => {
       // H6: rhea's own repository; her PUT collaborator invites ada and ada-bot (not rhea's agent).
       const rhea = await api<Principal>("POST", "/api/principals", {
-        body: { name: "rhea", kind: "human" },
+        body: { name: "rhea", kind: "user" },
       });
       const asRhea = { auth: `Bearer ${rhea.token}` };
       await api("POST", "/api/v3/user/repos", {
@@ -3013,7 +3013,7 @@ try {
   // The next two checks act as hale, a second administrator with a session of its own: the person
   // a retired agent's work is handed back to, and one whose approval no earlier check has touched.
   const hale = await api<Principal>("POST", "/api/principals", {
-    body: { name: "hale", kind: "human", admin: true },
+    body: { name: "hale", kind: "user", admin: true },
   });
   const hb = browser();
   await hb.post("/signin", { name: "hale", token: hale.token });
@@ -6491,7 +6491,7 @@ try {
       // Signed in but outside the repository (reading it only because it's public): its owner on
       // People, not who else has access (githost-product, 2026-12-12); no Access panel on the code page.
       const otto = await api<Principal>("POST", "/api/principals", {
-        body: { name: "otto", kind: "human" },
+        body: { name: "otto", kind: "user" },
       });
       const ob = browser();
       await ob.post("/signin", { name: "otto", token: otto.token });

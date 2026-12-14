@@ -618,6 +618,22 @@ export const RULES: Rule[] = [
     kind: "ignore",
     why: "rules/branches' ruleset_id names the branch's ruleset since collab/rulesets (was 0)",
   },
+  // users-and-agents: a person's kind is "user" (it was "human"), stored rows included (each DO's
+  // "kinds" migration). A "human" this code still sends matches `before` and passes here: run.ts
+  // refuses it with humanKinds(), forward only (the baseline, rolled back to, still says "human").
+  {
+    re: /kind$/i,
+    kind: "becomes",
+    to: (v) => (v === "human" ? "user" : v),
+    why: 'a person\'s kind is "user" since users-and-agents (was "human")',
+  },
+  // users-and-agents: a person's page is /<login> (issues' JSON said /agents/<login>, which redirects).
+  {
+    re: /\.html_url$/,
+    kind: "becomes",
+    to: (v) => String(v).replace(/\/agents\/([^/?#]+)$/, "/$1"),
+    why: "a user's html_url is /<login> since users-and-agents (was /agents/<login>)",
+  },
   {
     re: /^repos\.[^.]+\.log\.\d+\.reason$/,
     kind: "becomes",
@@ -625,6 +641,17 @@ export const RULES: Rule[] = [
     why: "the log's reason review is pull_request since 0.1.0",
   },
 ];
+
+/** The paths of every kind field (`kind`, `author_kind`, `byKind`, …) that still says "human". */
+export function humanKinds(v: unknown, path = ""): string[] {
+  if (Array.isArray(v))
+    return v.flatMap((x, i) => humanKinds(x, `${path}.${i}`));
+  if (typeof v === "object" && v !== null)
+    return Object.entries(v).flatMap(([k, x]) =>
+      humanKinds(x, path !== "" ? `${path}.${k}` : k),
+    );
+  return v === "human" && /kind$/i.test(path) ? [path] : [];
+}
 
 /** Every leaf of `before` must be in `after` with the same value (after may add keys and elements). */
 export function compare(
