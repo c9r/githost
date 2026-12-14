@@ -39,7 +39,8 @@ import {
   repackPlan,
   validPackKey,
 } from "./packstore";
-import { engineFetch, SubrequestBudgetExceeded } from "./budget";
+import { engineFetch } from "./budget";
+import { isNamed } from "./crossed";
 import { BYTES, OBJECTS } from "./engine-size";
 import { pruneCiEvents } from "./ci/events";
 import {
@@ -2133,9 +2134,12 @@ export class Repo extends CountedDurableObject<Env> {
       try {
         await run();
       } catch (e) {
-        if (e instanceof SubrequestBudgetExceeded) throw e;
+        // By name: an overrun thrown in a DO this pass called crosses RPC without its class.
+        if (isNamed(e, "SubrequestBudgetExceeded")) throw e;
         failed.push(name);
-        console.error(`alarm ${name}: ${(e as Error).message}`);
+        console.error(
+          `alarm ${name}: ${e instanceof Error ? e.message : String(e)}`,
+        );
       }
     };
     await pass("flush", () => this.flush());
