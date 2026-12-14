@@ -153,6 +153,7 @@ export const CEILINGS: Record<string, number> = {
   "DELETE {repo}/issues/{n}/labels/{name}": 5,
   "DELETE {repo}/issues/{n}/reactions/{id}": 4,
   "DELETE {repo}/issues/comments/{n}": 5,
+  "DELETE {repo}/pulls/{n}/requested_reviewers": 6, // as {v3}: the same handler
   "DELETE {repo}/pulls/{n}/threads/{n}/resolution": 6,
   "DELETE {v3}/branches/{branch}/protection": 2,
   "DELETE {v3}/issues/{n}": 1, // a 405: the router authenticates it (rate limits)
