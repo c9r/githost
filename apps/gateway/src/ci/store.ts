@@ -45,6 +45,7 @@ import {
 import type { NotifySpec } from "../events/emit";
 import { ciEventsPrunedThrough, emit } from "./events";
 import { readCheckArchive, retentionDays, setRetentionDays } from "./retention";
+import { alarmBy } from "../retention";
 import { headChecksChanged } from "../pulls/store";
 import { approveRun, askRunApproval } from "../repo/decisions";
 import { b64, newKeyPair, sealOpen, unb64 } from "./sealed";
@@ -3091,8 +3092,7 @@ export class CiStore {
   async armWatchdog(): Promise<void> {
     const due = this.nextWatch();
     if (due === undefined) return;
-    const at = await this.storage.getAlarm();
-    if (at === null || at > due) await this.storage.setAlarm(due);
+    await alarmBy(this.storage, due);
   }
 
   /** Fail runs whose runner went quiet: their unfinished jobs end as failed (or cancelled). */
@@ -3178,9 +3178,9 @@ export class CiStore {
       console.error(`ci: artifact expiry: ${(e as Error).message}`);
       return "retry" as const;
     });
-    if (moreExpired === "retry") await this.storage.setAlarm(now + 60_000);
+    if (moreExpired === "retry") await alarmBy(this.storage, now + 60_000);
     else if (stale.length === WATCHDOG_BATCH || moreExpired)
-      await this.storage.setAlarm(now + 1000);
+      await alarmBy(this.storage, now + 1000);
     else await this.armWatchdog();
     return stale.length;
   }
@@ -3883,9 +3883,7 @@ export async function ciAlarm(
     await s.retryDispatches((d) => trySend(env, d, SEND_IN_ALARM_MS));
     await s.watchdog();
   } catch (e) {
-    const retry = Date.now() + CI_ALARM_RETRY_MS;
-    const at = await storage.getAlarm();
-    if (at === null || at > retry) await storage.setAlarm(retry);
+    await alarmBy(storage, Date.now() + CI_ALARM_RETRY_MS);
     throw e;
   }
   if (totalChanges(sql) === changes) {

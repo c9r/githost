@@ -72,6 +72,7 @@ import {
 import type { MetaQuery } from "../search/metaquery";
 import type { Page } from "../search/repo";
 import retention0001 from "../../migrations/retention/0001-due.sql";
+import retention0002 from "../../migrations/retention/0002-fails.sql";
 import { warnIfLarge } from "../storagewatch";
 import push0001 from "../../migrations/push/0001-devices.sql";
 import push0002 from "../../migrations/push/0002-mutes.sql";
@@ -302,6 +303,8 @@ export const INBOX_MIGRATIONS: readonly Migration[] = [
   },
   // users-and-agents: a person's kind is "user" in rows stored as "human".
   { aspect: "kinds", version: 1, name: "user", sql: kinds0001 },
+  // How many times in a row each pass has failed: its retry backs off (src/retention.ts).
+  { aspect: "retention", version: 2, name: "fails", sql: retention0002 },
 ];
 
 /** How long a decision's removal is remembered (events/inbox.ts feed): far past any queue's retries. */

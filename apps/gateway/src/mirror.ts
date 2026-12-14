@@ -26,6 +26,7 @@
 // (≤ 16), then re-arms. Within CEILINGS.Registry with the D1 migrations' catch-up (≤ 9, once).
 
 import { SIZE_WARN_BYTES } from "./storagewatch";
+import { alarmBy } from "./retention";
 import type { Migration } from "./migrate";
 import outbox0001 from "../migrations/mirror/0001-outbox.sql";
 import prune0003 from "../migrations/mirror/0003-prune.sql";
@@ -228,7 +229,7 @@ export class Mirror {
         more = await run;
       } catch (e) {
         console.error("mirror: drain or prune failed; retrying in 5 s", e);
-        await this.ctx.storage.setAlarm(Date.now() + 5000);
+        await this.arm(5000);
         return;
       }
       if (!more) return;
@@ -237,9 +238,7 @@ export class Mirror {
   }
 
   private async arm(delay = 0): Promise<void> {
-    const at = await this.ctx.storage.getAlarm();
-    if (at === null || at > Date.now() + delay)
-      await this.ctx.storage.setAlarm(Date.now() + delay);
+    await alarmBy(this.ctx.storage, Date.now() + delay);
   }
 
   /**

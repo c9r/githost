@@ -8,6 +8,8 @@
 // nothing is left to expire. The DO's alarm runs every pass; `retain` skips one that isn't due
 // yet and keeps the alarm set for the earliest.
 
+import { isNamed } from "./crossed";
+
 /** Make sure the alarm fires by `at`: an earlier alarm stays, a later one moves up. */
 export async function alarmBy(
   storage: DurableObjectStorage,
@@ -17,17 +19,52 @@ export async function alarmBy(
   if (set === null || set > at) await storage.setAlarm(at);
 }
 
-// Due times live in `_retention`, made by each class's "retention" migration
-// (migrations/retention/0001-due.sql); a class that runs passes lists it.
-const dueOf = (sql: SqlStorage, pass: string): number | undefined =>
+// Due times live in `_retention`, made by each class's "retention" migrations
+// (migrations/retention/0001-due.sql, 0002-fails.sql); a class that runs passes lists them.
+const rowOf = (
+  sql: SqlStorage,
+  pass: string,
+): { due: number; fails: number } | undefined =>
   sql
-    .exec<{ due: number }>("SELECT due FROM _retention WHERE pass = ?", pass)
-    .toArray()[0]?.due;
+    .exec<{
+      due: number;
+      fails: number;
+    }>("SELECT due, fails FROM _retention WHERE pass = ?", pass)
+    .toArray()[0];
+
+/**
+ * The passes running now in each object, with the soonest time a request asked for one while it
+ * ran (retainBy): the pass's own answer could otherwise drop it. In memory: an object that dies
+ * mid-pass has its alarm retried, and the pass then finds the work the request wrote.
+ */
+const running = new WeakMap<DurableObjectStorage, Map<string, number | null>>();
+
+/** A failed pass's first retry: a minute. Each failure in a row doubles it, up to RETRY_MAX_MS. */
+export const RETRY_FIRST_MS = 60_000;
+/** The longest a failing pass waits for its next try: an hour. */
+export const RETRY_MAX_MS = 3_600_000;
+
+/**
+ * How long work that has now failed `fails` times in a row waits before its next try: `baseMs`
+ * (a minute), doubling with each failure, up to `capMs` (an hour). The one retry curve: work whose
+ * dependency recovers sooner passes tighter bounds (a replication delivery: seconds to minutes).
+ */
+export const retryAfter = (
+  fails: number,
+  { baseMs = RETRY_FIRST_MS, capMs = RETRY_MAX_MS } = {},
+): number => Math.min(baseMs * 2 ** Math.max(0, fails - 1), capMs);
 
 /**
  * Run `pass` if it is due (or has never run), record when it's next due, and keep the alarm set
- * by then. A pass that throws is logged and tried again in a minute: an alarm must never be
- * left unset with rows still to expire.
+ * by then. Each pass stands alone: one that throws is logged and tried again later, backing off
+ * (retryAfter: a minute, doubling to an hour) while it keeps failing, so a dependency that is down
+ * delays only its own pass, and an alarm is never left unset with work still to do. A subrequest
+ * budget overrun is a design error, not a fault: it propagates (matched by name, since it may
+ * have crossed RPC: src/crossed.ts).
+ *
+ * A request that asks for the pass while it runs (retainBy, across the pass's awaits) is kept: the
+ * pass's own answer never moves a sooner due time written meanwhile later, or deletes it
+ * (program issues/do-retain-lost-wakeup.md).
  */
 export async function retain(
   storage: DurableObjectStorage,
@@ -36,22 +73,39 @@ export async function retain(
   pass: (now: number) => number | undefined | Promise<number | undefined>,
 ): Promise<void> {
   const sql = storage.sql;
-  const due = dueOf(sql, name);
-  if (due !== undefined && due > now) return alarmBy(storage, due);
+  const before = rowOf(sql, name);
+  if (before !== undefined && before.due > now)
+    return alarmBy(storage, before.due);
   let next: number | undefined;
+  let fails = 0;
+  const asks = running.get(storage) ?? new Map<string, number | null>();
+  running.set(storage, asks);
+  asks.set(name, null);
   try {
     next = await pass(now);
   } catch (e) {
-    console.error(`retention ${name}: ${(e as Error).message}`);
-    next = now + 60_000;
+    if (isNamed(e, "SubrequestBudgetExceeded")) {
+      asks.delete(name);
+      throw e;
+    }
+    fails = (before?.fails ?? 0) + 1;
+    next = now + retryAfter(fails);
+    console.error(
+      `retention ${name} (failed ${fails} in a row, next try in ${Math.round(retryAfter(fails) / 1000)} s): ${(e as Error).message}`,
+    );
   }
+  // Asked for meanwhile (retainBy while it ran): the sooner of the two.
+  const asked = asks.get(name) ?? null;
+  asks.delete(name);
+  if (asked !== null) next = next === undefined ? asked : Math.min(next, asked);
   if (next === undefined)
     sql.exec("DELETE FROM _retention WHERE pass = ?", name);
   else {
     sql.exec(
-      "INSERT OR REPLACE INTO _retention (pass, due) VALUES (?, ?)",
+      "INSERT OR REPLACE INTO _retention (pass, due, fails) VALUES (?, ?, ?)",
       name,
       next,
+      fails,
     );
     await alarmBy(storage, next);
   }
@@ -60,16 +114,22 @@ export async function retain(
 /**
  * Say a pass will have work by `at` (a row was written that will expire then), unless it's
  * already due sooner. Cheap: one indexed read, and the alarm only when the due time moves up.
+ * A pass that is failing keeps its count: its next failure still backs off.
  */
 export async function retainBy(
   storage: DurableObjectStorage,
   name: string,
   at: number,
 ): Promise<void> {
-  const due = dueOf(storage.sql, name);
+  const asks = running.get(storage);
+  if (asks?.has(name) === true) {
+    const was = asks.get(name) ?? null;
+    asks.set(name, was === null ? at : Math.min(was, at));
+  }
+  const due = rowOf(storage.sql, name)?.due;
   if (due !== undefined && due <= at) return;
   storage.sql.exec(
-    "INSERT OR REPLACE INTO _retention (pass, due) VALUES (?, ?)",
+    "INSERT INTO _retention (pass, due) VALUES (?, ?) ON CONFLICT (pass) DO UPDATE SET due = excluded.due",
     name,
     at,
   );
@@ -175,4 +235,72 @@ export function pruneByTime(
       )
       .toArray()[0]?.t ?? null;
   return oldest === null ? undefined : oldest + o.keepMs;
+}
+
+/**
+ * A pass the alarm runs every turn (not on a due time of its own), on its own: one that throws is
+ * logged and skipped for a while, backing off like retain's (retryAfter), so a dependency that is
+ * down delays only this pass, and the alarm comes back for it. Its first success clears the
+ * backoff. A subrequest budget overrun propagates. Returns whether it ran and succeeded.
+ */
+export async function alone(
+  storage: DurableObjectStorage,
+  name: string,
+  now: number,
+  run: () => unknown,
+): Promise<boolean> {
+  if (backingOff(storage.sql, name, now)) {
+    const due = rowOf(storage.sql, `alarm:${name}`)?.due;
+    if (due !== undefined) await alarmBy(storage, due);
+    return false;
+  }
+  try {
+    await run();
+  } catch (e) {
+    if (isNamed(e, "SubrequestBudgetExceeded")) throw e;
+    await failed(storage, name, now, e);
+    return false;
+  }
+  succeeded(storage.sql, name);
+  return true;
+}
+
+/**
+ * Note that the work named `name` (a pass, or one key of one: a source, a home) failed: it backs
+ * off (retryAfter, by how many times in a row it has failed), and the alarm comes back for it.
+ */
+export async function failed(
+  storage: DurableObjectStorage,
+  name: string,
+  now: number,
+  e: unknown,
+): Promise<void> {
+  const key = `alarm:${name}`;
+  const fails = (rowOf(storage.sql, key)?.fails ?? 0) + 1;
+  const due = now + retryAfter(fails);
+  console.error(
+    `alarm ${name} (failed ${fails} in a row, next try in ${Math.round(retryAfter(fails) / 1000)} s): ${e instanceof Error ? e.message : String(e)}`,
+  );
+  storage.sql.exec(
+    "INSERT OR REPLACE INTO _retention (pass, due, fails) VALUES (?, ?, ?)",
+    key,
+    due,
+    fails,
+  );
+  await alarmBy(storage, due);
+}
+
+/** Note that the work named `name` succeeded: any backoff it had is cleared. */
+export function succeeded(sql: SqlStorage, name: string): void {
+  sql.exec("DELETE FROM _retention WHERE pass = ?", `alarm:${name}`);
+}
+
+/** Whether work named `name` is backing off after a failure (alone, failed). */
+export function backingOff(
+  sql: SqlStorage,
+  name: string,
+  now: number,
+): boolean {
+  const r = rowOf(sql, `alarm:${name}`);
+  return r !== undefined && r.due > now;
 }

@@ -18,6 +18,7 @@ import { RELEASE_SCHEMA } from "../releases/store";
 import core0002 from "../../migrations/core/0002-r2-layout.sql";
 import ci0002 from "../../migrations/ci/0002-run-title.sql";
 import retention0001 from "../../migrations/retention/0001-due.sql";
+import retention0002 from "../../migrations/retention/0002-fails.sql";
 import ci0003 from "../../migrations/ci/0003-retention.sql";
 import access0002 from "../../migrations/access/0002-invitations.sql";
 import access0003 from "../../migrations/access/0003-team-grants-team-id.sql";
@@ -298,4 +299,6 @@ export const REPO_MIGRATIONS: readonly Migration[] = [
     name: "pushed-files",
     sql: pushhooks0004,
   },
+  // How many times in a row each pass has failed: its retry backs off (src/retention.ts).
+  { aspect: "retention", version: 2, name: "fails", sql: retention0002 },
 ];
