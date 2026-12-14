@@ -917,6 +917,9 @@ async function applySuggestions(
             : { ref: headRef, oid: headTip ?? ZERO_ID },
         pusher: { name: c.actor.name, kind: c.actor.kind },
         admin: false,
+        hooksGranted: false,
+        adminOnly:
+          "Suggestions apply as no admin and check no path grants, so a change to .githost/ through them is refused: commit it to the branch yourself, by a push or the files API.",
         registering: () => c.stub.pushHookRegistering(),
         bundleCode: async (bundle) => {
           const code = await c.stub.pushHookBundle(bundle);

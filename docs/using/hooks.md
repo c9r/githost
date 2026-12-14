@@ -100,10 +100,17 @@ returns a pass. To turn one off, change `.githost/config`.
 
 ## Who may change hooks
 
-- **Only a repository admin can change the hooks on the default branch:** `.githost/register.ts`,
-  and `builtins:` in `.githost/config`. Anyone else's push that does is refused; put the change on a
-  branch and ask an admin to land it. The record's places in `.githost/config` (`status:`,
-  `issues:`, …) stay any writer's.
+- **Only a repository admin, or a writer whose [path grant](../api/auth.md#path-grants) names
+  `.githost/`, can change the hooks on the default branch:** `.githost/register.ts`, and
+  `builtins:` in `.githost/config`. Anyone else's change is refused; put it on a branch and ask an
+  admin to land it. The record's places in `.githost/config` (`status:`, `issues:`, …) stay any
+  writer's.
+- **A grant counts where githost checks the write's paths:** `git push`, the files API and MCP's
+  `commit_files`, and merging a pull request (through the API, GraphQL, the web or auto-merge).
+  Three routes check no path grants, so through them a change to the hooks is an admin's alone, and
+  the refusal says so: **applying suggestions**, **a fork's sync** from its upstream, and **the merge
+  queue** (which merges as no admin at all). With a grant, push the change or commit it through the
+  files API instead; an admin can merge a queued pull request directly.
 - **The default branch's current hooks judge every push**, never the pushed commits' own: a push
   can't switch a hook off and get past it at once.
 - **A push that brings a new `register.ts` must compile and register** (and `.githost/config` must

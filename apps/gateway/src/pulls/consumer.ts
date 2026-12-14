@@ -551,6 +551,9 @@ async function queueStep(env: Env, e: RepoEvent): Promise<void> {
                   : { ref: headRef, oid: headTip ?? ZERO_ID },
               pusher: { name: job.enqueuer.name, kind: job.enqueuer.kind },
               admin: false,
+              hooksGranted: false,
+              adminOnly:
+                "The merge queue merges as no admin and checks no path grants, so a change to .githost/ through it is refused: an admin can merge this pull request directly.",
               registering: () => stub.pushHookRegistering(),
               bundleCode: async (bundle) => {
                 const code = await stub.pushHookBundle(bundle);
@@ -563,16 +566,7 @@ async function queueStep(env: Env, e: RepoEvent): Promise<void> {
           );
           hookWrite = verdict.write;
           if (verdict.refused !== null) {
-            // The queue merges as no admin; a group that changes the hooks says who can land it.
-            const adminOnly = verdict.refused.includes(
-              "only a repository admin can change the hooks",
-            );
-            result = {
-              ok: false,
-              refused: adminOnly
-                ? `${verdict.refused}\n  The merge queue merges as no admin: an admin can merge this pull request directly.`
-                : verdict.refused,
-            };
+            result = { ok: false, refused: verdict.refused };
             if (pack !== null)
               await deletePacks(env, [pack.key]).catch(() => {});
             pack = null;

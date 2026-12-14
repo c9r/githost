@@ -302,7 +302,11 @@ async function mergeUpstream(c: V3Ctx): Promise<Response> {
     a.pack,
     undefined,
     // Push hooks judge the fork's branch moving to the upstream's, as a push of it.
-    { admin: c.auth.role() === "admin" },
+    {
+      admin: c.auth.role() === "admin",
+      adminOnly:
+        "A fork's sync checks no path grants, so it brings a change to .githost/ only for an admin: push the change, or commit it through the files API.",
+    },
   );
   if (r === undefined) throw new Error("update answers each ref it is given");
   if (r.error !== null) {

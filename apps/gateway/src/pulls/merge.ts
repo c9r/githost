@@ -248,11 +248,20 @@ export async function mergePullNow(
     merged = p.head;
     done = "fast-forward";
     if (s.hooks !== null) {
-      const v = await judgeMerge(env, stub, key, actor, who, s.hooks, {
-        packs: s.packs,
-        update: { ref: p.target, old: ZERO_ID, new: p.head },
-        given: undefined,
-      });
+      const v = await judgeMerge(
+        env,
+        stub,
+        key,
+        actor,
+        who,
+        paths.limited,
+        s.hooks,
+        {
+          packs: s.packs,
+          update: { ref: p.target, old: ZERO_ID, new: p.head },
+          given: undefined,
+        },
+      );
       if (v.refused !== null) {
         if (v.write !== undefined)
           await stub.pushHookRuns(v.write.agent, v.write.runs);
@@ -311,11 +320,22 @@ export async function mergePullNow(
         message: `merge_method ${m.method} is not supported by this engine yet`,
       };
     if (s.hooks !== null && out.oid !== tip) {
-      const v = await judgeMerge(env, stub, key, actor, who, s.hooks, {
-        packs: s.packs,
-        update: { ref: p.target, old: tip, new: out.oid },
-        given: out.hooks ?? { error: "the engine's merge didn't answer them" },
-      });
+      const v = await judgeMerge(
+        env,
+        stub,
+        key,
+        actor,
+        who,
+        paths.limited,
+        s.hooks,
+        {
+          packs: s.packs,
+          update: { ref: p.target, old: tip, new: out.oid },
+          given: out.hooks ?? {
+            error: "the engine's merge didn't answer them",
+          },
+        },
+      );
       if (v.refused !== null) {
         if ("pack" in out && out.pack.objects > 0)
           await deletePacks(env, [out.pack.key]).catch(() => {});
@@ -385,6 +405,8 @@ function judgeMerge(
   key: string,
   actor: Actor,
   who: Who,
+  /** The merger is path-limited, and its path check covered the merge's paths (auth/can.ts PathGate). */
+  hooksGranted: boolean,
   h: MergeHooks,
   x: {
     packs: string[];
@@ -406,6 +428,8 @@ function judgeMerge(
           : { ref: headRef, oid: headTip ?? ZERO_ID },
       pusher: { name: actor.name, kind: actor.kind },
       admin: who.admin,
+      hooksGranted,
+      adminOnly: null,
       registering: () => stub.pushHookRegistering(),
       bundleCode: async (bundle) => {
         const code = await stub.pushHookBundle(bundle);

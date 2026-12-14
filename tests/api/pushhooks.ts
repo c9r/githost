@@ -86,8 +86,18 @@ export async function pushHooks(t: Helpers) {
   const C = `ph-control-${base}`;
   const admin = await mk("ph-admin");
   const writer = await mk("ph-writer");
+  // A writer whose path grant names .githost/: may change the hooks wherever its paths are checked.
+  const granted = await mk("ph-granted");
   await ok("POST", "/api/repos", {
-    body: { name: R, writers: [admin.name, writer.name], readers: [] },
+    body: {
+      name: R,
+      writers: [
+        admin.name,
+        writer.name,
+        { name: granted.name, paths: [".githost/"] },
+      ],
+      readers: [],
+    },
   });
   await ok("POST", "/api/repos", {
     body: { name: C, writers: [writer.name], readers: [] },
@@ -498,6 +508,84 @@ export async function pushHooks(t: Helpers) {
     },
   );
 
+  await check(
+    "push hooks judge write routes: a grant naming .githost/ changes the hooks through the files API, MCP and a merge",
+    async () => {
+      const viaFiles = await files(granted, [
+        {
+          path: ".githost/register.ts",
+          content: `${REGISTER}// granted, files\n`,
+        },
+      ]);
+      eq(viaFiles.status, 201, viaFiles.text);
+      const viaMcp = await call<{
+        result?: { isError?: boolean; content?: { text: string }[] };
+      }>("POST", "/mcp", {
+        auth: bearer(granted),
+        headers: { accept: "application/json, text/event-stream" },
+        body: {
+          jsonrpc: "2.0",
+          id: 3,
+          method: "tools/call",
+          params: {
+            name: "commit_files",
+            arguments: {
+              repo: `acceptance/${R}`,
+              branch: "main",
+              expect: await tipOf(),
+              message: "hooks via MCP",
+              edits: [
+                {
+                  path: ".githost/register.ts",
+                  content: `${REGISTER}// granted, MCP\n`,
+                },
+              ],
+            },
+          },
+        },
+      });
+      expect(
+        viaMcp.json.result?.isError !== true,
+        viaMcp.json.result?.content?.map((c) => c.text).join("\n") ??
+          viaMcp.text,
+      );
+      // A branch that changes only the hooks, merged by the granted writer into main.
+      const branch = `granted-${Date.now()}`;
+      const onBranch = await call("POST", `${V3}/files`, {
+        auth: bearer(granted),
+        body: {
+          branch,
+          from: "main",
+          message: "hooks on a branch",
+          edits: [
+            {
+              path: ".githost/register.ts",
+              content: `${REGISTER}// granted, merged\n`,
+            },
+          ],
+        },
+      });
+      eq(onBranch.status, 201, onBranch.text);
+      const pr = await ok<{ number: number }>("POST", `${V3}/pulls`, {
+        auth: bearer(granted),
+        body: { title: "hooks, granted", head: branch, base: "main" },
+      });
+      const m = await call("PUT", `${V3}/pulls/${pr.number}/merge`, {
+        auth: bearer(granted),
+        body: { merge_method: "merge" },
+      });
+      eq(m.status, 200, m.text);
+      const got = await ok<Runs>("GET", `${V3}/push-hooks`, {
+        auth: bearer(admin),
+      });
+      eq(
+        got.registration?.hooks.map((h) => h.name),
+        ["noteDated", "echo", "thrower", "keepReleases", "doneWhen"],
+        "registered from the granted merge",
+      );
+      await git(wd, "pull", "-q", "--rebase", "origin", "main");
+    },
+  );
   await check(
     "push hooks judge write routes: the API's branch deletion, as git's",
     async () => {

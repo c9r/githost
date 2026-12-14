@@ -7,7 +7,14 @@
 import { engineFetch } from "../budget";
 import type { Env } from "../env";
 import { registrationProblem } from "./check";
-import { BUILTIN, judge, judged, refMatches, specHeader } from "./push";
+import {
+  BUILTIN,
+  HOOKS_ADMIN_ONLY,
+  judge,
+  judged,
+  refMatches,
+  specHeader,
+} from "./push";
 import type { Registering } from "./store";
 import type { EngineHooks, PushHooksWrite, Registration } from "./types";
 
@@ -61,6 +68,16 @@ export interface WriteInput {
   head: { ref: string; oid: string } | null;
   pusher: { name: string; kind: string };
   admin: boolean;
+  /**
+   * The route checked the commit's paths against the writer's path grants and the writer is
+   * path-limited: a change to the hooks is one a grant naming .githost/ allows (as git.ts).
+   */
+  hooksGranted: boolean;
+  /**
+   * For a route that checks no path grants: why a change to the hooks through it is an admin's,
+   * and what to do instead, said under the refusal. null: the route checks them.
+   */
+  adminOnly: string | null;
   bundleCode: (bundle: string) => Promise<string>;
   /** Admit and count a registering commit (push.ts JudgeInput). */
   registering: () => Promise<Registering>;
@@ -102,12 +119,18 @@ export async function judgeWrite(
     updates: [x.update],
     pusher: x.pusher,
     admin: x.admin,
+    hooksGranted: x.hooksGranted,
     skip: false,
     bundleCode: x.bundleCode,
     registering: x.registering,
   });
+  const why =
+    x.adminOnly !== null && hooked.refused.get(ref) === HOOKS_ADMIN_ONLY
+      ? [`  ${x.adminOnly}`]
+      : [];
   return {
-    refused: hooked.refused.size > 0 ? hooked.lines.join("\n") : null,
+    refused:
+      hooked.refused.size > 0 ? [...hooked.lines, ...why].join("\n") : null,
     write:
       hooked.runs.length > 0 || hooked.registration !== undefined
         ? {
