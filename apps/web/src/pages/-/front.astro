@@ -108,6 +108,8 @@ const unlimited = [everyUnlimited("repositories") && "repositories", everyUnlimi
     <meta name="color-scheme" content="light dark" />
     <title>{own ? `${name} · githost` : `githost · ${HERO.title.replace(/\.$/, "")}`}</title>
     <meta name="description" content={HERO.sub} />
+    <!-- As Layout.astro links them, and why: the SVG, and the .ico only as a fallback. -->
+    <link rel="icon" href={icon("/favicon.ico")} sizes="32x32" />
     <link rel="icon" href={icon("/favicon.svg")} type="image/svg+xml" />
   </head>
   <body class="front">
