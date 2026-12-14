@@ -6,9 +6,12 @@
 //   POST /api/runner/jobs/:id/ack {ok, …}    → {job, sessions}: what the answer moved
 //   POST /api/runner/sessions/:id/state {state: running|asleep}
 //   POST /api/runner/report {sessions, folders, disk_free} → {stop, unknown}
+//   PUT  /api/runner/sessions/:id/transcript?offset=N[&final=1]  (raw bytes, ≤ 4 MiB)
+//        → {bytes, final}; 409 {have} when offset isn't where it ends; 409 {final: true} once closed
 //
 // Every request: the owner's Account DO (verifyRunner, the credential's one check) and the
-// runner's queue, one call each: 2 subrequests, whatever the runner holds.
+// runner's queue, one call each: 2 subrequests, whatever the runner holds. A transcript append
+// adds the agent's Account DO twice (check, then record) and one R2 put: 5.
 import {
   accountStub,
   json,
@@ -16,6 +19,7 @@ import {
   sha256Hex,
   type Env,
 } from "../env";
+import { MAX_PIECE } from "./transcripts-sql";
 import {
   type JobResult,
   type Report,
@@ -194,6 +198,13 @@ async function handle(req: Request, env: Env, url: URL): Promise<Response> {
       })),
     });
   }
+  if (
+    m === "PUT" &&
+    parts[0] === "sessions" &&
+    parts[2] === "transcript" &&
+    parts.length === 3
+  )
+    return transcript(req, env, url, who, parts[1] ?? "");
   if (m !== "POST") return refuse(404, "Not Found");
   if (parts[0] === "jobs" && parts[1] === "take" && parts.length === 2) {
     const b = await bodyOf(req);
@@ -228,6 +239,58 @@ async function handle(req: Request, env: Env, url: URL): Promise<Response> {
     return json(out.answer);
   }
   return refuse(404, "Not Found");
+}
+
+/** An append to a session's transcript: checked where it ends, put in R2, then recorded. */
+async function transcript(
+  req: Request,
+  env: Env,
+  url: URL,
+  who: RunnerCaller,
+  session: string,
+): Promise<Response> {
+  const offsetText = url.searchParams.get("offset") ?? "";
+  const start = /^\d{1,15}$/.test(offsetText) ? Number(offsetText) : NaN;
+  if (!Number.isSafeInteger(start))
+    return refuse(422, "offset is required: the byte the append starts at");
+  const final = url.searchParams.get("final") === "1";
+  const declared = Number(req.headers.get("content-length") ?? "0");
+  if (declared > MAX_PIECE)
+    return refuse(413, `an append is at most ${MAX_PIECE} bytes`);
+  const bytes = await req.arrayBuffer();
+  if (bytes.byteLength > MAX_PIECE)
+    return refuse(413, `an append is at most ${MAX_PIECE} bytes`);
+  const agentLogin = await runnerQueueStub(env, who.runner).sessionAgent(
+    session,
+  );
+  if (agentLogin === null) return refuse(404, "no such session on this runner");
+  const agent = accountStub(env, agentLogin);
+  const answer = (r: { have: number } | { refused: string }): Response =>
+    "have" in r
+      ? json({ error: "the transcript doesn't end there", have: r.have }, 409)
+      : r.refused === "closed"
+        ? json({ error: "the transcript is closed", final: true }, 409)
+        : r.refused === "too-big"
+          ? refuse(413, "the transcript is as long as it may be")
+          : refuse(404, "no such session on this runner");
+  const c = await agent.transcriptCheck(
+    session,
+    who.runner,
+    start,
+    bytes.byteLength,
+  );
+  if (!("key" in c)) return answer(c);
+  if (bytes.byteLength > 0)
+    await env.PACKS.put(c.key, bytes, {
+      httpMetadata: { contentType: "application/x-ndjson" },
+    });
+  const r = await agent.transcriptAppend(
+    session,
+    start,
+    bytes.byteLength,
+    final,
+  );
+  return "bytes" in r ? json(r) : answer(r);
 }
 
 /** `/api/runner/…`: the runner protocol. Errors are `{"error"}` with their status. */

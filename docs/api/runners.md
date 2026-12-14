@@ -128,6 +128,7 @@ A runner calls `/api/runner/…` with `Authorization: Bearer <its credential>`. 
 | `POST /api/runner/jobs/<id>/ack` `{"ok", …}` | `{"job", "sessions"}`: the job done, and the sessions its answer moved. A repeated ack changes nothing. |
 | `POST /api/runner/sessions/<id>/state` `{"state"}` | The session went to sleep (`asleep`) or is running again (`running`). |
 | `POST /api/runner/report` `{"sessions", "folders", "disk_free"}` | `{"stop", "unknown"}`: the reconcile, below. |
+| `PUT /api/runner/sessions/<id>/transcript?offset=N[&final=1]` (raw bytes) | `{"bytes", "final"}`: an append to the session's transcript, [below](#transcripts). |
 
 **Jobs.** A job is `{id, kind, agent: {login, name?, email?}, session, ends?, goal?, message?,
 repos?, lease_until}`. Its `kind` is one of:
@@ -164,7 +165,32 @@ sessions, checked against what it holds (the agent's folder, the harness's saved
 reports `ended`, with why, those it can no longer resume.
 
 Each call is two subrequests inside githost (the owner's account, which checks the credential,
-and the runner's queue), whatever the runner holds.
+and the runner's queue), whatever the runner holds. A transcript append is five: those two, the
+agent's account twice, and one stored part.
+
+## Transcripts
+
+A session's transcript is the harness's own log of it (Claude Code's `.jsonl`, newline-delimited
+JSON), kept as the run's log. The runner appends what githost hasn't got, at each turn's end and
+every 30 seconds in a long turn, and closes it when the session ends:
+
+- `PUT /api/runner/sessions/<id>/transcript?offset=N` with up to 4 MiB of raw bytes appends them
+  at byte `N`. `N` must be where the transcript ends: otherwise the answer is 409 `{"have": n}`,
+  and the runner sends from `n`. A retry repeats nothing.
+- `&final=1` closes it, with or without bytes. Once it's closed, an append is 409 `{"final":
+  true}`.
+- Only the runner the session is on appends, while the session is live and for a day after it
+  ends. A transcript holds at most 512 MiB in 20,000 appends; past that, 413.
+
+Whoever may see the agent's sessions (its person, anyone in its chain, an administrator, the
+agent itself) reads it with `GET /api/v3/users/<agent>/sessions/<id>/transcript?offset=N`, from
+byte `N` (0 if left out). The answer is a page of what's stored, up to eight appends, as
+`application/x-ndjson`. `Link: <…?offset=M>; rel="next"` follows while there's more.
+`X-Githost-Transcript-Bytes` says how long the transcript is so far, and
+`X-Githost-Transcript-Complete` says whether this read reaches the end of a closed transcript.
+A reader tailing a live session asks again from where it got to.
+
+A transcript goes when the agent's record lets its session go (it keeps the newest 200).
 
 ## Related
 

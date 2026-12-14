@@ -9,10 +9,12 @@
 //   POST /users/:agent/sessions/:id/renew {goal?, message?}         → 201 the new session
 //   POST /users/:agent/sessions/:id/stop                            → 202 the session, stopping
 //   POST /users/:agent/sessions/:id/wake                            → 202
+//   GET  /users/:agent/sessions/:id/transcript?offset=N  → its transcript from N, a page at a time
 //
 // Each: the caller's verify, the agent's Account DO (which tells the owner's list, in its own
 // invocation), the runner's queue, and at most one more agent call to undo when the runner
-// refuses: ≤ 4 subrequests.
+// refuses: ≤ 4 subrequests. A transcript page: the verify, the agent, and ≤ PAGE_PARTS (8) R2
+// gets: ≤ 10.
 import { iso } from "../api/shapes";
 import { ghBody, ghFail, ghJson, type Route, type V3Ctx } from "../api/v3";
 import type { SessionCaller, SessionRefusal } from "../accounts/account";
@@ -20,6 +22,7 @@ import { accountStub, runnerQueueStub } from "../env";
 import type { EnqueueRefusal } from "./runner-queue-sql";
 import type { Goal } from "./runners";
 import type { Compact, SessionRow } from "./sessions-sql";
+import { MAX_BYTES } from "./transcripts-sql";
 
 /** Most a starter's first words to a session may be. */
 export const MAX_MESSAGE = 10_000;
@@ -321,7 +324,69 @@ async function wake(c: V3Ctx): Promise<Response> {
   return ghJson({ id, waking: true }, 202);
 }
 
+/**
+ * A session's transcript (newline-delimited JSON, as the harness writes it) from byte `offset`:
+ * a page of its parts, then `Link: <…?offset=N>; rel="next"` while there's more stored. The
+ * headers say how long it is so far and whether it's closed; a reader tailing a live session
+ * asks again from where it got to.
+ */
+async function transcript(c: V3Ctx): Promise<Response> {
+  const by = caller(c);
+  const id = idParam(c);
+  const text = c.url.searchParams.get("offset") ?? "0";
+  const from = /^\d{1,10}$/.test(text) ? Number(text) : -1;
+  if (from < 0 || from > MAX_BYTES)
+    return ghFail(422, "offset is a byte in the transcript");
+  const p = await accountStub(c.env, c.params.agent ?? "").transcriptPage(
+    by,
+    id,
+    from,
+  );
+  if (p === null) return ghFail(404, "Not Found");
+  const slices = p.parts.map((x) => {
+    const skip = Math.max(0, from - x.start);
+    return { key: x.key, offset: skip, length: x.length - skip };
+  });
+  const objects = await Promise.all(
+    slices.map((s) =>
+      c.env.PACKS.get(s.key, {
+        range: { offset: s.offset, length: s.length },
+      }),
+    ),
+  );
+  // A part R2 lost reads as nothing: the rest still reads, and the length says what's missing.
+  const length = slices.reduce(
+    (n, s, i) => n + (objects[i] !== null ? s.length : 0),
+    0,
+  );
+  const last = p.parts.at(-1);
+  const next = last !== undefined ? last.start + last.length : from;
+  const { readable, writable } = new FixedLengthStream(length);
+  void (async () => {
+    for (const o of objects)
+      if (o !== null) await o.body.pipeTo(writable, { preventClose: true });
+    await writable.close();
+  })().catch((e: unknown) => writable.abort(e));
+  const headers = new Headers({
+    "content-type": "application/x-ndjson",
+    "x-githost-transcript-bytes": String(p.bytes),
+    "x-githost-transcript-complete": String(p.final && next >= p.bytes),
+  });
+  if (next < p.bytes) {
+    const more = new URL(c.url);
+    more.searchParams.set("offset", String(next));
+    headers.set("link", `<${more.href}>; rel="next"`);
+  }
+  return new Response(readable, { headers });
+}
+
 export const routes: Route[] = [
+  {
+    method: "GET",
+    pattern: "/users/:agent/sessions/:session_id/transcript",
+    action: "user",
+    handler: transcript,
+  },
   {
     method: "GET",
     pattern: "/users/:agent/sessions",
