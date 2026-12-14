@@ -135,6 +135,8 @@ export interface ProtectionSummary {
   pr: boolean;
   /** Logins who may push directly anyway. */
   bypass: string[];
+  /** Teams of the owner org (by its id for each) whose members may too. Absent: none. */
+  bypassTeams?: string[] | undefined;
   /** Off: repository admins bypass too. */
   enforceAdmins: boolean;
   /** Nothing changes the ref. */
@@ -511,6 +513,11 @@ export function can(
       if (p.pr) {
         const bypass =
           p.bypass.some((b) => lc(b) === lc(s.login)) ||
+          (p.bypassTeams !== undefined &&
+            p.bypassTeams.length > 0 &&
+            (orgMembership(s, r.owner)?.teams ?? []).some((t) =>
+              p.bypassTeams!.includes(t),
+            )) ||
           (role === "admin" && !p.enforceAdmins);
         if (!bypass)
           return deny(

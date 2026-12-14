@@ -120,12 +120,17 @@ An upload never completed expires with R2's lifecycle rule for `tmp/`
   that exact pattern, else the one that applies to the branch, else `404 Branch not protected`.
   PUT takes GitHub's body: `required_pull_request_reviews` (`required_approving_review_count`
   0–6, `dismiss_stale_reviews`, `require_last_push_approval`, `require_code_owner_reviews`,
-  `bypass_pull_request_allowances.users|apps`, and ours, `require_merger_approval`),
+  `bypass_pull_request_allowances.users|teams|apps`, and ours, `require_merger_approval`),
   `required_status_checks` (`strict`, `contexts` and/or `checks: [{context, app_id}]`),
   `enforce_admins`, `required_linear_history`, `allow_force_pushes`, `allow_deletions`,
   `lock_branch`, `required_conversation_resolution`. An absent field means null or false.
   Non-empty `restrictions` and `dismissal_restrictions` are refused with 422; use ref-scoped
-  grants instead. PUT adds the pattern to `protected`; DELETE removes it (`204`). The response
+  grants instead. `bypass_pull_request_allowances.teams` names teams of the organization that
+  owns the repository, by slug: each is kept by the organization's id for it, so a team deleted
+  and made again under its name isn't on the list, and an unknown slug (or teams on a repository
+  no organization owns) is 422. Membership is read when the rule is checked, at each push and
+  merge, so whoever leaves the team stops bypassing at once. The response lists them as
+  `{id, slug, name, html_url}`. PUT adds the pattern to `protected`; DELETE removes it (`204`). The response
   is GitHub's protection object plus `pattern`, `migrated`, `updated_by` and `updated_at`.
   Each change emits `branch_protection_rule.created|edited|deleted`.
 - `GET …/rules/branches/{branch}` (anyone who can read): the rules that apply to a branch, as
@@ -152,7 +157,8 @@ An upload never completed expires with R2's lifecycle rule for `tmp/`
   outstanding change requests, every review conversation resolved when
   `required_conversation_resolution` (any revision, outdated threads too), required checks passing at the head, the head containing the
   base's tip when `strict`, the merger an approver when `require_merger_approval`, and no
-  `lock_branch`. `bypass_pull_request_allowances` users skip the review requirements;
+  `lock_branch`. `bypass_pull_request_allowances` users, and members of its teams, skip the
+  review requirements (and may push directly);
   repository admins skip everything (except lock, draft and conflicts) when `enforce_admins` is
   off. A refused merge is `405` with `merge_blockers`. `GET …/pulls/:n` shows the same as
   `merge_blockers: [{rule, reason, hint, scope: "pull"|"you"}]` (scope `you`: only the caller is

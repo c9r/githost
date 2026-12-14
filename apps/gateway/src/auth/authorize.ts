@@ -648,6 +648,8 @@ export async function authorizeAs(
 ): Promise<{
   can(action: Action, ref?: string): Decision;
   role(): Role | null;
+  /** Their teams in the repository owner's org, by id, as read now. */
+  teams(): string[];
 }> {
   const { login } = who;
   // The account first: an agent's chain (V2) goes with the Repo DO call. Rare, so the order costs nothing that matters.
@@ -688,6 +690,10 @@ export async function authorizeAs(
   return {
     can: (action, ref) => decide(subject, policy, action, ref),
     role: () => (policy !== null ? roleOf(subject, policy) : null),
+    teams: () =>
+      Object.entries(subject.orgs).find(
+        ([o]) => o.toLowerCase() === repo.owner.toLowerCase(),
+      )?.[1].teams ?? [],
   };
 }
 

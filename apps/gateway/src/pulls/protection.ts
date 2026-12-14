@@ -22,6 +22,7 @@ import {
 // Types only: api/v3.ts imports this module for its route table.
 import type { Route as V3Route, V3Ctx } from "../api/v3";
 import { param } from "../api/param";
+import { accountStub } from "../env";
 
 export const MAX_RULES = 100;
 
@@ -63,8 +64,19 @@ export interface Rule {
   conversationResolution: boolean;
   /** Who may skip the pull request requirement (GitHub's bypass_pull_request_allowances.users). */
   bypass: string[];
+  /**
+   * Teams of the owner org whose members may skip it too (…allowances.teams), by the org's id for
+   * the team (never reused: a team deleted and made again under its slug is another team), with
+   * its slug as named. Membership is read when the rule is checked, never copied here.
+   */
+  bypassTeams: BypassTeam[];
   /** Merges into the branch go through its merge queue (pulls/queue.ts), or null. */
   mergeQueue: QueueConfig | null;
+}
+
+export interface BypassTeam {
+  id: number;
+  slug: string;
 }
 
 /** GitHub's ruleset rule `merge_queue`, its seven parameters (docs/api/pulls.md "Merge queue"). */
@@ -105,6 +117,7 @@ export const MIGRATED: Rule = {
   lock: false,
   conversationResolution: false,
   bypass: [],
+  bypassTeams: [],
   mergeQueue: null,
 };
 
@@ -212,6 +225,7 @@ export function protectionSummary(rules: StoredRule[]): ProtectionSummary[] {
     pattern,
     pr: r.reviews !== null,
     bypass: r.bypass,
+    bypassTeams: r.bypassTeams.map((t) => String(t.id)),
     enforceAdmins: r.enforceAdmins,
     lock: r.lock,
     deletions: r.deletions,
@@ -392,6 +406,7 @@ export function parseRule(v: Record<string, unknown>): Rule {
     );
   let reviews: Reviews | null = null;
   let bypass: string[] = [];
+  let teams: string[] = [];
   if (rv !== undefined) {
     const count = rv.required_approving_review_count ?? 1;
     if (
@@ -413,14 +428,16 @@ export function parseRule(v: Record<string, unknown>): Rule {
       rv.bypass_pull_request_allowances,
       "bypass_pull_request_allowances",
     );
-    if (
-      allow !== undefined &&
-      names(allow.teams, "bypass_pull_request_allowances.teams").length > 0
-    )
-      fail(
-        422,
-        "bypass_pull_request_allowances.teams isn't supported yet: list users or apps",
-      );
+    teams =
+      allow !== undefined
+        ? [
+            ...new Set(
+              names(allow.teams, "bypass_pull_request_allowances.teams").map(
+                (t) => t.toLowerCase(),
+              ),
+            ),
+          ]
+        : [];
     bypass =
       allow !== undefined
         ? [
@@ -479,6 +496,8 @@ export function parseRule(v: Record<string, unknown>): Rule {
       "required_conversation_resolution",
     ),
     bypass,
+    // Named by slug; putProtection resolves each to its id in the owner org (id 0 until then).
+    bypassTeams: teams.map((slug) => ({ id: 0, slug })),
     // githost: GitHub configures a merge queue in a ruleset; here it is part of the branch's rule.
     mergeQueue: parseQueue(v.merge_queue),
   };
@@ -486,7 +505,7 @@ export function parseRule(v: Record<string, unknown>): Rule {
 
 /** GitHub's branch protection object, plus githost's `pattern`, `migrated`, `updated_*`. */
 export function protectionJson(
-  c: Pick<CollabCtx, "origin" | "apiBase">,
+  c: Pick<CollabCtx, "origin" | "apiBase" | "owner">,
   branch: string,
   s: StoredRule,
 ) {
@@ -516,7 +535,12 @@ export function protectionJson(
         require_merger_approval: r.reviews.mergerApproval,
         bypass_pull_request_allowances: {
           users: r.bypass.map((l) => user(c, l, null)),
-          teams: [],
+          teams: r.bypassTeams.map((t) => ({
+            id: t.id,
+            slug: t.slug,
+            name: t.slug,
+            html_url: `${c.origin}/orgs/${encodeURIComponent(c.owner)}/teams/${encodeURIComponent(t.slug)}`,
+          })),
           apps: [],
         },
       },
@@ -561,6 +585,7 @@ export function branchRulesJson(c: Pick<CollabCtx, "repo">, s: StoredRule) {
         required_review_thread_resolution: r.conversationResolution,
         require_merger_approval: r.reviews.mergerApproval,
         bypass_actors: r.bypass,
+        bypass_teams: r.bypassTeams.map((t) => t.slug),
       },
       ...src,
     });
@@ -589,6 +614,9 @@ export function branchRulesJson(c: Pick<CollabCtx, "repo">, s: StoredRule) {
 
 /** What the handlers need, from either mount. */
 interface PCtx {
+  env: CollabCtx["env"];
+  /** The repository's owner login: bypass teams are its teams. */
+  owner: string;
   branch: string;
   req: Request;
   stub: CollabCtx["stub"];
@@ -614,8 +642,39 @@ async function getProtection(c: PCtx): Promise<Response> {
     : fail(404, "Branch not protected");
 }
 
+/**
+ * The rule's bypass teams by the owner org's id for each (one Account DO call, only when the rule
+ * names teams). A team the org doesn't have, or teams on a repository no org owns, is 422.
+ */
+async function resolveTeams(c: PCtx, rule: Rule): Promise<Rule> {
+  if (rule.bypassTeams.length === 0) return rule;
+  const want = rule.bypassTeams.map((t) => t.slug);
+  const found = await accountStub(c.env, c.owner)
+    .teamsNamed(want)
+    .catch(() =>
+      fail(
+        422,
+        "bypass_pull_request_allowances.teams: only an organization's repositories have teams",
+      ),
+    );
+  const bySlug = new Map(found.map((t) => [t.slug.toLowerCase(), t]));
+  const missing = want.filter((s) => !bySlug.has(s));
+  if (missing.length > 0)
+    fail(
+      422,
+      `bypass_pull_request_allowances.teams: ${c.owner} has no team ${missing.map((s) => `"${s}"`).join(", ")}`,
+    );
+  return {
+    ...rule,
+    bypassTeams: want.map((s) => {
+      const t = bySlug.get(s)!;
+      return { id: t.id, slug: t.slug };
+    }),
+  };
+}
+
 async function putProtection(c: PCtx): Promise<Response> {
-  const rule = parseRule(await body(c.req));
+  const rule = await resolveTeams(c, parseRule(await body(c.req)));
   const r = await c.stub.setProtectionRule(c.actor, c.branch, rule);
   if ("error" in r) fail(r.status, r.error);
   return reply(protectionJson(c, c.branch, (r as { ok: StoredRule }).ok));
@@ -641,6 +700,8 @@ const pctx = (c: CollabCtx): PCtx => {
     return fail(404, "Branch not found");
   }
   return {
+    env: c.env,
+    owner: c.owner,
     branch: validBranch(b),
     req: c.req,
     stub: c.stub,
@@ -739,6 +800,8 @@ function v3(handler: (c: PCtx) => Promise<Response>, suffix: string | null) {
       }
       const full = c.full!;
       return await handler({
+        env: c.env,
+        owner: full.owner,
         branch: validBranch(b),
         req: c.req,
         stub: c.repo,

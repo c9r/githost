@@ -4555,7 +4555,7 @@ export class Repo extends CountedDurableObject<Env> {
       const blockers = queue.enqueueBlockers(
         this.sql,
         n,
-        { name: am.by, admin: am.admin },
+        { name: am.by, admin: am.admin, teams: am.teams ?? [] },
         p.target,
       );
       if (
@@ -4577,7 +4577,13 @@ export class Repo extends CountedDurableObject<Env> {
         ...am.for,
       };
       if (am.id !== null) by.id = am.id;
-      queue.enqueue(db, by, n, { admin: am.admin, id: am.id }, now);
+      queue.enqueue(
+        db,
+        by,
+        n,
+        { admin: am.admin, id: am.id, teams: am.teams ?? [] },
+        now,
+      );
       return true;
     });
   }
@@ -4718,11 +4724,21 @@ export class Repo extends CountedDurableObject<Env> {
     n: number,
     gen: number,
     mayMerge: boolean,
+    teams: string[] = [],
   ): Promise<Result<ReturnType<typeof queue.land>>> {
     const e = queue.entryOf(this.sql, n);
     const intoDefault = e !== undefined && e.base === this.headRef();
     return this.tx((db, now) =>
-      queue.land(db, n, gen, mayMerge, now, pulls.mergePull, intoDefault),
+      queue.land(
+        db,
+        n,
+        gen,
+        mayMerge,
+        now,
+        pulls.mergePull,
+        intoDefault,
+        teams,
+      ),
     );
   }
 
@@ -5101,6 +5117,8 @@ export class Repo extends CountedDurableObject<Env> {
           title: null,
           message: null,
           admin: false,
+          // Bypass is for whoever merges by hand; a decision's merge goes through the rule.
+          teams: [],
           id: who.id,
         },
         now,
@@ -6069,6 +6087,7 @@ export type CollabOp =
       title: string | null;
       message: string | null;
       admin: boolean;
+      teams: string[];
       id: number | null;
     }
   | { op: "disableAutoMerge"; n: number; reason: string }

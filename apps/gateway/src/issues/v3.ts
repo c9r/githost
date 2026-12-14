@@ -3,7 +3,7 @@
 // CollabCtx. The router has run authorize() and can(route.action) before a handler runs.
 import { association, refScopes, roleOf } from "../auth/can";
 import { repoHtmlUrl, repoName, repoRef } from "../accounts/names";
-import { teamsOf } from "../pulls/owners";
+import { teamIdsOf, teamsOf } from "../pulls/owners";
 import { conditional, GhError, type Route, type V3Ctx } from "../api/v3";
 import { matchesAny } from "../patterns";
 import { pullRoutes } from "../pulls/routes";
@@ -46,6 +46,8 @@ export function collabCtxV3(c: V3Ctx): CollabCtx {
     can: (action, r) => c.can(action, r).ok,
     decide: (action, r) => c.can(action, r),
     teams: teamsOf(c.subject, p.owner),
+    teamIds: teamIdsOf(c.subject, p.owner),
+    owner: p.owner,
     isProtected: (r) => matchesAny(r, p.protected),
     association: () => association(c.subject, p),
     // The answer depends on the caller's access too (the viewer block, gate's code owners): their

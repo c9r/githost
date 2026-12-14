@@ -32,6 +32,11 @@ export interface AutoMerge {
   id: number | null;
   /** The enabler was a repository admin when they enabled it (admins may skip some blockers). */
   admin: boolean;
+  /**
+   * The enabler's teams in the owner org (ids) when they enabled it, for bypass teams in the
+   * DO's own checks; the merge itself reads them fresh (pulls/consumer.ts). Absent on older rows.
+   */
+  teams?: string[] | undefined;
   method: "merge" | "squash" | "rebase";
   title: string | null;
   message: string | null;
@@ -71,6 +76,7 @@ export function enableAutoMerge(
     title: string | null;
     message: string | null;
     admin: boolean;
+    teams: string[];
     id: number | null;
   },
   now: number,
@@ -96,6 +102,7 @@ export function enableAutoMerge(
     byKind: a.kind,
     id: o.id,
     admin: o.admin,
+    teams: o.teams,
     method: o.method,
     title: o.title,
     message: o.message,
@@ -198,7 +205,12 @@ export function autoMergeDue(sql: SqlStorage, n: number, now: number): boolean {
     // --auto on a queue base). One `enqueue` step, which the collab consumer applies.
     if (queueOf(sql, r.target) !== undefined)
       return enqueueDue(sql, n, am, r.head, r.target, token, now);
-    const g = gate(sql, n, { name: am.by, admin: am.admin }, tip);
+    const g = gate(
+      sql,
+      n,
+      { name: am.by, admin: am.admin, teams: am.teams ?? [] },
+      tip,
+    );
     if (g === undefined || g.blockers.length > 0) return false;
     sql.exec("UPDATE reviews SET auto_merge_due = ? WHERE id = ?", token, n);
     emitRaw(sql, {

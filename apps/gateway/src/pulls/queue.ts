@@ -218,7 +218,7 @@ export function mergeGroupJson(e: Entry) {
 export function enqueueBlockers(
   sql: SqlStorage,
   n: number,
-  who: { name: string; admin: boolean },
+  who: { name: string; admin: boolean; teams?: readonly string[] | undefined },
   base: string,
 ): Blocker[] | undefined {
   const tip = cur(sql, base);
@@ -235,6 +235,8 @@ export interface EnqueueOpts {
   expected?: string | undefined;
   jump?: boolean | undefined;
   admin: boolean;
+  /** The enqueuer's teams in the owner org (ids), for bypass teams. */
+  teams?: string[] | undefined;
   id: number | null;
 }
 
@@ -271,8 +273,12 @@ export function enqueue(
       `${branch(r.target)} has no merge queue: merge the pull request instead`,
     );
   const blockers =
-    enqueueBlockers(db.sql, n, { name: a.name, admin: o.admin }, r.target) ??
-    [];
+    enqueueBlockers(
+      db.sql,
+      n,
+      { name: a.name, admin: o.admin, teams: o.teams ?? [] },
+      r.target,
+    ) ?? [];
   if (blockers.length > 0)
     refuse(
       422,
@@ -1036,6 +1042,8 @@ export function land(
     now: number,
   ) => { error: string | null },
   intoDefault: boolean,
+  /** The enqueuer's teams in the owner org now (ids): bypass teams. */
+  teams: readonly string[] = [],
 ): "merged" | "stale" | "removed" | "rebuilt" {
   const e = entryOf(db.sql, n);
   if (
@@ -1082,7 +1090,7 @@ export function land(
   const g = gate(
     db.sql,
     n,
-    { name: e.enqueuer, admin: e.admin === 1 },
+    { name: e.enqueuer, admin: e.admin === 1, teams },
     e.group_base,
   );
   const left = (g?.blockers ?? []).filter(
@@ -1177,14 +1185,25 @@ export function restored(db: PullDb, now: number): void {
 export function enqueueDue(
   sql: SqlStorage,
   n: number,
-  am: { by: string; byKind: string; id: number | null; admin: boolean },
+  am: {
+    by: string;
+    byKind: string;
+    id: number | null;
+    admin: boolean;
+    teams?: string[] | undefined;
+  },
   head: string,
   base: string,
   token: string,
   now: number,
 ): boolean {
   if (entryOf(sql, n) !== undefined) return false;
-  const b = enqueueBlockers(sql, n, { name: am.by, admin: am.admin }, base);
+  const b = enqueueBlockers(
+    sql,
+    n,
+    { name: am.by, admin: am.admin, teams: am.teams ?? [] },
+    base,
+  );
   if (b === undefined || b.length > 0) return false;
   sql.exec("UPDATE reviews SET auto_merge_due = ? WHERE id = ?", token, n);
   emitStep(

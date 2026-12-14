@@ -77,6 +77,7 @@ async function seed(
       lock: false,
       conversationResolution: false,
       bypass: [],
+      bypassTeams: [],
       mergeQueue: queue !== null ? parseQueue(queue) : null,
     };
     const out = await r.setProtectionRule(alice(repo), "main", rule);

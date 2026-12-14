@@ -36,6 +36,10 @@ export interface CollabCtx {
   decide: (action: Action, ref?: string) => Decision;
   /** The caller's teams in the repository owner's org (`org/team`): code owners (pulls/owners.ts). */
   teams: string[];
+  /** The same teams by the org's id for each (never reused): branch protection's bypass teams. */
+  teamIds: string[];
+  /** The repository owner's login. */
+  owner: string;
   /** Is `ref` protected (changes only by merging a reviewed pull request)? */
   isProtected(ref: string): boolean;
   /** The caller's author_association with this repository (auth/can.ts), stored on pull requests they open. */

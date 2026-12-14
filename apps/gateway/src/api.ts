@@ -11,7 +11,7 @@ import {
 } from "./auth/can";
 import { CODE_AREAS, codeApi } from "./code/routes";
 import { codeEngine, strangerReads } from "./code/engine";
-import { teamsOf } from "./pulls/owners";
+import { teamIdsOf, teamsOf } from "./pulls/owners";
 import { importRoutes } from "./imports";
 // The JSON API for people and agents: docs/API.md.
 import { actorOf } from "./events/emit";
@@ -411,6 +411,8 @@ function collabCtx(req: Request, c: Ctx, url: URL): Omit<CollabCtx, "params"> {
     can: (action: Action, ref?: string) => c.auth.can(action, ref).ok,
     decide: (action: Action, ref?: string) => c.auth.can(action, ref),
     teams: teamsOf(c.auth.subject, c.ref.owner),
+    teamIds: teamIdsOf(c.auth.subject, c.ref.owner),
+    owner: c.ref.owner,
     isProtected: (ref: string) =>
       matchesAny(ref, c.auth.policy?.protected ?? []),
     association: () => association(c.auth.subject, c.auth.policy),
