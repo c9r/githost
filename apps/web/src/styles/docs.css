@@ -149,7 +149,7 @@ mark { background: var(--bg-attention-subtle); color: inherit; border-radius: 2p
 .docs-toc h2 { margin: 0 0 var(--space-2); font-size: var(--text-meta); font-weight: var(--fw-semibold); color: var(--fg-muted); }
 .docs-toc ul { list-style: none; margin: 0; padding: 0; border-left: 1px solid var(--border-muted); }
 /* 4px above and below a 13px line at --lh-tight: 24px, the target size (WCAG 2.5.8), no wider. */
-.docs-toc a { display: block; padding: var(--space-1) var(--space-3); color: var(--fg-muted); line-height: var(--lh-tight); margin-left: -1px; border-left: 2px solid transparent; }
+.docs-toc a { display: block; padding: var(--space-1) var(--space-3); color: var(--fg-muted); line-height: var(--lh-tight); margin-left: -1px; border-left: 2px solid transparent; overflow-wrap: anywhere; } /* an endpoint path wraps, never cut off at the edge */
 .docs-toc .d3 a { padding-left: var(--space-5); }
 /* An h3 shows only under the h2 being read (set by the page's script; without it, h2s alone). */
 .docs-toc .d3[data-under]:not([data-open]) { display: none; } /* only an h3 that folds under its h2 */
