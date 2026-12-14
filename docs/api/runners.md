@@ -113,8 +113,8 @@ waits for the agent's next wake. Many deliveries wake a session once: a wake alr
 the runner is the wake.
 
 A **running** session that nothing is taking deliveries for isn't woken: its plugin has died or
-never loaded. Its compact state reads `unheard` (and the session `unheard_since`) until the
-session next moves, sleeping, waking or stopping.
+never loaded. Its compact state reads `unheard` (and the session `unheard_since`) until
+something takes its deliveries again or the session next moves, sleeping, waking or stopping.
 
 ## The runner protocol
 

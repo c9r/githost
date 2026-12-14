@@ -205,6 +205,17 @@ describe("waking an agent", () => {
     expect((view.sessions as J[])[0]).toMatchObject({ state: "running" });
     expect(String((view.sessions as J[])[0]!.unheard_since)).toMatch(/^\d{4}-/);
     expect(await listed(person, agent)).toMatchObject({ state: "unheard" });
+    // notify says it's taking again: heard, once.
+    expect(await wakeOne(env, { agent, took: true })).toEqual({ heard: true });
+    expect(await state(person, agent)).toBe("running");
+    expect(await listed(person, agent)).toMatchObject({ state: "running" });
+    expect(await wakeOne(env, { agent, took: true })).toEqual({ heard: false });
+    expect(await wakeOne(env, { agent: "wk-nobody", took: true })).toEqual({
+      heard: false,
+    });
+    expect(await wakeOne(env, msg(agent, ["wk-deaf"]))).toEqual({
+      skipped: "running, unheard",
+    });
     // It sleeps: no longer unheard.
     await ok(
       "POST",
