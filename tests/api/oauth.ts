@@ -1688,10 +1688,15 @@ export async function run(t: Helpers): Promise<void> {
         // Or the host has seen the view's tool call already, when the view answered within a check.
         const calls = () => page.evaluate<number>("globalThis.calls.length");
         const before = await calls();
+        // isDisabled waits for its element: when the view redraws without the button between the
+        // count and it, a short wait that runs out is "not yet", and the next look sees it gone.
         const taken = async () =>
           (await calls()) > before ||
           (await button.count()) === 0 ||
-          (await button.first().isDisabled());
+          (await button
+            .first()
+            .isDisabled({ timeout: 500 })
+            .catch(() => false));
         for (let presses = 1; ; presses++) {
           await button.waitFor({ timeout: 15_000 });
           let bb = await button.boundingBox();
