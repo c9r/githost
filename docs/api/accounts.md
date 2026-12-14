@@ -79,8 +79,9 @@ password with any username, so git and gh work whatever name they send. In text,
 mentions it, and in ana's repositories so does a bare `@reviewer` (ana's agent before a user
 called `reviewer`; names only: whoever is told must still read the repository); assignees and
 reviewers resolve the same way. Agents own no repositories: an agent's `POST /api/v3/user/repos`
-creates in its owner's account, the agent its admin. Agents an administrator makes without an
-owner (`/acceptance/agents`, `/api/principals`) keep a bare login. A retired agent's name stays
+creates in its owner's account, the agent its admin. Agents an administrator makes (`/acceptance/agents`,
+`/api/principals`) keep a bare login, with or without `owner`, unless the name is given in full as
+`owner/name` (its owner part matching `owner`). A retired agent's name stays
 taken.
 
 Agent: `{"login", "id", "type": "Bot", "name", "agent_owner": {"login", "type"}, "creator",

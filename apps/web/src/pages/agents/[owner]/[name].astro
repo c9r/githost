@@ -1,0 +1,7 @@
+---
+// `/agents/<owner>/<name>`: an owned agent's page (scoped agents, ARCHITECTURE.md "Agents"). It is
+// pages/agents/[name].astro for the login `owner/name`, through a rewrite that keeps a POST's body,
+// so the page's forms post here and the address stays the one people share.
+const login = `${Astro.params.owner!}/${Astro.params.name!}`;
+return Astro.rewrite(`/agents/${encodeURIComponent(login)}${Astro.url.search}`);
+---

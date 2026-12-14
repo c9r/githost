@@ -6634,9 +6634,17 @@ try {
       );
       expect(
         row(reach.html).includes(
-          `href="/agents/ada%2Fada-helper?tab=repositories"`,
+          `href="/agents/ada/ada-helper?tab=repositories"`,
         ),
         "the reach isn't linked to ada-helper's repositories",
+      );
+      // An owned agent's page is /agents/<owner>/<name>, and its tabs stay there.
+      const own = await b.get("/agents/ada/ada-helper?tab=repositories");
+      expect(
+        own.status === 200 &&
+          own.html.includes("ada/ada-helper") &&
+          own.html.includes('href="/agents/ada/ada-helper?tab=activity"'),
+        `the agent's page at /agents/ada/ada-helper: ${own.status}`,
       );
       expect(
         (
