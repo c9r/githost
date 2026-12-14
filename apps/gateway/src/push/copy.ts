@@ -214,7 +214,9 @@ export function pushOf(s: Settled): Push {
     key: s.key,
     title: titleOf(s),
     body: bodyOf(s),
-    url: linkOf(s),
+    // A message opens where it's read whole and answered: its thread in the Inbox.
+    url:
+      s.subject.type === "Message" ? `/notifications/${s.thread}` : linkOf(s),
     thread: s.thread,
     at: s.at,
   };

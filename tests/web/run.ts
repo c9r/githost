@@ -1101,6 +1101,86 @@ try {
     },
   );
 
+  await check(
+    "messages: an agent's message is listed under Messages, read whole on its page (which reads it), and answered there; axe-clean",
+    async () => {
+      await api("POST", "/api/v3/user/agents", {
+        auth: `Bearer ${ada.token}`,
+        body: { login: "courier" },
+      });
+      const courier = await api<Principal>(
+        "POST",
+        "/api/principals/courier/token",
+      );
+      const text =
+        "The cache change is ready\n\nThe hit rate went from 62% to 91%,\nand p95 from 140 ms to 38 ms.\n\nPurge on delete, or leave it?";
+      await api("POST", "/api/v3/users/ada/messages", {
+        auth: `Bearer ${courier.token}`,
+        body: { text },
+      });
+      const list = await until(
+        () => b.get("/notifications"),
+        (x) => x.status === 200 && x.html.includes("The cache change is ready"),
+        "the message in the inbox",
+      );
+      expect(list.html.includes(">Messages<"), "no Messages group");
+      const id = /href="\/notifications\/(\d+)"/.exec(list.html)?.[1];
+      expect(id !== undefined, "no link to the message's page");
+      // Unread: the page's worst case (the thread, then marking it read).
+      const page = await b.get(`/notifications/${id}`);
+      expect(page.status === 200, `message page: ${page.status}`);
+      for (const t of [
+        "Message from courier",
+        // A line wrapped by hand reflows into its paragraph.
+        "The hit rate went from 62% to 91%, and p95 from 140 ms to 38 ms.",
+        "Purge on delete, or leave it?",
+        "Reply to courier",
+      ])
+        expect(page.html.includes(t), `missing "${t}"`);
+      const v = await audit(`/notifications/${id}`, page.html);
+      expect(v.length === 0, v.join("\n    "));
+      const read = await api<{ unread: boolean }>(
+        "GET",
+        `/api/v3/notifications/threads/${id}`,
+        { auth: `Bearer ${ada.token}` },
+      );
+      expect(!read.unread, "opening the message didn't read it");
+      const sent = await b.post(`/notifications/${id}`, {
+        action: "reply",
+        text: "Purge on delete, please.",
+      });
+      expect(
+        sent.status === 303 &&
+          sent.location!.startsWith(`/notifications/${id}?done=`),
+        `reply: ${sent.status} ${sent.location}`,
+      );
+      const heard = await until(
+        () =>
+          api<{
+            delivery: {
+              lines: {
+                reason: string;
+                text?: string;
+                from?: { login: string };
+              }[];
+            } | null;
+          }>("GET", "/api/v3/notifications?wait=0", {
+            auth: `Bearer ${courier.token}`,
+          }),
+        (d) => d.delivery !== null,
+        "courier's delivery",
+      );
+      const line = heard.delivery?.lines.find((l) => l.reason === "message");
+      expect(
+        line?.text === "Purge on delete, please." && line.from?.login === "ada",
+        `courier heard ${JSON.stringify(line)}`,
+      );
+      const after = await b.get(sent.location!);
+      const v2 = await audit(`/notifications/${id}`, after.html);
+      expect(v2.length === 0, v2.join("\n    "));
+    },
+  );
+
   // ---- Actions: a run played through the runner's side of the contract (fake runner).
   const V3 = "/api/v3/repos/acceptance/atlas";
   const internal = async <T = unknown>(

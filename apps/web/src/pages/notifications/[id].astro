@@ -1,0 +1,146 @@
+---
+/**
+ * One message in the Inbox, read whole and answered here (events/messages.ts). Opening it reads
+ * it, as opening an issue reads its thread; a push for a message opens this page. The reply goes
+ * back to the sender as a message of its own (POST /api/v3/users/:login/messages), and the page
+ * comes back with what happened. Any other thread opens its subject's page instead.
+ *
+ * Calls: the thread (1), marking it read when unread (1); a reply adds the send (1).
+ */
+import Button from "../../components/Button.astro";
+import Comment from "../../components/collab/Comment.astro";
+import Flash from "../../components/Flash.astro";
+import PageHeader from "../../components/PageHeader.astro";
+import Layout from "../../layouts/Layout.astro";
+import { type AccountNotice, ApiError } from "../../lib/api";
+import type { User } from "../../lib/collab";
+import { notificationsPath } from "../../lib/format";
+import { unwrap } from "../../lib/markdown";
+import { flash, load } from "../../lib/page";
+
+const { api } = Astro.locals;
+const id = Astro.params.id ?? "";
+const here = Astro.url.pathname;
+
+const got = await load(Astro, () => api.notifications.thread(id));
+if (got instanceof Response) return got;
+if (got.subject.type !== "Message" || got.repository !== null) {
+  // Not a message: its subject's own page is where it's read.
+  const url = got.subject.url ?? notificationsPath();
+  return Astro.redirect(url.startsWith("http") ? new URL(url).pathname : url, 303);
+}
+const t: AccountNotice = got;
+const from = t.actor ?? null;
+const text = t.message?.text ?? "";
+
+let failed: string | null = null;
+let draft = "";
+if (Astro.request.method === "POST") {
+  const form = await Astro.request.formData();
+  const action = String(form.get("action") ?? "");
+  if (action === "done") {
+    await api.notifications.done(id);
+    const done = from !== null ? `Done with ${from.login}'s message.` : "Done with the message.";
+    return Astro.redirect(`${notificationsPath()}?${new URLSearchParams({ done })}`, 303);
+  }
+  draft = String(form.get("text") ?? "");
+  if (from === null) failed = "This message has no sender to answer.";
+  else if (draft.trim() === "") failed = "Write a reply first.";
+  else {
+    try {
+      await api.notifications.message(from.login, draft);
+      // What was sent, its start, so the page shows the words went (the whole is in their channel).
+      const said = draft.trim().replace(/\s+/g, " ");
+      const quote = said.length > 120 ? `${said.slice(0, 119).trimEnd()}…` : said;
+      return Astro.redirect(`${here}?${new URLSearchParams({ done: `${from.login} has your reply: “${quote}”` })}`, 303);
+    } catch (e) {
+      if (!(e instanceof ApiError) || e.status >= 500) throw e;
+      failed = e.status === 404 ? `${from.login} can't be reached any more: the account is gone or no longer yours.` : e.message;
+    }
+  }
+}
+// Opening it reads it.
+if (t.unread) await api.notifications.read(id);
+
+const note = failed !== null ? { kind: "bad" as const, text: failed } : flash(Astro.url);
+const user: User | null =
+  from !== null
+    ? {
+        login: from.login,
+        type: from.type === "Bot" ? "Bot" : "User",
+        ...(from.owner !== undefined ? { agent_owner: { login: from.owner, type: "User" as const } } : {}),
+      }
+    : null;
+const name = from?.login ?? "someone";
+// An agent of yours is "scout"; someone else's, "scout for ines".
+const forWhom = from?.owner !== undefined && from.owner.toLowerCase() !== Astro.locals.me?.name.toLowerCase() ? from.owner : null;
+---
+<Layout title={`${t.subject.title} · Message from ${name}`} section={null} crumbs={[{ label: "Notifications", href: notificationsPath() }, { label: "Message" }]} narrow>
+  <PageHeader title={`Message from ${name}`}>
+    <form slot="actions" method="post">
+      <input type="hidden" name="action" value="done" />
+      <Button type="submit" icon="check">Done</Button>
+    </form>
+  </PageHeader>
+  {note && <div class="note"><Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Sent." : "Not sent."} focus>{note.text}</Flash></div>}
+  <div class="msg">
+    {user !== null && <Comment id="message" user={user} at={t.updated_at} verb="wrote" body={unwrap(text)} empty="The message is gone: only its first line was kept." forWhom={forWhom} />}
+    {from !== null && (
+      <section class="reply" aria-labelledby="reply-h">
+        <h2 id="reply-h" class="reply-h">Reply to {from.login}</h2>
+        <form method="post" class="stack">
+          <div class="field">
+            <label for="reply-text" class="sr-only">Your reply to {from.login}</label>
+            <textarea id="reply-text" name="text" rows="6" required maxlength="16384" aria-describedby="reply-hint" data-send>{draft}</textarea>
+            <span class="hint" id="reply-hint">{from.login} gets it as a message, whole. Plain text; ⌘ or Ctrl + Enter sends.</span>
+          </div>
+          <div class="reply-actions">
+            <Button type="submit" name="action" value="reply" variant="primary">Send reply</Button>
+          </div>
+        </form>
+      </section>
+    )}
+  </div>
+</Layout>
+<script>
+  // ⌘ or Ctrl + Enter in the reply sends it, as in a chat; without JavaScript, the button does.
+  for (const ta of document.querySelectorAll<HTMLTextAreaElement>("textarea[data-send]")) {
+    ta.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" || !(e.metaKey || e.ctrlKey)) return;
+      e.preventDefault();
+      ta.form?.requestSubmit(ta.form.querySelector<HTMLButtonElement>('button[value="reply"]'));
+    });
+  }
+</script>
+<style>
+  .note {
+    margin-bottom: var(--space-4);
+  }
+  .msg {
+    display: grid;
+    gap: var(--space-5);
+  }
+  .reply {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    padding: var(--space-4) var(--card-pad) var(--card-pad);
+    border: 1px solid var(--border-surface);
+    border-radius: var(--radius-container);
+    background: var(--bg-canvas);
+    box-shadow: var(--shadow-card);
+  }
+  .reply-h {
+    font-size: var(--text-md);
+    font-weight: var(--fw-semibold);
+    margin: 0;
+  }
+  form[slot="actions"] {
+    margin: 0;
+  }
+  .reply-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: var(--space-2);
+  }
+</style>

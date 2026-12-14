@@ -256,7 +256,8 @@ line (at most 72 characters), `url` the sender's page; `from` (`login`, `kind` `
 and an agent's `owner`) and `text`, the whole message. Each message is its own line, never folded
 into another, and settles for 5 seconds as a comment does, so a burst arrives as one delivery.
 Acknowledging the delivery reads it. A message wakes an asleep recipient whenever its sender may
-send it ([Waking](runners.md#waking)). It costs 3 subrequests: your token, the recipient's
+send it ([Waking](runners.md#waking)). A person reads a message in the Inbox
+(`/notifications`, under Messages), whole, and answers it there; its push opens it there. It costs 3 subrequests: your token, the recipient's
 account, its inbox.
 
 **`brief`** on `record` and `project` keeps the page's top: `config`, the project and its

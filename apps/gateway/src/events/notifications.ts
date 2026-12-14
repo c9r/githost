@@ -62,6 +62,8 @@ function threadOut(c: V3Ctx, t: Thread) {
       t.change !== undefined
         ? bodyOf({ reason: t.reason, actor: t.actor, change: t.change })
         : null,
+    /** githost's addition: a message's whole text (subject type Message); its sender is `actor`. */
+    ...(t.text !== undefined ? { message: { text: t.text } } : {}),
     /** githost's addition: a watch's thread names the watch and what it covers since it rang. */
     ...(t.watch !== undefined ? { watch: t.watch } : {}),
     /** githost's addition (V2-3): the retired agent a mention named; it reached you as its nearest active ancestor. */

@@ -513,13 +513,20 @@ export interface IndexedReview extends Review {
   commentCount: number;
   size: { files: number; additions: number; deletions: number } | null;
 }
-/** An account notice (GET /api/v3/user/notices): a thread about the account itself, with no repository. */
+/**
+ * A thread with no repository (GET /api/v3/user/notices): an account notice (a plan's warnings,
+ * billing), or a message from someone under the same root, whose whole text is `message.text`.
+ */
 export interface AccountNotice {
   id: string;
   repository: null;
-  subject: { title: string; url: string; type: "AccountNotice" };
+  subject: { title: string; url: string; type: "AccountNotice" | "Message" };
   unread: boolean;
   updated_at: string;
+  /** A message's sender: a person, or an agent and whom it acts for (`owner`). */
+  actor?: { login: string; type: string; owner?: string | undefined } | null;
+  /** A message's whole text (githost's addition). */
+  message?: { text: string } | undefined;
 }
 /** A notification thread (`GET /api/v3/notifications`): GitHub's shape plus githost's `actor`. */
 export interface NotificationThread {
@@ -1422,6 +1429,20 @@ export function api(
           all: q.all === true ? "true" : undefined,
           per_page: 20,
         }),
+      /** One thread (GitHub's GET /notifications/threads/:id); a message's carries its whole text. */
+      thread: (id: string) =>
+        call<NotificationThread | AccountNotice>(
+          "GET",
+          `/v3/notifications/threads/${seg(id)}`,
+        ),
+      /** Send `text` to `to` as a message (POST /api/v3/users/:login/messages): someone under the same root. */
+      message: (to: string, text: string) =>
+        call<{ id: string; from: string; to: string; at: string }>(
+          "POST",
+          `/v3/users/${seg(to)}/messages`,
+          undefined,
+          { text },
+        ),
       read: (id: string) =>
         call<unknown>(
           "PATCH",

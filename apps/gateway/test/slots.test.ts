@@ -9,7 +9,7 @@ import {
 } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import type { NotifySpec, RepoRef } from "../src/events/emit";
-import type { Delivery, Inbox } from "../src/events/inbox";
+import type { Delivery, Inbox, Thread } from "../src/events/inbox";
 import { inboxStub, stateFor } from "../src/events/notify";
 import { bodyOf } from "../src/push/copy";
 import repoMutesLowercase from "../migrations/push/0004-repo-mutes-lowercase.sql";
@@ -1475,6 +1475,43 @@ describe("messages (events/messages.ts)", () => {
     // The same message again (an at-least-once retry) is nothing new.
     await stub.deliver(msg(login, "a1", "Rebase onto main, please."));
     expect((await stub.take(login, 0)).delivery).toBeNull();
+  });
+
+  it("its thread carries the whole text in the Inbox, unread and after it's read", async () => {
+    const { login, stub } = inbox();
+    const text = "Ready for you\n\nThe TTL is an hour now.\nPurge on delete?";
+    await stub.deliver(msg(login, "b1", text));
+    // A person reads the Inbox, not the channel: the settle duty fires it into a thread.
+    await stub.take(login, 0);
+    const notices = async () =>
+      (
+        (await stub.listPage({
+          all: true,
+          participating: false,
+          since: undefined,
+          before: undefined,
+          repo: undefined,
+          perPage: 10,
+          page: 1,
+          notices: true,
+        })) as { threads: Thread[] }
+      ).threads;
+    const [t] = await notices();
+    expect([t?.subject.type, t?.subject.title, t?.text, t?.unread]).toEqual([
+      "Message",
+      "Ready for you",
+      text,
+      true,
+    ]);
+    if (t === undefined) throw new Error("no thread");
+    expect(await stub.markRead(t.id)).toBe(true);
+    // Read, the slot's change is gone; the text, in its state, stays.
+    const read = await stub.get(t.id);
+    expect([read?.unread, read?.change, read?.text]).toEqual([
+      false,
+      undefined,
+      text,
+    ]);
   });
 
   it("settles like a comment: a burst is one delivery, 5 s after the first", async () => {
