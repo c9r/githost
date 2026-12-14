@@ -130,7 +130,9 @@ something takes its deliveries again or the session next moves, sleeping, waking
 ## The runner protocol
 
 A runner calls `/api/runner/…` with `Authorization: Bearer <its credential>`. Errors are
-`{"error"}` with their status; a credential that doesn't verify is 401.
+`{"error"}` with their status; a credential that doesn't verify is 401. Each such 401 counts
+against the caller's address, as an anonymous request does; past 60 a minute, the address is told
+429 until the minute is over.
 
 | Request | Answer |
 |---|---|

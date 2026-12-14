@@ -693,3 +693,45 @@ describe("the queue's outbox", () => {
     });
   });
 });
+
+describe("the runner protocol's bad credentials", () => {
+  it("charge their address: past its limit, 429, while good ones from elsewhere work", async () => {
+    const owner = await (
+      await SELF.fetch("http://h/api/users", {
+        method: "POST",
+        headers: {
+          authorization: "Bearer test-admin",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ login: "rl-bad" }),
+      })
+    ).json<{ token: string }>();
+    expect(owner.token).toBeTruthy();
+    const forged = `ghn_${"A".repeat(43)}rl-bad`;
+    const statuses: number[] = [];
+    for (let i = 0; i < 61; i++)
+      statuses.push(
+        (
+          await SELF.fetch("http://h/api/runner", {
+            headers: {
+              authorization: `Bearer ${forged}`,
+              "cf-connecting-ip": "203.0.113.77",
+            },
+          })
+        ).status,
+      );
+    expect(statuses.slice(0, 60).every((s) => s === 401)).toBe(true);
+    expect(statuses[60]).toBe(429);
+    // Another address is still told 401.
+    expect(
+      (
+        await SELF.fetch("http://h/api/runner", {
+          headers: {
+            authorization: `Bearer ${forged}`,
+            "cf-connecting-ip": "203.0.113.78",
+          },
+        })
+      ).status,
+    ).toBe(401);
+  });
+});
