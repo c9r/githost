@@ -106,6 +106,9 @@
   "d1_databases": [
     { "binding": "accounts", "database_name": "githost-accounts", "database_id": "00000000-0000-0000-0000-000000000000" }
   ],
+  // Push hooks (src/pushhooks/): on by default (lead). Dynamic Workers bill per use, so a host
+  // pays nothing until a repository commits a .githost/register.ts.
+  "worker_loaders": [{ "binding": "HookLoader" }],
   "r2_buckets": [{ "binding": "packs", "bucket_name": "githost-packs" }],
   "rules": [
     { "type": "CompiledWasm", "globs": ["**/*.wasm"], "fallthrough": true },
