@@ -20,6 +20,7 @@
 // first (guide.ts, ≤ 6 more); a PATCH with a role reads the session, the guide, sets it on the
 // agent and tells its Inbox: ≤ 10. A transcript page: the verify, the agent, and ≤ PAGE_PARTS (8) R2
 // gets: ≤ 10.
+import { agentPage } from "../accounts/names";
 import { iso } from "../api/shapes";
 import { ghBody, ghFail, ghJson, type Route, type V3Ctx } from "../api/v3";
 import type { SessionCaller, SessionRefusal } from "../accounts/account";
@@ -571,7 +572,7 @@ async function setRole(
       subject: {
         type: "Session",
         title: role === null ? "Role cleared" : `Role: ${role}`,
-        url: `/agents/${out.agent}#role`,
+        url: `${agentPage(out.agent)}#role`,
       },
       reason: "goal",
       actor: { login: by.login, type: "User" },

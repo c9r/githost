@@ -7,6 +7,7 @@
 // agent's own channel offers it (take, MCP); a person's list doesn't show it, and the agent
 // setting its own goal is told nothing. The plugin re-reads its session before it speaks, so the
 // line need only say that the goal changed.
+import { agentPage } from "../accounts/names";
 import type { Delivery } from "./inbox";
 import type { Goal } from "../runners/runners";
 
@@ -34,7 +35,7 @@ export function goalDelivery(o: {
     subject: {
       type: "Session",
       title: now === "" ? "Goal cleared" : `Goal: ${now}`,
-      url: `/agents/${o.agent}`,
+      url: agentPage(o.agent),
     },
     reason: "goal",
     actor: { login: o.by, type: "User" },

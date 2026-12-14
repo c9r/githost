@@ -3,6 +3,7 @@
 // draws a view: it returns the route's data, and a link to githost's page where a person would
 // want one. It acts as the calling agent, through its own token.
 
+import { agentPage } from "../accounts/names";
 import { connectorScope } from "../oauth/scope";
 import { seal, unseal } from "../signin/seal";
 import { fullOf } from "../search/names";
@@ -2587,7 +2588,7 @@ const whoami = stateful<WhoState>({
         goal: s.goal,
         goal_set_by: s.goal_set_by,
         goal_set_at: s.goal_set_at,
-        url: `${ctx.links}/agents/${String(who.login)}/sessions/${s.id}`,
+        url: `${ctx.links}${agentPage(String(who.login))}/sessions/${s.id}`,
       };
       who.session = session;
       w.session = session;

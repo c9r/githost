@@ -101,7 +101,7 @@ import {
 import { NOTICE_RECIPIENTS, notifyAccount } from "../events/notify";
 import { inScope, type Scope } from "../events/slots";
 import { plansOn } from "../plans/plans-config";
-import { ACCEPTANCE_ORG, scopedLogin, scopedParts } from "./names";
+import { ACCEPTANCE_ORG, agentPage, scopedLogin, scopedParts } from "./names";
 import * as PlansOps from "../plans/plans-ops";
 import type { StorageUse } from "../plans/plans-ops";
 import plans0001 from "../../migrations/plans/account/0001-plans.sql";
@@ -3205,7 +3205,7 @@ export class Account extends CountedDurableObject<Env> {
         [person],
         {
           title: narrowNotice(a.login, person, rows, total),
-          url: `/agents/${a.login}`,
+          url: agentPage(a.login),
         },
         `agents:${a.login.toLowerCase()}:narrowed`,
       );

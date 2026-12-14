@@ -13,6 +13,7 @@
 // delivery (events/wake.ts: the sender is the line's author).
 //
 // Subrequests: the caller's verify (1), the recipient's Account DO (1), its Inbox DO (1): 3.
+import { agentPage } from "../accounts/names";
 import { ghBody, ghFail, ghJson, type Route, type V3Ctx } from "../api/v3";
 import type { ChainLink } from "../auth/can";
 import { accountStub } from "../env";
@@ -65,8 +66,7 @@ export function messageDelivery(o: {
       id: o.id,
       title: titleOf(o.text),
       // The sender's page: who it's from is the way to answer.
-      url:
-        o.from.type === "Bot" ? `/agents/${o.from.login}` : `/${o.from.login}`,
+      url: o.from.type === "Bot" ? agentPage(o.from.login) : `/${o.from.login}`,
     },
     reason: "message",
     actor: {
