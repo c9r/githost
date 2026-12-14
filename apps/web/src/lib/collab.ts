@@ -213,6 +213,8 @@ export interface IssueEvent {
   created_at: string;
   /** removed_from_merge_queue: GitHub's removal reason (CI_FAILURE, MANUAL, …); auto_merge_refused: the push hook's lines. */
   reason?: string | null;
+  /** removed_from_merge_queue: what the removal's reason was about (a push hook's lines, the rules' hints). */
+  detail?: string | null;
   commit_id: string | null;
   label?: { name: string; color?: string };
   assignee?: User;
