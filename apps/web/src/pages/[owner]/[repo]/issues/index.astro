@@ -19,7 +19,7 @@ import ListSheet from "../../../../components/collab/ListSheet.astro";
 import Layout from "../../../../layouts/Layout.astro";
 import { kindOf, ms } from "../../../../lib/collab";
 import { issuePath, newIssuePath, repoIssuesPath, type ListFilter, repoParam } from "../../../../lib/format";
-import { issueFilePath, shortRef } from "../../../../lib/record";
+import { issueFilePath } from "../../../../lib/record";
 import { flash, load } from "../../../../lib/page";
 
 const name = repoParam(Astro.params);
@@ -57,7 +57,7 @@ const kindFor = (login: string) => {
   return u === undefined ? null : kindOf(u);
 };
 const hrefOf = (i: (typeof list.subjects)[number]) =>
-  i.kind === "file" && i.path !== null ? issueFilePath(name, i.path, shortRef(i.branch ?? repo.defaultBranch ?? "main")) : issuePath(name, i.number ?? 0);
+  i.kind === "file" && i.path !== null ? issueFilePath(name, i.path) : issuePath(name, i.number ?? 0);
 const note = flash(Astro.url);
 const at = (g: Partial<ListFilter>) => repoIssuesPath(name, { ...f, ...g, page: undefined });
 const filtered = !!(f.label || f.assignee || f.milestone || f.author);

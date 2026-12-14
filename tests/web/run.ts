@@ -4726,10 +4726,10 @@ try {
         `both states counted: ${(r.html.match(/(Open|Closed)<span class="counter">.{0,60}/g) ?? []).join(" | ")}`,
       );
       expect(
-        /href="\/acceptance\/isl\/blob\?ref=main&(amp;)?path=projects%2Fweb%2Fissues%2Ftabs\.md"/.test(
+        /href="\/acceptance\/isl\/record\/projects\/web\/issues\/tabs\.md"/.test(
           r.html,
         ) && /href="\/acceptance\/isl\/issues\/1"/.test(r.html),
-        "an issue file links its file, a database issue its page",
+        "an issue file links its issue page, a database issue its page",
       );
       expect(
         /class="label issue-label"[^>]*>(<span[^>]*><\/span>)?ui</.test(
