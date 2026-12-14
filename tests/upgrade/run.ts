@@ -47,6 +47,7 @@ import { exercise } from "./exercise.ts";
 import { schemaDrift } from "./schema.ts";
 import { exportRestoreCheck } from "./export-check.ts";
 import { serveSlot } from "../../scripts/serve-slots.ts";
+import { unsettledCi } from "./settled.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "../..");
@@ -73,6 +74,8 @@ const cache = resolve(
 const old = join(cache, commit);
 const work = mkdtempSync(join(tmpdir(), "githost-upgrade-"));
 const TOKEN = randomBytes(16).toString("hex");
+/** How long the seed waits for CI to settle: a pending dispatch backs off up to 5 min between tries. */
+const SETTLE_MS = 600_000;
 const log = (s: string) => process.stderr.write(`[upgrade] ${s}\n`);
 const since = (t0: number) =>
   `${((performance.now() - t0) / 1000).toFixed(1)}s`;
@@ -259,13 +262,17 @@ async function seeded() {
       m.notes.some((n: string) => /^workflow run not completed/.test(n))
     );
   };
-  const good = () => existsSync(join(dir, "snapshot.json")) && !unfinished();
+  // A seed cached before CI settled (settled.ts) moves when served, by the cache's age: seeded again.
+  const good = () =>
+    existsSync(join(dir, "snapshot.json")) &&
+    !unfinished() &&
+    unsettledCi(join(dir, "state")).length === 0;
   if (good()) return dir;
   await locked(dir, async () => {
     if (good()) return;
     if (existsSync(dir))
       log(
-        `the cached seed ${dir} recorded an unfinished workflow run: seeding again`,
+        `the cached seed ${dir} recorded an unfinished workflow run, or CI unsettled: seeding again`,
       );
     rmSync(dir, { recursive: true, force: true });
     const t0 = performance.now();
@@ -284,6 +291,19 @@ async function seeded() {
         throw new Error(
           `the baseline's seed didn't finish its workflow run (${manifest.incomplete}); nothing cached, run again when the machine is less loaded`,
         );
+      // Every run finished and no dispatch waiting, not only the seed's own workflow run: what's
+      // cached must give CI's alarm nothing to do, however old the cache gets.
+      const tw = Date.now();
+      let left = unsettledCi(state);
+      while (left.length > 0 && Date.now() - tw < SETTLE_MS) {
+        await new Promise((r) => setTimeout(r, 1000));
+        left = unsettledCi(state);
+      }
+      if (left.length > 0)
+        throw new Error(
+          `the baseline's CI didn't settle within ${SETTLE_MS / 1000} s (${left.join("; ")}); nothing cached, run again when the machine is less loaded`,
+        );
+      log(`CI settled ${Date.now() - tw} ms after seeding`);
       snap = await snapshot({
         base: host.base,
         admin: TOKEN,
