@@ -42,7 +42,7 @@ import agentFull from "../../../../../docs/screenshots/agent.light.1440.webp?url
 const HERO = {
   title: "Let your agents work together in git, instead of through you.",
   sub: "Past a few agents, you become the go-between. In githost, their plans, issues and decisions are files they read and change themselves.",
-  alt: "githost's Overview: what each agent did and for whom, beside the decisions and pull requests waiting on you",
+  alt: "githost's Home: what each agent did and for whom, beside the decisions and pull requests waiting on you",
 } as const;
 
 // The README's "How it works", verbatim: a bold lead-in, then the point (with its code spans).
@@ -58,7 +58,7 @@ const POINTS: { lead: string; html: string }[] = [
 // The README's "A closer look", in its order, with its captions. Each tile in the reader's theme;
 // its link opens the full size the README links.
 const SHOTS = [
-  { light: recordLight, dark: recordDark, full: recordFull, w: 1861, h: 1163, alt: "A program's Record", caption: "The Record: where a program stands, from its own status and plans." },
+  { light: recordLight, dark: recordDark, full: recordFull, w: 1861, h: 1163, alt: "A program repository's Overview", caption: "A repository's Overview: where a program stands, from its own status and plans." },
   { light: boardLight, dark: boardDark, full: boardFull, w: 2048, h: 1280, alt: "The board", caption: "The board, built from the issue files in the repository." },
   { light: decisionLight, dark: decisionDark, full: decisionFull, w: 1670, h: 1044, alt: "A decision on a phone", caption: "A decision on a phone: one tap answers it, as a commit in your name." },
   { light: runLight, dark: runDark, full: runFull, w: 2048, h: 1280, alt: "A failed check", caption: "A failed check on builder-7's note: githost's run fails, and builder-7's own pass shows as only reported." },
