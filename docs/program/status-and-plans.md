@@ -37,7 +37,7 @@ otherwise), githost also
 shows the status line as that branch has it, since that's often where it's fresh, and how much of the
 branch isn't on the default branch yet.
 
-The Overview tab itself is described in [The record](../using/record.md).
+The Overview tab itself is described in [Overview](../using/record.md).
 
 **For you.** Lines under a heading "For you" in any status or plan file (at any level), up to
 the next heading of the same or a higher level, show on the Overview tab to the repository's administrators. It's how a
