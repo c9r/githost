@@ -700,7 +700,11 @@ async function repoRoutes(
     // index, a project's issues and those below it, in columns of at most 50 cards.
     need(c, "contents:read");
     const project = (q.get("project") ?? "").replace(/^\/+|\/+$/g, "");
-    const r = await c.stub.recordBoard(project);
+    // `due=<date>`: only cards with a `due` on or before it.
+    const due = q.get("due") ?? undefined;
+    if (due !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(due))
+      fail(422, "due must be a date: YYYY-MM-DD");
+    const r = await c.stub.recordBoard(project, due);
     if (r === null)
       fail(
         404,

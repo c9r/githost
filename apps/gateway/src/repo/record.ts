@@ -2086,8 +2086,12 @@ export type Card = {
     | string
     | null /** The issue its `parent:` names (resolved, as the conversation reads it); title null when the index holds no issue there. Null without one. */;
   parent: { path: string; title: string | null } | null;
-  /** Its direct children: how many, and how many in the page schema's closed state (its state's last value). Null without children. */
-  children: { total: number; closed: number } | null;
+  /** Its direct children: how many, how many in the page schema's closed state (its state's last value), and how many open ones are due after it (`late`, 0 when it has no date). Null without children. */
+  children: { total: number; closed: number; late: number } | null;
+  /** The date it's needed by (its schema's due key, YYYY-MM-DD); null without one, or when it isn't a date. */
+  due: string | null;
+  /** Open, and its date has passed (UTC, by the host's clock). */
+  past_due: boolean;
   /**
    * Its own project's schema, when that project below the page has one of its own: the keys and
    * states the card is placed and moved by (the nearest schema file wins whole). Null: the page's.
@@ -2099,6 +2103,8 @@ export type CardSchema = {
   project: string;
   column: string;
   order: string;
+  /** The key naming its date (`due`, unless x-githost renames it). */
+  due: string;
   /** Its state values in order; the last is closed. */
   states: string[];
 };
@@ -2119,6 +2125,8 @@ export type Board = {
   schema: { source: string; warnings: string[] };
   /** The closed column: the state's last value. */
   closed: string | null;
+  /** The `due` filter it was read with: only cards due on or before it. Null without one. */
+  due: string | null;
   /** The page's schema's state values in order: what its own cards move among (a card with `schema` moves among its own). */
   states: string[];
   /** The issue index is being rebuilt: the cards are its last complete build. */
@@ -2170,6 +2178,8 @@ export const NUMERIC = (x: string) => `(
 export function readBoard(
   sql: SqlStorage,
   page = "",
+  /** Only cards due on or before this date (YYYY-MM-DD). */
+  due?: string,
 ): Board | null | "no-project" | "no-board" {
   const row = sql
     .exec<{ githost: number; config: string | null }>(
@@ -2189,23 +2199,27 @@ export function readBoard(
   const order = schema.rank;
   const listed = schema.state.values;
   const inRange = below(page, "record_issues.project");
+  const dueKey = KEY.test(schema.due) ? schema.due : "due";
   const own = ownSchemas(sql, storedConfig(row.config), page, schema);
   // Each issue's keys and states: its project's own schema's (`own`, by project), else the page's.
   // The issues with their state (`raw`), column (the state when its schema lists it) and numeric rank.
   const cards = `WITH s AS (
        SELECT key AS sp, json_extract(value, '$.c') AS sc, json_extract(value, '$.o') AS so,
-         json_extract(value, '$.v') AS sv FROM json_each(?)
+         json_extract(value, '$.d') AS sd, json_extract(value, '$.v') AS sv FROM json_each(?)
      ), b AS (
        SELECT path, record_issues.project, title, front, at, branch, parent, diverged,
          COALESCE(s.sv, ?) AS states,
          CAST(COALESCE(json_extract(front, COALESCE(s.sc, ?) || '[0]'), json_extract(front, COALESCE(s.sc, ?))) AS TEXT) AS raw,
-         CAST(COALESCE(json_extract(front, COALESCE(s.so, ?) || '[0]'), json_extract(front, COALESCE(s.so, ?))) AS TEXT) AS rnk
+         CAST(COALESCE(json_extract(front, COALESCE(s.so, ?) || '[0]'), json_extract(front, COALESCE(s.so, ?))) AS TEXT) AS rnk,
+         CAST(COALESCE(json_extract(front, COALESCE(s.sd, ?) || '[0]'), json_extract(front, COALESCE(s.sd, ?))) AS TEXT) AS due
        FROM record_issues LEFT JOIN s ON s.sp = record_issues.project
        WHERE kind = 'issue' AND (record_issues.project = ? OR (${inRange.where}))
      ), c AS (
        SELECT *, CASE WHEN raw IN (SELECT value FROM json_each(states)) THEN raw END AS col,
          CASE WHEN rnk IS NOT NULL AND ${NUMERIC("rnk")} THEN CAST(rnk AS REAL) END AS num
        FROM b
+       -- \`due=\`: only cards with a date on or before it (an ISO date compares as text).
+       WHERE ? IS NULL OR (due GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND due <= ?)
      )`;
   const args = [
     JSON.stringify(
@@ -2215,6 +2229,7 @@ export function readBoard(
           {
             c: `$."${o.column}"`,
             o: `$."${o.order}"`,
+            d: `$."${o.due}"`,
             v: JSON.stringify(o.states),
           },
         ]),
@@ -2225,8 +2240,12 @@ export function readBoard(
     `$."${column}"`,
     `$."${order}"`,
     `$."${order}"`,
+    `$."${dueKey}"`,
+    `$."${dueKey}"`,
     page,
     ...inRange.args,
+    due ?? null,
+    due ?? null,
   ];
   // States set that their schemas don't list, most used first: suggestions to add, and columns of
   // their own (at most 20, as `outside` names them), so "No state" means only none.
@@ -2288,7 +2307,21 @@ export function readBoard(
     sql,
     rows.map((r) => r.path),
   );
-  const family = familyOf(sql, rows, column, schema.state.closed);
+  const family = familyOf(sql, rows, column, schema.state.closed, dueKey);
+  // A card's date, by its own schema's key, and whether it's past: open by its own closed state.
+  const dated = (
+    front: Record<string, unknown>,
+    o: CardSchema | undefined,
+    state: string | null,
+  ): Pick<Card, "due" | "past_due"> => {
+    const d = dueOf(front[o?.due ?? dueKey]);
+    const closed =
+      o !== undefined ? (o.states.at(-1) ?? null) : schema.state.closed;
+    return {
+      due: d,
+      past_due: pastDue(d, closed === null || state !== closed),
+    };
+  };
   for (const r of rows) {
     // A list where a value belongs reads as its first item (the query's raw and rnk), as a card sits in one column.
     const front = JSON.parse(r.front) as Record<string, unknown>;
@@ -2308,6 +2341,7 @@ export function readBoard(
       diverged: r.diverged === 1,
       ...cardTalk(talk.get(r.path), r.at),
       ...family(r),
+      ...dated(front, own.byProject.get(r.project), r.raw),
       schema: own.byProject.get(r.project) ?? null,
     });
   }
@@ -2344,6 +2378,7 @@ export function readBoard(
     schema: { source: schema.source, warnings: schema.warnings },
     closed: schema.state.closed,
     states: listed,
+    due: due ?? null,
     pending: issuesBuilding(sql) || recordStale(sql),
     built_from: metaGet(sql, "issues_from") ?? null,
     columns,
@@ -2382,6 +2417,7 @@ function ownSchemas(
       project: p,
       column: s.state.key,
       order: s.rank,
+      due: KEY.test(s.due) ? s.due : "due",
       states: s.state.values,
     });
   }
@@ -2448,6 +2484,8 @@ function familyOf(
   cards: { path: string; parent: string | null }[],
   column: string,
   closed: string | null,
+  /** The date key (KEY-checked): a child open and due after its parent is `late`. */
+  due = "due",
 ): (c: {
   path: string;
   parent: string | null;
@@ -2465,22 +2503,43 @@ function familyOf(
       )
       .toArray())
       titles.set(r.path, r.title);
-  const children = new Map<string, { total: number; closed: number }>();
+  const children = new Map<
+    string,
+    { total: number; closed: number; late: number }
+  >();
+  const d = KEY.test(due) ? due : "due";
+  const dateOf = (t: string) =>
+    `CAST(COALESCE(json_extract(${t}.front, '$."${d}"[0]'), json_extract(${t}.front, '$."${d}"')) AS TEXT)`;
+  const isDate = (x: string) =>
+    `${x} GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'`;
   if (cards.length > 0 && KEY.test(column))
     for (const r of sql
-      .exec<{ parent: string; total: number; closed: number }>(
-        `SELECT parent, COUNT(*) AS total,
-           SUM(CASE WHEN ? IS NOT NULL AND CAST(COALESCE(json_extract(front, '$."${column}"[0]'),
-             json_extract(front, '$."${column}"')) AS TEXT) = ? THEN 1 ELSE 0 END) AS closed
-         FROM record_issues
-         WHERE kind = 'issue' AND parent IN (SELECT value FROM json_each(?))
-         GROUP BY parent`,
+      .exec<{ parent: string; total: number; closed: number; late: number }>(
+        `SELECT c.parent, COUNT(*) AS total, SUM(c.shut) AS closed,
+           SUM(CASE WHEN c.shut = 0 AND ${isDate("c.due")} AND ${isDate("p.due")} AND c.due > p.due THEN 1 ELSE 0 END) AS late
+         FROM (
+           SELECT parent, ${dateOf("i")} AS due,
+             CASE WHEN ? IS NOT NULL AND CAST(COALESCE(json_extract(i.front, '$."${column}"[0]'),
+               json_extract(i.front, '$."${column}"')) AS TEXT) = ? THEN 1 ELSE 0 END AS shut
+           FROM record_issues i
+           WHERE i.kind = 'issue' AND i.parent IN (SELECT value FROM json_each(?))
+         ) c
+         LEFT JOIN (
+           SELECT path, ${dateOf("q")} AS due FROM record_issues q
+           WHERE q.kind = 'issue' AND q.path IN (SELECT value FROM json_each(?))
+         ) p ON p.path = c.parent
+         GROUP BY c.parent`,
         closed,
         closed,
         JSON.stringify(cards.map((c) => c.path)),
+        JSON.stringify(cards.map((c) => c.path)),
       )
       .toArray())
-      children.set(r.parent, { total: r.total, closed: r.closed });
+      children.set(r.parent, {
+        total: r.total,
+        closed: r.closed,
+        late: r.late,
+      });
   return (c) => ({
     parent:
       c.parent === null
@@ -2861,7 +2920,13 @@ function readAssigned(
     sql,
     rows.map((r) => r.path),
   );
-  const family = familyOf(sql, rows, column, schema?.state.closed ?? null);
+  const family = familyOf(
+    sql,
+    rows,
+    column,
+    schema?.state.closed ?? null,
+    key(schema?.due) ?? "due",
+  );
   return rows.map((r) => {
     const front = JSON.parse(r.front) as Record<string, unknown>;
     const one = (k: string | undefined) =>
@@ -2883,6 +2948,11 @@ function readAssigned(
       diverged: r.diverged === 1,
       ...cardTalk(talk.get(r.path), r.at),
       ...family(r),
+      // Open, as everything For you lists is.
+      ...(() => {
+        const d = dueOf(front[key(schema?.due) ?? "due"]);
+        return { due: d, past_due: pastDue(d, true) };
+      })(),
       // A list, not a board: read by the page's schema, and nothing here moves it.
       schema: null,
     };
@@ -3111,7 +3181,31 @@ export type IssueKeys = {
   opened: string | null;
   /** The key naming an issue's parent: the schema's parent key. */
   parent: string;
+  /** The key naming the date it's needed by: the schema's due key. */
+  due: string;
 };
+
+/**
+ * A `due:` value as a date: an ISO calendar date (`2026-12-20`, a list read as its first item);
+ * null for anything else, which reads as no date.
+ */
+export function dueOf(v: unknown): string | null {
+  const s: unknown =
+    typeof v === "string" ? v : Array.isArray(v) ? v[0] : undefined;
+  if (typeof s !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return null;
+  const t = Date.parse(`${s}T00:00:00Z`);
+  return Number.isFinite(t) && new Date(t).toISOString().slice(0, 10) === s
+    ? s
+    : null;
+}
+
+/** Today in UTC (YYYY-MM-DD), from the host's clock (Date.now, which the dev clock pins). */
+export const today = (): string =>
+  new Date(Date.now()).toISOString().slice(0, 10);
+
+/** Past due: open, with a date before today. */
+export const pastDue = (due: string | null, open: boolean): boolean =>
+  open && due !== null && due < today();
 
 /**
  * The issue keys of `project` (the root's by default), from its schema (issue-schema.ts): the
@@ -3134,6 +3228,7 @@ export function issueKeys(sql: SqlStorage, project = ""): IssueKeys | null {
     closed: s?.state.closed ?? null,
     opened: values[0] ?? null,
     parent: s?.parent ?? "parent",
+    due: s?.due ?? "due",
   };
 }
 

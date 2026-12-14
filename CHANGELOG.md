@@ -11,6 +11,8 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
+- **Feature — issues:** `due` joins the default issue schema: the date someone needs the work by (`x-githost: {due: …}` renames it). Cards, conversations and MCP's issue reads say `due` and `past_due` (open, with its date passed). A parent names its open children due after it (`late`). The board read takes `?due=<date>`. A date never reorders a board, and nothing is sent when one passes.
+
 ## v0.7.19 (2026-12-14, 77d251de)
 
 - **Notifications — issue files:** a push that changes an issue file tells the people it concerns, as a database issue's change does: an assignee added or removed (`assign`), the assignees when the body changes or a comment file is added, each assignee's confirmer when the issue closes (`goal_closed`), and a card's assignees when it becomes the top of its column (`next`). The thread is the file (`File`, keyed by path). Writes through the API notify the same way. Each push also sends a `githost.record` feed event with its tallies: issues opened, moved, closed, assigned and commented, decisions asked and answered, and notes written ([Notifications from issue files](docs/api/record.md)). No action needed.

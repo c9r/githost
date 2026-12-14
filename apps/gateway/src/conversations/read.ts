@@ -113,6 +113,8 @@ function fileConversation(
     )
     .one().at;
   const assignees = list(c.front["assignees"]).map((a) => a.replace(/^@/, ""));
+  const due = record.dueOf(c.front[keys?.due ?? "due"]);
+  const open = !(column !== null && column === keys?.closed);
   const byRow = sql
     .exec<{ assigned_by: string | null }>(
       "SELECT assigned_by FROM record_issues WHERE path = ? AND kind = 'issue'",
@@ -139,6 +141,8 @@ function fileConversation(
         Math.max(c.updated === null ? 0 : Date.parse(c.updated), lastAt ?? 0),
       ),
       comments: c.count,
+      due,
+      past_due: record.pastDue(due, open),
       path: c.path,
       project: c.project,
       branch: c.branch,
@@ -151,7 +155,7 @@ function fileConversation(
       assignee: a,
       by: by[a.toLowerCase()] ?? null,
     })),
-    children: childrenOf(sql, c.path, keys),
+    children: childrenOf(sql, c.path, keys, due),
     // The history is the file's whole recent past: on the first page, as the opening entry is.
     events: cursor === "" ? fileEvents(c.history, keys) : [],
     events_earlier: c.history.earlier,
@@ -226,6 +230,8 @@ function issueConversation(
     subject: {
       id: `issue:${n}`,
       kind: "issue",
+      due: null,
+      past_due: false,
       title: d.title,
       state: d.state,
       column: null,
@@ -283,6 +289,8 @@ type Row = {
   created: number | null;
   updated: number;
   comments: number;
+  /** File subjects: the due key's value as written (record.dueOf reads it); null otherwise. */
+  due: string | null;
 };
 
 /**
@@ -319,6 +327,8 @@ export function listSubjects(sql: SqlStorage, f: SubjectFilter): SubjectPage {
     // Keys go into JSON paths, so only record.ts's KEY-checked names are used.
     const col = `COALESCE(json_extract(i.front, '$."${keys.column}"[0]'), json_extract(i.front, '$."${keys.column}"'))`;
     const rnk = `COALESCE(json_extract(i.front, '$."${keys.order}"[0]'), json_extract(i.front, '$."${keys.order}"'))`;
+    // The due key goes into a JSON path too: the default's name when it isn't a plain one.
+    const dueKey = /^[A-Za-z0-9_-]{1,64}$/.test(keys.due) ? keys.due : "due";
     const lists = (k: string) =>
       `CASE json_type(i.front, '$.${k}') WHEN 'array' THEN json_extract(i.front, '$.${k}') WHEN 'text' THEN json_array(json_extract(i.front, '$.${k}')) ELSE '[]' END`;
     let where = "i.kind = 'issue'";
@@ -349,7 +359,8 @@ export function listSubjects(sql: SqlStorage, f: SubjectFilter): SubjectPage {
          COALESCE(${col}, '') IS ? AS closed, ${lists("assignees")} AS assignees, ${lists("labels")} AS labels,
          i.asked_author AS author, NULL AS author_kind, cp.agent AS pusher, i.asked_at AS created,
          MAX(i.at, COALESCE((SELECT MAX(COALESCE(c.asked_at, c.at)) FROM record_issues c WHERE c.kind = 'comment' AND c.issue = i.path), 0)) AS updated,
-         (SELECT COUNT(*) FROM record_issues c WHERE c.kind = 'comment' AND c.issue = i.path) AS comments`,
+         (SELECT COUNT(*) FROM record_issues c WHERE c.kind = 'comment' AND c.issue = i.path) AS comments,
+         CAST(COALESCE(json_extract(i.front, '$."${dueKey}"[0]'), json_extract(i.front, '$."${dueKey}"')) AS TEXT) AS due`,
       from: `FROM record_issues i LEFT JOIN commit_pushes cp ON cp.oid = i.asked_sha WHERE ${where}`,
       closed: `COALESCE(${col}, '') IS ?`,
       closedArgs: [keys.closed],
@@ -391,7 +402,8 @@ export function listSubjects(sql: SqlStorage, f: SubjectFilter): SubjectPage {
          (SELECT json_group_array(login) FROM (SELECT login FROM issue_assignees WHERE issue = n.number ORDER BY login)) AS assignees,
          (SELECT json_group_array(name) FROM (SELECT l.name FROM issue_labels il JOIN labels l ON l.id = il.label WHERE il.issue = n.number ORDER BY l.name)) AS labels,
          n.author, n.author_kind, NULL AS pusher, n.created_at AS created, n.updated_at AS updated,
-         (SELECT COUNT(*) FROM comments c WHERE c.review = n.number AND c.path IS NULL) AS comments`,
+         (SELECT COUNT(*) FROM comments c WHERE c.review = n.number AND c.path IS NULL) AS comments,
+         NULL AS due`,
       from: `FROM issues n WHERE ${where}`,
       closed: "n.state = 'closed'",
       closedArgs: [],
@@ -459,11 +471,14 @@ function subjectOf(r: Row): Subject {
       : r.author === null
         ? null
         : dbWho(r.author, r.author_kind ?? "agent");
+  const due = record.dueOf(r.due);
   return {
     id: r.kind === "file" ? `file:${r.path ?? ""}` : `issue:${r.number ?? 0}`,
     kind: r.kind,
     title: r.title,
     state: r.closed === 1 ? "closed" : "open",
+    due,
+    past_due: record.pastDue(due, r.closed !== 1),
     column: r.col === null ? null : String(r.col),
     rank: rankOf(r.rnk === null ? null : String(r.rnk)),
     assignees: (JSON.parse(r.assignees) as unknown[])
@@ -611,6 +626,8 @@ function childrenOf(
   sql: SqlStorage,
   path: string,
   keys: record.IssueKeys | null,
+  /** This issue's own date: open children due after it are `late`. */
+  due: string | null,
 ): Children {
   const column = keys?.column ?? "state";
   const closedValue = keys?.closed ?? null;
@@ -650,6 +667,29 @@ function childrenOf(
       PAGE + 1,
     )
     .toArray();
+  // Open children due after this one, by date: a fourth indexed read, only with a date.
+  const dueKey = keys?.due ?? "due";
+  const late =
+    due === null || !/^[A-Za-z0-9_-]{1,64}$/.test(dueKey)
+      ? []
+      : sql
+          .exec<{ path: string; title: string; due: string }>(
+            `SELECT path, title, d AS due FROM (
+               SELECT path, title, front,
+                 CAST(COALESCE(json_extract(front, '$."${dueKey}"[0]'), json_extract(front, '$."${dueKey}"')) AS TEXT) AS d,
+                 CAST(COALESCE(json_extract(front, ?), json_extract(front, ?)) AS TEXT) AS s
+               FROM record_issues WHERE kind = 'issue' AND parent = ?
+             )
+             WHERE d GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND d > ? AND (? IS NULL OR s IS NOT ?)
+             ORDER BY d, path LIMIT 20`,
+            at[0],
+            at[1],
+            path,
+            due,
+            closedValue,
+            closedValue,
+          )
+          .toArray();
   const stale = sql
     .exec<{ path: string; n: number }>(
       `SELECT path, COUNT(*) OVER () AS n FROM record_issues
@@ -672,9 +712,15 @@ function childrenOf(
         state: col !== null && col === closedValue ? "closed" : "open",
         column: col,
         assignees: list(front["assignees"]).map((a) => a.replace(/^@/, "")),
+        due: record.dueOf(front[dueKey]),
       };
     }),
     more: direct.length > PAGE,
+    late: late.map((l) => ({
+      id: `file:${l.path}`,
+      title: l.title,
+      due: l.due,
+    })),
     stale: { count: stale[0]?.n ?? 0, paths: stale.map((r) => r.path) },
   };
 }

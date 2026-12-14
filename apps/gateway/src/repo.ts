@@ -1930,6 +1930,8 @@ export class Repo extends CountedDurableObject<Env> {
   /** GET /api/repos/:repo/record/board[?project=] (repo/record.ts readBoard): DO SQL only. */
   async recordBoard(
     project = "",
+    /** Only cards due on or before this date (YYYY-MM-DD). */
+    due?: string,
   ): Promise<record.Board | null | "no-project" | "no-board"> {
     record.recordFirst(this.sql);
     if (record.recordStale(this.sql))
@@ -1938,7 +1940,7 @@ export class Repo extends CountedDurableObject<Env> {
         "record",
         Date.now() + record.RECORD_DELAY_MS,
       );
-    return record.readBoard(this.sql, project);
+    return record.readBoard(this.sql, project, due);
   }
 
   /** GET /api/repos/:repo/record/schema[?project=] (repo/record.ts readIssueSchema): DO SQL only. */

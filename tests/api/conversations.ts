@@ -848,7 +848,7 @@ export async function run(t: Helpers) {
       type BoardCard = {
         path: string;
         parent: { path: string; title: string | null } | null;
-        children: { total: number; closed: number } | null;
+        children: { total: number; closed: number; late: number } | null;
       };
       const board = await ok<{ columns: { cards: BoardCard[] }[] }>(
         "GET",
@@ -865,10 +865,10 @@ export async function run(t: Helpers) {
           card("issues/goal-a.md")?.children,
         ],
         [
-          { total: 2, closed: 1 },
+          { total: 2, closed: 1, late: 0 },
           null,
           { path: "issues/goal.md", title: "The goal" },
-          { total: 1, closed: 1 },
+          { total: 1, closed: 1, late: 0 },
           null,
         ],
         "board cards: parent and direct children (closed: the schema's last state)",

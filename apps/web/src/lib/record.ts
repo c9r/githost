@@ -160,13 +160,18 @@ export type Card = {
   diverged: boolean;
   /** The issue its `parent:` names; title null when no issue is there. Null without one. */
   parent: { path: string; title: string | null } | null;
-  /** Its direct children, and how many are closed (the schema's last state). Null without any. */
-  children: { total: number; closed: number } | null;
+  /** Its direct children, how many are closed (the schema's last state), and how many open ones are due after it. Null without any. */
+  children: { total: number; closed: number; late: number } | null;
+  /** The date it's needed by (YYYY-MM-DD); null without one. */
+  due: string | null;
+  /** Open, and its date has passed. */
+  past_due: boolean;
   /** Its own project's schema when a project below the page has one: the keys and states it's placed and moved by. Null: the page's. */
   schema: {
     project: string;
     column: string;
     order: string;
+    due: string;
     states: string[];
   } | null;
 };
@@ -178,6 +183,8 @@ export type Board = {
   order: string;
   /** The closed column: the state's last value. */
   closed: string | null;
+  /** The `due` filter it was read with; null without one. */
+  due: string | null;
   /** The page's schema's state values: what its own cards move among (a card with `schema`, its own). */
   states: string[];
   /** The index is being rebuilt: the cards are its last complete build. */
