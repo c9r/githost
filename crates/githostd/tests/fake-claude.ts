@@ -59,6 +59,10 @@ type Script = {
   git?: string[][];
   leave?: string[];
   idleMs?: number;
+  /** Shell commands, run in order after `git` (as a Bash tool call would). */
+  sh?: string[];
+  /** Call each MCP server with the helper's headers, as a connection would (an initialize). */
+  probeMcp?: boolean;
 };
 
 // Never the person's real ~/.claude: the fake runs only with a config dir of the test's own.
@@ -193,7 +197,38 @@ function parse(argv: string[]): Parsed {
   return out;
 }
 
-function session(id: string): void {
+/** An MCP `initialize` with the helper's headers: the HTTP status the server answers. */
+async function probe(
+  url: string,
+  headers: Record<string, string>,
+): Promise<number> {
+  try {
+    const r = await fetch(url, {
+      method: "POST",
+      headers: {
+        ...headers,
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: {
+          protocolVersion: "2025-06-18",
+          capabilities: {},
+          clientInfo: { name: "fake-claude", version: "0" },
+        },
+      }),
+    });
+    await r.body?.cancel();
+    return r.status;
+  } catch {
+    return 0;
+  }
+}
+
+async function session(id: string): Promise<void> {
   const row = withRoster((rows) => rows.find((r) => r.id === id));
   if (row === undefined) return;
   const tp = transcriptPath(row);
@@ -211,8 +246,11 @@ function session(id: string): void {
   // Connecting to MCP servers runs each one's headersHelper.
   if (row.flags.mcpConfig !== undefined && knobs.skipMcp !== true) {
     const mcp = readJson<{
-      mcpServers?: Record<string, { headersHelper?: string }>;
+      mcpServers?: Record<string, { headersHelper?: string; url?: string }>;
     }>(row.flags.mcpConfig, {});
+    const probing =
+      readJson<Script>(join(row.cwd, ".fake-claude.json"), {}).probeMcp ===
+      true;
     for (const [name, s] of Object.entries(mcp.mcpServers ?? {})) {
       if (s.headersHelper === undefined) continue;
       const r = spawnSync("/bin/sh", ["-c", s.headersHelper], {
@@ -220,14 +258,21 @@ function session(id: string): void {
         timeout: 10_000,
         env: { ...process.env, CLAUDE_CODE_MCP_SERVER_NAME: name },
       });
-      let auth = false;
+      let headers: Record<string, string> = {};
       try {
-        const headers = JSON.parse(r.stdout) as Record<string, unknown>;
-        auth = typeof headers.Authorization === "string";
+        headers = JSON.parse(r.stdout) as Record<string, string>;
       } catch {
-        auth = false;
+        headers = {};
       }
+      const auth = typeof headers.Authorization === "string";
       line({ type: "mcp", server: name, ok: r.status === 0 && auth });
+      if (probing && auth && s.url !== undefined) {
+        line({
+          type: "mcp_probe",
+          server: name,
+          status: await probe(s.url, headers),
+        });
+      }
     }
   }
   const script = readJson<Script>(join(row.cwd, ".fake-claude.json"), {});
@@ -240,6 +285,19 @@ function session(id: string): void {
       type: "tool",
       tool: "Bash",
       command: ["git", ...args].join(" "),
+      status: r.status,
+      stderr: r.stderr.slice(-400),
+    });
+  }
+  for (const command of script.sh ?? []) {
+    const r = spawnSync("/bin/sh", ["-c", command], {
+      cwd: row.cwd,
+      encoding: "utf8",
+    });
+    line({
+      type: "tool",
+      tool: "Bash",
+      command,
       status: r.status,
       stderr: r.stderr.slice(-400),
     });
@@ -402,7 +460,10 @@ function main(argv: string[]): number {
   const cmd = argv.at(0);
   const arg = argv.at(1);
   if (cmd === "__session") {
-    session(arg ?? "");
+    void session(arg ?? "").then(
+      () => process.exit(0),
+      () => process.exit(1),
+    );
     return 0;
   }
   if (cmd === "agents") return agents(argv);
